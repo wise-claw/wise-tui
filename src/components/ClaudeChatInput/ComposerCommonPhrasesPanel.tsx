@@ -310,9 +310,9 @@ export function ComposerCommonPhrasesPanel({
   return (
     <div className="app-composer-common-phrases-panel">
       {hideDefaultInstruction ? null : (
-        <section className="app-composer-common-phrases-panel__default" aria-label="主会话默认指令">
+        <section className="app-composer-common-phrases-panel__default" aria-label="本屏默认指令">
           <div className="app-composer-common-phrases-panel__default-head-row">
-            <span className="app-composer-common-phrases-panel__default-title">默认指令</span>
+            <span className="app-composer-common-phrases-panel__default-title">本屏默认指令</span>
             <ComposerDefaultInstructionField
               value={defaultDraft}
               disabled={defaultBusy}
@@ -325,7 +325,7 @@ export function ComposerCommonPhrasesPanel({
             />
           </div>
           <span className="app-composer-common-phrases-panel__default-hint">
-            自动前缀；已有 / 命令不追加；@终端优先终端默认
+            仅本屏自动前缀；已有 / 命令不追加；@终端优先终端默认
           </span>
         </section>
       )}

@@ -812,7 +812,7 @@ function ComposerInner({
     loading: composerDefaultInstructionLoading,
     saving: composerDefaultInstructionSaving,
     save: saveComposerDefaultInstruction,
-  } = useComposerDefaultInstruction();
+  } = useComposerDefaultInstruction(paneIndex);
   useEffect(() => {
     void loadSlashCatalog(session.repositoryPath?.trim() || null, {
       executionEngine: sessionExecutionEngine,
