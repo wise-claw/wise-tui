@@ -19,7 +19,7 @@ import { buildAppThemeConfig } from "./constants/appThemeTokens";
 import { ensureTauriEventUnlistenPatched, safeUnlisten } from "./utils/safeTauriUnlisten";
 import { overlayHeightFor } from "./utils/hudOverlayHeight";
 import { clampHudDetailsHeight, HUD_DETAILS_HEIGHT_DEFAULT } from "./utils/hudDetailsHeight";
-import { loadHudDetailsDefaultsFromStore } from "./services/wiseDefaultConfigStore";
+import { loadHudDetailsDefaultsFromStore, saveHudDetailsDefaultsToStore } from "./services/wiseDefaultConfigStore";
 import { useHudClickThrough } from "./hooks/useHudClickThrough";
 import { useHudCompletionToasts } from "./hooks/useHudCompletionToasts";
 import {
@@ -188,6 +188,10 @@ function HudApp() {
     <HudComposerBar
       snapshot={snapshot}
       persistentDetailsEnabled={persistentDetailsEnabled}
+      onPersistentDetailsChange={async (enabled) => {
+        await saveHudDetailsDefaultsToStore({ showHudPersistentDetails: enabled });
+        setPersistentDetailsEnabled(enabled);
+      }}
       detailsPreferenceRevision={detailsPreferenceRevision}
       toasts={toasts}
       queuedToastCount={queuedCount}

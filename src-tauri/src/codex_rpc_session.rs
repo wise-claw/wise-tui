@@ -1327,6 +1327,18 @@ impl CodexRpcSession {
         }
     }
 
+    /// Read-only account usage request; never starts a thread or consumes a reset.
+    pub async fn read_account_rate_limits(&mut self) -> Result<serde_json::Value> {
+        let response = self.transport.send_request("account/rateLimits/read", None).await?;
+        match response {
+            crate::codex_rpc_transport::JsonRpcMessage::Response { result, .. } => Ok(result),
+            crate::codex_rpc_transport::JsonRpcMessage::Error { error, .. } => {
+                Err(anyhow!("Rate limits unavailable: {}", error.message))
+            }
+            _ => Err(anyhow!("Unexpected rate-limit response")),
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Dynamic tool response (Phase 5)
     // -----------------------------------------------------------------------

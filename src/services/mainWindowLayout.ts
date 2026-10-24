@@ -3,6 +3,7 @@ import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import {
   clampMinWindowWidthToMonitor,
   computeMainWindowMinLogicalWidth,
+  computePaneSwitchWindowWidth,
   computeDualPaneTargetCenterLogical,
   computeMultiPaneTargetCenterLogical,
   MAIN_LAYOUT_DUAL_EXPAND_INNER_WIDTH_BUFFER_PX,
@@ -12,6 +13,24 @@ import {
   MAIN_LAYOUT_RIGHT_SIDER_WIDTH_PX,
   type PaneCount,
 } from "../constants/mainLayoutWidths";
+
+/** 显式增加分屏列数时扩展窗口，返回实际增加的逻辑宽度供退出时恢复。 */
+export async function expandMainWindowOnPaneSwitch(currentCount: PaneCount, targetCount: PaneCount): Promise<number> {
+  try {
+    const win = getCurrentWindow();
+    if (await win.isMaximized() || await win.isFullscreen()) return 0;
+    const monitorWidth = await readCurrentMonitorLogicalWidth();
+    if (monitorWidth == null) return 0;
+    const before = (await win.innerSize()).toLogical(await win.scaleFactor());
+    const targetWidth = computePaneSwitchWindowWidth(currentCount, targetCount, before.width, monitorWidth);
+    if (targetWidth <= before.width) return 0;
+    await setMainWindowLogicalInnerSize(targetWidth, before.height);
+    const after = (await win.innerSize()).toLogical(await win.scaleFactor());
+    return Math.max(0, after.width - before.width);
+  } catch {
+    return 0;
+  }
+}
 
 /** 等待布局提交后再量 DOM（双栏切换、挂载后需要多帧）。 */
 export function waitLayoutFrames(count: number): Promise<void> {

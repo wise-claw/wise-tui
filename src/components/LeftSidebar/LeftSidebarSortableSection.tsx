@@ -18,6 +18,7 @@ import {
   sameDragHandleSet,
 } from "./leftSidebarSectionDrag";
 import "./LeftSidebarSortableSection.css";
+import { resizeSidebarSectionHeight } from "./sectionResize";
 
 export { LEFT_SIDEBAR_SECTION_DND_MIME };
 
@@ -39,6 +40,30 @@ function LeftSidebarSortableSectionInner({
   onReorder,
 }: LeftSidebarSortableSectionProps) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const resizable = sectionId === "workspace" || sectionId === "requirements";
+  const [userHeight, setUserHeight] = useState<number | null>(() => {
+    try {
+      const saved = Number(localStorage.getItem(`wise.leftPanel.${sectionId}.height`));
+      return Number.isFinite(saved) && saved >= 52 ? saved : null;
+    } catch { return null; }
+  });
+  const resizeRef = useRef<{ startY: number; startHeight: number; maximum: number; height: number; original: number | null } | null>(null);
+  const resizeMaximum = () => {
+    const root = rootRef.current;
+    const parent = root?.parentElement;
+    if (!root || !parent) return 52;
+    let occupied = 0;
+    for (const sibling of Array.from(parent.children)) {
+      if (sibling === root) continue;
+      occupied += sibling.classList.contains("app-left-sidebar-section--repoPanel")
+        ? 36 : sibling.getBoundingClientRect().height;
+    }
+    return Math.max(52, parent.clientHeight - occupied - 2);
+  };
+  const persistHeight = (height: number) => {
+    try { localStorage.setItem(`wise.leftPanel.${sectionId}.height`, String(height)); } catch { /* Storage may be unavailable. */ }
+  };
+
   const [dropEdge, setDropEdge] = useState<DropEdge>(null);
   const [dragging, setDragging] = useState(false);
   const draggingRef = useRef(false);
@@ -81,6 +106,8 @@ function LeftSidebarSortableSectionInner({
       handle.classList.add("app-left-sidebar-section__drag-handle");
 
       const armDrag = (event: Event) => {
+        // 每次新按下都开始独立的点击周期，不继承上次拖拽的 click 抑制。
+        suppressClickByHandleRef.current.set(handle, false);
         if (isInteractiveLeftSidebarSectionDragTarget(event.target)) {
           handle.draggable = false;
           return;
@@ -125,7 +152,8 @@ function LeftSidebarSortableSectionInner({
 
       handle.addEventListener("pointerdown", armDrag);
       handle.addEventListener("mousedown", armDrag);
-      handle.addEventListener("pointerup", disarmIfIdle);
+      // WKWebView 会在 pointerup 后合成 click；此时修改 draggable 会取消该次
+      // click，导致空白标题必须再点一次。保留到下次 pointerdown 或 dragend 再清理。
       handle.addEventListener("pointercancel", disarmIfIdle);
       handle.addEventListener("dragstart", onDragStart);
       handle.addEventListener("dragend", onDragEnd);
@@ -133,7 +161,6 @@ function LeftSidebarSortableSectionInner({
       cleanups.push(() => {
         handle.removeEventListener("pointerdown", armDrag);
         handle.removeEventListener("mousedown", armDrag);
-        handle.removeEventListener("pointerup", disarmIfIdle);
         handle.removeEventListener("pointercancel", disarmIfIdle);
         handle.removeEventListener("dragstart", onDragStart);
         handle.removeEventListener("dragend", onDragEnd);
@@ -246,7 +273,10 @@ function LeftSidebarSortableSectionInner({
     [clearDropEdge, disabled, onReorder, sectionId],
   );
 
-  const style = { order: orderIndex } as CSSProperties;
+  const style = {
+    order: orderIndex,
+    ...(resizable && userHeight !== null ? { "--sidebar-section-height": `${userHeight}px` } : {}),
+  } as CSSProperties;
 
   return (
     <div
@@ -258,11 +288,58 @@ function LeftSidebarSortableSectionInner({
         (dropEdge === "after" ? " app-left-sidebar-section--drop-after" : "")
       }
       data-section-id={sectionId}
+      data-custom-height={resizable && userHeight !== null ? "true" : undefined}
       style={style}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
+      {resizable && !disabled ? (
+        <div
+          className="app-left-sidebar-section__resize-top"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label={`调整${sectionId === "workspace" ? "工作区" : "需求"}高度`}
+          aria-valuenow={userHeight ?? undefined}
+          tabIndex={0}
+          title="上下拖动调整高度"
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const height = rootRef.current?.getBoundingClientRect().height ?? 52;
+            resizeRef.current = { startY: event.clientY, startHeight: height, maximum: resizeMaximum(), height, original: userHeight };
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            const resize = resizeRef.current;
+            if (!resize) return;
+            resize.height = resizeSidebarSectionHeight(resize.startHeight, event.clientY - resize.startY, resize.maximum);
+            setUserHeight(resize.height);
+          }}
+          onPointerUp={(event) => {
+            const resize = resizeRef.current;
+            if (!resize) return;
+            persistHeight(resize.height);
+            resizeRef.current = null;
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }}
+          onPointerCancel={() => {
+            if (resizeRef.current) setUserHeight(resizeRef.current.original);
+            resizeRef.current = null;
+          }}
+          onLostPointerCapture={() => { resizeRef.current = null; }}
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+            event.preventDefault();
+            const height = rootRef.current?.getBoundingClientRect().height ?? 52;
+            const next = resizeSidebarSectionHeight(height, event.key === "ArrowUp" ? -16 : 16, resizeMaximum());
+            setUserHeight(next);
+            persistHeight(next);
+          }}
+        />
+      ) : null}
       {children}
     </div>
   );

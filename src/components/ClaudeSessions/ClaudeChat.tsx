@@ -1,3 +1,4 @@
+import { ExecutionEngineStatusBar } from "./ExecutionEngineStatusBar";
 import { message, Modal, Spin } from "antd";
 import {
   lazy,
@@ -2233,6 +2234,7 @@ export function ClaudeChatInner({
         ) : (
           <div ref={composerTrayRef} className="app-claude-composer-tray app-claude-composer-tray--deferred" aria-hidden />
         )}
+        <ExecutionEngineStatusBar engine={sessionExecutionEngine} />
       </div>
         </div>
       </div>

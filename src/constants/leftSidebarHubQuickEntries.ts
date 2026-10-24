@@ -15,13 +15,8 @@ export const LEFT_SIDEBAR_HUB_QUICK_ENTRY_ORDER: readonly LeftSidebarHubQuickEnt
   "claude-plugins",
 ] as const;
 
-/** 默认勾选：MCP、技能、自动化、协作智能体。 */
-export const DEFAULT_LEFT_SIDEBAR_HUB_QUICK_ENTRIES: readonly LeftSidebarHubQuickEntryId[] = [
-  "mcp",
-  "skills",
-  "automation",
-  "assistants",
-] as const;
+/** 默认隐藏，用户可在配置中按需启用快捷入口。 */
+export const DEFAULT_LEFT_SIDEBAR_HUB_QUICK_ENTRIES: readonly LeftSidebarHubQuickEntryId[] = [];
 
 export const LEFT_SIDEBAR_HUB_QUICK_ENTRY_LABELS: Record<LeftSidebarHubQuickEntryId, string> = {
   mcp: "MCP",
@@ -48,4 +43,12 @@ export function normalizeLeftSidebarHubQuickEntries(raw: unknown): LeftSidebarHu
     }
   }
   return LEFT_SIDEBAR_HUB_QUICK_ENTRY_ORDER.filter((id) => seen.has(id));
+}
+
+/** 迁移旧版自动保存的四个默认入口；新版本明确启用后不再覆盖。 */
+export function resolveSavedLeftSidebarHubQuickEntries(raw: unknown, configured: boolean): LeftSidebarHubQuickEntryId[] {
+  const entries = normalizeLeftSidebarHubQuickEntries(raw);
+  const legacyDefault = ["mcp", "skills", "automation", "assistants"];
+  if (!configured && entries.length === legacyDefault.length && entries.every((entry, index) => entry === legacyDefault[index])) return [];
+  return entries;
 }

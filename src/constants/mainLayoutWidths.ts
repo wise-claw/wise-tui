@@ -236,6 +236,21 @@ export function computeMultiPaneTargetWindowWidth(options: {
   return { targetWidth: Math.max(currentInnerWidth, maxByMonitor), clampedByMonitor: true };
 }
 
+/** 每增加一列适度扩展阅读空间；同列数切换不重复放大窗口。 */
+export function computePaneSwitchWindowWidth(
+  currentCount: PaneCount,
+  targetCount: PaneCount,
+  currentInnerWidth: number,
+  monitorLogicalWidth: number | null,
+): number {
+  const addedColumns = Math.max(0, paneGridDimensions(targetCount).cols - paneGridDimensions(currentCount).cols);
+  return computeMultiPaneTargetWindowWidth({
+    currentInnerWidth,
+    idealWidth: currentInnerWidth + addedColumns * 280,
+    monitorLogicalWidth,
+  }).targetWidth;
+}
+
 /**
  * 把理论最小窗口宽度 clamp 到屏幕可用宽度内，保证用户总能把窗口缩回屏幕。
  * `monitorLogicalWidth` 为 null 时原样返回（非 Tauri 回退）。

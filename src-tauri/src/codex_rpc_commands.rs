@@ -438,7 +438,7 @@ pub(crate) async fn execute_codex_rpc(
     let dispatch_started = Instant::now();
     let trimmed_prompt = params.prompt.trim();
     if trimmed_prompt.is_empty() {
-        return Err("Codex RPC 执行需要非空提示词".to_string());
+        return Err("Codex 执行需要非空提示词".to_string());
     }
     if app.state::<CodexRpcSessionStore>().closing.load(Ordering::Acquire) {
         return Err("Codex 执行环境正在关闭".to_string());
@@ -1015,6 +1015,25 @@ pub(crate) async fn shutdown_codex_rpc(
         .shutdown()
         .await
         .map_err(|e| format!("shutdown failed: {e}"))
+}
+
+/// Independent read-only connection, so usage reads never wait on or interrupt an active turn.
+#[tauri::command]
+pub(crate) async fn read_codex_account_rate_limits() -> Result<serde_json::Value, String> {
+    let binary = tokio::task::spawn_blocking(find_codex_binary)
+        .await.map_err(|_| "Codex discovery failed".to_string())?
+        .map_err(|_| "Codex is not installed".to_string())?;
+    let mut session = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        CodexRpcSession::bootstrap(&binary, None, None),
+    ).await.map_err(|_| "Codex usage connection timed out".to_string())?
+        .map_err(|_| "Codex usage connection unavailable".to_string())?;
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(15), session.read_account_rate_limits(),
+    ).await.map_err(|_| "Codex usage request timed out".to_string())
+        .and_then(|value| value.map_err(|_| "Account quota unavailable for this Codex profile".to_string()));
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), session.shutdown()).await;
+    result
 }
 
 /// List MCP server statuses for an active session.

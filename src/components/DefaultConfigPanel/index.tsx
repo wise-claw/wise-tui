@@ -15,9 +15,6 @@ import {
   SESSION_DISPLAY_LANGUAGE_LABELS,
   type SessionDisplayLanguage,
 } from "../../constants/sessionDisplayLanguage";
-import { MONITOR_PANEL_VISIBLE_ROWS_OPTIONS } from "../../constants/monitorPanelLayout";
-import { REQUIREMENTS_PANEL_VISIBLE_ROWS_OPTIONS } from "../../constants/requirementsPanelLayout";
-import { WORKSPACE_LIST_VISIBLE_ROWS_OPTIONS, formatWorkspaceListVisibleRowsLabel } from "../../constants/workspaceListLayout";
 import { WORKSPACE_SIDEBAR_ROW_PREVIEW_LIMIT_OPTIONS } from "../../constants/workspaceSidebarLayout";
 import { LEFT_SIDEBAR_HUB_QUICK_ENTRY_LABELS } from "../../constants/leftSidebarHubQuickEntries";
 import type { LeftSidebarHubQuickEntryId } from "../../constants/leftSidebarHubQuickEntries";
@@ -173,8 +170,6 @@ export function DefaultConfigPanel() {
       { label: "OpenCode", value: "opencode", checked: topbarChrome.showOpencodeProxyTopbar },
       { label: "FCC 流量", value: "fcc-traffic", checked: topbarChrome.showFccTrafficTopbar },
       { label: "LLM 代理", value: "llm-proxy", checked: topbarChrome.showLlmProxyTopbar },
-      { label: "全链路", value: "data-link", checked: topbarChrome.showSessionDataLinkTopbar },
-      { label: "神经网", value: "feedback-loop", checked: topbarChrome.showSessionFeedbackLoopTopbar },
     ],
     [topbarChrome],
   );
@@ -813,7 +808,7 @@ export function DefaultConfigPanel() {
         <>
           <DefaultConfigRow
             title="工作区树"
-            detail="展开后显示会话与运行项；栏位会同步左栏分区顺序，也可直接拖拽分区标题重排"
+            detail="展开后显示会话与运行项；顶部边界可调高，分区标题可拖拽排序"
             control={
               <div className="app-default-config-row__control--monitor">
                 <div className="app-default-config-monitor-panel__field">
@@ -850,34 +845,13 @@ export function DefaultConfigPanel() {
                     }}
                   />
                 </div>
-                <div className="app-default-config-monitor-panel__field app-default-config-monitor-panel__field--rows">
-                  <span className="app-default-config-monitor-panel__field-label">行数</span>
-                  <Select
-                    size="small"
-                    className="app-default-config-monitor-panel__rows-select"
-                    aria-label="工作区树可见行数"
-                    disabled={
-                      leftSidebarWorkspaceList.loading ||
-                      leftSidebarWorkspaceList.saving ||
-                      !leftSidebarWorkspaceList.visible
-                    }
-                    value={leftSidebarWorkspaceList.visibleRows}
-                    options={WORKSPACE_LIST_VISIBLE_ROWS_OPTIONS.map((rows) => ({
-                      value: rows,
-                      label: formatWorkspaceListVisibleRowsLabel(rows),
-                    }))}
-                    onChange={(value) => {
-                      void leftSidebarWorkspaceList.saveVisibleRows(value);
-                    }}
-                  />
-                </div>
               </div>
             }
           />
 
           <DefaultConfigRow
             title="需求列表"
-            detail="左栏需求模块；超出行数后滚动。新增需求须指定归属仓库"
+            detail="拖动模块顶部边界调整高度；新增需求须指定归属仓库"
             control={
               <div className="app-default-config-row__control--monitor">
                 <div className="app-default-config-monitor-panel__field">
@@ -892,27 +866,6 @@ export function DefaultConfigPanel() {
                     ]}
                     onChange={(value) => {
                       void leftSidebarRequirementsPanel.saveVisible(value === "visible");
-                    }}
-                  />
-                </div>
-                <div className="app-default-config-monitor-panel__field">
-                  <span className="app-default-config-monitor-panel__field-label">行数</span>
-                  <Select
-                    size="small"
-                    className="app-default-config-monitor-panel__rows-select"
-                    aria-label="需求列表可见行数"
-                    disabled={
-                      leftSidebarRequirementsPanel.loading ||
-                      leftSidebarRequirementsPanel.saving ||
-                      !leftSidebarRequirementsPanel.visible
-                    }
-                    value={leftSidebarRequirementsPanel.visibleRows}
-                    options={REQUIREMENTS_PANEL_VISIBLE_ROWS_OPTIONS.map((rows) => ({
-                      value: rows,
-                      label: `${rows}`,
-                    }))}
-                    onChange={(value) => {
-                      void leftSidebarRequirementsPanel.saveVisibleRows(value);
                     }}
                   />
                 </div>
@@ -993,23 +946,6 @@ export function DefaultConfigPanel() {
                     ]}
                     onChange={(value) => {
                       void monitorPanel.savePlacement(value);
-                    }}
-                  />
-                </div>
-                <div className="app-default-config-monitor-panel__field app-default-config-monitor-panel__field--rows">
-                  <span className="app-default-config-monitor-panel__field-label">行数</span>
-                  <Select
-                    size="small"
-                    className="app-default-config-monitor-panel__rows-select"
-                    aria-label="运行面板可见行数"
-                    disabled={monitorPanel.loading || monitorPanel.saving || !monitorPanel.visible}
-                    value={monitorPanel.visibleRows}
-                    options={MONITOR_PANEL_VISIBLE_ROWS_OPTIONS.map((rows) => ({
-                      value: rows,
-                      label: `${rows}`,
-                    }))}
-                    onChange={(value) => {
-                      void monitorPanel.saveVisibleRows(value);
                     }}
                   />
                 </div>

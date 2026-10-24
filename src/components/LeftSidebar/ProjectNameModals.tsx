@@ -2,7 +2,6 @@ import { FolderOpenOutlined } from "@ant-design/icons";
 import { Button, Form, Input, Modal, Typography } from "antd";
 import type { StandaloneRepo, Workspace } from "../../types";
 import type { WorkspaceBootstrapSelection } from "../../constants/workspaceBootstrapAddons";
-import { WorkspaceBootstrapPicker } from "../WorkspaceBootstrapPicker";
 import { repositoryFolderBasename } from "../../utils/repositoryType";
 import "./ProjectNameModals.css";
 
@@ -33,8 +32,6 @@ export function ProjectNameModals({
   createProjectRootPath,
   createSubmitLoading = false,
   onPickCreateProjectRoot,
-  workspaceBootstrapSelection,
-  onWorkspaceBootstrapSelectionChange,
   editProject,
   projectNameInput,
   onProjectNameInputChange,
@@ -49,8 +46,6 @@ export function ProjectNameModals({
   onSubmitPromote,
 }: ProjectNameModalsProps) {
   const rootPathLabel = createProjectRootPath.trim() || "未选择";
-  const selection = workspaceBootstrapSelection;
-  const setSelection = onWorkspaceBootstrapSelectionChange;
 
   return (
     <>
@@ -108,11 +103,6 @@ export function ProjectNameModals({
             />
           </Form.Item>
 
-          <WorkspaceBootstrapPicker
-            selection={selection}
-            onChange={setSelection}
-            disabled={createSubmitLoading}
-          />
         </Form>
       </Modal>
 

@@ -23,8 +23,6 @@ import { FccTopbarTrigger } from "./FccTopbarTrigger";
 import { OpencodeGoProxyTopbarTrigger } from "./OpencodeGoProxyTopbarTrigger";
 import { FccTrafficTopbarTrigger } from "./FccTrafficTopbarTrigger";
 import { LlmProxyTopbarTrigger } from "./LlmProxyTopbarTrigger";
-import { SessionDataLinkTopbarTrigger } from "./SessionDataLinkTopbarTrigger";
-import { SessionFeedbackLoopTopbarTrigger } from "./SessionFeedbackLoopTopbarTrigger";
 import { ClaudeChatSessionTopbarOverflow } from "./ClaudeChatSessionTopbarOverflow";
 import { DEFAULT_OPEN_APP_ID } from "../OpenAppMenu/constants";
 import { getOpenAppPreferenceSync, hydrateOpenAppPreference } from "../../services/openAppPreference";
@@ -545,19 +543,6 @@ export const Topbar = memo(function Topbar({
         ) : null}
         {topbarToolsReady && topbarChrome.showLlmProxyTopbar ? (
           <LlmProxyTopbarTrigger repositoryPath={topbarOpenPath} />
-        ) : null}
-        {topbarToolsReady && topbarChrome.showSessionDataLinkTopbar ? (
-          <SessionDataLinkTopbarTrigger
-            mainSession={mainSessionForDataLink}
-            onRequestAiAnalysis={onSessionInsightsAiAnalysis}
-          />
-        ) : null}
-        {topbarToolsReady && topbarChrome.showSessionFeedbackLoopTopbar ? (
-          <SessionFeedbackLoopTopbarTrigger
-            mainSession={mainSessionForDataLink}
-            onDispatchSessionFeedbackLoop={onDispatchSessionFeedbackLoop}
-            getClaudeSessions={getClaudeSessions}
-          />
         ) : null}
         {onSearch && (
           <TopbarBtn

@@ -277,6 +277,7 @@ export function sessionHasVisibleStreamProgress(session: ClaudeSession): boolean
       if (
         m.content.trim() === "Cursor CLI 执行中…" ||
         m.content.trim() === "Cursor Agent 执行中…" ||
+        m.content.trim() === "Cursor 执行中…" ||
         m.content.trim() === "Cursor SDK 执行中…"
       ) {
         return false;

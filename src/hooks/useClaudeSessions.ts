@@ -614,7 +614,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         }
         const stallMessage =
           engine === "cursor"
-            ? "Cursor Agent 长时间无可见输出。请点「结束」后重试，或检查 API Key / agent login 与网络连接。"
+            ? "Cursor 长时间无可见输出。请点「结束」后重试，或检查 API Key / agent login 与网络连接。"
             : engine === "codex" || engine === "codex-rpc"
               ? "Codex 子进程长时间无可见输出。请点「结束」后重试。"
               : "Claude 子进程长时间无可见输出。请点「结束」后重试；若反复出现，可暂时关闭 Cockpit 助手 MCP 或在终端用 stream-json 自检。";
@@ -702,16 +702,16 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     } catch {
       /* no active deepseek ACP session for this tab */
     }
-    // Codex RPC：app-server 子进程在 CodexRpcSessionStore（key 为 tab id）中，
+    // Codex：app-server 子进程在 CodexRpcSessionStore（key 为 tab id）中，
     // 不在 Claude 进程槽位里；先发 `turn/interrupt` 再硬关子进程，确保点「结束」后
-    // turn 不再继续输出。非 Codex RPC 会话（store 无匹配）静默跳过。
+    // turn 不再继续输出。非 Codex 会话（store 无匹配）静默跳过。
     try {
       const { interruptCodexRpc, shutdownCodexRpc } = await import("../services/codexRpc");
       const { promiseWithTimeout } = await import("../utils/promiseWithTimeout");
       await promiseWithTimeout(
         interruptCodexRpc(tabSessionId),
         2000,
-        "中断 Codex RPC 执行",
+        "中断 Codex 执行",
       ).catch(() => undefined);
       await shutdownCodexRpc(tabSessionId).catch(() => undefined);
     } catch {
@@ -1188,7 +1188,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
           afterTimestamp: s.historyClearedAt,
           tailRequestLines: CLAUDE_DISK_JSONL_TAIL_LINES_RELOAD,
         });
-        // 旧版 Codex RPC 逐 token 落盘时，320 行尾窗常丢掉用户回显或从助手中段切入；升级全量。
+        // 旧版 Codex 逐 token 落盘时，320 行尾窗常丢掉用户回显或从助手中段切入；升级全量。
         if (
           shouldUpgradeDiskTailToFullTranscript({
             messages,
@@ -2582,7 +2582,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
           "sonnet",
           companionSessionIdsRef.current,
         );
-        // Wise 自己的 Codex RPC / Cursor 落盘优先并入：它们被原生索引排除或仅有元数据，必须靠这里回侧栏。
+        // Wise 自己的 Codex / Cursor 落盘优先并入：它们被原生索引排除或仅有元数据，必须靠这里回侧栏。
         const wiseCodexMerged = mergeCodexRpcDiskSessions(
           claudeMerged,
           wiseCodexDisk.listingPath || mergePath,
@@ -2858,7 +2858,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         }
         const engine = resolveSessionExecutionEngine(s);
         const canReloadFromDisk = sessionMessagesSafeToDropForDiskReload(s, engine);
-        // tab id 不等于 jsonl 已落盘：Codex RPC 等若尚无 diskTranscriptPartial / claudeSessionId，
+        // tab id 不等于 jsonl 已落盘：Codex 等若尚无 diskTranscriptPartial / claudeSessionId，
         // 清空内存会导致重开空白且无法 hydrate。
         if (!canReloadFromDisk) return s;
         if (s.messages.length === 0) return s;
@@ -3322,7 +3322,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         immediateActivate?: boolean;
         /** 初始模型；提供后跳过异步读取全局档案/仓库默认模型，用于多屏保留窗格模型。 */
         initialModel?: string;
-        /** 标签级执行引擎（如 `@Codex RPC` 新建会话）；覆盖仓库默认。 */
+        /** 标签级执行引擎（如 `@Codex` 新建会话）；覆盖仓库默认。 */
         initialExecutionEngine?: SessionExecutionEngine;
         /** 关联的需求 id（需求模块派发）；会话执行完成且结果表明已处理时用于把需求标记为「待验证」。 */
         requirementId?: string;

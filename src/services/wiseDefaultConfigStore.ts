@@ -6,6 +6,7 @@ import type { ClaudeSession } from "../types";
 import {
   DEFAULT_LEFT_SIDEBAR_HUB_QUICK_ENTRIES,
   normalizeLeftSidebarHubQuickEntries,
+  resolveSavedLeftSidebarHubQuickEntries,
   type LeftSidebarHubQuickEntryId,
 } from "../constants/leftSidebarHubQuickEntries";
 import {
@@ -235,16 +236,19 @@ export interface WiseDefaultConfigV1 {
   showSessionDataLinkTopbar: boolean;
   /** 主会话顶栏反馈神经网图标；默认隐藏。 */
   showSessionFeedbackLoopTopbar: boolean;
-  /** 中栏顶栏远程入口（钉钉 / WebSocket 开关与配置）；默认显示。 */
+  /** 中栏顶栏远程入口（钉钉 / WebSocket 开关与配置）；默认隐藏。 */
   showRemoteEntryTopbar: boolean;
+  /** 区分旧版自动保存的默认开启与用户主动配置。 */
+  remoteEntryTopbarConfigured?: boolean;
   /** 主会话顶栏当前仓库 / 工作区名称；默认不显示。 */
   showTopbarRepositoryName: boolean;
   /** 主会话顶栏「在终端中打开」按钮；默认显示。 */
   showTopbarOpenInTerminal: boolean;
   /** 主会话顶栏「在 Finder 中打开目录」按钮；默认显示。 */
   showTopbarOpenDirectory: boolean;
-  /** 左栏 AI 工作台快捷入口；默认 MCP、技能、自动化。 */
+  /** 左栏 AI 工作台快捷入口；默认隐藏。 */
   leftSidebarHubQuickEntries: LeftSidebarHubQuickEntryId[];
+  leftSidebarHubQuickEntriesConfigured?: boolean;
   /** 运行面板（终端 / 工作流运行态）是否显示；默认显示。控制左栏独立运行面板显隐。 */
   showLeftSidebarMonitorPanel: boolean;
   /** 左栏工作区与仓库树是否显示；默认显示。 */
@@ -368,7 +372,7 @@ const DEFAULT_CONFIG: WiseDefaultConfigV1 = {
   showOpencodeProxyTopbar: false,
   showSessionDataLinkTopbar: true,
   showSessionFeedbackLoopTopbar: true,
-  showRemoteEntryTopbar: true,
+  showRemoteEntryTopbar: false,
   showTopbarRepositoryName: false,
   showTopbarOpenInTerminal: true,
   showTopbarOpenDirectory: true,
@@ -523,9 +527,10 @@ function parseConfigJson(raw: string | null | undefined): WiseDefaultConfigV1 | 
           ? DEFAULT_CONFIG.showSessionFeedbackLoopTopbar
           : normalizeBoolean(parsed.showSessionFeedbackLoopTopbar),
       showRemoteEntryTopbar:
-        parsed.showRemoteEntryTopbar === undefined
-          ? DEFAULT_CONFIG.showRemoteEntryTopbar
-          : normalizeBoolean(parsed.showRemoteEntryTopbar, DEFAULT_CONFIG.showRemoteEntryTopbar),
+        parsed.remoteEntryTopbarConfigured === true
+          ? normalizeBoolean(parsed.showRemoteEntryTopbar, DEFAULT_CONFIG.showRemoteEntryTopbar)
+          : DEFAULT_CONFIG.showRemoteEntryTopbar,
+      remoteEntryTopbarConfigured: parsed.remoteEntryTopbarConfigured === true,
       showTopbarRepositoryName:
         parsed.showTopbarRepositoryName === undefined
           ? true
@@ -544,7 +549,8 @@ function parseConfigJson(raw: string | null | undefined): WiseDefaultConfigV1 | 
               parsed.showTopbarOpenDirectory,
               DEFAULT_CONFIG.showTopbarOpenDirectory,
             ),
-      leftSidebarHubQuickEntries: normalizeLeftSidebarHubQuickEntries(parsed.leftSidebarHubQuickEntries),
+      leftSidebarHubQuickEntries: resolveSavedLeftSidebarHubQuickEntries(parsed.leftSidebarHubQuickEntries, parsed.leftSidebarHubQuickEntriesConfigured === true),
+      leftSidebarHubQuickEntriesConfigured: parsed.leftSidebarHubQuickEntriesConfigured === true,
       showLeftSidebarMonitorPanel:
         parsed.showLeftSidebarMonitorPanel === undefined
           ? DEFAULT_CONFIG.showLeftSidebarMonitorPanel
@@ -1357,11 +1363,13 @@ export async function saveWiseDefaultConfig(
     showSessionFeedbackLoopTopbar:
       patch.showSessionFeedbackLoopTopbar ?? current.showSessionFeedbackLoopTopbar,
     showRemoteEntryTopbar: patch.showRemoteEntryTopbar ?? current.showRemoteEntryTopbar,
+    remoteEntryTopbarConfigured: current.remoteEntryTopbarConfigured,
     showTopbarRepositoryName: patch.showTopbarRepositoryName ?? current.showTopbarRepositoryName,
     showTopbarOpenInTerminal:
       patch.showTopbarOpenInTerminal ?? current.showTopbarOpenInTerminal,
     showTopbarOpenDirectory:
       patch.showTopbarOpenDirectory ?? current.showTopbarOpenDirectory,
+    leftSidebarHubQuickEntriesConfigured: current.leftSidebarHubQuickEntriesConfigured,
     leftSidebarHubQuickEntries:
       patch.leftSidebarHubQuickEntries !== undefined
         ? normalizeLeftSidebarHubQuickEntries(patch.leftSidebarHubQuickEntries)
@@ -1517,6 +1525,7 @@ export async function saveWiseDefaultConfig(
     next.showSessionFeedbackLoopTopbar = normalizeBoolean(patch.showSessionFeedbackLoopTopbar);
   }
   if (patch.showRemoteEntryTopbar !== undefined) {
+    next.remoteEntryTopbarConfigured = true;
     next.showRemoteEntryTopbar = normalizeBoolean(
       patch.showRemoteEntryTopbar,
       DEFAULT_CONFIG.showRemoteEntryTopbar,
@@ -1542,6 +1551,7 @@ export async function saveWiseDefaultConfig(
   }
   if (patch.leftSidebarHubQuickEntries !== undefined) {
     next.leftSidebarHubQuickEntries = normalizeLeftSidebarHubQuickEntries(patch.leftSidebarHubQuickEntries);
+    next.leftSidebarHubQuickEntriesConfigured = true;
   }
   if (patch.showLeftSidebarMonitorPanel !== undefined) {
     next.showLeftSidebarMonitorPanel = normalizeBoolean(patch.showLeftSidebarMonitorPanel);

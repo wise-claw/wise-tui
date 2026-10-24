@@ -742,6 +742,7 @@ pub fn run() {
             codex_rpc_commands::set_codex_rpc_persistent,
             codex_rpc_commands::respond_codex_rpc_approval,
             codex_rpc_commands::list_codex_rpc_mcp_servers,
+            codex_rpc_commands::read_codex_account_rate_limits,
             codex_rpc_commands::call_codex_rpc_mcp_tool,
             codex_rpc_commands::start_codex_rpc_mcp_oauth,
             codex_rpc_commands::respond_codex_rpc_mcp_elicitation,

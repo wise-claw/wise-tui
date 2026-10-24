@@ -173,7 +173,17 @@ function LeftSidebarWorkspaceListSlotInner(props: LeftSidebarWorkspaceListSlotPr
     <>
       {props.showLeftSidebarWorkspaceList ? (
         <ProjectRepositoryList
-          workspaceSessionSummary={<WorkspaceSessionSwitcher sessions={props.sessionsRef.current} activeSessionId={props.activeSessionId ?? null} onSelectSession={props.onSelectSession} />}
+          workspaceSessionSummary={<WorkspaceSessionSwitcher
+            sessions={props.sessionsRef.current}
+            repositorySessions={props.workspaceSessions ?? props.sessionsRef.current}
+            repositoryPath={
+              [...props.repositories, ...props.floatingRepositories].find((repository) => repository.id === props.activeRepositoryId)?.path
+              ?? props.sessionsRef.current.find((session) => session.id === props.activeSessionId || session.claudeSessionId === props.activeSessionId)?.repositoryPath
+              ?? ""
+            }
+            activeSessionId={props.activeSessionId ?? null}
+            onSelectSession={props.onSelectSession}
+          />}
           projects={props.projects}
           repositoriesById={projectRepositoryState.repositoriesById}
           floatingRepositories={props.floatingRepositories}

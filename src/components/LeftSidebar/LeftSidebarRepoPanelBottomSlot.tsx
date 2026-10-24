@@ -1,5 +1,7 @@
-import { memo, Suspense, useCallback, useMemo, type ReactNode } from "react";
+import { memo, Suspense, useCallback, useMemo, useState, type ReactNode } from "react";
 import { Spin } from "antd";
+import { ExpandIcon } from "./SidebarIcons";
+import { HoverHint } from "../shared/HoverHint";
 import { lazy } from "react";
 import type { GitPanelOpenFileOptions } from "../GitPanel/types";
 import type { GitPanelRepositoryEntry } from "../../utils/workspaceRepositoryTreeSelect";
@@ -61,6 +63,29 @@ function LeftSidebarRepoPanelBottomSlotInner({
   repositoryFileTreeSearch,
   onRepositoryFileTreeSearchChange,
 }: LeftSidebarRepoPanelBottomSlotProps) {
+  const [collapsedPanels, setCollapsedPanels] = useState({ git: false, files: false });
+  const collapseToggle = (panel: LeftBottomTab) => {
+    const collapsed = collapsedPanels[panel];
+    const label = panel === "git" ? "Git" : "文件树";
+    return (
+      <HoverHint title={`${collapsed ? "展开" : "收起"}${label}`}>
+      <button
+        type="button"
+        className="app-repository-header-btn app-repo-panel-collapse-btn"
+        aria-label={`${collapsed ? "展开" : "收起"}${label}`}
+        aria-expanded={!collapsed}
+        title={`${collapsed ? "展开" : "收起"}${label}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          setCollapsedPanels((previous) => ({ ...previous, [panel]: !previous[panel] }));
+        }}
+      >
+        <ExpandIcon expanded={!collapsed} />
+      </button>
+      </HoverHint>
+    );
+  };
+
   // 同栏上下分栏时 Git 面板的高度（持久化到 default config store）。
   const { heightPx, setHeightPx, save: saveSplitHeight, loading: splitHeightLoading } =
     useRepoPanelSplitHeightPx();
@@ -123,8 +148,18 @@ function LeftSidebarRepoPanelBottomSlotInner({
     />
   ) : null;
 
-  const leftSidebarGitBottomPane = useMemo(
-    () => (
+  const leftSidebarGitBottomPane = (
+    <div
+      className={`app-repo-panel-collapsible${collapsedPanels.git ? " app-repo-panel-collapsible--collapsed" : ""}`}
+      onClick={(event) => {
+        const target = event.target;
+        if (!(target instanceof Element) || target.closest("button, a, input, [role='tab'], [role='menuitem']")) return;
+        if (target.closest(".git-panel-header, .git-files-explorer-bar")) {
+          setCollapsedPanels((previous) => ({ ...previous, git: !previous.git }));
+        }
+      }}
+    >
+      {collapseToggle("git")}
       <Suspense
         fallback={
           <div className="app-file-editor-loading">
@@ -141,18 +176,21 @@ function LeftSidebarRepoPanelBottomSlotInner({
           lazyMount
         />
       </Suspense>
-    ),
-    [
-      effectiveRepoPanelPath,
-      gitPanelRepositoryEntries,
-      handleOpenExplorerFile,
-      leftTabSwitcherPrefix,
-      repoPanelRepositoryName,
-    ],
+    </div>
   );
 
-  const leftSidebarFilesBottomPane = useMemo(
-    () => (
+  const leftSidebarFilesBottomPane = (
+    <div
+      className={`app-repo-panel-collapsible${collapsedPanels.files ? " app-repo-panel-collapsible--collapsed" : ""}`}
+      onClick={(event) => {
+        const target = event.target;
+        if (!(target instanceof Element) || target.closest("button, a, input, [role='tab'], [role='menuitem']")) return;
+        if (target.closest(".git-panel-header, .git-files-explorer-bar")) {
+          setCollapsedPanels((previous) => ({ ...previous, files: !previous.files }));
+        }
+      }}
+    >
+      {collapseToggle("files")}
       <ActiveRepositoryFilesPanel
         headerPrefix={leftTabSwitcherPrefix ?? undefined}
         activeRepositoryPath={effectiveRepoPanelPath}
@@ -161,23 +199,19 @@ function LeftSidebarRepoPanelBottomSlotInner({
         onSearchChange={onRepositoryFileTreeSearchChange}
         onOpenFile={handleOpenExplorerFile}
       />
-    ),
-    [
-      effectiveRepoPanelPath,
-      handleOpenExplorerFile,
-      leftTabSwitcherPrefix,
-      onRepositoryFileTreeSearchChange,
-      repoPanelRepositoryName,
-      repositoryFileTreeSearch,
-    ],
+    </div>
   );
+
+  const allVisiblePanelsCollapsed =
+    (!repoPanelRenderState.showGitOnLeft || collapsedPanels.git) &&
+    (!repoPanelRenderState.showFilesOnLeft || collapsedPanels.files);
 
   if (!showLeftRepoPanel) {
     return null;
   }
 
   return (
-    <div className="app-left-sidebar-bottom-tabs">
+    <div className={`app-left-sidebar-bottom-tabs${allVisiblePanelsCollapsed ? " app-left-sidebar-bottom-tabs--collapsed" : ""}`}>
       <LeftSidebarBottomTabPanes
         showGit={repoPanelRenderState.showGitOnLeft}
         showFiles={repoPanelRenderState.showFilesOnLeft}

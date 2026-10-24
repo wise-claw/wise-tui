@@ -6,6 +6,7 @@ import type { ClaudeSession, ProjectItem, Repository } from "../types";
 import type { PaneRuntimeOverride } from "../types/paneRuntimeOverride";
 import {
   readMainWindowInnerSize,
+  expandMainWindowOnPaneSwitch,
   restoreMainWindowInnerSnapshot,
   setMainWindowLogicalInnerSize,
   shrinkMainWindowToRemoveHorizontalSlack,
@@ -211,7 +212,7 @@ export function useMainLayoutModes({
     [],
   );
 
-  /** 切换到指定屏数；保持当前窗口宽度不变，仅在窗口内分屏。成功返回 true。 */
+  /** 切换到指定屏数，增加列数时适度扩展窗口。成功返回 true。 */
   const handleChangePaneCount = useCallback(
     async (targetCount: PaneCount): Promise<boolean> => {
       if (paneChangeInFlightRef.current) {
@@ -262,7 +263,7 @@ export function useMainLayoutModes({
         return true;
       }
 
-      // 从单屏进入多屏：先快照窗口尺寸（关闭多屏时用于恢复；切换屏数本身不改窗口宽度）
+      // 从单屏进入多屏：先快照窗口尺寸，关闭多屏时恢复。
       if (currentPaneCount === 1) {
         if (!multiPaneLayoutReady()) {
           message.warning("请先选择工作区或仓库");
@@ -350,7 +351,7 @@ export function useMainLayoutModes({
       extraPanesLatestRef.current = nextExtraPanes;
       setExtraPanes(nextExtraPanes);
       setPaneCount(targetCount);
-      // 不调整原生窗口宽度：多屏在当前窗口内分栏，pane 随宽度自动变窄。
+      multiPaneAccumulatedDeltaRef.current += await expandMainWindowOnPaneSwitch(currentPaneCount, targetCount);
       return true;
       } finally {
         window.clearTimeout(timeoutId);

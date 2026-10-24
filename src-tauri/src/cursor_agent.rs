@@ -1087,7 +1087,7 @@ pub(crate) async fn execute_cursor_code(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("无法启动 Cursor Agent CLI: {e}"))?;
+        .map_err(|e| format!("无法启动 Cursor CLI: {e}"))?;
 
     let stdout = child
         .stdout

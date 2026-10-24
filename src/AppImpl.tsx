@@ -3141,7 +3141,6 @@ export default function App() {
 
   const workspaceWelcomeFullscreen =
     !repositoryListLoading &&
-    projects.length === 0 &&
     repositories.length === 0 &&
     viewMode.view.kind === "chat";
 

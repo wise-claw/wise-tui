@@ -4,6 +4,7 @@ import {
   computeMainWindowMinLogicalWidth,
   computeMinLogicalCenterWidthForPaneCount,
   computeMultiPaneTargetWindowWidth,
+  computePaneSwitchWindowWidth,
   computeRestoreMultiPaneLogicalWidth,
   MAIN_LAYOUT_CENTER_MIN_WIDTH_WHILE_RESIZE_PX,
   MAIN_LAYOUT_LEFT_SIDER_WIDTH_PX,
@@ -14,6 +15,24 @@ import {
   MAIN_LAYOUT_RIGHT_SIDER_WIDTH_PX,
   previousPaneCountInCycle,
 } from "./mainLayoutWidths";
+
+describe("computePaneSwitchWindowWidth", () => {
+  test("双屏适度增加 280 逻辑像素", () => {
+    expect(computePaneSwitchWindowWidth(1, 2, 1200, 1920)).toBe(1480);
+  });
+  test("同列数及减少列数保持窗口宽度", () => {
+    expect(computePaneSwitchWindowWidth(2, 4, 1480, 1920)).toBe(1480);
+    expect(computePaneSwitchWindowWidth(6, 2, 1480, 1920)).toBe(1480);
+  });
+  test("跨档增加按新增列数扩展", () => {
+    expect(computePaneSwitchWindowWidth(1, 6, 1000, 2560)).toBe(1560);
+    expect(computePaneSwitchWindowWidth(6, 8, 1560, 2560)).toBe(1840);
+  });
+  test("扩展受屏幕限制且不缩小已有窗口", () => {
+    expect(computePaneSwitchWindowWidth(1, 2, 1200, 1440)).toBe(1424);
+    expect(computePaneSwitchWindowWidth(1, 2, 1500, 1440)).toBe(1500);
+  });
+});
 
 describe("previousPaneCountInCycle", () => {
   test("多屏单屏关闭收敛到上一档", () => {

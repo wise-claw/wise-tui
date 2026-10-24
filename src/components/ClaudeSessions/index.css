@@ -4107,6 +4107,8 @@
   flex-direction: column;
   margin-top: 0;
   padding: 16px 12px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 46%, color-mix(in srgb, var(--ant-color-primary, #1677ff) 3%, transparent), transparent 60%), var(--ant-color-bg-container);
 }
 
 .app-claude-messages-empty {
@@ -4787,11 +4789,12 @@
   box-sizing: border-box;
 }
 
-/* 主会话助手长文 Markdown：段落间距、标题层级、列表呼吸感 */
-.app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose,
+/* 助手回答阅读排版：正文 15px，统一流式与完整消息的字号、行距。 */
+.app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown {
-  line-height: 1.62;
+  font-size: 15px;
+  line-height: 1.75;
   letter-spacing: 0.008em;
   font-weight: 500;
 }
@@ -4812,7 +4815,7 @@
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose h1,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown h1,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown h1 {
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 600;
   margin: 1.15em 0 0.5em;
   padding-bottom: 0.35em;
@@ -4823,7 +4826,7 @@
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose h2,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown h2,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown h2 {
-  font-size: 14px;
+  font-size: 17px;
   font-weight: 600;
   margin: 1.05em 0 0.45em;
   padding-bottom: 0.35em;
@@ -4834,7 +4837,7 @@
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose h3,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown h3,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown h3 {
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 600;
   margin: 0.95em 0 0.4em;
   line-height: 1.4;
@@ -4936,6 +4939,11 @@
   line-height: 1.62;
   font-weight: 500;
   color: var(--ant-color-text);
+}
+
+.app-claude-messages .app-claude-message--assistant .app-message-part--text {
+  font-size: 15px;
+  line-height: 1.75;
 }
 
 /* Codex 式正文只保留常规 / 中粗两档：正文稳定用 500，标题和显式强调用 600。
@@ -10596,6 +10604,34 @@ button.app-message-part-header:disabled:hover {
 }
 
 /* 额外分屏可以独立选择已有会话继续。 */
+.app-claude-pane-repository-dropdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 160px;
+  flex: 0 1 auto;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ant-color-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.app-claude-pane-repository-dropdown:hover {
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-primary);
+}
+.app-claude-pane-repository-dropdown > span:not(.anticon) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-claude-pane-repository-dropdown > .anticon { flex-shrink: 0; }
+.app-claude-pane-repository-dropdown > .anticon:last-child { font-size: 10px; }
+
 .app-claude-pane-session-picker {
   flex: 0 1 220px;
   width: 220px;
@@ -10634,11 +10670,54 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-claude-messages-empty__title {
-  margin: 0 0 18px;
-  color: var(--ant-color-text);
+  margin: 24px 0 0;
+  color: var(--ant-color-text-secondary);
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1.6;
+}
+
+.app-claude-messages-empty__brand {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: 80px;
+  height: 80px;
+  margin-bottom: 26px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-primary, #1677ff) 13%, transparent);
+  border-radius: 24px;
+  background: linear-gradient(145deg, var(--ant-color-bg-container), color-mix(in srgb, var(--ant-color-primary, #1677ff) 4%, var(--ant-color-bg-container)));
+  box-shadow: 0 16px 36px color-mix(in srgb, var(--ant-color-primary, #1677ff) 8%, transparent), inset 0 0 0 5px color-mix(in srgb, var(--ant-color-bg-container) 65%, transparent);
+}
+.app-claude-messages-empty__brand::before,
+.app-claude-messages-empty__brand::after {
+  content: "";
+  position: absolute;
+  inset: -13px;
+  z-index: -1;
+  border: 1px solid color-mix(in srgb, var(--ant-color-primary, #1677ff) 6%, transparent);
+  border-radius: 30px;
+  transform: rotate(-16deg);
+  pointer-events: none;
+}
+.app-claude-messages-empty__brand::after { inset: -7px; transform: rotate(12deg); }
+.app-claude-messages-empty__brand img { width: 54px; height: 54px; object-fit: contain; }
+.app-claude-messages-empty__eyebrow {
+  margin: 0 0 16px;
+  color: var(--ant-color-primary);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 5px;
+  padding-left: 5px;
+}
+.app-claude-messages-empty__heading {
+  margin: 0;
+  color: var(--ant-color-text);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -.8px;
 }
 
 .app-claude-messages-empty__shortcuts {
@@ -10646,7 +10725,8 @@ button.app-message-part-header:disabled:hover {
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 8px 14px;
+  gap: 12px 16px;
+  margin-top: 28px;
   max-width: 100%;
   color: var(--ant-color-text-tertiary);
   font-size: 12px;
@@ -10655,7 +10735,37 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-claude-messages-empty__shortcuts > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
   white-space: nowrap;
+}
+.app-claude-messages-empty__shortcuts kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 23px;
+  padding: 0 7px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 5px;
+  background: var(--ant-color-fill-quaternary);
+  box-shadow: 0 1px 1px color-mix(in srgb, var(--ant-color-text) 3%, transparent);
+  font: inherit;
+  line-height: 1;
+}
+@media (max-height: 700px) {
+  .app-claude-messages-empty__brand { width: 80px; height: 80px; margin-bottom: 20px; border-radius: 24px; }
+  .app-claude-messages-empty__brand img { width: 54px; height: 54px; }
+  .app-claude-messages-empty__eyebrow { margin-bottom: 12px; }
+  .app-claude-messages-empty__title { margin-top: 14px; }
+  .app-claude-messages-empty__shortcuts { margin-top: 22px; gap: 8px 14px; }
+}
+@media (max-height: 520px) {
+  .app-claude-messages-empty__brand { display: none; }
+  .app-claude-messages-empty__eyebrow { margin-bottom: 8px; }
+  .app-claude-messages-empty__heading { font-size: 26px; }
+  .app-claude-messages-empty__shortcuts { margin-top: 14px; }
 }
 
 .app-claude-messages-empty__shortcut-link {

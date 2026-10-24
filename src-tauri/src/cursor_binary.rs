@@ -121,7 +121,7 @@ fn find_cursor_agent_binary_uncached() -> Result<String, String> {
     }
 
     Err(
-        "未找到 Cursor Agent CLI（`agent`）。请安装：curl https://cursor.com/install -fsS | bash，\
+        "未找到 Cursor CLI（`agent`）。请安装：curl https://cursor.com/install -fsS | bash，\
 并确保 `agent` 位于 PATH、~/.local/bin，或设置 WISE_CURSOR_AGENT_BIN。"
             .to_string(),
     )

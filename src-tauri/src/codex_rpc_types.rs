@@ -659,7 +659,7 @@ pub enum ServerNotification {
         review: Value,
         decision_source: Option<String>,
     },
-    /// `turn/tokenUsage/updated` — real token usage for the active turn.
+    /// `thread/tokenUsage/updated` (and legacy `turn/...`) — real token usage.
     ThreadTokenUsageUpdated {
         thread_id: String,
         turn_id: String,
@@ -1293,7 +1293,7 @@ pub fn parse_notification(method: &str, params: Option<Value>) -> ServerNotifica
                 decision_source,
             }
         }
-        "turn/tokenUsage/updated" => {
+        "thread/tokenUsage/updated" | "turn/tokenUsage/updated" => {
             let thread_id = p
                 .get("threadId")
                 .or_else(|| p.get("thread_id"))
@@ -2676,6 +2676,16 @@ mod tests {
                 ..
             } if review_id == "rev_1" && src == "agent" && review["status"] == "approved"
         ));
+
+        for method in ["thread/tokenUsage/updated", "turn/tokenUsage/updated"] {
+            let usage = parse_notification(method, Some(json!({
+                "thread_id": "custom-model-thread", "turn_id": "t2",
+                "token_usage": { "last": { "output_tokens": 42 } },
+            })));
+            assert!(matches!(usage, ServerNotification::ThreadTokenUsageUpdated {
+                thread_id, turn_id, token_usage,
+            } if thread_id == "custom-model-thread" && turn_id == "t2" && token_usage["last"]["output_tokens"] == 42));
+        }
 
         let usage = parse_notification(
             "turn/tokenUsage/updated",

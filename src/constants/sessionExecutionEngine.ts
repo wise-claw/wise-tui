@@ -23,14 +23,14 @@ export const SESSION_EXECUTION_ENGINE_LABELS: Record<
     description: "OpenAI Codex CLI（codex exec）",
   },
   "codex-rpc": {
-    title: "Codex RPC",
-    short: "Codex RPC",
+    title: "Codex",
+    short: "Codex",
     description: "OpenAI Codex App-Server JSON-RPC",
   },
   cursor: {
-    title: "Cursor Agent",
+    title: "Cursor",
     short: "Cursor",
-    description: "Cursor Agent ACP（agent acp）",
+    description: "Cursor ACP（agent acp）",
   },
   deepseek: {
     title: "DeepSeek Harness",
@@ -65,7 +65,7 @@ export const SESSION_EXECUTION_ENGINES = [
   "qoder",
 ] as const satisfies readonly SessionExecutionEngine[];
 
-/** 执行环境对外提供的引擎（Codex CLI 已下线，仅保留 Codex RPC；历史 codex 数据仍可解析）。 */
+/** 执行环境对外提供的引擎（Codex CLI 已下线，仅保留 Codex；历史 codex 数据仍可解析）。 */
 export const SESSION_EXECUTION_ENGINES_OFFERED = [
   "claude",
   "codex-rpc",

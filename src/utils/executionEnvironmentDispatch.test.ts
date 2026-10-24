@@ -34,6 +34,14 @@ describe("parseExecutionEnvironmentDispatch", () => {
     ).toBe("/oh-my-claudecode:autopilot 你好");
   });
 
+  test("new and historical names route to the same engines without leaving alias text", () => {
+    for (const [name, engine] of [["Codex", "codex-rpc"], ["Codex RPC", "codex-rpc"], ["Cursor", "cursor"], ["Cursor Agent", "cursor"]]) {
+      const plan = parseExecutionEnvironmentDispatch(`@${name} 修复问题`);
+      expect(plan?.executionEngine).toBe(engine);
+      expect(plan?.cleanedPrompt).toBe("修复问题");
+    }
+  });
+
   test("parses @Cursor Agent mention", () => {
     const plan = parseExecutionEnvironmentDispatch("@Cursor Agent 你好");
     expect(plan?.executionEngine).toBe("cursor");

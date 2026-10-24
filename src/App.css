@@ -346,6 +346,21 @@ body {
   z-index: 2;
 }
 
+/* 浅灰细线仅用于分隔左右面板。 */
+.app-main-layout.ant-layout > .app-main-layout-resize-handle::after {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--ant-color-text, #202329) 16%, var(--ant-color-bg-container, #fff)),
+    color-mix(in srgb, var(--ant-color-text, #202329) 16%, var(--ant-color-bg-container, #fff))
+  );
+  background-size: 1px 100%;
+  opacity: 1;
+}
+
+.app-main-layout.ant-layout > .app-main-layout-resize-handle:hover::after,
+.app-main-layout.ant-layout > .app-main-layout-resize-handle--dragging::after {
+  background-image: linear-gradient(var(--ant-color-primary), var(--ant-color-primary));
+}
+
 .app-main-layout.ant-layout > .app-left-sidebar.ant-layout-sider:not(.app-left-sidebar--parked) {
   /* 左栏展开/收起动画已移除：直接 width/min-width/max-width/flex/flex-basis 切换。
    * 保留 `!important` 以覆盖 antd Sider 内联样式。 */
@@ -4766,4 +4781,49 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
 .app-left-sidebar-monitor-panel .app-monitor-panel__session-tasks-empty-hint {
   font-size: var(--app-sidebar-list-secondary-size);
   line-height: var(--app-sidebar-list-secondary-line-height);
+}
+
+/* 会话工作台：空会话和已有消息共用外壳，避免打开会话时画布与输入区跳变。 */
+.app-main-layout.ant-layout:has(.app-claude-chat) {
+  --app-home-rail-bg: color-mix(in srgb, var(--ant-color-primary, #1677ff) 1.5%, var(--ant-color-bg-layout));
+  background: var(--app-home-rail-bg);
+}
+.app-main-layout.ant-layout:has(.app-claude-chat)::before {
+  background: var(--app-home-rail-bg);
+}
+.app-main-layout:has(.app-claude-chat) > .app-left-sidebar.ant-layout-sider {
+  background: var(--app-home-rail-bg) !important;
+  box-shadow: none !important;
+}
+.app-main-layout:has(.app-claude-chat):not(.app-main-layout--author) > .app-workspace-main {
+  margin: 8px 8px 10px 6px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--ant-color-bg-container);
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--ant-color-text) 4%, transparent);
+}
+.app-claude-chat .app-claude-chat-bottom {
+  padding: 10px 16px 16px;
+  box-shadow: 0 -1px 0 color-mix(in srgb, var(--ant-color-border-secondary) 65%, transparent);
+}
+.app-claude-chat .app-claude-input-area {
+  padding: 4px 0 0;
+}
+.app-claude-chat .app-claude-semi-chat-input-wrap {
+  --app-semi-ai-chat-editor-min-lines: 2;
+}
+.app-claude-chat .app-claude-messages-empty {
+  max-width: 760px;
+  align-self: center;
+  padding: 24px 12px;
+}
+@media (max-width: 760px), (max-height: 620px) {
+  .app-main-layout:has(.app-claude-chat):not(.app-main-layout--author) > .app-workspace-main {
+    margin: 4px;
+    border-radius: 12px;
+  }
+  .app-claude-chat .app-claude-chat-bottom { padding: 6px 10px 10px; }
+  .app-claude-chat .app-claude-semi-chat-input-wrap { --app-semi-ai-chat-editor-min-lines: 1; }
+  .app-claude-chat .app-claude-messages-empty { padding: 12px; }
 }

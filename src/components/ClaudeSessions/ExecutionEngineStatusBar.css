@@ -1,0 +1,16 @@
+.app-engine-status {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: 4px 14px;
+  min-height: 24px;
+  padding: 6px 8px 0;
+  color: var(--ant-color-text-tertiary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.app-engine-status b { color: var(--ant-color-text-secondary); font-weight: 500; }
+@media (max-width: 620px) { .app-engine-status { gap: 4px 9px; font-size: 10px; } }

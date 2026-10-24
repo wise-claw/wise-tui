@@ -1,5 +1,6 @@
 import {
   EXECUTION_ENVIRONMENT_ENGINE_MENTION_NAMES,
+  EXECUTION_ENVIRONMENT_LEGACY_MENTION_ENGINES,
   EXECUTION_ENVIRONMENT_MENTION_NAME,
 } from "../constants/executionEnvironmentDispatch";
 import type { DefaultInstructionResolveContext } from "./resolveComposerDefaultInstructionOutbound";
@@ -42,6 +43,7 @@ function plainStartsWithInstruction(plain: string, instruction: string): boolean
 
 const KNOWN_MULTI_TOKEN_AT_MENTION_NAMES = [
   ...Object.values(EXECUTION_ENVIRONMENT_ENGINE_MENTION_NAMES),
+  ...Object.keys(EXECUTION_ENVIRONMENT_LEGACY_MENTION_ENGINES),
   EXECUTION_ENVIRONMENT_MENTION_NAME,
 ].sort((left, right) => right.length - left.length);
 

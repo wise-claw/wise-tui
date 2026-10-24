@@ -445,7 +445,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       appendSystemMessageBySessionId(
         prev,
         tabSessionId,
-        `Codex RPC 执行中（${resumeLabel}，模型：${codexModelLabel}，推理：${effortLabel}）…`,
+        `Codex 执行中（${resumeLabel}，模型：${codexModelLabel}，推理：${effortLabel}）…`,
       ),
     );
     try {
@@ -735,7 +735,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     streamingTargetIdRef.current = tabSessionId;
     scheduleStreamStallTimer(tabSessionId);
     commitSessions((prev) =>
-      appendSystemMessageBySessionId(prev, tabSessionId, "Cursor Agent 执行中…"),
+      appendSystemMessageBySessionId(prev, tabSessionId, "Cursor 执行中…"),
     );
     let detach: (() => void) | null = null;
     const inv = crypto.randomUUID();

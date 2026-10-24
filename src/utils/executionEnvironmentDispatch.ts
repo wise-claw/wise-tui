@@ -1,5 +1,6 @@
 import {
   EXECUTION_ENVIRONMENT_ENGINE_MENTION_NAMES,
+  EXECUTION_ENVIRONMENT_LEGACY_MENTION_ENGINES,
   EXECUTION_ENVIRONMENT_MENTION_NAME,
   EXECUTION_ENVIRONMENT_REPO_MARKER,
 } from "../constants/executionEnvironmentDispatch";
@@ -42,6 +43,7 @@ const MAX_SESSION_COUNT = 12;
 
 const ALL_ENGINE_MENTION_NAMES = [
   ...Object.values(EXECUTION_ENVIRONMENT_ENGINE_MENTION_NAMES),
+  ...Object.keys(EXECUTION_ENVIRONMENT_LEGACY_MENTION_ENGINES),
   EXECUTION_ENVIRONMENT_MENTION_NAME,
 ] as const;
 
@@ -191,8 +193,11 @@ function resolveMentionAtIndex(
   text: string,
   index: number,
 ): { mentionName: string; engine: SessionExecutionEngine } | null {
-  for (const engine of SESSION_EXECUTION_ENGINES) {
-    const mentionName = EXECUTION_ENVIRONMENT_ENGINE_MENTION_NAMES[engine];
+  const mentions = [
+    ...Object.entries(EXECUTION_ENVIRONMENT_LEGACY_MENTION_ENGINES).map(([mentionName, engine]) => ({ mentionName, engine })),
+    ...SESSION_EXECUTION_ENGINES.map((engine) => ({ mentionName: EXECUTION_ENVIRONMENT_ENGINE_MENTION_NAMES[engine], engine })),
+  ].sort((a, b) => b.mentionName.length - a.mentionName.length);
+  for (const { mentionName, engine } of mentions) {
     for (const prefix of MENTION_PREFIXES) {
       if (text.startsWith(`${prefix}${mentionName}`, index)) {
         return { mentionName, engine };

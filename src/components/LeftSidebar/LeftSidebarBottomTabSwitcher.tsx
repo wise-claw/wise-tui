@@ -17,7 +17,7 @@ export function LeftSidebarBottomTabSwitcherView({
   onChange: (tab: LeftBottomTab) => void;
   hasGitFileChanges: boolean;
 }) {
-  const showGitChangeDot = hasGitFileChanges && activeTab !== "git";
+  const showGitChangeDot = hasGitFileChanges;
   return (
     <div className="app-left-sidebar-repo-panel-tabs" role="tablist" aria-label="仓库面板">
       <button

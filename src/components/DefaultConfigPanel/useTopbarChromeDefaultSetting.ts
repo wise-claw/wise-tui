@@ -12,7 +12,7 @@ export function useTopbarChromeDefaultSetting() {
   const [showOpencodeProxyTopbar, setShowOpencodeProxyTopbar] = useState(false);
   const [showSessionDataLinkTopbar, setShowSessionDataLinkTopbar] = useState(true);
   const [showSessionFeedbackLoopTopbar, setShowSessionFeedbackLoopTopbar] = useState(true);
-  const [showRemoteEntryTopbar, setShowRemoteEntryTopbar] = useState(true);
+  const [showRemoteEntryTopbar, setShowRemoteEntryTopbar] = useState(false);
   const [showTopbarRepositoryName, setShowTopbarRepositoryName] = useState(false);
   const [showTopbarOpenInTerminal, setShowTopbarOpenInTerminal] = useState(true);
   const [showTopbarOpenDirectory, setShowTopbarOpenDirectory] = useState(true);

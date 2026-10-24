@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { App } from "antd";
+import { App, Switch } from "antd";
 import { ComposerRegion } from "../ClaudeChatInput/composer-region";
 import {
   wiseHudSelectSession,
@@ -58,6 +58,7 @@ export interface HudComposerBarProps {
   snapshot: WiseHudSessionSnapshot;
   /** 配置启用时，每次进入 HUD 或切换会话显示两行常驻详情。 */
   persistentDetailsEnabled?: boolean;
+  onPersistentDetailsChange?: (enabled: boolean) => Promise<void>;
   /** 配置在 HUD 重新激活时会重新读取，用该版本号同步显示状态。 */
   detailsPreferenceRevision?: number;
   toasts?: readonly HudCompletionToastView[];
@@ -324,6 +325,7 @@ function HudStopButton() {
 export function HudComposerBar({
   snapshot,
   persistentDetailsEnabled = false,
+  onPersistentDetailsChange,
   detailsPreferenceRevision = 0,
   toasts = [],
   queuedToastCount = 0,
@@ -355,6 +357,7 @@ export function HudComposerBar({
   const suppressEditorFocusRef = useRef(false);
   const suppressEditorFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const running = snapshot.busy;
+  const [savingPersistentDetails, setSavingPersistentDetails] = useState(false);
   /** 配置启用时默认显示完整详情；否则由状态入口按需打开。 */
   const detailsVisible = Boolean(session) && !detailsDismissed && (persistentDetailsEnabled || detailsOpen);
   const detailsRendered = shouldRenderHudSessionDetails(detailsVisible, detailsLeaving);
@@ -655,6 +658,23 @@ export function HudComposerBar({
             <span aria-hidden />
           </div>
           <div className="app-hud-session-details__toolbar">
+            <label className="app-hud-session-details__persistent" onPointerDown={suppressEditorAutofocus}>
+              <Switch
+                size="small"
+                aria-label="常驻会话详情"
+                checked={persistentDetailsEnabled}
+                loading={savingPersistentDetails}
+                disabled={!onPersistentDetailsChange}
+                onChange={(enabled) => {
+                  if (!onPersistentDetailsChange || savingPersistentDetails) return;
+                  setSavingPersistentDetails(true);
+                  void onPersistentDetailsChange(enabled)
+                    .catch(() => message.error("保存常驻设置失败，请重试"))
+                    .finally(() => setSavingPersistentDetails(false));
+                }}
+              />
+              <span>常驻</span>
+            </label>
             <HudSessionPicker
               tabs={snapshot.sessionTabs}
               activeSessionId={snapshot.sessionId}

@@ -18,6 +18,7 @@ describe("leftSidebarSectionOrder", () => {
   });
 
   test("normalize falls back to default", () => {
+    expect(LEFT_SIDEBAR_SECTION_ORDER_DEFAULT).toEqual(["repoPanel", "requirements", "monitor", "workspace"]);
     expect(normalizeLeftSidebarSectionOrder(null)).toEqual([...LEFT_SIDEBAR_SECTION_ORDER_DEFAULT]);
   });
 

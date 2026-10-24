@@ -123,6 +123,7 @@ import {
   refreshCollabSessionRequirements,
   selectCollabComposerAgent,
 } from "../../stores/collabComposerStore";
+import { composerArrowShortcut } from "./composerArrowShortcut";
 import { addToHistory, promptLength, navigatePromptHistory, canNavigateHistoryAtCursor } from "./prompt-history";
 import { Button, Checkbox, message, Popover, Select, Tabs, Tag } from "antd";
 import { buildWorkspaceRepositoryFlatSelectOptions } from "../../utils/workspaceRepositoryTreeSelect";
@@ -1748,6 +1749,14 @@ function ComposerInner({
   const tryPromptHistoryNavigationRef = useRef<(direction: "up" | "down") => boolean>(() => false);
   tryPromptHistoryNavigationRef.current = (direction: "up" | "down"): boolean => {
     if (triggerRef.current.mode) return false;
+    if (direction === "down") {
+      if (!hasComposerPayloadRef.current) return false;
+      clearComposerInputForSpeech();
+      promptHistorySavedRef.current = null;
+      historyIndexRef.current = -1;
+      setHistoryIndex(-1);
+      return true;
+    }
     const surface = plainSurfaceRef.current;
     const plain = (surface?.getPlain() ?? promptToLogicalPlainString(promptRef.current)).replace(
       /\u200B/g,
@@ -1755,7 +1764,6 @@ function ComposerInner({
     );
     const cur = surface?.getCursor() ?? cursorRef.current;
     if (!canNavigateHistoryAtCursor(cur, plain)) return false;
-    if (direction === "down" && historyIndexRef.current === -1) return false;
 
     const attachmentFallback = lastUserMessageAttachmentPaths();
 
@@ -1784,14 +1792,6 @@ function ComposerInner({
           images: (result.savedCurrent.images ?? []).map((img) => ({ ...img })),
         };
       }
-    } else if (result.index === -1 && promptHistorySavedRef.current) {
-      const saved = promptHistorySavedRef.current;
-      promptHistorySavedRef.current = null;
-      restoreComposerSurface(saved.prompt, saved.images, {
-        fallbackPathsFromText: attachmentFallback,
-      });
-      setHistoryIndex(-1);
-      return true;
     }
     restoreComposerSurface(result.prompt, result.images, {
       fallbackPathsFromText: attachmentFallback,
@@ -1868,11 +1868,8 @@ function ComposerInner({
     const shell = shellRef.current;
     if (!shell) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.shiftKey) return;
-      if (e.key === "ArrowUp" && tryPromptHistoryNavigationRef.current("up")) {
-        e.preventDefault();
-        e.stopPropagation();
-      } else if (e.key === "ArrowDown" && tryPromptHistoryNavigationRef.current("down")) {
+      const direction = composerArrowShortcut(e);
+      if (direction && tryPromptHistoryNavigationRef.current(direction)) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -2865,10 +2862,9 @@ function ComposerInner({
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if (e.shiftKey) return;
-      if (e.key === "ArrowUp" && tryPromptHistoryNavigationRef.current("up")) {
-        e.preventDefault();
-      } else if (e.key === "ArrowDown" && tryPromptHistoryNavigationRef.current("down")) {
+      if (e.defaultPrevented) return;
+      const direction = composerArrowShortcut(e.nativeEvent);
+      if (direction && tryPromptHistoryNavigationRef.current(direction)) {
         e.preventDefault();
       }
     },
@@ -4042,7 +4038,7 @@ function ComposerInner({
                         ? "Enter 发送，Tab 立即发送，Shift+Enter 换行，@ 文件，/ 命令"
                       : hudChrome
                       ? "@ 仓库/文件，/ 命令，Enter 发送"
-                      : "@ 仓库/终端/工作流/文件，/ 命令，Enter 发送，Shift+Enter 换行，↑/Esc 恢复上条"
+                      : "@ 仓库/终端/工作流/文件，/ 命令，Enter 发送，Shift+Enter 换行，↑/Esc 恢复上条，↓ 清空输入"
                   }
                   keepSkillAfterSend={false}
                   // 必须挂载 Upload：Semi paste→manualUpload 依赖 uploadRef；纸夹按钮 CSS 隐藏，改走我们的 +

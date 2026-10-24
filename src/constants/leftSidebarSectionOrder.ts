@@ -9,10 +9,10 @@ export const LEFT_SIDEBAR_SECTION_IDS = [
 export type LeftSidebarSectionId = (typeof LEFT_SIDEBAR_SECTION_IDS)[number];
 
 export const LEFT_SIDEBAR_SECTION_ORDER_DEFAULT: LeftSidebarSectionId[] = [
-  "workspace",
-  "requirements",
   "repoPanel",
+  "requirements",
   "monitor",
+  "workspace",
 ];
 
 /** 兼容旧「工作区置底」：需求 / Git 在上，工作区贴底。 */

@@ -138,7 +138,7 @@ describe("assistant engine binding presentation", () => {
   test("uses distinct custom IDs and exposes Codex RPC for template binding", () => {
     const anotherCustom = { ...detectedCustom, id: "custom:backup", name: "Backup wrapper" };
     const options = buildAssistantEngineOptions([availableCodex, detectedCustom, anotherCustom]);
-    expect(options.find((option) => option.value === "codex-rpc")?.label).toContain("Codex RPC · 命令已探测");
+    expect(options.find((option) => option.value === "codex-rpc")?.label).toContain("Codex · 命令已探测");
     expect(options.find((option) => option.value === "codex")?.label).toContain("旧模板兼容");
     expect(options.filter((option) => option.value.startsWith("custom:")).map((option) => option.value)).toEqual([
       "custom:remote",

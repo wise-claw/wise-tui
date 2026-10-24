@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { clearCompletedSessionRecords, getExecutedSessionIds, publishClaudeSessions } from "../../stores/claudeSessionsLiveStore";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ClaudeSession } from "../../types";
-import { groupOpenedSessions, nextRunningSession, sessionSwitchShortcut, WorkspaceSessionSwitcher } from "./WorkspaceSessionSwitcher";
+import { groupOpenedSessions, repositoryShortcutSessions, nextRunningSession, sessionSwitchShortcut, WorkspaceSessionSwitcher } from "./WorkspaceSessionSwitcher";
 
 const session = (id: string, status: ClaudeSession['status'], extra: Partial<ClaudeSession> = {}): ClaudeSession => ({
   id, status, claudeSessionId: `claude-${id}`, repositoryName: 'wise', repositoryPath: '/wise', model: '', messages: [], createdAt: 0, pendingPrompt: '', ...extra,
@@ -44,16 +44,23 @@ describe('opened session switcher', () => {
     publishClaudeSessions([doneA, doneB, c]);
     expect(groupOpenedSessions([doneA, doneB, c], getExecutedSessionIds()).completed.map(s => s.id)).toEqual([a.id]);
   });
-  test('uses separate shortcuts for running and completed sessions and skips unrelated keys', () => {
+  test('uses repository shortcuts and shifted running shortcuts and skips unrelated keys', () => {
     const key = { key: 'ArrowDown', altKey: true, shiftKey: false, ctrlKey: false, metaKey: false, defaultPrevented: false, isComposing: false };
-    expect(sessionSwitchShortcut(key)).toEqual({ group: 'running', direction: 1 });
-    expect(sessionSwitchShortcut({ ...key, shiftKey: true, key: 'ArrowUp' })).toEqual({ group: 'completed', direction: -1 });
+    expect(sessionSwitchShortcut(key)).toEqual({ group: 'repository', direction: 1 });
+    expect(sessionSwitchShortcut({ ...key, shiftKey: true, key: 'ArrowUp' })).toEqual({ group: 'running', direction: -1 });
     const items = [session('done-a', 'completed'), session('done-b', 'idle')];
     expect(nextRunningSession(items, 'claude-done-a', 1)?.id).toBe('done-b');
     expect(nextRunningSession(items, 'done-b', 1)?.id).toBe('done-a');
     for (const override of [{ altKey: false }, { ctrlKey: true }, { metaKey: true }, { defaultPrevented: true }, { isComposing: true }, { key: 'ArrowLeft' }]) {
       expect(sessionSwitchShortcut({ ...key, ...override })).toBeNull();
     }
+  });
+  test('repository cycle includes idle and completed sessions and excludes other repositories', () => {
+    const items = [session('idle', 'idle'), session('done', 'completed'), session('run', 'running'), session('other', 'running', { repositoryPath: '/other' })];
+    const candidates = repositoryShortcutSessions(items, '/wise');
+    expect(candidates.map(item => item.id).sort()).toEqual(['done', 'idle', 'run']);
+    expect(repositoryShortcutSessions(items, '')).toEqual([]);
+    expect(nextRunningSession(candidates, candidates.at(-1)!.id, 1)?.id).toBe(candidates[0].id);
   });
   test('shows accessible counts including zero', () => {
     const html = renderToStaticMarkup(<WorkspaceSessionSwitcher sessions={[session('run', 'running')]} activeSessionId={null} />);

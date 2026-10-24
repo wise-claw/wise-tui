@@ -90,18 +90,10 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
     if (!topbarChrome.showLlmProxyTopbar) {
       items.push({ key: "llmProxy", label: "LLM 代理" });
     }
-    if (!topbarChrome.showSessionDataLinkTopbar) {
-      items.push({
-        key: "sessionDataLink",
-        label: "全链路分析",
-      });
-    }
-    if (!topbarChrome.showSessionFeedbackLoopTopbar) {
-      items.push({
-        key: "sessionFeedbackLoop",
-        label: "反馈神经网",
-      });
-    }
+    items.push(
+      { key: "sessionDataLink", label: "全链路分析" },
+      { key: "sessionFeedbackLoop", label: "反馈神经网" },
+    );
     return items;
   }, [themeEnabled, themeMode, browserToolsEnabled, topbarChrome, mainSessionForDataLink, onChangePaneCount, onToggleTerminal, paneChangeInFlight, paneCount, terminalActive]);
 
@@ -238,7 +230,7 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
           onOpenChange={(open) => handlePanelOpenChange("llmProxy", open)}
         />
       ) : null}
-      {!topbarChrome.showSessionDataLinkTopbar && activePanel === "sessionDataLink" ? (
+      {activePanel === "sessionDataLink" ? (
         <SessionDataLinkTopbarTrigger
           mainSession={mainSessionForDataLink}
           onRequestAiAnalysis={onSessionInsightsAiAnalysis}
@@ -247,8 +239,7 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
           onOpenChange={(open) => handlePanelOpenChange("sessionDataLink", open)}
         />
       ) : null}
-      {!topbarChrome.showSessionFeedbackLoopTopbar ? (
-        <SessionFeedbackLoopTopbarTrigger
+      <SessionFeedbackLoopTopbarTrigger
           mainSession={mainSessionForDataLink}
           onDispatchSessionFeedbackLoop={onDispatchSessionFeedbackLoop}
           getClaudeSessions={getClaudeSessions}
@@ -256,7 +247,6 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
           open={activePanel === "sessionFeedbackLoop"}
           onOpenChange={(open) => handlePanelOpenChange("sessionFeedbackLoop", open)}
         />
-      ) : null}
     </div>
   );
 });

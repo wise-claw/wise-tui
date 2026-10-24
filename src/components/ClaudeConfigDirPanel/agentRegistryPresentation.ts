@@ -114,7 +114,7 @@ export function getAgentKindLabel(kind: DetectedAgent["kind"]): string {
     case "qoder":
       return "Qoder CLI";
     case "cursor":
-      return "Cursor Agent";
+      return "Cursor";
     case "custom":
       return "自定义";
   }
@@ -136,7 +136,7 @@ export function describeAgentRuntime(agent: DetectedAgent): string {
     agent.kind === "claude"
       ? "当前主运行时"
       : agent.kind === "cursor"
-        ? "Cursor Agent CLI"
+        ? "Cursor CLI"
         : "未来运行入口预留";
   return `自动探测 · ${agent.command} · ${runtimeScope} · ${agent.available ? "本机命令就绪" : "等待本机命令就绪"}`;
 }

@@ -112,7 +112,7 @@ describe("wiseDefaultConfigStore", () => {
     expect(config.monitorPanelPlacement).toBe("left");
     expect(config.showWorkspaceQuickActionsPanel).toBe(true);
     expect(config.showWorkspaceTodosPanel).toBe(false);
-    expect(config.showRemoteEntryTopbar).toBe(true);
+    expect(config.showRemoteEntryTopbar).toBe(false);
     expect(config.showTopbarRepositoryName).toBe(false);
     expect(config.fileTreeOpenInNewPane).toBe(false);
     expect(config.sessionAuxReuseInCenterTabs).toBe(false);
@@ -395,8 +395,31 @@ describe("wiseDefaultConfigStore", () => {
     expect(config.showOpencodeProxyTopbar).toBe(false);
     expect(config.showSessionDataLinkTopbar).toBe(true);
     expect(config.showSessionFeedbackLoopTopbar).toBe(true);
-    expect(config.showRemoteEntryTopbar).toBe(true);
+    expect(config.showRemoteEntryTopbar).toBe(false);
     expect(config.showTopbarRepositoryName).toBe(true);
+  });
+
+  test("remote entry migrates legacy enabled defaults to hidden", async () => {
+    getAppSetting.mockImplementation(async (key: string) =>
+      key === WISE_DEFAULT_CONFIG_KEY
+        ? JSON.stringify({ version: 1, connectionKind: "streaming", showRemoteEntryTopbar: true })
+        : null,
+    );
+    expect((await loadWiseDefaultConfig()).showRemoteEntryTopbar).toBe(false);
+  });
+
+  test("remote entry preserves explicit opt-in across unrelated saves", async () => {
+    getAppSetting.mockImplementation(async (key: string) =>
+      key === WISE_DEFAULT_CONFIG_KEY
+        ? JSON.stringify({ version: 1, connectionKind: "streaming", showRemoteEntryTopbar: true, remoteEntryTopbarConfigured: true })
+        : null,
+    );
+    expect((await loadWiseDefaultConfig()).showRemoteEntryTopbar).toBe(true);
+    const saved = await saveWiseDefaultConfig({ showLlmProxyTopbar: false });
+    expect(saved.showRemoteEntryTopbar).toBe(true);
+    expect(saved.remoteEntryTopbarConfigured).toBe(true);
+    const enabled = await saveWiseDefaultConfig({ showRemoteEntryTopbar: true });
+    expect(enabled.remoteEntryTopbarConfigured).toBe(true);
   });
 
   test("save topbar chrome dispatches visibility event", async () => {

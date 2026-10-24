@@ -1,3 +1,4 @@
+import { recordEngineUsage, finalizeEngineUsage } from "../stores/executionEngineMetricsStore";
 import { appendTurnDuration } from "../utils/turnDuration";
 import { recordRequirementExecution } from "./requirementExecutionRecords";
 import { startTransition, type MutableRefObject } from "react";
@@ -455,6 +456,12 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     line: string,
     parsed: unknown,
   ) {
+    const metricType = parsed && typeof parsed === "object" ? (parsed as { type?: string }).type : undefined;
+    if (metricType === "result" || metricType === "assistant" || metricType === "wise_engine_metrics") {
+      const metricSession = sessionsRef.current.find(row => row.id === tid || row.claudeSessionId === tid);
+      if (metricSession) recordEngineUsage(metricSession, resolveSessionExecutionEngine?.(metricSession) ?? metricSession.executionEngine ?? "claude", parsed);
+    }
+    if (metricType === "wise_engine_metrics") return;
     const hidden = shouldDeferClaudeStreamUi();
     const now = Date.now();
 
@@ -894,6 +901,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     if (!shouldApplyClaudeTurnComplete(awaitingThisTurn)) {
       return false;
     }
+    if (session) finalizeEngineUsage(session);
     const streamingResident = sessionUsesStreamingConnection(session);
     const payloadSuccess = resolveSuccessFromCompletePayload(payload);
     const buf = assistantStreamTextByTabRef.current;

@@ -19,6 +19,12 @@ export const EXECUTION_ENVIRONMENT_ENGINE_MENTION_NAMES: Record<SessionExecution
   qoder: SESSION_EXECUTION_ENGINE_LABELS.qoder.title,
 };
 
+/** 旧草稿和历史提示中的名称继续路由到原来的执行引擎。 */
+export const EXECUTION_ENVIRONMENT_LEGACY_MENTION_ENGINES: Record<string, SessionExecutionEngine> = {
+  "Codex RPC": "codex-rpc",
+  "Cursor Agent": "cursor",
+};
+
 /** 左栏「任务派发」历史查询可选天数。 */
 export const EXECUTION_ENVIRONMENT_DISPATCH_HISTORY_DAY_OPTIONS = [1, 3, 5, 7] as const;
 

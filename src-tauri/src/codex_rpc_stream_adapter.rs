@@ -22,8 +22,10 @@ pub struct CodexRpcStreamAdaptState {
     /// `reasoning` / `plan` item ids whose deltas already streamed live.
     /// On `item/completed` these fall back to persist-only to avoid double paint.
     streamed_thinking_ids: HashSet<String>,
-    /// Latest `turn/tokenUsage/updated` for the current turn; summarized on turn end.
+    /// Latest token-usage notification for the current turn; summarized on turn end.
     turn_token_usage: Option<Value>,
+    metric_total_output: Option<u64>,
+    metric_turn_output: u64,
 }
 
 impl CodexRpcStreamAdaptState {
@@ -60,10 +62,32 @@ impl CodexRpcStreamAdaptState {
 
     fn reset_turn_token_usage(&mut self) {
         self.turn_token_usage = None;
+        self.metric_total_output = None;
+        self.metric_turn_output = 0;
     }
 
-    fn record_turn_token_usage(&mut self, usage: Value) {
+    fn record_turn_token_usage(&mut self, usage: Value) -> Option<u64> {
+        let output = |value: &Value| {
+            ["outputTokens", "output_tokens", "completion_tokens"]
+                .iter().find_map(|key| value.get(key).and_then(Value::as_u64))
+        };
+        let total = usage.get("total").or_else(|| usage.get("total_token_usage")).and_then(output);
+        let last = usage.get("last").or_else(|| usage.get("last_token_usage")).and_then(output);
+        let delta = match (self.metric_total_output, total) {
+            (Some(previous), Some(current)) if current >= previous => Some(current - previous),
+            _ => last,
+        };
+        if let Some(delta) = delta {
+            self.metric_turn_output = if total.is_some() {
+                self.metric_turn_output.saturating_add(delta)
+            } else {
+                // 缺少线程累计计数时只接受快照最大值，不能把重复通知当成新 token。
+                self.metric_turn_output.max(delta)
+            };
+        }
+        self.metric_total_output = total;
         self.turn_token_usage = Some(usage);
+        delta.map(|_| self.metric_turn_output)
     }
 
     fn take_turn_token_usage(&mut self) -> Option<Value> {
@@ -700,9 +724,12 @@ fn map_notification_to_stream_lines(
         }
 
         ServerNotification::ThreadTokenUsageUpdated { token_usage, .. } => {
-            // 实时 token 更新不逐条展示（避免刷屏）；轮末由 TurnCompleted 汇总输出。
-            state.record_turn_token_usage(token_usage.clone());
-            CodexRpcAdaptOutput::default()
+            // 线程 total 用于去重并计算后续请求的增量；首次只计 last，避免算入历史回合。
+            if let Some(output) = state.record_turn_token_usage(token_usage.clone()) {
+                CodexRpcAdaptOutput::both(vec![json!({ "type": "wise_engine_metrics", "outputTokens": output }).to_string()])
+            } else {
+                CodexRpcAdaptOutput::default()
+            }
         }
 
         ServerNotification::ModelRerouted {
@@ -2992,6 +3019,37 @@ mod tests {
     }
 
     #[test]
+    fn token_metrics_exclude_history_and_deduplicate_updates() {
+        let mut state = CodexRpcStreamAdaptState::default();
+        let first = json!({ "total": { "outputTokens": 1000 }, "last": { "outputTokens": 10 } });
+        assert_eq!(state.record_turn_token_usage(first.clone()), Some(10));
+        assert_eq!(state.record_turn_token_usage(first), Some(10));
+        assert_eq!(state.record_turn_token_usage(json!({ "total": { "outputTokens": 1020 }, "last": { "outputTokens": 20 } })), Some(30));
+        state.reset_turn_token_usage();
+        assert_eq!(state.record_turn_token_usage(json!({ "total": { "outputTokens": 1025 }, "last": { "outputTokens": 5 } })), Some(5));
+    }
+
+    #[test]
+    fn custom_model_token_metrics_accept_provider_usage_fields() {
+        for key in ["outputTokens", "output_tokens", "completion_tokens"] {
+            let mut state = CodexRpcStreamAdaptState::default();
+            let mut last = serde_json::Map::new();
+            last.insert(key.to_string(), json!(40));
+            let notification = ServerNotification::ThreadTokenUsageUpdated {
+                thread_id: "third-party-model".into(), turn_id: "turn".into(),
+                token_usage: json!({ "last_token_usage": last }),
+            };
+            let adapted = adapt(&notification, &mut state);
+            let metric: Value = serde_json::from_str(&adapted.emit[0]).unwrap();
+            assert_eq!(metric["type"], "wise_engine_metrics");
+            assert_eq!(metric["outputTokens"], 40);
+            let duplicate = adapt(&notification, &mut state);
+            let metric: Value = serde_json::from_str(&duplicate.emit[0]).unwrap();
+            assert_eq!(metric["outputTokens"], 40);
+        }
+    }
+
+    #[test]
     fn token_usage_is_summarized_on_turn_completed() {
         let mut state = CodexRpcStreamAdaptState::default();
         let usage = ServerNotification::ThreadTokenUsageUpdated {
@@ -3007,8 +3065,9 @@ mod tests {
                 "last": { "inputTokens": 20, "outputTokens": 10, "totalTokens": 30 },
             }),
         };
-        // 更新本身不展示（避免刷屏）。
-        assert!(adapt(&usage, &mut state).emit.is_empty());
+        // 用量只走独立元数据，不渲染成正文。
+        let metric = adapt(&usage, &mut state);
+        assert_eq!(serde_json::from_str::<Value>(&metric.emit[0]).unwrap()["outputTokens"], 10);
 
         let completed = ServerNotification::TurnCompleted {
             turn_id: "t1".to_string(),
@@ -3040,7 +3099,8 @@ mod tests {
                 "last": { "inputTokens": 1, "outputTokens": 1, "totalTokens": 2 },
             }),
         };
-        assert!(adapt(&usage, &mut state).emit.is_empty());
+        let metric = adapt(&usage, &mut state);
+        assert_eq!(serde_json::from_str::<Value>(&metric.emit[0]).unwrap()["type"], "wise_engine_metrics");
 
         let failed = ServerNotification::TurnCompleted {
             turn_id: "t1".to_string(),

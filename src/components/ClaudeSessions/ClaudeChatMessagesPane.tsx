@@ -1,4 +1,5 @@
 import { Modal } from "antd";
+import wiseLogoUrl from "../../../app-icon.png";
 import { AppShortcutsPopoverBody } from "../AppShortcutsPopoverBody";
 import {
   memo,
@@ -176,6 +177,15 @@ export const ClaudeChatMessagesPane = memo(function ClaudeChatMessagesPane({
     >
       {session.messages.length === 0 ? (
         <div className="app-claude-messages-empty">
+          {!transcriptHydrating ? (
+            <>
+              <div className="app-claude-messages-empty__brand" aria-hidden="true">
+                <img src={wiseLogoUrl} alt="" width={68} height={68} draggable={false} />
+              </div>
+              <p className="app-claude-messages-empty__eyebrow">思考 · 构建 · 交付</p>
+              <h1 className="app-claude-messages-empty__heading">今天，想构建什么？</h1>
+            </>
+          ) : null}
           <p className={transcriptHydrating ? undefined : "app-claude-messages-empty__title"}>
             {transcriptHydrating
               ? "正在加载对话历史…"
@@ -183,11 +193,11 @@ export const ClaudeChatMessagesPane = memo(function ClaudeChatMessagesPane({
           </p>
           {!transcriptHydrating ? (
             <div className="app-claude-messages-empty__shortcuts" aria-label="常用快捷键">
-              <span title="聚焦会话输入框（Alt+Z）">⌥Z 聚焦输入</span>
-              <span title="切换 HUD 模式（Alt+H）">⌥H HUD</span>
-              <span title="新建会话（Ctrl+N）">⌘N 新会话</span>
-              <span title="切换终端面板（Ctrl+`）">⌃` 终端</span>
-              <span title="搜索文件内容（Ctrl+J）">⌘J 搜索</span>
+              <span title="聚焦会话输入框（Alt+Z）">输入<kbd>⌥Z</kbd></span>
+              <span title="切换 HUD 模式（Alt+H）">HUD 模式<kbd>⌥H</kbd></span>
+              <span title="新建会话（Ctrl+N）">新建<kbd>⌘N</kbd></span>
+              <span title="切换终端面板（Ctrl+`）">终端<kbd>⌃`</kbd></span>
+              <span title="搜索文件内容（Ctrl+J）">搜索<kbd>⌘J</kbd></span>
               <button type="button" className="app-claude-messages-empty__shortcut-link"
                 onClick={() => setShortcutsOpen(true)}>全部快捷键</button>
               <Modal className="app-chat-shortcuts-modal" title="全部快捷键" open={shortcutsOpen} centered footer={null} width={560}

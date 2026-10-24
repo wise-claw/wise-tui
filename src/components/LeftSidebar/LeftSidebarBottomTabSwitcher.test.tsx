@@ -19,11 +19,11 @@ describe("LeftSidebarBottomTabSwitcherView", () => {
     expect(html).toContain("Git，有文件变更");
   });
 
-  test("hides change dot while git tab is selected", () => {
+  test("keeps change dot while git tab is selected", () => {
     const html = renderToStaticMarkup(
       <LeftSidebarBottomTabSwitcherView activeTab="git" onChange={() => undefined} hasGitFileChanges />,
     );
-    expect(html).not.toContain("app-left-sidebar-repo-panel-tab__change-dot");
-    expect(html).toContain('aria-label="Git"');
+    expect(html).toContain("app-left-sidebar-repo-panel-tab__change-dot");
+    expect(html).toContain('aria-label="Git，有文件变更"');
   });
 });

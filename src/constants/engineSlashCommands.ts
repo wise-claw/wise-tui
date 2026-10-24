@@ -54,7 +54,7 @@ export const CODEX_BUILTIN_SLASH_COMMANDS: readonly EngineBuiltinSlashCommand[] 
   { label: "rename", description: "重命名当前会话线程" },
   { label: "reset", description: "完全重置会话状态（比 /clear 更彻底）" },
   { label: "resume", description: "恢复历史会话" },
-  { label: "review", description: "审查工作区改动（Codex RPC 可走 review/start）" },
+  { label: "review", description: "审查工作区改动（Codex 可走 review/start）" },
   { label: "sandbox", description: "切换沙箱模式 read-only/workspace-write/danger-full-access" },
   { label: "side", description: "打开临时侧边会话，不污染主线程" },
   { label: "skills", description: "浏览与使用 Skills" },
@@ -69,7 +69,7 @@ export const CODEX_BUILTIN_SLASH_COMMANDS: readonly EngineBuiltinSlashCommand[] 
 ] as const;
 
 /**
- * Cursor Agent（ACP/TUI）常用斜杠命令。
+ * Cursor（ACP/TUI）常用斜杠命令。
  * ACP 后端不执行多数 TUI 斜杠；Wise 侧对 clear/model 等做本地映射。
  */
 export const CURSOR_BUILTIN_SLASH_COMMANDS: readonly EngineBuiltinSlashCommand[] = [

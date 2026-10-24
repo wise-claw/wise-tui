@@ -215,7 +215,7 @@ export function createSessionActionHandlers(deps: SessionActionHandlersDeps) {
     }
     if (executionEngine === "gemini") {
       const engineTitle = SESSION_EXECUTION_ENGINE_LABELS[executionEngine].title;
-      const geminiNotice = `[系统] ${engineTitle} 主会话派发即将支持，请暂时切换 Claude Code、Codex CLI、OpenCode、Qoder CLI 或 Cursor Agent。`;
+      const geminiNotice = `[系统] ${engineTitle} 主会话派发即将支持，请暂时切换 Claude Code、Codex、OpenCode、Qoder CLI 或 Cursor。`;
       commitSessions((prev) => {
         // task 留队列后，外部 flush 可能重派命中同一 gemini 终态分支：去重避免重复追加系统提示。
         const target = prev.find((s) => s.id === tabSessionId);

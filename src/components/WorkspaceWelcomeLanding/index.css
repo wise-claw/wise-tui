@@ -1,556 +1,134 @@
-/* ==========================================================================
-   Wise Welcome Landing Page - Compact & Theme-Harmonized Redesign
-   ========================================================================== */
-
 .app-workspace-welcome-fullscreen {
   position: fixed;
   inset: 0;
   z-index: 120;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: stretch;
-  overflow: auto;
-  background: var(--ant-color-bg-layout);
-}
-
-.app-workspace-welcome-fullscreen .app-workspace-welcome-landing {
-  flex: 1 1 auto;
-  min-height: 100%;
+  overflow: hidden;
+  background: var(--ant-color-bg-layout, #f7f9fc);
 }
 
 .app-workspace-welcome-landing {
+  --welcome-text: var(--ant-color-text, #202329);
+  --welcome-muted: var(--ant-color-text-secondary, #727984);
   position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center; /* Perfect vertical centering */
-  min-height: 100vh;
-  padding: 24px;
-  box-sizing: border-box;
+  isolation: isolate;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  row-gap: 24px;
+  height: 100dvh;
+  min-height: 0;
   overflow: hidden;
+  padding: 42px 48px 24px;
+  box-sizing: border-box;
+  color: var(--welcome-text);
+  background: var(--ant-color-bg-layout, #f7f9fc);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 
-/* ==========================================================================
-   Sophisticated Soft Backdrop Glows
-   ========================================================================== */
+.app-workspace-welcome-landing *,
+.app-workspace-welcome-landing *::before,
+.app-workspace-welcome-landing *::after { box-sizing: border-box; }
 
 .app-workspace-welcome-landing__backdrop {
   position: absolute;
   inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-  background: radial-gradient(
-    circle at 50% 50%, 
-    color-mix(in srgb, var(--ant-color-primary-bg) 15%, var(--ant-color-bg-layout)), 
-    var(--ant-color-bg-layout) 75%
-  );
-}
-
-.app-workspace-welcome-landing__glow {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(80px);
-  opacity: 0.25; /* Soft, non-distracting opacity */
-}
-
-.app-workspace-welcome-landing__glow--a {
-  width: min(52vw, 500px);
-  height: min(52vw, 500px);
-  top: -10%;
-  left: -6%;
-  background: radial-gradient(circle, color-mix(in srgb, #7f00ff 45%, transparent) 0%, transparent 70%);
-  animation: aurora-drift-a 25s ease-in-out infinite alternate;
-  opacity: 0.35; /* Make the top-left purple glow more vivid as requested */
-}
-
-.app-workspace-welcome-landing__glow--b {
-  width: min(40vw, 380px);
-  height: min(40vw, 380px);
-  right: -5%;
-  bottom: -5%;
-  background: radial-gradient(circle, color-mix(in srgb, var(--ant-color-primary) 20%, transparent) 0%, transparent 70%);
-  animation: aurora-drift-b 30s ease-in-out infinite alternate;
-}
-
-@keyframes aurora-drift-a {
-  0% { transform: translate(0, 0) scale(1) rotate(0deg); }
-  50% { transform: translate(5%, 5%) scale(1.05) rotate(60deg); }
-  100% { transform: translate(-3%, -3%) scale(0.95) rotate(120deg); }
-}
-
-@keyframes aurora-drift-b {
-  0% { transform: translate(0, 0) scale(1) rotate(0deg); }
-  50% { transform: translate(-5%, 5%) scale(1.08) rotate(-90deg); }
-  100% { transform: translate(3%, -3%) scale(0.95) rotate(-180deg); }
-}
-
-.app-workspace-welcome-landing__grid {
-  position: absolute;
-  inset: 0;
-  opacity: 0.12; /* Subtle technical grid */
-  background-image:
-    linear-gradient(color-mix(in srgb, var(--ant-color-primary) 20%, transparent) 1px, transparent 1px),
-    linear-gradient(90deg, color-mix(in srgb, var(--ant-color-primary) 20%, transparent) 1px, transparent 1px);
-  background-size: 32px 32px;
-  mask-image: radial-gradient(ellipse 80% 70% at 50% 50%, #000 20%, transparent 80%);
-  animation: grid-pulse 10s ease-in-out infinite alternate;
-}
-
-@keyframes grid-pulse {
-  0% { opacity: 0.08; }
-  100% { opacity: 0.16; }
-}
-
-.app-workspace-welcome-landing__drag {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 52px;
-  z-index: 2;
-}
-
-/* ==========================================================================
-   Centered Compact Shell Container
-   ========================================================================== */
-
-.app-workspace-welcome-landing__shell {
-  position: relative;
-  z-index: 1;
-  width: min(100%, 780px); /* Compacted width for tighter alignment */
-  display: flex;
-  flex-direction: column;
-  align-items: center; /* Center horizontally */
-  justify-content: center; /* Center vertically */
-  gap: 16px; /* Tight gaps between elements */
-  padding: 16px 20px 24px;
-  margin: auto 0; /* Align shell in the exact middle vertically */
-}
-
-.app-workspace-welcome-landing__intro {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 8px; /* Tighter layout gap */
-}
-
-/* Logo holographic wrap (Cohesive with active theme) */
-.app-workspace-welcome-landing__logo-wrap {
-  position: relative;
-  padding: 8px;
-  border-radius: 20px;
-  background: color-mix(in srgb, var(--ant-color-bg-container) 95%, var(--ant-color-primary) 5%);
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 50%, transparent);
-  box-shadow: 
-    0 4px 16px color-mix(in srgb, var(--ant-color-primary) 8%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--ant-color-primary) 10%, transparent);
-  transition: transform 0.4s cubic-bezier(0.165, 0.84, 0.44, 1), box-shadow 0.4s ease;
-}
-
-.app-workspace-welcome-landing__logo-wrap::before {
-  content: '';
-  position: absolute;
-  inset: -1px;
-  border-radius: 21px;
-  background: var(--ant-color-primary);
   z-index: -1;
-  opacity: 0.08;
-  transition: opacity 0.4s ease;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 79% 22%, rgba(99, 136, 255, .13), transparent 56%), radial-gradient(ellipse at 12% 87%, rgba(114, 209, 199, .09), transparent 53%);
 }
-
-.app-workspace-welcome-landing__logo-wrap:hover {
-  transform: translateY(-2px);
-  box-shadow: 
-    0 8px 24px color-mix(in srgb, var(--ant-color-primary) 15%, transparent),
-    0 0 0 1.5px color-mix(in srgb, var(--ant-color-primary) 18%, transparent);
+.app-workspace-welcome-landing__drag { position: absolute; inset: 0 0 auto; height: 34px; }
+.app-workspace-welcome-landing__brand { display: flex; align-items: center; gap: 11px; }
+.app-workspace-welcome-landing__brand img { object-fit: contain; }
+.app-workspace-welcome-landing__brand strong { font-size: 21px; font-weight: 650; letter-spacing: -.6px; }
+.app-workspace-welcome-landing__brand > span { border-left: 1px solid var(--ant-color-border-secondary, #dfe3eb); margin-left: 3px; padding-left: 14px; font-size: 12px; letter-spacing: 2px; color: var(--welcome-muted); }
+.app-workspace-welcome-landing__shell { width: min(100%, 900px); margin: 0 auto; padding: 0; align-self: center; }
+.app-workspace-welcome-landing__hero { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 16px; margin-bottom: 28px; }
+.app-workspace-welcome-landing__eyebrow { margin: 0 0 16px; font-size: 12px; letter-spacing: 3px; color: #7b8cab; }
+.app-workspace-welcome-landing__intro h1 { margin: 0; font-size: clamp(34px, 3.5vw, 44px); line-height: 1.38; font-weight: 650; letter-spacing: -1.5px; }
+.app-workspace-welcome-landing__intro h1 span { color: #4d70d6; }
+.app-workspace-welcome-landing__mission { margin: 16px 0 0; font-size: 14px; line-height: 1.8; color: var(--welcome-muted); }
+.app-workspace-welcome-landing__art { position: relative; width: 300px; justify-self: center; height: 216px; display: grid; place-items: center; }
+.app-workspace-welcome-landing__orbit { position: absolute; width: 250px; height: 132px; border: 1px solid rgba(107, 137, 200, .18); border-radius: 50%; }
+.app-workspace-welcome-landing__orbit--a { transform: rotate(-30deg); }
+.app-workspace-welcome-landing__orbit--b { transform: rotate(48deg); }
+.app-workspace-welcome-landing__orbit--c { width: 205px; height: 166px; transform: rotate(18deg); opacity: .45; }
+.app-workspace-welcome-landing__emblem { width: 108px; height: 108px; display: grid; place-items: center; transform: rotate(-14deg); border: 1px solid rgba(255,255,255,.9); border-radius: 31px; background: linear-gradient(145deg, rgba(255,255,255,.86), rgba(225,233,255,.5)); box-shadow: 0 15px 45px rgba(75,110,209,.15), inset 0 0 0 7px rgba(255,255,255,.35); }
+.app-workspace-welcome-landing__emblem img { width: 78px; height: 78px; object-fit: contain; }
+.app-workspace-welcome-landing__satellite { position: absolute; width: 8px; height: 8px; border-radius: 50%; box-shadow: 0 0 0 5px rgba(95,139,236,.06), 0 0 12px rgba(95,139,236,.25); }
+.app-workspace-welcome-landing__satellite--blue { background: #6a91ef; left: 38px; top: 146px; }
+.app-workspace-welcome-landing__satellite--green { background: #8dcec5; right: 36px; top: 60px; }
+.app-workspace-welcome-landing__art-caption { position: absolute; bottom: 0; font-size: 9px; letter-spacing: 3px; color: #929eb5; }
+.app-workspace-welcome-landing__section-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.app-workspace-welcome-landing__section-heading h2 { margin: 0; font-size: 13px; font-weight: 600; }
+.app-workspace-welcome-landing__section-heading > span { font-size: 11px; color: var(--welcome-muted); letter-spacing: 1px; }
+.app-workspace-welcome-landing__cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.app-workspace-welcome-landing__card { display: flex; flex-direction: column; align-items: stretch; text-align: left; padding: 22px 24px; border: 1px solid var(--ant-color-border-secondary, #e4e7ed); border-radius: 18px; background: color-mix(in srgb, var(--ant-color-bg-container, white) 85%, transparent); color: var(--welcome-text); font: inherit; cursor: pointer; box-shadow: 0 2px 3px rgba(30,50,90,.025), inset 0 0 0 3px rgba(148,163,184,.025); transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease; }
+.app-workspace-welcome-landing__card:hover { transform: translateY(-3px); border-color: #a5b8ed; box-shadow: 0 12px 30px rgba(47,80,150,.1); }
+.app-workspace-welcome-landing__card:focus-visible { outline: 3px solid #92afff; outline-offset: 4px; }
+.app-workspace-welcome-landing__card--primary { color: #fff; border-color: #5a85ed; background: linear-gradient(112deg, #2e5cde, #487fee); box-shadow: 0 8px 22px rgba(52,99,220,.13), inset 0 0 0 2px rgba(255,255,255,.09); }
+.app-workspace-welcome-landing__card-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+.app-workspace-welcome-landing__card-top > .anticon { font-size: 25px; color: #739ca6; }
+.app-workspace-welcome-landing__card--primary .app-workspace-welcome-landing__card-top > .anticon { color: #fff; }
+.app-workspace-welcome-landing__badge { padding: 3px 7px; border: 1px solid currentColor; border-radius: 5px; font-size: 10px; line-height: 1.5; color: var(--welcome-muted); opacity: .7; }
+.app-workspace-welcome-landing__card--primary .app-workspace-welcome-landing__badge { color: #e6edff; border-color: rgba(255,255,255,.24); }
+.app-workspace-welcome-landing__card-title { font-size: 18px; font-weight: 600; letter-spacing: .2px; }
+.app-workspace-welcome-landing__card-desc { margin-top: 12px; color: var(--welcome-muted); font-size: 13px; line-height: 1.9; }
+.app-workspace-welcome-landing__card--primary .app-workspace-welcome-landing__card-desc { color: #d4e1ff; }
+.app-workspace-welcome-landing__card-footer { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--ant-color-border-secondary, #e8ebef); margin-top: 19px; padding-top: 15px; font-size: 12px; }
+.app-workspace-welcome-landing__card--primary .app-workspace-welcome-landing__card-footer { border-color: rgba(255,255,255,.18); color: #e5edff; }
+.app-workspace-welcome-landing__card-footer .anticon { transform: rotate(45deg); }
+.app-workspace-welcome-landing__footnote { margin: 14px 0 20px; font-size: 11px; line-height: 1.8; color: var(--welcome-muted); }
+.app-workspace-welcome-landing__highlights { display: flex; flex-wrap: wrap; gap: 28px; margin: 0; padding: 19px 0 0; border-top: 1px solid var(--ant-color-border-secondary, #e0e5eb); list-style: none; color: var(--welcome-muted); }
+.app-workspace-welcome-landing__highlights li { display: flex; align-items: center; gap: 9px; font-size: 12px; }
+.app-workspace-welcome-landing__highlights .anticon { font-size: 15px; }
+.app-workspace-welcome-landing__footer { display: flex; justify-content: space-between; gap: 16px; color: var(--welcome-muted); font-size: 10px; letter-spacing: 1px; }
+.app-workspace-welcome-landing__footer > span:last-child { letter-spacing: 2px; }
+@media (min-width: 1400px) { .app-workspace-welcome-landing__shell { width: 960px; } }
+@media (max-width: 760px) {
+  .app-workspace-welcome-landing { padding: 38px 26px 22px; }
+  .app-workspace-welcome-landing__shell { padding: 20px 0; }
+  .app-workspace-welcome-landing__art { width: 250px; transform: scale(.8); }
+  .app-workspace-welcome-landing__mission { max-width: 300px; }
+  .app-workspace-welcome-landing__card { padding: 20px; }
 }
-
-.app-workspace-welcome-landing__logo-wrap:hover::before {
-  opacity: 0.2;
+@media (max-width: 560px) {
+  .app-workspace-welcome-landing__art { display: none; }
+  .app-workspace-welcome-landing__hero,
+  .app-workspace-welcome-landing__cards { grid-template-columns: 1fr; }
+  .app-workspace-welcome-landing__hero { margin-bottom: 34px; }
+  .app-workspace-welcome-landing__highlights { gap: 16px; }
+  .app-workspace-welcome-landing__section-heading > span { font-size: 10px; }
+  .app-workspace-welcome-landing__footer { font-size: 9px; }
 }
-
-.app-workspace-welcome-landing__logo {
-  display: block;
-  width: 72px; /* Smaller, compacted logo size */
-  height: 72px;
-  border-radius: 14px;
-  object-fit: cover;
-  user-select: none;
-  -webkit-user-drag: none;
-  animation: logo-breath 4s ease-in-out infinite alternate;
+@media (max-height: 780px) {
+  .app-workspace-welcome-landing { padding-top: 36px; padding-bottom: 16px; }
+  .app-workspace-welcome-landing__shell { padding: 16px 0; }
+  .app-workspace-welcome-landing__hero { margin-bottom: 22px; }
+  .app-workspace-welcome-landing__art { height: 196px; }
+  .app-workspace-welcome-landing__eyebrow { margin-bottom: 12px; }
+  .app-workspace-welcome-landing__mission { margin-top: 12px; }
+  .app-workspace-welcome-landing__card { padding: 20px; }
+  .app-workspace-welcome-landing__footnote { margin: 12px 0 16px; }
+  .app-workspace-welcome-landing__highlights { padding-top: 14px; }
 }
-
-@keyframes logo-breath {
-  0% { transform: scale(1); filter: drop-shadow(0 2px 4px color-mix(in srgb, var(--ant-color-primary) 10%, transparent)); }
-  100% { transform: scale(1.02); filter: drop-shadow(0 4px 8px color-mix(in srgb, var(--ant-color-primary) 20%, transparent)); }
+@media (max-height: 620px) {
+  .app-workspace-welcome-landing__art { display: none; }
+  .app-workspace-welcome-landing__intro h1 { font-size: 30px; line-height: 1.2; }
+  .app-workspace-welcome-landing__hero { margin-bottom: 16px; }
+  .app-workspace-welcome-landing__eyebrow { margin-bottom: 8px; }
+  .app-workspace-welcome-landing__card { padding: 16px; }
+  .app-workspace-welcome-landing__card-top { margin-bottom: 10px; }
+  .app-workspace-welcome-landing__card-desc { margin-top: 8px; line-height: 1.6; }
+  .app-workspace-welcome-landing__card-footer { margin-top: 12px; padding-top: 10px; }
+  .app-workspace-welcome-landing__footnote { margin: 10px 0; }
+  .app-workspace-welcome-landing { grid-template-rows: auto minmax(0, 1fr); row-gap: 12px; }
+  .app-workspace-welcome-landing__hero { grid-template-columns: 1fr; }
+  .app-workspace-welcome-landing__footer { display: none; }
 }
-
-/* Liquid Glassmorphism 2.0 Text Styling */
-.app-workspace-welcome-landing__title {
-  margin: 4px 0 0;
-  font-size: 30px; /* Highly prominent title */
-  font-weight: 850;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
-  background: linear-gradient(
-    135deg,
-    #6d6cff 0%,   /* Electric Royal Purple (More purple on the left!) */
-    #8b5cf6 25%,  /* Vivid Purple/Violet */
-    #7b29ff 40%,  /* Deep Indigo Blue */
-    #d946ef 60%,  /* Luminous Fuchsia */
-    #ff007f 100%  /* Vivid Magenta */
-  );
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 2px 10px color-mix(in srgb, var(--ant-color-primary) 22%, transparent));
+@media (max-width: 560px) and (max-height: 780px) {
+  .app-workspace-welcome-landing__card { padding: 14px 18px; }
+  .app-workspace-welcome-landing__card-top { margin-bottom: 8px; }
+  .app-workspace-welcome-landing__card-desc br { display: none; }
+  .app-workspace-welcome-landing__card-footer { margin-top: 10px; padding-top: 10px; }
+  .app-workspace-welcome-landing__highlights { gap: 12px; }
 }
-
-/* Soft Tagline Badge */
-.app-workspace-welcome-landing__tagline {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  padding: 3px 10px;
-  border-radius: 12px;
-  color: var(--ant-color-primary);
-  background: color-mix(in srgb, var(--ant-color-primary) 6%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 15%, transparent);
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.app-workspace-welcome-landing__tagline-dot {
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--ant-color-primary);
-  box-shadow: 0 0 6px var(--ant-color-primary);
-  animation: tagline-dot-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
-
-@keyframes tagline-dot-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.4; transform: scale(0.8); }
-}
-
-.app-workspace-welcome-landing__mission {
-  margin: 4px 0 0;
-  max-width: 600px; /* Reduced width for a cleaner, tighter layout block */
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--ant-color-text-secondary);
-}
-
-/* Highlights pills */
-.app-workspace-welcome-landing__highlights {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 8px; /* Tighter gaps between pills */
-  margin: 10px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.app-workspace-welcome-landing__highlight {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px 5px 8px;
-  border-radius: 8px;
-  font-size: 12px;
-  line-height: 1;
-  color: var(--ant-color-text-secondary);
-  background: color-mix(in srgb, var(--ant-color-bg-container) 60%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 30%, transparent);
-  cursor: default;
-  transition: all 0.25s cubic-bezier(0.165, 0.84, 0.44, 1);
-}
-
-.app-workspace-welcome-landing__highlight:hover {
-  color: var(--ant-color-text);
-  background: color-mix(in srgb, var(--ant-color-bg-container) 85%, transparent);
-  border-color: color-mix(in srgb, var(--ant-color-primary) 30%, transparent);
-  transform: translateY(-1px);
-}
-
-.app-workspace-welcome-landing__highlight-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
-  font-size: 10px;
-  color: var(--ant-color-primary);
-  background: color-mix(in srgb, var(--ant-color-primary-bg) 60%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 10%, transparent);
-  transition: all 0.25s ease;
-}
-
-.app-workspace-welcome-landing__highlight:hover .app-workspace-welcome-landing__highlight-icon {
-  color: var(--ant-color-text-light-solid, #fff);
-  background: var(--ant-color-primary);
-  transform: scale(1.05);
-}
-
-.app-workspace-welcome-landing__highlight-label {
-  font-weight: 550;
-}
-
-/* CTA Separator Line */
-.app-workspace-welcome-landing__cta-label {
-  margin: 6px 0 0;
-  text-align: center;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ant-color-text-quaternary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-}
-
-.app-workspace-welcome-landing__cta-label::before,
-.app-workspace-welcome-landing__cta-label::after {
-  content: '';
-  display: block;
-  width: 24px;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ant-color-border-secondary) 40%, transparent));
-}
-
-.app-workspace-welcome-landing__cta-label::after {
-  background: linear-gradient(90deg, color-mix(in srgb, var(--ant-color-border-secondary) 40%, transparent), transparent);
-}
-
-/* ==========================================================================
-   Compact Cards Layout
-   ========================================================================== */
-
-.app-workspace-welcome-landing__cards {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px; /* Tighter gap */
-  margin: 4px 0;
-  width: 100%;
-}
-
-.app-workspace-welcome-landing__card {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 12px; /* Reduced gap */
-  width: 100%;
-  padding: 14px 16px; /* Reduced padding */
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 50%, transparent);
-  border-radius: 12px; /* Smaller border radius */
-  background: color-mix(in srgb, var(--ant-color-bg-container) 65%, transparent);
-  text-align: left;
-  cursor: pointer;
-  overflow: hidden;
-  transition: all 0.3s cubic-bezier(0.165, 0.84, 0.44, 1);
-  box-shadow: 
-    0 2px 8px color-mix(in srgb, var(--ant-color-text) 2%, transparent),
-    0 1px 0 color-mix(in srgb, #ffffff 8%, transparent) inset;
-}
-
-/* Elegant glass sheen */
-.app-workspace-welcome-landing__card::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: -50%;
-  width: 200%;
-  height: 100%;
-  background: linear-gradient(
-    90deg,
-    transparent 35%,
-    color-mix(in srgb, #ffffff 10%, transparent) 50%,
-    transparent 65%
-  );
-  transform: skewX(-20deg);
-  opacity: 0;
-  transition: opacity 0.5s ease, left 0.6s ease;
-}
-
-.app-workspace-welcome-landing__card:hover::after {
-  opacity: 1;
-  left: 120%;
-}
-
-.app-workspace-welcome-landing__card:hover {
-  border-color: color-mix(in srgb, var(--ant-color-primary) 45%, transparent);
-  box-shadow: 
-    0 6px 20px color-mix(in srgb, var(--ant-color-primary) 8%, transparent),
-    0 1px 0 color-mix(in srgb, #ffffff 15%, transparent) inset;
-  transform: translateY(-2px);
-  background: color-mix(in srgb, var(--ant-color-bg-container) 85%, transparent);
-}
-
-.app-workspace-welcome-landing__card--primary {
-  border-color: color-mix(in srgb, var(--ant-color-primary) 35%, transparent);
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--ant-color-primary-bg) 30%, var(--ant-color-bg-container)),
-    color-mix(in srgb, var(--ant-color-primary-bg) 10%, var(--ant-color-bg-container))
-  );
-}
-
-.app-workspace-welcome-landing__card--primary:hover {
-  border-color: var(--ant-color-primary);
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--ant-color-primary-bg) 50%, var(--ant-color-bg-container)),
-    color-mix(in srgb, var(--ant-color-primary-bg) 15%, var(--ant-color-bg-container))
-  );
-}
-
-.app-workspace-welcome-landing__card-icon {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px; /* Smaller icon wrapper */
-  height: 36px;
-  border-radius: 8px;
-  font-size: 16px;
-  color: var(--ant-color-text-light-solid, #fff);
-  background: var(--ant-color-primary);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--ant-color-primary) 20%, transparent);
-  transition: all 0.3s cubic-bezier(0.165, 0.84, 0.44, 1);
-}
-
-.app-workspace-welcome-landing__card-icon--muted {
-  color: var(--ant-color-text-secondary);
-  background: color-mix(in srgb, var(--ant-color-fill-secondary) 80%, transparent);
-  box-shadow: none;
-}
-
-.app-workspace-welcome-landing__card:hover .app-workspace-welcome-landing__card-icon {
-  transform: scale(1.08);
-}
-
-.app-workspace-welcome-landing__card:hover .app-workspace-welcome-landing__card-icon--muted {
-  color: var(--ant-color-text-light-solid, #fff);
-  background: var(--ant-color-primary);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--ant-color-primary) 20%, transparent);
-}
-
-.app-workspace-welcome-landing__card-body {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px; /* Reduced body elements gap */
-}
-
-.app-workspace-welcome-landing__card-title {
-  font-size: 14px; /* Tighter title */
-  font-weight: 700;
-  line-height: 1.35;
-  color: var(--ant-color-text);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.app-workspace-welcome-landing__card-title::after {
-  content: '';
-  display: inline-block;
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: transparent;
-  transition: background 0.3s ease;
-}
-
-.app-workspace-welcome-landing__card:hover .app-workspace-welcome-landing__card-title::after {
-  background: var(--ant-color-primary);
-  box-shadow: 0 0 4px var(--ant-color-primary);
-}
-
-.app-workspace-welcome-landing__card-desc {
-  font-size: 12px; /* Smaller descriptions */
-  line-height: 1.5;
-  color: var(--ant-color-text-secondary);
-}
-
-/* Micro-tags inside cards */
-.app-workspace-welcome-landing__card-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 2px;
-}
-
-.app-workspace-welcome-landing__card-tag {
-  display: inline-block;
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 4px;
-  color: var(--ant-color-text-tertiary);
-  background: color-mix(in srgb, var(--ant-color-fill-secondary) 50%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 20%, transparent);
-  transition: all 0.25s ease;
-}
-
-.app-workspace-welcome-landing__card:hover .app-workspace-welcome-landing__card-tag {
-  color: var(--ant-color-primary);
-  background: color-mix(in srgb, var(--ant-color-primary) 6%, transparent);
-  border-color: color-mix(in srgb, var(--ant-color-primary) 12%, transparent);
-}
-
-.app-workspace-welcome-landing__card-arrow {
-  flex: 0 0 auto;
-  align-self: center;
-  font-size: 12px;
-  color: var(--ant-color-text-quaternary);
-  transition: all 0.3s ease;
-}
-
-.app-workspace-welcome-landing__card:hover .app-workspace-welcome-landing__card-arrow {
-  color: var(--ant-color-primary);
-  transform: translateX(2px);
-}
-
-/* ==========================================================================
-   Footnote
-   ========================================================================== */
-
-.app-workspace-welcome-landing__footnote {
-  margin: 4px 0 0;
-  text-align: center;
-  font-size: 11px; /* Tighter footers */
-  line-height: 1.5;
-  color: var(--ant-color-text-quaternary);
-}
-
-/* ==========================================================================
-   Responsive Adaptations
-   ========================================================================== */
-
-@media (max-width: 640px) {
-  .app-workspace-welcome-landing {
-    padding: 16px;
-  }
-
-  .app-workspace-welcome-landing__shell {
-    padding: 12px 8px 16px;
-    gap: 12px;
-  }
-
-  .app-workspace-welcome-landing__cards {
-    grid-template-columns: 1fr;
-    gap: 12px;
-  }
-}
+@media (prefers-reduced-motion: reduce) { .app-workspace-welcome-landing__card { transition: none; } }

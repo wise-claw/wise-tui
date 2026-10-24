@@ -51,6 +51,9 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
   {
     title: "应用内",
     rows: [
+      { keys: "↑ / ↓", description: "会话输入框中：↑ 在空输入时恢复上一条消息，↓ 清空当前输入；补全菜单打开时优先操作菜单。" },
+      { keys: "⌥↑ / ↓ · Alt+↑ / ↓", description: "按侧栏顺序切换当前仓库的会话。" },
+      { keys: "⌥⇧↑ / ↓ · Alt+Shift+↑ / ↓", description: "切换正在运行的会话。" },
       {
         keys: "⌥⇧K · Alt+Shift+K",
         description: "主窗口内关闭多屏（回到单屏）；与 ⌥K 区分，按住 Shift 时不会切换多屏。",

@@ -108,7 +108,7 @@ export function CursorSdkConfigModal({ open, onClose, onSaved }: CursorSdkConfig
 
   return (
     <Modal
-      title="配置 Cursor Agent"
+      title="配置 Cursor"
       open={open}
       onCancel={onClose}
       destroyOnHidden
@@ -175,7 +175,7 @@ export function CursorSdkConfigModal({ open, onClose, onSaved }: CursorSdkConfig
                 type="secondary"
                 style={{ marginBottom: 0, fontSize: 12, lineHeight: 1.45 }}
               >
-                需已安装 Cursor Agent CLI（
+                需已安装 Cursor CLI（
                 <Typography.Text code>curl https://cursor.com/install -fsS | bash</Typography.Text>
                 ）。可用{" "}
                 <Typography.Text code>WISE_CURSOR_AGENT_BIN</Typography.Text>{" "}
@@ -218,7 +218,7 @@ export function CursorSdkConfigModal({ open, onClose, onSaved }: CursorSdkConfig
           style={{ marginTop: 8, padding: "6px 10px" }}
           title={
             <span style={{ fontSize: 13 }}>
-              {status.available ? "Cursor Agent 已就绪" : "Cursor Agent 待配置"}
+              {status.available ? "Cursor 已就绪" : "Cursor 待配置"}
             </span>
           }
           description={
