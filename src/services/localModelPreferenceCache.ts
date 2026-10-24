@@ -48,6 +48,7 @@ export function createLocalModelPreferenceCache<T extends object>(
   return {
     read,
     load,
+    isLoaded: () => loaded,
     update<K extends keyof T>(field: K, value: T[K]): Promise<void> {
       const before = read()[field];
       if (JSON.stringify(before) === JSON.stringify(value)) return Promise.resolve();

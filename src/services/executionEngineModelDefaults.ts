@@ -69,3 +69,6 @@ export async function saveExecutionEngineDefaultModel(
 ): Promise<void> {
   await defaults.update(engine, normalizeModelId(value) ?? undefined);
 }
+
+/** 热切换可同步使用已加载值，避免把一次 UI 操作拆成多次提交。 */
+export const executionEngineModelDefaultsLoaded = () => defaults.isLoaded();

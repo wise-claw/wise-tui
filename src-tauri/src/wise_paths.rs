@@ -4,9 +4,23 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) fn wise_dir() -> Result<PathBuf, String> {
+    // 独立开发验收实例使用自己的数据库、仓库与 tabs，不污染日常工作区。
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os("WISE_TEST_DATA_DIR") {
+        return isolated_test_data_dir(&path);
+    }
     dirs::home_dir()
         .ok_or_else(|| "Could not resolve home directory".to_string())
         .map(|h| h.join(".wise"))
+}
+
+#[cfg(debug_assertions)]
+fn isolated_test_data_dir(path: &std::ffi::OsStr) -> Result<PathBuf, String> {
+    let path = PathBuf::from(path);
+    if !path.is_absolute() {
+        return Err("WISE_TEST_DATA_DIR must be an absolute path".to_string());
+    }
+    Ok(path)
 }
 
 pub(crate) fn wise_repositories_json() -> Result<PathBuf, String> {
@@ -103,6 +117,8 @@ pub(crate) fn write_file_atomic(path: &Path, contents: &str) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::{atomic_write_tmp_path, wise_tabs_json_for_window, write_file_atomic};
+    #[cfg(debug_assertions)]
+    use super::isolated_test_data_dir;
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -128,6 +144,15 @@ mod tests {
         let path = wise_tabs_json_for_window(Some("main-dock-123")).expect("dock");
         assert!(path.to_string_lossy().contains("tabs"));
         assert!(path.file_name().unwrap().to_string_lossy().starts_with("main-dock-123"));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn test_data_dir_requires_explicit_absolute_path() {
+        assert!(isolated_test_data_dir(std::ffi::OsStr::new("")).is_err());
+        assert!(isolated_test_data_dir(std::ffi::OsStr::new("relative")).is_err());
+        let dir = unique_test_dir("wise-isolated-data");
+        assert_eq!(isolated_test_data_dir(dir.as_os_str()).unwrap(), dir);
     }
 
     #[test]

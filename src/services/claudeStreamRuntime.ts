@@ -1,3 +1,4 @@
+import { applyStreamSessionBatch, type StreamSessionUpdate } from "./streamSessionBatch";
 import { recordEngineUsage, finalizeEngineUsage } from "../stores/executionEngineMetricsStore";
 import { appendTurnDuration } from "../utils/turnDuration";
 import { recordRequirementExecution } from "./requirementExecutionRecords";
@@ -226,8 +227,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
   const pendingOneshotWatchdogTimers = new Map<string, number[]>();
   const DEFERRED_MAX = 256;
 
-  type SessionListUpdater = (prev: ClaudeSession[]) => ClaudeSession[];
-  const pendingStreamSessionUpdaters: SessionListUpdater[] = [];
+  const pendingStreamSessionUpdaters: StreamSessionUpdate[] = [];
   let streamSessionFlushRaf: number | null = null;
   /** content_block_start 与下一 delta 分行到达时，暂存 merge 边界标记。 */
   const pendingMergeOptionsByTabRef = new Map<string, MergeAssistantPartsOptions>();
@@ -272,13 +272,9 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
 
   function applyPendingStreamSessionUpdates(
     prev: ClaudeSession[],
-    updaters: SessionListUpdater[],
+    updaters: StreamSessionUpdate[],
   ): ClaudeSession[] {
-    let next = prev;
-    for (const updater of updaters) {
-      next = updater(next);
-    }
-    return next;
+    return applyStreamSessionBatch(prev, updaters);
   }
 
   function flushPendingStreamSessionUpdates(opts?: { immediate?: boolean }): void {
@@ -318,7 +314,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     });
   }
 
-  function enqueueStreamSessionUpdate(updater: SessionListUpdater): void {
+  function enqueueStreamSessionUpdate(updater: StreamSessionUpdate): void {
     pendingStreamSessionUpdaters.push(updater);
     schedulePendingStreamSessionFlush();
   }
@@ -329,10 +325,10 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     isInit: boolean,
     realSessionId: string | null,
     mergeOptions?: MergeAssistantPartsOptions,
-  ): SessionListUpdater {
-    return (prev) =>
-      prev.map((s) => {
-        if (s.id !== tid && s.claudeSessionId !== tid) return s;
+  ): StreamSessionUpdate {
+    return {
+      tid,
+      apply: (s) => {
         let updated = { ...s };
         if (isInit && realSessionId) {
           sessionIdMapRef.current.set(tid, realSessionId);
@@ -362,7 +358,8 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
           }
         }
         return updated;
-      });
+      },
+    };
   }
   /** 末条 assistant 是否已有可见 text part（用于 result 全文跳过注入判定）。 */
   function lastAssistantHasVisibleTextPart(tid: string): boolean {
@@ -731,9 +728,8 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
       deferredStreamTabIds.add(tid);
     } else if (mustPublishInit) {
       flushPendingStreamSessionUpdatesSync();
-      setSessions(
-        buildStreamSessionUpdater(tid, effectiveParts, isInit, realSessionId, resultMergeOptions),
-      );
+      const update = buildStreamSessionUpdater(tid, effectiveParts, isInit, realSessionId, resultMergeOptions);
+      setSessions((prev) => applyStreamSessionBatch(prev, [update]));
     } else if (hasEffectiveUpdate) {
       enqueueStreamSessionUpdate(
         buildStreamSessionUpdater(tid, effectiveParts, false, null, resultMergeOptions),

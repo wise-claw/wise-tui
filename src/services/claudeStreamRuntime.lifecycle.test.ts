@@ -42,6 +42,63 @@ function harness() {
 }
 
 describe("stream completion lifecycle", () => {
+  test("30 路交错流式一帧提交，完成前刷新不丢其它会话内容", () => {
+    Object.defineProperty(dom.document, "visibilityState", { configurable: true, value: "visible" });
+    const originalRaf = window.requestAnimationFrame;
+    const originalCancel = window.cancelAnimationFrame;
+    let frame: FrameRequestCallback | undefined;
+    window.requestAnimationFrame = ((callback: FrameRequestCallback) => {
+      frame = callback;
+      return 1;
+    }) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = () => { frame = undefined; };
+    const { deps, runtime } = harness();
+    runtime.dispose();
+    deps.sessionsRef.current = Array.from({ length: 30 }, (_, index) => ({
+      ...deps.sessionsRef.current[0]!, id: `tab-${index}`, claudeSessionId: `real-${index}`,
+      executionEngine: "codex", connectionKind: "streaming-resident", messages: [],
+    }));
+    deps.expectedTurnNonceByTabIdRef!.current = new Map(
+      deps.sessionsRef.current.map((s) => [s.id, 1]),
+    );
+    let commits = 0;
+    const bound = createClaudeStreamRuntime({ ...deps,
+      resolveTabIdForClaudeStream: (_sessions, _sid, fallback) => fallback ?? null,
+      resolveTabIdFromCompletePayload: () => "tab-0",
+      setSessions: (update) => { commits++; deps.setSessions(update); },
+    });
+    const send = (index: number, text: string) => bound.handleOutputForSendTab(`tab-${index}`, {
+      type: "stream_event", event: { type: "content_block_delta",
+        delta: { type: "text_delta", text } },
+    });
+    try {
+      for (let token = 0; token < 20; token++) {
+        for (let index = 0; index < 30; index++) send(index, `${index}:${token} `);
+      }
+      expect(commits).toBe(0);
+      const callback = frame;
+      frame = undefined;
+      callback?.(0);
+      expect(commits).toBe(1);
+      for (let index = 0; index < 30; index++) {
+        expect(deps.sessionsRef.current[index]!.messages.at(-1)!.content).toBe(
+          Array.from({ length: 20 }, (_, token) => `${index}:${token} `).join("").trimEnd(),
+        );
+        send(index, "final ");
+      }
+      expect(bound.handleCompleteForSendTab("tab-0", { success: true }, 1)).toBe(true);
+      expect(deps.sessionsRef.current[0]!.status).toBe("idle");
+      for (let index = 1; index < 30; index++) {
+        expect(deps.sessionsRef.current[index]!.status).toBe("running");
+        expect(deps.sessionsRef.current[index]!.messages.at(-1)!.content).toEndWith("final");
+      }
+    } finally {
+      bound.dispose();
+      window.requestAnimationFrame = originalRaf;
+      window.cancelAnimationFrame = originalCancel;
+    }
+  });
+
   test("completed turns append elapsed time exactly once", () => {
     setSystemTime(new Date(50_001));
     const { deps, runtime } = harness();

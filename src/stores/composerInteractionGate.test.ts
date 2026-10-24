@@ -5,6 +5,7 @@ import {
   isComposerTypingActive,
   markComposerFocused,
   markComposerInteraction,
+  markComposerComposing,
   resetComposerInteractionGateForTests,
   scheduleAfterComposerInteractionIdle,
 } from "./composerInteractionGate";
@@ -12,6 +13,27 @@ import {
 describe("composerInteractionGate", () => {
   beforeEach(() => {
     resetComposerInteractionGateForTests();
+  });
+
+  test("中文候选停顿超过按键窗口仍让路，退出候选后恢复", async () => {
+    markComposerComposing(true);
+    await new Promise((resolve) => setTimeout(resolve, 550));
+    expect(isComposerTypingActive()).toBe(true);
+    let ran = false;
+    scheduleAfterComposerInteractionIdle(() => { ran = true; });
+    expect(ran).toBe(false);
+    markComposerComposing(false);
+    expect(isComposerTypingActive()).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(isComposerTypingActive()).toBe(false);
+    expect(ran).toBe(true);
+  });
+
+  test("会话切换清除未结束的候选态", () => {
+    markComposerComposing(true);
+    clearComposerInteraction();
+    expect(isComposerTypingActive()).toBe(false);
+    expect(isComposerInteractionActive()).toBe(false);
   });
 
   test("isComposerInteractionActive is pure and does not throw after expiry", () => {

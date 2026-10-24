@@ -101,3 +101,6 @@ export async function saveExecutionEngineDefaultReasoning(
   loaded = true;
   await setAppSetting(WISE_EXECUTION_ENGINE_REASONING_DEFAULTS_KEY, JSON.stringify(next));
 }
+
+/** 与模型默认值一起判断热切换是否还需要等待持久化加载。 */
+export const executionEngineReasoningDefaultsLoaded = () => loaded;

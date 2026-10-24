@@ -119,15 +119,22 @@ function Host({
   echo,
   echoDelayMs = 0,
   externalModel,
+  sessionId = "model-test-session",
+  repositoryPath = "/repo",
 }: {
   initialModel: string;
   echo: boolean;
   /** 宿主回写 `session.model` 的延迟；>0 模拟主面板里滞后一拍的回写。 */
   echoDelayMs?: number;
   externalModel?: string;
+  sessionId?: string;
+  repositoryPath?: string;
 }) {
   const [session, setSession] = useState<ClaudeSession>(() => makeSession(initialModel));
   const [model, setModel] = useComposerModelSelection(session.id, "codex-rpc", session.model);
+  useEffect(() => {
+    setSession((previous) => previous.id === sessionId && previous.repositoryPath === repositoryPath ? previous : { ...makeSession(initialModel), id: sessionId, repositoryPath });
+  }, [sessionId, initialModel, repositoryPath]);
   useEffect(() => {
     if (!externalModel) return;
     setSession((prev) => (prev.model === externalModel ? prev : { ...prev, model: externalModel }));
@@ -269,6 +276,18 @@ describe("Codex 模型切换一次点击即生效", () => {
     )).toBe(false);
     expect(currentStore.activeCodexProfileId).toBe("flash");
     expect(currentStore.effectiveCodexModel).toBe("deepseek-flash");
+  });
+
+  test("复用选择器切换会话不保留上一会话显式模型，也不重建目录", async () => {
+    await act(async () => { root.render(<Host initialModel="deepseek-flash" echo sessionId="reuse-a" />); await sleep(30); });
+    await clickModel("v4-pro");
+    expect(hostModel()).toBe("deepseek-v4-pro");
+    const trigger = dom.document.querySelector(".app-composer-model-picker__select");
+    const calls = invokeMock.mock.calls.filter(([command]) => command === "codex_list_models").length;
+    await act(async () => { root.render(<Host initialModel="gpt-6-astra" echo sessionId="reuse-b" repositoryPath="/repo-b" />); await sleep(40); });
+    expect(hostModel()).toBe("gpt-6-astra");
+    expect(dom.document.querySelector(".app-composer-model-picker__select")).toBe(trigger);
+    expect(invokeMock.mock.calls.filter(([command]) => command === "codex_list_models").length).toBe(calls);
   });
 
   test("会话模型被外部改动时显式选择让位（不被钉死）", async () => {

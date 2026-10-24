@@ -13,6 +13,38 @@ import {
 } from "./sessionMessagesMemory";
 
 describe("sessionMessagesMemory", () => {
+  test("30 路流式追加复用历史消息裁剪，预算变化仍重新裁剪", () => {
+    let visits = 0;
+    const histories = Array.from({ length: 30 }, (_, session) =>
+      Array.from({ length: 100 }, (_, index) => ({
+        id: `${session}-${index}`,
+        role: "assistant" as const,
+        content: "history",
+        parts: [{ type: "tool_use" as const, id: `tool-${index}`, name: "read",
+          input: { get text() { visits++; return "x".repeat(200); } } }],
+        timestamp: index,
+      })),
+    );
+    for (const history of histories) trimMessagePartsForMemory(history, 500, 500);
+    const warmVisits = visits;
+    expect(warmVisits).toBe(3000);
+    for (let frame = 0; frame < 10; frame++) {
+      for (const history of histories) {
+        const next = [...history, {
+          id: `delta-${frame}`, role: "assistant" as const, content: "delta",
+          parts: [{ type: "text" as const, text: `delta-${frame}` }], timestamp: frame,
+        }];
+        expect(trimMessagePartsForMemory(next, 500, 500)).toBe(next);
+      }
+    }
+    expect(visits).toBe(warmVisits);
+    const capped = trimMessagePartsForMemory(histories[0]!, 500, 50);
+    expect(visits).toBeGreaterThan(warmVisits);
+    const part = capped[0]!.parts![0]!;
+    expect(part.type === "tool_use" && String(part.input.text).length).toBe(50);
+    expect(trimMessagePartsForMemory(histories[0]!, 500, 50)[0]).toBe(capped[0]);
+  });
+
   test("capSessionMessagesForMemory keeps tail only", () => {
     const messages = Array.from({ length: 10 }, (_, i) => ({
       id: String(i),

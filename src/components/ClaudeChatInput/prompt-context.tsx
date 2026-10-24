@@ -5,6 +5,8 @@ import { deleteAppSetting, getAppSetting, setAppSetting } from "../../services/a
 import { debounce } from "../../utils/debounce";
 
 const PROMPT_DRAFT_SAVE_DEBOUNCE_MS = 400;
+// 覆盖 30 路会话及附属输入桶；仅缓存草稿，淘汰不删除磁盘数据。
+const RECENT_DRAFTS_MAX = 64;
 
 // ── Store ──
 
@@ -27,6 +29,13 @@ interface PromptActions {
 
 const STORAGE_PREFIX = "wise.prompt.context.v1:";
 const LEGACY_APP_SETTING_PREFIX_PROMPT_CONTEXT = "claude-prompt-";
+
+const recentDrafts = new Map<string, PromptStore>();
+function rememberDraft(key: string, store: PromptStore): void {
+  recentDrafts.delete(key);
+  recentDrafts.set(key, store);
+  while (recentDrafts.size > RECENT_DRAFTS_MAX) recentDrafts.delete(recentDrafts.keys().next().value!);
+}
 
 function emptyStore(): PromptStore {
   return { prompt: [...DEFAULT_PROMPT], cursor: 0, contextItems: [] };
@@ -55,6 +64,7 @@ export async function clearPromptContextSessionKey(sessionId: string): Promise<v
   if (!sid) {
     return;
   }
+  recentDrafts.delete(sid);
   await deleteAppSetting(STORAGE_PREFIX + sid);
 }
 
@@ -71,6 +81,9 @@ export async function migratePromptContextSessionKey(fromSessionId: string, toSe
   if (raw) {
     await setAppSetting(toKey, raw);
     await deleteAppSetting(fromKey);
+    const cached = recentDrafts.get(fromId);
+    if (cached) rememberDraft(toId, cached);
+    recentDrafts.delete(fromId);
   }
 }
 
@@ -103,29 +116,38 @@ interface PromptProviderProps {
 
 export function PromptProvider({ children, sessionId, draftBucketKey: draftBucketKeyProp }: PromptProviderProps) {
   const bucketKey = (draftBucketKeyProp?.trim() || sessionId).trim();
-  const [store, setStoreRaw] = useState<PromptStore>(() => emptyStore());
+  const [bucketState, setBucketState] = useState(() => ({
+    key: bucketKey, store: recentDrafts.get(bucketKey) ?? emptyStore(),
+  }));
+  let store = bucketState.store;
   /**
    * 与 `store` 同步的镜像。落盘必须读它而不是 setState updater 的 `prev`：
    * 布局重建（1 屏 ↔ 多屏切换）卸载本组件时 React 会丢弃更新、不执行 updater，
    * 若把保存写在 updater 里，卸载前最后一次输入就再也写不进 app_settings。
    */
   const storeRef = useRef(store);
-  storeRef.current = store;
-  /** 发送 reset 等本地变更后递增，避免异步 hydration 读盘较慢时在 reset 之后仍用旧草稿覆盖 store。 */
+  const currentBucketRef = useRef(bucketKey);
+  currentBucketRef.current = bucketKey;
+  /** 失效旧桶的在途 hydration；桶切换在子树提交前完成，不重建编辑器。 */
   const mutationEpochRef = useRef(0);
-  const debouncedSaveRef = useRef(createDebouncedSaveStore(bucketKey));
-
-  useEffect(() => {
-    debouncedSaveRef.current.cancel();
-    debouncedSaveRef.current = createDebouncedSaveStore(bucketKey);
-    return () => {
-      debouncedSaveRef.current.flush();
-    };
+  if (bucketState.key !== bucketKey) {
+    mutationEpochRef.current++;
+    store = recentDrafts.get(bucketKey) ?? emptyStore();
+    setBucketState({ key: bucketKey, store });
+  }
+  storeRef.current = store;
+  const debouncedSave = useMemo(() => createDebouncedSaveStore(bucketKey), [bucketKey]);
+  useEffect(() => () => debouncedSave.flush(), [debouncedSave]);
+  const setStoreRaw = useCallback((next: PromptStore) => {
+    if (currentBucketRef.current !== bucketKey) return;
+    rememberDraft(bucketKey, next);
+    setBucketState({ key: bucketKey, store: next });
   }, [bucketKey]);
 
   useEffect(() => {
     let cancelled = false;
     const epochAtHydrationStart = mutationEpochRef.current;
+    if (recentDrafts.has(bucketKey)) return;
     void (async () => {
       const currentKey = STORAGE_PREFIX + bucketKey;
       let raw = await getAppSetting(currentKey);
@@ -137,7 +159,11 @@ export function PromptProvider({ children, sessionId, draftBucketKey: draftBucke
           await deleteAppSetting(legacyKey);
         }
       }
-      if (cancelled || !raw) return;
+      if (cancelled || currentBucketRef.current !== bucketKey) return;
+      if (!raw) {
+        rememberDraft(bucketKey, storeRef.current);
+        return;
+      }
       if (mutationEpochRef.current !== epochAtHydrationStart) {
         return;
       }
@@ -161,15 +187,16 @@ export function PromptProvider({ children, sessionId, draftBucketKey: draftBucke
     return () => {
       cancelled = true;
     };
-  }, [bucketKey, sessionId]);
+  }, [bucketKey, sessionId, setStoreRaw]);
 
   const setStore = useCallback((updater: (prev: PromptStore) => PromptStore) => {
+    if (currentBucketRef.current !== bucketKey) return;
     const next = updater(storeRef.current);
     if (next === storeRef.current) return;
     storeRef.current = next;
-    debouncedSaveRef.current(next);
+    debouncedSave(next);
     setStoreRaw(next);
-  }, []);
+  }, [bucketKey, debouncedSave, setStoreRaw]);
 
   const set = useCallback((prompt: Prompt, cursorPos?: number) => {
     setStore((prev) => ({
@@ -180,6 +207,7 @@ export function PromptProvider({ children, sessionId, draftBucketKey: draftBucke
   }, [setStore]);
 
   const reset = useCallback(() => {
+    if (currentBucketRef.current !== bucketKey) return;
     mutationEpochRef.current += 1;
     const next: PromptStore = {
       ...storeRef.current,
@@ -188,10 +216,10 @@ export function PromptProvider({ children, sessionId, draftBucketKey: draftBucke
       contextItems: [],
     };
     storeRef.current = next;
-    debouncedSaveRef.current.cancel();
+    debouncedSave.cancel();
     saveStore(bucketKey, next);
     setStoreRaw(next);
-  }, [bucketKey]);
+  }, [bucketKey, debouncedSave, setStoreRaw]);
 
   const setCursor = useCallback((pos: number) => {
     setStore((prev) => ({ ...prev, cursor: pos }));

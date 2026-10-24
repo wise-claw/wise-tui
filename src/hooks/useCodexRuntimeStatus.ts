@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { shouldDeferAdaptivePollTick, startAdaptiveInterval } from "../utils/adaptivePoll";
 
 type RuntimeStatus = "running" | "ready" | "resident" | "disconnected";
 
@@ -9,18 +10,29 @@ export function useCodexRuntimeStatus(sessionId: string, enabled: boolean, busy:
   useEffect(() => {
     if (!enabled) return;
     let disposed = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let inFlight = false;
+    const publish = (status: RuntimeStatus) => {
+      if (disposed) return;
+      setSnapshot((previous) => previous?.sessionId === sessionId && previous.status === status
+        ? previous : { sessionId, status });
+    };
     const refresh = async () => {
+      if (disposed || inFlight) return;
+      inFlight = true;
       try {
         const status = await invoke<RuntimeStatus>("get_codex_rpc_runtime_status", { sessionId });
-        if (!disposed) setSnapshot({ sessionId, status });
+        publish(status);
       } catch {
-        if (!disposed) setSnapshot({ sessionId, status: "disconnected" });
+        publish("disconnected");
+      } finally {
+        inFlight = false;
       }
-      if (!disposed) timer = setTimeout(() => void refresh(), 2000);
     };
-    void refresh();
-    return () => { disposed = true; clearTimeout(timer); };
+    // 初次查询仍优先响应切换；后台和正在输入时由下一拍/恢复可见补查。
+    if ((typeof document === "undefined" || document.visibilityState === "visible") &&
+        !shouldDeferAdaptivePollTick()) void refresh();
+    const stop = startAdaptiveInterval(refresh, 2000, 2000);
+    return () => { disposed = true; stop(); };
   }, [sessionId, enabled, busy]);
   const status = snapshot?.sessionId === sessionId ? snapshot.status : "disconnected";
   if (busy) return status === "running" ? "运行中" : "连接中";

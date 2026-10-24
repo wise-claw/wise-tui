@@ -44,3 +44,23 @@ measure("Join 2,000 text fragments", 10, () => joinAssistantTextPartBodies(fragm
 measure("Find latest TodoWrite in 1,500 messages", 100, () => extractLatestTodoWriteFromMessages(messages));
 measure("Fold 1,500 tool results in 3,000 transcript messages", 5, () => foldToolResultUserMessagesIntoAssistant(transcript));
 measure("Apply a batch of 1,500 tool results", 10, () => applyToolResultPartsToMessages(messages, toolUpdates));
+
+// 30 个运行会话叠加历史标签；比较同一批交错事件的列表分发成本。
+const { applyStreamSessionBatch } = await import("../src/services/streamSessionBatch");
+const concurrentSessions = Array.from({ length: 300 }, (_, i) => ({
+  id: `tab-${i}`, claudeSessionId: `real-${i}`, repositoryPath: `/repo/${i % 10}`,
+  repositoryName: `repo-${i % 10}`, model: "codex", status: i < 30 ? "running" : "idle",
+  createdAt: i, pendingPrompt: "", messages: [],
+})) as import("../src/types").ClaudeSession[];
+const concurrentUpdates = Array.from({ length: 300 }, (_, i) => ({
+  tid: `tab-${i % 30}`,
+  apply: (s: import("../src/types").ClaudeSession) => ({ ...s, createdAt: s.createdAt + 1 }),
+}));
+measure("30 streams / 300 tabs: previous per-event list map", 100, () => {
+  let next = concurrentSessions;
+  for (const update of concurrentUpdates) next = next.map((s) =>
+    s.id === update.tid || s.claudeSessionId === update.tid ? update.apply(s) : s);
+  return next;
+});
+measure("30 streams / 300 tabs: indexed frame batch", 100, () =>
+  applyStreamSessionBatch(concurrentSessions, concurrentUpdates));

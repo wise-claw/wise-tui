@@ -1,3 +1,4 @@
+import { confirmCodexStreamStall } from "../services/codexStreamStall";
 import {
   useState,
   useCallback,
@@ -22,11 +23,13 @@ import { safeUnlisten } from "../utils/safeTauriUnlisten";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCachedDefaultExecutionEngine } from "../services/wiseDefaultConfigStore";
 import {
+  executionEngineModelDefaultsLoaded,
   getCachedExecutionEngineDefaultModel,
   loadExecutionEngineModelDefaults,
   saveExecutionEngineDefaultModel,
 } from "../services/executionEngineModelDefaults";
 import {
+  executionEngineReasoningDefaultsLoaded,
   loadExecutionEngineReasoningDefaults,
   saveExecutionEngineDefaultReasoning,
 } from "../services/executionEngineReasoningDefaults";
@@ -592,7 +595,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       clearStreamStallTimer(tabId);
       const key = tabId.trim();
       if (!key) return;
-      const fireStallCheck = () => {
+      const fireStallCheck = async () => {
         streamStallTimerByTabRef.current.delete(key);
         const mapped = sessionIdMapRef.current.get(key) ?? key;
         const session = sessionsRef.current.find(
@@ -603,6 +606,20 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         const engineResolver = claudeSessionsOptionsRef.current?.resolveExecutionEngineRef?.current;
         const engine: SessionExecutionEngine =
           engineResolver?.(session) ?? getCachedDefaultExecutionEngine();
+        if (engine === "codex" || engine === "codex-rpc") {
+          const nonce = expectedTurnNonceByTabIdRef.current.get(session.id);
+          const verdict = await confirmCodexStreamStall(session.id, () => {
+            const latest = sessionsRef.current.find((s) => s.id === session.id);
+            return !streamStallTimerByTabRef.current.has(key) &&
+              expectedTurnNonceByTabIdRef.current.get(session.id) === nonce &&
+              latest?.status === "running" && !sessionHasVisibleStreamProgress(latest);
+          });
+          if (verdict === "stale") return;
+          if (verdict === "retry") {
+            streamStallTimerByTabRef.current.set(key, window.setTimeout(fireStallCheck, CODEX_STREAM_STALL_MS));
+            return;
+          }
+        }
         if (
           sessionHasHookSystemActivity(session, recentHookActivityByTabRef.current) &&
           !streamStallHookExtendedByTabRef.current.has(key)
@@ -3265,12 +3282,13 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         nextEngine === "claude" ? "streaming" : "oneshot";
       const globalDefault = defaultConnectionKindRef.current;
       // 已保存的环境默认模型可能尚未 hydrate；先加载再解析，否则切环境会掉回缺省档。
-      await loadExecutionEngineModelDefaults();
+      if (!executionEngineModelDefaultsLoaded() || !executionEngineReasoningDefaultsLoaded()) {
+        await Promise.all([loadExecutionEngineModelDefaults(), loadExecutionEngineReasoningDefaults()]);
+      }
       const nextModel = resolveEngineSwitchComposerModel(nextEngine, session.model, prevEngine);
       // 跨模型域切换（如 Cursor 的 `auto` → Codex）必须落新值，哪怕是空：
       // Codex 缺省为空表示交给 config.toml 决定，保留旧模型会让底栏继续显示上一个环境的模型。
       const modelDomainChanged = engineModelDomain(prevEngine) !== engineModelDomain(nextEngine);
-      await loadExecutionEngineReasoningDefaults();
       const reasoning = resolveNewSessionComposerReasoning(nextEngine);
       if (reasoning.codexReasoningEffort) {
         setCodexRpcReasoningEffort(sessionId, reasoning.codexReasoningEffort);
@@ -4957,6 +4975,30 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       }
     };
   }, [clearStreamStallTimer]);
+
+  // 仅显式启用的本地开发验收窗口暴露真实会话操作，便于复现多路并发。
+  // 普通生产构建删除此分支；只有显式测试构建可额外启用，普通工作区窗口不注册。
+  useEffect(() => {
+    if (!(import.meta.env.DEV || import.meta.env.VITE_WISE_NATIVE_VALIDATION === "1") || !new URLSearchParams(window.location.search).has("wisePerformance")) return;
+    const host = window as Window & { __wiseSessionPerformance?: unknown };
+    const api = {
+      snapshot: () => sessionsRef.current,
+      createSession,
+      executeSession,
+      switchSession,
+      cancelSession,
+    };
+    host.__wiseSessionPerformance = api;
+    // 原生开发验收可从隔离数据库接单，结果直接落测试目录，减少 UI 自动化往返。
+    const checkJob = () => { void import("../dev/nativeValidationJob").then((module) =>
+      module.runPendingNativeValidationJob(() => host.__wiseSessionPerformance === api)); };
+    checkJob();
+    const jobTimer = window.setInterval(checkJob, 3000);
+    return () => {
+      window.clearInterval(jobTimer);
+      if (host.__wiseSessionPerformance === api) delete host.__wiseSessionPerformance;
+    };
+  }, [createSession, executeSession, switchSession, cancelSession]);
 
   return {
     sessions,

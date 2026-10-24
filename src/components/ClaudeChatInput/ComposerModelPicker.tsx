@@ -159,6 +159,7 @@ function findProfileByModelId(
 }
 
 interface ComposerModelExplicitPick {
+  scope: string;
   value: string;
   label: string;
   company: string;
@@ -342,6 +343,7 @@ function ComposerModelPickerImpl({
         return;
       }
       const pick: ComposerModelExplicitPick = {
+        scope: `${session.id}:${sessionExecutionEngine}`,
         value,
         label: option?.label?.trim() || value,
         company: option?.company?.trim() || "",
@@ -349,7 +351,7 @@ function ComposerModelPickerImpl({
       explicitPickRef.current = pick;
       setExplicitPick(pick);
     },
-    [],
+    [session.id, sessionExecutionEngine],
   );
 
   const { store, setStore, loading: profileStoreLoading } = useModelProfileSwitcher(panelOpen);
@@ -414,6 +416,10 @@ function ComposerModelPickerImpl({
     isDeepseekEngine,
   ]);
 
+  // 只有 Claude 的候选模型依赖仓库配置；Codex 等目录是全局的。
+  // 切仓库时保留同一目录和刷新函数，避免反复 IPC / CLI 探测。
+  const modelCatalogRepositoryPath = isClaudeEngine ? session.repositoryPath : undefined;
+
   const refreshClaudeModelPicker = useCallback(() => {
     const sequence = ++refreshSequence.current;
     const refresh = async () => {
@@ -448,7 +454,7 @@ function ComposerModelPickerImpl({
           setDeepseekModels,
         );
       } else if (isClaudeEngine) {
-        await update(() => getClaudeModelPickerOptions(session.repositoryPath),
+        await update(() => getClaudeModelPickerOptions(modelCatalogRepositoryPath),
           saveCachedClaudeModelPickerOptions, getCachedClaudeModelPickerOptions, setClaudePicker);
       }
     };
@@ -460,7 +466,7 @@ function ComposerModelPickerImpl({
     isQoderEngine,
     isDeepseekEngine,
     isClaudeEngine,
-    session.repositoryPath,
+    modelCatalogRepositoryPath,
   ]);
 
   useEffect(() => {
@@ -493,6 +499,8 @@ function ComposerModelPickerImpl({
     setExplicitPick(null);
     setSelectOnlyMenuOpen(false);
     setSelectOnlyFilter("");
+    setPanelOpen(false);
+    setDeepseekSettingsOpen(false);
     pickQueue.next();
     return () => { pickQueue.next(); };
   }, [session.id, sessionExecutionEngine, pickQueue]);
@@ -993,9 +1001,9 @@ function ComposerModelPickerImpl({
   /** 显式选中项仍是当前模型时的底栏展示（公司 + 所选项标签）。 */
   const explicitPickParts = useMemo(() => {
     const pick = explicitPick;
-    if (!pick || pick.value !== model.trim()) return null;
+    if (!pick || pick.scope !== `${session.id}:${sessionExecutionEngine}` || pick.value !== model.trim()) return null;
     return { company: pick.company, modelName: pick.label };
-  }, [explicitPick, model]);
+  }, [explicitPick, model, session.id, sessionExecutionEngine]);
 
   const codexModelBarParts = useMemo(() => isCodexEngine
     ? resolveCodexComposerModelDisplay(model, codexModels, getCachedModelProfileStore())

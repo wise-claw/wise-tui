@@ -85,6 +85,7 @@ import {
   clearComposerInteraction,
   markComposerFocused,
   markComposerInteraction,
+  markComposerComposing,
   isComposerInteractionActive,
   subscribeComposerInteraction,
 } from "../../stores/composerInteractionGate";
@@ -1108,11 +1109,26 @@ function ComposerInner({
     const onComposerInput = () => {
       markComposerInteraction();
     };
+    let composing = false;
+    const onCompositionStart = () => {
+      composing = true;
+      markComposerComposing(true);
+    };
+    const onCompositionEnd = () => {
+      composing = false;
+      markComposerComposing(false);
+    };
+    shell.addEventListener("compositionstart", onCompositionStart);
+    shell.addEventListener("compositionend", onCompositionEnd);
     shell.addEventListener("focusin", onFocusIn);
     shell.addEventListener("focusout", onFocusOut);
     shell.addEventListener("keydown", onComposerInput);
     shell.addEventListener("beforeinput", onComposerInput);
     return () => {
+      shell.removeEventListener("compositionstart", onCompositionStart);
+      shell.removeEventListener("compositionend", onCompositionEnd);
+      // 切仓库/会话可能在候选态卸载编辑器，不能把全局让路状态留在 composing。
+      if (composing) clearComposerInteraction();
       shell.removeEventListener("focusin", onFocusIn);
       shell.removeEventListener("focusout", onFocusOut);
       shell.removeEventListener("keydown", onComposerInput);
@@ -3741,7 +3757,7 @@ function ComposerInner({
           <ComposerModelPicker
             session={session}
             sessionExecutionEngine={sessionExecutionEngine}
-            key={`${session.id}:${sessionExecutionEngine}`}
+            // 选择器内部按会话/引擎清理显式选择；保留组件和已加载目录，避免切换时重挂载。
             model={model}
             onModelChange={handleComposerModelChange}
             disabled={isSessionBusy}

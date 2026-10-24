@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Dropdown, Input, Modal, message } from "antd";
 import { MoreOutlined, PushpinFilled, PushpinOutlined, EditOutlined, CopyOutlined, InboxOutlined } from "@ant-design/icons";
 import { sidebarSessionPreferenceKey, updateSidebarSessionPreference, useSidebarSessionPreferences } from "../../stores/sidebarSessionPreferencesStore";
@@ -109,6 +109,99 @@ function handleNestedActionPointerDown(
   activate();
 }
 
+/** Only the two selected rows need to rerender when focus moves through a long history. */
+const WorkspaceSessionHistoryRow = memo(function WorkspaceSessionHistoryRow({
+  session, repositoryPath, isActive, rowPreference, onRename,
+  ...props
+}: Pick<RepositoryWorkspaceSessionTreeProps, "onSelectSession" | "onRestoreHistorySessionAsMain" | "onHistoryDrawerSessionIdChange" | "onArchiveSession"> & {
+  session: ClaudeSession;
+  repositoryPath: string;
+  isActive: boolean;
+  rowPreference: { pinned?: boolean; title?: string } | undefined;
+  onRename: (value: { key: string; title: string }) => void;
+}) {
+  useMinuteTick();
+  // 外部 CLI 原生会话才挂引擎徽标；默认 Claude 会话不加，避免每行一个无信息量标签。
+  // 落盘数据可能被改坏，取不到标签就不渲染，避免出现空徽标。
+  const nativeCliEngine = session.nativeCliSource;
+  const nativeCliBadgeLabel = nativeCliEngine ? NATIVE_CLI_ENGINE_LABELS[nativeCliEngine] : "";
+  const preferenceKey = sidebarSessionPreferenceKey(repositoryPath, session);
+  const preference = rowPreference;
+  const title = preference?.title || getSessionPreview(session);
+  const updatedAt = workspaceSidebarSessionUpdatedAt(session);
+  const running = session.status === "running" || session.status === "connecting";
+  const openSession = () => activateSession(session.id, props);
+  return (
+    <button
+      key={`session:${session.id}`}
+      type="button"
+      className={`app-workspace-session-tree__row${isActive ? " app-workspace-session-tree__row--active" : ""}${running ? " app-workspace-session-tree__row--running" : ""}`}
+      onPointerDown={(event) => handleWorkspaceSessionRowPointerDown(event, openSession)}
+      onClick={openSession}
+    >
+      <WorkspaceSessionRowStatusSlot liveStatus={session.status} />
+      {nativeCliEngine && nativeCliBadgeLabel ? (
+        <span
+          className="app-workspace-session-tree__kind"
+          data-kind={nativeCliEngine}
+          title={nativeCliBadgeLabel}
+          aria-label={nativeCliBadgeLabel}
+        >
+          {NATIVE_CLI_ENGINE_SHORT_LABELS[nativeCliEngine]}
+        </span>
+      ) : null}
+      <span className="app-workspace-session-tree__title" title={title}>
+        {title}
+      </span>
+      {preference?.pinned ? <PushpinFilled className="app-workspace-session-tree__pin" aria-label="已置顶" /> : null}
+      <CodexResidentSessionStatus session={session} />
+      <span className="app-workspace-session-tree__meta">
+        <span className="app-workspace-session-tree__time">
+          {formatWorkspaceSidebarRelativeTime(updatedAt)}
+        </span>
+        <Dropdown classNames={{ root: "app-workspace-session-actions-dropdown" }} trigger={["click"]} menu={{
+          items: [
+            { key: "pin", icon: preference?.pinned ? <PushpinFilled /> : <PushpinOutlined />, label: preference?.pinned ? "取消置顶" : "置顶" },
+            { key: "rename", icon: <EditOutlined />, label: "重命名" },
+            { key: "copy", icon: <CopyOutlined />, label: "复制会话 ID" },
+            ...(props.onArchiveSession ? [{ type: "divider" as const }, { key: "archive", icon: <InboxOutlined />, label: "归档会话" }] : []),
+          ],
+          onClick: ({ key, domEvent }) => {
+            domEvent.stopPropagation();
+            if (key === "pin") {
+              void updateSidebarSessionPreference(preferenceKey, { pinned: !preference?.pinned })
+                .catch(() => message.error("保存置顶状态失败"));
+            } else if (key === "rename") {
+              onRename({ key: preferenceKey, title });
+            } else if (key === "copy") {
+              void (async () => {
+                try {
+                  await navigator.clipboard.writeText(session.claudeSessionId?.trim() || session.id);
+                  message.success("已复制会话 ID");
+                } catch { message.error("复制会话 ID 失败"); }
+              })();
+            } else if (key === "archive") props.onArchiveSession?.(session.id);
+          },
+        }}>
+          <span className="app-workspace-session-tree__archive" role="button" tabIndex={0}
+            aria-label="更多会话操作" title="更多"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                event.currentTarget.click();
+              }
+            }}>
+            <MoreOutlined />
+          </span>
+        </Dropdown>
+      </span>
+    </button>
+  );
+});
+
 function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTreeProps) {
   const {
     repositoryPath,
@@ -117,6 +210,20 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
     activeSessionId,
     showRunItems = true,
   } = props;
+  // 仓库上下文改变会重建父回调；行内操作通过提交后的最新 ref 调用，
+  // 避免所有历史行的 Dropdown 因回调引用变化一起重渲染。
+  const actionsRef = useRef(props);
+  useLayoutEffect(() => { actionsRef.current = props; });
+  const hasSelect = Boolean(props.onSelectSession);
+  const hasRestore = Boolean(props.onRestoreHistorySessionAsMain);
+  const hasHistory = Boolean(props.onHistoryDrawerSessionIdChange);
+  const hasArchive = Boolean(props.onArchiveSession);
+  const rowActions = useMemo(() => ({
+    onSelectSession: hasSelect ? (id: string) => actionsRef.current.onSelectSession?.(id) : undefined,
+    onRestoreHistorySessionAsMain: hasRestore ? (id: string) => actionsRef.current.onRestoreHistorySessionAsMain?.(id) : undefined,
+    onHistoryDrawerSessionIdChange: hasHistory ? (id: string | null) => actionsRef.current.onHistoryDrawerSessionIdChange?.(id) : undefined,
+    onArchiveSession: hasArchive ? (id: string) => actionsRef.current.onArchiveSession?.(id) : undefined,
+  }), [hasSelect, hasRestore, hasHistory, hasArchive]);
   const preferences = useSidebarSessionPreferences();
   const [renaming, setRenaming] = useState<{ key: string; title: string } | null>(null);
   const [savingName, setSavingName] = useState(false);
@@ -383,89 +490,12 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
         }
 
         const session = row.item;
-        // 外部 CLI 原生会话才挂引擎徽标；默认 Claude 会话不加，避免每行一个无信息量标签。
-        // 落盘数据可能被改坏，取不到标签就不渲染，避免出现空徽标。
-        const nativeCliEngine = session.nativeCliSource;
-        const nativeCliBadgeLabel = nativeCliEngine ? NATIVE_CLI_ENGINE_LABELS[nativeCliEngine] : "";
-        const preferenceKey = sidebarSessionPreferenceKey(repositoryPath, session);
-        const preference = preferences[preferenceKey];
-        const title = preference?.title || getSessionPreview(session);
-        const updatedAt = workspaceSidebarSessionUpdatedAt(session);
         const activeKey = activeSessionId?.trim() ?? "";
-        const isActive =
-          Boolean(activeKey) &&
-          (session.id === activeKey || session.claudeSessionId?.trim() === activeKey);
-        const running = session.status === "running" || session.status === "connecting";
-        const openSession = () => activateSession(session.id, props);
-        return (
-          <button
-            key={`session:${session.id}`}
-            type="button"
-            className={`app-workspace-session-tree__row${isActive ? " app-workspace-session-tree__row--active" : ""}${running ? " app-workspace-session-tree__row--running" : ""}`}
-            onPointerDown={(event) => handleWorkspaceSessionRowPointerDown(event, openSession)}
-            onClick={openSession}
-          >
-            <WorkspaceSessionRowStatusSlot liveStatus={session.status} />
-            {nativeCliEngine && nativeCliBadgeLabel ? (
-              <span
-                className="app-workspace-session-tree__kind"
-                data-kind={nativeCliEngine}
-                title={nativeCliBadgeLabel}
-                aria-label={nativeCliBadgeLabel}
-              >
-                {NATIVE_CLI_ENGINE_SHORT_LABELS[nativeCliEngine]}
-              </span>
-            ) : null}
-            <span className="app-workspace-session-tree__title" title={title}>
-              {title}
-            </span>
-            {preference?.pinned ? <PushpinFilled className="app-workspace-session-tree__pin" aria-label="已置顶" /> : null}
-            <CodexResidentSessionStatus session={session} />
-            <span className="app-workspace-session-tree__meta">
-              <span className="app-workspace-session-tree__time">
-                {formatWorkspaceSidebarRelativeTime(updatedAt)}
-              </span>
-              <Dropdown classNames={{ root: "app-workspace-session-actions-dropdown" }} trigger={["click"]} menu={{
-                items: [
-                  { key: "pin", icon: preference?.pinned ? <PushpinFilled /> : <PushpinOutlined />, label: preference?.pinned ? "取消置顶" : "置顶" },
-                  { key: "rename", icon: <EditOutlined />, label: "重命名" },
-                  { key: "copy", icon: <CopyOutlined />, label: "复制会话 ID" },
-                  ...(props.onArchiveSession ? [{ type: "divider" as const }, { key: "archive", icon: <InboxOutlined />, label: "归档会话" }] : []),
-                ],
-                onClick: ({ key, domEvent }) => {
-                  domEvent.stopPropagation();
-                  if (key === "pin") {
-                    void updateSidebarSessionPreference(preferenceKey, { pinned: !preference?.pinned })
-                      .catch(() => message.error("保存置顶状态失败"));
-                  } else if (key === "rename") {
-                    setRenaming({ key: preferenceKey, title });
-                  } else if (key === "copy") {
-                    void (async () => {
-                      try {
-                        await navigator.clipboard.writeText(session.claudeSessionId?.trim() || session.id);
-                        message.success("已复制会话 ID");
-                      } catch { message.error("复制会话 ID 失败"); }
-                    })();
-                  } else if (key === "archive") props.onArchiveSession?.(session.id);
-                },
-              }}>
-                <span className="app-workspace-session-tree__archive" role="button" tabIndex={0}
-                  aria-label="更多会话操作" title="更多"
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={(event) => event.stopPropagation()}
-                  onKeyDown={(event) => {
-                    event.stopPropagation();
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      event.currentTarget.click();
-                    }
-                  }}>
-                  <MoreOutlined />
-                </span>
-              </Dropdown>
-            </span>
-          </button>
-        );
+        return <WorkspaceSessionHistoryRow key={`session:${session.id}`}
+          session={session} repositoryPath={repositoryPath}
+          isActive={Boolean(activeKey) && (session.id === activeKey || session.claudeSessionId?.trim() === activeKey)}
+          rowPreference={preferences[sidebarSessionPreferenceKey(repositoryPath, session)]}
+          onRename={setRenaming} {...rowActions} />;
       }).map((rowElement, index) => (
         <div key={rowElement.key} className="app-workspace-session-tree__line">
           {rowElement}

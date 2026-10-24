@@ -1,5 +1,6 @@
 /** 会话输入框聚焦/输入活跃：流式与其它侧栏刷新让路，减轻 Tiptap 卡顿。 */
 let composerFocused = false;
+let composerComposing = false;
 let interactionActive = false;
 let interactionUntilMs = 0;
 let holdTimer: ReturnType<typeof setTimeout> | null = null;
@@ -24,7 +25,7 @@ function setInteractionActive(next: boolean): void {
 }
 
 function syncActiveFromClocks(): void {
-  const next = composerFocused || performance.now() < interactionUntilMs;
+  const next = composerFocused || composerComposing || performance.now() < interactionUntilMs;
   setInteractionActive(next);
 }
 
@@ -50,8 +51,15 @@ export function markComposerInteraction(): void {
   }, INTERACTION_HOLD_MS);
 }
 
+/** 中文输入法候选期间即使暂停按键，也持续保护编辑器；提交后保留短暂让路窗。 */
+export function markComposerComposing(composing: boolean): void {
+  composerComposing = composing;
+  markComposerInteraction();
+}
+
 export function clearComposerInteraction(): void {
   composerFocused = false;
+  composerComposing = false;
   interactionUntilMs = 0;
   setInteractionActive(false);
   if (holdTimer) {
@@ -69,7 +77,7 @@ export function isComposerInteractionActive(): boolean {
 
 /** 最近按键/输入的硬推迟窗（不含「仅聚焦看流式」）。 */
 export function isComposerTypingActive(): boolean {
-  return performance.now() < interactionUntilMs;
+  return composerComposing || performance.now() < interactionUntilMs;
 }
 
 export function subscribeComposerInteraction(onStoreChange: () => void): () => void {

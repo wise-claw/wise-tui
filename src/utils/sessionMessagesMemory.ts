@@ -68,6 +68,14 @@ export function capToolInputForMemory(
   return capToolInputValue(input, max, 0) as Record<string, unknown>;
 }
 
+// 消息按不可变方式追加：流式只替换末条，历史消息可复用裁剪结果。
+// WeakMap 不保活已关闭会话；参数也参与校验，避免不同预算串用。
+const messageMemoryCapCache = new WeakMap<ClaudeMessage, {
+  partTextMax: number;
+  toolInputStringMax: number;
+  result: ClaudeMessage;
+}>();
+
 /** 截断单条消息内过大的 text / reasoning / tool 输出与入参，避免少数巨型 part 占满堆。 */
 export function trimMessagePartsForMemory(
   messages: ClaudeMessage[],
@@ -76,6 +84,11 @@ export function trimMessagePartsForMemory(
 ): ClaudeMessage[] {
   let changed = false;
   const next = messages.map((message) => {
+    const cached = messageMemoryCapCache.get(message);
+    if (cached?.partTextMax === partTextMax && cached.toolInputStringMax === toolInputStringMax) {
+      if (cached.result !== message) changed = true;
+      return cached.result;
+    }
     if (!message.parts?.length) return message;
     let partsChanged = false;
     // 用户消息靠开头识别：侧栏标题、代码审查等 harness prompt 的前缀判定都读 parts 文本。
@@ -113,7 +126,10 @@ export function trimMessagePartsForMemory(
       }
       return part;
     });
-    if (!partsChanged) return message;
+    if (!partsChanged) {
+      messageMemoryCapCache.set(message, { partTextMax, toolInputStringMax, result: message });
+      return message;
+    }
     changed = true;
     const content =
       message.role === "assistant"
@@ -122,7 +138,10 @@ export function trimMessagePartsForMemory(
             .map((p) => p.text)
             .join("")
         : message.content;
-    return { ...message, parts, content };
+    const result = { ...message, parts, content };
+    messageMemoryCapCache.set(message, { partTextMax, toolInputStringMax, result });
+    messageMemoryCapCache.set(result, { partTextMax, toolInputStringMax, result });
+    return result;
   });
   return changed ? next : messages;
 }

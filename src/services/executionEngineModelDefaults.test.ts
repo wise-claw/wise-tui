@@ -6,6 +6,7 @@ const setAppSetting = mock(async () => undefined);
 mock.module("./appSettingsStore", () => ({ getAppSetting, setAppSetting }));
 
 import {
+  executionEngineModelDefaultsLoaded,
   getCachedExecutionEngineDefaultModel,
   loadExecutionEngineModelDefaults,
   resetExecutionEngineModelDefaultsForTests,
@@ -26,7 +27,9 @@ describe("executionEngineModelDefaults", () => {
       JSON.stringify({ opencode: "deepseek-v4-flash-free", unknown: "must-not-leak" }),
     );
 
+    expect(executionEngineModelDefaultsLoaded()).toBe(false);
     await loadExecutionEngineModelDefaults();
+    expect(executionEngineModelDefaultsLoaded()).toBe(true);
     expect(getCachedExecutionEngineDefaultModel("opencode")).toBe("deepseek-v4-flash-free");
     expect(getCachedExecutionEngineDefaultModel("claude")).toBeNull();
 
