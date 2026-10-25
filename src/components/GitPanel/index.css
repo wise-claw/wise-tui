@@ -314,6 +314,10 @@
   line-height: 0;
 }
 
+.git-sync-count-btn-wrap > .sync-count--ahead {
+  margin-inline-start: -3px;
+}
+
 .app-git-panel--multi .git-repo-section__header {
   display: flex;
   align-items: center;

@@ -5103,22 +5103,15 @@
 }
 
 .app-claude-user-message-collapsible__body {
-  /* 默认最多三行（正文行高 22px），避免用户消息占据过多会话空间。 */
-  max-height: 66px;
+  /* 默认最多两行（正文行高 22px），超出部分通过「展开全文」查看。 */
+  max-height: 44px;
   overflow: hidden;
   word-break: break-word;
-}
-
-.app-claude-user-message-collapsible--truncated .app-claude-user-message-collapsible__body {
-  -webkit-mask-image: linear-gradient(to bottom, #000 66.67%, transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 66.67%, transparent 100%);
 }
 
 .app-claude-user-message-collapsible--expanded .app-claude-user-message-collapsible__body {
   max-height: min(65vh, 480px);
   overflow-y: auto;
-  -webkit-mask-image: none;
-  mask-image: none;
 }
 
 .app-claude-user-message-collapsible__toggle {
