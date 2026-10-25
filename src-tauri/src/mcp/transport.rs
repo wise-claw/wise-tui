@@ -1,10 +1,7 @@
 //! Shared transport-level connection testing.
 //!
-//! v1 ships a structural skeleton: it validates the transport shape and
-//! returns a deterministic `McpConnectionTestResult`. Real socket-level
-//! probes (stdio spawn + JSON-RPC initialize handshake; HTTP `WWW-
-//! Authenticate` parsing; SSE EventStream open) land in a follow-up
-//! once the storage + UI surfaces are in place.
+//! Stdio performs a bounded initialize handshake and tool discovery.
+//! HTTP/SSE retain their existing structural validation.
 
 use std::time::Duration;
 
@@ -12,20 +9,16 @@ use super::protocol::{
     AuthMethod, McpConnectionTestResult, McpServer, McpToolSummary, McpTransport,
 };
 
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Probe a server's transport. v1 returns a *structural* validation result:
-/// shape-checks every transport variant and returns ok on success. Real
-/// network / process probing is out of scope for v1 (documented as
-/// follow-up).
+/// Probe stdio without invoking tools; validate other transports' shape.
 pub async fn test_transport(server: &McpServer) -> McpConnectionTestResult {
-    let _ = DEFAULT_TIMEOUT;
     match &server.transport {
-        McpTransport::Stdio { command, .. } => {
+        McpTransport::Stdio { command, args, env } => {
             if command.trim().is_empty() {
                 return McpConnectionTestResult::fail("stdio transport requires a command");
             }
-            McpConnectionTestResult::ok_empty()
+            super::stdio_probe::probe_stdio(command, args, env, DEFAULT_TIMEOUT).await
         }
         McpTransport::Sse { url, .. }
         | McpTransport::Http { url, .. }
@@ -97,14 +90,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stdio_with_command_passes_structural_check() {
+    async fn missing_stdio_command_fails_real_connection() {
         let s = server(McpTransport::Stdio {
-            command: "claude-mcp".to_string(),
+            command: "wise-nonexistent-mcp-fixture".to_string(),
             args: vec!["--port".to_string(), "0".to_string()],
             env: BTreeMap::new(),
         });
         let r = test_transport(&s).await;
-        assert!(r.ok);
+        assert!(!r.ok);
     }
 
     #[tokio::test]

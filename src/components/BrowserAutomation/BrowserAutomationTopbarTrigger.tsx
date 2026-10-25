@@ -106,8 +106,8 @@ export function BrowserAutomationTopbarTrigger({
         <HoverHint
           title={
             automation.isActive
-              ? `浏览器自动化进行中${automation.pageTitle ? `：${automation.pageTitle}` : ""}`
-              : "浏览器自动化配置（会话输入框使用 wise browse）"
+              ? `浏览器运行中${automation.pageTitle ? `：${automation.pageTitle}` : ""}`
+              : "浏览器设置"
           }
           open={open ? false : undefined}
         >
@@ -117,7 +117,7 @@ export function BrowserAutomationTopbarTrigger({
               "app-topbar-btn app-browser-automation-topbar-btn" +
               (open || automation.isActive ? " active" : "")
             }
-            aria-label="浏览器自动化"
+            aria-label="浏览器设置"
             aria-expanded={open}
           >
             <IconBrowserAutomation />

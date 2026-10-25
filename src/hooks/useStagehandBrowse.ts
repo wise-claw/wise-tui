@@ -13,6 +13,7 @@ import {
   stopStagehandDaemon,
   buildBrowseReadiness,
   resolveBrowseUrl,
+  normalizeCdpUrl,
   type StagehandBrowseLatestReport,
   type StagehandStartOptions,
 } from "../services/stagehandBrowse";
@@ -65,6 +66,7 @@ export function useStagehandBrowse(_input?: {
   const [model, setModel] = useState("");
   const [modelApiKey, setModelApiKey] = useState("");
   const [browserbaseApiKey, setBrowserbaseApiKey] = useState("");
+  const [browserbaseProjectId, setBrowserbaseProjectId] = useState("");
   const [cdpUrl, setCdpUrl] = useState("");
   const [persistAuth, setPersistAuth] = useState(true);
   const [authProfile, setAuthProfile] = useState("default");
@@ -103,6 +105,7 @@ export function useStagehandBrowse(_input?: {
         if (typeof config.model === "string") setModel(config.model);
         if (typeof config.modelApiKey === "string") setModelApiKey(config.modelApiKey);
         if (typeof config.browserbaseApiKey === "string") setBrowserbaseApiKey(config.browserbaseApiKey);
+        setBrowserbaseProjectId(config.browserbaseProjectId ?? "");
         if (typeof config.cdpUrl === "string") setCdpUrl(config.cdpUrl);
         if (typeof config.persistAuth === "boolean") setPersistAuth(config.persistAuth);
         if (typeof config.authProfile === "string" && config.authProfile.trim()) {
@@ -140,7 +143,8 @@ export function useStagehandBrowse(_input?: {
         model: model.trim() || undefined,
         modelApiKey: modelApiKey.trim() || undefined,
         browserbaseApiKey: browserbaseApiKey.trim() || undefined,
-        cdpUrl: env === "cdp" ? cdpUrl.trim() || undefined : undefined,
+        browserbaseProjectId: browserbaseProjectId.trim() || undefined,
+        cdpUrl: env === "cdp" ? normalizeCdpUrl(cdpUrl) : cdpUrl.trim() || undefined,
         persistAuth,
         authProfile: authProfile.trim() || "default",
         url: normalized || undefined,
@@ -159,6 +163,7 @@ export function useStagehandBrowse(_input?: {
     }
   }, [
     browserbaseApiKey,
+    browserbaseProjectId,
     cdpUrl,
     env,
     headed,
@@ -241,6 +246,11 @@ export function useStagehandBrowse(_input?: {
     setCdpUrl: (value: string) => {
       markDirty();
       setCdpUrl(value);
+    },
+    browserbaseProjectId,
+    setBrowserbaseProjectId: (value: string) => {
+      markDirty();
+      setBrowserbaseProjectId(value);
     },
     persistAuth,
     setPersistAuth: (value: boolean) => {

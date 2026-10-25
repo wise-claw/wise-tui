@@ -18,4 +18,5 @@
 pub mod protocol;
 pub mod storage;
 pub mod transport;
+mod stdio_probe;
 pub mod commands;

@@ -23,6 +23,18 @@ import {
 } from "../../stagehand-cli/auth.mjs";
 
 describe("wise browse argv", () => {
+  test("binds page commands to a tab without leaking flags into text", () => {
+    expect(parseWiseBrowseArgv(["fill", "#name", "Wise", "--tab", "page-a"])).toMatchObject({
+      method: "fill", params: { target: "#name", value: "Wise", targetTab: "page-a" },
+    });
+    expect(parseWiseBrowseArgv(["--tab=0", "get", "title"])).toMatchObject({ method: "get", params: { targetTab: "0" } });
+    expect(parseWiseBrowseArgv(["点击登录", "--tab", "page-b"])).toMatchObject({ method: "act", params: { instruction: "点击登录", targetTab: "page-b" } });
+    for (const args of [["get", "title", "--tab"], ["stop", "--tab", "0"], ["get", "title", "--tab=0", "--tab=1"], ["accept", "--tab", "0"]]) {
+      expect(parseWiseBrowseArgv(args).kind).toBe("error");
+    }
+    expect(parseWiseBrowseArgv(["fill", "#name", "--", "--tab", "literal"])).toMatchObject({ method: "fill", params: { value: "--tab literal" } });
+  });
+
   test("maps natural-language CLI to sidecar RPC", () => {
     expect(parseWiseBrowseArgv(["browse", "open", "https://www.google.com"])).toEqual({
       kind: "rpc",

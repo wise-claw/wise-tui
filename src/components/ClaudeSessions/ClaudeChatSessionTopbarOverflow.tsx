@@ -2,6 +2,7 @@ import { WISE_THEME_MODES, WISE_THEME_MODE_LABELS, isWiseThemeMode } from "../..
 import { setAppThemeMode, useAppTheme } from "../../stores/appThemeStore";
 import { PageMonitorTopbarTrigger } from "../ChromeDevtoolsMonitor";
 import { BrowserAutomationTopbarTrigger } from "../BrowserAutomation/BrowserAutomationTopbarTrigger";
+import { ComputerUseSettingsTrigger } from "../ComputerUseMcpSection/ComputerUseSettingsTrigger";
 import { Dropdown, type MenuProps } from "antd";
 import { HoverHint } from "../shared/HoverHint";
 import { memo, useCallback, useMemo, useState } from "react";
@@ -74,8 +75,9 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
     if (themeEnabled) items.push({ key: "theme", label: `主题 · ${WISE_THEME_MODE_LABELS[themeMode]}` });
     if (browserToolsEnabled) {
       items.push({ key: "pageMonitor", label: "页面监控" });
-      items.push({ key: "browserAutomation", label: "浏览器自动化" });
+      items.push({ key: "browserAutomation", label: "浏览器设置" });
     }
+    items.push({ key: "computerUse", label: "桌面控制设置" });
     if (onChangePaneCount) items.push({ key: "multiPane", label: paneChangeInFlight ? "多屏（切换中…）" : `多屏 · ${paneCount}屏`, disabled: paneChangeInFlight });
     if (onToggleTerminal) items.push({ key: "terminal", label: terminalActive ? "收起内置终端" : "打开内置终端" });
     if (!topbarChrome.showFccTopbar) {
@@ -98,7 +100,7 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
   }, [themeEnabled, themeMode, browserToolsEnabled, topbarChrome, mainSessionForDataLink, onChangePaneCount, onToggleTerminal, paneChangeInFlight, paneCount, terminalActive]);
 
   const handlePanelOpenChange = useCallback((panel: SessionTopbarOverflowPanel, open: boolean) => {
-    setActivePanel(open ? panel : null);
+    setActivePanel((current) => open ? panel : current === panel ? null : current);
   }, []);
 
   const menuItems = useMemo((): MenuProps["items"] => {
@@ -199,6 +201,11 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
             onOpenChange={(open) => handlePanelOpenChange("browserAutomation", open)}
           />
         </>
+      ) : null}
+
+      {activePanel === "computerUse" ? (
+        <ComputerUseSettingsTrigger repositoryPath={repositoryPath} open
+          onOpenChange={(open) => handlePanelOpenChange("computerUse", open)} />
       ) : null}
 
       {!topbarChrome.showFccTopbar && activePanel === "fcc" ? (

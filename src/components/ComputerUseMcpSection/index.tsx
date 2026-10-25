@@ -1,39 +1,90 @@
-import { App, Button, Dropdown, Spin, Tag } from "antd";
+import { Alert, App, Button } from "antd";
 import { useCallback, useEffect, useState } from "react";
 import {
-  computerUseMcpLikelyRegistered,
+  getComputerUseMcpRegistration,
+  ensureCuaDriverComputerUseMcp,
+  checkCuaDriverPermissions,
   getCuaDriverStatus,
   installCuaDriver,
   macosOpenPrivacyPane,
-  registerCuaDriverComputerUseMcp,
   updateCuaDriver,
+  testCuaDriverConnection,
   type CuaDriverStatus,
+  type CuaPermissionStatus,
+  type ComputerUseMcpRegistrationState,
 } from "../../services/cuaDriver";
 import { getClaudeMcpStatus } from "../../services/claude";
+import "../shared/AutomationSettings.css";
 import "./index.css";
 
 interface Props {
   repositoryPath?: string | null;
+  onClose?: () => void;
   /** 为 false 时不拉取 cua-driver 状态（例如父级未展示）。 */
   active?: boolean;
   /** 安装或注册成功后调用，用于刷新 MCP 列表。 */
   onRefreshMcpList: () => void | Promise<void>;
 }
 
-export function ComputerUseMcpSection({ repositoryPath, active = true, onRefreshMcpList }: Props) {
+export function ComputerUseMcpSection({ repositoryPath, active = true, onRefreshMcpList, onClose }: Props) {
   const { message, modal } = App.useApp();
   const [cuaDriverBusy, setCuaDriverBusy] = useState(false);
   const [cuaDriverStatusLoading, setCuaDriverStatusLoading] = useState(false);
   const [cuaDriverStatus, setCuaDriverStatus] = useState<CuaDriverStatus | null>(null);
+  const [driverError, setDriverError] = useState<string | null>(null);
+  const [permissions, setPermissions] = useState<CuaPermissionStatus | null>(null);
+  const [permissionError, setPermissionError] = useState<string | null>(null);
+  const [permissionBusy, setPermissionBusy] = useState(false);
+  const [registration, setRegistration] = useState<ComputerUseMcpRegistrationState | null>(null);
+  const [connectionBusy, setConnectionBusy] = useState(false);
+  const [connection, setConnection] = useState<{ ok: boolean; tools?: number; error?: string } | null>(null);
+
+  const checkConnection = useCallback(async () => {
+    setConnectionBusy(true);
+    setConnection(null);
+    try {
+      const result = await testCuaDriverConnection(cuaDriverStatus?.resolvedPath ?? "");
+      setConnection({ ok: result.ok, tools: result.tools?.length, error: result.error });
+    } catch (error) {
+      setConnection({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setConnectionBusy(false);
+    }
+  }, [cuaDriverStatus?.resolvedPath]);
+
+  const refreshPermissions = useCallback(async () => {
+    setPermissionBusy(true);
+    setPermissions(null);
+    setPermissionError(null);
+    try {
+      setPermissions(await checkCuaDriverPermissions());
+    } catch (error) {
+      setPermissionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPermissionBusy(false);
+    }
+  }, []);
 
   const refreshCuaDriverStatus = useCallback(async () => {
     setCuaDriverStatusLoading(true);
+    setConnection(null);
+    setPermissions(null);
+    setPermissionError(null);
     try {
-      setCuaDriverStatus(await getCuaDriverStatus());
+      const [status, mcp] = await Promise.all([
+        getCuaDriverStatus(),
+        getClaudeMcpStatus(repositoryPath ?? null).catch(() => null),
+      ]);
+      setCuaDriverStatus(status);
+      setDriverError(null);
+      setRegistration(mcp ? getComputerUseMcpRegistration(mcp).state : null);
+    } catch (error) {
+      setDriverError(error instanceof Error ? error.message : String(error));
+      message.error(error instanceof Error ? error.message : String(error));
     } finally {
       setCuaDriverStatusLoading(false);
     }
-  }, []);
+  }, [message, repositoryPath]);
 
   useEffect(() => {
     if (!active) return;
@@ -68,21 +119,10 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
         });
         return;
       }
-      const mcpLatest = await getClaudeMcpStatus(repositoryPath ?? null);
-      const alreadyMcp = computerUseMcpLikelyRegistered(mcpLatest);
-      if (!alreadyMcp) {
-        try {
-          await registerCuaDriverComputerUseMcp(exe);
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          if (/exist|已存在|duplicate|already|相同/i.test(msg)) {
-            message.info("MCP 条目可能已存在，已跳过注册。");
-          } else {
-            throw e;
-          }
-        }
-      }
+      await ensureCuaDriverComputerUseMcp(exe, repositoryPath);
+      setRegistration("configured");
       await onRefreshMcpList();
+      message.success("桌面控制接入已启用，新建 Agent 会话后生效。");
     } catch (e) {
       message.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -97,7 +137,11 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
       installLog = await updateCuaDriver();
       const next = await getCuaDriverStatus();
       setCuaDriverStatus(next);
+      setPermissions(null);
+      setPermissionError(null);
+      setConnection(null);
       await onRefreshMcpList();
+      message.success("桌面控制驱动已更新，请重新自检权限并重启相关 Agent 会话。");
     } catch (e) {
       const err = e instanceof Error ? e.message : String(e);
       modal.error({
@@ -133,98 +177,85 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
       ? `${cuaDriverStatus.resolvedPath.trim()} mcp --claude-code-computer-use-compat`
       : "安装后注册为 stdio：cua-driver · mcp --claude-code-computer-use-compat";
 
+  const busy = cuaDriverBusy || permissionBusy || connectionBusy || cuaDriverStatusLoading;
+  const denied = permissions?.accessibility === false || permissions?.screenRecording === false;
+  const captureFailed = permissions?.screenRecordingCapturable === false || permissions?.directCaptureStatus === "failed";
+  const ready = registration === "configured" && connection?.ok && permissions?.accessibility === true && permissions?.screenRecording === true && !captureFailed;
+  const status = driverError ? "状态未知" : !cuaDriverStatus ? "检查中…"
+    : !cuaDriverStatus.platformMacos ? "当前环境不可用"
+      : !cuaDriverStatus.installed ? "待安装"
+        : registration == null ? "接入状态未知"
+          : registration === "disabled" ? "已禁用"
+            : registration === "invalid" ? "配置异常"
+              : registration === "missing" ? "待接入"
+                : denied ? "需要授权"
+                  : captureFailed ? "屏幕捕获不可用"
+                    : connection?.ok === false ? "连接异常"
+                      : ready ? "已就绪" : connection?.ok ? "已连通" : "已接入";
+  const note = registration === "invalid" ? "请在 MCP Hub 修复已有接入配置。"
+    : registration === "disabled" ? "启用已有接入后即可继续使用。"
+    : cuaDriverStatus?.platformMacos === false ? "请在 macOS 桌面端使用。"
+    : denied || captureFailed ? "请在高级设置中检查系统权限。"
+    : connection?.ok === false || permissionError ? "检查未通过，详情见高级设置。"
+      : "让 Agent 操作本机应用。";
+
   return (
-    <article className="app-mcp-hub-card app-mcp-computer-use-card app-computer-use-mcp-section">
-      <div className="app-mcp-hub-card-top">
-        <span className="app-mcp-hub-card-avatar" aria-hidden>
-          C
-        </span>
-        <div className="app-mcp-hub-card-headline">
-          <div className="app-mcp-hub-card-name-row">
-            <span className="app-mcp-hub-card-name">Computer Use</span>
-            {cuaDriverStatusLoading && !cuaDriverStatus ? (
-              <Spin size="small" />
-            ) : cuaDriverStatus ? (
+    <section className={`app-automation-settings app-computer-use-mcp-section${onClose ? " app-automation-settings--popover" : ""}`} aria-label="桌面控制设置">
+      <header className="app-automation-settings__header">
+        <h2 className="app-automation-settings__title">{onClose ? "桌面控制设置" : "桌面控制"}</h2>
+        <span className={`app-automation-settings__status${ready ? " is-ready" : ""}`} role="status">{status}</span>
+      </header>
+      <p className="app-automation-settings__note">{note}</p>
+      <details className="app-automation-settings__advanced">
+        <summary>高级设置</summary>
+        <div className="app-automation-settings__fields">
+          <p className="app-automation-settings__note">接入：Claude Code · {cuaDriverStatus?.versionLine || "版本未知"}</p>
+          <pre className="app-automation-settings__code">{commandPreview}</pre>
+          <div className="app-automation-settings__actions">
+            <Button size="small" disabled={busy} onClick={() => void refreshCuaDriverStatus()}>刷新状态</Button>
+            {cuaDriverStatus?.platformMacos && cuaDriverStatus.installed ? (
               <>
-                {cuaDriverStatus.platformMacos ? (
-                  <Tag color={cuaDriverStatus.installed ? "success" : "default"} className="app-mcp-hub-card-tag">
-                    {cuaDriverStatus.installed
-                      ? cuaDriverStatus.versionLine?.trim() || "cua-driver 已安装"
-                      : "未检测到"}
-                  </Tag>
-                ) : (
-                  <Tag className="app-mcp-hub-card-tag">非 macOS</Tag>
-                )}
+                <Button size="small" disabled={busy} onClick={() => void checkConnection()}>连接自检</Button>
+                <Button size="small" disabled={busy} onClick={() => void refreshPermissions()}>权限自检</Button>
+                <Button size="small" disabled={busy} onClick={handleUpdateCuaDriver}>更新驱动</Button>
               </>
-            ) : (
-              <Tag className="app-mcp-hub-card-tag">状态未知</Tag>
-            )}
+            ) : null}
           </div>
-          <div className="app-mcp-hub-card-scope">
-            {cuaDriverStatus?.platformMacos
-              ? "cua-driver stdio MCP"
-              : (cuaDriverStatus?.hint ?? "检查运行环境中…")}
-          </div>
+          {cuaDriverStatus?.platformMacos ? (
+            <div className="app-automation-settings__actions">
+              <Button size="small" onClick={() => void macosOpenPrivacyPane("accessibility").catch((e) => message.warning(String(e)))}>辅助功能授权</Button>
+              <Button size="small" onClick={() => void macosOpenPrivacyPane("screenCapture").catch((e) => message.warning(String(e)))}>屏幕录制授权</Button>
+            </div>
+          ) : null}
+          {permissions ? (
+            <div className="app-automation-settings__fields" aria-live="polite">
+              <p className="app-automation-settings__note">
+                辅助功能：{permissions.accessibility === true ? "已授权" : permissions.accessibility === false ? "未授权" : "未知"} ·
+                屏幕录制：{permissions.screenRecording === true ? "已授权" : permissions.screenRecording === false ? "未授权" : "未知"}
+              </p>
+              <p className="app-automation-settings__note">{permissions.hint}</p>
+              {permissions.bundleId ? <p className="app-automation-settings__note">权限身份：{permissions.bundleId}</p> : null}
+            </div>
+          ) : null}
+          {permissionError ? <Alert type="warning" showIcon title="权限状态未知" description={permissionError} /> : null}
+          {driverError ? <Alert type="warning" showIcon title="驱动状态未知" description={driverError} /> : null}
+          {connection ? <Alert type={connection.ok ? "success" : "warning"} showIcon
+            title={connection.ok ? `已连通 · ${connection.tools ?? 0} 个工具` : "连接自检失败"}
+            description={connection.ok ? "已完成握手与工具发现。实际操作仍需读取目标窗口并验证结果。" : connection.error} /> : null}
+          <p className="app-automation-settings__note">{cuaDriverStatus?.hint}</p>
         </div>
-      </div>
-      <div className="app-mcp-hub-card-command" title={commandPreview}>
-        {commandPreview}
-      </div>
-      <div className="app-mcp-hub-card-tools">
-        <span className="app-mcp-hub-tool-chip">stdio</span>
-        <span className="app-mcp-hub-tool-chip">computer-use</span>
-      </div>
-      <div className="app-mcp-hub-card-actions app-mcp-computer-use-card-actions">
-        {cuaDriverStatus?.platformMacos ? (
-          <Dropdown
-            menu={{
-              items: [
-                {
-                  key: "ax",
-                  label: "辅助功能",
-                  onClick: () =>
-                    void macosOpenPrivacyPane("accessibility").catch((e) =>
-                      message.warning(e instanceof Error ? e.message : String(e)),
-                    ),
-                },
-                {
-                  key: "scr",
-                  label: "屏幕录制",
-                  onClick: () =>
-                    void macosOpenPrivacyPane("screenCapture").catch((e) =>
-                      message.warning(e instanceof Error ? e.message : String(e)),
-                    ),
-                },
-              ],
-            }}
-          >
-            <Button type="link" size="small" className="app-mcp-computer-use-link-btn">
-              系统权限
-            </Button>
-          </Dropdown>
-        ) : null}
-        {cuaDriverStatus?.platformMacos && cuaDriverStatus.installed ? (
-          <Button
-            type="default"
-            size="small"
-            className="app-mcp-hub-btn-install"
-            loading={cuaDriverBusy}
-            onClick={() => handleUpdateCuaDriver()}
-          >
-            更新
-          </Button>
-        ) : null}
-        <Button
-          type="primary"
-          size="small"
-          className="app-mcp-hub-btn-install"
-          loading={cuaDriverBusy}
-          disabled={cuaDriverStatus?.platformMacos !== true}
-          onClick={() => void handleComputerUseOneClick()}
-        >
-          安装
+      </details>
+      <footer className="app-automation-settings__footer">
+        {onClose ? <Button size="small" type="text" onClick={onClose}>关闭</Button> : <span />}
+        <Button size="small" type="primary" loading={cuaDriverBusy || permissionBusy || connectionBusy}
+          disabled={busy || cuaDriverStatus?.platformMacos !== true}
+          onClick={() => {
+            if (cuaDriverStatus?.installed && registration === "configured") void Promise.all([checkConnection(), refreshPermissions()]);
+            else void handleComputerUseOneClick();
+          }}>
+          {!cuaDriverStatus?.installed ? "一键安装" : registration === "configured" ? "检查状态" : registration === "disabled" ? "启用接入" : registration === "invalid" ? "检查接入" : "接入 Agent"}
         </Button>
-      </div>
-    </article>
+      </footer>
+    </section>
   );
 }

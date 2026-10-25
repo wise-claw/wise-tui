@@ -8,7 +8,7 @@ import {
   type StagehandFormValues,
 } from "./stagehandBrowseCatalog";
 
-export { resolveBrowseUrl } from "../../stagehand-cli/argv.mjs";
+export { resolveBrowseUrl, normalizeCdpUrl } from "../../stagehand-cli/argv.mjs";
 
 export type StagehandBrowseProbe = {
   browseAvailable: boolean;

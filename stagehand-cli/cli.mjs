@@ -14,6 +14,8 @@ import net from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { requestSocket } from "./ipc.mjs";
+import { browserContext, browserPages, currentPage, selectPage, switchPage, closePage, pageUrl, normalizeCdpUrl, pointerAction, setViewport, finiteNumber, createSerialExecutor, executeOnTab, TAB_TARGET_METHODS } from "./runtime.mjs";
 import { parseWiseBrowseArgv, WISE_BROWSE_HELP, formatCliOutput, resolveBrowseUrl } from "./argv.mjs";
 import {
   evaluateCompare,
@@ -61,36 +63,11 @@ async function importZod() {
 }
 
 async function activePage() {
-  if (!session) throw new Error("浏览器会话未启动");
-  if (session.kind === "v4") {
-    const context = session.browser?.context ?? session.stagehand?.browser?.context;
-    if (context?.activePage) {
-      const page = await context.activePage();
-      if (page) return page;
-    }
-    if (context?.pages) {
-      const pages = await context.pages();
-      return pages[session.pageIndex] ?? pages[0];
-    }
-  }
-  const context = session.stagehand?.context;
-  const pages = typeof context?.pages === "function" ? context.pages() : context?.pages ?? [];
-  const list = await Promise.resolve(pages);
-  const page = list[session.pageIndex] ?? list[0];
-  if (!page) throw new Error("当前没有可用页面");
-  return page;
+  return currentPage(session);
 }
 
 async function listPages() {
-  if (!session) throw new Error("浏览器会话未启动");
-  if (session.kind === "v4") {
-    const context = session.browser?.context ?? session.stagehand?.browser?.context;
-    const pages = context?.pages ? await context.pages() : [];
-    return pages;
-  }
-  const context = session.stagehand?.context;
-  const pages = typeof context?.pages === "function" ? context.pages() : [];
-  return await Promise.resolve(pages);
+  return browserPages(session);
 }
 
 function locator(page, target) {
@@ -105,6 +82,8 @@ async function startSession(params = {}) {
   }
   const mod = await importStagehand();
   const env = String(params.env ?? "local").toLowerCase();
+  if (!["local", "browserbase", "remote", "cdp"].includes(env)) throw new Error(`不支持的运行环境：${env}`);
+  const cdpUrl = env === "cdp" ? normalizeCdpUrl(params.cdpUrl) : undefined;
   const headed = params.headed !== false;
   const persistAuth = params.persistAuth !== false && env !== "cdp";
   const authProfile = sanitizeAuthProfileName(params.authProfile || "default");
@@ -126,11 +105,11 @@ async function startSession(params = {}) {
         apiKey,
         projectId: params.browserbaseProjectId || process.env.BROWSERBASE_PROJECT_ID,
       });
-    } else if (env === "cdp" && params.cdpUrl) {
+    } else if (env === "cdp") {
       if (mod.localBrowser?.connect) {
-        browser = await mod.localBrowser.connect({ cdpUrl: String(params.cdpUrl) });
+        browser = await mod.localBrowser.connect({ cdpUrl });
       } else if (mod.localBrowser?.launch) {
-        browser = await mod.localBrowser.launch({ cdpUrl: String(params.cdpUrl) });
+        browser = await mod.localBrowser.launch({ cdpUrl });
       } else {
         throw new Error("当前 SDK 不支持 CDP 附着");
       }
@@ -167,6 +146,7 @@ async function startSession(params = {}) {
       headless: !headed,
     };
     if (userDataDir) ctor.localBrowserLaunchOptions.userDataDir = userDataDir;
+    if (cdpUrl) ctor.localBrowserLaunchOptions.cdpUrl = cdpUrl;
   }
   const stagehand = new Stagehand(ctor);
   await stagehand.init();
@@ -199,9 +179,10 @@ async function screenshot(params = {}) {
   const filePath = params.path
     ? String(params.path)
     : path.join(dir, `${Date.now()}-${randomUUID().slice(0, 8)}.png`);
+  await mkdir(path.dirname(path.resolve(filePath)), { recursive: true });
   const options = { path: filePath, fullPage: Boolean(params.fullPage) };
   const result = await callFirst(page, ["screenshot", "takeScreenshot"], [options]);
-  return { path: filePath, result: result ?? null };
+  return { path: filePath, result: ArrayBuffer.isView(result) ? { byteLength: result.byteLength } : result ?? null };
 }
 
 async function extractData(params) {
@@ -216,10 +197,9 @@ async function extractData(params) {
   } else if (params.schema && z.object) {
     schema = z.any();
   }
-  if (schema) {
-    return await session.stagehand.extract(instruction, schema);
-  }
-  return await session.stagehand.extract(instruction);
+  const options = session.kind === "v4" ? { page: await activePage() } : undefined;
+  if (schema) return await session.stagehand.extract(instruction, schema, options);
+  return await session.stagehand.extract(instruction, options);
 }
 
 async function snapshot(params = {}) {
@@ -242,7 +222,7 @@ async function getField(params) {
   const field = String(params.field ?? "title");
   const target = params.target ? String(params.target) : "";
   if (field === "url") {
-    return { value: page.url?.() ?? page.url ?? (await callFirst(page, ["url"], [])) };
+    return { value: await pageUrl(page) };
   }
   if (field === "title") {
     return { value: await callFirst(page, ["title"], []) };
@@ -326,7 +306,9 @@ async function dispatch(method, params = {}) {
         kind: session?.kind ?? null,
         model: session?.model ?? null,
         pageCount: pages.length,
-        url: page?.url?.() ?? page?.url ?? null,
+        pageIndex: page ? session.pageIndex : null,
+        pageId: page?.pageId ?? null,
+        url: await pageUrl(page),
         title: page ? await callFirst(page, ["title"], []).catch(() => null) : null,
         auth: await collectAuthStatus(session?.authProfile).catch(() => null),
       };
@@ -337,13 +319,12 @@ async function dispatch(method, params = {}) {
       return session.stagehand.metrics ?? null;
     case "act":
       if (!session) throw new Error("浏览器会话未启动");
-      if (params.action) return await session.stagehand.act(params.action);
-      return await session.stagehand.act(String(params.instruction ?? ""));
+      return await session.stagehand.act(params.action ?? String(params.instruction ?? ""), session.kind === "v4" ? { page: await activePage() } : undefined);
     case "extract":
       return await extractData(params);
     case "observe":
       if (!session) throw new Error("浏览器会话未启动");
-      return await session.stagehand.observe(String(params.instruction ?? ""));
+      return await session.stagehand.observe(String(params.instruction ?? ""), session.kind === "v4" ? { page: await activePage() } : undefined);
     case "agent": {
       if (!session) throw new Error("浏览器会话未启动");
       if (typeof session.stagehand.agent !== "function") {
@@ -404,20 +385,10 @@ async function dispatch(method, params = {}) {
       return { highlighted: true };
     }
     case "mouseClick":
-      return await callFirst((await activePage()).mouse ?? await activePage(), ["click"], [Number(params.x), Number(params.y), params.button ? { button: params.button } : undefined]);
     case "mouseHover":
-      return await callFirst((await activePage()).mouse ?? await activePage(), ["move", "hover"], [Number(params.x), Number(params.y)]);
     case "mouseScroll":
-      return await callFirst((await activePage()).mouse ?? await activePage(), ["wheel", "scroll"], [Number(params.dx), Number(params.dy)]);
-    case "mouseDrag": {
-      const mouse = (await activePage()).mouse;
-      if (!mouse) throw new Error("当前 page 不支持 mouse");
-      await mouse.move(Number(params.x1), Number(params.y1));
-      await mouse.down();
-      await mouse.move(Number(params.x2), Number(params.y2));
-      await mouse.up();
-      return { dragged: true };
-    }
+    case "mouseDrag":
+      return await pointerAction(await activePage(), method, params);
     case "get":
       return await getField(params);
     case "is": {
@@ -436,16 +407,14 @@ async function dispatch(method, params = {}) {
     }
     case "runCode": {
       const page = await activePage();
-      const context = session?.browser?.context ?? session?.stagehand?.context;
+      const context = browserContext(session);
       const browser = session?.browser ?? session?.stagehand;
       const stagehand = session?.stagehand;
       const fn = new Function("page", "context", "browser", "stagehand", `return (async () => { ${String(params.code ?? "")} })();`);
       return await fn(page, context, browser, stagehand);
     }
-    case "viewport": {
-      const page = await activePage();
-      return await callFirst(page, ["setViewportSize", "viewport"], [{ width: Number(params.width), height: Number(params.height) }]);
-    }
+    case "viewport":
+      return await setViewport(await activePage(), session.kind, params);
     case "screenshot":
       return await screenshot(params);
     case "snapshot":
@@ -453,66 +422,54 @@ async function dispatch(method, params = {}) {
     case "waitLoad": {
       const page = await activePage();
       const state = params.state || "load";
-      if (typeof page.waitForLoadState === "function") return await page.waitForLoadState(state, { timeout: params.timeout });
-      return await page.waitForTimeout?.(500);
+      if (typeof page.waitForLoadState !== "function") throw new Error("当前 page 不支持等待加载状态");
+      const timeout = params.timeout == null ? undefined : finiteNumber(params.timeout, "timeout", { min: 0 });
+      return await page.waitForLoadState(state, session.kind === "v4" ? timeout : { timeout });
     }
     case "waitSelector": {
       const page = await activePage();
       return await callFirst(page, ["waitForSelector"], [String(params.target), { state: params.state || "visible", timeout: params.timeout }]);
     }
     case "waitTimeout": {
-      const ms = Number(params.ms ?? 1000);
+      const ms = finiteNumber(params.ms ?? 1000, "ms", { min: 0 });
       await new Promise((resolve) => setTimeout(resolve, ms));
       return { waited: ms };
     }
     case "tabList": {
       const pages = await listPages();
+      const selected = pages.length ? await activePage() : null;
       const items = [];
       for (let i = 0; i < pages.length; i += 1) {
         const p = pages[i];
         items.push({
           index: i,
-          url: p.url?.() ?? p.url ?? null,
+          pageId: p.pageId ?? null,
+          active: p.pageId != null ? p.pageId === selected?.pageId : p === selected,
+          url: await pageUrl(p),
           title: await callFirst(p, ["title"], []).catch(() => null),
         });
       }
       return items;
     }
     case "tabNew": {
-      if (!session) throw new Error("浏览器会话未启动");
-      const context = session.browser?.context ?? session.stagehand?.context;
+      const context = browserContext(session);
       const page = await callFirst(context, ["newPage"], []);
-      session.pageIndex = (await listPages()).length - 1;
+      const selection = await selectPage(session, page);
       if (params.url) await callFirst(page, ["goto"], [String(params.url)]);
-      return { index: session.pageIndex };
+      return selection;
     }
-    case "tabSwitch": {
-      const pages = await listPages();
-      const idx = Number(params.targetId);
-      if (!Number.isInteger(idx) || idx < 0 || idx >= pages.length) {
-        throw new Error("无效的标签索引");
-      }
-      session.pageIndex = idx;
-      await pages[idx].bringToFront?.();
-      return { index: idx };
-    }
-    case "tabClose": {
-      const pages = await listPages();
-      const idx = params.targetId == null || params.targetId === "" ? session.pageIndex : Number(params.targetId);
-      const page = pages[idx];
-      if (!page) throw new Error("找不到要关闭的标签");
-      await page.close();
-      session.pageIndex = Math.max(0, Math.min(session.pageIndex, pages.length - 2));
-      return { closed: idx };
-    }
+    case "tabSwitch":
+      return await switchPage(session, params.targetId);
+    case "tabClose":
+      return await closePage(session, params.targetId);
     case "clipboardRead": {
-      const context = session?.browser?.context ?? session?.stagehand?.context;
+      const context = browserContext(session);
       if (context?.clipboard?.read) return await context.clipboard.read();
       const page = await activePage();
       return await page.evaluate?.(() => navigator.clipboard.readText());
     }
     case "clipboardWrite": {
-      const context = session?.browser?.context ?? session?.stagehand?.context;
+      const context = browserContext(session);
       const text = String(params.text ?? "");
       if (context?.clipboard?.write) return await context.clipboard.write(text);
       const page = await activePage();
@@ -578,8 +535,14 @@ function serializeResult(result) {
 }
 
 async function handleRpc(method, params) {
-  return serializeResult(await dispatch(method, params));
+  const { targetTab, ...commandParams } = params;
+  if (targetTab !== undefined && !TAB_TARGET_METHODS.has(method) && method !== "status") {
+    throw new Error("此命令不支持指定标签");
+  }
+  return serializeResult(await executeOnTab(session, targetTab, () => dispatch(method, commandParams)));
 }
+
+const executeRpc = createSerialExecutor();
 
 function handleStdinLine(line, writeFn) {
   const trimmed = line.trim();
@@ -591,13 +554,24 @@ function handleStdinLine(line, writeFn) {
     writeFn({ id: 0, ok: false, error: `非法 JSON：${error.message}` });
     return;
   }
+  if (!request || typeof request !== "object" || Array.isArray(request)) {
+    writeFn({ id: 0, ok: false, error: "RPC 请求必须是 JSON 对象" });
+    return;
+  }
   const id = request.id ?? 0;
-  const method = String(request.method ?? "");
+  if (typeof request.method !== "string" || !request.method.trim()) {
+    writeFn({ id, ok: false, error: "RPC 请求缺少有效的 method" });
+    return;
+  }
+  const method = request.method;
   const rawParams = request.params;
+  if (rawParams != null && (typeof rawParams !== "object" || Array.isArray(rawParams))) {
+    writeFn({ id, ok: false, error: "RPC params 必须是 JSON 对象" });
+    return;
+  }
   const params =
     rawParams && typeof rawParams === "object" && !Array.isArray(rawParams) ? rawParams : {};
-  Promise.resolve()
-    .then(() => handleRpc(method, params))
+  executeRpc(() => handleRpc(method, params))
     .then((result) => writeFn({ id, ok: true, result }))
     .catch((error) => writeFn({ id, ok: false, error: String(error?.message ?? error) }));
 }
@@ -769,7 +743,7 @@ async function waitForLogin(params = {}) {
   const timeout = Number(params.timeout ?? 180_000);
   const target = params.target || params.selector;
   const page = await activePage();
-  const startUrl = page?.url?.() ?? page?.url ?? "";
+  const startUrl = (await pageUrl(page)) ?? "";
   const startCookies = await readCookies().catch(() => []);
   const deadline = Date.now() + Math.max(5_000, timeout);
   let last = looksLoggedIn({ url: startUrl, cookies: startCookies, startUrl, startCookieCount: startCookies.length });
@@ -785,7 +759,7 @@ async function waitForLogin(params = {}) {
         // keep waiting
       }
     }
-    const url = page?.url?.() ?? page?.url ?? "";
+    const url = (await pageUrl(page)) ?? "";
     const cookies = await readCookies().catch(() => []);
     last = looksLoggedIn({ url, cookies, startUrl, startCookieCount: startCookies.length });
     if (last.ok) break;
@@ -801,7 +775,7 @@ function socketPath() {
 }
 
 function pidPath() {
-  return path.join(automationDir(), "daemon.pid");
+  return process.env.WISE_BROWSE_SOCK ? `${socketPath()}.pid` : path.join(automationDir(), "daemon.pid");
 }
 
 function configPath() {
@@ -857,34 +831,7 @@ function connectSocket(timeoutMs = 1500) {
 
 async function callDaemon(method, params, timeoutMs = 180_000) {
   const socket = await connectSocket();
-  return await new Promise((resolve, reject) => {
-    let buf = "";
-    const timer = setTimeout(() => {
-      socket.destroy();
-      reject(new Error("浏览器命令超时"));
-    }, timeoutMs);
-    socket.setEncoding("utf8");
-    socket.on("data", (chunk) => {
-      buf += chunk;
-      const nl = buf.indexOf("\n");
-      if (nl < 0) return;
-      clearTimeout(timer);
-      const line = buf.slice(0, nl).trim();
-      socket.end();
-      try {
-        const parsed = JSON.parse(line);
-        if (parsed.ok) resolve(parsed.result);
-        else reject(new Error(parsed.error || "daemon 返回错误"));
-      } catch (error) {
-        reject(error);
-      }
-    });
-    socket.on("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    socket.write(`${JSON.stringify({ id: 1, method, params: params ?? {} })}\n`);
-  });
+  return requestSocket(socket, { id: 1, method, params: params ?? {} }, timeoutMs);
 }
 
 async function daemonReachable() {
@@ -943,9 +890,12 @@ async function runDaemonServer() {
     }
   }
   const server = net.createServer((socket) => {
+    // A CLI can time out or exit while its command is still in the serial queue.
+    socket.on("error", () => {});
     const rl = createInterface({ input: socket, crlfDelay: Infinity });
     rl.on("line", (line) => {
       handleStdinLine(line, (payload) => {
+        if (socket.destroyed || socket.writableEnded) return;
         try {
           socket.write(`${JSON.stringify(payload)}\n`);
         } catch {
@@ -986,7 +936,7 @@ function runStdinRpc() {
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on("line", (line) => handleStdinLine(line, send));
   rl.on("close", async () => {
-    await stopSession().catch(() => {});
+    await executeRpc(() => stopSession()).catch(() => {});
     process.exit(0);
   });
   process.on("SIGINT", async () => {
@@ -1030,6 +980,9 @@ async function ensureSession(parsed) {
   if (!parsed.needsSession) return;
   const ping = await callDaemon("ping", {});
   if (ping?.hasSession) return;
+  if (parsed.params?.targetTab !== undefined) {
+    throw new Error("目标标签所在的浏览器未运行，请先打开浏览器并用 tab list 获取当前 pageId");
+  }
   const config = await loadCliConfig();
   await callDaemon("start", {
     env: config.env ?? "local",
@@ -1347,7 +1300,7 @@ async function runCli(argv) {
   if (parsed.method === "status" && result && typeof result === "object") {
     page = result;
   } else if (parsed.method !== "stop" && parsed.method !== "ping") {
-    page = await callDaemon("status", {}).catch(() => null);
+    page = await callDaemon("status", parsed.params.targetTab === undefined ? {} : { targetTab: parsed.params.targetTab }).catch(() => null);
   }
   process.stdout.write(`${JSON.stringify(formatCliOutput(parsed.method, result, page), null, 2)}\n`);
   if ((parsed.method === "assert" || parsed.method === "expect") && isAssertionFailure(result)) {

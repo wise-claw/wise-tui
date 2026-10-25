@@ -1,5 +1,6 @@
-import { invoke } from "@tauri-apps/api/core";
-import { addClaudeMcpServer } from "./claude";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { addClaudeMcpServer, getClaudeMcpStatus, setClaudeMcpServerEnabled } from "./claude";
+import { testMcpConnectionDraft, type McpConnectionTestResult } from "./mcp";
 import type { ClaudeMcpItem, ClaudeMcpStatusResponse } from "../types";
 
 export interface CuaDriverStatus {
@@ -19,11 +20,35 @@ const BROWSER_STATUS: CuaDriverStatus = {
 };
 
 export async function getCuaDriverStatus(): Promise<CuaDriverStatus> {
-  try {
-    return await invoke<CuaDriverStatus>("get_cua_driver_status");
-  } catch {
-    return BROWSER_STATUS;
+  if (!isTauri()) return BROWSER_STATUS;
+  return invoke<CuaDriverStatus>("get_cua_driver_status");
+}
+
+export interface CuaPermissionStatus {
+  accessibility: boolean | null;
+  screenRecording: boolean | null;
+  screenRecordingCapturable: boolean | null;
+  directCaptureStatus: string | null;
+  attribution: string | null;
+  bundleId: string | null;
+  hint: string;
+}
+
+export async function checkCuaDriverPermissions(): Promise<CuaPermissionStatus> {
+  return invoke<CuaPermissionStatus>("check_cua_driver_permissions");
+}
+
+export async function testCuaDriverConnection(executablePath: string): Promise<McpConnectionTestResult> {
+  const command = executablePath.trim();
+  if (!command) throw new Error("请先安装桌面控制驱动");
+  const result = await testMcpConnectionDraft({
+    name: "cua-driver",
+    transport: { type: "stdio", command, args: ["mcp", "--claude-code-computer-use-compat"] },
+  });
+  if (result.ok && !result.tools?.some((tool) => tool.name === "get_window_state")) {
+    return { ok: false, error: "MCP 已响应，但未发现窗口快照工具。请检查驱动版本和启动参数。" };
   }
+  return result;
 }
 
 /** 执行官方 cua-driver install.sh（需网络）。 */
@@ -50,14 +75,55 @@ function itemLooksLikeCuaDriverMcp(it: ClaudeMcpItem): boolean {
 }
 
 export function computerUseMcpLikelyRegistered(data: ClaudeMcpStatusResponse): boolean {
+  return getComputerUseMcpRegistration(data).state !== "missing";
+}
+
+export type ComputerUseMcpRegistrationState = "missing" | "disabled" | "configured" | "invalid";
+
+export function getComputerUseMcpRegistration(data: ClaudeMcpStatusResponse): {
+  state: ComputerUseMcpRegistrationState; item?: ClaudeMcpItem;
+} {
   const lists: ClaudeMcpItem[][] = [
-    data.user,
     data.local,
     data.projectShared,
-    data.legacyUserSettings,
+    data.user,
     data.legacyProjectSettings,
+    data.legacyUserSettings,
+    data.pluginMcp,
   ];
-  return lists.some((items) => items.some(itemLooksLikeCuaDriverMcp));
+  const effective = new Map<string, ClaudeMcpItem>();
+  for (const item of lists.flatMap((items) => items ?? [])) {
+    if (!effective.has(item.name)) effective.set(item.name, item);
+  }
+  const matches = [...effective.values()].filter(itemLooksLikeCuaDriverMcp);
+  const valid = matches.filter((item) => /cua-driver/i.test(item.command) && /(?:^|[\s"'])mcp(?:[\s"']|$)/i.test(item.command));
+  const enabled = valid.find((item) => item.enabled !== false);
+  if (enabled) return { state: "configured", item: enabled };
+  if (valid.length) return { state: "disabled", item: valid[0] };
+  if (matches.length) return { state: "invalid", item: matches[0] };
+  return { state: "missing" };
+}
+
+/** Reuse existing configuration; enable disabled entries without creating duplicates. */
+export async function ensureCuaDriverComputerUseMcp(executablePath: string, repositoryPath?: string | null): Promise<void> {
+  const registration = getComputerUseMcpRegistration(await getClaudeMcpStatus(repositoryPath ?? null));
+  if (registration.state === "invalid") throw new Error("已有 cua-driver 配置的启动命令无效，请在 MCP Hub 修复该条目后重试。");
+  if (registration.state === "disabled" && registration.item) {
+    const item = registration.item;
+    if (item.scope === "plugin") throw new Error("桌面控制由插件提供且已禁用，请在插件设置中启用；无需重复安装。");
+    await setClaudeMcpServerEnabled({
+      name: item.name, scope: item.scope, sourcePath: item.sourcePath, enabled: true,
+      repositoryPath: repositoryPath ?? null, claudeJsonProjectKey: item.claudeJsonProjectKey,
+    });
+  } else if (registration.state === "missing") {
+    try { await registerCuaDriverComputerUseMcp(executablePath); }
+    catch (error) {
+      if (!/exist|已存在|duplicate|already|相同/i.test(String(error))) throw error;
+    }
+  }
+  if (getComputerUseMcpRegistration(await getClaudeMcpStatus(repositoryPath ?? null)).state !== "configured") {
+    throw new Error("桌面控制 MCP 尚未启用，请刷新接入状态后重试。");
+  }
 }
 
 /**

@@ -7,7 +7,7 @@ import {
   ReloadOutlined,
   SearchOutlined,
 } from "@ant-design/icons";
-import { Badge, Button, Empty, Input, Spin, Switch, Tabs, Tag, Typography } from "antd";
+import { Alert, Badge, Button, Empty, Input, Spin, Switch, Tabs, Tag, Typography } from "antd";
 import { HoverHint } from "../shared/HoverHint";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useClaudeMcpList } from "../../hooks/useClaudeMcpList";
@@ -37,6 +37,7 @@ export function McpHub({ repositoryPath, onClose }: Props) {
   const [selectedMcpForInstall, setSelectedMcpForInstall] = useState<RecommendedMcp | null>(null);
   const [installOpen, setInstallOpen] = useState(false);
   const [cuaDriverStatus, setCuaDriverStatus] = useState<CuaDriverStatus | null>(null);
+  const [cuaDriverError, setCuaDriverError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>("installed");
   const [extServers, setExtServers] = useState<ResolvedMcpServer[]>([]);
   const [extLoading, setExtLoading] = useState(false);
@@ -73,16 +74,25 @@ export function McpHub({ repositoryPath, onClose }: Props) {
 
   const flatRows = useMemo(() => flattenMcpItemsForHub(filteredMcpData), [filteredMcpData]);
 
+  const refreshDriverStatus = useCallback(async () => {
+    try {
+      setCuaDriverStatus(await getCuaDriverStatus());
+      setCuaDriverError(null);
+    } catch (error) {
+      setCuaDriverError(error instanceof Error ? error.message : String(error));
+    }
+  }, []);
+
   const refreshAll = useCallback(async () => {
     await refreshMcp();
-    setCuaDriverStatus(await getCuaDriverStatus());
+    await refreshDriverStatus();
     await refreshExtServers();
-  }, [refreshMcp, refreshExtServers]);
+  }, [refreshMcp, refreshExtServers, refreshDriverStatus]);
 
   useEffect(() => {
-    void getCuaDriverStatus().then(setCuaDriverStatus);
+    void refreshDriverStatus();
     void refreshExtServers();
-  }, [refreshExtServers]);
+  }, [refreshExtServers, refreshDriverStatus]);
 
   useEffect(() => {
     if (!onClose) return;
@@ -145,7 +155,7 @@ export function McpHub({ repositoryPath, onClose }: Props) {
 
   const pendingInstallCount = useMemo(() => {
     let count = uninstalledCount;
-    if (cuaDriverStatus?.platformMacos && !computerUseMcpLikelyRegistered(mcpData)) {
+    if (cuaDriverStatus?.platformMacos && (!cuaDriverStatus.installed || !computerUseMcpLikelyRegistered(mcpData))) {
       count++;
     }
     return count;
@@ -298,7 +308,7 @@ export function McpHub({ repositoryPath, onClose }: Props) {
 
   const pendingPanel = (
     <div className="app-mcp-hub-pending-pane">
-      {!cuaDriverStatus ? (
+      {!cuaDriverStatus && !cuaDriverError ? (
         <div className="app-mcp-hub-tab-load">
           <Spin size="small" />
           正在检查推荐项…
@@ -479,13 +489,21 @@ export function McpHub({ repositoryPath, onClose }: Props) {
 
   const hubBody = (
     <>
+      {cuaDriverError ? <Alert type="warning" showIcon title="桌面控制驱动状态未知" description={cuaDriverError} /> : null}
       <Tabs
         activeKey={activeTab}
         onChange={setActiveTab}
         size="small"
         className="app-mcp-hub-tabs"
         items={[
-          { key: "installed", label: installedTabLabel, children: installedPanel },
+          { key: "installed", label: installedTabLabel, children: (
+            <>
+              {cuaDriverStatus?.platformMacos && !showComputerUseInPending ? (
+                <ComputerUseMcpSection repositoryPath={repositoryPath} active onRefreshMcpList={() => void refreshAll()} />
+              ) : null}
+              {installedPanel}
+            </>
+          ) },
           { key: "pending", label: pendingTabLabel, children: pendingPanel },
           { key: "extension", label: extensionTabLabel, children: extensionPanel },
         ]}

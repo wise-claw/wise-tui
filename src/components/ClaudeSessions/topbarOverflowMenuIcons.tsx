@@ -16,6 +16,7 @@ export type SessionTopbarOverflowPanel =
   | "terminal"
   | "pageMonitor"
   | "browserAutomation"
+  | "computerUse"
   | "theme";
 
 function TopbarMenuIconSvg({ children }: { children: ReactNode }) {
@@ -115,6 +116,7 @@ const OVERFLOW_MENU_ICONS: Record<SessionTopbarOverflowPanel, ReactNode> = {
   theme: <span className="app-topbar-overflow-menu-icon" aria-hidden><IconSun /></span>,
   pageMonitor: <span className="app-topbar-overflow-menu-icon" aria-hidden><IconPageMonitor /></span>,
   browserAutomation: <span className="app-topbar-overflow-menu-icon" aria-hidden><IconBrowserAutomation /></span>,
+  computerUse: <TopbarMenuIconSvg><rect x="3" y="4" width="18" height="13" rx="2" stroke="currentColor" strokeWidth="1.7" /><path d="M9 21h6M12 17v4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></TopbarMenuIconSvg>,
 };
 
 export function topbarOverflowMenuIcon(panel: SessionTopbarOverflowPanel): ReactNode {

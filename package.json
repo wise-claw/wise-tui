@@ -11,6 +11,7 @@
     "build": "bun run scripts/build-frontend.mjs",
     "build:force": "bun run scripts/build-frontend.mjs --force",
     "test": "bun test --parallel=4 ./src",
+    "test:computer-smoke": "node scripts/smoke-computer-use.mjs",
     "preview": "vite preview",
     "tauri:dev": "tauri dev",
     "tauri:build": "bun run scripts/tauri-build-local.mjs",

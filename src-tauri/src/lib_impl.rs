@@ -835,6 +835,7 @@ pub fn run() {
             claude_commands::mcp::remove_claude_mcp_server,
             claude_commands::mcp::add_claude_mcp_server,
             cua_driver::get_cua_driver_status,
+            cua_driver::check_cua_driver_permissions,
             cua_driver::install_cua_driver,
             cua_driver::macos_open_privacy_pane,
             #[cfg(target_os = "macos")]

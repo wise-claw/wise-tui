@@ -1,6 +1,7 @@
 //! macOS Computer Use：解析 / 安装 [cua-driver](https://github.com/trycua/cua)（官方 install.sh）。
 
 use serde::Serialize;
+use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,6 +21,88 @@ pub struct CuaDriverStatus {
     /// `cua-driver --version` 首行，失败则为 null。
     pub version_line: Option<String>,
     pub hint: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CuaPermissionStatus {
+    pub accessibility: Option<bool>,
+    pub screen_recording: Option<bool>,
+    pub screen_recording_capturable: Option<bool>,
+    pub direct_capture_status: Option<String>,
+    pub attribution: Option<String>,
+    pub bundle_id: Option<String>,
+    pub hint: String,
+}
+
+fn parse_permission_status(value: &Value) -> Result<CuaPermissionStatus, String> {
+    if !value.is_object() {
+        return Err("驱动返回的权限状态不是 JSON 对象".into());
+    }
+    let accessibility = value.get("accessibility").and_then(Value::as_bool);
+    let screen_recording = value.get("screen_recording").and_then(Value::as_bool);
+    let capturable = value
+        .get("screen_recording_capturable")
+        .and_then(Value::as_bool);
+    let direct_capture_status = value.get("direct_capture_status").and_then(Value::as_str);
+    let hint = if accessibility == Some(false) || screen_recording == Some(false) {
+        "权限尚未齐备。请在系统设置中为 CuaDriver 开启辅助功能和屏幕录制，再重新自检。"
+    } else if capturable == Some(false) || direct_capture_status == Some("failed") {
+        "系统权限已读取，但屏幕捕获不可用。请检查 CuaDriver 的屏幕录制授权并重新启动相关 Agent 会话。"
+    } else if accessibility == Some(true) && screen_recording == Some(true) {
+        "辅助功能和屏幕录制已授权。此自检只读取权限；实际操作仍需用目标窗口快照验证。"
+    } else {
+        "权限状态未知。请先连接桌面控制 MCP；若驱动尚未运行，可在终端执行 cua-driver permissions grant 完成官方授权流程，再重新自检。"
+    };
+    Ok(CuaPermissionStatus {
+        accessibility,
+        screen_recording,
+        screen_recording_capturable: capturable,
+        direct_capture_status: direct_capture_status.map(str::to_string),
+        attribution: value
+            .pointer("/source/attribution")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        bundle_id: value
+            .pointer("/source/bundle_id")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        hint: hint.to_string(),
+    })
+}
+
+/// Read the driver's own TCC identity. Never prompt or substitute Wise's grants.
+#[tauri::command]
+pub async fn check_cua_driver_permissions() -> Result<CuaPermissionStatus, String> {
+    if !is_macos() {
+        return Err("当前桌面控制驱动仅在 macOS 提供权限自检".into());
+    }
+    let bin = tokio::task::spawn_blocking(resolve_cua_driver_executable)
+        .await
+        .map_err(|e| format!("检测驱动被中断：{e}"))?
+        .ok_or_else(|| "请先安装桌面控制驱动".to_string())?;
+    let out = tokio::time::timeout(
+        Duration::from_secs(6),
+        tokio::process::Command::new(bin)
+            .kill_on_drop(true)
+            .args(["permissions", "status", "--json"])
+            .output(),
+    )
+    .await
+    .map_err(|_| "权限自检超时，请检查驱动后重试".to_string())?
+    .map_err(|e| format!("无法执行权限自检：{e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "权限自检失败，请确认驱动支持 permissions status --json，或更新驱动：{}",
+            String::from_utf8_lossy(&out.stderr)
+                .chars()
+                .take(2000)
+                .collect::<String>()
+        ));
+    }
+    let value: Value =
+        serde_json::from_slice(&out.stdout).map_err(|e| format!("无法读取驱动权限结果：{e}"))?;
+    parse_permission_status(&value)
 }
 
 fn is_macos() -> bool {
@@ -149,7 +232,7 @@ pub async fn get_cua_driver_status() -> Result<CuaDriverStatus, String> {
         None => None,
     };
     let hint = if installed {
-        "首次使用请在「系统设置 → 隐私与安全性」中为 Wise（或终端）开启「辅助功能」与「屏幕录制」，并可运行 `cua-driver check_permissions` 自检。"
+        "首次使用请为 CuaDriver 开启辅助功能和屏幕录制。点击「权限自检」读取驱动身份的状态，或在终端执行 `cua-driver permissions grant` 完成官方授权流程。"
             .to_string()
     } else {
         "尚未检测到 cua-driver。可点击「安装」自动执行官方 install.sh 并注册 MCP。安装后需授予辅助功能 / 屏幕录制。"
@@ -247,5 +330,48 @@ pub fn macos_open_privacy_pane(pane: String) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("open 未成功（退出码 {:?}）", status.code()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn permission_status_preserves_driver_identity_and_unverified_capture() {
+        let status = parse_permission_status(&json!({
+            "accessibility": true, "screen_recording": true,
+            "screen_recording_capturable": null, "direct_capture_status": "not_checked",
+            "source": {"attribution": "driver-daemon", "bundle_id": "com.trycua.driver"}
+        }))
+        .unwrap();
+        assert_eq!(status.accessibility, Some(true));
+        assert_eq!(status.screen_recording, Some(true));
+        assert_eq!(status.screen_recording_capturable, None);
+        assert_eq!(status.bundle_id.as_deref(), Some("com.trycua.driver"));
+        assert!(status.hint.contains("只读取权限"));
+    }
+
+    #[test]
+    fn unknown_permissions_never_become_granted() {
+        let status = parse_permission_status(&json!({"accessibility": "unknown"})).unwrap();
+        assert_eq!(status.accessibility, None);
+        assert_eq!(status.screen_recording, None);
+        assert!(status.hint.contains("未知"));
+        assert!(parse_permission_status(&json!(null)).is_err());
+    }
+
+    #[test]
+    fn denied_permissions_and_failed_capture_have_repair_hints() {
+        let denied =
+            parse_permission_status(&json!({"accessibility": false, "screen_recording": true}))
+                .unwrap();
+        assert!(denied.hint.contains("权限尚未齐备"));
+        let failed = parse_permission_status(&json!({
+            "accessibility": true, "screen_recording": true, "screen_recording_capturable": false
+        }))
+        .unwrap();
+        assert!(failed.hint.contains("捕获不可用"));
     }
 }

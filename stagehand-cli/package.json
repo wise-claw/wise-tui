@@ -10,6 +10,9 @@
   "engines": {
     "node": ">=22.18.0"
   },
+  "scripts": {
+    "test:smoke": "node smoke.mjs"
+  },
   "dependencies": {
     "@browserbasehq/stagehand": "^4",
     "zod": "^4.2.1"

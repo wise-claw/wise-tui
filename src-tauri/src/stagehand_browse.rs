@@ -487,7 +487,7 @@ fn sync_user_sidecar(app: &AppHandle) -> Result<PathBuf, String> {
     let src = source_sidecar_scripts(app)?;
     let dest = user_sidecar_dir()?;
     std::fs::create_dir_all(&dest).map_err(|e| format!("无法创建 {}：{e}", dest.display()))?;
-    for name in ["cli.mjs", "argv.mjs", "assert.mjs", "auth.mjs", "package.json"] {
+    for name in ["cli.mjs", "argv.mjs", "assert.mjs", "auth.mjs", "runtime.mjs", "ipc.mjs", "package.json"] {
         let from = src.join(name);
         if from.is_file() {
             copy_file(&from, &dest.join(name))?;

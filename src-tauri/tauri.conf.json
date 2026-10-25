@@ -99,6 +99,8 @@
       "../stagehand-cli/argv.mjs",
       "../stagehand-cli/assert.mjs",
       "../stagehand-cli/auth.mjs",
+      "../stagehand-cli/runtime.mjs",
+      "../stagehand-cli/ipc.mjs",
       "../examples/wise-extensions/hello-world",
       "../browser-extensions/wise-page-monitor",
       "../stagehand-cli/cli.mjs",

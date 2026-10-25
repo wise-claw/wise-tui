@@ -5,6 +5,8 @@
 
 import { parseAssertSpec, parseAssertPhrase, suiteFromChecks } from "./assert.mjs";
 import { parseAuthPhrase, sanitizeAuthProfileName } from "./auth.mjs";
+import { TAB_TARGET_METHODS } from "./runtime.mjs";
+export { normalizeCdpUrl } from "./runtime.mjs";
 
 const BROWSE_PASSTHROUGH = new Set([
   "doctor",
@@ -25,6 +27,7 @@ export const WISE_BROWSE_HELP = `Usage: wise browse <command> [args]
 右上角浏览器自动化图标只负责环境 / 密钥 / 安装配置。
 
 常用:
+  <页面命令> --tab <pageId|index>  指定标签并执行，适合多个 Agent 共用浏览器
   open <url|站点名>
   act <instruction>
   extract <instruction> [--schema JSON]
@@ -80,7 +83,7 @@ export const WISE_BROWSE_HELP = `Usage: wise browse <command> [args]
   wait load [state]
   wait selector <selector>
   wait timeout <ms>
-  tab list | tab new [url] | tab switch <index> | tab close [index]
+  tab list | tab new [url] | tab switch <index|pageId> | tab close [index|pageId]
   clipboard read | clipboard write <text>
   webmcp list | webmcp invoke <name> [--input JSON]
   mouse click <x> <y> | mouse hover <x> <y>
@@ -369,7 +372,24 @@ export function parseWiseBrowseArgv(rawArgv) {
   }
 
   try {
-    return parseCommand(argv);
+    // Preserve the optional external browse CLI's own flag semantics.
+    if (BROWSE_PASSTHROUGH.has(argv[0])) return parseCommand(argv);
+    const args = [];
+    let targetTab;
+    for (let i = 0; i < argv.length; i += 1) {
+      if (argv[i] === "--") { args.push(...argv.slice(i)); break; }
+      if (argv[i] === "--tab" || argv[i].startsWith("--tab=")) {
+        if (targetTab !== undefined) throw new Error("--tab 只能指定一次");
+        targetTab = argv[i] === "--tab" ? argv[++i] : argv[i].slice(6);
+        if (!targetTab?.trim() || targetTab.startsWith("--")) throw new Error("--tab 需要 pageId 或标签索引");
+      } else args.push(argv[i]);
+    }
+    const parsed = parseCommand(args);
+    if (targetTab === undefined) return parsed;
+    if (parsed.kind !== "rpc" || !TAB_TARGET_METHODS.has(parsed.method)) {
+      throw new Error("--tab 仅用于页面命令；请用 tab list 查看标签");
+    }
+    return { ...parsed, params: { ...parsed.params, targetTab } };
   } catch (error) {
     return { kind: "error", error: String(error?.message ?? error) };
   }

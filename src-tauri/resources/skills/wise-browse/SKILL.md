@@ -5,7 +5,7 @@ description: "Use this skill any time the user wants to operate a web browser fr
 
 # Wise Browse Skill
 
-Use `wise browse` (alias `wise-browse`) for all in-session browser automation, including **automated testing** and **acceptance checks**. The Wise top-right browser icon is **configuration only** (local/cloud/CDP, headed window, model/keys, CLI install). Do not tell the user to operate the page from that icon.
+Use `wise browse` (alias `wise-browse`) for all in-session browser automation, including **automated testing** and **acceptance checks**. The Wise session-tools menu has a separate「浏览器设置」entry, which is **configuration only** (local/cloud/CDP, CLI install; window/login/model settings are under「高级设置」).「桌面控制设置」is a separate entry for native apps. Do not tell the user to operate the page from that icon.
 
 ## Workflow
 
@@ -33,6 +33,8 @@ wise browse auth status
 wise browse snapshot
 wise browse screenshot --full
 wise browse status
+wise browse get title --tab page-id
+wise browse fill '#name' 'Wise' --tab page-id
 wise browse help
 ```
 
@@ -70,7 +72,7 @@ Deterministic. No model required.
 
 ## Automated acceptance
 
-Natural-language checks need a model key (top-right config). Mix them with asserts in a suite:
+Natural-language checks need a model key (「浏览器设置 → 高级设置」). Mix them with asserts in a suite:
 
 ```json
 {
@@ -114,9 +116,17 @@ If the URL is ambiguous, pick the official homepage and say which URL you opened
 
 ## Execution discipline
 
+- When several agents share the browser, read `tab list`, then add `--tab <pageId>` to each page command (for example `get title --tab <pageId>` or `act "click Submit" --tab <pageId>`). The daemon selects the target and executes that command in one serialized operation. A missing/closed target fails before the action runs. This flag also makes that tab the current selection. Prefer stable page IDs over indices, which change when tabs close. `--tab` applies to page commands; session/auth/suite commands keep their existing scope.
+- A daemon disconnect or timeout can occur after an action has started. Inspect the page before retrying a click, submission, or other mutation; the CLI does not automatically repeat uncertain actions.
+- Read `wise browse tab list` before selecting a tab. Each row includes `index`, `pageId` (when the SDK provides it), and `active`. Prefer `tab switch <pageId>` / `tab close <pageId>` when available: indices change when tabs close. Both deterministic and AI operations use the selected tab. Use `tab new` if all tabs have been closed.
+- `get url`, `status`, and `tab list` resolve asynchronous page URLs before returning JSON. `status` includes the selected `pageIndex` and `pageId`.
+- Mouse scroll/drag, viewport, and load waits support the installed SDK as well as legacy Playwright-style pages. Coordinates must be finite and nonnegative; viewport dimensions must be positive integers. Never invent coordinates: inspect the current screenshot first.
+- CDP config accepts a port (`9222`), an HTTP(S) endpoint, or a WS(S) debugger URL. Missing or invalid CDP configuration fails explicitly; fix it before retrying.
+- RPC commands execute in arrival order within the shared process. Read each result before deciding the next action; this does not isolate separate agents into independent browser sessions.
+- Screenshots are written to disk, including nested output directories; byte buffers are summarized rather than copied into JSON. Inspect the returned `path` to verify the result.
 - Quote instructions and URLs.
 - Run `wise browse help` when unsure of a subcommand; treat installed help as authoritative.
 - Treat `passed: false` as a failed test/acceptance step; do not claim success.
 - Cloud / Skills / Functions commands (`wise browse skills …`, `wise browse cloud …`) require the optional `browse` binary (`npm install -g browse`).
-- If the CLI is missing, tell the user to open the top-right browser-automation icon and click「一键安装」. After install, the current session can call `wise browse` (PATH already includes `~/.wise/bin`; login shells also get that directory appended).
+- If the CLI is missing, tell the user to open「浏览器设置」from the session-tools menu and click「一键安装」. After install, the current session can call `wise browse` (PATH already includes `~/.wise/bin`; login shells also get that directory appended).
 - Do not start a second unrelated browser with ad-hoc Playwright/Puppeteer scripts when `wise browse` is available.
