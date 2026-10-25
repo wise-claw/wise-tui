@@ -2924,11 +2924,7 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
 
 .app-left-sidebar-repo-panel-tab--active {
   color: var(--ant-color-primary) !important;
-  background: color-mix(in srgb, var(--ant-color-primary) 10%, var(--ant-color-fill-secondary)) !important;
-}
-
-.app-left-sidebar-repo-panel-tab--active .app-left-sidebar-repo-panel-tab__change-dot {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ant-color-primary) 10%, var(--ant-color-fill-secondary));
+  background: transparent !important;
 }
 
 .app-left-sidebar-bottom-tab-content {

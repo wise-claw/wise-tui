@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readlinkSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync, realpathSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 
 export function hashPaths(root, paths) {
   const hash = createHash("sha256");
@@ -24,11 +24,22 @@ function readdirOrNull(path) {
 }
 export function dependencyStamp(root) {
   const hash = createHash("sha256");
+  const visited = new Set();
   function visit(path) {
     const stat = lstatSync(path);
     hash.update(JSON.stringify(stat.isDirectory() ? [path, "directory"] : [path, stat.size, stat.mtimeMs, stat.ctimeMs]));
-    if (stat.isSymbolicLink()) hash.update(readlinkSync(path));
-    else if (stat.isDirectory()) {
+    if (stat.isSymbolicLink()) {
+      hash.update(readlinkSync(path));
+      // Linked workspace packages can change without replacing their symlink.
+      if (existsSync(path)) {
+        const resolved = realpathSync(path);
+        if (!visited.has(resolved)) visit(resolved);
+      }
+      return;
+    }
+    if (visited.has(path)) return;
+    visited.add(path);
+    if (stat.isDirectory()) {
       for (const entry of readdirSync(path).sort()) {
         if (entry !== ".cache" && entry !== ".vite" && entry !== ".vite-temp") visit(join(path, entry));
       }
@@ -41,14 +52,48 @@ export function canReuseBuild(cache, inputHash, outputHash) {
   return cache?.inputHash === inputHash && cache?.outputHash === outputHash;
 }
 
-function main() {
+export function shouldUseBuildCache(env, args = []) {
+  const ci = env.CI && env.CI !== "false" && env.CI !== "0";
+  return !ci && env.WISE_BUILD_FORCE !== "1" && !args.includes("--force");
+}
+
+export function frontendBuildInputs(root) {
+  return ["src", "public", "scripts", "index.html", "mascot.html", "hud.html", "island.html", "vite.config.ts", "tsconfig.app.json", "tsconfig.json", "tsconfig.node.json", "package.json", "bun.lock", "node_modules/vscode-material-icons/generated/icons", ...readdirSync(root).filter(name => name.startsWith(".env"))];
+}
+
+export async function buildFrontendStages(run) {
+  // Both checks must finish before validation or cache publication, including on failure.
+  const results = await Promise.allSettled([
+    run("类型检查", ["x", "tsc", "-p", "tsconfig.app.json"]),
+    run("前端打包", ["x", "vite", "build"]),
+  ]);
+  const failed = results.find(result => result.status === "rejected");
+  if (failed) throw failed.reason;
+  await run("启动资源检查", ["run", "scripts/check-build-performance.mjs"]);
+}
+
+function runCommand(root, label, args) {
+  const started = performance.now();
+  return new Promise((resolve, reject) => {
+    const child = spawn("bun", args, { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
+    child.once("error", reject);
+    child.once("exit", (code, signal) => {
+      console.log(`[build] ${label} ${(performance.now() - started).toFixed(0)} ms`);
+      if (code === 0) resolve();
+      else reject(new Error(`${label}失败（${signal ?? code}）`));
+    });
+  });
+}
+
+async function main() {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const cachePath = join(root, "node_modules/.cache/wise/frontend-build.json");
-  const local = process.env.WISE_LOCAL_BUILD === "1";
-  const inputs = ["src", "public", "index.html", "mascot.html", "hud.html", "vite.config.ts", "tsconfig.app.json", "tsconfig.json", "tsconfig.node.json", "package.json", "bun.lock", "node_modules/vscode-material-icons/generated/icons", "scripts/build-frontend.mjs", "scripts/check-build-performance.mjs", ...readdirSync(root).filter(name => name.startsWith(".env"))];
+  const local = shouldUseBuildCache(process.env, process.argv.slice(2));
+  const inputs = frontendBuildInputs(root);
   // Dependency metadata catches installs/patches without hashing every vendor file.
   const env = Object.entries(process.env).filter(([key]) => key.startsWith("VITE_") || key === "NODE_ENV").sort();
-  const inputHash = local ? createHash("sha256").update(hashPaths(root, inputs)).update(dependencyStamp(root)).update(JSON.stringify(env)).update(process.version).update(process.versions.bun ?? "").digest("hex") : null;
+  const fingerprint = () => createHash("sha256").update(hashPaths(root, inputs)).update(dependencyStamp(root)).update(JSON.stringify(env)).update(process.version).update(process.versions.bun ?? "").digest("hex");
+  const inputHash = local ? fingerprint() : null;
   let cache;
   try { cache = JSON.parse(readFileSync(cachePath, "utf8")); } catch {}
   const outputHash = local && existsSync(join(root, "dist/index.html")) ? hashPaths(root, ["dist"]) : null;
@@ -56,14 +101,16 @@ function main() {
     console.log("[build] 前端输入与产物未变，复用已验证构建");
     return;
   }
-  for (const args of [["x", "tsc", "-p", "tsconfig.app.json"], ["x", "vite", "build"], ["run", "scripts/check-build-performance.mjs"]]) {
-    const result = spawnSync("bun", args, { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
-    if (result.error) console.error(result.error.message);
-    if (result.status !== 0) process.exit(result.status ?? 1);
-  }
-  if (local) {
+  await buildFrontendStages((label, args) => runCommand(root, label, args));
+  if (local && fingerprint() === inputHash) {
     mkdirSync(dirname(cachePath), { recursive: true });
-    writeFileSync(cachePath, JSON.stringify({ inputHash, outputHash: hashPaths(root, ["dist"]) }));
+    const temporary = `${cachePath}.${process.pid}.tmp`;
+    writeFileSync(temporary, JSON.stringify({ inputHash, outputHash: hashPaths(root, ["dist"]) }));
+    renameSync(temporary, cachePath);
+  } else if (local) {
+    console.log("[build] 构建期间输入发生变化，不缓存本次产物");
   }
 }
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => { console.error(`[build] ${error.message}`); process.exitCode = 1; });
+}

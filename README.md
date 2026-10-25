@@ -159,7 +159,7 @@ bun test
 bun run tauri:build
 ```
 
-本地打包启用并行代码生成和增量编译；首次切换会重新编译。前端输入、依赖和产物未变时自动复用已验证构建，源码或产物变化后会重建。正式发布使用 `bun run tauri:build:release`。
+本地打包启用并行代码生成和增量编译；首次切换会重新编译。`bun run build` 和本地打包均默认复用输入、依赖及产物完全匹配的已验证前端构建；源码或产物变化后会重建，类型检查与 Vite 打包并行执行。需要强制重建前端时使用 `bun run build:force`，整个桌面打包可设置 `WISE_BUILD_FORCE=1`；CI 自动禁用缓存。正式发布使用 `bun run tauri:build:release`。
 
 构建产物位于 `src-tauri/target/release/bundle/`。
 

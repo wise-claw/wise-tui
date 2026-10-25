@@ -4067,6 +4067,8 @@
 /* ── Messages ── */
 
 .app-claude-messages {
+  --app-chat-font-size: 15px;
+  font-size: var(--app-chat-font-size);
   flex: 1 1 0;
   min-width: 0;
   /* 与 .app-claude-chat 一致：flex 子项默认可收缩为 0，否则内部 overflow 无法获得稳定滚动视口 */
@@ -4789,11 +4791,11 @@
   box-sizing: border-box;
 }
 
-/* 助手回答阅读排版：正文 15px，统一流式与完整消息的字号、行距。 */
+/* 助手回答与会话列表共用字号，统一流式与完整消息的阅读尺度。 */
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown {
-  font-size: 15px;
+  font-size: var(--app-chat-font-size);
   line-height: 1.75;
   letter-spacing: 0.008em;
   font-weight: 500;
@@ -4811,11 +4813,11 @@
   margin-bottom: 0;
 }
 
-/* 总结/长文里的 h1 必须压到接近 h2：句中误解析的 `# 标题` 不能沿用全局 18px + 20px 段距。 */
+/* 会话标题与正文同字号，用字重和段距表达层级。 */
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose h1,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown h1,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown h1 {
-  font-size: 18px;
+  font-size: var(--app-chat-font-size);
   font-weight: 600;
   margin: 1.15em 0 0.5em;
   padding-bottom: 0.35em;
@@ -4826,7 +4828,7 @@
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose h2,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown h2,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown h2 {
-  font-size: 17px;
+  font-size: var(--app-chat-font-size);
   font-weight: 600;
   margin: 1.05em 0 0.45em;
   padding-bottom: 0.35em;
@@ -4837,7 +4839,7 @@
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose h3,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown h3,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown h3 {
-  font-size: 16px;
+  font-size: var(--app-chat-font-size);
   font-weight: 600;
   margin: 0.95em 0 0.4em;
   line-height: 1.4;
@@ -5150,7 +5152,7 @@
 }
 
 .app-claude-messages .app-message-part-reasoning-shell {
-  --app-reasoning-font-size: 13px;
+  --app-reasoning-font-size: var(--app-chat-font-size);
   --app-reasoning-line-height: 1.5;
   --app-reasoning-content-color: color-mix(in srgb, var(--ant-color-text) 82%, var(--ant-color-text-secondary));
   padding: 4px 6px;
@@ -10781,4 +10783,35 @@ button.app-message-part-header:disabled:hover {
 .app-claude-messages-empty__shortcut-link:focus-visible {
   text-decoration: underline;
   color: var(--ant-color-text-secondary);
+}
+
+/* 会话列表统一阅读字号：正文、工具摘要和展开内容保持同一尺度。
+   仅作用于消息画布，不改变工具图标及周边导航控件的尺寸。 */
+.app-claude-messages :is(
+  .app-message-part--text,
+  .app-claude-user-message-plain,
+  .app-claude-user-message-attachments,
+  .app-claude-user-message-collapsible__toggle,
+  .app-message-parts__tool-group-summary__text,
+  .app-message-part-reasoning-show__toggle,
+  .app-system-dispatch-card__sentence,
+  .app-system-dispatch-card__sentence-link,
+  .app-markdown,
+  .app-markdown h1,
+  .app-markdown h2,
+  .app-markdown h3,
+  .app-markdown h4,
+  .app-markdown h5,
+  .app-markdown h6,
+  .app-markdown table,
+  .app-markdown pre,
+  .app-markdown pre code,
+  .app-tool-expanded-input-code,
+  .app-tool-output
+) {
+  font-size: var(--app-chat-font-size);
+}
+
+.app-claude-messages .app-tool-output-markdown {
+  font-size: var(--app-chat-font-size) !important;
 }
