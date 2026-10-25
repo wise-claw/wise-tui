@@ -1,0 +1,58 @@
+.app-execution-tools-panel {
+  max-height: min(680px, calc(100vh - 100px));
+  overflow: auto;
+}
+
+.app-execution-tools-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+}
+
+.app-execution-tools-header svg {
+  width: 16px;
+  height: 16px;
+}
+
+.app-execution-tools-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  align-items: flex-start;
+}
+
+.app-execution-tools-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.app-execution-tools-row .ant-select {
+  min-width: 140px;
+}
+
+.app-claude-code-tools-topbar-popover.app-execution-tools-popover {
+  --app-claude-code-tools-popover-width: min(400px, calc(100vw - 32px));
+}
+
+.app-execution-tools-actions > .app-execution-tools-row { width: 100%; }
+.app-codex-tools-panel > .ant-tabs > .ant-tabs-nav { margin: 0; padding: 0 12px; }
+.app-codex-tools-panel .ant-tabs-tab { font-size: 12px; }
+.app-codex-tools-settings { display: flex; flex-direction: column; gap: 10px; padding: 14px 12px 8px; }
+.app-codex-tools-settings .ant-select { width: 152px; }
+.app-execution-tools-hint { font-size: 11px; color: var(--ant-color-text-secondary); margin: 4px 0; line-height: 1.6; }
+.app-codex-tools-runtime { padding: 8px 12px 12px; }
+.app-codex-tools-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--ant-color-text-secondary); }
+.app-codex-tools-empty { display: grid; place-items: center; min-height: 90px; }
+.app-codex-tools-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 300px; overflow: auto; }
+.app-codex-tools-list li { padding: 8px 0; border-bottom: 1px solid var(--ant-color-border-secondary); font-size: 12px; }
+.app-codex-tools-list li > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.app-codex-tools-list li > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ant-color-text-secondary); font-size: 11px; }
+.app-codex-tools-list .ant-tag { font-size: 10px; line-height: 16px; margin: 0; }
+.app-codex-tools-footer { display: flex; justify-content: flex-end; padding: 6px 8px; border-top: 1px solid var(--ant-color-border-secondary); }

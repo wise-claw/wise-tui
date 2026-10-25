@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   buildRunErrorAutoFixPrompt,
   buildRunErrorFingerprint,
+  buildRunErrorMonitorDedupKey,
   collectRunLogIssues,
   decideRunErrorMonitorStep,
   detectRunLogIssue,
@@ -378,5 +379,19 @@ describe("parseRunRestart", () => {
       enabled: false,
       intervalSeconds: 3,
     });
+  });
+});
+
+
+describe("stable monitor error identity", () => {
+  test("repeated lines and timestamp changes do not create new problems", () => {
+    const first = "12:00:01 ERROR connection failed at line 12";
+    const repeated = "12:00:02 ERROR connection failed at line 99\n12:00:03 ERROR connection failed at line 100";
+    expect(buildRunErrorFingerprint(first)).toBe(buildRunErrorFingerprint(repeated));
+    expect(buildRunErrorMonitorDedupKey("/repo", "bun dev", first)).toBe(buildRunErrorMonitorDedupKey("/repo", "bun dev", repeated));
+  });
+  test("keeps distinct errors and repositories separate", () => {
+    expect(buildRunErrorMonitorDedupKey("/repo", "bun dev", "ERROR failed A")).not.toBe(buildRunErrorMonitorDedupKey("/repo", "bun dev", "ERROR failed B"));
+    expect(buildRunErrorMonitorDedupKey("/repo", "bun dev", "ERROR failed A")).not.toBe(buildRunErrorMonitorDedupKey("/other", "bun dev", "ERROR failed A"));
   });
 });

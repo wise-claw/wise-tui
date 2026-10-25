@@ -456,9 +456,9 @@ describe("disk transcript session keys", () => {
 describe("buildSessionEmptyChatPrompt", () => {
   test("uses execution engine title in empty chat prompt", () => {
     expect(buildSessionEmptyChatPrompt("claude")).toBe("发送消息开始与 Claude Code 对话");
-    expect(buildSessionEmptyChatPrompt("cursor")).toBe("发送消息开始与 Cursor Agent 对话");
+    expect(buildSessionEmptyChatPrompt("cursor")).toBe("发送消息开始与 Cursor 对话");
     expect(buildSessionEmptyChatPrompt("codex")).toBe("发送消息开始与 Codex CLI 对话");
-    expect(buildSessionEmptyChatPrompt("codex-rpc")).toBe("发送消息开始与 Codex RPC 对话");
+    expect(buildSessionEmptyChatPrompt("codex-rpc")).toBe("发送消息开始与 Codex 对话");
     expect(buildSessionEmptyChatPrompt("gemini")).toBe("发送消息开始与 Gemini CLI 对话");
     expect(buildSessionEmptyChatPrompt("opencode")).toBe("发送消息开始与 OpenCode 对话");
     expect(buildSessionEmptyChatPrompt("qoder")).toBe("发送消息开始与 Qoder CLI 对话");

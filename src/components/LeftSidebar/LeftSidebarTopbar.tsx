@@ -12,6 +12,9 @@ import { useCallback, type PointerEvent as ReactPointerEvent } from "react";
 import "./NewMainWindowTopbarTrigger.css";
 
 interface LeftSidebarTopbarProps {
+  executionEngine?: import("../../constants/sessionExecutionEngine").SessionExecutionEngine;
+  executionRepositoryPath?: string;
+  executionSessionId?: string;
   authorDisabled?: boolean;
   authorTooltip?: string;
   activeRepositoryPath?: string;
@@ -22,6 +25,9 @@ interface LeftSidebarTopbarProps {
 }
 
 export function LeftSidebarTopbar({
+  executionEngine = "claude",
+  executionRepositoryPath,
+  executionSessionId,
   authorDisabled = false,
   authorTooltip = "工作台配置",
   activeRepositoryPath,
@@ -61,8 +67,11 @@ export function LeftSidebarTopbar({
         <DefaultConfigTopbarTrigger />
         <ClaudeCodeUsageHeaderBtn repositoryPath={activeRepositoryPath} />
         <ClaudeCodeToolsTopbarTrigger
+          key={executionEngine}
+          engine={executionEngine}
+          sessionId={executionSessionId}
           variant="sidebar"
-          repositoryPath={activeRepositoryPath}
+          repositoryPath={executionRepositoryPath || activeRepositoryPath}
           onOpenAuthorConfig={authorDisabled ? undefined : onOpenAuthor}
         />
         {onToggleFileTreeRail ? (

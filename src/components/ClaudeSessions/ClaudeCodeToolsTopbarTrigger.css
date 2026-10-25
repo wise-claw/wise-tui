@@ -3,9 +3,14 @@
   height: 20px;
 }
 
+.app-left-sidebar-topbar-btn.app-claude-code-tools-topbar-btn {
+  width: 20px;
+  height: 20px;
+}
+
 .app-left-sidebar-topbar-btn.app-claude-code-tools-topbar-btn svg {
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
 }
 
 .app-claude-code-tools-topbar-popover {

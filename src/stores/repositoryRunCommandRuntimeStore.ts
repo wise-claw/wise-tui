@@ -22,6 +22,7 @@ import {
   readRunRestart,
   repositoryRunCommandStorageKeys,
   shouldSkipRunErrorMonitorSend,
+  releaseRunErrorMonitorDedupKey,
   summarizeRunLogIssueKinds,
   collectRunLogIssues,
   normalizeRunLogOutputChunk,
@@ -469,6 +470,7 @@ function armAutoFixDispatch(
   internals: RepoRuntimeInternals,
   reset: boolean,
 ): void {
+  if (!internals.runErrorMonitorEnabled || !internals.errorDetected || internals.autoFixSent) return;
   if (reset) clearIdleTimer(internals);
   if (internals.idleTimer != null) return;
   internals.idleTimer = window.setTimeout(() => {
@@ -481,6 +483,7 @@ async function fireAutoFixDispatch(
   internals: RepoRuntimeInternals,
 ): Promise<void> {
   internals.idleTimer = null;
+  if (repoInternalsById.get(repositoryId) !== internals || !internals.runErrorMonitorEnabled) return;
   if (!internals.errorDetected || internals.autoFixSent) return;
   if (internals.autoFixInFlight) return;
   if (!globalOnAutoFixRunError) {
@@ -506,9 +509,8 @@ async function fireAutoFixDispatch(
   const tail = internals.runLogTail;
   const dedupKey = buildRunErrorMonitorDedupKey(internals.runCwd, command, tail);
   if (shouldSkipRunErrorMonitorSend(dedupKey, now)) {
-    internals.autoFixSent = false;
     internals.autoFixInFlight = false;
-    patchRepoState(repositoryId, { statusHint: "检测到重复报错，已跳过重复发送" });
+    patchRepoState(repositoryId, { statusHint: "检测到重复报错，已暂停本次运行的自动派发" });
     return;
   }
   // 派发前用完整日志尾刷新指纹，避免流式节流导致指纹落后。
@@ -519,21 +521,17 @@ async function fireAutoFixDispatch(
   try {
     const started = await Promise.resolve(globalOnAutoFixRunError(prompt));
     if (started === false) {
-      internals.autoFixSent = false;
-      internals.dispatchedFingerprint = null;
-      internals.loopCount = 0;
-      patchRepoState(repositoryId, { statusHint: "自动修复指派未启动，请检查会话是否可用后重试" });
+      releaseRunErrorMonitorDedupKey(dedupKey);
+      patchRepoState(repositoryId, { statusHint: "自动修复未启动，已暂停自动重试；检查会话后重新运行可重试" });
       message.warning("运行指令自动修复未启动：会话可能忙碌、未就绪或已达并发上限。");
       return;
     }
     internals.lastDispatchAt = Date.now();
     patchRepoState(repositoryId, { statusHint: "已指派独立会话自动修复（不占用主窗口）" });
   } catch (error) {
-    internals.autoFixSent = false;
-    internals.dispatchedFingerprint = null;
-    internals.loopCount = 0;
+    releaseRunErrorMonitorDedupKey(dedupKey);
     const msgText = error instanceof Error ? error.message : String(error);
-    patchRepoState(repositoryId, { statusHint: `自动修复派发失败：${msgText}` });
+    patchRepoState(repositoryId, { statusHint: `自动修复派发失败，已暂停自动重试；重新运行可重试：${msgText}` });
     message.error(`运行指令自动修复派发失败：${msgText}`);
   } finally {
     internals.autoFixInFlight = false;
@@ -683,6 +681,10 @@ export function syncRepositoryRunCommandFormState(
   internals.runPreferredUrl = input.runPreferredUrl;
   internals.runAutoOpenPageEnabled = input.runAutoOpenPageEnabled;
   internals.runErrorMonitorEnabled = input.runErrorMonitorEnabled;
+  if (!input.runErrorMonitorEnabled) {
+    clearIdleTimer(internals);
+    internals.errorDetected = false;
+  }
 }
 
 export async function startRepositoryRunCommand(input: {

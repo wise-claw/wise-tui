@@ -21,6 +21,8 @@ export interface CodexApprovalResolvedPayload {
 
 export interface McpServerStatusInfo {
   name: string;
+  authStatus?: string;
+  /** Compatibility with older adapters. */
   auth_status?: string;
   [key: string]: unknown;
 }

@@ -32,6 +32,12 @@ export type PendingPageMonitorReload = {
 };
 
 const pendingPageMonitorReloads = new Map<string, PendingPageMonitorReload>();
+const repositoryFixes = new Map<string, { workerId: string | null; registeredAt: number }>();
+
+/** @internal */
+export function resetRuntimeAutoFixDispatchForTests(): void {
+  repositoryFixes.clear();
+}
 
 function repositoryDisplayBase(repositoryName: string): string {
   let name = repositoryName.trim();
@@ -138,40 +144,64 @@ export async function dispatchRuntimeAutoFix(
     return false;
   }
 
-  const displayBase = repositoryDisplayBase(anchorSession.repositoryName);
-  const label = sourceLabel(input.source);
-  const workerName = buildWorkerRepositoryName(displayBase, input.source);
-  const preview = prompt.split("\n").find((line) => line.trim())?.trim() ?? prompt;
-  const previewText = preview.length > 72 ? `${preview.slice(0, 69)}…` : preview;
-
-  const workerTabId = await deps.createSession(anchorSession.repositoryPath, workerName, {
-    skipActivate: true,
-    connectionKind: "oneshot",
-  });
-
-  const spawnOk = deps.executeSession(workerTabId, prompt);
-  if (spawnOk === false) {
-    message.warning("自动修复指派未启动：可能已达并发上限，请稍后重试。");
-    return false;
+  // 先占位再 await，防止运行日志与页面监控同时创建修复会话。
+  const repositoryKey = anchorSession.repositoryPath.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  const sessionsById = new Map(deps.getSessions().map((item) => [item.id, item]));
+  for (const [key, fix] of repositoryFixes) {
+    if (!fix.workerId) continue;
+    const worker = sessionsById.get(fix.workerId);
+    if (worker && isActiveStatus(worker.status)) continue;
+    if ((!worker || worker.status === "idle") && Date.now() - fix.registeredAt < 3000) continue;
+    repositoryFixes.delete(key);
   }
+  if (repositoryFixes.has(repositoryKey)) return false;
+  const reservation = { workerId: null as string | null, registeredAt: Date.now() };
+  repositoryFixes.set(repositoryKey, reservation);
 
-  upsertExecutionEnvironmentDispatchItem({
-    batchId: `runtime-auto-fix:${input.source}:${workerTabId}`,
-    anchorSessionId: anchorSession.id,
-    workerSessionId: workerTabId,
-    label,
-    previewText,
-    batchIndex: 1,
-    sessionCount: 1,
-  });
+  try {
+    const displayBase = repositoryDisplayBase(anchorSession.repositoryName);
+    const label = sourceLabel(input.source);
+    const workerName = buildWorkerRepositoryName(displayBase, input.source);
+    const preview = prompt.split("\n").find((line) => line.trim())?.trim() ?? prompt;
+    const previewText = preview.length > 72 ? `${preview.slice(0, 69)}…` : preview;
 
-  if (input.source === "page-monitor" && input.pageMonitorSessionId?.trim()) {
-    registerPageMonitorReloadOnWorkerComplete({
-      workerSessionId: workerTabId,
-      pageMonitorSessionId: input.pageMonitorSessionId.trim(),
+    const workerTabId = await deps.createSession(anchorSession.repositoryPath, workerName, {
+      skipActivate: true,
+      connectionKind: "oneshot",
     });
-  }
 
-  message.success(`已指派「${label}」至独立会话（不占用主窗口）`);
-  return true;
+    const spawnOk = deps.executeSession(workerTabId, prompt);
+    if (spawnOk === false) {
+      repositoryFixes.delete(repositoryKey);
+      message.warning("自动修复指派未启动：可能已达并发上限，请稍后重试。");
+      return false;
+    }
+    reservation.workerId = workerTabId;
+    reservation.registeredAt = Date.now();
+
+    upsertExecutionEnvironmentDispatchItem({
+      batchId: `runtime-auto-fix:${input.source}:${workerTabId}`,
+      anchorSessionId: anchorSession.id,
+      workerSessionId: workerTabId,
+      label,
+      previewText,
+      batchIndex: 1,
+      sessionCount: 1,
+    });
+
+    if (input.source === "page-monitor" && input.pageMonitorSessionId?.trim()) {
+      registerPageMonitorReloadOnWorkerComplete({
+        workerSessionId: workerTabId,
+        pageMonitorSessionId: input.pageMonitorSessionId.trim(),
+      });
+    }
+
+    message.success(`已指派「${label}」至独立会话（不占用主窗口）`);
+    return true;
+  } catch (error) {
+    if (!reservation.workerId && repositoryFixes.get(repositoryKey) === reservation) {
+      repositoryFixes.delete(repositoryKey);
+    }
+    throw error;
+  }
 }

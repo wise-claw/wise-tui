@@ -79,6 +79,9 @@ export function areLeftSidebarContentPropsEqual(
   next: LeftSidebarContentProps,
 ): boolean {
   if (prev === next) return true;
+  if (prev.executionToolsEngine !== next.executionToolsEngine) return false;
+  if (prev.executionToolsSessionId !== next.executionToolsSessionId) return false;
+  if (prev.executionToolsRepositoryPath !== next.executionToolsRepositoryPath) return false;
   if (prev.sessionsStructureKey !== next.sessionsStructureKey) return false;
   if (
     prev.monitorPanelSessions !== next.monitorPanelSessions &&

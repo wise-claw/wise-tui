@@ -197,9 +197,8 @@ export function buildRunErrorFingerprint(tailText: string): string {
         .trim()
         .toLowerCase(),
     )
-    .filter(Boolean)
-    .slice(-5);
-  return errorLines.join(" | ");
+    .filter(Boolean);
+  return [...new Set(errorLines)].slice(-5).sort().join(" | ");
 }
 
 /** 两枚指纹是否代表同一报错。空指纹不判定为同一（避免误判为循环）。 */
@@ -277,7 +276,7 @@ const RUN_ERROR_MONITOR_DEDUP_MAX_ENTRIES = 256;
 const runErrorMonitorSentAtByKey = new Map<string, number>();
 
 export function buildRunErrorMonitorDedupKey(runCwd: string, command: string, tailText: string): string {
-  const normalizedTail = stripAnsi(tailText)
+  const normalizedTail = buildRunErrorFingerprint(tailText) || stripAnsi(tailText)
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase()
@@ -287,7 +286,7 @@ export function buildRunErrorMonitorDedupKey(runCwd: string, command: string, ta
 
 export function shouldSkipRunErrorMonitorSend(dedupKey: string, now: number): boolean {
   const lastAt = runErrorMonitorSentAtByKey.get(dedupKey);
-  if (lastAt && now - lastAt < RUN_ERROR_MONITOR_DEDUP_WINDOW_MS) {
+  if (lastAt !== undefined && now - lastAt < RUN_ERROR_MONITOR_DEDUP_WINDOW_MS) {
     return true;
   }
   runErrorMonitorSentAtByKey.delete(dedupKey);
@@ -306,6 +305,11 @@ export function shouldSkipRunErrorMonitorSend(dedupKey: string, now: number): bo
     }
   }
   return false;
+}
+
+/** 派发未启动时释放去重记录；本次运行仍保持暂停，允许用户重新运行后重试。 */
+export function releaseRunErrorMonitorDedupKey(key: string): void {
+  runErrorMonitorSentAtByKey.delete(key);
 }
 
 /** @internal 仅用于回归测试。 */

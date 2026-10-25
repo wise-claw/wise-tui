@@ -280,7 +280,7 @@ export function RunCommandPanel({
             />
             <span
               className="app-run-command-popover__option-text"
-              title="监控运行指令终端日志中的错误/告警/接口失败，并自动交给 AI 修复。页面监控请用顶栏「页面监控」。"
+              title="监控运行日志中的错误与接口失败。同次运行最多自动派发一次；失败后暂停自动重试，重新运行可重试。同一仓库的修复任务进行中不重复派发。"
             >
               AI 报错监控
             </span>

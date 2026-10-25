@@ -6,7 +6,7 @@ on:
       tag:
         description: "需要构建发布的版本标签"
         required: true
-        default: "v1.4.1"
+        default: "v2.0.0"
       platform:
         description: "重跑平台（all 或 macos-latest）"
         required: true

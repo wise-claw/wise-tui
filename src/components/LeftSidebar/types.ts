@@ -40,6 +40,9 @@ export interface LeftSidebarProps {
   activeWorkspaceFocus?: WorkspaceFocus;
   repositories: Repository[];
   activeRepositoryId: number | null;
+  executionToolsEngine?: import("../../constants/sessionExecutionEngine").SessionExecutionEngine;
+  executionToolsRepositoryPath?: string;
+  executionToolsSessionId?: string;
   authorDisabled?: boolean;
   authorDisabledTooltip?: string;
   onOpenAuthor: (pane?: AuthorPane) => void;

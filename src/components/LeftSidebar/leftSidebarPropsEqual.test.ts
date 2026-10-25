@@ -29,6 +29,13 @@ function baseProps(overrides: Partial<LeftSidebarProps> = {}): LeftSidebarProps 
 }
 
 describe("areLeftSidebarPropsEqual", () => {
+  test("updates the tools entry when the focused execution environment changes", () => {
+    const shared = baseProps({ executionToolsEngine: "claude", executionToolsRepositoryPath: "/repo/a" });
+    expect(areLeftSidebarPropsEqual(shared, { ...shared, executionToolsEngine: "codex-rpc" })).toBe(false);
+    expect(areLeftSidebarPropsEqual(shared, { ...shared, executionToolsSessionId: "another-session" })).toBe(false);
+    expect(areLeftSidebarPropsEqual(shared, { ...shared, executionToolsRepositoryPath: "/repo/b" })).toBe(false);
+  });
+
   test("ignores sessions reference when structure key matches", () => {
     const shared = baseProps();
     const prev = { ...shared, sessions: [{ id: "a" } as LeftSidebarProps["sessions"][number]] };

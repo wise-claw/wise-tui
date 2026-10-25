@@ -112,7 +112,9 @@ import {
 } from "./components/AuthorPanel/authorPaneStorage";
 import { WISE_UI_EVENT_NAVIGATE, type WiseUiNavigationDetail } from "./constants/wiseUiNavigationEvents";
 import { requestClaudePluginHubTab } from "./stores/claudePluginHubNavStore";
-import { getActivePaneIndex } from "./stores/activePaneIndexStore";
+import { getActivePaneIndex, subscribeActivePaneIndex } from "./stores/activePaneIndexStore";
+import { resolveExecutionToolsContext } from "./utils/executionToolsContext";
+import { useDefaultExecutionEngineSetting } from "./components/DefaultConfigPanel/useDefaultExecutionEngineSetting";
 import { requestPaneCenterView } from "./stores/paneCenterViewControlStore";
 import {
   requestWorkspaceRequirementCreate,
@@ -3148,6 +3150,23 @@ export default function App() {
     setRepositoryFileOpenRequest(null);
   }, []);
 
+  const focusedToolsPaneIndex = useSyncExternalStore(subscribeActivePaneIndex, getActivePaneIndex, getActivePaneIndex);
+  const { engine: defaultToolsEngine } = useDefaultExecutionEngineSetting();
+  const executionToolsContext = resolveExecutionToolsContext({
+    sessions,
+    activeSessionId,
+    repositories,
+    employees,
+    activeRepository,
+    activeProject,
+    activeWorkspaceFocus,
+    paneCount,
+    focusedPaneIndex: focusedToolsPaneIndex,
+    primaryPaneRuntime: primaryPaneRuntimeOverride,
+    extraPanes,
+    defaultEngine: defaultToolsEngine,
+  });
+
   const onOpenRemoteChannels = useCallback(() => {
     enterAuthorPane("channels");
   }, [enterAuthorPane]);
@@ -3175,6 +3194,13 @@ export default function App() {
       onDispatchRuntimeAutoFix={handleDispatchRuntimeAutoFix}
       activeRepositoryPath={fileEditorRootPath}
       leftSidebarProps={{
+        executionToolsEngine: executionToolsContext.engine,
+        executionToolsSessionId: paneCount > 1 && (focusedToolsPaneIndex ?? 0) > 0
+          ? extraPanes[(focusedToolsPaneIndex ?? 1) - 1]?.sessionId ?? undefined
+          : activeSessionId ?? undefined,
+        executionToolsRepositoryPath: paneCount > 1 && (focusedToolsPaneIndex ?? 0) > 0
+          ? executionToolsContext.repositoryPath
+          : undefined,
         projects,
         activeProjectId,
         activeWorkspaceFocus,

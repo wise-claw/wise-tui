@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, test } from "bun:test";
 
 mock.module("antd", () => ({
   message: {
@@ -9,7 +9,7 @@ mock.module("antd", () => ({
   },
 }));
 
-import { dispatchRuntimeAutoFix, consumeCompletedPageMonitorReloads, resetPendingPageMonitorReloadsForTests } from "./runtimeAutoFixDispatch";
+import { dispatchRuntimeAutoFix, resetRuntimeAutoFixDispatchForTests, consumeCompletedPageMonitorReloads, resetPendingPageMonitorReloadsForTests } from "./runtimeAutoFixDispatch";
 import type { ClaudeSession } from "../types";
 
 function session(partial: Partial<ClaudeSession> & Pick<ClaudeSession, "id">): ClaudeSession {
@@ -27,6 +27,40 @@ function session(partial: Partial<ClaudeSession> & Pick<ClaudeSession, "id">): C
 }
 
 describe("dispatchRuntimeAutoFix", () => {
+  beforeEach(() => resetRuntimeAutoFixDispatchForTests());
+  test("reserves a repository before asynchronous creation across monitor sources", async () => {
+    let resolveCreate!: (id: string) => void;
+    const createSession = mock(() => new Promise<string>((resolve) => { resolveCreate = resolve; }));
+    const deps = { getSessions: () => [session({ id: "main" })], createSession, executeSession: () => true };
+    const first = dispatchRuntimeAutoFix(deps, { anchorSessionId: "main", prompt: "ERROR first", source: "run-command" });
+    expect(await dispatchRuntimeAutoFix(deps, { anchorSessionId: "main", prompt: "ERROR second", source: "page-monitor" })).toBe(false);
+    expect(createSession).toHaveBeenCalledTimes(1);
+    resolveCreate("worker");
+    expect(await first).toBe(true);
+  });
+
+  test("blocks an active repair and permits another after completion", async () => {
+    const sessions = [session({ id: "main" })];
+    const createSession = mock(async () => "worker");
+    const deps = { getSessions: () => sessions, createSession, executeSession: () => true };
+    const input = { anchorSessionId: "main", prompt: "ERROR first", source: "run-command" as const };
+    expect(await dispatchRuntimeAutoFix(deps, input)).toBe(true);
+    sessions.push(session({ id: "worker", status: "running" }));
+    expect(await dispatchRuntimeAutoFix(deps, input)).toBe(false);
+    sessions[1].status = "completed";
+    expect(await dispatchRuntimeAutoFix(deps, input)).toBe(true);
+    expect(createSession).toHaveBeenCalledTimes(2);
+  });
+
+  test("releases the reservation after failed creation", async () => {
+    const createSession = mock(async () => { throw new Error("unavailable"); });
+    const deps = { getSessions: () => [session({ id: "main" })], createSession, executeSession: () => true };
+    const input = { anchorSessionId: "main", prompt: "ERROR first", source: "run-command" as const };
+    await expect(dispatchRuntimeAutoFix(deps, input)).rejects.toThrow("unavailable");
+    await expect(dispatchRuntimeAutoFix(deps, input)).rejects.toThrow("unavailable");
+    expect(createSession).toHaveBeenCalledTimes(2);
+  });
+
   test("creates oneshot worker without switching and executes prompt", async () => {
     const createSession = mock(async () => "worker-1");
     const executeSession = mock(() => true);

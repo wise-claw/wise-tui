@@ -125,6 +125,9 @@ export function LeftSidebar({
   activeWorkspaceFocus = "repository",
   repositories,
   activeRepositoryId,
+  executionToolsEngine,
+  executionToolsSessionId,
+  executionToolsRepositoryPath,
   authorDisabled,
   authorDisabledTooltip,
   onOpenAuthor,
@@ -1190,6 +1193,9 @@ export function LeftSidebar({
       onMouseLeave={chromePanelHoverHandlers.onMouseLeave}
     >
       <LeftSidebarTopbar
+        executionEngine={executionToolsEngine}
+        executionSessionId={executionToolsSessionId}
+        executionRepositoryPath={executionToolsRepositoryPath}
         authorDisabled={authorDisabled}
         authorTooltip={authorDisabledTooltip}
         activeRepositoryPath={claudeToolsScopePath || activeRepositoryPath}
