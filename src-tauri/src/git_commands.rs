@@ -1924,7 +1924,9 @@ fn git_merge_blocking(path: String, revision: String) -> Result<(), String> {
     }
     // 先解析为提交 SHA，避免把用户传入的 revision 当作 Git 命令选项。
     let sha = find_peeled_commit(&repo, &revision)?.id().to_string();
-    let result = run_git_command(&path, &["merge", "--no-edit", &sha], "合并");
+    // UI 只使用成功/失败结果。默认 diffstat 会对全部变更计算行数，
+    // 在大提交上比实际检出还慢；文件列表由合并后的 status/历史按需读取。
+    let result = run_git_command(&path, &["merge", "--no-edit", "--no-stat", &sha], "合并");
     if let Err(error) = result {
         let conflicted = repo
             .index()
@@ -3377,6 +3379,39 @@ mod git_merge_tests {
             "local edit\n"
         );
         git_merge_blocking(path, target).unwrap(); // 重复合并已包含的历史是无操作。
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn large_fast_forward_preserves_contents_and_runs_post_merge_hook() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = setup();
+        let path = dir.path().to_string_lossy().to_string();
+        git(dir.path(), &["checkout", "-b", "feature"]);
+        let content = "large change\n".repeat(4000);
+        for index in 0..256 {
+            fs::write(dir.path().join(format!("file-{index:03}.txt")), &content).unwrap();
+        }
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-m", "large change"]);
+        let target = git(dir.path(), &["rev-parse", "HEAD"]);
+        git(dir.path(), &["checkout", "main"]);
+        let hooks = dir.path().join(".no-hooks");
+        fs::create_dir(&hooks).unwrap();
+        let hook = hooks.join("post-merge");
+        fs::write(&hook, "#!/bin/sh\nprintf 'ran' > .git/post-merge-result\n").unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+        git_merge_blocking(path, target.clone()).unwrap();
+        assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), target);
+        assert_eq!(git(dir.path(), &["branch", "--show-current"]), "main");
+        for index in 0..256 {
+            assert_eq!(
+                fs::read_to_string(dir.path().join(format!("file-{index:03}.txt"))).unwrap(),
+                content
+            );
+        }
+        assert_eq!(fs::read_to_string(dir.path().join(".git/post-merge-result")).unwrap(), "ran");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, type CSSProperties, type MouseEvent, type Ref } from "react";
-import { Dropdown, Tag } from "antd";
+import { Dropdown, Tag, type MenuProps } from "antd";
 import { MoreOutlined } from "@ant-design/icons";
 import { message } from "antd";
 import "@vscode/codicons/dist/codicon.css";
@@ -171,6 +171,13 @@ function GraphCommitRowInner({
   );
 
   const isMerge = commit.parentShas.length > 1;
+  const menu = useMemo<MenuProps>(() => ({
+    items: menuItems,
+    className: "git-graph-menu",
+    // The nested dropdown uses a portal. Letting its click reach the row also
+    // selects the commit and loads/renders every changed file behind the dialog.
+    onClick: ({ domEvent }) => domEvent.stopPropagation(),
+  }), [menuItems]);
   const dateLabel = formatGitGraphDate(commit.timestamp);
   const shortSha = commit.sha.slice(0, 8);
   const zebra = rowIndex % 2 === 1;
@@ -185,7 +192,7 @@ function GraphCommitRowInner({
 
   return (
     <Dropdown
-      menu={{ items: menuItems, className: "git-graph-menu" }}
+      menu={menu}
       classNames={{ root: "git-graph-menu-dropdown" }}
       trigger={["contextMenu"]}
     >
@@ -252,7 +259,7 @@ function GraphCommitRowInner({
           {shortSha}
         </div>
         <Dropdown
-          menu={{ items: menuItems, className: "git-graph-menu" }}
+          menu={menu}
           classNames={{ root: "git-graph-menu-dropdown" }}
           trigger={["click"]}
         >

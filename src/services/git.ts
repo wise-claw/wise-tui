@@ -9,6 +9,7 @@ import {
   GIT_STATUS_TIMEOUT_MS,
 } from "./gitOperationTimeouts";
 import { createGitShowRevisionCache } from "./gitShowRevisionCache";
+import { createGitStatusCoordinator } from "./gitStatusCoordinator";
 import {
   WORKFLOW_UI_EVENT_REPO_WORKTREES_MAY_HAVE_CHANGED,
   type RepoWorktreesMayHaveChangedDetail,
@@ -27,20 +28,28 @@ import type {
   GitFlowInfo,
 } from "../types";
 
-export async function gitStatus(path: string): Promise<GitStatusResponse> {
-  return trackAsyncOperation(
+const statusCoordinator = createGitStatusCoordinator((path: string) =>
+  trackAsyncOperation(
     "读取 Git 状态",
     invoke<GitStatusResponse>("git_status", { path }),
     GIT_STATUS_TIMEOUT_MS,
-  );
+  ),
+);
+
+export async function gitStatus(path: string): Promise<GitStatusResponse> {
+  return statusCoordinator.read(path);
 }
 
-export async function gitStatusSummary(path: string): Promise<GitStatusSummaryResponse> {
-  return trackAsyncOperation(
+const summaryCoordinator = createGitStatusCoordinator((path: string) =>
+  trackAsyncOperation(
     "读取 Git 状态",
     invoke<GitStatusSummaryResponse>("git_status_summary", { path }),
     GIT_STATUS_TIMEOUT_MS,
-  );
+  ),
+);
+
+export async function gitStatusSummary(path: string): Promise<GitStatusSummaryResponse> {
+  return summaryCoordinator.read(path);
 }
 
 /** 供 AI 提交信息生成使用的 staged / unstaged 实际 diff（后端限制最大长度）。 */
@@ -243,7 +252,11 @@ export async function gitCherryPick(path: string, sha: string): Promise<void> {
 export async function gitMerge(path: string, revision: string): Promise<void> {
   return trackAsyncOperation(
     "合并",
-    invoke<void>("git_merge", { path, revision }),
+    // Keep the guard until the actual IPC settles, even if the UI watchdog
+    // times out: a timeout does not cancel a Git merge already in progress.
+    statusCoordinator.mutate(path, () =>
+      summaryCoordinator.mutate(path, () => invoke<void>("git_merge", { path, revision })),
+    ),
     GIT_COMMIT_TIMEOUT_MS,
   );
 }
