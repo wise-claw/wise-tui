@@ -115,7 +115,7 @@ describe("wiseDefaultConfigStore", () => {
     expect(config.showRemoteEntryTopbar).toBe(false);
     expect(config.showTopbarRepositoryName).toBe(false);
     expect(config.fileTreeOpenInNewPane).toBe(false);
-    expect(config.sessionAuxReuseInCenterTabs).toBe(false);
+    expect(config.sessionAuxReuseInCenterTabs).toBe(true);
     expect(config.markdownDefaultOpenMode).toBe("edit");
     expect(config.showComposerFooterAttachButton).toBe(true);
     expect(config.showComposerFooterScreenshotButton).toBe(true);
@@ -725,6 +725,30 @@ describe("wiseDefaultConfigStore", () => {
     expect(seen).toEqual([10]);
   });
 
+  test("files default to the session screen for new and previously persisted configurations", async () => {
+    const defaults = await loadWiseDefaultConfig();
+    expect(defaults.fileTreeOpenInNewPane).toBe(false);
+    expect(defaults.sessionAuxReuseInCenterTabs).toBe(true);
+    getAppSetting.mockImplementation(async (key: string) => key === WISE_DEFAULT_CONFIG_KEY
+      ? JSON.stringify({ version: 1, connectionKind: "streaming", sessionAuxReuseInCenterTabs: false })
+      : null);
+    const previous = await loadWiseDefaultConfig();
+    expect(previous.fileTreeOpenInNewPane).toBe(false);
+    expect(previous.sessionAuxReuseInCenterTabs).toBe(true);
+  });
+
+  test("explicitly choosing the side rail is preserved when loading again", async () => {
+    const saved = await saveWiseDefaultConfig({ sessionAuxReuseInCenterTabs: false });
+    expect(saved.sessionAuxReuseInCenterTabsConfigured).toBe(true);
+    const payload = setAppSetting.mock.calls.findLast(call => call[0] === WISE_DEFAULT_CONFIG_KEY)?.[1];
+    getAppSetting.mockImplementation(async (key: string) => key === WISE_DEFAULT_CONFIG_KEY ? String(payload) : null);
+    expect((await loadWiseDefaultConfig()).sessionAuxReuseInCenterTabs).toBe(false);
+    await saveWiseDefaultConfig({ showWorkspaceTodosPanel: true });
+    const latest = setAppSetting.mock.calls.findLast(call => call[0] === WISE_DEFAULT_CONFIG_KEY)?.[1];
+    expect(JSON.parse(String(latest)).sessionAuxReuseInCenterTabsConfigured).toBe(true);
+    expect(JSON.parse(String(latest)).sessionAuxReuseInCenterTabs).toBe(false);
+  });
+
   test("save session aux reuse in center tabs dispatches event", async () => {
     getAppSetting.mockImplementation(async (key: string) => {
       if (key === WISE_DEFAULT_CONFIG_ONESHOT_TO_STREAMING_MIGRATION_KEY) return "1";
@@ -732,6 +756,8 @@ describe("wiseDefaultConfigStore", () => {
         return JSON.stringify({
           version: 1,
           connectionKind: "streaming",
+          sessionAuxReuseInCenterTabs: false,
+          sessionAuxReuseInCenterTabsConfigured: true,
         });
       }
       return null;

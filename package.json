@@ -11,6 +11,7 @@
     "build": "bun run scripts/build-frontend.mjs",
     "build:force": "bun run scripts/build-frontend.mjs --force",
     "test": "bun test --parallel=4 ./src",
+    "test:build": "bun test ./scripts/build-frontend.test.mjs ./scripts/vite-vendor-imports.test.mjs",
     "test:computer-smoke": "node scripts/smoke-computer-use.mjs",
     "preview": "vite preview",
     "tauri:dev": "tauri dev",
@@ -71,6 +72,7 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^4.7.0",
     "happy-dom": "^20.11.1",
+    "magic-string": "^0.30.21",
     "react-test-renderer": "19.2.6",
     "typescript": "~5.8.3",
     "vite": "^7.3.6"

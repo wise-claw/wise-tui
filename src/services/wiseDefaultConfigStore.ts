@@ -305,9 +305,11 @@ export interface WiseDefaultConfigV1 {
   fileTreeOpenInNewPane: boolean;
   /**
    * 将会话右栏（文件 / 需求 / 快捷操作 / 终端）复用到消息区，顶部 Tab 互斥切换。
-   * 关闭时保持消息与右栏并排。
+   * 默认开启；关闭时保持消息与右栏并排。
    */
   sessionAuxReuseInCenterTabs: boolean;
+  /** 用户明确设置过会话工具区布局，避免旧版持久化的并排默认覆盖当前默认。 */
+  sessionAuxReuseInCenterTabsConfigured: boolean;
   /** Markdown 文件默认打开模式：编辑或预览；默认编辑。 */
   markdownDefaultOpenMode: MarkdownDefaultOpenMode;
   /** Git 变更面板是否在左栏显示；默认显示。 */
@@ -404,7 +406,8 @@ const DEFAULT_CONFIG: WiseDefaultConfigV1 = {
   showWorkspaceQuickActionsPanel: true,
   showWorkspaceTodosPanel: false,
   fileTreeOpenInNewPane: false,
-  sessionAuxReuseInCenterTabs: false,
+  sessionAuxReuseInCenterTabs: true,
+  sessionAuxReuseInCenterTabsConfigured: false,
   markdownDefaultOpenMode: "edit",
   gitPanelPlacement: "visible",
   filesPanelPlacement: "visible",
@@ -693,12 +696,13 @@ function parseConfigJson(raw: string | null | undefined): WiseDefaultConfigV1 | 
           ? DEFAULT_CONFIG.fileTreeOpenInNewPane
           : normalizeBoolean(parsed.fileTreeOpenInNewPane, DEFAULT_CONFIG.fileTreeOpenInNewPane),
       sessionAuxReuseInCenterTabs:
-        parsed.sessionAuxReuseInCenterTabs === undefined
-          ? DEFAULT_CONFIG.sessionAuxReuseInCenterTabs
-          : normalizeBoolean(
+        parsed.sessionAuxReuseInCenterTabsConfigured === true
+          ? normalizeBoolean(
               parsed.sessionAuxReuseInCenterTabs,
               DEFAULT_CONFIG.sessionAuxReuseInCenterTabs,
-            ),
+            )
+          : DEFAULT_CONFIG.sessionAuxReuseInCenterTabs,
+      sessionAuxReuseInCenterTabsConfigured: parsed.sessionAuxReuseInCenterTabsConfigured === true,
       markdownDefaultOpenMode: normalizeMarkdownDefaultOpenMode(parsed.markdownDefaultOpenMode),
       gitPanelPlacement:
         normalizeRepoPanelVisibility(parsed.gitPanelPlacement) ?? DEFAULT_CONFIG.gitPanelPlacement,
@@ -970,6 +974,7 @@ async function migrateLegacyConfig(): Promise<WiseDefaultConfigV1 | null> {
     showWorkspaceTodosPanel: DEFAULT_CONFIG.showWorkspaceTodosPanel,
     fileTreeOpenInNewPane: DEFAULT_CONFIG.fileTreeOpenInNewPane,
     sessionAuxReuseInCenterTabs: DEFAULT_CONFIG.sessionAuxReuseInCenterTabs,
+    sessionAuxReuseInCenterTabsConfigured: DEFAULT_CONFIG.sessionAuxReuseInCenterTabsConfigured,
     markdownDefaultOpenMode: DEFAULT_CONFIG.markdownDefaultOpenMode,
     gitPanelPlacement: DEFAULT_CONFIG.gitPanelPlacement,
     filesPanelPlacement: DEFAULT_CONFIG.filesPanelPlacement,
@@ -1435,6 +1440,8 @@ export async function saveWiseDefaultConfig(
     fileTreeOpenInNewPane: patch.fileTreeOpenInNewPane ?? current.fileTreeOpenInNewPane,
     sessionAuxReuseInCenterTabs:
       patch.sessionAuxReuseInCenterTabs ?? current.sessionAuxReuseInCenterTabs,
+    sessionAuxReuseInCenterTabsConfigured:
+      patch.sessionAuxReuseInCenterTabs !== undefined || current.sessionAuxReuseInCenterTabsConfigured,
     markdownDefaultOpenMode:
       patch.markdownDefaultOpenMode !== undefined
         ? normalizeMarkdownDefaultOpenMode(patch.markdownDefaultOpenMode)

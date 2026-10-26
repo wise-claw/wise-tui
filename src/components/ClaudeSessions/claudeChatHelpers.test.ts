@@ -235,7 +235,7 @@ describe("claudeChatHelpers", () => {
     ).toEqual(["messages", "files", "requirements", "terminal"]);
   });
 
-  test("resolveSessionAuxWorkbench keeps side-by-side rail by default", () => {
+  test("resolveSessionAuxWorkbench keeps side-by-side rail when explicitly selected", () => {
     const layout = resolveSessionAuxWorkbench({
       reuseInCenterTabs: false,
       hideMessages: false,

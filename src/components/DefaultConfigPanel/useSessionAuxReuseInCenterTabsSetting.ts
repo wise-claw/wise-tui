@@ -7,7 +7,7 @@ import {
 } from "../../services/wiseDefaultConfigStore";
 
 export function useSessionAuxReuseInCenterTabsSetting() {
-  const [enabled, setEnabled] = useState(false);
+  const [enabled, setEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 

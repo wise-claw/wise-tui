@@ -159,10 +159,9 @@ bun test
 bun run tauri:build
 ```
 
-Local packaging reuses verified frontend output when sources, dependencies, and output are unchanged. Use `bun run tauri:build:release` for a full production build.
+Local packaging enables parallel code generation and incremental compilation. The first switch rebuilds the Rust cache. Frontend builds reuse verified output when sources, dependencies, and output are unchanged; otherwise type checking and bundling run in parallel. Use `bun run build:force` to rebuild the frontend, or `WISE_BUILD_FORCE=1` to bypass frontend reuse during desktop packaging. CI always rebuilds. Use `bun run tauri:build:release` for production releases.
 
-Local packaging enables parallel code generation and incremental compilation. The first switch rebuilds the Rust cache. Use `bun run tauri:build:release` for production releases.
-
+Production builds resolve Ant Design / Semi icons and Semi UI components directly from installed export tables to avoid transforming unused modules. Component styles and public defaults, namespaces, and unknown exports are preserved. Entries that add initialization fall back to their original behavior. Run `bun run test:build` to check this behavior and build caching.
 
 Bundles are emitted under `src-tauri/target/release/bundle/`.
 

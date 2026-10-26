@@ -6,7 +6,7 @@ import {
 
 /** 会话右栏是否复用到消息区顶部 Tab（`wise.defaultConfig.v1`）。 */
 export function useSessionAuxReuseInCenterTabs(): boolean {
-  const [enabled, setEnabled] = useState(false);
+  const [enabled, setEnabled] = useState(true);
 
   const apply = useCallback((next: boolean) => {
     setEnabled(next);

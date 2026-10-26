@@ -1033,14 +1033,14 @@ export function DefaultConfigPanel() {
           <DefaultConfigRow
             title="文件打开"
             hint="侧栏点击"
-            detail="侧栏文件在当前会话打开或新开一屏"
+            detail="默认在当前会话屏内打开文件，也可选择新开一屏"
             control={
               <DefaultConfigOptionPick<"current" | "new-pane">
                 aria-label="文件树打开方式"
                 disabled={fileTreeOpenInNewPane.loading || fileTreeOpenInNewPane.saving}
                 value={fileTreeOpenInNewPane.openInNewPane ? "new-pane" : "current"}
                 options={[
-                  { label: "当前", value: "current" },
+                  { label: "会话屏", value: "current" },
                   { label: "新屏", value: "new-pane" },
                 ]}
                 onChange={(value) => {
@@ -1052,15 +1052,15 @@ export function DefaultConfigPanel() {
           <DefaultConfigRow
             title="会话右栏"
             hint="消息区复用"
-            detail="将文件 / 需求 / 终端等右栏内容复用到会话消息区，顶部 Tab 切换"
+            detail="默认在会话屏内通过顶部标签切换消息、文件等内容，也可选择并排显示"
             control={
               <DefaultConfigOptionPick<"rail" | "tabs">
                 aria-label="会话右栏展示方式"
                 disabled={sessionAuxReuseInCenterTabs.loading || sessionAuxReuseInCenterTabs.saving}
                 value={sessionAuxReuseInCenterTabs.enabled ? "tabs" : "rail"}
                 options={[
-                  { label: "并排", value: "rail" },
                   { label: "顶部 Tab", value: "tabs" },
+                  { label: "并排", value: "rail" },
                 ]}
                 onChange={(value) => {
                   void sessionAuxReuseInCenterTabs.save(value === "tabs");

@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 import { createReadStream, cpSync, existsSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath, URL } from "node:url";
+import { vendorImportsPlugin } from "./scripts/vite-vendor-imports.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const MATERIAL_ICONS_DIR = resolve(
@@ -64,7 +65,7 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   assetsInclude: ["**/*.wasm"],
-  plugins: [react(), materialIconsStaticPlugin()],
+  plugins: [react(), vendorImportsPlugin(), materialIconsStaticPlugin()],
   resolve: {
     /**
      * 避免多份 React / ProseMirror 进入不同 chunk：
