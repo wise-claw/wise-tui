@@ -6,7 +6,7 @@
  * - `--daemon`: unix-socket JSON-lines server sharing one browser session.
  */
 import { createInterface } from "node:readline";
-import { mkdir, readFile, writeFile, unlink, readdir, rm } from "node:fs/promises";
+import { mkdir, readFile, writeFile, unlink, readdir, rm, readlink, open } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -14,8 +14,8 @@ import net from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { requestSocket } from "./ipc.mjs";
-import { browserContext, browserPages, currentPage, selectPage, switchPage, closePage, pageUrl, normalizeCdpUrl, pointerAction, setViewport, finiteNumber, createSerialExecutor, executeOnTab, TAB_TARGET_METHODS } from "./runtime.mjs";
+import { requestSocket, acquireProcessLock, isProcessAlive } from "./ipc.mjs";
+import { browserContext, browserPages, currentPage, selectPage, switchPage, closePage, pageUrl, normalizeCdpUrl, pointerAction, setViewport, finiteNumber, createSerialExecutor, executeOnTab, TAB_TARGET_METHODS, closeBrowserSession, browserSessionHealth } from "./runtime.mjs";
 import { parseWiseBrowseArgv, WISE_BROWSE_HELP, formatCliOutput, resolveBrowseUrl } from "./argv.mjs";
 import {
   evaluateCompare,
@@ -78,7 +78,12 @@ function locator(page, target) {
 
 async function startSession(params = {}) {
   if (session) {
-    return { alreadyRunning: true, kind: session.kind };
+    const health = await browserSessionHealth(session);
+    if (health.running) {
+      if (!health.pages.length) await selectPage(session, await browserContext(session).newPage());
+      return { alreadyRunning: true, kind: session.kind };
+    }
+    await stopSession();
   }
   const mod = await importStagehand();
   const env = String(params.env ?? "local").toLowerCase();
@@ -95,80 +100,94 @@ async function startSession(params = {}) {
     userDataDir = authProfileDir(authProfile);
     await mkdir(userDataDir, { recursive: true });
   }
-
-  if (typeof mod.Stagehand?.create === "function") {
-    let browser;
-    if (env === "browserbase" || env === "remote") {
-      if (!apiKey) throw new Error("Browserbase 模式需要 BROWSERBASE_API_KEY");
-      if (!mod.browserbase?.launch) throw new Error("当前 SDK 不支持 browserbase.launch");
-      browser = await mod.browserbase.launch({
-        apiKey,
-        projectId: params.browserbaseProjectId || process.env.BROWSERBASE_PROJECT_ID,
+  let releaseProfile;
+  let browser;
+  let stagehand;
+  try {
+    if (env === "local" && userDataDir) {
+      userDataDir = path.resolve(userDataDir);
+      releaseProfile = await acquireProcessLock(`${userDataDir}.wise-lock`);
+      // Also detect browsers launched by older Wise versions, which have no lock.
+      const singleton = await readlink(path.join(userDataDir, "SingletonLock")).catch((error) => {
+        if (["ENOENT", "EINVAL"].includes(error.code)) return "";
+        throw error;
       });
-    } else if (env === "cdp") {
-      if (mod.localBrowser?.connect) {
-        browser = await mod.localBrowser.connect({ cdpUrl });
-      } else if (mod.localBrowser?.launch) {
-        browser = await mod.localBrowser.launch({ cdpUrl });
-      } else {
-        throw new Error("当前 SDK 不支持 CDP 附着");
+      const match = singleton.match(/^(.*)-(\d+)$/);
+      if (match && (match[1] !== os.hostname() || isProcessAlive(Number(match[2])))) {
+        throw new Error(`登录档案 ${authProfile} 已被 Chrome 占用，请先停止对应的自动化浏览器，或选择其他登录档案 / CDP 模式`);
       }
-    } else {
-      if (!mod.localBrowser?.launch) throw new Error("当前 SDK 不支持 localBrowser.launch");
-      const launchOpts = { headless: !headed };
-      if (userDataDir) launchOpts.userDataDir = userDataDir;
-      browser = await mod.localBrowser.launch(launchOpts);
     }
-    const createOpts = { browser };
-    if (model) {
-      createOpts.model = modelApiKey ? { modelName: model, apiKey: modelApiKey } : model;
+    if (typeof mod.Stagehand?.create === "function") {
+      if (env === "browserbase" || env === "remote") {
+        if (!apiKey) throw new Error("Browserbase 模式需要 BROWSERBASE_API_KEY");
+        if (!mod.browserbase?.launch) throw new Error("当前 SDK 不支持 browserbase.launch");
+        browser = await mod.browserbase.launch({
+          apiKey,
+          projectId: params.browserbaseProjectId || process.env.BROWSERBASE_PROJECT_ID,
+        });
+      } else if (env === "cdp") {
+        if (mod.localBrowser?.connect) {
+          browser = await mod.localBrowser.connect({ cdpUrl });
+        } else if (mod.localBrowser?.launch) {
+          browser = await mod.localBrowser.launch({ cdpUrl });
+        } else {
+          throw new Error("当前 SDK 不支持 CDP 附着");
+        }
+      } else {
+        if (!mod.localBrowser?.launch) throw new Error("当前 SDK 不支持 localBrowser.launch");
+        const launchOpts = { headless: !headed };
+        if (userDataDir) launchOpts.userDataDir = userDataDir;
+        browser = await mod.localBrowser.launch(launchOpts);
+      }
+      const createOpts = { browser };
+      if (model) {
+        createOpts.model = modelApiKey ? { modelName: model, apiKey: modelApiKey } : model;
+      }
+      stagehand = await mod.Stagehand.create(createOpts);
+      session = { kind: "v4", stagehand, browser, pageIndex: 0, model, env, persistAuth, authProfile, userDataDir, releaseProfile };
+      if (!(await listPages()).length) await selectPage(session, await browserContext(session).newPage());
+      await hydrateAuthIfNeeded(env, authProfile);
+      return { kind: "v4", env, persistAuth, authProfile, userDataDir: userDataDir || null };
     }
-    const stagehand = await mod.Stagehand.create(createOpts);
-    session = { kind: "v4", stagehand, browser, pageIndex: 0, model, env, persistAuth, authProfile, userDataDir };
-    await hydrateAuthIfNeeded(env, authProfile);
-    return { kind: "v4", env, persistAuth, authProfile, userDataDir: userDataDir || null };
-  }
 
-  const Stagehand = mod.Stagehand;
-  if (typeof Stagehand !== "function") {
-    throw new Error("无法加载 Stagehand SDK");
-  }
-  const ctor = {
-    env: env === "browserbase" || env === "remote" ? "BROWSERBASE" : "LOCAL",
-    verbose: 0,
-    disablePino: true,
-  };
-  if (apiKey) ctor.apiKey = apiKey;
-  if (model) ctor.model = model;
-  if (modelApiKey) ctor.modelClientOptions = { apiKey: modelApiKey };
-  if (env !== "browserbase" && env !== "remote") {
-    ctor.localBrowserLaunchOptions = {
-      headless: !headed,
+    const Stagehand = mod.Stagehand;
+    if (typeof Stagehand !== "function") {
+      throw new Error("无法加载 Stagehand SDK");
+    }
+    const ctor = {
+      env: env === "browserbase" || env === "remote" ? "BROWSERBASE" : "LOCAL",
+      verbose: 0,
+      disablePino: true,
     };
-    if (userDataDir) ctor.localBrowserLaunchOptions.userDataDir = userDataDir;
-    if (cdpUrl) ctor.localBrowserLaunchOptions.cdpUrl = cdpUrl;
+    if (apiKey) ctor.apiKey = apiKey;
+    if (model) ctor.model = model;
+    if (modelApiKey) ctor.modelClientOptions = { apiKey: modelApiKey };
+    if (env !== "browserbase" && env !== "remote") {
+      ctor.localBrowserLaunchOptions = {
+        headless: !headed,
+      };
+      if (userDataDir) ctor.localBrowserLaunchOptions.userDataDir = userDataDir;
+      if (cdpUrl) ctor.localBrowserLaunchOptions.cdpUrl = cdpUrl;
+    }
+    stagehand = new Stagehand(ctor);
+    await stagehand.init();
+    session = { kind: "v3", stagehand, pageIndex: 0, model, env, persistAuth, authProfile, userDataDir, releaseProfile };
+    await hydrateAuthIfNeeded(env, authProfile);
+    return { kind: "v3", env: ctor.env, persistAuth, authProfile, userDataDir: userDataDir || null };
+  } catch (error) {
+    session = null;
+    await closeBrowserSession({ stagehand, browser });
+    await releaseProfile?.();
+    throw new Error(`浏览器启动失败：${error?.message ?? error}`, { cause: error });
   }
-  const stagehand = new Stagehand(ctor);
-  await stagehand.init();
-  session = { kind: "v3", stagehand, pageIndex: 0, model, env, persistAuth, authProfile, userDataDir };
-  await hydrateAuthIfNeeded(env, authProfile);
-  return { kind: "v3", env: ctor.env, persistAuth, authProfile, userDataDir: userDataDir || null };
 }
 
 async function stopSession() {
   const current = session;
   session = null;
   if (!current) return { stopped: false };
-  try {
-    await current.stagehand?.close?.();
-  } catch {
-    // ignore
-  }
-  try {
-    await current.browser?.close?.();
-  } catch {
-    // ignore
-  }
+  await closeBrowserSession(current);
+  await current.releaseProfile?.();
   return { stopped: true };
 }
 
@@ -293,16 +312,18 @@ async function runExpect(params = {}) {
 async function dispatch(method, params = {}) {
   switch (method) {
     case "ping":
-      return { pong: true, hasSession: Boolean(session) };
+      return { pong: true, hasSession: (await browserSessionHealth(session)).running };
     case "start":
       return await startSession(params);
     case "stop":
       return await stopSession();
     case "status": {
-      const pages = session ? await listPages().catch(() => []) : [];
-      const page = session ? await activePage().catch(() => null) : null;
+      const health = await browserSessionHealth(session);
+      const pages = health.pages;
+      const page = health.running && pages.length ? await activePage().catch(() => null) : null;
       return {
-        running: Boolean(session),
+        running: health.running,
+        ...(health.error ? { error: `浏览器连接已失效，下次打开时会重新连接：${health.error}` } : {}),
         kind: session?.kind ?? null,
         model: session?.model ?? null,
         pageCount: pages.length,
@@ -310,7 +331,7 @@ async function dispatch(method, params = {}) {
         pageId: page?.pageId ?? null,
         url: await pageUrl(page),
         title: page ? await callFirst(page, ["title"], []).catch(() => null) : null,
-        auth: await collectAuthStatus(session?.authProfile).catch(() => null),
+        auth: await collectAuthStatus(session?.authProfile, health.running).catch(() => null),
       };
     }
     case "metrics":
@@ -339,6 +360,7 @@ async function dispatch(method, params = {}) {
       });
     }
     case "open": {
+      if (!(await listPages()).length) await selectPage(session, await browserContext(session).newPage());
       const page = await activePage();
       const url = String(params.url ?? "").trim();
       if (!url) throw new Error("url 不能为空");
@@ -652,12 +674,13 @@ async function hydrateAuthIfNeeded(env, profile) {
   }
 }
 
-async function collectAuthStatus(profileName) {
+async function collectAuthStatus(profileName, runningOverride) {
   const profile = sanitizeAuthProfileName(profileName || session?.authProfile || "default");
   const persist = session ? session.persistAuth !== false : true;
   const env = session?.env || "local";
+  const running = runningOverride ?? (await browserSessionHealth(session)).running;
   let cookies = [];
-  if (session) {
+  if (running) {
     cookies = await readCookies().catch(() => []);
   }
   const snapshot = await snapshotExists(profile);
@@ -676,7 +699,7 @@ async function collectAuthStatus(profileName) {
     persist,
     profile,
     env,
-    running: Boolean(session),
+    running,
     snapshot,
     snapshotPath: snapshot ? authStateFile(profile) : null,
     userDataDir: session?.userDataDir || (persist && env === "local" ? authProfileDir(profile) : null),
@@ -793,13 +816,7 @@ async function loadCliConfig() {
 }
 
 function isPidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+  return isProcessAlive(pid);
 }
 
 async function readDaemonPid() {
@@ -847,9 +864,13 @@ async function daemonReachable() {
 async function spawnDaemon() {
   await mkdir(automationDir(), { recursive: true });
   const script = fileURLToPath(import.meta.url);
+  const logPath = `${socketPath()}.log`;
+  await mkdir(path.dirname(logPath), { recursive: true });
+  const log = await open(logPath, "a", 0o600);
+  let spawnError;
   const child = spawn(process.execPath, [script, "--daemon"], {
     detached: true,
-    stdio: "ignore",
+    stdio: ["ignore", log.fd, log.fd],
     cwd: path.dirname(script),
     env: {
       ...process.env,
@@ -857,24 +878,31 @@ async function spawnDaemon() {
         process.env.STAGEHAND_SCREENSHOT_DIR || path.join(automationDir(), "screenshots"),
     },
   });
+  child.once("error", (error) => { spawnError = error; });
   child.unref();
-  const deadline = Date.now() + 12_000;
+  await log.close();
+  const startedAt = Date.now();
+  const deadline = startedAt + 12_000;
   while (Date.now() < deadline) {
     if (await daemonReachable()) return;
+    if (spawnError) throw new Error(`启动浏览器守护进程失败：${spawnError.message}。日志：${logPath}`);
+    if (Date.now() - startedAt > 1000 && child.exitCode != null && child.exitCode !== 0) {
+      // Another launcher may own the lock but not have bound its socket yet.
+      const pid = await readDaemonPid();
+      const owner = await readFile(path.join(`${socketPath()}.lock`, "owner.json"), "utf8")
+        .then((value) => JSON.parse(value).pid).catch(() => 0);
+      if (!isPidAlive(pid) && !isPidAlive(owner)) throw new Error(`浏览器守护进程启动失败。日志：${logPath}`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 120));
   }
-  throw new Error("无法启动浏览器守护进程。请先在右上角安装 CLI 依赖。");
+  throw new Error(`连接浏览器守护进程超时。日志：${logPath}`);
 }
 
 async function ensureDaemon() {
   if (await daemonReachable()) return;
   const pid = await readDaemonPid();
-  if (!isPidAlive(pid) && existsSync(socketPath())) {
-    try {
-      await unlink(socketPath());
-    } catch {
-      // ignore
-    }
+  if (isPidAlive(pid)) {
+    throw new Error(`浏览器守护进程 ${pid} 仍在运行但连接不可用，请先停止该自动化进程。日志：${socketPath()}.log`);
   }
   await spawnDaemon();
 }
@@ -882,18 +910,21 @@ async function ensureDaemon() {
 async function runDaemonServer() {
   await mkdir(automationDir(), { recursive: true });
   const sock = socketPath();
-  if (existsSync(sock)) {
-    try {
-      await unlink(sock);
-    } catch {
-      // ignore
-    }
+  const release = await acquireProcessLock(`${sock}.lock`);
+  if (await daemonReachable()) { await release(); return; }
+  if (isPidAlive(await readDaemonPid())) {
+    await release();
+    throw new Error("已有浏览器守护进程尚未就绪，拒绝覆盖其连接");
   }
+  // Only the lock owner may remove a stale endpoint.
+  await unlink(sock).catch((error) => { if (error.code !== "ENOENT") throw error; });
+  let closing = false;
   const server = net.createServer((socket) => {
     // A CLI can time out or exit while its command is still in the serial queue.
     socket.on("error", () => {});
     const rl = createInterface({ input: socket, crlfDelay: Infinity });
     rl.on("line", (line) => {
+      if (closing) { socket.end(); return; }
       handleStdinLine(line, (payload) => {
         if (socket.destroyed || socket.writableEnded) return;
         try {
@@ -904,28 +935,31 @@ async function runDaemonServer() {
       });
     });
   });
-  await new Promise((resolve, reject) => {
-    server.listen(sock, resolve);
-    server.once("error", reject);
-  });
-  await writeFile(pidPath(), `${process.pid}\n`, "utf8");
+  try {
+    await new Promise((resolve, reject) => {
+      server.listen(sock, resolve);
+      server.once("error", reject);
+    });
+    await writeFile(pidPath(), `${process.pid}\n`, "utf8");
+  } catch (error) {
+    server.close();
+    await release();
+    throw error;
+  }
   const shutdown = async () => {
-    await stopSession().catch(() => {});
+    if (closing) return;
+    closing = true;
+    await executeRpc(() => stopSession()).catch(() => {});
     try {
       server.close();
     } catch {
       // ignore
     }
-    try {
-      await unlink(sock);
-    } catch {
-      // ignore
+    if (await readDaemonPid() === process.pid) {
+      await unlink(sock).catch(() => {});
+      await unlink(pidPath()).catch(() => {});
     }
-    try {
-      await unlink(pidPath());
-    } catch {
-      // ignore
-    }
+    await release();
     process.exit(0);
   };
   process.on("SIGINT", shutdown);
@@ -940,11 +974,11 @@ function runStdinRpc() {
     process.exit(0);
   });
   process.on("SIGINT", async () => {
-    await stopSession().catch(() => {});
+    await executeRpc(() => stopSession()).catch(() => {});
     process.exit(0);
   });
   process.on("SIGTERM", async () => {
-    await stopSession().catch(() => {});
+    await executeRpc(() => stopSession()).catch(() => {});
     process.exit(0);
   });
 }

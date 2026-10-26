@@ -1,4 +1,34 @@
 /** SDK compatibility for deterministic browser operations (no model required). */
+export async function closeBrowserSession(session, timeoutMs = 3000) {
+  // SDK shutdown can stall after a transport failure. Always close the browser
+  // handle too; v4 Stagehand.close() only disposes its RPC/context resources.
+  for (const resource of [session?.stagehand, session?.browser]) {
+    let timer;
+    try {
+      await Promise.race([
+        Promise.resolve().then(() => resource?.close?.()),
+        new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); }),
+      ]);
+    } catch { /* best effort, continue to the owned browser */ }
+    finally { clearTimeout(timer); }
+  }
+}
+
+/** Empty tabs are valid; a failed pages RPC means the session is unusable. */
+export async function browserSessionHealth(session, timeoutMs = 2000) {
+  if (!session) return { running: false, pages: [], error: null };
+  let timer;
+  try {
+    const pages = await Promise.race([
+      browserPages(session),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("浏览器连接检查超时")), timeoutMs); }),
+    ]);
+    return { running: true, pages, error: null };
+  }
+  catch (error) { return { running: false, pages: [], error: String(error?.message ?? error) }; }
+  finally { clearTimeout(timer); }
+}
+
 export function browserContext(session) {
   if (!session) throw new Error("浏览器会话未启动");
   return session.browser?.context ?? session.stagehand?.browser?.context ?? session.stagehand?.context;

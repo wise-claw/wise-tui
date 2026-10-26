@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { browserContext, currentPage, selectPage, switchPage, closePage, pageUrl, normalizeCdpUrl, pointerAction, setViewport, finiteNumber, createSerialExecutor, executeOnTab } from "../../stagehand-cli/runtime.mjs";
+import { browserContext, currentPage, selectPage, switchPage, closePage, pageUrl, normalizeCdpUrl, pointerAction, setViewport, finiteNumber, createSerialExecutor, executeOnTab, browserSessionHealth, closeBrowserSession } from "../../stagehand-cli/runtime.mjs";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -24,6 +24,24 @@ function tabSession(kind = "v4") {
 }
 
 describe("wise browser runtime", () => {
+  test("distinguishes a disconnected browser from a live browser with no tabs", async () => {
+    expect((await browserSessionHealth(null)).running).toBe(false);
+    const session = { browser: { context: { pages: async () => [] } } };
+    expect(await browserSessionHealth(session)).toEqual({ running: true, pages: [], error: null });
+    session.browser.context.pages = async () => { throw new Error("RPC client is closed"); };
+    expect(await browserSessionHealth(session)).toEqual({ running: false, pages: [], error: "RPC client is closed" });
+    session.browser.context.pages = () => new Promise(() => {});
+    expect(await browserSessionHealth(session, 10)).toEqual({ running: false, pages: [], error: "浏览器连接检查超时" });
+  });
+
+  test("closes the browser even when SDK shutdown fails or stalls", async () => {
+    for (const close of [async () => { throw new Error("RPC client is closed"); }, () => new Promise(() => {})]) {
+      let closed = 0;
+      await closeBrowserSession({ stagehand: { close }, browser: { close: async () => { closed += 1; } } }, 10);
+      expect(closed).toBe(1);
+    }
+  });
+
   test("selects the SDK active page as well as the deterministic target", async () => {
     const { session, context, getNative } = tabSession();
     expect(browserContext(session)).toBe(context);
