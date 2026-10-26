@@ -65,7 +65,7 @@ export function CollabResourcesHubSection() {
             options={projectSelectOptions(directory.projects, directory.repositories)}
             onChange={(v) => setProjectId(v ?? null)}
           />
-          <Button size="small" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
+          <Button title="发布" size="small" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
             发布
           </Button>
         </span>

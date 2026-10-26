@@ -477,6 +477,7 @@ export function EmployeeConfigModal({
         </section>
         <div className="app-employee-config-toolbar">
           <Button
+            title="新增席位"
             size="small"
             type="primary"
             icon={<PlusOutlined />}

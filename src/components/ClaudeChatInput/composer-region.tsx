@@ -12,6 +12,8 @@ import {
   useEffect,
   useLayoutEffect,
   useSyncExternalStore,
+  cloneElement,
+  isValidElement,
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
@@ -800,6 +802,9 @@ function ComposerInner({
   const { target: atMentionDefaultTarget, save: saveAtMentionDefaultTarget } =
     useAtMentionDefaultTarget();
   const { bindings: atMentionShortcutBindings } = useAtMentionShortcuts();
+  const atMentionShortcutHints = useMemo(() => Object.fromEntries(
+    atMentionShortcutBindings.map(binding => [binding.targetKey, binding.displayKeys]),
+  ), [atMentionShortcutBindings]);
   const {
     editablePhrases: composerEditablePhrases,
     globalPhrases: composerGlobalPhrases,
@@ -3421,7 +3426,7 @@ function ComposerInner({
             size="small"
             onClick={handleScreenshot}
             style={{ color: "var(--ant-color-text-secondary)" }}
-            title="截屏"
+            title="截屏（F3）"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="2" y="3" width="20" height="14" rx="2" />
@@ -3631,7 +3636,7 @@ function ComposerInner({
           />
         ) : null}
         {shouldShowStopButton(composerBusy, Boolean(_onCancel)) ? (
-          <HoverHint title="结束当前运行" placement="top">
+          <HoverHint title="结束当前运行（会话消息区内 Esc）" placement="top">
             <Button
               type="text"
               size="small"
@@ -3697,7 +3702,8 @@ function ComposerInner({
             {hudLeadingActions}
             {repositoryPickerSelect}
             {hudBeforeSendActions}
-            {menuItem}
+            {menuItem.map(node => isValidElement<{ title?: string; "aria-label"?: string }>(node) && node.key === "send"
+              ? cloneElement(node, { title: "发送（Enter）；Shift+Enter 换行", "aria-label": "发送消息（Enter）" }) : node)}
             {hudTrailingActions}
           </>
         ) : (
@@ -3767,13 +3773,19 @@ function ComposerInner({
             }
           />
         ) : null}
-        {menuItem}
+        {menuItem.map(node => isValidElement<{ title?: string; "aria-label"?: string }>(node) && node.key === "send"
+          ? cloneElement(node, { title: canSteerSession && isSessionBusy
+            ? "排队发送（Enter）；立即发送（Tab）；Shift+Enter 换行"
+            : sessionExecutionEngine === "codex" || sessionExecutionEngine === "codex-rpc"
+              ? "发送（Enter / Tab）；Shift+Enter 换行"
+              : "发送（Enter）；Shift+Enter 换行", "aria-label": "发送消息（Enter）" }) : node)}
           </>
         )}
       </div>
     ),
     [
       isSessionBusy,
+      canSteerSession,
       codexPersistent,
       codexPersistentPending,
       setCodexPersistent,
@@ -4037,6 +4049,7 @@ function ComposerInner({
                 qoderAvailable={qoderAvailable}
                 deepseekAvailable={deepseekAvailable}
                 atMentionDefaultTarget={atMentionDefaultTarget}
+                shortcutHints={atMentionShortcutHints}
                 onAtMentionDefaultTargetChange={(next) => void saveAtMentionDefaultTarget(next)}
                 sessionExecutionEngine={sessionExecutionEngine}
                 layout={hudChrome ? "inline" : "anchored"}

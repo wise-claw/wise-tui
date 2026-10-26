@@ -80,6 +80,19 @@ fn map_codex_exec_event(event_type: &str, value: &Value) -> Vec<String> {
                 .unwrap_or_else(|| "Codex turn 失败".to_string());
             vec![assistant_text_line(&message)]
         }
+        "turn.completed" => {
+            // exec --json 的真实用量在完成事件中；不能把它当作无内容事件丢弃。
+            let output = value.get("usage").and_then(|usage| {
+                usage
+                    .get("output_tokens")
+                    .or_else(|| usage.get("outputTokens"))
+                    .and_then(Value::as_u64)
+            });
+            output
+                .map(|tokens| json!({ "type": "wise_engine_metrics", "outputTokens": tokens }).to_string())
+                .into_iter()
+                .collect()
+        }
         et if et.starts_with("item.") => {
             let Some(item) = value.get("item") else {
                 return vec![];
@@ -490,6 +503,24 @@ fn assistant_content_line(blocks: Vec<Value>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turn_completed_reports_real_output_usage_for_status_bar() {
+        let mapped = super::map_codex_exec_stdout_line(
+            r#"{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":42}}"#,
+        );
+        let super::CodexStdoutMap::StreamLines(lines) = mapped else {
+            panic!("expected stream lines")
+        };
+        let metric: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+        assert_eq!(metric["type"], "wise_engine_metrics");
+        assert_eq!(metric["outputTokens"], 42);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(
+            super::map_codex_exec_stdout_line(r#"{"type":"turn.completed"}"#),
+            super::CodexStdoutMap::StreamLines(vec![])
+        );
+    }
 
     #[test]
     fn maps_reasoning_item_completed_to_thinking() {

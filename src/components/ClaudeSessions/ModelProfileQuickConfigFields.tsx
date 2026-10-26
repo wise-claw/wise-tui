@@ -136,6 +136,7 @@ export function ModelProfileQuickConfigFields({
       <div className="app-claude-model-topbar-panel__quick-config-head">
         <Typography.Text className="app-claude-model-topbar-panel__label">快捷配置</Typography.Text>
         <Button
+          title="应用"
           type={canApply ? "link" : "text"}
           size="small"
           icon={<ThunderboltOutlined />}

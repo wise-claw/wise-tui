@@ -47,6 +47,7 @@ export const ClaudeChatNotificationDock = memo(function ClaudeChatNotificationDo
     return (
       <div className="app-session-notification-dock">
         <button
+          title="展开消息通知"
           type="button"
           className="app-session-notification-dock__collapsed-trigger"
           aria-expanded={false}
@@ -79,6 +80,7 @@ export const ClaudeChatNotificationDock = memo(function ClaudeChatNotificationDo
           </span>
           <div className="app-session-notification-panel__head-actions">
             <button
+              title="收起消息通知面板"
               type="button"
               className="app-session-notification-panel__collapse-btn"
               aria-label="收起消息通知面板"

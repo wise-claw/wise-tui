@@ -158,6 +158,7 @@ export const ClaudeMcpConfigPanel = forwardRef<ClaudeMcpConfigPanelHandle, Props
         <div className="app-mcp-panel-toolbar">
           <Space size={4}>
             <Button
+              title="刷新"
               type="text"
               size="small"
               className="app-tab-extra-mcp-btn"
@@ -167,7 +168,7 @@ export const ClaudeMcpConfigPanel = forwardRef<ClaudeMcpConfigPanelHandle, Props
             >
               刷新
             </Button>
-            <Button type="text" size="small" className="app-tab-extra-mcp-btn" icon={<PlusOutlined />} onClick={openAddModal}>
+            <Button title="添加 MCP" type="text" size="small" className="app-tab-extra-mcp-btn" icon={<PlusOutlined />} onClick={openAddModal}>
               添加 MCP
             </Button>
           </Space>
@@ -335,6 +336,7 @@ export const ClaudeMcpConfigPanel = forwardRef<ClaudeMcpConfigPanelHandle, Props
 
           <div className="app-mcp-sources-panel">
             <button
+              title="管理与配置文件源 ( )"
               type="button"
               className={`app-mcp-sources-toggle ${sourcesExpanded ? "app-mcp-sources-toggle--expanded" : ""}`}
               onClick={() => setSourcesExpanded(!sourcesExpanded)}

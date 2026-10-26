@@ -4,6 +4,7 @@ import type { MouseEvent } from "react";
 import { Button, Space } from "antd";
 import { ArrowDownOutlined, ArrowUpOutlined, CheckOutlined, ReloadOutlined } from "@ant-design/icons";
 import { needsPublishBranch } from "../../services/gitCommitPullPush";
+import { GIT_PUSH_SHORTCUT_LABEL, GIT_PULL_SHORTCUT_LABEL } from "../../constants/gitUiEvents";
 import type { GitStatusResponse } from "../../types";
 
 interface GitSyncActionsProps {
@@ -81,8 +82,8 @@ export const GitSyncActions = memo(function GitSyncActions({
           needsPublish
             ? "本地分支尚未同步到远端，请先发布后再拉取"
             : compact
-              ? pullTitle
-              : "拉取"
+              ? `${pullTitle}（${GIT_PULL_SHORTCUT_LABEL}）`
+              : `拉取（${GIT_PULL_SHORTCUT_LABEL}）`
         }
         placement="top"
       >
@@ -115,7 +116,7 @@ export const GitSyncActions = memo(function GitSyncActions({
           ) : null}
         </span>
       </HoverHint>
-      <HoverHint title={pushTitle} placement="top">
+      <HoverHint title={`${pushTitle}（${GIT_PUSH_SHORTCUT_LABEL}）`} placement="top">
         <span className="git-sync-count-btn-wrap">
           <Button
             type="text"

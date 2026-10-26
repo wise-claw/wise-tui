@@ -78,8 +78,8 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
       items.push({ key: "browserAutomation", label: "浏览器设置" });
     }
     items.push({ key: "computerUse", label: "桌面控制设置" });
-    if (onChangePaneCount) items.push({ key: "multiPane", label: paneChangeInFlight ? "多屏（切换中…）" : `多屏 · ${paneCount}屏`, disabled: paneChangeInFlight });
-    if (onToggleTerminal) items.push({ key: "terminal", label: terminalActive ? "收起内置终端" : "打开内置终端" });
+    if (onChangePaneCount) items.push({ key: "multiPane", label: paneChangeInFlight ? "多屏（切换中…）" : `多屏 · ${paneCount}屏（⌥K / Alt+K）`, disabled: paneChangeInFlight });
+    if (onToggleTerminal) items.push({ key: "terminal", label: `${terminalActive ? "收起内置终端" : "打开内置终端"}（Ctrl+\u0060）` });
     if (!topbarChrome.showFccTopbar) {
       items.push({ key: "fcc", label: "Free Claude Code" });
     }
@@ -111,7 +111,7 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
       disabled: item.disabled,
       children: PANE_COUNT_OPTIONS.map((count) => ({
         key: `pane:${count}`,
-        label: count === 1 ? "单屏" : `${count}屏`,
+        label: count === 1 ? "单屏（⌥⇧K / Alt+Shift+K）" : `${count}屏`,
         disabled: count === paneCount || paneChangeInFlight,
       })),
     } : item.key === "theme" ? {

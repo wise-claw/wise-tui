@@ -135,6 +135,7 @@ const HudWorkspaceQuickActionPill = memo(function HudWorkspaceQuickActionPill({
   const click = usePointerClickAction(onActivate);
   return (
     <button
+      title={label}
       type="button"
       className="app-session-quick-pill"
       disabled={disabled}

@@ -1,32 +1,57 @@
 import type { ClaudeSession } from "../types";
 import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine";
+import { isToolOnlyUserMessage } from "../utils/claudeChatMessageDisplay";
 
 export type EngineMetric = { outputTokens: number; elapsedMs: number; samples: number; updatedAt: number | null };
 const empty = (): EngineMetric => ({ outputTokens: 0, elapsedMs: 0, samples: 0, updatedAt: null });
 let snapshot: Partial<Record<SessionExecutionEngine, EngineMetric>> = {};
 const turns = new Map<string, { engine: SessionExecutionEngine; messages: Map<string, number>; output: number; elapsed: number; explicitDuration: boolean; updatedAt: number }>();
+const streamMessageIds = new Map<string, string>();
 const listeners = new Set<() => void>();
 export const subscribeEngineMetrics = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 export const getEngineMetrics = () => snapshot;
 
+function metricTurn(session: ClaudeSession): { key: string; startedAt: number | undefined } {
+  if (session.turnTiming) return { key: `${session.id}:${session.turnTiming.startedAt}`, startedAt: session.turnTiming.startedAt };
+  for (let index = session.messages.length - 1; index >= 0; index--) {
+    const message = session.messages[index]!;
+    if (message.role === "user" && !isToolOnlyUserMessage(message)) {
+      return { key: `${session.id}:${message.id ?? message.timestamp}`, startedAt: message.timestamp };
+    }
+  }
+  return { key: `${session.id}:${session.createdAt}`, startedAt: undefined };
+}
+
 /** 仅使用引擎报告的输出 token，按回合去重；平均值为总输出 / 总回合耗时（包含工具等待）。 */
 export function recordEngineUsage(session: ClaudeSession, engine: SessionExecutionEngine, raw: unknown, now = Date.now()): void {
   if (!raw || typeof raw !== "object") return;
-  const data = raw as {
+  let data = raw as {
     type?: string; outputTokens?: unknown; duration_ms?: unknown;
     usage?: { output_tokens?: unknown };
     message?: { id?: string; usage?: { output_tokens?: unknown } };
+    event?: { type?: string; message?: { id?: string }; usage?: { output_tokens?: unknown } };
   };
+  if (data.type !== "result" && data.type !== "assistant" && data.type !== "wise_engine_metrics" && data.type !== "stream_event") return;
+  const { key, startedAt } = metricTurn(session);
+  // Claude stream-json 在每次模型响应的 message_delta 中报告真实用量，
+  // 早于工具执行和整轮 result；用 message_start 的 id 与后续 assistant 快照去重。
+  if (data.type === "stream_event") {
+    if (data.event?.type === "message_start" && data.event.message?.id) {
+      streamMessageIds.set(key, data.event.message.id);
+      if (streamMessageIds.size > 200) streamMessageIds.delete(streamMessageIds.keys().next().value!);
+      return;
+    }
+    if (data.event?.type !== "message_delta") return;
+    data = { type: "assistant", message: { id: streamMessageIds.get(key), usage: data.event.usage } };
+  }
   if (data.type !== "result" && data.type !== "assistant" && data.type !== "wise_engine_metrics") return;
   const usage = data.usage ?? data.message?.usage;
   const tokens = data.type === "wise_engine_metrics" ? data.outputTokens : usage?.output_tokens;
   if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens < 0) return;
-  const user = [...session.messages].reverse().find(message => message.role === "user");
   const duration = data.duration_ms;
   const elapsed = typeof duration === "number" && Number.isFinite(duration) && duration > 0
-    ? duration : user?.timestamp && now > user.timestamp ? now - user.timestamp : 0;
+    ? duration : startedAt != null && now > startedAt ? now - startedAt : 0;
   if (elapsed <= 0) return;
-  const key = `${session.id}:${user?.id ?? user?.timestamp ?? session.createdAt}`;
   const turn = turns.get(key) ?? { engine, messages: new Map<string, number>(), output: 0, elapsed: 0, explicitDuration: false, updatedAt: now };
   if (data.type === "assistant") {
     if (!data.message?.id) return;
@@ -46,11 +71,10 @@ export function recordEngineUsage(session: ClaudeSession, engine: SessionExecuti
 
 /** 最终完成时补齐工具等待与回合尾部耗时；若引擎给出 duration 则尊重其数值。 */
 export function finalizeEngineUsage(session: ClaudeSession, now = Date.now()) {
-  const user = [...session.messages].reverse().find(message => message.role === "user");
-  const key = `${session.id}:${user?.id ?? user?.timestamp ?? session.createdAt}`;
+  const { key, startedAt } = metricTurn(session);
   const turn = turns.get(key);
-  if (!turn || turn.explicitDuration || !user?.timestamp || now <= user.timestamp) return;
-  turn.elapsed = now - user.timestamp;
+  if (!turn || turn.explicitDuration || startedAt == null || now <= startedAt) return;
+  turn.elapsed = now - startedAt;
   turn.updatedAt = now;
   publishMetrics();
 }
@@ -68,4 +92,4 @@ function publishMetrics() {
   listeners.forEach(listener => listener());
 }
 
-export function resetEngineMetricsForTests() { turns.clear(); snapshot = {}; }
+export function resetEngineMetricsForTests() { turns.clear(); streamMessageIds.clear(); snapshot = {}; }

@@ -50,6 +50,7 @@ function ClaudeProcessCard({
   return (
     <article className="app-claude-process-popover__card">
       <button
+        title="PID 内存 Claude 会话 ID"
         type="button"
         className="app-claude-process-popover__card-main"
         onClick={(event) => {

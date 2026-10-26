@@ -841,6 +841,7 @@ const ToolUsePartDisplay = memo(function ToolUsePartDisplay({
       {showCompactEditCard ? null : (
       <div className="app-message-part-tool-head">
         <button
+          title={`${info.label}${hasExpandableBody ? expanded ? "（收起详情）" : "（展开详情）" : ""}`}
           type="button"
           className="app-message-part-header"
           disabled={!hasExpandableBody}
@@ -1005,6 +1006,7 @@ const ToolGroupDisplay = memo(function ToolGroupDisplay({
       }`}
     >
       <button
+        title={`${summary.label}${hasOtherDetails ? detailsOpen ? "（收起详情）" : "（展开详情）" : ""}`}
         type="button"
         className={`app-message-parts__tool-group-summary${
           showShimmer ? " app-message-parts__tool-group-summary--running" : ""
@@ -1185,6 +1187,7 @@ const SubagentToolCard = memo(function SubagentToolCard({
           ) : null}
           {hasExpandableBody ? (
             <button
+              title={detailsOpen ? "收起子代理详情" : "展开子代理详情"}
               type="button"
               className="app-subagent-card__detail-toggle"
               aria-expanded={detailsOpen}
@@ -1202,6 +1205,7 @@ const SubagentToolCard = memo(function SubagentToolCard({
         {model.kind === "explorer" && fileCount > 0 ? (
           <div className="app-subagent-card__files">
             <button
+              title={filesOpen ? "收起探索文件列表" : "展开探索文件列表"}
               type="button"
               className="app-subagent-card__files-toggle"
               aria-expanded={filesOpen}

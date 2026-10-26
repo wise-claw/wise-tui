@@ -216,6 +216,7 @@ export function AuthorPanel({
                   onChange={(event) => setHooksSearch(event.target.value)}
                 />
                 <Button
+                  title="刷新"
                   size="small"
                   icon={<ReloadOutlined />}
                   onClick={() => void hooksPanelRef.current?.refresh()}
@@ -223,6 +224,7 @@ export function AuthorPanel({
                   刷新
                 </Button>
                 <Button
+                  title="新增触发器"
                   size="small"
                   type="primary"
                   icon={<PlusOutlined />}
@@ -231,6 +233,7 @@ export function AuthorPanel({
                   新增触发器
                 </Button>
                 <Button
+                  title="事件流程"
                   size="small"
                   icon={<DeploymentUnitOutlined />}
                   onClick={() => window.dispatchEvent(new CustomEvent("wise:open-hooks-flow"))}

@@ -183,7 +183,7 @@ export function CollabAutomationSection({ repositories }: Props) {
               onChange={(v) => typeof v === "number" && void save({ stopReminderMinutes: v })}
             />
           </label>
-          <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void reload()}>
+          <Button title="刷新" size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void reload()}>
             刷新
           </Button>
         </Space>

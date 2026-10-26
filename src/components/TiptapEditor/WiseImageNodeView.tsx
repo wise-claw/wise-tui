@@ -34,6 +34,7 @@ function WiseImagePreview({ src, onClose }: { src: string; onClose: () => void }
   return createPortal(
     <div className="app-tiptap-image-preview-backdrop" onClick={onClose} role="presentation">
       <div
+        title="图片预览"
         className="app-tiptap-image-preview-dialog"
         role="dialog"
         aria-modal="true"

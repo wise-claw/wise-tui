@@ -41,6 +41,7 @@ function HubQuickButton({ entry }: { entry: HubQuickEntry }) {
 
   return (
     <button
+      title={entry.label}
       type="button"
       className={className}
       aria-current={entry.active ? "page" : undefined}

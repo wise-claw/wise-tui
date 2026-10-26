@@ -68,6 +68,7 @@ function ContextCompactProgressRingImpl({
       }
     >
       <button
+        title={`上下文约 ${pct}%，点击查看详情`}
         type="button"
         className={[
           "app-claude-context-compact-ring",

@@ -133,6 +133,7 @@ const WorkspaceSessionHistoryRow = memo(function WorkspaceSessionHistoryRow({
   const openSession = () => activateSession(session.id, props);
   return (
     <button
+      title={title}
       key={`session:${session.id}`}
       type="button"
       className={`app-workspace-session-tree__row${isActive ? " app-workspace-session-tree__row--active" : ""}${running ? " app-workspace-session-tree__row--running" : ""}`}
@@ -330,6 +331,7 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
               </span>
               {running && props.onStopEmployeeMonitor ? (
                 <span
+                  title="结束席位"
                   className="app-workspace-session-tree__stop"
                   role="button"
                   tabIndex={0}
@@ -415,6 +417,7 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
               </span>
               {canStop ? (
                 <span
+                  title="停止派发"
                   className="app-workspace-session-tree__stop"
                   role="button"
                   tabIndex={0}
@@ -462,6 +465,7 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
               </span>
               {running && props.onStopTeamMonitor ? (
                 <span
+                  title="停止工作流"
                   className="app-workspace-session-tree__stop"
                   role="button"
                   tabIndex={0}

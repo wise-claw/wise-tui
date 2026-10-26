@@ -180,6 +180,7 @@ export function RepoPanelSplitResizeHandle({
 
   return (
     <div
+      title="拖动调整 Git 面板高度"
       ref={handleRef}
       className={
         "app-repo-panel-split-resize-handle" +

@@ -1627,7 +1627,7 @@ export function AppWorkspaceLayout({
 
     // 多屏下将文件编辑器路由到正确的窗格。
     // 注意：仅当目标仓库命中某个 extra pane 时才 setFileEditorTargetPaneIndex(i+1)，
-    // 命中前**不要**先 set(null)。原因：用户从 primary pane（顶栏 ⌘K / 左栏文件树）
+    // 命中前**不要**先 set(null)。原因：用户从 primary pane（顶栏搜索 / 左栏文件树）
     // 打开 primary repo 的文件时，extraPanes 不会命中任何 slot；如果提前 reset 为
     // null，pane 1 已挂载的 `panelBelowMessages` 会被卸下，pane 1 上的 tab 列表
     // 看似"被关闭"。正确语义：primary repo 的文件保持 fileEditorTargetPaneIndex

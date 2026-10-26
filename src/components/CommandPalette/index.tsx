@@ -72,6 +72,7 @@ function CommandPaletteModeTabs({
         const active = searchMode === mode;
         return (
           <button
+            title={mode === "filename" ? "文件名搜索（Ctrl+F）" : "文件内容搜索（Ctrl+Shift+F）"}
             key={mode}
             type="button"
             role="tab"
@@ -123,11 +124,11 @@ function ScopeSelectPrefix({ scopeDir }: { scopeDir: string }) {
 function CommandPaletteShortcutHints() {
   return (
     <div className="app-command-palette-shortcuts" aria-label="打开快捷键">
-      <span className="app-command-palette-shortcut" title="在 Wise 内打开文件">
+      <span className="app-command-palette-shortcut" title="在 Wise 内打开文件（Enter）；↑ / ↓ 选择结果">
         <kbd className="app-command-palette-shortcut__keys">Enter</kbd>
         <span className="app-command-palette-shortcut__label">应用内</span>
       </span>
-      <span className="app-command-palette-shortcut" title="按顶栏打开方式偏好在外部打开">
+      <span className="app-command-palette-shortcut" title="按顶栏打开方式偏好在外部打开（Shift+Enter）；Esc 关闭搜索">
         <kbd className="app-command-palette-shortcut__keys">⇧Enter</kbd>
         <span className="app-command-palette-shortcut__label">外部</span>
       </span>
@@ -509,6 +510,7 @@ export const CommandPalette = memo(function CommandPalette({
   return (
     <div className="app-command-palette-backdrop" onClick={onClose}>
       <div
+        title={dialogLabel}
         className="app-command-palette"
         onClick={(e) => e.stopPropagation()}
         role="dialog"

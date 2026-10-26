@@ -253,6 +253,7 @@ export function ClaudeSessionSequenceDiagram({
                           content={<SequenceEventPopoverContent ev={ev} />}
                         >
                           <button
+                            title="查看接口详情"
                             type="button"
                             className="app-seq-row__double-arrow-wrapper"
                             aria-label="查看接口详情"
@@ -285,6 +286,7 @@ export function ClaudeSessionSequenceDiagram({
                           }
                         >
                           <button
+                            title={`查看 ${ev.label} 详情`}
                             type="button"
                             className={`app-seq-row__self-loop-wrapper app-seq-row__self-loop-wrapper--${spanInfo.arrowDir}`}
                             aria-label={`查看 ${ev.label} 详情`}
@@ -316,6 +318,7 @@ export function ClaudeSessionSequenceDiagram({
                           }
                         >
                           <button
+                            title={`查看 ${ev.label} 详情`}
                             type="button"
                             className="app-seq-row__single-arrow-wrapper"
                             aria-label={`查看 ${ev.label} 详情`}

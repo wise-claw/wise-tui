@@ -566,7 +566,7 @@ export function CodeReviewDrawer({
       extra={
         <Space size={6}>
           {loading ? (
-            <Button size="small" icon={<StopOutlined />} onClick={cancelReview}>
+            <Button title="取消" size="small" icon={<StopOutlined />} onClick={cancelReview}>
               取消
             </Button>
           ) : (
@@ -646,6 +646,7 @@ export function CodeReviewDrawer({
                 </Button>
               ) : null}
               <Button
+                title={run ? "重新审查" : "开始审查"}
                 size="small"
                 type="primary"
                 icon={<BugOutlined />}
@@ -697,7 +698,7 @@ export function CodeReviewDrawer({
             />
             <div className="code-review-drawer__setting-row">
               <Text type="secondary">{settingsSummary}</Text>
-              <Button size="small" type="link" icon={<SettingOutlined />} onClick={handleOpenSettings}>
+              <Button title="审查设置" size="small" type="link" icon={<SettingOutlined />} onClick={handleOpenSettings}>
                 审查设置
               </Button>
             </div>
@@ -884,6 +885,7 @@ export function CodeReviewDrawer({
               ) : null}
               {highFindings.length > 0 ? (
                 <Button
+                  title="修复全部高危（ ）"
                   size="small"
                   type="primary"
                   icon={<ToolOutlined />}
@@ -983,6 +985,7 @@ export function CodeReviewDrawer({
                               定位
                             </Button>
                             <Button
+                              title="在会话中修复"
                               size="small"
                               type="primary"
                               icon={<ToolOutlined />}

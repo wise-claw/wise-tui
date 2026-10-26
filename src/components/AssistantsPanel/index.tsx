@@ -349,10 +349,10 @@ export function AssistantsPanel({
         subtitle="任务入口、系统提示词与 Claude Code 编排预设"
         actions={
           <>
-            <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchAll()}>
+            <Button title="同步模板" size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchAll()}>
               同步模板
             </Button>
-            <Button size="small" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+            <Button title="新增模板" size="small" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
               新增模板
             </Button>
           </>

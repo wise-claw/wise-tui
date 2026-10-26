@@ -320,7 +320,7 @@ export function AgentRegistrySection() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
-          <Button type="primary" size="small" className="app-agent-registry-btn-add" icon={<PlusOutlined />} onClick={openCreateModal}>
+          <Button title="新增预留入口" type="primary" size="small" className="app-agent-registry-btn-add" icon={<PlusOutlined />} onClick={openCreateModal}>
             新增预留入口
           </Button>
           <Tooltip title={upgradableCount > 0 ? `当前 ${upgradableCount} 个运行入口可更新` : "检查 npm 上的最新版本"}>
@@ -334,7 +334,7 @@ export function AgentRegistrySection() {
               {upgradableCount > 0 ? `检查全部更新 · ${upgradableCount} 项可更新` : "检查全部更新"}
             </Button>
           </Tooltip>
-          <Button size="small" className="app-agent-registry-btn-reload" icon={<ReloadOutlined />} loading={loading} onClick={() => void reload(true)}>
+          <Button title="重新探测" size="small" className="app-agent-registry-btn-reload" icon={<ReloadOutlined />} loading={loading} onClick={() => void reload(true)}>
             重新探测
           </Button>
         </Space>
@@ -629,7 +629,7 @@ function AgentRegistryRow({
 
         {isAgentKind(agent, "custom") ? (
           <Space size={4} className="app-agent-registry-card__actions">
-            <Button size="small" type="text" icon={<EditOutlined />} disabled={busy} onClick={() => onEdit(agent)}>
+            <Button title="编辑" size="small" type="text" icon={<EditOutlined />} disabled={busy} onClick={() => onEdit(agent)}>
               编辑
             </Button>
             <Popconfirm
@@ -640,7 +640,7 @@ function AgentRegistryRow({
               okButtonProps={{ danger: true }}
               onConfirm={() => onDelete(agent.id)}
             >
-              <Button size="small" type="text" danger icon={<DeleteOutlined />} disabled={busy}>
+              <Button title="删除" size="small" type="text" danger icon={<DeleteOutlined />} disabled={busy}>
                 删除
               </Button>
             </Popconfirm>
@@ -648,6 +648,7 @@ function AgentRegistryRow({
         ) : isAgentKind(agent, "cursor") ? (
           <Space size={4} className="app-agent-registry-card__actions">
             <Button
+              title="配置 API Key"
               size="small"
               type="primary"
               ghost
@@ -666,7 +667,7 @@ function AgentRegistryRow({
                 okButtonProps={{ danger: true, loading: uninstalling }}
                 onConfirm={() => onUninstall(agent)}
               >
-                <Button size="small" danger icon={<DeleteOutlined />} disabled={busy || uninstalling}>
+                <Button title="一键卸载" size="small" danger icon={<DeleteOutlined />} disabled={busy || uninstalling}>
                   一键卸载
                 </Button>
               </Popconfirm>

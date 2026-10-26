@@ -257,6 +257,7 @@ function GraphCommitRowInner({
           trigger={["click"]}
         >
           <button
+            title="提交操作"
             type="button"
             className="git-graph-row__menu"
             aria-label="提交操作"

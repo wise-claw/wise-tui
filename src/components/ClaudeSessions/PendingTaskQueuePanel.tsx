@@ -242,7 +242,7 @@ export function PendingTaskQueuePanel({
         placement="bottomRight"
         classNames={{ root: "app-pending-task-queue-more-dropdown" }}
       >
-        <Button type="text" size="small" icon={<MoreOutlined />} className="app-pending-task-queue-more-btn" aria-label="更多操作" />
+        <Button title="更多操作" type="text" size="small" icon={<MoreOutlined />} className="app-pending-task-queue-more-btn" aria-label="更多操作" />
       </Dropdown>
       {listCollapsed ? (
         <button

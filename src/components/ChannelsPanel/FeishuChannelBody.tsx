@@ -200,6 +200,7 @@ export function FeishuChannelBody({ onConfiguredChange }: FeishuChannelBodyProps
       </div>
       <Space wrap size={6} className="app-channels-body__actions">
         <Button
+          title="保存配置"
           type="primary"
           size="small"
           icon={<SaveOutlined />}
@@ -210,6 +211,7 @@ export function FeishuChannelBody({ onConfiguredChange }: FeishuChannelBodyProps
           保存配置
         </Button>
         <Button
+          title="联通性测试"
           size="small"
           icon={<ExperimentOutlined />}
           loading={testing}
@@ -219,6 +221,7 @@ export function FeishuChannelBody({ onConfiguredChange }: FeishuChannelBodyProps
           联通性测试
         </Button>
         <Button
+          title="重新加载"
           size="small"
           icon={<ReloadOutlined />}
           onClick={async () => {
@@ -247,6 +250,7 @@ export function FeishuChannelBody({ onConfiguredChange }: FeishuChannelBodyProps
           />
         </label>
         <Button
+          title="发送到飞书"
           type="default"
           size="small"
           icon={<SendOutlined />}

@@ -200,6 +200,7 @@ export function GitWorkspaceCommitPush({ repositoryEntries, onAfterSync }: Props
             </div>
           ) : null}
           <TextArea
+            title="填写提交信息（⌘Enter / Ctrl+Enter 提交并推送全部仓库）"
             className="git-workspace-sync-popover__textarea"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
@@ -219,6 +220,7 @@ export function GitWorkspaceCommitPush({ repositoryEntries, onAfterSync }: Props
           ) : null}
           <div className="git-workspace-sync-popover__footer">
             <Button
+              title="提交并推送全部仓库（⌘Enter / Ctrl+Enter）"
               htmlType="button"
               type="primary"
               size="small"

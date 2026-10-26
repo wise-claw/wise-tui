@@ -142,6 +142,7 @@ export function HookScopeSection({
                       <Tag variant="filled">{group.matcher?.trim() || "*"}</Tag>
                       {!readOnly ? (
                         <Button
+                          title="添加处理器"
                           type="text"
                           size="small"
                           icon={<PlusOutlined />}

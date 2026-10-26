@@ -3,7 +3,6 @@
 //!
 //! - `filename` / `content`：统一为 Ctrl+F / Ctrl+Shift+F（macOS 也用 CONTROL 而非 SUPER），
 //!   避免占用 ⌘F / ⌘⇧F，让 Monaco 编辑器在聚焦时能正常触发自身内查找。
-//! - `content_alt`：⌘J / Ctrl+J，文件内容搜索的并列快捷键（与 `content` 同效）。
 //! - `new_session`：⌘N / Ctrl+N，新建会话；刻意做成「应用内」，避免在别的 App 里误触。
 //! - `close_multi_pane`：⌥⇧K / Alt+Shift+K，关闭多屏回到单屏；仅主窗聚焦时生效。
 //!
@@ -42,7 +41,6 @@ fn main_window_focused(app: &AppHandle) -> bool {
 struct InAppSearchShortcutState {
     filename: Shortcut,
     content: Shortcut,
-    content_alt: Shortcut,
     new_session: Shortcut,
     close_multi_pane: Shortcut,
     registered: bool,
@@ -60,17 +58,9 @@ impl InAppSearchShortcutState {
         #[cfg(not(target_os = "macos"))]
         let new_session_mods = Modifiers::CONTROL;
 
-        // 文件内容搜索的并列快捷键 ⌘J / Ctrl+J（与 content 同效）：
-        // macOS 用 SUPER(⌘) 与 new_session 一致；⌘J 不与 Monaco 内查找(⌘F)冲突。
-        #[cfg(target_os = "macos")]
-        let content_alt_mods = Modifiers::SUPER;
-        #[cfg(not(target_os = "macos"))]
-        let content_alt_mods = Modifiers::CONTROL;
-
         Self {
             filename: Shortcut::new(Some(filename_mods), Code::KeyF),
             content: Shortcut::new(Some(content_mods), Code::KeyF),
-            content_alt: Shortcut::new(Some(content_alt_mods), Code::KeyJ),
             new_session: Shortcut::new(Some(new_session_mods), Code::KeyN),
             close_multi_pane: Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyK),
             registered: false,
@@ -98,12 +88,10 @@ pub fn register_search_shortcuts(app: &AppHandle) -> Result<(), String> {
         }
         let filename = state.filename.clone();
         let content = state.content.clone();
-        let content_alt = state.content_alt.clone();
         let new_session = state.new_session.clone();
         let close_multi_pane = state.close_multi_pane.clone();
         let app_for_filename = app.clone();
         let app_for_content = app.clone();
-        let app_for_content_alt = app.clone();
         let app_for_new_session = app.clone();
         let app_for_close_multi_pane = app.clone();
 
@@ -130,17 +118,6 @@ pub fn register_search_shortcuts(app: &AppHandle) -> Result<(), String> {
                 let _ = app_for_content.emit("global-open-content-search", ());
             })
             .map_err(|e| e.to_string())?;
-
-        // content_alt (⌘J/Ctrl+J) 与 content 同效：用 let _ = 防御，注册失败（如被 @提及快捷键占用）不中断其他快捷键。
-        let _ = app.global_shortcut().on_shortcut(content_alt, move |_app, _shortcut, event| {
-            if event.state() != ShortcutState::Pressed {
-                return;
-            }
-            if !main_window_focused(&app_for_content_alt) {
-                return;
-            }
-            let _ = app_for_content_alt.emit("global-open-content-search", ());
-        });
 
         app.global_shortcut()
             .on_shortcut(new_session, move |_app, _shortcut, event| {
@@ -189,7 +166,6 @@ pub fn unregister_search_shortcuts(app: &AppHandle) -> Result<(), String> {
         }
         let filename = state.filename.clone();
         let content = state.content.clone();
-        let content_alt = state.content_alt.clone();
         let new_session = state.new_session.clone();
         let close_multi_pane = state.close_multi_pane.clone();
         app.global_shortcut()
@@ -198,8 +174,6 @@ pub fn unregister_search_shortcuts(app: &AppHandle) -> Result<(), String> {
         app.global_shortcut()
             .unregister(content)
             .map_err(|e| e.to_string())?;
-        // content_alt 注册时可能已失败（被占用），注销也防御性忽略错误。
-        let _ = app.global_shortcut().unregister(content_alt);
         app.global_shortcut()
             .unregister(new_session)
             .map_err(|e| e.to_string())?;
@@ -216,5 +190,17 @@ pub fn set_main_window_search_shortcuts_active(app: &AppHandle, active: bool) ->
         register_search_shortcuts(app)
     } else {
         unregister_search_shortcuts(app)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_uses_only_the_two_control_f_bindings() {
+        let state = InAppSearchShortcutState::new();
+        assert_eq!(state.filename, Shortcut::new(Some(Modifiers::CONTROL), Code::KeyF));
+        assert_eq!(state.content, Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyF));
     }
 }

@@ -220,6 +220,7 @@ export function ClaudeProcessPanel({ active, listSearch, onCountChange }: Props)
                     title="运行中"
                   />
                   <span
+                    title="关闭 Claude 会话"
                     role="button"
                     tabIndex={0}
                     className="app-claude-process-popover__card-stop"

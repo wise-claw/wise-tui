@@ -268,6 +268,7 @@ export function ComposerVoiceSettingsPanel({
               {sherpaDownloadError}
             </span>
             <Button
+              title="重试下载"
               type="link"
               size="small"
               icon={<DownloadOutlined />}
@@ -279,6 +280,7 @@ export function ComposerVoiceSettingsPanel({
           </div>
         ) : (
           <Button
+            title="下载 SenseVoice 模型"
             type="link"
             size="small"
             icon={<DownloadOutlined />}

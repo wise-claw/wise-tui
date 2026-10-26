@@ -301,6 +301,7 @@ function PatchRow({
             <Text type="secondary">无法加载 diff 预览</Text>
           )}
           <Button
+            title="收起 diff"
             size="small"
             type="text"
             icon={expanded ? <UpOutlined /> : <DownOutlined />}
@@ -339,6 +340,7 @@ function BackupRow({
         </Space>
       </div>
       <Button
+        title="回滚"
         size="small"
         icon={<UndoOutlined />}
         loading={rollingBack}
@@ -557,7 +559,7 @@ export const SessionFeedbackConfigPatchPanel = memo(function SessionFeedbackConf
       <div className="app-session-feedback-loop__config-patches-actions">
         <Space size={4} wrap>
           {onDispatchSessionFeedbackLoop ? (
-            <Button size="small" icon={<RobotOutlined />} onClick={() => void handleAiGenerate()}>
+            <Button title="AI 生成补丁" size="small" icon={<RobotOutlined />} onClick={() => void handleAiGenerate()}>
               AI 生成补丁
             </Button>
           ) : null}
@@ -579,6 +581,7 @@ export const SessionFeedbackConfigPatchPanel = memo(function SessionFeedbackConf
                 全选 ({pendingPatches.length})
               </Checkbox>
               <Button
+                title="应用选中"
                 size="small"
                 type="primary"
                 icon={<CheckOutlined />}
@@ -626,6 +629,7 @@ export const SessionFeedbackConfigPatchPanel = memo(function SessionFeedbackConf
 
       <div className="app-session-feedback-loop__backups">
         <button
+          title="备份与回滚 ( )"
           type="button"
           className="app-session-feedback-loop__backups-toggle"
           onClick={() => setBackupsExpanded((v) => !v)}
@@ -668,6 +672,7 @@ export const SessionFeedbackConfigPatchPanel = memo(function SessionFeedbackConf
 
       <div className="app-session-feedback-loop__audit">
         <button
+          title="自动化护栏与审计 ( )"
           type="button"
           className="app-session-feedback-loop__backups-toggle"
           onClick={() => setAuditExpanded((v) => !v)}

@@ -46,7 +46,7 @@ export function CollabAgentsHubSection() {
           <Button size="small" type="link" onClick={() => setShowArchived((v) => !v)}>
             {showArchived ? "隐藏已归档" : "显示已归档"}
           </Button>
-          <Button size="small" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
+          <Button title="新建" size="small" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
             新建
           </Button>
         </span>

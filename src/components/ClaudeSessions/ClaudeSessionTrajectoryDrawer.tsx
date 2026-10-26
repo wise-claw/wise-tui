@@ -183,7 +183,7 @@ export function ClaudeSessionTrajectoryDrawer({
         extra={
           <Space size={8}>
             <Dropdown menu={{ items: exportMenuItems }} disabled={!exportBundle}>
-              <Button size="small" icon={<DownloadOutlined />} disabled={!exportBundle}>
+              <Button title="导出链路包" size="small" icon={<DownloadOutlined />} disabled={!exportBundle}>
                 导出链路包
               </Button>
             </Dropdown>

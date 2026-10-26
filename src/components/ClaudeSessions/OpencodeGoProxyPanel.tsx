@@ -51,6 +51,7 @@ export function OpencodeGoProxyPanel({ proxy, onClose }: Props) {
           </Button>
           {onClose ? (
             <button
+              title="关闭"
               type="button"
               className="app-ocgo-topbar-panel__close"
               aria-label="关闭"

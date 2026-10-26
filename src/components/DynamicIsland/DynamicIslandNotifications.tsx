@@ -30,7 +30,7 @@ export function DynamicIslandNotifications({ toasts, queuedCount, onSelect, onDi
             </span>
             <span className="app-island-card__arrow" aria-hidden>↗</span>
           </button>
-          <button type="button" className="app-island-card__close" aria-label="关闭通知"
+          <button title="关闭通知" type="button" className="app-island-card__close" aria-label="关闭通知"
             onClick={() => onDismiss(toast.id)}>×</button>
         </div>
       ))}

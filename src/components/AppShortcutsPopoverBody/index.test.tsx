@@ -9,7 +9,10 @@ describe("AppShortcutsPopoverBody", () => {
     expect(html).toContain("app-shortcuts-popover--page");
     expect(html).toContain("快捷键命令清单");
     expect(html).toContain("F3");
-    expect(html).toContain("⌘K · Ctrl+K");
+    expect(html).toContain("Ctrl+F");
+    expect(html).toContain("Ctrl+Shift+F");
+    expect(html).not.toContain("Ctrl+K");
+    expect(html).not.toContain("Ctrl+J");
   });
 
   test("keeps the compact mode available for legacy popover surfaces", () => {

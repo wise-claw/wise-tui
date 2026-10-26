@@ -42,7 +42,7 @@ export function WorkspacesTab({
           <Button size="small" type="primary" onClick={onAddStandaloneRepo} disabled={!onAddStandaloneRepo}>
             添加仓库
           </Button>
-          <Button size="small" icon={<PlusOutlined />} onClick={onCreateWorkspace}>
+          <Button title="多仓编排（高级）" size="small" icon={<PlusOutlined />} onClick={onCreateWorkspace}>
             多仓编排（高级）
           </Button>
         </Space>
@@ -61,6 +61,7 @@ export function WorkspacesTab({
                 <div className="author-panel-workspaces__list">
                   {flatRepos.map((repo) => (
                     <button
+                      title={`打开仓库：${repo.path}`}
                       key={repo.id}
                       type="button"
                       className={`author-panel-workspace-row${repo.id === activeRepositoryId ? " author-panel-workspace-row--active" : ""}`}

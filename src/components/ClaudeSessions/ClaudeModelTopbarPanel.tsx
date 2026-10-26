@@ -697,6 +697,7 @@ export function ClaudeModelTopbarPanel({
           </Typography.Text>
           {panelEngine === "claude" ? (
             <Button
+              title="从 CC Switch 同步"
               type="link"
               size="small"
               className="app-claude-model-topbar-panel__sync"
@@ -767,6 +768,7 @@ export function ClaudeModelTopbarPanel({
 
       <footer className="app-claude-model-topbar-panel__foot">
         <Button
+          title="新增模型配置"
           type="dashed"
           block
           size="small"
@@ -909,6 +911,7 @@ export function ClaudeModelTopbarPanel({
                 <Space wrap size={4}>
                   {OPENCODE_PROFILE_TEMPLATES.map((t) => (
                     <Button
+                      title={`应用模板：${t.label}`}
                       key={t.id}
                       size="small"
                       icon={addAppliedTemplate === t.id ? <CheckOutlined /> : undefined}

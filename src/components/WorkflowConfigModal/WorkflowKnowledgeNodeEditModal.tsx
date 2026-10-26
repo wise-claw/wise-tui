@@ -202,10 +202,10 @@ export function WorkflowKnowledgeNodeEditModal({
                   <Form.Item {...field} name={field.name} style={{ flex: 1, marginBottom: 8 }}>
                     <Input size="small" placeholder="补充关键词或自然语言问句" />
                   </Form.Item>
-                  <Button type="text" danger icon={<DeleteOutlined />} onClick={() => remove(field.name)} aria-label="删除补充语句" />
+                  <Button title="删除补充语句" type="text" danger icon={<DeleteOutlined />} onClick={() => remove(field.name)} aria-label="删除补充语句" />
                 </div>
               ))}
-              <Button type="dashed" block size="small" icon={<PlusOutlined />} onClick={() => add("")}>
+              <Button title="添加补充检索" type="dashed" block size="small" icon={<PlusOutlined />} onClick={() => add("")}>
                 添加补充检索
               </Button>
             </>
@@ -225,7 +225,7 @@ export function WorkflowKnowledgeNodeEditModal({
         </Space>
 
         <div className="app-workflow-knowledge-edit-modal__preview-toolbar">
-          <Button type="link" size="small" icon={<EyeOutlined />} onClick={() => setShowPreview((prev) => !prev)}>
+          <Button title={showPreview ? "隐藏派发预览" : "显示派发预览"} type="link" size="small" icon={<EyeOutlined />} onClick={() => setShowPreview((prev) => !prev)}>
             {showPreview ? "隐藏派发预览" : "显示派发预览"}
           </Button>
         </div>

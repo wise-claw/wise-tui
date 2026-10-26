@@ -564,7 +564,7 @@ function RepositoryFileEditorTabSurface({
       <Button size="small" type={canvasPreview ? "primary" : "default"} icon={<EyeOutlined />}
         disabled={canvasBlocked} title={canvasBlocked ? "文件较大，请查看源码" : undefined}
         onClick={() => setCanvasRequested(true)}>画布</Button>
-      <Button size="small" type={canvasPreview ? "default" : "primary"} icon={<EditOutlined />}
+      <Button title="源码" size="small" type={canvasPreview ? "default" : "primary"} icon={<EditOutlined />}
         onClick={() => setCanvasRequested(false)}>源码</Button>
     </div>
   );
@@ -592,6 +592,7 @@ function RepositoryFileEditorTabSurface({
               文件已被外部修改，重新加载将覆盖当前未保存的修改。
             </span>
             <Button
+              title="重新加载"
               type="link"
               size="small"
               icon={<ReloadOutlined />}
@@ -614,6 +615,7 @@ function RepositoryFileEditorTabSurface({
         {isMdFile && !isCanvasFile && isActive ? (
           <div className="app-file-editor-md-toggle">
             <Button
+              title="编辑"
               type={mdPreview ? "default" : "primary"}
               size="small"
               icon={<EditOutlined />}
@@ -650,6 +652,7 @@ function RepositoryFileEditorTabSurface({
             : <RepositoryCanvasPreview toolbarStart={canvasModeToggle} content={tab.content} path={tab.relativePath} root={tab.rootPath || repositoryPath || undefined} />) : null
         ) : mdPreview && isActive ? (
           <div
+            title={`${tab.relativePath} 预览`}
             ref={mdPreviewRef}
             className="app-file-editor-md-preview"
             tabIndex={-1}

@@ -46,13 +46,13 @@ export function WorkspaceWelcomeLanding({
 
         <div className="app-workspace-welcome-landing__section-heading"><h2>从一个工作区开始</h2><span>本地仓库 · 多仓协作</span></div>
         <div className="app-workspace-welcome-landing__cards">
-          <button type="button" className="app-workspace-welcome-landing__card app-workspace-welcome-landing__card--primary" onClick={onAddStandaloneRepo}>
+          <button title="选择文件夹，打开本地仓库" type="button" className="app-workspace-welcome-landing__card app-workspace-welcome-landing__card--primary" onClick={onAddStandaloneRepo}>
             <span className="app-workspace-welcome-landing__card-top"><FolderOpenOutlined /><span className="app-workspace-welcome-landing__badge">在此设备</span></span>
             <span className="app-workspace-welcome-landing__card-title">打开本地仓库</span>
             <span className="app-workspace-welcome-landing__card-desc">从熟悉的项目出发，<br />让想法进入下一步。</span>
             <span className="app-workspace-welcome-landing__card-footer">选择文件夹<ArrowUpOutlined /></span>
           </button>
-          <button type="button" className="app-workspace-welcome-landing__card" onClick={onAddWorkspace}>
+          <button title="创建多仓库协作工作区" type="button" className="app-workspace-welcome-landing__card" onClick={onAddWorkspace}>
             <span className="app-workspace-welcome-landing__card-top"><ApartmentOutlined /><span className="app-workspace-welcome-landing__badge">多仓 Hub</span></span>
             <span className="app-workspace-welcome-landing__card-title">创建协作工作区</span>
             <span className="app-workspace-welcome-landing__card-desc">汇聚多个仓库与 Agent，<br />编排协作，让工作有序推进。</span>

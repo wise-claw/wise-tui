@@ -1028,9 +1028,9 @@ export function WorkflowCanvasEditor({ value, onChange, employees, selectableEmp
           onDrop={handleCanvasDrop}
         >
           <div className="app-workflow-x6__zoom-controls">
-            <Button size="small" onClick={zoomOut}>-</Button>
+                <Button title="缩小画布" aria-label="缩小画布" size="small" onClick={zoomOut}>-</Button>
             <Typography.Text className="app-workflow-x6__zoom-text">{zoomPercent}%</Typography.Text>
-            <Button size="small" onClick={zoomIn}>+</Button>
+                <Button title="放大画布" aria-label="放大画布" size="small" onClick={zoomIn}>+</Button>
             <Button size="small" onClick={zoomToFit}>适配</Button>
           </div>
         </div>

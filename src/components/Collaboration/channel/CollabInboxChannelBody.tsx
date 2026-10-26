@@ -183,7 +183,7 @@ export function CollabInboxChannelBody() {
           <Button size="small" disabled={!unreadIds.length} onClick={() => void markRead(unreadIds)}>
             全部标为已读
           </Button>
-          <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void reload()}>
+          <Button title="刷新" size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void reload()}>
             刷新
           </Button>
         </Space>

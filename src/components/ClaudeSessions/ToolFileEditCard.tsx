@@ -233,6 +233,7 @@ export const ToolFileEditCard = memo(
                   return (
                     <div key={row.key} className="app-tool-edit-card__fold-block">
                       <button
+                        title={expanded ? "收起未修改行" : `展开 ${row.count} 行未修改内容`}
                         type="button"
                         className="app-tool-edit-card__fold"
                         aria-expanded={expanded}

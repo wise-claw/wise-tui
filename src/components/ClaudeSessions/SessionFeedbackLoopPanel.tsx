@@ -261,6 +261,7 @@ function CycleCard({
           </Tag>
         ) : null}
         <button
+          title={expanded ? "收起反馈闭环" : "展开反馈闭环"}
           type="button"
           className="app-session-feedback-loop__expand"
           aria-expanded={expanded}
@@ -461,39 +462,39 @@ export const SessionFeedbackLoopPanel = memo(function SessionFeedbackLoopPanel({
       <div className="app-session-feedback-loop__actions">
         <Space size={4} wrap>
           {!isActive ? (
-            <Button size="small" type="primary" icon={<PlayCircleOutlined />} disabled={!insights || !onDispatchSessionFeedbackLoop || insights.overview.turnCount === 0} onClick={handleStart}>
+            <Button title="启动闭环" size="small" type="primary" icon={<PlayCircleOutlined />} disabled={!insights || !onDispatchSessionFeedbackLoop || insights.overview.turnCount === 0} onClick={handleStart}>
               启动闭环
             </Button>
           ) : (
-            <Button size="small" icon={<PauseCircleOutlined />} onClick={stop}>
+            <Button title="停止" size="small" icon={<PauseCircleOutlined />} onClick={stop}>
               停止
             </Button>
           )}
           {state.phase === "awaiting_turns" ? (
-            <Button size="small" icon={<SyncOutlined />} onClick={forceCompare}>
+            <Button title="立即比对" size="small" icon={<SyncOutlined />} onClick={forceCompare}>
               立即比对
             </Button>
           ) : null}
-          <Button size="small" icon={<ReloadOutlined />} onClick={reset} disabled={isActive}>
+          <Button title="重置" size="small" icon={<ReloadOutlined />} onClick={reset} disabled={isActive}>
             重置
           </Button>
           {completedCycles.length > 0 && onDispatchSessionFeedbackLoop ? (
             <>
-              <Button size="small" icon={<RobotOutlined />} onClick={() => void handleSummary()}>
+              <Button title="AI 总结" size="small" icon={<RobotOutlined />} onClick={() => void handleSummary()}>
                 AI 总结
               </Button>
-              <Button size="small" icon={<RobotOutlined />} onClick={() => void handleHabitsAi()}>
+              <Button title="AI 习惯" size="small" icon={<RobotOutlined />} onClick={() => void handleHabitsAi()}>
                 AI 习惯
               </Button>
             </>
           ) : null}
           {habits.length > 0 ? (
-            <Button size="small" icon={<SaveOutlined />} onClick={() => void handleSaveHabits()}>
+            <Button title="写入常用语" size="small" icon={<SaveOutlined />} onClick={() => void handleSaveHabits()}>
               写入常用语
             </Button>
           ) : null}
           {(completedCycles.length > 0 || state.phase !== "idle") && (
-            <Button size="small" icon={<DownloadOutlined />} onClick={() => void handleExport()}>
+            <Button title="导出" size="small" icon={<DownloadOutlined />} onClick={() => void handleExport()}>
               导出
             </Button>
           )}

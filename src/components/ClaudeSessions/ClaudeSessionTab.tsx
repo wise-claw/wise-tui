@@ -40,6 +40,7 @@ export function ClaudeSessionTab({ session, isActive, onClick, onClose }: Props)
         <span className="app-claude-tab-model">{formatClaudeModelLabel(session.model)}</span>
       </div>
       <button
+        title="关闭会话"
         className="app-claude-tab-close"
         onClick={(e) => {
           e.stopPropagation();

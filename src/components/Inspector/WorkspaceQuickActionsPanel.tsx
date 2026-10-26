@@ -248,6 +248,7 @@ export function WorkspaceQuickActionsPanel({
           <div className="app-workspace-quick-actions-panel__list-empty">
             <Typography.Text type="secondary">暂无快捷操作</Typography.Text>
             <Button
+              title="添加"
               type="link"
               size="small"
               icon={<PlusOutlined />}

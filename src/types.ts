@@ -795,6 +795,8 @@ export interface ClaudeSession {
   repositoryName: string;
   model: string;
   status: "idle" | "connecting" | "running" | "completed" | "cancelled" | "error";
+  /** 本轮问答的墙钟时间；仅运行时保留，终态后冻结，不随转录重新加载而改变。 */
+  turnTiming?: { startedAt: number; completedAt: number | null };
   messages: ClaudeMessage[];
   createdAt: number;
   pendingPrompt: string; // buffered input after session ID detected

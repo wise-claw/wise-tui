@@ -136,10 +136,10 @@ export function GraphCommitDetail({
               classNames={{ root: "git-graph-menu-dropdown" }}
               trigger={["click"]}
             >
-              <Button size="small" icon={<MoreOutlined />} aria-label="更多操作" />
+              <Button title="更多操作" size="small" icon={<MoreOutlined />} aria-label="更多操作" />
             </Dropdown>
           ) : null}
-          <Button type="text" size="small" icon={<CloseOutlined />} aria-label="关闭" onClick={onClose} />
+          <Button title="关闭" type="text" size="small" icon={<CloseOutlined />} aria-label="关闭" onClick={onClose} />
         </div>
       </div>
 

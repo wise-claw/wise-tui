@@ -41,7 +41,7 @@ interface Props {
 
 export function NewMainWindowTopbarTrigger({ activeRepositoryId }: Props) {
   return (
-    <HoverHint title="新建窗口 (⇧⌘N)">
+    <HoverHint title="新建窗口（⌘⇧N / Ctrl+Shift+N）">
       <button
         type="button"
         className="app-left-sidebar-topbar-btn app-new-main-window-topbar-btn"

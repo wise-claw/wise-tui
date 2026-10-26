@@ -357,6 +357,7 @@ export function GitPanelMoreMenu({
           trigger={["click"]}
         >
           <Button
+            title="更多 Git 操作"
             type="text"
             size="small"
             className="git-panel-more-btn"

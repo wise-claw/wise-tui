@@ -675,6 +675,7 @@ export function SessionDataLinkDrawer({
       extra={
         <Space size={8} wrap>
           <Button
+            title={headerCopied ? "已复制" : "复制 JSON"}
             size="small"
             className={`app-session-link-header-btn app-session-link-header-btn--copy ${headerCopied ? "copied" : ""}`}
             icon={headerCopied ? <CheckOutlined style={{ color: "#10b981" }} /> : <CopyOutlined />}
@@ -685,6 +686,7 @@ export function SessionDataLinkDrawer({
           </Button>
           <Dropdown menu={{ items: exportMenuItems }} disabled={!exportBundle}>
             <Button
+              title="导出"
               size="small"
               type="primary"
               className="app-session-link-header-btn app-session-link-header-btn--export"

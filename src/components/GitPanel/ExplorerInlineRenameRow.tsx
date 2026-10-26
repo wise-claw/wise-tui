@@ -72,6 +72,7 @@ export function ExplorerInlineRenameRow({
         <ExplorerTreeFileIcon fileName={value || initialValue || "untitled"} className="repo-tree-node-icon repo-tree-node-icon--file" />
       )}
       <Input
+        title="输入新名称，Enter 确认，Esc 取消"
         ref={inputRef}
         size="small"
         className="repo-tree-inline-input"

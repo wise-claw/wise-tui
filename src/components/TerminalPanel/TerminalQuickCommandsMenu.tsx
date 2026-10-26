@@ -96,6 +96,7 @@ export function TerminalQuickCommandsMenu({
       <div className="terminal-quick-commands__header">
         <span>快捷指令</span>
         <Button
+          title="添加快捷指令"
           type="text"
           size="small"
           icon={<PlusOutlined style={{ fontSize: 12 }} />}
@@ -113,6 +114,7 @@ export function TerminalQuickCommandsMenu({
           <div className="terminal-quick-commands__empty">
             <Typography.Text type="secondary">暂无快捷指令</Typography.Text>
             <Button
+              title="添加"
               type="link"
               size="small"
               icon={<PlusOutlined style={{ fontSize: 11 }} />}
@@ -146,6 +148,7 @@ export function TerminalQuickCommandsMenu({
                   ) : null}
                 </button>
                 <Button
+                  title={`删除 ${terminalQuickCommandLabel(item)}`}
                   type="text"
                   size="small"
                   danger
@@ -177,6 +180,7 @@ export function TerminalQuickCommandsMenu({
         rootClassName="terminal-quick-commands-popover"
       >
         <button
+          title="快捷指令"
           className="terminal-header-action"
           type="button"
           aria-label="快捷指令"

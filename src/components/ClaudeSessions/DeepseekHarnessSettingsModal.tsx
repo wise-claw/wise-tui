@@ -206,6 +206,7 @@ export function DeepseekHarnessSettingsModal({ open, onClose, onSaved }: Props) 
                 <span>ID 用于请求，名称用于界面显示</span>
               </div>
               <Button
+                title="添加模型"
                 icon={<PlusOutlined />}
                 onClick={addModel}
               >
@@ -229,6 +230,7 @@ export function DeepseekHarnessSettingsModal({ open, onClose, onSaved }: Props) 
                       onChange={(event) => updateModel(index, { name: event.target.value })}
                     />
                     <Button
+                      title={`删除模型 ${index + 1}`}
                       type="text"
                       danger
                       icon={<DeleteOutlined />}

@@ -106,6 +106,7 @@ export function AssistantHubCard({
           ) : null}
           {mode === "manage" && isCustom && onEdit ? (
             <Button
+              title={`编辑 ${assistant.name}`}
               size="small"
               type="text"
               className="cockpit-hub__card-action-btn cockpit-hub__card-action-btn--icon"
@@ -116,6 +117,7 @@ export function AssistantHubCard({
           ) : null}
           {mode === "manage" && onDelete ? (
             <Button
+              title={`删除 ${assistant.name}`}
               size="small"
               type="text"
               danger

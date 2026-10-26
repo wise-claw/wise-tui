@@ -61,10 +61,10 @@ export function WorkflowStartNodeEditModal({ editingNode, form, onCancel, onSubm
                   <Form.Item name={[field.name, "defaultValue"]} style={{ flex: 1.2, marginBottom: 0 }}>
                     <Input size="small" placeholder="默认值" />
                   </Form.Item>
-                  <Button type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => remove(field.name)} />
+                  <Button title="删除变量" type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => remove(field.name)} />
                 </Space>
               ))}
-              <Button type="dashed" size="small" icon={<PlusOutlined />} onClick={() => add({ name: "", label: "", defaultValue: "" })} block>
+              <Button title="添加变量" type="dashed" size="small" icon={<PlusOutlined />} onClick={() => add({ name: "", label: "", defaultValue: "" })} block>
                 添加变量
               </Button>
             </Space>

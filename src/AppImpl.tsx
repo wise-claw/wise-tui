@@ -113,6 +113,7 @@ import {
 import { WISE_UI_EVENT_NAVIGATE, type WiseUiNavigationDetail } from "./constants/wiseUiNavigationEvents";
 import { requestClaudePluginHubTab } from "./stores/claudePluginHubNavStore";
 import { getActivePaneIndex, subscribeActivePaneIndex } from "./stores/activePaneIndexStore";
+import { useGitActionShortcuts } from "./hooks/useGitActionShortcuts";
 import { resolveExecutionToolsContext } from "./utils/executionToolsContext";
 import { useDefaultExecutionEngineSetting } from "./components/DefaultConfigPanel/useDefaultExecutionEngineSetting";
 import { requestPaneCenterView } from "./stores/paneCenterViewControlStore";
@@ -1216,6 +1217,28 @@ export default function App() {
   activeWorkspaceFocusLatestRef.current = activeWorkspaceFocus;
   const projectsLatestRef = useRef(projects);
   projectsLatestRef.current = projects;
+
+  useGitActionShortcuts((event) => {
+    const gitPath = event.target instanceof Element
+      ? event.target.closest("[data-git-repository-path]")?.getAttribute("data-git-repository-path") : null;
+    if (gitPath) {
+      const repository = repositoriesLatestRef.current.find(item => item.path === gitPath);
+      return { repositoryPath: gitPath, repositoryName: repository?.name, executionEngine: repository?.executionEngine };
+    }
+    const focusedSessionId = event.target instanceof Element
+      ? event.target.closest("[data-session-id]")?.getAttribute("data-session-id") : null;
+    const paneIndex = getActivePaneIndex() ?? 0;
+    const sessionId = focusedSessionId || (paneCountLatestRef.current > 1 && paneIndex > 0
+      ? extraPanesLatestRef.current[paneIndex - 1]?.sessionId : activeSessionIdLatestRef.current);
+    const session = sessionId ? sessionsLatestRef.current.find(item => item.id === sessionId) : undefined;
+    if (session) return {
+      repositoryPath: resolveExecutionRepositoryPathRef.current?.(session) || session.repositoryPath,
+      repositoryName: session.repositoryName,
+      executionEngine: resolveExecutionEngineRef.current?.(session) ?? session.executionEngine,
+    };
+    const repository = repositoriesLatestRef.current.find(item => item.id === activeRepositoryIdLatestRef.current);
+    return repository ? { repositoryPath: repository.path, repositoryName: repository.name, executionEngine: repository.executionEngine } : null;
+  });
 
   useEffect(() => {
     const buildSessionPaneSpawnContext = (): SessionPaneSpawnContext => {
@@ -2792,7 +2815,7 @@ export default function App() {
     void listen("global-open-filename-search", (event) => {
       // 后端通过 Focused 守卫控制是否 emit，但 Tauri 的 emit 会广播到所有 webview；
       // 多主窗口并存时必须再叠加「本 webview 拥有系统焦点」的兜底，让非聚焦窗口静默忽略。
-      // 与 handleGlobalKey 的 Cmd/Ctrl+K 行为对齐。
+      // 只响应当前聚焦窗口，保持多窗口搜索范围独立。
       if (!isWiseAppFocused()) return;
       const scopeDir = (event.payload as { scopeDir?: string } | undefined)?.scopeDir;
       // Ctrl+F 打开 Wise 文件名搜索（macOS 也用 Control 而非 Cmd）：
@@ -2914,13 +2937,7 @@ export default function App() {
         toggleWorkspaceQuickActionsPanel();
         return;
       }
-      // ⌘F / Ctrl+F 与 ⌘⇧F / Ctrl+Shift+F：桌面版由主窗口聚焦时注册的 Tauri 快捷键派发事件
-      if (mod && e.key === "k") {
-        e.preventDefault();
-        setSearchMode("filename");
-        setSearchOpen((prev) => !prev);
-        return;
-      }
+      // ⌘⇧M / Ctrl+Shift+M：显示浮窗助手。
       if (mod && e.shiftKey && (e.code === "KeyM" || e.key === "m" || e.key === "M")) {
         e.preventDefault();
         void wiseMascotShow().catch(() => {});

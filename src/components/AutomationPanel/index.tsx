@@ -188,10 +188,11 @@ export function AutomationPanel({
           showSearch
           optionFilterProp="label"
         />
-        <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>
+        <Button title="刷新" size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>
           刷新
         </Button>
         <Button
+          title="代码审查"
           size="small"
           icon={<BugOutlined />}
           disabled={!selectedRepository?.path?.trim()}
@@ -213,6 +214,7 @@ export function AutomationPanel({
           代码审查
         </Button>
         <Button
+          title="管理定时任务"
           size="small"
           type="primary"
           icon={<PlayCircleOutlined />}
@@ -222,7 +224,7 @@ export function AutomationPanel({
           管理定时任务
         </Button>
         {onClose ? (
-          <HoverHint title="关闭">
+          <HoverHint title="关闭（Esc）">
             <Button
               type="text"
               size="small"

@@ -75,6 +75,7 @@ function CommitMessageForm({
         {hint}
       </Text>
       <TextArea
+        title="提交信息（⌘Enter / Ctrl+Enter 确认；Esc 取消）"
         autoFocus
         value={value}
         rows={4}
@@ -103,6 +104,7 @@ function CommitMessageForm({
 export function promptGitCommitMessage(options?: {
   initialValue?: string;
   hint?: string;
+  okText?: string;
 }): Promise<string | null> {
   return new Promise((resolve) => {
     let current = options?.initialValue ?? "";
@@ -118,7 +120,9 @@ export function promptGitCommitMessage(options?: {
       icon: null,
       centered: true,
       maskClosable: true,
-      okText: "提交并推送",
+      okText: options?.okText ?? "提交并推送",
+      okButtonProps: { title: "确认（⌘Enter / Ctrl+Enter）" },
+      cancelButtonProps: { title: "取消（Esc）" },
       cancelText: "取消",
       className: "git-commit-message-modal",
       content: (

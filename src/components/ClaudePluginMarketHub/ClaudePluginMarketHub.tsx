@@ -373,6 +373,7 @@ export function ClaudePluginMarketHub({ onClose }: Props) {
   const headerActions = (
     <>
       <Button
+        title="刷新市场"
         size="small"
         icon={<ReloadOutlined />}
         loading={bootstrapping || listLoading}
@@ -381,7 +382,7 @@ export function ClaudePluginMarketHub({ onClose }: Props) {
         刷新市场
       </Button>
       {onClose ? (
-        <HoverHint title="关闭">
+        <HoverHint title="关闭（Esc）">
           <Button
             type="text"
             size="small"
@@ -486,7 +487,7 @@ export function ClaudePluginMarketHub({ onClose }: Props) {
             插件市场
           </Typography.Title>
           {onClose ? (
-            <HoverHint title="关闭">
+            <HoverHint title="关闭（Esc）">
               <Button
                 type="text"
                 size="small"

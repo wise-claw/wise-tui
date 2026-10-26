@@ -280,7 +280,7 @@ function HudNewSessionButton({ disabled }: { disabled?: boolean }) {
       type="button"
       className="app-hud-new-session-btn"
       aria-label="新建会话"
-      title={disabled ? "请先选择仓库" : "新建会话"}
+      title={disabled ? "请先选择仓库" : "新建 HUD 会话"}
       disabled={disabled}
       onClick={() => {
         if (disabled) return;
@@ -298,7 +298,7 @@ function HudExitButton() {
       type="button"
       className="app-hud-exit-btn"
       aria-label="退出 HUD"
-      title="退出 HUD，回到主窗口（⌥H）"
+      title="退出 HUD，回到主窗口（⌥H / Alt+H）"
       onClick={() => void wiseHudExit()}
     >
       <IconHudExit />
@@ -649,6 +649,7 @@ export function HudComposerBar({
           className={`app-hud-session-details${detailsLeaving ? " app-hud-session-details--leaving" : ""}`}
         >
           <div
+            title="拖动调整会话详情高度"
             className="app-hud-session-details__resize-handle"
             role="separator"
             aria-label="拖动调整会话详情高度"
@@ -684,7 +685,7 @@ export function HudComposerBar({
               type="button"
               className="app-hud-session-details__close"
               aria-label="关闭会话详情"
-              title="关闭详情"
+              title="关闭详情（Esc）"
               onClick={() => {
                 closeSessionDetails();
               }}

@@ -391,7 +391,7 @@ export function SkillsHub({ repositoryPath, onClose }: Props) {
               技能市场
             </Typography.Title>
             {onClose ? (
-              <HoverHint title="关闭">
+              <HoverHint title="关闭（Esc）">
                 <Button
                   type="text"
                   size="small"
@@ -859,6 +859,7 @@ function ExternalBrowse({
                 className={`app-skills-hub-external-row${active ? " app-skills-hub-external-row--active" : ""}`}
               >
                 <button
+                  title={`${active ? "取消选择目录" : "选择技能目录"}：${p.path}`}
                   type="button"
                   className="app-skills-hub-external-pick"
                   disabled={!p.exists}

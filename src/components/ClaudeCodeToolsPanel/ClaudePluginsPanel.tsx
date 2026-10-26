@@ -438,6 +438,7 @@ export const ClaudePluginsPanel = forwardRef<ClaudePluginsPanelHandle, Props>(fu
             <div className="app-claude-plugins-add-modal-source-row">
               {addMode === "directory" ? (
                 <Button
+                  title="浏览目录"
                   type="text"
                   size="small"
                   className="app-claude-plugins-add-modal-icon-btn"

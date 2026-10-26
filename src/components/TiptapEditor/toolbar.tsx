@@ -143,10 +143,10 @@ export function TiptapToolbar({ editor, onSplitSelection }: TiptapToolbarProps) 
   return (
     <div className="app-tiptap-toolbar" role="toolbar" aria-label="富文本编辑工具栏">
       <div className="app-tiptap-toolbar__group">
-        <ToolbarButton title="撤销" ariaLabel="撤销" onClick={() => editor.chain().focus().undo().run()} active={!state.canUndo}>
+        <ToolbarButton title={`撤销（${modShortcutLabel("+Z")}）`} ariaLabel="撤销" onClick={() => editor.chain().focus().undo().run()} active={!state.canUndo}>
           <UndoOutlined />
         </ToolbarButton>
-        <ToolbarButton title="重做" ariaLabel="重做" onClick={() => editor.chain().focus().redo().run()} active={!state.canRedo}>
+        <ToolbarButton title={`重做（${modShortcutLabel("+Shift+Z")} / ${modShortcutLabel("+Y")}）`} ariaLabel="重做" onClick={() => editor.chain().focus().redo().run()} active={!state.canRedo}>
           <RedoOutlined />
         </ToolbarButton>
       </div>
@@ -154,13 +154,13 @@ export function TiptapToolbar({ editor, onSplitSelection }: TiptapToolbarProps) 
       <ToolbarDivider />
 
       <div className="app-tiptap-toolbar__group">
-        <ToolbarButton title="正文" ariaLabel="正文" active={state.paragraph} onClick={() => wrapHeading(null)}>
+        <ToolbarButton title={`正文（${modShortcutLabel("+Alt+0")}）`} ariaLabel="正文" active={state.paragraph} onClick={() => wrapHeading(null)}>
           <span className="app-tiptap-toolbar__heading-label">正文</span>
         </ToolbarButton>
         {[1, 2, 3].map((level) => (
           <ToolbarButton
             key={level}
-            title={`标题 ${level}`}
+            title={`标题 ${level}（${modShortcutLabel(`+Alt+${level}`)}）`}
             ariaLabel={`标题 ${level}`}
             active={level === 1 ? state.h1 : level === 2 ? state.h2 : state.h3}
             onClick={() => wrapHeading(level)}
@@ -173,16 +173,16 @@ export function TiptapToolbar({ editor, onSplitSelection }: TiptapToolbarProps) 
       <ToolbarDivider />
 
       <div className="app-tiptap-toolbar__group">
-        <ToolbarButton title="加粗" ariaLabel="加粗" active={state.bold} onClick={() => editor.chain().focus().toggleBold().run()}>
+        <ToolbarButton title={`加粗（${modShortcutLabel("+B")}）`} ariaLabel="加粗" active={state.bold} onClick={() => editor.chain().focus().toggleBold().run()}>
           <BoldOutlined />
         </ToolbarButton>
-        <ToolbarButton title="斜体" ariaLabel="斜体" active={state.italic} onClick={() => editor.chain().focus().toggleItalic().run()}>
+        <ToolbarButton title={`斜体（${modShortcutLabel("+I")}）`} ariaLabel="斜体" active={state.italic} onClick={() => editor.chain().focus().toggleItalic().run()}>
           <ItalicOutlined />
         </ToolbarButton>
-        <ToolbarButton title="删除线" ariaLabel="删除线" active={state.strike} onClick={() => editor.chain().focus().toggleStrike().run()}>
+        <ToolbarButton title={`删除线（${modShortcutLabel("+Shift+S")}）`} ariaLabel="删除线" active={state.strike} onClick={() => editor.chain().focus().toggleStrike().run()}>
           <StrikethroughOutlined />
         </ToolbarButton>
-        <ToolbarButton title="行内代码" ariaLabel="行内代码" active={state.code} onClick={() => editor.chain().focus().toggleCode().run()}>
+        <ToolbarButton title={`行内代码（${modShortcutLabel("+E")}）`} ariaLabel="行内代码" active={state.code} onClick={() => editor.chain().focus().toggleCode().run()}>
           <CodeOutlined />
         </ToolbarButton>
         <Popover
@@ -224,11 +224,11 @@ export function TiptapToolbar({ editor, onSplitSelection }: TiptapToolbarProps) 
       <ToolbarDivider />
 
       <div className="app-tiptap-toolbar__group">
-        <ToolbarButton title="引用" ariaLabel="引用" active={state.blockquote} onClick={() => editor.chain().focus().toggleBlockquote().run()}>
+        <ToolbarButton title={`引用（${modShortcutLabel("+Shift+B")}）`} ariaLabel="引用" active={state.blockquote} onClick={() => editor.chain().focus().toggleBlockquote().run()}>
           “
         </ToolbarButton>
         <ToolbarButton
-          title="无序列表"
+          title={`无序列表（${modShortcutLabel("+Shift+8")}）`}
           ariaLabel="无序列表"
           active={state.bulletList}
           onClick={() => editor.chain().focus().toggleBulletList().run()}
@@ -236,7 +236,7 @@ export function TiptapToolbar({ editor, onSplitSelection }: TiptapToolbarProps) 
           <UnorderedListOutlined />
         </ToolbarButton>
         <ToolbarButton
-          title="有序列表"
+          title={`有序列表（${modShortcutLabel("+Shift+7")}）`}
           ariaLabel="有序列表"
           active={state.orderedList}
           onClick={() => editor.chain().focus().toggleOrderedList().run()}
@@ -244,7 +244,7 @@ export function TiptapToolbar({ editor, onSplitSelection }: TiptapToolbarProps) 
           <OrderedListOutlined />
         </ToolbarButton>
         <ToolbarButton
-          title={`任务项（${modShortcutLabel("+Shift+T")}）`}
+          title={`任务项（${modShortcutLabel("+Shift+T")}；任务项内 Enter 切换完成状态）`}
           ariaLabel="任务项"
           active={state.taskList}
           onClick={() => editor.chain().focus().toggleTaskList().run()}
@@ -256,7 +256,7 @@ export function TiptapToolbar({ editor, onSplitSelection }: TiptapToolbarProps) 
       <ToolbarDivider />
 
       <div className="app-tiptap-toolbar__group">
-        <ToolbarButton title="代码块" ariaLabel="代码块" active={state.codeBlock} onClick={() => editor.chain().focus().toggleCodeBlock().run()}>
+        <ToolbarButton title={`代码块（${modShortcutLabel("+Alt+C")}）`} ariaLabel="代码块" active={state.codeBlock} onClick={() => editor.chain().focus().toggleCodeBlock().run()}>
           {"{ }"}
         </ToolbarButton>
         <ToolbarButton title="插入表格" ariaLabel="插入表格" onClick={insertTable}>

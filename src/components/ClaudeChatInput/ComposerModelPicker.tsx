@@ -203,6 +203,7 @@ function ModelPickerTriggerButton({
 }) {
   return (
     <button
+      title={`当前模型：${modelBarTitle}`}
       type="button"
       className={
         "app-composer-model-picker__select" +

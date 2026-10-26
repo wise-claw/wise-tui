@@ -1,0 +1,58 @@
+import { useEffect, useRef } from "react";
+import { message } from "antd";
+import { requestGitShortcutAction, type GitShortcutAction } from "../constants/gitUiEvents";
+import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine";
+import { isKeyShortcutCaptureListening } from "../utils/keyShortcutCaptureLock";
+
+export interface GitShortcutTarget {
+  repositoryPath: string;
+  repositoryName?: string;
+  executionEngine?: SessionExecutionEngine;
+}
+
+export function matchGitActionShortcut(event: KeyboardEvent): GitShortcutAction | null {
+  if (event.isComposing || event.repeat || event.altKey || !event.shiftKey || event.metaKey === event.ctrlKey) return null;
+  if (event.code === "KeyC" || event.key.toLowerCase() === "c") return "commit";
+  if (event.code === "KeyP" || event.key.toLowerCase() === "p") return "push";
+  if (event.code === "KeyU" || event.key.toLowerCase() === "u") return "pull";
+  return null;
+}
+
+/** 捕获阶段处理，输入框、富文本编辑器的 stopPropagation 不会吞掉 Git 命令。 */
+export function bindGitActionShortcuts(
+  resolveTarget: (event: KeyboardEvent) => GitShortcutTarget | null,
+  run: (action: GitShortcutAction, target: GitShortcutTarget) => void,
+): () => void {
+  const handle = (event: KeyboardEvent) => {
+    const action = matchGitActionShortcut(event);
+    if (!action || isKeyShortcutCaptureListening()) return;
+    const element = event.target instanceof Element ? event.target : null;
+    if (element?.closest('[role="dialog"], .ant-modal, .ant-modal-root, .ant-popover')) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const target = resolveTarget(event);
+    if (!target?.repositoryPath.trim()) {
+      message.warning("请先选择要操作的 Git 仓库");
+      return;
+    }
+    run(action, target);
+  };
+  window.addEventListener("keydown", handle, true);
+  return () => window.removeEventListener("keydown", handle, true);
+}
+
+export function useGitActionShortcuts(resolveTarget: (event: KeyboardEvent) => GitShortcutTarget | null): void {
+  const resolveRef = useRef(resolveTarget);
+  resolveRef.current = resolveTarget;
+  const runningPaths = useRef(new Set<string>());
+  useEffect(() => bindGitActionShortcuts(event => resolveRef.current(event), (action, target) => {
+    const path = target.repositoryPath.trim();
+    if (runningPaths.current.has(path)) return;
+    if (requestGitShortcutAction({ path, action })) return;
+    runningPaths.current.add(path);
+    void import("../services/gitShortcutAction").then(({ runGitShortcutAction }) =>
+      runGitShortcutAction(action, { ...target, repositoryPath: path }),
+    ).catch(error => message.error(`Git 操作失败：${error instanceof Error ? error.message : String(error)}`))
+      .finally(() => runningPaths.current.delete(path));
+  }), []);
+}

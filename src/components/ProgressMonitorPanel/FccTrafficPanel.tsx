@@ -276,6 +276,7 @@ export function FccTrafficPanel({ active = true, variant = "sidebar" }: Props) {
         <div className="app-llm-proxy-panel__toolbar-head">
           <span className="app-llm-proxy-panel__title">FCC 请求</span>
           <Button
+            title="清空"
             size="small"
             type="text"
             danger

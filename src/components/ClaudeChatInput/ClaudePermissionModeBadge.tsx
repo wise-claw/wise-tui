@@ -100,6 +100,7 @@ export function ClaudePermissionModeBadge({ iconOnly = false }: { iconOnly?: boo
             const selected = opt.value === mode;
             return (
               <button
+                title={`${opt.label}：${opt.hint}`}
                 key={opt.value}
                 type="button"
                 role="menuitemradio"

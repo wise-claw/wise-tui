@@ -86,6 +86,7 @@ export function FreeClaudeCodePanel({ fcc, onClose }: Props) {
             </Button>
             {onClose ? (
               <button
+                title="关闭"
                 type="button"
                 className="app-fcc-topbar-panel__close"
                 aria-label="关闭"

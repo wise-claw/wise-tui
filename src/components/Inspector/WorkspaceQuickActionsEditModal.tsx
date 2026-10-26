@@ -260,7 +260,7 @@ export function WorkspaceQuickActionsEditModal({
                   onChange={(event) => setTarget(event.target.value)}
                 />
                 {kind === "directory" ? (
-                  <Button size="small" icon={<FolderOpenOutlined />} onClick={() => void handlePickFolder()}>
+                  <Button title="选择" size="small" icon={<FolderOpenOutlined />} onClick={() => void handlePickFolder()}>
                     选择
                   </Button>
                 ) : null}
@@ -305,7 +305,7 @@ export function WorkspaceQuickActionsEditModal({
                   onChange={(event) => setTarget(event.target.value)}
                 />
                 {kind === "directory" ? (
-                  <Button icon={<FolderOpenOutlined />} onClick={() => void handlePickFolder()}>
+                  <Button title="选择" icon={<FolderOpenOutlined />} onClick={() => void handlePickFolder()}>
                     选择
                   </Button>
                 ) : null}

@@ -41,3 +41,32 @@ test("Codex 第三方模型与官方模型使用相同真实用量统计，不�
     expect(getEngineMetrics()["codex-rpc"]?.elapsedMs).toBe(2000);
   }
 });
+
+test("每次模型请求返回用量即更新速率，无需等待工具或整轮完成，assistant 快照不重复累计", () => {
+  const current = session();
+  const event = (value: unknown) => ({ type: "stream_event", event: value });
+  recordEngineUsage(current, "claude", event({ type: "message_start", message: { id: "request-1" } }), 1100);
+  expect(getEngineMetrics().claude).toBeUndefined();
+  recordEngineUsage(current, "claude", event({ type: "message_delta", usage: { output_tokens: 100 } }), 2000);
+  expect(getEngineMetrics().claude).toEqual({ outputTokens: 100, elapsedMs: 1000, samples: 1, updatedAt: 2000 });
+  recordEngineUsage(current, "claude", { type: "assistant", message: { id: "request-1", usage: { output_tokens: 100 } } }, 2000);
+  expect(getEngineMetrics().claude?.outputTokens).toBe(100);
+  recordEngineUsage(current, "claude", event({ type: "message_start", message: { id: "request-2" } }), 3000);
+  recordEngineUsage(current, "claude", event({ type: "message_delta", usage: { output_tokens: 200 } }), 4000);
+  expect(getEngineMetrics().claude).toEqual({ outputTokens: 300, elapsedMs: 3000, samples: 1, updatedAt: 4000 });
+});
+
+test("工具结果不成为新轮次，重新发送同一条消息按新的派发时间统计", () => {
+  const current = { ...session(), turnTiming: { startedAt: 5000, completedAt: null } };
+  current.messages.push({ id: "tool-result", role: "user", content: "", timestamp: 6000,
+    parts: [{ type: "tool_result", tool_use_id: "call", content: "done" }] });
+  recordEngineUsage(current, "codex", { type: "wise_engine_metrics", outputTokens: 100 }, 7000);
+  expect(getEngineMetrics().codex?.elapsedMs).toBe(2000);
+  finalizeEngineUsage(current, 8000);
+  expect(getEngineMetrics().codex?.samples).toBe(1);
+  expect(getEngineMetrics().codex?.elapsedMs).toBe(3000);
+  const resend = { ...current, turnTiming: { startedAt: 10000, completedAt: null } };
+  recordEngineUsage(resend, "codex", { type: "wise_engine_metrics", outputTokens: 50 }, 11000);
+  expect(getEngineMetrics().codex?.samples).toBe(2);
+  expect(getEngineMetrics().codex?.outputTokens).toBe(150);
+});

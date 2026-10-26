@@ -454,7 +454,8 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     parsed: unknown,
   ) {
     const metricType = parsed && typeof parsed === "object" ? (parsed as { type?: string }).type : undefined;
-    if (metricType === "result" || metricType === "assistant" || metricType === "wise_engine_metrics") {
+    const eventType = metricType === "stream_event" ? (parsed as { event?: { type?: string } }).event?.type : undefined;
+    if (metricType === "result" || metricType === "assistant" || metricType === "wise_engine_metrics" || eventType === "message_start" || eventType === "message_delta") {
       const metricSession = sessionsRef.current.find(row => row.id === tid || row.claudeSessionId === tid);
       if (metricSession) recordEngineUsage(metricSession, resolveSessionExecutionEngine?.(metricSession) ?? metricSession.executionEngine ?? "claude", parsed);
     }

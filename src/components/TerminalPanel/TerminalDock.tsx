@@ -100,10 +100,11 @@ export function TerminalDock({
     >
       {!centerLayout && onResizeStart ? (
         <div
+          title="拖动调整终端高度"
           className="terminal-panel-resizer"
           role="separator"
           aria-orientation="horizontal"
-          aria-label="Resize terminal panel"
+          aria-label="拖动调整终端高度"
           onMouseDown={onResizeStart}
         />
       ) : null}
@@ -173,7 +174,7 @@ export function TerminalDock({
             </HoverHint>
           ) : null}
           {onCollapse ? (
-            <HoverHint title="收起终端（保持会话运行）">
+            <HoverHint title="收起终端，保持会话运行（Ctrl+`）">
               <button
                 className="terminal-header-icon-btn"
                 type="button"

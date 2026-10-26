@@ -170,7 +170,7 @@ export function McpHub({ repositoryPath, onClose }: Props) {
               MCP 工具市场
             </Typography.Title>
             {onClose ? (
-              <HoverHint title="关闭">
+              <HoverHint title="关闭（Esc）">
                 <Button
                   type="text"
                   size="small"
@@ -297,7 +297,7 @@ export function McpHub({ repositoryPath, onClose }: Props) {
                   onChange={(next) => void handleToggleEnabled(item, next)}
                 />
                 {!readOnly ? (
-                  <Button type="text" danger size="small" icon={<DeleteOutlined />} aria-label="卸载" onClick={() => handleDelete(item)} />
+                  <Button title="卸载" type="text" danger size="small" icon={<DeleteOutlined />} aria-label="卸载" onClick={() => handleDelete(item)} />
                 ) : null}
               </div>
             </article>
@@ -478,10 +478,10 @@ export function McpHub({ repositoryPath, onClose }: Props) {
         onChange={(e) => setHubSearch(e.target.value)}
         className="app-mcp-hub-search"
       />
-      <Button size="small" icon={<ReloadOutlined />} loading={mcpRefreshing} onClick={() => void refreshAll()}>
+      <Button title="刷新" size="small" icon={<ReloadOutlined />} loading={mcpRefreshing} onClick={() => void refreshAll()}>
         刷新
       </Button>
-      <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => setAddOpen(true)}>
+      <Button title="添加" size="small" type="primary" icon={<PlusOutlined />} onClick={() => setAddOpen(true)}>
         添加
       </Button>
     </>
@@ -551,7 +551,7 @@ export function McpHub({ repositoryPath, onClose }: Props) {
             MCP 工具市场
           </Typography.Title>
           {onClose ? (
-            <HoverHint title="关闭">
+            <HoverHint title="关闭（Esc）">
               <Button
                 type="text"
                 size="small"

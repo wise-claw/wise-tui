@@ -20,6 +20,7 @@ export function ExecutionEnvironmentDropdownHeader({
       </div>
       {onOpenConfig ? (
         <button
+          title="打开工作台配置 · 执行环境"
           type="button"
           className="app-claude-connection-kind-dropdown-header-config-btn"
           aria-label="打开工作台配置 · 执行环境"

@@ -36,6 +36,8 @@ function ContextItemChip({ item, onRemove }: { item: ContextItem; onRemove: () =
           </span>
         )}
         <button
+            title="移除上下文"
+            aria-label="移除上下文"
           onClick={(e) => { e.stopPropagation(); onRemove(); }}
           style={{
             marginLeft: "auto",

@@ -170,6 +170,7 @@ export function DataCleanupPanel() {
           </Typography.Text>
           <Space size={4} wrap>
             <Button
+              title="打开 ~/.wise"
               type="link"
               size="small"
               icon={<FolderOpenOutlined />}
@@ -178,6 +179,7 @@ export function DataCleanupPanel() {
               打开 ~/.wise
             </Button>
             <Button
+              title="刷新占用"
               type="link"
               size="small"
               icon={<ReloadOutlined />}
@@ -206,6 +208,7 @@ export function DataCleanupPanel() {
             }
           >
             <Button
+              title="清理全部图片"
               size="small"
               danger
               icon={<DeleteOutlined />}

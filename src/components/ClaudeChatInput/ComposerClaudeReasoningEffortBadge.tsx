@@ -65,6 +65,7 @@ export function ComposerClaudeReasoningEffortBadge({
             const selected = opt.value === effort;
             return (
               <button
+                title="·"
                 key={opt.value}
                 type="button"
                 role="menuitemradio"

@@ -45,8 +45,8 @@ export function RepositoryCanvasPreview({ content, path, root, children, toolbar
         <div className="app-canvas__actions">
           <Select size="small" aria-label="画布缩放" value={zoom} onChange={setZoom}
             options={[50, 75, 100, 125, 150, 200].map((value) => ({ value, label: `${value}%` }))} />
-          <Button size="small" icon={<ReloadOutlined />} onClick={() => setRevision((value) => value + 1)}>刷新画布</Button>
-          <Button size="small" icon={expanded ? <CompressOutlined /> : <ExpandOutlined />}
+          <Button title="刷新画布" size="small" icon={<ReloadOutlined />} onClick={() => setRevision((value) => value + 1)}>刷新画布</Button>
+          <Button title={expanded ? "收起画布（Esc）" : "展开画布"} size="small" icon={expanded ? <CompressOutlined /> : <ExpandOutlined />}
             onClick={() => setExpanded((value) => !value)}>{expanded ? "收起画布" : "展开画布"}</Button>
         </div>
       </div>

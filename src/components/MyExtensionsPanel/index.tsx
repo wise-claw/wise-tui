@@ -458,6 +458,7 @@ export function MyExtensionsPanel({
             style={{ width: 176 }}
           />
           <Button
+            title="刷新"
             size="small"
             icon={<ReloadOutlined />}
             loading={libraryLoading}
@@ -467,6 +468,7 @@ export function MyExtensionsPanel({
           </Button>
           {libraryHome ? (
             <Button
+              title="扩展库目录"
               size="small"
               icon={<FolderOpenOutlined />}
               onClick={() => void openPath(libraryHome).catch(() => undefined)}

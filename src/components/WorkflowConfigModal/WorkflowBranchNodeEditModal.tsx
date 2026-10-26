@@ -90,6 +90,7 @@ export function WorkflowBranchNodeEditModal({ editingNode, form, variableOptions
                   <div className="app-workflow-branch-edit-modal__branch-head">
                     <Typography.Text strong>分支 {index + 1}</Typography.Text>
                     <Button
+                      title="删除"
                       type="text"
                       size="small"
                       danger
@@ -167,10 +168,11 @@ export function WorkflowBranchNodeEditModal({ editingNode, form, variableOptions
                                       <Form.Item name={[ruleField.name, "value"]} style={{ flex: 1, minWidth: 160, marginBottom: 0 }}>
                                         <Input size="small" placeholder="比较值，支持 {{var}}" />
                                       </Form.Item>
-                                      <Button type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => removeRule(ruleField.name)} />
+                                      <Button title="删除规则" type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => removeRule(ruleField.name)} />
                                     </Space>
                                   ))}
                                   <Button
+                                    title="添加规则"
                                     type="dashed"
                                     size="small"
                                     icon={<PlusOutlined />}
@@ -201,6 +203,7 @@ export function WorkflowBranchNodeEditModal({ editingNode, form, variableOptions
                 </div>
               ))}
               <Button
+                title="添加分支"
                 type="dashed"
                 size="small"
                 icon={<PlusOutlined />}

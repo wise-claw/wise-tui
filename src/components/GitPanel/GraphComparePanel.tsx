@@ -84,7 +84,7 @@ export function GraphComparePanel({
               交换方向
             </Button>
           ) : null}
-          <Button type="text" size="small" icon={<CloseOutlined />} aria-label="关闭" onClick={onClose} />
+          <Button title="关闭" type="text" size="small" icon={<CloseOutlined />} aria-label="关闭" onClick={onClose} />
         </div>
       </div>
 

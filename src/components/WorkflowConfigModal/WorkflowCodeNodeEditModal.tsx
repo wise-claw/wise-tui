@@ -249,10 +249,11 @@ export function WorkflowCodeNodeEditModal({
                   >
                     <Input size="small" placeholder="alias" />
                   </Form.Item>
-                  <Button type="text" danger icon={<DeleteOutlined />} onClick={() => remove(field.name)} aria-label="删除映射" />
+                  <Button title="删除映射" type="text" danger icon={<DeleteOutlined />} onClick={() => remove(field.name)} aria-label="删除映射" />
                 </div>
               ))}
               <Button
+                title="添加输入映射"
                 type="dashed"
                 block
                 size="small"
@@ -285,10 +286,11 @@ export function WorkflowCodeNodeEditModal({
                   <Form.Item {...field} name={[field.name, "description"]} label="说明" style={{ flex: 2, marginBottom: 0 }}>
                     <Input size="small" placeholder="命令标准输出摘要" />
                   </Form.Item>
-                  <Button type="text" danger icon={<DeleteOutlined />} onClick={() => remove(field.name)} aria-label="删除输出" />
+                  <Button title="删除输出" type="text" danger icon={<DeleteOutlined />} onClick={() => remove(field.name)} aria-label="删除输出" />
                 </div>
               ))}
               <Button
+                title="添加输出变量"
                 type="dashed"
                 block
                 size="small"
@@ -302,7 +304,7 @@ export function WorkflowCodeNodeEditModal({
         </Form.List>
 
         <div className="app-workflow-code-edit-modal__preview-toolbar">
-          <Button type="link" size="small" icon={<EyeOutlined />} onClick={() => setShowPreview((prev) => !prev)}>
+          <Button title={showPreview ? "隐藏派发预览" : "显示派发预览"} type="link" size="small" icon={<EyeOutlined />} onClick={() => setShowPreview((prev) => !prev)}>
             {showPreview ? "隐藏派发预览" : "显示派发预览"}
           </Button>
         </div>

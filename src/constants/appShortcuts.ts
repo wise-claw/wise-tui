@@ -51,6 +51,13 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
   {
     title: "应用内",
     rows: [
+      { keys: "⌘⇧N · Ctrl+Shift+N", description: "新建 Wise 主窗口。" },
+      { keys: "⌘S · Ctrl+S", description: "文件编辑器内保存当前文件。" },
+      { keys: "⌘I · Ctrl+I", description: "会话输入框内上传图片或文件。" },
+      { keys: "Enter · Shift+Enter · Tab", description: "会话输入框内：Enter 发送或排队，Shift+Enter 换行；支持即时发送的 Codex 会话可用 Tab 立即发送。" },
+      { keys: "⌘⇧C · Ctrl+Shift+C", description: "提交当前仓库：复用 Git 草稿，未填写时 AI 生成提交信息；会话输入框内也可使用。" },
+      { keys: "⌘⇧P · Ctrl+Shift+P", description: "推送当前仓库：有改动时生成提交信息并提交、拉取、推送，保留推送前审查；会话输入框内也可使用。" },
+      { keys: "⌘⇧U · Ctrl+Shift+U", description: "拉取当前仓库的远程更新；会话输入框内也可使用。" },
       { keys: "↑ / ↓", description: "会话输入框中：↑ 在空输入时恢复上一条消息，↓ 清空当前输入；补全菜单打开时优先操作菜单。" },
       { keys: "⌥↑ / ↓ · Alt+↑ / ↓", description: "按侧栏顺序切换当前仓库的会话。" },
       { keys: "⌥⇧↑ / ↓ · Alt+Shift+↑ / ↓", description: "切换正在运行的会话。" },
@@ -93,20 +100,12 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
           "焦点在终端面板内时：关闭当前终端标签；仅剩一个时同时关闭面板。焦点在文件编辑器内时：关闭当前文件标签。需求面板打开且未在编辑弹窗时：关闭需求面板。快捷操作面板打开且未在编辑弹窗时：关闭快捷操作面板。",
       },
       {
-        keys: "⌘F · Ctrl+F",
+        keys: "Ctrl+F",
         description: "Wise 主窗口聚焦时打开全局搜索（文件名模式）。",
       },
       {
-        keys: "⌘K · Ctrl+K",
-        description: "打开或关闭全局搜索（文件名模式）。",
-      },
-      {
-        keys: "⌘⇧F · Ctrl+Shift+F",
+        keys: "Ctrl+Shift+F",
         description: "Wise 主窗口聚焦时打开全局搜索（文件内容模式）。",
-      },
-      {
-        keys: "⌘J · Ctrl+J",
-        description: "文件内容搜索的并列快捷键（与 ⌘⇧F 同效）。",
       },
       {
         keys: "⌘⇧M · Ctrl+Shift+M",

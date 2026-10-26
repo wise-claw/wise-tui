@@ -370,18 +370,20 @@ export const SessionInsightsPanel = memo(function SessionInsightsPanel({
       <div className="app-session-insights__actions">
         <Space size={4} wrap>
           <Button
+            title={copied ? "已复制" : "复制报告"}
             size="small"
             icon={<CopyFeedbackIcon copied={copied} />}
             onClick={() => void copy(buildReportMarkdown())}
           >
             {copied ? "已复制" : "复制报告"}
           </Button>
-          <Button size="small" icon={<DownloadOutlined />} onClick={() => void handleExportReport()}>
+          <Button title="导出" size="small" icon={<DownloadOutlined />} onClick={() => void handleExportReport()}>
             导出
           </Button>
           {onRequestAiAnalysis ? (
             <>
               <Button
+                title="AI 解读"
                 size="small"
                 icon={<RobotOutlined />}
                 loading={aiSending}
@@ -390,6 +392,7 @@ export const SessionInsightsPanel = memo(function SessionInsightsPanel({
                 AI 解读
               </Button>
               <Button
+                title="AI 优化"
                 size="small"
                 type="primary"
                 icon={<ThunderboltOutlined />}
@@ -636,6 +639,7 @@ export const SessionInsightsPanel = memo(function SessionInsightsPanel({
               trigger={["click"]}
             >
               <Button
+                title="复制"
                 size="small"
                 icon={<CopyFeedbackIcon copied={problemsCopied || promptCopied} />}
               >
@@ -644,6 +648,7 @@ export const SessionInsightsPanel = memo(function SessionInsightsPanel({
             </Dropdown>
             {onRequestAiAnalysis ? (
               <Button
+                title="AI 优化"
                 size="small"
                 type="primary"
                 icon={<RobotOutlined />}

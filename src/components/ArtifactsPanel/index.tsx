@@ -277,7 +277,7 @@ export function ArtifactsPanel({ repositories, activeRepositoryId, onOpenReposit
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
-          <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>
+          <Button title="刷新" size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>
             刷新
           </Button>
         </>

@@ -71,6 +71,7 @@ function InstallExampleExtensionButton({
 }) {
   const button = (
     <Button
+      title="安装示例扩展"
       size="small"
       type="primary"
       icon={<DownloadOutlined />}
@@ -308,6 +309,7 @@ export function ExtensionsPanel() {
             onChange={(e) => setQuery(e.target.value)}
           />
           <Button
+            title="重新扫描"
             size="small"
             icon={<ReloadOutlined />}
             loading={reloading}
@@ -316,6 +318,7 @@ export function ExtensionsPanel() {
             重新扫描
           </Button>
           <Button
+            title="打开目录"
             size="small"
             icon={<FolderOpenOutlined />}
             onClick={() => void handleOpenExtensionsDir()}
@@ -435,6 +438,7 @@ export function ExtensionsPanel() {
                         <>
                           {hasContributes ? (
                             <Button
+                              title={isOpen ? "折叠贡献" : "展开贡献"}
                               size="small"
                               type="text"
                               icon={isOpen ? <DownOutlined /> : <RightOutlined />}

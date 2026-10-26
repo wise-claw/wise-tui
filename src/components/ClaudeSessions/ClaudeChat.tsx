@@ -2020,6 +2020,7 @@ export function ClaudeChatInner({
       </div>
       {sideBySideAux ? (
         <div
+          title="调整消息区与功能栏宽度"
           className="app-claude-chat-aux-resizer"
           role="separator"
           aria-label="调整消息区与功能栏宽度"
@@ -2234,7 +2235,7 @@ export function ClaudeChatInner({
         ) : (
           <div ref={composerTrayRef} className="app-claude-composer-tray app-claude-composer-tray--deferred" aria-hidden />
         )}
-        <ExecutionEngineStatusBar engine={sessionExecutionEngine} />
+        <ExecutionEngineStatusBar engine={sessionExecutionEngine} turnTiming={session.turnTiming} />
       </div>
         </div>
       </div>

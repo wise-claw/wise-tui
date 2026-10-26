@@ -678,6 +678,7 @@ export function GraphMode({
       ) : null}
 
       <div
+        title="提交历史列表，方向键选择提交，Enter 打开详情，Esc 关闭详情"
         ref={scrollRef}
         className="git-graph-mode-scroll"
         tabIndex={0}

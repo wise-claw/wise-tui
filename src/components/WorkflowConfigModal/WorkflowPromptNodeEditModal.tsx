@@ -119,7 +119,7 @@ export function WorkflowPromptNodeEditModal({
           >
             <Switch size="small" checkedChildren="开" unCheckedChildren="关" />
           </Form.Item>
-          <Button size="small" icon={<EyeOutlined />} onClick={() => setShowPreview((v) => !v)}>
+          <Button title={showPreview ? "隐藏预览" : "显示预览"} size="small" icon={<EyeOutlined />} onClick={() => setShowPreview((v) => !v)}>
             {showPreview ? "隐藏预览" : "显示预览"}
           </Button>
         </Space>
@@ -159,6 +159,7 @@ export function WorkflowPromptNodeEditModal({
                   <div className="app-workflow-prompt-edit-modal__message-head">
                     <Typography.Text strong>消息 {index + 1}</Typography.Text>
                     <Button
+                      title="删除"
                       type="text"
                       size="small"
                       danger
@@ -200,6 +201,7 @@ export function WorkflowPromptNodeEditModal({
                 </div>
               ))}
               <Button
+                title="添加消息段"
                 type="dashed"
                 size="small"
                 icon={<PlusOutlined />}

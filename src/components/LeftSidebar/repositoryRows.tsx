@@ -117,6 +117,7 @@ function RepositoryRunCommandRowActions({
     return (
       <DeferredHoverTooltip title="停止运行">
         <button
+          title="停止运行"
           type="button"
           className="app-repository-action app-repository-action--run-stop"
           aria-label="停止运行"
@@ -136,6 +137,7 @@ function RepositoryRunCommandRowActions({
     return (
       <DeferredHoverTooltip title="停止运行">
         <button
+          title="停止运行"
           type="button"
           className="app-repository-action app-repository-action--run-stop"
           aria-label="停止运行"
@@ -154,6 +156,7 @@ function RepositoryRunCommandRowActions({
   return (
     <DeferredHoverTooltip title="启动">
       <button
+        title="启动"
         type="button"
         className="app-repository-action app-repository-action--run-start"
         aria-label="启动"
@@ -194,6 +197,7 @@ export const SidebarScheduledTasksAction = memo(function SidebarScheduledTasksAc
   return (
     <DeferredHoverTooltip title={tooltipTitle}>
       <button
+        title={ariaLabel}
         type="button"
         className={`app-repository-action app-repository-action--task app-repository-action--primary app-repository-action--scheduled-tasks${variant === "project" ? " app-repository-action--project-quick" : ""}`}
         aria-label={ariaLabel}
@@ -232,6 +236,7 @@ export const SidebarRequirementAction = memo(function SidebarRequirementAction({
   return (
     <DeferredHoverTooltip title={tooltip}>
       <button
+        title={`${scopeLabel}（${unsplitCount} 条尚未生成任务）`}
         type="button"
         className={`app-repository-action app-repository-action--task app-repository-action--primary app-repository-action--requirement${variant === "project" ? " app-repository-action--project-quick" : ""}`}
         aria-label={`${scopeLabel}（${unsplitCount} 条尚未生成任务）`}
@@ -267,6 +272,7 @@ export const SidebarExecutableTasksAction = memo(function SidebarExecutableTasks
   return (
     <DeferredHoverTooltip title={`${executableCount} 个可执行任务`}>
       <button
+        title={`可执行任务（${executableCount} 个）`}
         type="button"
         className={`app-repository-action app-repository-action--task app-repository-action--primary app-repository-action--executable-tasks${variant === "project" ? " app-repository-action--project-quick" : ""}`}
         aria-label={`可执行任务（${executableCount} 个）`}
@@ -300,6 +306,7 @@ export const OpenInEditorAction = memo(function OpenInEditorAction({
   return (
     <DeferredHoverTooltip title={label}>
       <button
+        title={label}
         type="button"
         className="app-repository-action app-repository-action--task app-repository-action--primary app-repository-action--editor"
         aria-label={label}
@@ -330,6 +337,7 @@ export const OpenInTerminalAction = memo(function OpenInTerminalAction({
   return (
     <DeferredHoverTooltip title={label}>
       <button
+        title={label}
         type="button"
         className="app-repository-action app-repository-action--task app-repository-action--primary app-repository-action--terminal"
         aria-label={label}
@@ -554,8 +562,9 @@ function RepositoryRowInner({
             />
           ) : null}
           {onNewPaneSession ? (
-            <DeferredHoverTooltip title="新建会话">
+            <DeferredHoverTooltip title="新建会话（⌘N / Ctrl+N，当前选中仓库）">
               <button
+                title="新建会话（⌘N / Ctrl+N，当前选中仓库）"
                 type="button"
                 className="app-repository-header-btn app-repository-new-session-btn"
                 aria-label="新建会话"
@@ -571,6 +580,7 @@ function RepositoryRowInner({
           {onOpenSplitSession ? (
             <DeferredHoverTooltip title="分屏打开会话">
               <button
+                title="分屏打开会话"
                 type="button"
                 className="app-repository-header-btn app-repository-new-session-btn app-repository-split-session-btn"
                 aria-label="分屏打开会话"
@@ -663,6 +673,7 @@ function RepositoryRowInner({
             placement="bottomRight"
           >
             <button
+              title="仓库更多操作"
               type="button"
               className="app-repository-action app-repository-action--more"
               aria-label="仓库更多操作"
@@ -888,6 +899,7 @@ function FloatingRepositoryRowInner({
       >
         {onToggleExpand ? (
           <span
+            title={expanded ? "收起会话列表" : "展开会话列表"}
             className={`app-repository-expand${expanded ? " app-repository-expand--expanded" : ""}`}
             onClick={(e) => {
               e.stopPropagation();
@@ -933,8 +945,9 @@ function FloatingRepositoryRowInner({
             />
           ) : null}
           {onNewPaneSession ? (
-            <DeferredHoverTooltip title="新建会话">
+            <DeferredHoverTooltip title="新建会话（⌘N / Ctrl+N，当前选中仓库）">
               <button
+                title="新建会话（⌘N / Ctrl+N，当前选中仓库）"
                 type="button"
                 className="app-repository-header-btn app-repository-new-session-btn"
                 aria-label="新建会话"
@@ -950,6 +963,7 @@ function FloatingRepositoryRowInner({
           {onOpenSplitSession ? (
             <DeferredHoverTooltip title="分屏打开会话">
               <button
+                title="分屏打开会话"
                 type="button"
                 className="app-repository-header-btn app-repository-new-session-btn app-repository-split-session-btn"
                 aria-label="分屏打开会话"
@@ -1057,6 +1071,7 @@ function FloatingRepositoryRowInner({
             placement="bottomRight"
           >
             <button
+              title="仓库更多操作"
               type="button"
               className="app-repository-action app-repository-action--more"
               aria-label="仓库更多操作"

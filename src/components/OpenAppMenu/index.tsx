@@ -1,5 +1,6 @@
 import { Button, Dropdown } from "antd";
 import { HoverHint } from "../shared/HoverHint";
+import { useRepositoryShortcutHints, withRepositoryShortcutHint } from "../../hooks/useRepositoryShortcutHints";
 import { useEffect, useMemo, useState } from "react";
 import type { OpenAppTarget } from "../../types";
 import { canOpenAppTarget, openWorkspaceWithOpenAppTarget } from "../../services/openWorkspaceWithPreference";
@@ -47,6 +48,7 @@ export function OpenAppMenu({
   onSelectOpenAppId,
 }: Props) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const shortcutHints = useRepositoryShortcutHints();
   const [macMergedTargets, setMacMergedTargets] = useState<readonly OpenAppTarget[] | null>(null);
 
   useEffect(() => {
@@ -130,7 +132,7 @@ export function OpenAppMenu({
 
   return (
     <div className="app-open-app-menu">
-      <HoverHint title={openLabel}>
+      <HoverHint title={withRepositoryShortcutHint(openLabel, shortcutHints.editor)}>
         <Button
           type="text"
           size="small"
@@ -160,6 +162,7 @@ export function OpenAppMenu({
         rootClassName="app-open-app-dropdown"
       >
         <Button
+          title="选择编辑器"
           type="text"
           size="small"
           className="app-open-app-chevron"

@@ -171,6 +171,7 @@ export function OpencodeGoProxyTrafficPanel({ active = true }: Props) {
             刷新
           </Button>
           <Button
+            title="清空"
             type="link"
             size="small"
             danger

@@ -29,7 +29,7 @@ export function HudCompletionToasts({ toasts, queuedCount = 0, onDismiss, onSele
             </span>
             <span className="app-hud-toast__arrow" aria-hidden>↗</span>
           </button>
-          <button type="button" className="app-hud-toast__close" aria-label="关闭通知"
+          <button title="关闭通知" type="button" className="app-hud-toast__close" aria-label="关闭通知"
             onClick={() => onDismiss(toast.id)}>×</button>
         </div>
       ))}

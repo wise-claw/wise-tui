@@ -255,6 +255,7 @@ export function OpencodeSettingsEditor({
         ),
         extra: (
           <Button
+            title={`删除 Provider ${entry.id}`}
             type="text"
             size="small"
             danger
@@ -367,6 +368,7 @@ export function OpencodeSettingsEditor({
                   ))
                 )}
                 <Button
+                  title="添加"
                   type="dashed"
                   size="small"
                   icon={<PlusOutlined />}
@@ -415,6 +417,7 @@ export function OpencodeSettingsEditor({
       {/* 添加 Provider */}
       <div className="app-opencode-settings-editor__add-provider-row">
         <Button
+          title="添加 Provider"
           type="dashed"
           size="small"
           icon={<PlusOutlined />}
@@ -462,6 +465,7 @@ export function OpencodeSettingsEditor({
       {/* 原始 JSON 切换 */}
       <div className="app-opencode-settings-editor__raw-toggle">
         <Button
+          title={showRaw ? "隐藏原始 JSON" : "查看原始 JSON"}
           type="link"
           size="small"
           icon={showRaw ? <EyeInvisibleOutlined /> : <EyeOutlined />}

@@ -69,6 +69,7 @@ export function ProjectNameModals({
             <Typography.Text className="app-create-workspace-form__section-label">根目录</Typography.Text>
             <div className="app-create-workspace-path">
               <Button
+                title="选择"
                 type="default"
                 size="small"
                 className="app-create-workspace-path__pick"

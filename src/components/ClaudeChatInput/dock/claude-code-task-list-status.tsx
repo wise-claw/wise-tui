@@ -166,7 +166,7 @@ export function ClaudeCodeTaskListStatus({
                 |_
               </span>
               {onToggleItem ? (
-                <button type="button" className="app-cc-task-list__row-btn" onClick={() => onToggleItem(row.id)}>
+                <button title={`切换任务完成状态：${row.content}`} type="button" className="app-cc-task-list__row-btn" onClick={() => onToggleItem(row.id)}>
                   <TaskTreeStatusIcon status={row.status} />
                   <span className="app-cc-task-list__row-text" title={row.content}>
                     {row.content}

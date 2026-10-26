@@ -49,10 +49,11 @@ export function KeyShortcutCapture({
 
   const controls = (
     <>
-      <kbd className="app-key-shortcut-capture__kbd">
+      <kbd title={listening ? "按下组合键，Esc 取消录制" : value ? formatChordForDisplay(value) : "尚未设置快捷键"} className="app-key-shortcut-capture__kbd">
         {listening ? "请按键…（Esc 取消）" : value ? formatChordForDisplay(value) : emptyText}
       </kbd>
       <Button
+        title={listening ? "按下新的组合键，Esc 取消" : value ? `更改快捷键（当前：${formatChordForDisplay(value)}）` : "设置快捷键"}
         size="small"
         type={listening ? "primary" : "default"}
         disabled={disabled || listening}
@@ -62,6 +63,7 @@ export function KeyShortcutCapture({
       </Button>
       {listening ? (
         <Button
+          title="取消录制（Esc）"
           size="small"
           type="link"
           disabled={disabled}
@@ -70,7 +72,7 @@ export function KeyShortcutCapture({
           取消
         </Button>
       ) : value ? (
-        <Button size="small" type="link" disabled={disabled} onClick={() => onChange("")}>
+        <Button title="清除快捷键" size="small" type="link" disabled={disabled} onClick={() => onChange("")}>
           清除
         </Button>
       ) : null}

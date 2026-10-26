@@ -128,6 +128,7 @@ export function HttpBodyJsonViewer({
           ) : null}
         </div>
         <Button
+          title={copied ? "已复制" : "复制响应内容"}
           size="small"
           type="text"
           icon={

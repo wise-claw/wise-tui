@@ -58,7 +58,7 @@ export function DefaultConfigTopbarTrigger() {
         </Suspense>
       }
     >
-      <HoverHint title="默认配置（⌥S）" open={open ? false : undefined}>
+      <HoverHint title="默认配置（⌥S / Alt+S）" open={open ? false : undefined}>
         <button
           type="button"
           className={

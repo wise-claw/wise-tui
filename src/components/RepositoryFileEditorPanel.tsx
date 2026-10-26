@@ -300,6 +300,7 @@ export function RepositoryFileEditorPanel({
                       {label}
                     </span>
                     <button
+                      title={`关闭 ${label}（⌘W / Ctrl+W，关闭当前标签）`}
                       type="button"
                       className="app-file-editor-tab-close"
                       aria-label={`关闭 ${label}`}
@@ -332,12 +333,13 @@ export function RepositoryFileEditorPanel({
               type="primary"
               size="small"
               onClick={onSave}
+              title="保存当前文件（⌘S / Ctrl+S）"
               loading={saving}
               disabled={!canSaveActiveTab}
             >
               保存
             </Button>
-            <Button type="text" size="small" onClick={onClosePanel}>
+            <Button title="关闭全部文件标签" type="text" size="small" onClick={onClosePanel}>
               全部关闭
             </Button>
           </div>

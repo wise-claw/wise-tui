@@ -129,6 +129,7 @@ export function SessionQuickActionsCustomizeModal({
               />
               <div className="app-session-quick-customize-modal__sort">
                 <Button
+                  title={`${meta.label} 上移`}
                   type="text"
                   size="small"
                   icon={<ArrowUpOutlined />}
@@ -137,6 +138,7 @@ export function SessionQuickActionsCustomizeModal({
                   onClick={() => moveItem(item.id, "up")}
                 />
                 <Button
+                  title={`${meta.label} 下移`}
                   type="text"
                   size="small"
                   icon={<ArrowDownOutlined />}

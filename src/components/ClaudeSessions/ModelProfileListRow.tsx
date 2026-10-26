@@ -74,6 +74,7 @@ function ModelProfileListRowInner({
             />
           ) : null}
           <Button
+            title={`配置 ${item.name}`}
             type="text"
             size="small"
             icon={<SettingOutlined />}
@@ -84,6 +85,7 @@ function ModelProfileListRowInner({
             }}
           />
           <Button
+            title={`删除 ${item.name}`}
             type="text"
             size="small"
             danger

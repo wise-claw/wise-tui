@@ -135,7 +135,7 @@ export function WorkflowNodeEditModal({
                 <div key={field.key} className="app-workflow-node-edit-form__rich-text-block">
                   <div className="app-workflow-node-edit-form__field-header">
                     <span className="app-workflow-node-edit-form__field-title">成果 {field.name + 1}</span>
-                    <Button type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => remove(field.name)}>删除</Button>
+                    <Button title="删除" type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => remove(field.name)}>删除</Button>
                   </div>
                   <Form.Item className="app-workflow-node-edit-form__outcome-name" name={[field.name, "name"]} rules={[{ max: 120, message: "名称不超过 120 字" }]}>
                     <Input size="small" placeholder="名称，例如：接口契约确认" allowClear />
@@ -149,7 +149,7 @@ export function WorkflowNodeEditModal({
                   </Form.Item>
                 </div>
               ))}
-              <Button type="dashed" size="small" icon={<PlusOutlined />} onClick={() => add({ name: "", requirement: "" })} block>
+              <Button title="添加阶段成果标准" type="dashed" size="small" icon={<PlusOutlined />} onClick={() => add({ name: "", requirement: "" })} block>
                 添加阶段成果标准
               </Button>
             </Space>

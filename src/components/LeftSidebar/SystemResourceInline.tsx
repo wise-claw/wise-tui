@@ -123,6 +123,7 @@ export function SystemResourceInline({
                 }
               >
                 <span
+                  title="查看 Claude Code 进程与会话列表"
                   className="app-left-sidebar-system-inline__count-trigger"
                   role="button"
                   tabIndex={0}

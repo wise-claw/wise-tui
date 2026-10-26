@@ -53,7 +53,7 @@ export function CockpitOnboarding({
           <Paragraph type="secondary">
             将多个仓库组成一个项目级工作区，支持 Mission 拆解 / Wise 规范 / 多 Agent 协作。
           </Paragraph>
-          <Button type="primary" icon={<AppstoreAddOutlined />}>
+          <Button title="新建工作区" type="primary" icon={<AppstoreAddOutlined />}>
             新建工作区
           </Button>
         </Card>
@@ -69,7 +69,7 @@ export function CockpitOnboarding({
           <Paragraph type="secondary">
             登记单个本地仓库，直接进入 Claude Code 对话；适合临时 / 试验性工作。
           </Paragraph>
-          <Button icon={<FolderAddOutlined />}>导入仓库</Button>
+          <Button title="导入仓库" icon={<FolderAddOutlined />}>导入仓库</Button>
         </Card>
       </Space>
 

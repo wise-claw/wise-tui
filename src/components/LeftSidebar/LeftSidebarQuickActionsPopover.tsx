@@ -62,6 +62,7 @@ export function LeftSidebarQuickActionsPopover({
   return (
     <DeferredHoverTooltip title={`快捷操作（${shortcutLabel}）`}>
       <button
+        title={`快捷操作（${shortcutLabel}）`}
         type="button"
         className={`app-repository-header-btn${open ? " app-repository-header-btn--active" : ""}`}
         aria-label={`快捷操作（${shortcutLabel}）`}

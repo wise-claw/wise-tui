@@ -75,6 +75,7 @@ interface SlashPopoverProps {
   deepseekAvailable?: boolean;
   /** @ 空查询打开时默认高亮项（配置中心可改）。 */
   atMentionDefaultTarget?: AtMentionDefaultTarget;
+  shortcutHints?: Readonly<Record<string, string>>;
   /** 在菜单内将执行环境 / 席位设为 @ 默认。 */
   onAtMentionDefaultTargetChange?: (target: AtMentionDefaultTarget) => void | Promise<void>;
   /** 当前会话执行引擎：决定 `/` 补全展示哪套内置命令。 */
@@ -171,6 +172,7 @@ export function SlashPopover({
   qoderAvailable = false,
   deepseekAvailable = false,
   atMentionDefaultTarget = DEFAULT_AT_MENTION_DEFAULT_TARGET,
+  shortcutHints,
   onAtMentionDefaultTargetChange,
   sessionExecutionEngine = "claude",
   zIndex = 1200,
@@ -643,6 +645,8 @@ export function SlashPopover({
         </>
       ) : (
         options.map((opt, i) => {
+          const shortcutTarget = atMentionDefaultTargetFromSlashOption(opt);
+          const shortcut = shortcutTarget ? shortcutHints?.[encodeAtMentionDefaultSelectValue(shortcutTarget)] : undefined;
           const showExecutionEngineTitle =
             opt.type === "execution_engine" &&
             (i === 0 || options[i - 1]?.type !== "execution_engine");
@@ -673,6 +677,7 @@ export function SlashPopover({
                 onMouseEnter={() => setSelectedIndex(i)}
               >
                 <div
+                  title={`${opt.label}${shortcut ? `（${shortcut}）` : ""}；↑ / ↓ 选择，Enter 确认，Esc 关闭`}
                   className={`app-claude-slash-popover-item${
                     i === selectedIndex ? " app-claude-slash-popover-item--active" : ""
                   }${

@@ -62,6 +62,7 @@ function FileTreeNodeComponent({
           title={`${node.path} · ${node.fileCount} 个变更文件`}
         >
           <button
+            title={`${isExpanded ? "收起" : "展开"}目录 ${node.path}，${node.fileCount} 个变更文件`}
             type="button"
             className="git-tree-node__toggle"
             onClick={() => onToggleDir(node.path)}

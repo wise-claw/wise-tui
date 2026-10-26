@@ -340,6 +340,7 @@ export function AgentsExplorerPanel({ repositoryPath, onClose }: AgentsExplorerP
             onChange={(e) => setQuery(e.target.value)}
           />
           <Button
+            title="打开目录"
             size="small"
             icon={<FolderOpenOutlined />}
             disabled={!scan.exists}
@@ -347,7 +348,7 @@ export function AgentsExplorerPanel({ repositoryPath, onClose }: AgentsExplorerP
           >
             打开目录
           </Button>
-          <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>
+          <Button title="刷新" size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>
             刷新
           </Button>
         </Space>

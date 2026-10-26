@@ -55,6 +55,7 @@ export function ExplorerInlineCreateRow({
         <ExplorerTreeFileIcon fileName={value || "untitled"} className="repo-tree-node-icon repo-tree-node-icon--file" />
       )}
       <Input
+        title="输入名称，Enter 创建，Esc 取消"
         ref={inputRef}
         size="small"
         className="repo-tree-inline-input"

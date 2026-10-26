@@ -567,6 +567,7 @@ export function SubagentsPanel({
                 <div className="app-subagents-card-actions">
                   {item.scope !== "plugin" ? (
                     <Button
+                      title="编辑"
                       size="small"
                       type="text"
                       className="app-subagents-action-btn"
@@ -577,6 +578,7 @@ export function SubagentsPanel({
                     </Button>
                   ) : null}
                   <Button
+                    title={item.scope === "project" ? "打开文件" : "打开目录"}
                     size="small"
                     type="text"
                     className="app-subagents-action-btn"
@@ -594,7 +596,7 @@ export function SubagentsPanel({
                       cancelText="取消"
                       onConfirm={() => void handleDelete(item)}
                     >
-                      <Button size="small" type="text" danger className="app-subagents-action-btn" icon={<DeleteOutlined />}>
+                      <Button title="删除" size="small" type="text" danger className="app-subagents-action-btn" icon={<DeleteOutlined />}>
                         删除
                       </Button>
                     </Popconfirm>

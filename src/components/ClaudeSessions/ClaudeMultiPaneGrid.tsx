@@ -1531,6 +1531,7 @@ export const ClaudeMultiPaneGrid = memo(function ClaudeMultiPaneGrid({
         ))}
         {paneCount === 2 && twoPaneLeftWidthPx != null ? (
           <div
+            title="调整双屏分栏宽度"
             className="app-claude-sessions__two-pane-resizer"
             style={{ left: `${twoPaneLeftWidthPx}px` }}
             onPointerDown={handleStartTwoPaneResize}

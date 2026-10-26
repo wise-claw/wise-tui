@@ -189,6 +189,7 @@ export function TelegramChannelBody({ onConfiguredChange }: TelegramChannelBodyP
       </div>
       <Space wrap size={6} className="app-channels-body__actions">
         <Button
+          title="保存配置"
           type="primary"
           size="small"
           icon={<SaveOutlined />}
@@ -199,6 +200,7 @@ export function TelegramChannelBody({ onConfiguredChange }: TelegramChannelBodyP
           保存配置
         </Button>
         <Button
+          title="getMe 测试"
           size="small"
           icon={<ExperimentOutlined />}
           loading={testing}
@@ -208,6 +210,7 @@ export function TelegramChannelBody({ onConfiguredChange }: TelegramChannelBodyP
           getMe 测试
         </Button>
         <Button
+          title="重新加载"
           size="small"
           icon={<ReloadOutlined />}
           onClick={async () => {
@@ -234,6 +237,7 @@ export function TelegramChannelBody({ onConfiguredChange }: TelegramChannelBodyP
           />
         </label>
         <Button
+          title="发送 sendMessage"
           size="small"
           icon={<SendOutlined />}
           loading={sending}

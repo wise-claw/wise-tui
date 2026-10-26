@@ -122,7 +122,7 @@ export function CodexRuntimeTools({ kind, sessionId, repositoryPath, surfaceActi
     <div className="app-codex-tools-runtime">
       <div className="app-codex-tools-toolbar">
         <span>{kind === "mcp" ? "当前会话的 MCP 服务" : "当前目录可用的技能"}</span>
-        <Button size="small" type="text" icon={<ReloadOutlined />} aria-label={`刷新 Codex ${kind === "mcp" ? "MCP" : "技能"}`}
+        <Button title={`刷新 Codex ${kind === "mcp" ? "MCP" : "技能"}`} size="small" type="text" icon={<ReloadOutlined />} aria-label={`刷新 Codex ${kind === "mcp" ? "MCP" : "技能"}`}
           disabled={!sessionId || loading} onClick={() => setRevision((value) => value + 1)}>刷新</Button>
       </div>
       {loading ? <div className="app-codex-tools-empty"><Spin size="small" /></div>
@@ -135,7 +135,7 @@ export function CodexRuntimeTools({ kind, sessionId, repositoryPath, surfaceActi
                     {kind === "mcp" && mcpAuthLabel(item) && <Tag>{mcpAuthLabel(item)}</Tag>}
                     {kind === "skills" && typeof item.enabled === "boolean" && <Tag>{item.enabled ? "已启用" : "未启用"}</Tag>}
                   </div>
-                  {kind === "skills" && typeof item.path === "string" && <span title={item.path}>{item.path}</span>}
+                  {kind === "skills" && typeof item.path === "string" && <span>{item.path}</span>}
                 </li>
               ))}</ul>}
     </div>
@@ -156,7 +156,7 @@ export function CodexToolsPanel({ engine, sessionId, repositoryPath, surfaceActi
         { key: "mcp", label: "MCP", children: <CodexRuntimeTools kind="mcp" sessionId={sessionId} repositoryPath={repositoryPath} surfaceActive={surfaceActive && tab === "mcp"} /> },
         { key: "skills", label: "技能", children: <CodexRuntimeTools kind="skills" sessionId={sessionId} repositoryPath={repositoryPath} surfaceActive={surfaceActive && tab === "skills"} /> },
       ]} />
-      {onOpenAuthorConfig && <div className="app-codex-tools-footer"><Button size="small" type="text" icon={<SettingOutlined />}
+      {onOpenAuthorConfig && <div className="app-codex-tools-footer"><Button title="执行环境管理" size="small" type="text" icon={<SettingOutlined />}
         onClick={() => onOpenAuthorConfig("engine-registry")}>执行环境管理</Button></div>}
     </div>
   );

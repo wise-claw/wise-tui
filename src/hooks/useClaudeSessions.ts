@@ -1,4 +1,5 @@
 import { confirmCodexStreamStall } from "../services/codexStreamStall";
+import { withSessionTurnTiming } from "../utils/sessionTurnTiming";
 import {
   useState,
   useCallback,
@@ -420,7 +421,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     const prev = sessionsRef.current;
     const next = typeof action === "function" ? action(prev) : action;
     if (next === prev) return;
-    const capped = applySessionsMemoryCap(next, {
+    let capped = applySessionsMemoryCap(next, {
       keepSessionIds: buildMemoryKeepSessionIds(next),
       globalMessagesBudget: companionMemoryLimits.globalBudget,
     });
@@ -434,7 +435,18 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     // 状态提交是所有会话状态变化的唯一漏斗，因此也是推进轮次生命周期的唯一观察点：
     // 无需渲染、无需轮询。只在存在活跃轮次时做这次遍历。
     const activeTurnIds = getActiveSessionTurnIdsSnapshot();
-    for (const row of capped) {
+    const timingNow = Date.now();
+    let copiedForTiming = false;
+    for (let index = 0; index < capped.length; index++) {
+      const row = capped[index]!;
+      const timedRow = withSessionTurnTiming(prevById.get(row.id), row, timingNow);
+      if (timedRow !== row) {
+        if (!copiedForTiming) {
+          capped = [...capped];
+          copiedForTiming = true;
+        }
+        capped[index] = timedRow;
+      }
       if (activeTurnIds.has(row.id)) {
         observeSessionTurnStatus(row.id, row.status === "running" || row.status === "connecting");
       }

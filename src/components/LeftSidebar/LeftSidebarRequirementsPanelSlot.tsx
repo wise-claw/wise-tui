@@ -145,6 +145,7 @@ function RequirementsPanelRow({
         {repoMissing ? (
           <DeferredHoverTooltip title={repoLabel}>
             <button
+              title={repoLabel}
               type="button"
               className="app-left-sidebar-requirements-panel__row-repo-missing"
               aria-label={repoLabel}
@@ -176,6 +177,7 @@ function RequirementsPanelRow({
           {verifying ? (
             <DeferredHoverTooltip title="标记为验证完成">
               <button
+                title="验证完成"
                 type="button"
                 className="app-left-sidebar-requirements-panel__action-btn"
                 disabled={executionActive}
@@ -189,6 +191,7 @@ function RequirementsPanelRow({
           {!done ? (
             <DeferredHoverTooltip title="派发到当前执行环境（不占主会话）">
               <button
+                title="派发执行"
                 type="button"
                 className={
                   "app-left-sidebar-requirements-panel__action-btn" +
@@ -224,6 +227,7 @@ function RequirementsPanelRow({
                   }}
                 >
                   <button
+                    title={`打开关联执行会话（共 ${item.executionSessionIds.length} 个）`}
                     type="button"
                     className="app-left-sidebar-requirements-panel__action-btn"
                     aria-label={`打开关联执行会话（共 ${item.executionSessionIds.length} 个）`}
@@ -233,6 +237,7 @@ function RequirementsPanelRow({
                 </Dropdown>
               ) : (
                 <button
+                  title="打开关联执行会话"
                   type="button"
                   className="app-left-sidebar-requirements-panel__action-btn"
                   aria-label="打开关联执行会话"
@@ -245,6 +250,7 @@ function RequirementsPanelRow({
           ) : null}
           <DeferredHoverTooltip title="退回初始态">
             <button
+              title="退回初始态"
               type="button"
               className="app-left-sidebar-requirements-panel__action-btn"
               aria-label="退回初始态"
@@ -637,8 +643,9 @@ function LeftSidebarRequirementsPanelSlotInner({
               />
             </span>
           </DeferredHoverTooltip>
-          <DeferredHoverTooltip title="打开需求管理">
+          <DeferredHoverTooltip title="打开需求管理（⌥R / Alt+R）">
             <button
+              title="打开需求管理（⌥R / Alt+R）"
               type="button"
               className={`app-repository-header-btn${memoPanelOpen ? " app-repository-header-btn--active" : ""}`}
               aria-label="打开需求管理"
@@ -648,8 +655,9 @@ function LeftSidebarRequirementsPanelSlotInner({
               <WorkspaceMemoIcon />
             </button>
           </DeferredHoverTooltip>
-          <DeferredHoverTooltip title="新增需求">
+          <DeferredHoverTooltip title="新增需求（⌘A / Ctrl+A，输入框外）">
             <button
+              title="新增需求（⌘A / Ctrl+A，输入框外）"
               type="button"
               className="app-repository-header-btn"
               aria-label="新增需求"
@@ -696,6 +704,7 @@ function LeftSidebarRequirementsPanelSlotInner({
               }}
             >
               <button
+                title="更多需求管理操作"
                 type="button"
                 className="app-repository-header-btn"
                 aria-label="更多需求管理操作"
@@ -707,6 +716,7 @@ function LeftSidebarRequirementsPanelSlotInner({
           </DeferredHoverTooltip>
           <DeferredHoverTooltip title={sectionCollapsed ? "展开需求列表" : "收起需求列表"}>
             <button
+              title={sectionCollapsed ? "展开需求列表" : "收起需求列表"}
               type="button"
               className="app-repository-header-btn"
               aria-expanded={!sectionCollapsed}

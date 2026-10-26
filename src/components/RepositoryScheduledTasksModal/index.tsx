@@ -515,7 +515,7 @@ export function RepositoryScheduledTasksModal({
           </div>
           <Space size={8}>
             {pauseControl}
-            <Button type="primary" size="small" icon={<PlusOutlined />} onClick={openCreate}>
+            <Button title="新建" type="primary" size="small" icon={<PlusOutlined />} onClick={openCreate}>
               新建
             </Button>
             <HoverHint title="关闭">
@@ -540,7 +540,7 @@ export function RepositoryScheduledTasksModal({
         {hint}
         <Space size={8}>
           {pauseControl}
-          <Button type="primary" size="small" icon={<PlusOutlined />} onClick={openCreate}>
+          <Button title="新建" type="primary" size="small" icon={<PlusOutlined />} onClick={openCreate}>
             新建
           </Button>
         </Space>

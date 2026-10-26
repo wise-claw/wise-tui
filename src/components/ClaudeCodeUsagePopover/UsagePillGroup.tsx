@@ -33,6 +33,7 @@ export function UsagePillGroup<T extends string>({
         const active = option.value === value;
         return (
           <button
+            title={typeof option.label === "string" ? option.label : `${ariaLabel}：${option.value}`}
             key={option.value}
             type="button"
             role="tab"

@@ -99,6 +99,7 @@ export function CodexPermissionModeBadge({ iconOnly = false }: { iconOnly?: bool
             const selected = opt.value === preset;
             return (
               <button
+                title={`${opt.label}：${opt.hint}`}
                 key={opt.value}
                 type="button"
                 role="menuitemradio"

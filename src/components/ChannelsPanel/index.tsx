@@ -185,6 +185,7 @@ export function ChannelsPanel() {
             const showSwitch = channel.key === "dingtalk" || channel.key === "websocket";
             return (
               <button
+                title={`${channel.title}：点击查看通道配置与状态`}
                 key={channel.key}
                 type="button"
                 className={`app-channels-hub__card${isActive ? " app-channels-hub__card--active" : ""}${!meta.configured ? " app-channels-hub__card--unconfigured" : ""}`}
@@ -350,7 +351,7 @@ function DingtalkChannelBody({
           >
             停止
           </Button>
-          <Button size="small" icon={<ReloadOutlined />} onClick={() => void onRefreshStatus()}>
+          <Button title="刷新" size="small" icon={<ReloadOutlined />} onClick={() => void onRefreshStatus()}>
             刷新
           </Button>
         </Space>

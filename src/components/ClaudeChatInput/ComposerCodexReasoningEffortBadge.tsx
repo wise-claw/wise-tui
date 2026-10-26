@@ -73,6 +73,7 @@ export function ComposerCodexReasoningEffortBadge({
             const selected = opt.value === effort;
             return (
               <button
+                title={`${opt.label}：${opt.hint}`}
                 key={opt.value}
                 type="button"
                 role="menuitemradio"

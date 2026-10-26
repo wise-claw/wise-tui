@@ -108,6 +108,7 @@ export function RepositoryAssociateModal({
           </div>
           <div className="app-add-repo-parent-path">
             <Button
+              title="选择"
               type="default"
               size="small"
               icon={<FolderOpenOutlined />}

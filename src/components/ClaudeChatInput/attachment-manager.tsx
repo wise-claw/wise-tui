@@ -244,6 +244,7 @@ export function ImageThumbnails({
         </svg>
       </button>
       <button
+        title="移除图片"
         type="button"
         aria-label="移除图片"
         onPointerDown={(e) => e.stopPropagation()}

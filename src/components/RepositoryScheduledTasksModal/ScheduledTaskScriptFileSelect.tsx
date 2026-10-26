@@ -171,6 +171,7 @@ export function ScheduledTaskScriptFileSelect({
         </span>
         {selectedPath && !isDisabled ? (
           <span
+            title="清除所选文件"
             className="app-script-file-select__clear"
             role="button"
             aria-label="清除所选文件"

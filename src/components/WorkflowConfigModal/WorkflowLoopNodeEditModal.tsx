@@ -114,10 +114,10 @@ export function WorkflowLoopNodeEditModal({ editingNode, form, variableOptions, 
                   <Form.Item name={[field.name, "defaultValue"]} style={{ flex: 1, marginBottom: 0 }}>
                     <Input size="small" placeholder="默认值" />
                   </Form.Item>
-                  <Button type="text" danger icon={<DeleteOutlined />} onClick={() => remove(field.name)} />
+                  <Button title="删除循环变量" type="text" danger icon={<DeleteOutlined />} onClick={() => remove(field.name)} />
                 </Space>
               ))}
-              <Button type="dashed" size="small" icon={<PlusOutlined />} onClick={() => add({ name: "", label: "", defaultValue: "" })}>
+              <Button title="添加循环变量" type="dashed" size="small" icon={<PlusOutlined />} onClick={() => add({ name: "", label: "", defaultValue: "" })}>
                 添加循环变量
               </Button>
             </Space>
@@ -137,7 +137,7 @@ export function WorkflowLoopNodeEditModal({ editingNode, form, variableOptions, 
                 <div key={field.key} className="app-workflow-branch-edit-modal__branch-card">
                   <div className="app-workflow-branch-edit-modal__branch-head">
                     <Typography.Text strong>条件 {index + 1}</Typography.Text>
-                    <Button type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => remove(field.name)}>
+                    <Button title="删除" type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => remove(field.name)}>
                       删除
                     </Button>
                   </div>
@@ -199,6 +199,7 @@ export function WorkflowLoopNodeEditModal({ editingNode, form, variableOptions, 
                 </div>
               ))}
               <Button
+                title="添加终止条件"
                 type="dashed"
                 icon={<PlusOutlined />}
                 onClick={() =>

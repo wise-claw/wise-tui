@@ -205,7 +205,7 @@ export function AssistantHub({
               }
             }}
           />
-          <Button type="primary" size="small" htmlType="submit" icon={<SendOutlined />}>
+          <Button title="发送" type="primary" size="small" htmlType="submit" icon={<SendOutlined />}>
             发送
           </Button>
         </div>

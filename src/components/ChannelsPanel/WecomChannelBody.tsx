@@ -162,6 +162,7 @@ export function WecomChannelBody({ onConfiguredChange }: WecomChannelBodyProps) 
       </div>
       <Space wrap size={6} className="app-channels-body__actions">
         <Button
+          title="保存配置"
           type="primary"
           size="small"
           icon={<SaveOutlined />}
@@ -172,6 +173,7 @@ export function WecomChannelBody({ onConfiguredChange }: WecomChannelBodyProps) 
           保存配置
         </Button>
         <Button
+          title="联通性测试"
           size="small"
           icon={<ExperimentOutlined />}
           loading={testing}
@@ -181,6 +183,7 @@ export function WecomChannelBody({ onConfiguredChange }: WecomChannelBodyProps) 
           联通性测试
         </Button>
         <Button
+          title="重新加载"
           size="small"
           icon={<ReloadOutlined />}
           onClick={async () => {
@@ -206,6 +209,7 @@ export function WecomChannelBody({ onConfiguredChange }: WecomChannelBodyProps) 
           />
         </label>
         <Button
+          title="发送到企业微信"
           size="small"
           icon={<SendOutlined />}
           loading={sending}

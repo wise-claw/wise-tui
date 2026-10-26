@@ -253,6 +253,7 @@ export function WorkspaceQuickActionsCenterPanel() {
                 : `${quickActions.displayItems.length} 项`}
             </span>
             <Button
+              title={managing ? "完成编辑" : "编辑快捷操作"}
               type={managing ? "primary" : "text"}
               size="small"
               icon={<EditOutlined />}
@@ -263,6 +264,7 @@ export function WorkspaceQuickActionsCenterPanel() {
               {managing ? "完成" : "编辑"}
             </Button>
             <Button
+              title="添加快捷操作"
               type="primary"
               size="small"
               icon={<PlusOutlined />}
@@ -301,6 +303,7 @@ export function WorkspaceQuickActionsCenterPanel() {
             description="暂无快捷操作，点击「新增」添加链接或目录"
           >
             <Button
+              title="新增快捷操作"
               type="primary"
               icon={<PlusOutlined />}
               onClick={() => setEditState({ mode: "create" })}
@@ -372,6 +375,7 @@ export function WorkspaceQuickActionsCenterPanel() {
                         </button>
                         <span className="app-workspace-quick-actions-center-panel__card-actions">
                           <Button
+                            title={pinned ? "从顶栏移除" : "固定到顶栏"}
                             type="text"
                             size="small"
                             icon={pinned ? <PushpinFilled /> : <PushpinOutlined />}
@@ -388,6 +392,7 @@ export function WorkspaceQuickActionsCenterPanel() {
                             }}
                           />
                           <Button
+                            title="编辑"
                             type="text"
                             size="small"
                             icon={<EditOutlined />}
@@ -404,6 +409,7 @@ export function WorkspaceQuickActionsCenterPanel() {
                             }}
                           />
                           <Button
+                            title="删除"
                             type="text"
                             size="small"
                             danger

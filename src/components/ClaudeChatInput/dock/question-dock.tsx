@@ -114,6 +114,7 @@ export function QuestionDock({
                 trigger={["hover", "click"]}
               >
                 <button
+                  title="已过期说明"
                   type="button"
                   className="app-claude-dock--question__expired-help"
                   aria-label="已过期说明"

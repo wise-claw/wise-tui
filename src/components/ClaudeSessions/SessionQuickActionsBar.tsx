@@ -82,6 +82,7 @@ const AssistantQuickPill = memo(function AssistantQuickPill({
     <button
       type="button"
       className="app-session-quick-pill"
+      title={pillLabel}
       onPointerDown={click.onPointerDown}
       onClick={click.onClick}
     >
@@ -151,6 +152,7 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
     if (id === "new-session") {
       return (
         <button
+          title={creatingNewSession ? "正在创建会话" : `${meta.pillLabel}（⌘N / Ctrl+N）`}
           key={id}
           type="button"
           className={`app-session-quick-pill app-session-quick-pill--new-session${
@@ -257,6 +259,7 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
               classNames={{ root: "app-session-quick-more-dropdown" }}
             >
               <button
+                title="更多快捷操作"
                 type="button"
                 className="app-session-quick-pill app-session-quick-pill--more"
                 aria-haspopup="menu"

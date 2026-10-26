@@ -181,6 +181,7 @@ export function MainLayoutResizeHandle({ variant, startWidthPx, onWidthChange }:
 
   return (
     <div
+      title={variant === "left" ? "拖动调整左栏宽度" : "拖动调整右栏宽度"}
       ref={handleRef}
       style={{ width: MAIN_LAYOUT_RESIZE_HANDLE_PX }}
       className={

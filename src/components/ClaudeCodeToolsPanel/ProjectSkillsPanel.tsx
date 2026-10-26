@@ -355,6 +355,7 @@ const SkillFileRow = memo(function SkillFileRow({ entry, selectedPath, selectedI
   const active = entry.path === selectedPath && entry.isDir === selectedIsDir;
   return (
     <button
+      title={`${entry.isDir ? "打开目录" : "打开文件"}：${entry.path}`}
       type="button"
       className={`app-repository-skills-file-row${active ? " is-active" : ""}`}
       style={{ paddingLeft: 8 + depth * 10 }}
@@ -1089,6 +1090,7 @@ export function ProjectSkillsPanel({
               </Typography.Text>
               <Space size={4}>
                 <Button
+                  title="刷新技能文件"
                   size="small"
                   type="link"
                   className="app-repository-skills-link-btn"
@@ -1097,6 +1099,7 @@ export function ProjectSkillsPanel({
                   onClick={() => void handleRefreshSkillFiles()}
                 />
                 <Button
+                  title="新建文件"
                   size="small"
                   type="link"
                   className="app-repository-skills-link-btn"
@@ -1142,6 +1145,7 @@ export function ProjectSkillsPanel({
                   目录内文件请在左侧选择；也可在编辑器中增删文件后点「刷新列表」。
                 </Typography.Paragraph>
                 <Button
+                  title="在编辑器中打开此目录"
                   size="small"
                   icon={<FolderOpenOutlined />}
                   onClick={() => editingName && void openSkillRelInEditor(editingName, selectedPath, true)}
@@ -1153,6 +1157,7 @@ export function ProjectSkillsPanel({
               <div className="app-repository-skills-editor-readerr">
                 <Alert type="warning" message={readError} showIcon />
                 <Button
+                  title="在编辑器中打开此文件"
                   size="small"
                   style={{ marginTop: 10 }}
                   icon={<FolderOpenOutlined />}

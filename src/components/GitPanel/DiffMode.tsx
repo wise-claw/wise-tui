@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, memo, type MutableRefObject } from "react";
 import { useDiffModeExpandedDirs } from "./useDiffModeExpandedDirs";
+import { WISE_GIT_SHORTCUT_ACTION, GIT_COMMIT_SHORTCUT_LABEL, GIT_PUSH_SHORTCUT_LABEL, type GitShortcutActionDetail } from "../../constants/gitUiEvents";
 import { HoverHint } from "../shared/HoverHint";
 import { Button, Input, Modal, message, notification, Popconfirm, Space, Typography } from "antd";
 import {
@@ -65,6 +66,7 @@ interface DiffModeProps {
   onDiscardAll: () => void | Promise<void>;
   onCommit: (msg: string) => void;
   onCommitAndPush: (msg: string) => void;
+  onPull?: () => void;
   /** 顶栏推送复用当前输入框草稿；未填写时弹窗手填。 */
   commitDraftHandleRef?: MutableRefObject<GitCommitDraftHandle | null>;
   onOpenFile?: (path: string, options?: GitPanelOpenFileOptions) => void;
@@ -87,6 +89,7 @@ function DiffModeInner({
   onDiscardAll,
   onCommit,
   onCommitAndPush,
+  onPull,
   commitDraftHandleRef,
   onOpenFile,
   onBranchChanged,
@@ -437,12 +440,34 @@ function DiffModeInner({
     status,
   ]);
 
+  useEffect(() => {
+    const handle = (event: Event) => {
+      const request = event as CustomEvent<GitShortcutActionDetail>;
+      if (request.defaultPrevented || request.detail.path !== repositoryPath) return;
+      if (request.detail.action === "pull" && !onPull) return;
+      if (commitSubmitLockRef.current || aiSummaryLoading || pushPreparing || loading.commit || loading.commitAndPush || loading.push || loading.pull) {
+        request.preventDefault();
+        return;
+      }
+      if (request.detail.action === "commit" && !commitMsgRef.current.trim()) return;
+      request.preventDefault();
+      if (request.detail.action === "pull") {
+        if (needsPublishBranch(status)) message.info("当前分支尚未配置上游，请先推送并关联远端分支");
+        else onPull?.();
+      } else if (request.detail.action === "push") void submitCommitAndPush();
+      else submitCommit();
+    };
+    window.addEventListener(WISE_GIT_SHORTCUT_ACTION, handle);
+    return () => window.removeEventListener(WISE_GIT_SHORTCUT_ACTION, handle);
+  }, [aiSummaryLoading, loading.commit, loading.commitAndPush, loading.pull, loading.push, onPull, pushPreparing, repositoryPath, status, submitCommit, submitCommitAndPush]);
+
   return (
-    <div className="git-diff-mode">
+    <div className="git-diff-mode" data-git-repository-path={repositoryPath}>
       {errors.commit && (
         <div className="git-error-banner">
           <Text type="danger" style={{ fontSize: 12 }}>{errors.commit}</Text>
           <Button
+            title="关闭错误提示"
             type="text"
             size="small"
             aria-label="关闭错误提示"
@@ -463,6 +488,7 @@ function DiffModeInner({
               }}
             >
               <TextArea
+                title="提交信息：⌘Enter / Ctrl+Enter 提交；⌘⇧Enter / Ctrl+Shift+Enter 提交并推送"
                 className="git-commit-card__input"
                 variant="borderless"
                 placeholder={
@@ -504,6 +530,7 @@ function DiffModeInner({
                 type="text"
                 size="small"
                 className="git-commit-btn"
+                title={`提交（${GIT_COMMIT_SHORTCUT_LABEL}；提交信息框内 ⌘Enter / Ctrl+Enter）`}
                 disabled={!canCommit || loading.commit}
                 icon={<CheckOutlined />}
                 onPointerDown={(event) => {
@@ -522,8 +549,8 @@ function DiffModeInner({
                   className="git-push-btn"
                   title={
                     needsPublish && !hasChanges && ahead <= 0
-                      ? "将本地分支同步（发布）到远端"
-                      : "AI 生成提交信息并提交、拉取、推送；失败时可手填（可开启推送前审查）"
+                      ? `将本地分支同步（发布）到远端（${GIT_PUSH_SHORTCUT_LABEL}）`
+                      : `AI 生成提交信息并提交、拉取、推送；失败时可手填（${GIT_PUSH_SHORTCUT_LABEL}）`
                   }
                   disabled={!canPush}
                   icon={<CloudUploadOutlined />}
@@ -576,6 +603,7 @@ function DiffModeInner({
               {hasChanges ? (
                 <span className="git-view-toggle">
                   <Button
+                    title="树状视图"
                     type={unstagedViewMode === "tree" ? "primary" : "text"}
                     size="small"
                     icon={<ApartmentOutlined />}
@@ -584,6 +612,7 @@ function DiffModeInner({
                     aria-label="树状视图"
                   />
                   <Button
+                    title="列表视图"
                     type={unstagedViewMode === "list" ? "primary" : "text"}
                     size="small"
                     icon={<UnorderedListOutlined />}
@@ -630,6 +659,7 @@ function DiffModeInner({
         <div className={`git-section git-section--staged${stagedCollapsed ? " git-section--collapsed" : ""}`}>
           <div className="git-section-header">
             <button
+              title={stagedCollapsed ? "展开已暂存" : "收起已暂存"}
               type="button"
               className="git-section-header__title"
               onClick={() => setStagedCollapsed((prev) => !prev)}

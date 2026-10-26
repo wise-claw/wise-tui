@@ -413,6 +413,7 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
           <span className="app-llm-proxy-panel__title">LLM 代理</span>
           <div className="app-llm-proxy-panel__toolbar-actions">
             <Button
+              title="导出"
               size="small"
               type="text"
               icon={<ExportOutlined />}
@@ -423,6 +424,7 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
               导出
             </Button>
             <Button
+              title="清空"
               size="small"
               type="text"
               danger

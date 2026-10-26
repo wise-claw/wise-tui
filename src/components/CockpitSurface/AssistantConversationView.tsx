@@ -282,7 +282,7 @@ function ArtifactAssistantWorkspace({
         ) : (
           <Typography.Text type="secondary">未设置格式偏好。</Typography.Text>
         )}
-        <Button icon={<SettingOutlined />} onClick={onOpenSettings}>
+        <Button title="配置格式、Skills 和 MCP" icon={<SettingOutlined />} onClick={onOpenSettings}>
           配置格式、Skills 和 MCP
         </Button>
       </section>
@@ -297,7 +297,7 @@ function ArtifactAssistantWorkspace({
             </Typography.Text>
           </div>
           <div className="assistant-artifact-workspace__brief-actions">
-            <Button icon={<CopyFeedbackIcon copied={copied} />} onClick={() => void copy(executionBrief)}>
+            <Button title={copied ? "已复制" : "复制执行摘要"} icon={<CopyFeedbackIcon copied={copied} />} onClick={() => void copy(executionBrief)}>
               {copied ? "已复制" : "复制 Brief"}
             </Button>
             <Button type="primary" onClick={handleRunBrief}>

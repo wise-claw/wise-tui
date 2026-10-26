@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import { createClaudeStreamRuntime } from "./claudeStreamRuntime";
 import { ONESHOT_DEFERRED_COMPLETE_FORCE_MS } from "../hooks/useClaudeSessions.transcript";
 import type { ClaudeSession } from "../types";
+import { getEngineMetrics, resetEngineMetricsForTests } from "../stores/executionEngineMetricsStore";
 
 const previousWindow = globalThis.window;
 const previousDocument = globalThis.document;
@@ -42,6 +43,22 @@ function harness() {
 }
 
 describe("stream completion lifecycle", () => {
+  test("流式模型请求完成即更新速度，即使问答仍在执行且窗口在后台", () => {
+    resetEngineMetricsForTests();
+    setSystemTime(2001);
+    Object.defineProperty(dom.document, "visibilityState", { configurable: true, value: "hidden" });
+    const { deps, runtime } = harness();
+    try {
+      runtime.handleOutputForSendTab("tab", { type: "stream_event", event: { type: "message_start", message: { id: "request" } } });
+      runtime.handleOutputForSendTab("tab", { type: "stream_event", event: { type: "message_delta", usage: { output_tokens: 100 } } });
+      expect(deps.sessionsRef.current[0]!.status).toBe("running");
+      expect(getEngineMetrics().claude).toEqual({ outputTokens: 100, elapsedMs: 2000, samples: 1, updatedAt: 2001 });
+    } finally {
+      runtime.dispose();
+      resetEngineMetricsForTests();
+      Object.defineProperty(dom.document, "visibilityState", { configurable: true, value: "visible" });
+    }
+  });
   test("30 路交错流式一帧提交，完成前刷新不丢其它会话内容", () => {
     Object.defineProperty(dom.document, "visibilityState", { configurable: true, value: "visible" });
     const originalRaf = window.requestAnimationFrame;

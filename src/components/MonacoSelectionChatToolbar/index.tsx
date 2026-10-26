@@ -190,6 +190,7 @@ function MonacoSelectionChatToolbarInner({
 
   return createPortal(
     <div
+      title="选区操作"
       className="monaco-selection-chat-toolbar"
       style={{ top: snapshot.top, left: snapshot.left }}
       role="toolbar"

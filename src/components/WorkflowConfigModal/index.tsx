@@ -351,6 +351,7 @@ export function WorkflowConfigModal({
           className="app-workflow-config-library-filter"
         />
         <Button
+          title="新建工作流"
           size="small"
           type="primary"
           icon={<PlusOutlined />}
@@ -367,7 +368,7 @@ export function WorkflowConfigModal({
       {templates.length === 0 ? (
         <div className="app-workflow-config-library-empty">
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无工作流，创建后可编排阶段与角色委派">
-            <Button type="primary" size="small" icon={<PlusOutlined />} onClick={openNewProtocolEditor}>
+            <Button title="新建工作流" type="primary" size="small" icon={<PlusOutlined />} onClick={openNewProtocolEditor}>
               新建工作流
             </Button>
           </Empty>

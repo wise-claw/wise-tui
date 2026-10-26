@@ -692,6 +692,7 @@ function GitRepoSectionInner({
     >
       <div className="git-repo-section__header">
         <button
+          title={`${entry.name} ${formatBranchLabel(status, headerSnapshot)}`}
           type="button"
           className="git-repo-section__toggle"
           aria-expanded={expanded}
@@ -771,6 +772,7 @@ function GitRepoSectionInner({
                 onDiscardAll={handleDiscardAll}
                 onCommit={handleCommit}
                 onCommitAndPush={handleCommitAndPush}
+                onPull={handlePull}
                 commitDraftHandleRef={commitDraftHandleRef}
                 onOpenFile={handleOpenRepoFile}
                 onBranchChanged={() => void loadStatus({ silent: true })}

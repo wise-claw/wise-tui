@@ -302,6 +302,7 @@ function ProjectRepositoryListInner({
           {onAddFloatingRepositoryClick ? (
             <DeferredHoverTooltip title="添加仓库">
               <button
+                title="添加仓库"
                 className="app-repository-header-btn"
                 aria-label="添加仓库"
                 onClick={onAddFloatingRepositoryClick}
@@ -315,6 +316,7 @@ function ProjectRepositoryListInner({
               title={sectionCollapsed ? "展开工作区列表" : "收起工作区列表"}
             >
               <button
+                title={sectionCollapsed ? "展开工作区列表" : "收起工作区列表"}
                 type="button"
                 className="app-repository-header-btn"
                 aria-expanded={!sectionCollapsed}

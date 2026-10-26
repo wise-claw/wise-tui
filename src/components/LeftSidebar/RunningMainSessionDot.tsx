@@ -36,6 +36,7 @@ export function RunningMainSessionDot({
         {dot}
         <DeferredHoverTooltip title={stopTitle}>
           <button
+            title={stopTitle}
             type="button"
             className="app-repository-main-session-running-stop"
             aria-label={stopTitle}

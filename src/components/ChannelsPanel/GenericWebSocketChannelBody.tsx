@@ -255,6 +255,7 @@ export function GenericWebSocketChannelBody({
         ) : null}
         <Space wrap className="app-channels-panel__ops-actions">
           <Button
+            title="启动"
             type="primary"
             size="small"
             icon={<PoweroffOutlined />}
@@ -265,6 +266,7 @@ export function GenericWebSocketChannelBody({
             启动
           </Button>
           <Button
+            title="停止"
             size="small"
             icon={<StopOutlined />}
             loading={busy}
@@ -274,6 +276,7 @@ export function GenericWebSocketChannelBody({
             停止
           </Button>
           <Button
+            title="刷新"
             size="small"
             icon={<ReloadOutlined />}
             onClick={async () => {
@@ -324,6 +327,7 @@ export function GenericWebSocketChannelBody({
       </div>
       <Space wrap size={6} className="app-channels-body__actions">
         <Button
+          title="保存配置"
           type="primary"
           size="small"
           icon={<SaveOutlined />}
@@ -345,6 +349,7 @@ export function GenericWebSocketChannelBody({
           />
         </label>
         <Button
+          title="发送一帧"
           size="small"
           icon={<SendOutlined />}
           disabled={!status.running}

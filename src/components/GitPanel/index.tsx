@@ -607,6 +607,7 @@ function GitSingleRepoPanel({
               onDiscardAll={handleDiscardAll}
               onCommit={handleCommit}
               onCommitAndPush={handleCommitAndPush}
+              onPull={handlePull}
               commitDraftHandleRef={commitDraftHandleRef}
               onOpenFile={handleOpenRepoFile}
               onBranchChanged={() => void loadStatus({ silent: true })}

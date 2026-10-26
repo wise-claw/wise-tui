@@ -8,6 +8,7 @@ import { useWiseHudModeActive } from "../../stores/wiseHudModeStore";
 import { message, Popover, Segmented, Spin } from "antd";
 import { lazy, Suspense, memo, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { useWiseTopbarChromeVisibility } from "../../hooks/useWiseTopbarChromeVisibility";
+import { useRepositoryShortcutHints, withRepositoryShortcutHint } from "../../hooks/useRepositoryShortcutHints";
 import { useSessionAuxReuseInCenterTabs } from "../../hooks/useSessionAuxReuseInCenterTabs";
 import { RemoteEntryTopbarStrip } from "../RemoteEntryTopbarStrip";
 import { WorkspaceQuickActionsTopbarStrip } from "../WorkspaceQuickActionsTopbarStrip";
@@ -277,6 +278,7 @@ export const Topbar = memo(function Topbar({
   centerSwitcherOptions = [],
 }: TopbarProps) {
   const topbarChrome = useWiseTopbarChromeVisibility();
+  const shortcutHints = useRepositoryShortcutHints();
   const hudActive = useWiseHudModeActive();
   const reuseInCenterTabs = useSessionAuxReuseInCenterTabs();
   const showCenterSwitcher =
@@ -493,11 +495,11 @@ export const Topbar = memo(function Topbar({
               title={
                 !topbarOpenPath
                   ? "当前会话未绑定仓库路径，无法打开外部终端"
-                  : repositoryRunCommand.terminalRunCommand.trim()
+                : withRepositoryShortcutHint(repositoryRunCommand.terminalRunCommand.trim()
                     ? `在外部终端打开并执行：${repositoryRunCommand.terminalRunCommand
                         .trim()
                         .slice(0, 40)}${repositoryRunCommand.terminalRunCommand.trim().length > 40 ? "…" : ""}（右键配置）`
-                    : "在外部终端打开（右键配置运行指令）"
+                    : "在外部终端打开（右键配置运行指令）", shortcutHints.terminal)
               }
               open={externalTerminalPopoverOpen ? false : undefined}
             >
@@ -547,7 +549,7 @@ export const Topbar = memo(function Topbar({
         {onSearch && (
           <TopbarBtn
             icon={<IconSearch />}
-            label="搜索：⌘F 文件名 · ⌘⇧F/⌘J 文件内容 · ⌘K 切换"
+            label="搜索：Ctrl+F 文件名，Ctrl+Shift+F 文件内容"
             onClick={onSearch}
           />
         )}

@@ -237,6 +237,7 @@ export function ClaudeCodeToolsPanel({
     tab === "subagents" ? (
       <Space size={4}>
         <Button
+          title="新建"
           type="text"
           size="small"
           className="app-tab-extra-mcp-btn"
@@ -246,6 +247,7 @@ export function ClaudeCodeToolsPanel({
           新建
         </Button>
         <Button
+          title="刷新"
           type="text"
           size="small"
           className="app-tab-extra-mcp-btn"
@@ -255,6 +257,7 @@ export function ClaudeCodeToolsPanel({
           刷新
         </Button>
         <Button
+          title="打开目录"
           type="text"
           size="small"
           className="app-tab-extra-mcp-btn"
@@ -267,6 +270,7 @@ export function ClaudeCodeToolsPanel({
     ) : tab === "mcp" ? (
       <Space size={4}>
         <Button
+          title="刷新"
           type="text"
           size="small"
           className="app-tab-extra-mcp-btn"
@@ -276,6 +280,7 @@ export function ClaudeCodeToolsPanel({
           刷新
         </Button>
         <Button
+          title="添加"
           type="text"
           size="small"
           className="app-tab-extra-mcp-btn"
@@ -288,6 +293,7 @@ export function ClaudeCodeToolsPanel({
     ) : tab === "skill" ? (
       <Space size={4}>
         <Button
+          title="新建"
           type="text"
           size="small"
           className="app-tab-extra-mcp-btn"
@@ -297,6 +303,7 @@ export function ClaudeCodeToolsPanel({
           新建
         </Button>
         <Button
+          title="刷新"
           type="text"
           size="small"
           className="app-tab-extra-mcp-btn"
@@ -306,6 +313,7 @@ export function ClaudeCodeToolsPanel({
           刷新
         </Button>
         <Button
+          title="打开目录"
           type="text"
           size="small"
           className="app-tab-extra-mcp-btn"
@@ -318,6 +326,7 @@ export function ClaudeCodeToolsPanel({
     ) : tab === "hooks" ? (
       <Space size={4}>
         <Button
+          title="刷新"
           type="text"
           size="small"
           className="app-tab-extra-mcp-btn"
@@ -327,6 +336,7 @@ export function ClaudeCodeToolsPanel({
           刷新
         </Button>
         <Button
+          title="新增"
           type="text"
           size="small"
           className="app-tab-extra-mcp-btn"
@@ -336,6 +346,7 @@ export function ClaudeCodeToolsPanel({
           新增
         </Button>
         <Button
+          title="Hooks 流程"
           type="text"
           size="small"
           className="app-tab-extra-mcp-btn"
@@ -350,6 +361,7 @@ export function ClaudeCodeToolsPanel({
     ) : tab === "memory" ? (
       <Space size={4}>
         <Button
+          title="刷新"
           type="text"
           size="small"
           className="app-tab-extra-mcp-btn"
@@ -359,6 +371,7 @@ export function ClaudeCodeToolsPanel({
           刷新
         </Button>
         <Button
+          title="Rules"
           type="text"
           size="small"
           className="app-tab-extra-mcp-btn"
@@ -368,6 +381,7 @@ export function ClaudeCodeToolsPanel({
           Rules
         </Button>
         <Button
+          title="记忆"
           type="text"
           size="small"
           className="app-tab-extra-mcp-btn"
@@ -380,6 +394,7 @@ export function ClaudeCodeToolsPanel({
     ) : tab === "plugins" ? (
       <Space size={4}>
         <Button
+          title="刷新"
           type="text"
           size="small"
           className="app-tab-extra-mcp-btn"
@@ -390,6 +405,7 @@ export function ClaudeCodeToolsPanel({
           刷新
         </Button>
         <Button
+          title="添加"
           type="text"
           size="small"
           className="app-tab-extra-mcp-btn"
