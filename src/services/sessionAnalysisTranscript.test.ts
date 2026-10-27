@@ -20,3 +20,12 @@ test('trace window includes early messages after sidebar activity bumps createdA
   expect(sessionAnalysisTraceSinceMs({ ...session('codex-rpc'), createdAt: 900000, messages: [{ id: 1, role: 'user', content: 'first', parts: [], timestamp: 100000 }] })).toBe(40000);
   expect(sessionAnalysisTraceSinceMs(null)).toBeUndefined();
 });
+
+test('native sessions use their original transcript ID instead of the Wise tab ID', () => {
+  expect(sessionAnalysisTranscriptTarget({ ...session('codex-rpc', 'native-thread'), nativeCliSource: 'codex' })).toEqual({ source: 'native_codex', key: 'native-thread', repositoryPath: '/repo', wiseTabSessionId: 'wise-tab' });
+});
+
+test('bound Codex RPC threads also load raw native rollout evidence', () => {
+  const id = '019fba5c-1234-1234-1234-123456789012';
+  expect(sessionAnalysisTranscriptTarget(session('codex-rpc', id))).toEqual({ source: 'codex_rpc', key: 'wise-tab', repositoryPath: '/repo', codexThreadId: id });
+});

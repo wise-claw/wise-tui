@@ -1,3 +1,6 @@
+import { TraceContent } from "./TraceContent";
+import { SessionTraceExplorer } from "./SessionTraceExplorer";
+import { MODEL_INPUT_SCOPE_LABELS, modelInputSections } from "../../utils/sessionModelInputs";
 import { sessionAnalysisTraceSinceMs } from "../../services/sessionAnalysisTranscript";
 import {
   Alert,
@@ -5,6 +8,7 @@ import {
   Collapse,
   Drawer,
   Empty,
+  Input,
   Modal,
   Dropdown,
   Segmented,
@@ -80,10 +84,14 @@ const { Text } = Typography;
 
 
 const LAYER_LABELS: Record<SessionLinkRecord["layer"], string> = {
-  input: "输入",
+  input: "用户输入",
+  model_input: "模型输入",
   protocol: "协议",
   tool: "工具",
   hook: "Hook",
+  skill: "Skill",
+  mcp: "MCP",
+  subagent: "子代理",
   http: "HTTP",
   fcc_upstream: "FCC 上游",
 };
@@ -123,9 +131,10 @@ interface RecordItemProps {
   record: SessionLinkRecord;
 }
 
-function RecordItem({ record }: RecordItemProps) {
-  const [expanded, setExpanded] = useState(false);
+export function SessionLinkRecordItem({ record }: RecordItemProps) {
+  const [expanded, setExpanded] = useState(record.layer === "model_input");
   const [copied, setCopied] = useState(false);
+  const [detailMode, setDetailMode] = useState<"content" | "payload" | "raw">("content");
   const copyResetTimerRef = useRef<number | null>(null);
 
   useEffect(
@@ -137,7 +146,10 @@ function RecordItem({ record }: RecordItemProps) {
     [],
   );
 
-  const detailText = record.detail?.trim() ?? "";
+  const detailText = detailMode === "raw" ? record.rawJsonlLine ?? ""
+    : detailMode === "payload" ? JSON.stringify(record.payload ?? record, null, 2)
+    : record.detail ?? (record.payload != null ? JSON.stringify(record.payload, null, 2) : "");
+  const hasDetails = Boolean(record.detail || record.payload || record.rawJsonlLine);
 
   const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -172,8 +184,9 @@ function RecordItem({ record }: RecordItemProps) {
           </span>
           <span className="app-session-data-link__layer-dot" />
           <span className="app-session-data-link__layer-text">
-            {LAYER_LABELS[record.layer]}
+            {record.kind === "assistant_text" ? "模型输出" : record.kind === "thinking" ? "推理摘要" : record.kind === "system" ? "系统上下文" : record.kind === "tool_result" ? "工具结果" : LAYER_LABELS[record.layer]}
           </span>
+          {record.inputScope ? <span className="app-session-data-link__source-badge">{MODEL_INPUT_SCOPE_LABELS[record.inputScope]}{record.inputTruncated ? " · 已截断" : ""}</span> : null}
           {record.layer === "http" ? (
             <span className={`app-session-data-link__badge app-session-data-link__badge--${record.observed ? "observed" : "inferred"}`}>
               {record.observed ? "已观测" : "推断"}
@@ -185,7 +198,7 @@ function RecordItem({ record }: RecordItemProps) {
             </span>
           ) : null}
 
-          {detailText ? (
+          {hasDetails ? (
             <span
               className={`app-session-data-link__detail-toggle ${expanded ? "expanded" : ""}`}
               onClick={() => setExpanded(!expanded)}
@@ -200,7 +213,13 @@ function RecordItem({ record }: RecordItemProps) {
           {record.summary}
         </div>
 
-        {detailText && expanded ? (
+        {expanded ? <div className="app-session-data-link__record-metadata">
+          {new Date(record.timestampMs).toISOString()}{record.timestampEstimated ? "（日志无时间戳，沿用邻近记录）" : ""} · {record.kind}
+          {record.toolUseId ? ` · 调用 ID：${record.toolUseId}` : ""}
+          {record.status ? ` · 状态：${record.status}` : ""}
+          {record.refs?.jsonlLineNo ? ` · 日志第 ${record.refs.jsonlLineNo} 行` : ""}
+        </div> : null}
+        {hasDetails && expanded ? (
           <div className="app-session-data-link__console">
             <div className="app-session-data-link__console-header">
               <div className="app-session-data-link__console-dots">
@@ -208,6 +227,11 @@ function RecordItem({ record }: RecordItemProps) {
                 <span className="dot dot-yellow" />
                 <span className="dot dot-green" />
               </div>
+              <Segmented size="small" value={detailMode} onChange={value => setDetailMode(value as typeof detailMode)} options={[
+                { label: "内容", value: "content" },
+                { label: "结构化载荷", value: "payload" },
+                ...(record.rawJsonlLine ? [{ label: "原始 JSONL", value: "raw" }] : []),
+              ]} />
               <span className="app-session-data-link__console-title">
                 {record.layer === "http" || record.kind === "api_request" ? "HTTP TRACE" : "PAYLOAD"}
               </span>
@@ -219,14 +243,39 @@ function RecordItem({ record }: RecordItemProps) {
                 <span className="copy-label">{copied ? "已复制" : "复制"}</span>
               </span>
             </div>
-            <pre className="app-session-data-link__console-body">
-              {formatRecordDetail(detailText, record)}
-            </pre>
+            {detailMode === "content" && record.layer === "model_input" ? <div className="app-session-data-link__model-input">
+              {record.inputScope !== "model_request" ? <div className="app-session-data-link__input-notice">
+                {record.inputScope === "agent_request" ? "这是客户端发给 Agent 的输入，Agent 还可能追加系统指令、历史和工具定义。" : "这是已记录的可见上下文，未捕获完整模型请求。"}
+              </div> : record.inputTruncated ? <div className="app-session-data-link__input-notice">此请求正文已被采集端截断，仅展示实际保留部分。</div> : null}
+              {modelInputSections(record).map(section => <section key={section.key}>
+                <div className="app-session-data-link__input-section-title">{section.label}</div>
+                <TraceContent value={section.text} mode={section.key === "instructions" || section.key === "messages" ? "markdown" : "auto"} />
+              </section>)}
+            </div> : detailMode === "raw" ? <pre className="app-session-data-link__console-body">{detailText}</pre> : <TraceContent value={detailMode === "payload" ? record.payload ?? record : formatRecordDetail(detailText, record)} mode={detailMode === "content" && ["assistant_text", "thinking", "system", "user_input"].includes(record.kind) ? "markdown" : "auto"} />}
           </div>
         ) : null}
       </div>
     </li>
   );
+}
+
+function RawTraceRecordList({ records }: { records: readonly SessionLinkRecord[] }) {
+  const [limit, setLimit] = useState(50);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const hasMore = limit < records.length;
+  useEffect(() => { setLimit(50); }, [records[0]?.id]);
+  useEffect(() => {
+    if (!hasMore || !sentinelRef.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setLimit(value => value + 50);
+    }, { root: sentinelRef.current.closest(".app-session-data-link__body"), rootMargin: "200px" });
+    observer.observe(sentinelRef.current);
+    return () => observer.disconnect();
+  }, [hasMore, limit, records.length]);
+  return <>
+    <ul className="app-session-data-link__record-list">{records.slice(0, limit).map(record => <SessionLinkRecordItem key={record.id} record={record} />)}</ul>
+    {hasMore ? <div className="trace-load-more" ref={sentinelRef}><button type="button" onClick={() => setLimit(value => value + 50)}>继续加载 {Math.min(50, records.length - limit)} 条原始记录</button><small>已显示 {Math.min(limit, records.length)} / {records.length} 条 · 滚动自动加载</small></div> : null}
+  </>;
 }
 
 interface Props {
@@ -245,7 +294,8 @@ export function SessionDataLinkDrawer({
   initialViewMode = "list",
   onRequestAiAnalysis,
 }: Props) {
-  const [viewMode, setViewMode] = useState<"list" | "diagram" | "insights">("list");
+  const [viewMode, setViewMode] = useState<"list" | "model_input" | "raw" | "diagram" | "insights">("list");
+  const [searchText, setSearchText] = useState("");
   const [filterPreset, setFilterPreset] = useState<SessionLinkFilterPreset>("all");
   const [headerCopied, setHeaderCopied] = useState(false);
   const headerCopyResetTimerRef = useRef<number | null>(null);
@@ -289,6 +339,7 @@ export function SessionDataLinkDrawer({
     setActiveTurnKeys(null);
     setTurnRange(null);
     setTurnDiagramTurn(null);
+    setSearchText("");
     setFilterPreset("all");
   }, [session?.id]);
 
@@ -309,11 +360,11 @@ export function SessionDataLinkDrawer({
 
   const llmProxyRecords = useMemo(
     () =>
-      filterLlmProxyRecordsForDisplay(proxySnap.records, {
+      filterLlmProxyRecordsForDisplay(proxySnap.records.filter(record => traceSinceMs == null || record.timestampMs >= traceSinceMs), {
         hideStreamJsonWhenProxyActive:
           proxySnap.status?.listening === true && proxySnap.status?.running === true,
       }),
-    [proxySnap.records, proxySnap.status?.listening, proxySnap.status?.running],
+    [proxySnap.records, proxySnap.status?.listening, proxySnap.status?.running, traceSinceMs],
   );
 
   const linkPipeline = useMemo(
@@ -350,8 +401,12 @@ export function SessionDataLinkDrawer({
   );
 
   const filteredRecords = useMemo(
-    () => filterSessionLinkRecords(linkRecords, filterPreset),
-    [linkRecords, filterPreset],
+    () => {
+      const records = filterSessionLinkRecords(linkRecords, viewMode === "model_input" ? "model_input" : filterPreset);
+      const query = searchText.trim().toLowerCase();
+      return query ? records.filter(record => [record.summary, record.detail, record.toolName, record.toolUseId, record.rawJsonlLine].some(value => value?.toLowerCase().includes(query))) : records;
+    },
+    [linkRecords, filterPreset, searchText, viewMode],
   );
 
   // ── 轮次区间过滤（仅作用于 diagram / insights 视图） ──────────────────────────
@@ -480,8 +535,8 @@ export function SessionDataLinkDrawer({
   );
 
   const exportBundle = useMemo(
-    () => buildExportBundle(filteredRecords),
-    [buildExportBundle, filteredRecords],
+    () => buildExportBundle(linkRecords),
+    [buildExportBundle, linkRecords],
   );
 
   const resolveLinkMetaBundle = useCallback(() => {
@@ -567,7 +622,7 @@ export function SessionDataLinkDrawer({
 
   const exportMenuItems = useMemo(
     () => [
-      { key: "full", label: "完整导出（含 detail）", onClick: () => void runExport(false) },
+      { key: "full", label: "完整导出（全部链路与源快照）", onClick: () => void runExport(false) },
       { key: "meta", label: "仅元数据（无 detail）", onClick: () => void runExport(true) },
     ],
     [runExport],
@@ -611,13 +666,7 @@ export function SessionDataLinkDrawer({
               时序图
             </Button>
           ),
-          children: (
-            <ul className="app-session-data-link__record-list">
-              {recs.map((r) => (
-                <RecordItem key={r.id} record={r} />
-              ))}
-            </ul>
-          ),
+          children: <RawTraceRecordList records={recs} />,
         };
       });
   }, [filteredRecords, turnMetrics, openTurnDiagram]);
@@ -668,7 +717,7 @@ export function SessionDataLinkDrawer({
         )
       }
       placement="right"
-      size={880}
+      size="min(1560px, calc(100vw - 32px))"
       destroyOnHidden
       open={open}
       onClose={onClose}
@@ -711,14 +760,16 @@ export function SessionDataLinkDrawer({
                 <Segmented
                   size="small"
                   value={viewMode}
-                  onChange={(v) => setViewMode(v as "list" | "diagram" | "insights")}
+                  onChange={(v) => setViewMode(v as "list" | "model_input" | "raw" | "diagram" | "insights")}
                   options={[
-                    { label: "链路列表", value: "list" },
+                    { label: "执行链路", value: "list" },
+                    { label: "模型输入", value: "model_input" },
+                    { label: "原始记录", value: "raw" },
                     { label: "序列图", value: "diagram" },
                     { label: "洞察", value: "insights" },
                   ]}
                 />
-                {viewMode === "list" ? (
+                {viewMode === "list" || viewMode === "raw" ? (
                   <Select
                     size="small"
                     className="app-session-data-link__filter"
@@ -727,7 +778,7 @@ export function SessionDataLinkDrawer({
                     options={SESSION_LINK_FILTER_OPTIONS}
                     aria-label="链路过滤"
                   />
-                ) : (
+                ) : viewMode === "model_input" ? null : (
                   <TurnRangeFilter
                     turnMetrics={turnMetrics}
                     value={turnRange}
@@ -736,7 +787,8 @@ export function SessionDataLinkDrawer({
                 )}
               </div>
 
-              <div className="app-session-data-link__stats-bar">
+              {viewMode === "list" || viewMode === "model_input" || viewMode === "raw" ? <Input.Search size="small" allowClear placeholder="搜索内容、Skill、MCP、调用 ID 或原始载荷" aria-label="搜索链路" value={searchText} onChange={e => setSearchText(e.target.value)} style={{ flex: "1 1 240px", maxWidth: 420, minWidth: 200, marginLeft: "auto" }} /> : null}
+              <div className="app-session-data-link__stats-bar" style={viewMode === "list" || viewMode === "model_input" ? { display: "none" } : undefined}>
               <div className="app-session-data-link__stat-item">
                 <ClockCircleOutlined className="stat-icon stat-icon--turns" />
                 <span className="stat-label">轮次</span>
@@ -802,6 +854,14 @@ export function SessionDataLinkDrawer({
               </div>
             </div>
 
+            <div className="app-session-data-link__coverage" hidden={viewMode === "list" || viewMode === "model_input"}>
+              已采集 {linkRecords.length} 条记录 · Skill {linkRecords.filter(r => r.layer === "skill").length} · MCP {linkRecords.filter(r => r.layer === "mcp").length} · 模型输入 {linkRecords.filter(r => r.layer === "model_input").length} · 模型输出 {linkRecords.filter(r => r.kind === "assistant_text").length}
+              <br />
+              {jsonlLoading ? "正在读取会话原始日志…" : jsonlLines?.length ? "已读取可用的完整日志文件；详情包含完整载荷及原始 JSONL。" : "当前仅有内存记录，尚无磁盘日志。"}
+              {linkRecords.some(r => r.summary.includes("wise_trace_gap")) ? " 原始协议采集存在缺口，请展开错误记录查看原因。" : ""}
+              {stats.httpObserved === 0 ? " 尚未采集到模型 HTTP 请求正文；推断节点不能还原模型的完整输入。" : " HTTP 正文以代理实际保留的内容为准，预览可能截断。"}
+            </div>
+
             {showOpencodeHint ? (
               <Alert
                 className="app-session-data-link__alert app-session-data-link__alert--compact"
@@ -833,7 +893,7 @@ export function SessionDataLinkDrawer({
               />
             ) : null}
 
-            {session.diskTranscriptPartial && canLoadDisk ? (
+            {session.diskTranscriptPartial && canLoadDisk && !jsonlLines?.length ? (
               <Alert
                 className="app-session-data-link__alert"
                 type="warning"
@@ -863,7 +923,12 @@ export function SessionDataLinkDrawer({
                 ) : (
                   <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="正在计算洞察…" />
                 )
-              ) : viewMode === "list" ? (
+              ) : viewMode === "list" || viewMode === "model_input" ? (
+                <SessionTraceExplorer key={session.id} records={linkRecords} searchText={searchText} filterPreset={filterPreset}
+                  modelInputOnly={viewMode === "model_input"}
+                  preferredTurn={activeTurnKeys?.length === 1 ? Number(activeTurnKeys[0]) : undefined}
+                  onOpenTurnDiagram={turn => setTurnDiagramTurn(turn)} />
+              ) : viewMode === "raw" ? (
                 filteredRecords.length === 0 ? (
                   <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无链路记录" />
                 ) : (

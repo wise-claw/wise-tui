@@ -137,7 +137,7 @@ type ObservedHttpSource = "opencode_go_proxy" | "fcc" | "llm_proxy";
 
 function applyObservedHttp(
   ev: SequenceEvent,
-  opts: { id: string; subtitle: string; detail: string; source: ObservedHttpSource },
+  opts: { id: string; subtitle: string; detail: string; source: ObservedHttpSource; payload: unknown; timestampMs: number },
 ): void {
   ev.id =
     opts.source === "opencode_go_proxy"
@@ -148,6 +148,8 @@ function applyObservedHttp(
   ev.flags.observedHttp = true;
   ev.subtitle = opts.subtitle;
   ev.detail = opts.detail;
+  ev.payload = opts.payload;
+  ev.timestamp = opts.timestampMs;
   ev.label = "REQUEST";
 }
 
@@ -157,6 +159,7 @@ export interface EnrichSequenceHttpResult {
   unusedOpencodeGoProxyTraces: OpencodeGoProxyTraceEntry[];
   /** 未能对齐到占位 `api_request` 的 FCC trace（由调用方合并进时间线）。 */
   unusedFccTraces: FccTraceEntry[];
+  unusedLlmProxyRecords: ClaudeLlmProxyRecord[];
 }
 
 /** 将 OpenCode Go / FCC / LLM 代理记录填入已存在的 `api_request` 占位。 */
@@ -172,7 +175,7 @@ export function enrichSequenceEventsWithObservedHttp(
   const fcc = options?.fccTraces ?? [];
   const llm = options?.llmProxyRecords ?? [];
   if (opencode.length === 0 && fcc.length === 0 && llm.length === 0) {
-    return { events: [...events], unusedOpencodeGoProxyTraces: [], unusedFccTraces: [] };
+    return { events: [...events], unusedOpencodeGoProxyTraces: [], unusedFccTraces: [], unusedLlmProxyRecords: [] };
   }
 
   const copy = events.map((e) => ({ ...e, flags: { ...e.flags } }));
@@ -191,6 +194,7 @@ export function enrichSequenceEventsWithObservedHttp(
         subtitle: opencodeGoProxyTraceHttpSubtitle(opencodeMatch),
         detail: opencodeGoProxyTraceHttpDetail(opencodeMatch),
         source: "opencode_go_proxy",
+        payload: opencodeMatch, timestampMs: opencodeMatch.timestampMs,
       });
       continue;
     }
@@ -203,6 +207,7 @@ export function enrichSequenceEventsWithObservedHttp(
         subtitle: fccTraceHttpSubtitle(fccMatch),
         detail: fccTraceHttpDetail(fccMatch),
         source: "fcc",
+        payload: fccMatch, timestampMs: fccMatch.timestampMs,
       });
       continue;
     }
@@ -215,6 +220,7 @@ export function enrichSequenceEventsWithObservedHttp(
         subtitle: llmProxyHttpSubtitle(llmMatch),
         detail: llmProxyHttpDetail(llmMatch),
         source: "llm_proxy",
+        payload: llmMatch, timestampMs: llmMatch.timestampMs,
       });
     }
   }
@@ -225,5 +231,6 @@ export function enrichSequenceEventsWithObservedHttp(
     events: copy,
     unusedOpencodeGoProxyTraces: unusedOpencode,
     unusedFccTraces: unusedFcc,
+    unusedLlmProxyRecords: llm.filter(record => !usedLlm.has(record.id)),
   };
 }

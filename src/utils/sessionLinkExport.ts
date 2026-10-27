@@ -28,10 +28,10 @@ export function buildSessionLinkExportBundle(params: {
       opencodeGoProxyTraces: params.opencodeGoProxyTraces,
     });
   const stats = countSessionLinkStats(records);
-  const fccTraceCount = records.filter((r) => r.source === "fcc_trace").length;
-  const opencodeGoProxyTraceCount = records.filter(
+  const fccTraceCount = new Set(records.filter((r) => r.source === "fcc_trace").map(r => r.refs?.fccTraceId ?? r.id)).size;
+  const opencodeGoProxyTraceCount = new Set(records.filter(
     (r) => r.source === "opencode_go_proxy",
-  ).length;
+  ).map(r => r.refs?.opencodeGoProxyTraceId ?? r.id)).size;
   return {
     exportedAt: new Date().toISOString(),
     session: {
@@ -40,6 +40,13 @@ export function buildSessionLinkExportBundle(params: {
       repositoryPath: params.repositoryPath,
     },
     records: [...records],
+    rawSources: {
+      messages: params.messages,
+      jsonlLines: params.jsonlLines ?? [],
+      llmProxyRecords: params.llmProxyRecords ?? [],
+      fccTraces: params.fccTraces ?? [],
+      opencodeGoProxyTraces: params.opencodeGoProxyTraces ?? [],
+    },
     sources: {
       messageCount: params.messages.length,
       jsonlTailLines: params.jsonlLines?.length ?? 0,
@@ -57,10 +64,13 @@ export function stripSessionLinkDetailsForMetadataExport(
 ): SessionLinkExportBundle {
   return {
     ...bundle,
+    rawSources: undefined,
     records: bundle.records.map((r) => ({
       ...r,
       summary: r.summary.length > 280 ? `${r.summary.slice(0, 280)}…` : r.summary,
       detail: undefined,
+      payload: undefined,
+      rawJsonlLine: undefined,
     })),
   };
 }

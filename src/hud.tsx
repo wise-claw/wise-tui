@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App as AntdApp, ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
@@ -22,6 +22,8 @@ import { clampHudDetailsHeight, HUD_DETAILS_HEIGHT_DEFAULT } from "./utils/hudDe
 import { loadHudDetailsDefaultsFromStore, saveHudDetailsDefaultsToStore } from "./services/wiseDefaultConfigStore";
 import { useHudClickThrough } from "./hooks/useHudClickThrough";
 import { useHudCompletionToasts } from "./hooks/useHudCompletionToasts";
+import { getScreenshotEditorOpen, subscribeScreenshotEditor } from "./stores/screenshotEditorStore";
+import { listenForScreenshotOcrStatus } from "./services/screenshotOcrStatus";
 import {
   buildWiseHudSessionSnapshot,
   parseWiseHudActiveChanged,
@@ -34,6 +36,7 @@ import "./components/ClaudeSessions/index.css";
 import "./hud.css";
 
 ensureTauriEventUnlistenPatched();
+listenForScreenshotOcrStatus();
 bootstrapAppTheme();
 startSystemThemeWatch();
 
@@ -54,6 +57,7 @@ function HudThemeRoot({ children }: { children: ReactNode }) {
 }
 
 function HudApp() {
+  const screenshotEditorOpen = useSyncExternalStore(subscribeScreenshotEditor, getScreenshotEditorOpen);
   const [snapshot, setSnapshot] = useState<WiseHudSessionSnapshot>(() =>
     buildWiseHudSessionSnapshot(null),
   );
@@ -77,7 +81,7 @@ function HudApp() {
     toastCount: number,
     preferredDetailsHeight: number,
   ) => {
-    const height = overlayHeightFor(mode, toastCount, preferredDetailsHeight);
+    const height = overlayHeightFor(mode, toastCount, preferredDetailsHeight, screenshotEditorOpen);
     requestedOverlayHeightRef.current = height;
     if (overlayHeightSyncingRef.current || lastOverlayHeightRef.current === height) return;
     overlayHeightSyncingRef.current = true;
@@ -94,7 +98,7 @@ function HudApp() {
         overlayHeightSyncingRef.current = false;
       }
     })();
-  }, []);
+  }, [screenshotEditorOpen]);
 
   useEffect(() => {
     syncWindowHeight(overlayMode, renderedCount, detailsHeight);
@@ -153,7 +157,7 @@ function HudApp() {
           saveTimer.current = null;
           void (async () => {
             try {
-              if (overlayModeRef.current !== "none" || toastCountRef.current > 0) return;
+              if (overlayModeRef.current !== "none" || toastCountRef.current > 0 || getScreenshotEditorOpen()) return;
               const pos = await win.outerPosition();
               const size = await win.outerSize();
               const scale = await win.scaleFactor();

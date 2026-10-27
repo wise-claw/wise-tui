@@ -15,6 +15,8 @@ export async function listCodexRpcDiskSessions(
 }
 
 export type LoadClaudeSessionJsonlOptions = {
+  /** 分析界面额外读取 Codex RPC 原始双向协议。 */
+  includeTrace?: boolean;
   /**
    * 仅读取文件末尾若干行（Rust 侧从文件末尾向前定位）。
    * 不传或 `null` 表示读全文件为行数组（仍比旧实现少一次全文件 String 拷贝峰值）。
@@ -61,6 +63,7 @@ export async function loadCodexRpcSessionJsonl(
   const tailLines =
     typeof options?.tailLines === "number" && options.tailLines > 0 ? Math.floor(options.tailLines) : null;
   return invoke<string[]>("load_codex_rpc_session_jsonl_command", {
+    includeTrace: options?.includeTrace ?? false,
     projectPath: repositoryPath,
     tabSessionId,
     tailLines,

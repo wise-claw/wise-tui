@@ -11,6 +11,8 @@ export const HUD_HIT_TARGET_SELECTOR = [
   ".ant-select-dropdown",
   ".app-claude-slash-popover",
   ".semi-portal",
+  ".screenshot-editor-backdrop:not(.screenshot-editor-backdrop--hidden)",
+  ".screenshot-editor-countdown",
 ].join(", ");
 
 export function hudPointShouldClickThrough(target: EventTarget | null): boolean {

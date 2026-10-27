@@ -17,6 +17,12 @@ describe("overlayHeightForMode", () => {
 });
 
 describe("overlayHeightFor", () => {
+  test("temporarily grows for screenshot editing and restores the active overlay height", () => {
+    expect(overlayHeightFor("none", 0, 420, true)).toBe(HUD_IMAGE_OVERLAY_MAX);
+    expect(overlayHeightFor("details", 0, 640, true)).toBe(HUD_IMAGE_OVERLAY_MAX);
+    expect(overlayHeightFor("details", 0, 640, false)).toBe(640);
+    expect(overlayHeightFor("none", 0, 420, false)).toBe(HUD_RESTING_OVERLAY_HEIGHT);
+  });
   test("toast stack still fits inside the resting overlay height", () => {
     expect(overlayHeightFor("none", 3)).toBe(HUD_RESTING_OVERLAY_HEIGHT);
     expect(overlayHeightFor("menu", 0)).toBe(HUD_RESTING_OVERLAY_HEIGHT);

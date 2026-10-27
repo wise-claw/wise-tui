@@ -31,7 +31,19 @@ export function screenshotResultToImagePart(result: ScreenshotResult): ImageAtta
 
 let captureInFlight = false;
 
-/** 调用 macOS screencapture -i 进行交互式截屏，返回 base64 图片数据 */
+/** Raw capture is also used by the editor for subsequent scrolling frames. */
+async function captureRawScreenshot(): Promise<ScreenshotResult | null> {
+  const raw = await invoke<Record<string, unknown>>("capture_screenshot");
+  const base64_data = pickBase64Payload(raw);
+  if (!base64_data) throw new Error("截屏没有返回图片数据，请重新截屏。");
+  return {
+    filename: typeof raw.filename === "string" && raw.filename ? raw.filename : "screenshot.png",
+    mime: typeof raw.mime === "string" && raw.mime ? raw.mime : "image/png",
+    base64_data,
+  };
+}
+
+/** Select an area, annotate/stitch it, then deliver one flattened PNG attachment. */
 export async function captureScreenshot(): Promise<ScreenshotResult | null> {
   if (captureInFlight) {
     console.warn("[screenshot] capture already in flight, skip duplicate invoke");
@@ -39,17 +51,10 @@ export async function captureScreenshot(): Promise<ScreenshotResult | null> {
   }
   captureInFlight = true;
   try {
-    console.log("[screenshot] invoking capture_screenshot...");
-    const raw = await invoke<Record<string, unknown>>("capture_screenshot");
-    const base64_data = pickBase64Payload(raw);
-    if (!base64_data) {
-      console.error("[screenshot] missing base64 in invoke result keys:", Object.keys(raw));
-      return null;
-    }
-    const filename = typeof raw.filename === "string" && raw.filename ? raw.filename : "screenshot.png";
-    const mime = typeof raw.mime === "string" && raw.mime ? raw.mime : "image/png";
-    console.log("[screenshot] result:", filename, mime, base64_data.length, "chars base64");
-    return { filename, mime, base64_data };
+    const result = await captureRawScreenshot();
+    if (!result) return null;
+    const { editScreenshot } = await import("./screenshotEditor");
+    return await editScreenshot(result, captureRawScreenshot);
   } catch (err) {
     console.error("[screenshot] invoke failed:", err);
     return null;

@@ -13,6 +13,7 @@
     "test": "bun test --parallel=4 ./src",
     "test:build": "bun test ./scripts/build-frontend.test.mjs ./scripts/vite-vendor-imports.test.mjs",
     "test:computer-smoke": "node scripts/smoke-computer-use.mjs",
+    "test:screenshot-native": "sh scripts/test-screenshot-analysis-native.sh",
     "preview": "vite preview",
     "tauri:dev": "tauri dev",
     "tauri:build": "bun run scripts/tauri-build-local.mjs",

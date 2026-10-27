@@ -5,8 +5,26 @@ use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use uuid::Uuid;
+
+#[cfg(target_os = "macos")]
+static SCREENSHOT_CAPTURE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "macos")]
+static SCREENSHOT_OCR_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "macos")]
+const SCREENSHOT_CANCELLED: &str = "截屏已取消";
+
+#[cfg(target_os = "macos")]
+struct CaptureGuard;
+#[cfg(target_os = "macos")]
+impl Drop for CaptureGuard {
+    fn drop(&mut self) {
+        SCREENSHOT_CAPTURE_IN_PROGRESS.store(false, Ordering::Release);
+    }
+}
 
 /// Launches macOS `screencapture -i` for interactive area selection.
 /// Returns base64-encoded image data and original filename.
@@ -22,6 +40,13 @@ fn capture_screenshot_blocking() -> Result<ScreenshotResult, String> {
 
     #[cfg(target_os = "macos")]
     {
+        if SCREENSHOT_CAPTURE_IN_PROGRESS
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err("已有截屏正在进行，请先完成或取消当前选区。".into());
+        }
+        let _capture_guard = CaptureGuard;
         let tmp_dir = std::env::temp_dir();
         // UUID：避免同一秒内并发/双监听两次截屏时争用同一临时文件名
         let filename = format!("screenshot_{}.png", Uuid::new_v4());
@@ -44,6 +69,9 @@ fn capture_screenshot_blocking() -> Result<ScreenshotResult, String> {
             } else {
                 String::new()
             };
+            if sys.is_empty() && screen_capture_access_granted() {
+                return Err(SCREENSHOT_CANCELLED.into());
+            }
             let sys_lower = sys.to_lowercase();
             // `screencapture -i` 框选失败时常见：未授权、跨屏选区、受保护内容（CG 无法从 rect 出图）
             let rect_hint = if sys_lower.contains("rect")
@@ -62,13 +90,17 @@ fn capture_screenshot_blocking() -> Result<ScreenshotResult, String> {
         }
 
         if !tmp_path.is_file() {
+            if out.stderr.is_empty() && out.stdout.is_empty() && screen_capture_access_granted() {
+                return Err(SCREENSHOT_CANCELLED.into());
+            }
             return Err(format!(
                 "截屏命令已成功结束，但未生成图片文件（{tmp_str}）。请确认「屏幕录制」中已允许 Wise；若使用 tauri:dev，也请允许启动它的终端应用。框选时请避免跨显示器。"
             ));
         }
 
-        let bytes = fs::read(&tmp_path).map_err(|e| format!("读取截屏文件失败: {e}"))?;
+        let bytes = fs::read(&tmp_path).map_err(|e| format!("读取截屏文件失败: {e}"));
         let _ = fs::remove_file(&tmp_path);
+        let bytes = bytes?;
 
         Ok(ScreenshotResult {
             filename,
@@ -76,6 +108,14 @@ fn capture_screenshot_blocking() -> Result<ScreenshotResult, String> {
             base64_data: B64.encode(&bytes),
         })
     }
+}
+
+#[cfg(target_os = "macos")]
+fn screen_capture_access_granted() -> bool {
+    extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+    }
+    unsafe { CGPreflightScreenCaptureAccess() }
 }
 
 #[tauri::command]
@@ -90,6 +130,223 @@ pub(crate) struct ScreenshotResult {
     filename: String,
     mime: String,
     base64_data: String,
+}
+
+fn decode_screenshot_png(base64_data: &str) -> Result<Vec<u8>, String> {
+    if base64_data.len() > 90_000_000 {
+        return Err("截图文件过大，请缩短滚动截屏。".into());
+    }
+    let bytes = B64
+        .decode(base64_data)
+        .map_err(|_| "截图数据无效".to_string())?;
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("截图必须为 PNG 图片".into());
+    }
+    Ok(bytes)
+}
+
+#[cfg(target_os = "macos")]
+fn analyze_screenshot_blocking(
+    base64_data: &str,
+    detect_regions: bool,
+) -> Result<serde_json::Value, String> {
+    use std::ffi::{c_char, CStr};
+    static ANALYSIS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = ANALYSIS_LOCK
+        .try_lock()
+        .map_err(|_| "正在识别另一张截图，请稍后重试".to_string())?;
+    let bytes = decode_screenshot_png(base64_data)?;
+    extern "C" {
+        fn wise_analyze_screenshot(
+            bytes: *const u8,
+            length: usize,
+            detect_regions: i32,
+        ) -> *mut c_char;
+        fn wise_free_screenshot_analysis(result: *mut c_char);
+    }
+    let result =
+        unsafe { wise_analyze_screenshot(bytes.as_ptr(), bytes.len(), detect_regions as i32) };
+    if result.is_null() {
+        return Err("系统文字识别未返回结果".into());
+    }
+    let parsed =
+        unsafe { serde_json::from_slice::<serde_json::Value>(CStr::from_ptr(result).to_bytes()) };
+    unsafe { wise_free_screenshot_analysis(result) };
+    let parsed = parsed.map_err(|e| format!("无法解析文字识别结果：{e}"))?;
+    if let Some(error) = parsed.get("error").and_then(|value| value.as_str()) {
+        return Err(format!("文字识别失败：{error}"));
+    }
+    Ok(parsed)
+}
+
+#[tauri::command]
+pub(crate) async fn analyze_screenshot(base64_data: String) -> Result<serde_json::Value, String> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = base64_data;
+        Err("智能框选与本地文字识别目前仅支持 macOS".into())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        tokio::task::spawn_blocking(move || analyze_screenshot_blocking(&base64_data, true))
+            .await
+            .map_err(|e| format!("截图分析任务异常：{e}"))?
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn recognize_selected_screenshot() -> Result<Option<String>, String> {
+    let screenshot = match capture_screenshot_blocking() {
+        Ok(screenshot) => screenshot,
+        Err(error) if error == SCREENSHOT_CANCELLED => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let analysis = analyze_screenshot_blocking(&screenshot.base64_data, false)?;
+    let lines = analysis
+        .get("lines")
+        .and_then(|value| value.as_array())
+        .ok_or("系统文字识别结果无效")?;
+    let lines = lines
+        .iter()
+        .filter_map(|line| {
+            Some(crate::screenshot_ocr_text::OcrLine {
+                text: line.get("text")?.as_str()?.to_string(),
+                x: line.get("x")?.as_f64()?,
+                y: line.get("y")?.as_f64()?,
+                height: line.get("height")?.as_f64()?,
+            })
+        })
+        .collect();
+    Ok(Some(crate::screenshot_ocr_text::format_ocr_text(lines)))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn start_screenshot_ocr(app: tauri::AppHandle) {
+    if SCREENSHOT_OCR_IN_PROGRESS
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        struct OcrGuard;
+        impl Drop for OcrGuard {
+            fn drop(&mut self) {
+                SCREENSHOT_OCR_IN_PROGRESS.store(false, Ordering::Release);
+            }
+        }
+        let _guard = OcrGuard;
+        let result = tokio::task::spawn_blocking(recognize_selected_screenshot)
+            .await
+            .map_err(|error| format!("文字识别任务异常：{error}"))
+            .and_then(|result| result);
+        let status = match result {
+            Ok(None) => return,
+            Ok(Some(text)) => {
+                let (send, receive) = tokio::sync::oneshot::channel();
+                let dispatched = app.run_on_main_thread(move || {
+                    let result = crate::screenshot_ocr_text::copy_if_recognized(&text, |text| {
+                        copy_screenshot_text(text.to_string())
+                    });
+                    let _ = send.send(result);
+                });
+                match dispatched {
+                    Err(error) => Err(format!("无法写入剪贴板：{error}")),
+                    Ok(()) => receive
+                        .await
+                        .unwrap_or_else(|_| Err("无法写入剪贴板".into())),
+                }
+            }
+            Err(error) => Err(error),
+        };
+        let payload = match status {
+            Ok(true) => {
+                serde_json::json!({ "kind": "success", "message": "识别文字已复制到剪贴板" })
+            }
+            Ok(false) => {
+                serde_json::json!({ "kind": "warning", "message": "选区内未识别到文字，剪贴板未改变" })
+            }
+            Err(error) => serde_json::json!({ "kind": "error", "message": error }),
+        };
+        crate::wise_hud::emit_to_active_composer_surface(&app, "global-ocr-status", payload);
+    });
+}
+
+#[tauri::command]
+pub(crate) fn copy_screenshot_text(text: String) -> Result<(), String> {
+    if text.len() > 2_000_000 {
+        return Err("识别文字过长，无法复制".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+        use objc2_foundation::NSString;
+        let pb = NSPasteboard::generalPasteboard();
+        pb.clearContents();
+        if !unsafe { pb.setString_forType(&NSString::from_str(&text), NSPasteboardTypeString) } {
+            return Err("无法将识别文字写入系统剪贴板".into());
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = text;
+        Err("系统文字剪贴板目前仅支持 macOS".into())
+    }
+}
+
+#[tauri::command]
+pub(crate) fn screenshot_ocr_shortcut_available(app: tauri::AppHandle) -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        use keyboard_types::Code;
+        use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+        Some(
+            app.global_shortcut()
+                .is_registered(Shortcut::new(None, Code::F4)),
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        None
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn save_screenshot_png(path: String, base64_data: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let bytes = decode_screenshot_png(&base64_data)?;
+        let path = PathBuf::from(path);
+        if !path.is_absolute() {
+            return Err("请选择绝对路径保存截图".into());
+        }
+        fs::write(path, bytes).map_err(|e| format!("保存截图失败：{e}"))
+    })
+    .await
+    .map_err(|e| format!("保存截图任务异常：{e}"))?
+}
+
+#[tauri::command]
+pub(crate) fn copy_screenshot_png(base64_data: String) -> Result<(), String> {
+    let bytes = decode_screenshot_png(&base64_data)?;
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG};
+        use objc2_foundation::NSData;
+        let data = NSData::with_bytes(&bytes);
+        let pb = NSPasteboard::generalPasteboard();
+        pb.clearContents();
+        if !unsafe { pb.setData_forType(Some(&data), NSPasteboardTypePNG) } {
+            return Err("无法将截图写入系统剪贴板".into());
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = bytes;
+        Err("系统图片剪贴板目前仅支持 macOS".into())
+    }
 }
 
 // ── Composer attachments (images → ~/.wise for @ mention) ──

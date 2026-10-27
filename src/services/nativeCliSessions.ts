@@ -21,6 +21,8 @@ export async function listNativeCliDiskSessions(
 }
 
 export type LoadNativeCliSessionTranscriptOptions = {
+  /** 分析时读取原始 Codex rollout，保留上下文和协议字段。 */
+  rawForAnalysis?: boolean;
   /** 仅读取末尾若干行；不传或 `null` 表示读全量（仍受后端上限保护）。 */
   tailLines?: number | null;
 };
@@ -45,5 +47,6 @@ export async function loadNativeCliSessionTranscript(
     projectPath: repositoryPath,
     sessionId,
     tailLines,
+    rawForAnalysis: options?.rawForAnalysis ?? false,
   });
 }

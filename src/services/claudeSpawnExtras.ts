@@ -106,6 +106,7 @@ async function mcpConfigPathFromAssistantBundle(params: {
   const extraConfigPaths = enabled
     .map((item) => item.sourcePath?.trim())
     .filter((p): p is string => Boolean(p));
+  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   try {
     const materializePromise = materializeClaudeSpawnMcpConfig({
       repositoryPath: params.repositoryPath ?? null,
@@ -115,12 +116,14 @@ async function mcpConfigPathFromAssistantBundle(params: {
     const path = await Promise.race([
       materializePromise,
       new Promise<null>((resolve) => {
-        window.setTimeout(() => resolve(null), MCP_MATERIALIZE_TIMEOUT_MS);
+        timeoutHandle = setTimeout(() => resolve(null), MCP_MATERIALIZE_TIMEOUT_MS);
       }),
     ]);
     return path ?? undefined;
   } catch {
     return undefined;
+  } finally {
+    if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
   }
 }
 

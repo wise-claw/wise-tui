@@ -7,7 +7,11 @@ const session = (id: string): ClaudeSession => ({ id, claudeSessionId: null, exe
 
 test('switching sessions discards a late transcript and retry recovers a failed load', async () => {
   const pending: Array<{ resolve: (lines: string[]) => void; reject: (error: Error) => void }> = [];
-  const load = () => new Promise<string[]>((resolve, reject) => pending.push({ resolve, reject }));
+  const limits: Array<number | null> = [];
+  const load = (_target: unknown, tailLines: number | null) => {
+    limits.push(tailLines);
+    return new Promise<string[]>((resolve, reject) => pending.push({ resolve, reject }));
+  };
   let api!: ReturnType<typeof useSessionAnalysisTranscript>;
   function Probe({ target }: { target: ClaudeSession | null }) {
     api = useSessionAnalysisTranscript(target, true, load);
@@ -16,6 +20,7 @@ test('switching sessions discards a late transcript and retry recovers a failed 
   let renderer!: ReturnType<typeof create>;
   await act(async () => { renderer = create(<Probe target={session('a')} />); });
   expect(api.loading).toBe(true);
+  expect(limits).toEqual([null]);
   await act(async () => { renderer.update(<Probe target={session('b')} />); });
   await act(async () => { pending[0]!.resolve(['stale a']); });
   expect(api.lines).toBeNull();

@@ -192,9 +192,117 @@ pub async fn load_codex_rpc_session_jsonl_command(
     project_path: String,
     tab_session_id: String,
     tail_lines: Option<usize>,
+    include_trace: Option<bool>,
 ) -> Result<Vec<String>, String> {
-    tokio::task::spawn_blocking(move || load_codex_rpc_session_jsonl(&project_path, &tab_session_id, tail_lines))
+    tokio::task::spawn_blocking(move || {
+        let mut lines = load_codex_rpc_session_jsonl(&project_path, &tab_session_id, tail_lines)?;
+        if include_trace.unwrap_or(false) {
+            lines.extend(load_codex_rpc_trace(&project_path, &tab_session_id)?);
+        }
+        Ok(lines)
+    })
         .await.map_err(|e| format!("读取 Codex 会话任务异常: {e}"))?
+}
+
+
+/// Raw app-server traffic is separate from the chat transcript so token deltas
+/// remain inspectable without changing hydration or slowing stdout on disk I/O.
+#[derive(Clone)]
+pub(crate) struct CodexRpcWireTrace {
+    sender: std::sync::mpsc::SyncSender<WireTraceFrame>,
+    budget: std::sync::Arc<tokio::sync::Semaphore>,
+    lost: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    connection_id: String,
+}
+
+struct WireTraceFrame {
+    wire: String,
+    direction: &'static str,
+    timestamp: i64,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+}
+
+pub(crate) fn codex_rpc_trace_path(project_path: &str, tab: &str) -> Result<PathBuf, String> {
+    let transcript = codex_rpc_session_jsonl_path(project_path, tab)?;
+    Ok(transcript.parent().ok_or("missing transcript directory")?.join("traces").join(format!("{tab}.jsonl")))
+}
+
+fn write_wire_trace_frame(writer: &mut impl Write, connection: &str, frame: &WireTraceFrame) -> io::Result<()> {
+    let message = serde_json::from_str::<serde_json::Value>(&frame.wire)
+        .unwrap_or_else(|_| serde_json::Value::String(frame.wire.clone()));
+    let row = serde_json::json!({
+        "type": "wise_rpc", "timestamp": frame.timestamp, "direction": frame.direction,
+        "connectionId": connection, "message": message,
+        "capturePoint": if frame.direction == "client_to_agent" { "stdin_write_attempt" } else { "stdout_frame" },
+    });
+    let mut line = serde_json::to_vec(&row)?;
+    line.push(b'\n');
+    writer.write_all(&line)
+}
+
+fn write_trace_gap(writer: &mut impl Write, lost: u64, connection: &str) -> io::Result<()> {
+    if lost == 0 { return Ok(()); }
+    let row = serde_json::json!({ "type": "wise_trace_gap", "timestamp": chrono::Utc::now().timestamp_millis(),
+        "connectionId": connection, "droppedFrames": lost, "reason": "trace backlog exceeded; raw traffic incomplete" });
+    let mut line = serde_json::to_vec(&row)?;
+    line.push(b'\n');
+    writer.write_all(&line)
+}
+
+impl CodexRpcWireTrace {
+    pub(crate) fn open(project_path: &str, tab: &str) -> Result<Self, String> {
+        Self::open_path(&codex_rpc_trace_path(project_path, tab)?)
+    }
+
+    fn open_path(path: &Path) -> Result<Self, String> {
+        fs::create_dir_all(path.parent().ok_or("missing trace directory")?).map_err(|e| e.to_string())?;
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)] {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(path).map_err(|e| e.to_string())?;
+        let (sender, receiver) = std::sync::mpsc::sync_channel::<WireTraceFrame>(512);
+        let lost = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let worker_lost = lost.clone();
+        let connection_id = uuid::Uuid::new_v4().to_string();
+        let worker_connection = connection_id.clone();
+        std::thread::Builder::new().name("codex-wire-trace".into()).spawn(move || {
+            while let Ok(frame) = receiver.recv() {
+                let gaps = worker_lost.swap(0, std::sync::atomic::Ordering::Relaxed);
+                if let Err(error) = write_trace_gap(&mut file, gaps, &worker_connection)
+                    .and_then(|_| write_wire_trace_frame(&mut file, &worker_connection, &frame)) {
+                    eprintln!("[codex_rpc] raw trace write failed: {error}");
+                    return;
+                }
+            }
+            let _ = write_trace_gap(&mut file, worker_lost.swap(0, std::sync::atomic::Ordering::Relaxed), &worker_connection);
+        }).map_err(|e| e.to_string())?;
+        Ok(Self { sender, lost, connection_id, budget: std::sync::Arc::new(tokio::sync::Semaphore::new(32 * 1024 * 1024)) })
+    }
+
+    pub(crate) fn record(&self, direction: &'static str, wire: &str) {
+        let permit = u32::try_from(wire.len().max(1)).ok()
+            .and_then(|bytes| self.budget.clone().try_acquire_many_owned(bytes).ok());
+        let Some(permit) = permit else {
+            self.lost.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            eprintln!("[codex_rpc] raw trace backlog exceeded (connection={})", self.connection_id);
+            return;
+        };
+        let frame = WireTraceFrame { wire: wire.to_owned(), direction,
+            timestamp: chrono::Utc::now().timestamp_millis(), _permit: permit };
+        if self.sender.try_send(frame).is_err() {
+            self.lost.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+pub(crate) fn load_codex_rpc_trace(project_path: &str, tab: &str) -> Result<Vec<String>, String> {
+    let path = codex_rpc_trace_path(project_path, tab)?;
+    if !path.is_file() { return Ok(Vec::new()); }
+    let reader = io::BufReader::new(fs::File::open(path).map_err(|e| e.to_string())?);
+    reader.lines().collect::<io::Result<Vec<_>>>().map_err(|e| e.to_string())
 }
 
 const PREVIEW_MAX_LINES: usize = 400;
@@ -388,6 +496,44 @@ pub async fn list_codex_rpc_disk_sessions(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wire_trace_preserves_complete_request_response_and_marks_gaps() {
+        let wire = serde_json::json!({"id": 4, "method": "turn/start", "params": {"input": "中文".repeat(10000)}}).to_string();
+        let budget = std::sync::Arc::new(tokio::sync::Semaphore::new(wire.len()));
+        let frame = WireTraceFrame { wire: wire.clone(), direction: "client_to_agent", timestamp: 123,
+            _permit: budget.clone().try_acquire_many_owned(wire.len() as u32).unwrap() };
+        let mut output = Vec::new();
+        write_wire_trace_frame(&mut output, "connection-a", &frame).unwrap();
+        write_trace_gap(&mut output, 3, "connection-a").unwrap();
+        let rows: Vec<serde_json::Value> = String::from_utf8(output).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(rows[0]["message"], serde_json::from_str::<serde_json::Value>(&wire).unwrap());
+        assert_eq!(rows[0]["timestamp"], 123);
+        assert_eq!(rows[0]["connectionId"], "connection-a");
+        assert_eq!(rows[1]["droppedFrames"], 3);
+    }
+
+    #[test]
+    fn wire_trace_background_writer_drains_after_sender_drop() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("traces/session.jsonl");
+        let trace = CodexRpcWireTrace::open_path(&path).unwrap();
+        trace.record("client_to_agent", r#"{"id":1,"method":"initialize"}"#);
+        trace.record("agent_to_client", r#"{"id":1,"result":{"ok":true}}"#);
+        drop(trace);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let content = fs::read_to_string(&path).unwrap();
+            let lines: Vec<_> = content.lines().collect();
+            if lines.len() == 2 && lines.iter().all(|line| serde_json::from_str::<serde_json::Value>(line).is_ok()) {
+                assert!(content.contains("client_to_agent"));
+                assert!(content.contains("agent_to_client"));
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "trace writer did not drain");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     use super::*;
 
     #[test]

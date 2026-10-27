@@ -532,7 +532,9 @@ pub(crate) async fn execute_codex_rpc(
     let startup = if let Some(session) = cached {
         Ok(session)
     } else {
-        CodexRpcSession::bootstrap(&codex_path, spawn_env_overrides.as_ref(), Some(&params.project_path)).await
+        let trace = crate::codex_rpc_disk::CodexRpcWireTrace::open(&params.project_path, &session_id)
+            .map_err(|error| eprintln!("[codex_rpc] raw trace open failed: {error}")).ok();
+        CodexRpcSession::bootstrap_with_trace(&codex_path, spawn_env_overrides.as_ref(), Some(&params.project_path), trace).await
     };
     let mut session = match startup {
         Ok(s) => s,

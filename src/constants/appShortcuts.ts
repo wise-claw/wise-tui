@@ -15,7 +15,11 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
     rows: [
       {
         keys: "F3",
-        description: "桌面截图，并把图片投递到当前模式的会话输入框（HUD 开着时只进 HUD）。",
+        description: "桌面截屏后可智能框选、画框、添加箭头或滚动拼接，完成后投递到当前会话输入框（HUD 开着时只进 HUD）。",
+      },
+      {
+        keys: "F4（macOS）",
+        description: "框选屏幕中的文字，识别后直接复制到剪贴板。",
       },
       {
         keys: "⌥Z · Alt+Z",

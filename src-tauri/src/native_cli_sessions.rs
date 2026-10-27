@@ -857,6 +857,7 @@ pub(crate) async fn load_native_cli_session_transcript(
     project_path: String,
     session_id: String,
     tail_lines: Option<usize>,
+    raw_for_analysis: Option<bool>,
 ) -> Result<Vec<String>, String> {
     let engine = NativeEngine::parse(&engine)?;
     let session_id = session_id.trim().to_string();
@@ -869,14 +870,24 @@ pub(crate) async fn load_native_cli_session_transcript(
     }
     tokio::task::spawn_blocking(move || {
         let lines = match engine {
+            NativeEngine::Codex if raw_for_analysis.unwrap_or(false) => {
+                let mut rows = Vec::new();
+                for path in codex_rollout_files_for_session(&session_id) {
+                    let file = fs::File::open(path).map_err(|e| format!("读取原始 Codex 日志失败: {e}"))?;
+                    for line in BufReader::new(file).lines() {
+                        rows.push(line.map_err(|e| format!("读取原始 Codex 日志失败: {e}"))?);
+                    }
+                }
+                return Ok(self::tail_lines(rows, tail_lines));
+            }
             NativeEngine::Codex => read_codex_transcript(&session_id, tail_lines),
             NativeEngine::DeepSeek => read_dsh_transcript(&project, &session_id),
             NativeEngine::Cursor => read_cursor_acp_transcript(&project, &session_id),
         };
-        self::tail_lines(lines, tail_lines)
+        Ok(self::tail_lines(lines, tail_lines))
     })
     .await
-    .map_err(|e| format!("load_native_cli_session_transcript 任务异常: {e}"))
+    .map_err(|e| format!("load_native_cli_session_transcript 任务异常: {e}"))?
 }
 
 #[cfg(test)]

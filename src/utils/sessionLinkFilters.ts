@@ -1,8 +1,15 @@
+import { isSessionLinkToolRecord } from "./buildSessionLinkRecords";
 import type { SessionLinkRecord } from "../types/sessionLink";
 
 export type SessionLinkFilterPreset =
   | "all"
   | "tool"
+  | "skill"
+  | "mcp"
+  | "subagent"
+  | "model"
+  | "model_input"
+  | "runtime"
   | "http"
   | "hook"
   | "error"
@@ -11,6 +18,12 @@ export type SessionLinkFilterPreset =
 export const SESSION_LINK_FILTER_OPTIONS: { label: string; value: SessionLinkFilterPreset }[] = [
   { label: "全部", value: "all" },
   { label: "工具", value: "tool" },
+  { label: "Skill", value: "skill" },
+  { label: "MCP", value: "mcp" },
+  { label: "子代理", value: "subagent" },
+  { label: "模型输入", value: "model_input" },
+  { label: "模型输入输出", value: "model" },
+  { label: "上下文 / 运行时", value: "runtime" },
   { label: "HTTP", value: "http" },
   { label: "Hook", value: "hook" },
   { label: "仅错误", value: "error" },
@@ -18,6 +31,7 @@ export const SESSION_LINK_FILTER_OPTIONS: { label: string; value: SessionLinkFil
 ];
 
 function isErrorRecord(r: SessionLinkRecord): boolean {
+  if (r.status === "error" || r.status === "failed") return true;
   if (r.kind === "tool_result" && r.detail?.toLowerCase().includes("error")) {
     return true;
   }
@@ -36,7 +50,17 @@ export function filterSessionLinkRecords(
     case "all":
       return [...records];
     case "tool":
-      return records.filter((r) => r.layer === "tool");
+      return records.filter(isSessionLinkToolRecord);
+    case "skill":
+    case "mcp":
+    case "subagent":
+      return records.filter((r) => r.layer === preset);
+    case "model_input":
+      return records.filter((r) => r.layer === "model_input");
+    case "model":
+      return records.filter((r) => r.layer === "input" || r.layer === "model_input" || r.layer === "http" || ["assistant_text", "thinking", "tool_result", "system"].includes(r.kind) || /response_item|turn_context|session_meta|turn\/start|thread\/(start|resume)/i.test(r.summary));
+    case "runtime":
+      return records.filter((r) => ["system", "jsonl_other"].includes(r.kind));
     case "http":
       return records.filter((r) => r.layer === "http");
     case "hook":
@@ -86,7 +110,7 @@ export function aggregateSessionLinkRecords(records: readonly SessionLinkRecord[
 
   for (const r of records) {
     if (r.layer === "input") turns += 1;
-    if (r.layer === "tool") tools += 1;
+    if (isSessionLinkToolRecord(r)) tools += 1;
     if (r.layer === "http") {
       if (r.observed) httpObserved += 1;
       else httpInferred += 1;
@@ -101,7 +125,7 @@ export function aggregateSessionLinkRecords(records: readonly SessionLinkRecord[
     };
     acc.times.push(r.timestampMs);
     if (r.layer === "input") acc.inputCount += 1;
-    if (r.layer === "tool") acc.toolCount += 1;
+    if (isSessionLinkToolRecord(r)) acc.toolCount += 1;
     if (r.layer === "http") {
       if (r.observed) acc.httpObserved += 1;
       else acc.httpInferred += 1;
@@ -153,7 +177,7 @@ export function computeSessionLinkTurnMetrics(
         endMs,
         durationMs: Math.max(0, endMs - startMs),
         inputCount: recs.filter((r) => r.layer === "input").length,
-        toolCount: recs.filter((r) => r.layer === "tool").length,
+        toolCount: recs.filter(isSessionLinkToolRecord).length,
         httpObserved: recs.filter((r) => r.layer === "http" && r.observed).length,
         httpInferred: recs.filter((r) => r.layer === "http" && !r.observed).length,
       };

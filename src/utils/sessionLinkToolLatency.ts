@@ -68,7 +68,7 @@ export function computeToolLatencySamples(
   >();
 
   for (const record of records) {
-    if (record.kind === "tool_use" && record.toolUseId) {
+    if (["tool_use", "mcp", "skill", "subagent"].includes(record.kind) && record.toolUseId) {
       pending.set(record.toolUseId, {
         timestampMs: record.timestampMs,
         turnIndex: record.turnIndex,
@@ -132,7 +132,7 @@ export function detectDuplicateReadPaths(
   const pathCounts = new Map<string, { count: number; turns: Set<number> }>();
 
   for (const record of records) {
-    if (record.kind === "tool_use" && record.toolUseId) {
+    if (["tool_use", "mcp", "skill", "subagent"].includes(record.kind) && record.toolUseId) {
       pending.set(record.toolUseId, {
         turnIndex: record.turnIndex,
         name: extractToolNameFromRecord(record),

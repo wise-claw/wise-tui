@@ -129,6 +129,16 @@ pub fn run() {
                 })
                 .map_err(|e| e.to_string())?;
 
+            // F4 直接框选、识别并复制，不依赖会话或 WebView 是否可见。
+            #[cfg(target_os = "macos")]
+            if let Err(error) = app.global_shortcut().on_shortcut(Shortcut::new(None, Code::F4), |_app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    claude_commands::attachments::start_screenshot_ocr(_app.clone());
+                }
+            }) {
+                eprintln!("[screenshot-ocr] 无法注册 F4：{error}");
+            }
+
             // ⌥Z / Alt+Z：聚焦当前模式的会话输入框（HUD 开着时不要把主窗重新拉出来）
             let focus_composer_shortcut = Shortcut::new(Some(Modifiers::ALT), Code::KeyZ);
             app.global_shortcut()
@@ -904,6 +914,11 @@ pub fn run() {
             claude_commands::attachments::save_composer_image,
             claude_commands::attachments::read_composer_image,
             claude_commands::attachments::capture_screenshot,
+            claude_commands::attachments::save_screenshot_png,
+            claude_commands::attachments::copy_screenshot_png,
+            claude_commands::attachments::analyze_screenshot,
+            claude_commands::attachments::copy_screenshot_text,
+            claude_commands::attachments::screenshot_ocr_shortcut_available,
             claude_commands::attachments::wise_fetch_remote_image,
             claude_commands::attachments::wise_read_local_image,
             claude_commands::attachments::wise_read_clipboard_image,

@@ -1620,3 +1620,13 @@
   word-break: break-all;
 }
 
+
+.app-session-data-link__coverage { padding: 8px 16px; font-size: 12px; color: var(--ant-color-text-secondary); border-bottom: 1px solid var(--ant-color-border-secondary); }
+.app-session-data-link__record-metadata { margin: 6px 0; font-size: 11px; overflow-wrap: anywhere; color: var(--ant-color-text-secondary); }
+.app-session-data-link__record--layer-skill { --layer-indicator-color: #14b8a6; }
+.app-session-data-link__record--layer-mcp { --layer-indicator-color: #8b5cf6; }
+.app-session-data-link__record--layer-subagent { --layer-indicator-color: #6366f1; }
+
+.app-session-data-link__record--layer-model_input { --layer-indicator-color: #0d9488; }
+.app-session-data-link__input-notice { padding: 8px 12px; color: var(--ant-color-warning-text, #ad6800); background: var(--ant-color-warning-bg, #fffbe6); font-size: 12px; }
+.app-session-data-link__input-section-title { padding: 8px 12px 0; color: var(--ant-color-text-secondary); font-weight: 600; font-size: 12px; }

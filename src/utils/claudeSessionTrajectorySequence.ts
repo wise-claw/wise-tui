@@ -5,10 +5,12 @@ import type { OpencodeGoProxyTraceEntry } from "../types/opencodeGoProxyTrace";
 import {
   enrichSequenceEventsWithObservedHttp,
   INFERRED_HTTP_DETAIL_PLACEHOLDER,
+  llmProxyHttpDetail,
+  llmProxyHttpSubtitle,
   opencodeGoProxyTraceHttpDetail,
   opencodeGoProxyTraceHttpSubtitle,
 } from "./sequenceEventHttpEnrichment";
-import { unwrapClaudeStreamLineRoot } from "../notifications/streamIngest";
+import { parseSessionTraceJsonl, mergeSessionTraceEvents, traceToolKind } from "./sessionTraceJsonl";
 import { isToolOnlyUserMessage, userMessagePlainTextForDisplay } from "./claudeChatMessageDisplay";
 import { isSkillToolPart, skillToolDisplayName } from "./skillToolPart";
 
@@ -55,6 +57,12 @@ export interface SequenceEvent {
   /** 原始 JSON 行（磁盘补充） */
   rawJsonlLine?: string;
   messageId?: number;
+  timestampEstimated?: boolean;
+  toolUseId?: string;
+  toolName?: string;
+  status?: string;
+  payload?: unknown;
+  jsonlLineNo?: number;
   /** 用于重试检测（工具名 + 输入稳定序列化） */
   toolFingerprint?: string;
   flags: {
@@ -96,19 +104,6 @@ export function sequenceEventActivityCategory(ev: SequenceEvent): SequenceActivi
   return "other";
 }
 
-function parseRowTimestamp(v: unknown): number {
-  if (typeof v === "number" && Number.isFinite(v)) return v;
-  if (typeof v === "string") {
-    const d = Date.parse(v);
-    if (!Number.isNaN(d)) return d;
-  }
-  return Date.now();
-}
-
-function unwrapJsonlRow(row: Record<string, unknown>): Record<string, unknown> {
-  return unwrapClaudeStreamLineRoot(row);
-}
-
 function stableToolKey(name: string, input: Record<string, unknown>): string {
   try {
     return `${name.trim().toLowerCase()}::${JSON.stringify(input)}`;
@@ -142,9 +137,9 @@ function isMcpToolPart(part: ToolUsePart): boolean {
 type ClassifiedToolKind = "skill" | "mcp" | "subagent" | "tool_use";
 
 function classifyToolUsePart(part: ToolUsePart): ClassifiedToolKind {
-  if (isSkillToolPart(part)) return "skill";
-  if (isSubagentTaskPart(part)) return "subagent";
-  if (isMcpToolPart(part)) return "mcp";
+  if (isSkillToolPart(part) || traceToolKind(part.name, part.input) === "skill") return "skill";
+  if (isSubagentTaskPart(part) || traceToolKind(part.name, part.input) === "subagent") return "subagent";
+  if (isMcpToolPart(part) || traceToolKind(part.name, part.input) === "mcp") return "mcp";
   return "tool_use";
 }
 
@@ -212,118 +207,11 @@ function toolParts(parts: MessagePart[] | undefined): ToolUsePart[] {
 }
 
 /**
- * 从磁盘 JSONL 提取会话消息流之外的事件（Hooks、部分 system 行等）。
- * 与 `parseClaudeSessionJsonlLines` 正交：不替代消息列表，仅补充轨迹。
+ * 从磁盘 JSONL 提取完整分析事件，保留正文、工具结果与所有原始协议。
+ * 与聊天消息的截断、折叠路径独立。
  */
 export function parseTrajectoryJsonlSupplemental(lines: readonly string[]): SequenceEvent[] {
-  const out: SequenceEvent[] = [];
-  let order = 0;
-  let lineNo = 0;
-  for (const raw of lines) {
-    lineNo += 1;
-    const trimmed = raw.trim();
-    if (!trimmed.startsWith("{")) continue;
-    let row: Record<string, unknown>;
-    try {
-      row = JSON.parse(trimmed) as Record<string, unknown>;
-    } catch {
-      continue;
-    }
-    const j = unwrapJsonlRow(row);
-    const type = typeof j.type === "string" ? j.type : "";
-    const subtype = typeof j.subtype === "string" ? j.subtype : "";
-    const ts = parseRowTimestamp(j.timestamp);
-    order += 1;
-
-    if (type === "system" && subtype === "hook_started") {
-      const hookName =
-        (typeof j.hook_name === "string" && j.hook_name.trim()) ||
-        (typeof j.hook_event === "string" && j.hook_event.trim()) ||
-        "hook";
-      out.push({
-        id: `jl-hook-start-${lineNo}-${order}`,
-        order: 1_000_000 + lineNo,
-        timestamp: ts,
-        kind: "hook",
-        fromLane: "claude_code",
-        toLane: "claude_code",
-        label: "HOOK",
-        subtitle: `${hookName} · 启动`,
-        detail: JSON.stringify(j, null, 2),
-        rawJsonlLine: trimmed,
-        flags: { key: true },
-      });
-      continue;
-    }
-
-    if (type === "system" && subtype === "hook_response") {
-      const hookEvent =
-        (typeof j.hook_event === "string" && j.hook_event) ||
-        (typeof j.event === "string" && j.event) ||
-        (typeof j.hookEvent === "string" && j.hookEvent) ||
-        "hook";
-      const outcome = typeof j.outcome === "string" ? j.outcome : "";
-      const output = typeof j.output === "string" ? j.output.trim() : "";
-      const stderr = typeof j.stderr === "string" ? j.stderr.trim() : "";
-      const detail = [output && `stdout:\n${output}`, stderr && `stderr:\n${stderr}`].filter(Boolean).join("\n\n") || JSON.stringify(j, null, 2);
-      out.push({
-        id: `jl-hook-${lineNo}-${order}`,
-        order: 1_000_000 + lineNo,
-        timestamp: ts,
-        kind: "hook",
-        fromLane: "claude_code",
-        toLane: "claude_code",
-        label: "HOOK",
-        subtitle: `${hookEvent}${outcome ? ` · ${outcome}` : ""}`,
-        detail,
-        rawJsonlLine: trimmed,
-        flags: { key: outcome === "error" },
-      });
-      continue;
-    }
-
-    if (type === "system" && subtype === "init") {
-      const model = typeof j.model === "string" ? j.model : "";
-      const cwd = typeof j.cwd === "string" ? j.cwd : "";
-      out.push({
-        id: `jl-init-${lineNo}-${order}`,
-        order: 1_000_000 + lineNo,
-        timestamp: ts,
-        kind: "jsonl_other",
-        fromLane: "claude_code",
-        toLane: "claude_code",
-        label: "会话初始化",
-        subtitle: [model && `model: ${model}`, cwd && `cwd: ${cwd.slice(0, 64)}`].filter(Boolean).join(" · ") || undefined,
-        detail: JSON.stringify(j, null, 2),
-        rawJsonlLine: trimmed,
-        flags: { key: true },
-      });
-      continue;
-    }
-
-    if (type === "result") {
-      const text =
-        (typeof j.result === "string" && j.result.trim()) ||
-        (typeof j.output === "string" && j.output.trim()) ||
-        "";
-      if (text) {
-        out.push({
-          id: `jl-result-${lineNo}-${order}`,
-          order: 1_000_000 + lineNo,
-          timestamp: ts,
-          kind: "jsonl_other",
-          fromLane: "model",
-          toLane: "claude_code",
-          label: "RESULT",
-          subtitle: text.length > 80 ? `${text.slice(0, 80)}…` : text,
-          detail: text,
-          rawJsonlLine: trimmed,
-          flags: {},
-        });
-      }
-    }
-  }
-  return out;
+  return parseSessionTraceJsonl(lines);
 }
 
 /**
@@ -333,12 +221,14 @@ export function buildSequenceEventsFromMessages(messages: readonly ClaudeMessage
   const events: SequenceEvent[] = [];
   let order = 0;
 
+  let msgPayload: unknown;
   const push = (ev: Omit<SequenceEvent, "order" | "flags"> & { flags?: SequenceEvent["flags"] }) => {
     order += 1;
     events.push({
       ...ev,
       order,
       flags: ev.flags ?? {},
+      payload: ev.payload ?? msgPayload,
     });
   };
 
@@ -346,6 +236,7 @@ export function buildSequenceEventsFromMessages(messages: readonly ClaudeMessage
     const msg = messages[i]!;
     const prev = i > 0 ? messages[i - 1]! : null;
     const ts = msg.timestamp;
+    msgPayload = msg;
 
     if (msg.role === "system") {
       const raw =
@@ -380,6 +271,10 @@ export function buildSequenceEventsFromMessages(messages: readonly ClaudeMessage
             subtitle: part.name ? `${part.name} · ${part.id}` : part.id,
             detail: body.trim() || undefined,
             messageId: msg.id,
+            toolUseId: part.id,
+            toolName: part.name,
+            status: part.status,
+            payload: part,
             toolFingerprint: stableToolKey(part.name || "tool_result", { tool_use_id: part.id }),
             flags: { key: err },
           });
@@ -479,6 +374,10 @@ export function buildSequenceEventsFromMessages(messages: readonly ClaudeMessage
           subtitle: toolUseSubtitle(part, toolKind),
           detail,
           messageId: msg.id,
+          toolUseId: part.id,
+          toolName: part.name,
+          status: part.status,
+          payload: part,
           toolFingerprint: stableToolKey(part.name, part.input as Record<string, unknown>),
           drilldown:
             toolKind === "subagent"
@@ -519,6 +418,7 @@ export function buildSequenceEventsFromOpencodeGoProxyTraces(
       toLane: "model",
       label: "REQUEST",
       subtitle: opencodeGoProxyTraceHttpSubtitle(entry),
+      payload: entry,
       detail: opencodeGoProxyTraceHttpDetail(entry) || undefined,
       flags: { key: true, observedHttp: true },
     });
@@ -561,6 +461,7 @@ export function buildSequenceEventsFromFccTraces(entries: readonly FccTraceEntry
       toLane: "model",
       label: "REQUEST",
       subtitle: subtitleParts.join(" · ") || "FCC HTTP",
+      payload: entry,
       detail: detail || undefined,
       flags: { key: true, observedHttp: true },
     });
@@ -646,7 +547,7 @@ export function buildTrajectorySequenceModel(
 ): SequenceEvent[] {
   let events = buildSequenceEventsFromMessages(messages);
   if (supplementalLines?.length) {
-    events = mergeSequenceEventsByTime(events, parseTrajectoryJsonlSupplemental(supplementalLines));
+    events = annotateSequenceEvents(mergeSessionTraceEvents(events, parseTrajectoryJsonlSupplemental(supplementalLines)));
   } else {
     events = annotateSequenceEvents(events);
   }
@@ -669,9 +570,18 @@ export function buildTrajectorySequenceModel(
     if (enriched.unusedFccTraces.length > 0) {
       events = mergeSequenceEventsByTime(events, buildSequenceEventsFromFccTraces(enriched.unusedFccTraces));
     }
+    if (enriched.unusedLlmProxyRecords.length > 0) {
+      events = mergeSequenceEventsByTime(events, enriched.unusedLlmProxyRecords.map((record, index) => ({
+        id: `llm-api-${record.id}`, order: 3_000_000 + index, timestamp: record.timestampMs,
+        kind: "api_request" as const, fromLane: "claude_code" as const, toLane: "model" as const,
+        label: "REQUEST", subtitle: llmProxyHttpSubtitle(record), detail: llmProxyHttpDetail(record),
+        payload: record, flags: { observedHttp: true, key: true },
+      })));
+    }
     events = suppressInferredApiRequestsWhenObserved(events);
   }
 
+  events.sort((a, b) => a.timestamp - b.timestamp || a.order - b.order);
   events = events.map((e) => {
     if (e.kind !== "api_request" || e.flags.observedHttp || e.detail?.trim()) return e;
     return {

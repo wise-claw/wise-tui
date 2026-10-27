@@ -1,3 +1,4 @@
+import { appendSessionModelInputRecords } from "./sessionModelInputs";
 import type { ClaudeMessage } from "../types";
 import type { ClaudeLlmProxyRecord } from "../services/claudeLlmProxy";
 import type { FccTraceEntry } from "../types/fccTrace";
@@ -117,10 +118,10 @@ export function buildSessionLinkRecordsFromEvents(
 
   records.sort((a, b) => {
     if (a.timestampMs !== b.timestampMs) return a.timestampMs - b.timestampMs;
-    return a.id.localeCompare(b.id);
+    return 0;
   });
 
-  return suppressInferredHttpWhenObserved(records);
+  return appendSessionModelInputRecords(suppressInferredHttpWhenObserved(records));
 }
 
 /** 统一入口：轨迹 + LLM 代理 + FCC trace → 链路记录（已去重推断 HTTP）。 */

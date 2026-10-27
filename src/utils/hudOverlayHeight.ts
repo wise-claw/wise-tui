@@ -26,8 +26,10 @@ export function overlayHeightFor(
   mode: HudOverlayHeightMode,
   toastCount: number,
   detailsHeight = HUD_RESTING_OVERLAY_HEIGHT,
+  screenshotEditorOpen = false,
 ): number {
   return Math.max(
+    screenshotEditorOpen ? HUD_IMAGE_OVERLAY_MAX : 0,
     overlayHeightForMode(mode, detailsHeight),
     HUD_VISUAL_COMPACT_HEIGHT + hudToastStackExtraHeight(toastCount),
   );

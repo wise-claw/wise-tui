@@ -79,10 +79,10 @@ function ensureGlobalScreenshotListener(): void {
   void listen("global-screenshot", async () => {
     if (!shouldHandleComposerShortcutOnThisWindow()) return;
     console.log("[screenshot] global-screenshot (singleton listener)");
+    const sid = resolveTargetSessionId();
     const result = await captureScreenshot();
     if (!result) return;
     const part = screenshotResultToImagePart(result);
-    const sid = resolveTargetSessionId();
     if (!sid) {
       console.warn("[screenshot] no recipient registered, drop image");
       return;

@@ -129,8 +129,14 @@ impl CodexRpcSession {
         spawn_env_overrides: Option<&(String, String)>,
         cwd: Option<&str>,
     ) -> Result<Self> {
-        let mut transport =
-            CodexRpcTransport::spawn(binary_path, &["--stdio"], spawn_env_overrides, cwd).await?;
+        Self::bootstrap_with_trace(binary_path, spawn_env_overrides, cwd, None).await
+    }
+
+    pub(crate) async fn bootstrap_with_trace(
+        binary_path: &str, spawn_env_overrides: Option<&(String, String)>, cwd: Option<&str>,
+        trace: Option<crate::codex_rpc_disk::CodexRpcWireTrace>,
+    ) -> Result<Self> {
+        let mut transport = CodexRpcTransport::spawn_with_trace(binary_path, &["--stdio"], spawn_env_overrides, cwd, trace).await?;
 
         // --- Initialize handshake ---
         let init_params = InitializeParams {

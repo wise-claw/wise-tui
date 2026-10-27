@@ -3426,7 +3426,7 @@ function ComposerInner({
             size="small"
             onClick={handleScreenshot}
             style={{ color: "var(--ant-color-text-secondary)" }}
-            title="截屏（F3）"
+            title="截屏并标注（F3）：智能框选、画框、箭头、滚动截屏"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="2" y="3" width="20" height="14" rx="2" />

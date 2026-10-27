@@ -11,8 +11,13 @@ function layerForKind(kind: SequenceEventKind): SessionLinkLayer {
     case "tool_result":
       return "tool";
     case "hook":
-    case "skill":
       return "hook";
+    case "skill":
+      return "skill";
+    case "mcp":
+      return "mcp";
+    case "subagent":
+      return "subagent";
     case "api_request":
       return "http";
     case "thinking":
@@ -32,6 +37,7 @@ function sourceForEvent(ev: SequenceEvent): SessionLinkObservedSource {
 }
 
 function extractToolUseId(ev: SequenceEvent): string | undefined {
+  if (ev.toolUseId) return ev.toolUseId;
   if (ev.drilldown?.toolPart.id) return ev.drilldown.toolPart.id;
   const sub = ev.subtitle ?? "";
   const m = sub.match(/toolu_[\w-]+/i) || sub.match(/\b(tool_[\w-]+)\b/i);
@@ -61,6 +67,7 @@ function sequenceEventToRecord(ev: SequenceEvent, turnIndex: number): SessionLin
   return {
     id: `seq-${ev.id}`,
     timestampMs: ev.timestamp,
+    timestampEstimated: ev.timestampEstimated,
     layer: layerForKind(ev.kind),
     kind: isObservedHttp ? "http_request" : ev.kind,
     turnIndex,
@@ -77,10 +84,15 @@ function sequenceEventToRecord(ev: SequenceEvent, turnIndex: number): SessionLin
             ? "inferred"
             : sourceForEvent(ev),
     messageId: ev.messageId,
+    toolName: ev.toolName,
+    status: ev.status,
+    payload: ev.payload,
+    rawJsonlLine: ev.rawJsonlLine,
     toolUseId: extractToolUseId(ev),
     httpTraceId: opencodeTraceId ?? fccTraceId ?? llmProxyId,
     refs: {
       sequenceEventId: ev.id,
+      jsonlLineNo: ev.jsonlLineNo,
       opencodeGoProxyTraceId: opencodeTraceId,
       fccTraceId,
       llmProxyRecordId: llmProxyId,
@@ -139,6 +151,16 @@ export function buildSessionLinkRecords(
     out.push(sequenceEventToRecord(ev, ti));
   }
 
+  const calls = new Map(out.filter(record => record.toolUseId && record.kind !== "tool_result").map(record => [record.toolUseId!, record]));
+  for (const result of out) {
+    if (result.kind !== "tool_result" || !result.toolUseId) continue;
+    const call = calls.get(result.toolUseId);
+    if (!call) continue;
+    result.layer = call.layer;
+    result.toolName = call.toolName;
+    result.summary = `${call.toolName || call.summary} · ${result.toolUseId}`;
+  }
+
   const llm = options?.llmProxyRecords ?? [];
   for (const rec of llm) {
     const turn = inferTurnIndexForTimestamp(out, rec.timestampMs);
@@ -147,7 +169,7 @@ export function buildSessionLinkRecords(
 
   out.sort((a, b) => {
     if (a.timestampMs !== b.timestampMs) return a.timestampMs - b.timestampMs;
-    return a.id.localeCompare(b.id);
+    return 0;
   });
 
   return out;
@@ -170,8 +192,13 @@ export function countSessionLinkStats(records: readonly SessionLinkRecord[]): {
   httpInferred: number;
 } {
   const turns = records.filter((r) => r.layer === "input").length;
-  const tools = records.filter((r) => r.layer === "tool").length;
+  const tools = records.filter(isSessionLinkToolRecord).length;
   const httpObserved = records.filter((r) => r.layer === "http" && r.observed).length;
   const httpInferred = records.filter((r) => r.layer === "http" && !r.observed).length;
   return { turns, tools, httpObserved, httpInferred };
+}
+
+/** Counts tool exchanges across built-in tools, Skill, MCP and subagents. */
+export function isSessionLinkToolRecord(record: SessionLinkRecord): boolean {
+  return record.layer === "tool" || Boolean(record.toolUseId && ["skill", "mcp", "subagent"].includes(record.layer));
 }

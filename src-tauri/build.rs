@@ -10,6 +10,7 @@ fn main() {
     {
         validate_macos_privacy_plist();
         emit_info_plist_link_stamp();
+        build_screenshot_analysis();
     }
 
     // 使用 build-time codegen + `tauri_build_context!`，避免 `generate_context!` 在 proc-macro
@@ -21,6 +22,68 @@ fn main() {
 
     #[cfg(target_os = "macos")]
     pad_dev_embedded_info_plist();
+}
+
+#[cfg(target_os = "macos")]
+fn build_screenshot_analysis() {
+    use std::{env, path::PathBuf, process::Command};
+    const SOURCE: &str = "native/screenshot_analysis.m";
+    println!("cargo:rerun-if-changed={SOURCE}");
+    println!("cargo:rerun-if-env-changed=SDKROOT");
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let object = out.join("screenshot_analysis.o");
+    let archive = out.join("libwise_screenshot_analysis.a");
+    let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        Ok("x86_64") => "x86_64",
+        _ => panic!("unsupported macOS screenshot analysis architecture"),
+    };
+    let sdk = env::var("SDKROOT")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| {
+            let output = Command::new("xcrun")
+                .args(["--sdk", "macosx", "--show-sdk-path"])
+                .output()
+                .expect("locate macOS SDK");
+            assert!(output.status.success(), "locate macOS SDK failed");
+            String::from_utf8(output.stdout)
+                .expect("SDK path is UTF-8")
+                .trim()
+                .to_string()
+        });
+    let status = Command::new("xcrun")
+        .args([
+            "--sdk",
+            "macosx",
+            "clang",
+            "-c",
+            SOURCE,
+            "-fobjc-arc",
+            "-O2",
+            "-mmacosx-version-min=12.0",
+            "-arch",
+            arch,
+            "-isysroot",
+            sdk.trim(),
+            "-o",
+        ])
+        .arg(&object)
+        .status()
+        .expect("compile screenshot analysis");
+    assert!(status.success(), "compile screenshot analysis failed");
+    let status = Command::new("xcrun")
+        .args(["libtool", "-static", "-o"])
+        .arg(&archive)
+        .arg(&object)
+        .status()
+        .expect("archive screenshot analysis");
+    assert!(status.success(), "archive screenshot analysis failed");
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=wise_screenshot_analysis");
+    for framework in ["Foundation", "Vision", "ImageIO", "CoreGraphics"] {
+        println!("cargo:rustc-link-lib=framework={framework}");
+    }
 }
 
 /// dev 构建时 tauri-codegen 会把合并后的 Info.plist 写入 OUT_DIR 并由 `embed_plist` 链接进

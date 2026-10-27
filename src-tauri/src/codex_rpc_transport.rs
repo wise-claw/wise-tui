@@ -162,6 +162,7 @@ pub struct CodexRpcTransport {
     pending_requests: PendingRequestMap<u64, JsonRpcMessage>,
     /// Monotonically increasing request id counter.
     next_id: AtomicU64,
+    trace: Option<crate::codex_rpc_disk::CodexRpcWireTrace>,
     background_tasks: RpcBackgroundTasks,
 }
 
@@ -193,11 +194,19 @@ impl CodexRpcTransport {
     ///
     /// `binary_path` is the resolved path to the `codex` binary.
     /// Extra `args` are appended after `app-server` (e.g. `&["--stdio"]`).
+    #[allow(dead_code)]
     pub async fn spawn(
         binary_path: &str,
         args: &[&str],
         spawn_env_overrides: Option<&(String, String)>,
         cwd: Option<&str>,
+    ) -> Result<Self> {
+        Self::spawn_with_trace(binary_path, args, spawn_env_overrides, cwd, None).await
+    }
+
+    pub(crate) async fn spawn_with_trace(
+        binary_path: &str, args: &[&str], spawn_env_overrides: Option<&(String, String)>,
+        cwd: Option<&str>, trace: Option<crate::codex_rpc_disk::CodexRpcWireTrace>,
     ) -> Result<Self> {
         let mut cmd = Command::new(binary_path);
         cmd.arg("app-server").args(args);
@@ -254,6 +263,7 @@ impl CodexRpcTransport {
 
         // Spawn the stdout reader task.
         let pending_for_reader = Arc::clone(&pending_requests);
+        let trace_for_reader = trace.clone();
         {
             background_tasks.spawn(async move {
                 let mut reader = BufReader::new(stdout);
@@ -269,6 +279,7 @@ impl CodexRpcTransport {
                             if trimmed.is_empty() {
                                 continue;
                             }
+                            if let Some(trace) = &trace_for_reader { trace.record("agent_to_client", trimmed); }
                             if let Err(error) = Self::handle_stdout_line(
                                 trimmed,
                                 &pending_for_reader,
@@ -303,6 +314,7 @@ impl CodexRpcTransport {
             server_request_rx,
             pending_requests,
             next_id: AtomicU64::new(1),
+            trace: None,
             background_tasks,
         })
     }
@@ -373,6 +385,7 @@ impl CodexRpcTransport {
         // Write the JSON line to stdin.
         {
             let mut stdin = self.stdin.lock().await;
+            if let Some(trace) = &self.trace { trace.record("client_to_agent", &wire); }
             stdin
                 .write_all(wire.as_bytes())
                 .await
@@ -412,6 +425,7 @@ impl CodexRpcTransport {
             .with_context(|| format!("Failed to serialize notification: {method}"))?;
 
         let mut stdin = self.stdin.lock().await;
+        if let Some(trace) = &self.trace { trace.record("client_to_agent", &wire); }
         stdin
             .write_all(wire.as_bytes())
             .await
@@ -451,6 +465,7 @@ impl CodexRpcTransport {
             .with_context(|| format!("Failed to serialize response for request id: {id}"))?;
 
         let mut stdin = self.stdin.lock().await;
+        if let Some(trace) = &self.trace { trace.record("client_to_agent", &wire); }
         stdin
             .write_all(wire.as_bytes())
             .await
@@ -569,6 +584,7 @@ mod request_lifecycle_tests {
             server_request_rx: mpsc::unbounded_channel().1,
             pending_requests: Arc::default(),
             next_id: AtomicU64::new(1),
+            trace: None,
             background_tasks: RpcBackgroundTasks::default(),
         };
         let timeout = std::time::Duration::from_millis(5);
@@ -614,7 +630,7 @@ mod process_tree_shutdown_tests {
                 child, process_group: Some(group), stdin: Mutex::new(stdin),
                 notification_rx: mpsc::unbounded_channel().1,
                 server_request_rx: mpsc::unbounded_channel().1,
-                pending_requests: Arc::default(), next_id: AtomicU64::new(1),
+                pending_requests: Arc::default(), next_id: AtomicU64::new(1), trace: None,
                 background_tasks: RpcBackgroundTasks::default(),
             };
             let mut line = String::new();

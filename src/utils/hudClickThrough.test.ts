@@ -37,4 +37,20 @@ describe("hudPointShouldClickThrough", () => {
     popover.remove();
     selectDropdown.remove();
   });
+
+  test("screenshot editor receives drawing input, while the hidden editor passes through", () => {
+    const backdrop = document.createElement("div");
+    backdrop.className = "screenshot-editor-backdrop";
+    const canvas = document.createElement("div");
+    backdrop.appendChild(canvas);
+    document.body.appendChild(backdrop);
+    expect(hudPointShouldClickThrough(canvas)).toBe(false);
+    backdrop.classList.add("screenshot-editor-backdrop--hidden");
+    expect(hudPointShouldClickThrough(backdrop)).toBe(true);
+    const countdown = document.createElement("button");
+    countdown.className = "screenshot-editor-countdown";
+    backdrop.appendChild(countdown);
+    expect(hudPointShouldClickThrough(countdown)).toBe(false);
+    backdrop.remove();
+  });
 });
