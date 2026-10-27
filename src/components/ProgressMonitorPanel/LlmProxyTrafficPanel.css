@@ -190,6 +190,16 @@
   line-height: 22px;
 }
 
+.app-llm-proxy-analysis { border: 1px solid var(--ant-color-border-secondary); border-radius: 6px; overflow: hidden; }
+.app-llm-proxy-analysis__head { padding: 8px 10px; font-weight: 600; color: var(--ant-color-text); background: var(--ant-color-fill-quaternary); }
+.app-llm-proxy-analysis__head span { margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--ant-color-text-secondary); }
+.app-llm-proxy-analysis > details { border-top: 1px solid var(--ant-color-border-secondary); }
+.app-llm-proxy-analysis summary { cursor: pointer; padding: 7px 10px; color: var(--ant-color-text); overflow-wrap: anywhere; }
+.app-llm-proxy-analysis__content { padding: 0 10px 10px; min-width: 0; }
+.app-llm-proxy-analysis__content > details { border: 1px solid var(--ant-color-border-secondary); border-radius: 5px; margin: 5px 0; }
+.app-llm-proxy-analysis__content > details > .trace-content { padding: 0 10px 10px; }
+.app-llm-proxy-analysis__content p { margin: 6px 0; color: var(--ant-color-text-secondary); font-size: 11px; }
+
 .app-llm-proxy-record__token-badge {
   padding: 0 4px;
   border-radius: 4px;
@@ -728,9 +738,13 @@
 .app-llm-proxy-record__footer {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 2px;
   padding: 0 4px;
+  font-size: 10px;
+  color: var(--ant-color-text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .app-llm-proxy-record__upstream-text {

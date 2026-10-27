@@ -75,6 +75,7 @@ export const AuthorPanelNav = memo(function AuthorPanelNav({
             </span>
             <span className="author-panel-nav-item__label">返回</span>
           </button>
+          <div className="author-panel__nav-heading">工作台配置</div>
         </div>
         <div className="author-panel__nav-scroll">
           {AUTHOR_TAB_GROUPS.map((group) => (
@@ -87,6 +88,7 @@ export const AuthorPanelNav = memo(function AuthorPanelNav({
                   className={`author-panel-nav-item${tab.key === pane ? " author-panel-nav-item--active" : ""}`}
                   onClick={() => handlePaneChange(tab.key)}
                   title={tab.description}
+                  aria-current={tab.key === pane ? "page" : undefined}
                 >
                   <span className="author-panel-nav-item__icon" aria-hidden>
                     {tab.icon}

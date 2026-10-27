@@ -14,7 +14,8 @@ import { safeUnlisten } from "../utils/safeTauriUnlisten";
 import { WISE_CLAUDE_USER_SETTINGS_CHANGED } from "../services/claudeModelProfiles";
 import { tryIngestStreamJsonLineForLlmProxy } from "../utils/streamJsonLlmProxyIngest";
 
-const MAX_RECORDS = 80;
+// Match the proxy's bounded history so the UI does not silently discard captured records.
+const MAX_RECORDS = 200;
 
 type Listener = () => void;
 

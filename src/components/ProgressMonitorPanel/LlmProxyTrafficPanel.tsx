@@ -26,7 +26,7 @@ import {
   anthropicProxyConflictMessage,
   resolveAnthropicProxyConflict,
 } from "../../utils/anthropicProxyConflict";
-import { filterLlmProxyRecordsForDisplay } from "../../utils/llmProxyTrafficDisplay";
+import { filterLlmProxyRecordsForDisplay, isStreamJsonFallbackRecord } from "../../utils/llmProxyTrafficDisplay";
 import {
   formatHttpTraceTimestampCompact,
   formatHttpTraceTimestampFull,
@@ -42,6 +42,7 @@ import {
   type LlmProxyFilterKind,
 } from "../../utils/llmProxyRecordMeta";
 import { HttpBodyJsonViewer } from "./HttpBodyJsonViewer";
+import { LlmProxyBodyAnalysis } from "./LlmProxyBodyAnalysis";
 import "./LlmProxyTrafficPanel.css";
 
 function formatBytes(n: number): string {
@@ -51,6 +52,7 @@ function formatBytes(n: number): string {
 }
 
 function RecordSummary({ record }: { record: ClaudeLlmProxyRecord }) {
+  const fallback = isStreamJsonFallbackRecord(record);
   const isSuccess = record.statusCode != null && record.statusCode >= 200 && record.statusCode < 300;
   const isError = record.statusCode != null && record.statusCode >= 400;
   const ttftMs = resolveProxyTtftMs(record);
@@ -97,7 +99,7 @@ function RecordSummary({ record }: { record: ClaudeLlmProxyRecord }) {
   const usage = parseUsageFromLlmProxyRecord(record);
 
   return (
-    <div className="app-llm-proxy-record__summary" onClick={(e) => e.stopPropagation()}>
+    <div className="app-llm-proxy-record__summary">
       <div className="app-llm-proxy-record__summary-left">
         <span
           className="app-llm-proxy-record__time"
@@ -124,6 +126,8 @@ function RecordSummary({ record }: { record: ClaudeLlmProxyRecord }) {
       </div>
 
       <div className="app-llm-proxy-record__summary-right">
+        <span className="app-llm-proxy-record__stream-badge" title={fallback ? "来自 Claude 输出，不是 HTTP 请求抓包" : "来自本地 HTTP 代理"}>{fallback ? "输出记录" : "HTTP"}</span>
+        {record.requestTruncated || record.responseTruncated ? <span className="app-llm-proxy-record__stream-badge" title="至少一个正文预览已截断">正文截断</span> : null}
         {model ? (
           <span className="app-llm-proxy-record__stream-badge" title={`模型: ${model}`}>
             {model.length > 18 ? `${model.slice(0, 16)}…` : model}
@@ -142,7 +146,7 @@ function RecordSummary({ record }: { record: ClaudeLlmProxyRecord }) {
           <span className="app-llm-proxy-record__stream-badge">流式</span>
         ) : null}
 
-        <div className="app-llm-proxy-record__metrics">
+        {!fallback ? <div className="app-llm-proxy-record__metrics">
           <span
             className="app-llm-proxy-record__metric-item"
             title={`请求体: ${formatBytes(record.requestBytes)}`}
@@ -217,7 +221,7 @@ function RecordSummary({ record }: { record: ClaudeLlmProxyRecord }) {
               失败
             </span>
           )}
-        </div>
+        </div> : null}
       </div>
     </div>
   );
@@ -240,6 +244,7 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
   const [saving, setSaving] = useState(false);
   const [filterKind, setFilterKind] = useState<LlmProxyFilterKind>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [visibleLimit, setVisibleLimit] = useState(30);
   const [opencodeGo, setOpencodeGo] = useState<
     Pick<OpencodeGoProxyStatus, "enabled" | "running" | "claudeSettingsAligned"> | null
   >(null);
@@ -346,6 +351,9 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
   );
 
   const summary = useMemo(() => summarizeLlmProxyRecords(visibleRecords), [visibleRecords]);
+  useEffect(() => setVisibleLimit(30), [searchQuery, filterKind]);
+  const displayedRecords = useMemo(() => visibleRecords.slice(0, visibleLimit), [visibleRecords, visibleLimit]);
+  const truncatedCount = useMemo(() => visibleRecords.filter((record) => record.requestTruncated || record.responseTruncated).length, [visibleRecords]);
 
   const handleExport = useCallback(() => {
     if (visibleRecords.length === 0) return;
@@ -358,13 +366,14 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
 
   const items = useMemo(
     () =>
-      visibleRecords.map((record) => ({
+      displayedRecords.map((record) => ({
         key: record.id,
         label: <RecordSummary record={record} />,
         children: (
           <div className="app-llm-proxy-record__body">
+            <LlmProxyBodyAnalysis record={record} />
             <HttpBodyJsonViewer
-              title="请求主体 (Request Body)"
+              title={isStreamJsonFallbackRecord(record) ? "可见输入（输出日志）" : "请求主体 (Request Body)"}
               rawContent={record.requestBodyPreview}
               byteCount={record.requestBytes}
               isTruncated={record.requestTruncated}
@@ -376,7 +385,7 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
               }
             />
             <HttpBodyJsonViewer
-              title="响应主体 (Response Body)"
+              title={isStreamJsonFallbackRecord(record) ? "可见输出（输出日志）" : "响应主体 (Response Body)"}
               rawContent={record.responseBodyPreview}
               byteCount={record.responseBytes}
               isTruncated={record.responseTruncated}
@@ -394,11 +403,12 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
                   ? `转发: ${record.upstreamUrl}`
                   : `上游: ${record.upstream}`}
               </span>
+              <span title={record.id}>记录 ID：{record.id}</span>
             </div>
           </div>
         ),
       })),
-    [visibleRecords],
+    [displayedRecords],
   );
 
   return (
@@ -413,7 +423,7 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
           <span className="app-llm-proxy-panel__title">LLM 代理</span>
           <div className="app-llm-proxy-panel__toolbar-actions">
             <Button
-              title="导出"
+              title="将当前筛选结果复制为 JSON"
               size="small"
               type="text"
               icon={<ExportOutlined />}
@@ -421,7 +431,7 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
               disabled={visibleRecords.length === 0}
               className="app-llm-proxy-panel__export-btn"
             >
-              导出
+              复制 JSON
             </Button>
             <Button
               title="清空"
@@ -528,7 +538,7 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
         {baseRecords.length > 0 ? (
           <div className="app-llm-proxy-panel__stats">
             <span className="app-llm-proxy-panel__stat" title="当前列表请求数">
-              {summary.total} 条
+              匹配 {summary.total} / {baseRecords.length} 条
             </span>
             <span className="app-llm-proxy-panel__stat" title="Messages API 请求">
               {summary.messagesCount} Messages
@@ -538,9 +548,10 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
                 {summary.errorCount} 失败
               </span>
             ) : null}
+            {truncatedCount > 0 ? <span className="app-llm-proxy-panel__stat app-llm-proxy-panel__stat--error">{truncatedCount} 条正文截断</span> : null}
             {summary.totalInputTokens + summary.totalOutputTokens > 0 ? (
-              <span className="app-llm-proxy-panel__stat" title="从响应 usage 汇总（可见记录）">
-                Token ↑{formatTokenCountShort(summary.totalInputTokens)} ↓
+              <span className="app-llm-proxy-panel__stat" title="仅汇总能从已捕获响应中解析到的 usage，缺失或截断的记录不计入">
+                已解析 Token ↑{formatTokenCountShort(summary.totalInputTokens)} ↓
                 {formatTokenCountShort(summary.totalOutputTokens)}
               </span>
             ) : null}
@@ -574,7 +585,7 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
             <Input
               size="small"
               allowClear
-              placeholder="搜索路径 / 模型 / 状态码"
+              placeholder="搜索请求、响应、路径、模型或 ID"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="app-llm-proxy-panel__search-input"
@@ -587,6 +598,8 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
                 { label: "全部", value: "all" },
                 { label: "Messages", value: "messages" },
                 { label: "错误", value: "errors" },
+                { label: "流式", value: "streaming" },
+                { label: "截断", value: "truncated" },
               ]}
               className="app-llm-proxy-panel__filter-segmented"
             />
@@ -595,12 +608,16 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
       </div>
 
       {items.length > 0 ? (
-        <div className="app-llm-proxy-panel__list-host">
+        <div className="app-llm-proxy-panel__list-host" onScroll={(event) => {
+          const element = event.currentTarget;
+          if (element.scrollHeight - element.scrollTop - element.clientHeight < 120) setVisibleLimit((limit) => Math.min(limit + 30, visibleRecords.length));
+        }}>
           <Collapse
             size="small"
             className="app-llm-proxy-panel__list"
             items={items}
           />
+          {displayedRecords.length < visibleRecords.length ? <div className="app-llm-proxy-panel__list-footer"><Button size="small" onClick={() => setVisibleLimit((limit) => Math.min(limit + 30, visibleRecords.length))}>加载更多（{displayedRecords.length} / {visibleRecords.length}）</Button></div> : <div className="app-llm-proxy-panel__list-footer">已展示 {displayedRecords.length} 条匹配记录 · 最多保留最近 200 条 · 正文预览可能截断</div>}
         </div>
       ) : baseRecords.length > 0 && visibleRecords.length === 0 ? (
         <div className="app-llm-proxy-panel__empty-container app-llm-proxy-panel__empty-container--filter">
@@ -639,7 +656,7 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
           <div className="app-llm-proxy-panel__empty-tip">
             <span className="app-llm-proxy-panel__empty-tip-icon">💡</span>
             <span className="app-llm-proxy-panel__empty-tip-text">
-              <strong>实时洞察：</strong>当前 AionUi 运行的一切模型请求（Prompt 输入、系统角色、工具调用与响应）都将经由此代理管道被捕获，方便您进行底层调试与审计。
+              <strong>捕获范围：</strong>仅记录实际经过此代理的请求；已有会话及其他代理路径可能不会经过这里。正文预览有长度上限，截断后无法从此处恢复完整内容。
             </span>
           </div>
         </div>

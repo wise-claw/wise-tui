@@ -36,6 +36,13 @@
   line-height: 20px;
 }
 
+.app-workspace-settings-dropdown__label { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.app-workspace-settings-dropdown__shortcut {
+  color: var(--ant-color-text-tertiary);
+  font: inherit;
+  font-size: 10px;
+}
+
 .app-workspace-settings-dropdown__row select {
   width: 64px;
   height: 24px;

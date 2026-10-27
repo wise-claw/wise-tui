@@ -25,7 +25,7 @@
   width: 100%;
   max-width: none;
   flex-basis: auto;
-  padding: 6px 0 12px 6px;
+  padding: 6px 0 12px 10px;
 }
 
 .app-author-config-sider .author-panel__nav-topbar {
@@ -38,7 +38,7 @@
 }
 
 .app-author-config-sider .author-panel-nav-group {
-  padding-right: 6px;
+  padding-right: 10px;
 }
 
 /* 滚动条贴齐侧栏右缘（与 border-right 分隔线齐平） */
@@ -96,6 +96,14 @@
   color: var(--ant-color-text-secondary);
 }
 
+.author-panel__nav-heading {
+  padding: 10px 10px 3px;
+  color: var(--ant-color-text);
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
 .author-panel-nav-item--back:hover {
   color: var(--ant-color-text);
 }
@@ -122,17 +130,18 @@ html.app-host-macos-chrome .app-author-config-sider .author-panel__nav-drag {
 }
 
 .author-panel-nav-group__title {
-  padding: 6px 8px 4px;
+  padding: 10px 10px 5px;
   color: var(--ant-color-text-tertiary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: 0.02em;
 }
 
 .app-author-config-sider .author-panel-nav-item {
-  gap: 6px;
-  padding: 6px 6px;
+  gap: 9px;
+  padding: 7px 10px;
+  min-height: 32px;
 }
 
 .author-panel-nav-item {
@@ -146,7 +155,7 @@ html.app-host-macos-chrome .app-author-config-sider .author-panel__nav-drag {
   border-radius: var(--ant-border-radius, 8px);
   background: transparent;
   color: var(--ant-color-text-secondary);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.3;
   text-align: left;
   cursor: pointer;
@@ -159,10 +168,16 @@ html.app-host-macos-chrome .app-author-config-sider .author-panel__nav-drag {
 }
 
 .author-panel-nav-item--active {
-  background: var(--ant-color-fill);
-  color: var(--ant-color-text);
-  font-weight: 500;
+  background: color-mix(in srgb, var(--ant-color-primary) 11%, var(--ant-color-bg-container));
+  color: var(--ant-color-primary);
+  font-weight: 600;
 }
+
+.author-panel-nav-item--active:hover {
+  background: color-mix(in srgb, var(--ant-color-primary) 16%, var(--ant-color-bg-container));
+  color: var(--ant-color-primary);
+}
+.author-panel-nav-item:focus-visible { outline: 2px solid var(--ant-color-primary); outline-offset: -2px; }
 
 .author-panel-nav-item__icon {
   flex-shrink: 0;
@@ -223,11 +238,45 @@ html.app-host-macos-chrome .app-author-config-sider .author-panel__nav-drag {
 .author-panel__scroll {
   flex: 1 1 0%;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
   padding: 0 32px 32px;
   overscroll-behavior: contain;
   --author-panel-page-head-padding-top: 24px;
   --author-panel-page-head-padding-bottom: 12px;
+}
+
+/* 配置页面至少铺满可用区域；内容较长时由现有滚动容器继续承载。 */
+.author-panel .author-panel__scroll > .author-panel-page {
+  width: 100%;
+  max-width: none;
+}
+.author-panel .author-panel__scroll > .author-panel-page:not(.app-mcp-hub-root):not(.app-assistants-panel):not(.app-claude-plugin-hub-root):not(.app-automation-panel) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+.author-panel .author-panel__scroll > .author-panel-page:not(.app-mcp-hub-root):not(.app-assistants-panel):not(.app-claude-plugin-hub-root):not(.app-automation-panel) > .author-panel-page__body {
+  flex: 1 0 auto;
+}
+.author-panel .author-panel-page__body:has(> .author-panel-page__empty-shell:only-child) {
+  display: flex;
+  flex-direction: column;
+}
+.author-panel .author-panel-page__body > .author-panel-page__empty-shell:only-child {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.author-panel .author-panel__scroll .author-panel-workspaces,
+.author-panel .author-panel__scroll .author-panel-hooks,
+.author-panel .author-panel__scroll .author-panel-workflows,
+.author-panel .author-panel__scroll .app-claude-config-dir-panel,
+.author-panel .author-panel__scroll .app-agent-registry-section {
+  max-width: none;
+  width: 100%;
 }
 
 /* 配置中心各 Tab：页标题距内容区顶对齐 */

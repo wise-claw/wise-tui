@@ -1,7 +1,7 @@
 /** FCC trace / LLM 代理预览截断后缀（与 `fcc_traces.rs` 一致）。 */
 export const HTTP_BODY_TRUNCATION_MARKER = "…[truncated]";
 
-const TRUNCATION_NOTICE = "\n\n/* …预览已截断，完整内容见 trace 文件 */";
+const TRUNCATION_NOTICE = "\n\n/* …预览已截断，格式化结果可能经补全且不完整；请查看原始内容 */";
 
 export function stripHttpBodyTruncationMarker(raw: string): {
   body: string;

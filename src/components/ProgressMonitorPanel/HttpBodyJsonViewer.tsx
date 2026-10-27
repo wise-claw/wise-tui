@@ -39,6 +39,7 @@ export function HttpBodyJsonViewer({
   const [copied, setCopied] = useState(false);
   const copyResetTimerRef = useRef<number | null>(null);
   const [expanded, setExpanded] = useState(defaultExpanded);
+  const [rawMode, setRawMode] = useState(false);
 
   useEffect(
     () => () => {
@@ -57,11 +58,12 @@ export function HttpBodyJsonViewer({
   const hasBody = prettyJson.trim().length > 0;
   const showTruncatedBadge = isTruncated ?? isHttpBodyTruncatedPreview(rawContent);
   const displayBytes = byteCount != null && byteCount > 0 ? byteCount : prettyJson.length;
+  const displayContent = rawMode ? (rawContent ?? "") : prettyJson;
 
   const handleCopy = useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation();
-      void navigator.clipboard.writeText(prettyJson).then(() => {
+      void navigator.clipboard.writeText(displayContent).then(() => {
         setCopied(true);
         if (copyResetTimerRef.current != null) {
           window.clearTimeout(copyResetTimerRef.current);
@@ -72,7 +74,7 @@ export function HttpBodyJsonViewer({
         }, 2000);
       });
     },
-    [prettyJson],
+    [displayContent],
   );
 
   const toggleExpanded = useCallback(() => {
@@ -127,8 +129,11 @@ export function HttpBodyJsonViewer({
             <span className="app-llm-proxy-json-viewer__size-hint">{formatBytes(displayBytes)}</span>
           ) : null}
         </div>
+        {hasBody ? <Button size="small" type="text" onClick={(event) => { event.stopPropagation(); setRawMode((value) => !value); }}>
+          {rawMode ? "格式化" : "原始内容"}
+        </Button> : null}
         <Button
-          title={copied ? "已复制" : "复制响应内容"}
+          title={copied ? "已复制" : rawMode ? "复制原始预览" : "复制格式化内容"}
           size="small"
           type="text"
           icon={
@@ -150,7 +155,7 @@ export function HttpBodyJsonViewer({
           <div className="app-llm-proxy-json-viewer__code-wrapper">
             <pre className="app-llm-proxy-json-viewer__code">
               <code>
-                <JsonSyntaxHighlight text={prettyJson} />
+                <JsonSyntaxHighlight text={displayContent} />
               </code>
             </pre>
           </div>

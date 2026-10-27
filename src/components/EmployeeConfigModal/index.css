@@ -27,6 +27,19 @@
   min-width: 0;
 }
 
+.author-panel-page--terminals > .author-panel-page__body,
+.author-panel-page--terminals .app-employee-config-inline-root,
+.author-panel-page--terminals .app-employee-config-modal {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-height: 0;
+}
+
+.author-panel-page--terminals .app-employee-config-empty {
+  flex: 1 0 260px;
+}
+
 .author-panel-page.author-panel-page--terminals {
   max-width: 1120px;
 }

@@ -74,4 +74,18 @@ describe("llmProxyRecordMeta", () => {
       filterLlmProxyRecordsByPanelQuery(rows, { query: "sonnet" }).length,
     ).toBe(3);
   });
+
+  test("searches captured request and response text and filters streaming and truncated records", () => {
+    const rows = [record({ id: "one", requestBodyPreview: '{"prompt":"Find Widget"}' }), record({ id: "two", isStreaming: false, responseTruncated: true, responseBodyPreview: "Rate Limit" })];
+    expect(filterLlmProxyRecordsByPanelQuery(rows, { query: "widget" }).map((r) => r.id)).toEqual(["one"]);
+    expect(filterLlmProxyRecordsByPanelQuery(rows, { query: "rate limit" }).map((r) => r.id)).toEqual(["two"]);
+    expect(filterLlmProxyRecordsByPanelQuery(rows, { kind: "streaming" }).map((r) => r.id)).toEqual(["one"]);
+    expect(filterLlmProxyRecordsByPanelQuery(rows, { kind: "truncated" }).map((r) => r.id)).toEqual(["two"]);
+  });
+
+  test("does not count output log fallback records as HTTP failures", () => {
+    const fallback = record({ path: "/stream-json/assistant", upstream: "stream-json", statusCode: null });
+    expect(summarizeLlmProxyRecords([fallback]).errorCount).toBe(0);
+    expect(filterLlmProxyRecordsByPanelQuery([fallback], { kind: "errors" })).toEqual([]);
+  });
 });

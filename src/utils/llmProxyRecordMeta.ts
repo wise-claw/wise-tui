@@ -1,8 +1,9 @@
 import type { ClaudeLlmProxyRecord } from "../services/claudeLlmProxy";
 import { parseUsageFromHttpBody, type TokenUsageBreakdown } from "./sessionInsights";
 import { resolveProxyTtftMs, resolveProxyFirstByteMs, resolveProxyRttMs } from "./llmProxyTtft";
+import { isStreamJsonFallbackRecord } from "./llmProxyTrafficDisplay";
 
-export type LlmProxyFilterKind = "all" | "messages" | "errors";
+export type LlmProxyFilterKind = "all" | "messages" | "errors" | "streaming" | "truncated";
 
 export interface LlmProxyRecordsSummary {
   total: number;
@@ -69,11 +70,11 @@ export function summarizeLlmProxyRecords(
 
   for (const rec of records) {
     if (isLlmProxyMessagesPath(rec.path)) messagesCount += 1;
-    if (rec.statusCode == null || rec.statusCode >= 400) errorCount += 1;
+    if (!isStreamJsonFallbackRecord(rec) && (rec.statusCode == null || rec.statusCode >= 400)) errorCount += 1;
     if (rec.isStreaming) streamingCount += 1;
     totalRequestBytes += rec.requestBytes;
     totalResponseBytes += rec.responseBytes;
-    if (rec.durationMs > 0) {
+    if (!isStreamJsonFallbackRecord(rec) && rec.durationMs > 0) {
       durationSum += rec.durationMs;
       durationN += 1;
     }
@@ -124,13 +125,20 @@ export function filterLlmProxyRecordsByPanelQuery(
   if (kind === "messages") {
     out = out.filter((r) => isLlmProxyMessagesPath(r.path));
   } else if (kind === "errors") {
-    out = out.filter((r) => r.statusCode == null || r.statusCode >= 400);
+    out = out.filter((r) => !isStreamJsonFallbackRecord(r) && (r.statusCode == null || r.statusCode >= 400));
+  } else if (kind === "streaming") {
+    out = out.filter((r) => r.isStreaming);
+  } else if (kind === "truncated") {
+    out = out.filter((r) => r.requestTruncated || r.responseTruncated);
   }
   const q = (options.query ?? "").trim().toLowerCase();
   if (!q) return [...out];
   return out.filter((r) => {
     const model = parseModelFromLlmProxyRequest(r.requestBodyPreview);
     return (
+      r.id.toLowerCase().includes(q) ||
+      r.requestBodyPreview.toLowerCase().includes(q) ||
+      r.responseBodyPreview.toLowerCase().includes(q) ||
       r.path.toLowerCase().includes(q) ||
       r.method.toLowerCase().includes(q) ||
       r.upstream.toLowerCase().includes(q) ||

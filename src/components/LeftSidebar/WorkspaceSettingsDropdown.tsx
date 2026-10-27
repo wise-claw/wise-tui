@@ -93,7 +93,7 @@ export function WorkspaceSettingsDropdown() {
   return (
     <SettingsDropdown label="工作区设置">
       <label className="app-workspace-settings-dropdown__row" title="按列表顺序编号；⌘1–9 / ⌘0 切换前十个仓库，隐藏序号后快捷键仍可用。">
-        <span>显示仓库序号</span>
+        <span className="app-workspace-settings-dropdown__label">显示仓库序号 <kbd className="app-workspace-settings-dropdown__shortcut">⌘1–9 / ⌘0</kbd></span>
         <Switch size="small" aria-label="显示仓库序号" checked={numbers.visible} disabled={numbers.loading}
           loading={numbers.saving} onChange={next => void numbers.save(next).catch(() => message.error("保存仓库序号设置失败"))} />
       </label>
