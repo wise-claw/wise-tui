@@ -26,6 +26,7 @@ export function resolveProxyFirstByteMs(record: ClaudeLlmProxyRecord): number | 
 /** 与 Rust `sse_capture_has_first_token` 对齐，供单测与旧记录标记。 */
 export function ssePreviewHasFirstToken(preview: string): boolean {
   const s = preview;
+  if (s.includes("response.output_text.delta") || s.includes("response.reasoning_summary_text.delta")) return true;
   if (s.includes("text_delta")) return true;
   if (s.includes("thinking_delta")) return true;
   if (s.includes("content_block_delta") && (s.includes('"text"') || s.includes("thinking"))) {

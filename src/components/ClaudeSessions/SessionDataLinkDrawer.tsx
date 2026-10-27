@@ -30,7 +30,7 @@ import {
   RightOutlined,
 } from "@ant-design/icons";
 import { save } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ClaudeSession } from "../../types";
 import type { SessionLinkRecord } from "../../types/sessionLink";
 import { useSessionAnalysisTranscript } from "../../hooks/useSessionAnalysisTranscript";
@@ -39,12 +39,8 @@ import { useFccSessionTraces } from "../../hooks/useFccSessionTraces";
 import { useRepositoryUsageBaseline } from "../../hooks/useRepositoryUsageBaseline";
 import { useOpencodeGoSessionTraces } from "../../hooks/useOpencodeGoSessionTraces";
 import { writeTextFileAbsolute } from "../../services/sessionLink";
-import {
-  getClaudeLlmProxyStoreSnapshot,
-  refreshClaudeLlmProxyStatus,
-  retainClaudeLlmProxyStdoutIngest,
-  subscribeClaudeLlmProxyStore,
-} from "../../stores/claudeLlmProxyStore";
+import { getLlmProxyStore } from "../../stores/claudeLlmProxyStore";
+import { resolveSessionExecutionEngine } from "../../utils/sessionExecutionEngine";
 import {
   SESSION_LINK_FILTER_OPTIONS,
   aggregateSessionLinkRecords,
@@ -303,7 +299,9 @@ export function SessionDataLinkDrawer({
   /** null = 默认展开最后一轮；[] = 用户已收起全部；非空 = 用户所选轮次 */
   const [activeTurnKeys, setActiveTurnKeys] = useState<string[] | null>(null);
   const [turnRange, setTurnRange] = useState<TurnRange | null>(null);
-  const [proxySnap, setProxySnap] = useState(getClaudeLlmProxyStoreSnapshot);
+  const proxyStore = getLlmProxyStore(session ? resolveSessionExecutionEngine(session, [], []) : "claude");
+  const subscribeProxy = useCallback((listener: () => void) => open ? proxyStore.subscribe(listener) : () => {}, [open, proxyStore]);
+  const proxySnap = useSyncExternalStore(subscribeProxy, proxyStore.getSnapshot, proxyStore.getSnapshot);
 
   const messages = session?.messages ?? [];
   const repositoryPath = session?.repositoryPath?.trim() ?? "";
@@ -313,16 +311,12 @@ export function SessionDataLinkDrawer({
 
   useEffect(() => {
     if (!open) return;
-    const releaseStdoutIngest = retainClaudeLlmProxyStdoutIngest();
-    void refreshClaudeLlmProxyStatus(repositoryPath || undefined);
-    const unsubscribe = subscribeClaudeLlmProxyStore(() => {
-      setProxySnap(getClaudeLlmProxyStoreSnapshot());
-    });
+    const releaseStdoutIngest = proxyStore.retainStdoutIngest();
+    void proxyStore.refresh(repositoryPath || undefined);
     return () => {
-      unsubscribe();
       releaseStdoutIngest();
     };
-  }, [open, repositoryPath]);
+  }, [open, repositoryPath, proxyStore]);
 
   useEffect(() => {
     if (open) {

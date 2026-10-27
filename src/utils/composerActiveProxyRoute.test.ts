@@ -46,15 +46,15 @@ describe("resolveComposerActiveProxyRoute", () => {
     expect(route?.attentionMessage).toContain("Claude settings");
   });
 
-  test("codex ignores llm proxy and only uses opencode bridge", () => {
+  test("codex uses its LLM proxy while preserving OpenCode bridge priority", () => {
     expect(
       resolveComposerActiveProxyRoute(
         "codex",
         { enabled: false, running: false, claudeSettingsAligned: false, codexSettingsAligned: false, proxyBaseUrl: null, port: 9876, defaultModel: "kimi-k2.6" },
         { listening: true, running: true, localProxyUrl: "http://127.0.0.1:8765", port: 8765, upstream: "https://api.anthropic.com" },
         null,
-      ),
-    ).toBeNull();
+      )?.kind,
+    ).toBe("llm-proxy");
     expect(
       resolveComposerActiveProxyRoute(
         "codex",

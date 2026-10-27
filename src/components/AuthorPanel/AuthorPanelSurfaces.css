@@ -1,0 +1,323 @@
+/* 工作台配置的统一展示层。仅作用于配置页面，保留弹窗和独立 Hub 的原有布局。 */
+.author-panel {
+  --author-surface: var(--ant-color-bg-container);
+  --author-canvas: color-mix(in srgb, var(--ant-color-bg-layout) 40%, var(--ant-color-bg-container));
+  --author-surface-muted: color-mix(in srgb, var(--ant-color-fill-quaternary) 60%, var(--ant-color-bg-container));
+  --author-border: var(--ant-color-border-secondary);
+  --author-accent-soft: color-mix(in srgb, var(--ant-color-primary) 7%, var(--ant-color-bg-container));
+  --author-radius: 12px;
+  --author-shadow: 0 2px 8px color-mix(in srgb, var(--ant-color-text) 3%, transparent);
+  background: var(--author-canvas);
+  container: author-config / inline-size;
+}
+
+.author-panel .author-panel__main { background: var(--author-canvas); }
+.author-panel .author-panel__scroll {
+  padding: 0 32px 32px;
+  --author-panel-page-head-padding-top: 26px;
+  --author-panel-page-head-padding-bottom: 20px;
+}
+
+.author-panel .author-panel__scroll > .author-panel-page,
+.author-panel .app-automation-panel-root > .author-panel-page {
+  width: 100%;
+  max-width: 1280px;
+  margin-inline: auto;
+}
+
+.author-panel .author-panel-page > .author-panel-page__head {
+  padding-top: 26px;
+  padding-bottom: 20px;
+}
+
+.author-panel .author-panel-page .author-panel-page__location { margin-bottom: 16px; }
+.author-panel .author-panel-page .author-panel-page__location > :last-child { color: var(--ant-color-text-secondary); }
+.author-panel .author-panel-page .author-panel-page__head-row { align-items: flex-start; gap: 20px; }
+.author-panel .author-panel-page .author-panel-page__title-wrap { align-items: flex-start; gap: 12px; }
+.author-panel .author-panel-page .author-panel-page__heading-copy { padding-top: 1px; }
+.author-panel .author-panel-page .author-panel-page__title { font-size: 20px; font-weight: 650; line-height: 1.4; }
+.author-panel .author-panel-page .author-panel-page__icon {
+  width: 40px;
+  height: 40px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 12%, transparent);
+  border-radius: 11px;
+  background: var(--author-accent-soft);
+  color: var(--ant-color-primary);
+}
+.author-panel .author-panel-page .author-panel-page__icon svg { width: 20px; height: 20px; }
+.author-panel .author-panel-page .author-panel-page__subtitle {
+  max-width: 780px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ant-color-text-secondary);
+}
+.author-panel .author-panel-page .author-panel-page__actions { padding-top: 4px; max-width: 60%; }
+.author-panel .author-panel-page .author-panel-page__actions .ant-btn { min-height: 32px; border-radius: 8px; font-size: 12px; }
+.author-panel .author-panel-page .author-panel-page__subrow {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--author-border);
+}
+.author-panel .author-panel-page .author-panel-page__toolbar { width: 100%; justify-content: flex-start; min-width: 0; }
+.author-panel .author-panel-page .author-panel-page__body { min-width: 0; }
+
+/* 小型筛选按钮、搜索与操作区统一使用轻底色；选中项保留蓝色文字。 */
+.author-panel .author-panel-hub-tabs {
+  width: fit-content;
+  max-width: 100%;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--author-border);
+  border-radius: 10px;
+  background: var(--author-surface-muted);
+}
+.author-panel .author-panel-hub-tab {
+  min-height: 28px;
+  padding: 4px 11px;
+  border-color: transparent;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 12px;
+  transition: background-color 150ms, color 150ms, border-color 150ms;
+}
+.author-panel .author-panel-hub-tab--active {
+  border-color: var(--author-border);
+  background: var(--author-surface);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ant-color-text) 5%, transparent);
+  color: var(--ant-color-primary);
+}
+.author-panel .author-panel-hub-tab__count { font-size: 10px; padding-inline: 6px; }
+.author-panel .author-panel-hub-tab--active .author-panel-hub-tab__count {
+  background: var(--author-accent-soft);
+  color: var(--ant-color-primary);
+  box-shadow: none;
+}
+.author-panel .author-panel__scroll :is(.app-agent-registry-controls, .app-workflow-config-library-toolbar, .app-automation-global-toolbar) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--author-border);
+  border-radius: var(--author-radius);
+  background: var(--author-surface);
+}
+.author-panel .author-panel__scroll :is(.author-panel-page__head, .app-agent-registry-controls, .app-workflow-config-library-toolbar, .app-automation-global-toolbar) .ant-input-affix-wrapper {
+  min-height: 32px;
+  border-radius: 8px;
+  background: var(--author-surface);
+}
+
+/* 终端、工作流和自动化的空状态随内容呈现，不再撑成整屏空白面板。 */
+.author-panel .author-panel__scroll :is(.author-panel-page__empty-shell, .app-employee-config-empty, .app-workflow-config-library-empty, .app-automation-global-empty, .app-agents-explorer-state) {
+  box-sizing: border-box;
+  min-height: 300px;
+  padding: 40px 24px;
+  border: 1px solid var(--author-border);
+  border-radius: var(--author-radius);
+  background: var(--author-surface);
+  box-shadow: var(--author-shadow);
+}
+.author-panel .author-panel-page .author-panel-page__empty-shell .ant-empty { margin: 28px auto; }
+.author-panel .app-employee-config-empty { flex: 0 0 auto; min-height: 340px; }
+.author-panel .app-employee-config-empty__icon {
+  width: 56px; height: 56px; border-radius: 16px;
+  background: var(--author-accent-soft); color: var(--ant-color-primary);
+  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 10%, transparent);
+}
+.author-panel .app-employee-config-empty strong { font-size: 16px; font-weight: 600; }
+.author-panel .app-employee-config-empty p { max-width: 420px; font-size: 13px; }
+.author-panel .app-employee-config-empty .ant-btn { height: 34px; padding-inline: 16px; border-radius: 8px; }
+.author-panel .app-workflow-config-shell--library { border: 0; background: transparent; box-shadow: none; }
+.author-panel .app-workflow-config-library-empty .ant-empty { margin: 16px 0; }
+
+/* 终端、工作流、定时任务、运行入口：相同的表格密度和表头层级。 */
+.author-panel .author-panel__scroll :is(.app-employee-config-table, .app-workflow-config-library-table, .app-automation-global-table) .ant-table {
+  background: var(--author-surface); font-size: 12px;
+}
+.author-panel .author-panel__scroll :is(.app-employee-config-table, .app-workflow-config-library-table, .app-automation-global-table) .ant-table-container {
+  border: 1px solid var(--author-border); border-radius: var(--author-radius); overflow: hidden;
+}
+.author-panel .author-panel__scroll :is(.app-employee-config-table, .app-workflow-config-library-table, .app-automation-global-table) .ant-table-thead > tr > th {
+  padding: 12px 16px;
+  background: var(--author-surface-muted);
+  color: var(--ant-color-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+.author-panel .author-panel__scroll :is(.app-employee-config-table, .app-workflow-config-library-table, .app-automation-global-table) .ant-table-tbody > tr > td { padding: 13px 16px; }
+.author-panel .app-agent-registry-section__list { background: var(--author-surface); border-radius: var(--author-radius); }
+.author-panel .app-agent-registry-list__columns { background: var(--author-surface-muted); padding-block: 12px; }
+
+/* 所有能力目录共享卡片底色、描边与反馈，消除各旧页的漂浮/旋转效果。 */
+.author-panel .author-panel__scroll :is(.app-mcp-hub-card, .app-skills-hub-card, .app-claude-plugin-hub-card, .app-extensions-panel__card, .app-agents-explorer-card, .app-hub__item) {
+  border-color: var(--author-border);
+  border-radius: var(--author-radius);
+  background: var(--author-surface);
+  box-shadow: var(--author-shadow);
+  backdrop-filter: none;
+  transition: border-color 150ms, background-color 150ms, box-shadow 150ms;
+}
+.author-panel .author-panel__scroll :is(.app-mcp-hub-grid, .app-skills-hub-grid, .app-claude-plugin-hub-grid) { gap: 14px; }
+.author-panel .author-panel-page .author-panel-page__list-shell { border-radius: var(--author-radius); background: var(--author-surface); }
+.author-panel .author-panel-page .author-panel-page__list-shell .app-hub__item { border-radius: 0; box-shadow: none; padding: 14px 16px; }
+.author-panel .author-panel-page .author-panel-page__list-shell .app-hub__item:last-child { border-bottom: 0; }
+.author-panel .app-hub__item-title { line-height: 1.5; }
+.author-panel .app-hub__item-desc { line-height: 1.65; }
+.author-panel .app-hub__empty { padding: 36px 24px; border-style: solid; border-radius: var(--author-radius); background: var(--author-surface); }
+.author-panel .app-my-extensions-panel__split { gap: 16px; }
+.author-panel .app-my-extensions-panel__right { border-radius: var(--author-radius); background: var(--author-surface); }
+
+/* 兼容旧 Hub 的 !important 主题规则，仅在配置中心收敛视觉。 */
+.author-panel .author-panel__scroll :is(.app-mcp-hub-card, .app-skills-hub-card, .app-claude-plugin-hub-card, .app-extensions-panel__card):hover {
+  transform: none !important;
+  border-color: color-mix(in srgb, var(--ant-color-primary) 25%, var(--author-border)) !important;
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--ant-color-text) 5%, transparent) !important;
+}
+.author-panel .app-mcp-hub-card { box-shadow: var(--author-shadow) !important; background: var(--author-surface) !important; }
+.author-panel .author-panel__scroll :is(.app-extensions-panel__card, .app-skills-hub-card, .app-mcp-hub-card):hover :is(.app-hub__avatar, .app-skills-hub-card-avatar, .app-mcp-hub-card-avatar) { transform: none; }
+.author-panel .app-extensions-panel .author-panel-hub-tabs {
+  border-radius: 10px !important; background: var(--author-surface-muted) !important; box-shadow: none !important;
+}
+.author-panel .author-panel__scroll :is(.app-extensions-panel, .app-assistants-panel) .author-panel-hub-tab { border-radius: 7px !important; min-height: 28px; }
+.author-panel .author-panel__scroll :is(.app-extensions-panel, .app-assistants-panel) .author-panel-hub-tab--active {
+  background: var(--author-surface) !important; color: var(--ant-color-primary) !important; box-shadow: 0 1px 3px color-mix(in srgb, var(--ant-color-text) 5%, transparent) !important;
+}
+.author-panel .app-extensions-panel__card .app-hub__dot::before { animation: none; }
+.author-panel .author-panel__scroll :is(.app-mcp-hub-root, .app-skills-hub-root, .app-claude-plugin-hub-root) .ant-btn:hover { transform: none !important; }
+
+/* 协作智能体、共享资源与所有运行偏好使用同一组设置卡片。 */
+.author-panel .author-panel__scroll :is(.auto-approve-panel, .code-review-settings-panel, .collab-author-page) { display: flex; flex-direction: column; gap: 16px; }
+.author-panel .author-panel__scroll :is(.auto-approve-panel__section, .code-review-settings-panel__section, .collab-author-page > section) {
+  padding: 20px;
+  border: 1px solid var(--author-border);
+  border-radius: var(--author-radius);
+  background: var(--author-surface);
+  box-shadow: var(--author-shadow);
+  gap: 14px;
+}
+.author-panel .author-panel__scroll :is(.auto-approve-panel__section-head, .code-review-settings-panel__section-head) { gap: 5px; }
+.author-panel .author-panel__scroll :is(.auto-approve-panel__section-title, .code-review-settings-panel__section-title, .cockpit-hub__section-title) { font-size: 14px; font-weight: 600; }
+.author-panel .author-panel__scroll :is(.auto-approve-panel__section-desc, .code-review-settings-panel__section-desc) { font-size: 12px; line-height: 1.6; }
+.author-panel .author-panel__scroll :is(.auto-approve-panel__mode-shell, .code-review-settings-panel__mode-shell) { border-radius: 9px; }
+.author-panel .author-panel__scroll :is(.auto-approve-panel__mode-group, .code-review-settings-panel__mode-group) .ant-radio-wrapper { box-sizing: border-box; padding: 12px 14px; }
+.author-panel .author-panel__scroll :is(.auto-approve-panel__mode-group, .code-review-settings-panel__mode-group) .ant-radio-wrapper-checked { background: var(--author-accent-soft); }
+.author-panel .author-panel__scroll :is(.auto-approve-panel__mode-hint, .code-review-settings-panel__mode-hint) { margin-top: 4px; font-size: 12px; line-height: 1.6; }
+.author-panel .author-panel__scroll :is(.auto-approve-panel__repo-row, .code-review-settings-panel__toggle-row) { padding: 12px 14px; gap: 16px; }
+.author-panel .author-panel__scroll :is(.auto-approve-panel__repo-meta, .code-review-settings-panel__toggle-meta) { flex-direction: column; align-items: flex-start; gap: 5px; }
+.author-panel .app-default-config-section { border-radius: var(--author-radius); box-shadow: var(--author-shadow); }
+.author-panel .app-default-config-section__title { padding: 13px 18px; font-size: 13px; background: var(--author-surface-muted); }
+.author-panel .app-default-config-row { padding: 14px 18px; }
+.author-panel .app-default-config-row__title { white-space: normal; font-size: 13px; line-height: 1.5; }
+.author-panel .app-default-config-row__hint { font-size: 12px; line-height: 1.6; }
+.author-panel .app-default-config-row--stack { gap: 10px; }
+.author-panel .author-panel__scroll :is(.app-data-cleanup-panel__main, .app-data-cleanup-panel__notes) { border-radius: var(--author-radius); box-shadow: var(--author-shadow); background: var(--author-surface); }
+.author-panel .app-data-cleanup-panel { gap: 18px; }
+.author-panel .author-panel__scroll :is(.app-data-cleanup-panel__toolbar, .app-data-cleanup-panel__bulk, .app-data-cleanup-gc-config, .app-data-cleanup-row) { padding: 16px 18px; }
+.author-panel .app-data-cleanup-panel__notes { padding: 18px; }
+
+/* 通道以中性入口卡片展示，运行状态不依赖单一平台的品牌色。 */
+.author-panel .app-channels-hub__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; padding: 0 0 18px; border: 0; }
+.author-panel .app-channels-hub__card { min-height: 68px; padding: 12px 14px; gap: 10px; border: 1px solid var(--author-border); border-radius: 10px; background: var(--author-surface); }
+.author-panel .app-channels-hub__card-icon { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px; background: var(--author-surface-muted); }
+.author-panel .app-channels-hub__card--active { border-color: color-mix(in srgb, var(--ant-color-primary) 30%, var(--author-border)); background: var(--author-accent-soft); }
+.author-panel .app-channels-hub__status { margin-left: auto; flex-shrink: 0; }
+.author-panel .app-channels-hub__detail { padding: 20px; border: 1px solid var(--author-border); border-radius: var(--author-radius); background: var(--author-surface); }
+.author-panel .app-channels-panel__ops { padding-bottom: 18px; }
+.author-panel .app-channels-body__form { gap: 16px; }
+.author-panel .app-channels-body__field { gap: 7px; font-size: 12px; }
+.author-panel .author-panel__scroll :is(.app-channels-body__debug, .app-channels-body__inbound) { padding: 16px; border-style: solid; border-radius: 10px; background: var(--author-surface-muted); }
+.author-panel .app-channels-panel__list-shell { border: 0; background: transparent; }
+
+/* 钩子、快捷键、沙箱与辅助说明保持适当阅读宽度。 */
+.author-panel .author-panel-hooks { gap: 16px; }
+.author-panel .app-automation-panel-root--closable { padding: 0; }
+.author-panel .app-automation-global-advanced { padding: 0 16px; border: 1px solid var(--author-border); border-radius: 10px; background: var(--author-surface); }
+.author-panel .author-panel__scroll :is(.app-shortcuts-popover--page, .app-claude-sandbox-help) { padding: 20px; border: 1px solid var(--author-border); border-radius: var(--author-radius); background: var(--author-surface); }
+.author-panel .app-claude-sandbox-help__boundary-grid { gap: 12px; }
+.author-panel .app-claude-sandbox-help__boundary-grid > span { padding: 16px; border-radius: 10px; background: var(--author-surface-muted); }
+
+@container author-config (max-width: 780px) {
+  .author-panel .author-panel__scroll { padding-inline: 20px; }
+  .author-panel .author-panel-page .author-panel-page__head-row { flex-wrap: wrap; gap: 14px; }
+  .author-panel .author-panel-page .author-panel-page__actions { max-width: 100%; width: 100%; justify-content: flex-start; padding-top: 0; }
+  .author-panel .author-panel-page .author-panel-page__subtitle { max-width: none; }
+  .author-panel .app-data-cleanup-panel { grid-template-columns: minmax(0, 1fr); }
+  .author-panel .app-my-extensions-panel__split { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container author-config (max-width: 520px) {
+  .author-panel .author-panel__scroll { padding-inline: 14px; }
+  .author-panel .author-panel-page .author-panel-page__title { font-size: 18px; }
+  .author-panel .author-panel-page .author-panel-page__icon { width: 34px; height: 34px; }
+  .author-panel .author-panel-page .author-panel-page__actions > *,
+  .author-panel .author-panel-page .author-panel-page__toolbar > * { max-width: 100%; }
+  .author-panel .author-panel__scroll :is(.app-mcp-hub-grid, .app-skills-hub-grid, .app-claude-plugin-hub-grid) { grid-template-columns: minmax(0, 1fr); }
+  .author-panel .author-panel__scroll :is(.auto-approve-panel__section, .code-review-settings-panel__section, .collab-author-page > section, .app-channels-hub__detail) { padding: 14px; }
+  .author-panel .author-panel__scroll :is(.auto-approve-panel__repo-row, .code-review-settings-panel__toggle-row) { align-items: flex-start; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .author-panel .author-panel__scroll :is(.author-panel-hub-tab, .app-mcp-hub-card, .app-skills-hub-card, .app-extensions-panel__card, .app-hub__item) { transition: none; }
+}
+
+/* Hub 自身滚动容器也沿用画布；只有实际卡片使用容器底色。 */
+.author-panel .author-panel__scroll :is(.app-mcp-hub-root, .app-skills-hub-root, .app-assistants-panel, .app-assistants-hub-body) { background: transparent; }
+.author-panel .author-panel__scroll :is(.app-mcp-hub-empty, .app-assistants-hub-body > .ant-empty, .author-panel-hooks .app-claude-code-tools-tab > .ant-empty) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 300px;
+  margin: 0;
+  padding: 40px 24px;
+  border: 1px solid var(--author-border);
+  border-radius: var(--author-radius);
+  background: var(--author-surface);
+  box-shadow: var(--author-shadow);
+}
+.author-panel .cockpit-hub__card {
+  border-radius: var(--author-radius);
+  border-color: var(--author-border);
+  background: var(--author-surface);
+  box-shadow: var(--author-shadow);
+}
+.author-panel .cockpit-hub__card:hover { transform: none; }
+.author-panel .app-hooks-section { border: 1px solid var(--author-border); border-radius: var(--author-radius); background: var(--author-surface); padding: 18px; }
+.author-panel .app-hooks-section-head { margin-bottom: 12px; }
+.author-panel .app-hooks-section-title { font-size: 14px; }
+.author-panel .app-hooks-group-item { border-radius: 9px; }
+.author-panel .app-agent-runtime__row { padding-block: 14px; }
+.author-panel .app-agent-runtime__icon { border-radius: 8px; background: var(--author-accent-soft); color: var(--ant-color-primary); }
+.author-panel .app-skills-hub-header { padding: 12px 14px; border-radius: var(--author-radius); background: var(--author-surface); box-shadow: none; }
+.author-panel .author-panel__scroll :is(.app-mcp-hub-tabs, .app-claude-plugin-hub-tabs) > .ant-tabs-nav {
+  border-radius: 10px !important; background: var(--author-surface-muted) !important; box-shadow: none !important;
+}
+.author-panel .author-panel__scroll :is(.app-mcp-hub-tabs, .app-claude-plugin-hub-tabs) .ant-tabs-tab { border-radius: 7px !important; min-height: 28px; }
+.author-panel .author-panel__scroll :is(.app-mcp-hub-tabs, .app-claude-plugin-hub-tabs) .ant-tabs-tab-active {
+  background: var(--author-surface) !important; box-shadow: 0 1px 3px color-mix(in srgb, var(--ant-color-text) 5%, transparent) !important;
+}
+.author-panel .author-panel__scroll :is(.app-mcp-hub-tabs, .app-claude-plugin-hub-tabs) .ant-tabs-tab-active .ant-tabs-tab-btn { color: var(--ant-color-primary) !important; }
+.author-panel .app-default-config-panel { border: 1px solid var(--author-border); border-radius: var(--author-radius); background: var(--author-surface); }
+.author-panel .app-default-config-browser__header { padding: 18px 20px; }
+.author-panel .app-default-config-browser__header h2 { font-size: 14px; }
+.author-panel .app-default-config-browser__nav { padding: 14px 10px; background: var(--author-surface-muted); }
+.author-panel .app-default-config-browser__nav button { border-radius: 8px; }
+.author-panel .app-default-config-browser__content { padding: 20px; }
+.author-panel .author-panel__scroll :is(.app-shortcuts-popover__group, .app-claude-sandbox-help__section) { padding: 18px; border-radius: 10px; }
+.author-panel .app-claude-sandbox-help { max-width: none; }
+
+@container author-config (max-width: 780px) {
+  .author-panel .author-panel__scroll :is(.app-claude-sandbox-help__body-grid, .app-shortcuts-popover__groups) { grid-template-columns: minmax(0, 1fr); }
+}
+@container author-config (max-width: 520px) {
+  .author-panel .app-default-config-browser__body { flex-direction: column; }
+  .author-panel .app-default-config-browser__nav { flex: 0 0 auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--author-border); }
+  .author-panel .app-default-config-browser__nav button { flex: 0 0 auto; white-space: nowrap; }
+  .author-panel .app-default-config-browser__header { flex-wrap: wrap; }
+  .author-panel .app-default-config-browser__header .ant-input-search { width: 100%; max-width: 100%; }
+}
+
+.author-panel .author-panel-page .author-panel-hub-tab:focus-visible { outline: 2px solid var(--ant-color-primary); outline-offset: 2px; }

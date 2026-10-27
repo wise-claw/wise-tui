@@ -26,6 +26,12 @@ export function isLlmProxyMessagesPath(path: string): boolean {
   return /\/v1\/messages\/?$/.test(p) || /\/messages\/?$/.test(p);
 }
 
+/** 当前支持的模型 API：Anthropic Messages、OpenAI Responses / Completions。 */
+export function isLlmProxyModelRequestPath(path: string): boolean {
+  const p = path.split("?")[0]?.toLowerCase() ?? "";
+  return isLlmProxyMessagesPath(path) || /\/(?:responses|(?:chat\/)?completions)\/?$/.test(p);
+}
+
 /** 从请求体 JSON 提取 model 字段（支持截断预览）。 */
 export function parseModelFromLlmProxyRequest(text: string): string | null {
   const trimmed = text.trim();
@@ -69,7 +75,7 @@ export function summarizeLlmProxyRecords(
   let ttftN = 0;
 
   for (const rec of records) {
-    if (isLlmProxyMessagesPath(rec.path)) messagesCount += 1;
+    if (isLlmProxyModelRequestPath(rec.path)) messagesCount += 1;
     if (!isStreamJsonFallbackRecord(rec) && (rec.statusCode == null || rec.statusCode >= 400)) errorCount += 1;
     if (rec.isStreaming) streamingCount += 1;
     totalRequestBytes += rec.requestBytes;
@@ -123,7 +129,7 @@ export function filterLlmProxyRecordsByPanelQuery(
   const kind = options.kind ?? "all";
   let out = records;
   if (kind === "messages") {
-    out = out.filter((r) => isLlmProxyMessagesPath(r.path));
+    out = out.filter((r) => isLlmProxyModelRequestPath(r.path));
   } else if (kind === "errors") {
     out = out.filter((r) => !isStreamJsonFallbackRecord(r) && (r.statusCode == null || r.statusCode >= 400));
   } else if (kind === "streaming") {

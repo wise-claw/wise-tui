@@ -1,4 +1,4 @@
-//! Claude Code → LLM API 本地 HTTP 代理：转发上游并捕获请求/响应供前端展示。
+//! 执行环境 → LLM API 本地 HTTP 代理：转发上游并捕获请求/响应供前端展示。
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -23,20 +23,52 @@ const MAX_RECORDS: usize = 200;
 const MAX_BODY_CAPTURE: usize = 512 * 1024;
 const READ_BUF: usize = 64 * 1024;
 
-static PROXY: OnceLock<Mutex<Option<Arc<ProxyInner>>>> = OnceLock::new();
-static LISTENER_TASK: OnceLock<Mutex<Option<tauri::async_runtime::JoinHandle<()>>>> = OnceLock::new();
-static PERSISTED_CONFIG: OnceLock<Mutex<ClaudeLlmProxyPersisted>> = OnceLock::new();
-
-fn proxy_cell() -> &'static Mutex<Option<Arc<ProxyInner>>> {
-    PROXY.get_or_init(|| Mutex::new(None))
+#[derive(Default)]
+struct EngineProxyState {
+    proxy: Mutex<Option<Arc<ProxyInner>>>,
+    task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    config: Mutex<ClaudeLlmProxyPersisted>,
 }
 
-fn listener_task_cell() -> &'static Mutex<Option<tauri::async_runtime::JoinHandle<()>>> {
-    LISTENER_TASK.get_or_init(|| Mutex::new(None))
+static CLAUDE: OnceLock<EngineProxyState> = OnceLock::new();
+static CODEX: OnceLock<EngineProxyState> = OnceLock::new();
+
+fn engine_key(engine: Option<&str>) -> Result<&'static str, String> {
+    match engine.unwrap_or("claude") {
+        "claude" => Ok("claude"),
+        "codex" | "codex-rpc" => Ok("codex"),
+        other => Err(format!("当前执行环境 {other} 暂未接入 LLM 流量代理")),
+    }
 }
 
-fn persisted_config_cell() -> &'static Mutex<ClaudeLlmProxyPersisted> {
-    PERSISTED_CONFIG.get_or_init(|| Mutex::new(ClaudeLlmProxyPersisted::default()))
+fn engine_state(engine: &str) -> &'static EngineProxyState {
+    if engine == "codex" {
+        CODEX.get_or_init(Default::default)
+    } else {
+        CLAUDE.get_or_init(Default::default)
+    }
+}
+
+fn proxy_cell(engine: &str) -> &'static Mutex<Option<Arc<ProxyInner>>> {
+    &engine_state(engine).proxy
+}
+
+fn listener_task_cell(
+    engine: &str,
+) -> &'static Mutex<Option<tauri::async_runtime::JoinHandle<()>>> {
+    &engine_state(engine).task
+}
+
+fn persisted_config_cell(engine: &str) -> &'static Mutex<ClaudeLlmProxyPersisted> {
+    &engine_state(engine).config
+}
+
+fn config_settings_key(engine: &str) -> &str {
+    if engine == "codex" {
+        "codex_llm_proxy_config"
+    } else {
+        CONFIG_SETTINGS_KEY
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -62,11 +94,14 @@ pub struct ClaudeLlmProxyConfigView {
     pub record_count: usize,
     /// 上游为空时，从 Claude settings 推断的默认值（供 UI 占位）
     pub suggested_upstream: String,
+    pub configured_upstream: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeLlmProxyRecord {
+    #[serde(default)]
+    pub execution_engine: String,
     pub id: String,
     pub timestamp_ms: i64,
     pub method: String,
@@ -104,9 +139,11 @@ pub struct ClaudeLlmProxyStatus {
     pub record_count: usize,
     pub local_proxy_url: Option<String>,
     pub suggested_upstream: String,
+    pub configured_upstream: Option<String>,
 }
 
 struct ProxyInner {
+    engine: String,
     port: u16,
     upstream: Mutex<String>,
     records: Mutex<VecDeque<ClaudeLlmProxyRecord>>,
@@ -159,7 +196,46 @@ fn is_local_proxy_base_url(url: &str) -> bool {
         || t.starts_with("http://[::1]:")
 }
 
-fn resolve_upstream_base(project_path: Option<&str>) -> String {
+fn codex_provider_config(config: &str) -> (String, Option<String>) {
+    let doc = config.parse::<toml_edit::DocumentMut>().unwrap_or_default();
+    let provider = doc
+        .get("model_provider")
+        .and_then(|v| v.as_str())
+        .unwrap_or("openai")
+        .to_string();
+    let base = doc
+        .get("model_providers")
+        .and_then(|v| v.get(&provider))
+        .and_then(|v| v.get("base_url"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    (provider, base)
+}
+
+fn resolve_upstream_base(engine: &str, project_path: Option<&str>) -> String {
+    if engine == "codex" {
+        let envelope = crate::codex_config_dir::read_codex_profile_envelope();
+        let (_, base) = codex_provider_config(&envelope.config);
+        return base
+            .or_else(|| {
+                std::env::var("OPENAI_BASE_URL")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .unwrap_or_else(|| {
+                if envelope
+                    .auth
+                    .get("tokens")
+                    .and_then(|t| t.get("access_token"))
+                    .and_then(|v| v.as_str())
+                    .is_some()
+                {
+                    "https://chatgpt.com/backend-api/codex".into()
+                } else {
+                    "https://api.openai.com/v1".into()
+                }
+            });
+    }
     if let Ok(v) = std::env::var("ANTHROPIC_BASE_URL") {
         let t = v.trim();
         if !t.is_empty() && !is_local_proxy_base_url(t) {
@@ -183,12 +259,16 @@ fn normalize_upstream_base(url: &str) -> String {
     url.trim().trim_end_matches('/').to_string()
 }
 
-fn effective_upstream(persisted: &ClaudeLlmProxyPersisted, project_path: Option<&str>) -> String {
+fn effective_upstream(
+    engine: &str,
+    persisted: &ClaudeLlmProxyPersisted,
+    project_path: Option<&str>,
+) -> String {
     let custom = normalize_upstream_base(&persisted.upstream);
     if !custom.is_empty() {
         return custom;
     }
-    normalize_upstream_base(&resolve_upstream_base(project_path))
+    normalize_upstream_base(&resolve_upstream_base(engine, project_path))
 }
 
 /// 本地 FCC / OpenCode 等旁路抓包地址：切换模型档案时不改写用户显式配置的上游。
@@ -206,7 +286,8 @@ pub(crate) fn sync_upstream_on_claude_model_change(
     db: &crate::wise_db::WiseDb,
     project_path: Option<&str>,
 ) {
-    let persisted = persisted_config_cell()
+    let engine = "claude";
+    let persisted = persisted_config_cell(engine)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
@@ -214,13 +295,13 @@ pub(crate) fn sync_upstream_on_claude_model_change(
         return;
     }
 
-    let new_upstream = normalize_upstream_base(&resolve_upstream_base(project_path));
+    let new_upstream = normalize_upstream_base(&resolve_upstream_base(engine, project_path));
     if new_upstream.is_empty() {
         return;
     }
 
     let current = normalize_upstream_base(&persisted.upstream);
-    let running_upstream = proxy_cell()
+    let running_upstream = proxy_cell(engine)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
@@ -244,39 +325,47 @@ pub(crate) fn sync_upstream_on_claude_model_change(
         listening: persisted.listening,
         upstream: new_upstream.clone(),
     };
-    *persisted_config_cell()
+    *persisted_config_cell(engine)
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = updated.clone();
-    if let Err(e) = save_persisted_to_db(db, &updated) {
+    if let Err(e) = save_persisted_to_db(db, engine, &updated) {
         eprintln!("claude llm proxy upstream sync save failed: {e}");
     }
 
     if updated.listening {
-        if let Err(e) = start_proxy_listener(app, new_upstream) {
+        if let Err(e) = start_proxy_listener(app, engine, new_upstream) {
             eprintln!("claude llm proxy upstream sync restart failed: {e}");
         }
     }
 }
 
-fn load_persisted_from_db(db: &crate::wise_db::WiseDb) -> ClaudeLlmProxyPersisted {
-    let Ok(Some(raw)) = db.get_setting(CONFIG_SETTINGS_KEY) else {
+fn load_persisted_from_db(db: &crate::wise_db::WiseDb, engine: &str) -> ClaudeLlmProxyPersisted {
+    let Ok(Some(raw)) = db.get_setting(config_settings_key(engine)) else {
         return ClaudeLlmProxyPersisted::default();
     };
     serde_json::from_str(&raw).unwrap_or_default()
 }
 
-fn save_persisted_to_db(db: &crate::wise_db::WiseDb, cfg: &ClaudeLlmProxyPersisted) -> Result<(), String> {
+fn save_persisted_to_db(
+    db: &crate::wise_db::WiseDb,
+    engine: &str,
+    cfg: &ClaudeLlmProxyPersisted,
+) -> Result<(), String> {
     let raw = serde_json::to_string(cfg).map_err(|e| e.to_string())?;
-    db.set_setting(CONFIG_SETTINGS_KEY, &raw)
+    db.set_setting(config_settings_key(engine), &raw)
 }
 
-fn build_config_view(_app: &AppHandle, project_path: Option<&str>) -> ClaudeLlmProxyConfigView {
-    let persisted = persisted_config_cell()
+fn build_config_view(
+    _app: &AppHandle,
+    engine: &str,
+    project_path: Option<&str>,
+) -> ClaudeLlmProxyConfigView {
+    let persisted = persisted_config_cell(engine)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    let suggested = resolve_upstream_base(project_path);
-    let cell = proxy_cell().lock().unwrap_or_else(|e| e.into_inner());
+    let suggested = resolve_upstream_base(engine, project_path);
+    let cell = proxy_cell(engine).lock().unwrap_or_else(|e| e.into_inner());
     if let Some(inner) = cell.as_ref() {
         let count = inner
             .records
@@ -301,9 +390,10 @@ fn build_config_view(_app: &AppHandle, project_path: Option<&str>) -> ClaudeLlmP
             local_proxy_url: Some(format!("http://127.0.0.1:{port}")),
             record_count: count,
             suggested_upstream: suggested,
+            configured_upstream: (!persisted.upstream.is_empty()).then_some(persisted.upstream),
         };
     }
-    let upstream_display = effective_upstream(&persisted, project_path);
+    let upstream_display = effective_upstream(engine, &persisted, project_path);
     ClaudeLlmProxyConfigView {
         listening: persisted.listening,
         upstream: if persisted.upstream.trim().is_empty() {
@@ -316,22 +406,27 @@ fn build_config_view(_app: &AppHandle, project_path: Option<&str>) -> ClaudeLlmP
         local_proxy_url: None,
         record_count: 0,
         suggested_upstream: suggested,
+        configured_upstream: (!persisted.upstream.is_empty()).then_some(persisted.upstream),
     }
 }
 
-fn stop_proxy_listener() {
-    if let Some(handle) = listener_task_cell()
+fn stop_proxy_listener(engine: &str) {
+    if let Some(handle) = listener_task_cell(engine)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take()
     {
         handle.abort();
     }
-    *proxy_cell().lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *proxy_cell(engine).lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-fn start_proxy_listener(app: &AppHandle, upstream: String) -> Result<Arc<ProxyInner>, String> {
-    stop_proxy_listener();
+fn start_proxy_listener(
+    app: &AppHandle,
+    engine: &str,
+    upstream: String,
+) -> Result<Arc<ProxyInner>, String> {
+    stop_proxy_listener(engine);
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -343,6 +438,7 @@ fn start_proxy_listener(app: &AppHandle, upstream: String) -> Result<Arc<ProxyIn
         .map_err(|e| e.to_string())?;
 
     let inner = Arc::new(ProxyInner {
+        engine: engine.to_string(),
         port,
         upstream: Mutex::new(upstream),
         records: Mutex::new(VecDeque::new()),
@@ -352,10 +448,10 @@ fn start_proxy_listener(app: &AppHandle, upstream: String) -> Result<Arc<ProxyIn
     let app_clone = app.clone();
     let inner_c = inner.clone();
     let handle = tauri::async_runtime::spawn(run_proxy_listener(app_clone, inner_c));
-    *listener_task_cell()
+    *listener_task_cell(engine)
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = Some(handle);
-    *proxy_cell().lock().unwrap_or_else(|e| e.into_inner()) = Some(inner.clone());
+    *proxy_cell(engine).lock().unwrap_or_else(|e| e.into_inner()) = Some(inner.clone());
     Ok(inner)
 }
 
@@ -369,6 +465,11 @@ fn build_upstream_url(upstream: &str, path: &str) -> Result<String, String> {
         path.to_string()
     } else {
         format!("/{path}")
+    };
+    let path = if base.ends_with("/v1") && path.starts_with("/v1/") {
+        &path[3..]
+    } else {
+        path.as_str()
     };
     Ok(format!("{base}{path}"))
 }
@@ -443,15 +544,16 @@ fn request_target_display_path(request_target: &str) -> String {
 /// 根路径连通性探测（HEAD/GET/OPTIONS `/`），不是 Anthropic Messages API。
 fn is_proxy_noise_request(method: &Method, request_target: &str) -> bool {
     let path = request_target_display_path(request_target);
-    let path_only = path.split('?').next().unwrap_or(path.as_str()).trim_end_matches('/');
+    let path_only = path
+        .split('?')
+        .next()
+        .unwrap_or(path.as_str())
+        .trim_end_matches('/');
     let is_root = path_only.is_empty() || path_only == "/";
     if !is_root {
         return false;
     }
-    matches!(
-        method.as_str(),
-        "HEAD" | "GET" | "OPTIONS" | "TRACE"
-    )
+    matches!(method.as_str(), "HEAD" | "GET" | "OPTIONS" | "TRACE")
 }
 
 fn resolve_forward_url(inner: &ProxyInner, request_target: &str) -> Result<String, String> {
@@ -606,15 +708,18 @@ fn http_response_prefix(status: u16, headers: &HeaderMap, body_len: usize) -> Ve
 
 fn sse_capture_has_first_token(capture: &[u8]) -> bool {
     let s = String::from_utf8_lossy(capture);
+    if s.contains("response.output_text.delta")
+        || s.contains("response.reasoning_summary_text.delta")
+    {
+        return true;
+    }
     if s.contains("text_delta") {
         return true;
     }
     if s.contains("thinking_delta") {
         return true;
     }
-    if s.contains("content_block_delta")
-        && (s.contains("\"text\"") || s.contains("thinking"))
-    {
+    if s.contains("content_block_delta") && (s.contains("\"text\"") || s.contains("thinking")) {
         return true;
     }
     // OpenAI 兼容流
@@ -690,7 +795,9 @@ async fn handle_proxy_connection(
     let is_streaming_req = header_value(&headers, "accept")
         .map(|v| v.contains("text/event-stream"))
         .unwrap_or(false)
-        || body.windows(b"\"stream\":true".len()).any(|w| w == b"\"stream\":true");
+        || body
+            .windows(b"\"stream\":true".len())
+            .any(|w| w == b"\"stream\":true");
 
     let mut req = inner.client.request(method.clone(), &upstream_url);
     req = req.headers(header_map);
@@ -709,31 +816,32 @@ async fn handle_proxy_connection(
         Err(e) => {
             let rtt_ms = Some(started.elapsed().as_millis() as u64);
             if !skip_record {
-            let record = ClaudeLlmProxyRecord {
-                id: Uuid::new_v4().to_string(),
-                timestamp_ms: chrono::Utc::now().timestamp_millis(),
-                method: method.to_string(),
-                path: display_path.clone(),
-                upstream_url: upstream_url.clone(),
-                status_code: None,
-                request_body_preview: request_preview,
-                response_body_preview: format!("upstream error: {e}"),
-                request_bytes,
-                response_bytes: 0,
-                duration_ms: started.elapsed().as_millis() as u64,
-                rtt_ms,
-                first_byte_ms: None,
-                ttft_ms: None,
-                is_streaming: is_streaming_req,
-                request_truncated: req_truncated,
-                response_truncated: false,
-                upstream: inner
-                    .upstream
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone(),
-            };
-            push_record(&inner, &app, record);
+                let record = ClaudeLlmProxyRecord {
+                    execution_engine: inner.engine.clone(),
+                    id: Uuid::new_v4().to_string(),
+                    timestamp_ms: chrono::Utc::now().timestamp_millis(),
+                    method: method.to_string(),
+                    path: display_path.clone(),
+                    upstream_url: upstream_url.clone(),
+                    status_code: None,
+                    request_body_preview: request_preview,
+                    response_body_preview: format!("upstream error: {e}"),
+                    request_bytes,
+                    response_bytes: 0,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    rtt_ms,
+                    first_byte_ms: None,
+                    ttft_ms: None,
+                    is_streaming: is_streaming_req,
+                    request_truncated: req_truncated,
+                    response_truncated: false,
+                    upstream: inner
+                        .upstream
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone(),
+                };
+                push_record(&inner, &app, record);
             }
             let msg = format!(r#"{{"error":"{}"}}"#, e.to_string().replace('"', "\\\""));
             let resp = http_response_prefix(502, &HeaderMap::new(), msg.len());
@@ -824,6 +932,7 @@ async fn handle_proxy_connection(
 
     if !skip_record {
         let record = ClaudeLlmProxyRecord {
+            execution_engine: inner.engine.clone(),
             id: Uuid::new_v4().to_string(),
             timestamp_ms: chrono::Utc::now().timestamp_millis(),
             method: method.to_string(),
@@ -851,6 +960,136 @@ async fn handle_proxy_connection(
 mod tests {
     use super::*;
     use reqwest::Method;
+
+    #[test]
+    fn environment_keys_preserve_legacy_and_reject_unsupported_engines() {
+        assert_eq!(engine_key(None).unwrap(), "claude");
+        assert_eq!(engine_key(Some("codex-rpc")).unwrap(), "codex");
+        assert!(engine_key(Some("cursor")).is_err());
+        assert!(!std::ptr::eq(engine_state("claude"), engine_state("codex")));
+    }
+
+    #[test]
+    fn configurations_are_persisted_independently_without_losing_claude_settings() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute(
+            "CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+            [],
+        )
+        .unwrap();
+        let db = crate::wise_db::WiseDb(Mutex::new(conn));
+        let claude = ClaudeLlmProxyPersisted {
+            listening: true,
+            upstream: "https://claude.example".into(),
+        };
+        let codex = ClaudeLlmProxyPersisted {
+            listening: false,
+            upstream: "https://codex.example/v1".into(),
+        };
+        save_persisted_to_db(&db, "claude", &claude).unwrap();
+        save_persisted_to_db(&db, "codex", &codex).unwrap();
+        assert!(load_persisted_from_db(&db, "claude").listening);
+        assert_eq!(
+            load_persisted_from_db(&db, "claude").upstream,
+            claude.upstream
+        );
+        assert!(!load_persisted_from_db(&db, "codex").listening);
+        assert_eq!(
+            load_persisted_from_db(&db, "codex").upstream,
+            codex.upstream
+        );
+    }
+
+    #[test]
+    fn codex_uses_only_the_selected_provider() {
+        let config = r#"model_provider = "company.api"
+[model_providers."company.api"]
+base_url = "https://company.example/api/v1"
+[model_providers.other]
+base_url = "https://other.example/v1"
+"#;
+        assert_eq!(
+            codex_provider_config(config),
+            (
+                "company.api".into(),
+                Some("https://company.example/api/v1".into())
+            )
+        );
+        assert_eq!(codex_provider_config(""), ("openai".into(), None));
+    }
+
+    #[test]
+    fn codex_capture_provider_preserves_auth_and_keeps_secrets_out_of_arguments() {
+        let config = r#"model_provider = "company.api"
+[model_providers."company.api"]
+name = "Company"
+base_url = "https://company.example/v1"
+env_key = "COMPANY_API_KEY"
+wire_api = "responses"
+[model_providers."company.api".http_headers]
+Authorization = "Bearer test-secret"
+[model_providers."company.api".env_http_headers]
+X-Tenant = "TENANT_ID"
+"#;
+        let (args, env) = codex_proxy_overrides(config, "http://127.0.0.1:1234");
+        let override_doc = args.join("\n").parse::<toml_edit::DocumentMut>().unwrap();
+        assert_eq!(
+            override_doc["model_provider"].as_str(),
+            Some("wise_llm_capture")
+        );
+        let provider = &override_doc["model_providers"]["wise_llm_capture"];
+        assert_eq!(provider["env_key"].as_str(), Some("COMPANY_API_KEY"));
+        assert_eq!(provider["base_url"].as_str(), Some("http://127.0.0.1:1234"));
+        assert_eq!(provider["supports_websockets"].as_bool(), Some(false));
+        assert_eq!(
+            provider["env_http_headers"]["X-Tenant"].as_str(),
+            Some("TENANT_ID")
+        );
+        assert!(!args.join(" ").contains("test-secret"));
+        assert_eq!(env[0].1, "Bearer test-secret");
+        let (builtin, _) = codex_proxy_overrides("", "http://127.0.0.1:1234");
+        let builtin_doc = builtin
+            .join("\n")
+            .parse::<toml_edit::DocumentMut>()
+            .unwrap();
+        assert_eq!(
+            builtin_doc["model_providers"]["wise_llm_capture"]["requires_openai_auth"].as_bool(),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn forward_urls_preserve_api_prefix_and_query_without_duplicate_v1() {
+        assert_eq!(
+            build_upstream_url("https://api.example/v1", "/responses?stream=true").unwrap(),
+            "https://api.example/v1/responses?stream=true"
+        );
+        assert_eq!(
+            build_upstream_url("https://api.example/v1/", "/v1/responses").unwrap(),
+            "https://api.example/v1/responses"
+        );
+        assert_eq!(
+            build_upstream_url("https://chatgpt.com/backend-api/codex", "/responses").unwrap(),
+            "https://chatgpt.com/backend-api/codex/responses"
+        );
+        assert_eq!(
+            build_upstream_url("https://api.anthropic.com", "/v1/messages").unwrap(),
+            "https://api.anthropic.com/v1/messages"
+        );
+    }
+
+    #[test]
+    fn responses_sse_detects_output_and_reasoning_tokens() {
+        assert!(sse_capture_has_first_token(
+            br#"data: {"type":"response.output_text.delta","delta":"Hi"}"#
+        ));
+        assert!(sse_capture_has_first_token(
+            br#"data: {"type":"response.reasoning_summary_text.delta","delta":"Think"}"#
+        ));
+        assert!(!sse_capture_has_first_token(
+            br#"data: {"type":"response.created","response":{}}"#
+        ));
+    }
 
     #[test]
     fn display_path_from_absolute_target() {
@@ -930,7 +1169,9 @@ data: {"type":"content_block_start","index":0,"content_block":{"type":"text","te
         let sample = br#"event: content_block_delta
 data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}"#;
         assert!(sse_capture_has_first_token(sample));
-        assert!(!sse_capture_has_first_token(b"event: message_start\ndata: {}\n\n"));
+        assert!(!sse_capture_has_first_token(
+            b"event: message_start\ndata: {}\n\n"
+        ));
     }
 }
 
@@ -959,17 +1200,22 @@ async fn run_proxy_listener(app: AppHandle, inner: Arc<ProxyInner>) {
 
 /// 用户已开启 LLM 流量监听且本地代理进程在运行。
 pub(crate) fn llm_proxy_listening_and_running() -> bool {
-    let listening = persisted_config_cell()
+    engine_proxy_url("claude").is_some()
+}
+
+fn engine_proxy_url(engine: &str) -> Option<String> {
+    let listening = persisted_config_cell(engine)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .listening;
     if !listening {
-        return false;
+        return None;
     }
-    proxy_cell()
+    proxy_cell(engine)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .is_some()
+        .as_ref()
+        .map(|inner| format!("http://127.0.0.1:{}", inner.port))
 }
 
 /// LLM 流量监听开启时，将 `ANTHROPIC_BASE_URL` 指向 Wise 本地代理（由 `configure_claude_child_process` 消费）。
@@ -977,21 +1223,107 @@ pub(crate) fn claude_spawn_anthropic_base_url_override() -> Option<String> {
     if !llm_proxy_listening_and_running() {
         return None;
     }
-    let inner = {
-        let cell = proxy_cell().lock().unwrap_or_else(|e| e.into_inner());
-        cell.as_ref().cloned()
+    engine_proxy_url("claude")
+}
+
+/// 临时 Provider 沿用原有认证配置，不改写磁盘档案，也不覆盖 Codex 保留的内置 Provider。
+/// 静态认证头通过环境变量注入，避免出现在命令行参数中。
+fn codex_proxy_overrides(config: &str, local: &str) -> (Vec<String>, Vec<(String, String)>) {
+    use toml_edit::{InlineTable, Value};
+    let doc = config.parse::<toml_edit::DocumentMut>().unwrap_or_default();
+    let (provider_id, _) = codex_provider_config(config);
+    let source = doc
+        .get("model_providers")
+        .and_then(|v| v.get(&provider_id))
+        .cloned()
+        .and_then(|v| v.into_value().ok());
+    let mut provider = source
+        .as_ref()
+        .and_then(Value::as_inline_table)
+        .cloned()
+        .unwrap_or_default();
+    if !provider.contains_key("name") {
+        provider.insert("name", Value::from(format!("Wise · {provider_id}")));
+    }
+    if !provider.contains_key("wire_api") {
+        provider.insert("wire_api", Value::from("responses"));
+    }
+    if source.is_none() {
+        provider.insert("requires_openai_auth", Value::from(true));
+    }
+    provider.insert("base_url", Value::from(local));
+    provider.insert("supports_websockets", Value::from(false));
+    let mut env = Vec::new();
+    if let Some(headers) = provider.remove("http_headers") {
+        let mut env_headers = provider
+            .remove("env_http_headers")
+            .and_then(|v| v.as_inline_table().cloned())
+            .unwrap_or_else(InlineTable::new);
+        if let Some(headers) = headers.as_inline_table() {
+            for (index, (name, value)) in headers.iter().enumerate() {
+                if let Some(value) = value.as_str() {
+                    let key = format!("WISE_LLM_PROXY_HEADER_{index}");
+                    env.push((key.clone(), value.to_string()));
+                    env_headers.insert(name, Value::from(key));
+                }
+            }
+        }
+        provider.insert("env_http_headers", Value::InlineTable(env_headers));
+    }
+    if let Some(token) = provider
+        .remove("experimental_bearer_token")
+        .and_then(|v| v.as_str().map(str::to_string))
+    {
+        let key = "WISE_LLM_PROXY_BEARER_TOKEN";
+        env.push((key.into(), token));
+        provider.insert("env_key", Value::from(key));
+    }
+    // Inline table 会递归转换嵌套表；fmt 移除原始换行，保持 -c 值可解析。
+    provider.fmt();
+    (
+        vec![
+            "model_provider=\"wise_llm_capture\"".into(),
+            format!("model_providers.wise_llm_capture={provider}"),
+        ],
+        env,
+    )
+}
+
+pub(crate) fn codex_spawn_config_overrides() -> (Vec<String>, Vec<(String, String)>) {
+    let Some(local) = engine_proxy_url("codex") else {
+        return (Vec::new(), Vec::new());
     };
-    inner.map(|i| format!("http://127.0.0.1:{}", i.port))
+    let config = persisted_config_cell("codex")
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if config.upstream.trim().is_empty() {
+        if let Some(inner) = proxy_cell("codex")
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            *inner.upstream.lock().unwrap_or_else(|e| e.into_inner()) =
+                effective_upstream("codex", &config, None);
+        }
+    }
+    codex_proxy_overrides(
+        &crate::codex_config_dir::read_codex_profile_envelope().config,
+        &local,
+    )
 }
 
 #[tauri::command]
-pub(crate) fn list_claude_llm_proxy_records() -> Vec<ClaudeLlmProxyRecord> {
+pub(crate) fn list_claude_llm_proxy_records(
+    execution_engine: Option<String>,
+) -> Result<Vec<ClaudeLlmProxyRecord>, String> {
+    let engine = engine_key(execution_engine.as_deref())?;
     let inner = {
-        let cell = proxy_cell().lock().unwrap_or_else(|e| e.into_inner());
+        let cell = proxy_cell(engine).lock().unwrap_or_else(|e| e.into_inner());
         cell.as_ref().cloned()
     };
     let Some(inner) = inner else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let records = inner
         .records
@@ -1000,12 +1332,15 @@ pub(crate) fn list_claude_llm_proxy_records() -> Vec<ClaudeLlmProxyRecord> {
         .iter()
         .cloned()
         .collect();
-    records
+    Ok(records)
 }
 
 #[tauri::command]
-pub(crate) fn clear_claude_llm_proxy_records() -> Result<(), String> {
-    let cell = proxy_cell().lock().unwrap_or_else(|e| e.into_inner());
+pub(crate) fn clear_claude_llm_proxy_records(
+    execution_engine: Option<String>,
+) -> Result<(), String> {
+    let engine = engine_key(execution_engine.as_deref())?;
+    let cell = proxy_cell(engine).lock().unwrap_or_else(|e| e.into_inner());
     let Some(inner) = cell.as_ref() else {
         return Ok(());
     };
@@ -1026,6 +1361,7 @@ fn config_view_to_status(view: ClaudeLlmProxyConfigView) -> ClaudeLlmProxyStatus
         record_count: view.record_count,
         local_proxy_url: view.local_proxy_url,
         suggested_upstream: view.suggested_upstream,
+        configured_upstream: view.configured_upstream,
     }
 }
 
@@ -1033,21 +1369,31 @@ fn config_view_to_status(view: ClaudeLlmProxyConfigView) -> ClaudeLlmProxyStatus
 pub(crate) fn get_claude_llm_proxy_status(
     app: AppHandle,
     project_path: Option<String>,
-) -> ClaudeLlmProxyStatus {
-    config_view_to_status(build_config_view(&app, project_path.as_deref()))
+    execution_engine: Option<String>,
+) -> Result<ClaudeLlmProxyStatus, String> {
+    let engine = engine_key(execution_engine.as_deref())?;
+    Ok(config_view_to_status(build_config_view(
+        &app,
+        engine,
+        project_path.as_deref(),
+    )))
 }
 
 #[tauri::command]
 pub(crate) fn get_claude_llm_proxy_config(
     app: AppHandle,
     project_path: Option<String>,
-) -> ClaudeLlmProxyConfigView {
-    build_config_view(&app, project_path.as_deref())
+    execution_engine: Option<String>,
+) -> Result<ClaudeLlmProxyConfigView, String> {
+    let engine = engine_key(execution_engine.as_deref())?;
+    Ok(build_config_view(&app, engine, project_path.as_deref()))
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetClaudeLlmProxyConfigInput {
+    #[serde(default)]
+    pub execution_engine: Option<String>,
     pub listening: bool,
     #[serde(default)]
     pub upstream: Option<String>,
@@ -1061,12 +1407,14 @@ pub(crate) fn set_claude_llm_proxy_config(
     db: tauri::State<crate::wise_db::WiseDb>,
     input: SetClaudeLlmProxyConfigInput,
 ) -> Result<ClaudeLlmProxyConfigView, String> {
+    let engine = engine_key(input.execution_engine.as_deref())?;
     let upstream_raw = input.upstream.unwrap_or_default();
     let upstream_persisted = normalize_upstream_base(&upstream_raw);
     let project_path = input.project_path.as_deref();
 
     if input.listening {
         let effective = effective_upstream(
+            engine,
             &ClaudeLlmProxyPersisted {
                 listening: true,
                 upstream: upstream_persisted.clone(),
@@ -1074,37 +1422,39 @@ pub(crate) fn set_claude_llm_proxy_config(
             project_path,
         );
         if effective.is_empty() {
-            return Err("请填写上游地址，或确保 Claude settings 中已配置 ANTHROPIC_BASE_URL".into());
+            return Err("请填写上游地址，或在当前执行环境中配置 Provider 地址".into());
         }
-        start_proxy_listener(&app, effective)?;
+        start_proxy_listener(&app, engine, effective)?;
     } else {
-        stop_proxy_listener();
+        stop_proxy_listener(engine);
     }
 
     let persisted = ClaudeLlmProxyPersisted {
         listening: input.listening,
         upstream: upstream_persisted,
     };
-    *persisted_config_cell()
+    *persisted_config_cell(engine)
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = persisted.clone();
-    save_persisted_to_db(&db, &persisted)?;
+    save_persisted_to_db(&db, engine, &persisted)?;
 
-    Ok(build_config_view(&app, project_path))
+    Ok(build_config_view(&app, engine, project_path))
 }
 
 pub(crate) fn bootstrap_from_db(app: &AppHandle) {
     let Some(db) = app.try_state::<crate::wise_db::WiseDb>() else {
         return;
     };
-    let persisted = load_persisted_from_db(&db);
-    *persisted_config_cell()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = persisted.clone();
-    if persisted.listening {
-        let upstream = effective_upstream(&persisted, None);
-        if !upstream.is_empty() {
-            let _ = start_proxy_listener(app, upstream);
+    for engine in ["claude", "codex"] {
+        let persisted = load_persisted_from_db(&db, engine);
+        *persisted_config_cell(engine)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = persisted.clone();
+        if persisted.listening {
+            let upstream = effective_upstream(engine, &persisted, None);
+            if !upstream.is_empty() {
+                let _ = start_proxy_listener(app, engine, upstream);
+            }
         }
     }
 }

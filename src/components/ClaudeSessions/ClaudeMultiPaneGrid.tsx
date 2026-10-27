@@ -1,3 +1,4 @@
+import { resolveSessionExecutionEngine } from "../../utils/sessionExecutionEngine";
 import { useSidebarSessionPreferences } from "../../stores/sidebarSessionPreferencesStore";
 import { filterPaneSessionOptions, buildPaneSessionOptions, type PaneSessionOption } from "../../utils/paneSessionOptions";
 import type {
@@ -481,6 +482,7 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
           activeProject={shared.activeProject ?? null}
           activeWorkspaceFocus={shared.activeWorkspaceFocus ?? "repository"}
           mainSessionForDataLink={session}
+          executionEngine={primaryPaneRuntimeOverride?.executionEngine ?? resolveSessionExecutionEngine(session, shared.repositories ?? [], shared.employees, activeRepository)}
           onSessionInsightsAiAnalysis={async prompt => { await shared.onExecute(session.id, prompt); }}
           onSearch={() => shared.paneTopbarShared?.onSearchForRepository?.(activeRepository.path)}
           onToggleTerminal={handleToggleTerminalOnPrimary}
@@ -900,6 +902,7 @@ const MultiPaneExtraPaneCell = memo(
           activeProject={paneProject}
           activeWorkspaceFocus="repository"
           mainSessionForDataLink={paneSession}
+          executionEngine={slot.executionEngine ?? resolveSessionExecutionEngine(paneSession ?? { repositoryPath: resolvedRepo.path, repositoryName: resolvedRepo.name }, shared.repositories ?? [], shared.employees, resolvedRepo)}
           onSessionInsightsAiAnalysis={paneSession ? async prompt => { await shared.onExecute(paneSession.id, prompt); } : undefined}
           onSearch={() => shared.paneTopbarShared?.onSearchForRepository?.(resolvedRepo.path)}
           centerView={centerView}

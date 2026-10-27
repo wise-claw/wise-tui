@@ -10,14 +10,9 @@ import {
   ExportOutlined,
 } from "@ant-design/icons";
 import type { ClaudeLlmProxyRecord } from "../../services/claudeLlmProxy";
-import {
-  applyClaudeLlmProxyConfig,
-  clearClaudeLlmProxyStore,
-  getClaudeLlmProxyStoreSnapshot,
-  refreshClaudeLlmProxyStatus,
-  retainClaudeLlmProxyStdoutIngest,
-  subscribeClaudeLlmProxyStore,
-} from "../../stores/claudeLlmProxyStore";
+import { getLlmProxyStore } from "../../stores/claudeLlmProxyStore";
+import { SESSION_EXECUTION_ENGINE_LABELS, type SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
+import { supportsLlmProxy, llmProxyEnvironmentHint } from "../../utils/llmProxyEnvironment";
 import {
   getOpencodeGoProxyStatus,
   type OpencodeGoProxyStatus,
@@ -229,15 +224,19 @@ function RecordSummary({ record }: { record: ClaudeLlmProxyRecord }) {
 
 interface Props {
   repositoryPath?: string;
+  executionEngine?: SessionExecutionEngine;
   /** 顶栏 Popover 内使用更宽的固定尺寸 */
   variant?: "sidebar" | "popover";
 }
 
-export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Props) {
+export function LlmProxyTrafficPanel({ repositoryPath, executionEngine = "claude", variant = "sidebar" }: Props) {
+  const store = getLlmProxyStore(executionEngine);
+  const supported = supportsLlmProxy(executionEngine);
+  const engineTitle = SESSION_EXECUTION_ENGINE_LABELS[executionEngine].title;
   const snapshot = useSyncExternalStore(
-    subscribeClaudeLlmProxyStore,
-    getClaudeLlmProxyStoreSnapshot,
-    getClaudeLlmProxyStoreSnapshot,
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot,
   );
   const st = snapshot.status;
   const [upstreamDraft, setUpstreamDraft] = useState("");
@@ -250,10 +249,10 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
   >(null);
   const opencodeGoRunning = Boolean(opencodeGo?.enabled && opencodeGo?.running);
 
-  useEffect(() => retainClaudeLlmProxyStdoutIngest(), []);
+  useEffect(() => store.retainStdoutIngest(), [store]);
 
   useEffect(() => {
-    void refreshClaudeLlmProxyStatus(repositoryPath);
+    void store.refresh(repositoryPath);
     void getOpencodeGoProxyStatus()
       .then((ocgo) =>
         setOpencodeGo({
@@ -263,22 +262,22 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
         }),
       )
       .catch(() => setOpencodeGo(null));
-  }, [repositoryPath]);
+  }, [repositoryPath, store]);
 
   useEffect(() => {
     if (!st) return;
-    setUpstreamDraft(st.upstream || st.suggestedUpstream || "");
-  }, [st?.listening, st?.running, st?.upstream, st?.suggestedUpstream]);
+    setUpstreamDraft(st.configuredUpstream ?? "");
+  }, [store, st?.configuredUpstream]);
 
   const handleClear = useCallback(() => {
-    void clearClaudeLlmProxyStore();
-  }, []);
+    void store.clear();
+  }, [store]);
 
   const persistConfig = useCallback(
     async (listening: boolean, upstream: string) => {
       setSaving(true);
       try {
-        await applyClaudeLlmProxyConfig(listening, upstream, repositoryPath);
+        await store.applyConfig(listening, upstream, repositoryPath);
         const ocgo = await getOpencodeGoProxyStatus().catch(() => null);
         setOpencodeGo(
           ocgo
@@ -298,7 +297,7 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
         setSaving(false);
       }
     },
-    [repositoryPath],
+    [repositoryPath, store],
   );
 
   const proxyConflict = useMemo(
@@ -309,11 +308,11 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
       ),
     [opencodeGo, st],
   );
-  const proxyConflictMessage = anthropicProxyConflictMessage(proxyConflict);
+  const proxyConflictMessage = executionEngine === "claude" ? anthropicProxyConflictMessage(proxyConflict) : null;
 
   const handleListeningChange = useCallback(
     (checked: boolean) => {
-      if (checked && opencodeGoRunning) {
+      if (checked && opencodeGoRunning && executionEngine === "claude") {
         const msg = anthropicProxyConflictMessage(
           resolveAnthropicProxyConflict(
             opencodeGo ?? { enabled: true, running: true, claudeSettingsAligned: false },
@@ -326,12 +325,12 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
       }
       void persistConfig(checked, upstreamDraft);
     },
-    [persistConfig, upstreamDraft, opencodeGo, opencodeGoRunning],
+    [persistConfig, upstreamDraft, opencodeGo, opencodeGoRunning, executionEngine],
   );
 
   const handleUpstreamBlur = useCallback(() => {
     if (!st?.listening) return;
-    const current = (st.upstream || st.suggestedUpstream || "").trim();
+    const current = (st.configuredUpstream ?? "").trim();
     if (upstreamDraft.trim() === current.trim()) return;
     void persistConfig(true, upstreamDraft);
   }, [persistConfig, st, upstreamDraft]);
@@ -420,7 +419,7 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
     >
       <div className="app-llm-proxy-panel__toolbar">
         <div className="app-llm-proxy-panel__toolbar-head">
-          <span className="app-llm-proxy-panel__title">LLM 代理</span>
+          <span className="app-llm-proxy-panel__title">LLM 代理 · {engineTitle}</span>
           <div className="app-llm-proxy-panel__toolbar-actions">
             <Button
               title="将当前筛选结果复制为 JSON"
@@ -448,7 +447,8 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
           </div>
         </div>
 
-        {proxyConflictMessage ? (
+        {!supported ? <Alert type="info" showIcon title={llmProxyEnvironmentHint(executionEngine)} /> : null}
+        {supported && proxyConflictMessage ? (
           <Alert
             type="warning"
             showIcon
@@ -460,7 +460,7 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
               </>
             }
           />
-        ) : opencodeGoRunning ? (
+        ) : supported && opencodeGoRunning && (executionEngine === "claude" || executionEngine === "codex" || executionEngine === "codex-rpc") ? (
           <Alert
             type="info"
             showIcon
@@ -468,7 +468,7 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
             message={
               <>
                 <span className="app-llm-proxy-panel__conflict-alert-title">OpenCode 代理已运行</span>
-                开启 LLM 监听后，Claude 子进程仍优先走 OpenCode 代理，Anthropic 请求不会记录在本面板。
+                {engineTitle} 优先走 OpenCode 代理，请求不会记录在本面板。
               </>
             }
           />
@@ -482,6 +482,7 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
                 size="small"
                 checked={st?.listening === true}
                 loading={saving}
+                disabled={!supported || !st}
                 onChange={handleListeningChange}
               />
               <span className="app-llm-proxy-panel__status-label">
@@ -520,18 +521,16 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
             <Input
               size="small"
               className="app-llm-proxy-panel__config-input"
-              placeholder={st?.suggestedUpstream || "https://api.anthropic.com"}
+              placeholder={st?.suggestedUpstream || "当前执行环境的上游地址"}
               value={upstreamDraft}
-              disabled={saving}
+              disabled={saving || !supported || !st}
               onChange={(e) => setUpstreamDraft(e.target.value)}
               onBlur={handleUpstreamBlur}
               onPressEnter={handleUpstreamBlur}
             />
           </div>
           <p className="app-llm-proxy-panel__config-hint">
-            {st?.listening
-              ? "修改上游或开关监听后，需新建 Claude 会话才会走代理。切换 Claude 模型档案会自动同步上游（本地 FCC/OpenCode 地址除外）。"
-              : "切换 Claude 模型档案会自动同步上游地址（本地 FCC/OpenCode 旁路地址除外）。"}
+            {supported ? "上游留空时跟随当前执行环境配置。" : ""}{llmProxyEnvironmentHint(executionEngine)}
           </p>
         </div>
 
@@ -540,8 +539,8 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
             <span className="app-llm-proxy-panel__stat" title="当前列表请求数">
               匹配 {summary.total} / {baseRecords.length} 条
             </span>
-            <span className="app-llm-proxy-panel__stat" title="Messages API 请求">
-              {summary.messagesCount} Messages
+            <span className="app-llm-proxy-panel__stat" title="当前执行环境的模型 API 请求">
+              {summary.messagesCount} 模型请求
             </span>
             {summary.errorCount > 0 ? (
               <span className="app-llm-proxy-panel__stat app-llm-proxy-panel__stat--error">
@@ -573,7 +572,7 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
               </span>
             ) : null}
             {summary.avgTtftMs != null ? (
-              <span className="app-llm-proxy-panel__stat" title="仅统计流式 Messages 的首 Token 延迟">
+              <span className="app-llm-proxy-panel__stat" title="仅统计流式模型请求的首 Token 延迟">
                 流式均 TTFT {summary.avgTtftMs}ms
               </span>
             ) : null}
@@ -596,7 +595,7 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
               onChange={(v) => setFilterKind(v as LlmProxyFilterKind)}
               options={[
                 { label: "全部", value: "all" },
-                { label: "Messages", value: "messages" },
+                { label: "模型请求", value: "messages" },
                 { label: "错误", value: "errors" },
                 { label: "流式", value: "streaming" },
                 { label: "截断", value: "truncated" },
@@ -649,8 +648,8 @@ export function LlmProxyTrafficPanel({ repositoryPath, variant = "sidebar" }: Pr
 
           <span className="app-llm-proxy-panel__empty-subtitle">
             {st?.listening
-              ? "开启监听后新建会话并发送消息，HTTP 代理会捕获 API 请求/响应；若仍为空，将显示 stream-json 兜底记录。"
-              : "打开上方「监听」开关并配置上游地址后，新建 Claude 会话即可开始捕获。"}
+              ? `使用 ${engineTitle} 发送消息后，显示经过此代理的 API 请求与响应。`
+              : supported ? `打开「监听」并配置上游地址后，使用 ${engineTitle} 会话开始捕获。` : llmProxyEnvironmentHint(executionEngine)}
           </span>
 
           <div className="app-llm-proxy-panel__empty-tip">

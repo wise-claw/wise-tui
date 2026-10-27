@@ -9,7 +9,8 @@ function mainSessionForDataLinkEqual(
 ): boolean {
   if (prev === next) return true;
   if (!prev || !next) return !prev && !next;
-  return getSessionPreview(prev) === getSessionPreview(next)
+  return prev.executionEngine === next.executionEngine
+    && getSessionPreview(prev) === getSessionPreview(next)
     && sessionChatChromeStructureKey(prev) === sessionChatChromeStructureKey(next);
 }
 

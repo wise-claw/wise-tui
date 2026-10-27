@@ -1,3 +1,5 @@
+import { resolveSessionExecutionEngine } from "../../utils/sessionExecutionEngine";
+import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import { SessionTitleTrigger } from "./SessionTitleTrigger";
 import type { ClaudeSession, ProjectItem, Repository } from "../../types";
 import { HoverHint } from "../shared/HoverHint";
@@ -161,6 +163,8 @@ function TopbarBtn({
 // ── Topbar ──
 
 export interface TopbarProps {
+  /** 当前窗格选中的执行环境，优先于仓库默认值。 */
+  executionEngine?: SessionExecutionEngine;
   /** 分屏会话选择替换仓库标题，避免额外占一行。 */
   sessionSelector?: ReactNode;
   activeProject?: ProjectItem | null;
@@ -235,6 +239,7 @@ export type PaneTopbarSharedProps = Omit<
   | "activeProject"
   | "activeWorkspaceFocus"
   | "mainSessionForDataLink"
+  | "executionEngine"
   | "centerView"
   | "onCenterViewChange"
   | "centerSwitcherVisible"
@@ -246,6 +251,7 @@ export type PaneTopbarSharedProps = Omit<
 
 export const Topbar = memo(function Topbar({
   sessionSelector,
+  executionEngine: preferredExecutionEngine,
   activeProject,
   activeWorkspaceFocus = "repository",
   activeRepository,
@@ -277,6 +283,10 @@ export const Topbar = memo(function Topbar({
   centerSwitcherVisible = false,
   centerSwitcherOptions = [],
 }: TopbarProps) {
+  const executionEngine = preferredExecutionEngine ?? resolveSessionExecutionEngine(
+    mainSessionForDataLink ?? { repositoryPath: activeSessionRepositoryPath ?? activeRepository?.path ?? "", repositoryName: "" },
+    repositories, [], activeRepository,
+  );
   const topbarChrome = useWiseTopbarChromeVisibility();
   const shortcutHints = useRepositoryShortcutHints();
   const hudActive = useWiseHudModeActive();
@@ -544,7 +554,7 @@ export const Topbar = memo(function Topbar({
           <OpencodeGoProxyTopbarTrigger />
         ) : null}
         {topbarToolsReady && topbarChrome.showLlmProxyTopbar ? (
-          <LlmProxyTopbarTrigger repositoryPath={topbarOpenPath} />
+          <LlmProxyTopbarTrigger repositoryPath={topbarOpenPath} executionEngine={executionEngine} />
         ) : null}
         {onSearch && (
           <TopbarBtn
@@ -627,6 +637,7 @@ export const Topbar = memo(function Topbar({
         <div className="app-topbar-divider" />
         {topbarToolsReady || onChangePaneCount || onToggleTerminal || showWindowTopbarControls ? (
           <ClaudeChatSessionTopbarOverflow
+            executionEngine={executionEngine}
             repositoryId={contextRepository?.id}
             browserToolsEnabled={topbarToolsReady}
             themeEnabled={showWindowTopbarControls}

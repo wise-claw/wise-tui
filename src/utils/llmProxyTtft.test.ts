@@ -40,3 +40,10 @@ describe("llmProxyTtft", () => {
     expect(resolveProxyTtftMs(nonStreaming)).toBe(null);
   });
 });
+
+
+test("Responses SSE recognizes output and reasoning without counting response.created", () => {
+  expect(ssePreviewHasFirstToken('data: {"type":"response.output_text.delta","delta":"Hi"}')).toBe(true);
+  expect(ssePreviewHasFirstToken('data: {"type":"response.reasoning_summary_text.delta","delta":"Thinking"}')).toBe(true);
+  expect(ssePreviewHasFirstToken('data: {"type":"response.created","response":{}}')).toBe(false);
+});

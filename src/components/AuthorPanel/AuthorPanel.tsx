@@ -6,8 +6,8 @@ import {
   SearchOutlined,
 } from "@ant-design/icons";
 import {
-  Suspense,
   lazy,
+  memo,
   useEffect,
   useMemo,
   useRef,
@@ -26,11 +26,13 @@ import type { McpHub as McpHubComponent } from "../McpHub";
 import { SettingsViewModeProvider } from "../SettingsView";
 import type { SkillsHub as SkillsHubComponent } from "../SkillsHub";
 import type { WorkflowConfigModal as WorkflowConfigModalComponent } from "../WorkflowConfigModal";
-import { AUTHOR_TABS, type AuthorPane } from "./AuthorPanelTabs";
+import { AUTHOR_TABS, AUTHOR_TAB_GROUPS, type AuthorPane } from "./AuthorPanelTabs";
 import { writeAuthorPaneToStorage } from "./authorPaneStorage";
-import { AuthorPanelPageShell } from "./AuthorPanelPageShell";
+import { AuthorPanelPageShell, AuthorPanelEmptyShell, AuthorPanelPageGroupContext } from "./AuthorPanelPageShell";
+import { AuthorPaneCache } from "./AuthorPaneCache";
 import { WorkspacesTab } from "./tabs/WorkspacesTab";
 import "./index.css";
+import "./AuthorPanelSurfaces.css";
 
 // Only one pane is visible at a time; loading every pane (x6 canvas, plugin
 // market, hooks editor, ...) up front made the first open of the
@@ -108,6 +110,7 @@ const PANELS_WITH_OWN_SHELL = new Set<AuthorPane>([
   "automation",
   "artifacts",
   "engine-registry",
+  "sandbox",
 ]);
 
 type EmployeeConfigProps = ComponentProps<typeof EmployeeConfigModalComponent>;
@@ -135,7 +138,33 @@ export interface AuthorPanelProps {
   configLayerActive?: boolean;
 }
 
-export function AuthorPanel({
+export function AuthorPanel(props: AuthorPanelProps) {
+  useEffect(() => {
+    writeAuthorPaneToStorage(props.pane);
+  }, [props.pane]);
+  const activeTab = AUTHOR_TABS.find((item) => item.key === props.pane) ?? AUTHOR_TABS[0];
+  return (
+    <SettingsViewModeProvider value="page">
+      <div className="author-panel">
+        <main
+          className="author-panel__main author-panel__main--inline-page-head"
+          aria-label={activeTab.label}
+        >
+          <AuthorPaneCache
+            key={props.repositoryPath ?? ""}
+            pane={props.pane}
+            active={props.configLayerActive ?? true}
+            fallback={<Spin size="small" />}
+          >
+            {(pane) => <AuthorPaneContent {...props} pane={pane} />}
+          </AuthorPaneCache>
+        </main>
+      </div>
+    </SettingsViewModeProvider>
+  );
+}
+
+const AuthorPaneContent = memo(function AuthorPaneContent({
   pane,
   onPaneChange: _onPaneChange,
   onBack,
@@ -155,10 +184,6 @@ export function AuthorPanel({
   const hooksPanelRef = useRef<ClaudeHooksConfigPanelHandle | null>(null);
   const activeTab = AUTHOR_TABS.find((item) => item.key === pane) ?? AUTHOR_TABS[0];
   const hooksRepositoryPath = repositoryPath?.trim() || undefined;
-
-  useEffect(() => {
-    writeAuthorPaneToStorage(pane);
-  }, [pane]);
 
   const content = useMemo(() => {
     switch (pane) {
@@ -190,7 +215,7 @@ export function AuthorPanel({
             </div>
           </AuthorPanelPageShell>
         ) : (
-          <AuthorUnavailable label="委派协议" />
+          <AuthorUnavailable label="工作流" />
         );
       case "mcp":
         return <McpHub {...mcpHubProps} onClose={undefined} />;
@@ -352,24 +377,20 @@ export function AuthorPanel({
       content
     );
 
+  const group = AUTHOR_TAB_GROUPS.find((entry) => entry.items.some((tab) => tab.key === pane));
   return (
-    <SettingsViewModeProvider value="page">
-      <div className="author-panel">
-        <main
-          className="author-panel__main author-panel__main--inline-page-head"
-          aria-label={activeTab.label}
-        >
-          <div className="author-panel__scroll">
-            <Suspense fallback={<Spin size="small" />}>
-              {wrappedContent ?? <Spin size="small" />}
-            </Suspense>
-          </div>
-        </main>
-      </div>
-    </SettingsViewModeProvider>
+    <AuthorPanelPageGroupContext.Provider value={group?.title ?? "工作区"}>
+      {wrappedContent ?? <Spin size="small" />}
+    </AuthorPanelPageGroupContext.Provider>
   );
-}
+});
 
 function AuthorUnavailable({ label }: { label: string }) {
-  return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={`${label} 在当前上下文不可用`} />;
+  return (
+    <AuthorPanelPageShell title={label} subtitle="选择工作区或仓库后，继续管理此项配置。">
+      <AuthorPanelEmptyShell>
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={`${label} 在当前上下文不可用`} />
+      </AuthorPanelEmptyShell>
+    </AuthorPanelPageShell>
+  );
 }

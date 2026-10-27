@@ -229,6 +229,13 @@ impl CodexRpcTransport {
             cmd.env("OPENAI_BASE_URL", base_url);
         }
 
+        if spawn_env_overrides.is_none() {
+            let (overrides, env) = crate::claude_llm_proxy::codex_spawn_config_overrides();
+            cmd.envs(env);
+            for value in overrides {
+                cmd.arg("-c").arg(value);
+            }
+        }
         let mut child = cmd
             .spawn()
             .with_context(|| format!("Failed to spawn codex app-server: {binary_path}"))?;

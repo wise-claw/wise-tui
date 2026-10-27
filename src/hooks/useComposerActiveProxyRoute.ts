@@ -1,4 +1,5 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { getLlmProxyStore } from "../stores/claudeLlmProxyStore";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine";
 import {
   getComposerProxyRouteStoreSnapshot,
@@ -20,6 +21,10 @@ export function useComposerActiveProxyRoute(
     getComposerProxyRouteStoreSnapshot,
   );
 
+  const proxyStore = getLlmProxyStore(engine);
+  const proxySnapshot = useSyncExternalStore(proxyStore.subscribe, proxyStore.getSnapshot, proxyStore.getSnapshot);
+  useEffect(() => { void proxyStore.refresh(); }, [proxyStore]);
+
   return useMemo(() => {
     if (options?.claudeProxyBypass) {
       return null;
@@ -27,11 +32,11 @@ export function useComposerActiveProxyRoute(
     return resolveComposerActiveProxyRoute(
       engine,
       snapshot.opencodeGo,
-      snapshot.llmProxy,
+      proxySnapshot.status,
       snapshot.fcc,
       options,
     );
-  }, [engine, snapshot, options?.modelLabel, options?.claudeProxyBypass]);
+  }, [engine, snapshot, proxySnapshot, options?.modelLabel, options?.claudeProxyBypass]);
 }
 
 /** 仅返回代理名称（兼容旧调用）。 */

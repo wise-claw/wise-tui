@@ -2,11 +2,8 @@ import { Popover } from "antd";
 import { HoverHint } from "../shared/HoverHint";
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { LlmProxyTrafficPanel } from "../ProgressMonitorPanel/LlmProxyTrafficPanel";
-import {
-  getClaudeLlmProxyStoreSnapshot,
-  refreshClaudeLlmProxyStatus,
-  subscribeClaudeLlmProxyStore,
-} from "../../stores/claudeLlmProxyStore";
+import { getLlmProxyStore } from "../../stores/claudeLlmProxyStore";
+import { SESSION_EXECUTION_ENGINE_LABELS, type SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import "./LlmProxyTopbarTrigger.css";
 
 function IconLlmProxy() {
@@ -32,6 +29,7 @@ function IconLlmProxy() {
 
 export interface LlmProxyTopbarTriggerProps {
   repositoryPath?: string;
+  executionEngine?: SessionExecutionEngine;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   triggerHidden?: boolean;
@@ -39,16 +37,19 @@ export interface LlmProxyTopbarTriggerProps {
 
 export function LlmProxyTopbarTrigger({
   repositoryPath,
+  executionEngine = "claude",
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
   triggerHidden = false,
 }: LlmProxyTopbarTriggerProps) {
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
+  const store = getLlmProxyStore(executionEngine);
+  const title = `LLM 代理 · ${SESSION_EXECUTION_ENGINE_LABELS[executionEngine].title}`;
   const snapshot = useSyncExternalStore(
-    subscribeClaudeLlmProxyStore,
-    getClaudeLlmProxyStoreSnapshot,
-    getClaudeLlmProxyStoreSnapshot,
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot,
   );
 
   const handleOpenChange = useCallback(
@@ -59,10 +60,10 @@ export function LlmProxyTopbarTrigger({
         setInternalOpen(next);
       }
       if (next) {
-        void refreshClaudeLlmProxyStatus(repositoryPath);
+        void store.refresh(repositoryPath);
       }
     },
-    [controlledOnOpenChange, repositoryPath],
+    [controlledOnOpenChange, repositoryPath, store],
   );
 
   const recordCount = snapshot.records.length;
@@ -78,6 +79,8 @@ export function LlmProxyTopbarTrigger({
       overlayClassName="app-llm-proxy-topbar-popover"
       content={
         <LlmProxyTrafficPanel
+          key={executionEngine}
+          executionEngine={executionEngine}
           repositoryPath={repositoryPath}
           variant="popover"
         />
@@ -86,13 +89,13 @@ export function LlmProxyTopbarTrigger({
       {triggerHidden ? (
         <span className="app-topbar-overflow-anchor" tabIndex={-1} aria-hidden />
       ) : (
-        <HoverHint title="LLM 代理" open={open ? false : undefined}>
+        <HoverHint title={title} open={open ? false : undefined}>
           <button
             type="button"
             className={
               "app-topbar-btn app-llm-proxy-topbar-btn" + (open ? " active" : "")
             }
-            aria-label="LLM 代理"
+            aria-label={title}
             aria-expanded={open}
           >
             <IconLlmProxy />

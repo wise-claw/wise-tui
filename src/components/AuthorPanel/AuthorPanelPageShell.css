@@ -18,10 +18,23 @@
 
 .author-panel-page__title-wrap {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 10px;
   min-width: 0;
 }
+
+.author-panel-page__location {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  color: var(--ant-color-text-tertiary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.author-panel-page__heading-copy { min-width: 0; }
+.author-panel-page__heading-copy .author-panel-page__subtitle { margin-top: 6px; }
 
 .author-panel-page__icon {
   flex: none;

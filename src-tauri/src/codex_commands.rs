@@ -603,6 +603,13 @@ fn build_codex_command(params: &CodexSpawnParams) -> Command {
         cmd.env("OPENAI_API_KEY", api_key);
         cmd.env("OPENAI_BASE_URL", base_url);
     }
+    if params.spawn_env_overrides.is_none() {
+        let (overrides, env) = crate::claude_llm_proxy::codex_spawn_config_overrides();
+        cmd.envs(env);
+        for value in overrides {
+            cmd.arg("-c").arg(value);
+        }
+    }
     cmd
 }
 

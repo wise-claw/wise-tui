@@ -1,9 +1,11 @@
+import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export const CLAUDE_LLM_PROXY_RECORD_EVENT = "claude-llm-proxy-record";
 
 export interface ClaudeLlmProxyRecord {
+  executionEngine?: SessionExecutionEngine;
   id: string;
   timestampMs: number;
   method: string;
@@ -36,37 +38,44 @@ export interface ClaudeLlmProxyStatus {
   recordCount: number;
   localProxyUrl: string | null;
   suggestedUpstream: string;
+  /** 为空时跟随执行环境的 Provider 配置。 */
+  configuredUpstream?: string | null;
 }
 
 export interface ClaudeLlmProxyConfigView extends ClaudeLlmProxyStatus {}
 
 export interface SetClaudeLlmProxyConfigInput {
+  executionEngine?: SessionExecutionEngine;
   listening: boolean;
   upstream?: string | null;
   projectPath?: string | null;
 }
 
-export async function listClaudeLlmProxyRecords(): Promise<ClaudeLlmProxyRecord[]> {
-  return invoke<ClaudeLlmProxyRecord[]>("list_claude_llm_proxy_records");
+export async function listClaudeLlmProxyRecords(executionEngine?: SessionExecutionEngine): Promise<ClaudeLlmProxyRecord[]> {
+  return invoke<ClaudeLlmProxyRecord[]>("list_claude_llm_proxy_records", { executionEngine });
 }
 
-export async function clearClaudeLlmProxyRecords(): Promise<void> {
-  await invoke("clear_claude_llm_proxy_records");
+export async function clearClaudeLlmProxyRecords(executionEngine?: SessionExecutionEngine): Promise<void> {
+  await invoke("clear_claude_llm_proxy_records", { executionEngine });
 }
 
 export async function getClaudeLlmProxyStatus(
   projectPath?: string | null,
+  executionEngine?: SessionExecutionEngine,
 ): Promise<ClaudeLlmProxyStatus> {
   return invoke<ClaudeLlmProxyStatus>("get_claude_llm_proxy_status", {
     projectPath: projectPath?.trim() || null,
+    executionEngine,
   });
 }
 
 export async function getClaudeLlmProxyConfig(
   projectPath?: string | null,
+  executionEngine?: SessionExecutionEngine,
 ): Promise<ClaudeLlmProxyConfigView> {
   return invoke<ClaudeLlmProxyConfigView>("get_claude_llm_proxy_config", {
     projectPath: projectPath?.trim() || null,
+    executionEngine,
   });
 }
 
@@ -75,6 +84,7 @@ export async function setClaudeLlmProxyConfig(
 ): Promise<ClaudeLlmProxyConfigView> {
   return invoke<ClaudeLlmProxyConfigView>("set_claude_llm_proxy_config", {
     input: {
+      executionEngine: input.executionEngine,
       listening: input.listening,
       upstream: input.upstream?.trim() || null,
       projectPath: input.projectPath?.trim() || null,

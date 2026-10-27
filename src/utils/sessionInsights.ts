@@ -270,7 +270,7 @@ export function parseUsageFromJsonlLine(line: string): TokenUsageBreakdown | nul
   return parseJsonlUsageRow(line)?.usage ?? null;
 }
 
-/** 从 Anthropic `/v1/messages` 响应 JSON 或 SSE 末块解析 usage。 */
+/** 从 Anthropic Messages / OpenAI Responses、Completions 的 JSON 或 SSE 末块解析 usage。 */
 export function parseUsageFromHttpBody(text: string): TokenUsageBreakdown | null {
   const trimmed = text.trim();
   if (!trimmed) return null;
@@ -278,17 +278,20 @@ export function parseUsageFromHttpBody(text: string): TokenUsageBreakdown | null
   const tryObject = (raw: string): TokenUsageBreakdown | null => {
     try {
       const v = JSON.parse(raw) as Record<string, unknown>;
-      const usage = v.usage;
+      const response = v.response;
+      const usage = v.usage ?? (response && typeof response === "object" ? (response as Record<string, unknown>).usage : null);
       if (!usage || typeof usage !== "object") return null;
       const u = usage as Record<string, unknown>;
-      const input = jsonU64(u, "input_tokens");
-      const output = jsonU64(u, "output_tokens");
+      const input = jsonU64(u, "input_tokens") || jsonU64(u, "prompt_tokens");
+      const output = jsonU64(u, "output_tokens") || jsonU64(u, "completion_tokens");
+      const details = u.input_tokens_details ?? u.prompt_tokens_details;
+      const cached = details && typeof details === "object" ? jsonU64(details as Record<string, unknown>, "cached_tokens") : 0;
       if (input === 0 && output === 0) return null;
       return {
-        inputTokens: input,
+        inputTokens: Math.max(0, input - cached),
         outputTokens: output,
         cacheCreationTokens: jsonU64(u, "cache_creation_input_tokens"),
-        cacheReadTokens: jsonU64(u, "cache_read_input_tokens"),
+        cacheReadTokens: jsonU64(u, "cache_read_input_tokens") || cached,
         costUsd: 0,
         sampleCount: 1,
       };

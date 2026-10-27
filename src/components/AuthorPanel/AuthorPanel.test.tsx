@@ -451,22 +451,14 @@ describe("AuthorPanel", () => {
     expect(html).toContain("精选市场");
   });
 
-  test("defaults pane renders global session and layout defaults", async () => {
+  test("defaults pane renders session defaults and links to every configuration category", async () => {
     const { props } = buildProps({ pane: "defaults" });
     const html = await renderAuthorPanel(props);
     expect(html).toContain("会话处理方式");
-    expect(html).toContain("运行项");
-    expect(html).toContain("左栏");
-    expect(html).toContain("栏位");
-    expect(html).toContain("右侧面板");
-    expect(html).toContain("会话右栏");
-    expect(html).toContain("顶部 Tab");
-    expect(html).toContain("图标与按钮");
-    expect(html).toContain("FCC 流量");
-    expect(html).toContain("LLM 代理");
-    expect(html).toContain("全链路");
-    expect(html).toContain("快捷入口");
-    expect(html).toContain("左栏顶部图标");
+    for (const category of ["会话与输入", "Agent 与运行", "工作台布局", "文件与产物", "自动化与反馈", "关于与更新"]) {
+      expect(html).toContain(category);
+    }
+    expect(html).toContain("输入框");
     expect(html).toContain("长驻");
     expect(html).toContain("逐轮");
   });
@@ -504,4 +496,11 @@ describe("AuthorPanel", () => {
     expect(automationHtml).toContain("新建任务");
     expect(automationHtml).not.toContain('data-stub="scheduled-tasks-modal"');
   });
+});
+
+test("sandbox keeps one page heading and the shared configuration location", async () => {
+  const html = await renderAuthorPanel(buildProps({ pane: "sandbox" }).props);
+  expect(html.match(/<h1\b/g)).toHaveLength(1);
+  expect(html.match(/aria-label="配置位置"/g)).toHaveLength(1);
+  expect(html).toContain("权限、隔离和运行说明");
 });

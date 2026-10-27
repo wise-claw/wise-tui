@@ -1,5 +1,8 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import "./AuthorPanelPageShell.css";
+
+/** 每个缓存页面保留自己的导航分组，弹窗等独立使用场景不显示配置路径。 */
+export const AuthorPanelPageGroupContext = createContext<string | null>(null);
 
 export interface AuthorPanelPageShellProps {
   id?: string;
@@ -25,6 +28,7 @@ export function AuthorPanelPageShell({
   children,
   className,
 }: AuthorPanelPageShellProps) {
+  const group = useContext(AuthorPanelPageGroupContext);
   const rootClass = [
     "author-panel-page",
     toolbar && toolbarLayout === "stacked" ? "author-panel-page--stacked-toolbar" : "",
@@ -36,21 +40,26 @@ export function AuthorPanelPageShell({
   return (
     <div className={rootClass} id={id}>
       <header className="author-panel-page__head">
+        {group ? (
+          <div className="author-panel-page__location" aria-label="配置位置">
+            <span>工作台配置</span><span aria-hidden>/</span><span>{group}</span>
+          </div>
+        ) : null}
         <div className="author-panel-page__head-row">
           <div className="author-panel-page__title-wrap">
             {icon ? (
-              <span className="author-panel-page__icon" aria-hidden>
-                {icon}
-              </span>
+              <span className="author-panel-page__icon" aria-hidden>{icon}</span>
             ) : null}
-            <h1 className="author-panel-page__title">{title}</h1>
+            <div className="author-panel-page__heading-copy">
+              <h1 className="author-panel-page__title">{title}</h1>
+              {subtitle ? <p className="author-panel-page__subtitle">{subtitle}</p> : null}
+            </div>
           </div>
           {actions ? <div className="author-panel-page__actions">{actions}</div> : null}
         </div>
-        {subtitle || toolbar ? (
+        {toolbar ? (
           <div className="author-panel-page__subrow">
-            {subtitle ? <p className="author-panel-page__subtitle">{subtitle}</p> : null}
-            {toolbar ? <div className="author-panel-page__toolbar">{toolbar}</div> : null}
+            <div className="author-panel-page__toolbar">{toolbar}</div>
           </div>
         ) : null}
       </header>
@@ -70,6 +79,8 @@ export function AuthorPanelHubTab({ active, label, count, onClick }: AuthorPanel
   return (
     <button
       type="button"
+      role="tab"
+      aria-selected={active}
       className={`author-panel-hub-tab${active ? " author-panel-hub-tab--active" : ""}`}
       onClick={onClick}
     >

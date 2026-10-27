@@ -1,3 +1,4 @@
+import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import { WISE_THEME_MODES, WISE_THEME_MODE_LABELS, isWiseThemeMode } from "../../constants/appTheme";
 import { setAppThemeMode, useAppTheme } from "../../stores/appThemeStore";
 import { PageMonitorTopbarTrigger } from "../ChromeDevtoolsMonitor";
@@ -34,6 +35,7 @@ function IconMoreGrid() {
 }
 
 export interface ClaudeChatSessionTopbarOverflowProps {
+  executionEngine?: SessionExecutionEngine;
   /** 与主会话顶栏 OpenApp / LLM 代理一致的仓库目录 */
   repositoryPath: string;
   repositoryId?: number | null;
@@ -52,6 +54,7 @@ export interface ClaudeChatSessionTopbarOverflowProps {
 
 export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTopbarOverflow({
   repositoryPath,
+  executionEngine = "claude",
   repositoryId,
   browserToolsEnabled = false,
   themeEnabled = false,
@@ -231,6 +234,7 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
       ) : null}
       {!topbarChrome.showLlmProxyTopbar && activePanel === "llmProxy" ? (
         <LlmProxyTopbarTrigger
+          executionEngine={executionEngine}
           repositoryPath={repositoryPath}
           triggerHidden
           open

@@ -517,6 +517,7 @@ pub(crate) async fn execute_codex_rpc(
         let settings = json!({
             "model": &params.model, "permissions": &thread_config,
             "profile": read_codex_profile_envelope(), "env": &spawn_env_overrides,
+            "llmProxy": if spawn_env_overrides.is_none() { crate::claude_llm_proxy::codex_spawn_config_overrides() } else { (Vec::new(), Vec::new()) },
         });
         tokio::task::spawn_blocking(move || runtime_fingerprint(&binary, &cwd, &settings, &home))
             .await.map_err(|e| format!("Codex runtime fingerprint: {e}"))?

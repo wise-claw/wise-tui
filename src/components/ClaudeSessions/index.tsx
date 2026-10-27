@@ -1,3 +1,4 @@
+import { resolveSessionExecutionEngine } from "../../utils/sessionExecutionEngine";
 import type {
   ClaudeComposerExecuteBubbleOptions,
   ClaudeSession,
@@ -881,6 +882,7 @@ function ClaudeSessionsShell({
             activeSession?.repositoryPath?.trim() || chatContextRepository?.path
           }
           mainSessionForDataLink={activeSession}
+          executionEngine={primaryPaneRuntimeOverride?.executionEngine ?? resolveSessionExecutionEngine(activeSession ?? { repositoryPath: chatContextRepository?.path ?? "", repositoryName: "" }, repositories ?? [], employees, chatContextRepository)}
           onSessionInsightsAiAnalysis={
             activeSession
               ? async (prompt) => {

@@ -1,6 +1,6 @@
-import { LeftOutlined } from "@ant-design/icons";
+import { LeftOutlined, SlidersOutlined } from "@ant-design/icons";
 import { Layout } from "antd";
-import { memo, useCallback } from "react";
+import { memo, startTransition, useCallback, useOptimistic } from "react";
 import { AUTHOR_CONFIG_NAV_SIDER_WIDTH_PX } from "../../constants/mainLayoutWidths";
 import { AUTHOR_TAB_GROUPS } from "./AuthorPanelTabs";
 import type { AuthorPane } from "./AuthorPanelTabs";
@@ -26,6 +26,7 @@ export const AuthorPanelNav = memo(function AuthorPanelNav({
   parked = false,
   siderWidth = AUTHOR_CONFIG_NAV_SIDER_WIDTH_PX,
 }: AuthorPanelNavProps) {
+  const [selectedPane, setSelectedPane] = useOptimistic(pane);
   const handleBackPointerDown = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
     // 避免退出工作台配置时，同一位置的 click 落到刚显示的左栏「新建工作区」按钮上。
     event.preventDefault();
@@ -41,10 +42,14 @@ export const AuthorPanelNav = memo(function AuthorPanelNav({
 
   const handlePaneChange = useCallback(
     (nextPane: AuthorPane) => {
-      if (nextPane === pane) return;
-      onPaneChange(nextPane);
+      if (nextPane === selectedPane) return;
+      // Paint navigation feedback before the app shell and heavy pane render.
+      startTransition(() => {
+        setSelectedPane(nextPane);
+        onPaneChange(nextPane);
+      });
     },
-    [onPaneChange, pane],
+    [onPaneChange, selectedPane, setSelectedPane],
   );
 
   return (
@@ -75,7 +80,15 @@ export const AuthorPanelNav = memo(function AuthorPanelNav({
             </span>
             <span className="author-panel-nav-item__label">返回</span>
           </button>
-          <div className="author-panel__nav-heading">工作台配置</div>
+          <div className="author-panel__nav-heading">
+            <span className="author-panel__nav-heading-icon" aria-hidden>
+              <SlidersOutlined />
+            </span>
+            <div className="author-panel__nav-heading-copy">
+              <span className="author-panel__nav-heading-title">工作台配置</span>
+              <span className="author-panel__nav-heading-description">管理能力与运行偏好</span>
+            </div>
+          </div>
         </div>
         <div className="author-panel__nav-scroll">
           {AUTHOR_TAB_GROUPS.map((group) => (
@@ -85,10 +98,10 @@ export const AuthorPanelNav = memo(function AuthorPanelNav({
                 <button
                   key={tab.key}
                   type="button"
-                  className={`author-panel-nav-item${tab.key === pane ? " author-panel-nav-item--active" : ""}`}
+                  className={`author-panel-nav-item${tab.key === selectedPane ? " author-panel-nav-item--active" : ""}`}
                   onClick={() => handlePaneChange(tab.key)}
                   title={tab.description}
-                  aria-current={tab.key === pane ? "page" : undefined}
+                  aria-current={tab.key === selectedPane ? "page" : undefined}
                 >
                   <span className="author-panel-nav-item__icon" aria-hidden>
                     {tab.icon}

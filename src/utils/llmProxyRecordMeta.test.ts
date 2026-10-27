@@ -3,6 +3,8 @@ import type { ClaudeLlmProxyRecord } from "../services/claudeLlmProxy";
 import {
   filterLlmProxyRecordsByPanelQuery,
   isLlmProxyMessagesPath,
+  isLlmProxyModelRequestPath,
+  parseUsageFromLlmProxyRecord,
   parseModelFromLlmProxyRequest,
   summarizeLlmProxyRecords,
 } from "./llmProxyRecordMeta";
@@ -88,4 +90,27 @@ describe("llmProxyRecordMeta", () => {
     expect(summarizeLlmProxyRecords([fallback]).errorCount).toBe(0);
     expect(filterLlmProxyRecordsByPanelQuery([fallback], { kind: "errors" })).toEqual([]);
   });
+});
+
+
+test("model request filters include Codex Responses and Chat Completions", () => {
+  for (const path of ["/responses", "/v1/responses?stream=true", "/v1/chat/completions", "/v1/messages"]) {
+    expect(isLlmProxyModelRequestPath(path)).toBe(true);
+  }
+  expect(isLlmProxyModelRequestPath("/stream-json/result")).toBe(false);
+  const records = [record({ id: "codex", path: "/responses" }), record({ id: "claude" }), record({ id: "models", path: "/models" })];
+  expect(filterLlmProxyRecordsByPanelQuery(records, { kind: "messages" }).map(r => r.id)).toEqual(["codex", "claude"]);
+  expect(summarizeLlmProxyRecords(records).messagesCount).toBe(2);
+});
+
+test("Codex SSE usage includes cached input once", () => {
+  const r = record({
+    executionEngine: "codex",
+    path: "/responses",
+    responseBodyPreview: 'event: response.completed\ndata: {"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":20,"input_tokens_details":{"cached_tokens":40}}}}\n\n',
+  });
+  const usage = parseUsageFromLlmProxyRecord(r);
+  expect(usage?.inputTokens).toBe(60);
+  expect(usage?.cacheReadTokens).toBe(40);
+  expect(summarizeLlmProxyRecords([r]).totalInputTokens).toBe(100);
 });

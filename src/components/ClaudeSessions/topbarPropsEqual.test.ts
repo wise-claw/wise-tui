@@ -20,3 +20,10 @@ test('session title changes refresh the primary topbar', () => {
   expect(topbarPropsEqual(props(before), props({ ...before, threadName: '新标题' }))).toBe(false);
   expect(topbarPropsEqual(props(before), props({ ...before, diskPreview: '首条消息' }))).toBe(false);
 });
+
+
+test('changing the selected execution environment refreshes proxy controls', () => {
+  const before = session('selected');
+  expect(topbarPropsEqual(props(before), props({ ...before, executionEngine: 'codex-rpc' }))).toBe(false);
+  expect(topbarPropsEqual({ ...props(before), executionEngine: 'claude' }, { ...props(before), executionEngine: 'cursor' })).toBe(false);
+});

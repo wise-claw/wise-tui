@@ -1,17 +1,13 @@
 import { sessionAnalysisTraceSinceMs } from "../services/sessionAnalysisTranscript";
 import { message } from "antd";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ClaudeSession } from "../types";
 import { getClaudeSessionsSnapshot } from "../stores/claudeSessionsLiveStore";
 import { useSessionAnalysisTranscript } from "./useSessionAnalysisTranscript";
 import { useFccSessionTraces } from "./useFccSessionTraces";
 import { useOpencodeGoSessionTraces } from "./useOpencodeGoSessionTraces";
-import {
-  getClaudeLlmProxyStoreSnapshot,
-  refreshClaudeLlmProxyStatus,
-  retainClaudeLlmProxyStdoutIngest,
-  subscribeClaudeLlmProxyStore,
-} from "../stores/claudeLlmProxyStore";
+import { getLlmProxyStore } from "../stores/claudeLlmProxyStore";
+import { resolveSessionExecutionEngine } from "../utils/sessionExecutionEngine";
 import { getSessionContextMetrics } from "../services/claudeSessionContext";
 import { aggregateSessionLinkRecords } from "../utils/sessionLinkFilters";
 import { filterLlmProxyRecordsForDisplay } from "../utils/llmProxyTrafficDisplay";
@@ -87,20 +83,18 @@ export function useSessionFeedbackLoopWorkspace(
 
   const transcript = useSessionAnalysisTranscript(session, linkDataActive);
   const { lines: jsonlLines, loading: jsonlLoading } = transcript;
-  const [proxySnap, setProxySnap] = useState(getClaudeLlmProxyStoreSnapshot);
+  const proxyStore = getLlmProxyStore(session ? resolveSessionExecutionEngine(session, [], []) : "claude");
+  const subscribeProxy = useCallback((listener: () => void) => linkDataActive ? proxyStore.subscribe(listener) : () => {}, [linkDataActive, proxyStore]);
+  const proxySnap = useSyncExternalStore(subscribeProxy, proxyStore.getSnapshot, proxyStore.getSnapshot);
 
   useEffect(() => {
     if (!linkDataActive) return;
-    const releaseStdoutIngest = retainClaudeLlmProxyStdoutIngest();
-    void refreshClaudeLlmProxyStatus(repositoryPath || undefined);
-    const unsubscribe = subscribeClaudeLlmProxyStore(() => {
-      setProxySnap(getClaudeLlmProxyStoreSnapshot());
-    });
+    const releaseStdoutIngest = proxyStore.retainStdoutIngest();
+    void proxyStore.refresh(repositoryPath || undefined);
     return () => {
-      unsubscribe();
       releaseStdoutIngest();
     };
-  }, [linkDataActive, repositoryPath]);
+  }, [linkDataActive, repositoryPath, proxyStore]);
 
   const traceSinceMs = sessionAnalysisTraceSinceMs(session);
   const { fccAligned, traces: fccTraces } = useFccSessionTraces({

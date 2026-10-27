@@ -10,7 +10,7 @@ export function CollabAgentsAuthorPage() {
       id="collab-agents"
       icon={<ApartmentOutlined />}
       title="协作智能体"
-      subtitle="先创建并启用智能体、绑定仓库，再在会话输入框 @ 它讨论、规划或执行多仓库需求。配置中心的「仓库智能体」是浏览仓库 .agents 目录的旧页，不是这里。"
+      subtitle="为智能体绑定仓库、配置能力与共享资源，在会话中 @ 它规划和执行多仓库任务。"
     >
       <div className="collab-author-page">
         <CollabAgentsHubSection />

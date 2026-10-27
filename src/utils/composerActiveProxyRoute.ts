@@ -91,7 +91,15 @@ export function resolveComposerActiveProxyRoute(
 
   if (engine === "codex" || engine === "codex-rpc") {
     if (!view.opencodeGoActive || !opencodeGo) {
-      return null;
+      if (!llmProxy?.listening || !llmProxy.running) return null;
+      const route = {
+        label: COMPOSER_PROXY_LABELS.llmProxy,
+        kind: "llm-proxy" as const,
+        needsAttention: false,
+        attentionMessage: null,
+        detail: llmRouteDetail(llmProxy),
+      };
+      return { ...route, tooltip: buildRouteTooltip(engine, route, modelLabel) };
     }
     const needsAttention = !opencodeGo.codexSettingsAligned;
     const route = {
