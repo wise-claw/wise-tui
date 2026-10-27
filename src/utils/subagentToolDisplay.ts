@@ -133,7 +133,7 @@ export function isExplorerSubagentPart(part: ToolUsePart): boolean {
     "agent_type",
     "type",
   ]).toLowerCase();
-  if (subagentType === "explore") return true;
+  if (subagentType === "explore" || subagentType === "explorer") return true;
 
   const title = readInputString(part.input, ["title", "description", "summary"]);
   if (/\bexplorer\b/i.test(title)) return true;
@@ -187,8 +187,8 @@ export function buildSubagentCardModel(
   childParts: readonly ToolUsePart[] = [],
 ): SubagentCardModel {
   const kind: SubagentCardKind = isExplorerSubagentPart(part) ? "explorer" : "subagent";
-  const description = readInputString(part.input, ["description", "title", "summary"]);
-  const prompt = readInputString(part.input, ["prompt", "instructions"]);
+  const description = readInputString(part.input, ["description", "title", "summary", "task_name"]);
+  const prompt = readInputString(part.input, ["prompt", "instructions", "message"]);
   const modelLabel = readInputString(part.input, ["model"]);
   const subagentType = readInputString(part.input, [
     "subagent_type",
@@ -196,7 +196,13 @@ export function buildSubagentCardModel(
     "agent_type",
   ]);
 
-  let title = description || (prompt ? prompt.slice(0, 72) : "") || part.name.trim() || "子代理";
+  const toolName = part.name.trim().toLowerCase();
+  const action = /(?:spawn|create)/.test(toolName) ? "创建子代理"
+    : /wait/.test(toolName) ? "等待子代理"
+    : /(?:send|message|followup)/.test(toolName) ? "向子代理发送消息"
+    : /(?:close|interrupt|stop)/.test(toolName) ? "停止子代理"
+    : /list/.test(toolName) ? "查看子代理列表" : "子代理任务";
+  let title = description || (prompt ? prompt.slice(0, 72) : "") || action;
   if (kind === "explorer" && !/\bexplorer\b/i.test(title)) {
     title = `${title} Explorer`.trim();
   }
@@ -205,20 +211,29 @@ export function buildSubagentCardModel(
   }
 
   const waiting = part.status === "pending" || part.status === "running";
-  const outputFirstLine = (part.output ?? "")
+  const outputText = (part.output ?? "").trim();
+  const outputFirstLine = outputText
     .split("\n")
     .map((l) => l.trim())
     .find(Boolean) ?? "";
+  // Structured tool results are available in the details; avoid showing raw JSON as a task summary.
+  let displayOutput = outputFirstLine;
+  if (outputText.startsWith("{") || outputText.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(outputText);
+      if (parsed && typeof parsed === "object") displayOutput = "";
+    } catch { /* Preserve ordinary text that happens to begin with a brace. */ }
+  }
 
   let subtitle = "";
   if (waiting) {
     subtitle =
-      outputFirstLine.slice(0, 120)
+      displayOutput.slice(0, 120)
       || (kind === "explorer" ? "正在探索…" : prompt.slice(0, 120) || "运行中…");
   } else if (part.status === "error") {
-    subtitle = (part.error?.trim() || outputFirstLine || "失败").slice(0, 120);
+    subtitle = (part.error?.trim() || displayOutput || "调用失败").slice(0, 120);
   } else {
-    subtitle = outputFirstLine.slice(0, 120) || (subagentType ? `[${subagentType}]` : "已完成");
+    subtitle = displayOutput.slice(0, 120) || (subagentType ? `代理类型：${subagentType}` : "查看调用详情与消息记录");
   }
 
   const locations = Array.isArray(part.locations) ? [...part.locations] : [];

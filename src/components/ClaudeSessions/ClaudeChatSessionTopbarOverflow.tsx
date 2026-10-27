@@ -72,14 +72,17 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
 
   const overflowItems = useMemo(() => {
     const items: Array<{ key: SessionTopbarOverflowPanel; label: string; disabled?: boolean }> = [];
-    if (themeEnabled) items.push({ key: "theme", label: `主题 · ${WISE_THEME_MODE_LABELS[themeMode]}` });
+    items.push(
+      { key: "sessionDataLink", label: "全链路分析" },
+      { key: "sessionFeedbackLoop", label: "反馈神经网" },
+    );
+    if (onChangePaneCount) items.push({ key: "multiPane", label: paneChangeInFlight ? "多屏（切换中…）" : `多屏 · ${paneCount}屏（⌥K / Alt+K）`, disabled: paneChangeInFlight });
+    if (onToggleTerminal) items.push({ key: "terminal", label: `${terminalActive ? "收起内置终端" : "打开内置终端"}（Ctrl+\u0060）` });
     if (browserToolsEnabled) {
       items.push({ key: "pageMonitor", label: "页面监控" });
       items.push({ key: "browserAutomation", label: "浏览器设置" });
     }
     items.push({ key: "computerUse", label: "桌面控制设置" });
-    if (onChangePaneCount) items.push({ key: "multiPane", label: paneChangeInFlight ? "多屏（切换中…）" : `多屏 · ${paneCount}屏（⌥K / Alt+K）`, disabled: paneChangeInFlight });
-    if (onToggleTerminal) items.push({ key: "terminal", label: `${terminalActive ? "收起内置终端" : "打开内置终端"}（Ctrl+\u0060）` });
     if (!topbarChrome.showFccTopbar) {
       items.push({ key: "fcc", label: "Free Claude Code" });
     }
@@ -92,10 +95,7 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
     if (!topbarChrome.showLlmProxyTopbar) {
       items.push({ key: "llmProxy", label: "LLM 代理" });
     }
-    items.push(
-      { key: "sessionDataLink", label: "全链路分析" },
-      { key: "sessionFeedbackLoop", label: "反馈神经网" },
-    );
+    if (themeEnabled) items.push({ key: "theme", label: `主题 · ${WISE_THEME_MODE_LABELS[themeMode]}` });
     return items;
   }, [themeEnabled, themeMode, browserToolsEnabled, topbarChrome, mainSessionForDataLink, onChangePaneCount, onToggleTerminal, paneChangeInFlight, paneCount, terminalActive]);
 

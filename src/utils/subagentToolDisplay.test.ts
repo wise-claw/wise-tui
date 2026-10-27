@@ -69,6 +69,9 @@ describe("subagentTranscriptIds", () => {
 });
 
 describe("isExplorerSubagentPart", () => {
+  test("recognizes Codex explorer agent type", () => {
+    expect(isExplorerSubagentPart(tool({ name: "spawn_agent", input: { agent_type: "explorer" } }))).toBe(true);
+  });
   test("explore subtype", () => {
     expect(
       isExplorerSubagentPart(
@@ -127,6 +130,12 @@ describe("parseReadActivityLinesFromText", () => {
 });
 
 describe("buildSubagentCardModel", () => {
+  test("uses a readable action and does not present structured tool output as a result summary", () => {
+    const model = buildSubagentCardModel(tool({ name: "collab_wait", status: "completed", output: '{"status":"ok"}' }));
+    expect(model.title).toBe("等待子代理");
+    expect(model.subtitle).toBe("查看调用详情与消息记录");
+  });
+
   test("builds waiting explorer model with locations", () => {
     const model = buildSubagentCardModel(
       tool({

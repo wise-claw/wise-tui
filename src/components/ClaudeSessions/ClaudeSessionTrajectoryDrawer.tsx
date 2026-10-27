@@ -15,6 +15,7 @@ import { useFccSessionTraces } from "../../hooks/useFccSessionTraces";
 import { buildTrajectorySequenceModel, type SequenceEvent } from "../../utils/claudeSessionTrajectorySequence";
 import { getToolDisplayInfo } from "./MessageParts";
 import { ClaudeSessionSequenceDiagram } from "./ClaudeSessionSequenceDiagram";
+import { TraceContent } from "./TraceContent";
 import "./ClaudeSessionTrajectoryDrawer.css";
 
 const { Paragraph, Text } = Typography;
@@ -162,14 +163,6 @@ export function ClaudeSessionTrajectoryDrawer({
   }, []);
 
   const subagentInfo = subagentPart ? getToolDisplayInfo(subagentPart) : null;
-  const subagentInputStr = useMemo(() => {
-    if (!subagentPart) return "";
-    try {
-      return JSON.stringify(subagentPart.input, null, 2);
-    } catch {
-      return String(subagentPart.input);
-    }
-  }, [subagentPart]);
 
   return (
     <>
@@ -248,18 +241,18 @@ export function ClaudeSessionTrajectoryDrawer({
         {subagentPart && subagentInfo ? (
           <div className="app-session-trajectory-subagent">
             <Paragraph type="secondary">{subagentInfo.subtitle || "Task 工具调用"}</Paragraph>
-            <Text strong>输入（JSON）</Text>
-            <pre className="app-session-trajectory-subagent__pre">{subagentInputStr}</pre>
+            <Text strong>调用输入</Text>
+            <TraceContent value={subagentPart.input} />
             {subagentPart.output?.trim() ? (
               <>
-                <Text strong>输出</Text>
-                <pre className="app-session-trajectory-subagent__pre">{subagentPart.output}</pre>
+                <Text strong>工具返回</Text>
+                <TraceContent value={subagentPart.output} />
               </>
             ) : null}
             {subagentPart.error?.trim() ? (
               <>
                 <Text type="danger">错误</Text>
-                <pre className="app-session-trajectory-subagent__pre app-session-trajectory-subagent__pre--err">{subagentPart.error}</pre>
+                <TraceContent value={subagentPart.error} mode="text" />
               </>
             ) : null}
           </div>

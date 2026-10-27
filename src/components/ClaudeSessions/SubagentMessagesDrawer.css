@@ -24,6 +24,26 @@
 
 .app-subagent-messages-drawer__toolbar { flex: 0 0 auto; }
 .app-subagent-messages-drawer__toolbar .ant-select { min-width: 220px; }
+.app-subagent-messages-drawer__evidence {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 38%;
+  overflow: auto;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 8px;
+  background: var(--ant-color-bg-container);
+}
+.app-subagent-messages-drawer__evidence > summary {
+  padding: 9px 12px;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+.app-subagent-messages-drawer__evidence[open] > summary { border-bottom: 1px solid var(--ant-color-border-secondary); }
+.app-subagent-messages-drawer__evidence-content { padding: 10px 12px; }
+.app-subagent-messages-drawer__meta { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; color: var(--ant-color-text-secondary); font-size: 12px; }
+.app-subagent-messages-drawer__meta code { color: var(--ant-color-text); overflow-wrap: anywhere; }
+.app-subagent-messages-drawer__section-title { margin: 12px 0 6px; font-weight: 600; }
 .app-subagent-messages-drawer__body > .app-claude-session-messages-column {
   flex: 1;
   min-height: 0;

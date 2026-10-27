@@ -2691,21 +2691,25 @@
 }
 
 .app-topbar-overflow-dropdown .ant-dropdown-menu.app-topbar-overflow-menu-inner {
-  padding: 2px 4px;
+  padding: 3px 4px;
   border-radius: 8px;
   min-width: 0;
 }
 
 .app-topbar-overflow-dropdown .app-topbar-overflow-menu-inner .ant-dropdown-menu-item,
 .app-topbar-overflow-dropdown .app-topbar-overflow-menu-inner .ant-dropdown-menu-submenu-title {
-  padding: 0 6px;
+  padding: 2px 8px;
   margin-inline: 0;
   border-radius: 4px;
-  font-size: 12px;
-  line-height: 1.2;
-  min-height: 22px !important;
+  font-size: 13px;
+  line-height: 1.4;
+  min-height: 26px !important;
   height: auto !important;
-  gap: 4px;
+  gap: 5px;
+}
+
+.app-topbar-overflow-dropdown .app-topbar-overflow-menu-inner .ant-dropdown-menu-submenu-title {
+  padding-inline-end: 24px;
 }
 
 .app-topbar-overflow-dropdown .app-topbar-overflow-menu-inner .ant-dropdown-menu-item > .ant-dropdown-menu-title-content,
@@ -2719,7 +2723,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 14px;
+  min-width: 15px;
   margin-inline-end: 4px !important;
 }
 
@@ -2727,14 +2731,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   color: var(--ant-color-text-secondary);
 }
 
 .app-topbar-overflow-menu-icon svg {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   display: block;
 }
 
@@ -5428,12 +5432,14 @@
 
 .app-subagent-card__title-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
 }
 
 .app-subagent-card__title {
+  min-width: 0;
   font-size: 13px;
   font-weight: 500;
   line-height: 1.4;
@@ -5449,6 +5455,18 @@
   line-height: 1.3;
   color: var(--ant-color-text-tertiary, rgba(0, 0, 0, 0.45));
 }
+
+.app-subagent-card__status {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ant-color-text-secondary);
+  background: var(--ant-color-fill-secondary);
+}
+.app-subagent-card__status--pending, .app-subagent-card__status--running { color: var(--ant-color-primary); background: var(--ant-color-primary-bg); }
+.app-subagent-card__status--error { color: var(--ant-color-error); background: var(--ant-color-error-bg); }
 
 .app-subagent-card__subtitle {
   font-size: 12px;
@@ -10399,8 +10417,8 @@ button.app-message-part-header:disabled:hover {
   align-items: center;
   justify-content: flex-start;
   gap: 6px;
-  padding: 4px 10px;
-  min-height: 28px;
+  padding: 7px 10px;
+  min-height: 36px;
   background: color-mix(in srgb, var(--ant-color-bg-layout) 52%, var(--ant-color-bg-container));
   border-bottom: 1px solid var(--ant-color-border-secondary);
 }
@@ -10421,7 +10439,7 @@ button.app-message-part-header:disabled:hover {
 .app-turn-files-changed__title {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--ant-color-text);
   line-height: 1.3;
@@ -10452,7 +10470,7 @@ button.app-message-part-header:disabled:hover {
   border-radius: 0;
   background: transparent;
   color: var(--ant-color-error);
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -10473,7 +10491,7 @@ button.app-message-part-header:disabled:hover {
 .app-turn-files-changed__list {
   list-style: none;
   margin: 0;
-  padding: 2px 4px 4px;
+  padding: 4px 4px 6px;
   border-top: none;
 }
 
@@ -10486,8 +10504,8 @@ button.app-message-part-header:disabled:hover {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 6px;
-  min-height: 24px;
+  padding: 5px 6px;
+  min-height: 32px;
   border-radius: 5px;
   transition: background var(--wise-motion-fast) var(--wise-ease-out);
 }
@@ -10521,7 +10539,7 @@ button.app-message-part-header:disabled:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--ant-color-text);
   text-align: left;
 }
@@ -10544,7 +10562,7 @@ button.app-message-part-header:disabled:hover {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
 }
@@ -10563,7 +10581,7 @@ button.app-message-part-header:disabled:hover {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 4px 10px;
+  padding: 7px 10px;
   border-top: 1px solid var(--ant-color-border-secondary);
 }
 
@@ -10576,7 +10594,7 @@ button.app-message-part-header:disabled:hover {
   border: none;
   background: transparent;
   color: var(--ant-color-primary);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 20px;
   cursor: pointer;
   user-select: none;
@@ -10593,7 +10611,7 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-turn-files-changed__hidden-count {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ant-color-text-tertiary);
   font-variant-numeric: tabular-nums;
 }

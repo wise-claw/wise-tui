@@ -1156,6 +1156,7 @@ const SubagentToolCard = memo(function SubagentToolCard({
           <div className="app-subagent-card__main">
             <div className="app-subagent-card__title-row">
               <span
+                title={model.title}
                 className={`app-subagent-card__title${
                   showWaiting ? " app-status-text-shimmer" : ""
                 }`}
@@ -1165,6 +1166,7 @@ const SubagentToolCard = memo(function SubagentToolCard({
               {model.kind === "explorer" ? (
                 <span className="app-subagent-card__kind-tag">Explorer</span>
               ) : null}
+              <span className={`app-subagent-card__status app-subagent-card__status--${part.status}`}>{model.waiting ? "调用进行中" : part.status === "error" ? "调用失败" : "调用已返回"}</span>
             </div>
             {model.subtitle ? (
               <div className="app-subagent-card__subtitle" title={model.subtitle}>
@@ -1216,7 +1218,7 @@ const SubagentToolCard = memo(function SubagentToolCard({
               }}
             >
               <span>
-                {showWaiting ? `正在探索 ${fileCount} 个文件` : `探索了 ${fileCount} 个文件`}
+                {`${childParts.length > 0 ? "相邻工具活动" : "记录的活动"} · ${fileCount} 条`}
               </span>
               <ChevronIcon expanded={filesOpen} />
             </button>
@@ -1234,7 +1236,7 @@ const SubagentToolCard = memo(function SubagentToolCard({
 
         {showWaiting ? (
           <div className="app-subagent-card__waiting" aria-live="polite">
-            <span className="app-status-text-shimmer">等待子代理</span>
+            <span className="app-status-text-shimmer">{model.waiting ? "等待调用结果" : "等待后续响应"}</span>
           </div>
         ) : null}
 

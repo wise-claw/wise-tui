@@ -241,6 +241,9 @@
 .app-left-sidebar .app-left-sidebar-project-and-files > .app-left-sidebar-section--requirements {
   min-height: var(--sidebar-header-height);
 }
+.app-left-sidebar .app-left-sidebar-project-and-files[data-monitor-panel-hidden="true"] > .app-left-sidebar-section--monitor {
+  display: none;
+}
 .app-left-sidebar .app-left-sidebar-monitor-panel,
 .app-left-sidebar .app-left-sidebar-requirements-panel,
 .app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel {

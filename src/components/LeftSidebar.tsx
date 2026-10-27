@@ -1247,6 +1247,7 @@ export function LeftSidebar({
         data-monitor-panel-section-collapsed={
           showLeftSidebarMonitorPanel && monitorPanelSectionCollapsed ? "true" : undefined
         }
+        data-monitor-panel-hidden={!showLeftSidebarMonitorPanel ? "true" : undefined}
         style={
           {
             "--workspace-list-row-height": `${WORKSPACE_LIST_ROW_HEIGHT_PX}px`,
