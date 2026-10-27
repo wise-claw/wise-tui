@@ -1,0 +1,248 @@
+.app-agent-registry-section {
+  max-width: 1120px;
+  width: 100%;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.app-agent-registry-section .author-panel-page__head {
+  padding-bottom: 24px;
+}
+
+.app-agent-registry-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.app-agent-registry-controls .author-panel-hub-tabs {
+  gap: 4px;
+  padding: 0;
+}
+
+.app-agent-registry-controls .author-panel-hub-tab {
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+.app-agent-registry-controls .author-panel-hub-tab--active {
+  background: var(--ant-color-primary-bg);
+  color: var(--ant-color-primary);
+}
+
+.app-agent-registry-controls .author-panel-hub-tab__count {
+  padding: 0 4px;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font-weight: 400;
+}
+
+.app-agent-registry-section__search {
+  width: 228px;
+}
+
+.app-agent-registry-section__list.author-panel-page__list-shell {
+  padding: 0;
+  background: var(--ant-color-bg-container);
+  overflow: hidden;
+}
+
+.app-agent-registry-list__columns,
+.app-agent-runtime__row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.25fr) 84px minmax(156px, 1fr) 180px;
+  gap: 16px;
+  align-items: center;
+  padding: 12px 16px;
+}
+
+.app-agent-registry-list__columns {
+  padding-block: 9px;
+  background: var(--ant-color-fill-quaternary);
+  color: var(--ant-color-text-tertiary);
+  font-size: 11px;
+}
+
+.app-agent-registry-list__columns > :last-child {
+  text-align: right;
+}
+
+.app-agent-runtime {
+  border-top: 1px solid var(--ant-color-border-secondary);
+}
+
+.app-agent-runtime__row {
+  min-height: 70px;
+  box-sizing: border-box;
+}
+
+.app-agent-runtime__row:hover {
+  background: var(--ant-color-fill-quaternary);
+}
+
+.app-agent-runtime__identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.app-agent-runtime__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--ant-color-fill-quaternary);
+  color: var(--ant-color-text-secondary);
+  font-size: 15px;
+}
+
+.app-agent-runtime__name {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.app-agent-runtime__name strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ant-color-text);
+}
+
+.app-agent-runtime__name code,
+.app-agent-runtime__version {
+  font-size: 11px;
+  font-family: var(--ant-font-family-code, ui-monospace, monospace);
+  color: var(--ant-color-text-secondary);
+}
+
+.app-agent-runtime__name code {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-agent-runtime__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+  white-space: nowrap;
+}
+
+.app-agent-runtime__status > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ant-color-text-quaternary);
+}
+
+.app-agent-runtime__status--ready > span { background: var(--ant-color-success); }
+.app-agent-runtime__status--reserved > span { background: var(--ant-color-warning); }
+
+.app-agent-runtime__version {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.app-agent-runtime__version small {
+  font-family: var(--ant-font-family);
+  font-size: 11px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-agent-runtime__update { color: var(--ant-color-primary); }
+
+.app-agent-runtime__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.app-agent-runtime__actions .ant-btn {
+  font-size: 12px;
+}
+
+.app-agent-runtime__actions .ant-btn-text {
+  color: var(--ant-color-text-secondary);
+}
+
+.app-agent-runtime__actions .anticon-down {
+  font-size: 9px;
+}
+
+.app-agent-runtime__more-placeholder { width: 24px; }
+
+.app-agent-runtime__details {
+  padding: 0 16px 14px 56px;
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+}
+
+.app-agent-runtime__details dl {
+  margin: 0;
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--ant-color-fill-quaternary);
+}
+
+.app-agent-runtime__details dl > div {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  line-height: 24px;
+}
+
+.app-agent-runtime__details dt { flex: 0 0 56px; color: var(--ant-color-text-tertiary); }
+.app-agent-runtime__details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.app-agent-runtime__details code { font-size: 11px; }
+.app-agent-runtime__error { margin: 0 0 8px; color: var(--ant-color-error); }
+
+.app-agent-registry-note {
+  margin: 12px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-agent-registry-form__probe { margin-top: 12px; }
+
+@container (max-width: 740px) {
+  .app-agent-registry-list__columns { display: none; }
+  .app-agent-runtime:first-child { border-top: 0; }
+  .app-agent-runtime__row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px 16px;
+  }
+  .app-agent-runtime__status { justify-self: end; }
+  .app-agent-runtime__version { padding-left: 40px; }
+  .app-agent-runtime__details { padding-left: 16px; }
+  .app-agent-registry-section .author-panel-page__head-row { flex-wrap: wrap; }
+}
+
+@container (max-width: 460px) {
+  .app-agent-registry-section__search { width: 100%; }
+  .app-agent-runtime__row { padding: 12px; gap: 8px; }
+  .app-agent-runtime__actions { gap: 0; }
+  .app-agent-runtime__version { padding-left: 0; }
+}

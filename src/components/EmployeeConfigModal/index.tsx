@@ -1,5 +1,5 @@
-import { App, Button, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Typography } from "antd";
-import { PlusOutlined } from "@ant-design/icons";
+import { App, Button, Dropdown, Form, Input, Modal, Select, Space, Switch, Table, Typography } from "antd";
+import { CodeOutlined, DeleteOutlined, MoreOutlined, PlusOutlined } from "@ant-design/icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { EmployeeItem, Repository, WorkflowGraph, WorkflowTemplateItem } from "../../types";
 import {
@@ -31,23 +31,6 @@ type EmployeeConfigTableRow = EmployeeItem | RepoOwnerGapTableRow;
 
 function isRepoOwnerGapRow(row: EmployeeConfigTableRow): row is RepoOwnerGapTableRow {
   return "rowKind" in row && row.rowKind === "repoOwnerGap";
-}
-
-function getAvatarStyle(name: string) {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  const h = Math.abs(hash) % 360;
-  return {
-    backgroundColor: `hsl(${h}, 60%, 42%)`,
-  };
-}
-
-function getInitials(name: string) {
-  const trimmed = name.trim();
-  if (!trimmed) return "?";
-  return trimmed.slice(0, 2);
 }
 
 function EmployeeDefaultInstructionInput({
@@ -143,7 +126,7 @@ export function EmployeeConfigModal({
   onUpdate,
   onDelete,
 }: Props) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [form] = Form.useForm();
   const ownerRepositoryId = Form.useWatch("ownerRepositoryId", form);
   const watchedRepositoryIds = Form.useWatch("repositoryIds", form);
@@ -231,10 +214,6 @@ export function EmployeeConfigModal({
   const tableDataSource = useMemo(
     (): EmployeeConfigTableRow[] => [...tableEmployees, ...repoOwnerGapRows],
     [tableEmployees, repoOwnerGapRows],
-  );
-  const enabledEmployees = useMemo(
-    () => employees.filter((employee) => employee.enabled),
-    [employees],
   );
 
   const employeeFormInitialValues = useMemo(() => {
@@ -335,7 +314,7 @@ export function EmployeeConfigModal({
           (values.ownerRepositoryId as number | undefined) ??
           defaultRepositoryIds[0];
         if (ownerRid == null) {
-          message.error("缺少 Owner 仓库");
+          message.error("请先选择关联仓库");
           return;
         }
         await onCreate({
@@ -387,11 +366,11 @@ export function EmployeeConfigModal({
 
   const employeeFormModal = (
     <Modal
-      title={editingEmployee ? "编辑席位" : "新增席位"}
+      title={editingEmployee ? "编辑终端" : "新增终端"}
       open={formModalOpen}
       onCancel={closeFormModal}
       onOk={() => void handleSubmit()}
-      okText={editingEmployee ? "保存" : "新增席位"}
+      okText={editingEmployee ? "保存" : "新增终端"}
       cancelText="取消"
       confirmLoading={loading}
       width={480}
@@ -408,13 +387,13 @@ export function EmployeeConfigModal({
         initialValues={employeeFormInitialValues}
         className="app-employee-config-form--modal"
       >
-        <Form.Item name="name" label="席位名称" rules={[{ required: true, message: "请输入席位名称" }]}>
-          <Input placeholder="席位名称" allowClear />
+        <Form.Item name="name" label="终端名称" rules={[{ required: true, message: "请输入终端名称" }]}>
+          <Input placeholder="终端名称" allowClear />
         </Form.Item>
         <Form.Item
           name="executionEngine"
-          label="执行引擎"
-          tooltip="该成员会话派发时使用的 CLI 引擎"
+          label="执行环境"
+          tooltip="向该终端派发会话时使用的执行环境"
           initialValue="claude"
         >
           <Select
@@ -427,7 +406,7 @@ export function EmployeeConfigModal({
         <Form.Item
           name="defaultInstruction"
           label="默认指令"
-          tooltip="派发至该席位时自动前缀；优先于全局默认指令；正文已含 / 命令时不追加"
+          tooltip="派发至该终端时自动前缀；优先于全局默认指令；正文已含 / 命令时不追加"
         >
           <EmployeeDefaultInstructionInput repositoryPath={defaultInstructionRepositoryPath} />
         </Form.Item>
@@ -435,12 +414,12 @@ export function EmployeeConfigModal({
           <Form.Item
             name="ownerRepositoryId"
             label="仓库"
-            tooltip="作为该仓唯一主 Owner 的新席位将关联此仓库"
+            tooltip="新终端会关联所选仓库，并设为其主负责人"
           >
             <Select
               allowClear
               showSearch
-              placeholder="选择仓库（每仓仅 1 名 Owner）"
+              placeholder="选择仓库（每仓仅一位主负责人）"
               optionFilterProp="label"
               options={defaultRepositoryIds.map((id) => {
                 const repository = repositories.find((r) => r.id === id);
@@ -448,7 +427,7 @@ export function EmployeeConfigModal({
                 const taken = Boolean(repository?.mainOwnerAgentName?.trim());
                 return {
                   value: id,
-                  label: taken ? `${labelBase}（已有 Owner）` : labelBase,
+                  label: taken ? `${labelBase}（已有负责人）` : labelBase,
                   disabled: taken,
                 };
               })}
@@ -459,43 +438,46 @@ export function EmployeeConfigModal({
     </Modal>
   );
 
+  const createButton = (
+    <Button
+      title="新增终端"
+      size="small"
+      type="primary"
+      icon={<PlusOutlined />}
+      className="app-employee-add-btn"
+      onClick={openCreateFormModal}
+    >
+      新增终端
+    </Button>
+  );
+
   const content = (
-    <Space orientation="vertical" size={6} className="app-employee-config-modal">
-        <section className="app-employee-config-legacy-note" aria-label="席位说明">
-          <div>
-            <Typography.Text className="app-employee-config-legacy-note__title">
-              席位
-            </Typography.Text>
-            <Typography.Text className="app-employee-config-legacy-note__desc">
-              Wise 当前主线为 Trellis 工作区编排；这里管理派发席位、仓库 Owner 和委派协议兼容配置。
-            </Typography.Text>
-          </div>
-          <div className="app-employee-config-legacy-note__meter">
-            <strong>{enabledEmployees.length}/{employees.length}</strong>
-            <span>可用席位</span>
-          </div>
-        </section>
+    <div className="app-employee-config-modal">
+      {tableDataSource.length > 0 || loading ? (
         <div className="app-employee-config-toolbar">
-          <Button
-            title="新增席位"
-            size="small"
-            type="primary"
-            icon={<PlusOutlined />}
-            className="app-employee-add-btn"
-            onClick={openCreateFormModal}
-          >
-            新增席位
-          </Button>
+          <span className="app-employee-config-count">共 {tableEmployees.length} 个终端 · {tableEmployees.filter(employee => employee.enabled).length} 个已启用</span>
+          {createButton}
         </div>
+      ) : null}
+      {tableDataSource.length === 0 && !loading ? (
+        <div className="app-employee-config-empty">
+          <span className="app-employee-config-empty__icon" aria-hidden><CodeOutlined /></span>
+          <strong>{employees.length > 0 ? "当前范围暂无终端" : "还没有终端"}</strong>
+          <p>添加终端，配置执行环境与默认指令。</p>
+          {createButton}
+        </div>
+      ) : (
         <Table<EmployeeConfigTableRow>
+          size="small"
           rowKey={(r) => r.id}
           loading={loading}
           dataSource={tableDataSource}
           pagination={false}
+          scroll={{ x: projectOwnerPickMode ? 720 : 640 }}
           className="app-employee-config-table"
           columns={[
             {
-              title: "席位",
+              title: "终端",
               key: "name",
               render: (_, row) => {
                 if (isRepoOwnerGapRow(row)) {
@@ -513,8 +495,8 @@ export function EmployeeConfigModal({
                 }
                 return (
                   <div className="app-employee-role-cell">
-                    <div className="app-employee-avatar" style={getAvatarStyle(row.name)}>
-                      {getInitials(row.name)}
+                    <div className="app-employee-avatar" aria-hidden>
+                      <CodeOutlined />
                     </div>
                     <span className="app-employee-role-name">{row.name}</span>
                   </div>
@@ -522,7 +504,7 @@ export function EmployeeConfigModal({
               },
             },
             {
-              title: "执行引擎",
+              title: "执行环境",
               key: "executionEngine",
               render: (_, row) => {
                 if (isRepoOwnerGapRow(row)) return "—";
@@ -533,13 +515,13 @@ export function EmployeeConfigModal({
             ...(projectOwnerPickMode
               ? [
                   {
-                    title: "Owner 标识",
+                    title: "仓库职责",
                     key: "ownerScope",
                     render: (_: unknown, row: EmployeeConfigTableRow) => {
                       if (isRepoOwnerGapRow(row)) {
                         return (
                           <span className="app-employee-owner-tag app-employee-owner-tag--main">
-                            主 Owner
+                            主负责人
                           </span>
                         );
                       }
@@ -552,7 +534,7 @@ export function EmployeeConfigModal({
                       if (names.length === 0) return "—";
                       return (
                         <span className="app-employee-owner-tag app-employee-owner-tag--regular">
-                          Owner
+                          负责人
                         </span>
                       );
                     },
@@ -560,19 +542,19 @@ export function EmployeeConfigModal({
                 ]
               : []),
             {
-              title: "编排状态",
+              title: "工作流",
               key: "teamMember",
               render: (_, row) => {
                 if (isRepoOwnerGapRow(row)) return "—";
                 return teamEmployeeIds.has(row.id) ? (
-                  <span className="app-orchestration-tag app-orchestration-tag--active">已编排</span>
+                  <span className="app-orchestration-tag app-orchestration-tag--active">已关联</span>
                 ) : (
-                  <span className="app-orchestration-tag app-orchestration-tag--pending">待编排</span>
+                  <span className="app-orchestration-tag app-orchestration-tag--pending">未关联</span>
                 );
               },
             },
             {
-              title: "状态",
+              title: "启用",
               key: "enabled",
               render: (_: unknown, row) => {
                 if (isRepoOwnerGapRow(row)) {
@@ -587,8 +569,8 @@ export function EmployeeConfigModal({
                     size="small"
                     className="app-employee-status-switch"
                     checked={row.enabled}
-                    checkedChildren="启用"
-                    unCheckedChildren="禁用"
+                    aria-label={`${row.name} 启用状态`}
+                    title={row.enabled ? "已启用" : "已停用"}
                     loading={loading}
                     onChange={(next) => {
                       void handleToggleEnabled(row, next);
@@ -603,7 +585,7 @@ export function EmployeeConfigModal({
               render: (_, row) => {
                 if (isRepoOwnerGapRow(row)) {
                   return (
-                    <Typography.Text type="secondary" style={{ fontSize: 11 }} ellipsis={{ tooltip: "在侧栏进入单个仓库后打开席位，可为席位关联仓库" }}>
+                    <Typography.Text type="secondary" style={{ fontSize: 11 }} ellipsis={{ tooltip: "在侧栏进入单个仓库后打开终端，可为终端关联仓库" }}>
                       在单仓中关联仓库
                     </Typography.Text>
                   );
@@ -614,44 +596,49 @@ export function EmployeeConfigModal({
                       size="small"
                       type="text"
                       className="app-employee-btn app-employee-btn--edit"
+                      disabled={loading}
                       onClick={() => openEditFormModal(row)}
                     >
                       编辑
                     </Button>
-                    <Popconfirm
-                      title="确认删除该席位？"
-                      onConfirm={() => onDelete(row.id)}
-                      okText="删除"
-                      cancelText="取消"
-                      overlayClassName="app-employee-popconfirm"
+                    <Dropdown
+                      trigger={["click"]}
+                      menu={{ items: [{ key: "delete", label: "删除终端", icon: <DeleteOutlined />, danger: true, disabled: loading }],
+                        onClick: () => modal.confirm({
+                          title: `删除终端「${row.name}」？`,
+                          content: "仅移除此终端配置，不会删除关联仓库或文件。",
+                          okText: "删除", cancelText: "取消", okButtonProps: { danger: true },
+                          onOk: () => onDelete(row.id),
+                        }),
+                      }}
                     >
                       <Button
                         size="small"
                         type="text"
-                        danger
-                        className="app-employee-btn app-employee-btn--delete"
-                      >
-                        删除
-                      </Button>
-                    </Popconfirm>
+                        className="app-employee-btn"
+                        disabled={loading}
+                        aria-label={`${row.name} 更多操作`}
+                        icon={<MoreOutlined />}
+                      />
+                    </Dropdown>
                   </Space>
                 );
               },
             },
           ]}
         />
+      )}
         {hideEmployeesAssociatedOnlyWithDefaultRepositories && defaultRepositoryIds.length > 0
         && !repositoryOwnerScopeOnly ? (
-          <Typography.Text type="secondary" className="app-employee-config-footnote">
-            已从本表隐藏「仅关联当前 Workspace 内仓库」的席位（一般为各仓侧创建的配置）；Workspace 需求面板显式关联的成员、以及在本 Workspace 内仓上配置为主 Owner 的席位仍会显示。若某仓仅在仓库侧配置了主 Owner、且尚未与任何席位关联，将以「仅仓库」行展示。在侧栏进入单个仓库打开席位可查看与编辑全部席位。
-          </Typography.Text>
+          <details className="app-employee-config-footnote">
+            <summary>当前列表的仓库范围</summary>
+            <p>显示当前工作区显式关联或担任仓库负责人的终端。仅关联单个仓库的其他终端，可进入该仓库查看和编辑。“仅仓库”表示已设置负责人，但尚未关联终端配置。</p>
+          </details>
         ) : null}
         {repositoryOwnerScopeOnly && defaultRepositoryIds.length > 0 ? (
-          <Typography.Text type="secondary" className="app-employee-config-footnote">
-            从侧栏仓库打开：新建时默认席位名称为该仓库目录名；保存后会自动勾选本仓库并写入仓库主 Owner，表格中「Owner 标识」列与 Workspace 需求面板规则一致。
-          </Typography.Text>
+          <p className="app-employee-config-footnote">新建终端将默认关联当前仓库，并设为仓库主负责人。</p>
         ) : null}
-    </Space>
+    </div>
   );
 
   if (inline) {
@@ -667,7 +654,7 @@ export function EmployeeConfigModal({
   return (
     <>
       <Modal
-        title="席位"
+        title="终端"
         open={open}
         onCancel={onClose}
         footer={null}

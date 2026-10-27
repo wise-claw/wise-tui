@@ -1894,6 +1894,9 @@ export default function App() {
   const openAssistantsFromSidebar = useCallback(() => {
     enterAuthorPane("collab-agents");
   }, [enterAuthorPane]);
+  const openAssistantTemplates = useCallback(() => {
+    enterAuthorPane("assistants");
+  }, [enterAuthorPane]);
   const openClaudePluginsFromSidebar = useCallback(() => {
     enterAuthorPane("claude-plugins");
   }, [enterAuthorPane]);
@@ -3719,7 +3722,7 @@ export default function App() {
         onOpenWorkflowConfig: openWorkflowConfigFromSidebar,
         onOpenBuiltinAssistant: openBuiltinAssistant,
         onActivateAssistant: activateAssistant,
-        onOpenAssistantsHub: openAssistantsFromSidebar,
+        onOpenAssistantsHub: openAssistantTemplates,
         onOpenRepositoryScheduledTasks: scheduledTasksRepository
           ? openActiveScheduledTasksOverlay
           : undefined,

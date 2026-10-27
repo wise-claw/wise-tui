@@ -16,6 +16,6 @@ describe("scheduledTaskExecution", () => {
 
   test("formatScheduledTaskExecutionKindLabel", () => {
     expect(formatScheduledTaskExecutionKindLabel({ executionKind: "script" })).toBe("脚本执行");
-    expect(formatScheduledTaskExecutionKindLabel({ executionKind: "workflow" })).toBe("Claude 提示词");
+    expect(formatScheduledTaskExecutionKindLabel({ executionKind: "workflow" })).toBe("AI 提示词");
   });
 });

@@ -1,10 +1,11 @@
 import { message } from "antd";
 import { useCallback, useEffect, useState } from "react";
-import { WORKSPACE_SIDEBAR_ROW_PREVIEW_LIMIT_DEFAULT } from "../../constants/workspaceSidebarLayout";
+import { WORKSPACE_SIDEBAR_ROW_PREVIEW_LIMIT_DEFAULT } from "../constants/workspaceSidebarLayout";
 import {
   loadWorkspaceSidebarRowPreviewLimitFromStore,
   saveWorkspaceSidebarRowPreviewLimitToStore,
-} from "../../services/wiseDefaultConfigStore";
+  WISE_WORKSPACE_SIDEBAR_ROW_PREVIEW_LIMIT_CHANGED,
+} from "../services/wiseDefaultConfigStore";
 
 export function useWorkspaceSidebarRowPreviewLimitSetting() {
   const [previewLimit, setPreviewLimit] = useState(WORKSPACE_SIDEBAR_ROW_PREVIEW_LIMIT_DEFAULT);
@@ -24,6 +25,16 @@ export function useWorkspaceSidebarRowPreviewLimitSetting() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    const onChanged = (event: Event) => {
+      const limit = (event as CustomEvent<{ workspaceSidebarRowPreviewLimit?: number }>).detail
+        ?.workspaceSidebarRowPreviewLimit;
+      if (typeof limit === "number") setPreviewLimit(limit);
+    };
+    window.addEventListener(WISE_WORKSPACE_SIDEBAR_ROW_PREVIEW_LIMIT_CHANGED, onChanged);
+    return () => window.removeEventListener(WISE_WORKSPACE_SIDEBAR_ROW_PREVIEW_LIMIT_CHANGED, onChanged);
+  }, []);
 
   const savePreviewLimit = useCallback(
     async (next: number) => {

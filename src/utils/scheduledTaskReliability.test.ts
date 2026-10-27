@@ -201,3 +201,10 @@ describe("resolveScheduledTaskLastKind", () => {
     ).toEqual({ failed: 2, skipped: 1, retrying: 1 });
   });
 });
+
+test("AI dispatch acceptance is not displayed as completed execution", async () => {
+  const { formatScheduledTaskResultLabel } = await import("./scheduledTaskReliability");
+  expect(formatScheduledTaskResultLabel({ executionKind: "claude", lastExecuteKind: "ok" })).toBe("已派发");
+  expect(formatScheduledTaskResultLabel({ executionKind: "script", lastExecuteKind: "ok" })).toBe("成功");
+  expect(formatScheduledTaskResultLabel({ executionKind: "claude", lastExecuteKind: "failed" })).toBe("失败");
+});

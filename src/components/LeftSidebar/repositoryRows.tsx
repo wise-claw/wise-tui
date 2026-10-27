@@ -711,6 +711,7 @@ function floatingRepositoryRowPropsEqual(
       return false;
     }
   }
+  if (prev.repositoryNumber !== next.repositoryNumber) return false;
   if (prev.isActiveRepository !== next.isActiveRepository) return false;
   if (prev.showRepositoryIconBadgesInWorkspaceList !== next.showRepositoryIconBadgesInWorkspaceList) {
     return false;
@@ -731,6 +732,7 @@ function floatingRepositoryRowPropsEqual(
 
 function FloatingRepositoryRowInner({
   repository,
+  repositoryNumber,
   showRepositoryIconBadgesInWorkspaceList = false,
   isActiveRepository,
   joinableProjects,
@@ -769,6 +771,7 @@ function FloatingRepositoryRowInner({
   children,
 }: {
   repository: StandaloneRepo;
+  repositoryNumber?: number;
   showRepositoryIconBadgesInWorkspaceList?: boolean;
   isActiveRepository: boolean;
   joinableProjects: Workspace[];
@@ -897,6 +900,12 @@ function FloatingRepositoryRowInner({
           onRepositorySelect(repository.id);
         }}
       >
+        {repositoryNumber != null ? (
+          <span className="app-repository-number" aria-label={`仓库 ${repositoryNumber}`}
+            title={repositoryNumber <= 10 ? `⌘${repositoryNumber === 10 ? 0 : repositoryNumber} 切换仓库` : `仓库 ${repositoryNumber}`}>
+            {repositoryNumber}
+          </span>
+        ) : null}
         {onToggleExpand ? (
           <span
             title={expanded ? "收起会话列表" : "展开会话列表"}

@@ -1,20 +1,10 @@
 import {
-  CloseCircleOutlined,
-  CloudDownloadOutlined,
   CloudSyncOutlined,
-  DeleteOutlined,
-  EditOutlined,
-  KeyOutlined,
-  PlusOutlined,
   ReloadOutlined,
-  SyncOutlined,
   SearchOutlined,
   ThunderboltOutlined,
 } from "@ant-design/icons";
-import { Alert, Button, Empty, Form, Input, Modal, Popconfirm, Space, Tag, Tooltip, Typography, message } from "antd";
-import { HoverHint } from "../shared/HoverHint";
-import { CopyFeedbackIcon } from "../shared/CopyFeedbackIcon";
-import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { Alert, Button, Empty, Form, Input, Modal, Space, Tooltip, message } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   checkAllBuiltinAgentUpdates,
@@ -27,25 +17,10 @@ import {
   updateBuiltinAgent,
   uninstallBuiltinAgent,
 } from "../../services/agentRegistry";
-import { isAgentKind, type CustomAgentInput, type DetectedAgent, type ProbeResult } from "../../types/detectedAgent";
+import type { CustomAgentInput, DetectedAgent, ProbeResult } from "../../types/detectedAgent";
 import {
-  canInstallBuiltinAgent,
-  canUninstallBuiltinAgent,
-  canUpdateBuiltinAgent,
   deriveAgentRegistryStats,
-  describeAgentRuntime,
-  describeVersionStatus,
   filterAgents,
-  formatDetectedAt,
-  getAgentKindLabel,
-  getAgentPathLabel,
-  getBuiltinInstallCommand,
-  getBuiltinUninstallCommand,
-  getBuiltinUpdateCommand,
-  isBuiltinInstallableAgent,
-  isBuiltinUninstallableAgent,
-  isUpToDateBuiltinAgent,
-  isDispatchableAgent,
   getEmptyDescription,
   type AgentRegistryFilter,
   type BuiltinInstallableKind,
@@ -64,6 +39,8 @@ import {
   AuthorPanelPageShell,
 } from "../AuthorPanel/AuthorPanelPageShell";
 import "./index.css";
+import "./AgentRegistrySection.css";
+import { AgentRegistryRow } from "./AgentRegistryRow";
 import { CursorSdkConfigModal } from "./CursorSdkConfigModal";
 
 interface CustomAgentFormValues {
@@ -97,7 +74,7 @@ export function AgentRegistrySection() {
   const [form] = Form.useForm<CustomAgentFormValues>();
   const aliveRef = useRef(true);
 
-  // 订阅 latest 版本信息,触发卡片 metadata 重渲染。
+  // 订阅最新版本信息，刷新列表中的版本与更新状态。
   const registrySnap = useSyncExternalStore(
     subscribeAgentRegistry,
     getAgentRegistrySnapshot,
@@ -144,16 +121,6 @@ export function AgentRegistrySection() {
       aliveRef.current = false;
     };
   }, [reload, handleCheckUpdates]);
-
-  const openCreateModal = useCallback(() => {
-    setEditingAgent(null);
-    setTestResult(null);
-    setTestedFingerprint(null);
-    const values: CustomAgentFormValues = { name: "", command: "", argsText: "", envText: "" };
-    form.setFieldsValue(values);
-    setDraftFingerprint(fingerprintFormValues(values));
-    setModalOpen(true);
-  }, [form]);
 
   const openEditModal = useCallback(
     (agent: DetectedAgent<"custom">) => {
@@ -308,21 +275,9 @@ export function AgentRegistrySection() {
       className="app-agent-registry-section"
       icon={<ThunderboltOutlined />}
       title="执行环境"
-      subtitle="本机 Agent 供给、能力探测与预留入口管理"
+      subtitle="管理本机 Agent 的安装、更新与连接。"
       actions={
         <Space size={8} wrap>
-          <Input
-            allowClear
-            size="small"
-            className="app-agent-registry-section__search"
-            prefix={<SearchOutlined />}
-            placeholder="搜索运行入口、命令或路径"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          <Button title="新增预留入口" type="primary" size="small" className="app-agent-registry-btn-add" icon={<PlusOutlined />} onClick={openCreateModal}>
-            新增预留入口
-          </Button>
           <Tooltip title={upgradableCount > 0 ? `当前 ${upgradableCount} 个运行入口可更新` : "检查 npm 上的最新版本"}>
             <Button
               size="small"
@@ -331,7 +286,7 @@ export function AgentRegistrySection() {
               loading={checkingUpdates}
               onClick={() => void handleCheckUpdates(true)}
             >
-              {upgradableCount > 0 ? `检查全部更新 · ${upgradableCount} 项可更新` : "检查全部更新"}
+              {upgradableCount > 0 ? `检查更新 · ${upgradableCount}` : "检查更新"}
             </Button>
           </Tooltip>
           <Button title="重新探测" size="small" className="app-agent-registry-btn-reload" icon={<ReloadOutlined />} loading={loading} onClick={() => void reload(true)}>
@@ -339,88 +294,35 @@ export function AgentRegistrySection() {
           </Button>
         </Space>
       }
-      toolbar={
-        <AuthorPanelHubTabs aria-label="执行环境筛选">
-          <AuthorPanelHubTab
-            active={filter === "all"}
-            label="全部"
-            count={stats.total}
-            onClick={() => setFilter("all")}
-          />
-          <AuthorPanelHubTab
-            active={filter === "available"}
-            label="可派发"
-            count={stats.dispatchable}
-            onClick={() => setFilter("available")}
-          />
-          <AuthorPanelHubTab
-            active={filter === "custom"}
-            label="自定义"
-            count={stats.custom}
-            onClick={() => setFilter("custom")}
-          />
-          <AuthorPanelHubTab
-            active={filter === "errors"}
-            label="异常"
-            count={stats.unavailable}
-            onClick={() => setFilter("errors")}
-          />
-        </AuthorPanelHubTabs>
-      }
     >
-      {/* 顶部紧凑运行状态仪表盘 */}
-      <div className="app-agent-registry-dashboard">
-        <div className="app-agent-registry-metric-card app-agent-registry-metric-card--total">
-          <div className="app-agent-registry-metric-card__icon">
-            <ThunderboltOutlined />
-          </div>
-          <div className="app-agent-registry-metric-card__content">
-            <strong>{stats.total}</strong>
-            <small>总运行入口</small>
-          </div>
-        </div>
-        <div className="app-agent-registry-metric-card app-agent-registry-metric-card--available">
-          <div className="app-agent-registry-metric-card__icon">
-            <span className="app-agent-registry-metric-card__dot-pulsing" />
-          </div>
-          <div className="app-agent-registry-metric-card__content">
-            <strong>{stats.dispatchable}</strong>
-            <small>就绪可派发</small>
-          </div>
-        </div>
-        <div className="app-agent-registry-metric-card app-agent-registry-metric-card--custom">
-          <div className="app-agent-registry-metric-card__icon">
-            <PlusOutlined />
-          </div>
-          <div className="app-agent-registry-metric-card__content">
-            <strong>{stats.detectedReserved}</strong>
-            <small>已探测预留</small>
-          </div>
-        </div>
-        <div className="app-agent-registry-metric-card app-agent-registry-metric-card--errors">
-          <div className="app-agent-registry-metric-card__icon">
-            <CloseCircleOutlined />
-          </div>
-          <div className="app-agent-registry-metric-card__content">
-            <strong>{stats.unavailable}</strong>
-            <small>异常待排查</small>
-          </div>
-        </div>
+      <div className="app-agent-registry-controls">
+        <AuthorPanelHubTabs aria-label="执行环境筛选">
+          <AuthorPanelHubTab active={filter === "all"} label="全部" count={stats.total} onClick={() => setFilter("all")} />
+          <AuthorPanelHubTab active={filter === "available"} label="可派发" count={stats.dispatchable} onClick={() => setFilter("available")} />
+          <AuthorPanelHubTab active={filter === "errors"} label="未就绪" count={stats.unavailable} onClick={() => setFilter("errors")} />
+          <AuthorPanelHubTab active={filter === "custom"} label="自定义" count={stats.custom} onClick={() => setFilter("custom")} />
+        </AuthorPanelHubTabs>
+        <Input
+          allowClear
+          size="small"
+          className="app-agent-registry-section__search"
+          prefix={<SearchOutlined />}
+          placeholder="搜索名称、命令或路径"
+          aria-label="搜索执行环境"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
       </div>
-
-      <Alert
-        type="info"
-        showIcon
-        title="自定义入口目前仅探测本机命令，尚不能派发会话或自动化任务；远程 Agent 需要接入执行协议。"
-      />
-
       <AuthorPanelListShell className="app-agent-registry-section__list" aria-busy={loading}>
         {filteredAgents.length === 0 && !loading ? (
           <AuthorPanelEmptyShell>
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={getEmptyDescription(filter, query)} />
           </AuthorPanelEmptyShell>
         ) : (
-          <div className="app-agent-registry-grid">
+          <div className="app-agent-registry-list" role="list" aria-label="运行入口" aria-busy={loading}>
+            <div className="app-agent-registry-list__columns" aria-hidden>
+              <span>执行环境</span><span>状态</span><span>版本</span><span>操作</span>
+            </div>
             {filteredAgents.map((agent) => (
               <AgentRegistryRow
                 key={agent.id}
@@ -431,19 +333,20 @@ export function AgentRegistrySection() {
                 updating={updatingId === agent.id}
                 uninstalling={uninstallingId === agent.id}
                 onEdit={openEditModal}
-                onDelete={(id) => void handleDelete(id)}
+                onDelete={handleDelete}
                 onInstall={(entry) => void handleInstall(entry)}
                 onUpdate={(entry) => void handleUpdate(entry)}
-                onUninstall={(entry) => void handleUninstall(entry)}
+                onUninstall={handleUninstall}
                 onConfigureCursor={() => setCursorModalOpen(true)}
               />
             ))}
           </div>
         )}
       </AuthorPanelListShell>
+      <p className="app-agent-registry-note">自定义入口仅探测本机命令，暂不支持会话或自动化派发；远程 Agent 需要接入执行协议。</p>
 
       <Modal
-        title={editingAgent ? "编辑自定义运行入口" : "新增自定义运行入口"}
+        title="编辑自定义运行入口"
         open={modalOpen}
         onCancel={() => setModalOpen(false)}
         footer={[
@@ -510,226 +413,6 @@ export function AgentRegistrySection() {
         onSaved={() => reload(true)}
       />
     </AuthorPanelPageShell>
-  );
-}
-
-interface AgentRegistryRowProps {
-  agent: DetectedAgent;
-  latest?: import("../../types/detectedAgent").LatestVersionInfo;
-  busy: boolean;
-  installing: boolean;
-  updating: boolean;
-  uninstalling: boolean;
-  onEdit: (agent: DetectedAgent<"custom">) => void;
-  onDelete: (id: string) => void;
-  onInstall: (agent: DetectedAgent<BuiltinInstallableKind>) => void;
-  onUpdate: (agent: DetectedAgent<BuiltinInstallableKind>) => void;
-  onUninstall: (agent: DetectedAgent<BuiltinUninstallableKind>) => void;
-  onConfigureCursor: () => void;
-}
-
-function AgentRegistryRow({
-  agent,
-  latest,
-  busy,
-  installing,
-  updating,
-  uninstalling,
-  onEdit,
-  onDelete,
-  onInstall,
-  onUpdate,
-  onUninstall,
-  onConfigureCursor,
-}: AgentRegistryRowProps) {
-  const pathText = getAgentPathLabel(agent);
-  const versionStatus = describeVersionStatus(agent.installedVersion, latest);
-
-  const { copied, copy } = useCopyToClipboard();
-
-  const handleCopy = useCallback(() => {
-    void copy(pathText);
-  }, [copy, pathText]);
-
-  const brandClass = `app-agent-registry-card--${agent.kind}`;
-
-  return (
-    <article className={`app-agent-registry-card ${brandClass} ${agent.available ? "" : "app-agent-registry-card--error"}`}>
-      {/* 头部：Avatar 品牌图标与引擎状态灯 */}
-      <div className="app-agent-registry-card__header">
-        <span className={`app-agent-registry-card__avatar app-agent-registry-card__avatar--${agent.kind}`}>
-          <ThunderboltOutlined />
-        </span>
-        <div className="app-agent-registry-card__title-area">
-          <Typography.Text className="app-agent-registry-card__title" strong>
-            {agent.name}
-          </Typography.Text>
-          <div className="app-agent-registry-card__subtitle">
-            {getAgentKindLabel(agent.kind)} · {agent.backend}
-          </div>
-        </div>
-
-        <div className="app-agent-registry-card__status">
-          {isDispatchableAgent(agent) ? (
-            <Tag color="success" className="app-agent-registry-card__status-tag">
-              <span className="app-agent-registry-card__status-indicator app-agent-registry-card__status-indicator--ok" />
-              可派发
-            </Tag>
-          ) : agent.available ? (
-            <HoverHint title="命令已探测，但当前没有对应的会话派发适配器">
-              <Tag color="warning" className="app-agent-registry-card__status-tag">已探测 · 暂不可派发</Tag>
-            </HoverHint>
-          ) : (
-            <HoverHint title={agent.failureReason ?? "当前环境尚未配置就绪"}>
-              <Tag color="error" className="app-agent-registry-card__status-tag">
-                <span className="app-agent-registry-card__status-indicator app-agent-registry-card__status-indicator--error" />
-                等待就绪
-              </Tag>
-            </HoverHint>
-          )}
-        </div>
-      </div>
-
-      {/* 命令/路径 Monospace 显示区 */}
-      <div className="app-agent-registry-card__path-box">
-        <span className="app-agent-registry-card__path-icon">💻</span>
-        <code className="app-agent-registry-card__path-code" title={pathText}>
-          {pathText}
-        </code>
-        <HoverHint title={copied ? "已复制" : "复制路径"}>
-          <Button
-            type="text"
-            size="small"
-            className="app-agent-registry-card__copy-btn"
-            icon={<CopyFeedbackIcon copied={copied} style={{ fontSize: "11px" }} />}
-            onClick={handleCopy}
-          />
-        </HoverHint>
-      </div>
-
-      {/* 中部 Meta 运行时介绍 */}
-      <div className="app-agent-registry-card__runtime-desc">
-        {describeAgentRuntime(agent)}
-      </div>
-
-      {/* 版本 metadata 行:本机已装版本 + npm 最新版本(若已知)。 */}
-      {versionStatus ? (
-        <div
-          className={`app-agent-registry-card__version app-agent-registry-card__version--${versionStatus.tone}`}
-        >
-          <span className="app-agent-registry-card__version-text">{versionStatus.text}</span>
-        </div>
-      ) : null}
-
-      {/* 底部 actions 和时间戳 */}
-      <div className="app-agent-registry-card__footer">
-        <span className="app-agent-registry-card__timestamp">
-          探测于 {formatDetectedAt(agent.detectedAt)}
-        </span>
-
-        {isAgentKind(agent, "custom") ? (
-          <Space size={4} className="app-agent-registry-card__actions">
-            <Button title="编辑" size="small" type="text" icon={<EditOutlined />} disabled={busy} onClick={() => onEdit(agent)}>
-              编辑
-            </Button>
-            <Popconfirm
-              title="删除自定义运行入口"
-              description="将移除这条已保存的运行入口配置。"
-              okText="删除"
-              cancelText="取消"
-              okButtonProps={{ danger: true }}
-              onConfirm={() => onDelete(agent.id)}
-            >
-              <Button title="删除" size="small" type="text" danger icon={<DeleteOutlined />} disabled={busy}>
-                删除
-              </Button>
-            </Popconfirm>
-          </Space>
-        ) : isAgentKind(agent, "cursor") ? (
-          <Space size={4} className="app-agent-registry-card__actions">
-            <Button
-              title="配置 API Key"
-              size="small"
-              type="primary"
-              ghost
-              icon={<KeyOutlined />}
-              disabled={busy}
-              onClick={onConfigureCursor}
-            >
-              配置 API Key
-            </Button>
-            {isBuiltinUninstallableAgent(agent) ? (
-              <Popconfirm
-                title={`卸载 ${agent.name}`}
-                description="将清除本地保存的 Cursor API Key，卸载后该入口会回到待就绪状态。"
-                okText="确认卸载"
-                cancelText="取消"
-                okButtonProps={{ danger: true, loading: uninstalling }}
-                onConfirm={() => onUninstall(agent)}
-              >
-                <Button title="一键卸载" size="small" danger icon={<DeleteOutlined />} disabled={busy || uninstalling}>
-                  一键卸载
-                </Button>
-              </Popconfirm>
-            ) : null}
-          </Space>
-        ) : isBuiltinInstallableAgent(agent) && canInstallBuiltinAgent(agent) ? (
-          <Space size={4} className="app-agent-registry-card__actions">
-            <HoverHint title={getBuiltinInstallCommand(agent.kind)}>
-              <Button
-                size="small"
-                type="primary"
-                ghost
-                icon={<CloudDownloadOutlined />}
-                loading={installing}
-                disabled={busy || installing}
-                onClick={() => onInstall(agent)}
-              >
-                一键安装
-              </Button>
-            </HoverHint>
-          </Space>
-        ) : isBuiltinUninstallableAgent(agent) && canUninstallBuiltinAgent(agent) ? (
-          <Space size={4} className="app-agent-registry-card__actions">
-            {isBuiltinInstallableAgent(agent) && canUpdateBuiltinAgent(agent) ? (
-              <HoverHint
-                title={
-                  isUpToDateBuiltinAgent(latest)
-                    ? "已是最新版本"
-                    : getBuiltinUpdateCommand(agent.kind)
-                }
-              >
-                <Button
-                  size="small"
-                  type="primary"
-                  ghost
-                  icon={<SyncOutlined />}
-                  loading={updating}
-                  disabled={busy || updating || uninstalling || isUpToDateBuiltinAgent(latest)}
-                  onClick={() => onUpdate(agent)}
-                >
-                  一键更新
-                </Button>
-              </HoverHint>
-            ) : null}
-            <HoverHint title={getBuiltinUninstallCommand(agent.kind)}>
-              <Popconfirm
-                title={`卸载 ${agent.name}`}
-                description="将执行全局 npm 卸载命令，卸载后该入口会回到待就绪状态。"
-                okText="确认卸载"
-                cancelText="取消"
-                okButtonProps={{ danger: true, loading: uninstalling }}
-                onConfirm={() => onUninstall(agent)}
-              >
-                <Button size="small" danger icon={<DeleteOutlined />} disabled={busy || uninstalling || updating}>
-                  一键卸载
-                </Button>
-              </Popconfirm>
-            </HoverHint>
-          </Space>
-        ) : null}
-      </div>
-    </article>
   );
 }
 

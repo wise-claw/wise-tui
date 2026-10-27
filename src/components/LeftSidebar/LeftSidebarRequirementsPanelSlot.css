@@ -31,13 +31,6 @@
   gap: 6px;
 }
 
-.app-left-sidebar-requirements-panel__auto-dispatch {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin: 0 2px;
-}
-
 .app-left-sidebar-requirements-panel__filter-bar {
   display: flex;
   align-items: center;
@@ -84,28 +77,6 @@
   line-height: 16px;
   font-size: 10px;
   color: var(--ant-color-text-tertiary);
-}
-
-.app-left-sidebar-requirements-panel__auto-dispatch .ant-switch.ant-switch-small {
-  min-width: 22px;
-  height: 12px;
-}
-
-.app-left-sidebar-requirements-panel__auto-dispatch .ant-switch.ant-switch-small .ant-switch-handle {
-  width: 8px;
-  height: 8px;
-}
-
-.app-left-sidebar-requirements-panel__auto-dispatch-concurrency {
-  width: 30px;
-}
-
-.app-left-sidebar-requirements-panel__auto-dispatch-concurrency.ant-input {
-  height: 16px;
-  line-height: 16px;
-  font-size: 11px;
-  padding: 0 4px;
-  text-align: center;
 }
 
 .app-left-sidebar-requirements-panel__count {

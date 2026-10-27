@@ -14,7 +14,7 @@ import {
   SafetyCertificateOutlined,
   DeleteOutlined,
   BlockOutlined,
-  RobotOutlined,
+  CodeOutlined,
   ThunderboltOutlined,
   ToolOutlined,
   UserOutlined,
@@ -37,7 +37,7 @@ export const AUTHOR_TAB_GROUPS: Array<{ title: string; items: AuthorTabDefinitio
   {
     title: "能力",
     items: [
-      { key: "agents", label: "席位", description: "职责、默认仓库和派发目标", icon: <RobotOutlined /> },
+      { key: "agents", label: "终端", description: "配置执行环境、默认指令和仓库关联", icon: <CodeOutlined /> },
       { key: "workflows", label: "工作流", description: "阶段派发、验收和工作流画布", icon: <BranchesOutlined /> },
       { key: "assistants", label: "助手模板", description: "角色模板、模型和系统提示词", icon: <UserOutlined /> },
       {
@@ -84,17 +84,6 @@ export const AUTHOR_TAB_GROUPS: Array<{ title: string; items: AuthorTabDefinitio
     ],
   },
   {
-    title: "产物",
-    items: [
-      {
-        key: "artifacts",
-        label: "产物检查台",
-        description: "按仓库浏览 Markdown、Diff、图片、文档与代码",
-        icon: <FileSearchOutlined />,
-      },
-    ],
-  },
-  {
     title: "运行",
     items: [
       {
@@ -135,6 +124,13 @@ export const AUTHOR_TABS: AuthorTabDefinition[] = [
     label: "工作区",
     description: "规范库、工作流图、运行证据与 Trellis 状态",
     icon: <FolderOpenOutlined />,
+  },
+  // 保留旧路由的类型兼容，不再作为配置中心导航入口。
+  {
+    key: "artifacts",
+    label: "产物检查台",
+    description: "按仓库浏览 Markdown、Diff、图片、文档与代码",
+    icon: <FileSearchOutlined />,
   },
   ...AUTHOR_TAB_GROUPS.flatMap((group) => group.items),
 ];

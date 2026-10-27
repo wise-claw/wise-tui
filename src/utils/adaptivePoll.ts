@@ -53,7 +53,8 @@ export function readVisiblePollIntervalMs(visibleMs: number, hiddenMs: number): 
 }
 
 /**
- * 创建随 visibility / DevTools 调整间隔的轮询；隐藏时跳过 tick。
+ * 创建随 visibility / DevTools 调整间隔的轮询；默认隐藏时跳过 tick。
+ * 定时调度可显式启用 runWhenHidden，在后台继续按 hiddenMs 轮询。
  * 侧栏滚动或正在输入时也跳过，避免与流式/hit-test 抢主线程与 IPC。
  * 返回 dispose：清 interval 并移除 visibility 监听。
  */
@@ -61,6 +62,7 @@ export function startAdaptiveInterval(
   onTick: () => void | Promise<void>,
   visibleMs: number,
   hiddenMs: number,
+  options: { runWhenHidden?: boolean; ignoreInteractionRelief?: boolean } = {},
 ): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
@@ -75,7 +77,7 @@ export function startAdaptiveInterval(
     clearTimer();
     if (disposed) return;
     // 后台彻底停表，恢复可见时由 visibilitychange 立即补一次。
-    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+    if (typeof document !== "undefined" && document.visibilityState !== "visible" && !options.runWhenHidden) return;
     // 每一拍重新计算倍率，使 DevTools / 主线程拥塞变化无需重建轮询器即可生效。
     const delay = Math.max(1, readVisiblePollIntervalMs(visibleMs, hiddenMs));
     timer = setTimeout(() => {
@@ -86,11 +88,11 @@ export function startAdaptiveInterval(
 
   const tick = () => {
     if (disposed || tickInFlight) return;
-    if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+    if (typeof document !== "undefined" && document.visibilityState !== "visible" && !options.runWhenHidden) {
       scheduleNext();
       return;
     }
-    if (shouldDeferAdaptivePollTick()) {
+    if (!options.ignoreInteractionRelief && shouldDeferAdaptivePollTick()) {
       scheduleNext();
       return;
     }
@@ -115,7 +117,7 @@ export function startAdaptiveInterval(
 
   const onVisibilityChange = () => {
     clearTimer();
-    if (typeof document !== "undefined" && document.visibilityState === "visible") {
+    if (typeof document !== "undefined" && (document.visibilityState === "visible" || options.runWhenHidden)) {
       tick();
     }
   };

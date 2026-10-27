@@ -8,7 +8,7 @@ import {
   ReloadOutlined,
   SendOutlined,
 } from "@ant-design/icons";
-import { Button, Empty, Space, Switch, Tabs, Tag, Typography, message } from "antd";
+import { Button, Empty, Space, Tabs, Tag, Typography, message } from "antd";
 import { AuthorPanelListShell, AuthorPanelPageShell } from "../AuthorPanel/AuthorPanelPageShell";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { DingTalkEnterpriseBotPopoverBody } from "../DingTalkEnterpriseBotPopoverBody";
@@ -182,43 +182,24 @@ export function ChannelsPanel() {
           {CHANNELS.map((channel) => {
             const meta = cardMeta(channel);
             const isActive = activeKey === channel.key;
-            const showSwitch = channel.key === "dingtalk" || channel.key === "websocket";
             return (
               <button
-                title={`${channel.title}：点击查看通道配置与状态`}
+                title={`${channel.title}：${meta.label}`}
+                aria-pressed={isActive}
                 key={channel.key}
                 type="button"
                 className={`app-channels-hub__card${isActive ? " app-channels-hub__card--active" : ""}${!meta.configured ? " app-channels-hub__card--unconfigured" : ""}`}
                 onClick={() => setActiveKey(channel.key)}
               >
-                <div className="app-channels-hub__card-header">
-                  <span className={`app-channels-hub__card-icon app-channels-hub__card-icon--${channel.key}`}>
-                    {channel.icon}
-                  </span>
-                  {showSwitch ? (
-                    <Switch
-                      size="small"
-                      checked={Boolean(meta.running)}
-                      loading={channel.key === "dingtalk" ? streamBusy : false}
-                      disabled={!meta.configured || (channel.key === "websocket")}
-                      onChange={(next, event) => {
-                        event.stopPropagation();
-                        if (channel.key === "dingtalk") void handleToggleDingTalk(next);
-                      }}
-                      onClick={(_checked, event) => event.stopPropagation()}
-                    />
-                  ) : (
-                    <span
-                      className={`app-channels-hub__card-badge${meta.configured ? " app-channels-hub__card-badge--ok" : ""}`}
-                    >
-                      {meta.configured ? "可用" : "待配置"}
-                    </span>
-                  )}
-                </div>
-                <div className="app-channels-hub__card-body">
-                  <div className="app-channels-hub__card-title" title={channel.title}>{channel.title}</div>
-                  <div className="app-channels-hub__card-meta" title={meta.label}>{meta.label}</div>
-                </div>
+                <span className={`app-channels-hub__card-icon app-channels-hub__card-icon--${channel.key}`} aria-hidden>
+                  {channel.icon}
+                </span>
+                <span className="app-channels-hub__card-title">{channel.title}</span>
+                <span
+                  className={`app-channels-hub__status${meta.configured ? " app-channels-hub__status--ready" : ""}${meta.running ? " app-channels-hub__status--running" : ""}`}
+                  title={meta.label}
+                  aria-label={meta.label}
+                />
               </button>
             );
           })}
@@ -312,27 +293,10 @@ function DingtalkChannelBody({
         <div className="app-channels-panel__ops-head">
           <div>
             <Typography.Text strong>钉钉 Stream 网关</Typography.Text>
-            <div className="app-channels-panel__ops-subtitle">入站、执行、回执</div>
           </div>
           <Tag color={status.running ? "success" : status.lastError ? "error" : "default"}>
             {phaseLabel(status.phase)}
           </Tag>
-        </div>
-        <div className="app-channels-panel__metrics">
-          <span>连接：{formatStatusTime(status.connectedAt)}</span>
-          <span>入站：{formatStatusTime(status.lastInboundAt)}</span>
-          <span>错误：{formatStatusTime(status.lastErrorAt)}</span>
-        </div>
-        {status.lastError ? (
-          <Typography.Text type="danger" className="app-channels-panel__error">
-            {status.lastError}
-          </Typography.Text>
-        ) : null}
-        {dingTalkConfigured ? null : (
-          <Typography.Text className="app-channels-panel__hint">
-            先保存 AppKey / AppSecret / robotCode 后再启动。
-          </Typography.Text>
-        )}
         <Space wrap className="app-channels-panel__ops-actions">
           <Button
             type="primary"
@@ -355,6 +319,26 @@ function DingtalkChannelBody({
             刷新
           </Button>
         </Space>
+        </div>
+        {status.lastError ? (
+          <Typography.Text type="danger" className="app-channels-panel__error">
+            {status.lastError}
+          </Typography.Text>
+        ) : null}
+        {dingTalkConfigured ? null : (
+          <Typography.Text className="app-channels-panel__hint">
+            先保存 AppKey / AppSecret / robotCode 后再启动。
+          </Typography.Text>
+        )}
+
+        <details className="app-channels-panel__connection-details">
+          <summary>连接详情</summary>
+        <div className="app-channels-panel__metrics">
+          <span>连接：{formatStatusTime(status.connectedAt)}</span>
+          <span>入站：{formatStatusTime(status.lastInboundAt)}</span>
+          <span>错误：{formatStatusTime(status.lastErrorAt)}</span>
+        </div>
+        </details>
       </div>
       <Tabs
         size="small"

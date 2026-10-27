@@ -1,407 +1,55 @@
-.app-channels-panel.author-panel-page .author-panel-page__subtitle {
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.app-channels-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-
+.app-channels-panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.app-channels-panel.author-panel-page .author-panel-page__subtitle { font-size: 12px; }
 .app-channels-panel__list-shell.author-panel-page__list-shell {
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  display: flex; flex-direction: column; gap: 0; padding: 0;
+  background: transparent; border: 0; box-shadow: none;
 }
-
-/* 渠道卡片高精自适应网格 */
 .app-channels-hub__grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
-  width: 100%;
-  padding: 2px 1px 4px;
+  display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 10px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
 }
-
-/* 极致毛玻璃渠道卡片 */
 .app-channels-hub__card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  background: color-mix(in srgb, var(--ant-color-bg-container) 75%, transparent) !important;
-  backdrop-filter: blur(14px) saturate(120%);
-  -webkit-backdrop-filter: blur(14px) saturate(120%);
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 50%, transparent) !important;
-  border-radius: 10px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.02), inset 0 1px 0 rgba(255, 255, 255, 0.15) !important;
-  cursor: pointer;
-  font: inherit;
-  text-align: left;
-  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1) !important;
-  overflow: hidden;
+  display: inline-flex; align-items: center; gap: 7px; min-height: 34px;
+  padding: 6px 10px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: var(--ant-color-text-secondary);
+  cursor: pointer; font: inherit; text-align: left;
+  transition: background .15s, color .15s;
 }
-
-/* 卡片悬停浮起 */
-.app-channels-hub__card:hover {
-  transform: translateY(-2px) translateZ(0) !important;
-  border-color: color-mix(in srgb, var(--ant-color-primary) 50%, transparent) !important;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.04), 0 2px 4px rgba(0, 0, 0, 0.01) !important;
-}
-
-/* 选中激活状态 */
-.app-channels-hub__card--active {
-  background: color-mix(in srgb, var(--ant-color-primary-bg) 60%, transparent) !important;
-  border-color: var(--ant-color-primary) !important;
-  box-shadow: 0 6px 18px rgba(22, 119, 255, 0.06), 0 0 0 1px var(--ant-color-primary) !important;
-}
-
-/* 暂未接入卡片样式（已弃用，保留以兼容旧调用） */
-.app-channels-hub__card--coming-soon {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.app-channels-hub__card--coming-soon:hover {
-  transform: none !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.02), inset 0 1px 0 rgba(255, 255, 255, 0.15) !important;
-  border-color: color-mix(in srgb, var(--ant-color-border-secondary) 50%, transparent) !important;
-}
-
-/* 未配置卡片：可点，仅做轻度淡化 */
-.app-channels-hub__card--unconfigured:not(.app-channels-hub__card--active) {
-  opacity: 0.82;
-}
-
-/* 卡片头部 */
-.app-channels-hub__card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-}
-
-/* 渠道图标舱 (Circular Icon Cabin) */
-.app-channels-hub__card-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  font-size: 13.5px;
-  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.app-channels-hub__card:hover .app-channels-hub__card-icon {
-  transform: scale(1.08);
-}
-
-.app-channels-hub__card-icon--collab {
-  background: color-mix(in srgb, #13c2c2 12%, transparent);
-  color: #13c2c2;
-}
-
-/* 钉钉图标 */
-.app-channels-hub__card-icon--dingtalk {
-  background: color-mix(in srgb, #1677ff 12%, transparent);
-  color: #1677ff;
-}
-
-/* 其他待接入图标 */
-.app-channels-hub__card-icon--feishu {
-  background: color-mix(in srgb, #36b37e 12%, transparent);
-  color: #36b37e;
-}
-
-.app-channels-hub__card-icon--wecom {
-  background: color-mix(in srgb, #ffab00 12%, transparent);
-  color: #ffab00;
-}
-
-.app-channels-hub__card-icon--telegram {
-  background: color-mix(in srgb, #0088cc 12%, transparent);
-  color: #0088cc;
-}
-
-.app-channels-hub__card-icon--websocket {
-  background: color-mix(in srgb, #6554c0 12%, transparent);
-  color: #6554c0;
-}
-
-/* "待接入" 胶囊标签 */
-.app-channels-hub__card-badge {
-  padding: 1px 5px;
-  background: color-mix(in srgb, var(--ant-color-fill-tertiary) 60%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 40%, transparent);
-  border-radius: 4px;
-  color: var(--ant-color-text-quaternary);
-  font-size: 9.5px;
-  line-height: 1.2;
-}
-
-.app-channels-hub__card-badge--ok {
-  background: color-mix(in srgb, var(--ant-color-success-bg) 70%, transparent);
-  border-color: color-mix(in srgb, var(--ant-color-success-border) 60%, transparent);
-  color: var(--ant-color-success-text);
-}
-
-/* 卡片文本 */
-.app-channels-hub__card-body {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.app-channels-hub__card-title {
-  color: var(--ant-color-text);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.app-channels-hub__card-meta {
-  color: var(--ant-color-text-tertiary);
-  font-size: 10.5px;
-  line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.app-channels-hub__card--active .app-channels-hub__card-meta {
-  color: var(--ant-color-primary-text-hover);
-}
-
-/* ---------------------------------------------------- */
-/* 渠道主工作台 (Channel Workspace Board) */
-.app-channels-hub__detail {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  background: color-mix(in srgb, var(--ant-color-bg-container) 85%, transparent) !important;
-  backdrop-filter: blur(16px) saturate(120%);
-  -webkit-backdrop-filter: blur(16px) saturate(120%);
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 50%, transparent) !important;
-  border-radius: 12px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.02), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
-}
-
-.app-channels-panel__body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 0;
-}
-
-/* 控制台模块 (Operations Dashboard Box) */
-.app-channels-panel__ops {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 35%, transparent) !important;
-  border: 1px dashed color-mix(in srgb, var(--ant-color-border-secondary) 80%, transparent) !important;
-  border-radius: 10px;
-}
-
-.app-channels-panel__ops-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.app-channels-panel__ops-head strong {
-  font-size: 13.5px;
-  color: var(--ant-color-text);
-  font-weight: 700;
-}
-
-.app-channels-panel__ops-subtitle {
-  margin-top: 2px;
-  color: var(--ant-color-text-tertiary);
-  font-size: 11px;
-  line-height: 1.35;
-}
-
-/* 状态度量卡片排 (Metrics Rows) */
-.app-channels-panel__metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  width: 100%;
-  margin: 2px 0;
-}
-
-.app-channels-panel__metrics span {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 12px;
-  background: color-mix(in srgb, var(--ant-color-bg-container) 65%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 30%, transparent);
-  border-radius: 6px;
-  font-size: 11px;
-  color: var(--ant-color-text-secondary);
-  font-family: var(--ant-font-family-code, ui-monospace, monospace);
-  line-height: 1.3;
-}
-
-.app-channels-panel__metrics span::before {
-  content: "";
-  display: block;
-  font-size: 9.5px;
-  font-weight: 700;
-  text-transform: uppercase;
-  color: var(--ant-color-text-quaternary);
-  letter-spacing: 0.5px;
-}
-
-/* 利用 CSS 内容伪类自动填充中文元数据标题 */
-.app-channels-panel__metrics span:nth-child(1)::before {
-  content: "连接建立时间";
-}
-.app-channels-panel__metrics span:nth-child(2)::before {
-  content: "最后成功入站";
-}
-.app-channels-panel__metrics span:nth-child(3)::before {
-  content: "最后异常错误";
-}
-
-.app-channels-panel__error {
-  display: block;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--ant-color-error-bg) 60%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ant-color-error-border) 30%, transparent);
-  color: var(--ant-color-error);
-  font-size: 11px;
-  line-height: 1.45;
-  word-break: break-word;
-}
-
-.app-channels-panel__ops-actions {
-  margin-top: 2px;
-}
-
-/* 与渠道卡片一致的轻量主色描边按钮，避免饱和实心蓝与警告色提示撞色 */
-.app-channels-panel__ops-actions .ant-btn {
-  font-weight: 500;
-  box-shadow: none !important;
-}
-
-.app-channels-panel__ops-actions .ant-btn-default:not(:disabled) {
-  background: color-mix(in srgb, var(--ant-color-bg-container) 80%, transparent) !important;
-  border-color: color-mix(in srgb, var(--ant-color-border-secondary) 70%, transparent) !important;
-  color: var(--ant-color-text-secondary) !important;
-}
-
-.app-channels-panel__ops-actions .ant-btn-default:not(:disabled):hover {
-  color: var(--ant-color-text) !important;
-  border-color: var(--ant-color-border) !important;
-  background: var(--ant-color-fill-tertiary) !important;
-}
-
-.app-channels-panel__ops-actions .ant-btn-primary:not(:disabled) {
-  background: color-mix(in srgb, var(--ant-color-primary) 12%, var(--ant-color-bg-container)) !important;
-  border-color: color-mix(in srgb, var(--ant-color-primary) 38%, var(--ant-color-border-secondary)) !important;
-  color: var(--ant-color-primary) !important;
-}
-
-.app-channels-panel__ops-actions .ant-btn-primary:not(:disabled):hover {
-  background: color-mix(in srgb, var(--ant-color-primary) 18%, var(--ant-color-bg-container)) !important;
-  border-color: color-mix(in srgb, var(--ant-color-primary) 55%, var(--ant-color-border-secondary)) !important;
-  color: var(--ant-color-primary-hover) !important;
-}
-
-.app-channels-panel__ops-actions .ant-btn-primary:disabled {
-  background: color-mix(in srgb, var(--ant-color-fill-secondary) 80%, transparent) !important;
-  border-color: color-mix(in srgb, var(--ant-color-border-secondary) 60%, transparent) !important;
-  color: var(--ant-color-text-quaternary) !important;
-}
-
-.app-channels-panel__hint {
-  display: block;
-  margin: 0;
-  padding: 6px 10px;
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--ant-color-text-secondary);
-  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 50%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 55%, transparent);
-  border-radius: 6px;
-}
-
-.app-channels-panel .app-dingtalk-ebot-popover {
-  max-width: none;
-}
-
-/* 极致紧凑 Capsule 药丸滑动选项卡 */
-.app-channels-panel__dingtalk-tabs.ant-tabs {
-  min-width: 0;
-  margin-top: 4px;
-}
-
-.app-channels-panel__dingtalk-tabs .ant-tabs-nav {
-  margin: 0 0 12px !important;
-}
-
-.app-channels-panel__dingtalk-tabs .ant-tabs-nav-wrap {
-  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 60%, transparent);
-  padding: 3px;
-  border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 30%, transparent);
-}
-
-.app-channels-panel__dingtalk-tabs .ant-tabs-nav::before {
-  display: none !important;
-}
-
-.app-channels-panel__dingtalk-tabs .ant-tabs-tab {
-  margin: 0 !important;
-  padding: 4px 14px !important;
-  border-radius: 4px;
-  transition: all 0.2s ease;
-}
-
-.app-channels-panel__dingtalk-tabs .ant-tabs-tab-active {
-  background: var(--ant-color-bg-container);
-  box-shadow: var(--wise-elevation-2);
-}
-
-.app-channels-panel__dingtalk-tabs .ant-tabs-tab-btn {
-  color: var(--ant-color-text-secondary) !important;
-  font-size: 11.5px !important;
-  font-weight: 500 !important;
-}
-
-.app-channels-panel__dingtalk-tabs .ant-tabs-tab-active .ant-tabs-tab-btn {
-  color: var(--ant-color-primary) !important;
-  font-weight: 600 !important;
-}
-
-.app-channels-panel__dingtalk-tabs .ant-tabs-ink-bar {
-  display: none !important;
-}
-
-.app-channels-panel .app-dingtalk-ebot-popover__json-sample {
-  max-height: 220px;
-}
-
-.app-channels-panel__placeholder {
-  margin: 0;
-  padding: 16px;
-}
-
-.app-channels-panel__placeholder .ant-empty-description {
-  font-size: 12px;
+.app-channels-hub__card:hover { background: var(--ant-color-fill-quaternary); }
+.app-channels-hub__card--active { background: var(--ant-color-primary-bg); color: var(--ant-color-primary); }
+.app-channels-hub__card:focus-visible { outline: 2px solid var(--ant-color-primary); outline-offset: 2px; }
+.app-channels-hub__card-icon { display: inline-flex; font-size: 15px; }
+.app-channels-hub__card-title { font-size: 13px; font-weight: 500; white-space: nowrap; }
+.app-channels-hub__status { width: 6px; height: 6px; border-radius: 50%; background: var(--ant-color-text-quaternary); }
+.app-channels-hub__status--ready { background: var(--ant-color-primary); }
+.app-channels-hub__status--running { background: var(--ant-color-success); }
+.app-channels-hub__detail { min-width: 0; padding: 16px 0 0; }
+.app-channels-panel__body { display: flex; flex-direction: column; gap: 12px; }
+.app-channels-panel__ops { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--ant-color-border-secondary); }
+.app-channels-panel__ops-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.app-channels-panel__ops-head strong { font-size: 14px; }
+.app-channels-panel__ops-head .ant-tag { margin: 0; font-size: 11px; }
+.app-channels-panel__ops-actions { margin-left: auto; }
+.app-channels-panel__ops-actions .ant-btn { box-shadow: none; }
+.app-channels-panel__hint { font-size: 12px; line-height: 1.5; color: var(--ant-color-text-tertiary); }
+.app-channels-panel__error { font-size: 12px; word-break: break-word; }
+.app-channels-panel__connection-details { font-size: 12px; color: var(--ant-color-text-tertiary); }
+.app-channels-panel__connection-details summary { cursor: pointer; width: fit-content; }
+.app-channels-panel__metrics { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-top: 8px; }
+.app-channels-panel__metrics span { font-size: 12px; color: var(--ant-color-text-secondary); }
+.app-channels-panel__dingtalk-tabs .ant-tabs-nav { margin-bottom: 12px; }
+.app-channels-panel .app-dingtalk-ebot-popover { max-width: none; }
+.app-channels-panel .app-dingtalk-ebot-popover--compact { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+.app-channels-panel .app-dingtalk-ebot-popover--compact > * { grid-column: 1 / -1; min-width: 0; }
+.app-channels-panel .app-dingtalk-ebot-popover--compact > .app-dingtalk-ebot-popover__field { grid-column: auto; }
+.app-channels-panel .app-dingtalk-ebot-popover__label-link { font-size: 11px; }
+.app-channels-panel .app-dingtalk-ebot-popover__section-title { border: 0; padding-left: 0; font-size: 12px; color: var(--ant-color-text-secondary); }
+.app-channels-panel .app-dingtalk-ebot-popover__json-sample { max-height: 180px; overflow: auto; }
+.app-channels-panel__placeholder { padding: 20px; }
+@media (max-width: 680px) {
+  .app-channels-panel .app-dingtalk-ebot-popover--compact { grid-template-columns: minmax(0, 1fr); }
+  .app-channels-panel__ops-actions { margin-left: 0; }
+  .app-channels-body__row { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* 通用渠道配置/调试主体 */
@@ -510,21 +158,11 @@
   white-space: pre-wrap;
 }
 
-/* 响应式断点控制 */
-@media (max-width: 900px) {
-  .app-channels-hub__grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .app-channels-body__row {
-    grid-template-columns: 1fr;
-  }
+.app-channels-panel .app-dingtalk-ebot-popover__send-test {
+  border-top: 1px solid var(--ant-color-border-secondary);
+  border-radius: 0;
 }
-
-@media (max-width: 600px) {
-  .app-channels-hub__grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .app-channels-panel__metrics {
-    grid-template-columns: 1fr;
-  }
-}
+.app-channels-panel .app-dingtalk-ebot-popover__send-test .ant-collapse-header { padding: 10px 0; font-size: 12px; }
+.app-channels-panel .app-dingtalk-ebot-popover__send-test .ant-collapse-content-box { padding: 0 0 12px; display: flex; flex-direction: column; gap: 10px; }
+.app-channels-panel .app-dingtalk-ebot-popover__send-test .ant-divider,
+.app-channels-panel .app-dingtalk-ebot-popover__send-test .app-dingtalk-ebot-popover__section-title { display: none; }

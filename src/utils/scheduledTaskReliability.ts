@@ -111,6 +111,12 @@ export function formatScheduledTaskLastKindLabel(kind: ScheduledTaskLastKind | n
   return "暂无";
 }
 
+/** AI 返回值只表示接单；脚本返回退出码才表示执行结束。 */
+export function formatScheduledTaskResultLabel(task: Pick<RepositoryScheduledClaudeTask, "executionKind" | "lastExecuteKind" | "lastExecuteOk" | "lastExecutedAt">): string {
+  const kind = resolveScheduledTaskLastKind(task);
+  return kind === "ok" && task.executionKind !== "script" ? "已派发" : formatScheduledTaskLastKindLabel(kind);
+}
+
 export function summarizeScheduledTaskKinds(
   tasks: Array<Pick<RepositoryScheduledClaudeTask, "lastExecuteKind" | "lastExecuteOk" | "lastExecutedAt">>,
 ): { failed: number; skipped: number; retrying: number } {

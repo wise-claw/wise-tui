@@ -1,373 +1,168 @@
-import {
-  BugOutlined,
-  CheckCircleOutlined,
-  CloseOutlined,
-  FieldTimeOutlined,
-  PlayCircleOutlined,
-  ReloadOutlined,
-} from "@ant-design/icons";
-import { Button, Empty, Select, Switch, message } from "antd";
-import { HoverHint } from "../shared/HoverHint";
+import { BugOutlined, CloseOutlined, FieldTimeOutlined, MoreOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
+import { App, Alert, Button, Dropdown, Empty, Input, Modal, Select, Space, Switch, Table, Tag, message } from "antd";
+import { CronExpressionParser } from "cron-parser";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { openCodeReviewDrawer } from "../../constants/workflowUiEvents";
-import type { Repository, RepositoryScheduledClaudeTask, WorkflowTemplateItem } from "../../types";
-import {
-  hydrateAutomationPause,
-  setGlobalAutomationPause,
-  setRepositoryAutomationPause,
-  useAutomationPause,
-} from "../../services/automationPauseStore";
-import { readRepositoryScheduledClaudeTasks } from "../../services/repositoryScheduledClaudeTasksStore";
+import { openCodeReviewDrawer, WISE_UI_EVENT_SCHEDULED_TASKS_CHANGED } from "../../constants/workflowUiEvents";
+import type { Repository, WorkflowTemplateItem } from "../../types";
+import { hydrateAutomationPause, setGlobalAutomationPause, setRepositoryAutomationPause, useAutomationPause } from "../../services/automationPauseStore";
+import { deleteUnifiedScheduledTask, loadUnifiedScheduledTasks, setUnifiedScheduledTaskEnabled, type UnifiedScheduledTask } from "../../services/unifiedScheduledTasks";
+import { formatScheduledTaskExecutionKindLabel } from "../../utils/scheduledTaskExecution";
+import { formatScheduledTaskResultLabel, resolveScheduledTaskLastKind } from "../../utils/scheduledTaskReliability";
 import { AuthorPanelPageShell } from "../AuthorPanel/AuthorPanelPageShell";
 import { RepositoryScheduledTasksModal } from "../RepositoryScheduledTasksModal";
 import { CollabAutomationSection } from "../Collaboration/automation/CollabAutomationSection";
-import { mapWithConcurrency } from "../../utils/mapWithConcurrency";
-import { summarizeScheduledTaskKinds } from "../../utils/scheduledTaskReliability";
 import "./index.css";
 
 interface AutomationPanelProps {
   repositories: Repository[];
   activeRepositoryId: number | null;
   workflowTemplates?: WorkflowTemplateItem[];
-  /** 关闭定时自动化页（例如 Cockpit 叠层返回助手）。 */
   onClose?: () => void;
 }
 
-interface RepositoryScheduleSummary {
-  repository: Repository;
-  tasks: RepositoryScheduledClaudeTask[];
+function nextRun(entry: UnifiedScheduledTask, paused: boolean) {
+  if (!entry.task.enabled || paused) return "已暂停";
+  try {
+    return CronExpressionParser.parse(entry.task.cronExpression, { currentDate: new Date() }).next().toDate()
+      .toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+  } catch { return "周期无效"; }
 }
 
-function formatShortDateTime(timestamp: number | null | undefined): string {
-  if (!timestamp) return "暂无";
-  return new Date(timestamp).toLocaleString("zh-CN", {
-    hour12: false,
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function latestExecutedAt(tasks: RepositoryScheduledClaudeTask[]): number | null {
-  const latest = tasks.reduce(
-    (max, task) => Math.max(max, task.lastExecutedAt ?? 0),
-    0,
-  );
-  return latest > 0 ? latest : null;
-}
-
-function getAvatarGradient(name: string): string {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  const h1 = Math.abs(hash) % 360;
-  const h2 = (h1 + 45) % 360;
-  return `linear-gradient(135deg, hsl(${h1}, 70%, 55%), hsl(${h2}, 70%, 45%))`;
-}
-
-function getInitials(name: string): string {
-  const clean = name.split(/[\\/]/).pop() || name;
-  const parts = clean.split(/[-_\s]+/);
-  if (parts.length >= 2 && parts[0] && parts[1]) {
-    return (parts[0][0]! + parts[1][0]!).toUpperCase();
-  }
-  return clean.substring(0, 2).toUpperCase();
-}
-
-export function AutomationPanel({
-  repositories,
-  activeRepositoryId,
-  workflowTemplates = [],
-  onClose,
-}: AutomationPanelProps) {
-  const [selectedRepositoryId, setSelectedRepositoryId] = useState<number | null>(activeRepositoryId);
-  const [summaries, setSummaries] = useState<RepositoryScheduleSummary[]>([]);
+export function AutomationPanel({ repositories, activeRepositoryId, workflowTemplates = [], onClose }: AutomationPanelProps) {
+  const { modal } = App.useApp();
+  const [tasks, setTasks] = useState<UnifiedScheduledTask[]>([]);
   const [loading, setLoading] = useState(false);
-  const [modalOpen, setModalOpen] = useState(false);
-  const refreshSequenceRef = useRef(0);
+  const [query, setQuery] = useState("");
+  const [failures, setFailures] = useState<string[]>([]);
+  const [editor, setEditor] = useState<{ path: string; entry: UnifiedScheduledTask | null } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const sequenceRef = useRef(0);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewPath, setReviewPath] = useState<string>();
   const automationPause = useAutomationPause();
-
-  useEffect(() => {
-    void hydrateAutomationPause();
-  }, []);
-
-  useEffect(() => {
-    if (activeRepositoryId != null) {
-      setSelectedRepositoryId(activeRepositoryId);
-    }
-  }, [activeRepositoryId]);
+  const directories = useMemo(() => [...new Map(repositories.filter(repository => repository.path.trim())
+    .map(repository => [repository.path.trim(), { path: repository.path.trim(), name: repository.name || repository.path }])).values()], [repositories]);
+  const defaultPath = repositories.find(repository => repository.id === activeRepositoryId)?.path.trim() || directories[0]?.path;
 
   const refresh = useCallback(async () => {
-    const sequence = ++refreshSequenceRef.current;
+    const sequence = ++sequenceRef.current;
     setLoading(true);
     try {
-      const next = await mapWithConcurrency(
-        repositories,
-        6,
-        async (repository) => ({
-          repository,
-          tasks: repository.path.trim()
-            ? await readRepositoryScheduledClaudeTasks(repository.path).catch(() => [])
-            : [],
-        }),
-      );
-      if (sequence === refreshSequenceRef.current) setSummaries(next);
-    } finally {
-      if (sequence === refreshSequenceRef.current) setLoading(false);
-    }
+      const result = await loadUnifiedScheduledTasks(repositories);
+      if (sequence === sequenceRef.current) { setTasks(result.tasks); setFailures(result.failures); }
+    } finally { if (sequence === sequenceRef.current) setLoading(false); }
   }, [repositories]);
 
+  useEffect(() => { void hydrateAutomationPause(); }, []);
   useEffect(() => {
     void refresh();
+    const onChanged = () => { void refresh(); };
+    window.addEventListener(WISE_UI_EVENT_SCHEDULED_TASKS_CHANGED, onChanged);
+    return () => { sequenceRef.current++; window.removeEventListener(WISE_UI_EVENT_SCHEDULED_TASKS_CHANGED, onChanged); };
   }, [refresh]);
-
   useEffect(() => {
     if (!onClose) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      const target = event.target;
-      if (target instanceof Element) {
-        if (
-          target.closest(
-            ".ant-modal-wrap, .ant-drawer-open, .ant-select-dropdown, .ant-dropdown, .ant-popover",
-          )
-        ) {
-          return;
-        }
-      }
+      if (event.key !== "Escape" || event.defaultPrevented || editor || reviewOpen) return;
+      if (event.target instanceof Element && event.target.closest(".ant-modal-wrap, .ant-drawer-open, .ant-select-dropdown, .ant-dropdown, .ant-popover")) return;
       onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [onClose, editor, reviewOpen]);
 
-  const selectedSummary = useMemo(() => {
-    if (selectedRepositoryId == null) return null;
-    return summaries.find((item) => item.repository.id === selectedRepositoryId) ?? null;
-  }, [selectedRepositoryId, summaries]);
-
-  const visibleSummaries = summaries.length > 0
-    ? summaries
-    : repositories.map((repository) => ({ repository, tasks: [] }));
-  const selectedRepository = selectedSummary?.repository ?? repositories.find((repo) => repo.id === selectedRepositoryId) ?? null;
-
-  const repositoryOptions = repositories.map((repository) => ({
-    value: repository.id,
-    label: repository.name || repository.path,
-  }));
-  const openRepositoryTasks = useCallback((repositoryId: number) => {
-    setSelectedRepositoryId(repositoryId);
-    setModalOpen(true);
-  }, []);
+  const mutate = async (action: () => Promise<unknown>) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await action();
+      window.dispatchEvent(new CustomEvent(WISE_UI_EVENT_SCHEDULED_TASKS_CHANGED));
+    } catch (error) { message.error(error instanceof Error ? error.message : "操作失败，请重试"); }
+    finally { busyRef.current = false; setBusy(false); }
+  };
+  const visibleTasks = useMemo(() => {
+    const text = query.trim().toLowerCase();
+    return text ? tasks.filter(entry => [entry.task.title, entry.task.cronExpression, entry.task.contentMarkdown, entry.repositoryPath]
+      .some(value => value.toLowerCase().includes(text))) : tasks;
+  }, [tasks, query]);
 
   const panel = (
-    <AuthorPanelPageShell
-      className="app-automation-panel"
-      icon={<FieldTimeOutlined />}
-      title="定时自动化"
-      subtitle="Cron、Mission、会话续跑与推送前代码审查"
-      actions={
+    <AuthorPanelPageShell className="app-automation-panel" icon={<FieldTimeOutlined />} title="定时自动化"
+      subtitle="统一管理定时任务、执行计划与运行记录" actions={(
         <>
-        <label className="app-automation-panel__pause">
-          <Switch
-            size="small"
-            checked={automationPause.global}
-            onChange={(checked) => void setGlobalAutomationPause(checked)}
-          />
-          <span>全局暂停</span>
-        </label>
-        <Select
-          className="app-automation-panel__repo-select"
-          size="small"
-          placeholder="选择仓库"
-          value={selectedRepositoryId ?? undefined}
-          options={repositoryOptions}
-          onChange={(value) => setSelectedRepositoryId(value)}
-          showSearch
-          optionFilterProp="label"
-        />
-        <Button title="刷新" size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>
-          刷新
-        </Button>
-        <Button
-          title="代码审查"
-          size="small"
-          icon={<BugOutlined />}
-          disabled={!selectedRepository?.path?.trim()}
-          onClick={() => {
-            const path = selectedRepository?.path?.trim() ?? "";
-            if (!path) {
-              message.warning("请先选择仓库");
-              return;
-            }
-            openCodeReviewDrawer({
-              repositoryPath: path,
-              repositoryName: selectedRepository?.name,
-              executionEngine: selectedRepository?.executionEngine,
-              autoStart: true,
-              initialScope: "uncommitted",
-            });
-          }}
-        >
-          代码审查
-        </Button>
-        <Button
-          title="管理定时任务"
-          size="small"
-          type="primary"
-          icon={<PlayCircleOutlined />}
-          disabled={!selectedRepository?.path?.trim()}
-          onClick={() => setModalOpen(true)}
-        >
-          管理定时任务
-        </Button>
-        {onClose ? (
-          <HoverHint title="关闭（Esc）">
-            <Button
-              type="text"
-              size="small"
-              className="app-automation-panel__close-btn"
-              icon={<CloseOutlined />}
-              aria-label="关闭"
-              onClick={(e) => {
-                e.stopPropagation();
-                onClose();
-              }}
-            />
-          </HoverHint>
-        ) : null}
+          <label className="app-automation-panel__pause">
+            <Switch size="small" aria-label="全局暂停" checked={automationPause.global}
+              onChange={checked => void mutate(() => setGlobalAutomationPause(checked))} disabled={busy} />
+            <span>全局暂停</span>
+          </label>
+          <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>刷新</Button>
+          <Dropdown trigger={["click"]} menu={{ items: [{ key: "review", label: "代码审查", icon: <BugOutlined /> }],
+            onClick: () => { setReviewPath(defaultPath); setReviewOpen(true); } }}>
+            <Button size="small" type="text" aria-label="更多自动化操作" icon={<MoreOutlined />} />
+          </Dropdown>
+          <Button size="small" type="primary" icon={<PlusOutlined />} disabled={!defaultPath}
+            onClick={() => defaultPath && setEditor({ path: defaultPath, entry: null })}>新建任务</Button>
+          {onClose ? <Button size="small" type="text" aria-label="关闭" icon={<CloseOutlined />} onClick={onClose} /> : null}
         </>
-      }
-    >
-      {visibleSummaries.length === 0 ? (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无可配置仓库" />
-      ) : (
-        <div className="app-automation-console__repos" aria-label="自动化仓库">
-          {visibleSummaries.map(({ repository, tasks }) => {
-            const enabled = tasks.filter((task) => task.enabled).length;
-            const { failed, skipped, retrying } = summarizeScheduledTaskKinds(tasks);
-            const selected = repository.id === selectedRepositoryId;
-            const name = repository.name || repository.path;
-            const repoOnlyPaused = automationPause.repositoryPaths.includes(repository.path.trim());
-            const repoPaused = automationPause.global || repoOnlyPaused;
-            return (
-              <div
-                key={repository.id}
-                role="button"
-                tabIndex={0}
-                className={`app-automation-repo-card${selected ? " app-automation-repo-card--selected" : ""}${repoPaused ? " app-automation-repo-card--paused" : ""}`}
-                onClick={() => openRepositoryTasks(repository.id)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    openRepositoryTasks(repository.id);
-                  }
-                }}
-                style={{ "--repo-gradient": getAvatarGradient(name) } as React.CSSProperties}
-              >
-                <div className="app-automation-repo-card__avatar-wrap">
-                  <div className="app-automation-repo-card__avatar">
-                    {getInitials(name)}
-                  </div>
-                </div>
-                <div className="app-automation-repo-card__content">
-                  <div className="app-automation-repo-card__top">
-                    <strong title={name}>{name}</strong>
-                    {repoPaused ? (
-                      <span className="app-automation-repo-card__status-badge app-automation-repo-card__status-badge--paused">
-                        {automationPause.global ? "全局暂停" : "仓级暂停"}
-                      </span>
-                    ) : enabled > 0 ? (
-                      <span className="app-automation-repo-card__status-badge app-automation-repo-card__status-badge--enabled">
-                        <span className="app-automation-repo-card__pulse-dot app-automation-repo-card__pulse-dot--success" />
-                        {enabled} 启用
-                      </span>
-                    ) : (
-                      <span className="app-automation-repo-card__status-badge app-automation-repo-card__status-badge--disabled">
-                        未启用
-                      </span>
-                    )}
-                  </div>
-                  <div className="app-automation-repo-card__path-wrap">
-                    <code className="app-automation-repo-card__path" title={repository.path}>
-                      {repository.path}
-                    </code>
-                  </div>
-                  <div className="app-automation-repo-card__meta">
-                    <span className="app-automation-repo-card__meta-item">
-                      <CheckCircleOutlined className="app-automation-repo-card__meta-icon" />
-                      {tasks.length} 个任务
-                    </span>
-                    <span className={`app-automation-repo-card__meta-item ${failed > 0 ? "app-automation-repo-card__meta-item--failed" : ""}`}>
-                      {failed > 0 ? (
-                        <>
-                          <span className="app-automation-repo-card__pulse-dot app-automation-repo-card__pulse-dot--failed" />
-                          {failed} 失败
-                        </>
-                      ) : (
-                        <>
-                          <span className="app-automation-repo-card__pulse-dot app-automation-repo-card__pulse-dot--off" />
-                          0 失败
-                        </>
-                      )}
-                    </span>
-                    {retrying > 0 ? (
-                      <span className="app-automation-repo-card__meta-item app-automation-repo-card__meta-item--retrying">
-                        {retrying} 待补跑
-                      </span>
-                    ) : null}
-                    {skipped > 0 ? (
-                      <span className="app-automation-repo-card__meta-item app-automation-repo-card__meta-item--skipped">
-                        {skipped} 已跳过
-                      </span>
-                    ) : null}
-                    <span className="app-automation-repo-card__meta-item app-automation-repo-card__meta-item--recent">
-                      最近: {formatShortDateTime(latestExecutedAt(tasks))}
-                    </span>
-                  </div>
-                </div>
-                <div
-                  className="app-automation-repo-card__pause"
-                  onClick={(event) => event.stopPropagation()}
-                  onKeyDown={(event) => event.stopPropagation()}
-                >
-                  <Switch
-                    size="small"
-                    checked={repoOnlyPaused}
-                    onChange={(checked) => void setRepositoryAutomationPause(repository.path, checked)}
-                    aria-label={`${name} 仓级暂停`}
-                  />
-                  <span>暂停</span>
-                </div>
-              </div>
-            );
-          })}
+      )}>
+      <div className="app-automation-global-toolbar">
+        <span>共 {tasks.length} 个任务 · {tasks.filter(entry => entry.task.enabled).length} 个已启用</span>
+        <Input size="small" allowClear aria-label="搜索定时任务" placeholder="搜索任务名称或执行内容" value={query} onChange={event => setQuery(event.target.value)} />
+      </div>
+      {failures.length ? <Alert type="warning" showIcon title="部分任务读取失败" description={`${failures.join("、")}：请刷新后重试，现有任务不会被修改。`} /> : null}
+      {tasks.length === 0 && !loading ? (
+        <div className="app-automation-global-empty">
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={failures.length ? "任务未能完整加载" : "还没有定时任务"} />
+          <p>{directories.length ? "新建任务，设置执行计划，按时自动运行。" : "添加执行目录后即可创建定时任务。"}</p>
         </div>
+      ) : (
+        <Table<UnifiedScheduledTask> className="app-automation-global-table" size="small" rowKey="key" pagination={false}
+          loading={loading} dataSource={visibleTasks} scroll={{ x: 800 }} locale={{ emptyText: "没有匹配的任务" }} columns={[
+            { title: "启用", width: 64, render: (_, entry) => <Switch size="small" checked={entry.task.enabled} disabled={busy || loading}
+              aria-label={`${entry.task.title} 启用状态`} onChange={enabled => void mutate(() => setUnifiedScheduledTaskEnabled(entry, enabled))} /> },
+            { title: "任务", dataIndex: ["task", "title"], render: (title, entry) => <button type="button" className="app-automation-task-name"
+              title={`执行目录：${entry.repositoryPath}`} onClick={() => setEditor({ path: entry.repositoryPath, entry })}>{title || "未命名任务"}</button> },
+            { title: "执行方式", width: 100, render: (_, entry) => formatScheduledTaskExecutionKindLabel(entry.task) },
+            { title: "执行周期", width: 130, render: (_, entry) => <code>{entry.task.cronExpression}</code> },
+            { title: "下次执行", width: 140, render: (_, entry) => nextRun(entry, automationPause.global || automationPause.repositoryPaths.includes(entry.repositoryPath)) },
+            { title: "最近执行", width: 145, render: (_, entry) => {
+              if (!entry.task.lastExecutedAt) return "尚未执行";
+              const kind = resolveScheduledTaskLastKind(entry.task);
+              return <div className="app-automation-last-run" title={entry.task.lastExecuteMessage ?? undefined}>
+                <Tag color={kind === "failed" ? "error" : kind === "ok" ? "success" : "default"}>{formatScheduledTaskResultLabel(entry.task)}</Tag>
+                <small>{new Date(entry.task.lastExecutedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })}</small>
+              </div>;
+            } },
+            { title: "操作", width: 100, render: (_, entry) => <Space size={0}>
+              <Button type="text" size="small" onClick={() => setEditor({ path: entry.repositoryPath, entry })}>编辑</Button>
+              <Dropdown trigger={["click"]} menu={{ items: [
+                ...(automationPause.repositoryPaths.includes(entry.repositoryPath) ? [{ key: "resume", label: "恢复执行目录调度", disabled: busy }] : []),
+                { key: "delete", label: "删除任务", danger: true, disabled: busy },
+              ], onClick: ({ key }) => {
+                if (key === "resume") void mutate(() => setRepositoryAutomationPause(entry.repositoryPath, false));
+                if (key === "delete") modal.confirm({ title: `删除任务「${entry.task.title}」？`, okText: "删除", cancelText: "取消", okButtonProps: { danger: true },
+                  onOk: () => mutate(() => deleteUnifiedScheduledTask(entry)) });
+              } }}><Button type="text" size="small" aria-label={`${entry.task.title} 更多操作`} disabled={busy} icon={<MoreOutlined />} /></Dropdown>
+            </Space> },
+          ]} />
       )}
-
-      <CollabAutomationSection repositories={repositories} />
-
-      {selectedRepository ? (
-        <RepositoryScheduledTasksModal
-          open={modalOpen}
-          presentation="modal"
-          onClose={() => {
-            setModalOpen(false);
-            void refresh();
-          }}
-          repositoryPath={selectedRepository.path}
-          repositoryDisplayName={selectedRepository.name}
-          workflowTemplates={workflowTemplates}
-        />
-      ) : null}
+      <p className="app-automation-global-hint">任务统一展示，执行目录在任务配置中指定。应用保持运行时按计划触发。</p>
+      <details className="app-automation-global-advanced"><summary>协作调度与运行控制</summary><CollabAutomationSection repositories={repositories} /></details>
+      {editor ? <RepositoryScheduledTasksModal key={`${editor.path}:${editor.entry?.key ?? "new"}`} open editorOnly initialTask={editor.entry?.task}
+        repositoryPath={editor.path} repositoryDisplayName={editor.entry?.repositoryName ?? ""} executionDirectories={directories}
+        workflowTemplates={workflowTemplates} onClose={() => { setEditor(null); void refresh(); }} /> : null}
+      <Modal title="代码审查" open={reviewOpen} onCancel={() => setReviewOpen(false)} okText="开始审查" cancelText="取消" okButtonProps={{ disabled: !reviewPath }}
+        onOk={() => {
+          const repository = repositories.find(item => item.path.trim() === reviewPath);
+          if (!repository || !reviewPath) return;
+          openCodeReviewDrawer({ repositoryPath: reviewPath, repositoryName: repository.name, executionEngine: repository.executionEngine, autoStart: true, initialScope: "uncommitted" });
+          setReviewOpen(false);
+        }}>
+        <label>执行目录<Select aria-label="代码审查执行目录" value={reviewPath} onChange={setReviewPath} options={directories.map(directory => ({ value: directory.path, label: directory.name }))} style={{ width: "100%", marginTop: 8 }} /></label>
+      </Modal>
     </AuthorPanelPageShell>
   );
-
-  if (!onClose) {
-    return panel;
-  }
-
-  return <div className="app-automation-panel-root app-automation-panel-root--closable">{panel}</div>;
+  return onClose ? <div className="app-automation-panel-root app-automation-panel-root--closable">{panel}</div> : panel;
 }

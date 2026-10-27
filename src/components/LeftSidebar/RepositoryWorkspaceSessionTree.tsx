@@ -321,7 +321,7 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
             >
               <WorkspaceSessionRowStatusSlot liveStatus={item.status} />
               <span className="app-workspace-session-tree__kind" data-kind="terminal">
-                席位
+                终端
               </span>
               <span className="app-workspace-session-tree__title" title={item.name}>
                 {item.name}
@@ -331,11 +331,11 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
               </span>
               {running && props.onStopEmployeeMonitor ? (
                 <span
-                  title="结束席位"
+                  title="结束终端"
                   className="app-workspace-session-tree__stop"
                   role="button"
                   tabIndex={0}
-                  aria-label="结束席位"
+                  aria-label="结束终端"
                   onPointerDown={(event) =>
                     handleNestedActionPointerDown(event, () => {
                       props.onStopEmployeeMonitor?.(item.employeeId);

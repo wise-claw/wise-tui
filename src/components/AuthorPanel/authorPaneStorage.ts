@@ -4,7 +4,7 @@ import { AUTHOR_TAB_STORAGE_KEY, isAuthorPane } from "./AuthorPanelTabs";
 
 /** 侧栏可见 Tab + 工作区等直达 Pane。 */
 export function resolveAuthorNavPane(pane: AuthorPane | string, fallback: AuthorPane = DEFAULT_AUTHOR_PANE): AuthorPane {
-  if (pane === "claude-config") return fallback;
+  if (pane === "claude-config" || pane === "artifacts") return fallback;
   return isAuthorPane(pane) ? pane : fallback;
 }
 
@@ -21,10 +21,11 @@ export async function readAuthorPaneFromSettings(fallback: AuthorPane = DEFAULT_
 
 export function writeAuthorPaneToStorage(pane: AuthorPane): void {
   if (!isAuthorPane(pane)) return;
+  const resolved = resolveAuthorNavPane(pane);
   if (typeof window !== "undefined") {
-    window.localStorage.setItem(AUTHOR_TAB_STORAGE_KEY, pane);
+    window.localStorage.setItem(AUTHOR_TAB_STORAGE_KEY, resolved);
   }
-  void setAppSetting(AUTHOR_TAB_STORAGE_KEY, pane).catch(() => {
+  void setAppSetting(AUTHOR_TAB_STORAGE_KEY, resolved).catch(() => {
     /* Last Author tab is a UI convenience; keep local fallback if settings write fails. */
   });
 }

@@ -12,7 +12,8 @@ import {
 import { buildFeedbackGlobalRulesSystemPromptBlock } from "../utils/sessionFeedbackGlobalRules";
 import { buildSessionDisplayLanguageSystemPromptBlock } from "../utils/sessionDisplayLanguagePrompt";
 import { loadSessionDisplayLanguageFromStore } from "./sessionDisplayLanguage";
-import { loadSessionFeedbackLoopSettingsFromStore } from "./wiseDefaultConfigStore";
+import { loadSessionFeedbackLoopSettingsFromStore, type SessionFeedbackLoopSettings } from "./wiseDefaultConfigStore";
+import type { SessionDisplayLanguage } from "../constants/sessionDisplayLanguage";
 import { getAppSetting, WISE_CLAUDE_DEFAULT_SETTINGS_KEY } from "./appSettingsStore";
 import { isSessionUltracodeActive } from "../constants/claudeConnection";
 import { normalizeClaudeReasoningEffort } from "../constants/claudeReasoningEffort";
@@ -152,11 +153,11 @@ export async function buildClaudeSpawnExtrasFromAssistantRuntime(scopes: {
   }
 }
 
-async function mergeFeedbackLoopHabitsIntoSpawnExtras(
+function mergeFeedbackLoopHabitsIntoSpawnExtras(
   base: ClaudeSpawnCliExtras | null,
   session: Pick<ClaudeSession, "id" | "repositoryPath">,
-): Promise<ClaudeSpawnCliExtras | null> {
-  const settings = await loadSessionFeedbackLoopSettingsFromStore();
+  settings: SessionFeedbackLoopSettings,
+): ClaudeSpawnCliExtras | null {
   if (!settings.enabled || !settings.injectHabitsToSystemPrompt) return base;
 
   const habitsBlock = resolveFeedbackLoopSystemPromptAppend({
@@ -175,10 +176,10 @@ async function mergeFeedbackLoopHabitsIntoSpawnExtras(
  * 会话回复语言：把全局「回复语言」设置追加到 `--append-system-prompt`。
  * `auto`（跟随引擎）不注入，返回原 extras。
  */
-async function mergeSessionDisplayLanguageIntoSpawnExtras(
+function mergeSessionDisplayLanguageIntoSpawnExtras(
   base: ClaudeSpawnCliExtras | null,
-): Promise<ClaudeSpawnCliExtras | null> {
-  const language = await loadSessionDisplayLanguageFromStore();
+  language: SessionDisplayLanguage,
+): ClaudeSpawnCliExtras | null {
   const block = buildSessionDisplayLanguageSystemPromptBlock(language);
   if (!block) return base;
   return compactClaudeSpawnCliExtras({
@@ -187,10 +188,10 @@ async function mergeSessionDisplayLanguageIntoSpawnExtras(
   });
 }
 
-async function mergeFeedbackLoopGlobalRulesIntoSpawnExtras(
+function mergeFeedbackLoopGlobalRulesIntoSpawnExtras(
   base: ClaudeSpawnCliExtras | null,
-): Promise<ClaudeSpawnCliExtras | null> {
-  const settings = await loadSessionFeedbackLoopSettingsFromStore();
+  settings: SessionFeedbackLoopSettings,
+): ClaudeSpawnCliExtras | null {
   if (!settings.injectGlobalRules || settings.globalRules.length === 0) return base;
 
   const block = buildFeedbackGlobalRulesSystemPromptBlock(settings.globalRules);
@@ -237,11 +238,11 @@ function mergeClaudeReasoningEffortIntoSpawnExtras(
  * 优先级：per-session false beats global true（per-session 永远赢），
  * 由 `isSessionUltracodeActive` 集中处理；本函数仅做副作用合并。
  */
-async function mergeUltracodeIntoSpawnExtras(
+function mergeUltracodeIntoSpawnExtras(
   base: ClaudeSpawnCliExtras | null,
   session: Pick<ClaudeSession, "ultracodeEnabled">,
   globalEnabled: boolean,
-): Promise<ClaudeSpawnCliExtras | null> {
+): ClaudeSpawnCliExtras | null {
   if (!isSessionUltracodeActive(session, globalEnabled)) return base;
   if (!ULTRACODE_SYSTEM_PROMPT_BLOCK) return base;
   return compactClaudeSpawnCliExtras({
@@ -272,26 +273,31 @@ export async function resolveClaudeSpawnExtrasForSession(params: {
   activeAssistantId?: string | null;
 }): Promise<ClaudeSpawnCliExtras | null> {
   const assistantId = params.activeAssistantId?.trim();
-  let base: ClaudeSpawnCliExtras | null = null;
-  if (assistantId) {
+  const basePromise = (() => {
+    if (!assistantId) return Promise.resolve(null);
     const scoped = resolveSessionProjectRepository({
       session: params.session as ClaudeSession,
       projects: params.projects,
       repositories: params.repositories,
       preferredProjectId: params.preferredProjectId,
     });
-    base = await buildClaudeSpawnExtrasFromAssistantRuntime({
+    return buildClaudeSpawnExtrasFromAssistantRuntime({
       assistantId,
       projectId: scoped?.project.id ?? null,
       repositoryId: scoped?.repository.id ?? null,
       repositoryPath: params.session.repositoryPath?.trim() || null,
     });
-  }
-  let result = await mergeSessionDisplayLanguageIntoSpawnExtras(base);
-  result = await mergeFeedbackLoopHabitsIntoSpawnExtras(result, params.session);
-  result = await mergeFeedbackLoopGlobalRulesIntoSpawnExtras(result);
+  })();
+  const [base, language, feedbackSettings, globalUltracodeEnabled] = await Promise.all([
+    basePromise,
+    loadSessionDisplayLanguageFromStore(),
+    loadSessionFeedbackLoopSettingsFromStore(),
+    loadGlobalUltracodeEnabled(),
+  ]);
+  let result = mergeSessionDisplayLanguageIntoSpawnExtras(base, language);
+  result = mergeFeedbackLoopHabitsIntoSpawnExtras(result, params.session, feedbackSettings);
+  result = mergeFeedbackLoopGlobalRulesIntoSpawnExtras(result, feedbackSettings);
   result = mergeClaudeReasoningEffortIntoSpawnExtras(result, params.session);
-  const globalUltracodeEnabled = await loadGlobalUltracodeEnabled();
-  result = await mergeUltracodeIntoSpawnExtras(result, params.session, globalUltracodeEnabled);
+  result = mergeUltracodeIntoSpawnExtras(result, params.session, globalUltracodeEnabled);
   return result;
 }

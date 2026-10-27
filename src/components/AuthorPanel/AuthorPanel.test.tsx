@@ -317,7 +317,7 @@ describe("AuthorPanel", () => {
     const { props } = buildProps();
     const html = await renderAuthorPanel(props);
     for (const label of [
-      "席位",
+      "终端",
       "工作流",
       "我的扩展",
       "扩展市场",
@@ -337,17 +337,16 @@ describe("AuthorPanel", () => {
       "远程入口",
       "快捷键",
       "沙箱",
-      "产物检查台",
       "能力",
       "自动化",
       "通道",
-      "产物",
       "运行",
     ]) {
       expect(html).toContain(label);
     }
     expect(html).not.toContain("Claude Code");
     expect(html).not.toContain("委派协议");
+    expect(html).not.toContain("产物检查台");
   });
 
   test("pane change and back callbacks remain shell-owned", async () => {
@@ -376,17 +375,18 @@ describe("AuthorPanel", () => {
     expect(resolveAuthorNavPane("workspaces")).toBe("workspaces");
   });
 
-  test("artifacts pane is a visible configuration center route", async () => {
-    expect(resolveAuthorNavPane("artifacts")).toBe("artifacts");
-    const { props } = buildProps({ pane: "artifacts" });
+  test("removed artifacts route falls back to the default configuration pane", async () => {
+    expect(resolveAuthorNavPane("artifacts")).toBe("agents");
+    const { props } = buildProps({ pane: resolveAuthorNavPane("artifacts") });
     const html = await renderAuthorPanel(props);
-    expect(html).toContain("产物检查台");
+    expect(html).not.toContain("产物检查台");
+    expect(html).toContain('data-stub="agents"');
   });
 
-  test("persists artifacts pane through the settings store", async () => {
+  test("does not persist the removed artifacts pane as the last settings page", async () => {
     const { setAppSetting } = await import("../../services/appSettingsStore");
     writeAuthorPaneToStorage("artifacts");
-    expect(setAppSetting).toHaveBeenCalledWith("wise.author.lastPane", "artifacts");
+    expect(setAppSetting).toHaveBeenCalledWith("wise.author.lastPane", "agents");
   });
 
   test("workspaces pane renders the workspace list", async () => {
@@ -400,6 +400,8 @@ describe("AuthorPanel", () => {
     const html = await renderAuthorPanel(props);
     expect(html).toContain('data-stub="agents"');
     expect(html).toContain("agents:2");
+    expect(html.match(/<h1\b/g)).toHaveLength(1);
+    expect(html).toContain("终端");
   });
 
   test("workflows pane mounts WorkflowConfigModal with the initial workflow id", async () => {
@@ -498,6 +500,8 @@ describe("AuthorPanel", () => {
     expect(channelsHtml).toContain('data-stub="dingtalk-config"');
 
     const automationHtml = await renderAuthorPanel(buildProps({ pane: "automation" }).props);
-    expect(automationHtml).toContain('data-stub="scheduled-tasks-modal"');
+    expect(automationHtml).toContain("app-automation-global-toolbar");
+    expect(automationHtml).toContain("新建任务");
+    expect(automationHtml).not.toContain('data-stub="scheduled-tasks-modal"');
   });
 });

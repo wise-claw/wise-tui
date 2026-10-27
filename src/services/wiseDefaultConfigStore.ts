@@ -119,6 +119,8 @@ export const WISE_LEFT_SIDEBAR_SECTION_ORDER_CHANGED = "wise:left-sidebar-sectio
 export const WISE_WORKSPACE_SIDEBAR_ROW_PREVIEW_LIMIT_CHANGED =
   "wise:workspace-sidebar-row-preview-limit-changed";
 
+export const WISE_WORKSPACE_REPOSITORY_NUMBERS_CHANGED = "wise-workspace-repository-numbers-changed";
+
 export const WISE_LEFT_SIDEBAR_REPOSITORY_ICON_BADGES_CHANGED =
   "wise:left-sidebar-repository-icon-badges-changed";
 
@@ -267,6 +269,8 @@ export interface WiseDefaultConfigV1 {
   workspaceSidebarRowPreviewLimit: number;
   /** 左栏工作区列表中是否显示仓库圆形角标；默认隐藏。 */
   showRepositoryIconBadgesInWorkspaceList: boolean;
+  /** 工作区仓库名前显示序号；不影响数字快捷键。 */
+  showRepositoryNumbersInWorkspaceList: boolean;
   /** 运行面板默认栏位；默认左栏。 */
   monitorPanelPlacement: MonitorPanelPlacement;
   /** 左栏运行面板内容区默认可见行数（终端 + 派发 + 工作流合计）。 */
@@ -388,6 +392,7 @@ const DEFAULT_CONFIG: WiseDefaultConfigV1 = {
   leftSidebarSectionOrder: [...LEFT_SIDEBAR_SECTION_ORDER_DEFAULT],
   workspaceSidebarRowPreviewLimit: WORKSPACE_SIDEBAR_ROW_PREVIEW_LIMIT_DEFAULT,
   showRepositoryIconBadgesInWorkspaceList: false,
+  showRepositoryNumbersInWorkspaceList: true,
   monitorPanelPlacement: "left",
   monitorPanelVisibleRows: MONITOR_PANEL_VISIBLE_ROWS_DEFAULT,
   executionEnvironmentDispatchHistoryDays: DEFAULT_EXECUTION_ENVIRONMENT_DISPATCH_HISTORY_DAYS,
@@ -594,6 +599,7 @@ function parseConfigJson(raw: string | null | undefined): WiseDefaultConfigV1 | 
         parsed.workspaceSidebarRowPreviewLimit === undefined
           ? DEFAULT_CONFIG.workspaceSidebarRowPreviewLimit
           : normalizeWorkspaceSidebarRowPreviewLimit(parsed.workspaceSidebarRowPreviewLimit),
+      showRepositoryNumbersInWorkspaceList: normalizeBoolean(parsed.showRepositoryNumbersInWorkspaceList, true),
       showRepositoryIconBadgesInWorkspaceList:
         parsed.showRepositoryIconBadgesInWorkspaceList === undefined
           ? DEFAULT_CONFIG.showRepositoryIconBadgesInWorkspaceList
@@ -955,6 +961,7 @@ async function migrateLegacyConfig(): Promise<WiseDefaultConfigV1 | null> {
     leftSidebarSectionOrder: [...DEFAULT_CONFIG.leftSidebarSectionOrder],
     workspaceSidebarRowPreviewLimit: DEFAULT_CONFIG.workspaceSidebarRowPreviewLimit,
     showRepositoryIconBadgesInWorkspaceList: DEFAULT_CONFIG.showRepositoryIconBadgesInWorkspaceList,
+    showRepositoryNumbersInWorkspaceList: DEFAULT_CONFIG.showRepositoryNumbersInWorkspaceList,
     monitorPanelPlacement: DEFAULT_CONFIG.monitorPanelPlacement,
     monitorPanelVisibleRows: DEFAULT_CONFIG.monitorPanelVisibleRows,
     executionEnvironmentDispatchHistoryDays: DEFAULT_CONFIG.executionEnvironmentDispatchHistoryDays,
@@ -1306,6 +1313,7 @@ export async function saveWiseDefaultConfig(
       | "leftSidebarSectionOrder"
       | "workspaceSidebarRowPreviewLimit"
       | "showRepositoryIconBadgesInWorkspaceList"
+      | "showRepositoryNumbersInWorkspaceList"
       | "monitorPanelPlacement"
       | "monitorPanelVisibleRows"
       | "executionEnvironmentDispatchHistoryDays"
@@ -1392,6 +1400,7 @@ export async function saveWiseDefaultConfig(
     leftSidebarSectionOrder: patch.leftSidebarSectionOrder ?? current.leftSidebarSectionOrder,
     workspaceSidebarRowPreviewLimit:
       patch.workspaceSidebarRowPreviewLimit ?? current.workspaceSidebarRowPreviewLimit,
+    showRepositoryNumbersInWorkspaceList: patch.showRepositoryNumbersInWorkspaceList ?? current.showRepositoryNumbersInWorkspaceList,
     showRepositoryIconBadgesInWorkspaceList:
       patch.showRepositoryIconBadgesInWorkspaceList ?? current.showRepositoryIconBadgesInWorkspaceList,
     monitorPanelPlacement: patch.monitorPanelPlacement ?? current.monitorPanelPlacement,
@@ -1598,6 +1607,9 @@ export async function saveWiseDefaultConfig(
     next.workspaceSidebarRowPreviewLimit = normalizeWorkspaceSidebarRowPreviewLimit(
       patch.workspaceSidebarRowPreviewLimit,
     );
+  }
+  if (patch.showRepositoryNumbersInWorkspaceList !== undefined) {
+    next.showRepositoryNumbersInWorkspaceList = normalizeBoolean(patch.showRepositoryNumbersInWorkspaceList, true);
   }
   if (patch.showRepositoryIconBadgesInWorkspaceList !== undefined) {
     next.showRepositoryIconBadgesInWorkspaceList = normalizeBoolean(
@@ -1908,6 +1920,9 @@ export async function saveWiseDefaultConfig(
     next.workspaceSidebarRowPreviewLimit !== current.workspaceSidebarRowPreviewLimit
   ) {
     dispatchWorkspaceSidebarRowPreviewLimitChanged(next.workspaceSidebarRowPreviewLimit);
+  }
+  if (patch.showRepositoryNumbersInWorkspaceList !== undefined && next.showRepositoryNumbersInWorkspaceList !== current.showRepositoryNumbersInWorkspaceList && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(WISE_WORKSPACE_REPOSITORY_NUMBERS_CHANGED, { detail: next.showRepositoryNumbersInWorkspaceList }));
   }
   if (
     patch.showRepositoryIconBadgesInWorkspaceList !== undefined &&

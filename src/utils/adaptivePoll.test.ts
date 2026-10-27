@@ -156,3 +156,37 @@ describe("adaptivePoll", () => {
     }
   });
 });
+
+test("background scheduling can opt in without changing ordinary pollers", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const target = new EventTarget();
+  Object.defineProperty(target, "visibilityState", { value: "hidden", configurable: true });
+  Object.defineProperty(globalThis, "document", { value: target, configurable: true });
+  let regular = 0;
+  let scheduled = 0;
+  const stopRegular = startAdaptiveInterval(() => { regular++; }, 5, 5);
+  const stopScheduled = startAdaptiveInterval(() => { scheduled++; }, 5, 5, { runWhenHidden: true });
+  try {
+    await Bun.sleep(50);
+    expect(regular).toBe(0);
+    expect(scheduled).toBeGreaterThan(0);
+  } finally {
+    stopRegular(); stopScheduled();
+    if (descriptor) Object.defineProperty(globalThis, "document", descriptor);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+});
+
+test("critical scheduling ignores interaction relief only when explicitly enabled", async () => {
+  const previous = pollInteractionReliefRef.current;
+  pollInteractionReliefRef.current = () => true;
+  let ordinary = 0;
+  let scheduled = 0;
+  const stopOrdinary = startAdaptiveInterval(() => { ordinary++; }, 5, 5);
+  const stopScheduled = startAdaptiveInterval(() => { scheduled++; }, 5, 5, { runWhenHidden: true, ignoreInteractionRelief: true });
+  try {
+    await Bun.sleep(50);
+    expect(ordinary).toBe(0);
+    expect(scheduled).toBeGreaterThan(0);
+  } finally { stopOrdinary(); stopScheduled(); pollInteractionReliefRef.current = previous; }
+});

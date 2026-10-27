@@ -16,6 +16,7 @@ import {
 } from "../../constants/sessionExecutionEngine";
 import { buildConnectionKindMenuItems } from "./ClaudeConnectionKindChip";
 import { ExecutionEnvironmentDropdownHeader } from "./ExecutionEnvironmentDropdownHeader";
+import { RuntimeEnvironmentVersion } from "./RuntimeEnvironmentVersion";
 import { buildSessionExecutionEngineMenuItems } from "./SessionExecutionEngineChip";
 import {
   applyPaneRuntimePreset,
@@ -434,6 +435,7 @@ function ComposerRuntimeSettingsTriggerImpl({
               }
             />
           ) : null}
+          <RuntimeEnvironmentVersion engine={effectiveEngine} active={menuOpen} />
           {menu ?? null}
           {(effectiveEngine === "codex" || effectiveEngine === "codex-rpc") && codexPersistentControl ? (
             <div style={{ padding: "8px 12px", borderTop: "1px solid var(--ant-color-border-secondary)" }}>

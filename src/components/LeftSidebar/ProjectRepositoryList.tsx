@@ -1,3 +1,4 @@
+import { useWorkspaceRepositoryNumbers } from "../../hooks/useWorkspaceRepositoryNumbers";
 import type { MutableRefObject, ReactNode } from "react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { App as AntdApp, Typography } from "antd";
@@ -33,6 +34,7 @@ import {
   type RepositoryReorderUi,
 } from "./repositoryRows";
 import { LeftSidebarQuickActionsPopover } from "./LeftSidebarQuickActionsPopover";
+import { WorkspaceSettingsDropdown } from "./WorkspaceSettingsDropdown";
 import { RepositoryWorkspaceSessionTree } from "./RepositoryWorkspaceSessionTree";
 import { WorkspaceRepositoryVisibilityPopover } from "./WorkspaceRepositoryVisibilityPopover";
 import { projectRepositoryListPropsEqual } from "./projectRepositoryListPropsEqual";
@@ -246,6 +248,7 @@ function ProjectRepositoryListInner({
     () => filterVisibleWorkspaceRepositories(flatRepositories, hiddenWorkspaceRepositoryIds),
     [flatRepositories, hiddenWorkspaceRepositoryIds],
   );
+  const { visible: showRepositoryNumbers } = useWorkspaceRepositoryNumbers();
   const workspaceRowReorderEnabled =
     Boolean(onReorderWorkspaceRepositories) && visibleRepositories.length > 1;
   const handleHideRepository = useCallback(
@@ -282,6 +285,18 @@ function ProjectRepositoryListInner({
           className="app-repository-header-actions"
           onClick={(e) => { e.stopPropagation(); }}
         >
+          {onAddFloatingRepositoryClick ? (
+            <DeferredHoverTooltip title="添加仓库">
+              <button
+                title="添加仓库"
+                className="app-repository-header-btn"
+                aria-label="添加仓库"
+                onClick={onAddFloatingRepositoryClick}
+              >
+                <PlusIcon />
+              </button>
+            </DeferredHoverTooltip>
+          ) : null}
           <LeftSidebarQuickActionsPopover
             projectId={activeProjectId}
             repositoryId={activeRepositoryId}
@@ -299,18 +314,7 @@ function ProjectRepositoryListInner({
               onShowAll={onShowAllWorkspaceRepositories}
             />
           ) : null}
-          {onAddFloatingRepositoryClick ? (
-            <DeferredHoverTooltip title="添加仓库">
-              <button
-                title="添加仓库"
-                className="app-repository-header-btn"
-                aria-label="添加仓库"
-                onClick={onAddFloatingRepositoryClick}
-              >
-                <PlusIcon />
-              </button>
-            </DeferredHoverTooltip>
-          ) : null}
+          <WorkspaceSettingsDropdown />
           {setSectionCollapsed ? (
             <DeferredHoverTooltip
               title={sectionCollapsed ? "展开工作区列表" : "收起工作区列表"}
@@ -341,7 +345,7 @@ function ProjectRepositoryListInner({
         onMouseEnter={onWorkspaceListPointerEnter}
         onMouseLeave={onWorkspaceListPointerLeave}
       >
-        {visibleRepositories.map((repository) => {
+        {visibleRepositories.map((repository, index) => {
           const expanded =
             expandedRepositoryIds == null
               ? false
@@ -362,6 +366,7 @@ function ProjectRepositoryListInner({
           return (
             <FloatingRepositoryRow
               key={repository.id}
+              repositoryNumber={showRepositoryNumbers ? index + 1 : undefined}
               repository={repository}
               isActiveRepository={repository.id === activeRepositoryId}
               joinableProjects={EMPTY_JOINABLE_PROJECTS}

@@ -219,13 +219,15 @@ export async function executeSessionEngineAndWait(params: {
       if (spawnStarted) void cancelHost();
     }, timeoutMs);
     const start = (async () => {
-      await attach<string>(outputEvent, (payload) => capture(outputLines, payload));
-      await attach<string>(errorEvent, (payload) => capture(errorLines, payload));
-      await attach<{ success?: boolean }>(completeEvent, (payload) => {
-        if (completedSuccess !== null) return;
-        completedSuccess = resolveClaudeCompleteSuccess(payload);
-        settle(completedSuccess);
-      });
+      await Promise.all([
+        attach<string>(outputEvent, (payload) => capture(outputLines, payload)),
+        attach<string>(errorEvent, (payload) => capture(errorLines, payload)),
+        attach<{ success?: boolean }>(completeEvent, (payload) => {
+          if (completedSuccess !== null) return;
+          completedSuccess = resolveClaudeCompleteSuccess(payload);
+          settle(completedSuccess);
+        }),
+      ]);
       if (disposed || timedOut) return donePromise;
       spawnStarted = true;
       try {

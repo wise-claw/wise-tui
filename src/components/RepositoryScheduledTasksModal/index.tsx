@@ -1,8 +1,9 @@
+import { ScheduledTaskRuntimeFields } from "./ScheduledTaskRuntimeFields";
+import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import { CloseOutlined, PlusOutlined } from "@ant-design/icons";
 import { HoverHint } from "../shared/HoverHint";
 import { Button, Drawer, Form, Input, Modal, Popconfirm, Segmented, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
 import { WISE_UI_EVENT_SCHEDULED_TASKS_CHANGED } from "../../constants/workflowUiEvents";
-import type { FormInstance } from "antd/es/form";
 import type { ColumnsType } from "antd/es/table";
 import { CronExpressionParser } from "cron-parser";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -37,7 +38,7 @@ import {
   type ScheduledTaskScriptSource,
 } from "../../utils/scheduledTaskScript";
 import {
-  formatScheduledTaskLastKindLabel,
+  formatScheduledTaskResultLabel,
   resolveScheduledTaskLastKind,
 } from "../../utils/scheduledTaskReliability";
 import { ScheduledTaskCronField } from "./ScheduledTaskCronField";
@@ -59,6 +60,10 @@ interface Props {
   workflowTemplates?: WorkflowTemplateItem[];
   /** 主区+右栏叠层（与技能市场一致）；默认 overlay */
   presentation?: ScheduledTasksPresentation;
+  /** 全局任务页只复用编辑器，不显示按目录划分的任务列表。 */
+  editorOnly?: boolean;
+  initialTask?: RepositoryScheduledClaudeTask | null;
+  executionDirectories?: ScheduledTasksOverlayTarget[];
 }
 
 function notifyScheduledTasksChanged(): void {
@@ -90,16 +95,23 @@ export function RepositoryScheduledTasksModal({
   repositoryDisplayName,
   workflowTemplates = [],
   presentation = "overlay",
+  editorOnly = false,
+  initialTask = null,
+  executionDirectories = [],
 }: Props) {
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [tasks, setTasks] = useState<RepositoryScheduledClaudeTask[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<RepositoryScheduledClaudeTask | null>(null);
   const [form] = Form.useForm<{
     title: string;
+    executionDirectory: string;
     cronExpression: string;
     executionKind: ScheduledTaskExecutionKind;
     dispatchTargetKey: string;
+    executionEngine?: SessionExecutionEngine;
+    model?: string;
     enabled: boolean;
     scriptSource: ScheduledTaskScriptSource;
     scriptFilePath: string;
@@ -109,6 +121,7 @@ export function RepositoryScheduledTasksModal({
   const watchedExecutionKind = Form.useWatch("executionKind", form) ?? "claude";
   const watchedScriptSource = Form.useWatch("scriptSource", form) ?? "inline";
   const watchedDispatchTargetKey = Form.useWatch("dispatchTargetKey", form);
+  const executionDirectory = Form.useWatch("executionDirectory", form) || repositoryPath;
   const automationPause = useAutomationPause();
   const repositoryPaused = automationPause.repositoryPaths.includes(repositoryPath.trim());
 
@@ -192,9 +205,12 @@ export function RepositoryScheduledTasksModal({
     setEditing(draft);
     form.setFieldsValue({
       title: "",
+      executionDirectory: repositoryPath,
       cronExpression: draft.cronExpression,
       executionKind: "claude",
       dispatchTargetKey: SCHEDULED_TASK_DISPATCH_NEW_SESSION,
+      executionEngine: undefined,
+      model: "",
       enabled: true,
       scriptSource: "inline",
       scriptFilePath: "",
@@ -207,9 +223,12 @@ export function RepositoryScheduledTasksModal({
     setEditing(row);
     form.setFieldsValue({
       title: row.title,
+      executionDirectory: repositoryPath,
       cronExpression: row.cronExpression,
       executionKind: resolveScheduledTaskExecutionKind(row),
       dispatchTargetKey: scheduledTaskDispatchTargetKey(row),
+      executionEngine: row.executionEngine,
+      model: row.model ?? "",
       enabled: row.enabled,
       scriptSource: resolveScheduledTaskScriptSource(row),
       scriptFilePath: normalizeScheduledTaskScriptFilePath(row.scriptFilePath) ?? "",
@@ -218,22 +237,31 @@ export function RepositoryScheduledTasksModal({
     setDrawerOpen(true);
   };
 
+  useEffect(() => {
+    if (!open || !editorOnly) return;
+    if (initialTask) openEdit(initialTask);
+    else openCreate();
+    // Only initialize on opening or switching the selected task, not on form edits.
+  }, [open, editorOnly, initialTask, repositoryPath]);
+
   const handleDismiss = useCallback(() => {
     onClose();
     notifyScheduledTasksChanged();
   }, [onClose]);
 
-  const persistAll = async (next: RepositoryScheduledClaudeTask[]) => {
-    await writeRepositoryScheduledClaudeTasks(repositoryPath.trim(), next);
+  const persistAll = async (next: RepositoryScheduledClaudeTask[], path = repositoryPath.trim()) => {
+    await writeRepositoryScheduledClaudeTasks(path, next);
     setTasks(next);
     notifyScheduledTasksChanged();
   };
 
   const handleSaveForm = async () => {
-    const path = repositoryPath.trim();
-    if (!path || !editing) return;
+    if (!editing || saving || loading) return;
     try {
       const v = await form.validateFields();
+      const path = (editorOnly && !initialTask ? v.executionDirectory : repositoryPath)?.trim();
+      if (!path) { message.error("请选择执行目录"); return; }
+      setSaving(true);
       const cron = v.cronExpression.trim();
       try {
         CronExpressionParser.parse(cron, { currentDate: new Date() });
@@ -249,7 +277,7 @@ export function RepositoryScheduledTasksModal({
       let workflowId: string | null = null;
       if (executionKind === "claude") {
         if (!md) {
-          message.error("请填写 Claude 执行内容");
+          message.error("请填写执行内容");
           return;
         }
         const dispatchParsed = parseScheduledTaskDispatchTargetKey(v.dispatchTargetKey);
@@ -273,7 +301,8 @@ export function RepositoryScheduledTasksModal({
           return;
         }
       }
-      const isNew = !tasks.some((t) => t.id === editing.id);
+      const currentTasks = await readRepositoryScheduledClaudeTasks(path);
+      const isNew = editorOnly ? !initialTask : !currentTasks.some((t) => t.id === editing.id);
       const slot = initialLastScheduledSlotForCron(cron, now);
       if (isNew) {
         const nextRow: RepositoryScheduledClaudeTask = {
@@ -281,6 +310,8 @@ export function RepositoryScheduledTasksModal({
           title: v.title.trim() || "未命名任务",
           cronExpression: cron,
           executionKind,
+          executionEngine: v.executionEngine,
+          model: v.model?.trim() || undefined,
           contentMarkdown,
           scriptFilePath: executionKind === "script" ? scriptFilePath : null,
           employeeId: null,
@@ -291,17 +322,19 @@ export function RepositoryScheduledTasksModal({
           updatedAt: now,
           lastScheduledSlotAt: slot ?? editing.lastScheduledSlotAt,
         };
-        const next = [...tasks, nextRow];
-        await persistAll(next);
+        const next = [...currentTasks, nextRow];
+        await persistAll(next, path);
       } else {
-        const prev = tasks.find((t) => t.id === editing.id);
-        if (!prev) return;
+        const prev = currentTasks.find((t) => t.id === editing.id);
+        if (!prev) { message.error("任务已不存在，请刷新列表"); return; }
         const resetSlot = v.enabled && (!prev.enabled || prev.cronExpression.trim() !== cron);
         const merged: RepositoryScheduledClaudeTask = {
           ...prev,
           title: v.title.trim() || "未命名任务",
           cronExpression: cron,
           executionKind,
+          executionEngine: v.executionEngine,
+          model: v.model?.trim() || undefined,
           contentMarkdown,
           scriptFilePath: executionKind === "script" ? scriptFilePath : null,
           employeeId: null,
@@ -311,13 +344,18 @@ export function RepositoryScheduledTasksModal({
           updatedAt: now,
           lastScheduledSlotAt: resetSlot ? slot ?? prev.lastScheduledSlotAt : prev.lastScheduledSlotAt,
         };
-        const next = tasks.map((t) => (t.id === merged.id ? merged : t));
-        await persistAll(next);
+        const next = currentTasks.map((t) => (t.id === merged.id ? merged : t));
+        await persistAll(next, path);
       }
       setDrawerOpen(false);
       setEditing(null);
-    } catch {
-      /* validateFields */
+      if (editorOnly) onClose();
+    } catch (error) {
+      if (!(error && typeof error === "object" && "errorFields" in error)) {
+        message.error(error instanceof Error ? error.message : "保存定时任务失败");
+      }
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -425,7 +463,7 @@ export function RepositoryScheduledTasksModal({
       render: (_, row) => {
         if (!row.lastExecutedAt) return <span className="app-scheduled-tasks-modal__mono-muted">—</span>;
         const kind = resolveScheduledTaskLastKind(row);
-        const kindLabel = formatScheduledTaskLastKindLabel(kind);
+        const kindLabel = formatScheduledTaskResultLabel(row);
         const messageText = row.lastExecuteMessage?.trim() ?? "";
         const type = kind === "failed" ? "danger" : kind === "retrying" ? "warning" : "secondary";
         const stamp = new Date(row.lastExecutedAt).toLocaleString("zh-CN", {
@@ -553,7 +591,7 @@ export function RepositoryScheduledTasksModal({
 
   return (
     <>
-      {presentation === "modal" ? (
+      {editorOnly ? null : presentation === "modal" ? (
         <Modal
           open={open}
           onCancel={handleDismiss}
@@ -574,28 +612,40 @@ export function RepositoryScheduledTasksModal({
       )}
 
       <Drawer
-        title={tasks.some((t) => t.id === editing?.id) ? "编辑定时任务" : "新建定时任务"}
+        title={(editorOnly ? initialTask != null : tasks.some((t) => t.id === editing?.id)) ? "编辑定时任务" : "新建定时任务"}
         placement="right"
         size={Math.min(600, typeof window !== "undefined" ? window.innerWidth - 24 : 600)}
         open={drawerOpen}
         onClose={() => {
           setDrawerOpen(false);
           setEditing(null);
+          if (editorOnly) onClose();
         }}
         destroyOnHidden={false}
         className="app-scheduled-tasks-drawer"
         extra={(
           <Space>
-            <Button size="small" onClick={() => setDrawerOpen(false)}>
+            <Button size="small" disabled={saving} onClick={() => { setDrawerOpen(false); if (editorOnly) onClose(); }}>
               取消
             </Button>
-            <Button type="primary" size="small" onClick={() => void handleSaveForm()}>
+            <Button type="primary" size="small" loading={saving} disabled={loading} onClick={() => void handleSaveForm()}>
               保存
             </Button>
           </Space>
         )}
       >
         <Form form={form} layout="vertical" size="small" requiredMark={false} className="app-scheduled-tasks-drawer__form">
+          {editorOnly ? (
+            <Form.Item name="executionDirectory" label="执行目录" rules={[{ required: true, message: "请选择执行目录" }]}>
+              <Select
+                disabled={initialTask != null}
+                showSearch
+                onChange={() => form.setFieldValue("scriptFilePath", "")}
+                optionFilterProp="label"
+                options={executionDirectories.length ? executionDirectories.map(directory => ({ value: directory.path, label: `${directory.name} · ${directory.path}` })) : [{ value: repositoryPath, label: repositoryPath }]}
+              />
+            </Form.Item>
+          ) : null}
           <section className="app-scheduled-tasks-drawer__section">
             <header className="app-scheduled-tasks-drawer__section-head">
               <span className="app-scheduled-tasks-drawer__section-title">基础</span>
@@ -648,7 +698,6 @@ export function RepositoryScheduledTasksModal({
                 name="cronExpression"
                 label="执行周期"
                 rules={[{ required: true, message: "请配置执行周期" }]}
-                extra={<span className="app-scheduled-tasks-drawer__hint">与 cron-parser 一致（分 / 时 / 日 / 月 / 周）</span>}
               >
                 <ScheduledTaskCronField key={editing?.id ?? "new"} />
               </Form.Item>
@@ -669,7 +718,6 @@ export function RepositoryScheduledTasksModal({
                   name="dispatchTargetKey"
                   label="执行目标"
                   rules={[{ required: true, message: "请选择执行目标" }]}
-                  extra={<span className="app-scheduled-tasks-drawer__hint">默认新建会话；也可派发到团队工作流</span>}
                 >
                   <Select
                     showSearch
@@ -678,6 +726,10 @@ export function RepositoryScheduledTasksModal({
                     options={scheduledTaskDispatchSelectOptions}
                   />
                 </Form.Item>
+              ) : null}
+
+              {watchedExecutionKind === "claude" && parseScheduledTaskDispatchTargetKey(watchedDispatchTargetKey ?? "").type !== "team" ? (
+                <ScheduledTaskRuntimeFields form={form} repositoryPath={executionDirectory} />
               ) : null}
 
               {watchedExecutionKind === "script" ? (
@@ -705,7 +757,7 @@ export function RepositoryScheduledTasksModal({
                       rules={[{ required: true, message: "请选择执行文件" }]}
                       extra={<span className="app-scheduled-tasks-drawer__hint">从仓库目录树选择文件，触发时用 zsh 执行</span>}
                     >
-                      <ScheduledTaskScriptFileSelect repositoryPath={repositoryPath} />
+                      <ScheduledTaskScriptFileSelect repositoryPath={executionDirectory} />
                     </Form.Item>
                   ) : (
                     <Form.Item
@@ -716,7 +768,7 @@ export function RepositoryScheduledTasksModal({
                       extra={<span className="app-scheduled-tasks-drawer__hint">在仓库根目录通过 zsh -c 执行</span>}
                     >
                       <Input.TextArea
-                        rows={14}
+                        rows={6}
                         className="app-scheduled-tasks-drawer__script"
                         placeholder={"#!/usr/bin/env bash\nnpm run build"}
                       />
@@ -727,7 +779,7 @@ export function RepositoryScheduledTasksModal({
                 <div className="app-scheduled-tasks-drawer__field app-scheduled-tasks-drawer__field--last">
                   <span className="app-scheduled-tasks-drawer__label">执行内容</span>
                   <Form.Item name="contentMarkdown" noStyle rules={[{ required: true, message: "请填写执行内容" }]}>
-                    <RichTextFormBridge form={form} fieldName="contentMarkdown" instanceKey={editing?.id ?? "new"} />
+                    <RichTextFormBridge instanceKey={editing?.id ?? "new"} />
                   </Form.Item>
                 </div>
               ) : null}
@@ -766,6 +818,7 @@ function ScheduledTaskExecutionKindCards({
             key={item.value}
             type="button"
             role="radio"
+            title={item.description}
             aria-checked={active}
             className={`app-scheduled-tasks-drawer__kind-card${active ? " is-selected" : ""}`}
             onClick={() => {
@@ -783,29 +836,19 @@ function ScheduledTaskExecutionKindCards({
 }
 
 interface RichTextFormBridgeProps {
-  form: FormInstance<{
-    title: string;
-    cronExpression: string;
-    executionKind: ScheduledTaskExecutionKind;
-    dispatchTargetKey: string;
-    enabled: boolean;
-    scriptSource: ScheduledTaskScriptSource;
-    scriptFilePath: string;
-    contentMarkdown: string;
-  }>;
-  fieldName: "contentMarkdown";
+  value?: string;
+  onChange?: (markdown: string) => void;
   instanceKey: string;
 }
 
-function RichTextFormBridge({ form, fieldName, instanceKey }: RichTextFormBridgeProps) {
-  const value = Form.useWatch(fieldName, form) ?? "";
+function RichTextFormBridge({ value = "", onChange, instanceKey }: RichTextFormBridgeProps) {
   return (
     <div className="app-scheduled-tasks-drawer__editor">
       <PromptRichTextField
         instanceKey={`scheduled-task-${instanceKey}`}
         label=""
         value={value}
-        onChange={(md) => form.setFieldValue(fieldName, md)}
+        onChange={(md) => onChange?.(md)}
       />
     </div>
   );

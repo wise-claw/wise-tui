@@ -28,7 +28,8 @@ describe("AgentRegistrySection", () => {
     const { AgentRegistrySection } = await import("./AgentRegistrySection");
     const html = renderToStaticMarkup(<AgentRegistrySection />);
 
-    expect(html).toContain("新增预留入口");
+    expect(html).not.toContain("新增预留入口");
+    expect(html).not.toContain("新增入口");
     expect(html).toContain("重新探测");
     expect(html).toContain("可派发");
     expect(html).toContain("远程 Agent 需要接入执行协议");

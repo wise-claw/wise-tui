@@ -9,7 +9,7 @@ export const SCHEDULED_TASK_EXECUTION_KIND_OPTIONS: {
 }[] = [
   {
     value: "claude",
-    label: "Claude 提示词",
+    label: "AI 提示词",
     description: "每次触发新建独立会话，或派发到所选团队工作流",
   },
   {
@@ -32,5 +32,5 @@ export function formatScheduledTaskExecutionKindLabel(
   task: Pick<RepositoryScheduledClaudeTask, "executionKind">,
 ): string {
   const kind = resolveScheduledTaskExecutionKind(task);
-  return SCHEDULED_TASK_EXECUTION_KIND_OPTIONS.find((item) => item.value === kind)?.label ?? "Claude 提示词";
+  return SCHEDULED_TASK_EXECUTION_KIND_OPTIONS.find((item) => item.value === kind)?.label ?? "AI 提示词";
 }

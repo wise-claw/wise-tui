@@ -15,7 +15,6 @@ import {
   SESSION_DISPLAY_LANGUAGE_LABELS,
   type SessionDisplayLanguage,
 } from "../../constants/sessionDisplayLanguage";
-import { WORKSPACE_SIDEBAR_ROW_PREVIEW_LIMIT_OPTIONS } from "../../constants/workspaceSidebarLayout";
 import { LEFT_SIDEBAR_HUB_QUICK_ENTRY_LABELS } from "../../constants/leftSidebarHubQuickEntries";
 import type { LeftSidebarHubQuickEntryId } from "../../constants/leftSidebarHubQuickEntries";
 import {
@@ -31,7 +30,6 @@ import { useLeftSidebarHubQuickEntriesSetting } from "./useLeftSidebarHubQuickEn
 import { useMonitorPanelSetting } from "./useMonitorPanelSetting";
 import { useLeftSidebarWorkspaceListSetting } from "./useLeftSidebarWorkspaceListSetting";
 import { useLeftSidebarRequirementsPanelSetting } from "./useLeftSidebarRequirementsPanelSetting";
-import { useWorkspaceSidebarRowPreviewLimitSetting } from "./useWorkspaceSidebarRowPreviewLimitSetting";
 import { useExecutionEnvironmentDispatchHistoryDaysSetting } from "./useExecutionEnvironmentDispatchHistoryDaysSetting";
 import { EXECUTION_ENVIRONMENT_DISPATCH_HISTORY_DAY_OPTIONS } from "../../constants/executionEnvironmentDispatch";
 import { useTopbarChromeDefaultSetting } from "./useTopbarChromeDefaultSetting";
@@ -94,7 +92,6 @@ export function DefaultConfigPanel() {
   const monitorPanel = useMonitorPanelSetting();
   const leftSidebarWorkspaceList = useLeftSidebarWorkspaceListSetting();
   const leftSidebarRequirementsPanel = useLeftSidebarRequirementsPanelSetting();
-  const workspaceSidebarRowPreview = useWorkspaceSidebarRowPreviewLimitSetting();
   const repoPanelPlacement = useRepoPanelPlacementSetting();
   const execEnvDispatchHistory = useExecutionEnvironmentDispatchHistoryDaysSetting();
   const atMentionDefault = useAtMentionDefaultSetting();
@@ -134,7 +131,7 @@ export function DefaultConfigPanel() {
     }));
     const terminals = terminalEmployees.map((employee) => ({
       value: encodeAtMentionDefaultSelectValue({ kind: "terminal", employeeName: employee.name }),
-      label: `席位 · ${employee.name}`,
+      label: `终端 · ${employee.name}`,
     }));
     return [...engines, ...terminals];
   }, [terminalEmployees]);
@@ -154,7 +151,7 @@ export function DefaultConfigPanel() {
       rows.push({
         target: { kind: "terminal", employeeName: employee.name },
         label: employee.name,
-        group: "席位",
+        group: "终端",
       });
     }
     return rows;
@@ -442,7 +439,7 @@ export function DefaultConfigPanel() {
           />
           <DefaultConfigRow
             title="执行环境"
-            detail="新建会话默认；仓库 / 席位单独设置过的执行引擎不变"
+            detail="新建会话默认；仓库 / 终端单独设置过的执行引擎不变"
             control={
               <Select
                 size="small"
@@ -874,27 +871,6 @@ export function DefaultConfigPanel() {
           />
 
           <DefaultConfigRow
-            title="会话预览"
-            detail="工作区展开后默认展示的会话与运行行数；超出可点 More"
-            control={
-              <Select
-                size="small"
-                className="app-default-config-session-preview-select"
-                aria-label="工作区会话默认展示数量"
-                disabled={workspaceSidebarRowPreview.loading || workspaceSidebarRowPreview.saving}
-                value={workspaceSidebarRowPreview.previewLimit}
-                options={WORKSPACE_SIDEBAR_ROW_PREVIEW_LIMIT_OPTIONS.map((rows) => ({
-                  value: rows,
-                  label: `${rows} 条`,
-                }))}
-                onChange={(value) => {
-                  void workspaceSidebarRowPreview.savePreviewLimit(value);
-                }}
-              />
-            }
-          />
-
-          <DefaultConfigRow
             title="派发历史"
             detail="左栏派发任务默认查询天数；列表头可临时切换"
             control={
@@ -916,7 +892,7 @@ export function DefaultConfigPanel() {
 
           <DefaultConfigRow
             title="运行面板"
-            detail="席位、派发与工作流；关闭后不再显示"
+            detail="终端、派发与工作流；关闭后不再显示"
             control={
               <div className="app-default-config-row__control--monitor">
                 <div className="app-default-config-monitor-panel__field">

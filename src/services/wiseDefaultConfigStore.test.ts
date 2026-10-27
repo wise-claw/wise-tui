@@ -33,6 +33,7 @@ import {
   WISE_COMPOSER_FOOTER_CHROME_DEFAULT_CHANGED,
   WISE_WORKSPACE_INSPECTOR_PANELS_CHANGED,
   WISE_WORKSPACE_SIDEBAR_ROW_PREVIEW_LIMIT_CHANGED,
+  WISE_WORKSPACE_REPOSITORY_NUMBERS_CHANGED,
   WISE_TERMINAL_THEME_MODE_CHANGED,
   WISE_MARKDOWN_DEFAULT_OPEN_MODE_CHANGED,
   WISE_SESSION_AUX_REUSE_IN_CENTER_TABS_CHANGED,
@@ -631,6 +632,21 @@ describe("wiseDefaultConfigStore", () => {
     });
     await saveWiseDefaultConfig({ showWorkspaceTodosPanel: false });
     expect(seen.at(-1)?.showWorkspaceTodosPanel).toBe(false);
+  });
+
+  test("repository numbers default to visible and persist the user's choice", async () => {
+    let persisted = JSON.stringify({ version: 1, connectionKind: "streaming" });
+    getAppSetting.mockImplementation(async key => key === WISE_DEFAULT_CONFIG_KEY ? persisted : key === WISE_DEFAULT_CONFIG_ONESHOT_TO_STREAMING_MIGRATION_KEY ? "1" : null);
+    setAppSetting.mockImplementation(async (key, raw) => { if (key === WISE_DEFAULT_CONFIG_KEY) persisted = raw; });
+    expect((await loadWiseDefaultConfig()).showRepositoryNumbersInWorkspaceList).toBe(true);
+    const changes: boolean[] = [];
+    window.addEventListener(WISE_WORKSPACE_REPOSITORY_NUMBERS_CHANGED, event => changes.push((event as CustomEvent<boolean>).detail));
+    await saveWiseDefaultConfig({ showRepositoryNumbersInWorkspaceList: false });
+    expect((await loadWiseDefaultConfig()).showRepositoryNumbersInWorkspaceList).toBe(false);
+    expect(changes).toEqual([false]);
+    await saveWiseDefaultConfig({ showRepositoryNumbersInWorkspaceList: true });
+    expect((await loadWiseDefaultConfig()).showRepositoryNumbersInWorkspaceList).toBe(true);
+    expect(changes).toEqual([false, true]);
   });
 
   test("load backfills missing workspace sidebar row preview limit with product default", async () => {

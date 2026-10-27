@@ -191,6 +191,11 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     if (mappedTab && mappedTab !== tabSessionId) {
       notificationHub.invalidateControlRequestsForSession(mappedTab, "已发起新一轮对话");
     }
+    // 配置解析和监听注册相互独立；提前处理拒绝，避免监听失败时产生未处理的 rejection。
+    const extrasPromise = resolveSpawnExtrasForClaudePrompt(tabSessionId, prompt).then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
     let detach: (() => void) | null = null;
     const inv = crypto.randomUUID();
     if (rt) {
@@ -223,11 +228,13 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     const invocationKey = detach ? inv : undefined;
     const sk = invokeConc?.concurrencyScopeKey;
     const lim = invokeConc?.concurrencyLimit;
-    const cliExtras = await resolveSpawnExtrasForClaudePrompt(tabSessionId, prompt).catch((error) => {
+    const extrasResult = await extrasPromise;
+    if (!extrasResult.ok) {
       detach?.();
       claudeInvocationInflightRef.current.delete(inv);
-      throw error;
-    });
+      throw extrasResult.error;
+    }
+    const cliExtras = extrasResult.value;
     const spawnSession = sessionsRef.current.find((s) => s.id === tabSessionId) ?? null;
     const proxyBypassResolver = claudeSessionsOptionsRef.current?.resolveClaudeProxyBypassRef?.current;
     const anthropicProxyBypass =
@@ -892,6 +899,10 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       tabSessionId,
     );
 
+    const extrasPromise = resolveSpawnExtrasForClaudePrompt(tabSessionId, prompt).then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
     let detach: (() => void) | null = null;
     const inv = crypto.randomUUID();
     if (rt) {
@@ -924,11 +935,13 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
 
     const sk = invokeConc?.concurrencyScopeKey;
     const lim = invokeConc?.concurrencyLimit;
-    const cliExtras = await resolveSpawnExtrasForClaudePrompt(tabSessionId, prompt).catch((error) => {
+    const extrasResult = await extrasPromise;
+    if (!extrasResult.ok) {
       detach?.();
       claudeInvocationInflightRef.current.delete(inv);
-      throw error;
-    });
+      throw extrasResult.error;
+    }
+    const cliExtras = extrasResult.value;
 
     try {
       await reclaimStreamingProcessesBeforeSpawn();

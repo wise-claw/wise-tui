@@ -1780,7 +1780,10 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       }
 
       if (!isCurrentTurn()) return;
-      const metrics = await resolveSessionContextMetricsForSend(session, loadClaudeSessionJsonl);
+      // 手动压缩不会触发自动压缩或溢出重试，无需在启动前读取磁盘历史。
+      const metrics = isCompactSlashPrompt(prompt)
+        ? getSessionContextMetrics(session)
+        : await resolveSessionContextMetricsForSend(session, loadClaudeSessionJsonl);
       if (!isCurrentTurn()) return;
       const refreshedBgState = backgroundCompactStateRef.current.get(tabSessionId);
       const pre = planAutoCompactBeforeSend(

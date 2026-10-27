@@ -447,6 +447,50 @@ export function DingTalkEnterpriseBotPopoverBody({
     },
   ];
 
+  const testSendFields = (
+    <>
+      <Divider plain style={{ margin: "12px 0 10px", fontSize: 12 }}>
+        测试发回钉钉（人与机器人单聊）
+      </Divider>
+
+      <Typography.Text strong className="app-dingtalk-ebot-popover__section-title">
+        接收人 userid
+      </Typography.Text>
+
+      <div className="app-dingtalk-ebot-popover__field">
+        <div className="app-dingtalk-ebot-popover__label-row">
+          <span className="app-dingtalk-ebot-popover__label">接收人 userid</span>
+          <Typography.Link className="app-dingtalk-ebot-popover__label-link" onClick={() => void openExternalUrl(DOC_QUERY_USER)}>
+            文档：查询用户
+          </Typography.Link>
+        </div>
+        <Input
+          size="small"
+          value={testUserId}
+          onChange={(e) => setTestUserId(e.target.value)}
+          placeholder="通讯录中的 userid（勿填手机号 / unionId）"
+        />
+        {compact ? null : (
+          <FieldGuide>
+            若报错 <Typography.Text code>staffId.notExisted</Typography.Text>
+            ：请核对 userid 是否属于<strong>当前应用所在企业</strong>，且勿与 unionId 混淆。对方需先在钉钉内向本机器人发过消息以建立单聊。
+          </FieldGuide>
+        )}
+      </div>
+      <div className="app-dingtalk-ebot-popover__field">
+        <div className="app-dingtalk-ebot-popover__label">标题</div>
+        <Input size="small" value={testTitle} onChange={(e) => setTestTitle(e.target.value)} />
+      </div>
+      <div className="app-dingtalk-ebot-popover__field">
+        <div className="app-dingtalk-ebot-popover__label">Markdown 正文</div>
+        <Input.TextArea size="small" rows={4} value={testText} onChange={(e) => setTestText(e.target.value)} />
+      </div>
+      <Button size="small" type="primary" ghost loading={loading} block onClick={() => void handleSendTest()}>
+        发送测试消息
+      </Button>
+    </>
+  );
+
   if (compact && initialSection !== "config") {
     return (
       <div className={rootClassName}>
@@ -548,45 +592,14 @@ export function DingTalkEnterpriseBotPopoverBody({
         </Button>
       </Space>
 
-      <Divider plain style={{ margin: "12px 0 10px", fontSize: 12 }}>
-        测试发回钉钉（人与机器人单聊）
-      </Divider>
-
-      <Typography.Text strong className="app-dingtalk-ebot-popover__section-title">
-        接收人 userid
-      </Typography.Text>
-
-      <div className="app-dingtalk-ebot-popover__field">
-        <div className="app-dingtalk-ebot-popover__label-row">
-          <span className="app-dingtalk-ebot-popover__label">接收人 userid</span>
-          <Typography.Link className="app-dingtalk-ebot-popover__label-link" onClick={() => void openExternalUrl(DOC_QUERY_USER)}>
-            文档：查询用户
-          </Typography.Link>
-        </div>
-        <Input
+      {compact ? (
+        <Collapse
           size="small"
-          value={testUserId}
-          onChange={(e) => setTestUserId(e.target.value)}
-          placeholder="通讯录中的 userid（勿填手机号 / unionId）"
+          ghost
+          className="app-dingtalk-ebot-popover__send-test"
+          items={[{ key: "send", label: "发送测试消息", children: testSendFields }]}
         />
-        {compact ? null : (
-          <FieldGuide>
-            若报错 <Typography.Text code>staffId.notExisted</Typography.Text>
-            ：请核对 userid 是否属于<strong>当前应用所在企业</strong>，且勿与 unionId 混淆。对方需先在钉钉内向本机器人发过消息以建立单聊。
-          </FieldGuide>
-        )}
-      </div>
-      <div className="app-dingtalk-ebot-popover__field">
-        <div className="app-dingtalk-ebot-popover__label">标题</div>
-        <Input size="small" value={testTitle} onChange={(e) => setTestTitle(e.target.value)} />
-      </div>
-      <div className="app-dingtalk-ebot-popover__field">
-        <div className="app-dingtalk-ebot-popover__label">Markdown 正文</div>
-        <Input.TextArea size="small" rows={4} value={testText} onChange={(e) => setTestText(e.target.value)} />
-      </div>
-      <Button size="small" type="primary" ghost loading={loading} block onClick={() => void handleSendTest()}>
-        发送测试消息
-      </Button>
+      ) : testSendFields}
       {compact ? null : (
         <>
           <Divider plain style={{ margin: "12px 0 4px", fontSize: 12 }}>

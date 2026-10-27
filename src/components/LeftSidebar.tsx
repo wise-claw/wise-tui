@@ -1,3 +1,6 @@
+import { useRepositoryNumberShortcuts } from "../hooks/useRepositoryNumberShortcuts";
+import { collectFlatWorkspaceRepositories } from "../utils/repositoryWorkspaceTree";
+import { filterVisibleWorkspaceRepositories } from "../utils/workspaceHiddenRepositories";
 import { WISE_REPOSITORY_CARD_ACTION, type RepositoryCardActionDetail } from "../constants/repositoryCardEvents";
 import { App as AntdApp, Layout } from "antd";
 import {
@@ -1026,6 +1029,15 @@ export function LeftSidebar({
     },
     [onRepositorySelect, repositories],
   );
+
+  const numberedRepositories = useMemo(
+    () => filterVisibleWorkspaceRepositories(
+      collectFlatWorkspaceRepositories(repositories, floatingRepositories, workspaceRepositoryOrder),
+      hiddenWorkspaceRepositoryIds,
+    ),
+    [repositories, floatingRepositories, workspaceRepositoryOrder, hiddenWorkspaceRepositoryIds],
+  );
+  useRepositoryNumberShortcuts(numberedRepositories, handleRepositorySelectAndSyncRepoPanel, !parked);
 
   const handleSessionSelectAndSyncRepoPanel = useCallback(
     (sessionId: string) => {

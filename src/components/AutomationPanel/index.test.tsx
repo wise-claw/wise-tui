@@ -3,6 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AutomationPanel } from "./index";
 
 mock.module("../../services/repositoryScheduledClaudeTasksStore", () => ({
+  initialLastScheduledSlotForCron: () => 0,
+  patchRepositoryScheduledClaudeTask: mock(async () => []),
+  writeRepositoryScheduledClaudeTasks: mock(async () => undefined),
   readRepositoryScheduledClaudeTasks: mock(async () => [
     {
       id: "task-1",
@@ -78,12 +81,13 @@ describe("AutomationPanel", () => {
       />,
     );
 
-    expect(html).toContain("管理定时任务");
+    expect(html).toContain("新建任务");
     expect(html).toContain("全局暂停");
-    expect(html).toContain("app-automation-console__repos");
-    expect(html).toContain("/repo/wise");
-    expect(html).toContain("计划任务弹窗:/repo/wise");
-    expect(html).toContain("多仓库协作调度");
+    expect(html).not.toContain("app-automation-console__repos");
+    expect(html).not.toContain("选择仓库");
+    expect(html).not.toContain("计划任务弹窗:/repo/wise");
+    expect(html).toContain("还没有定时任务");
+    expect(html).toContain("协作调度与运行控制");
     expect(html).toContain("暂停领取");
   });
 

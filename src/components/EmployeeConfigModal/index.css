@@ -27,67 +27,61 @@
   min-width: 0;
 }
 
-.app-employee-config-legacy-note {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: center;
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 6px;
-  background: var(--ant-color-bg-container);
-  box-shadow: none;
-}
-
-.app-employee-config-legacy-note__title {
-  display: block;
-  color: var(--ant-color-text);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0;
-  line-height: 1.3;
-}
-
-.app-employee-config-legacy-note__desc {
-  display: block;
-  max-width: 620px;
-  margin: 2px 0 0 !important;
-  color: var(--ant-color-text-secondary);
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.app-employee-config-legacy-note__meter {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  min-width: 84px;
-  min-height: 0;
-  padding-left: 10px;
-  border-left: 1px solid var(--ant-color-border-secondary);
-  text-align: right;
-}
-
-.app-employee-config-legacy-note__meter strong {
-  color: var(--ant-color-text);
-  font-size: 16px;
-  line-height: 1.15;
-}
-
-.app-employee-config-legacy-note__meter span {
-  margin-top: 2px;
-  color: var(--ant-color-text-tertiary);
-  font-size: 11px;
-  line-height: 1.2;
-  white-space: nowrap;
+.author-panel-page.author-panel-page--terminals {
+  max-width: 1120px;
 }
 
 .app-employee-config-toolbar {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0 12px;
+}
+
+.app-employee-config-count {
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+}
+
+.app-employee-config-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 260px;
+  padding: 32px 20px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 8px;
+  background: var(--ant-color-bg-container);
+  text-align: center;
+}
+
+.app-employee-config-empty__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  background: var(--ant-color-fill-quaternary);
+  color: var(--ant-color-text-secondary);
+  font-size: 22px;
+}
+
+.app-employee-config-empty strong {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ant-color-text);
+}
+
+.app-employee-config-empty p {
+  margin: 8px 0 20px;
+  max-width: 320px;
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+  line-height: 1.7;
 }
 
 .app-employee-config-toolbar .ant-btn-sm {
@@ -488,18 +482,16 @@
 }
 
 .app-employee-avatar {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--ant-color-text-light-solid, #fff);
-  text-transform: uppercase;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   flex: 0 0 auto;
+  background: var(--ant-color-fill-quaternary);
+  color: var(--ant-color-text-secondary);
+  font-size: 14px;
 }
 
 .app-employee-avatar--gap {
@@ -575,73 +567,25 @@
   white-space: nowrap;
 }
 
-/* 编排状态 custom tags with pulsing indicators */
 .app-orchestration-tag {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   font-size: 11px;
-  font-weight: 500;
-  padding: 1px 5px;
-  border-radius: 4px;
-  line-height: 1.25;
-  border: 1px solid transparent;
+  color: var(--ant-color-text-secondary);
   white-space: nowrap;
 }
 
-.app-orchestration-tag--active {
-  background: rgba(16, 185, 129, 0.08);
-  color: rgb(16, 185, 129);
-  border-color: rgba(16, 185, 129, 0.2);
-}
-
-.app-orchestration-tag--active::before {
+.app-orchestration-tag::before {
   content: '';
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: rgb(16, 185, 129);
-  box-shadow: 0 0 4px rgb(16, 185, 129);
-  animation: appPulse 1.6s infinite ease-in-out;
-}
-
-.app-orchestration-tag--pending {
-  background: var(--ant-color-fill-alter);
-  color: var(--ant-color-text-quaternary);
-  border-color: var(--ant-color-border-secondary);
-}
-
-.app-orchestration-tag--pending::before {
-  content: '';
-  display: inline-block;
   width: 5px;
   height: 5px;
   border-radius: 50%;
   background: var(--ant-color-text-quaternary);
 }
 
-@keyframes appPulse {
-  0% {
-    transform: scale(0.9);
-    opacity: 0.6;
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.6);
-  }
-  50% {
-    transform: scale(1.15);
-    opacity: 1;
-    box-shadow: 0 0 0 4px rgba(16, 185, 129, 0);
-  }
-  100% {
-    transform: scale(0.9);
-    opacity: 0.6;
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
-  }
-}
-
-/* 启用 Switch */
-.app-employee-status-switch.ant-switch-checked {
-  background-color: rgb(16, 185, 129) !important;
+.app-orchestration-tag--active::before {
+  background: var(--ant-color-success);
 }
 
 /* 操作单元格 */
@@ -701,29 +645,8 @@
   font-size: 11px;
 }
 
-/* 新增角色按钮 Flat tactile style */
 .app-employee-add-btn.ant-btn {
-  background-color: var(--ant-color-primary) !important;
-  color: #ffffff !important;
-  border: none !important;
-  height: 26px !important;
-  font-size: 11px !important;
-  font-weight: 500 !important;
-  padding: 0 10px !important;
-  border-radius: 4px !important;
-  box-shadow: 0 1px 2px rgba(99, 102, 241, 0.1) !important;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
-}
-
-.app-employee-add-btn.ant-btn:hover {
-  transform: translateY(-0.5px);
-  box-shadow: 0 3px 6px rgba(99, 102, 241, 0.2) !important;
-  opacity: 0.95;
-}
-
-.app-employee-add-btn.ant-btn:active {
-  transform: translateY(0);
-  box-shadow: 0 1px 2px rgba(99, 102, 241, 0.1) !important;
+  font-size: 12px;
 }
 
 .app-employee-config-footnote {
@@ -731,21 +654,13 @@
   font-size: 11px;
   line-height: 1.45;
   color: var(--ant-color-text-quaternary);
-  margin-top: 4px;
+  margin: 12px 0 0;
 }
 
+.app-employee-config-footnote summary { cursor: pointer; }
+.app-employee-config-footnote p { margin: 6px 0 0; max-width: 720px; }
+
 @media (max-width: 960px) {
-  .app-employee-config-legacy-note {
-    grid-template-columns: 1fr;
-  }
-
-  .app-employee-config-legacy-note__meter {
-    padding: 6px 0 0;
-    border-top: 1px solid var(--ant-color-border-secondary);
-    border-left: 0;
-    text-align: left;
-  }
-
   .app-employee-config-row,
   .app-employee-config-row--project-owner {
     gap: 8px;

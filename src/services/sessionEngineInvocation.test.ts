@@ -171,6 +171,32 @@ describe("sessionEngineInvocation", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it("registers all event listeners concurrently before spawning", async () => {
+    delayListenPrefix = "claude-output";
+    const pending = executeSessionEngineAndWait({
+      executionEngine: "codex", repositoryPath: "/tmp/repo", prompt: "hello", timeoutMs: 1000,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect([...listeners.keys()].some((name) => name.startsWith("claude-error"))).toBe(true);
+    expect([...listeners.keys()].some((name) => name.startsWith("claude-complete"))).toBe(true);
+    expect(invoke).not.toHaveBeenCalled();
+    releaseListen?.();
+    expect((await pending).success).toBe(true);
+    expect(listeners.size).toBe(0);
+  });
+
+  it("releases a listener that registers after a parallel registration fails", async () => {
+    delayListenPrefix = "claude-output";
+    failListenPrefix = "claude-error";
+    await expect(executeSessionEngineAndWait({
+      executionEngine: "codex", repositoryPath: "/tmp/repo", prompt: "hello",
+    })).rejects.toThrow("listen rejected");
+    releaseListen?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(listeners.size).toBe(0);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it("releases all subscriptions when spawn fails", async () => {
     await expect(executeSessionEngineAndWait({
       executionEngine: "codex", repositoryPath: "/tmp/repo", prompt: "failed-spawn",

@@ -140,12 +140,12 @@
 }
 
 .app-scheduled-tasks-drawer .ant-drawer-header {
-  padding: 14px 16px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--ant-color-border-secondary);
 }
 
 .app-scheduled-tasks-drawer .ant-drawer-body {
-  padding: 14px 16px 20px;
+  padding: 10px 12px 14px;
   background:
     radial-gradient(120% 80% at 100% 0%, color-mix(in srgb, var(--ant-color-primary) 8%, transparent), transparent 55%),
     var(--ant-color-bg-layout);
@@ -154,12 +154,12 @@
 .app-scheduled-tasks-drawer__form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
 .app-scheduled-tasks-drawer__section {
   border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--ant-color-bg-container);
   box-shadow: 0 1px 0 color-mix(in srgb, var(--ant-color-text) 4%, transparent);
   overflow: hidden;
@@ -170,7 +170,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 14px 8px;
+  padding: 7px 10px;
   border-bottom: 1px solid var(--ant-color-border-secondary);
   background: color-mix(in srgb, var(--ant-color-fill-quaternary) 70%, transparent);
 }
@@ -188,17 +188,17 @@
 }
 
 .app-scheduled-tasks-drawer__section-body {
-  padding: 12px 14px 4px;
+  padding: 8px 10px 0;
 }
 
 .app-scheduled-tasks-drawer__title-row {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: 10px;
 }
 
 .app-scheduled-tasks-drawer__field {
-  margin-bottom: 14px !important;
+  margin-bottom: 8px !important;
 }
 
 .app-scheduled-tasks-drawer__field--grow {
@@ -209,11 +209,11 @@
 .app-scheduled-tasks-drawer__field--enabled {
   flex: 0 0 auto;
   width: 56px;
-  margin-bottom: 14px !important;
+  margin-bottom: 8px !important;
 }
 
 .app-scheduled-tasks-drawer__field--enabled .ant-form-item-control-input {
-  min-height: 32px;
+  min-height: 24px;
   display: flex;
   align-items: center;
 }
@@ -223,7 +223,7 @@
 }
 
 .app-scheduled-tasks-drawer__field--last {
-  margin-bottom: 10px !important;
+  margin-bottom: 8px !important;
 }
 
 .app-scheduled-tasks-drawer__label {
@@ -231,7 +231,7 @@
   font-size: 12px;
   color: var(--ant-color-text);
   font-weight: 500;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 
 .app-scheduled-tasks-drawer__hint {
@@ -253,9 +253,9 @@
   align-items: flex-start;
   gap: 4px;
   text-align: left;
-  padding: 10px 12px;
-  min-height: 72px;
-  border-radius: 10px;
+  padding: 7px 9px;
+  min-height: 54px;
+  border-radius: 6px;
   border: 1px solid var(--ant-color-border-secondary);
   background: var(--ant-color-bg-container);
   color: var(--ant-color-text);
@@ -302,7 +302,7 @@
 }
 
 .app-scheduled-tasks-drawer__editor {
-  min-height: 240px;
+  min-height: 160px;
   border: 1px solid var(--ant-color-border-secondary);
   border-radius: 10px;
   overflow: hidden;
@@ -312,7 +312,7 @@
 }
 
 .app-scheduled-tasks-drawer__editor .app-prompt-rich-text-field {
-  padding: 10px 12px 12px;
+  padding: 6px 8px 8px;
 }
 
 .app-scheduled-tasks-drawer__editor .app-prompt-rich-text-field__label-row {
@@ -320,7 +320,7 @@
 }
 
 .app-scheduled-tasks-drawer__section--payload .app-scheduled-tasks-drawer__section-body {
-  padding-bottom: 10px;
+  padding-bottom: 4px;
 }
 
 /* react-js-cron：抽屉内紧凑排布 + 与 Ant Design token 对齐的错误态 */
@@ -333,7 +333,7 @@
 }
 
 .app-scheduled-tasks-drawer__cron .react-js-cron-field {
-  margin-bottom: 6px;
+  margin-bottom: 2px;
 }
 
 .app-scheduled-tasks-drawer__cron div.react-js-cron-error div.react-js-cron-custom-select {
@@ -341,17 +341,75 @@
   background: var(--ant-color-error-bg) !important;
 }
 
-@media (max-width: 520px) {
-  .app-scheduled-tasks-drawer__kind-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .app-scheduled-tasks-drawer__title-row {
-    flex-direction: column;
-    gap: 0;
-  }
-
-  .app-scheduled-tasks-drawer__field--enabled {
-    width: auto;
-  }
+/* 抽屉内所有字段统一留白，包括执行目录和环境/模型。 */
+.app-scheduled-tasks-drawer__form .ant-form-item {
+  margin-bottom: 8px;
 }
+.app-scheduled-tasks-drawer__form > .ant-form-item {
+  margin-bottom: 0;
+}
+.app-scheduled-tasks-drawer__form .ant-form-item-label {
+  padding-bottom: 3px !important;
+}
+.app-scheduled-tasks-drawer__form .ant-form-item-extra {
+  min-height: 0;
+  padding-top: 2px;
+}
+.app-scheduled-tasks-drawer__runtime-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.app-scheduled-tasks-drawer__editor .app-prompt-rich-text-field__editor,
+.app-scheduled-tasks-drawer__editor .app-prompt-rich-text-field__editor .app-tiptap-editor {
+  min-height: 150px;
+}
+@media (max-width: 380px) {
+  .app-scheduled-tasks-drawer__runtime-fields { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .app-scheduled-tasks-drawer__kind-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* 轻量表单避免分组留白挤占编辑区域。 */
+.app-scheduled-tasks-drawer .ant-drawer-header { padding: 8px 12px; }
+.app-scheduled-tasks-drawer .ant-drawer-body { padding: 6px 12px 8px; }
+.app-scheduled-tasks-drawer__form { gap: 0; }
+.app-scheduled-tasks-drawer__section {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+.app-scheduled-tasks-drawer__section-head {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.app-scheduled-tasks-drawer__section-body,
+.app-scheduled-tasks-drawer__section--payload .app-scheduled-tasks-drawer__section-body { padding: 0; }
+.app-scheduled-tasks-drawer__form > .ant-form-item,
+.app-scheduled-tasks-drawer__form .ant-form-item,
+.app-scheduled-tasks-drawer__field,
+.app-scheduled-tasks-drawer__field--enabled,
+.app-scheduled-tasks-drawer__field--last { margin-bottom: 6px !important; }
+.app-scheduled-tasks-drawer__form .ant-form-item-label { padding-bottom: 1px !important; }
+.app-scheduled-tasks-drawer__kind-grid { gap: 6px; }
+.app-scheduled-tasks-drawer__kind-card { min-height: 28px; padding: 4px 8px; }
+.app-scheduled-tasks-drawer__kind-card-desc { display: none; }
+.app-scheduled-tasks-drawer__editor { min-height: 0; border-radius: 6px; }
+.app-scheduled-tasks-drawer__editor .app-prompt-rich-text-field { padding: 0; }
+.app-scheduled-tasks-drawer__editor .app-prompt-rich-text-field__editor,
+.app-scheduled-tasks-drawer__editor .app-prompt-rich-text-field__editor .app-tiptap-editor { min-height: 0; border: 0; }
+.app-scheduled-tasks-drawer__editor .app-tiptap-toolbar { flex-wrap: wrap; overflow: visible; gap: 0; padding: 3px 5px; }
+.app-scheduled-tasks-drawer__editor .app-tiptap-toolbar__group { flex-shrink: 0; gap: 0; }
+.app-scheduled-tasks-drawer__editor .app-tiptap-toolbar .ant-btn { min-width: 22px; width: auto; height: 24px; padding-inline: 3px; }
+.app-scheduled-tasks-drawer__editor .app-tiptap-toolbar__divider { margin: 0 2px; }
+.app-scheduled-tasks-drawer__editor .app-tiptap-editor__stage { padding: 0; background: var(--ant-color-bg-container); }
+.app-scheduled-tasks-drawer__editor .app-tiptap-editor__paper { min-height: 90px; padding: 10px 12px; border-radius: 0; box-shadow: none; }
+.app-scheduled-tasks-drawer__editor .app-tiptap-editor .tiptap { min-height: 70px; font-size: 13px; line-height: 1.5; }
+.app-scheduled-tasks-drawer__editor .app-tiptap-toolbar__file-input { display: none !important; }

@@ -92,6 +92,7 @@ const WorkflowConfigModal = lazy(() =>
 );
 
 const PANELS_WITH_OWN_SHELL = new Set<AuthorPane>([
+  "agents",
   "workspaces",
   "extensions",
   "my-extensions",
@@ -166,6 +167,7 @@ export function AuthorPanel({
       case "agents":
         return employeeConfigProps ? (
           <AuthorPanelPageShell
+            className="author-panel-page--terminals"
             icon={activeTab.icon}
             title={activeTab.label}
             subtitle={activeTab.description}
@@ -173,7 +175,7 @@ export function AuthorPanel({
             <EmployeeConfigModal {...employeeConfigProps} open inline />
           </AuthorPanelPageShell>
         ) : (
-          <AuthorUnavailable label="席位" />
+          <AuthorUnavailable label="终端" />
         );
       case "workflows":
         return workflowConfigProps ? (

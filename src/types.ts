@@ -718,6 +718,10 @@ export interface RepositoryScheduledClaudeTask {
    * @default "claude"
    */
   executionKind?: RepositoryScheduledTaskExecutionKind;
+  /** 新建会话的执行环境；缺省沿用仓库默认。 */
+  executionEngine?: SessionExecutionEngine;
+  /** 新建会话的模型；空值沿用该环境默认。 */
+  model?: string;
   /** 正文：`claude` 为 Markdown 提示；`script` 内联模式下为 zsh -c 执行的命令或脚本 */
   contentMarkdown: string;
   /**

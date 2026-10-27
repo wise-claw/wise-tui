@@ -156,6 +156,20 @@ test("cancelling during Claude spawn configuration prevents launch and releases 
   expect(detached).toHaveBeenCalledTimes(6);
 });
 
+test("Claude prepares spawn configuration while event listeners are registering", async () => {
+  const { deps } = harness();
+  delayListeners = true;
+  const prepare = mock(async () => null);
+  deps.resolveSpawnExtrasForClaudePrompt = prepare;
+  const pending = createClaudeEngineHandlers(deps).runClaudeOneshotWithInvocation(params);
+  await tick();
+  expect(prepare).toHaveBeenCalledTimes(1);
+  expect(invoke).not.toHaveBeenCalled();
+  releaseListener!();
+  await pending;
+  expect(invoke.mock.calls.some(([command]) => command === "execute_claude_code")).toBe(true);
+});
+
 test("a spawn configuration error releases all already registered listeners", async () => {
   const { deps } = harness();
   deps.resolveSpawnExtrasForClaudePrompt = async () => { throw new Error("config failed"); };

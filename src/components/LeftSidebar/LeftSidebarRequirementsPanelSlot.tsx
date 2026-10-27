@@ -9,7 +9,7 @@ import {
   UndoOutlined,
   WarningOutlined,
 } from "@ant-design/icons";
-import { App as AntdApp, Dropdown, Input, Modal, Switch, Tag } from "antd";
+import { App as AntdApp, Dropdown, Modal, Tag } from "antd";
 import {
   memo,
   useCallback,
@@ -21,7 +21,6 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { dispatchRequirementToExecutionEnvironment } from "../../constants/pendingTaskQueueEvents";
-import { useWorkspaceRequirementAutoDispatchSetting } from "../../hooks/useWorkspaceRequirementAutoDispatch";
 import {
   REQUIREMENTS_PANEL_HEAD_HEIGHT_PX,
   REQUIREMENTS_PANEL_ROW_HEIGHT_PX,
@@ -34,7 +33,6 @@ import {
   loadWorkspaceRequirements,
   saveWorkspaceRequirements,
   updateWorkspaceRequirement,
-  WORKSPACE_REQUIREMENTS_AUTO_DISPATCH_CONCURRENCY_MIN,
   WISE_WORKSPACE_REQUIREMENTS_CHANGED,
 } from "../../services/workspaceRequirementsStore";
 import {
@@ -56,6 +54,7 @@ import type {
 import { repositoryFolderBasename } from "../../utils/repositoryType";
 import { DeferredHoverTooltip } from "../shared/DeferredHoverTooltip";
 import { ExpandIcon, PlusIcon, WorkspaceMemoIcon } from "./SidebarIcons";
+import { RequirementsSettingsDropdown } from "./WorkspaceSettingsDropdown";
 import { useClaudeSessionsStructureSnapshot } from "../../stores/claudeSessionsLiveStore";
 import { isRequirementExecutionActive, requirementExecutionState, type RequirementExecutionState } from "../../utils/workspaceRequirementExecution";
 import { RequirementExecutionBadge } from "../WorkspaceMemoPanel/RequirementExecutionHistory";
@@ -309,12 +308,6 @@ function LeftSidebarRequirementsPanelSlotInner({
     "verifying",
     "done",
   ]);
-  const {
-    enabled: autoDispatch,
-    setEnabled: setAutoDispatch,
-    concurrency: autoDispatchConcurrency,
-    setConcurrency: setAutoDispatchConcurrency,
-  } = useWorkspaceRequirementAutoDispatchSetting();
   const [items, setItems] = useState<WorkspaceRequirementItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [dispatchingId, setDispatchingId] = useState<string | null>(null);
@@ -612,36 +605,16 @@ function LeftSidebarRequirementsPanelSlotInner({
             e.stopPropagation();
           }}
         >
-          <DeferredHoverTooltip
-            title={
-              autoDispatch
-                ? `自动派发已开启：新增/编辑的待办需求会自动派发到当前执行环境；并发上限 ${autoDispatchConcurrency}（按当前运行会话数动态派发）`
-                : "开启后新增/编辑的待办需求会自动派发到当前执行环境"
-            }
-          >
-            <span className="app-left-sidebar-requirements-panel__auto-dispatch">
-              <Switch
-                size="small"
-                checked={autoDispatch}
-                onChange={(checked) => void setAutoDispatch(checked)}
-                aria-label="自动派发"
-              />
-              <Input
-                size="small"
-                value={autoDispatchConcurrency}
-                inputMode="numeric"
-                onChange={(value) => {
-                  const raw = value.target.value.trim();
-                  if (!/^\d+$/.test(raw)) return;
-                  const parsed = Number(raw);
-                  void setAutoDispatchConcurrency(
-                    Math.max(WORKSPACE_REQUIREMENTS_AUTO_DISPATCH_CONCURRENCY_MIN, parsed),
-                  );
-                }}
-                className="app-left-sidebar-requirements-panel__auto-dispatch-concurrency"
-                aria-label="自动派发并发数"
-              />
-            </span>
+          <DeferredHoverTooltip title="新增需求（⌘A / Ctrl+A，输入框外）">
+            <button
+              title="新增需求（⌘A / Ctrl+A，输入框外）"
+              type="button"
+              className="app-repository-header-btn"
+              aria-label="新增需求"
+              onClick={handleCreate}
+            >
+              <PlusIcon />
+            </button>
           </DeferredHoverTooltip>
           <DeferredHoverTooltip title="打开需求管理（⌥R / Alt+R）">
             <button
@@ -655,17 +628,7 @@ function LeftSidebarRequirementsPanelSlotInner({
               <WorkspaceMemoIcon />
             </button>
           </DeferredHoverTooltip>
-          <DeferredHoverTooltip title="新增需求（⌘A / Ctrl+A，输入框外）">
-            <button
-              title="新增需求（⌘A / Ctrl+A，输入框外）"
-              type="button"
-              className="app-repository-header-btn"
-              aria-label="新增需求"
-              onClick={handleCreate}
-            >
-              <PlusIcon />
-            </button>
-          </DeferredHoverTooltip>
+          <RequirementsSettingsDropdown />
           <DeferredHoverTooltip title="更多需求操作">
             <Dropdown
               trigger={["click"]}

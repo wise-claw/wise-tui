@@ -1,0 +1,20 @@
+.app-runtime-version {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--ant-color-border-secondary);
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+}
+
+.app-runtime-version__info { display: grid; gap: 3px; min-width: 0; }
+.app-runtime-version__name { font-size: 12px; color: var(--ant-color-text); }
+.app-runtime-version__detail {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--ant-color-text-secondary);
+}
+.app-runtime-version .ant-btn { flex-shrink: 0; font-size: 11px; }

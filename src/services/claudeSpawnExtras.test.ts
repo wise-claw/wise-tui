@@ -29,23 +29,21 @@ let mockedGlobalUltracodeRaw: string | null = '{"ultracode": false}';
 // 会话回复语言默认 auto（不注入）；按测试需要可 override。
 let mockedSessionDisplayLanguageRaw: string | null = null;
 const SESSION_DISPLAY_LANGUAGE_KEY = "wise.sessionDisplayLanguage.v1";
+const getAppSetting = mock(async (key: string) => {
+  if (key === SESSION_DISPLAY_LANGUAGE_KEY) return mockedSessionDisplayLanguageRaw;
+  return mockedGlobalUltracodeRaw;
+});
 mock.module("./appSettingsStore", () => ({
-  getAppSetting: mock(async (key: string) => {
-    if (key === SESSION_DISPLAY_LANGUAGE_KEY) return mockedSessionDisplayLanguageRaw;
-    return mockedGlobalUltracodeRaw;
-  }),
+  getAppSetting,
   setAppSetting: mock(async () => undefined),
   WISE_CLAUDE_DEFAULT_SETTINGS_KEY: "wise.claudeDefaultSettings.v1",
 }));
 
 // 反馈神经网默认关闭，避免影响 appendSystemPrompt 断言。
+const defaultFeedbackSettings = { enabled: false, injectHabitsToSystemPrompt: false, injectGlobalRules: false, globalRules: [] };
+const loadFeedbackSettings = mock(async () => defaultFeedbackSettings);
 mock.module("./wiseDefaultConfigStore", () => ({
-  loadSessionFeedbackLoopSettingsFromStore: mock(async () => ({
-    enabled: false,
-    injectHabitsToSystemPrompt: false,
-    injectGlobalRules: false,
-    globalRules: [],
-  })),
+  loadSessionFeedbackLoopSettingsFromStore: loadFeedbackSettings,
 }));
 
 import {
@@ -58,6 +56,23 @@ import {
 import { ULTRACODE_SYSTEM_PROMPT_BLOCK } from "../constants/ultracodeSystemPrompt";
 
 describe("claudeSpawnExtras", () => {
+  test("reads independent spawn settings concurrently and feedback settings once", async () => {
+    let release!: () => void;
+    loadFeedbackSettings.mockClear();
+    getAppSetting.mockClear();
+    loadFeedbackSettings.mockImplementationOnce(() => new Promise((resolve) => {
+      release = () => resolve(defaultFeedbackSettings);
+    }));
+    const pending = resolveClaudeSpawnExtrasForSession({
+      session: { id: "s", repositoryPath: "/repo", repositoryName: "repo" },
+      projects: [], repositories: [], preferredProjectId: null,
+    });
+    expect(loadFeedbackSettings).toHaveBeenCalledTimes(1);
+    expect(getAppSetting).toHaveBeenCalledTimes(2);
+    release();
+    await pending;
+    expect(loadFeedbackSettings).toHaveBeenCalledTimes(1);
+  });
   test("claudeAllowedToolsFromRuntimeTools joins tool names", () => {
     expect(claudeAllowedToolsFromRuntimeTools(["Read", " Edit ", ""])).toBe("Read, Edit");
     expect(claudeAllowedToolsFromRuntimeTools([])).toBeUndefined();
