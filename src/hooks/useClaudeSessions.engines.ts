@@ -8,8 +8,8 @@ import {
   sendStreamingUserMessage,
   closeStreamingSession,
 } from "../services/claude";
-import { executeCodexCode, executeCodexRpcCode } from "../services/codex";
-import { ensureCodexAuthenticated } from "../services/codexAuthGuide";
+import { executeCodexCode, executeCodexRpcCode, getCodexAuthStatus } from "../services/codex";
+import { promptCodexApiKeyLogin } from "../services/codexAuthGuide";
 import { executeOpencodeCode } from "../services/opencode";
 import { executeDeepseekCode } from "../services/deepseek";
 import { executeQoderCode } from "../services/qoder";
@@ -98,6 +98,8 @@ export type ClaudeOneshotInvokeParams = {
   prompt: string;
   modelArg: string | undefined;
   resumeClaudeSid: string | null;
+  /** Finish per-turn context planning before sending or spawning. */
+  beforeSpawn?: () => Promise<void>;
 };
 
 export type ClaudeTurnInvokeParams = ClaudeOneshotInvokeParams & {
@@ -157,6 +159,13 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     const live = sessionsRef.current.find((session) => session.id === tabId);
     if (!live || live.status === "cancelled") throw new Error("会话执行已取消或关闭");
   };
+
+  // The probe has no UI side effects and can overlap listener registration.
+  // Capture rejection immediately in case registration fails first.
+  const startCodexAuthProbe = () => getCodexAuthStatus().then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
 
   const reclaimStreamingProcessesBeforeSpawn = async () => {
     await applyStreamingProcessReclaim({
@@ -240,6 +249,8 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     const anthropicProxyBypass =
       spawnSession && proxyBypassResolver ? proxyBypassResolver(spawnSession) : false;
     try {
+      await params.beforeSpawn?.();
+      assertCanSpawn(tabSessionId, signal);
       if (resumeClaudeSid) {
         try {
           assertCanSpawn(tabSessionId, signal);
@@ -319,6 +330,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     const signal = deps.dispatchAbortByTabRef.current.get(tabSessionId)?.signal;
     const rt = await waitForStreamRuntime(streamRuntimeRef, signal);
     assertCanSpawn(tabSessionId, signal);
+    const authProbe = startCodexAuthProbe();
     notificationHub.invalidateControlRequestsForSession(tabSessionId, "已发起新一轮对话");
     let detach: (() => void) | null = null;
     const inv = crypto.randomUUID();
@@ -365,7 +377,14 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     );
     try {
       assertCanSpawn(tabSessionId, signal);
-      await ensureCodexAuthenticated();
+      const auth = await authProbe;
+      assertCanSpawn(tabSessionId, signal);
+      if (!auth.ok) throw auth.error;
+      if (!auth.value.ready) {
+        const currentAuth = await getCodexAuthStatus();
+        assertCanSpawn(tabSessionId, signal);
+        if (!currentAuth.ready) await promptCodexApiKeyLogin();
+      }
       assertCanSpawn(tabSessionId, signal);
       await executeCodexCode(
         repositoryPath,
@@ -404,6 +423,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     const signal = deps.dispatchAbortByTabRef.current.get(tabSessionId)?.signal;
     const rt = await waitForStreamRuntime(streamRuntimeRef, signal);
     assertCanSpawn(tabSessionId, signal);
+    const authProbe = startCodexAuthProbe();
     notificationHub.invalidateControlRequestsForSession(tabSessionId, "已发起新一轮对话");
     let detach: (() => void) | null = null;
     const inv = crypto.randomUUID();
@@ -457,7 +477,14 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     );
     try {
       assertCanSpawn(tabSessionId, signal);
-      await ensureCodexAuthenticated();
+      const auth = await authProbe;
+      assertCanSpawn(tabSessionId, signal);
+      if (!auth.ok) throw auth.error;
+      if (!auth.value.ready) {
+        const currentAuth = await getCodexAuthStatus();
+        assertCanSpawn(tabSessionId, signal);
+        if (!currentAuth.ready) await promptCodexApiKeyLogin();
+      }
       assertCanSpawn(tabSessionId, signal);
       await executeCodexRpcCode(
         repositoryPath,
@@ -827,10 +854,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     if (isFollowUp && liveSid) {
       // 长驻进程的 `--append-system-prompt` 在 spawn 时固定；回复语言改动后，
       // 后续轮次用前缀补一遍，保证设置即时生效。
-      const followUpPrompt = applySessionDisplayLanguageToPrompt(
-        await ensureSessionDisplayLanguageLoaded().catch(() => null),
-        prompt,
-      );
+      const languagePromise = ensureSessionDisplayLanguageLoaded().catch(() => null);
       let detachFollowUp: (() => void) | null = null;
       const followInv = crypto.randomUUID();
       if (rt) {
@@ -862,6 +886,15 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
         }
       }
       try {
+        await params.beforeSpawn?.();
+        assertCanSpawn(tabSessionId, signal);
+      } catch (error) {
+        detachFollowUp?.();
+        claudeInvocationInflightRef.current.delete(followInv);
+        throw error;
+      }
+      try {
+        const followUpPrompt = applySessionDisplayLanguageToPrompt(await languagePromise, prompt);
         touchStreamingProcessActivity(
           streamingProcessActivityByTabRef.current,
           tabSessionId,
@@ -944,6 +977,8 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     const cliExtras = extrasResult.value;
 
     try {
+      await params.beforeSpawn?.();
+      assertCanSpawn(tabSessionId, signal);
       await reclaimStreamingProcessesBeforeSpawn();
       assertCanSpawn(tabSessionId, signal);
       await spawnStreamingSession({
@@ -982,6 +1017,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     if (engine === "gemini") {
       throw new Error("Gemini CLI 尚未支持主会话执行，请切换其他执行引擎。");
     }
+    if (engine !== "claude") await params.beforeSpawn?.();
     // Claude 走 `--append-system-prompt` 注入回复语言；其余引擎把语言要求并入本轮消息。
     const enginePrompt =
       engine === "claude"

@@ -120,6 +120,27 @@ export interface BackgroundAutoCompactPlan extends SessionContextMetrics {
   needed: boolean;
 }
 
+/** Revalidate after the asynchronous transcript read, before reserving a compact turn. */
+export function canStartBackgroundCompactAfterEstimate(input: {
+  original: ClaudeSession;
+  current: ClaudeSession | undefined;
+  expectedClaudeSessionId: string;
+  currentClaudeSessionId: string | null;
+  isClaudeEngine: boolean;
+  hasActiveTurn: boolean;
+  hasCompactInFlight: boolean;
+}): boolean {
+  const { original, current } = input;
+  return Boolean(
+    current && current.id === original.id &&
+    current.repositoryPath === original.repositoryPath &&
+    current.status !== "running" && current.status !== "connecting" &&
+    current.status !== "cancelled" &&
+    input.currentClaudeSessionId === input.expectedClaudeSessionId &&
+    input.isClaudeEngine && !input.hasActiveTurn && !input.hasCompactInFlight,
+  );
+}
+
 export function estimateMessageTokens(message: ClaudeSession["messages"][number]): number {
   let textChars = message.content.length;
   for (const part of message.parts) {
@@ -173,11 +194,18 @@ export type LoadClaudeJsonlForContextEstimate = (
  * 发送前需读 jsonl 才能正确触发自动 `/compact`。
  */
 export function shouldLoadDiskForContextEstimate(session: ClaudeSession): boolean {
+  return shouldLoadDiskForContextEstimateWithMetrics(session);
+}
+
+function shouldLoadDiskForContextEstimateWithMetrics(
+  session: ClaudeSession,
+  memory?: SessionContextMetrics,
+): boolean {
   const claudeSid = session.claudeSessionId?.trim();
   if (!claudeSid || !session.repositoryPath?.trim()) return false;
   if (session.messages.length === 0) return true;
   if (session.diskTranscriptPartial) return true;
-  return getSessionContextMetrics(session).ctxPercent >= CONTEXT_DISK_ESTIMATE_LOAD_PERCENT;
+  return (memory ?? getSessionContextMetrics(session)).ctxPercent >= CONTEXT_DISK_ESTIMATE_LOAD_PERCENT;
 }
 
 export async function resolveSessionContextMetricsForSend(
@@ -185,7 +213,7 @@ export async function resolveSessionContextMetricsForSend(
   loadJsonl: LoadClaudeJsonlForContextEstimate,
 ): Promise<SessionContextMetrics> {
   const memory = getSessionContextMetrics(session);
-  if (!shouldLoadDiskForContextEstimate(session)) {
+  if (!shouldLoadDiskForContextEstimateWithMetrics(session, memory)) {
     return memory;
   }
   const cc = session.claudeSessionId!.trim();

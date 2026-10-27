@@ -704,6 +704,41 @@ fn read_codex_transcript(session_id: &str, tail: Option<usize>) -> Vec<String> {
 
 fn read_codex_transcript_files(paths: Vec<PathBuf>, tail: Option<usize>) -> Vec<String> {
     let limit = tail.filter(|count| *count > 0);
+    if let Some(limit) = limit {
+        let mut out = VecDeque::new();
+        for path in paths.iter().rev() {
+            let Ok(file) = fs::File::open(path) else { continue };
+            let before = file.metadata().ok().map(|meta| (meta.len(), meta.modified().ok()));
+            // The existing forward reader stops at the first invalid UTF-8 line.
+            // Validate first and fall back to that reader for damaged files.
+            let mut reader = BufReader::new(file);
+            let mut buffer = Vec::new();
+            loop {
+                buffer.clear();
+                match reader.read_until(b'\n', &mut buffer) {
+                    Ok(0) => break,
+                    Ok(_) if std::str::from_utf8(&buffer).is_ok() => {},
+                    _ => return read_codex_transcript_files_forward(&paths, Some(limit)),
+                }
+            }
+            let mut file = reader.into_inner();
+            let lines = match crate::codex_rpc_disk::read_mapped_tail(&mut file, limit - out.len(), map_codex_rollout_line) {
+                Ok(lines) => lines,
+                Err(_) => return read_codex_transcript_files_forward(&paths, Some(limit)),
+            };
+            let after = file.metadata().ok().map(|meta| (meta.len(), meta.modified().ok()));
+            if before.is_none() || before != after {
+                return read_codex_transcript_files_forward(&paths, Some(limit));
+            }
+            for line in lines.into_iter().rev() { out.push_front(line); }
+            if out.len() == limit { break; }
+        }
+        return out.into_iter().collect();
+    }
+    read_codex_transcript_files_forward(&paths, None)
+}
+
+fn read_codex_transcript_files_forward(paths: &[PathBuf], limit: Option<usize>) -> Vec<String> {
     let mut out: VecDeque<String> = VecDeque::new();
     for path in paths {
         let Ok(file) = fs::File::open(&path) else {
@@ -867,6 +902,59 @@ mod tests {
         assert_eq!(tail.len(), 10);
         assert_eq!(tail, full[20_000..]);
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    #[ignore = "manual performance comparison; timings depend on machine and filesystem"]
+    fn benchmark_codex_tail_against_forward_scan() {
+        use std::io::Write;
+        use std::time::Instant;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let mut file = fs::File::create(&path).unwrap();
+        for index in 0..50_000 {
+            writeln!(file, "{}", serde_json::json!({
+                "timestamp": "2026-10-17T10:00:00Z", "type": "event_msg",
+                "payload": { "type": "user_message", "message": format!("turn-{index}") }
+            })).unwrap();
+        }
+        drop(file);
+        let paths = vec![path];
+        let start = Instant::now();
+        let forward = read_codex_transcript_files_forward(&paths, Some(200));
+        let forward_time = start.elapsed();
+        let start = Instant::now();
+        let tail = read_codex_transcript_files(paths, Some(200));
+        let tail_time = start.elapsed();
+        assert_eq!(tail, forward);
+        eprintln!("50,000 records, tail 200: forward={:.3} ms, tail={:.3} ms", forward_time.as_secs_f64() * 1000.0, tail_time.as_secs_f64() * 1000.0);
+    }
+
+    #[test]
+    fn codex_tail_matches_forward_across_files_sparse_rows_and_invalid_utf8() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.jsonl");
+        let second = dir.path().join("second.jsonl");
+        let user = |text: &str| serde_json::json!({
+            "type":"event_msg", "timestamp":"2026-10-17T10:00:00Z",
+            "payload":{"type":"user_message", "message":text}
+        }).to_string();
+        fs::write(&first, format!("{}\n{}\n", user("a"), user("b"))).unwrap();
+        fs::write(&second, format!("{}\n{}\n{}\n", user("c"), "{}\n".repeat(100), user("d"))).unwrap();
+        let paths = vec![first.clone(), second.clone()];
+        for limit in 1..=6 {
+            assert_eq!(read_codex_transcript_files(paths.clone(), Some(limit)),
+                read_codex_transcript_files_forward(&paths, Some(limit)));
+        }
+        // Forward reading stops at the first corrupt line in each file.
+        let mut corrupted = format!("{}\n", user("c")).into_bytes();
+        corrupted.extend_from_slice(b"\xffbad\n");
+        corrupted.extend_from_slice(format!("{}\n", user("must-not-appear")).as_bytes());
+        fs::write(&second, corrupted).unwrap();
+        for limit in 1..=5 {
+            assert_eq!(read_codex_transcript_files(paths.clone(), Some(limit)),
+                read_codex_transcript_files_forward(&paths, Some(limit)));
+        }
     }
 
     #[test]

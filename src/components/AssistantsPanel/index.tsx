@@ -416,6 +416,7 @@ export function AssistantsPanel({
 
       <Drawer
         title={editor.row ? `编辑模板 · ${editor.row.name}` : "新增模板"}
+        className="assistant-template-editor"
         open={editor.open}
         onClose={closeDrawer}
         size="large"
@@ -431,18 +432,19 @@ export function AssistantsPanel({
           </div>
         }
       >
-        <Form form={form} layout="vertical" requiredMark="optional" size="small">
+        <Form form={form} layout="vertical" requiredMark={false} size="small" className="assistant-template-editor__form">
           <Form.Item name="id" hidden>
             <Input />
           </Form.Item>
-          <Form.Item name="name" label="模板名称" rules={[{ required: true, message: "需要填写模板名称" }]}>
+          <Form.Item className="assistant-template-editor__half" name="name" label="模板名称" rules={[{ required: true, message: "需要填写模板名称" }]}>
             <Input placeholder="例如：代码审查助手" />
           </Form.Item>
-          <Form.Item name="description" label="描述">
+          <Form.Item className="assistant-template-editor__half" name="description" label="描述（可选）">
             <Input placeholder="一句话说明这个助手适合做什么" />
           </Form.Item>
           <Form.Item
             name="entryKind"
+            className={watchedEntryKind === "dispatch_direct" ? "assistant-template-editor__half" : undefined}
             label="入口类型"
             rules={[{ required: true, message: "需要选择入口类型" }]}
           >
@@ -457,9 +459,10 @@ export function AssistantsPanel({
             <>
               <Form.Item
                 name="engineId"
+                className="assistant-template-editor__half"
                 label="运行环境"
                 rules={[{ required: true, message: "需要选择运行环境" }]}
-                help="选择已接入的执行环境；自定义命令属于预留入口，当前不能直接派发。"
+                extra="自定义命令暂不能直接派发。"
               >
                 <Select options={engineOptions} placeholder="优先选择 Claude Code" />
               </Form.Item>
@@ -469,9 +472,9 @@ export function AssistantsPanel({
               <Form.Item
                 name="systemPrompt"
                 label="系统提示词"
-                help="开始对话时注入的系统消息，可使用 Markdown。"
+                extra="支持 Markdown，开始对话时注入。"
               >
-                <Input.TextArea rows={8} placeholder="你是一个负责代码审查的工程助手…" />
+                <Input.TextArea rows={4} placeholder="你是一个负责代码审查的工程助手…" />
               </Form.Item>
               {bundleLoading ? (
                 <div className="assistant-template-bundle-fields">
@@ -527,7 +530,7 @@ export function AssistantsPanel({
                 label="执行提示词（可选）"
                 help="分发到工作流时发送的 Markdown 提示；留空则使用默认文案。"
               >
-                <Input.TextArea rows={6} placeholder="请按该工作流完成本轮任务…" />
+                <Input.TextArea rows={4} placeholder="请按该工作流完成本轮任务…" />
               </Form.Item>
             </>
           ) : null}
@@ -567,7 +570,7 @@ export function AssistantsPanel({
                   rules={[{ required: true, message: "需要填写脚本内容" }]}
                   help="在仓库根目录通过 zsh 执行；支持多行脚本与引号。执行前请先在左栏选择目标仓库。"
                 >
-                  <Input.TextArea rows={8} placeholder={"bun test\n# 或多行 Shell 脚本"} />
+                  <Input.TextArea rows={5} placeholder={"bun test\n# 或多行 Shell 脚本"} />
                 </Form.Item>
               )}
             </>

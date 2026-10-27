@@ -120,13 +120,12 @@ fn load_from_project_dir(
             continue;
         };
         let file = fs::File::open(path).map_err(|error| error.to_string())?;
+        if let Some(max) = tail_lines.filter(|&count| count > 0) {
+            return super::disk_sessions::read_tail_lines(file, max).map_err(|error| error.to_string());
+        }
         let mut lines = VecDeque::new();
-        let max = tail_lines.filter(|&count| count > 0);
         for line in BufReader::new(file).lines() {
             let line = line.map_err(|error| error.to_string())?;
-            if max.is_some_and(|count| lines.len() >= count) {
-                lines.pop_front();
-            }
             lines.push_back(line);
         }
         return Ok(lines.into_iter().collect());

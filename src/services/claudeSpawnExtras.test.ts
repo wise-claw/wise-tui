@@ -115,6 +115,29 @@ describe("claudeSpawnExtras", () => {
     ).toEqual({ addDirs: ["/extra"] });
   });
 
+  test("native slash commands skip discarded assistant, MCP and prompt settings while preserving effort", async () => {
+    for (const globalEnabled of [false, true]) {
+      for (const override of [undefined, false, true]) {
+        mockedGlobalUltracodeRaw = JSON.stringify({ ultracode: globalEnabled });
+        const params = {
+          session: { id: "s", repositoryPath: "/repo", repositoryName: "repo", ultracodeEnabled: override, claudeReasoningEffort: "low" },
+          projects: [], repositories: [], preferredProjectId: null, activeAssistantId: "builtin:test",
+        };
+        const expected = claudeSpawnExtrasForNativeSlashCommand(await resolveClaudeSpawnExtrasForSession(params));
+        materializeClaudeSpawnMcpConfig.mockClear();
+        getAppSetting.mockClear();
+        loadFeedbackSettings.mockClear();
+        const actual = await resolveClaudeSpawnExtrasForSession({ ...params, nativeSlashCommand: true });
+        expect(actual).toEqual(expected);
+        expect(materializeClaudeSpawnMcpConfig).not.toHaveBeenCalled();
+        expect(loadFeedbackSettings).not.toHaveBeenCalled();
+        expect(getAppSetting).toHaveBeenCalledTimes(1);
+        expect(getAppSetting.mock.calls[0]?.[0]).not.toBe(SESSION_DISPLAY_LANGUAGE_KEY);
+      }
+    }
+    mockedGlobalUltracodeRaw = '{"ultracode": false}';
+  });
+
   describe("resolveClaudeSpawnExtrasForSession ultracode merging", () => {
     const baseSession = {
       id: "s1",

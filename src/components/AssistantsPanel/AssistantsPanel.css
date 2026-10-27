@@ -292,3 +292,29 @@
   margin: 0 !important;
   font-size: 12px;
 }
+
+/* 模板编辑器：紧凑双列，较窄窗口自动换为单列。 */
+.assistant-template-editor .ant-drawer-header { padding: 10px 14px; }
+.assistant-template-editor .ant-drawer-body { padding: 12px 16px; }
+.assistant-template-editor .ant-drawer-footer { padding: 8px 14px; }
+.assistant-template-editor__form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
+}
+.assistant-template-editor__form > .ant-form-item,
+.assistant-template-editor__form > .assistant-template-bundle-fields { grid-column: 1 / -1; min-width: 0; }
+.assistant-template-editor__form > .ant-form-item.assistant-template-editor__half { grid-column: auto; }
+.assistant-template-editor__form .ant-form-item { margin-bottom: 10px; }
+.assistant-template-editor__form .ant-form-item-label { padding-bottom: 3px !important; }
+.assistant-template-editor__form .ant-form-item-extra { min-height: 0; padding-top: 2px; font-size: 11px; line-height: 1.35; }
+.assistant-template-editor .assistant-template-bundle-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.assistant-template-editor .assistant-template-bundle-fields__section { min-width: 0; gap: 4px; }
+.assistant-template-editor .assistant-template-bundle-fields__help {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+@media (max-width: 520px) {
+  .assistant-template-editor__form { grid-template-columns: minmax(0, 1fr); }
+  .assistant-template-editor__form > .ant-form-item.assistant-template-editor__half { grid-column: 1; }
+  .assistant-template-editor .assistant-template-bundle-fields { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}

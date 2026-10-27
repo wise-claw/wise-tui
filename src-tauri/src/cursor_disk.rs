@@ -107,17 +107,16 @@ pub fn load_cursor_session_jsonl(
         return Ok(Vec::new());
     }
     let file = fs::File::open(&path).map_err(|e| format!("读取 cursor 会话落盘失败: {e}"))?;
+    if let Some(tail) = tail_lines.filter(|&n| n > 0) {
+        return crate::codex_rpc_disk::read_filtered_tail(file, tail)
+            .map_err(|e| format!("读取 cursor 会话落盘失败: {e}"));
+    }
     let reader = std::io::BufReader::new(file);
-    let mut lines: Vec<String> = reader
+    let lines: Vec<String> = reader
         .lines()
         .filter_map(|line| line.ok().map(|value| value.trim().to_string()))
         .filter(|line| !line.is_empty())
         .collect();
-    if let Some(tail) = tail_lines {
-        if tail > 0 && lines.len() > tail {
-            lines = lines.split_off(lines.len() - tail);
-        }
-    }
     Ok(lines)
 }
 
@@ -388,6 +387,14 @@ mod tests {
                 .as_deref(),
             Some(tab)
         );
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(b"\n\xffinvalid\n  last  \n\n").unwrap();
+        drop(file);
+        let full = load_cursor_session_jsonl(&project_path, tab, None).unwrap();
+        let tail = load_cursor_session_jsonl(&project_path, tab, Some(2)).unwrap();
+        assert_eq!(tail, full[full.len() - 2..]);
+        assert_eq!(tail.last().map(String::as_str), Some("last"));
+        let _ = fs::remove_file(&path);
         let _ = fs::remove_dir_all(&tmp);
     }
 }

@@ -133,6 +133,7 @@ import {
 import { claudeStreamEvent } from "../constants/claudeStreamEvents";
 import {
   getActiveSessionTurnIdsSnapshot,
+  hasActiveSessionTurn,
   observeSessionTurnStatus,
   pruneSessionTurns,
 } from "../stores/sessionTurnStore";
@@ -181,6 +182,7 @@ import {
 import { resolveClaudeCompleteSuccess } from "../utils/resolveClaudeCompleteSuccess";
 import { extractRecentTurnFailureError } from "../utils/claudeSessionTurnFailure";
 import { createClaudeTurnCompleteWaiter } from "../utils/claudeTurnCompleteWaiter";
+import { startClaudeTurnPreparation } from "../services/claudeTurnPreparation";
 import { notificationBodyPrefixInRepositoryContext } from "../utils/sessionRepositoryDisplay";
 import {
   buildClaudeTurnCompleteNotificationBody,
@@ -238,6 +240,7 @@ import {
   buildContextOverflowFailureHint,
   buildContextOverflowRetrySystemMessage,
   CLAUDE_COMPACT_SLASH_PROMPT,
+  canStartBackgroundCompactAfterEstimate,
   COMPRESS_NOTICE_DEBOUNCE_MS,
   composeCompactNoticeTokens,
   CONTEXT_BACKGROUND_COMPACT_COOLDOWN_MS,
@@ -878,20 +881,21 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
   }, []);
 
   const resolveSpawnExtrasForTab = useCallback(
-    async (tabSessionId: string): Promise<ClaudeSpawnCliExtras | null> => {
+    async (tabSessionId: string, nativeSlashCommand: boolean): Promise<ClaudeSpawnCliExtras | null> => {
       const session = sessionsRef.current.find((s) => s.id === tabSessionId);
       if (!session) return null;
       const resolver = claudeSessionsOptionsRef.current?.claudeSpawnExtrasContextRef?.current;
       if (!resolver) return null;
-      return resolver(session);
+      return resolver(session, nativeSlashCommand);
     },
     [],
   );
 
   const resolveSpawnExtrasForClaudePrompt = useCallback(
     async (tabSessionId: string, prompt: string): Promise<ClaudeSpawnCliExtras | null> => {
-      const extras = await resolveSpawnExtrasForTab(tabSessionId);
-      if (!isClaudeNativeSlashCommandText(prompt)) return extras;
+      const nativeSlashCommand = isClaudeNativeSlashCommandText(prompt);
+      const extras = await resolveSpawnExtrasForTab(tabSessionId, nativeSlashCommand);
+      if (!nativeSlashCommand) return extras;
       return claudeSpawnExtrasForNativeSlashCommand(extras);
     },
     [resolveSpawnExtrasForTab],
@@ -1310,7 +1314,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       const engineResolver = claudeSessionsOptionsRef.current?.resolveExecutionEngineRef?.current;
       if (engineResolver?.(session) !== "claude") return;
 
-      if (session.status === "running" || session.status === "connecting") return;
+      if (session.status === "running" || session.status === "connecting" || hasActiveSessionTurn(sessionId)) return;
 
       const claudeSessionId =
         session.claudeSessionId?.trim() ?? sessionIdMapRef.current.get(sessionId)?.trim();
@@ -1340,8 +1344,21 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         return;
       }
 
+      const current = sessionsRef.current.find((s) => s.id === sessionId);
+      const currentSid = current?.claudeSessionId?.trim() || sessionIdMapRef.current.get(sessionId)?.trim() || null;
+      if (!canStartBackgroundCompactAfterEstimate({
+        original: session,
+        current,
+        expectedClaudeSessionId: claudeSessionId,
+        currentClaudeSessionId: currentSid,
+        isClaudeEngine: Boolean(current && engineResolver?.(current) === "claude"),
+        hasActiveTurn: hasActiveSessionTurn(sessionId),
+        hasCompactInFlight: Boolean(stateMap.get(sessionId)?.inFlight || compactTurnInFlightRef.current?.tabId === sessionId),
+      })) return;
+      const currentSession = current!;
+
       const plan = planBackgroundAutoCompact(
-        session,
+        currentSession,
         metrics,
         stateMap.get(sessionId)?.lastSuccessAtMs ?? null,
       );
@@ -1357,16 +1374,16 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         compactTurnInFlightRef.current = { tabId: sessionId, nonce: turnNonce };
 
         const invokeConc =
-          claudeSessionsOptionsRef.current?.claudeConcurrencyInvokeContextRef?.current?.(session) ??
+          claudeSessionsOptionsRef.current?.claudeConcurrencyInvokeContextRef?.current?.(currentSession) ??
           null;
-        const modelArg = session.model.trim().length > 0 ? session.model : undefined;
+        const modelArg = currentSession.model.trim().length > 0 ? currentSession.model : undefined;
 
         try {
           await invokeClaudeTurn({
             tabSessionId: sessionId,
             turnNonce,
             invokeConc,
-            repositoryPath: session.repositoryPath,
+            repositoryPath: currentSession.repositoryPath,
             prompt: CLAUDE_COMPACT_SLASH_PROMPT,
             modelArg,
             resumeClaudeSid: claudeSessionId,
@@ -1375,7 +1392,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
           if (result.success) {
             await reloadTranscriptFromDisk({
               tabId: sessionId,
-              repositoryPath: session.repositoryPath,
+              repositoryPath: currentSession.repositoryPath,
               claudeSessionId,
             });
             const current = stateMap.get(sessionId) ?? {};
@@ -1756,6 +1773,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         return;
       }
 
+      let beforeSpawn: (() => Promise<void>) | undefined;
       const runOnce = async (outbound: string) => {
         if (!isCurrentTurn()) throw new Error("会话轮次已结束");
         const cc = params.forceNewClaudeConversation
@@ -1768,6 +1786,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
           prompt: outbound,
           resumeClaudeSid: cc,
           cursorAttachments: params.cursorAttachments,
+          beforeSpawn,
         });
       };
 
@@ -1780,33 +1799,23 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       }
 
       if (!isCurrentTurn()) return;
-      // 手动压缩不会触发自动压缩或溢出重试，无需在启动前读取磁盘历史。
-      const metrics = isCompactSlashPrompt(prompt)
-        ? getSessionContextMetrics(session)
-        : await resolveSessionContextMetricsForSend(session, loadClaudeSessionJsonl);
-      if (!isCurrentTurn()) return;
-      const refreshedBgState = backgroundCompactStateRef.current.get(tabSessionId);
-      const pre = planAutoCompactBeforeSend(
-        session,
-        prompt,
-        metrics,
-        refreshedBgState?.lastSuccessAtMs ?? null,
-      );
-      if (pre.needed) {
-        // 先发后压：本轮直接发出，turn 收尾后由 notifyCompletion 触发 background。
-        // 体感上用户消息不再被压缩 turn 阻塞，连续对话恢复顺滑。
-        // 写新 entry 前先清掉旧的，避免上一轮 turn 收尾于这条 turn 期间到达时
-        // 把上一轮的 deferred 当成这一轮消费、导致后续 background 错过本轮收尾。
-        deferredBackgroundCompactRef.current.delete(tabSessionId);
-        appendCompactNotice(
-          tabSessionId,
-          composeCompactNoticeTokens(pre, "auto-after-send").sysmsg,
-        );
-        deferredBackgroundCompactRef.current.set(tabSessionId, {
-          turnNonce,
-          scheduledAtMs: Date.now(),
-        });
-      }
+      // 历史估算与监听/配置准备并行，但须在实际发送前登记整理计划。
+      const preparation = startClaudeTurnPreparation({
+        estimate: () => isCompactSlashPrompt(prompt)
+          ? Promise.resolve(getSessionContextMetrics(session))
+          : resolveSessionContextMetricsForSend(session, loadClaudeSessionJsonl),
+        isCurrent: isCurrentTurn,
+        onReady: (metrics) => {
+          const refreshedBgState = backgroundCompactStateRef.current.get(tabSessionId);
+          const pre = planAutoCompactBeforeSend(session, prompt, metrics, refreshedBgState?.lastSuccessAtMs ?? null);
+          if (pre.needed) {
+            deferredBackgroundCompactRef.current.delete(tabSessionId);
+            appendCompactNotice(tabSessionId, composeCompactNoticeTokens(pre, "auto-after-send").sysmsg);
+            deferredBackgroundCompactRef.current.set(tabSessionId, { turnNonce, scheduledAtMs: Date.now() });
+          }
+        },
+      });
+      beforeSpawn = preparation.beforeSpawn;
 
       try {
         await runOnce(prompt);
@@ -1823,6 +1832,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
           appendContextOverflowFailureHint(tabSessionId);
         }
       } catch (err) {
+        preparation.cancel();
         if (!isCurrentTurn()) return;
         const errText = err instanceof Error ? err.message : String(err);
         const ctx = pendingTurnFailoverRef.current;
@@ -1840,12 +1850,14 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
           looksLikeContextOverflowError(errText) &&
           Boolean(resolveClaudeSid());
         if (!canRetry) throw err;
+        const prepared = await preparation.result;
+        if (!prepared.ok) throw prepared.error;
         await runCompactTurnAndWait({
           tabSessionId,
           turnNonce,
           runOnce,
           reloadAfterCompact,
-          systemMessage: buildContextOverflowRetrySystemMessage(metrics),
+          systemMessage: buildContextOverflowRetrySystemMessage(prepared.value),
         });
         await runOnce(prompt);
         const retryResult = await waitTurnComplete();

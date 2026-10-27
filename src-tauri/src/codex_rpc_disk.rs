@@ -3,7 +3,7 @@
 //! Mirrors [`cursor_disk`] but writes to `~/.wise/codex-runs/<encoded-repo>/<tabId>.jsonl`.
 
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, Write};
+use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -119,6 +119,50 @@ impl CodexRpcTranscriptWriter {
 }
 
 /// Load JSONL lines from a Codex RPC session transcript on disk.
+pub(crate) fn read_filtered_tail<R: Read + Seek>(mut reader: R, max: usize) -> io::Result<Vec<String>> {
+    read_mapped_tail(&mut reader, max, |line| vec![line.to_owned()])
+}
+
+/// Read from the end until `max` mapped output records have been collected.
+pub(crate) fn read_mapped_tail<R: Read + Seek>(mut reader: R, max: usize, mut map: impl FnMut(&str) -> Vec<String>) -> io::Result<Vec<String>> {
+    let end = reader.seek(SeekFrom::End(0))?;
+    let mut position = end;
+    let mut buffer = [0_u8; 8192];
+    let mut reversed_line = Vec::new();
+    let mut lines = Vec::new();
+    let mut push_line = |bytes: &mut Vec<u8>, lines: &mut Vec<String>| {
+        bytes.reverse();
+        if let Ok(line) = std::str::from_utf8(bytes) {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                for item in map(trimmed).into_iter().rev() {
+                    lines.push(item);
+                    if lines.len() == max { break; }
+                }
+            }
+        }
+        bytes.clear();
+    };
+    'scan: while position > 0 {
+        let size = position.min(buffer.len() as u64) as usize;
+        position -= size as u64;
+        reader.seek(SeekFrom::Start(position))?;
+        reader.read_exact(&mut buffer[..size])?;
+        for index in (0..size).rev() {
+            if buffer[index] == b'\n' {
+                if position + index as u64 + 1 == end { continue; }
+                push_line(&mut reversed_line, &mut lines);
+                if lines.len() == max { break 'scan; }
+            } else {
+                reversed_line.push(buffer[index]);
+            }
+        }
+    }
+    if lines.len() < max { push_line(&mut reversed_line, &mut lines); }
+    lines.reverse();
+    Ok(lines)
+}
+
 pub fn load_codex_rpc_session_jsonl(
     project_path: &str,
     tab_session_id: &str,
@@ -130,17 +174,15 @@ pub fn load_codex_rpc_session_jsonl(
     }
     let file =
         fs::File::open(&path).map_err(|e| format!("读取 codex rpc 会话落盘失败: {e}"))?;
+    if let Some(tail) = tail_lines.filter(|&n| n > 0) {
+        return read_filtered_tail(file, tail).map_err(|e| format!("读取 codex rpc 会话落盘失败: {e}"));
+    }
     let reader = std::io::BufReader::new(file);
-    let mut lines: Vec<String> = reader
+    let lines: Vec<String> = reader
         .lines()
         .filter_map(|line| line.ok().map(|value| value.trim().to_string()))
         .filter(|line| !line.is_empty())
         .collect();
-    if let Some(tail) = tail_lines {
-        if tail > 0 && lines.len() > tail {
-            lines = lines.split_off(lines.len() - tail);
-        }
-    }
     Ok(lines)
 }
 
@@ -151,7 +193,8 @@ pub async fn load_codex_rpc_session_jsonl_command(
     tab_session_id: String,
     tail_lines: Option<usize>,
 ) -> Result<Vec<String>, String> {
-    load_codex_rpc_session_jsonl(&project_path, &tab_session_id, tail_lines)
+    tokio::task::spawn_blocking(move || load_codex_rpc_session_jsonl(&project_path, &tab_session_id, tail_lines))
+        .await.map_err(|e| format!("读取 Codex 会话任务异常: {e}"))?
 }
 
 const PREVIEW_MAX_LINES: usize = 400;
@@ -346,6 +389,55 @@ pub async fn list_codex_rpc_disk_sessions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mapped_tail_preserves_output_order_across_multi_output_records() {
+        let input = io::Cursor::new(b"one\nskip\ntwo\n");
+        let lines = read_mapped_tail(input, 3, |line| match line {
+            "skip" => Vec::new(),
+            other => vec![format!("{other}-a"), format!("{other}-b")],
+        }).unwrap();
+        assert_eq!(lines, vec!["one-b", "two-a", "two-b"]);
+    }
+
+    #[test]
+    fn filtered_tail_matches_full_scan_with_blank_invalid_and_long_lines() {
+        let mut data = format!(" first \r\n{}\n \n", "中".repeat(7000)).into_bytes();
+        data.extend_from_slice(b"\xffbroken\n  last  \n\n");
+        for sample in [Vec::new(), b"one".to_vec(), b"one\n\n".to_vec(), data] {
+            let expected: Vec<String> = io::Cursor::new(&sample).lines()
+                .filter_map(|line| line.ok().map(|s| s.trim().to_owned()))
+                .filter(|line| !line.is_empty()).collect();
+            for limit in 1..=expected.len() + 2 {
+                assert_eq!(read_filtered_tail(io::Cursor::new(&sample), limit).unwrap(),
+                    expected[expected.len().saturating_sub(limit)..]);
+            }
+        }
+    }
+
+    #[test]
+    fn filtered_tail_does_not_read_old_history() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        struct CountingReader { inner: io::Cursor<Vec<u8>>, bytes: Rc<Cell<usize>> }
+        impl Read for CountingReader {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let n = self.inner.read(buf)?;
+                self.bytes.set(self.bytes.get() + n);
+                Ok(n)
+            }
+        }
+        impl Seek for CountingReader {
+            fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> { self.inner.seek(pos) }
+        }
+        let bytes = Rc::new(Cell::new(0));
+        let reader = CountingReader {
+            inner: io::Cursor::new(format!("{}last\n\n", "old record\n".repeat(100_000)).into_bytes()),
+            bytes: bytes.clone(),
+        };
+        assert_eq!(read_filtered_tail(reader, 1).unwrap(), vec!["last"]);
+        assert!(bytes.get() <= 8192, "read {} bytes", bytes.get());
+    }
 
     #[test]
     fn turn_writer_batches_lines_and_preserves_history_on_reopen() {

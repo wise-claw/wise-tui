@@ -271,7 +271,19 @@ export async function resolveClaudeSpawnExtrasForSession(params: {
   repositories: Repository[];
   preferredProjectId: string | null;
   activeAssistantId?: string | null;
+  /** 原生斜杠命令只使用不被过滤的运行参数。 */
+  nativeSlashCommand?: boolean;
 }): Promise<ClaudeSpawnCliExtras | null> {
+  if (params.nativeSlashCommand) {
+    const globalUltracodeEnabled = await loadGlobalUltracodeEnabled();
+    return claudeSpawnExtrasForNativeSlashCommand(
+      mergeUltracodeIntoSpawnExtras(
+        mergeClaudeReasoningEffortIntoSpawnExtras(null, params.session),
+        params.session,
+        globalUltracodeEnabled,
+      ),
+    );
+  }
   const assistantId = params.activeAssistantId?.trim();
   const basePromise = (() => {
     if (!assistantId) return Promise.resolve(null);

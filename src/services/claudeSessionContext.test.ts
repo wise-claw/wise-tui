@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ClaudeSession } from "../types";
 import {
   CLAUDE_COMPACT_SLASH_PROMPT,
+  canStartBackgroundCompactAfterEstimate,
   COMPRESS_NOTICE_DEBOUNCE_MS,
   composeCompactNoticeTokens,
   CONTEXT_AUTO_COMPACT_BEFORE_SEND_PERCENT,
@@ -40,6 +41,35 @@ function session(messages: ClaudeSession["messages"], claudeSessionId: string | 
 }
 
 describe("claudeSessionContext", () => {
+  test("background compact rechecks the live turn after an asynchronous estimate", async () => {
+    const original = session([]);
+    let current: ClaudeSession | undefined = original;
+    let active = false;
+    let inFlight = false;
+    let release!: () => void;
+    const estimate = new Promise<void>((resolve) => { release = resolve; });
+    const afterEstimate = async () => {
+      await estimate;
+      return canStartBackgroundCompactAfterEstimate({
+        original, current, expectedClaudeSessionId: "abc",
+        currentClaudeSessionId: current?.claudeSessionId ?? null,
+        isClaudeEngine: true, hasActiveTurn: active, hasCompactInFlight: inFlight,
+      });
+    };
+    const pending = afterEstimate();
+    active = true; // A new turn begins before React has updated the session status.
+    release();
+    expect(await pending).toBe(false);
+    active = false;
+    expect(await afterEstimate()).toBe(true);
+    inFlight = true;
+    expect(await afterEstimate()).toBe(false);
+    inFlight = false;
+    current = { ...original, claudeSessionId: "new" };
+    expect(await afterEstimate()).toBe(false);
+    current = undefined;
+    expect(await afterEstimate()).toBe(false);
+  });
   test("isCompactSlashPrompt recognizes compact variants", () => {
     expect(isCompactSlashPrompt("/compact")).toBe(true);
     expect(isCompactSlashPrompt("  /compact keep tests  ")).toBe(true);

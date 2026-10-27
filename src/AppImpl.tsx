@@ -930,7 +930,7 @@ export default function App() {
   >(null);
 
   const claudeSpawnExtrasContextRef = useRef<
-    ((session: ClaudeSession) => Promise<import("./services/claudeSpawnExtras").ClaudeSpawnCliExtras | null>) | null
+    ((session: ClaudeSession, nativeSlashCommand: boolean) => Promise<import("./services/claudeSpawnExtras").ClaudeSpawnCliExtras | null>) | null
   >(null);
 
   const resolveExecutionEngineRef = useRef<
@@ -1648,7 +1648,7 @@ export default function App() {
       preferredProjectId: activeProjectId,
     });
 
-  claudeSpawnExtrasContextRef.current = async (session) =>
+  claudeSpawnExtrasContextRef.current = async (session, nativeSlashCommand) =>
     getCollabSessionSpawnExtras(session.id) ??
     resolveClaudeSpawnExtrasForSession({
       session,
@@ -1656,6 +1656,7 @@ export default function App() {
       repositories,
       preferredProjectId: activeProjectId,
       activeAssistantId: viewMode.view.kind === "cockpit" ? cockpitActiveAssistantId : null,
+      nativeSlashCommand,
     });
 
   const handleDispatchRepositoryMention = useCallback(

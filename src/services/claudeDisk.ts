@@ -16,7 +16,7 @@ export async function listCodexRpcDiskSessions(
 
 export type LoadClaudeSessionJsonlOptions = {
   /**
-   * 仅读取文件末尾若干行（Rust 侧环形缓冲，不整文件读入 String）。
+   * 仅读取文件末尾若干行（Rust 侧从文件末尾向前定位）。
    * 不传或 `null` 表示读全文件为行数组（仍比旧实现少一次全文件 String 拷贝峰值）。
    */
   tailLines?: number | null;

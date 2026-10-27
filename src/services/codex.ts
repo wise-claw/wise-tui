@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ClaudeProjectSkill } from "../types";
+import { createCodexAuthCache } from "./codexAuthCache";
 
 export interface CodexAuthStatus {
   ready: boolean;
@@ -7,28 +8,14 @@ export interface CodexAuthStatus {
   detail: string;
 }
 
-let cachedAuthStatus: { value: CodexAuthStatus; expiresAt: number } | null = null;
-
-export async function getCodexAuthStatus(force = false): Promise<CodexAuthStatus> {
-  if (!force && cachedAuthStatus && cachedAuthStatus.expiresAt > Date.now()) {
-    return cachedAuthStatus.value;
-  }
-  const value = await invoke<CodexAuthStatus>("codex_auth_status");
-  cachedAuthStatus = { value, expiresAt: Date.now() + 30_000 };
-  return value;
-}
-
-export async function loginCodexWithChatGpt(): Promise<CodexAuthStatus> {
-  const value = await invoke<CodexAuthStatus>("codex_login_chatgpt");
-  cachedAuthStatus = { value, expiresAt: Date.now() + 30_000 };
-  return value;
-}
-
-export async function loginCodexWithApiKey(apiKey: string): Promise<CodexAuthStatus> {
-  const value = await invoke<CodexAuthStatus>("codex_login_api_key", { apiKey });
-  cachedAuthStatus = { value, expiresAt: Date.now() + 30_000 };
-  return value;
-}
+const auth = createCodexAuthCache({
+  getStatus: () => invoke<CodexAuthStatus>("codex_auth_status"),
+  loginWithChatGpt: () => invoke<CodexAuthStatus>("codex_login_chatgpt"),
+  loginWithApiKey: (apiKey) => invoke<CodexAuthStatus>("codex_login_api_key", { apiKey }),
+});
+export const getCodexAuthStatus = auth.getStatus;
+export const loginCodexWithChatGpt = auth.loginWithChatGpt;
+export const loginCodexWithApiKey = auth.loginWithApiKey;
 
 export async function executeCodexCode(
   repositoryPath: string,

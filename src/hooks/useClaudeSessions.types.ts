@@ -59,7 +59,7 @@ export interface UseClaudeSessionsOptions {
    * 主会话 spawn 前解析 CLI 扩展（助手 tools / systemPrompt 等）；省略则仅使用 Claude Code 默认配置。
    */
   claudeSpawnExtrasContextRef?: MutableRefObject<
-    ((session: ClaudeSession) => Promise<ClaudeSpawnCliExtras | null>) | null
+    ((session: ClaudeSession, nativeSlashCommand: boolean) => Promise<ClaudeSpawnCliExtras | null>) | null
   >;
   /** 多屏模式下额外窗格绑定的会话 id 列表，用于磁盘 JSONL 拉取与运行态探测 */
   companionSessionIds?: string[];

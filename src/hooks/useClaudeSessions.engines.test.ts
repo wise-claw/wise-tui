@@ -1,4 +1,4 @@
-import { beforeEach, expect, mock, test } from "bun:test";
+import { beforeEach, expect, mock, spyOn, test } from "bun:test";
 import type { ClaudeEngineHandlersDeps } from "./useClaudeSessions.engines";
 import type { ClaudeSession } from "../types";
 
@@ -88,7 +88,7 @@ for (const engine of ["claude", "codex", "codex-rpc", "opencode", "qoder", "deep
     const { deps } = harness();
     failListeners = true;
     await expect(runner(deps, engine)({ ...params, contextExecutionEngine: engine, cursorAgentId: null })).rejects.toThrow("监听注册失败");
-    expect(invoke).not.toHaveBeenCalled();
+    expect(invoke.mock.calls.some(([command]) => command.startsWith("execute_"))).toBe(false);
     expect(deps.claudeInvocationInflightRef.current.size).toBe(0);
     expect(subscriptions.filter((s) => s.active)).toHaveLength(0);
   });
@@ -130,6 +130,53 @@ test("persistent Claude follow-ups keep one session subscription and reject disp
   for (const meta of deps.claudeInvocationInflightRef.current.values()) meta.detach();
 });
 
+test("persistent follow-up registers listeners while reply language loads", async () => {
+  const language = await import("../services/sessionDisplayLanguage");
+  let releaseLanguage!: () => void;
+  const load = spyOn(language, "ensureSessionDisplayLanguageLoaded").mockImplementation(
+    () => new Promise((resolve) => { releaseLanguage = () => resolve("auto"); }),
+  );
+  try {
+    const { deps } = harness();
+    deps.sessionsRef.current[0]!.claudeSessionId = "real";
+    deps.streamingProcessByTabRef.current.set("tab", { claudeSessionId: "real" });
+    const pending = createClaudeEngineHandlers(deps).runClaudeStreamingWithInvocation(params);
+    await tick();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(subscriptions.filter((item) => item.active)).toHaveLength(3);
+    expect(invoke.mock.calls.some(([command]) => command === "send_user_message_to_session")).toBe(false);
+    releaseLanguage();
+    await pending;
+    expect(invoke.mock.calls.some(([command]) => command === "send_user_message_to_session")).toBe(true);
+    for (const meta of deps.claudeInvocationInflightRef.current.values()) meta.detach();
+  } finally {
+    load.mockRestore();
+  }
+});
+
+test("cancelling a persistent follow-up during language loading releases its listeners", async () => {
+  const language = await import("../services/sessionDisplayLanguage");
+  let releaseLanguage!: () => void;
+  const load = spyOn(language, "ensureSessionDisplayLanguageLoaded").mockImplementation(
+    () => new Promise((resolve) => { releaseLanguage = () => resolve("auto"); }),
+  );
+  try {
+    const { abort, deps } = harness();
+    deps.sessionsRef.current[0]!.claudeSessionId = "real";
+    deps.streamingProcessByTabRef.current.set("tab", { claudeSessionId: "real" });
+    const pending = createClaudeEngineHandlers(deps).runClaudeStreamingWithInvocation(params);
+    await tick();
+    abort.abort();
+    releaseLanguage();
+    await expect(pending).rejects.toThrow();
+    expect(invoke.mock.calls.some(([command]) => command === "send_user_message_to_session")).toBe(false);
+    expect(subscriptions.filter((item) => item.active)).toHaveLength(0);
+    expect(deps.claudeInvocationInflightRef.current.size).toBe(0);
+  } finally {
+    load.mockRestore();
+  }
+});
+
 for (const engine of ["codex", "codex-rpc"] as const) {
   test(`${engine} interactive turns use the steerable app-server transport`, async () => {
     const { deps } = harness();
@@ -139,6 +186,56 @@ for (const engine of ["codex", "codex-rpc"] as const) {
     await createClaudeEngineHandlers(deps).invokeClaudeTurn(params);
     expect(invoke.mock.calls.some(([command]) => command === "execute_codex_rpc")).toBe(true);
     expect(invoke.mock.calls.some(([command]) => command === "execute_codex_code")).toBe(false);
+  });
+}
+
+test("Codex starts its authentication probe while listeners register", async () => {
+  const realNow = Date.now;
+  Date.now = () => realNow() + 60_000;
+  try {
+    const { deps } = harness();
+    delayListeners = true;
+    const pending = createClaudeEngineHandlers(deps).runCodexRpcOneshotWithInvocation({
+      ...params, contextExecutionEngine: "codex-rpc",
+    });
+    await tick();
+    expect(invoke.mock.calls.some(([command]) => command === "codex_auth_status")).toBe(true);
+    expect(invoke.mock.calls.some(([command]) => command === "execute_codex_rpc")).toBe(false);
+    releaseListener!();
+    await pending;
+    expect(invoke.mock.calls.some(([command]) => command === "execute_codex_rpc")).toBe(true);
+    for (const meta of deps.claudeInvocationInflightRef.current.values()) meta.detach();
+  } finally {
+    Date.now = realNow;
+    await (await import("../services/codex")).getCodexAuthStatus(true);
+  }
+});
+
+for (const engine of ["codex", "codex-rpc"] as const) {
+  test(`${engine} rechecks a missing auth result before showing the login prompt`, async () => {
+    const codex = await import("../services/codex");
+    const guide = await import("../services/codexAuthGuide");
+    const status = spyOn(codex, "getCodexAuthStatus")
+      .mockResolvedValueOnce({ ready: false, mode: "missing", detail: "old" })
+      .mockResolvedValue({ ready: true, mode: "api_key", detail: "logged in" });
+    const prompt = spyOn(guide, "promptCodexApiKeyLogin").mockResolvedValue();
+    try {
+      const { deps } = harness();
+      delayListeners = true;
+      const handlers = createClaudeEngineHandlers(deps);
+      const run = engine === "codex" ? handlers.runCodexOneshotWithInvocation : handlers.runCodexRpcOneshotWithInvocation;
+      const pending = run({ ...params, contextExecutionEngine: engine });
+      await tick();
+      expect(status).toHaveBeenCalledTimes(1);
+      releaseListener!();
+      await pending;
+      expect(status).toHaveBeenCalledTimes(2);
+      expect(prompt).not.toHaveBeenCalled();
+      for (const meta of deps.claudeInvocationInflightRef.current.values()) meta.detach();
+    } finally {
+      status.mockRestore();
+      prompt.mockRestore();
+    }
   });
 }
 
@@ -170,6 +267,60 @@ test("Claude prepares spawn configuration while event listeners are registering"
   expect(invoke.mock.calls.some(([command]) => command === "execute_claude_code")).toBe(true);
 });
 
+for (const mode of ["oneshot", "streaming", "followup"] as const) {
+  test(`${mode} prepares listeners while context planning runs, and waits before sending`, async () => {
+    const { deps } = harness();
+    if (mode === "followup") {
+      deps.sessionsRef.current[0]!.claudeSessionId = "real";
+      deps.streamingProcessByTabRef.current.set("tab", { claudeSessionId: "real" });
+    }
+    let release!: () => void;
+    const beforeSpawn = () => new Promise<void>((resolve) => { release = resolve; });
+    const handlers = createClaudeEngineHandlers(deps);
+    const run = mode === "oneshot" ? handlers.runClaudeOneshotWithInvocation : handlers.runClaudeStreamingWithInvocation;
+    const pending = run({ ...params, beforeSpawn });
+    await tick();
+    expect(subscriptions.filter((item) => item.active)).toHaveLength(mode === "followup" ? 3 : 6);
+    expect(invoke.mock.calls.some(([command]) => command.startsWith("execute_") || command === "spawn_streaming_session" || command === "send_user_message_to_session")).toBe(false);
+    release();
+    await pending;
+    expect(invoke.mock.calls.length).toBeGreaterThan(0);
+    for (const meta of deps.claudeInvocationInflightRef.current.values()) meta.detach();
+  });
+}
+
+test("a failed context plan releases listeners and does not spawn", async () => {
+  const { deps } = harness();
+  await expect(createClaudeEngineHandlers(deps).runClaudeOneshotWithInvocation({
+    ...params, beforeSpawn: async () => { throw new Error("planning failed"); },
+  })).rejects.toThrow("planning failed");
+  expect(invoke).not.toHaveBeenCalled();
+  expect(subscriptions.filter((item) => item.active)).toHaveLength(0);
+  expect(deps.claudeInvocationInflightRef.current.size).toBe(0);
+});
+
+for (const mode of ["oneshot", "streaming", "followup"] as const) {
+  test(`${mode} cancellation during context planning prevents launch and releases listeners`, async () => {
+    const { abort, deps } = harness();
+    if (mode === "followup") {
+      deps.sessionsRef.current[0]!.claudeSessionId = "real";
+      deps.streamingProcessByTabRef.current.set("tab", { claudeSessionId: "real" });
+    }
+    let release!: () => void;
+    const beforeSpawn = () => new Promise<void>((resolve) => { release = resolve; });
+    const handlers = createClaudeEngineHandlers(deps);
+    const run = mode === "oneshot" ? handlers.runClaudeOneshotWithInvocation : handlers.runClaudeStreamingWithInvocation;
+    const pending = run({ ...params, beforeSpawn });
+    await tick();
+    abort.abort();
+    release();
+    await expect(pending).rejects.toThrow();
+    expect(invoke.mock.calls.some(([command]) => command.startsWith("execute_") || command === "spawn_streaming_session" || command === "send_user_message_to_session")).toBe(false);
+    expect(subscriptions.filter((item) => item.active)).toHaveLength(0);
+    expect(deps.claudeInvocationInflightRef.current.size).toBe(0);
+  });
+}
+
 test("a spawn configuration error releases all already registered listeners", async () => {
   const { deps } = harness();
   deps.resolveSpawnExtrasForClaudePrompt = async () => { throw new Error("config failed"); };
@@ -197,7 +348,7 @@ for (const engine of ["codex", "codex-rpc", "opencode", "qoder", "deepseek", "cu
     abort.abort();
     releaseListener!();
     await expect(pending).rejects.toThrow();
-    expect(invoke).not.toHaveBeenCalled();
+    expect(invoke.mock.calls.some(([command]) => command.startsWith("execute_"))).toBe(false);
     expect(deps.sessionsRef.current[0]!.messages).toHaveLength(messagesBeforeCancel);
     expect(deps.claudeInvocationInflightRef.current.size).toBe(0);
     expect(detached).toHaveBeenCalledTimes(6);

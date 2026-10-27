@@ -1,8 +1,7 @@
 use crate::project_workspace_paths::expand_tilde_in_path;
 use serde::Serialize;
-use std::collections::VecDeque;
 use std::fs;
-use std::io::BufRead;
+use std::io::{self, BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 fn claude_projects_root() -> Result<PathBuf, String> {
@@ -278,6 +277,34 @@ pub(crate) fn claude_session_jsonl_exists(project_path: &str, session_id: &str) 
     resolve_session_jsonl_path(project_path, session_id).is_ok()
 }
 
+/// Locate the requested tail by scanning backwards, without reading the older transcript.
+pub(super) fn read_tail_lines<R: Read + Seek>(mut reader: R, max: usize) -> io::Result<Vec<String>> {
+    let end = reader.seek(SeekFrom::End(0))?;
+    let mut position = end;
+    let mut remaining = max;
+    let mut start = 0;
+    let mut buffer = [0_u8; 8192];
+    'scan: while position > 0 {
+        let size = position.min(buffer.len() as u64) as usize;
+        position -= size as u64;
+        reader.seek(SeekFrom::Start(position))?;
+        reader.read_exact(&mut buffer[..size])?;
+        for index in (0..size).rev() {
+            let offset = position + index as u64;
+            // BufRead::lines does not yield an extra line for a final newline.
+            if buffer[index] == b'\n' && offset + 1 != end {
+                remaining -= 1;
+                if remaining == 0 {
+                    start = offset + 1;
+                    break 'scan;
+                }
+            }
+        }
+    }
+    reader.seek(SeekFrom::Start(start))?;
+    io::BufReader::new(reader).lines().collect()
+}
+
 fn load_claude_session_jsonl_blocking(
     project_path: String,
     session_id: String,
@@ -285,26 +312,16 @@ fn load_claude_session_jsonl_blocking(
 ) -> Result<Vec<String>, String> {
     let (_dir_canon, path_canon) = resolve_session_jsonl_path(&project_path, &session_id)?;
     let file = fs::File::open(&path_canon).map_err(|e| e.to_string())?;
-    let reader = std::io::BufReader::new(file);
     match tail_lines.filter(|&n| n > 0) {
         None => {
+            let reader = std::io::BufReader::new(file);
             let mut out: Vec<String> = Vec::new();
             for line in reader.lines() {
                 out.push(line.map_err(|e| e.to_string())?);
             }
             Ok(out)
         }
-        Some(max) => {
-            let mut dq: VecDeque<String> = VecDeque::with_capacity(max.min(8192));
-            for line in reader.lines() {
-                let line = line.map_err(|e| e.to_string())?;
-                if dq.len() == max {
-                    dq.pop_front();
-                }
-                dq.push_back(line);
-            }
-            Ok(dq.into_iter().collect())
-        }
+        Some(max) => read_tail_lines(file, max).map_err(|e| e.to_string()),
     }
 }
 
@@ -351,6 +368,9 @@ pub(crate) fn delete_claude_disk_session(
 mod tests {
     use super::*;
     use std::fs;
+    use std::io::Cursor;
+    use std::cell::Cell;
+    use std::rc::Rc;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_dir(prefix: &str) -> PathBuf {
@@ -359,6 +379,41 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("{prefix}_{nanos}"))
+    }
+
+    #[test]
+    fn tail_matches_bufread_lines_for_boundaries_and_long_utf8_records() {
+        let samples = vec![
+            String::new(), "one".into(), "one\n".into(), "\n\n".into(),
+            "one\r\n二\r\nthree\n".into(), format!("first\n{}\nlast", "中".repeat(7000)),
+        ];
+        for sample in samples {
+            let all: Vec<String> = Cursor::new(sample.as_bytes()).lines().collect::<io::Result<_>>().unwrap();
+            for max in 1..=all.len() + 2 {
+                let expected = all[all.len().saturating_sub(max)..].to_vec();
+                assert_eq!(read_tail_lines(Cursor::new(sample.as_bytes()), max).unwrap(), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn tail_reads_only_a_small_part_of_a_large_transcript() {
+        struct CountedReader { inner: Cursor<Vec<u8>>, bytes: Rc<Cell<usize>> }
+        impl Read for CountedReader {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                let n = self.inner.read(buffer)?;
+                self.bytes.set(self.bytes.get() + n);
+                Ok(n)
+            }
+        }
+        impl Seek for CountedReader {
+            fn seek(&mut self, position: SeekFrom) -> io::Result<u64> { self.inner.seek(position) }
+        }
+        let text = format!("{}last\n", "old record\n".repeat(100_000));
+        let bytes = Rc::new(Cell::new(0));
+        let reader = CountedReader { inner: Cursor::new(text.into_bytes()), bytes: bytes.clone() };
+        assert_eq!(read_tail_lines(reader, 1).unwrap(), vec!["last"]);
+        assert!(bytes.get() < 10_000, "read {} bytes", bytes.get());
     }
 
     #[test]
