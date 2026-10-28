@@ -289,7 +289,7 @@ const AuthorPaneContent = memo(function AuthorPaneContent({
       case "auto-approve":
         return <AutoApprovePanel />;
       case "code-review":
-        return <CodeReviewSettingsPanel />;
+        return <CodeReviewSettingsPanel repositoryPath={repositoryPath} />;
       case "my-extensions":
         return (
           <MyExtensionsPanel

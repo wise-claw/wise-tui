@@ -11,7 +11,10 @@ import {
   MoreOutlined,
   NodeIndexOutlined,
   RocketOutlined,
+  SettingOutlined,
 } from "@ant-design/icons";
+import { GIT_REVIEW_SHORTCUT_LABEL } from "../../constants/gitUiEvents";
+import { loadCodeReviewSettings } from "../../services/codeReview/codeReviewSettings";
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import { openCodeReviewDrawer } from "../../constants/workflowUiEvents";
 import {
@@ -25,13 +28,14 @@ import {
   gitFlowReleaseStart,
 } from "../../services/git";
 import type { GitFlowInfo } from "../../types";
+import { CodeReviewSettingsModal } from "../CodeReviewSettingsPanel/CodeReviewSettingsModal";
 
 /** 更多菜单项标识 */
 export type MoreMenuItemId = "history" | "browser" | "git-flow" | "code-review";
 
-/** 默认提到工具栏的项；Git Flow / 代码审查留在更多菜单 */
+/** 常用审查直接展示，提交历史与 Git Flow 收进更多菜单。 */
 const DEFAULT_INLINE_KEYS: ReadonlySet<MoreMenuItemId> = new Set([
-  "history",
+  "code-review",
   "browser",
 ]);
 
@@ -40,7 +44,7 @@ interface GitPanelMoreMenuProps {
   repositoryPath?: string;
   repositoryName?: string;
   executionEngine?: SessionExecutionEngine | string | null;
-  /** 展示在外部（header 按钮）的项；默认全部外放 */
+  /** 展示在外部（header 按钮）的项。 */
   showInlineKeys?: ReadonlySet<MoreMenuItemId>;
   historyActive?: boolean;
   onOpenHistory?: () => void;
@@ -65,6 +69,7 @@ export function GitPanelMoreMenu({
   onFlowOperationDone,
   onOpenCodeReview,
 }: GitPanelMoreMenuProps) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // — Git Flow state —
   const [flowInfo, setFlowInfo] = useState<GitFlowInfo | null>(null);
   const [flowLoading, setFlowLoading] = useState(false);
@@ -170,13 +175,9 @@ export function GitPanelMoreMenu({
     }
     const path = repositoryPath?.trim();
     if (!path) return;
-    openCodeReviewDrawer({
-      repositoryPath: path,
-      repositoryName,
-      executionEngine,
-      autoStart: false,
-      initialScope: "uncommitted",
-    });
+    void loadCodeReviewSettings(path).then((settings) => openCodeReviewDrawer({
+      repositoryPath: path, repositoryName, executionEngine, autoStart: false, initialScope: settings.defaultScope,
+    })).catch((error) => message.error(`读取审查设置失败：${String(error)}`));
   }, [executionEngine, onOpenCodeReview, repositoryName, repositoryPath]);
 
   // — 「更多」里只保留尚未外放的项 —
@@ -309,8 +310,9 @@ export function GitPanelMoreMenu({
             key="inline-code-review"
             type="text"
             size="small"
-            title="代码审查"
+            title={`代码审查（${GIT_REVIEW_SHORTCUT_LABEL}）`}
             aria-label="代码审查"
+            aria-keyshortcuts="Meta+Shift+R Control+Shift+R"
             className="git-panel-more-btn"
             icon={<AuditOutlined />}
             onClick={handleOpenCodeReview}
@@ -350,6 +352,10 @@ export function GitPanelMoreMenu({
   return (
     <>
       {inlineItems.map((item) => item.el)}
+      {repositoryPath?.trim() ? (
+        <Button type="text" size="small" title="Git 与代码审查设置" aria-label="Git 与代码审查设置"
+          className="git-panel-more-btn" icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)} />
+      ) : null}
       {showDropdown ? (
         <Dropdown
           menu={{ items: menuItems, className: "git-panel-more-menu" }}
@@ -367,6 +373,8 @@ export function GitPanelMoreMenu({
           />
         </Dropdown>
       ) : null}
+
+      <CodeReviewSettingsModal open={settingsOpen} repositoryPath={repositoryPath} onClose={() => setSettingsOpen(false)} />
 
       <Modal
         open={flowModal?.open ?? false}

@@ -2,6 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { parseCodeReviewResult, sortCodeReviewFindings } from "./parseCodeReviewResult";
 
 describe("parseCodeReviewResult", () => {
+  test("strict execution mode rejects unstructured or incomplete results", () => {
+    for (const text of ["looks fine", "{invalid}", "{}", '{"recommendation":"APPROVE"}']) {
+      expect(() => parseCodeReviewResult(text, { strict: true })).toThrow();
+    }
+  });
   test("parses fenced json findings", () => {
     const text = `\`\`\`json
 {

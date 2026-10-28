@@ -33,6 +33,8 @@ test("Mac 和 Windows/Linux 快捷键分别触发提交和推送，修饰键精�
   expect(matchGitActionShortcut(key("KeyC"))).toBe("commit");
   expect(matchGitActionShortcut(key("KeyP", { metaKey: false, ctrlKey: true }))).toBe("push");
   expect(matchGitActionShortcut(key("KeyU"))).toBe("pull");
+  expect(matchGitActionShortcut(key("KeyR"))).toBe("review");
+  expect(matchGitActionShortcut(key("KeyR", { metaKey: false, ctrlKey: true }))).toBe("review");
   expect(matchGitActionShortcut(key("KeyU", { metaKey: false, ctrlKey: true }))).toBe("pull");
   expect(matchGitActionShortcut(key("KeyC", { shiftKey: false }))).toBeNull();
   expect(matchGitActionShortcut(key("KeyC", { altKey: true }))).toBeNull();

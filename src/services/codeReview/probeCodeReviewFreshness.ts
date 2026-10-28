@@ -11,7 +11,7 @@ import { fingerprintCodeReviewDiff } from "./diffFingerprint";
 async function applyStalePolicy(repositoryPath: string, stale: boolean): Promise<void> {
   if (!stale) return;
   try {
-    const settings = await loadCodeReviewSettings();
+    const settings = await loadCodeReviewSettings(repositoryPath);
     if (settings.staleFindingsPolicy === "clear") {
       clearCodeReviewFindings(repositoryPath);
     }
@@ -35,7 +35,7 @@ export async function probeCodeReviewFindingsFreshness(input: {
   if (!snap?.run.diffFingerprint) return null;
 
   const scope: CodeReviewScope =
-    input.scope ?? (snap.run.scope === "branch" ? "branch" : "uncommitted");
+    input.scope ?? (snap.run.scope === "branch" || snap.run.scope === "staged" ? snap.run.scope : "uncommitted");
 
   try {
     const diff = await collectCodeReviewDiff({
@@ -53,6 +53,7 @@ export async function probeCodeReviewFindingsFreshness(input: {
       baseRef: diff.baseRef,
       filePaths: diff.filePaths,
       diffText: diff.diffText,
+      sourceTree: diff.sourceTree,
     });
     syncCodeReviewFindingsFreshness(repositoryPath, fingerprint);
     const stale = getCodeReviewFindingsSnapshot(repositoryPath)?.stale ?? null;

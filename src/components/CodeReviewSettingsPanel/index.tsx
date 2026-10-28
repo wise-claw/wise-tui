@@ -1,4 +1,4 @@
-import { Alert, Radio, Spin, Switch, Typography, message } from "antd";
+import { Alert, Empty, Radio, Spin, Switch, Typography, message } from "antd";
 import { useCallback, useEffect, useState } from "react";
 import {
   loadCodeReviewSettings,
@@ -7,6 +7,9 @@ import {
   type CodeReviewSettingsV1,
   type CodeReviewStaleFindingsPolicy,
 } from "../../services/codeReview";
+import { WISE_CODE_REVIEW_SETTINGS_CHANGED, type CodeReviewSettingsChangeDetail } from "../../services/codeReview/codeReviewSettings";
+import { normalizeRepositoryPathKey } from "../../utils/repositoryMainSessionBinding";
+import { OpenCodeReviewSetup } from "./OpenCodeReviewSetup";
 import "./index.css";
 
 const { Text } = Typography;
@@ -48,18 +51,33 @@ const STALE_OPTIONS: Array<{ value: CodeReviewStaleFindingsPolicy; label: string
 ];
 
 /**
- * 工作台配置 / 代码审查 面板。读写 `wise.codeReview.v1`（app_setting）。
+ * 工作台配置 / 代码审查 面板。每个仓库独立保存与消费设置。
  *
  * 面板只负责策略配置；实际审查执行、findings 标注与推送门闸分别由
  * `services/codeReview` 与 Git 面板消费同一份设置。
  */
-export function CodeReviewSettingsPanel() {
+export function CodeReviewSettingsPanel({ repositoryPath }: { repositoryPath?: string | null }) {
+  const path = normalizeRepositoryPathKey(repositoryPath ?? "");
+  if (!path) return <Empty description="请选择仓库后配置代码审查，设置仅对所选仓库生效" image={Empty.PRESENTED_IMAGE_SIMPLE} />;
+  return <RepositoryCodeReviewSettingsPanel key={path} repositoryPath={path} />;
+}
+
+function RepositoryCodeReviewSettingsPanel({ repositoryPath }: { repositoryPath: string }) {
   const [settings, setSettings] = useState<CodeReviewSettingsV1 | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    const changed = (event: Event) => {
+      const detail = (event as CustomEvent<CodeReviewSettingsChangeDetail>).detail;
+      if (detail?.repositoryPath === repositoryPath) setSettings(detail.settings);
+    };
+    window.addEventListener(WISE_CODE_REVIEW_SETTINGS_CHANGED, changed);
+    return () => window.removeEventListener(WISE_CODE_REVIEW_SETTINGS_CHANGED, changed);
+  }, [repositoryPath]);
 
   useEffect(() => {
     let cancelled = false;
-    void loadCodeReviewSettings()
+    void loadCodeReviewSettings(repositoryPath)
       .then((loaded) => {
         if (!cancelled) setSettings(loaded);
       })
@@ -71,25 +89,27 @@ export function CodeReviewSettingsPanel() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [repositoryPath]);
 
   const patchSettings = useCallback(
     async (patch: Partial<Omit<CodeReviewSettingsV1, "version">>, successText: string) => {
+      setSaving(true);
       setSettings((prev) => (prev ? { ...prev, ...patch } : prev));
       try {
-        const next = await saveCodeReviewSettings(patch);
+        const next = await saveCodeReviewSettings(patch, repositoryPath);
         setSettings(next);
         message.success(successText);
+        setError(null);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
         try {
-          setSettings(await loadCodeReviewSettings());
+          setSettings(await loadCodeReviewSettings(repositoryPath));
         } catch {
           /* 回滚失败时保留当前显示 */
         }
-      }
+      } finally { setSaving(false); }
     },
-    [],
+    [repositoryPath],
   );
 
   if (!settings) {
@@ -106,6 +126,7 @@ export function CodeReviewSettingsPanel() {
 
   return (
     <div className="code-review-settings-panel">
+      <Text type="secondary" className="code-review-settings-panel__scope">仅对当前仓库生效：<Text code>{repositoryPath}</Text></Text>
       {error ? (
         <Alert
           type="error"
@@ -120,15 +141,28 @@ export function CodeReviewSettingsPanel() {
 
       <section className="code-review-settings-panel__section">
         <header className="code-review-settings-panel__section-head">
+          <Text strong className="code-review-settings-panel__section-title">审查方式</Text>
+          <Text type="secondary">默认优先使用阿里巴巴 Open Code Review，结果统一展示在审查抽屉与编辑器中。</Text>
+        </header>
+        <Radio.Group value={settings.provider} disabled={saving} onChange={(event) => void patchSettings(
+          { provider: event.target.value as CodeReviewSettingsV1["provider"] }, "已更新审查方式",
+        )} options={[{ label: "Open Code Review（推荐）", value: "open-code-review" }, { label: "Agent 审查", value: "agent" }]} />
+        {settings.provider === "open-code-review" ? <OpenCodeReviewSetup repositoryPath={repositoryPath} />
+          : <Text type="secondary">使用原有会话执行引擎审查，保留增量分析与历史结果能力。</Text>}
+      </section>
+
+      <section className="code-review-settings-panel__section">
+        <header className="code-review-settings-panel__section-head">
           <Text strong className="code-review-settings-panel__section-title">
             推送前审查
           </Text>
           <Text type="secondary" className="code-review-settings-panel__section-desc">
-            在「提交并推送」前跑一轮本地审查。有未提交改动时审查未提交内容，否则审查相对主干的提交。
+            仅对当前仓库的推送或「提交并推送」执行审查；普通提交不执行前置审查。工作区批量提交推送不套用此单仓策略。
           </Text>
         </header>
         <div className="code-review-settings-panel__mode-shell">
           <Radio.Group
+            disabled={saving}
             value={settings.prePushMode}
             className="code-review-settings-panel__mode-group"
             onChange={(e) =>
@@ -161,6 +195,7 @@ export function CodeReviewSettingsPanel() {
         </header>
         <div className="code-review-settings-panel__mode-shell">
           <Radio.Group
+            disabled={saving}
             value={settings.defaultScope}
             className="code-review-settings-panel__mode-group"
             onChange={(e) =>
@@ -193,6 +228,7 @@ export function CodeReviewSettingsPanel() {
         </header>
         <div className="code-review-settings-panel__mode-shell">
           <Radio.Group
+            disabled={saving}
             value={settings.staleFindingsPolicy}
             className="code-review-settings-panel__mode-group"
             onChange={(e) =>
@@ -231,6 +267,7 @@ export function CodeReviewSettingsPanel() {
               </Text>
             </div>
             <Switch
+              disabled={saving}
               size="small"
               checked={settings.reuseIdenticalDiff}
               onChange={(checked) =>
@@ -251,6 +288,7 @@ export function CodeReviewSettingsPanel() {
               </Text>
             </div>
             <Switch
+              disabled={saving}
               size="small"
               checked={settings.autoReviewAfterCommit}
               onChange={(checked) =>

@@ -13,6 +13,7 @@ import {
   type GenerateGitCommitMessageByAiResult,
 } from "../../services/gitCommitMessageAi";
 import { gitStatus } from "../../services/git";
+import { confirmPrePushCodeReview } from "../../services/codeReview/confirmPrePushCodeReview";
 import { normalizeConventionalCommitMessage } from "../../utils/conventionalCommitMessage";
 import type { GitStatusResponse } from "../../types";
 import type { GitSyncActionKind } from "./gitSyncActionRunner";
@@ -226,6 +227,8 @@ export async function startGitPanelPush(options: {
   options.runGitSync(
     "push",
     async () => {
+      if (!await confirmPrePushCodeReview({ repositoryPath: options.repositoryPath, executionEngine: options.executionEngine,
+        hasUncommittedChanges: options.needsCommitMessage })) return;
       const outcome = await commitPullPushRepository(options.repositoryPath, commitMessage);
       if (consumeDraft) {
         options.commitDraft?.clear();

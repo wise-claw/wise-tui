@@ -15,6 +15,7 @@ export function matchGitActionShortcut(event: KeyboardEvent): GitShortcutAction 
   if (event.code === "KeyC" || event.key.toLowerCase() === "c") return "commit";
   if (event.code === "KeyP" || event.key.toLowerCase() === "p") return "push";
   if (event.code === "KeyU" || event.key.toLowerCase() === "u") return "pull";
+  if (event.code === "KeyR" || event.key.toLowerCase() === "r") return "review";
   return null;
 }
 
@@ -48,7 +49,7 @@ export function useGitActionShortcuts(resolveTarget: (event: KeyboardEvent) => G
   useEffect(() => bindGitActionShortcuts(event => resolveRef.current(event), (action, target) => {
     const path = target.repositoryPath.trim();
     if (runningPaths.current.has(path)) return;
-    if (requestGitShortcutAction({ path, action })) return;
+    if (action !== "review" && requestGitShortcutAction({ path, action })) return;
     runningPaths.current.add(path);
     void import("../services/gitShortcutAction").then(({ runGitShortcutAction }) =>
       runGitShortcutAction(action, { ...target, repositoryPath: path }),

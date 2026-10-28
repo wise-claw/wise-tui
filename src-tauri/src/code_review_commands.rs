@@ -32,6 +32,7 @@ pub struct CodeReviewDiffPayload {
     pub diff_text: String,
     pub truncated: bool,
     pub empty: bool,
+    pub source_tree: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -67,6 +68,10 @@ pub struct CodeReviewRun {
     /// Per-file patch hashes for true incremental re-reviews.
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub file_fingerprints: std::collections::HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_tree: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -228,7 +233,27 @@ fn collect_uncommitted(repo: &str) -> Result<CodeReviewDiffPayload, String> {
         diff_text,
         truncated,
         empty,
+        source_tree: None,
     })
+}
+
+fn collect_staged(repo: &str) -> Result<CodeReviewDiffPayload, String> {
+    let repository = git2::Repository::open(repo).map_err(|e| e.to_string())?;
+    let mut index = repository.index().map_err(|e| e.to_string())?;
+    let tree_id = index.write_tree().map_err(|e| e.to_string())?;
+    let tree = repository.find_tree(tree_id).map_err(|e| e.to_string())?;
+    let parent = repository.head().ok().and_then(|h| h.peel_to_tree().ok());
+    let diff = repository.diff_tree_to_tree(parent.as_ref(), Some(&tree), None).map_err(|e| e.to_string())?;
+    let mut text = Vec::new();
+    diff.print(git2::DiffFormat::Patch, |_, _, line| {
+        if matches!(line.origin(), '+' | '-' | ' ') { text.push(line.origin() as u8); }
+        text.extend_from_slice(line.content()); true
+    }).map_err(|e| e.to_string())?;
+    let file_paths: Vec<_> = diff.deltas().filter_map(|delta| delta.new_file().path().or_else(|| delta.old_file().path()).map(|p| p.to_string_lossy().into_owned())).collect();
+    let empty = file_paths.is_empty();
+    let (diff_text, truncated) = truncate_chars(&String::from_utf8_lossy(&text), MAX_DIFF_CHARS);
+    Ok(CodeReviewDiffPayload { repository_path: repo.into(), scope: "staged".into(), base_ref: Some("HEAD".into()),
+        head_ref: Some(tree_id.to_string()), branch: current_branch(repo), file_paths, diff_text, truncated, empty, source_tree: Some(tree_id.to_string()) })
 }
 
 fn collect_branch(repo: &str, preferred_base: Option<&str>) -> Result<CodeReviewDiffPayload, String> {
@@ -289,6 +314,7 @@ fn collect_branch(repo: &str, preferred_base: Option<&str>) -> Result<CodeReview
         diff_text,
         truncated,
         empty,
+        source_tree: None,
     })
 }
 
@@ -309,10 +335,17 @@ pub(crate) async fn code_review_collect_diff(
 ) -> Result<CodeReviewDiffPayload, String> {
     let repo = resolve_repo_path(&args.repository_path)?;
     let scope = args.scope.trim().to_lowercase();
-    tokio::task::spawn_blocking(move || match scope.as_str() {
-        "uncommitted" => collect_uncommitted(&repo),
-        "branch" => collect_branch(&repo, args.base_ref.as_deref()),
-        other => Err(format!("unsupported scope: {other}")),
+    tokio::task::spawn_blocking(move || {
+        let mut payload = match scope.as_str() {
+            "uncommitted" => collect_uncommitted(&repo),
+            "staged" => collect_staged(&repo),
+            "branch" => collect_branch(&repo, args.base_ref.as_deref()),
+            other => Err(format!("unsupported scope: {other}")),
+        }?;
+        if payload.source_tree.is_none() {
+            payload.source_tree = Some(crate::open_code_review::snapshot_tree(&repo, &scope)?.to_string());
+        }
+        Ok(payload)
     })
     .await
     .map_err(|e| format!("code_review_collect_diff task: {e}"))?
@@ -396,5 +429,23 @@ mod tests {
     fn parse_name_only_normalizes_slashes() {
         let paths = parse_name_only("a\\b.ts\n\nc/d.ts\n");
         assert_eq!(paths, vec!["a/b.ts".to_string(), "c/d.ts".to_string()]);
+    }
+
+    #[test]
+    fn staged_review_reads_the_index_not_later_worktree_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let path = dir.path().join("page.ts");
+        fs::write(&path, "staged_content\n").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new("page.ts")).unwrap();
+        index.write().unwrap();
+        let tree = index.write_tree().unwrap().to_string();
+        fs::write(&path, "worktree_only\n").unwrap();
+        let payload = collect_staged(dir.path().to_str().unwrap()).unwrap();
+        assert!(!payload.empty);
+        assert_eq!(payload.source_tree.as_deref(), Some(tree.as_str()));
+        assert!(payload.diff_text.contains("staged_content"));
+        assert!(!payload.diff_text.contains("worktree_only"));
     }
 }

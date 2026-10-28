@@ -62,6 +62,7 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
       { keys: "⌘⇧C · Ctrl+Shift+C", description: "提交当前仓库：复用 Git 草稿，未填写时 AI 生成提交信息；会话输入框内也可使用。" },
       { keys: "⌘⇧P · Ctrl+Shift+P", description: "推送当前仓库：有改动时生成提交信息并提交、拉取、推送，保留推送前审查；会话输入框内也可使用。" },
       { keys: "⌘⇧U · Ctrl+Shift+U", description: "拉取当前仓库的远程更新；会话输入框内也可使用。" },
+      { keys: "⌘⇧R · Ctrl+Shift+R", description: "打开当前仓库的代码审查；会话输入框内也可使用。" },
       { keys: "↑ / ↓", description: "会话输入框中：↑ 在空输入时恢复上一条消息，↓ 清空当前输入；补全菜单打开时优先操作菜单。" },
       { keys: "⌥↑ / ↓ · Alt+↑ / ↓", description: "按侧栏顺序切换当前仓库的会话。" },
       { keys: "⌥⇧↑ / ↓ · Alt+Shift+↑ / ↓", description: "切换正在运行的会话。" },

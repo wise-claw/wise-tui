@@ -444,6 +444,7 @@ function DiffModeInner({
     const handle = (event: Event) => {
       const request = event as CustomEvent<GitShortcutActionDetail>;
       if (request.defaultPrevented || request.detail.path !== repositoryPath) return;
+      if (request.detail.action === "review") return;
       if (request.detail.action === "pull" && !onPull) return;
       if (commitSubmitLockRef.current || aiSummaryLoading || pushPreparing || loading.commit || loading.commitAndPush || loading.push || loading.pull) {
         request.preventDefault();

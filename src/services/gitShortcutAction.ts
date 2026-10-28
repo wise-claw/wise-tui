@@ -10,6 +10,7 @@ import { evaluatePrePushCodeReview, maybeAutoCodeReviewAfterCommit } from "./cod
 import { promptGitCommitMessage, reportGitPushError, reportGitPushOutcome } from "../components/GitPanel/promptGitCommitMessage";
 import { refreshGitRepositoryStats } from "../stores/gitRepositoryStatsStore";
 import { refreshGitRepositoryExplorerStatus } from "../stores/gitRepositoryExplorerStatusStore";
+import { loadCodeReviewSettings } from "./codeReview/codeReviewSettings";
 
 const dependencies = {
   gitStatus, gitStageAll, gitCommit, gitPull, generateGitCommitMessageByAi, commitPullPushRepository,
@@ -26,6 +27,11 @@ export async function runGitShortcutAction(action: GitShortcutAction, target: Gi
     reportGitPushOutcome, reportGitPushError, openCodeReviewDrawer,
     refreshGitRepositoryStats, refreshGitRepositoryExplorerStatus, message, confirm } = { ...dependencies, ...overrides };
   const { repositoryPath, repositoryName, executionEngine } = target;
+  if (action === "review") {
+    const settings = await loadCodeReviewSettings(repositoryPath);
+    openCodeReviewDrawer({ repositoryPath, repositoryName, executionEngine, autoStart: false, initialScope: settings.defaultScope });
+    return;
+  }
   const key = `git-shortcut:${repositoryPath}`;
   const progress = (phase: string) => message.loading({ key, content: `${repositoryName || repositoryPath}：${phase}`, duration: 0 });
   progress("读取变更");

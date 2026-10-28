@@ -47,7 +47,7 @@ export function buildCodeReviewMarkdownReport(
     `# 代码审查报告`,
     "",
     `- 仓库: \`${run.repositoryPath}\``,
-    `- 范围: ${run.scope === "branch" ? "相对主干" : "未提交"}`,
+    `- 范围: ${run.scope === "branch" ? "相对主干" : run.scope === "staged" ? "暂存区" : "未提交"}`,
     `- 分支: ${run.branch ?? "unknown"}`,
     `- 时间: ${new Date(run.createdAtMs).toISOString()}`,
     `- 结论: **${run.recommendation}**`,

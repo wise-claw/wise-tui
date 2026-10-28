@@ -86,12 +86,19 @@ export async function gitUnstageAll(path: string): Promise<void> {
   return invoke("git_unstage_all", { path });
 }
 
+const commitsInFlight = new Set<string>();
+
 export async function gitCommit(path: string, message: string): Promise<string> {
-  return trackAsyncOperation(
-    "提交",
-    invoke<string>("git_commit", { path, message }),
-    GIT_COMMIT_TIMEOUT_MS,
-  );
+  const key = path.trim().replace(/\/+$/, "");
+  if (commitsInFlight.has(key)) throw new Error("该仓库正在提交，请等待当前操作完成");
+  commitsInFlight.add(key);
+  try {
+    return await trackAsyncOperation(
+      "提交",
+      invoke<string>("git_commit", { path, message }),
+      GIT_COMMIT_TIMEOUT_MS,
+    );
+  } finally { commitsInFlight.delete(key); }
 }
 
 export async function gitPush(path: string): Promise<void> {

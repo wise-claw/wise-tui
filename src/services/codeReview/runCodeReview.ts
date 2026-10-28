@@ -1,5 +1,5 @@
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
-import type { CodeReviewDiffPayload, CodeReviewRun, CodeReviewScope } from "../../types/codeReview";
+import type { CodeReviewDiffPayload, CodeReviewParsedResult, CodeReviewRun, CodeReviewScope } from "../../types/codeReview";
 import { getClaudeConfigModel } from "../claude";
 import { executeSessionEngineAndWait } from "../sessionEngineInvocation";
 import { extractClaudeInvocationFinalText } from "../../utils/claudeInvocationText";
@@ -14,6 +14,7 @@ import {
 import { fingerprintCodeReviewDiff } from "./diffFingerprint";
 import { mergeCarriedCodeReviewFindings } from "./mergeIncrementalFindings";
 import { parseCodeReviewResult } from "./parseCodeReviewResult";
+import { runOpenCodeReview } from "./openCodeReview";
 import {
   filterUnifiedDiffToFiles,
   fingerprintUnifiedDiffFiles,
@@ -71,6 +72,7 @@ export async function runCodeReview(input: RunCodeReviewInput): Promise<RunCodeR
     baseRef: diff.baseRef,
     filePaths: diff.filePaths,
     diffText: diff.diffText,
+    sourceTree: diff.sourceTree,
   });
   const fileFingerprints = fingerprintUnifiedDiffFiles(diff.diffText);
 
@@ -81,18 +83,19 @@ export async function runCodeReview(input: RunCodeReviewInput): Promise<RunCodeR
     recent = [];
   }
 
-  const settings = await loadCodeReviewSettings();
+  const settings = await loadCodeReviewSettings(repositoryPath);
   if (!input.force && settings.reuseIdenticalDiff) {
     const hit = recent.find(
       (run) =>
-        run.diffFingerprint === fingerprint && String(run.scope) === String(diff.scope),
+        run.diffFingerprint === fingerprint && String(run.scope) === String(diff.scope)
+        && (run.provider ?? "agent") === settings.provider,
     );
     if (hit) {
       return { ok: true, run: hit, truncated: diff.truncated, reused: true, incremental: null };
     }
   }
 
-  const previousSameScope = recent.find((run) => String(run.scope) === String(diff.scope));
+  const previousSameScope = recent.find((run) => String(run.scope) === String(diff.scope) && (run.provider ?? "agent") === settings.provider);
   let incremental: CodeReviewFileSetDelta | null =
     previousSameScope && previousSameScope.diffFingerprint !== fingerprint
       ? diffCodeReviewFileSets(
@@ -107,7 +110,7 @@ export async function runCodeReview(input: RunCodeReviewInput): Promise<RunCodeR
   let unchangedFiles: string[] = [];
   let filteredToFocus = false;
 
-  if (incremental && previousSameScope) {
+  if (settings.provider === "agent" && incremental && previousSameScope) {
     const focus = resolveIncrementalFocusFiles({
       currentFingerprints: fileFingerprints,
       previousFingerprints: previousSameScope.fileFingerprints ?? null,
@@ -142,33 +145,31 @@ export async function runCodeReview(input: RunCodeReviewInput): Promise<RunCodeR
     }
   }
 
-  const engine = input.executionEngine ?? "claude";
-  const model = engine === "claude" ? await getClaudeConfigModel(repositoryPath) : undefined;
-  const prompt = buildCodeReviewPrompt(promptDiff, {
-    incremental,
-    previousSummary: previousSameScope?.summary ?? null,
-    fullFilePaths: filteredToFocus ? diff.filePaths : null,
-  });
-
-  const invocation = await executeSessionEngineAndWait({
-    executionEngine: engine,
-    repositoryPath,
-    prompt,
-    model: model ?? undefined,
-    timeoutMs: input.timeoutMs ?? 180_000,
-    onInvocationKey: input.onInvocationKey,
-  });
-
-  if (!invocation.success) {
-    const errTail = invocation.errorLines.filter(Boolean).slice(-3).join(" · ");
-    return {
-      ok: false,
-      error: errTail || "代码审查执行失败",
-    };
+  let parsed: CodeReviewParsedResult;
+  try {
+    if (settings.provider === "open-code-review") {
+      parsed = await runOpenCodeReview({ diff, timeoutMs: input.timeoutMs, onInvocationKey: input.onInvocationKey });
+      incremental = null;
+    } else {
+      const engine = input.executionEngine ?? "claude";
+      const model = engine === "claude" ? await getClaudeConfigModel(repositoryPath) : undefined;
+      const prompt = buildCodeReviewPrompt(promptDiff, {
+        incremental, previousSummary: previousSameScope?.summary ?? null,
+        fullFilePaths: filteredToFocus ? diff.filePaths : null,
+      });
+      const invocation = await executeSessionEngineAndWait({
+        executionEngine: engine, repositoryPath, prompt, model: model ?? undefined,
+        timeoutMs: input.timeoutMs ?? 180_000, onInvocationKey: input.onInvocationKey,
+      });
+      if (!invocation.success) {
+        const errTail = invocation.errorLines.filter(Boolean).slice(-3).join(" · ");
+        return { ok: false, error: errTail || "代码审查执行失败" };
+      }
+      parsed = parseCodeReviewResult(extractClaudeInvocationFinalText(invocation.outputLines), { strict: true });
+    }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
-
-  const text = extractClaudeInvocationFinalText(invocation.outputLines);
-  const parsed = parseCodeReviewResult(text);
 
   let findings = parsed.findings;
   let carriedFindingCount = 0;
@@ -208,6 +209,8 @@ export async function runCodeReview(input: RunCodeReviewInput): Promise<RunCodeR
     diffFingerprint: fingerprint,
     filePaths: [...diff.filePaths],
     fileFingerprints,
+    provider: settings.provider,
+    reviewedTree: diff.scope === "staged" ? diff.headRef ?? undefined : undefined,
   };
 
   if (input.persist !== false) {

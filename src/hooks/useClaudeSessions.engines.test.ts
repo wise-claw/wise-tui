@@ -1,6 +1,7 @@
 import { beforeEach, expect, mock, spyOn, test } from "bun:test";
 import type { ClaudeEngineHandlersDeps } from "./useClaudeSessions.engines";
-import type { ClaudeSession } from "../types";
+import type { ClaudeMessage, ClaudeSession } from "../types";
+import { PAGE_DEVELOPMENT_VERIFICATION_PROMPT } from "../utils/pageDevelopmentVerificationPrompt";
 
 const invoke = mock(async (command: string) =>
   command === "codex_auth_status"
@@ -82,6 +83,56 @@ function runner(deps: ClaudeEngineHandlersDeps, engine: string) {
     : engine === "deepseek" ? handlers.runDeepseekOneshotWithInvocation
     : handlers.runCursorOneshotWithInvocation;
 }
+
+for (const [engine, command, nested] of [
+  ["claude", "execute_claude_code", false],
+  ["codex", "execute_codex_code", false],
+  ["codex-rpc", "execute_codex_rpc", true],
+  ["cursor", "execute_cursor_acp", true],
+  ["opencode", "execute_opencode_acp", true],
+  ["qoder", "execute_qoder_code", false],
+  ["deepseek", "execute_deepseek_acp", true],
+] as const) {
+  test(`${engine} sends regression context through the actual transport without changing user messages`, async () => {
+    const { deps } = harness();
+    const user: ClaudeMessage = { id: 1, role: "user", content: "修复页面交互", parts: [], timestamp: 1 };
+    deps.sessionsRef.current[0]!.messages.push(user);
+    await runner(deps, engine)({ ...params, prompt: user.content, contextExecutionEngine: engine, cursorAgentId: null });
+    const call = invoke.mock.calls.find(([name]) => name === command);
+    expect(call).toBeDefined();
+    const args = (call as unknown as [string, Record<string, unknown>])[1];
+    const payload = (nested ? args.params : args) as { prompt: string };
+    expect(payload.prompt).toBe(`${user.content}\n\n${PAGE_DEVELOPMENT_VERIFICATION_PROMPT}`);
+    expect(deps.sessionsRef.current[0]!.messages[0]).toEqual(user);
+    for (const meta of deps.claudeInvocationInflightRef.current.values()) meta.detach();
+  });
+}
+
+for (const mode of ["resume", "streaming", "followup"] as const) {
+  test(`Claude ${mode} also carries regression context for keyword-free continuation`, async () => {
+    const { deps } = harness();
+    deps.sessionsRef.current[0]!.claudeSessionId = "real";
+    if (mode === "followup") deps.streamingProcessByTabRef.current.set("tab", { claudeSessionId: "real" });
+    const handlers = createClaudeEngineHandlers(deps);
+    const run = mode === "resume" ? handlers.runClaudeOneshotWithInvocation : handlers.runClaudeStreamingWithInvocation;
+    const prompt = "继续修复刚才的问题";
+    await run({ ...params, prompt, resumeClaudeSid: "real" });
+    const command = mode === "resume" ? "resume_claude_code" : mode === "streaming" ? "spawn_streaming_session" : "send_user_message_to_session";
+    const call = invoke.mock.calls.find(([name]) => name === command);
+    expect(call).toBeDefined();
+    const args = (call as unknown as [string, Record<string, string>])[1];
+    expect(args[mode === "streaming" ? "initialPrompt" : "prompt"]).toContain(`${prompt}\n\n${PAGE_DEVELOPMENT_VERIFICATION_PROMPT}`);
+    for (const meta of deps.claudeInvocationInflightRef.current.values()) meta.detach();
+  });
+}
+
+test("Claude native control commands reach transport unchanged", async () => {
+  const { deps } = harness();
+  await createClaudeEngineHandlers(deps).runClaudeOneshotWithInvocation({ ...params, prompt: "/compact 保留验收结论" });
+  const call = invoke.mock.calls.find(([name]) => name === "execute_claude_code");
+  expect((call as unknown as [string, { prompt: string }])[1].prompt).toBe("/compact 保留验收结论");
+  for (const meta of deps.claudeInvocationInflightRef.current.values()) meta.detach();
+});
 
 for (const engine of ["claude", "codex", "codex-rpc", "opencode", "qoder", "deepseek", "cursor"] as const) {
   test(`${engine} refuses launch and releases partial listeners if event registration fails`, async () => {

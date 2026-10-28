@@ -1,11 +1,20 @@
 ---
 name: wise-browse
-description: "Use this skill any time the user wants to operate a web browser from the session: open a site, click, fill forms, extract content, take snapshots/screenshots, run automated tests, or accept a page against a checklist. Run the `wise browse` CLI; do not invent browser APIs or ask the user to click the top-right icon for day-to-day operations."
+description: "Use wise browse for browser operations, automated tests, page acceptance, and autonomous regression after page development. Apply when UI, layout, responsive styles, routes, forms, or browser-visible behavior changes need real-page verification, even without an explicit browser request."
 ---
 
 # Wise Browse Skill
 
 Use `wise browse` (alias `wise-browse`) for all in-session browser automation, including **automated testing** and **acceptance checks**. The Wise session-tools menu has a separate「浏览器设置」entry, which is **configuration only** (local/cloud/CDP, CLI install; window/login/model settings are under「高级设置」).「桌面控制设置」is a separate entry for native apps. Do not tell the user to operate the page from that icon.
+
+## Autonomous page-development regression
+
+页面开发时，结合需求、上下文和实际 diff 自主决定是否回归，不要求用户额外说“打开浏览器”。新增页面、样式/布局/响应式、路由、表单、交互状态及影响页面的接口联动通常需要浏览器；范围变化时重新判断。纯文档、后端或不改变页面行为的重构可跳过并说明依据；遵从用户明确的工具限制。
+
+1. 从仓库文档、启动脚本和运行日志找到真实 URL，复用或启动本地服务并确认就绪。不要猜测端口。必要地址或登录条件无法获取时才请求补充。
+2. 根据改动列出验收点，用 `open` 进入页面，再用 `snapshot` 定位元素、执行受影响的操作并断言结果。共享浏览器按下文规则绑定 `--tab <pageId>`。
+3. 视觉改动截图并实际查看；响应式改动检查相关视口；按需检查错误/空/加载状态、控制台与网络错误。构建成功或能打开页面不等于回归通过。
+4. 发现问题后修复复测。多步检查可保存验收套件并运行 `accept --file`，读取报告。交付时给出验证地址、流程、结果和截图/报告路径；跳过或受阻则说明原因、替代检查与未验证项。不得把未执行或失败的检查写成通过。
 
 ## Workflow
 

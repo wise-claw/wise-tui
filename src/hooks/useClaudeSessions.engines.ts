@@ -44,6 +44,7 @@ import type { ClaudeSpawnCliExtras } from "../services/claudeSpawnExtras";
 import { notificationHub } from "../notifications";
 import { appendSystemMessageBySessionId } from "../services/claudeSessionState";
 import { applySessionDisplayLanguageToPrompt } from "../utils/sessionDisplayLanguagePrompt";
+import { applyPageDevelopmentVerificationToPrompt } from "../utils/pageDevelopmentVerificationPrompt";
 import { ensureSessionDisplayLanguageLoaded } from "../services/sessionDisplayLanguage";
 import {
   CLAUDE_STREAM_RUNTIME_READY_POLL_MS,
@@ -257,7 +258,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
           await resumeClaudeCode(
             repositoryPath,
             resumeClaudeSid,
-            prompt,
+            applyPageDevelopmentVerificationToPrompt(prompt, "claude"),
             modelArg,
             invocationKey,
             "oneshot",
@@ -274,7 +275,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
           assertCanSpawn(tabSessionId, signal);
           await executeClaudeCode(
             repositoryPath,
-            prompt,
+            applyPageDevelopmentVerificationToPrompt(prompt, "claude"),
             modelArg,
             invocationKey,
             "oneshot",
@@ -289,7 +290,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
         assertCanSpawn(tabSessionId, signal);
         await executeClaudeCode(
           repositoryPath,
-          prompt,
+          applyPageDevelopmentVerificationToPrompt(prompt, "claude"),
           modelArg,
           invocationKey,
           "oneshot",
@@ -388,7 +389,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       assertCanSpawn(tabSessionId, signal);
       await executeCodexCode(
         repositoryPath,
-        prompt,
+        applyPageDevelopmentVerificationToPrompt(prompt, "codex"),
         codexModel,
         invocationKey,
         tabSessionId,
@@ -488,7 +489,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       assertCanSpawn(tabSessionId, signal);
       await executeCodexRpcCode(
         repositoryPath,
-        prompt,
+        applyPageDevelopmentVerificationToPrompt(prompt, "codex-rpc"),
         codexModel,
         invocationKey,
         tabSessionId,
@@ -574,7 +575,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       assertCanSpawn(tabSessionId, signal);
       await executeOpencodeCode(
         repositoryPath,
-        prompt,
+        applyPageDevelopmentVerificationToPrompt(prompt, "opencode"),
         opencodeModel,
         invocationKey,
         tabSessionId,
@@ -653,7 +654,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       assertCanSpawn(tabSessionId, signal);
       await executeQoderCode(
         repositoryPath,
-        prompt,
+        applyPageDevelopmentVerificationToPrompt(prompt, "qoder"),
         qoderModel,
         invocationKey,
         tabSessionId,
@@ -731,7 +732,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       assertCanSpawn(tabSessionId, signal);
       await executeDeepseekCode(
         repositoryPath,
-        prompt,
+        applyPageDevelopmentVerificationToPrompt(prompt, "deepseek"),
         deepseekModel,
         invocationKey,
         tabSessionId,
@@ -806,7 +807,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       assertCanSpawn(tabSessionId, signal);
       await executeCursorCode(
         repositoryPath,
-        prompt,
+        applyPageDevelopmentVerificationToPrompt(prompt, "cursor"),
         resolvedModel,
         invocationKey,
         tabSessionId,
@@ -894,7 +895,10 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
         throw error;
       }
       try {
-        const followUpPrompt = applySessionDisplayLanguageToPrompt(await languagePromise, prompt);
+        const followUpPrompt = applySessionDisplayLanguageToPrompt(
+          await languagePromise,
+          applyPageDevelopmentVerificationToPrompt(prompt, "claude"),
+        );
         touchStreamingProcessActivity(
           streamingProcessActivityByTabRef.current,
           tabSessionId,
@@ -983,7 +987,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       assertCanSpawn(tabSessionId, signal);
       await spawnStreamingSession({
         repositoryPath,
-        initialPrompt: prompt,
+        initialPrompt: applyPageDevelopmentVerificationToPrompt(prompt, "claude"),
         model: modelArg,
         sessionIdToResume: liveSid,
         invocationKey,

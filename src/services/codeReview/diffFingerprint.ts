@@ -7,17 +7,20 @@ export function fingerprintCodeReviewDiff(input: {
   baseRef?: string | null;
   filePaths: readonly string[];
   diffText: string;
+  sourceTree?: string | null;
 }): string {
   const files = [...input.filePaths]
     .map((path) => path.replace(/\\/g, "/"))
     .sort()
     .join("\n");
-  const material = [
+  const parts = [
     input.scope.trim(),
     (input.baseRef ?? "").trim(),
     files,
     input.diffText.replace(/\r\n/g, "\n"),
-  ].join("\n--\n");
+  ];
+  if (input.sourceTree) parts.push(input.sourceTree);
+  const material = parts.join("\n--\n");
   return `crfp1:${fnv1aHex(material)}`;
 }
 

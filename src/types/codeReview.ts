@@ -1,4 +1,4 @@
-export type CodeReviewScope = "uncommitted" | "branch";
+export type CodeReviewScope = "uncommitted" | "branch" | "staged";
 
 export type CodeReviewSeverity = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
 
@@ -18,6 +18,8 @@ export interface CodeReviewDiffPayload {
   empty: boolean;
   /** Optional server-side fingerprint; frontend may recompute. */
   diffFingerprint?: string | null;
+  /** 完整内容快照，覆盖未跟踪文件与被截断的 diff。 */
+  sourceTree?: string | null;
 }
 
 export interface CodeReviewFinding {
@@ -47,6 +49,9 @@ export interface CodeReviewRun {
   filePaths?: string[];
   /** Per-file patch hashes used to focus true incremental re-reviews. */
   fileFingerprints?: Record<string, string>;
+  provider?: "open-code-review" | "agent";
+  /** 暂存区树对象 ID，用于提交前再次核对被审查的内容。 */
+  reviewedTree?: string;
 }
 
 export interface CodeReviewParsedResult {

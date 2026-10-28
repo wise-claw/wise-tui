@@ -43,6 +43,15 @@ test("面板未挂载时可 AI 生成信息并提交，未暂存时先暂存，�
   expect(deps.refreshGitRepositoryStats).toHaveBeenCalledWith("/repo");
 });
 
+test("审查快捷键只打开当前仓库的审查，不读取状态或提交推送", async () => {
+  const { deps, overrides } = harness();
+  await runGitShortcutAction("review", target, overrides);
+  expect(deps.openCodeReviewDrawer).toHaveBeenCalledWith(expect.objectContaining({ repositoryPath: "/repo", repositoryName: "当前仓库", autoStart: false }));
+  expect(deps.gitStatus).not.toHaveBeenCalled();
+  expect(deps.gitCommit).not.toHaveBeenCalled();
+  expect(deps.commitPullPushRepository).not.toHaveBeenCalled();
+});
+
 test("已有暂存文件时保留暂存范围，AI 失败可以取消而不提交", async () => {
   const { deps, overrides } = harness({ staged: [{ path: "staged.ts", status: "M" }] as GitStatusResponse["staged"] });
   await runGitShortcutAction("commit", target, overrides);

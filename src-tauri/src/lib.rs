@@ -75,6 +75,8 @@ mod my_extensions;
 mod native_cli_sessions;
 mod git_commands;
 mod code_review_commands;
+mod open_code_review;
+mod open_code_review_setup;
 #[cfg(target_os = "macos")]
 mod macos_microphone;
 #[cfg(target_os = "macos")]

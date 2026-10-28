@@ -5,6 +5,30 @@
   padding: 0 0 12px;
 }
 
+.code-review-settings-panel__runtime {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.code-review-settings-panel__scope {
+  overflow-wrap: anywhere;
+}
+
+.code-review-settings-panel__ocr-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.code-review-settings-panel__ocr-setup summary {
+  cursor: pointer;
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+}
+
 .code-review-settings-panel--loading {
   align-items: center;
   justify-content: center;

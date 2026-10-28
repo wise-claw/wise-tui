@@ -53,9 +53,11 @@ export {
   isBlockingCodeReviewRecommendation,
   loadCodeReviewSettings,
   normalizeCodeReviewSettings,
+  codeReviewSettingsKey,
   saveCodeReviewSettings,
   type CodeReviewPrePushMode,
   type CodeReviewSettingsV1,
+  type CodeReviewSettingsChangeDetail,
   type CodeReviewStaleFindingsPolicy,
 } from "./codeReviewSettings";
 export {

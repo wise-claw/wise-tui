@@ -278,7 +278,7 @@ export interface OpenCodeReviewDetail {
   repositoryName?: string;
   executionEngine?: string | null;
   autoStart?: boolean;
-  initialScope?: "uncommitted" | "branch";
+  initialScope?: import("../types/codeReview").CodeReviewScope;
   /** 已有审查结果（例如推送门闸刚跑完） */
   seededRun?: import("../types/codeReview").CodeReviewRun | null;
   /** 打开后滚动并高亮对应 finding（编辑器 glyph 点击） */

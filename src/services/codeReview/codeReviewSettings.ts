@@ -1,4 +1,5 @@
 import { getAppSettingJson, setAppSettingJson } from "../appSettingsStore";
+import { normalizeRepositoryPathKey } from "../../utils/repositoryMainSessionBinding";
 
 export const WISE_CODE_REVIEW_SETTINGS_KEY = "wise.codeReview.v1";
 
@@ -12,6 +13,7 @@ export type CodeReviewStaleFindingsPolicy = "dim" | "clear";
 
 export type CodeReviewSettingsV1 = {
   version: 1;
+  provider: "open-code-review" | "agent";
   /** 推送前自动跑审查：关闭 / 有高危时确认 / 有高危时阻断 */
   prePushMode: CodeReviewPrePushMode;
   /** 默认审查范围 */
@@ -26,6 +28,7 @@ export type CodeReviewSettingsV1 = {
 
 export const DEFAULT_CODE_REVIEW_SETTINGS: CodeReviewSettingsV1 = {
   version: 1,
+  provider: "open-code-review",
   prePushMode: "off",
   defaultScope: "uncommitted",
   reuseIdenticalDiff: true,
@@ -61,6 +64,7 @@ export function normalizeCodeReviewSettings(raw: unknown): CodeReviewSettingsV1 
       : DEFAULT_CODE_REVIEW_SETTINGS.staleFindingsPolicy;
   return {
     version: 1,
+    provider: raw.provider === "agent" ? "agent" : DEFAULT_CODE_REVIEW_SETTINGS.provider,
     prePushMode,
     defaultScope,
     reuseIdenticalDiff,
@@ -69,19 +73,36 @@ export function normalizeCodeReviewSettings(raw: unknown): CodeReviewSettingsV1 
   };
 }
 
-export async function loadCodeReviewSettings(): Promise<CodeReviewSettingsV1> {
-  const raw = await getAppSettingJson<unknown>(WISE_CODE_REVIEW_SETTINGS_KEY);
+export interface CodeReviewSettingsChangeDetail {
+  repositoryPath: string;
+  settings: CodeReviewSettingsV1;
+}
+
+/** 旧全局值保留在原 key 中；仓库策略不继承全局值，避免一个仓库的开关作用到其他仓库。 */
+export function codeReviewSettingsKey(repositoryPath?: string | null): string | null {
+  const path = normalizeRepositoryPathKey(repositoryPath ?? "");
+  return path ? `${WISE_CODE_REVIEW_SETTINGS_KEY}.repository:${encodeURIComponent(path)}` : null;
+}
+
+export async function loadCodeReviewSettings(repositoryPath?: string | null): Promise<CodeReviewSettingsV1> {
+  const key = codeReviewSettingsKey(repositoryPath);
+  if (!key) return { ...DEFAULT_CODE_REVIEW_SETTINGS };
+  const raw = await getAppSettingJson<unknown>(key);
   return normalizeCodeReviewSettings(raw);
 }
 
 export async function saveCodeReviewSettings(
   patch: Partial<Omit<CodeReviewSettingsV1, "version">>,
+  repositoryPath?: string | null,
 ): Promise<CodeReviewSettingsV1> {
-  const current = await loadCodeReviewSettings();
+  const path = normalizeRepositoryPathKey(repositoryPath ?? "");
+  const key = codeReviewSettingsKey(path);
+  if (!key) throw new Error("请先选择要配置代码审查的仓库");
+  const current = await loadCodeReviewSettings(path);
   const next = normalizeCodeReviewSettings({ ...current, ...patch, version: 1 });
-  await setAppSettingJson(WISE_CODE_REVIEW_SETTINGS_KEY, next);
+  await setAppSettingJson(key, next);
   window.dispatchEvent(
-    new CustomEvent<CodeReviewSettingsV1>(WISE_CODE_REVIEW_SETTINGS_CHANGED, { detail: next }),
+    new CustomEvent<CodeReviewSettingsChangeDetail>(WISE_CODE_REVIEW_SETTINGS_CHANGED, { detail: { repositoryPath: path, settings: next } }),
   );
   return next;
 }

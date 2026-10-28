@@ -15,7 +15,7 @@ export async function maybeAutoCodeReviewAfterCommit(input: {
   if (!repositoryPath) return false;
 
   try {
-    const settings = await loadCodeReviewSettings();
+    const settings = await loadCodeReviewSettings(repositoryPath);
     if (!settings.autoReviewAfterCommit) return false;
   } catch {
     return false;

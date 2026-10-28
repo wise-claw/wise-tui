@@ -950,12 +950,21 @@ pub(crate) async fn git_unstage_all(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) async fn git_commit(path: String, message: String) -> Result<String, String> {
-    run_git_blocking("git_commit", move || git_commit_blocking(path, message)).await
+pub(crate) async fn git_commit(path: String, message: String, expected_tree: Option<String>) -> Result<String, String> {
+    run_git_blocking("git_commit", move || git_commit_with_review_blocking(path, message, expected_tree.as_deref())).await
 }
 
+#[cfg(test)]
 fn git_commit_blocking(path: String, message: String) -> Result<String, String> {
+    git_commit_with_review_blocking(path, message, None)
+}
+
+fn git_commit_with_review_blocking(path: String, message: String, expected_tree: Option<&str>) -> Result<String, String> {
     let repo = open_repo(&path)?;
+    let tree_id = repo.index().and_then(|mut index| index.write_tree()).map_err(|e| e.to_string())?;
+    if expected_tree.is_some_and(|expected| expected != tree_id.to_string()) {
+        return Err("暂存内容在审查后发生变化，请重新提交以重新审查".into());
+    }
     if repo.state() == git2::RepositoryState::Merge {
         // Git CLI 保留 MERGE_HEAD 的所有父提交并清理合并状态；普通提交继续使用原实现。
         run_git_command(&path, &["commit", "-m", &message], "合并提交")?;
@@ -970,11 +979,6 @@ fn git_commit_blocking(path: String, message: String) -> Result<String, String> 
         .or_else(|_| git2::Signature::now("Wise User", "wise@local"))
         .map_err(|e| e.to_string())?;
 
-    let tree_id = repo
-        .index()
-        .map_err(|e| e.to_string())?
-        .write_tree()
-        .map_err(|e| e.to_string())?;
     let tree = repo.find_tree(tree_id).map_err(|e| e.to_string())?;
 
     let head = repo.head().map_err(|e| e.to_string())?;
@@ -3361,6 +3365,24 @@ mod git_merge_tests {
         git(dir, &["add", file]);
         git(dir, &["commit", "-m", file]);
         git(dir, &["rev-parse", "HEAD"])
+    }
+
+    #[test]
+    fn reviewed_index_tree_is_checked_before_creating_a_commit() {
+        let dir = setup();
+        let path = dir.path().to_string_lossy().to_string();
+        let head = git(dir.path(), &["rev-parse", "HEAD"]);
+        fs::write(dir.path().join("shared.txt"), "reviewed\n").unwrap();
+        git(dir.path(), &["add", "shared.txt"]);
+        let reviewed_tree = git(dir.path(), &["write-tree"]);
+        fs::write(dir.path().join("shared.txt"), "changed after review\n").unwrap();
+        git(dir.path(), &["add", "shared.txt"]);
+        assert!(git_commit_with_review_blocking(path.clone(), "must stop".into(), Some(&reviewed_tree)).is_err());
+        assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), head);
+        let latest_tree = git(dir.path(), &["write-tree"]);
+        let committed = git_commit_with_review_blocking(path, "reviewed".into(), Some(&latest_tree)).unwrap();
+        assert_ne!(committed, head);
+        assert_eq!(git(dir.path(), &["rev-parse", "HEAD^{tree}"]), latest_tree);
     }
 
     #[test]

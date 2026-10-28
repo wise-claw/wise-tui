@@ -2,6 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { fingerprintCodeReviewDiff } from "./diffFingerprint";
 
 describe("fingerprintCodeReviewDiff", () => {
+  test("full tree snapshot invalidates reuse even when truncated or untracked diff text is unchanged", () => {
+    const payload = { scope: "uncommitted", filePaths: ["new.ts"], diffText: "Untracked files:\n+ new.ts\n" };
+    expect(fingerprintCodeReviewDiff({ ...payload, sourceTree: "old-tree" }))
+      .not.toBe(fingerprintCodeReviewDiff({ ...payload, sourceTree: "new-tree" }));
+  });
   test("is stable for identical inputs", () => {
     const a = fingerprintCodeReviewDiff({
       scope: "uncommitted",

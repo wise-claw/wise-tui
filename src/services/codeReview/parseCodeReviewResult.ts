@@ -106,9 +106,10 @@ export function sortCodeReviewFindings(findings: CodeReviewFinding[]): CodeRevie
  * Parse model output into a structured review result.
  * Accepts fenced JSON or raw JSON object; falls back to empty COMMENT on failure.
  */
-export function parseCodeReviewResult(text: string): CodeReviewParsedResult {
+export function parseCodeReviewResult(text: string, options?: { strict?: boolean }): CodeReviewParsedResult {
   const candidate = extractJsonCandidate(text);
   if (!candidate) {
+    if (options?.strict) throw new Error("未能解析结构化审查结果");
     return {
       recommendation: "COMMENT",
       summary: text.trim().slice(0, 240) || "未能解析结构化审查结果",
@@ -121,6 +122,7 @@ export function parseCodeReviewResult(text: string): CodeReviewParsedResult {
   try {
     parsed = JSON.parse(candidate);
   } catch {
+    if (options?.strict) throw new Error("审查输出不是合法 JSON");
     return {
       recommendation: "COMMENT",
       summary: "审查输出不是合法 JSON",
@@ -130,12 +132,17 @@ export function parseCodeReviewResult(text: string): CodeReviewParsedResult {
   }
 
   if (!isRecord(parsed)) {
+    if (options?.strict) throw new Error("审查输出格式无效");
     return {
       recommendation: "COMMENT",
       summary: "审查输出格式无效",
       findings: [],
       openQuestions: [],
     };
+  }
+
+  if (options?.strict && (!Array.isArray(parsed.findings) || !RECOMMENDATIONS.has(asString(parsed.recommendation).toUpperCase()))) {
+    throw new Error("审查输出缺少有效的结论或问题列表");
   }
 
   const findingsRaw = Array.isArray(parsed.findings) ? parsed.findings : [];

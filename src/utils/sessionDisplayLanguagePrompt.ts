@@ -7,6 +7,8 @@ import {
 const NO_TRANSLATE_CLAUSE =
   "- 代码、命令、文件路径、标识符、日志与引用原文保持原样，不要翻译。";
 
+export const SESSION_DISPLAY_LANGUAGE_PROMPT_PREFIX = "【会话回复语言要求】\n";
+
 const REPLY_LANGUAGE_INSTRUCTION: Record<Exclude<SessionDisplayLanguage, "auto">, string> = {
   "zh-CN": "始终使用简体中文回复。",
   en: "Always reply in English.",
@@ -34,5 +36,5 @@ export function buildSessionDisplayLanguageSystemPromptBlock(raw: unknown): stri
 export function applySessionDisplayLanguageToPrompt(raw: unknown, prompt: string): string {
   const block = buildSessionDisplayLanguageSystemPromptBlock(raw);
   if (!block) return prompt;
-  return `【会话回复语言要求】\n${block}\n\n${prompt}`;
+  return `${SESSION_DISPLAY_LANGUAGE_PROMPT_PREFIX}${block}\n\n${prompt}`;
 }

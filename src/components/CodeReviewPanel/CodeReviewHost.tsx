@@ -59,7 +59,7 @@ export function CodeReviewHost({
           : defaultExecutionEngine ?? undefined,
       );
       setAutoStart(Boolean(detail?.autoStart) && !detail?.seededRun);
-      setInitialScope(detail?.initialScope === "branch" ? "branch" : "uncommitted");
+      setInitialScope(detail?.initialScope === "branch" || detail?.initialScope === "staged" ? detail.initialScope : "uncommitted");
       setSeededRun(detail?.seededRun ?? null);
       if (detail?.seededRun) {
         publishCodeReviewFindings(detail.seededRun);

@@ -17,6 +17,9 @@ import type { SessionExecutionEngine } from "../../constants/sessionExecutionEng
 import type { CodeReviewFocusFinding } from "../../constants/workflowUiEvents";
 import { requestCodeReviewFix } from "../../constants/workflowUiEvents";
 import { cancelClaudeInvocation } from "../../services/claude";
+import { cancelOpenCodeReview } from "../../services/codeReview/openCodeReview";
+import { WISE_CODE_REVIEW_SETTINGS_CHANGED, type CodeReviewSettingsChangeDetail } from "../../services/codeReview/codeReviewSettings";
+import { normalizeRepositoryPathKey } from "../../utils/repositoryMainSessionBinding";
 import {
   buildCodeReviewFixPrompt,
   buildCodeReviewFindingEntries,
@@ -39,7 +42,7 @@ import {
   type CodeReviewSettingsV1,
   type CodeReviewSeverityFilter,
 } from "../../services/codeReview";
-import { dispatchWiseUiNavigation } from "../../services/wiseUiNavigation";
+import { CodeReviewSettingsModal } from "../CodeReviewSettingsPanel/CodeReviewSettingsModal";
 import { useCodeReviewFindingsSnapshot } from "../../hooks/useCodeReviewFindingsSnapshot";
 import {
   clearCodeReviewFindings,
@@ -144,6 +147,15 @@ export function CodeReviewDrawer({
   const [history, setHistory] = useState<CodeReviewRun[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [settings, setSettings] = useState<CodeReviewSettingsV1 | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  useEffect(() => {
+    const changed = (event: Event) => {
+      const detail = (event as CustomEvent<CodeReviewSettingsChangeDetail>).detail;
+      if (detail?.repositoryPath === normalizeRepositoryPathKey(repositoryPath)) setSettings(detail.settings);
+    };
+    window.addEventListener(WISE_CODE_REVIEW_SETTINGS_CHANGED, changed);
+    return () => window.removeEventListener(WISE_CODE_REVIEW_SETTINGS_CHANGED, changed);
+  }, [repositoryPath]);
   const [reused, setReused] = useState(false);
   const [incremental, setIncremental] = useState<CodeReviewFileSetDelta | null>(null);
   const [activeFocusKey, setActiveFocusKey] = useState<string | null>(null);
@@ -178,7 +190,13 @@ export function CodeReviewDrawer({
       // 软关闭：不重置 autoStarted，避免再次打开时重复 autoStart
       return;
     }
-    void loadCodeReviewSettings().then(setSettings);
+    let disposed = false;
+    void loadCodeReviewSettings(repositoryPath).then((loaded) => { if (!disposed) setSettings(loaded); });
+    return () => { disposed = true; };
+  }, [open, repositoryPath]);
+
+  useEffect(() => {
+    if (!open) return;
     void refreshHistory();
     if (seededRun) {
       setRun(seededRun);
@@ -203,7 +221,7 @@ export function CodeReviewDrawer({
     cancelledRef.current = true;
     const key = invocationKeyRef.current;
     if (key) {
-      void cancelClaudeInvocation(key).catch(() => {});
+      void (key.startsWith("ocr-") ? cancelOpenCodeReview(key) : cancelClaudeInvocation(key)).catch(() => {});
     }
     invocationKeyRef.current = null;
     setLoading(false);
@@ -489,9 +507,8 @@ export function CodeReviewDrawer({
     : "读取审查设置中…";
 
   const handleOpenSettings = useCallback(() => {
-    dispatchWiseUiNavigation({ kind: "author", pane: "code-review" });
-    handleDismiss();
-  }, [handleDismiss]);
+    setSettingsOpen(true);
+  }, []);
 
   const handleClearFindings = useCallback(() => {
     const path = repositoryPath.trim();
@@ -547,6 +564,7 @@ export function CodeReviewDrawer({
         <Space size={8}>
           <BugOutlined />
           <span>代码审查</span>
+          {(run ? run.provider : settings?.provider) === "open-code-review" ? <Tag>Open Code Review</Tag> : null}
           {loading ? <Tag color="processing">审查中</Tag> : null}
           {run ? (
             <Tag color={recommendationColor(run.recommendation)}>
@@ -692,6 +710,7 @@ export function CodeReviewDrawer({
               disabled={loading}
               onChange={(value) => setScope(value as CodeReviewScope)}
               options={[
+                { label: "暂存区", value: "staged" },
                 { label: "未提交", value: "uncommitted" },
                 { label: "相对主干", value: "branch" },
               ]}
@@ -738,7 +757,7 @@ export function CodeReviewDrawer({
                         {recommendationLabel(item.recommendation)}
                       </Tag>
                       <span>{formatRunTime(item.createdAtMs)}</span>
-                      <span>{item.scope === "branch" ? "相对主干" : "未提交"}</span>
+                      <span>{item.scope === "branch" ? "相对主干" : item.scope === "staged" ? "暂存区" : "未提交"}</span>
                     </span>
                     <span className="code-review-drawer__history-summary">
                       {item.summary || `${item.findings.length} 项发现`}
@@ -1022,6 +1041,7 @@ export function CodeReviewDrawer({
           ) : null}
         </>
       )}
+      <CodeReviewSettingsModal open={settingsOpen} repositoryPath={repositoryPath} onClose={() => setSettingsOpen(false)} />
     </Drawer>
   );
 }

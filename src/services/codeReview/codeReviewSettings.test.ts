@@ -8,6 +8,10 @@ import {
 
 describe("normalizeCodeReviewSettings", () => {
   test("defaults on invalid input", () => {
+    expect(normalizeCodeReviewSettings(null).provider).toBe("open-code-review");
+    expect(normalizeCodeReviewSettings({ autoReviewAfterCommit: true }).provider).toBe("open-code-review");
+    expect(normalizeCodeReviewSettings({ provider: "agent", autoReviewBeforeCommit: true })).toMatchObject({ provider: "agent" });
+    expect(normalizeCodeReviewSettings({ autoReviewBeforeCommit: true })).not.toHaveProperty("autoReviewBeforeCommit");
     expect(normalizeCodeReviewSettings(null).prePushMode).toBe("off");
     expect(normalizeCodeReviewSettings({}).defaultScope).toBe("uncommitted");
     expect(normalizeCodeReviewSettings({}).reuseIdenticalDiff).toBe(true);

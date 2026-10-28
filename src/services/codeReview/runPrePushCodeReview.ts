@@ -28,7 +28,7 @@ export async function evaluatePrePushCodeReview(input: {
 }): Promise<PrePushCodeReviewDecision> {
   const settings = input.prePushMode
     ? { prePushMode: input.prePushMode }
-    : await loadCodeReviewSettings();
+    : await loadCodeReviewSettings(input.repositoryPath);
   if (settings.prePushMode === "off") {
     return { action: "continue" };
   }

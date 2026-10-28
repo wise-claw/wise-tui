@@ -59,7 +59,7 @@ export function buildCodeReviewNotificationPayload(run: CodeReviewRun): CodeRevi
 
 export function buildCodeReviewNotificationBody(run: CodeReviewRun): string {
   const payload = buildCodeReviewNotificationPayload(run);
-  const scopeLabel = payload.scope === "branch" ? "相对主干" : "未提交";
+  const scopeLabel = payload.scope === "branch" ? "相对主干" : payload.scope === "staged" ? "暂存区" : "未提交";
   const headline =
     payload.highOrCritical > 0
       ? `代码审查：${payload.highOrCritical} 项高危 / 共 ${payload.findingCount} 项`
@@ -151,7 +151,7 @@ export function openCodeReviewFromNotification(input: {
   openCodeReviewDrawer({
     repositoryPath,
     autoStart: false,
-    initialScope: payload?.scope === "branch" ? "branch" : "uncommitted",
+    initialScope: payload?.scope === "branch" || payload?.scope === "staged" ? payload.scope : "uncommitted",
     seededRun,
   });
   return true;
