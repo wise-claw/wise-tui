@@ -101,6 +101,7 @@
       "../stagehand-cli/auth.mjs",
       "../stagehand-cli/runtime.mjs",
       "../stagehand-cli/ipc.mjs",
+      "../stagehand-cli/updater.mjs",
       "../examples/wise-extensions/hello-world",
       "../browser-extensions/wise-page-monitor",
       "../stagehand-cli/cli.mjs",

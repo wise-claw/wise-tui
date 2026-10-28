@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import { Alert, Descriptions, Empty, Select, Space, Table, Tag, Typography } from "antd";
 import { formatCollabError, getCollabEffectiveConfig } from "../../../services/collaboration";
 import type { ProjectItem, Repository } from "../../../types";
-import type { CollabAgentBinding, CollabEffectiveConfigManifest } from "../../../types/collaboration";
+import type { CollabAgentBinding, CollabAgentGroupScope, CollabEffectiveConfigManifest } from "../../../types/collaboration";
 
 interface Props {
   agentId: string;
   bindings: CollabAgentBinding[];
+  groupScopes?: CollabAgentGroupScope[];
   projects: ProjectItem[];
   repositories: Repository[];
   knownMcpServerIds: string[];
@@ -19,7 +20,7 @@ const SOURCE_LABEL: Record<string, string> = {
   repository_override: "仓库覆盖",
   override: "仓库覆盖",
   repository_file: "仓库原文件",
-  repository: "仓库原文件",
+  repository: "工作范围配置",
 };
 
 const STATUS_COLOR: Record<string, string> = {
@@ -36,6 +37,7 @@ const STATUS_COLOR: Record<string, string> = {
 export function CollabAgentEffectiveConfigPanel({
   agentId,
   bindings,
+  groupScopes = [],
   projects,
   repositories,
   knownMcpServerIds,
@@ -44,43 +46,49 @@ export function CollabAgentEffectiveConfigPanel({
   const [bindingId, setBindingId] = useState<string | null>(bindings[0]?.id ?? null);
   const [manifest, setManifest] = useState<CollabEffectiveConfigManifest | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const binding = bindings.find((b) => b.id === bindingId) ?? null;
+  const allBindings = [...bindings, ...groupScopes.map((scope) => scope.binding)];
+  const binding = allBindings.find((b) => b.id === bindingId) ?? allBindings[0] ?? null;
+  const groupId = groupScopes.find((scope) => scope.binding.id === binding?.id)?.groupId;
 
   useEffect(() => {
     if (!binding) {
       setManifest(null);
       return;
     }
+    let disposed = false;
     setError(null);
     getCollabEffectiveConfig({
       agentId,
+      groupId,
       revision: activeRevision || null,
       projectId: binding.projectId,
       repositoryId: binding.repositoryId,
       knownMcpServerIds: knownMcpServerIds.length ? knownMcpServerIds : null,
     })
-      .then(setManifest)
+      .then((next) => { if (!disposed) setManifest(next); })
       .catch((e) => {
+        if (disposed) return;
         setManifest(null);
         setError(formatCollabError(e));
       });
-  }, [activeRevision, agentId, binding, knownMcpServerIds]);
+    return () => { disposed = true; };
+  }, [activeRevision, agentId, binding, groupId, knownMcpServerIds]);
 
   const label = (b: CollabAgentBinding) =>
     `${repositories.find((r) => r.id === b.repositoryId)?.name ?? `#${b.repositoryId}`} · ${
       projects.find((p) => p.id === b.projectId)?.name ?? b.projectId
     }`;
 
-  if (!bindings.length) return <Empty description="先绑定仓库，再查看该仓库下的实际生效配置" />;
+  if (!allBindings.length) return <Empty description="绑定仓库或加入群组后，可查看工作范围下的实际生效配置" />;
 
   return (
     <Space direction="vertical" style={{ width: "100%" }} size={10}>
       <Space wrap>
-        <span>仓库</span>
+        <span>工作范围</span>
         <Select
           style={{ width: 320 }}
-          value={bindingId ?? undefined}
-          options={bindings.map((b) => ({ value: b.id, label: label(b) }))}
+          value={binding?.id}
+          options={allBindings.map((b) => ({ value: b.id, label: groupScopes.find((scope) => scope.binding.id === b.id)?.name ? `群组：${groupScopes.find((scope) => scope.binding.id === b.id)!.name} · ${label(b)}` : label(b) }))}
           onChange={setBindingId}
         />
         <Typography.Text type="secondary">

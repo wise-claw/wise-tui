@@ -1878,7 +1878,7 @@ fn resolve_mcp_server_config_from_item(item: &ClaudeMcpItem) -> Option<serde_jso
     Some(cfg)
 }
 
-fn materialize_claude_spawn_mcp_config_impl(
+pub(crate) fn materialize_claude_spawn_mcp_config_impl(
     project_path: Option<String>,
     server_keys: Vec<String>,
     extra_config_paths: Vec<String>,

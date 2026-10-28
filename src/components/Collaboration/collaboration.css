@@ -271,3 +271,11 @@
   flex-wrap: wrap;
   gap: 4px;
 }
+
+.collab-group-member { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 6px 0; }
+.collab-group-messages { max-height: 45vh; overflow-y: auto; border: 1px solid var(--ant-color-border, #d9d9d9); border-radius: 8px; padding: 12px; }
+.collab-group-message + .collab-group-message { border-top: 1px solid var(--ant-color-border, #d9d9d9); padding-top: 12px; }
+.collab-group-message p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.collab-group-member-info { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.collab-group-run { margin-block: 6px; overflow-wrap: anywhere; }
+.collab-group-path { overflow-wrap: anywhere; }

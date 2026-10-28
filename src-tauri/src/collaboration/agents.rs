@@ -186,7 +186,7 @@ impl BindingOverride {
     }
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentBinding {
     pub id: String,
@@ -618,6 +618,7 @@ fn insert_revision(
                 "UPDATE repository_agent_profiles SET auth_version = auth_version + 1 WHERE id = ?1",
                 params![agent_id],
             )?;
+            super::scheduler::request_stop_for_agent(conn,agent_id,"agent_capabilities_revoked")?;
         }
     }
     conn.execute(

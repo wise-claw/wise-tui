@@ -68,6 +68,8 @@ const MIGRATION_050: &str = include_str!("../migrations/050_terminal_quick_comma
 const MIGRATION_052: &str = include_str!("../migrations/052_workspace_quick_actions_category.sql");
 const MIGRATION_053: &str = include_str!("../migrations/053_assistant_custom_script_file.sql");
 const MIGRATION_054: &str = include_str!("../migrations/054_collaboration.sql");
+const MIGRATION_055: &str = include_str!("../migrations/055_agent_groups.sql");
+const MIGRATION_056: &str = include_str!("../migrations/056_agent_groups_runtime.sql");
 const PLATFORM_SPLIT_PROMPT_SEED_JSON: &str =
     include_str!("../migrations/005_platform_split_prompt_seed.json");
 
@@ -299,6 +301,14 @@ const MIGRATIONS: &[Migration] = &[
     Migration {
         name: "054_collaboration",
         action: MigrationAction::Sql(MIGRATION_054),
+    },
+    Migration {
+        name: "055_agent_groups",
+        action: MigrationAction::Sql(MIGRATION_055),
+    },
+    Migration {
+        name: "056_agent_groups_runtime",
+        action: MigrationAction::Sql(MIGRATION_056),
     },
 ];
 
@@ -2005,6 +2015,8 @@ mod tests {
                 "052_workspace_quick_actions_category",
                 "053_assistant_custom_script_file",
                 "054_collaboration",
+                "055_agent_groups",
+                "056_agent_groups_runtime",
             ]
         );
     }

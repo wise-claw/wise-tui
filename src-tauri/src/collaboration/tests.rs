@@ -701,7 +701,7 @@ fn disabled_agent_and_strict_isolation_block_claims() {
     let strict = agents::create_agent(&env.conn, CreateAgentInput { name: "严格".into(), description: String::new(), avatar_color: None, assistant_id: None, default_owner_project_id: None, config: Some(cfg) }).unwrap();
     let manifest = runtime::resolve(
         &env.conn,
-        &runtime::ResolveInput { agent_id: &strict.id, revision: None, project_id: Some("p1"), repository_id: Some(WEB), repository_path: None, known_mcp_server_ids: None, require_enabled: false },
+        &runtime::ResolveInput { group_id: None, agent_id: &strict.id, revision: None, project_id: Some("p1"), repository_id: Some(WEB), repository_path: None, known_mcp_server_ids: None, require_enabled: false },
         &env.matrix,
     )
     .unwrap();
@@ -1439,7 +1439,7 @@ fn resolve_for(env: &Env, agent: &str, revision: Option<i64>, repo: i64) -> runt
     let path = env.repos.get(&repo).unwrap().path.clone();
     runtime::resolve(
         &env.conn,
-        &runtime::ResolveInput { agent_id: agent, revision, project_id: Some("p1"), repository_id: Some(repo), repository_path: Some(&path), known_mcp_server_ids: None, require_enabled: false },
+        &runtime::ResolveInput { group_id: None, agent_id: agent, revision, project_id: Some("p1"), repository_id: Some(repo), repository_path: Some(&path), known_mcp_server_ids: None, require_enabled: false },
         &env.matrix,
     )
     .unwrap()
@@ -1739,4 +1739,334 @@ fn repair_result_during_pause_is_recorded_and_waits() {
     ctl(&env, &rid, "resume", "pz-resume").unwrap();
     let b = claim_task(&env, &fe1);
     assert_eq!((b.task.id.as_str(), b.task.next_action.as_str()), (fe1.as_str(), "retest_then_continue"));
+}
+
+// ── 群组：共享范围 → 持久实例 → 消息唤醒真实调度 ──
+fn group(env: &Env, agents: Vec<String>) -> Value {
+    super::groups::create(&env.conn, super::groups::CreateGroupInput {
+        name: "研发协作群".into(), project_id: "p1".into(), repository_id: WEB,
+        agent_ids: agents, ..Default::default()
+    }).unwrap()
+}
+fn group_send(env: &Env, g: &Value, request: &str, content: &str, mentions: Vec<String>) -> Value {
+    super::groups::send(&env.conn, super::groups::SendGroupMessage {
+        mode:None,group_id:g["id"].as_str().unwrap().into(),request_id:request.into(),content:content.into(),mentions,
+    },None,0).unwrap()
+}
+
+#[test]
+fn group_scope_instantiates_published_unbound_agent_and_materializes_shared_capabilities() {
+    let env=setup();
+    let mut cfg=AgentConfig::default(); cfg.run_policy.isolation="best_effort".into(); cfg.soul_md="独立身份".into();
+    let p=agents::create_agent(&env.conn,CreateAgentInput{name:"独立模板成员".into(),config:Some(cfg),..Default::default()}).unwrap();
+    agents::publish_agent(&env.conn,&p.id,p.row_version,"").unwrap();
+    let skill_path=std::path::Path::new(&env.repos[&WEB].path).join("SKILL.md");std::fs::write(&skill_path,"# Shared skill").unwrap();
+    let g=super::groups::create(&env.conn,super::groups::CreateGroupInput{
+        name:"单成员保活".into(),project_id:"p1".into(),repository_id:WEB,agent_ids:vec![p.id.clone()],
+        request_id:String::new(),scope:agents::BindingOverride{agents_md:Some("共享工作规则".into()),
+            skills_enable:vec![agents::SkillBinding{id:"shared".into(),source_path:Some(skill_path.to_string_lossy().into()),..Default::default()}],
+            mcps_enable:vec![agents::McpBinding{server_id:"shared-mcp".into(),..Default::default()}],..Default::default()}
+    }).unwrap();
+    assert!(agents::list_bindings(&env.conn,&p.id,false).unwrap().is_empty());
+    assert!(model::list_requirements(&env.conn,None,true).unwrap().is_empty());
+    // Verified adapter capabilities ensure real launch config contains scope + template capabilities.
+    let mut matrix=env.matrix.clone(); let cap=matrix.get_mut("claude").unwrap();
+    cap.skill_mount=runtime::VERIFIED.into();cap.mcp_restriction=runtime::VERIFIED.into();
+    crate::mcp::storage::upsert(&env.conn,&crate::mcp::storage::McpServerInput {
+        name:"shared-mcp".into(),enabled:true,source:crate::mcp::protocol::McpSource::User,
+        transport:crate::mcp::protocol::McpTransport::Stdio{command:"echo".into(),args:vec![],env:std::collections::BTreeMap::new()},
+    }).unwrap();
+    group_send(&env,&g,"first","处理问题",vec![]);
+    let outcome=scheduler::claim_next(&env.conn,&ClaimInput::default(),&env.repos,&matrix).unwrap();
+    let c=outcome.claimed.expect("scope-bound published agent is executable without legacy bindings");
+    assert!(c.spawn.append_system_prompt.contains("独立身份"));
+    assert!(c.spawn.append_system_prompt.contains("共享工作规则"));
+    assert!(c.spawn.append_system_prompt.contains("shared"));
+    assert_eq!(c.spawn.mcp_server_keys,vec!["shared-mcp"]);
+    assert!(c.prompt.contains("群组沟通")); assert!(c.prompt.contains("group-send"));
+    assert!(c.prompt.contains("独立模板成员"));
+}
+
+#[test]
+fn group_broadcast_context_mentions_and_result_share_run_end_to_end() {
+    let env=setup();let g=group(&env,vec![env.owner.clone(),env.backend.clone()]);
+    group_send(&env,&g,"q","一起分析问题",vec![env.owner.clone()]);
+    let c=claim(&env);
+    let context=run(&env,&c,"group-context",json!({}));
+    assert_eq!(context["members"].as_array().unwrap().len(),2);
+    assert_eq!(context["messages"][0]["content"],"一起分析问题");
+    run(&env,&c,"group-send",json!({"requestId":"handoff","content":"请检查接口","mentions":[env.backend]}));
+    let messages=run(&env,&c,"group-messages",json!({}));
+    assert_eq!(messages[1]["senderAgentId"],env.owner);
+    // Completed summaries mentioning a peer are context only and must not create extra tasks.
+    run(&env,&c,"result",json!({"status":"succeeded","summary":format!("分析完成 @{}",env.backend)}));
+    finish(&env,&c,"completed");
+    let peer=claim(&env);
+    assert_eq!(peer.task.executor_agent_id.as_deref(),Some(env.backend.as_str()));
+    assert!(peer.prompt.contains("分析完成"));
+    run(&env,&peer,"result",json!({"status":"succeeded","summary":"接口正常"}));finish(&env,&peer,"completed");
+    assert!(try_claim(&env).is_none());
+    assert_eq!(model::load_requirement(&env.conn,g["requirementId"].as_str().unwrap()).unwrap().business_status,"open");
+    // Idle identity remains present and can receive work again.
+    group_send(&env,&g,"next","继续处理",vec![env.owner.clone()]);
+    assert_eq!(claim(&env).task.executor_agent_id.as_deref(),Some(env.owner.as_str()));
+}
+
+#[test]
+fn group_messages_are_idempotent_and_member_work_is_fifo() {
+    let env=setup();let g=group(&env,vec![env.owner.clone()]);
+    group_send(&env,&g,"q1","第一条",vec![]);
+    assert_eq!(group_send(&env,&g,"q1","第一条",vec![])["replayed"],true);
+    group_send(&env,&g,"q2","第二条",vec![]);
+    let c=claim(&env);assert_eq!(c.task.spec["goal"],"第一条");
+    assert!(try_claim(&env).is_none());
+    run(&env,&c,"result",json!({"status":"succeeded","summary":"完成"}));finish(&env,&c,"completed");
+    assert_eq!(claim(&env).task.spec["goal"],"第二条");
+}
+
+#[test]
+fn group_pause_resume_and_member_removal_revoke_running_work() {
+    let env=setup();let g=group(&env,vec![env.owner.clone()]);let gid=g["id"].as_str().unwrap();
+    group_send(&env,&g,"q","处理",vec![]);let c=claim(&env);
+    super::groups::control(&env.conn,gid,true).unwrap();
+    assert!(!scheduler::confirm_launch(&env.conn,&c.attempt.id,c.attempt.fencing_token).unwrap().proceed);
+    assert!(try_claim(&env).is_none());
+    super::groups::control(&env.conn,gid,false).unwrap();let c=claim(&env);
+    super::groups::set_member(&env.conn,gid,&env.owner,false).unwrap();
+    assert_eq!(run_err(&env,&c,"group-send",json!({"requestId":"late","content":"已退出仍发言"})).code,codes::STALE_ATTEMPT);
+    finish(&env,&c,"stopped");assert!(try_claim(&env).is_none());
+    assert_eq!(super::groups::history(&env.conn,gid,0,200).unwrap().len(),1);
+}
+
+#[test]
+fn group_authenticated_sender_cannot_target_nonmembers_or_spoof_group() {
+    let env=setup();let g=group(&env,vec![env.owner.clone()]);let other=group(&env,vec![env.backend.clone()]);
+    group_send(&env,&g,"q","处理",vec![]);let c=claim(&env);
+    run_err(&env,&c,"group-send",json!({"requestId":"bad","content":"越界","mentions":[env.ops]}));
+    run(&env,&c,"group-send",json!({"requestId":"safe","groupId":other["id"],"senderAgentId":env.backend,"content":"群内共享"}));
+    assert!(super::groups::history(&env.conn,other["id"].as_str().unwrap(),0,200).unwrap().is_empty());
+    let history=run(&env,&c,"group-messages",json!({}));assert_eq!(history[1]["senderAgentId"],env.owner);
+    assert_eq!(model::list_tasks(&env.conn,g["requirementId"].as_str().unwrap(),true).unwrap().len(),1);
+}
+
+#[test]
+fn group_text_mentions_wake_member_and_depth_budget_stops_ping_pong() {
+    let env=setup();let g=group(&env,vec![env.owner.clone(),env.backend.clone()]);
+    group_send(&env,&g,"q",&format!("@{} 请检查",env.backend),vec![]);
+    assert_eq!(claim(&env).task.executor_agent_id.as_deref(),Some(env.backend.as_str()));
+    assert!(super::groups::send(&env.conn,super::groups::SendGroupMessage{mode:None,group_id:g["id"].as_str().unwrap().into(),request_id:"loop".into(),content:"继续".into(),mentions:vec![env.owner.clone()]},Some(&env.backend),13).is_err());
+    assert_eq!(super::groups::history(&env.conn,g["id"].as_str().unwrap(),0,200).unwrap().len(),1);
+}
+
+#[test]
+fn group_creation_is_atomic_and_does_not_change_existing_bindings() {
+    let env=setup();let before=agents::list_bindings(&env.conn,&env.owner,true).unwrap().len();
+    assert!(super::groups::create(&env.conn,super::groups::CreateGroupInput{name:"错误群".into(),project_id:"p1".into(),repository_id:WEB,agent_ids:vec![env.owner.clone(),"missing".into()],..Default::default()}).is_err());
+    assert!(super::groups::list(&env.conn).unwrap().is_empty());
+    assert_eq!(agents::list_bindings(&env.conn,&env.owner,true).unwrap().len(),before);
+}
+
+#[test]
+fn group_pending_messages_and_instance_identity_survive_database_reopen() {
+    let mut env=setup();let g=group(&env,vec![env.owner.clone()]);
+    group_send(&env,&g,"before-restart","重启后继续",vec![]);
+    let path=std::path::Path::new(&env.repos[&WEB].path).join("restart.sqlite");
+    env.conn.execute("VACUUM INTO ?1",[path.to_string_lossy().as_ref()]).unwrap();
+    env.conn=Connection::open(&path).unwrap();env.conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    let restored=super::groups::get(&env.conn,g["id"].as_str().unwrap()).unwrap();
+    assert_eq!(restored["members"][0]["instanceId"],g["members"][0]["instanceId"]);
+    let c=claim(&env);assert_eq!(c.task.spec["goal"],"重启后继续");
+    assert!(c.prompt.contains("重启后继续"));
+}
+
+#[test]
+fn group_scope_does_not_leak_into_another_group_or_regular_agent_run() {
+    let env=setup();
+    let g=super::groups::create(&env.conn,super::groups::CreateGroupInput{name:"仅此群".into(),project_id:"p1".into(),repository_id:WEB,agent_ids:vec![env.owner.clone()],request_id:String::new(),scope:agents::BindingOverride{agents_md:Some("仅此群规则".into()),mcps_enable:vec![agents::McpBinding{server_id:"private-scope".into(),..Default::default()}],..Default::default()}}).unwrap();
+    let other=group(&env,vec![env.owner.clone()]);
+    let resolve = |group_id| runtime::resolve(&env.conn,&runtime::ResolveInput{agent_id:&env.owner,group_id,project_id:Some("p1"),repository_id:Some(WEB),..Default::default()},&env.matrix).unwrap();
+    assert_eq!(resolve(g["id"].as_str()).mcps.len(),1);
+    assert!(resolve(other["id"].as_str()).mcps.is_empty());assert!(resolve(None).mcps.is_empty());
+    assert!(!runtime::spawn_config(&env.conn,&resolve(None),false,vec![]).unwrap().append_system_prompt.contains("仅此群规则"));
+}
+
+#[path = "group_transport_tests.rs"]
+mod transport_tests;
+
+#[test]
+fn group_failure_is_visible_and_manual_retry_clears_only_its_budget_decision() {
+    let env=setup();let g=group(&env,vec![env.owner.clone()]);let gid=g["id"].as_str().unwrap();
+    group_send(&env,&g,"q","处理问题",vec![]);
+    let mut last=None;
+    for _ in 0..3 {let c=claim(&env);run(&env,&c,"result",json!({"status":"failed","summary":"可复现错误"}));finish(&env,&c,"completed");last=Some(c);}
+    let c=last.unwrap();assert!(try_claim(&env).is_none());
+    let page=super::groups::history_page(&env.conn,gid,0,None,50).unwrap();
+    assert_eq!(page["messages"][0]["runs"][0]["state"],"failed");
+    assert!(page["messages"][0]["runs"][0]["error"].as_str().unwrap().contains("可复现错误"));
+    super::groups::retry_task(&env.conn,gid,&c.task.id,false).unwrap();
+    assert!(model::list_decisions(&env.conn,g["requirementId"].as_str().unwrap(),true).unwrap().is_empty());
+    let retry=claim(&env);assert_eq!(retry.task.id,c.task.id);assert!(retry.attempt.generation>c.attempt.generation);
+}
+
+#[test]
+fn group_blocked_result_parks_without_an_endless_automatic_resume_loop() {
+    let env=setup();let g=group(&env,vec![env.owner.clone()]);group_send(&env,&g,"q","处理",vec![]);
+    let c=claim(&env);run(&env,&c,"result",json!({"status":"blocked","summary":"请提供接口地址"}));finish(&env,&c,"completed");
+    assert!(try_claim(&env).is_none());
+    group_send(&env,&g,"answer","接口地址已补充",vec![]);assert_ne!(claim(&env).task.id,c.task.id);
+}
+
+#[test]
+fn group_scope_update_stops_old_attempt_and_does_not_overwrite_concurrent_changes() {
+    let env=setup();let g=group(&env,vec![env.owner.clone()]);group_send(&env,&g,"q","处理",vec![]);let c=claim(&env);
+    let update=||super::groups::UpdateGroupInput{group_id:g["id"].as_str().unwrap().into(),expected_row_version:g["rowVersion"].as_i64().unwrap(),name:"新名称".into(),scope:agents::BindingOverride{agents_md:Some("更新规则".into()),..Default::default()},max_auto_turns:40};
+    let updated=super::groups::update(&env.conn,update()).unwrap();assert_eq!(updated["scopeVersion"],2);
+    assert_eq!(super::groups::update(&env.conn,update()).unwrap_err().code,codes::REVISION_CONFLICT);
+    assert_eq!(run_err(&env,&c,"group-send",json!({"requestId":"stale","content":"旧配置"})).code,codes::STALE_ATTEMPT);
+    finish(&env,&c,"stopped");let resumed=claim(&env);assert!(resumed.spawn.append_system_prompt.contains("更新规则"));
+}
+
+#[test]
+fn group_rejoining_creates_a_new_instance_and_never_reauthorizes_the_removed_attempt() {
+    let env=setup();let g=group(&env,vec![env.owner.clone()]);let gid=g["id"].as_str().unwrap();group_send(&env,&g,"q","处理",vec![]);let c=claim(&env);
+    super::groups::set_member(&env.conn,gid,&env.owner,false).unwrap();let next=super::groups::set_member(&env.conn,gid,&env.owner,true).unwrap();
+    assert_ne!(next["members"][0]["instanceId"],g["members"][0]["instanceId"]);
+    assert!(super::groups::authorize_task(&env.conn,&model::load_task(&env.conn,&c.task.id).unwrap()).is_err());
+    assert!(super::groups::retry_task(&env.conn,gid,&c.task.id,false).is_err());
+    finish(&env,&c,"stopped");group_send(&env,&g,"new","重新工作",vec![]);assert_eq!(claim(&env).task.spec["groupInstanceId"],next["members"][0]["instanceId"]);
+}
+
+#[test]
+fn group_history_pages_have_no_gaps_and_keep_departed_senders_names() {
+    let env=setup();let g=group(&env,vec![env.owner.clone()]);let gid=g["id"].as_str().unwrap();
+    for i in 0..205 {super::groups::send(&env.conn,super::groups::SendGroupMessage{mode:None,group_id:gid.into(),request_id:format!("m{i}"),content:format!("消息{i}"),mentions:vec![]},Some(&env.owner),0).unwrap();}
+    let latest=super::groups::history_page(&env.conn,gid,0,None,50).unwrap();assert_eq!(latest["messages"].as_array().unwrap().len(),50);assert_eq!(latest["hasOlder"],true);
+    let older=super::groups::history_page(&env.conn,gid,0,latest["oldest"].as_i64(),200).unwrap();assert_eq!(older["messages"].as_array().unwrap().len(),155);assert_eq!(older["hasOlder"],false);
+    let first=super::groups::history(&env.conn,gid,1,50).unwrap();assert_eq!(first[0]["content"],"消息1");assert_eq!(first.last().unwrap()["content"],"消息50");
+    super::groups::set_member(&env.conn,gid,&env.owner,false).unwrap();
+    assert_eq!(super::groups::history(&env.conn,gid,0,50).unwrap()[0]["senderName"],"商城主责");
+}
+
+#[test]
+fn group_unknown_mention_never_broadcasts_and_create_and_send_replays_are_stable_after_rename() {
+    let env=setup();let input=||super::groups::CreateGroupInput{name:"幂等群".into(),project_id:"p1".into(),repository_id:WEB,agent_ids:vec![env.owner.clone()],request_id:"create-stable".into(),..Default::default()};
+    let g=super::groups::create(&env.conn,input()).unwrap();assert_eq!(g["id"],super::groups::create(&env.conn,input()).unwrap()["id"]);
+    let gid=g["id"].as_str().unwrap();
+    assert!(super::groups::send(&env.conn,super::groups::SendGroupMessage{mode:None,group_id:gid.into(),request_id:"unknown".into(),content:"@不存在的人 请处理".into(),mentions:vec![]},None,0).is_err());
+    assert!(super::groups::history(&env.conn,gid,0,50).unwrap().is_empty());
+    group_send(&env,&g,"stable","@商城主责 请处理",vec![]);
+    let profile=agents::get_agent(&env.conn,&env.owner).unwrap();agents::update_agent(&env.conn,agents::UpdateAgentInput{agent_id:env.owner.clone(),expected_row_version:profile.row_version,name:Some("新名字".into()),..Default::default()}).unwrap();
+    assert_eq!(group_send(&env,&g,"stable","@商城主责 请处理",vec![])["replayed"],true);
+}
+
+#[test]
+fn group_archive_and_departure_preserve_success_history_and_session_migration_is_durable() {
+    let env=setup();let g=group(&env,vec![env.owner.clone()]);let gid=g["id"].as_str().unwrap();group_send(&env,&g,"q","处理",vec![]);let c=claim(&env);
+    scheduler::migrate_session(&env.conn,c.attempt.session_id.as_deref().unwrap_or(&format!("session-{}",c.attempt.id)),"native-session-id").unwrap();
+    assert_eq!(model::load_attempt(&env.conn,&c.attempt.id).unwrap().session_id.as_deref(),Some("native-session-id"));
+    run(&env,&c,"result",json!({"status":"succeeded","summary":"完成"}));finish(&env,&c,"completed");
+    super::groups::set_member(&env.conn,gid,&env.owner,false).unwrap();assert_eq!(model::load_task(&env.conn,&c.task.id).unwrap().state,"succeeded");
+    super::groups::archive(&env.conn,gid).unwrap();assert!(super::groups::list(&env.conn).unwrap().is_empty());
+    assert!(!super::groups::history(&env.conn,gid,0,50).unwrap().is_empty());
+    assert!(super::groups::control(&env.conn,gid,false).is_err());
+}
+
+#[test]
+fn group_only_scope_satisfies_agent_check_without_legacy_repository_binding() {
+    let env=setup();let mut cfg=AgentConfig::default();cfg.run_policy.isolation="best_effort".into();cfg.run_policy.execution_attempt_budget=1;
+    let p=agents::create_agent(&env.conn,CreateAgentInput{name:"群组独立身份".into(),config:Some(cfg),..Default::default()}).unwrap();
+    agents::publish_agent(&env.conn,&p.id,p.row_version,"").unwrap();let g=group(&env,vec![p.id.clone()]);
+    let (report,passed)=runtime::check_agent(&env.conn,&p.id,&env.repos,None,&env.matrix).unwrap();
+    assert!(passed,"{}",report);assert!(agents::list_bindings(&env.conn,&p.id,false).unwrap().is_empty());
+    assert_eq!(super::groups::scopes_for_agent(&env.conn,&p.id).unwrap().len(),1);
+    group_send(&env,&g,"q","单次尝试预算",vec![]);let c=claim(&env);assert_eq!(c.task.attempt_budget,1);
+}
+
+#[test]
+fn group_causal_budget_limits_fanout_even_without_reaching_depth_limit() {
+    let env=setup();let g=group(&env,vec![env.owner.clone(),env.backend.clone()]);let gid=g["id"].as_str().unwrap();
+    group_send(&env,&g,"root","协作",vec![env.owner.clone()]);let c=claim(&env);
+    for i in 0..31 {run(&env,&c,"group-send",json!({"requestId":format!("fanout-{i}"),"content":"协作分工","mentions":[env.backend]}));}
+    let e=run_err(&env,&c,"group-send",json!({"requestId":"overflow","content":"超预算","mentions":[env.backend]}));assert_eq!(e.code,codes::BUDGET_EXHAUSTED);
+    assert_eq!(super::groups::history(&env.conn,gid,0,100).unwrap().len(),32);
+}
+
+#[test]
+fn group_mcp_resolution_uses_hub_transport_and_does_not_inherit_unselected_file_servers() {
+    let env=setup();let g=group(&env,vec![env.owner.clone()]);
+    let hub=crate::mcp::storage::upsert(&env.conn,&crate::mcp::storage::McpServerInput{name:"neutral".into(),enabled:true,source:crate::mcp::protocol::McpSource::User,
+        transport:crate::mcp::protocol::McpTransport::Http{url:"http://127.0.0.1:9000/mcp".into(),headers:Default::default()}}).unwrap();
+    let mut manifest=runtime::resolve(&env.conn,&runtime::ResolveInput{agent_id:&env.owner,group_id:g["id"].as_str(),project_id:Some("p1"),repository_id:Some(WEB),..Default::default()},&env.matrix).unwrap();
+    manifest.mcps=vec![runtime::ManifestMcp{server_id:hub.id.clone(),label:"neutral".into(),status:"active".into(),..Default::default()}];
+    let config=super::mcp::resolve(&env.conn,&manifest,&env.repos[&WEB].path).unwrap();assert_eq!(config[&hub.id]["type"],"http");
+    env.conn.execute("UPDATE mcp_server SET enabled=0 WHERE id=?1",[&hub.id]).unwrap();assert!(super::mcp::resolve(&env.conn,&manifest,&env.repos[&WEB].path).is_err());
+    let value=json!({"mcpServers":{"selected":{"command":"echo"},"unrelated":{"command":"do-not-inherit"}}});
+    assert_eq!(super::mcp::select_from_file(&value,"selected").unwrap(),json!({"command":"echo"}));
+    assert!(super::mcp::select_from_file(&value,"missing").is_err());
+}
+
+#[test]
+fn group_peer_discussion_runs_while_the_sender_holds_the_write_lease() {
+    let env=setup();let g=group(&env,vec![env.owner.clone(),env.backend.clone()]);
+    // An earlier broadcast leaves a writable job queued for the peer behind the coordinator's lease.
+    group_send(&env,&g,"root","一起处理问题",vec![]);let owner=claim(&env);
+    let sender=owner.task.executor_agent_id.as_deref().unwrap();
+    let peer=if sender==env.owner {&env.backend} else {&env.owner};
+    let sent=run(&env,&owner,"group-send",json!({"requestId":"ask-review","content":"请并行分析并回复，不改代码","mentions":[peer]}));
+    assert_eq!(sent["mode"],"discuss");
+    let discussion=claim(&env);assert_eq!(discussion.task.executor_agent_id.as_deref(),Some(peer.as_str()));
+    assert_eq!(discussion.task.spec["groupMode"],"discuss");assert!(discussion.spawn.read_only);
+    assert!(discussion.attempt.workspace_key.is_none());
+    assert!(discussion.spawn.disallowed_tools.as_deref().unwrap().contains("Write"));
+    assert!(run_err(&env,&discussion,"runtime-resource",json!({"name":"cannot-start"})).message.contains("讨论模式"));
+    // Neither the original write lock nor the peer's older writable job was lost.
+    assert_eq!(model::load_attempt(&env.conn,&owner.attempt.id).unwrap().state,"running");
+    assert!(try_claim(&env).is_none());
+}
+
+#[test]
+fn group_writable_handoff_explicitly_tells_sender_to_yield_before_waiting() {
+    let env=setup();let g=group(&env,vec![env.owner.clone(),env.backend.clone()]);
+    group_send(&env,&g,"root","处理",vec![env.owner.clone()]);let c=claim(&env);
+    let result=run(&env,&c,"group-send",json!({"requestId":"implement","content":"请实际实现接口","mentions":[env.backend],"mode":"execute"}));
+    assert_eq!(result["requiresYield"],true);assert!(result["nextAction"].as_str().unwrap().contains("结束本轮"));
+    assert!(try_claim(&env).is_none());run(&env,&c,"result",json!({"status":"succeeded","summary":"已交接，等待后端处理"}));finish(&env,&c,"completed");
+    assert_eq!(claim(&env).task.executor_agent_id.as_deref(),Some(env.backend.as_str()));
+}
+
+#[test]
+fn group_mentions_handle_chinese_prose_without_interpreting_code_examples_as_recipients() {
+    let env=setup();let g=group(&env,vec![env.owner.clone(),env.backend.clone()]);
+    group_send(&env,&g,"code","请检查下面代码：\n```python\n@dataclass\nclass Demo: pass\n```\n这里的 `@装饰器` 不用于点名。",vec![]);
+    group_send(&env,&g,"mention","请@后端智能体：分析这个问题",vec![]);
+    let tasks=model::list_tasks(&env.conn,g["requirementId"].as_str().unwrap(),true).unwrap();
+    assert_eq!(tasks.len(),3);
+    assert_eq!(tasks.iter().filter(|t|t.spec["goal"]=="请@后端智能体：分析这个问题" && t.executor_agent_id.as_deref()==Some(env.backend.as_str())).count(),1);
+}
+
+#[test]
+fn group_runtime_migration_backfills_existing_instance_deliveries_and_sender_identity() {
+    let c=Connection::open_in_memory().unwrap();
+    c.execute_batch(include_str!("../../migrations/054_collaboration.sql")).unwrap();
+    c.execute_batch(include_str!("../../migrations/055_agent_groups.sql")).unwrap();
+    c.execute("INSERT INTO repository_agent_profiles(id,name,created_at,updated_at) VALUES('a','旧群员',0,0)",[]).unwrap();
+    c.execute("INSERT INTO collab_requirements(id,title,body,created_at,updated_at) VALUES('r','旧群','',0,0)",[]).unwrap();
+    c.execute("INSERT INTO agent_groups(id,name,project_id,repository_id,requirement_id,created_at) VALUES('g','旧群','p',1,'r',0)",[]).unwrap();
+    c.execute("INSERT INTO agent_group_members(group_id,agent_id,instance_id,joined_at) VALUES('g','a','instance-old',0)",[]).unwrap();
+    c.execute("INSERT INTO agent_group_messages(id,group_id,request_id,payload_hash,sender_agent_id,content,created_at) VALUES('m','g','request','hash','a','旧消息',0)",[]).unwrap();
+    c.execute("INSERT INTO collab_tasks(id,requirement_id,task_key,title,kind,state,executor_agent_id,spec_json,queued_at,created_at,updated_at) VALUES('t','r','t','旧任务','implement','ready','a','{\"groupId\":\"g\",\"groupMessageId\":\"m\"}',0,0,0)",[]).unwrap();
+    c.execute_batch(include_str!("../../migrations/056_agent_groups_runtime.sql")).unwrap();
+    let instance:String=c.query_row("SELECT instance_id FROM agent_group_runs WHERE task_id='t'",[],|r|r.get(0)).unwrap();assert_eq!(instance,"instance-old");
+    let name:String=c.query_row("SELECT sender_name FROM agent_group_messages WHERE id='m'",[],|r|r.get(0)).unwrap();assert_eq!(name,"旧群员");
+}
+
+#[test]
+fn group_best_effort_does_not_silently_discard_mcp_on_an_adapter_without_bundle_support() {
+    let env=setup();let mut cfg=AgentConfig::default();cfg.engine_id="codex-rpc".into();cfg.run_policy.isolation="best_effort".into();
+    cfg.mcp_bindings=vec![agents::McpBinding{server_id:"selected-tool".into(),..Default::default()}];
+    let p=agents::create_agent(&env.conn,CreateAgentInput{name:"其他引擎成员".into(),config:Some(cfg),..Default::default()}).unwrap();agents::publish_agent(&env.conn,&p.id,p.row_version,"").unwrap();
+    let g=group(&env,vec![p.id.clone()]);
+    let manifest=runtime::resolve(&env.conn,&runtime::ResolveInput{agent_id:&p.id,group_id:g["id"].as_str(),project_id:Some("p1"),repository_id:Some(WEB),..Default::default()},&env.matrix).unwrap();
+    assert!(manifest.blocked);assert!(manifest.block_reasons.iter().any(|r|r.contains("不能") && r.contains("挂载所选 MCP")));
+    group_send(&env,&g,"q","需要所选工具",vec![]);assert!(try_claim(&env).is_none());
 }

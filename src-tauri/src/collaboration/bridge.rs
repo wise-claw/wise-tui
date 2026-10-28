@@ -71,7 +71,7 @@ pub fn remove_attempt_credentials(attempt_id: &str) {
     }
 }
 
-fn cli_script(dir: &std::path::Path) -> String {
+pub(super) fn cli_script(dir: &std::path::Path) -> String {
     let dir = dir.to_string_lossy().replace('\'', "'\\''");
     format!(
         r#"#!/bin/sh
@@ -82,7 +82,8 @@ ATTEMPT="${{WISE_COLLAB_ATTEMPT:-}}"
 if [ "$1" = "--attempt" ]; then ATTEMPT="$2"; shift 2; fi
 CMD="$1"
 [ $# -gt 0 ] && shift
-BODY="${{1:-{{}}}}"
+BODY="${{1-}}"
+[ -n "$BODY" ] || BODY='{{}}'
 if [ "$BODY" = "-" ]; then BODY="$(cat)"; fi
 if [ -z "$CMD" ] || [ -z "$ATTEMPT" ]; then
   echo '{{"ok":false,"error":{{"code":"INVALID_PAYLOAD","message":"用法：wise-collab --attempt <尝试ID> <命令> <JSON>"}}}}'
@@ -94,12 +95,11 @@ if [ -z "$PORT" ] || [ -z "$SECRET" ]; then
   echo '{{"ok":false,"error":{{"code":"STALE_ATTEMPT","message":"协作服务未运行或本尝试已结束"}}}}'
   exit 3
 fi
-curl -sS -X POST "http://127.0.0.1:$PORT/v1/collab/$CMD" \
+exec curl --fail-with-body --connect-timeout 5 --max-time 60 -sS -X POST "http://127.0.0.1:$PORT/v1/collab/$CMD" \
   -H "Content-Type: application/json" \
   -H "X-Wise-Attempt: $ATTEMPT" \
   -H "X-Wise-Secret: $SECRET" \
   --data-binary "$BODY"
-echo
 "#
     )
 }
@@ -142,8 +142,34 @@ pub fn agent_command(
     body: &Value,
 ) -> CResult<Step> {
     let fencing = att.fencing_token;
+    let authenticated_task = model::load_task(conn, &att.task_id)?;
+    if authenticated_task.spec["groupId"].is_string() {
+        super::scheduler::live_attempt(conn,&att.id,fencing,cmd=="checkpoint")?;
+        super::groups::authorize_attempt(conn,&authenticated_task,att,cmd=="checkpoint")?;
+        if authenticated_task.spec["groupMode"]=="discuss" && matches!(cmd,"artifact"|"change"|"retest"|"change-rejection"|"runtime-resource") {
+            return Err(CollabError::state("本轮是讨论模式；需要变更或启动服务时，请通过 group-send 指定 mode=execute 交给执行成员"));
+        }
+        if cmd=="plan" {return Err(CollabError::state("群组按消息协作，请使用 group-send 分工；不能用计划替换群内待办"));}
+    }
     let v = |x: CResult<Value>| x.map(Step::Done);
     match cmd {
+        "group-context" | "group-messages" | "group-send" => {
+            let live = super::scheduler::live_attempt(conn, &att.id, fencing, false)?;
+            let task = model::load_task(conn, &live.task_id)?;
+            let group = task.spec["groupId"].as_str().ok_or_else(|| CollabError::state("该会话不属于智能体群组"))?;
+            let agent = task.executor_agent_id.as_deref().ok_or_else(|| CollabError::state("缺少群成员身份"))?;
+            super::groups::binding(conn, group, agent)?;
+            let data = match cmd {
+                "group-context" => super::groups::for_task(conn, &task)?.unwrap_or(Value::Null),
+                "group-messages" => json!(super::groups::history(conn, group, body["after"].as_i64().unwrap_or(0), 100)?),
+                _ => {
+                    let mut input: super::groups::SendGroupMessage = parse(body)?;
+                    input.group_id = group.into();
+                    super::groups::send_from_task(conn, input, &task)?
+                }
+            };
+            v(Ok(data))
+        }
         "context" => {
             let live = super::scheduler::live_attempt(conn, &att.id, fencing, true)?;
             let task = model::load_task(conn, &live.task_id)?;
@@ -263,7 +289,7 @@ struct Inner {
     app: AppHandle,
 }
 
-fn reply(result: CResult<Value>) -> Response {
+pub(super) fn reply(result: CResult<Value>) -> Response {
     match result {
         Ok(data) => (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response(),
         Err(e) => {

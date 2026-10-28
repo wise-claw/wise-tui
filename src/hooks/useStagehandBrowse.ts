@@ -4,6 +4,7 @@ import {
   formatBrowseProbeHint,
   formatBrowseInstallSummary,
   installStagehandBrowseDeps,
+  updateStagehandBrowse,
   loadStagehandBrowseConfig,
   loadStagehandBrowseLatestReport,
   parseStagehandPageStatus,
@@ -62,6 +63,7 @@ export function useStagehandBrowse(_input?: {
 
   const [urlDraft, setUrlDraft] = useState("https://www.google.com");
   const [env, setEnv] = useState<StagehandStartOptions["env"]>("local");
+  const [autoUpdate, setAutoUpdate] = useState(true);
   const [headed, setHeaded] = useState(true);
   const [model, setModel] = useState("");
   const [modelApiKey, setModelApiKey] = useState("");
@@ -100,6 +102,7 @@ export function useStagehandBrowse(_input?: {
         setStagehandBrowseStatus(sessionId, "idle", "未启动");
       }
       if (config && !dirtyRef.current) {
+        setAutoUpdate(config.autoUpdate !== false);
         if (config.env) setEnv(config.env);
         if (typeof config.headed === "boolean") setHeaded(config.headed);
         if (typeof config.model === "string") setModel(config.model);
@@ -139,6 +142,7 @@ export function useStagehandBrowse(_input?: {
     try {
       await saveStagehandBrowseConfig({
         env,
+        autoUpdate,
         headed,
         model: model.trim() || undefined,
         modelApiKey: modelApiKey.trim() || undefined,
@@ -162,6 +166,7 @@ export function useStagehandBrowse(_input?: {
       setBusy(false);
     }
   }, [
+    autoUpdate,
     browserbaseApiKey,
     browserbaseProjectId,
     cdpUrl,
@@ -192,6 +197,21 @@ export function useStagehandBrowse(_input?: {
     } finally {
       setBusy(false);
     }
+  }, [refresh, sessionId]);
+
+  const updateRuntime = useCallback(async () => {
+    setBusy(true);
+    try {
+      const result = await updateStagehandBrowse();
+      if (!result.ok) throw new Error(result.stderr || result.stdout || "更新失败");
+      appendStagehandBrowseLog(sessionId, "info", result.stdout);
+      message.success("浏览器运行时已更新至当前支持的最新版本");
+      await refresh();
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      appendStagehandBrowseLog(sessionId, "error", text);
+      message.error(text);
+    } finally { setBusy(false); }
   }, [refresh, sessionId]);
 
   const stop = useCallback(async () => {
@@ -262,6 +282,9 @@ export function useStagehandBrowse(_input?: {
       markDirty();
       setAuthProfile(value);
     },
+    autoUpdate,
+    setAutoUpdate: (value: boolean) => { markDirty(); setAutoUpdate(value); },
+    updateRuntime,
     advancedOpen,
     setAdvancedOpen,
     probeHint,

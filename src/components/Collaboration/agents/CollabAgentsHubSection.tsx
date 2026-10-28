@@ -6,9 +6,10 @@ import type { CollabAgentSummary } from "../../../types/collaboration";
 import { CollabAgentCreateModal } from "./CollabAgentCreateModal";
 import { CollabAgentEditorDrawer } from "./CollabAgentEditorDrawer";
 import "../collaboration.css";
+import { CollabGroupsHubSection } from "../groups/CollabGroupsHubSection";
 
 /** Hub「助手」中的仓库智能体分区：列表、新建、打开配置。 */
-export function CollabAgentsHubSection() {
+export function CollabAgentsHubSection({ presentation = "hub" }: { presentation?: "hub" | "sidebar" }) {
   const [agents, setAgents] = useState<CollabAgentSummary[]>([]);
   const [showArchived, setShowArchived] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -39,21 +40,22 @@ export function CollabAgentsHubSection() {
   }, [load]);
 
   return (
-    <section className="cockpit-hub__recents collab-hub-agents" aria-label="仓库智能体">
+    <>
+    <section className="cockpit-hub__recents collab-hub-agents" aria-label="智能体模板">
       <div className="collab-hub-agents__head">
-        <h2 className="cockpit-hub__section-title">仓库智能体</h2>
+        <h2 className="cockpit-hub__section-title">{presentation === "sidebar" ? "智能体模板" : "仓库智能体"}</h2>
         <span>
           <Button size="small" type="link" onClick={() => setShowArchived((v) => !v)}>
             {showArchived ? "隐藏已归档" : "显示已归档"}
           </Button>
-          <Button title="新建" size="small" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
-            新建
+          <Button title="创建智能体" size="small" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
+            创建
           </Button>
         </span>
       </div>
       {agents.length === 0 ? (
         <p className="collab-hub-agents__empty">
-          仓库智能体是可以反复接收需求的持久身份：绑定一个或多个仓库，在输入框 @它 即可讨论、规划或执行需求。
+          {presentation === "sidebar" ? "创建智能体、配置能力并发布，再为它选择共同工作范围即可保活。" : "仓库智能体是可以反复接收需求的持久身份：绑定一个或多个仓库，在输入框 @它 即可讨论、规划或执行需求。"}
         </p>
       ) : (
         <ul className="cockpit-hub__recent-list">
@@ -111,5 +113,7 @@ export function CollabAgentsHubSection() {
         }}
       />
     </section>
+    <CollabGroupsHubSection presentation={presentation} />
+    </>
   );
 }

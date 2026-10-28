@@ -391,11 +391,12 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
             },
             {
               key: "bindings",
-              label: `绑定仓库（${data?.bindings.filter((b) => b.status === "active").length ?? 0}）`,
+              label: `工作范围（${(data?.bindings.filter((b) => b.status === "active").length ?? 0) + (data?.groupScopes?.length ?? 0)}）`,
               children: (
                 <CollabAgentBindingsPanel
                   agentId={profile.id}
                   bindings={data?.bindings ?? []}
+                  groupScopes={data?.groupScopes ?? []}
                   projects={projects}
                   repositories={repositories}
                   onChanged={reload}
@@ -590,6 +591,7 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
                 <CollabAgentEffectiveConfigPanel
                   agentId={profile.id}
                   bindings={(data?.bindings ?? []).filter((b) => b.status === "active")}
+                  groupScopes={data?.groupScopes ?? []}
                   projects={projects}
                   repositories={repositories}
                   knownMcpServerIds={mcpIds}

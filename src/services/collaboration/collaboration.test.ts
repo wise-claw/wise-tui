@@ -381,3 +381,12 @@ describe("recipients", () => {
     expect(formatCollabMention("web")).toBe("@web ");
   });
 });
+
+test("restored idle UI cannot settle a host process that is still running", async () => {
+  const { collabRecoveryObservation } = await import("./executionBridge");
+  expect(collabRecoveryObservation({ engineId: "claude", status: "idle", nativeChecked: false, hasReportedResult: false })).toBeNull();
+  expect(collabRecoveryObservation({ engineId: "claude", status: "idle", nativeChecked: true, nativeStatus: "running", hasReportedResult: false })).toBe("running");
+  expect(collabRecoveryObservation({ engineId: "claude", status: "idle", nativeChecked: true, nativeStatus: "idle", hasReportedResult: true })).toBe("idle");
+  expect(collabRecoveryObservation({ engineId: "claude", status: null, nativeChecked: true, hasReportedResult: false })).toBe("missing");
+  expect(collabRecoveryObservation({ engineId: "codex-rpc", status: "idle", nativeChecked: false, hasReportedResult: false })).toBeNull();
+});

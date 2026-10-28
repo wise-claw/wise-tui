@@ -187,6 +187,8 @@ pub struct ManifestKnowledge {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EffectiveConfigManifest {
+    pub group_id: Option<String>,
+    pub group_scope_version: Option<i64>,
     pub agent_id: String,
     pub agent_name: String,
     pub agent_status: String,
@@ -224,6 +226,7 @@ pub struct EffectiveConfigManifest {
 #[derive(Debug, Clone, Default)]
 pub struct ResolveInput<'a> {
     pub agent_id: &'a str,
+    pub group_id: Option<&'a str>,
     pub revision: Option<i64>,
     pub project_id: Option<&'a str>,
     pub repository_id: Option<i64>,
@@ -344,7 +347,14 @@ pub fn resolve(conn: &Connection, input: &ResolveInput<'_>, matrix: &CapabilityM
 
     let binding = match input.repository_id {
         Some(repo) => {
-            let b = agents::find_binding(conn, input.agent_id, input.project_id, repo)?;
+            let b = if let Some(group) = input.group_id {
+                let b = super::groups::inspection_binding(conn, group, input.agent_id)?;
+                if b.repository_id != repo || input.project_id != Some(b.project_id.as_str()) {
+                    return Err(super::error::CollabError::invalid("群组工作范围不匹配"));
+                }
+                if !agents::repository_in_project(conn,&b.project_id,b.repository_id)? {blocked.push("群组工作范围已撤销".into());}
+                Some(b)
+            } else { agents::find_binding(conn, input.agent_id, input.project_id, repo)? };
             if b.is_none() {
                 blocked.push(format!("仓库 #{repo} 未绑定到该智能体或已解绑"));
             }
@@ -422,12 +432,12 @@ pub fn resolve(conn: &Connection, input: &ResolveInput<'_>, matrix: &CapabilityM
     // Revocation beats the locked snapshot: anything removed from the current revision is gone now.
     if let Some(active) = active_config.as_ref() {
         for s in skills.iter_mut().filter(|s| s.status == "active") {
-            if !active.skill_bindings.iter().any(|a| a.id.trim() == s.id) {
+            if s.source == "base" && !active.skill_bindings.iter().any(|a| a.id.trim() == s.id) {
                 s.status = "revoked".into();
                 s.reason = Some("当前配置已移除该技能，撤销即时生效".into());
             }
         }
-        for m in mcps.iter_mut().filter(|m| m.status == "active") {
+        for m in mcps.iter_mut().filter(|m| m.status == "active" && m.source == "base") {
             match active.mcp_bindings.iter().find(|a| a.server_id.trim() == m.server_id) {
                 None => {
                     m.status = "revoked".into();
@@ -447,6 +457,14 @@ pub fn resolve(conn: &Connection, input: &ResolveInput<'_>, matrix: &CapabilityM
                 _ => {}
             }
         }
+    }
+
+    // The group launch bridge currently supplies explicit MCP bundles only to the Claude adapter.
+    // best_effort may relax isolation, but must not silently discard a capability the user selected.
+    if input.group_id.is_some() && config.engine_id != "claude" && mcps.iter().any(|m|m.status=="active") {
+        let reason=format!("当前群组适配器不能向引擎 {} 挂载所选 MCP；请切换到 Claude Code，或移除这些 MCP 后运行",config.engine_id);
+        blocked.push(reason.clone());
+        for m in mcps.iter_mut().filter(|m|m.status=="active") {m.status="blocked".into();m.reason=Some(reason.clone());}
     }
 
     let cap = matrix
@@ -530,6 +548,8 @@ pub fn resolve(conn: &Connection, input: &ResolveInput<'_>, matrix: &CapabilityM
     let repo_agents_md = ov.agents_md.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
     Ok(EffectiveConfigManifest {
+        group_id: input.group_id.map(str::to_string),
+        group_scope_version: input.group_id.map(|g| super::groups::get(conn,g).map(|v|v["scopeVersion"].as_i64().unwrap_or(1))).transpose()?,
         agent_id: profile.id.clone(),
         agent_name: profile.name.clone(),
         agent_status: profile.status.clone(),
@@ -590,10 +610,12 @@ pub fn spawn_config(conn: &Connection, manifest: &EffectiveConfigManifest, read_
     } else {
         AgentConfig::default()
     };
-    let override_md = match manifest.binding_id.as_deref() {
+    let override_md = if let Some(group) = manifest.group_id.as_deref() {
+        super::groups::binding(conn, group, &manifest.agent_id)?.override_cfg.agents_md.unwrap_or_default()
+    } else { match manifest.binding_id.as_deref() {
         Some(b) => agents::get_binding(conn, b)?.override_cfg.agents_md.unwrap_or_default(),
         None => String::new(),
-    };
+    }};
     let mut prompt = String::new();
     prompt.push_str(&format!("# 智能体身份：{}\n\n", manifest.agent_name));
     if !config.soul_md.trim().is_empty() {
@@ -610,6 +632,9 @@ pub fn spawn_config(conn: &Connection, manifest: &EffectiveConfigManifest, read_
         prompt.push_str("## 本仓库专用规则\n\n");
         prompt.push_str(override_md.trim());
         prompt.push_str("\n\n");
+    }
+    if manifest.group_id.is_some() {
+        prompt.push_str("## 群组任务的交付约定\n\n本轮由共享工作范围中的群消息唤醒。若任务未声明交付包（outputs 为空），通过 wise-collab result 提交本轮结果即可，在 summary 中写明实际产物路径、变更和验证结果。模板中“任务结束前必须发布交付包”的约定仅适用于声明了输出的需求任务；不要在群消息任务中发布计划或空交付包。需要其他成员继续时先发群消息交接，再结束本轮。\n\n");
     }
     let active_skills: Vec<&ManifestSkill> = manifest
         .skills
@@ -640,6 +665,11 @@ pub fn spawn_config(conn: &Connection, manifest: &EffectiveConfigManifest, read_
         .iter()
         .flat_map(|m| m.tools.iter().map(move |t| format!("mcp__{}__{}", m.server_id, t)))
         .collect();
+    if !active_mcps.is_empty() {
+        prompt.push_str("## 已启用 MCP\n\n");
+        for m in &active_mcps {prompt.push_str(&format!("- {}：服务标识 {}，工具范围 {}\n",m.label,m.server_id,if m.tools.is_empty() {"全部".into()} else {m.tools.join(", ")}));}
+        prompt.push('\n');
+    }
     let caps = &manifest.capabilities;
     Ok(SpawnConfig {
         engine_id: manifest.engine_id.clone(),
@@ -680,12 +710,15 @@ pub fn check_agent(
     } else if profile.has_unpublished_changes {
         add("warning", "配置版本".into(), "存在未发布的草稿修改；检查针对当前生效版本".into());
     }
-    let bindings = agents::list_bindings(conn, agent_id, false)?;
-    if bindings.is_empty() {
-        add("blocking", "绑定仓库".into(), "至少绑定一个仓库".into());
+    let mut scopes:Vec<(agents::AgentBinding,Option<String>)> = agents::list_bindings(conn,agent_id,false)?.into_iter().map(|b|(b,None)).collect();
+    for scope in super::groups::scopes_for_agent(conn,agent_id)? {
+        scopes.push((serde_json::from_value(scope["binding"].clone())?,scope["groupId"].as_str().map(str::to_string)));
+    }
+    if scopes.is_empty() {
+        add("blocking", "工作范围".into(), "请绑定仓库或加入一个群组工作范围".into());
         blocking += 1;
     }
-    for b in &bindings {
+    for (b,group_id) in &scopes {
         let Some(repo) = repos.get(&b.repository_id) else {
             add("blocking", format!("仓库 #{}", b.repository_id), "仓库已不在 Wise 仓库列表中".into());
             blocking += 1;
@@ -716,6 +749,7 @@ pub fn check_agent(
             let manifest = resolve(
                 conn,
                 &ResolveInput {
+                    group_id: group_id.as_deref(),
                     agent_id,
                     revision: None,
                     project_id: Some(&b.project_id),

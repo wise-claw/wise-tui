@@ -79,7 +79,12 @@ export function BrowserAutomationPanel({ automation, disabled = false, onClose }
           <label className="app-automation-settings__field">模型密钥
             <Input.Password size="small" value={automation.modelApiKey} onChange={(event) => automation.setModelApiKey(event.target.value)} placeholder="用于智能操作与提取" disabled={inputsDisabled} />
           </label>
+          <div className="app-automation-settings__row">
+            <span>自动更新运行时</span><Switch size="small" aria-label="自动更新运行时" checked={automation.autoUpdate} disabled={inputsDisabled} onChange={automation.setAutoUpdate} />
+          </div>
+          <p className="app-automation-settings__note">启动浏览器前每 24 小时检查并更新一次，运行中延后更新。修改后点击保存。</p>
           <div className="app-automation-settings__actions">
+            {ready ? <Button size="small" disabled={inputsDisabled || running} onClick={() => void automation.updateRuntime()}>立即更新</Button> : null}
             <Button size="small" disabled={inputsDisabled} onClick={() => void automation.refresh()}>刷新状态</Button>
             {ready ? <Button size="small" disabled={inputsDisabled} onClick={() => void automation.installCli()}>重新安装</Button> : null}
             {running ? <Button size="small" danger disabled={inputsDisabled} onClick={() => void automation.stop()}>停止浏览器</Button> : null}

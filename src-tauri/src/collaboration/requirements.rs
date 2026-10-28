@@ -180,6 +180,7 @@ pub fn dispatch_to_agent(
             let manifest = runtime::resolve(
                 conn,
                 &ResolveInput {
+                    group_id: None,
                     agent_id,
                     revision: None,
                     project_id: Some(&binding.project_id),

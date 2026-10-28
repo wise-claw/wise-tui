@@ -110,10 +110,11 @@ export function CollabAgentSkillsPanel({ skills, mcps, repositories, onSkillsCha
           showSearch
           options={servers
             .filter((s) => !mcps.some((m) => m.serverId === s.name || m.serverId === s.id))
-            .map((s) => ({ value: s.name, label: `${s.name}${s.enabled ? "" : "（已停用）"}` }))}
-          onChange={(name: string) =>
-            onMcpsChange([...mcps, { serverId: name, label: name, tools: [], credentialRef: null, required: false, sourcePath: null }])
-          }
+            .map((s) => ({ value: s.id, label: `${s.name}${s.enabled ? "" : "（已停用）"}`, disabled: !s.enabled }))}
+          onChange={(id: string) => {
+            const server = servers.find((s) => s.id === id);
+            if (server) onMcpsChange([...mcps, { serverId: id, label: server.name, tools: [], credentialRef: null, required: false, sourcePath: null }]);
+          }}
         />
       </Space.Compact>
       <Table<CollabMcpBinding>

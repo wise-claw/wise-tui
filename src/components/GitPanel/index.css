@@ -2147,6 +2147,23 @@ button.git-section-header__title:focus-visible {
   min-width: 0;
 }
 
+.git-files-explorer-change-summary {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  font-size: 11px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.git-files-explorer-change-summary .git-change-summary__label {
+  margin-right: auto;
+}
+
 .git-files-mode--external-header {
   flex: 0 0 auto;
   min-height: 0;

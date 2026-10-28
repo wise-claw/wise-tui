@@ -95,6 +95,7 @@ pub fn list_requirements(conn: &Connection, project_id: Option<&str>, include_do
          WHERE (?1 IS NULL OR r.owner_project_id = ?1
                 OR EXISTS (SELECT 1 FROM collab_requirement_projects p WHERE p.requirement_id = r.id AND p.project_id = ?1))
            AND (?2 = 1 OR r.business_status <> 'done')
+           AND NOT EXISTS (SELECT 1 FROM agent_groups g WHERE g.requirement_id = r.id)
          ORDER BY CASE r.business_status WHEN 'done' THEN 1 ELSE 0 END, r.sort_order ASC, r.updated_at DESC"
     ))?;
     let rows = stmt

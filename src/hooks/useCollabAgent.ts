@@ -6,6 +6,7 @@ export interface CollabAgentState {
   profile: CollabAgentProfile;
   bindings: CollabAgentBinding[];
   activeRevision: CollabAgentRevision | null;
+  groupScopes?: import("../types/collaboration").CollabAgentGroupScope[];
 }
 
 /** 单个仓库智能体详情；智能体类变更（requirementId 为空）时刷新。 */

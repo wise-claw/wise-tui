@@ -11,11 +11,12 @@ import {
   unbindCollabAgent,
 } from "../../../services/collaboration";
 import type { ProjectItem, Repository } from "../../../types";
-import type { CollabAgentBinding, CollabBindingOverride } from "../../../types/collaboration";
+import type { CollabAgentBinding, CollabAgentGroupScope, CollabBindingOverride } from "../../../types/collaboration";
 
 interface Props {
   agentId: string;
   bindings: CollabAgentBinding[];
+  groupScopes?: CollabAgentGroupScope[];
   projects: ProjectItem[];
   repositories: Repository[];
   onChanged: () => Promise<void> | void;
@@ -53,7 +54,7 @@ function emptyForm(projectId = ""): BindingForm {
 }
 
 /** 绑定仓库：项目、仓库、角色、职责、读写范围、默认负责，以及仓库专用配置覆盖。 */
-export function CollabAgentBindingsPanel({ agentId, bindings, projects, repositories, onChanged }: Props) {
+export function CollabAgentBindingsPanel({ agentId, bindings, groupScopes = [], projects, repositories, onChanged }: Props) {
   const { message } = AntApp.useApp();
   const [form, setForm] = useState<BindingForm | null>(null);
   const [saving, setSaving] = useState(false);
@@ -99,6 +100,10 @@ export function CollabAgentBindingsPanel({ agentId, bindings, projects, reposito
 
   return (
     <>
+      {groupScopes.length > 0 && <div style={{ marginBottom: 12 }}>
+        <Typography.Paragraph>群组工作范围已让这个身份形成独立保活实例；在群组中管理成员与共享能力。</Typography.Paragraph>
+        {groupScopes.map((scope) => <div key={scope.groupId}><Tag>{scope.name}</Tag>{repositories.find((r) => r.id === scope.binding.repositoryId)?.name ?? `仓库 #${scope.binding.repositoryId}`} · {scope.status === "paused" ? "已暂停" : "保活中"}</div>)}
+      </div>}
       <Space style={{ marginBottom: 8 }}>
         <Button size="small" type="primary" onClick={() => setForm(emptyForm(projects[0]?.id ?? ""))}>
           绑定仓库

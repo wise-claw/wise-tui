@@ -29,20 +29,20 @@ function emit(): void {
 }
 
 export function registerCollabSessionBinding(sessionId: string, binding: CollabSessionBinding): void {
-  bindings.set(sessionId, binding);
+  bindings.set(resolveCollabSessionId(sessionId), binding);
   emit();
 }
 
 export function releaseCollabSessionBinding(sessionId: string): void {
-  if (bindings.delete(sessionId)) emit();
+  if (bindings.delete(resolveCollabSessionId(sessionId))) emit();
 }
 
 export function getCollabSessionBinding(sessionId: string): CollabSessionBinding | null {
-  return bindings.get(sessionId) ?? null;
+  return bindings.get(resolveCollabSessionId(sessionId)) ?? null;
 }
 
 export function getCollabSessionSpawnExtras(sessionId: string): ClaudeSpawnCliExtras | null {
-  return bindings.get(sessionId)?.extras ?? null;
+  return bindings.get(resolveCollabSessionId(sessionId))?.extras ?? null;
 }
 
 export function listCollabSessionBindings(): [string, CollabSessionBinding][] {
@@ -54,4 +54,26 @@ export function subscribeCollabSessionBindings(listener: () => void): () => void
   return () => {
     listeners.delete(listener);
   };
+}
+
+// Native engines may replace a temporary tab id with their durable session id during first spawn.
+const sessionAliases = new Map<string, string>();
+export function resolveCollabSessionId(sessionId: string): string {
+  let current = sessionId;
+  const seen = new Set<string>();
+  while (sessionAliases.has(current) && !seen.has(current)) {
+    seen.add(current);
+    current = sessionAliases.get(current)!;
+  }
+  return current;
+}
+export function migrateCollabSessionBindings(fromId: string, toId: string): void {
+  if (!fromId || !toId || fromId === toId) return;
+  const from = resolveCollabSessionId(fromId);
+  const to = resolveCollabSessionId(toId);
+  if (from === to) return;
+  sessionAliases.set(fromId, to);
+  sessionAliases.set(from, to);
+  const binding = bindings.get(from);
+  if (binding) { bindings.delete(from); bindings.set(to, binding); emit(); }
 }

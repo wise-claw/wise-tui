@@ -267,6 +267,7 @@ pub fn build_package(
         "knowledge": knowledge,
         "memories": memories,
         "planning": planning,
+        "group": super::groups::for_task(conn, task)?,
         "cli": cli,
         "inputManifest": {
             "requirementRevision": req.requirement_revision,
@@ -354,6 +355,19 @@ pub fn build_prompt(pkg: &Value) -> String {
                 pretty(planning)
             ),
         );
+    }
+    if let Some(group) = pkg.get("group").filter(|g| !g.is_null()) {
+        section(&mut out, "群组：共享工作范围与群员", &pretty(group));
+        section(&mut out, "群组沟通", &format!(
+            "你是群组中的独立保活成员。阅读共享消息和群员列表，结合本轮任务处理问题。\n\
+             使用 `{cli} group-context` 刷新群员和共享消息；`{cli} group-messages` 读取群消息。\n\
+             发言或 @协作：`{cli} group-send '{{\"requestId\":\"唯一消息ID\",\"content\":\"消息内容\",\"mentions\":[\"目标群员agentId\"],\"mode\":\"discuss\"}}'`。\n\
+             mentions 必须使用群员 agentId，@会唤醒对方；无 @的成员发言仅共享，不自动触发回复。不要无意义互相唤醒。\n\
+             默认 @成员发起并行讨论，讨论成员不能修改文件或启动服务。需要对方实际改代码时显式设置 mode=execute；写协作要先提交 result 并结束本轮释放写租约，不要占着写租约等待对方。\n\
+             本轮任务的 groupMode=discuss 时，只分析与沟通，不修改文件、不启动服务。需要其他成员接着处理时，先 group-send @对方说明结果和下一步，再提交自己的 result。\n\
+             本轮 outputs 为空时不需要发布交付包，把产物路径、变更和验证结果写入 result.summary；模板中的交付包要求仅适用于声明了输出的需求任务。\n\
+             不需要发布协作计划；完成本轮后提交 result，summary 自动同步到群内；空闲后系统等待下一条消息并自动唤醒。"
+        ));
     }
     let mut tools = format!(
         "所有协作状态都通过 `{cli} <命令> '<JSON>'` 写入（本机 Wise 协调服务，输出为 JSON）：\n\

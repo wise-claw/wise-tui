@@ -77,4 +77,23 @@ describe("browser settings persistence", () => {
     expect(hook.dirty).toBe(true);
     expect(config.browserbaseProjectId).toBe("project-existing");
   });
+  test("defaults automatic updates on and persists an explicit opt-out", async () => {
+    await mount();
+    expect(hook.autoUpdate).toBe(true);
+    await act(async () => hook.setAutoUpdate(false));
+    await act(async () => hook.saveConfig());
+    expect(config.autoUpdate).toBe(false);
+    await act(async () => hook.refresh());
+    expect(hook.autoUpdate).toBe(false);
+  });
+
+  test("manual update surfaces failures and clears its busy state", async () => {
+    const update = spyOn(service, "updateStagehandBrowse").mockResolvedValue({ ok: false, stdout: "", stderr: "运行时正在使用", exitCode: 1 });
+    spies.push(update);
+    await mount();
+    await act(async () => hook.updateRuntime());
+    expect(errors).toHaveBeenCalledWith("运行时正在使用");
+    expect(hook.busy).toBe(false);
+  });
+
 });

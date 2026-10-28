@@ -88,3 +88,24 @@ export function collabLeaseOwner(instanceId: string): string {
 export function isCollabAttemptRevoked(code: string): boolean {
   return code === "STALE_ATTEMPT" || code === "NOT_FOUND" || code === "REQUIREMENT_CANCELLED";
 }
+
+/** A restored UI tab can be idle before the host registry is loaded; only host evidence settles it. */
+export function collabRecoveryObservation(input: {
+  engineId: string; status: CollabObservedSessionStatus | null; nativeChecked: boolean;
+  nativeStatus?: string | null; hasReportedResult: boolean;
+}): "running" | "idle" | "missing" | null {
+  if (input.engineId === "claude") {
+    if (!input.nativeChecked) return null;
+    if (input.nativeStatus === "running" || input.nativeStatus === "connecting") return "running";
+    if (input.nativeStatus === "idle" || input.nativeStatus === "completed" || input.hasReportedResult) return "idle";
+    return "missing";
+  }
+  if (input.status === "running" || input.status === "connecting") return "running";
+  if (input.hasReportedResult || input.status === "completed" || input.status === "error" || input.status === "cancelled") return "idle";
+  return null;
+}
+
+export function collabManifestEngineId(manifest: unknown): string {
+  const engine = manifest && typeof manifest === "object" ? (manifest as Record<string, unknown>).engineId : null;
+  return typeof engine === "string" && engine.trim() ? engine : "claude";
+}

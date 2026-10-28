@@ -1,12 +1,13 @@
 import { useEffect, useRef, type MutableRefObject } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import { materializeClaudeSpawnMcpConfig } from "../services/claude";
+import { materializeClaudeSpawnMcpConfig, listRunningClaudeSessions } from "../services/claude";
 import {
   bindCollabSession,
   claimCollabTask,
   COLLAB_CLAIM_INTERVAL_MS,
   COLLAB_HEARTBEAT_INTERVAL_MS,
   collabLeaseOwner,
+  collabManifestEngineId,
   collabSpawnNeedsMcpMaterialize,
   collabSpawnToCliExtras,
   confirmCollabLaunch,
@@ -18,10 +19,13 @@ import {
   isCollabAttemptRevoked,
   listActiveCollabAttempts,
   markCollabStopPending,
+  materializeCollabAttemptMcp,
+  migrateCollabExecutionSession,
   normalizeCollabError,
-  observeCollabSession,
+  collabRecoveryObservation,
   onCollabChanged,
   reconcileCollabAttempt,
+  restoreCollabAttemptSpawn,
   shouldClaimCollabTask,
   type CollabObservedSessionStatus,
 } from "../services/collaboration";
@@ -31,6 +35,7 @@ import { isSessionExecutionEngine, type SessionExecutionEngine } from "../consta
 import { getClaudeSessionsSnapshot } from "../stores/claudeSessionsLiveStore";
 import {
   registerCollabSessionBinding,
+  resolveCollabSessionId,
   releaseCollabSessionBinding,
 } from "../stores/collabSessionSpawnStore";
 import { registerCollabDiscussionHandler } from "../stores/collabUiStore";
@@ -52,9 +57,12 @@ interface TrackedAttempt {
   stopRequestedAt: number | null;
   stopPendingMarked: boolean;
   finishing: boolean;
+  recoveryEngineId?: string;
+  hasReportedResult?: boolean;
 }
 
 interface Params {
+  tabsHydrated: boolean;
   createSessionRef: MutableRefObject<
     (
       repositoryPath: string,
@@ -73,7 +81,7 @@ interface Params {
 }
 
 function sessionStatus(sessionId: string): CollabObservedSessionStatus | null {
-  const s = getClaudeSessionsSnapshot().find((x) => x.id === sessionId);
+  const s = getClaudeSessionsSnapshot().find((x) => x.id === resolveCollabSessionId(sessionId));
   return s ? s.status : null;
 }
 
@@ -83,20 +91,17 @@ function newInstanceId(): string {
     : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-async function materializeMcp(claimed: CollabClaimedTask, repositoryPath: string): Promise<string | null> {
+async function materializeMcp(claimed: CollabClaimedTask): Promise<string | null> {
   if (!collabSpawnNeedsMcpMaterialize(claimed.spawn)) return null;
-  const path = await Promise.race([
-    materializeClaudeSpawnMcpConfig({
-      repositoryPath,
-      serverKeys: claimed.spawn.mcpServerKeys,
-      extraConfigPaths: claimed.spawn.mcpExtraConfigPaths,
-    }),
-    new Promise<null>((resolve) => window.setTimeout(() => resolve(null), MCP_MATERIALIZE_TIMEOUT_MS)),
-  ]);
-  if (!path && claimed.spawn.strictMcpConfig) {
-    throw new Error("MCP 配置生成失败，智能体要求严格 MCP 隔离");
-  }
-  return path;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const path = await Promise.race([
+      materializeCollabAttemptMcp(claimed.attempt.id, claimed.attempt.fencingToken),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), MCP_MATERIALIZE_TIMEOUT_MS); }),
+    ]);
+    if (!path) throw new Error("所选 MCP 配置生成失败或超时，请检查服务配置后重试");
+    return path;
+  } finally { if (timer != null) clearTimeout(timer); }
 }
 
 /**
@@ -104,6 +109,7 @@ async function materializeMcp(claimed: CollabClaimedTask, repositoryPath: string
  * 会话结束/停止/失联时回报。仅主窗口运行；启动时按 dispatchKey 核对遗留尝试。
  */
 export function useCollaborationExecutionBridge({
+  tabsHydrated,
   createSessionRef,
   executeSessionRef,
   cancelSessionRef,
@@ -113,8 +119,12 @@ export function useCollaborationExecutionBridge({
   const claimInFlightRef = useRef(false);
 
   useEffect(() => {
-    if (!isCurrentPrimaryMainWorkspaceWindowSync()) return;
+    if (!tabsHydrated || !isCurrentPrimaryMainWorkspaceWindowSync()) return;
     let disposed = false;
+    let initialized = false;
+    let watchInFlight = false;
+    let reconciling = false;
+    const launching = new Set<string>();
     const leaseOwner = collabLeaseOwner(newInstanceId());
     const tracked = trackedRef.current;
     void hydrateCollabAutomationSettings();
@@ -146,11 +156,11 @@ export function useCollaborationExecutionBridge({
       const { attempt } = claimed;
       const check = await confirmCollabLaunch(attempt.id, attempt.fencingToken);
       if (!check.proceed) return;
-      const failBeforeSession = async (message: string) => {
+      const failBeforeSession = async (message: string, outcome: "error" | "stopped" = "error") => {
         await finishCollabAttempt({
           attemptId: attempt.id,
           fencingToken: attempt.fencingToken,
-          outcome: "error",
+          outcome,
           message,
         }).catch(() => undefined);
       };
@@ -161,13 +171,17 @@ export function useCollaborationExecutionBridge({
       }
       let extras;
       try {
-        const mcpPath = await materializeMcp(claimed, repoPath);
+        const mcpPath = await materializeMcp(claimed);
         extras = collabSpawnToCliExtras(claimed.spawn, mcpPath);
       } catch (e) {
         await failBeforeSession(e instanceof Error ? e.message : String(e));
         return;
       }
       const engine = claimed.spawn.engineId;
+      if (!isSessionExecutionEngine(engine)) { await failBeforeSession(`不支持的执行引擎：${engine}`); return; }
+      if (disposed) { await failBeforeSession("执行桥已关闭，等待恢复", "stopped"); return; }
+      const launchCheck = await confirmCollabLaunch(attempt.id, attempt.fencingToken);
+      if (!launchCheck.proceed) return;
       let sessionId: string;
       try {
         sessionId = await createSessionRef.current(repoPath, claimed.sessionName, {
@@ -180,6 +194,9 @@ export function useCollaborationExecutionBridge({
         await failBeforeSession(`创建会话失败：${e instanceof Error ? e.message : String(e)}`);
         return;
       }
+      if (disposed) { await closeSessionRef.current(sessionId); await failBeforeSession("执行桥已关闭，等待恢复", "stopped"); return; }
+      const finalCheck = await confirmCollabLaunch(attempt.id, attempt.fencingToken);
+      if (!finalCheck.proceed) { await closeSessionRef.current(sessionId); return; }
       registerCollabSessionBinding(sessionId, {
         kind: "attempt",
         attemptId: attempt.id,
@@ -210,12 +227,16 @@ export function useCollaborationExecutionBridge({
         return;
       }
       tracked.set(attempt.id, t);
-      const ok = executeSessionRef.current(sessionId, claimed.prompt);
-      if (!ok) await finish(t, "error", "会话繁忙，未能发送任务");
+      const prompt = engine === "claude" ? claimed.prompt : `${claimed.spawn.appendSystemPrompt}\n\n${claimed.prompt}`;
+      const ok = executeSessionRef.current(sessionId, prompt);
+      // Fast turns can finish between the two-second watch ticks; remember accepted startup immediately.
+      const startedStatus = sessionStatus(sessionId);
+      t.sawRunning = startedStatus === "running" || startedStatus === "connecting";
+      if (!ok) { await finish(t, "error", "会话繁忙，未能发送任务"); await closeSessionRef.current(sessionId); }
     };
 
     const claimTick = async () => {
-      if (disposed) return;
+      if (disposed || !initialized) return;
       const settings = getCollabAutomationSettings();
       const gate = {
         enabled: !settings.paused && !isGlobalAutomationPaused(),
@@ -229,11 +250,16 @@ export function useCollaborationExecutionBridge({
         for (let i = 0; i < 4 && !disposed; i += 1) {
           const outcome = await claimCollabTask({ leaseOwner, globalLimit: settings.globalLimit, knownMcpServerIds: null });
           if (!outcome.claimed) break;
-          try {
-            await launch(outcome.claimed);
-          } catch (e) {
+          const claimed = outcome.claimed;
+          launching.add(claimed.attempt.id);
+          try { await launch(claimed); }
+          catch (e) {
             console.warn("[collab] launch failed", e);
-          }
+            if (!tracked.has(claimed.attempt.id)) {
+              await finishCollabAttempt({ attemptId: claimed.attempt.id, fencingToken: claimed.attempt.fencingToken,
+                outcome: "error", message: `启动失败：${normalizeCollabError(e).message}` }).catch(() => undefined);
+            }
+          } finally { launching.delete(claimed.attempt.id); }
           if (tracked.size >= settings.globalLimit) break;
         }
       } catch (e) {
@@ -244,15 +270,38 @@ export function useCollaborationExecutionBridge({
     };
 
     const watchTick = async () => {
-      if (disposed) return;
+      if (disposed || watchInFlight) return;
+      watchInFlight = true;
+      try {
       const now = Date.now();
+      let nativeRecovery: Awaited<ReturnType<typeof listRunningClaudeSessions>> | null = null;
+      if ([...tracked.values()].some((t) => t.recoveryEngineId === "claude")) {
+        try { nativeRecovery = await listRunningClaudeSessions(); } catch { /* Keep the attempt until an authoritative host read succeeds. */ }
+      }
       for (const t of [...tracked.values()]) {
         if (t.finishing) continue;
+        const canonical = resolveCollabSessionId(t.sessionId);
+        if (canonical !== t.sessionId) {
+          try { await migrateCollabExecutionSession(t.sessionId, canonical); t.sessionId = canonical; }
+          catch { /* The old id still resolves locally; retry durable migration on the next watch. */ }
+        }
         const status = sessionStatus(t.sessionId);
-        if (status === "running" || status === "connecting") t.sawRunning = true;
-        const outcome = decideCollabSessionOutcome(status, t.sawRunning);
+        const liveSession = getClaudeSessionsSnapshot().find((s) => s.id === resolveCollabSessionId(t.sessionId));
+        const completedAt = liveSession?.turnTiming?.completedAt;
+        if (status === "running" || status === "connecting" || (completedAt != null && completedAt >= t.startedAt)) t.sawRunning = true;
+        let outcome = decideCollabSessionOutcome(status, t.sawRunning);
+        if (t.recoveryEngineId) {
+          const tab = getClaudeSessionsSnapshot().find((s) => s.id === resolveCollabSessionId(t.sessionId));
+          const observed = collabRecoveryObservation({ engineId: t.recoveryEngineId, status,
+            nativeChecked: nativeRecovery != null, nativeStatus: nativeRecovery?.find((s) => s.session_id === (tab?.claudeSessionId ?? t.sessionId))?.status,
+            hasReportedResult: t.hasReportedResult ?? false });
+          outcome = observed === "idle" ? "completed" : observed === "missing" ? "session_lost" : null;
+          if (status === "running" || status === "connecting") t.recoveryEngineId = undefined;
+        }
         if (outcome) {
-          await finish(t, t.stopRequestedAt != null && outcome !== "session_lost" ? "stopped" : outcome);
+          const session = getClaudeSessionsSnapshot().find((s) => s.id === resolveCollabSessionId(t.sessionId));
+          const error = outcome === "error" ? [...(session?.messages ?? [])].reverse().find((m) => m.role === "system" && m.content.trim())?.content.slice(0, 2000) : undefined;
+          await finish(t, t.stopRequestedAt != null && outcome !== "session_lost" ? "stopped" : outcome, error);
           continue;
         }
         if (!t.sawRunning && now - t.startedAt > LAUNCH_GRACE_MS) {
@@ -281,18 +330,38 @@ export function useCollaborationExecutionBridge({
           }
         }
       }
+      } finally { watchInFlight = false; }
     };
 
     const reconcileOnStart = async () => {
+      if (reconciling || disposed) return;
+      reconciling = true;
+      try {
       let active;
       try {
         active = await listActiveCollabAttempts();
       } catch {
         return;
       }
+      let native: Awaited<ReturnType<typeof listRunningClaudeSessions>> = [];
+      let nativeChecked = false;
+      if (active.some((a) => collabManifestEngineId(a.effectiveConfigManifest) === "claude")) {
+        try { native = await listRunningClaudeSessions(); nativeChecked = true; }
+        catch { /* A failed registry read is not evidence that a live process disappeared. */ }
+      }
       for (const att of active) {
-        if (att.leaseOwner === leaseOwner || tracked.has(att.id)) continue;
-        const observed = att.sessionId ? observeCollabSession(sessionStatus(att.sessionId)) : "missing";
+        if (disposed) return;
+        if (tracked.has(att.id) || launching.has(att.id)) continue;
+        if (!att.sessionId && Date.now() - att.createdAt < LAUNCH_GRACE_MS) continue;
+        const tab = getClaudeSessionsSnapshot().find((s) => s.id === att.sessionId);
+        const nativeId = tab?.claudeSessionId ?? att.sessionId;
+        const observed = !att.sessionId ? "missing" : collabRecoveryObservation({
+          engineId: collabManifestEngineId(att.effectiveConfigManifest),
+          status: sessionStatus(att.sessionId), nativeChecked,
+          nativeStatus: native.find((s) => s.session_id === nativeId)?.status,
+          hasReportedResult: att.reported != null,
+        });
+        if (observed == null) continue;
         try {
           const row = await reconcileCollabAttempt({
             dispatchKey: att.dispatchKey,
@@ -300,6 +369,15 @@ export function useCollaborationExecutionBridge({
             sessionId: att.sessionId,
           });
           if (row && row.state !== "finished" && observed === "running" && att.sessionId) {
+            if (!["stop_requested", "stop_pending"].includes(row.state)) {
+              try {
+                const spawn = await restoreCollabAttemptSpawn(row.id, row.fencingToken);
+                const mcpPath = collabSpawnNeedsMcpMaterialize(spawn) ? await materializeCollabAttemptMcp(row.id, row.fencingToken) : null;
+                if (collabSpawnNeedsMcpMaterialize(spawn) && !mcpPath) throw new Error("恢复 MCP 配置失败");
+                registerCollabSessionBinding(att.sessionId, { kind: "attempt", attemptId: row.id, fencingToken: row.fencingToken,
+                  requirementId: row.requirementId, taskId: row.taskId, extras: collabSpawnToCliExtras(spawn, mcpPath) });
+              } catch (error) { console.warn("[collab] restore spawn config failed", row.id, error); }
+            }
             tracked.set(row.id, {
               attemptId: row.id,
               fencingToken: row.fencingToken,
@@ -311,12 +389,15 @@ export function useCollaborationExecutionBridge({
               stopRequestedAt: null,
               stopPendingMarked: false,
               finishing: false,
+              recoveryEngineId: collabManifestEngineId(row.effectiveConfigManifest),
+              hasReportedResult: row.reported != null,
             });
           }
         } catch (e) {
           console.warn("[collab] reconcile failed", att.id, e);
         }
       }
+      } finally { reconciling = false; }
     };
 
     let unlisten: UnlistenFn | null = null;
@@ -357,10 +438,19 @@ export function useCollaborationExecutionBridge({
       return sessionId;
     });
 
+    const reconcileTimer = window.setInterval(() => { if (initialized && !disposed) void reconcileOnStart(); }, 30_000);
     const watchTimer = window.setInterval(() => void watchTick(), WATCH_INTERVAL_MS);
     const claimTimer = window.setInterval(() => void claimTick(), COLLAB_CLAIM_INTERVAL_MS);
-    void reconcileOnStart().then(() => void claimTick());
-    void onCollabChanged(() => scheduleClaim()).then((fn) => {
+    void Promise.all([hydrateCollabAutomationSettings(), hydrateAutomationPause()]).then(async () => {
+      if (disposed) return;
+      await reconcileOnStart();
+      initialized = true;
+      if (!disposed) void claimTick();
+    });
+    void onCollabChanged((rid) => {
+      for (const t of tracked.values()) if (rid == null || rid === t.requirementId) t.lastHeartbeatAt = 0;
+      scheduleClaim();
+    }).then((fn) => {
       if (disposed) fn();
       else unlisten = fn;
     });
@@ -368,10 +458,11 @@ export function useCollaborationExecutionBridge({
     return () => {
       disposed = true;
       registerCollabDiscussionHandler(null);
+      window.clearInterval(reconcileTimer);
       window.clearInterval(watchTimer);
       window.clearInterval(claimTimer);
       if (claimSoon != null) window.clearTimeout(claimSoon);
       unlisten?.();
     };
-  }, [cancelSessionRef, closeSessionRef, createSessionRef, executeSessionRef]);
+  }, [cancelSessionRef, closeSessionRef, createSessionRef, executeSessionRef, tabsHydrated]);
 }

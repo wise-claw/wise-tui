@@ -210,7 +210,18 @@ pub fn task_blockers(conn: &Connection, req: &RequirementRow, task: &TaskRow) ->
             out.push(Blocker::new(codes::DEPENDENCY_NOT_READY, format!("待决策：{}", d.title)).with_ref(&d.id).decision());
         }
     }
-    if let Some(agent_id) = task.executor_agent_id.as_deref() {
+    if let Some(group_id) = task.spec["groupId"].as_str() {
+        let g = super::groups::get(conn, group_id)?;
+        if g["status"] != "active" { out.push(Blocker::new(codes::INVALID_STATE, "群组已暂停")); }
+        if let Some(agent) = task.executor_agent_id.as_deref() {
+            if let Err(e) = super::groups::authorize_task(conn, task) { out.push(Blocker::new(codes::AGENT_DISABLED, e.message)); }
+            let earlier: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM collab_tasks WHERE requirement_id=?1 AND executor_agent_id=?2 AND active=1 AND id<>?3
+                 AND (state='running' OR (state IN ('ready','waiting_dependencies','waiting_change','checking') AND rowid < (SELECT rowid FROM collab_tasks WHERE id=?3) AND (?4<> 'discuss' OR json_extract(spec_json,'$.groupMode')='discuss')))",
+                params![req.id, agent, task.id,task.spec["groupMode"].as_str().unwrap_or("execute")], |r| r.get(0))?;
+            if earlier > 0 { out.push(Blocker::new(codes::STOP_PENDING, "等待该群成员处理上一条消息")); }
+        }
+    } else if let Some(agent_id) = task.executor_agent_id.as_deref() {
         let status: Option<String> = conn
             .query_row("SELECT status FROM repository_agent_profiles WHERE id = ?1", params![agent_id], |r| r.get(0))
             .optional()?;
@@ -370,13 +381,14 @@ pub fn claim_next(
                 Some(agent_id) => runtime::resolve(
                     conn,
                     &ResolveInput {
+                        group_id: task.spec["groupId"].as_str(),
                         agent_id,
                         revision: task.profile_revision,
                         project_id: task.project_id.as_deref(),
                         repository_id: task.repository_id,
                         repository_path: Some(&repo.path),
                         known_mcp_server_ids: input.known_mcp_server_ids.as_deref(),
-                        require_enabled: true,
+                        require_enabled: task.spec["groupId"].is_null(),
                     },
                     matrix,
                 )?,
@@ -399,7 +411,11 @@ pub fn claim_next(
                 );
                 continue;
             }
-            let read_only = task.kind == "plan" || manifest.access_scope.as_deref() == Some("read");
+            if let Err(e)=super::mcp::resolve(conn,&manifest,&repo.path) {
+                skip(&mut skipped,vec![Blocker::new(&e.code,e.message)]);
+                continue;
+            }
+            let read_only = task.kind == "plan" || task.spec["groupMode"] == "discuss" || manifest.access_scope.as_deref() == Some("read");
             let ws_key = if read_only { None } else { workspace_key(&task) };
             if let Some(key) = ws_key.as_deref() {
                 if let Some(holder) = workspace_busy(conn, key)? {
@@ -925,6 +941,12 @@ pub fn record_result(conn: &Connection, attempt_id: &str, fencing_token: i64, re
                 }
             }
         }
+        let task = model::load_task(conn, &att.task_id)?;
+        if task.spec["groupId"].is_string() {
+            if let Some(summary)=report["summary"].as_str().filter(|s|!s.trim().is_empty()) {
+                super::groups::share_result(conn,&task,&att.id,summary)?;
+            }
+        }
         append_event(
             conn,
             &att.requirement_id,
@@ -1063,7 +1085,10 @@ pub(crate) fn finish_locked(
         result = if state == "failed" { "failed" } else { "succeeded" };
     } else if outcome == "completed" && reported_status.as_deref() == Some("blocked") {
         result = "blocked";
-        next_state = "ready";
+        if task.spec["groupId"].is_string() {
+            next_state = "failed";
+            failure_reason = Some(format!("等待补充或人工重试：{}", att.reported.as_ref().and_then(|r|r["summary"].as_str()).unwrap_or("智能体需要外部条件")));
+        } else { next_state = "ready"; }
         next_action = "resume".into();
     } else {
         result = "failed";
@@ -1084,7 +1109,7 @@ pub(crate) fn finish_locked(
 
     let mut failure_count = task.failure_count;
     if next_state == "failed" {
-        failure_count += 1;
+        failure_count = if result == "blocked" && task.spec["groupId"].is_string() {task.attempt_budget} else {failure_count + 1};
         if failure_count < task.attempt_budget {
             next_state = "ready";
             next_action = "retry".into();
@@ -1205,7 +1230,7 @@ pub fn reconcile(conn: &Connection, input: &ReconcileInput) -> CResult<Option<At
             _ => {
                 let outcome = if matches!(att.state.as_str(), "stop_requested" | "stop_pending") {
                     "stopped"
-                } else if input.observed == "idle" {
+                } else if input.observed == "idle" || (input.observed == "missing" && att.reported.as_ref().and_then(|r|r["status"].as_str())==Some("succeeded")) {
                     "completed"
                 } else {
                     "session_lost"
@@ -1351,6 +1376,8 @@ pub fn evaluate_requirement(conn: &Connection, requirement_id: &str) -> CResult<
 }
 
 fn refresh_aggregate(conn: &Connection, requirement_id: &str) -> CResult<()> {
+    let is_group: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM agent_groups WHERE requirement_id=?1)", [requirement_id], |r|r.get(0))?;
+    if is_group { return Ok(()); }
     let req = model::load_requirement(conn, requirement_id)?;
     let now = now_ms();
     let tasks = model::list_tasks(conn, requirement_id, true)?;
@@ -1417,4 +1444,17 @@ pub fn evaluate_all(conn: &Connection) -> CResult<()> {
         tx(conn, |conn| evaluate_requirement(conn, &id))?;
     }
     Ok(())
+}
+
+/// Native session-id migration updates durable attempt references, never creates another run.
+pub fn migrate_session(conn: &Connection, from: &str, to: &str) -> CResult<()> {
+    if from.trim().is_empty() || to.trim().is_empty() {return Err(CollabError::invalid("会话 ID 不能为空"));}
+    if from==to {return Ok(());}
+    tx(conn,|c| {
+        let mut stmt=c.prepare("SELECT DISTINCT requirement_id FROM collab_attempts WHERE session_id=?1")?;
+        let ids=stmt.query_map([from],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
+        c.execute("UPDATE collab_attempts SET session_id=?2 WHERE session_id=?1",params![from,to])?;
+        for id in ids {model::link_session(c,&id,to,"execution")?;}
+        Ok(())
+    })
 }

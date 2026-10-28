@@ -102,6 +102,7 @@ pub struct StagehandBrowseConfig {
     pub url: Option<String>,
     pub persist_auth: Option<bool>,
     pub auth_profile: Option<String>,
+    pub auto_update: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -487,12 +488,13 @@ fn sync_user_sidecar(app: &AppHandle) -> Result<PathBuf, String> {
     let src = source_sidecar_scripts(app)?;
     let dest = user_sidecar_dir()?;
     std::fs::create_dir_all(&dest).map_err(|e| format!("无法创建 {}：{e}", dest.display()))?;
-    for name in ["cli.mjs", "argv.mjs", "assert.mjs", "auth.mjs", "runtime.mjs", "ipc.mjs", "package.json"] {
+    for name in ["cli.mjs", "argv.mjs", "assert.mjs", "auth.mjs", "runtime.mjs", "ipc.mjs", "updater.mjs", "package.json"] {
         let from = src.join(name);
         if from.is_file() {
             copy_file(&from, &dest.join(name))?;
         }
     }
+    std::fs::write(dest.join(".wise-managed"), "").map_err(|e| format!("写入运行时标记失败：{e}"))?;
     Ok(dest)
 }
 
@@ -913,6 +915,12 @@ pub async fn stagehand_browse_install_deps(app: AppHandle) -> Result<StagehandBr
 }
 
 #[tauri::command]
+pub async fn stagehand_browse_update() -> Result<StagehandBrowseExecResult, String> {
+    let cmd = wise_browse_command(&["update"])?;
+    run_output(cmd, INSTALL_TIMEOUT).await
+}
+
+#[tauri::command]
 pub async fn stagehand_browse_load_config() -> Result<StagehandBrowseConfig, String> {
     load_config_file()
 }
@@ -1109,6 +1117,15 @@ mod tests {
         rc_has_wise_bin, sanitize_session_id, validate_browse_args, wise_bin_path_export_block,
         StagehandBrowseConfig,
     };
+
+    #[test]
+    fn auto_update_preference_round_trips_and_old_configs_remain_valid() {
+        let old: StagehandBrowseConfig = serde_json::from_str(r#"{"env":"local"}"#).unwrap();
+        assert_eq!(old.auto_update, None);
+        let config: StagehandBrowseConfig = serde_json::from_str(r#"{"autoUpdate":false}"#).unwrap();
+        assert_eq!(config.auto_update, Some(false));
+        assert_eq!(serde_json::to_value(config).unwrap()["autoUpdate"], false);
+    }
 
     #[test]
     fn rejects_empty_session() {

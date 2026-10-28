@@ -86,7 +86,7 @@ pub(crate) async fn collab_get_agent(app: AppHandle, agent_id: String) -> CResul
         let profile = agents::get_agent(c, &agent_id)?;
         let bindings = agents::list_bindings(c, &agent_id, true)?;
         let active = if profile.active_revision > 0 { Some(agents::get_revision(c, &agent_id, profile.active_revision)?) } else { None };
-        Ok(json!({ "profile": profile, "bindings": bindings, "activeRevision": active }))
+        Ok(json!({ "profile": profile, "bindings": bindings, "activeRevision": active, "groupScopes":super::groups::scopes_for_agent(c,&agent_id)? }))
     })
     .await
 }
@@ -180,6 +180,7 @@ pub(crate) struct EffectiveConfigQuery {
     project_id: Option<String>,
     repository_id: Option<i64>,
     known_mcp_server_ids: Option<Vec<String>>,
+    group_id: Option<String>,
 }
 
 #[tauri::command]
@@ -190,6 +191,7 @@ pub(crate) async fn collab_effective_config(app: AppHandle, query: EffectiveConf
         runtime::resolve(
             c,
             &runtime::ResolveInput {
+                group_id: query.group_id.as_deref(),
                 agent_id: &query.agent_id,
                 revision: query.revision,
                 project_id: query.project_id.as_deref(),
@@ -227,10 +229,8 @@ pub(crate) async fn collab_probe_engine(app: AppHandle) -> CResult<runtime::Capa
     .await?;
     let out = db(&app, move |c| {
         let mut matrix = runtime::load_matrix(c)?;
-        if !probe.0.trim().is_empty() {
-            matrix.insert("claude".into(), runtime::claude_capability_from_help(&probe.0, probe.1.trim()));
-            runtime::save_matrix(c, &matrix)?;
-        }
+        matrix.insert("claude".into(), runtime::claude_capability_from_help(&probe.0, probe.1.trim()));
+        runtime::save_matrix(c, &matrix)?;
         Ok(matrix)
     })
     .await?;
@@ -471,7 +471,7 @@ pub(crate) async fn collab_set_legacy_target(app: AppHandle, requirement_id: Str
 
 #[tauri::command]
 pub(crate) async fn collab_claim(app: AppHandle, input: scheduler::ClaimInput) -> CResult<scheduler::ClaimOutcome> {
-    let _ = bridge::ensure_started(app.clone()).await;
+    bridge::ensure_started(app.clone()).await.map_err(|e|CollabError::new(codes::IO_ERROR,e))?;
     let mut out = db_repos(&app, move |c, repos| {
         let matrix = runtime::load_matrix(c)?;
         scheduler::claim_next(c, &input, repos, &matrix)
@@ -791,4 +791,88 @@ pub(crate) async fn maintenance_tick(app: AppHandle) -> CResult<()> {
         notify(&app, None);
     }
     Ok(())
+}
+
+// ── 智能体群组（含单成员保活工作范围） ──
+#[tauri::command]
+pub(crate) async fn collab_list_groups(app: AppHandle, include_archived: Option<bool>) -> CResult<Vec<Value>> {
+    db_repos(&app, move |c, repos| {
+        let matrix=runtime::load_matrix(c)?;
+        super::groups::list_with_runtime(c,repos,&matrix,include_archived.unwrap_or(false))
+    }).await
+}
+#[tauri::command]
+pub(crate) async fn collab_create_group(app: AppHandle, input: super::groups::CreateGroupInput) -> CResult<Value> {
+    // Probe installed adapter flags before a strict template's first scoped run.
+    collab_probe_engine(app.clone()).await?;
+    mutate(&app, None, move |c, repos| {
+        let repo = repos.get(&input.repository_id).ok_or_else(|| CollabError::invalid("工作范围仓库不存在"))?;
+        if !std::path::Path::new(&repo.path).is_dir() { return Err(CollabError::invalid("工作范围目录不可访问")); }
+        super::groups::create(c, input)
+    }).await
+}
+#[tauri::command]
+pub(crate) async fn collab_group_messages(app: AppHandle, group_id: String, after: Option<i64>) -> CResult<Vec<Value>> {
+    db(&app, move |c|super::groups::history(c,&group_id,after.unwrap_or(0),200)).await
+}
+#[tauri::command]
+pub(crate) async fn collab_send_group_message(app: AppHandle, input: super::groups::SendGroupMessage) -> CResult<Value> {
+    mutate(&app,None,move |c,_|super::groups::send(c,input,None,0)).await
+}
+#[tauri::command]
+pub(crate) async fn collab_set_group_member(app: AppHandle, group_id: String, agent_id: String, present: bool) -> CResult<Value> {
+    mutate(&app,None,move |c,_|super::groups::set_member(c,&group_id,&agent_id,present)).await
+}
+#[tauri::command]
+pub(crate) async fn collab_control_group(app: AppHandle, group_id: String, paused: bool) -> CResult<Value> {
+    mutate(&app,None,move |c,_|super::groups::control(c,&group_id,paused)).await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_group_history(app: AppHandle, group_id: String, after: Option<i64>, before: Option<i64>, limit: Option<i64>) -> CResult<Value> {
+    db(&app,move |c|super::groups::history_page(c,&group_id,after.unwrap_or(0),before,limit.unwrap_or(50))).await
+}
+#[tauri::command]
+pub(crate) async fn collab_update_group(app: AppHandle, input: super::groups::UpdateGroupInput) -> CResult<Value> {
+    mutate(&app,None,move |c,_|super::groups::update(c,input)).await
+}
+#[tauri::command]
+pub(crate) async fn collab_archive_group(app: AppHandle, group_id: String) -> CResult<Value> {
+    mutate(&app,None,move |c,_|super::groups::archive(c,&group_id)).await
+}
+#[tauri::command]
+pub(crate) async fn collab_control_group_task(app: AppHandle, group_id: String, task_id: String, cancel: bool) -> CResult<Value> {
+    mutate(&app,None,move |c,_|super::groups::retry_task(c,&group_id,&task_id,cancel)).await
+}
+#[tauri::command]
+pub(crate) async fn collab_materialize_mcp(app: AppHandle, attempt_id: String, fencing_token: i64) -> CResult<Option<String>> {
+    db_repos(&app,move |c,repos| {
+        let att=scheduler::live_attempt(c,&attempt_id,fencing_token,false)?;
+        let task=model::load_task(c,&att.task_id)?;
+        if task.spec["groupId"].is_string() {super::groups::authorize_attempt(c,&task,&att,false)?;}
+        let manifest:runtime::EffectiveConfigManifest=serde_json::from_value(att.effective_config_manifest)?;
+        let repo=task.repository_id.and_then(|id|repos.get(&id)).ok_or_else(||CollabError::state("工作范围仓库不存在"))?;
+        super::mcp::materialize(c,&manifest,&repo.path)
+    }).await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_migrate_session(app: AppHandle, from_session_id: String, to_session_id: String) -> CResult<()> {
+    mutate(&app,None,move |c,_|scheduler::migrate_session(c,&from_session_id,&to_session_id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_attempt_spawn(app: AppHandle, attempt_id: String, fencing_token: i64) -> CResult<runtime::SpawnConfig> {
+    db(&app,move |c| {
+        let att=scheduler::live_attempt(c,&attempt_id,fencing_token,false)?;
+        let task=model::load_task(c,&att.task_id)?;
+        if task.spec["groupId"].is_string() {super::groups::authorize_attempt(c,&task,&att,false)?;}
+        let manifest:runtime::EffectiveConfigManifest=serde_json::from_value(att.effective_config_manifest)?;
+        let mut spawn=runtime::spawn_config(c,&manifest,task.kind=="plan" || task.spec["groupMode"]=="discuss" || manifest.access_scope.as_deref()==Some("read"),vec![])?;
+        if let Some(cli)=bridge::cli_path() {
+            let tool=format!("Bash({}:*)",cli.display());
+            spawn.allowed_tools=Some(match spawn.allowed_tools.take(){Some(tools) if !tools.is_empty()=>format!("{tools},{tool}"),_=>tool});
+        }
+        Ok(spawn)
+    }).await
 }

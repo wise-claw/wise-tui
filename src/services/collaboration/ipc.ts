@@ -66,7 +66,7 @@ export const listCollabAgents = (includeArchived = false) =>
   invoke<CollabAgentSummary[]>("collab_list_agents", { includeArchived });
 
 export const getCollabAgent = (agentId: string) =>
-  invoke<{ profile: CollabAgentProfile; bindings: CollabAgentBinding[]; activeRevision: CollabAgentRevision | null }>(
+  invoke<{ profile: CollabAgentProfile; bindings: CollabAgentBinding[]; activeRevision: CollabAgentRevision | null; groupScopes?: import("../../types/collaboration").CollabAgentGroupScope[] }>(
     "collab_get_agent",
     { agentId },
   );
@@ -134,6 +134,7 @@ export const listRepositoryCollabAgents = (repositoryId: number) =>
   });
 
 export const getCollabEffectiveConfig = (query: {
+  groupId?: string | null;
   agentId: string;
   revision?: number | null;
   projectId?: string | null;
@@ -476,3 +477,9 @@ export const listCollabInbox = (opts?: { before?: number; limit?: number; unread
 
 export const markCollabInboxRead = (messageIds: string[]) =>
   invoke<number>("collab_mark_inbox_read", { messageIds });
+
+export const migrateCollabExecutionSession = (fromSessionId: string, toSessionId: string) =>
+  invoke<void>("collab_migrate_session", { fromSessionId, toSessionId });
+
+export const restoreCollabAttemptSpawn = (attemptId: string, fencingToken: number) =>
+  invoke<import("../../types/collaboration").CollabSpawnConfig>("collab_attempt_spawn", { attemptId, fencingToken });

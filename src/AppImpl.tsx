@@ -231,7 +231,7 @@ import { useLeftSidebarRepositoryIconBadgesDefault } from "./hooks/useLeftSideba
 import { useScheduledClaudeTaskRunner } from "./hooks/useScheduledClaudeTaskRunner";
 import { useCollaborationExecutionBridge } from "./hooks/useCollaborationExecutionBridge";
 import { useCollaborationChannelPump } from "./hooks/useCollaborationChannelPump";
-import { getCollabSessionSpawnExtras } from "./stores/collabSessionSpawnStore";
+import { getCollabSessionSpawnExtras, migrateCollabSessionBindings } from "./stores/collabSessionSpawnStore";
 import { useWorkspaceRequirementAutoDispatchEngine } from "./hooks/useWorkspaceRequirementAutoDispatch";
 import { invalidateWorkflowRunCacheForRepository } from "./hooks/useWorkflowRun";
 import { deleteAppSetting, getAppSetting, setAppSetting } from "./services/appSettingsStore";
@@ -1020,6 +1020,7 @@ export default function App() {
     (fromTabId: string, toClaudeSessionId: string) => {
       // 走 markSessionTabMigrated：同步写 extraPanesLatestRef，避免 effect 727
       // （清理已不存在的 session 引用）在迁移瞬态误清 companion slot。
+      migrateCollabSessionBindings(fromTabId, toClaudeSessionId);
       markSessionTabMigratedRef.current(fromTabId, toClaudeSessionId);
       migrateRepositoryMainSessionBindingTabIdsRef.current(fromTabId, toClaudeSessionId);
       void migratePromptContextSessionKey(fromTabId, toClaudeSessionId);
@@ -1577,6 +1578,7 @@ export default function App() {
   });
 
   useCollaborationExecutionBridge({
+    tabsHydrated,
     createSessionRef,
     executeSessionRef,
     cancelSessionRef,

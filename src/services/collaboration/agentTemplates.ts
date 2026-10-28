@@ -15,7 +15,8 @@ export interface CollabAgentTemplate {
 
 const SHARED_RULES = `## 协作约定
 - 只在绑定仓库与授权范围内读写；跨仓库变更先提修正单，不直接改对方仓库。
-- 每个任务结束前通过 wise-collab 提交交付包（结果、变更文件、验证命令与结果、接口/产物）。
+- 有声明交付包的需求任务结束前，通过 wise-collab 提交交付包（结果、变更文件、验证命令与结果、接口/产物）。
+- 群消息任务未声明交付包时，通过 wise-collab result 提交本轮结果，并在 summary 中写明产物路径和验证结果；不要为满足旧模板规则而发布空交付包。
 - 不确定时提出决策请求，不自行扩大范围；失败猜测不写入已验证记忆。`;
 
 export const COLLAB_AGENT_TEMPLATES: CollabAgentTemplate[] = [

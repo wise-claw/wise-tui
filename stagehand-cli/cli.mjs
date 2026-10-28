@@ -14,6 +14,7 @@ import net from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { prepareRuntime } from "./updater.mjs";
 import { requestSocket, acquireProcessLock, isProcessAlive } from "./ipc.mjs";
 import { browserContext, browserPages, currentPage, selectPage, switchPage, closePage, pageUrl, normalizeCdpUrl, pointerAction, setViewport, finiteNumber, createSerialExecutor, executeOnTab, TAB_TARGET_METHODS, closeBrowserSession, browserSessionHealth } from "./runtime.mjs";
 import { parseWiseBrowseArgv, WISE_BROWSE_HELP, formatCliOutput, resolveBrowseUrl } from "./argv.mjs";
@@ -50,7 +51,17 @@ async function callFirst(target, names, args = []) {
   throw new Error(`不支持方法 ${names.join("/")}`);
 }
 
+let runtimePrepared = false;
 async function importStagehand() {
+  if (!runtimePrepared) {
+    const dir = path.dirname(fileURLToPath(import.meta.url));
+    // Only update the writable user installation, never repository or bundled resources.
+    if (existsSync(path.join(dir, ".wise-managed"))) {
+      const config = await loadCliConfig();
+      await prepareRuntime(dir, { enabled: config.autoUpdate !== false, register: true });
+    }
+    runtimePrepared = true;
+  }
   return import("@browserbasehq/stagehand");
 }
 
@@ -1259,6 +1270,13 @@ async function runInitCli(parsed) {
 }
 
 async function runCli(argv) {
+  if (argv.length === 1 && argv[0] === "update") {
+    const dir = path.dirname(fileURLToPath(import.meta.url));
+    if (!existsSync(path.join(dir, ".wise-managed"))) throw new Error("请先通过 Wise 安装浏览器运行时");
+    const result = await prepareRuntime(dir, { force: true });
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return;
+  }
   const parsed = parseWiseBrowseArgv(argv);
   if (parsed.kind === "help") {
     process.stdout.write(`${WISE_BROWSE_HELP}\n`);

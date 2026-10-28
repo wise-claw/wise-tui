@@ -21,6 +21,7 @@ import type { GitPanelOpenFileOptions } from "./types";
 import { useRepositoryFilesExplorer } from "./useRepositoryFilesExplorer";
 import { useExplorerTreeDrop } from "./useExplorerTreeDrop";
 import { useGitRepositoryExplorerStatus } from "../../hooks/useGitRepositoryExplorerStatus";
+import { useGitRepositoryStats } from "../../hooks/useGitRepositoryStats";
 import { useRepositoryEditorDirtyPaths } from "../../hooks/useRepositoryEditorDirtyPaths";
 import { useRepositoryExplorerPointerHover } from "../../hooks/useRepositoryExplorerPointerHover";
 import { useScrollEndClass } from "../../hooks/useScrollEndClass";
@@ -78,6 +79,7 @@ export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
     explorerRevealTarget,
   });
   const explorerGitStatus = useGitRepositoryExplorerStatus(trimmedRepositoryPath, active);
+  const gitStats = useGitRepositoryStats(active ? trimmedRepositoryPath : "");
   const editorDirtyPaths = useRepositoryEditorDirtyPaths(trimmedRepositoryPath);
   const explorerDecorations = useMemo(
     () => ({
@@ -398,6 +400,15 @@ export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
           />
         </div>
       ) : null}
+      <div
+        className="git-files-explorer-change-summary"
+        aria-label={`Git 变更合计，新增 ${gitStats.additions} 行，删除 ${gitStats.deletions} 行`}
+        title="当前仓库未提交变更（含已暂存和未暂存）的行数合计"
+      >
+        <span className="git-change-summary__label">Git 变更</span>
+        <span className="git-file-add">+{gitStats.additions}</span>
+        <span className="git-file-del">−{gitStats.deletions}</span>
+      </div>
       <div
         ref={bindScrollRegion}
         className={`git-files-explorer-scroll-region${

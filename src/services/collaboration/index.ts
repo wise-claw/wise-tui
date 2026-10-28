@@ -11,3 +11,4 @@ export * from "./v1Migration";
 export * from "./automationSettings";
 export * from "./channelInbox";
 export * from "./workspaceDirectory";
+export * from "./groups";

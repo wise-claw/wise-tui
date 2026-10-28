@@ -52,6 +52,7 @@ export type StagehandStartOptions = {
   url?: string;
   persistAuth?: boolean;
   authProfile?: string;
+  autoUpdate?: boolean;
 };
 
 export type StagehandEnvVars = Record<string, string>;
@@ -455,3 +456,7 @@ export async function runStagehandCommand(input: {
 }
 
 export { STAGEHAND_COMMANDS };
+
+export async function updateStagehandBrowse(): Promise<StagehandBrowseExecResult> {
+  return invoke<StagehandBrowseExecResult>("stagehand_browse_update");
+}

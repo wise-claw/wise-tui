@@ -37,6 +37,7 @@ export const WISE_BROWSE_HELP = `Usage: wise browse <command> [args]
   click <selector>
   fill <selector> <value> [--enter]
   get <field> [selector]
+  update（更新运行时；请先停止浏览器）
   status
   stop
   help

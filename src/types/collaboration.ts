@@ -772,3 +772,70 @@ export interface CollabImportReport {
   boundRunningSessions: string[];
   backupKey: string;
 }
+
+/** 定义配置 + 群组工作范围形成持久实例；空闲时不占执行进程。 */
+export interface CollabAgentGroup {
+  rowVersion: number;
+  scopeVersion: number;
+  maxAutoTurns: number;
+  updatedAt: number;
+  archivedAt: number | null;
+  id: string;
+  name: string;
+  projectId: string;
+  repositoryId: number;
+  requirementId: string;
+  scope: CollabBindingOverride;
+  status: "active" | "paused";
+  members: {
+    agentId: string;
+    name: string;
+    status: string;
+    revision: number;
+    instanceId: string;
+    taskState: string | null;
+    blockReasons?: string[];
+    degradations?: string[];
+    pendingCount?: number;
+    taskId?: string | null;
+    taskError?: string | null;
+    sessionId?: string | null;
+  }[];
+}
+
+export interface CollabGroupMessage {
+  senderName?: string | null;
+  kind?: "message" | "result" | "system";
+  rootMessageId?: string | null;
+  replyToId?: string | null;
+  runs?: CollabGroupRun[];
+  sequence: number;
+  id: string;
+  senderAgentId: string | null;
+  content: string;
+  mentions: string[];
+  createdAt: number;
+}
+
+export interface CollabGroupRun {
+  taskId: string;
+  agentId: string;
+  agentName: string;
+  instanceId: string;
+  state: string;
+  active: boolean;
+  failureCount: number;
+  attemptBudget: number;
+  error: string | null;
+  sessionId: string | null;
+  updatedAt: number;
+}
+export interface CollabGroupHistoryPage {
+  messages: CollabGroupMessage[];
+  hasOlder: boolean;
+  hasNewer: boolean;
+  oldest: number | null;
+  newest: number | null;
+}
+
+export interface CollabAgentGroupScope { groupId: string; name: string; status: "active" | "paused"; binding: CollabAgentBinding; }
