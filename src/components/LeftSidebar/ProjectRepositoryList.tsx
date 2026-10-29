@@ -2,7 +2,7 @@ import { RepositoryGroupList, useRepositoryGroups } from "./RepositoryGroupList"
 import { closeRepositoryGroup } from "../../stores/collabGroupNavigationStore";
 import { useWorkspaceRepositoryNumbers } from "../../hooks/useWorkspaceRepositoryNumbers";
 import type { MutableRefObject, ReactNode } from "react";
-import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { App as AntdApp, Typography } from "antd";
 import { DeferredHoverTooltip } from "../shared/DeferredHoverTooltip";
 import { LEFT_SIDEBAR_SCROLLING_CLASS } from "../../constants/leftSidebarScrollPerformance";
@@ -41,8 +41,6 @@ import { RepositoryWorkspaceSessionTree } from "./RepositoryWorkspaceSessionTree
 import { WorkspaceRepositoryVisibilityPopover } from "./WorkspaceRepositoryVisibilityPopover";
 import { projectRepositoryListPropsEqual } from "./projectRepositoryListPropsEqual";
 
-import { WorkspaceAgentViewSwitch, readWorkspaceAgentView, saveWorkspaceAgentView } from "./WorkspaceAgentViewSwitch";
-const SidebarAgents = lazy(() => import("../Collaboration/agents/CollabAgentsHubSection").then((m) => ({ default: m.CollabAgentsHubSection })));
 
 const EMPTY_JOINABLE_PROJECTS: Workspace[] = [];
 
@@ -223,7 +221,6 @@ function ProjectRepositoryListInner({
   onCancelOmcDirectBatchInvocation,
   onStopSessionConversationTask,
 }: ProjectRepositoryListProps) {
-  const [view, setView] = useState(readWorkspaceAgentView);
   const setSectionCollapsed = onSectionCollapsedChange;
   const repositoryListScrollRef = useRef<HTMLDivElement>(null);
   useScrollEndClass(
@@ -286,17 +283,13 @@ function ProjectRepositoryListInner({
         style={setSectionCollapsed ? { cursor: 'pointer' } : undefined}
       >
         <Typography.Text className="app-repository-header-title">
-          <WorkspaceAgentViewSwitch value={view} onChange={(next) => {
-            setView(next); saveWorkspaceAgentView(next);
-            if (sectionCollapsed) setSectionCollapsed?.(false);
-          }} />
-          {view === "workspace" ? workspaceSessionSummary : null}
+          工作区
+          {workspaceSessionSummary}
         </Typography.Text>
         <div
           className="app-repository-header-actions"
           onClick={(e) => { e.stopPropagation(); }}
         >
-          {view === "workspace" ? <>
           {onAddFloatingRepositoryClick ? (
             <DeferredHoverTooltip title="添加仓库">
               <button
@@ -327,7 +320,6 @@ function ProjectRepositoryListInner({
             />
           ) : null}
           <WorkspaceSettingsDropdown />
-          </> : null}
           {setSectionCollapsed ? (
             <DeferredHoverTooltip
               title={sectionCollapsed ? "展开列表" : "收起列表"}
@@ -347,12 +339,7 @@ function ProjectRepositoryListInner({
         </div>
       </div>
 
-      {!sectionCollapsed && view === "agents" ? (
-        <div className="app-repository-list workspace-agents-panel">
-          <Suspense fallback={<div role="status">正在加载智能体…</div>}><SidebarAgents presentation="sidebar" /></Suspense>
-        </div>
-      ) : null}
-      {!sectionCollapsed && view === "workspace" ? (
+      {!sectionCollapsed ? (
       <div
         className={
           showRepositoryIconBadgesInWorkspaceList

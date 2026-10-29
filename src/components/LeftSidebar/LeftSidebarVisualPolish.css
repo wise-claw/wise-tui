@@ -107,6 +107,14 @@
   text-transform: none !important;
 }
 
+/* 工作区与需求标题匹配 Git 区域的文字尺度。 */
+.app-left-sidebar .app-left-sidebar-project-and-files .app-left-sidebar-section--workspace > .app-repository-header .app-repository-header-title,
+.app-left-sidebar .app-left-sidebar-requirements-panel .app-repository-header-title {
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  color: var(--ant-color-text) !important;
+}
+
 /* 列表项只内收 3px，让选中态像定位面，而非整栏的色块。 */
 .app-left-sidebar .app-left-sidebar-project-and-files .app-repository-list .app-repository-item {
   width: calc(100% - 6px);
@@ -479,4 +487,39 @@
   max-width: 18px;
   height: 18px;
   padding: 0;
+}
+
+/* 工作区 / 需求与 Git 工具栏采用相同的 30px 行高和 8px 水平留白。 */
+.app-left-sidebar :is(.app-left-sidebar-section--workspace > .app-repository-header, .app-left-sidebar-requirements-panel__head) {
+  height: 30px !important;
+  min-height: 30px !important;
+  padding: 2px 8px !important;
+}
+
+.app-left-sidebar .app-left-sidebar-requirements-panel {
+  --requirements-panel-head-height: 30px;
+}
+
+.app-left-sidebar :is(.app-left-sidebar-section--workspace > .app-repository-header, .app-left-sidebar-requirements-panel__head) .app-repository-header-btn {
+  --sidebar-action-icon-size: 16px;
+  width: 22px !important;
+  min-width: 22px !important;
+  height: 22px !important;
+}
+
+.app-left-sidebar :is(.app-left-sidebar-section--workspace > .app-repository-header, .app-left-sidebar-requirements-panel__head) .app-repository-header-btn svg {
+  width: var(--sidebar-action-icon-size) !important;
+  height: var(--sidebar-action-icon-size) !important;
+}
+
+.app-left-sidebar :is(.app-left-sidebar-section--workspace > .app-repository-header, .app-left-sidebar-requirements-panel__head) .app-repository-header-btn :is(.app-repository-action-icon-wrap, .app-sidebar-settings-icon) {
+  width: var(--sidebar-action-icon-size);
+  height: var(--sidebar-action-icon-size);
+  flex: 0 0 var(--sidebar-action-icon-size);
+  font-size: var(--sidebar-action-icon-size);
+}
+
+/* 齿轮轮廓较饱满，单独缩小；保留按钮点击范围和工具栏间距。 */
+.app-left-sidebar :is(.app-left-sidebar-section--workspace > .app-repository-header, .app-left-sidebar-requirements-panel__head) .app-repository-header-btn:has(.app-sidebar-settings-icon) {
+  --sidebar-action-icon-size: 12px;
 }
