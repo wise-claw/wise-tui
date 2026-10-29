@@ -49,6 +49,9 @@ export function sessionsReactiveStructureKey(sessions: readonly ClaudeSession[])
         // 标签级执行引擎：Composer 切换后须击穿 ChatHost / ClaudeChat memo，
         // 否则 UI 仍显示旧引擎（且多屏路径不改仓库时 repositories 也不会变）。
         session.executionEngine ?? "",
+        session.isSide ? "embedded" : "main",
+        session.groupExecution?.groupId ?? "",
+        session.groupExecution?.agentId ?? "",
         // Composer 模型：App 壳 subscribeLive:false，漏记会导致选 Grok 后 UI 仍读到 Auto。
         session.model ?? "",
         // 推理强度：App 壳 subscribeLive:false，仅靠 structure 订阅推进；漏记会导致

@@ -1,7 +1,7 @@
 import { AutoComplete, Form, Select } from "antd";
 import type { FormInstance } from "antd";
 import { useEffect, useState } from "react";
-import { SESSION_EXECUTION_ENGINES_OFFERED, SESSION_EXECUTION_ENGINE_LABELS, type SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
+import { normalizeSessionExecutionEngine, SESSION_EXECUTION_ENGINES_OFFERED, SESSION_EXECUTION_ENGINE_LABELS, type SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import { executionEngineModelListKind, loadExecutionEngineModelLists } from "../../services/executionEngineModelListCache";
 import { getClaudeModelPickerOptions } from "../../services/claude";
 import { listCodexModels } from "../../services/codex";
@@ -11,7 +11,11 @@ import { listQoderModels } from "../../services/qoder";
 import { listDeepSeekModels } from "../../services/deepseek";
 
 export function ScheduledTaskRuntimeFields({ form, repositoryPath }: { form: FormInstance; repositoryPath: string }) {
-  const engine = Form.useWatch("executionEngine", form) as SessionExecutionEngine | undefined;
+  const rawEngine = Form.useWatch("executionEngine", form) as SessionExecutionEngine | undefined;
+  const engine = rawEngine ? normalizeSessionExecutionEngine(rawEngine) : undefined;
+  useEffect(() => {
+    if (rawEngine === "codex") form.setFieldValue("executionEngine", "codex-rpc");
+  }, [rawEngine, form]);
   const [options, setOptions] = useState<{ value: string; label: string }[]>([]);
   useEffect(() => {
     let active = true;
@@ -42,7 +46,6 @@ export function ScheduledTaskRuntimeFields({ form, repositoryPath }: { form: For
     <Form.Item name="executionEngine" label="执行环境">
       <Select allowClear placeholder="沿用默认环境" options={[
         ...SESSION_EXECUTION_ENGINES_OFFERED.map((value) => ({ value, label: value === "gemini" ? "Gemini CLI（暂不支持会话执行）" : SESSION_EXECUTION_ENGINE_LABELS[value].title, disabled: value === "gemini" })),
-        ...(engine === "codex" ? [{ value: "codex", label: "Codex CLI（历史配置）" }] : []),
       ]} onChange={() => form.setFieldValue("model", "")} />
     </Form.Item>
     <Form.Item name="model" label="模型">

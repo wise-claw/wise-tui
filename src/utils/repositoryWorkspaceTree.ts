@@ -1,3 +1,4 @@
+import { groupExecutionOwner } from "../stores/groupExecutionSessionsStore";
 import type {
   ClaudeSession,
   EmployeeMonitorItem,
@@ -64,7 +65,7 @@ export function listWorkspaceSidebarHistorySessions(
   repositoryPath: string,
 ): ClaudeSession[] {
   const scoped = excludeUtilityHistorySessions(
-    dedupeClaudeSessionsByIdentity(listSessionsForRepositoryPath(sessions, repositoryPath)),
+    dedupeClaudeSessionsByIdentity(listSessionsForRepositoryPath(sessions, repositoryPath).filter((session) => !groupExecutionOwner(session))),
   );
   return scoped.sort((a, b) => sessionUpdatedAtMs(b) - sessionUpdatedAtMs(a));
 }

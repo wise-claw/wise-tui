@@ -53,6 +53,6 @@ describe("collab agent templates", () => {
   test("template soul wins over assistant prompt", () => {
     const cfg = buildCollabAgentInitialConfig({ templateId: "qa", assistant });
     expect(cfg.soulMd).toContain("测试验收智能体");
-    expect(cfg.engineId).toBe("codex");
+    expect(cfg.engineId).toBe("codex-rpc");
   });
 });

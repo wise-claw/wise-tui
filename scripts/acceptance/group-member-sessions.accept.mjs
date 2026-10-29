@@ -1,0 +1,48 @@
+/** Member reply conversations, separate configuration, and optional execution-session access. */
+import { execFileSync } from "node:child_process";
+import { strict as assert } from "node:assert";
+import { homedir } from "node:os";
+import { join } from "node:path";
+const cli = join(homedir(), ".wise/bin/wise");
+let pageId;
+const checks = [];
+const run = (...args) => {
+  const result = JSON.parse(execFileSync(cli, ["browse", ...args, ...(pageId ? ["--tab", pageId] : [])], { encoding: "utf8" }));
+  assert.notEqual(result.passed, false, result.summary);
+  return result.data;
+};
+const click = (selector) => run("click", `css=${selector}`);
+const wait = () => run("wait", "timeout", "450");
+const check = (name, expression) => { assert.equal(run("eval", expression), true, name); checks.push(name); };
+const member = (id) => { click(`[data-group-member-id="${id}"]`); wait(); };
+const fill = (text) => { run("fill", 'css=[contenteditable="true"]', text); wait(); };
+pageId = run("tab", "new", `${process.argv[2] || "http://localhost:16088"}/scripts/acceptance/repository-groups.html?member-conversations=${Date.now()}`).pageId;
+run("viewport", "1440", "1000"); wait();
+member("instance-2");
+check("未产生执行会话的成员也打开回复会话", 'document.querySelector(".collab-group-conversation__header").textContent.includes("前端 · 产品研发群") && !document.querySelector(".ant-drawer-open")');
+check("按成员筛选历史回复", 'document.querySelector("[role=log]").textContent.includes("前端回复：页面检查已完成") && !document.querySelector("[role=log]").textContent.includes("仓库群组已就绪")');
+run("assert", "visible", 'css=[data-group-member-id="instance-2"][aria-current="page"]');
+fill("单独请前端检查页面"); run("press", "Enter"); wait();
+check("成员输入默认定向发送", 'JSON.parse(document.body.dataset.lastGroupSend).groupId === "group-1" && JSON.parse(document.body.dataset.lastGroupSend).mentions.join() === "frontend" && JSON.parse(document.body.dataset.lastGroupSend).content.includes("单独请前端检查页面")');
+fill("前端会话草稿"); member("instance-1");
+run("eval", 'Array.from(document.querySelectorAll(".collab-group-conversation__header button")).find(button => button.textContent.includes("查看回复")).click()'); wait();
+check("切换成员不混用回复和草稿", 'document.querySelector(".collab-group-conversation__header").textContent.includes("研发伙伴 · 产品研发群") && document.querySelector("[role=log]").textContent.includes("仓库群组已就绪") && !document.querySelector("[role=log]").textContent.includes("前端回复：页面检查已完成") && document.querySelector("[contenteditable=true]").innerText.trim() === ""');
+member("instance-2");
+check("切回成员保留独立草稿", 'document.querySelector("[contenteditable=true]").innerText.trim() === "前端会话草稿"');
+click('.repository-group-member-settings[aria-label="配置 前端"]'); wait();
+run("assert", "visible", 'css=.ant-drawer-open input[maxlength="60"]');
+check("配置是独立入口", 'document.querySelector(".ant-drawer-open input[maxlength]").value === "前端"');
+click('.ant-drawer-open .ant-drawer-close'); wait();
+check("关闭配置仍留在成员回复会话", 'document.querySelector(".collab-group-conversation__header").textContent.includes("前端 · 产品研发群")');
+click('[data-group-id="group-1"]'); wait();
+check("点击群名回到完整群聊", 'document.querySelector(".collab-group-conversation__header h2").textContent === "产品研发群" && document.querySelector("[role=log]").textContent.includes("仓库群组已就绪") && document.querySelector("[role=log]").textContent.includes("前端回复：页面检查已完成") && !document.querySelector(".repository-group-member-row[aria-current=page]")');
+member("docs-instance");
+run("eval", 'Array.from(document.querySelectorAll(".collab-group-conversation__header button")).find(button => button.textContent.includes("查看回复")).click()'); wait();
+check("无回复时仍展示成员会话与输入区", 'document.querySelector(".collab-group-conversation__header").textContent.includes("研发伙伴 · 文档讨论群") && document.querySelector("[role=log]").textContent.includes("当前记录中还没有该成员的回复") && Boolean(document.querySelector("[contenteditable=true]"))');
+run("eval", 'Array.from(document.querySelectorAll(".collab-group-conversation__header button")).find(button => button.textContent.includes("查看执行")).click()'); wait();
+check("执行过程留在成员容器", 'Boolean(document.querySelector(".collab-group-workspace-layer")) && Boolean(document.querySelector("[data-execution-session=worker-docs]")) && !document.querySelector("[data-execution-session-id]")?.dataset.executionSessionId');
+
+member("instance-2");
+const screenshot = "/tmp/wise-group-member-conversation.png";
+run("screenshot", "--path", screenshot);
+console.log(JSON.stringify({ passed: true, checks, screenshot }, null, 2));

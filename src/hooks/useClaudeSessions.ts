@@ -3373,6 +3373,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         requirementId?: string;
         /** 标记为右栏侧会话：不进中栏 tab 列表、不抢 active、不写入主会话绑定表。 */
         isSide?: boolean;
+        groupExecution?: { groupId: string; agentId: string };
         /** 激活前钩子：在 `setActiveSessionId` 触发新会话挂载与草稿 hydration 之前 await 完成。 */
         onBeforeActivate?: (newSessionId: string) => Promise<void> | void;
       },
@@ -3430,7 +3431,8 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         executionEngine: creationEngine,
         ...reasoning,
         ...(opts?.requirementId ? { requirementId: opts.requirementId } : {}),
-        ...(opts?.isSide ? { isSide: true } : {}),
+        ...(opts?.isSide || opts?.groupExecution ? { isSide: true } : {}),
+        ...(opts?.groupExecution ? { groupExecution: opts.groupExecution } : {}),
       };
 
       // ref 同步写入，保证 bind/切会话逻辑立即可见；后台 worker（skipActivate）同步发布 store 供派发轮询读取。

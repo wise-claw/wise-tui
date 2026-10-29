@@ -133,6 +133,9 @@ impl Default for AgentConfig {
 impl AgentConfig {
     pub fn normalized(mut self) -> Self {
         self.engine_id = self.engine_id.trim().to_string();
+        if self.engine_id == "codex" {
+            self.engine_id = "codex-rpc".into();
+        }
         if self.engine_id.is_empty() {
             self.engine_id = "claude".into();
         }

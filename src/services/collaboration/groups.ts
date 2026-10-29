@@ -50,3 +50,12 @@ export const GROUP_RUN_LABELS: Record<string, string> = {
   ready: "等待执行", running: "处理中", succeeded: "已完成", failed: "执行失败", cancelled: "已取消",
   checking: "验证中", waiting_dependencies: "等待依赖", waiting_change: "等待修正",
 };
+
+/** A member thread keeps its replies and the messages addressed to it, including group broadcasts. */
+export function collabMemberConversationMessages(messages: readonly CollabGroupMessage[], agentId: string | null): readonly CollabGroupMessage[] {
+  if (!agentId) return messages;
+  const relatedIds = new Set(messages.filter((message) => message.senderAgentId === agentId)
+    .flatMap((message) => [message.replyToId, message.rootMessageId]).filter(Boolean));
+  return messages.filter((message) => message.senderAgentId === agentId || message.mentions.includes(agentId)
+    || relatedIds.has(message.id) || !message.senderAgentId && message.mentions.length === 0);
+}

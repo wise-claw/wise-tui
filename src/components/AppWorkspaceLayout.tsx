@@ -1,3 +1,5 @@
+import { RepositoryGroupWorkspace } from "./Collaboration/groups/RepositoryGroupWorkspace";
+import "./Collaboration/groups/repositoryGroups.css";
 import { getClaudeSessionSnapshot } from "../stores/claudeSessionsLiveStore";
 import { findSessionByTabOrClaudeId } from "../utils/claudeSessionSelection";
 import { AppUpdateAutoCheck } from "../hooks/useAppUpdateAutoCheck";
@@ -2010,6 +2012,7 @@ export function AppWorkspaceLayout({
                       </ErrorBoundary>
                     </div>
                   ) : null}
+                  <RepositoryGroupWorkspace onReloadExecutionTranscript={claudeSessionsProps.onReloadFullDiskTranscript} />
                 </div>
               </Layout>
 

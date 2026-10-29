@@ -400,7 +400,7 @@ export interface BuildFloatingRepositoryMoreMenuItemsInput {
   onHide?: boolean;
   onOpenRepositoryInTerminal?: boolean;
   repositoryOpenAppId?: string | null;
-  /** 打开配置中心协作智能体页（游离仓库没有项目绑定，不走仓库弹层）。 */
+  /** 打开当前仓库的协作智能体弹窗，支持独立仓库。 */
   onOpenCollabAgents?: boolean;
 }
 

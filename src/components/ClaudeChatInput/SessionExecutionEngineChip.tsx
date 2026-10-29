@@ -228,7 +228,7 @@ export function SessionExecutionEngineChip({
           ? "未检测到 OpenCode；可在下拉菜单中点击「探测」"
           : engine === "qoder"
             ? "未检测到 Qoder CLI；可在下拉菜单中点击「探测」"
-            : "未检测到 Codex CLI；可在下拉菜单中点击「探测」"
+            : "未检测到 codex；可在下拉菜单中点击「探测」"
     : `执行引擎：${meta.title}；点击切换`;
 
   const chip = (

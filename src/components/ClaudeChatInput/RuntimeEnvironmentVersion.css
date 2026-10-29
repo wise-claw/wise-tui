@@ -18,3 +18,5 @@
   color: var(--ant-color-text-secondary);
 }
 .app-runtime-version .ant-btn { flex-shrink: 0; font-size: 11px; }
+
+.app-runtime-version__actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }

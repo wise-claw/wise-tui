@@ -1,0 +1,56 @@
+.agent-create-modal {
+  top: 24px;
+}
+.agent-create-intro {
+  color: var(--text-secondary, #758195);
+  margin: 4px 0 16px;
+}
+.agent-create-modal .ant-tabs-body-holder {
+  height: min(60vh, 620px, calc(100dvh - 290px));
+  min-height: 160px;
+  overflow: auto;
+  padding: 0 8px 0 0;
+}
+.agent-create-heading {
+  margin: 4px 0 22px;
+}
+.agent-create-heading h5 {
+  margin: 0 0 6px;
+}
+.agent-create-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 24px;
+}
+.agent-create-grid .ant-input-number {
+  width: 100%;
+}
+.agent-create-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--border-color, #e8ecf2);
+  margin-bottom: 16px;
+}
+.agent-create-setting p {
+  color: var(--text-secondary, #758195);
+  margin: 6px 0 0;
+}
+.agent-create-footer {
+  border-top: 1px solid var(--border-color, #e8ecf2);
+  padding-top: 16px;
+  margin-top: 12px;
+}
+.agent-create-modal .ant-table-wrapper {
+  overflow-x: auto;
+}
+@media (max-width: 640px) {
+  .agent-create-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .agent-create-modal .ant-tabs-body-holder {
+    height: calc(100dvh - 310px);
+  }
+}

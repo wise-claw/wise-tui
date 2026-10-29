@@ -51,7 +51,7 @@ describe("parseExecutionEnvironmentDispatch", () => {
 
   test("parses @Codex CLI mention", () => {
     const plan = parseExecutionEnvironmentDispatch("@Codex CLI 重构接口层");
-    expect(plan?.executionEngine).toBe("codex");
+    expect(plan?.executionEngine).toBe("codex-rpc");
     expect(plan?.cleanedPrompt).toBe("重构接口层");
   });
 
@@ -83,7 +83,7 @@ describe("parseExecutionEnvironmentDispatch", () => {
   test("parses chinese numeral batch", () => {
     const plan = parseExecutionEnvironmentDispatch("@Codex CLI 启动三个会话处理拆分任务");
     expect(plan?.sessionCount).toBe(3);
-    expect(plan?.executionEngine).toBe("codex");
+    expect(plan?.executionEngine).toBe("codex-rpc");
   });
 
   test("parses implicit multi session", () => {
@@ -100,7 +100,7 @@ describe("execution environment worker repository name", () => {
   test("encodes engine in worker tab name", () => {
     const name = buildExecutionEnvironmentWorkerRepositoryName("demo", "任务 1", "codex");
     expect(parseExecutionEnvironmentWorkerRepositoryName(name)).toEqual({
-      engine: "codex",
+      engine: "codex-rpc",
       label: "任务 1",
     });
   });
@@ -156,4 +156,11 @@ describe("listExecutionEnvironmentEngineMentionOptions", () => {
       "qoder",
     ]);
   });
+});
+
+test("canonical and legacy Codex mentions all use RPC", () => {
+  for (const name of ["codex", "Codex", "Codex CLI", "Codex RPC"]) {
+    expect(parseExecutionEnvironmentDispatch(`@${name} 处理需求`)?.executionEngine).toBe("codex-rpc");
+  }
+  expect(parseExecutionEnvironmentWorkerRepositoryName("demo/执行环境:codex-rpc:任务")?.engine).toBe("codex-rpc");
 });

@@ -1,3 +1,4 @@
+import { canonicalExecutionEngineId } from "../../constants/sessionExecutionEngine";
 import type { AssistantEntry } from "../../types/assistant";
 import type { CollabAgentConfig, CollabMcpBinding, CollabSkillBinding } from "../../types/collaboration";
 
@@ -163,8 +164,8 @@ export function buildCollabAgentInitialConfig(input: {
     config.skillBindings = skillsFromAssistant(assistant);
     config.mcpBindings = mcpsFromAssistant(assistant);
     if (assistant.model) config.model = assistant.model;
-    if (assistant.engineId) config.engineId = assistant.engineId;
+    if (assistant.engineId) config.engineId = canonicalExecutionEngineId(assistant.engineId);
   }
-  if (input.engineId) config.engineId = input.engineId;
+  if (input.engineId) config.engineId = canonicalExecutionEngineId(input.engineId);
   return config;
 }

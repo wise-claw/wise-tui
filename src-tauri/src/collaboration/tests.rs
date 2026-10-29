@@ -155,6 +155,7 @@ fn finish(env: &Env, c: &ClaimedTask, outcome: &str) -> model::AttemptRow {
             fencing_token: c.attempt.fencing_token,
             outcome: outcome.into(),
             message: None,
+            reply: None,
             duration_ms: Some(1_000),
             tokens: None,
         },
@@ -1783,8 +1784,8 @@ fn group_scope_instantiates_published_unbound_agent_and_materializes_shared_capa
     assert!(c.spawn.append_system_prompt.contains("共享工作规则"));
     assert!(c.spawn.append_system_prompt.contains("shared"));
     assert_eq!(c.spawn.mcp_server_keys,vec!["shared-mcp"]);
-    assert!(c.prompt.contains("群组沟通")); assert!(c.prompt.contains("group-send"));
-    assert!(c.prompt.contains("独立模板成员"));
+    assert!(c.spawn.append_system_prompt.contains("群聊运行上下文")); assert!(c.spawn.append_system_prompt.contains("group-send"));
+    assert!(c.spawn.append_system_prompt.contains("独立模板成员"));
 }
 
 #[test]
@@ -1803,13 +1804,30 @@ fn group_broadcast_context_mentions_and_result_share_run_end_to_end() {
     finish(&env,&c,"completed");
     let peer=claim(&env);
     assert_eq!(peer.task.executor_agent_id.as_deref(),Some(env.backend.as_str()));
-    assert!(peer.prompt.contains("分析完成"));
+    assert_eq!(peer.prompt, "请检查接口");
     run(&env,&peer,"result",json!({"status":"succeeded","summary":"接口正常"}));finish(&env,&peer,"completed");
     assert!(try_claim(&env).is_none());
     assert_eq!(model::load_requirement(&env.conn,g["requirementId"].as_str().unwrap()).unwrap().business_status,"open");
     // Idle identity remains present and can receive work again.
     group_send(&env,&g,"next","继续处理",vec![env.owner.clone()]);
     assert_eq!(claim(&env).task.executor_agent_id.as_deref(),Some(env.owner.as_str()));
+}
+
+#[test]
+fn group_composer_file_references_reach_member_context_without_becoming_recipients() {
+    let env = setup();
+    let g = group(&env, vec![env.owner.clone()]);
+    let content = "请检查 @/tmp/group-image.png 和 @./src/main.ts";
+    group_send(&env, &g, "composer-files", content, vec![]);
+    let attempt = claim(&env);
+    let context = run(&env, &attempt, "group-context", json!({}));
+    assert_eq!(context["messages"][0]["content"], content);
+    assert_eq!(attempt.task.executor_agent_id.as_deref(), Some(env.owner.as_str()));
+    assert!(super::groups::send(&env.conn, super::groups::SendGroupMessage {
+        group_id: g["id"].as_str().unwrap().into(), request_id: "bad-recipient".into(),
+        content: "请检查 @/tmp/group-image.png 并询问 @不存在的成员".into(),
+        ..Default::default()
+    }, None, 0).is_err());
 }
 
 #[test]
@@ -2062,11 +2080,122 @@ fn group_runtime_migration_backfills_existing_instance_deliveries_and_sender_ide
 
 #[test]
 fn group_best_effort_does_not_silently_discard_mcp_on_an_adapter_without_bundle_support() {
-    let env=setup();let mut cfg=AgentConfig::default();cfg.engine_id="codex-rpc".into();cfg.run_policy.isolation="best_effort".into();
+    let env=setup();let mut cfg=AgentConfig::default();cfg.engine_id="qoder".into();cfg.run_policy.isolation="best_effort".into();
     cfg.mcp_bindings=vec![agents::McpBinding{server_id:"selected-tool".into(),..Default::default()}];
     let p=agents::create_agent(&env.conn,CreateAgentInput{name:"其他引擎成员".into(),config:Some(cfg),..Default::default()}).unwrap();agents::publish_agent(&env.conn,&p.id,p.row_version,"").unwrap();
     let g=group(&env,vec![p.id.clone()]);
     let manifest=runtime::resolve(&env.conn,&runtime::ResolveInput{agent_id:&p.id,group_id:g["id"].as_str(),project_id:Some("p1"),repository_id:Some(WEB),..Default::default()},&env.matrix).unwrap();
     assert!(manifest.blocked);assert!(manifest.block_reasons.iter().any(|r|r.contains("不能") && r.contains("挂载所选 MCP")));
     group_send(&env,&g,"q","需要所选工具",vec![]);assert!(try_claim(&env).is_none());
+}
+
+#[test]
+fn group_messages_and_final_replies_keep_original_text_separate_from_internal_summaries() {
+    let env = setup();
+    let g = group(&env, vec![env.owner.clone()]);
+    let gid = g["id"].as_str().unwrap();
+    let original = "  你好\n\n```text\n  保留缩进与换行\n```\n  ";
+    group_send(&env, &g, "original-message", original, vec![]);
+    let c = claim(&env);
+    assert_eq!(c.prompt, original);
+    assert!(c.spawn.append_system_prompt.contains("群聊运行上下文"));
+    assert!(!c.prompt.contains("# 协作任务"));
+    run(&env, &c, "result", json!({"status":"succeeded", "summary":"仅供调度的内部摘要"}));
+    let before = super::groups::history_page(&env.conn, gid, 0, None, 50).unwrap();
+    assert_eq!(before["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(before["messages"][0]["content"], original);
+    let reply = format!("  原始回答\n\n```rust\nprintln!(\"hello\");\n```\n{}\n  ", "完整内容".repeat(25_000));
+    let input = FinishInput {
+        attempt_id: c.attempt.id.clone(), fencing_token: c.attempt.fencing_token,
+        outcome: "completed".into(), reply: Some(reply.clone()), ..Default::default()
+    };
+    scheduler::finish_attempt(&env.conn, &input).unwrap();
+    scheduler::finish_attempt(&env.conn, &input).unwrap();
+    let after = super::groups::history_page(&env.conn, gid, 0, None, 50).unwrap();
+    let rows = after["messages"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "finish retries must not duplicate replies");
+    assert_eq!(rows[1]["content"], reply, "no summarizing, trimming, or truncating");
+    assert_eq!(rows[1]["senderAgentId"], env.owner);
+    assert!(try_claim(&env).is_none(), "sharing a reply cannot wake another task");
+}
+
+#[path = "management_tests.rs"]
+mod management_tests;
+
+#[test]
+fn codex_legacy_profiles_and_manifests_use_rpc_without_rewriting_revisions() {
+    let env = setup();
+    let mut cfg = AgentConfig::default();
+    cfg.engine_id = "codex".into();
+    cfg.run_policy.isolation = "best_effort".into();
+    let id = enabled_agent_with(&env.conn, "兼容 Codex", &[("p1", WEB)], cfg);
+    assert_eq!(agents::get_agent(&env.conn, &id).unwrap().draft.engine_id, "codex-rpc");
+    let revision = agents::get_revision(&env.conn, &id, 1).unwrap();
+    let mut legacy = serde_json::to_value(&revision.config).unwrap();
+    legacy["engineId"] = json!("codex");
+    let legacy_hash = super::util::hash_json(&legacy);
+    env.conn.execute("UPDATE repository_agent_revisions SET config_json=?2,config_hash=?3 WHERE agent_id=?1 AND revision=1", params![id, legacy.to_string(), legacy_hash]).unwrap();
+    let mut manifest = runtime::resolve(&env.conn, &runtime::ResolveInput { agent_id: &id, project_id: Some("p1"), repository_id: Some(WEB), ..Default::default() }, &env.matrix).unwrap();
+    assert_eq!(manifest.engine_id, "codex-rpc");
+    assert_eq!(agents::get_revision(&env.conn, &id, 1).unwrap().config.engine_id, "codex");
+    manifest.engine_id = "codex".into(); // Already queued manifests also migrate at launch.
+    assert_eq!(runtime::spawn_config(&env.conn, &manifest, false, vec![]).unwrap().engine_id, "codex-rpc");
+    let mut stored = runtime::default_matrix();
+    let mut cli = runtime::EngineCapability::default();
+    cli.engine_id = "codex".into();
+    cli.memory_isolation = runtime::VERIFIED.into();
+    stored.insert("codex".into(), cli);
+    runtime::save_matrix(&env.conn, &stored).unwrap();
+    let loaded = runtime::load_matrix(&env.conn).unwrap();
+    assert!(!loaded.contains_key("codex"));
+    assert_eq!(loaded["codex-rpc"].memory_isolation, runtime::VERIFIED);
+    assert!(loaded["codex-rpc"].evidence.iter().any(|e|e==runtime::CODEX_RPC_ISOLATION_EVIDENCE));
+}
+
+#[test]
+fn codex_rpc_strict_group_uses_native_isolation_and_replaces_obsolete_capability_cache() {
+    let env=setup();
+    let mut old=runtime::default_matrix();
+    let rpc=old.get_mut("codex-rpc").unwrap();
+    rpc.independent_instructions=runtime::UNVERIFIED.into();rpc.memory_isolation=runtime::UNSUPPORTED.into();rpc.mcp_restriction=runtime::UNSUPPORTED.into();rpc.evidence=vec!["旧适配器未实现隔离".into()];
+    runtime::save_matrix(&env.conn,&old).unwrap();
+    let matrix=runtime::load_matrix(&env.conn).unwrap();
+    assert_eq!(matrix["codex-rpc"].independent_instructions,runtime::VERIFIED);
+    assert_eq!(matrix["codex-rpc"].memory_isolation,runtime::VERIFIED);
+    assert_eq!(matrix["codex-rpc"].mcp_restriction,runtime::VERIFIED);
+    let source=std::path::Path::new(&env.repos[&WEB].path).join("docs-mcp.json");
+    std::fs::write(&source,json!({"mcpServers":{"docs":{"command":"node","args":["docs.mjs"]}}}).to_string()).unwrap();
+    let mut config=AgentConfig::default();
+    config.engine_id="codex-rpc".into();config.soul_md="独立 SOUL".into();config.agents_md="独立 AGENTS".into();
+    config.mcp_bindings=vec![agents::McpBinding{server_id:"docs".into(),source_path:Some(source.to_string_lossy().into()),required:true,..Default::default()}];
+    let agent=agents::create_agent(&env.conn,CreateAgentInput{name:"严格 Codex 成员".into(),config:Some(config),..Default::default()}).unwrap();
+    agents::publish_agent(&env.conn,&agent.id,agent.row_version,"strict").unwrap();
+    let g=group(&env,vec![agent.id.clone()]);
+    let manifest=runtime::resolve(&env.conn,&runtime::ResolveInput{agent_id:&agent.id,group_id:g["id"].as_str(),project_id:Some("p1"),repository_id:Some(WEB),..Default::default()},&matrix).unwrap();
+    assert!(!manifest.blocked,"{:?}",manifest.block_reasons);
+    assert!(manifest.mcps.iter().any(|m|m.server_id=="docs"&&m.status=="active"));
+    let spawn=runtime::spawn_config(&env.conn,&manifest,false,vec![]).unwrap();
+    assert!(spawn.append_system_prompt.contains("独立 SOUL")&&spawn.append_system_prompt.contains("独立 AGENTS"));
+    assert!(spawn.strict_mcp_config);
+    let (report,passed)=runtime::check_agent(&env.conn,&agent.id,&env.repos,None,&matrix).unwrap();
+    assert!(passed,"{report}");
+    if let Ok(path)=std::env::var("WISE_CODEX_MANIFEST_FIXTURE") {
+        std::fs::write(path,json!({"manifest":manifest,"binding":super::groups::inspection_binding(&env.conn,g["id"].as_str().unwrap(),&agent.id).unwrap(),"repositories":env.repos.values().collect::<Vec<_>>(),"group":g}).to_string()).unwrap();
+    }
+}
+
+#[test]
+fn group_execution_session_history_remains_available_while_next_task_is_pending() {
+    let env = setup(); let g = group(&env, vec![env.owner.clone()]);
+    group_send(&env, &g, "first-execution", "处理第一条", vec![]);
+    let c = claim(&env);
+    run(&env, &c, "result", json!({"status":"succeeded","summary":"已完成"}));
+    finish(&env, &c, "completed");
+    let first = super::groups::get(&env.conn, g["id"].as_str().unwrap()).unwrap();
+    let session = first["members"][0]["sessionId"].as_str().unwrap().to_string();
+    group_send(&env, &g, "pending-execution", "处理第二条", vec![]);
+    let next = super::groups::get(&env.conn, g["id"].as_str().unwrap()).unwrap();
+    assert_eq!(next["members"][0]["taskState"], "ready");
+    assert_eq!(next["members"][0]["sessionId"], session);
+    assert!(next["members"][0]["executionSessionIds"].as_array().unwrap().iter().any(|id| id == &json!(session)));
 }

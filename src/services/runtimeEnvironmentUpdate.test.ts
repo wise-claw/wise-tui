@@ -24,6 +24,7 @@ beforeEach(() => {
   invoke.mockReset();
   invoke.mockImplementation(async (command: string, args?: unknown) => {
     if (command === "agent_registry_list") return agents();
+    if (command === "agent_registry_refresh") return agents();
     if (command === "agent_registry_check_latest") {
       if (failure === "check") throw new Error("version lookup offline");
       const kind = (args as { kind: string }).kind;
@@ -153,4 +154,22 @@ test("a late check for the previous engine does not replace the selected engine'
   await previous;
   expect(getRuntimeVersion("claude")).toBe(selected);
   expect(getRuntimeVersion("claude").info?.kind).toBe("claude");
+});
+
+test("manual detection bypasses the registry cache and publishes newly installed runtimes", async () => {
+  await checkRuntimeVersion("codex");
+  installed = "0.2.0";
+  await checkRuntimeVersion("codex-rpc", true);
+  expect(calls("agent_registry_refresh")).toEqual([["agent_registry_refresh", { force: true }]]);
+  expect(getRuntimeVersion("codex").info?.installed).toBe("0.2.0");
+  expect(getRuntimeVersion("codex").info?.upgradable).toBe(false);
+  expect(getAgentRegistrySnapshot().agents.find(agent => agent.kind === "codex")?.installedVersion).toBe("0.2.0");
+});
+
+test("failed manual detection can be retried without leaving the checking state stuck", async () => {
+  invoke.mockImplementationOnce(async () => { throw new Error("probe failed"); });
+  await expect(checkRuntimeVersion("codex", true)).rejects.toThrow("probe failed");
+  expect(getRuntimeVersion("codex").status).toBe("idle");
+  await checkRuntimeVersion("codex", true);
+  expect(getRuntimeVersion("codex").error).toBeUndefined();
 });

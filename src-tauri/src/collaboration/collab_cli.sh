@@ -1,0 +1,45 @@
+#!/bin/sh
+# Wise 群组和智能体管理，以及原有任务工具通道。由 Wise 自动安装。
+DIR='@DIR@'
+ATTEMPT="${WISE_COLLAB_ATTEMPT:-}"
+EXPLICIT_ATTEMPT=0
+MODE=''
+if [ "${1-}" = '--attempt' ]; then
+  [ $# -ge 3 ] || { echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"--attempt 需要尝试 ID 和命令"}}'; exit 2; }
+  ATTEMPT="$2"; EXPLICIT_ATTEMPT=1; shift 2
+elif [ "${1-}" = '--manage' ]; then MODE='manage'; shift; fi
+CMD="${1-}"
+[ $# -gt 0 ] && shift
+case "$CMD" in
+  ''|help|--help|-h) cat <<'WISE_HELP'
+@HELP@
+WISE_HELP
+    exit 0 ;;
+  agent|group|catalog|repository|project|capabilities|agent.*|group.*|catalog.*|repository.*|project.*|capabilities.*)
+    [ "$EXPLICIT_ATTEMPT" = 0 ] || { echo '{"ok":false,"error":{"code":"FORBIDDEN","message":"任务通道不能执行管理命令"}}'; exit 2; }
+    MODE='manage'
+    while [ $# -gt 0 ]; do
+      case "$1" in \{*|\[*|-|@*) break ;; esac
+      CMD="$CMD.$1"; shift
+    done ;;
+esac
+case "$CMD" in *[!a-zA-Z0-9_.-]*) echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"命令名称无效"}}'; exit 2 ;; esac
+[ $# -le 1 ] || { echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"JSON 应作为一个参数传入，也可用 - 或 @文件"}}'; exit 2; }
+BODY="${1-}"
+[ -n "$BODY" ] || BODY='{}'
+if [ "$BODY" = '-' ]; then BODY="$(cat)";
+elif [ "${BODY#@}" != "$BODY" ]; then
+  BODY="$(cat "${BODY#@}")" || exit 2
+fi
+PORT=$(sed -n 's/.*"port":[ ]*\([0-9]*\).*/\1/p' "$DIR/bridge.json" 2>/dev/null)
+if [ "$MODE" = 'manage' ]; then
+  SECRET=$(sed -n 's/.*"secret":[ ]*"\([^"]*\)".*/\1/p' "$DIR/management.json" 2>/dev/null)
+  [ -n "$PORT" ] && [ -n "$SECRET" ] || { echo '{"ok":false,"error":{"code":"NOT_FOUND","message":"Wise 管理服务未运行，请启动更新后的 Wise"}}'; exit 3; }
+  exec curl --fail-with-body --connect-timeout 5 --max-time 180 -sS -X POST "http://127.0.0.1:$PORT/v1/manage/$CMD" \
+    -H "Content-Type: application/json" -H "X-Wise-Management-Secret: $SECRET" --data-binary "$BODY"
+fi
+case "$ATTEMPT" in ''|*[!a-zA-Z0-9_-]*) echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"任务命令需要有效的 --attempt 尝试ID；管理操作运行 wise-collab help"}}'; exit 2 ;; esac
+SECRET=$(sed -n 's/.*"secret":[ ]*"\([^"]*\)".*/\1/p' "$DIR/attempts/$ATTEMPT.json" 2>/dev/null)
+[ -n "$PORT" ] && [ -n "$SECRET" ] || { echo '{"ok":false,"error":{"code":"STALE_ATTEMPT","message":"协作服务未运行或本尝试已结束"}}'; exit 3; }
+exec curl --fail-with-body --connect-timeout 5 --max-time 60 -sS -X POST "http://127.0.0.1:$PORT/v1/collab/$CMD" \
+  -H "Content-Type: application/json" -H "X-Wise-Attempt: $ATTEMPT" -H "X-Wise-Secret: $SECRET" --data-binary "$BODY"

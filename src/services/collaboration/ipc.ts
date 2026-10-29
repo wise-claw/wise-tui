@@ -329,6 +329,7 @@ export const finishCollabAttempt = (input: {
   attemptId: string;
   fencingToken: number;
   outcome: CollabFinishOutcome;
+  reply?: string | null;
   message?: string | null;
   durationMs?: number | null;
   tokens?: number | null;

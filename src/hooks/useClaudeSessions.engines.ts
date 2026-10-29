@@ -41,6 +41,7 @@ import {
   type ClaudeSessionConnectionKind,
 } from "../constants/claudeConnection";
 import type { ClaudeSpawnCliExtras } from "../services/claudeSpawnExtras";
+import { getCollabSessionBinding } from "../stores/collabSessionSpawnStore";
 import { notificationHub } from "../notifications";
 import { appendSystemMessageBySessionId } from "../services/claudeSessionState";
 import { applySessionDisplayLanguageToPrompt } from "../utils/sessionDisplayLanguagePrompt";
@@ -408,6 +409,8 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     turnNonce: number;
     repositoryPath: string;
     prompt: string;
+    systemContext?: string;
+    collabIsolation?: { scopeId: string; mcpConfigPath?: string; allowedTools?: string; readOnly?: boolean };
     modelArg: string | undefined;
     contextExecutionEngine: SessionExecutionEngine;
     codexResumeSessionId?: string | null;
@@ -489,12 +492,15 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       assertCanSpawn(tabSessionId, signal);
       await executeCodexRpcCode(
         repositoryPath,
-        applyPageDevelopmentVerificationToPrompt(prompt, "codex-rpc"),
+        params.systemContext ? prompt : applyPageDevelopmentVerificationToPrompt(prompt, "codex-rpc"),
         codexModel,
         invocationKey,
         tabSessionId,
         codexResumeSessionId ?? undefined,
         effort,
+        undefined,
+        params.systemContext,
+        params.collabIsolation,
       );
     } catch (e) {
       detach?.();
@@ -1023,12 +1029,22 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     }
     if (engine !== "claude") await params.beforeSpawn?.();
     // Claude 走 `--append-system-prompt` 注入回复语言；其余引擎把语言要求并入本轮消息。
+    const collabBinding = getCollabSessionBinding(params.tabSessionId);
+    const groupContext = collabBinding?.extras.appendSystemPrompt ?? null;
+    const collabIsolation = collabBinding ? {
+      scopeId: collabBinding.kind === "attempt" ? collabBinding.attemptId : `${collabBinding.agentId}:${collabBinding.originSessionId}`,
+      mcpConfigPath: collabBinding.extras.mcpConfigPath,
+      allowedTools: collabBinding.extras.allowedTools,
+      readOnly: !!collabBinding.extras.disallowedTools,
+    } : undefined;
+    // 非 Claude 引擎在调用层携带群运行上下文，会话中保留用户原文。
+    const runtimePrompt = groupContext ? `${groupContext}\n\n${params.prompt}` : params.prompt;
     const enginePrompt =
-      engine === "claude"
+      engine === "claude" || (groupContext && (engine === "codex" || engine === "codex-rpc"))
         ? params.prompt
         : applySessionDisplayLanguageToPrompt(
             await ensureSessionDisplayLanguageLoaded().catch(() => null),
-            params.prompt,
+            runtimePrompt,
           );
     // Interactive Codex sessions use app-server so Tab can steer the active turn.
     // Keep the exec runner available for explicit oneshot/background invocations.
@@ -1046,6 +1062,8 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
         turnNonce: params.turnNonce,
         repositoryPath: params.repositoryPath,
         prompt: enginePrompt,
+        systemContext: groupContext || undefined,
+        collabIsolation,
         modelArg: params.modelArg,
         contextExecutionEngine,
         codexResumeSessionId,

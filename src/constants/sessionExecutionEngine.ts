@@ -18,13 +18,13 @@ export const SESSION_EXECUTION_ENGINE_LABELS: Record<
     description: "Anthropic Claude Code CLI（默认）",
   },
   codex: {
-    title: "Codex CLI",
-    short: "Codex",
-    description: "OpenAI Codex CLI（codex exec）",
+    title: "codex",
+    short: "codex",
+    description: "OpenAI Codex App-Server JSON-RPC（兼容旧配置标识）",
   },
   "codex-rpc": {
-    title: "Codex",
-    short: "Codex",
+    title: "codex",
+    short: "codex",
     description: "OpenAI Codex App-Server JSON-RPC",
   },
   cursor: {
@@ -80,7 +80,7 @@ export function normalizeSessionExecutionEngine(
   raw: string | null | undefined,
 ): SessionExecutionEngine {
   const normalized = raw?.trim().toLowerCase();
-  if (normalized === "codex") return "codex";
+  if (normalized === "codex") return "codex-rpc";
   if (normalized === "codex-rpc") return "codex-rpc";
   if (normalized === "cursor") return "cursor";
   if (normalized === "deepseek") return "deepseek";
@@ -101,4 +101,16 @@ export function isSessionExecutionEngine(value: string): value is SessionExecuti
     value === "opencode" ||
     value === "qoder"
   );
+}
+
+/** Legacy Codex CLI IDs are accepted on read; all new configuration uses App-Server. */
+export function canonicalExecutionEngineId(id: string): string {
+  return id.trim().toLowerCase() === "codex" ? "codex-rpc" : id.trim();
+}
+export function executionEngineDisplayName(id: string): string {
+  const engine = canonicalExecutionEngineId(id);
+  return engine === "codex-rpc" ? "codex" : engine;
+}
+export function executionEngineSelectOptions(ids: readonly string[]) {
+  return Array.from(new Set(ids.map(canonicalExecutionEngineId))).map((value) => ({ value, label: executionEngineDisplayName(value) }));
 }

@@ -479,7 +479,7 @@ pub fn claim_next(
                 params![attempt_id, package.get("inputManifest").cloned().unwrap_or(Value::Null).to_string()],
             )?;
             let prompt = super::context::build_prompt(&package);
-            let spawn = if manifest.agent_id.is_empty() {
+            let mut spawn = if manifest.agent_id.is_empty() {
                 SpawnConfig {
                     engine_id: "claude".into(),
                     disallowed_tools: read_only.then(|| runtime::READ_ONLY_DISALLOWED_TOOLS.to_string()),
@@ -489,6 +489,10 @@ pub fn claim_next(
             } else {
                 runtime::spawn_config(conn, &manifest, read_only, Vec::new())?
             };
+            if task.spec["groupId"].is_string() {
+                spawn.append_system_prompt.push_str("\n\n");
+                spawn.append_system_prompt.push_str(&super::context::build_group_instructions(&package));
+            }
             append_event(
                 conn,
                 &req.id,
@@ -941,12 +945,6 @@ pub fn record_result(conn: &Connection, attempt_id: &str, fencing_token: i64, re
                 }
             }
         }
-        let task = model::load_task(conn, &att.task_id)?;
-        if task.spec["groupId"].is_string() {
-            if let Some(summary)=report["summary"].as_str().filter(|s|!s.trim().is_empty()) {
-                super::groups::share_result(conn,&task,&att.id,summary)?;
-            }
-        }
         append_event(
             conn,
             &att.requirement_id,
@@ -967,6 +965,8 @@ pub struct FinishInput {
     /// `completed` (session idle) / `error` / `stopped` / `session_lost`.
     pub outcome: String,
     pub message: Option<String>,
+    /// 成员会话最终回答原文，与内部 result.summary 分开。
+    pub reply: Option<String>,
     pub duration_ms: Option<i64>,
     pub tokens: Option<i64>,
 }
@@ -980,6 +980,13 @@ pub fn finish_attempt(conn: &Connection, input: &FinishInput) -> CResult<Attempt
         }
         if att.fencing_token != input.fencing_token {
             return Err(CollabError::new(codes::STALE_ATTEMPT, "执行尝试已被取代，结束回执被忽略"));
+        }
+        let task = model::load_task(conn, &att.task_id)?;
+        if task.spec["groupId"].is_string() && input.outcome == "completed"
+            && !matches!(att.state.as_str(), "stop_requested" | "stop_pending") {
+            if let Some(reply) = input.reply.as_deref().filter(|text| !text.trim().is_empty()) {
+                super::groups::share_result(conn, &task, &att.id, reply)?;
+            }
         }
         finish_locked(conn, &att, &input.outcome, input.message.as_deref(), input.duration_ms, input.tokens)?;
         model::load_attempt(conn, &att.id)

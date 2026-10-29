@@ -81,7 +81,7 @@ describe("resolveSessionExecutionEngine", () => {
         undefined,
         "codex",
       ),
-    ).toBe("codex");
+    ).toBe("codex-rpc");
     expect(
       resolveEngineForSession(
         { repositoryPath: "/repo/demo", repositoryName: "demo" },
@@ -90,7 +90,7 @@ describe("resolveSessionExecutionEngine", () => {
         undefined,
         "codex",
       ),
-    ).toBe("codex");
+    ).toBe("codex-rpc");
   });
 
   test("repository executionEngine overrides configured default", () => {
@@ -124,7 +124,7 @@ describe("resolveSessionExecutionEngine", () => {
         [repo({ executionEngine: "codex" })],
         [],
       ),
-    ).toBe("codex");
+    ).toBe("codex-rpc");
   });
 
   test("uses cursor executionEngine when configured", () => {
@@ -144,7 +144,7 @@ describe("resolveSessionExecutionEngine", () => {
         [repo({ executionEngine: "claude" })],
         [employee({ executionEngine: "codex" })],
       ),
-    ).toBe("codex");
+    ).toBe("codex-rpc");
   });
 
   test("uses execution environment worker tab engine segment", () => {
@@ -157,7 +157,7 @@ describe("resolveSessionExecutionEngine", () => {
         [repo({ executionEngine: "claude" })],
         [],
       ),
-    ).toBe("codex");
+    ).toBe("codex-rpc");
   });
 
   test("matches terminal employee binding with normalized numeric suffix", () => {
@@ -167,7 +167,7 @@ describe("resolveSessionExecutionEngine", () => {
         [repo({ executionEngine: "claude" })],
         [employee({ name: "终端1", executionEngine: "codex" })],
       ),
-    ).toBe("codex");
+    ).toBe("codex-rpc");
   });
 
   test("uses activeRepository for project-root session", () => {
@@ -181,7 +181,7 @@ describe("resolveSessionExecutionEngine", () => {
         [],
         repo({ id: 2, name: "eco-ai", path: "/work/eco/eco-ai", executionEngine: "codex" }),
       ),
-    ).toBe("codex");
+    ).toBe("codex-rpc");
   });
 
   test("spawn resolver uses session repo even when another repo would be sidebar-active", () => {
@@ -193,7 +193,7 @@ describe("resolveSessionExecutionEngine", () => {
         [claudeRepo, codexRepo],
         [],
       ),
-    ).toBe("codex");
+    ).toBe("codex-rpc");
     expect(
       resolveEngineForSessionSpawn(
         { id: "s-frontend", repositoryPath: "/repo/frontend", repositoryName: "frontend" },
@@ -235,7 +235,7 @@ describe("resolveSessionExecutionEngine", () => {
     };
     expect(
       resolveEngineForSessionSpawn(projectSession, [claudeRepo, codexRepo], [], paneContext),
-    ).toBe("codex");
+    ).toBe("codex-rpc");
     expect(
       resolveRepositoryPathForSessionSpawn(projectSession, [claudeRepo, codexRepo], [], paneContext),
     ).toBe("/work/eco/eco-ai");
@@ -260,7 +260,7 @@ describe("resolveSessionExecutionEngine", () => {
     };
     expect(
       resolveEngineForSessionSpawn(projectSession, [codexRepo], [], paneContext),
-    ).toBe("codex");
+    ).toBe("codex-rpc");
   });
 
   test("resolveSessionPaneContextRepository prefers extra slot over primary chat context", () => {
@@ -301,7 +301,7 @@ describe("resolveSessionExecutionEngine", () => {
         [],
         paneContext,
       ),
-    ).toBe("codex");
+    ).toBe("codex-rpc");
   });
 
   test("spawn resolver honors primary pane runtime override", () => {
@@ -319,7 +319,7 @@ describe("resolveSessionExecutionEngine", () => {
         [],
         paneContext,
       ),
-    ).toBe("codex");
+    ).toBe("codex-rpc");
   });
 
   test("claude proxy bypass follows pane override", () => {
@@ -457,8 +457,8 @@ describe("buildSessionEmptyChatPrompt", () => {
   test("uses execution engine title in empty chat prompt", () => {
     expect(buildSessionEmptyChatPrompt("claude")).toBe("发送消息开始与 Claude Code 对话");
     expect(buildSessionEmptyChatPrompt("cursor")).toBe("发送消息开始与 Cursor 对话");
-    expect(buildSessionEmptyChatPrompt("codex")).toBe("发送消息开始与 Codex CLI 对话");
-    expect(buildSessionEmptyChatPrompt("codex-rpc")).toBe("发送消息开始与 Codex 对话");
+    expect(buildSessionEmptyChatPrompt("codex")).toBe("发送消息开始与 codex 对话");
+    expect(buildSessionEmptyChatPrompt("codex-rpc")).toBe("发送消息开始与 codex 对话");
     expect(buildSessionEmptyChatPrompt("gemini")).toBe("发送消息开始与 Gemini CLI 对话");
     expect(buildSessionEmptyChatPrompt("opencode")).toBe("发送消息开始与 OpenCode 对话");
     expect(buildSessionEmptyChatPrompt("qoder")).toBe("发送消息开始与 Qoder CLI 对话");

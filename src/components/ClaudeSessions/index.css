@@ -10826,3 +10826,19 @@ button.app-message-part-header:disabled:hover {
 .app-claude-messages .app-tool-output-markdown {
   font-size: var(--app-chat-font-size) !important;
 }
+
+/* Single-line input previews in compact transcript containers; full content stays expandable. */
+.app-claude-user-message-collapsible--single-line:not(.app-claude-user-message-collapsible--expanded) {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.app-claude-user-message-collapsible--single-line:not(.app-claude-user-message-collapsible--expanded) .app-claude-user-message-collapsible__body {
+  flex: 1;
+  min-width: 0;
+  max-height: 22px;
+}
+.app-claude-user-message-collapsible--single-line .app-claude-user-message-collapsible__toggle {
+  flex-shrink: 0;
+  line-height: 22px;
+}

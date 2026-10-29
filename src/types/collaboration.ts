@@ -800,6 +800,7 @@ export interface CollabAgentGroup {
     taskId?: string | null;
     taskError?: string | null;
     sessionId?: string | null;
+    executionSessionIds?: string[];
   }[];
 }
 

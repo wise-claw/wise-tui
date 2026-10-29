@@ -1,0 +1,27 @@
+import { execFileSync } from "node:child_process";
+import { strict as assert } from "node:assert";
+import { homedir } from "node:os";
+import { join } from "node:path";
+const cli = join(homedir(), ".wise/bin/wise");
+let pageId;
+const checks = [];
+const run = (...args) => {
+  const result = JSON.parse(execFileSync(cli, ["browse", ...args, ...(pageId && args[0] !== "tab" ? ["--tab", pageId] : [])], { encoding: "utf8" }));
+  assert.notEqual(result.passed, false, result.summary); return result.data;
+};
+const click = (selector) => run("click", `css=${selector}`);
+const wait = () => run("wait", "timeout", "500");
+const check = (name, expression) => { assert.equal(run("eval", expression), true, name); checks.push(name); };
+pageId = run("tab", "new", `${process.argv[2] || "http://localhost:16088"}/scripts/acceptance/repository-groups.html?compactUser=1&inline=${Date.now()}`).pageId;
+run("viewport", "1440", "1000"); wait();
+click('[data-group-member-id="instance-1"]'); wait();
+check("用户输入默认仅占一行", '(() => { const body=document.querySelector(".collab-group-execution .app-claude-user-message-collapsible__body"); return body.clientHeight <= 22 && body.scrollHeight > body.clientHeight; })()');
+check("多余内容显示更多入口", 'document.querySelector(".collab-group-execution .app-claude-user-message-collapsible__toggle").textContent.trim() === "更多"');
+run("screenshot", "--path", "/tmp/wise-member-input-one-line.png");
+run("wait", "timeout", "1500");
+click('.collab-group-execution .app-claude-user-message-collapsible__toggle'); wait();
+check("更多可展开完整输入", 'document.querySelector(".collab-group-execution .app-claude-user-message-collapsible__body").clientHeight > 22 && document.querySelector(".collab-group-execution .app-claude-user-message-collapsible__toggle").textContent.trim() === "收起"');
+click('.collab-group-execution .app-claude-user-message-collapsible__toggle'); wait();
+run("viewport", "820", "900"); wait();
+check("窄窗口收起后仍只显示一行", 'document.querySelector(".collab-group-execution .app-claude-user-message-collapsible__body").clientHeight <= 22 && document.querySelector(".collab-group-execution").scrollWidth <= document.querySelector(".collab-group-execution").clientWidth');
+console.log(JSON.stringify({ passed: true, checks, screenshot: "/tmp/wise-member-input-one-line.png" }, null, 2));

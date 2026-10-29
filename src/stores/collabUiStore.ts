@@ -36,7 +36,8 @@ export function useOpenCollabRequirementDetail(): CollabRequirementDetailState {
 
 /** 仓库 / 工作区设置入口：查看并管理某个仓库（或工作区）绑定的智能体。 */
 export interface CollabAgentScope {
-  projectId: string;
+  /** 独立仓库在实际绑定时再解析或创建所属项目。 */
+  projectId: string | null;
   repositoryId: number | null;
   title: string;
 }

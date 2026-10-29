@@ -227,7 +227,7 @@ describe("workspaceRepositoryTreeSelect", () => {
         repositoryId: 2,
         path: "/eco/eco-ai",
         name: "eco-ai",
-        executionEngine: "codex",
+        executionEngine: "codex-rpc",
       },
     ]);
   });

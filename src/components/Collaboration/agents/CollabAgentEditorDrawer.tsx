@@ -1,3 +1,4 @@
+import { canonicalExecutionEngineId, executionEngineSelectOptions } from "../../../constants/sessionExecutionEngine";
 import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
@@ -50,6 +51,7 @@ import { CollabAgentBindingsPanel } from "./CollabAgentBindingsPanel";
 import { CollabAgentEffectiveConfigPanel } from "./CollabAgentEffectiveConfigPanel";
 import { CollabAgentMemoryPanel } from "./CollabAgentMemoryPanel";
 import { CollabAgentRevisionsPanel } from "./CollabAgentRevisionsPanel";
+import { CollabAgentModelSelect } from "./CollabAgentModelSelect";
 import { CollabAgentSkillsPanel } from "./CollabAgentSkillsPanel";
 import "../collaboration.css";
 
@@ -116,7 +118,7 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
 
   useEffect(() => {
     if (!profile || dirty) return;
-    setDraft(profile.draft);
+    setDraft({ ...profile.draft, engineId: canonicalExecutionEngineId(profile.draft.engineId) });
     setMeta({
       name: profile.name,
       description: profile.description,
@@ -174,8 +176,8 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
 
   const checkItems = useMemo(() => parseCheckItems(profile?.lastCheck), [profile?.lastCheck]);
   const engineOptions = useMemo(
-    () => Object.keys(matrix).map((id) => ({ value: id, label: id })),
-    [matrix],
+    () => executionEngineSelectOptions([...Object.keys(matrix), draft?.engineId ?? "claude"]),
+    [matrix, draft?.engineId],
   );
   const projectOptions = projectSelectOptions(projects, repositories);
   const otherAgents = agents.filter((a) => a.id !== profile?.id).map((a) => ({ value: a.id, label: a.name }));
@@ -353,17 +355,19 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
                     </Form.Item>
                     <Form.Item label="执行环境">
                       <Select
+                        aria-label="执行环境"
                         style={{ width: 160 }}
                         value={draft.engineId}
                         options={engineOptions.length ? engineOptions : [{ value: "claude", label: "claude" }]}
-                        onChange={(v: string) => patchDraft({ engineId: v })}
+                        onChange={(v: string) => patchDraft({ engineId: v, model: null })}
                       />
                     </Form.Item>
                     <Form.Item label="模型（留空跟随默认）">
-                      <Input
-                        style={{ width: 200 }}
-                        value={draft.model ?? ""}
-                        onChange={(e) => patchDraft({ model: e.target.value.trim() ? e.target.value : null })}
+                      <CollabAgentModelSelect
+                        engine={draft.engineId}
+                        repositoryPath={repositories.find((r) => r.id === data?.bindings.find((b) => b.status === "active")?.repositoryId)?.path}
+                        value={draft.model}
+                        onChange={(model) => patchDraft({ model })}
                       />
                     </Form.Item>
                   </Space>

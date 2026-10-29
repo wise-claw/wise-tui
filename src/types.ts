@@ -848,6 +848,8 @@ export interface ClaudeSession {
    * 落盘到 tabs.json，重启后恢复。
    */
   isSide?: boolean;
+  /** Group-owned background runtime; rendered inside the member container. */
+  groupExecution?: { groupId: string; agentId: string };
   /**
    * Per-session ultracode override：null/undefined = 跟随全局 `claudeDefaultSettings.ultracodeEnabled`；
    * true/false = 显式覆盖本会话。优先级高于全局（per-session false beats global true）。

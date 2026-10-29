@@ -54,6 +54,7 @@ export interface ComposerPlainSurface {
 }
 
 interface SlashPopoverProps {
+  conversationMode?: boolean;
   surfaceRef: React.MutableRefObject<ComposerPlainSurface | null>;
   trigger: TriggerInfo;
   onDismiss: () => void;
@@ -104,7 +105,7 @@ const EMPTY_SLASH_OPTIONS = {
   skillSlashOptions: [] as SlashOption[],
 };
 
-function MentionKindEmployeeIcon() {
+function MentionKindEmployeeIcon({ label = "终端" }: { label?: string }) {
   return (
     <svg
       className="app-claude-slash-popover__kind-svg"
@@ -115,7 +116,7 @@ function MentionKindEmployeeIcon() {
       strokeLinecap="round"
       strokeLinejoin="round"
       role="img"
-      aria-label="终端"
+      aria-label={label}
     >
       <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
       <circle cx="12" cy="7" r="4" />
@@ -155,6 +156,7 @@ function MentionKindTeamIcon() {
 }
 
 export function SlashPopover({
+  conversationMode = false,
   surfaceRef,
   trigger,
   onDismiss,
@@ -350,7 +352,7 @@ export function SlashPopover({
     if (mode === "slash") {
       return slashFiltered.options;
     }
-    return getFilteredAtOptions(
+    const atOptions = getFilteredAtOptions(
       query,
       fileResults,
       employeeOptions,
@@ -364,7 +366,9 @@ export function SlashPopover({
       qoderAvailable,
       deepseekAvailable,
     );
+    return conversationMode ? atOptions.filter((option) => option.type === "agent" || option.type === "file") : atOptions;
   }, [
+    conversationMode,
     mode,
     query,
     slashFiltered,
@@ -419,7 +423,7 @@ export function SlashPopover({
         }
         ({ plain, cursor } = removeAtTriggerFromPlain(plain, cursor, query));
         if (option.type === "file" && option.path) {
-          ({ plain, cursor } = insertPlainAt(plain, cursor, `@${option.path}`));
+          ({ plain, cursor } = insertPlainAt(plain, cursor, `@${conversationMode && !/^(?:[\/\\]|\.\.?[\/\\]|~[\/\\]|[a-zA-Z]:[\/\\])/.test(option.path) ? "./" : ""}${option.path}`));
         } else if (option.type === "agent" && option.name) {
           ({ plain, cursor } = insertPlainAt(plain, cursor, `@${option.name}`));
         } else if (option.type === "team" && option.name) {
@@ -443,7 +447,7 @@ export function SlashPopover({
       onDismiss();
       onSelect(option);
     },
-    [mode, query, surfaceRef, onDismiss, onSelect],
+    [mode, query, surfaceRef, onDismiss, onSelect, conversationMode],
   );
 
   const handleSetAtMentionDefault = useCallback(
@@ -662,7 +666,7 @@ export function SlashPopover({
                 <div className="app-claude-slash-popover-group-title">执行环境</div>
               ) : null}
               {showEmployeeTitle ? (
-                <div className="app-claude-slash-popover-group-title">终端</div>
+                <div className="app-claude-slash-popover-group-title">{conversationMode ? "群成员" : "终端"}</div>
               ) : null}
               {showRepositoryTitle ? (
                 <div className="app-claude-slash-popover-group-title">仓库 · 选择后派发任务</div>
@@ -693,10 +697,11 @@ export function SlashPopover({
                 >
                   {renderOptionContent(
                     opt,
-                    isSlashOptionAtMentionDefault(opt, atMentionDefaultTarget),
+                    !conversationMode && isSlashOptionAtMentionDefault(opt, atMentionDefaultTarget),
+                    conversationMode,
                   )}
                 </div>
-                {atMentionDefaultTargetFromSlashOption(opt) && onAtMentionDefaultTargetChange ? (
+                {!conversationMode && atMentionDefaultTargetFromSlashOption(opt) && onAtMentionDefaultTargetChange ? (
                   <button
                     type="button"
                     className={`app-claude-slash-popover-item__default-btn${
@@ -732,7 +737,7 @@ export function SlashPopover({
   );
 }
 
-function renderOptionContent(opt: SlashOption, isAtMentionDefault = false) {
+function renderOptionContent(opt: SlashOption, isAtMentionDefault = false, conversationMode = false) {
   return (
     <>
       {opt.type !== "file" && (
@@ -887,8 +892,8 @@ function renderOptionContent(opt: SlashOption, isAtMentionDefault = false) {
           <span className="app-claude-slash-popover-item__default-badge">默认</span>
         ) : null}
         {opt.type === "agent" && (
-          <span className="app-claude-slash-popover__kind" title="终端">
-            <MentionKindEmployeeIcon />
+          <span className="app-claude-slash-popover__kind" title={conversationMode ? "群成员" : "终端"}>
+            <MentionKindEmployeeIcon label={conversationMode ? "群成员" : "终端"} />
           </span>
         )}
         {opt.type === "team" && (

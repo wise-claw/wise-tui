@@ -27,6 +27,7 @@ pub const CHANGED_EVENT: &str = "wise-collab-changed";
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 
 static PORT: Mutex<Option<u16>> = Mutex::new(None);
+static STARTUP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub fn collab_dir() -> Option<PathBuf> {
     crate::wise_dir().ok().map(|d| d.join("collab"))
@@ -73,35 +74,7 @@ pub fn remove_attempt_credentials(attempt_id: &str) {
 
 pub(super) fn cli_script(dir: &std::path::Path) -> String {
     let dir = dir.to_string_lossy().replace('\'', "'\\''");
-    format!(
-        r#"#!/bin/sh
-# wise-collab：Wise 多仓库协作工具通道（由 Wise 自动生成，请勿手改）
-# 用法：wise-collab --attempt <尝试ID> <命令> '<JSON>'   （JSON 为 - 时从标准输入读取）
-DIR='{dir}'
-ATTEMPT="${{WISE_COLLAB_ATTEMPT:-}}"
-if [ "$1" = "--attempt" ]; then ATTEMPT="$2"; shift 2; fi
-CMD="$1"
-[ $# -gt 0 ] && shift
-BODY="${{1-}}"
-[ -n "$BODY" ] || BODY='{{}}'
-if [ "$BODY" = "-" ]; then BODY="$(cat)"; fi
-if [ -z "$CMD" ] || [ -z "$ATTEMPT" ]; then
-  echo '{{"ok":false,"error":{{"code":"INVALID_PAYLOAD","message":"用法：wise-collab --attempt <尝试ID> <命令> <JSON>"}}}}'
-  exit 2
-fi
-PORT=$(sed -n 's/.*"port":[ ]*\([0-9]*\).*/\1/p' "$DIR/bridge.json" 2>/dev/null)
-SECRET=$(sed -n 's/.*"secret":[ ]*"\([^"]*\)".*/\1/p' "$DIR/attempts/$ATTEMPT.json" 2>/dev/null)
-if [ -z "$PORT" ] || [ -z "$SECRET" ]; then
-  echo '{{"ok":false,"error":{{"code":"STALE_ATTEMPT","message":"协作服务未运行或本尝试已结束"}}}}'
-  exit 3
-fi
-exec curl --fail-with-body --connect-timeout 5 --max-time 60 -sS -X POST "http://127.0.0.1:$PORT/v1/collab/$CMD" \
-  -H "Content-Type: application/json" \
-  -H "X-Wise-Attempt: $ATTEMPT" \
-  -H "X-Wise-Secret: $SECRET" \
-  --data-binary "$BODY"
-"#
-    )
+    include_str!("collab_cli.sh").replace("@HELP@", &super::management::help().to_string()).replace("@DIR@", &dir)
 }
 
 pub fn install_cli() -> Result<PathBuf, String> {
@@ -287,6 +260,7 @@ pub fn agent_command(
 #[derive(Clone)]
 struct Inner {
     app: AppHandle,
+    management_secret: String,
 }
 
 pub(super) fn reply(result: CResult<Value>) -> Response {
@@ -375,21 +349,106 @@ async fn handle(AxumState(inner): AxumState<Inner>, AxumPath(cmd): AxumPath<Stri
     reply(run_agent_command(inner.app, attempt, secret, cmd, body).await)
 }
 
+/// Management credentials are distinct from per-attempt credentials.
+pub(super) fn authorize_management(expected: &str, headers: &HeaderMap) -> CResult<()> {
+    let supplied = headers.get("x-wise-management-secret").and_then(|v|v.to_str().ok()).unwrap_or("");
+    if expected.is_empty() || supplied != expected {
+        return Err(CollabError::new(codes::FORBIDDEN,"缺少有效的本机管理身份"));
+    }
+    Ok(())
+}
+
+async fn run_management(app: AppHandle, cmd: String, body: Value) -> CResult<Value> {
+    use super::management::{parse, required, storage};
+    use crate::skills::commands as skills;
+    let out = match cmd.as_str() {
+        "capabilities.probe" => serde_json::to_value(super::commands::collab_probe_engine(app.clone()).await?)?,
+        "catalog.skills.list" => {
+            let roots=skills::skills_detect_external_paths(app.clone()).await.map_err(storage)?;
+            let mut all=Vec::new(); let mut seen=std::collections::HashSet::new();
+            for root in roots.iter().filter(|root|root.exists) {
+                let rows=skills::skills_scan_path(skills::PathArg{path:root.path.clone()}).await.map_err(storage)?;
+                for row in rows { if row.has_skill_md && seen.insert(row.location.clone()) { all.push(row); } }
+            }
+            json!({"roots":roots,"skills":all})
+        }
+        "project.create" | "project.attach" => {
+            let a=app.clone();
+            blocking(move || {
+                let db=a.state::<crate::wise_db::WiseDb>();
+                let row=if cmd=="project.create" {
+                    crate::app_state_commands::create_project(db,required(&body,"name")?.into(),None,None,body["rootPath"].as_str().map(str::to_owned)).map_err(storage)?
+                } else {
+                    crate::app_state_commands::add_repository_to_project(db,required(&body,"projectId")?.into(),body["repositoryId"].as_i64().ok_or_else(|| CollabError::invalid("缺少 repositoryId"))?).map_err(storage)?
+                };
+                Ok(serde_json::to_value(row)?)
+            }).await?
+        }
+        "catalog.skills.scan" => serde_json::to_value(skills::skills_scan_path(parse(&body)?).await.map_err(storage)?)?,
+        "catalog.skills.import" => serde_json::to_value(skills::skills_import_copy(parse(&body)?).await.map_err(storage)?)?,
+        "catalog.skills.delete" => { skills::skills_delete_imported(parse(&body)?).await.map_err(storage)?; json!({"deleted":true}) }
+        "catalog.skills.read" | "catalog.skills.link" | "catalog.skills.export" => {
+            let a = app.clone();
+            blocking(move || Ok(match cmd.as_str() {
+                "catalog.skills.read" => serde_json::to_value(skills::skills_read_instruction(a,parse(&body)?).map_err(storage)?)?,
+                "catalog.skills.link" => serde_json::to_value(skills::skills_import_symlink(parse(&body)?).map_err(storage)?)?,
+                _ => { skills::skills_export_symlink(parse(&body)?).map_err(storage)?; json!({"exported":true}) }
+            })).await?
+        }
+        "catalog.mcp.test" => {
+            let a = app.clone();
+            let server = blocking(move || {
+                let db = a.state::<crate::wise_db::WiseDb>();
+                let conn = db.conn();
+                crate::mcp::storage::get_by_id(&conn,required(&body,"serverId")?).map_err(storage)?
+                    .ok_or_else(|| CollabError::new(codes::NOT_FOUND,"MCP 服务不存在"))
+            }).await?;
+            serde_json::to_value(crate::mcp::transport::test_transport(&server).await)?
+        }
+        _ => {
+            let a = app.clone();
+            blocking(move || {
+                let repos = super::commands::repos_of(&a);
+                let db = a.state::<crate::wise_db::WiseDb>();
+                let conn = db.conn();
+                super::management::command(&conn,&repos,&cmd,&body)
+            }).await?
+        }
+    };
+    notify(&app,None);
+    Ok(out)
+}
+
+async fn handle_management(AxumState(inner): AxumState<Inner>, AxumPath(cmd): AxumPath<String>, headers: HeaderMap, body: Result<Json<Value>,axum::extract::rejection::JsonRejection>) -> Response {
+    if let Err(error) = authorize_management(&inner.management_secret,&headers) { return reply(Err(error)); }
+    let body=match body { Ok(Json(value))=>value, Err(error)=>return reply(Err(CollabError::invalid(format!("JSON 参数无效：{error}")))) };
+    reply(run_management(inner.app,cmd,body).await)
+}
+
 async fn health() -> Json<Value> {
     Json(json!({ "ok": true, "service": "wise-collab" }))
 }
 
 pub async fn ensure_started(app: AppHandle) -> Result<u16, String> {
+    let _startup = STARTUP.lock().await;
     if let Some(p) = port() {
         return Ok(p);
     }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| format!("协作桥监听失败：{e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let dir = collab_dir().ok_or("无法定位协作目录")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    restrict(&dir,0o700);
+    let management_secret = uuid::Uuid::new_v4().to_string();
+    let credentials = dir.join("management.json");
+    crate::wise_paths::write_file_atomic(&credentials,&json!({"secret":management_secret}).to_string())?;
+    restrict(&credentials,0o600);
     let router = Router::new()
         .route("/health", get(health))
         .route("/v1/collab/{cmd}", post(handle))
+        .route("/v1/manage/{cmd}", post(handle_management))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .with_state(Inner { app: app.clone() });
+        .with_state(Inner { app: app.clone(), management_secret });
     tauri::async_runtime::spawn(async move {
         if let Err(e) = axum::serve(listener, router).await {
             eprintln!("[collab_bridge] server error: {e}");

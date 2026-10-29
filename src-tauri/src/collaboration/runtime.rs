@@ -59,10 +59,23 @@ impl Default for EngineCapability {
 
 pub type CapabilityMatrix = BTreeMap<String, EngineCapability>;
 
-/// Baseline before probing: nothing about isolation is claimed.
+pub const CODEX_RPC_ISOLATION_EVIDENCE: &str = "wise-codex-rpc-isolated-profile-v1";
+
+fn codex_rpc_capability() -> EngineCapability {
+    EngineCapability {
+        engine_id:"codex-rpc".into(), independent_instructions:VERIFIED.into(), memory_isolation:VERIFIED.into(),
+        mcp_restriction:VERIFIED.into(), skill_mount:VERIFIED.into(), tool_allowlist:VERIFIED.into(),
+        native_repo_rules:VERIFIED.into(), resume:VERIFIED.into(),
+        evidence:vec![CODEX_RPC_ISOLATION_EVIDENCE.into(),
+            "原生 developerInstructions；独立 CODEX_HOME；关闭 memories.use_memories/generate_memories；MCP 显式清单与工具过滤；原生 App Server 回归验证".into()],
+        ..Default::default()
+    }
+}
+
+/// Other adapters remain unverified until their native probe supplies evidence.
 pub fn default_matrix() -> CapabilityMatrix {
     let mut m = CapabilityMatrix::new();
-    for engine in ["claude", "codex", "codex-rpc", "cursor", "opencode", "qoder", "deepseek", "gemini"] {
+    for engine in ["claude", "codex-rpc", "cursor", "opencode", "qoder", "deepseek", "gemini"] {
         let mut cap = EngineCapability {
             engine_id: engine.into(),
             ..Default::default()
@@ -73,6 +86,7 @@ pub fn default_matrix() -> CapabilityMatrix {
             cap.skill_mount = UNSUPPORTED.into();
             cap.evidence.push("该引擎适配器未提供独立指令/MCP/记忆隔离通道，首期标记为不支持".into());
         }
+        if engine=="codex-rpc" { cap=codex_rpc_capability(); }
         m.insert(engine.into(), cap);
     }
     m
@@ -90,6 +104,8 @@ pub fn load_matrix(conn: &Connection) -> CResult<CapabilityMatrix> {
     if let Some(raw) = raw {
         if let Ok(stored) = serde_json::from_str::<CapabilityMatrix>(&raw) {
             for (k, v) in stored {
+                if k == "codex" { continue; } // CLI probe evidence is not RPC evidence.
+                if k=="codex-rpc" && !v.evidence.iter().any(|e|e==CODEX_RPC_ISOLATION_EVIDENCE) { continue; }
                 base.insert(k, v);
             }
         }
@@ -343,7 +359,8 @@ pub fn resolve(conn: &Connection, input: &ResolveInput<'_>, matrix: &CapabilityM
     } else {
         None
     };
-    let config = &locked.config;
+    let normalized_config = locked.config.clone().normalized();
+    let config = &normalized_config;
 
     let binding = match input.repository_id {
         Some(repo) => {
@@ -459,9 +476,9 @@ pub fn resolve(conn: &Connection, input: &ResolveInput<'_>, matrix: &CapabilityM
         }
     }
 
-    // The group launch bridge currently supplies explicit MCP bundles only to the Claude adapter.
+    // Only adapters with explicit native MCP bundle transport may accept selected MCPs.
     // best_effort may relax isolation, but must not silently discard a capability the user selected.
-    if input.group_id.is_some() && config.engine_id != "claude" && mcps.iter().any(|m|m.status=="active") {
+    if input.group_id.is_some() && !matches!(config.engine_id.as_str(),"claude"|"codex-rpc"|"codex") && mcps.iter().any(|m|m.status=="active") {
         let reason=format!("当前群组适配器不能向引擎 {} 挂载所选 MCP；请切换到 Claude Code，或移除这些 MCP 后运行",config.engine_id);
         blocked.push(reason.clone());
         for m in mcps.iter_mut().filter(|m|m.status=="active") {m.status="blocked".into();m.reason=Some(reason.clone());}
@@ -672,7 +689,7 @@ pub fn spawn_config(conn: &Connection, manifest: &EffectiveConfigManifest, read_
     }
     let caps = &manifest.capabilities;
     Ok(SpawnConfig {
-        engine_id: manifest.engine_id.clone(),
+        engine_id: if manifest.engine_id == "codex" { "codex-rpc".into() } else { manifest.engine_id.clone() },
         model: manifest.model.clone(),
         append_system_prompt: prompt.trim().to_string(),
         mcp_server_keys: active_mcps.iter().filter(|m| m.source_path.is_none()).map(|m| m.server_id.clone()).collect(),

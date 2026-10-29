@@ -93,3 +93,24 @@ test("a fast turn completed between watch ticks settles successfully instead of 
   expect(finish.mock.calls[0]![0]).toMatchObject({ attemptId: "fast-turn", outcome: "completed" });
   expect(execute).toHaveBeenCalledTimes(1);
 });
+
+test("group turns launch with the original message and finish with the original assistant reply", async () => {
+  const claimed = task("original-group-turn");
+  Object.assign(claimed.task, { spec: { groupId: "group-original" }, executorAgentId: "member-original" });
+  claimed.spawn.engineId = "codex";
+  claimed.prompt = "  你好\n\n请保留原文  ";
+  queued = [claimed];
+  const reply = "  你好！\n\n```text\n完整回答\n```\n  ";
+  execute.mockImplementationOnce(() => {
+    migrateCollabSessionBindings("hook-group-tmp", "hook-group-native");
+    sessions = [{ id: "hook-group-native", claudeSessionId: "hook-group-native", status: "idle",
+      messages: [{ role: "user", content: claimed.prompt }, { role: "assistant", content: reply }],
+      turnTiming: { startedAt: Date.now(), completedAt: Date.now() } }];
+    return true;
+  });
+  await act(async () => { renderer = create(createElement(Harness, { ready: true })); await tick(); });
+  expect(createSession.mock.calls[0]?.[2]).toMatchObject({ skipActivate: true, isSide: true, groupExecution: { groupId: "group-original", agentId: "member-original" } });
+  expect(execute.mock.calls[0]?.[1]).toBe(claimed.prompt);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2150)); });
+  expect(finish.mock.calls[0]?.[0]).toMatchObject({ attemptId: "original-group-turn", reply, outcome: "completed" });
+});

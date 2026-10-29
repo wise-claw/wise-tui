@@ -1,3 +1,4 @@
+import { groupExecutionOwner } from "../stores/groupExecutionSessionsStore";
 import type { ClaudeSession, ProjectItem, Repository } from "../types";
 import { resolveProjectMainSessionAnchor } from "./projectSessionAnchor";
 import {
@@ -29,13 +30,14 @@ export function filterSessionsForWorkspace(
   input: FilterSessionsForWorkspaceInput,
 ): ClaudeSession[] {
   const {
-    sessions,
+    sessions: allSessions,
     project,
     repositories,
     activeWorkspaceFocus = "repository",
     activeRepositoryId = null,
   } = input;
 
+  const sessions = allSessions.filter((session) => !groupExecutionOwner(session));
   if (!project) {
     return sessions.filter((session) => !session.isSide);
   }

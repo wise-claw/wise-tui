@@ -1,3 +1,5 @@
+import { RepositoryGroupList, useRepositoryGroups } from "./RepositoryGroupList";
+import { closeRepositoryGroup } from "../../stores/collabGroupNavigationStore";
 import { useWorkspaceRepositoryNumbers } from "../../hooks/useWorkspaceRepositoryNumbers";
 import type { MutableRefObject, ReactNode } from "react";
 import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -234,6 +236,7 @@ function ProjectRepositoryListInner({
     },
   );
 
+  const repositoryGroups = useRepositoryGroups();
   const runCommandRowPinnedMap = useRepositoryRunCommandRowPinnedMap();
   const { message } = AntdApp.useApp();
   const [workspaceDropHint, setWorkspaceDropHint] = useState<RepositoryReorderUi["dropHint"]>(null);
@@ -385,7 +388,7 @@ function ProjectRepositoryListInner({
               repository={repository}
               isActiveRepository={repository.id === activeRepositoryId}
               joinableProjects={EMPTY_JOINABLE_PROJECTS}
-              onRepositorySelect={onRepositorySelect}
+              onRepositorySelect={(id) => { closeRepositoryGroup(); onRepositorySelect(id); }}
               onOpenInFinder={onOpenInFinder}
               onOpenInTerminal={onOpenInTerminal}
               onOpenRepositoryInBrowser={onOpenRepositoryInBrowser}
@@ -398,8 +401,8 @@ function ProjectRepositoryListInner({
               onConfigureSddMode={onConfigureRepositorySddMode}
               onConfigureRepositoryIconBadge={onConfigureRepositoryIconBadge}
               showRepositoryIconBadgesInWorkspaceList={showRepositoryIconBadgesInWorkspaceList}
-              onNewPaneSession={onNewPaneSessionForRepository}
-              onOpenSplitSession={onOpenSplitSessionForRepository}
+              onNewPaneSession={onNewPaneSessionForRepository ? (repo) => { closeRepositoryGroup(); onNewPaneSessionForRepository(repo); } : undefined}
+              onOpenSplitSession={onOpenSplitSessionForRepository ? (repo) => { closeRepositoryGroup(); onOpenSplitSessionForRepository(repo); } : undefined}
               onPromoteToNewProject={undefined}
               onJoinExistingProject={undefined}
               onRemove={onRemoveFloatingRepository}
@@ -427,6 +430,7 @@ function ProjectRepositoryListInner({
               }
               repositoryReorder={reorderUi}
             >
+              {expanded ? <RepositoryGroupList onChanged={repositoryGroups.retry} activeSessionId={activeSessionId} groups={repositoryGroups.groups} repositoryId={repository.id} onActivate={() => onRepositorySelect(repository.id)} /> : null}
               {expanded ? (
                 <RepositoryWorkspaceSessionTree
                   repositoryPath={repository.path}
@@ -437,7 +441,7 @@ function ProjectRepositoryListInner({
                   employeeMonitorItems={employeeMonitorItems}
                   sessionConversationTaskItems={sessionConversationTaskItems}
                   teamMonitorItems={teamMonitorItems}
-                  onSelectSession={onSelectSession}
+                  onSelectSession={(id) => { closeRepositoryGroup(); onSelectSession?.(id); }}
                   onRestoreHistorySessionAsMain={onRestoreHistorySessionAsMain}
                   onArchiveSession={onArchiveSession}
                   onHistoryDrawerSessionIdChange={onHistoryDrawerSessionIdChange}
@@ -454,6 +458,7 @@ function ProjectRepositoryListInner({
             </FloatingRepositoryRow>
           );
         })}
+        {repositoryGroups.error && <div className="repository-group-error" role="alert">群组加载失败：{repositoryGroups.error}<button type="button" onClick={repositoryGroups.retry}>重试</button></div>}
         {visibleRepositories.length === 0 && (
           <div
             className="app-repository-item app-repository-item--add"

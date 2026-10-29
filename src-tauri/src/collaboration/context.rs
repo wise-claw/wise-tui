@@ -299,6 +299,9 @@ fn pretty(v: &Value) -> String {
 
 pub fn build_prompt(pkg: &Value) -> String {
     let task = &pkg["task"];
+    if task["spec"]["groupId"].is_string() {
+        return task["spec"]["goal"].as_str().unwrap_or("").to_string();
+    }
     let req = &pkg["requirement"];
     let kind = task["kind"].as_str().unwrap_or("implement");
     let attempt_id = pkg["attempt"]["id"].as_str().unwrap_or("");
@@ -407,4 +410,17 @@ Wise 以交付校验、受控验证和结构化结果判断任务状态，不依
         ),
     );
     out
+}
+
+/// 群聊的运行规则与共享历史属于上下文，不能替换用户消息。
+pub fn build_group_instructions(pkg: &Value) -> String {
+    let cli = format!("{} --attempt {}", pkg["cli"].as_str().unwrap_or("wise-collab"), pkg["attempt"]["id"].as_str().unwrap_or(""));
+    format!(
+        "# 群聊运行上下文\n你是群中的独立智能体。当前用户消息按原文发送，请直接回应消息内容，像正常对话一样回答。不要把消息改写成任务摘要，不要机械复述‘收到群消息’、outputs 或连通性检查。\n\
+         你的最终回答原文会自动显示到群里；result.summary 仅用于内部任务状态，不能替代回答。完成前使用 `{cli} result '{{\"status\":\"succeeded\",\"summary\":\"内部状态\"}}'` 提交状态（失败 failed，等待外部条件 blocked），随后正常输出完整回答。\n\
+         需要其他成员处理时使用 `{cli} group-send '{{\"requestId\":\"唯一ID\",\"content\":\"消息原文\",\"mentions\":[\"agentId\"],\"mode\":\"discuss\"}}'`；不要无意义互相唤醒。执行写协作前先结束本轮释放写租约，不能占着写租约等待。\n\
+         `{cli} group-context` / `group-messages` 可刷新群员和共享消息；`{cli} context` 可查看完整授权、资源与任务状态；协作工具、检查点、受控验证、资源与记忆能力继续可用。\n\
+         仅在群共享工作范围内按授权执行，跨仓库问题通过协作工具沟通。\n本轮模式：{}。discuss 只分析沟通，不修改文件、不启动服务。没有声明交付包时不要求发布交付包。\n\n共享工作范围、成员与消息：\n{}",
+        pkg["task"]["spec"]["groupMode"].as_str().unwrap_or("execute"), pretty(&pkg["group"]),
+    )
 }

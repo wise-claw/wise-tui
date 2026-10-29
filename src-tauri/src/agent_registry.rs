@@ -444,12 +444,7 @@ async fn probe_builtin(
     }
     if command == "dsh" {
         return match probe.fallback_binary("dsh").await {
-            Ok(path) => ProbeResult {
-                ok: true,
-                error: None,
-                resolved_path: Some(path),
-                version: None,
-            },
+            Ok(path) => probe.probe(&path, env).await,
             Err(fallback_error) => ProbeResult {
                 ok: false,
                 error: Some(format!(
@@ -505,25 +500,25 @@ async fn probe_builtin(
 }
 
 async fn probe_codex_builtin(probe: &dyn Probe, env: &HashMap<String, String>) -> ProbeResult {
+    // Match session startup's resolver: a different PATH copy may have another version.
+    let selected = probe.fallback_binary("codex").await;
+    if let Ok(path) = &selected {
+        let result = probe.probe(path, env).await;
+        if result.ok {
+            return result;
+        }
+    }
     let first = probe.probe("codex", env).await;
     if first.ok {
         return first;
     }
-
-    match probe.fallback_binary("codex").await {
-        Ok(path) => ProbeResult {
-            ok: true,
-            error: None,
-            resolved_path: Some(path),
-            version: None,
-        },
+    match selected {
+        Ok(_) => first,
         Err(fallback_error) => ProbeResult {
             ok: false,
             error: Some(format!(
                 "{}; {}",
-                first
-                    .error
-                    .unwrap_or_else(|| "binary not found on PATH".to_string()),
+                first.error.unwrap_or_else(|| "binary not found on PATH".to_string()),
                 fallback_error
             )),
             resolved_path: first.resolved_path,
@@ -591,12 +586,12 @@ async fn resolve_command(command: &str, env: &HashMap<String, String>) -> ProbeR
 
     if looks_like_path(trimmed) {
         let path = Path::new(trimmed);
-        if path.is_file() {
+        if is_runnable_binary(path) {
             return ProbeResult {
                 ok: true,
                 error: None,
                 resolved_path: Some(path.to_string_lossy().to_string()),
-                version: probe_binary_version(Path::new(trimmed)).await,
+                version: probe_binary_version(Path::new(trimmed), env).await,
             };
         }
         return ProbeResult {
@@ -627,7 +622,7 @@ async fn resolve_command(command: &str, env: &HashMap<String, String>) -> ProbeR
             match path {
                 Some(path) => {
                     if is_runnable_binary(Path::new(&path)) {
-                        let version = probe_binary_version(Path::new(&path)).await;
+                        let version = probe_binary_version(Path::new(&path), env).await;
                         ProbeResult {
                             ok: true,
                             error: None,
@@ -688,13 +683,16 @@ async fn resolve_command(command: &str, env: &HashMap<String, String>) -> ProbeR
     }
 }
 
-/// 探测成功后跑 `<binary> --version` 取首行作为版本号;失败/超时(1.5s)回 None。
+/// 探测成功后跑 `<binary> --version` 取首行作为版本号;失败/超时(5s)回 None。
 /// 注意:对路径形式的 binary 直接执行;对命令名形式通过 `which/where` 解析过的绝对路径执行。
-async fn probe_binary_version(bin: &Path) -> Option<String> {
+async fn probe_binary_version(bin: &Path, env: &HashMap<String, String>) -> Option<String> {
     let mut cmd = tokio::process::Command::new(bin);
     cmd.kill_on_drop(true);
     cmd.arg("--version");
-    match tokio::time::timeout(Duration::from_millis(1500), cmd.output()).await {
+    cmd.envs(env);
+    // npm launchers use /usr/bin/env node; GUI PATH may not contain Node.
+    cmd.env("PATH", merge_path_env(env));
+    match tokio::time::timeout(Duration::from_secs(5), cmd.output()).await {
         Ok(Ok(out)) if out.status.success() => String::from_utf8_lossy(&out.stdout)
             .lines()
             .next()
@@ -1164,7 +1162,19 @@ async fn run_agent_registry_npm_global_install(
     }
 
     let probe = OsProbe;
-    registry.refresh_all(true, &db.0, &probe).await
+    let agents = registry.refresh_all(true, &db.0, &probe).await?;
+    verify_builtin_install(&agents, &normalized_kind)?;
+    Ok(agents)
+}
+
+fn verify_builtin_install(agents: &[DetectedAgent], kind: &str) -> Result<(), String> {
+    let available = agents.iter().any(|agent| agent.id() == kind && agent.is_available());
+    if !available || installed_version_from_snapshot(agents, kind).is_none() {
+        return Err(format!(
+            "npm 已完成，但 {kind} 的运行校验失败：未检测到可运行的 CLI 版本。请检查 Node.js、安装目录权限及 PATH，修复后点击刷新检测。"
+        ));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1474,7 +1484,8 @@ async fn check_latest_inner(
             if let Some((checked_at, cached)) = guard.get(kind).cloned() {
                 if now - checked_at < LATEST_TTL_SECS {
                     let mut info = cached;
-                    info.installed = installed.or(info.installed);
+                    info.installed = installed;
+                    info.upgradable = matches!((&info.installed, &info.latest), (Some(i), Some(l)) if i != l);
                     info.checked_at = now;
                     return info;
                 }
@@ -1844,9 +1855,10 @@ mod tests {
     async fn builtin_path_fallback_is_preserved_when_path_probe_fails() {
         struct FallbackProbe;
         impl Probe for FallbackProbe {
-            fn probe<'a>(&'a self, _: &'a str, _: &'a HashMap<String, String>) -> ProbeFuture<'a> {
-                Box::pin(async { ProbeResult {
-                    ok: false, error: Some("missing from PATH".into()), resolved_path: None, version: None,
+            fn probe<'a>(&'a self, command: &'a str, _: &'a HashMap<String, String>) -> ProbeFuture<'a> {
+                Box::pin(async move { ProbeResult {
+                    ok: command.starts_with("/fallback/"), error: Some("missing from PATH".into()),
+                    resolved_path: Some(command.to_string()), version: Some("codex-cli 0.159.3".into()),
                 } })
             }
             fn fallback_binary<'a>(&'a self, command: &'a str) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
@@ -1857,10 +1869,85 @@ mod tests {
             let result = probe_builtin(command, &FallbackProbe, &HashMap::new()).await;
             assert!(result.ok);
             assert_eq!(result.resolved_path, Some(format!("/fallback/{command}")));
+            if command == "codex" {
+                assert_eq!(result.version.as_deref(), Some("codex-cli 0.159.3"));
+            }
         }
         let cursor = crate::cursor_agent::probe_cursor_registry(&test_db(), &FallbackProbe).await;
         assert!(cursor.ok);
         assert_eq!(cursor.resolved_path.as_deref(), Some("/fallback/agent"));
+    }
+
+    #[tokio::test]
+    async fn codex_detection_matches_session_binary_when_path_has_another_copy() {
+        struct MultipleInstalls;
+        impl Probe for MultipleInstalls {
+            fn probe<'a>(&'a self, command: &'a str, _: &'a HashMap<String, String>) -> ProbeFuture<'a> {
+                Box::pin(async move { ProbeResult {
+                    ok: true, error: None, resolved_path: Some(command.into()),
+                    version: Some(if command == "codex" { "path-version" } else { "session-version" }.into()),
+                } })
+            }
+            fn fallback_binary<'a>(&'a self, _: &'a str) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+                Box::pin(async { Ok("/selected/codex".into()) })
+            }
+        }
+        let result = probe_builtin("codex", &MultipleInstalls, &HashMap::new()).await;
+        assert_eq!(result.resolved_path.as_deref(), Some("/selected/codex"));
+        assert_eq!(result.version.as_deref(), Some("session-version"));
+    }
+
+    #[tokio::test]
+    async fn cached_latest_uses_current_detection_even_after_removal() {
+        let kind = "test-cache-refresh";
+        let now = chrono::Utc::now().timestamp();
+        latest_cache().write().unwrap().insert(kind.into(), (now, LatestVersionInfo {
+            kind: kind.into(), installed: Some("1.0.0".into()), latest: Some("2.0.0".into()),
+            upgradable: true, manual: false, checked_at: now,
+        }));
+        let updated = check_latest_inner(kind, Some("2.0.0".into()), false).await;
+        assert!(!updated.upgradable);
+        let removed = check_latest_inner(kind, None, false).await;
+        assert!(removed.installed.is_none());
+        assert!(!removed.upgradable);
+        latest_cache().write().unwrap().remove(kind);
+    }
+
+    #[test]
+    fn npm_success_requires_a_detected_runnable_version() {
+        let mut agent = sample_synthetic("codex", "Codex", "codex");
+        agent.available = true;
+        let snapshot = vec![DetectedAgent::Codex(agent.clone())];
+        assert!(verify_builtin_install(&snapshot, "codex").unwrap_err().contains("运行校验失败"));
+        agent.installed_version = Some("codex-cli 0.159.3".into());
+        assert!(verify_builtin_install(&[DetectedAgent::Codex(agent.clone())], "codex").is_ok());
+        agent.available = false;
+        assert!(verify_builtin_install(&[DetectedAgent::Codex(agent)], "codex").is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a locally installed Codex CLI"]
+    async fn local_codex_detection_reports_real_version() {
+        let result = probe_builtin("codex", &OsProbe, &HashMap::new()).await;
+        eprintln!("Codex probe: {result:?}");
+        assert_eq!(result.resolved_path, Some(crate::codex_binary::find_codex_binary().unwrap()));
+        assert!(result.ok);
+        assert!(result.version.as_deref().is_some_and(|version| version.contains("codex")));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn version_probe_passes_dependency_path_to_npm_launchers() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let dependency = dir.path().join("wise-test-node");
+        std::fs::write(&dependency, "#!/bin/sh\necho codex-cli 0.159.3\n").unwrap();
+        std::fs::set_permissions(&dependency, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let launcher = dir.path().join("codex");
+        std::fs::write(&launcher, "#!/usr/bin/env wise-test-node\n").unwrap();
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let env = HashMap::from([("PATH".into(), dir.path().to_string_lossy().to_string())]);
+        assert_eq!(probe_binary_version(&launcher, &env).await.as_deref(), Some("codex-cli 0.159.3"));
     }
 
     #[tokio::test]

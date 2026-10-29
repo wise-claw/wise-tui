@@ -17,6 +17,7 @@ pub mod events;
 pub mod groups;
 pub mod legacy;
 pub mod memory;
+pub mod management;
 pub mod mcp;
 pub mod model;
 pub mod plans;

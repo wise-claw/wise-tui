@@ -32,17 +32,19 @@ export function RuntimeEnvironmentVersion({ engine, active }: { engine: SessionE
         <span className="app-runtime-version__detail" title={error ?? info?.installed}>
           {updating ? "正在后台更新…" : checking ? "正在检查版本…" : error ? "检查或更新失败，请重试"
             : info?.manual ? `${info.installed ?? "版本未知"} · 需手动更新`
-              : !info?.latest ? "暂时无法获取最新版本"
-                : !info.installed ? "未探测到本机版本"
+              : !info?.installed ? "未探测到本机版本"
+                : !info.latest ? `${info.installed} · 暂时无法获取最新版本`
                   : canUpdate ? `${info.installed} → ${info.latest}` : `${info.installed} · 已是最新`}
         </span>
       </div>
-      {canUpdate || updating ? (
-        <Button size="small" type="primary" ghost loading={updating} disabled={checking}
-          onClick={update}>自动更新</Button>
-      ) : error || (info && !info.manual && !info.latest) ? (
-        <Button size="small" type="text" disabled={checking} onClick={() => void checkRuntimeVersion(engine).catch(() => {})}>重试</Button>
-      ) : null}
+      <div className="app-runtime-version__actions">
+        <Button size="small" type="text" loading={checking} disabled={updating}
+          onClick={() => void checkRuntimeVersion(engine, true).catch(() => {})}>刷新检测</Button>
+        {canUpdate || updating ? (
+          <Button size="small" type="primary" ghost loading={updating} disabled={checking}
+            onClick={update}>自动更新</Button>
+        ) : null}
+      </div>
     </div>
   );
 }

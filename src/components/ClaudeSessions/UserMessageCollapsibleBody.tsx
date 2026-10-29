@@ -1,4 +1,7 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+
+/** Containers can request a compact user-input preview without changing ordinary chats. */
+export const UserMessagePreviewLinesContext = createContext<1 | 2>(2);
 
 interface Props {
   children: ReactNode;
@@ -8,6 +11,7 @@ interface Props {
 
 /** 主会话用户消息：默认限制高度，过长时提供展开/收起。 */
 export function UserMessageCollapsibleBody({ children, collapsible = true }: Props) {
+  const previewLines = useContext(UserMessagePreviewLinesContext);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [overflows, setOverflows] = useState(false);
@@ -44,7 +48,7 @@ export function UserMessageCollapsibleBody({ children, collapsible = true }: Pro
 
   return (
     <div
-      className={`app-claude-user-message-collapsible${
+      className={`app-claude-user-message-collapsible${previewLines === 1 ? " app-claude-user-message-collapsible--single-line" : ""}${
         effectiveExpanded ? " app-claude-user-message-collapsible--expanded" : ""
       }${collapsible && overflows && !expanded ? " app-claude-user-message-collapsible--truncated" : ""}`}
     >
@@ -55,15 +59,17 @@ export function UserMessageCollapsibleBody({ children, collapsible = true }: Pro
         <button
           type="button"
           className="app-claude-user-message-collapsible__toggle"
+          aria-expanded={false}
           onClick={() => setExpanded(true)}
         >
-          展开全文
+          {previewLines === 1 ? "更多" : "展开全文"}
         </button>
       ) : null}
       {collapsible && expanded ? (
         <button
           type="button"
           className="app-claude-user-message-collapsible__toggle"
+          aria-expanded={true}
           onClick={() => setExpanded(false)}
         >
           收起

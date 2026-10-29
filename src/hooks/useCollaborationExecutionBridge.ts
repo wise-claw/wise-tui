@@ -10,6 +10,7 @@ import {
   collabManifestEngineId,
   collabSpawnNeedsMcpMaterialize,
   collabSpawnToCliExtras,
+  collabOriginalReply,
   confirmCollabLaunch,
   decideCollabSessionOutcome,
   finishCollabAttempt,
@@ -69,6 +70,8 @@ interface Params {
       repositoryName: string,
       opts?: {
         skipActivate?: boolean;
+        isSide?: boolean;
+        groupExecution?: { groupId: string; agentId: string };
         connectionKind?: "oneshot" | "streaming";
         initialModel?: string;
         initialExecutionEngine?: SessionExecutionEngine;
@@ -138,6 +141,7 @@ export function useCollaborationExecutionBridge({
           attemptId: t.attemptId,
           fencingToken: t.fencingToken,
           outcome,
+          reply: collabOriginalReply(getClaudeSessionsSnapshot().find((s) => s.id === resolveCollabSessionId(t.sessionId))?.messages ?? []),
           message: message ?? null,
           durationMs: Date.now() - t.startedAt,
         });
@@ -186,6 +190,7 @@ export function useCollaborationExecutionBridge({
       try {
         sessionId = await createSessionRef.current(repoPath, claimed.sessionName, {
           skipActivate: true,
+          ...(typeof claimed.task.spec?.groupId === "string" ? { isSide: true, groupExecution: { groupId: claimed.task.spec.groupId, agentId: claimed.task.executorAgentId ?? "" } } : {}),
           connectionKind: "streaming",
           initialModel: claimed.spawn.model?.trim() || undefined,
           initialExecutionEngine: isSessionExecutionEngine(engine) ? engine : undefined,
@@ -203,6 +208,7 @@ export function useCollaborationExecutionBridge({
         fencingToken: attempt.fencingToken,
         requirementId: claimed.requirementId,
         taskId: claimed.task.id,
+        groupId: typeof claimed.task.spec?.groupId === "string" ? claimed.task.spec.groupId : undefined,
         extras,
       });
       const t: TrackedAttempt = {
@@ -227,7 +233,7 @@ export function useCollaborationExecutionBridge({
         return;
       }
       tracked.set(attempt.id, t);
-      const prompt = engine === "claude" ? claimed.prompt : `${claimed.spawn.appendSystemPrompt}\n\n${claimed.prompt}`;
+      const prompt = engine === "claude" || engine === "codex" || engine === "codex-rpc" || claimed.task.spec?.groupId ? claimed.prompt : `${claimed.spawn.appendSystemPrompt}\n\n${claimed.prompt}`;
       const ok = executeSessionRef.current(sessionId, prompt);
       // Fast turns can finish between the two-second watch ticks; remember accepted startup immediately.
       const startedStatus = sessionStatus(sessionId);

@@ -1,3 +1,4 @@
+import { executionEngineDisplayName } from "../../../constants/sessionExecutionEngine";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Tag, Tooltip } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
@@ -79,7 +80,7 @@ export function CollabAgentsHubSection({ presentation = "hub" }: { presentation?
                   <span className="cockpit-hub__recent-meta">
                     {a.bindings.filter((b) => b.status === "active").length} 个仓库
                     {" · "}
-                    {a.engineId}
+                    {executionEngineDisplayName(a.engineId)}
                     {" · 默认"}
                     {DISPATCH_MODE_LABELS[a.defaultMode]?.label ?? a.defaultMode}
                     {a.activeRevision ? ` · v${a.activeRevision}` : " · 未发布"}

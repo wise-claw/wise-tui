@@ -1,0 +1,30 @@
+/** Engine pickers canonicalize legacy IDs, while displaying one codex choice. */
+import { execFileSync } from "node:child_process";
+import { strict as assert } from "node:assert";
+import { homedir } from "node:os";
+import { join } from "node:path";
+const cli = join(homedir(), ".wise/bin/wise");
+let pageId;
+const run = (...args) => JSON.parse(execFileSync(cli, ["browse", ...args, ...(pageId && args[0] !== "tab" ? ["--tab", pageId] : [])], { encoding: "utf8" })).data;
+const click = (selector) => run("click", `css=${selector}`);
+const wait = () => run("wait", "timeout", "450");
+const base = process.argv[2] || "http://localhost:16088";
+pageId = run("tab", "new", `${base}/scripts/acceptance/agent-create.html?codex=${Date.now()}`).pageId; wait();
+click('input[aria-label="执行环境"]'); wait();
+const assertPicker = () => {
+  assert.equal(run("eval", 'Array.from(document.querySelectorAll(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content")).filter(row => row.textContent === "codex").length'), 1);
+  assert.equal(run("eval", 'Array.from(document.querySelectorAll(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content")).some(row => /codex-rpc|Codex CLI/.test(row.textContent))'), false);
+};
+assertPicker();
+pageId = run("tab", "new", `${base}/scripts/acceptance/repository-groups.html?codex=${Date.now()}`).pageId; wait();
+click('.repository-group-member-settings[aria-label="配置 前端"]'); wait();
+assert.equal(run("eval", 'document.querySelector(".ant-drawer-open input[aria-label=执行环境]").closest(".ant-select").textContent.trim()'), "codex");
+click('.ant-drawer-open input[aria-label="执行环境"]'); wait(); assertPicker();
+run("press", "Escape");
+run("fill", "css=.ant-drawer-open textarea", "验证旧 codex 配置保存到 RPC");
+click(".ant-drawer-open .ant-drawer-extra button:first-child"); wait();
+click('.ant-drawer-open .ant-drawer-close'); wait();
+click('.repository-group-member-settings[aria-label="配置 前端"]'); wait();
+assert.equal(run("eval", 'document.querySelector(".ant-drawer-open textarea").value'), "验证旧 codex 配置保存到 RPC");
+run("screenshot", "--path", "/tmp/wise-codex-engine.png");
+console.log(JSON.stringify({ passed: true, checks: "新建与编辑只展示一个 codex、兼容旧值、模型目录保留、保存与重新打开", screenshot: "/tmp/wise-codex-engine.png" }, null, 2));

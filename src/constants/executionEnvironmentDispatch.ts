@@ -19,9 +19,11 @@ export const EXECUTION_ENVIRONMENT_ENGINE_MENTION_NAMES: Record<SessionExecution
   qoder: SESSION_EXECUTION_ENGINE_LABELS.qoder.title,
 };
 
-/** 旧草稿和历史提示中的名称继续路由到原来的执行引擎。 */
+/** 旧草稿和历史提示中的名称继续识别；旧 Codex 名称统一路由到 RPC。 */
 export const EXECUTION_ENVIRONMENT_LEGACY_MENTION_ENGINES: Record<string, SessionExecutionEngine> = {
   "Codex RPC": "codex-rpc",
+  "Codex CLI": "codex-rpc",
+  "Codex": "codex-rpc",
   "Cursor Agent": "cursor",
 };
 

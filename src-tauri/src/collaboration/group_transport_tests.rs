@@ -35,6 +35,15 @@ async fn http_command(
     super::super::bridge::reply(result)
 }
 
+async fn http_management(
+    State(env): State<Arc<Mutex<Env>>>, HttpPath(cmd): HttpPath<String>, headers: HeaderMap, Json(body): Json<Value>,
+) -> axum::response::Response {
+    let env = env.lock().unwrap();
+    let result = super::super::bridge::authorize_management("management-fixture",&headers)
+        .and_then(|_|super::super::management::command(&env.conn,&env.repos,&cmd,&body));
+    super::super::bridge::reply(result)
+}
+
 struct Bridge {
     env: Arc<Mutex<Env>>,
     cli: PathBuf,
@@ -52,6 +61,7 @@ impl Bridge {
         let port = listener.local_addr().unwrap().port();
         let router = Router::new()
             .route("/v1/collab/{cmd}", post(http_command))
+            .route("/v1/manage/{cmd}", post(http_management))
             .with_state(env.clone());
         let task = tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
@@ -59,6 +69,7 @@ impl Bridge {
         let dir = PathBuf::from(temp_repo("http-bridge"));
         std::fs::create_dir_all(dir.join("attempts")).unwrap();
         std::fs::write(dir.join("bridge.json"), json!({"port":port}).to_string()).unwrap();
+        std::fs::write(dir.join("management.json"),json!({"secret":"management-fixture"}).to_string()).unwrap();
         let cli = dir.join("wise-collab");
         std::fs::write(&cli, super::super::bridge::cli_script(&dir)).unwrap();
         #[cfg(unix)]
@@ -567,4 +578,71 @@ async fn group_native_browser_fixture() {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     server.abort();
+}
+
+
+#[tokio::test]
+async fn management_cli_shell_http_configures_agents_groups_skills_and_mcp_without_an_attempt() {
+    let b = Bridge::start(setup()).await;
+    let run = |args: Vec<String>, input: Option<String>| {
+        let cli = b.cli.clone();
+        async move {
+            let mut command = tokio::process::Command::new("sh");
+            command.arg(cli).args(args).env_remove("WISE_COLLAB_ATTEMPT")
+                .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
+            if input.is_some() { command.stdin(std::process::Stdio::piped()); }
+            let mut child = command.spawn().unwrap();
+            if let Some(input) = input { let mut writer = child.stdin.take().unwrap(); writer.write_all(input.as_bytes()).await.unwrap(); writer.shutdown().await.unwrap(); }
+            tokio::time::timeout(Duration::from_secs(10),child.wait_with_output()).await.unwrap().unwrap()
+        }
+    };
+    let call = |parts: &[&str], body: Value| {
+        let mut args: Vec<String> = parts.iter().map(|part|part.to_string()).collect(); args.push(body.to_string()); args
+    };
+    let out=run(vec!["help".into()],None).await;
+    assert!(out.status.success());
+    let help:Value=serde_json::from_slice(&out.stdout).unwrap();
+    assert!(help["commands"].as_array().unwrap().iter().any(|v|v=="group.skills.add"));
+    let out=run(call(&["agent","create"],json!({"name":"CLI 独立成员"})),None).await;
+    assert!(out.status.success(),"{}",String::from_utf8_lossy(&out.stdout));
+    let created:Value=serde_json::from_slice(&out.stdout).unwrap();let agent=created["data"]["id"].as_str().unwrap();
+    let payload=json!({"agentId":agent,"binding":{"id":"review","sourcePath":"/tmp/review/SKILL.md","required":true}});
+    let out=run(vec!["agent".into(),"skills".into(),"add".into(),"-".into()],Some(payload.to_string())).await;
+    assert!(out.status.success(),"{}",String::from_utf8_lossy(&out.stdout));
+    let path=b.cli.parent().unwrap().join("MCP 配置.json");
+    std::fs::write(&path,json!({"agentId":agent,"bindings":[{"serverId":"docs","tools":["search"],"sourcePath":"/tmp/mcp.json"}]}).to_string()).unwrap();
+    let out=run(vec!["agent".into(),"mcp".into(),"set".into(),format!("@{}",path.display())],None).await;
+    assert!(out.status.success(),"{}",String::from_utf8_lossy(&out.stdout));
+    let dotted=run(vec!["agent.skills.list".into(),json!({"agentId":agent}).to_string()],None).await;
+    assert!(dotted.status.success(),"dotted command names from help must also work");
+    let out=run(call(&["agent","config","get"],json!({"agentId":agent})),None).await;
+    let config:Value=serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(config["data"]["skillBindings"][0]["id"],"review");
+    assert_eq!(config["data"]["mcpBindings"][0]["tools"],json!(["search"]));
+    let out=run(call(&["agent","config","set"],json!({"agentId":agent,"patch":{"misspelled":true}})),None).await;
+    assert!(!out.status.success());
+    assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap()["error"]["code"],"INVALID_PAYLOAD");
+    let (owner,backend)={let env=b.env.lock().unwrap();(env.owner.clone(),env.backend.clone())};
+    let out=run(call(&["group","create"],json!({"name":"CLI 群","projectId":"p1","repositoryId":WEB,"agentIds":[owner]})),None).await;
+    assert!(out.status.success(),"{}",String::from_utf8_lossy(&out.stdout));
+    let g:Value=serde_json::from_slice(&out.stdout).unwrap();let gid=g["data"]["id"].as_str().unwrap();
+    for (parts,body) in [
+        (vec!["group","members","add"],json!({"groupId":gid,"agentId":backend})),
+        (vec!["group","skills","add"],json!({"groupId":gid,"binding":{"id":"shared","sourcePath":"/tmp/shared/SKILL.md"}})),
+        (vec!["group","mcp","add"],json!({"groupId":gid,"binding":{"serverId":"shared-mcp"}})),
+        (vec!["group","pause"],json!({"groupId":gid})),
+        (vec!["group","resume"],json!({"groupId":gid})),
+        (vec!["group","send"],json!({"groupId":gid,"requestId":"cli-original","content":"  中文 \"quoted\"\n原文 $()  "})),
+    ] {
+        let out=run(call(&parts,body),None).await;assert!(out.status.success(),"{}",String::from_utf8_lossy(&out.stdout));
+    }
+    let out=run(call(&["group","messages","list"],json!({"groupId":gid})),None).await;
+    let history:Value=serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(history["data"]["messages"][0]["content"],"  中文 \"quoted\"\n原文 $()  ");
+    let out=run(vec!["--attempt".into(),"not-a-manager".into(),"agent".into(),"list".into()],None).await;
+    assert!(!out.status.success(),"attempt mode must never become management mode");
+    std::fs::write(b.cli.parent().unwrap().join("management.json"),json!({"secret":"wrong-secret"}).to_string()).unwrap();
+    let out=run(call(&["agent","list"],json!({})),None).await;
+    assert!(!out.status.success());
+    assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap()["error"]["code"],"FORBIDDEN");
 }

@@ -56,6 +56,9 @@ export async function executeCodexRpcCode(
   effort?: string,
   /** 短任务可强制只读且禁用审批，避免生成文本时意外修改仓库或等待交互。 */
   readOnly?: boolean,
+  /** 智能体运行上下文，通过原生 developer instructions 传递。 */
+  systemContext?: string,
+  collabIsolation?: { scopeId: string; mcpConfigPath?: string; allowedTools?: string; readOnly?: boolean },
 ): Promise<void> {
   const normalizedResumeId = codexResumeSessionId?.trim() || null;
   const trimmedEffort = effort?.trim();
@@ -71,6 +74,8 @@ export async function executeCodexRpcCode(
       tabSessionId,
       codexResumeSessionId: normalizedResumeId,
       readOnly: readOnly === true,
+      ...(systemContext ? { systemContext } : {}),
+      ...(collabIsolation ? { collabIsolation } : {}),
     },
   });
 }

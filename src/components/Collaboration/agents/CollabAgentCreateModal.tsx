@@ -1,21 +1,40 @@
+import { canonicalExecutionEngineId, executionEngineSelectOptions } from "../../../constants/sessionExecutionEngine";
 import { useEffect, useMemo, useState } from "react";
-import { App as AntApp, Form, Input, Modal, Select, Typography } from "antd";
+import {
+  App as AntApp,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Select,
+  Switch,
+  Tabs,
+  Typography,
+} from "antd";
 import { listAssistants } from "../../../services/assistants";
 import {
   bindCollabAgent,
   buildCollabAgentInitialConfig,
-  COLLAB_AGENT_TEMPLATES,
   createCollabAgent,
   ensureRepositoryProject,
-  findCollabAgentTemplate,
   formatCollabError,
   getCollabCapabilityMatrix,
+  listCollabResources,
+  listCollabAgents,
   repositorySelectOptions,
   repositoryWorkspaceLabel,
 } from "../../../services/collaboration";
 import { listProjects } from "../../../services/projectState";
 import { loadRepositories } from "../../../services/repository";
 import type { ProjectItem, Repository } from "../../../types";
+import type {
+  CollabAgentConfig,
+  CollabResource,
+  CollabAgentSummary,
+} from "../../../types/collaboration";
+import { CollabAgentModelSelect } from "./CollabAgentModelSelect";
+import { CollabAgentSkillsPanel } from "./CollabAgentSkillsPanel";
+import "./CollabAgentCreateModal.css";
 import type { AssistantEntry } from "../../../types/assistant";
 
 interface Props {
@@ -30,24 +49,60 @@ interface Props {
 interface FormState {
   name: string;
   description: string;
-  templateId: string | null;
   assistantId: string | null;
   engineId: string;
   repositoryIds: number[];
 }
 
-/** 创建仓库智能体：名称必填；模板、助手基线、绑定仓库均可选，六项配置可以之后再补。 */
-export function CollabAgentCreateModal({ open, onClose, onCreated, presetProjectId, presetRepositoryIds }: Props) {
+/** 创建阶段直接配置身份、能力与运行策略，保存为可继续编辑的草稿。 */
+function emptyAgentConfig(): CollabAgentConfig {
+  return {
+    soulMd: "",
+    agentsMd: "",
+    engineId: "claude",
+    model: null,
+    knowledgeRefs: [],
+    skillBindings: [],
+    mcpBindings: [],
+    memoryPolicy: { enabled: true, autoSaveVerified: true, maxItems: 20 },
+    delegationPolicy: { allowedExecutorAgentIds: [] },
+    runPolicy: {
+      defaultMode: "execute",
+      maxConcurrentAttempts: 2,
+      repairRoundBudget: 3,
+      executionAttemptBudget: 3,
+      budgetMs: null,
+      isolation: "strict",
+      acceptancePolicy: "manual",
+    },
+    templateId: null,
+    templateHash: null,
+  };
+}
+export function CollabAgentCreateModal({
+  open,
+  onClose,
+  onCreated,
+  presetProjectId,
+  presetRepositoryIds,
+}: Props) {
   const { message } = AntApp.useApp();
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [assistants, setAssistants] = useState<AssistantEntry[]>([]);
   const [engines, setEngines] = useState<string[]>([]);
+  const [config, setConfig] = useState<CollabAgentConfig>(emptyAgentConfig);
+  const [tab, setTab] = useState("identity");
+  const [resources, setResources] = useState<CollabResource[]>([]);
+  const [agents, setAgents] = useState<CollabAgentSummary[]>([]);
+  const patch = (next: Partial<CollabAgentConfig>) =>
+    setConfig((c) => ({ ...c, ...next }));
+  const patchRun = (next: Partial<CollabAgentConfig["runPolicy"]>) =>
+    setConfig((c) => ({ ...c, runPolicy: { ...c.runPolicy, ...next } }));
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState<FormState>({
     name: "",
     description: "",
-    templateId: "fullstack",
     assistantId: null,
     engineId: "claude",
     repositoryIds: [],
@@ -55,10 +110,17 @@ export function CollabAgentCreateModal({ open, onClose, onCreated, presetProject
 
   useEffect(() => {
     if (!open) return;
+    setConfig(emptyAgentConfig());
+    setTab("identity");
+    void listCollabResources(null)
+      .then(setResources)
+      .catch(() => setResources([]));
+    void listCollabAgents(false)
+      .then(setAgents)
+      .catch(() => setAgents([]));
     setForm({
       name: "",
       description: "",
-      templateId: "fullstack",
       assistantId: null,
       engineId: "claude",
       repositoryIds: presetRepositoryIds ?? [],
@@ -71,8 +133,14 @@ export function CollabAgentCreateModal({ open, onClose, onCreated, presetProject
         if (!presetProjectId) return;
         const project = rows.find((p) => p.id === presetProjectId);
         if (!project) return;
-        const ids = project.repositoryIds.filter((id) => repos.some((r) => r.id === id));
-        if (ids.length) setForm((f) => ({ ...f, repositoryIds: f.repositoryIds.length ? f.repositoryIds : ids }));
+        const ids = project.repositoryIds.filter((id) =>
+          repos.some((r) => r.id === id),
+        );
+        if (ids.length)
+          setForm((f) => ({
+            ...f,
+            repositoryIds: f.repositoryIds.length ? f.repositoryIds : ids,
+          }));
       })
       .catch(() => {
         setProjects([]);
@@ -91,33 +159,42 @@ export function CollabAgentCreateModal({ open, onClose, onCreated, presetProject
     [projects, repositories],
   );
 
-  const template = findCollabAgentTemplate(form.templateId);
-
   const submit = async () => {
+    if (busy) return;
     const name = form.name.trim();
     if (!name) {
+      setTab("identity");
       message.warning("请填写智能体名称");
       return;
     }
     setBusy(true);
     try {
-      const assistant = assistants.find((a) => a.id === form.assistantId) ?? null;
+      const assistant =
+        assistants.find((a) => a.id === form.assistantId) ?? null;
       let directory = projects;
       const bound: { repositoryId: number; projectId: string }[] = [];
       for (const repositoryId of form.repositoryIds) {
         const repo = repositories.find((r) => r.id === repositoryId);
         if (!repo) continue;
-        const ensured = await ensureRepositoryProject(directory, repo, presetProjectId);
+        const ensured = await ensureRepositoryProject(
+          directory,
+          repo,
+          presetProjectId,
+        );
         directory = ensured.projects;
         bound.push({ repositoryId, projectId: ensured.projectId });
       }
       const profile = await createCollabAgent({
         name,
-        description: form.description.trim() || template?.description || "",
+        description: form.description.trim(),
         avatarColor: assistant?.avatarColor ?? null,
         assistantId: assistant?.id ?? null,
         defaultOwnerProjectId: bound[0]?.projectId ?? presetProjectId ?? null,
-        config: buildCollabAgentInitialConfig({ templateId: form.templateId, assistant, engineId: form.engineId }),
+        config: {
+          ...config,
+          engineId: canonicalExecutionEngineId(form.engineId),
+          model: config.model?.trim() || null,
+        },
       });
       const failed: string[] = [];
       for (const [idx, item] of bound.entries()) {
@@ -126,15 +203,18 @@ export function CollabAgentCreateModal({ open, onClose, onCreated, presetProject
             agentId: profile.id,
             projectId: item.projectId,
             repositoryId: item.repositoryId,
-            roleTags: template?.roleTags ?? [],
+            roleTags: [],
             isDefault: idx === 0,
           });
         } catch (e) {
           const repo = repositories.find((r) => r.id === item.repositoryId);
-          failed.push(`${repo ? repositoryWorkspaceLabel(repo) : item.repositoryId}：${formatCollabError(e)}`);
+          failed.push(
+            `${repo ? repositoryWorkspaceLabel(repo) : item.repositoryId}：${formatCollabError(e)}`,
+          );
         }
       }
-      if (failed.length) message.warning(`已创建，部分仓库绑定失败：${failed.join("；")}`);
+      if (failed.length)
+        message.warning(`已创建，部分仓库绑定失败：${failed.join("；")}`);
       else message.success("已创建智能体草稿，检查并发布后即可接收需求");
       onCreated(profile.id);
     } catch (e) {
@@ -144,59 +224,395 @@ export function CollabAgentCreateModal({ open, onClose, onCreated, presetProject
     }
   };
 
+  const section = (title: string, detail: string) => (
+    <div className="agent-create-heading">
+      <Typography.Title level={5}>{title}</Typography.Title>
+      <Typography.Text type="secondary">{detail}</Typography.Text>
+    </div>
+  );
   return (
-    <Modal open={open} title="新建仓库智能体" okText="创建" confirmLoading={busy} onOk={() => void submit()} onCancel={onClose} destroyOnClose>
-      <Form layout="vertical" size="small">
-        <Form.Item label="名称" required>
-          <Input autoFocus maxLength={60} placeholder="例如：订单研发" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        </Form.Item>
-        <Form.Item label="职责说明">
-          <Input.TextArea
-            autoSize={{ minRows: 2, maxRows: 4 }}
-            placeholder={template?.description}
-            value={form.description}
-            onChange={(e) => setForm({ ...form, description: e.target.value })}
-          />
-        </Form.Item>
-        <Form.Item label="初始模板" extra="模板只在创建时复制，之后独立修改；模板更新时只提示。">
-          <Select
-            allowClear
-            placeholder="空白"
-            value={form.templateId ?? undefined}
-            options={COLLAB_AGENT_TEMPLATES.map((t) => ({ value: t.id, label: `${t.label} — ${t.description}` }))}
-            onChange={(v?: string) => setForm({ ...form, templateId: v ?? null })}
-          />
-        </Form.Item>
-        <Form.Item label="基于现有助手（可选）" extra="复制助手的技能、MCP 与模型作为起点，不与助手联动。">
-          <Select
-            allowClear
-            showSearch
-            optionFilterProp="label"
-            value={form.assistantId ?? undefined}
-            options={assistants.map((a) => ({ value: a.id, label: a.name }))}
-            onChange={(v?: string) => setForm({ ...form, assistantId: v ?? null })}
-          />
-        </Form.Item>
-        <Form.Item label="执行环境">
-          <Select
-            value={form.engineId}
-            options={(engines.length ? engines : ["claude"]).map((e) => ({ value: e, label: e }))}
-            onChange={(v: string) => setForm({ ...form, engineId: v })}
-          />
-        </Form.Item>
-        <Form.Item label="绑定仓库" extra="选项与左侧工作区列表一致。一个智能体可以绑定多个仓库，按仓库拆任务并以同一身份执行。">
-          <Select
-            mode="multiple"
-            showSearch
-            optionFilterProp="label"
-            placeholder="选择要绑定的工作区仓库"
-            value={form.repositoryIds}
-            options={repoOptions}
-            onChange={(v: number[]) => setForm({ ...form, repositoryIds: v })}
-          />
-        </Form.Item>
-        <Typography.Text type="secondary">知识、记忆、技能、MCP 可在创建后按需配置，不必一次填满。</Typography.Text>
-      </Form>
+    <Modal
+      open={open}
+      title="新建仓库智能体"
+      width={1040}
+      className="agent-create-modal"
+      okText="创建草稿"
+      cancelText="取消"
+      confirmLoading={busy}
+      onOk={() => void submit()}
+      onCancel={onClose}
+      destroyOnClose
+    >
+      <div className="agent-create-intro">
+        赋予智能体独立的身份、知识与工具，让它按你的规则持续工作。
+      </div>
+      <Tabs
+        activeKey={tab}
+        onChange={setTab}
+        items={[
+          {
+            key: "identity",
+            label: "身份与范围",
+            children: (
+              <Form layout="vertical">
+                {section(
+                  "定义它是谁",
+                  "说明职责，选择执行环境，并指定可以参与的仓库。",
+                )}
+                <div className="agent-create-grid">
+                  <Form.Item label="名称" required>
+                    <Input
+                      autoFocus
+                      maxLength={60}
+                      placeholder="例如：产品研发伙伴"
+                      value={form.name}
+                      onChange={(e) =>
+                        setForm({ ...form, name: e.target.value })
+                      }
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    label="基于现有助手（可选）"
+                    extra="选择后复制身份、技能、MCP 和模型，可继续独立修改。"
+                  >
+                    <Select
+                      allowClear
+                      showSearch
+                      optionFilterProp="label"
+                      placeholder="从空白开始"
+                      value={form.assistantId ?? undefined}
+                      options={assistants.map((a) => ({
+                        value: a.id,
+                        label: a.name,
+                      }))}
+                      onChange={(id?: string) => {
+                        const assistant = assistants.find((a) => a.id === id);
+                        setForm((f) => ({
+                          ...f,
+                          assistantId: id ?? null,
+                          engineId: canonicalExecutionEngineId(assistant?.engineId || f.engineId),
+                        }));
+                        const base = buildCollabAgentInitialConfig({
+                          assistant,
+                        });
+                        patch({
+                          soulMd: base.soulMd ?? "",
+                          skillBindings: base.skillBindings ?? [],
+                          mcpBindings: base.mcpBindings ?? [],
+                          model: base.model ?? null,
+                        });
+                      }}
+                    />
+                  </Form.Item>
+                </div>
+                <Form.Item label="职责说明">
+                  <Input.TextArea
+                    rows={3}
+                    placeholder="它负责什么、服务谁、交付什么结果？"
+                    value={form.description}
+                    onChange={(e) =>
+                      setForm({ ...form, description: e.target.value })
+                    }
+                  />
+                </Form.Item>
+                <div className="agent-create-grid">
+                  <Form.Item label="执行环境">
+                    <Select
+                      aria-label="执行环境"
+                      value={form.engineId}
+                      options={executionEngineSelectOptions([...engines, form.engineId])}
+                      onChange={(engineId: string) => {
+                        setForm({ ...form, engineId });
+                        patch({ model: null });
+                      }}
+                    />
+                  </Form.Item>
+                  <Form.Item label="模型" extra="可搜索模型名称或输入自定义模型 ID。">
+                    <CollabAgentModelSelect
+                      engine={form.engineId}
+                      repositoryPath={repositories.find((r) => r.id === form.repositoryIds[0])?.path}
+                      value={config.model}
+                      onChange={(model) => patch({ model })}
+                    />
+                  </Form.Item>
+                </div>
+                <Form.Item
+                  label="绑定仓库"
+                  extra="一个身份可以参与多个仓库，按仓库拆分并执行任务。"
+                >
+                  <Select
+                    mode="multiple"
+                    showSearch
+                    optionFilterProp="label"
+                    placeholder="选择工作区仓库，也可稍后绑定"
+                    value={form.repositoryIds}
+                    options={repoOptions}
+                    onChange={(repositoryIds: number[]) =>
+                      setForm({ ...form, repositoryIds })
+                    }
+                  />
+                </Form.Item>
+              </Form>
+            ),
+          },
+          {
+            key: "soul",
+            label: "灵魂与规则",
+            children: (
+              <Form layout="vertical">
+                {section(
+                  "塑造行为与判断",
+                  "身份决定它如何思考，工作规则决定它如何完成任务。",
+                )}
+                <Form.Item
+                  label="灵魂设定 · SOUL.md"
+                  extra="定义角色、目标、判断原则、沟通风格与行为边界，仅属于该智能体。"
+                >
+                  <Input.TextArea
+                    rows={7}
+                    placeholder="你是谁？擅长什么？如何做决定？如何与我沟通？"
+                    value={config.soulMd}
+                    onChange={(e) => patch({ soulMd: e.target.value })}
+                  />
+                </Form.Item>
+                <Form.Item
+                  label="工作规则 · AGENTS.md"
+                  extra="与仓库已有规则同时生效，不会覆盖仓库文件。"
+                >
+                  <Input.TextArea
+                    rows={7}
+                    placeholder="描述工作流程、验证方式、交付要求，以及需要向你确认的事项。"
+                    value={config.agentsMd}
+                    onChange={(e) => patch({ agentsMd: e.target.value })}
+                  />
+                </Form.Item>
+              </Form>
+            ),
+          },
+          {
+            key: "knowledge",
+            label: "知识与记忆",
+            children: (
+              <Form layout="vertical">
+                {section(
+                  "积累上下文与经验",
+                  "订阅共享知识，并决定哪些已验证经验可以在后续任务中复用。",
+                )}
+                <Form.Item
+                  label="订阅知识"
+                  extra="跟随资源的最新版本；创建后可在编辑器中固定版本。"
+                >
+                  <Select
+                    mode="multiple"
+                    showSearch
+                    optionFilterProp="label"
+                    placeholder="选择共享知识资源"
+                    value={config.knowledgeRefs.map((k) => k.resourceId)}
+                    options={resources.map((r) => ({
+                      value: r.id,
+                      label: `${r.title} · v${r.latestVersion}`,
+                    }))}
+                    onChange={(ids: string[]) =>
+                      patch({
+                        knowledgeRefs: ids.map((id) => ({
+                          resourceId: id,
+                          pinnedVersion: null,
+                          label:
+                            resources.find((r) => r.id === id)?.title ?? id,
+                        })),
+                      })
+                    }
+                  />
+                </Form.Item>
+                <div className="agent-create-setting">
+                  <div>
+                    <strong>启用长期记忆</strong>
+                    <p>在后续任务中注入已保存的经验。</p>
+                  </div>
+                  <Switch
+                    aria-label="启用长期记忆"
+                    checked={config.memoryPolicy.enabled}
+                    onChange={(enabled) =>
+                      patch({
+                        memoryPolicy: { ...config.memoryPolicy, enabled },
+                      })
+                    }
+                  />
+                </div>
+                <div className="agent-create-setting">
+                  <div>
+                    <strong>自动沉淀已验证经验</strong>
+                    <p>验证通过后保存记忆，持续积累工作经验。</p>
+                  </div>
+                  <Switch
+                    aria-label="自动沉淀已验证经验"
+                    disabled={!config.memoryPolicy.enabled}
+                    checked={config.memoryPolicy.autoSaveVerified}
+                    onChange={(autoSaveVerified) =>
+                      patch({
+                        memoryPolicy: {
+                          ...config.memoryPolicy,
+                          autoSaveVerified,
+                        },
+                      })
+                    }
+                  />
+                </div>
+                <Form.Item label="每次最多注入的记忆条数">
+                  <InputNumber
+                    min={0}
+                    max={50}
+                    disabled={!config.memoryPolicy.enabled}
+                    value={config.memoryPolicy.maxItems}
+                    onChange={(v) =>
+                      patch({
+                        memoryPolicy: {
+                          ...config.memoryPolicy,
+                          maxItems: v ?? 0,
+                        },
+                      })
+                    }
+                  />
+                </Form.Item>
+              </Form>
+            ),
+          },
+          {
+            key: "skills",
+            label: `技能与工具（${config.skillBindings.length + config.mcpBindings.length}）`,
+            children: (
+              <>
+                {section(
+                  "装配可用能力",
+                  "从已有技能库和 MCP 服务中选择能力，设置适用仓库与工具范围。",
+                )}
+                <CollabAgentSkillsPanel
+                  skills={config.skillBindings}
+                  mcps={config.mcpBindings}
+                  repositories={repositories}
+                  onSkillsChange={(skillBindings) => patch({ skillBindings })}
+                  onMcpsChange={(mcpBindings) => patch({ mcpBindings })}
+                />
+              </>
+            ),
+          },
+          {
+            key: "policy",
+            label: "运行与协作",
+            children: (
+              <Form layout="vertical">
+                {section(
+                  "决定如何执行与交付",
+                  "设置执行预算、隔离方式、验收标准，以及可以委派的专业执行者。",
+                )}
+                <div className="agent-create-grid">
+                  <Form.Item label="默认输入模式">
+                    <Select
+                      value={config.runPolicy.defaultMode}
+                      options={[
+                        { value: "execute", label: "执行需求" },
+                        { value: "plan", label: "先规划" },
+                        { value: "discuss", label: "讨论" },
+                      ]}
+                      onChange={(defaultMode) => patchRun({ defaultMode })}
+                    />
+                  </Form.Item>
+                  <Form.Item label="单需求并发上限">
+                    <InputNumber
+                      min={1}
+                      max={8}
+                      value={config.runPolicy.maxConcurrentAttempts}
+                      onChange={(v) =>
+                        patchRun({ maxConcurrentAttempts: v ?? 1 })
+                      }
+                    />
+                  </Form.Item>
+                  <Form.Item label="每任务执行次数预算">
+                    <InputNumber
+                      min={1}
+                      max={20}
+                      value={config.runPolicy.executionAttemptBudget}
+                      onChange={(v) =>
+                        patchRun({ executionAttemptBudget: v ?? 1 })
+                      }
+                    />
+                  </Form.Item>
+                  <Form.Item label="修正轮次预算">
+                    <InputNumber
+                      min={1}
+                      max={20}
+                      value={config.runPolicy.repairRoundBudget}
+                      onChange={(v) => patchRun({ repairRoundBudget: v ?? 1 })}
+                    />
+                  </Form.Item>
+                  <Form.Item label="需求时长预算（分钟）">
+                    <InputNumber
+                      min={1}
+                      placeholder="不限"
+                      value={
+                        config.runPolicy.budgetMs == null
+                          ? null
+                          : config.runPolicy.budgetMs / 60000
+                      }
+                      onChange={(v) =>
+                        patchRun({ budgetMs: v == null ? null : v * 60000 })
+                      }
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    label="配置隔离"
+                    extra="严格模式下，无法证明配置隔离会阻塞执行。"
+                  >
+                    <Select
+                      value={config.runPolicy.isolation}
+                      options={[
+                        { value: "strict", label: "严格隔离" },
+                        { value: "best_effort", label: "尽力隔离" },
+                      ]}
+                      onChange={(isolation) => patchRun({ isolation })}
+                    />
+                  </Form.Item>
+                  <Form.Item label="验收方式">
+                    <Select
+                      value={config.runPolicy.acceptancePolicy}
+                      options={[
+                        { value: "manual", label: "人工验收" },
+                        { value: "machine", label: "机器证据自动验收" },
+                      ]}
+                      onChange={(acceptancePolicy) =>
+                        patchRun({ acceptancePolicy })
+                      }
+                    />
+                  </Form.Item>
+                </div>
+                <Form.Item
+                  label="可委派的专业执行者"
+                  extra="仅在获准的任务范围工作，默认只允许一层委派。"
+                >
+                  <Select
+                    mode="multiple"
+                    showSearch
+                    optionFilterProp="label"
+                    placeholder="选择可协作的智能体"
+                    value={config.delegationPolicy.allowedExecutorAgentIds}
+                    options={agents
+                      .filter((a) => a.status === "enabled")
+                      .map((a) => ({ value: a.id, label: a.name }))}
+                    onChange={(allowedExecutorAgentIds: string[]) =>
+                      patch({ delegationPolicy: { allowedExecutorAgentIds } })
+                    }
+                  />
+                </Form.Item>
+              </Form>
+            ),
+          },
+        ]}
+      />
+      <div className="agent-create-footer">
+        <Typography.Text type="secondary">
+          创建后保存为草稿，检查并发布后即可接收需求。
+        </Typography.Text>
+      </div>
     </Modal>
   );
 }

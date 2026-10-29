@@ -10,6 +10,7 @@
 //! 5. `shutdown` — tear down the subprocess.
 
 use anyhow::{anyhow, Context, Result};
+use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 
 use crate::codex_rpc_transport::{CodexRpcTransport, QueuedRpcEvent};
@@ -136,7 +137,14 @@ impl CodexRpcSession {
         binary_path: &str, spawn_env_overrides: Option<&(String, String)>, cwd: Option<&str>,
         trace: Option<crate::codex_rpc_disk::CodexRpcWireTrace>,
     ) -> Result<Self> {
-        let mut transport = CodexRpcTransport::spawn_with_trace(binary_path, &["--stdio"], spawn_env_overrides, cwd, trace).await?;
+        Self::bootstrap_with_home(binary_path,spawn_env_overrides,cwd,trace,None).await
+    }
+
+    pub(crate) async fn bootstrap_with_home(
+        binary_path: &str, spawn_env_overrides: Option<&(String,String)>, cwd: Option<&str>,
+        trace: Option<crate::codex_rpc_disk::CodexRpcWireTrace>, home: Option<&std::path::Path>,
+    ) -> Result<Self> {
+        let mut transport = CodexRpcTransport::spawn_with_trace_and_home(binary_path, &["--stdio"], spawn_env_overrides, cwd, trace,home).await?;
 
         // --- Initialize handshake ---
         let init_params = InitializeParams {
@@ -269,8 +277,8 @@ impl CodexRpcSession {
             cwd: cwd.map(str::to_string),
             config,
         };
-        let params_value =
-            serde_json::to_value(&params).context("Failed to serialize thread/start params")?;
+        let mut params_value = serde_json::to_value(&params).context("Failed to serialize thread/start params")?;
+        if let Some(instructions)=params_value["config"].as_object_mut().and_then(|config|config.remove("developer_instructions")) { params_value["developerInstructions"]=instructions; }
 
         let response = self
             .transport
@@ -306,6 +314,14 @@ impl CodexRpcSession {
         Ok(thread_id)
     }
 
+    pub(crate) async fn read_configuration(&mut self,cwd:&str)->Result<Value> {
+        let response=self.transport.send_request("config/read",Some(serde_json::json!({"cwd":cwd,"includeLayers":false}))).await?;
+        match response {
+            crate::codex_rpc_transport::JsonRpcMessage::Response {result,..} => result.get("config").cloned().ok_or_else(||anyhow!("Codex config/read 未返回配置，无法核对隔离")),
+            _=>Err(anyhow!("Codex 不支持 config/read，无法核对 MCP 隔离")),
+        }
+    }
+
     /// Resume an existing thread by id.
     pub async fn resume_thread(
         &mut self,
@@ -321,8 +337,8 @@ impl CodexRpcSession {
             cwd: cwd.map(str::to_string),
             config,
         };
-        let params_value =
-            serde_json::to_value(&params).context("Failed to serialize thread/resume params")?;
+        let mut params_value = serde_json::to_value(&params).context("Failed to serialize thread/resume params")?;
+        if let Some(instructions)=params_value["config"].as_object_mut().and_then(|config|config.remove("developer_instructions")) { params_value["developerInstructions"]=instructions; }
 
         let response = self
             .transport
@@ -579,11 +595,11 @@ impl CodexRpcSession {
 
     /// List MCP server statuses.
     pub async fn list_mcp_server_statuses(&mut self) -> Result<Vec<McpServerStatusInfo>> {
-        let response = self
-            .transport
-            .send_request("mcpServer/listStatuses", None)
-            .await
-            .context("mcpServer/listStatuses request failed")?;
+        let params=Some(serde_json::json!({"threadId":self.current_thread_id}));
+        let mut response=self.transport.send_request("mcpServerStatus/list",params.clone()).await.context("mcpServerStatus/list request failed")?;
+        if matches!(&response,crate::codex_rpc_transport::JsonRpcMessage::Error {error,..} if error.message.contains("unknown variant")) {
+            response=self.transport.send_request("mcpServer/listStatuses",params).await?;
+        }
 
         match &response {
             crate::codex_rpc_transport::JsonRpcMessage::Response { result, .. } => {

@@ -11,6 +11,7 @@ export type CollabSessionBinding =
       fencingToken: number;
       requirementId: string;
       taskId: string;
+      groupId?: string;
       extras: ClaudeSpawnCliExtras;
     }
   | {

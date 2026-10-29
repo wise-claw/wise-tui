@@ -405,3 +405,22 @@ for (const engine of ["codex", "codex-rpc", "opencode", "qoder", "deepseek", "cu
     expect(detached).toHaveBeenCalledTimes(6);
   });
 }
+
+test("Codex group messages keep user text verbatim and send group context separately", async () => {
+  const { registerCollabSessionBinding, releaseCollabSessionBinding } = await import("../stores/collabSessionSpawnStore");
+  const { deps } = harness();
+  deps.claudeSessionsOptionsRef.current = { resolveExecutionEngineRef: { current: () => "codex" } };
+  const original = "  开发页面\n\n```text\n原文内容\n```\n  ";
+  const context = "群成员身份与运行上下文";
+  registerCollabSessionBinding("tab", { kind: "attempt", attemptId: "raw-attempt", fencingToken: 1,
+    taskId: "raw-task", requirementId: "raw-requirement", groupId: "raw-group", extras: { appendSystemPrompt: context } });
+  try {
+    await createClaudeEngineHandlers(deps).invokeClaudeTurn({ ...params, prompt: original });
+    const call = invoke.mock.calls.find(([name]) => name === "execute_codex_rpc") as unknown as [string, { params: { prompt: string; systemContext: string } }];
+    expect(call[1].params.prompt).toBe(original);
+    expect(call[1].params.systemContext).toBe(context);
+  } finally {
+    releaseCollabSessionBinding("tab");
+    for (const meta of deps.claudeInvocationInflightRef.current.values()) meta.detach();
+  }
+});

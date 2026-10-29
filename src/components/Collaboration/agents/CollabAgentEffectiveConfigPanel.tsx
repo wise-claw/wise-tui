@@ -1,3 +1,4 @@
+import { executionEngineDisplayName } from "../../../constants/sessionExecutionEngine";
 import { useEffect, useState } from "react";
 import { Alert, Descriptions, Empty, Select, Space, Table, Tag, Typography } from "antd";
 import { formatCollabError, getCollabEffectiveConfig } from "../../../services/collaboration";
@@ -105,7 +106,7 @@ export function CollabAgentEffectiveConfigPanel({
             <Alert type="warning" showIcon message="降级项" description={manifest.degradations.join("；")} />
           ) : null}
           <Descriptions size="small" bordered column={2}>
-            <Descriptions.Item label="执行环境">{manifest.engineId}</Descriptions.Item>
+            <Descriptions.Item label="执行环境">{executionEngineDisplayName(manifest.engineId)}</Descriptions.Item>
             <Descriptions.Item label="模型">{manifest.model ?? "默认"}</Descriptions.Item>
             <Descriptions.Item label="隔离">{manifest.isolation === "strict" ? "严格" : "尽力"}</Descriptions.Item>
             <Descriptions.Item label="读写范围">{manifest.accessScope === "read" ? "只读" : "读写"}</Descriptions.Item>

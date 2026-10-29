@@ -1,3 +1,4 @@
+import type { ClaudeMessage } from "../../types";
 import type { ClaudeSpawnCliExtras } from "../claudeSpawnExtras";
 import type { CollabFinishOutcome, CollabSpawnConfig } from "../../types/collaboration";
 
@@ -108,4 +109,14 @@ export function collabRecoveryObservation(input: {
 export function collabManifestEngineId(manifest: unknown): string {
   const engine = manifest && typeof manifest === "object" ? (manifest as Record<string, unknown>).engineId : null;
   return typeof engine === "string" && engine.trim() ? engine : "claude";
+}
+
+/** 只回传本轮最后一条回答，不把工具结果、思考或内部摘要当作群回复。 */
+export function collabOriginalReply(messages: readonly Pick<ClaudeMessage, "role" | "content">[]): string | null {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message.role === "user") break;
+    if (message.role === "assistant" && message.content.trim()) return message.content;
+  }
+  return null;
 }

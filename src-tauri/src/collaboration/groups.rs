@@ -65,6 +65,10 @@ pub fn get(conn: &Connection, id: &str) -> CResult<Value> {
         } else {
             member["taskState"] = Value::Null;
         }
+        let mut sessions = conn.prepare("SELECT DISTINCT a.session_id FROM agent_group_runs r JOIN collab_attempts a ON a.task_id=r.task_id WHERE r.group_id=?1 AND r.agent_id=?2 AND a.session_id IS NOT NULL ORDER BY a.created_at DESC,a.rowid DESC")?;
+        let session_ids = sessions.query_map(params![id, member["agentId"].as_str()], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        if member["sessionId"].is_null() { member["sessionId"] = json!(session_ids.first()); }
+        member["executionSessionIds"] = json!(session_ids);
         let pending: i64 = conn.query_row("SELECT COUNT(*) FROM collab_tasks WHERE requirement_id=?1 AND executor_agent_id=?2 AND active=1 AND state IN ('ready','running','waiting_dependencies','waiting_change','checking')", params![group["requirementId"].as_str(),member["agentId"].as_str()], |r|r.get(0))?;
         member["pendingCount"] = json!(pending);
     }
@@ -423,14 +427,14 @@ pub fn share_result(
     c: &Connection,
     task: &TaskRow,
     attempt_id: &str,
-    summary: &str,
+    reply: &str,
 ) -> CResult<Value> {
     send_inner(
         c,
         SendGroupMessage {
             group_id: task.spec["groupId"].as_str().unwrap().into(),
             request_id: format!("result-{attempt_id}"),
-            content: summary.into(),
+            content: reply.into(),
             mentions: vec![],
             mode: None,
         },
@@ -451,8 +455,8 @@ fn send_inner(
 ) -> CResult<Value> {
     tx(c, |c| {
         let g = get(c, &input.group_id)?;
-        let content = input.content.trim();
-        if content.is_empty() || content.len() > 96_000 || input.request_id.trim().is_empty() {
+        let content = input.content.as_str();
+        if content.trim().is_empty() || content.len() > (if wake { 96_000 } else { 16 * 1024 * 1024 }) || input.request_id.trim().is_empty() {
             return Err(CollabError::invalid(
                 "消息内容不能为空或过长，且必须提供 requestId",
             ));
@@ -609,7 +613,17 @@ pub fn for_task(c: &Connection, task: &super::model::TaskRow) -> CResult<Option<
 
 #[cfg(test)]
 mod tests {
-    use super::has_mention;
+    use super::{has_mention, has_unresolved_mention};
+
+    #[test]
+    fn file_references_are_not_group_recipients_but_unknown_members_are() {
+        for content in ["查看 @/tmp/example.png", "参考 @./src/main.ts", "参考 @../README.md", "参考 @~/notes.md", r"查看 @C:\work\image.png"] {
+            assert!(!has_unresolved_mention(content), "{content}");
+        }
+        assert!(has_unresolved_mention("@不存在的成员 请处理"));
+        assert!(has_unresolved_mention("参考 @/tmp/image.png 然后 @不存在的成员"));
+        assert!(!has_unresolved_mention("mail@example.com"));
+    }
 
     #[test]
     fn mentions_handle_chinese_punctuation_and_names_with_spaces_without_prefix_matches() {
@@ -645,7 +659,17 @@ fn has_unresolved_mention(content: &str) -> bool {
     // An unknown @recipient must never silently turn a targeted request into a broadcast.
     content.match_indices('@').any(|(start, _)| {
         let before = content[..start].chars().next_back();
-        let after = content[start + 1..].chars().next();
+        let reference = &content[start + 1..];
+        // Standard composer attachments and file mentions use rooted local paths.
+        // They provide context; they must not be mistaken for a missing group member.
+        let bytes = reference.as_bytes();
+        let windows_path = bytes.len() >= 3 && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/');
+        if reference.starts_with('/') || reference.starts_with("./")
+            || reference.starts_with("../") || reference.starts_with("~/") || windows_path {
+            return false;
+        }
+        let after = reference.chars().next();
         before.map_or(true, |c| {
             !c.is_ascii() || c.is_whitespace() || matches!(c, '，' | ',' | '(' | '（')
         }) && after.is_some_and(|c| !c.is_whitespace())

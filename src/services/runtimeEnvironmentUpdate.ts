@@ -1,7 +1,7 @@
 import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine";
 import type { LatestVersionInfo } from "../types/detectedAgent";
 import { publishLatestVersions } from "../stores/agentRegistryStore";
-import { checkBuiltinAgentLatest, listAgents, updateBuiltinAgent } from "./agentRegistry";
+import { checkBuiltinAgentLatest, listAgents, refreshAgents, updateBuiltinAgent } from "./agentRegistry";
 
 export interface RuntimeVersionState {
   status: "idle" | "checking" | "updating";
@@ -44,14 +44,15 @@ export function getRuntimeVersion(engine: SessionExecutionEngine): RuntimeVersio
 }
 
 /** Each opened menu checks its effective engine; concurrent panes share one request. */
-export function checkRuntimeVersion(engine: SessionExecutionEngine): Promise<void> {
+export function checkRuntimeVersion(engine: SessionExecutionEngine, force = false): Promise<void> {
   const kind = runtimeAgentKind(engine);
   const existing = updates.get(kind) ?? checks.get(kind);
   if (existing) return existing;
   publish(kind, { ...getRuntimeVersion(engine), status: "checking", error: undefined });
   const request = (async () => {
     // The native latest-version command reads the registry snapshot, so initialize it first.
-    await listAgents();
+    if (force) await refreshAgents(true);
+    else await listAgents();
     const info = normalizeInfo(await checkBuiltinAgentLatest(kind));
     publish(kind, { status: "idle", info });
   })().catch(error => {

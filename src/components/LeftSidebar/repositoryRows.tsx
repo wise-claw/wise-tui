@@ -1,3 +1,5 @@
+import { createRepositoryGroup } from "../../stores/collabGroupNavigationStore";
+import { TeamOutlined } from "@ant-design/icons";
 import { memo, useRef, useState, type ReactNode } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { getKnownOpenAppIcon } from "../OpenAppMenu/openAppIcons";
@@ -17,7 +19,6 @@ import {
   isRepositoryRowNestedActionTarget,
 } from "./repositoryRowPointerActivate";
 import { FLAT_WORKSPACE_DRAG_SOURCE_ID } from "../../utils/workspaceRepositoryOrder";
-import { dispatchWiseUiNavigation } from "../../services/wiseUiNavigation";
 
 export interface RepositoryReorderUi {
   dragHandleEnabled: boolean;
@@ -561,38 +562,40 @@ function RepositoryRowInner({
               onStop={onStopMainSession}
             />
           ) : null}
-          {onNewPaneSession ? (
-            <DeferredHoverTooltip title="新建会话（⌘N / Ctrl+N，当前选中仓库）">
-              <button
-                title="新建会话（⌘N / Ctrl+N，当前选中仓库）"
-                type="button"
-                className="app-repository-header-btn app-repository-new-session-btn"
-                aria-label="新建会话"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onNewPaneSession(repository);
-                }}
-              >
-                <PlusIcon />
-              </button>
-            </DeferredHoverTooltip>
-          ) : null}
-          {onOpenSplitSession ? (
-            <DeferredHoverTooltip title="分屏打开会话">
-              <button
-                title="分屏打开会话"
-                type="button"
-                className="app-repository-header-btn app-repository-new-session-btn app-repository-split-session-btn"
-                aria-label="分屏打开会话"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenSplitSession(repository);
-                }}
-              >
-                <SplitPaneIcon />
-              </button>
-            </DeferredHoverTooltip>
-          ) : null}
+          <span className="app-repository-quick-actions">
+            {onNewPaneSession ? (
+              <DeferredHoverTooltip title="新建会话（⌘N / Ctrl+N，当前选中仓库）">
+                <button
+                  title="新建会话（⌘N / Ctrl+N，当前选中仓库）"
+                  type="button"
+                  className="app-repository-header-btn app-repository-new-session-btn"
+                  aria-label="新建会话"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onNewPaneSession(repository);
+                  }}
+                >
+                  <PlusIcon />
+                </button>
+              </DeferredHoverTooltip>
+            ) : null}
+            {onOpenSplitSession ? (
+              <DeferredHoverTooltip title="分屏打开会话">
+                <button
+                  title="分屏打开会话"
+                  type="button"
+                  className="app-repository-header-btn app-repository-new-session-btn app-repository-split-session-btn"
+                  aria-label="分屏打开会话"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenSplitSession(repository);
+                  }}
+                >
+                  <SplitPaneIcon />
+                </button>
+              </DeferredHoverTooltip>
+            ) : null}
+          </span>
         </span>
         <div
           className="app-repository-row-actions"
@@ -953,38 +956,42 @@ function FloatingRepositoryRowInner({
               onStop={onStopMainSession}
             />
           ) : null}
-          {onNewPaneSession ? (
-            <DeferredHoverTooltip title="新建会话（⌘N / Ctrl+N，当前选中仓库）">
-              <button
-                title="新建会话（⌘N / Ctrl+N，当前选中仓库）"
-                type="button"
-                className="app-repository-header-btn app-repository-new-session-btn"
-                aria-label="新建会话"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onNewPaneSession(repository);
-                }}
-              >
-                <PlusIcon />
-              </button>
-            </DeferredHoverTooltip>
-          ) : null}
-          {onOpenSplitSession ? (
-            <DeferredHoverTooltip title="分屏打开会话">
-              <button
-                title="分屏打开会话"
-                type="button"
-                className="app-repository-header-btn app-repository-new-session-btn app-repository-split-session-btn"
-                aria-label="分屏打开会话"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenSplitSession(repository);
-                }}
-              >
-                <SplitPaneIcon />
-              </button>
-            </DeferredHoverTooltip>
-          ) : null}
+          <span className="app-repository-quick-actions">
+            <button type="button" className="app-repository-header-btn" title="添加群组" aria-label={`在 ${repositoryFolderBasename(repository)} 中添加群组`}
+              onClick={(e) => { e.stopPropagation(); if (!expanded) onToggleExpand?.(); createRepositoryGroup(repository.id); }}><TeamOutlined /></button>
+            {onNewPaneSession ? (
+              <DeferredHoverTooltip title="新建会话（⌘N / Ctrl+N，当前选中仓库）">
+                <button
+                  title="新建会话（⌘N / Ctrl+N，当前选中仓库）"
+                  type="button"
+                  className="app-repository-header-btn app-repository-new-session-btn"
+                  aria-label="新建会话"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onNewPaneSession(repository);
+                  }}
+                >
+                  <PlusIcon />
+                </button>
+              </DeferredHoverTooltip>
+            ) : null}
+            {onOpenSplitSession ? (
+              <DeferredHoverTooltip title="分屏打开会话">
+                <button
+                  title="分屏打开会话"
+                  type="button"
+                  className="app-repository-header-btn app-repository-new-session-btn app-repository-split-session-btn"
+                  aria-label="分屏打开会话"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenSplitSession(repository);
+                  }}
+                >
+                  <SplitPaneIcon />
+                </button>
+              </DeferredHoverTooltip>
+            ) : null}
+          </span>
         </span>
         <div
           className="app-repository-row-actions"
@@ -1052,7 +1059,11 @@ function FloatingRepositoryRowInner({
               if (key === "browser") onOpenRepositoryInBrowser(repository);
               if (key === "main-owner") onOpenRepositoryMainOwner?.(repository);
               if (key === "collab-agents") {
-                dispatchWiseUiNavigation({ kind: "author", pane: "collab-agents" });
+                openCollabAgentScope({
+                  projectId: null,
+                  repositoryId: repository.id,
+                  title: repositoryFolderBasename(repository),
+                });
               }
               if (key === "icon-badge") onConfigureRepositoryIconBadge?.(repository);
               if (key === "sdd-mode") onConfigureSddMode?.(repository);

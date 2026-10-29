@@ -1,0 +1,330 @@
+//! Real storage and runtime resolution behind the same management dispatcher used by the CLI.
+use super::super::management;
+use super::*;
+
+fn manage(env: &Env, name: &str, body: Value) -> Value {
+    management::command(&env.conn, &env.repos, name, &body)
+        .unwrap_or_else(|e| panic!("{name}: {e:?}"))
+}
+
+#[test]
+fn management_skill_and_mcp_changes_merge_validate_and_preserve_unrelated_configuration() {
+    let env = setup();
+    let id = &env.owner;
+    let before = manage(&env, "agent.config.get", json!({"agentId":id}));
+    let changed = manage(
+        &env,
+        "agent.config.set",
+        json!({"agentId":id,"patch":{"model":"chosen-model","memoryPolicy":{"maxItems":37}}}),
+    );
+    assert_eq!(changed["draft"]["model"], "chosen-model");
+    assert_eq!(changed["draft"]["soulMd"], before["soulMd"]);
+    assert_eq!(
+        changed["draft"]["memoryPolicy"]["enabled"],
+        before["memoryPolicy"]["enabled"]
+    );
+    let expected = changed["rowVersion"].as_i64().unwrap();
+    let skill = json!({"id":"review","label":"代码审查","sourcePath":"/tmp/review/SKILL.md","required":true,"repositoryIds":[WEB],"params":{"strict":true}});
+    manage(
+        &env,
+        "agent.skills.add",
+        json!({"agentId":id,"binding":skill,"expectedRowVersion":expected}),
+    );
+    manage(
+        &env,
+        "agent.mcp.add",
+        json!({"agentId":id,"binding":{"serverId":"docs","tools":["search"],"required":false}}),
+    );
+    let skills = manage(&env, "agent.skills.list", json!({"agentId":id}));
+    assert!(skills
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["params"]["strict"] == true));
+    let config = manage(&env, "agent.config.get", json!({"agentId":id}));
+    assert_eq!(config["model"], "chosen-model");
+    assert_eq!(config["mcpBindings"][0]["tools"], json!(["search"]));
+    let conflict = management::command(
+        &env.conn,
+        &env.repos,
+        "agent.skills.set",
+        &json!({"agentId":id,"expectedRowVersion":expected,"bindings":[]}),
+    )
+    .unwrap_err();
+    assert_eq!(conflict.code, codes::REVISION_CONFLICT);
+    let bad = management::command(
+        &env.conn,
+        &env.repos,
+        "agent.config.set",
+        &json!({"agentId":id,"patch":{"skilBindings":[]}}),
+    );
+    assert!(bad.is_err());
+    let duplicate = management::command(
+        &env.conn,
+        &env.repos,
+        "agent.skills.set",
+        &json!({"agentId":id,"bindings":[skill,skill]}),
+    );
+    assert!(duplicate.is_err());
+    assert_eq!(
+        manage(&env, "agent.config.get", json!({"agentId":id})),
+        config,
+        "rejected writes must be atomic"
+    );
+    manage(
+        &env,
+        "agent.skills.remove",
+        json!({"agentId":id,"id":"review"}),
+    );
+    manage(
+        &env,
+        "agent.mcp.remove",
+        json!({"agentId":id,"serverId":"docs"}),
+    );
+    assert!(manage(&env, "agent.skills.list", json!({"agentId":id}))
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(manage(&env, "agent.mcp.list", json!({"agentId":id}))
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn management_group_overrides_support_inherited_skill_and_mcp_disable_and_reenable() {
+    let env = setup();
+    let g = group(&env, vec![env.owner.clone()]);
+    let id = g["id"].as_str().unwrap();
+    let patched = manage(
+        &env,
+        "group.config.set",
+        json!({"groupId":id,"patch":{"agentsMd":"群规则","skillsDisable":["review"],"mcpsDisable":["docs"]}}),
+    );
+    manage(
+        &env,
+        "group.skills.add",
+        json!({"groupId":id,"binding":{"id":"review","sourcePath":"/tmp/review/SKILL.md"}}),
+    );
+    manage(
+        &env,
+        "group.mcp.add",
+        json!({"groupId":id,"binding":{"serverId":"docs","tools":["search"]}}),
+    );
+    let config = manage(&env, "group.config.get", json!({"groupId":id}));
+    assert!(config["skillsDisable"].as_array().unwrap().is_empty());
+    assert!(config["mcpsDisable"].as_array().unwrap().is_empty());
+    assert_eq!(config["agentsMd"], "群规则");
+    manage(
+        &env,
+        "group.skills.remove",
+        json!({"groupId":id,"id":"review"}),
+    );
+    manage(
+        &env,
+        "group.mcp.remove",
+        json!({"groupId":id,"serverId":"docs"}),
+    );
+    let config = manage(&env, "group.config.get", json!({"groupId":id}));
+    assert_eq!(config["skillsDisable"], json!(["review"]));
+    assert_eq!(config["mcpsDisable"], json!(["docs"]));
+    assert!(management::command(&env.conn,&env.repos,"group.config.set",&json!({"groupId":id,"expectedRowVersion":patched["rowVersion"],"patch":{"agentsMd":"过期"}})).is_err());
+    assert!(
+        manage(&env, "group.get", json!({"groupId":id}))["scopeVersion"]
+            .as_i64()
+            .unwrap()
+            > g["scopeVersion"].as_i64().unwrap()
+    );
+}
+
+#[test]
+fn management_catalog_and_group_lifecycle_use_existing_backend_paths() {
+    let env = setup();
+    let server = manage(
+        &env,
+        "catalog.mcp.save",
+        json!({"name":"CLI 文档服务","transport":{"type":"stdio","command":"node","args":["/tmp/docs.mjs"]}}),
+    );
+    let updated = manage(
+        &env,
+        "catalog.mcp.save",
+        json!({"name":"CLI 文档服务","enabled":false,"transport":{"type":"stdio","command":"node","args":["/tmp/docs.mjs"]}}),
+    );
+    assert_eq!(updated["id"], server["id"]);
+    assert_eq!(
+        manage(&env, "catalog.mcp.get", json!({"serverId":server["id"]}))["enabled"],
+        false
+    );
+    manage(&env, "catalog.mcp.delete", json!({"serverId":server["id"]}));
+    let p = manage(
+        &env,
+        "catalog.skills.paths.add",
+        json!({"path":"/tmp/CLI skills"}),
+    );
+    assert!(manage(&env, "catalog.skills.paths.list", json!({}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["id"] == p["id"]));
+    manage(&env, "catalog.skills.paths.remove", json!({"id":p["id"]}));
+    let agent = manage(
+        &env,
+        "agent.create",
+        json!({"name":"CLI成员","config":{"engineId":"codex","model":"model-test"}}),
+    );
+    assert_eq!(
+        manage(&env, "agent.get", json!({"agentId":agent["id"]}))["profile"]["draft"]["model"],
+        "model-test"
+    );
+    let g = group(&env, vec![env.owner.clone()]);
+    let id = g["id"].clone();
+    assert_eq!(
+        manage(&env, "group.pause", json!({"groupId":id}))["status"],
+        "paused"
+    );
+    assert_eq!(
+        manage(&env, "group.resume", json!({"groupId":id}))["status"],
+        "active"
+    );
+    manage(
+        &env,
+        "group.members.add",
+        json!({"groupId":id,"agentId":env.backend}),
+    );
+    assert_eq!(
+        manage(&env, "group.members.list", json!({"groupId":id}))
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    manage(
+        &env,
+        "group.members.remove",
+        json!({"groupId":id,"agentId":env.backend}),
+    );
+    manage(
+        &env,
+        "group.send",
+        json!({"groupId":id,"requestId":"cli-raw","content":"原文\n```text\n消息\n```"}),
+    );
+    assert_eq!(
+        manage(&env, "group.messages.list", json!({"groupId":id}))["messages"][0]["content"],
+        "原文\n```text\n消息\n```"
+    );
+    manage(&env, "group.archive", json!({"groupId":id}));
+    assert!(manage(&env, "group.list", json!({"includeArchived":true}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|g| g["id"] == id));
+}
+
+#[test]
+fn management_auth_cannot_be_replaced_by_attempt_headers() {
+    use axum::http::{HeaderMap, HeaderValue};
+    let mut headers = HeaderMap::new();
+    headers.insert("x-wise-attempt", HeaderValue::from_static("attempt"));
+    headers.insert("x-wise-secret", HeaderValue::from_static("attempt-secret"));
+    assert!(super::super::bridge::authorize_management("management-secret", &headers).is_err());
+    headers.insert(
+        "x-wise-management-secret",
+        HeaderValue::from_static("wrong-secret"),
+    );
+    assert!(super::super::bridge::authorize_management("management-secret", &headers).is_err());
+    headers.insert(
+        "x-wise-management-secret",
+        HeaderValue::from_static("management-secret"),
+    );
+    assert!(super::super::bridge::authorize_management("management-secret", &headers).is_ok());
+}
+
+#[test]
+fn management_published_skill_mcp_and_model_reach_the_effective_runtime_manifest() {
+    let env = setup();
+    let id = &env.owner;
+    let skill = std::path::Path::new(&env.repos[&WEB].path).join("review/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(&skill, "# Review\nVerify the changes.").unwrap();
+    let server = manage(
+        &env,
+        "catalog.mcp.save",
+        json!({"name":"effective-docs","transport":{"type":"stdio","command":"node","args":["/tmp/docs.mjs"]}}),
+    );
+    manage(
+        &env,
+        "agent.config.set",
+        json!({"agentId":id,"patch":{"model":"selected-model","runPolicy":{"isolation":"best_effort"}}}),
+    );
+    manage(
+        &env,
+        "agent.skills.add",
+        json!({"agentId":id,"binding":{"id":"review","sourcePath":skill,"required":true}}),
+    );
+    manage(
+        &env,
+        "agent.mcp.add",
+        json!({"agentId":id,"binding":{"serverId":server["id"],"tools":["search"]}}),
+    );
+    let rev = manage(&env, "agent.publish", json!({"agentId":id}));
+    assert_eq!(rev["config"]["model"], "selected-model");
+    let unverified = manage(
+        &env,
+        "agent.effective",
+        json!({"agentId":id,"projectId":"p1","repositoryId":WEB}),
+    );
+    assert!(unverified["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["id"] == "review" && v["status"] == "blocked"));
+    // Simulate a verified native skill mount; CLI must honor the same probe evidence as the UI.
+    let mut matrix = runtime::load_matrix(&env.conn).unwrap();
+    matrix.get_mut("claude").unwrap().skill_mount = runtime::VERIFIED.into();
+    runtime::save_matrix(&env.conn, &matrix).unwrap();
+    let manifest = manage(
+        &env,
+        "agent.effective",
+        json!({"agentId":id,"projectId":"p1","repositoryId":WEB}),
+    );
+    assert!(manifest["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["id"] == "review" && v["status"] == "active"));
+    assert!(manifest["mcps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["serverId"] == server["id"] && v["status"] == "active"));
+    let g = group(&env, vec![id.clone()]);
+    manage(
+        &env,
+        "group.skills.remove",
+        json!({"groupId":g["id"],"id":"review"}),
+    );
+    manage(
+        &env,
+        "group.mcp.remove",
+        json!({"groupId":g["id"],"serverId":server["id"]}),
+    );
+    let manifest = manage(
+        &env,
+        "agent.effective",
+        json!({"agentId":id,"groupId":g["id"]}),
+    );
+    assert!(!manifest["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["id"] == "review" && v["status"] == "active"));
+    assert!(!manifest["mcps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["serverId"] == server["id"] && v["status"] == "active"));
+    // Only this test-created immutable revision directory is removed.
+    if let Some(dir) = runtime::revision_dir(id, rev["revision"].as_i64().unwrap()) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

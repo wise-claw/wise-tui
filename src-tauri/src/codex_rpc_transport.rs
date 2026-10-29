@@ -208,6 +208,13 @@ impl CodexRpcTransport {
         binary_path: &str, args: &[&str], spawn_env_overrides: Option<&(String, String)>,
         cwd: Option<&str>, trace: Option<crate::codex_rpc_disk::CodexRpcWireTrace>,
     ) -> Result<Self> {
+        Self::spawn_with_trace_and_home(binary_path,args,spawn_env_overrides,cwd,trace,None).await
+    }
+
+    pub(crate) async fn spawn_with_trace_and_home(
+        binary_path: &str, args: &[&str], spawn_env_overrides: Option<&(String,String)>,
+        cwd: Option<&str>, trace: Option<crate::codex_rpc_disk::CodexRpcWireTrace>, codex_home: Option<&std::path::Path>,
+    ) -> Result<Self> {
         let mut cmd = Command::new(binary_path);
         cmd.arg("app-server").args(args);
         if let Some(cwd) = cwd.map(str::trim).filter(|cwd| !cwd.is_empty()) {
@@ -235,6 +242,10 @@ impl CodexRpcTransport {
             for value in overrides {
                 cmd.arg("-c").arg(value);
             }
+        }
+        if let Some(home)=codex_home {
+            cmd.env("CODEX_HOME",home);
+            cmd.arg("-c").arg("memories.use_memories=false").arg("-c").arg("memories.generate_memories=false");
         }
         let mut child = cmd
             .spawn()

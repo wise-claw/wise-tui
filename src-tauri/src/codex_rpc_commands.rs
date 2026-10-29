@@ -225,6 +225,11 @@ async fn shutdown_idle_runtimes(runtimes: Vec<CodexRpcSession>) {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ExecuteCodexRpcParams {
     prompt: String,
+    /// Separate agent context; never prepend it to the user's message or transcript.
+    #[serde(default)]
+    system_context: Option<String>,
+    #[serde(default)]
+    collab_isolation: Option<crate::codex_collab_isolation::CodexCollabIsolation>,
     #[serde(default)]
     project_path: String,
     #[serde(default)]
@@ -416,6 +421,18 @@ fn emit_and_persist_rpc_output_line(
     emit_rpc_output_line(app, session_id, line, invocation_key);
 }
 
+/// Keep group context in native configuration so turn input and transcript remain verbatim.
+fn codex_rpc_thread_config_with_context(
+    defaults: Option<&crate::codex_commands::CodexDefaultSettings>,
+    context: Option<&str>,
+) -> Option<std::collections::HashMap<String, serde_json::Value>> {
+    let mut config = build_codex_rpc_thread_config(defaults);
+    if let Some(context) = context.filter(|text| !text.trim().is_empty()) {
+        config.get_or_insert_with(Default::default).insert("developer_instructions".into(), serde_json::json!(context));
+    }
+    config
+}
+
 // ---------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------
@@ -433,11 +450,20 @@ fn emit_and_persist_rpc_output_line(
 pub(crate) async fn execute_codex_rpc(
     app: AppHandle,
     db: tauri::State<'_, WiseDb>,
-    params: ExecuteCodexRpcParams,
+    mut params: ExecuteCodexRpcParams,
 ) -> Result<(), String> {
     let dispatch_started = Instant::now();
-    let trimmed_prompt = params.prompt.trim();
-    if trimmed_prompt.is_empty() {
+    // Preserve this home on later manual continuation, even after the task binding is released.
+    if let Some(tab)=params.tab_session_id.as_deref() {
+        let root=crate::wise_dir()?.join("collab/codex-rpc");
+        let scope=crate::codex_collab_isolation::session_scope(&root,tab,params.collab_isolation.clone().map(|isolation|crate::codex_collab_isolation::StoredScope {isolation,system_context:params.system_context.clone()}))?;
+        if let Some(scope)=scope {
+            params.collab_isolation=Some(scope.isolation);
+            if params.system_context.is_none() {params.system_context=scope.system_context;}
+        }
+    }
+    let trimmed_prompt = if params.system_context.is_some() { params.prompt.as_str() } else { params.prompt.trim() };
+    if trimmed_prompt.trim().is_empty() {
         return Err("Codex 执行需要非空提示词".to_string());
     }
     if app.state::<CodexRpcSessionStore>().closing.load(Ordering::Acquire) {
@@ -451,8 +477,10 @@ pub(crate) async fn execute_codex_rpc(
     }
     let provider_switched =
         proxy_model.is_none() && codex_provider_switched(&previous_config, &read_codex_profile_envelope().config);
-    if let Err(e) = ensure_codex_project_trusted(&params.project_path) {
-        eprintln!("[codex_rpc] failed to mark project trusted: {e}");
+    if params.collab_isolation.is_none() {
+        if let Err(e) = ensure_codex_project_trusted(&params.project_path) {
+            eprintln!("[codex_rpc] failed to mark project trusted: {e}");
+        }
     }
     let spawn_env_overrides = crate::opencode_go_proxy::codex_spawn_env_overrides(&db);
 
@@ -509,13 +537,20 @@ pub(crate) async fn execute_codex_rpc(
     } else {
         load_codex_default_settings(&db)
     };
-    let thread_config = build_codex_rpc_thread_config(default_settings.as_ref());
+    let mut thread_config = codex_rpc_thread_config_with_context(default_settings.as_ref(), params.system_context.as_deref());
+    let isolated_home=if let Some(isolation)=params.collab_isolation.as_ref() {
+        let source=crate::codex_config_dir::user_codex_dir();
+        let root=crate::wise_dir()?.join("collab/codex-rpc");
+        let scope=isolation.scope_id.clone(); let cwd=std::path::PathBuf::from(&params.project_path);
+        Some(tokio::task::spawn_blocking(move ||crate::codex_collab_isolation::prepare_home(&source,&root,&scope,&cwd)).await.map_err(|e|e.to_string())??)
+    } else { None };
     let fingerprint = {
         let binary = codex_path.clone();
         let cwd = params.project_path.clone();
-        let home = crate::codex_config_dir::user_codex_dir();
+        let home = isolated_home.clone().unwrap_or_else(crate::codex_config_dir::user_codex_dir);
         let settings = json!({
-            "model": &params.model, "permissions": &thread_config,
+            "model": &params.model, "permissions": &thread_config, "collabIsolation": &params.collab_isolation,
+            "mcpConfig": params.collab_isolation.as_ref().and_then(|i|i.mcp_config_path.as_ref()).and_then(|p|std::fs::read_to_string(p).ok()),
             "profile": read_codex_profile_envelope(), "env": &spawn_env_overrides,
             "llmProxy": if spawn_env_overrides.is_none() { crate::claude_llm_proxy::codex_spawn_config_overrides() } else { (Vec::new(), Vec::new()) },
         });
@@ -535,7 +570,7 @@ pub(crate) async fn execute_codex_rpc(
     } else {
         let trace = crate::codex_rpc_disk::CodexRpcWireTrace::open(&params.project_path, &session_id)
             .map_err(|error| eprintln!("[codex_rpc] raw trace open failed: {error}")).ok();
-        CodexRpcSession::bootstrap_with_trace(&codex_path, spawn_env_overrides.as_ref(), Some(&params.project_path), trace).await
+        CodexRpcSession::bootstrap_with_home(&codex_path, spawn_env_overrides.as_ref(), Some(&params.project_path), trace,isolated_home.as_deref()).await
     };
     let mut session = match startup {
         Ok(s) => s,
@@ -558,6 +593,25 @@ pub(crate) async fn execute_codex_rpc(
             return Err(msg);
         }
     };
+
+    if let Some(isolation)=params.collab_isolation.as_ref() {
+        let applied=async {
+            let inherited=session.read_configuration(&params.project_path).await.map_err(|e|e.to_string())?;
+            if inherited["memories"]["use_memories"] != false || inherited["memories"]["generate_memories"] != false {
+                return Err("当前 Codex 未落实原生记忆开关，请更新 Codex 后重试；不会回退到用户全局配置".to_string());
+            }
+            crate::codex_collab_isolation::thread_overrides(&inherited,isolation)
+        }.await;
+        match applied {
+            Ok(overrides)=>thread_config.get_or_insert_with(Default::default).extend(overrides),
+            Err(error)=>{
+                let _=session.shutdown().await;
+                app.state::<ClaudeSessionRegistry>().mark_completed(&session_id,false);
+                emit_rpc_complete(&app,invocation_key.as_deref(),&session_id,false);
+                return Err(format!("Codex 协作隔离配置失败：{error}"));
+            }
+        }
+    }
 
     // Only an explicit selection overrides native config precedence. The server
     // resolves project/profile defaults and returns the actual model for images.
@@ -680,9 +734,12 @@ pub(crate) async fn execute_codex_rpc(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let turn_result = session
-        .start_turn(trimmed_prompt, effort)
-        .await;
+    let turn_result = if params.system_context.is_some()
+        && crate::codex_rpc_types::extract_composer_image_paths(trimmed_prompt).is_empty() {
+        session.start_turn_with_items(vec![crate::codex_rpc_types::TurnInputItem::text(trimmed_prompt.to_string())], effort).await
+    } else {
+        session.start_turn(trimmed_prompt, effort).await
+    };
     if let Err(e) = turn_result {
         let msg = format!("Codex turn 启动失败: {e}");
         eprintln!("[codex_rpc] {msg}");
@@ -1934,6 +1991,22 @@ pub(crate) async fn respond_codex_rpc_dynamic_tool(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn group_context_is_native_configuration_and_original_prompt_stays_separate() {
+        let original = "  你好\n\n```text\n原文\n```\n  ";
+        let context = "独立身份与群运行上下文";
+        let params: super::ExecuteCodexRpcParams = serde_json::from_value(serde_json::json!({
+            "prompt": original, "systemContext": context,
+        })).unwrap();
+        assert_eq!(params.prompt, original);
+        let defaults = crate::codex_commands::codex_read_only_settings();
+        let base = super::build_codex_rpc_thread_config(Some(&defaults)).unwrap();
+        let config = super::codex_rpc_thread_config_with_context(Some(&defaults), params.system_context.as_deref()).unwrap();
+        assert_eq!(config["developer_instructions"], context);
+        for (key, value) in base { assert_eq!(config[&key], value); }
+        assert!(super::codex_rpc_thread_config_with_context(None, None).is_none());
+    }
+
     #[test]
     fn resident_only_pool_still_schedules_health_checks_and_empty_pool_sleeps() {
         let now = std::time::Instant::now();

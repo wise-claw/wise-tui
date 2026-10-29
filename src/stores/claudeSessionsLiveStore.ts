@@ -1,3 +1,4 @@
+import { attachGroupExecutionOwner } from "./groupExecutionSessionsStore";
 import { startTransition } from "react";
 import { useSyncExternalStore } from "react";
 import type { ClaudeSession } from "../types";
@@ -254,6 +255,7 @@ export function subscribeClaudeSessionStatusChanges(listener: SessionStatusListe
 }
 
 export function publishClaudeSessions(next: ClaudeSession[]): void {
+  next = next.map(attachGroupExecutionOwner);
   sessionsSnapshot = next;
 
   // 复用上一轮 id 索引做 diff，避免每帧再扫一遍 prev 建 Map（多会话流式时 O(n) 翻倍）。

@@ -24,6 +24,7 @@ mod claude_events;
 mod codex_binary;
 mod codex_commands;
 mod codex_models;
+mod codex_collab_isolation;
 mod codex_rpc_commands;
 mod codex_rpc_disk;
 mod codex_rpc_session;

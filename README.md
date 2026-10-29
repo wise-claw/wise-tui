@@ -104,6 +104,8 @@ HUD 是 Wise 的轻量常驻浮窗，适合在编辑器、浏览器或终端之�
 - **Hooks / 插件 / 扩展**：统一管理 Claude Code 工具链事件、精选插件与 Wise 扩展。
 - **扩展机制**：扩展可以贡献技能、主题、MCP、助手、设置页和生命周期脚本，并支持权限声明。
 
+群组和仓库智能体也可以通过 `~/.wise/collab/bin/wise-collab` 管理，支持创建、成员与任务控制、模型和身份配置、Skill/MCP 增删、发布检查、有效配置与历史查询。完整命令和示例见[群组与智能体 CLI](docs/cli/collaboration.md)。
+
 ### 6. Automation 与 Channel：让研发动作走出主窗口
 
 - **定时自动化**：按仓库管理 Cron 任务、Mission、会话续跑与后台执行记录。

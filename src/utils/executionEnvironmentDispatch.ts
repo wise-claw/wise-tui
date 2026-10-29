@@ -5,6 +5,7 @@ import {
   EXECUTION_ENVIRONMENT_REPO_MARKER,
 } from "../constants/executionEnvironmentDispatch";
 import {
+  normalizeSessionExecutionEngine,
   SESSION_EXECUTION_ENGINE_LABELS,
   SESSION_EXECUTION_ENGINES,
   SESSION_EXECUTION_ENGINES_OFFERED,
@@ -200,7 +201,7 @@ function resolveMentionAtIndex(
   for (const { mentionName, engine } of mentions) {
     for (const prefix of MENTION_PREFIXES) {
       if (text.startsWith(`${prefix}${mentionName}`, index)) {
-        return { mentionName, engine };
+        return { mentionName, engine: normalizeSessionExecutionEngine(engine) };
       }
     }
   }
@@ -284,9 +285,9 @@ export function parseExecutionEnvironmentWorkerRepositoryName(
   if (idx < 0) return null;
   const tail = repositoryName.slice(idx + marker.length).trim();
   if (!tail) return null;
-  const enginePrefix = tail.match(/^(claude|codex|cursor|deepseek|gemini|opencode|qoder):/i);
+  const enginePrefix = tail.match(/^(claude|codex-rpc|codex|cursor|deepseek|gemini|opencode|qoder):/i);
   if (enginePrefix) {
-    const engine = enginePrefix[1].toLowerCase() as SessionExecutionEngine;
+    const engine = normalizeSessionExecutionEngine(enginePrefix[1]);
     const label = tail.slice(enginePrefix[0].length).trim();
     return { engine, label: label || "任务" };
   }
@@ -310,7 +311,7 @@ export function buildExecutionEnvironmentWorkerRepositoryName(
 ): string {
   const base = repositoryDisplayBase.trim() || "仓库";
   const safeLabel = label.trim() || "任务";
-  return `${base}${EXECUTION_ENVIRONMENT_REPO_MARKER}${engine}:${safeLabel}`;
+  return `${base}${EXECUTION_ENVIRONMENT_REPO_MARKER}${normalizeSessionExecutionEngine(engine)}:${safeLabel}`;
 }
 
 /** 执行环境 worker 气泡：去掉 @Claude Code 等指派前缀，保留用户正文与附图。 */

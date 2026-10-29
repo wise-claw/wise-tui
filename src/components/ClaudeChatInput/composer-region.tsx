@@ -113,8 +113,8 @@ import { PermissionDock } from "./dock/permission-dock";
 import { FollowupDock } from "./dock/followup-dock";
 
 import { RevertDock } from "./dock/revert-dock";
-import { CollabComposerBar } from "../Collaboration/CollabComposerBar";
 import {
+  DEFAULT_COLLAB_COMPOSER_SELECTION,
   decideCollabComposerIntent,
   dispatchComposerToCollabAgent,
   formatCollabError,
@@ -122,9 +122,7 @@ import {
 import {
   getCachedCollabSessionRequirements,
   getCollabComposerAgents,
-  getCollabComposerSelection,
   refreshCollabSessionRequirements,
-  selectCollabComposerAgent,
 } from "../../stores/collabComposerStore";
 import { composerArrowShortcut } from "./composerArrowShortcut";
 import { addToHistory, promptLength, navigatePromptHistory, canNavigateHistoryAtCursor } from "./prompt-history";
@@ -281,7 +279,19 @@ export interface DualPaneComposerRepositoryPickerProps {
 
 // ── Inner component (has access to prompt context) ──
 
+/** Shared editor with an external conversation target (e.g. an agent group).
+ * File/image preparation, draft recovery, voice and history stay on the existing composer path.
+ */
+export interface ConversationComposerTarget {
+  placeholder?: string;
+  onSend: (content: string) => Promise<void>;
+  disabled?: boolean;
+  footer?: ReactNode;
+  insertRequest?: { id: number; text: string } | null;
+}
+
 interface ComposerInnerProps {
+  conversationTarget?: ConversationComposerTarget;
   session: ClaudeSession;
   gitRepositoryPath?: string;
   /** 当前会话所属仓库 id；提供时常用语走「仓库优先 + 全局兜底」。 */
@@ -733,6 +743,7 @@ function ComposerInner({
   hudTrailingActions,
   onHudOverlayChange,
   onHudImagePreviewChange,
+  conversationTarget,
 }: ComposerInnerProps) {
   const { breakdown, loading: contextBreakdownLoading, ensureBreakdown } =
     useContextBreakdown(session);
@@ -1899,10 +1910,16 @@ function ComposerInner({
     return () => shell.removeEventListener("keydown", onKeyDown, { capture: true });
   }, [session.id]);
 
-  const collabRepositoryOptions = useMemo(
-    () => projectRepositoryMentionOptions.map((o) => ({ repositoryId: o.repositoryId, label: o.label })),
-    [projectRepositoryMentionOptions],
-  );
+  const lastConversationInsert = useRef<number | null>(null);
+  useEffect(() => {
+    const request = conversationTarget?.insertRequest;
+    const surface = plainSurfaceRef.current;
+    if (!request || !semiEditorReady || !surface || lastConversationInsert.current === request.id) return;
+    lastConversationInsert.current = request.id;
+    const current = surface.getPlain();
+    const next = `${current}${current && !/\s$/.test(current) ? " " : ""}${request.text}`;
+    surface.setPlainAndCursor(next, next.length);
+  }, [conversationTarget?.insertRequest, semiEditorReady]);
 
   const handleSend = useCallback(
     async (plainFromEditor?: string, mode?: "steer") => {
@@ -2034,6 +2051,21 @@ function ComposerInner({
         void clearPromptContextSessionKey(draftBucketKey);
       };
 
+      if (conversationTarget) {
+        if (conversationTarget.disabled) return;
+        clearComposerSurfaceSync(logicalSnap.trim());
+        const payload = await awaitForComposer(buildClaudeComposerSendPayload({
+          prompt: promptSnap, contextItems: contextSnap, images: imagesSnap,
+          repositoryPath: session.repositoryPath, userBubbleMain: logicalSnap,
+        }));
+        rollbackDraft.images = attachDiskPathsToComposerImages(imagesSnap, payload.imageDiskPaths).map((img) => ({ ...img }));
+        await awaitForComposer(conversationTarget.onSend(payload.outbound));
+        addToHistory(historyPrompt, "normal", undefined, rollbackDraft.images);
+        lastSentDraftRef.current = null;
+        if (isCurrentComposer()) setHistoryIndex(-1);
+        return;
+      }
+
       if (mode === "steer") {
         if (!isSessionBusy || !steeringTarget) {
           throw new Error("当前会话没有可接收瞬时消息的运行中连接，内容已保留。");
@@ -2129,10 +2161,10 @@ function ComposerInner({
         return;
       }
 
-      // 仓库智能体派发：接收者由选择器或行首 `@智能体名` 决定；不占用当前会话，忙碌时也可发送。
+      // 普通会话仅在本条消息显式以 `@智能体名` 开头时派发，不继承已移除选择栏的接收者。
       const collabDecision = decideCollabComposerIntent({
         text: logicalSnap,
-        selection: getCollabComposerSelection(session.id),
+        selection: DEFAULT_COLLAB_COMPOSER_SELECTION,
         agents: getCollabComposerAgents(),
         sessionRequirements: getCachedCollabSessionRequirements(session.id),
       });
@@ -2157,7 +2189,6 @@ function ComposerInner({
           body = payload.outbound.replace(/\u200B/g, "").trim() || body;
           attachments = payload.imageDiskPaths.filter((p): p is string => typeof p === "string" && p.length > 0);
         }
-        if (collabDecision.fromMention) selectCollabComposerAgent(session.id, collabDecision.agentId);
         let outcome;
         try {
           outcome = await awaitForComposer(dispatchComposerToCollabAgent({
@@ -2856,6 +2887,7 @@ function ComposerInner({
       modelDisplayLabel,
       onTrackSendFlow,
       onExecute,
+      conversationTarget,
       reset,
       set,
       restoreComposerDraft,
@@ -3578,7 +3610,7 @@ function ComposerInner({
           </Popover>
         ) : null}
         {/* 引擎权限预设：紧挨语音按钮右侧（Semi 输入底栏可见工具区） */}
-        {isCodexEngineFamily ? (
+        {!conversationTarget && isCodexEngineFamily ? (
           <CodexPermissionModeBadge
             iconOnly={
               compactFooterChrome ||
@@ -3587,7 +3619,7 @@ function ComposerInner({
             }
           />
         ) : null}
-        {sessionExecutionEngine === "codex-rpc" ? (
+        {!conversationTarget && sessionExecutionEngine === "codex-rpc" ? (
           <ComposerCodexReasoningEffortBadge
             sessionId={session.id}
             effort={session.codexReasoningEffort}
@@ -3600,7 +3632,7 @@ function ComposerInner({
             }
           />
         ) : null}
-        {isClaudeEngine ? (
+        {!conversationTarget && isClaudeEngine ? (
           <ClaudePermissionModeBadge
             iconOnly={
               compactFooterChrome ||
@@ -3609,7 +3641,7 @@ function ComposerInner({
             }
           />
         ) : null}
-        {isClaudeEngine ? (
+        {!conversationTarget && isClaudeEngine ? (
           <ComposerClaudeReasoningEffortBadge
             effort={session.claudeReasoningEffort}
             onEffortChange={onUpdateSessionClaudeReasoningEffort}
@@ -3622,7 +3654,7 @@ function ComposerInner({
           />
         ) : null}
         {repositoryPickerSelect}
-        {composerFooterChrome.showComposerFooterContextRing ? (
+        {!conversationTarget && composerFooterChrome.showComposerFooterContextRing ? (
           <ContextCompactProgressRing
             className="app-claude-semi-footer-compact-context"
             data-ui-anchor="session-context-ring-btn"
@@ -3651,6 +3683,7 @@ function ComposerInner({
       </div>
     );
   }, [
+    conversationTarget,
     bottomStatus.ctxPercent,
     bottomStatus.ctxSegment,
     bottomStatus.ctxToneClass,
@@ -3708,6 +3741,7 @@ function ComposerInner({
           </>
         ) : (
           <>
+        {conversationTarget?.footer}
         {/* 右栏紧凑模式：跳过常用语 trigger。仍受全局 composerFooterChrome 控制以保持中栏一致。 */}
         {!compactFooterChrome && composerFooterChrome.showComposerFooterCommonPhrases ? (
           <ComposerCommonPhrasesManageTrigger
@@ -3724,7 +3758,7 @@ function ComposerInner({
             repositoryPath={session.repositoryPath}
           />
         ) : null}
-        {composerFooterChrome.showComposerFooterRuntimeSettings ? (
+        {!conversationTarget && composerFooterChrome.showComposerFooterRuntimeSettings ? (
           <ComposerRuntimeSettingsTrigger
             engine={sessionExecutionEngine}
             codexPersistentControl={
@@ -3759,7 +3793,7 @@ function ComposerInner({
             }
           />
         ) : null}
-        {composerFooterChrome.showComposerFooterModelPicker ? (
+        {!conversationTarget && composerFooterChrome.showComposerFooterModelPicker ? (
           <ComposerModelPicker
             session={session}
             sessionExecutionEngine={sessionExecutionEngine}
@@ -3819,6 +3853,7 @@ function ComposerInner({
       paneIndex,
       paneRuntimeOverride,
       onUpdatePaneRuntimeOverride,
+      conversationTarget,
       compactFooterChrome,
       hudChrome,
       hudLeadingActions,
@@ -3986,9 +4021,6 @@ function ComposerInner({
           />
         </div>
       ) : null}
-      {hudChrome ? null : (
-        <CollabComposerBar sessionId={session.id} repositories={collabRepositoryOptions} />
-      )}
 
       {/* Input area：整区（含底栏）支持从外部拖入文件；图片粘贴见 inputAreaRef capture 监听 */}
       <div
@@ -4032,6 +4064,7 @@ function ComposerInner({
           <SemiConfigProvider locale={semiLocaleZhCN}>
             <div ref={shellRef} className="app-claude-semi-chat-input-wrap" style={{ width: "100%" }}>
               <SlashPopover
+                conversationMode={Boolean(conversationTarget)}
                 surfaceRef={plainSurfaceRef}
                 trigger={trigger}
                 onDismiss={() => setTrigger({ mode: null, query: "", rect: null })}
@@ -4059,7 +4092,7 @@ function ComposerInner({
                   ref={aiChatRef}
                   extensions={SEMI_COMPOSER_TOKEN_HIGHLIGHT_EXTENSIONS}
                   placeholder={
-                    canSteerSession && isSessionBusy
+                    conversationTarget ? conversationTarget.placeholder ?? "输入消息，@ 成员或引用文件；Enter 发送，Shift+Enter 换行" : canSteerSession && isSessionBusy
                       ? "Enter 排队发送，Tab 立即发送，Shift+Enter 换行"
                       : isSessionBusy
                         ? "Enter 排队发送，Shift+Enter 换行，@ 文件，/ 命令"
@@ -4086,7 +4119,7 @@ function ComposerInner({
                     false
                   }
                   onStopGenerate={() => _onCancel()}
-                  canSend={canSendComposer}
+                  canSend={canSendComposer && !conversationTarget?.disabled}
                   onMessageSend={(msg) => {
                     const tiptapPlain = contentsToPlain((msg.inputContents ?? []) as Content[]);
                     // 兜底：Tiptap 与 React 在 pending setContent 期间不一致。
@@ -4115,7 +4148,7 @@ function ComposerInner({
         </div>
 
         {/* Bottom bar：会话元信息（CSS 长期 display:none；可见控件已迁到 Semi 输入底栏） */}
-        {!hudChrome ? (
+        {!hudChrome && !conversationTarget ? (
         <div className="app-claude-input-bottom-bar">
           <span className="app-claude-input-bottom-statusline" title={bottomStatus.fullLine}>
             session:{bottomStatus.sessionDuration} |{" "}
@@ -4134,6 +4167,7 @@ function ComposerInner({
 // ── Outer component (provides context) ──
 
 export interface ComposerRegionProps {
+  conversationTarget?: ConversationComposerTarget;
   session: ClaudeSession;
   gitRepositoryPath?: string;
   /** 当前会话所属仓库 id；提供时常用语走「仓库优先 + 全局兜底」。 */

@@ -363,9 +363,25 @@
   height: 12px !important;
 }
 
-/* + 与分屏图标贴紧 */
-.app-repository-name-block .app-repository-new-session-btn + .app-repository-new-session-btn {
-  margin-left: -2px;
+/* 仓库快捷入口紧跟名称，群组、会话和分屏保持紧凑。 */
+.app-repository-quick-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 0;
+}
+
+.app-left-sidebar .app-repository-quick-actions .app-repository-header-btn {
+  flex: 0 0 16px;
+  width: 16px !important;
+  min-width: 16px !important;
+  height: 16px !important;
+  padding: 0;
+}
+
+.app-left-sidebar .app-repository-quick-actions .app-repository-header-btn svg {
+  width: 12px !important;
+  height: 12px !important;
 }
 
 .app-repository-item--repo .app-repository-name-block {
