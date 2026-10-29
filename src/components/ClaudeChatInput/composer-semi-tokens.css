@@ -113,14 +113,14 @@
   font-weight: 500;
 }
 
-/* 会话输入卡片：大圆角 + 柔和投影，作为整个会话页的视觉焦点（参考 AI 工作台样式） */
+/* 输入区与消息卡片共用轻边框，仅聚焦时突出编辑位置。 */
 .app-claude-semi-chat-input-wrap .semi-aiChatInput {
   padding: 10px 12px 8px;
-  border-radius: 18px;
+  border-radius: 12px;
   background: var(--ant-color-bg-container);
   /* 原先无边框无聚焦态：输入区和消息区背景同色，看不出「焦点在不在输入框」。 */
   border: 1px solid var(--ant-color-border-secondary);
-  box-shadow: var(--wise-elevation-1);
+  box-shadow: none;
   transition:
     border-color var(--wise-motion-base) var(--wise-ease-out),
     box-shadow var(--wise-motion-base) var(--wise-ease-out);
@@ -131,7 +131,7 @@
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput:hover {
   border-color: var(--ant-color-border);
-  box-shadow: var(--wise-elevation-2);
+  box-shadow: none;
 }
 
 .app-claude-semi-chat-input-wrap:focus-within .semi-aiChatInput {

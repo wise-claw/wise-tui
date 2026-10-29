@@ -1,7 +1,31 @@
 import { describe, expect, test } from "bun:test";
 import { extractImportantUserInputForDisplay } from "./userMessageImportantInput";
+import { applyPageDevelopmentVerificationToPrompt, PAGE_DEVELOPMENT_VERIFICATION_PROMPT } from "./pageDevelopmentVerificationPrompt";
+import { applySessionDisplayLanguageToPrompt } from "./sessionDisplayLanguagePrompt";
 
 describe("extractImportantUserInputForDisplay", () => {
+  test("hides Wise execution rules after engine transcript reload, keeping the user request and attachments", () => {
+    const prompt = "你好\n第二行\n\n附图：@/tmp/demo.png";
+    for (const language of ["auto", "zh-CN", "en", "ja"] as const) {
+      const outbound = applySessionDisplayLanguageToPrompt(language, applyPageDevelopmentVerificationToPrompt(prompt, "codex"));
+      const display = extractImportantUserInputForDisplay(outbound);
+      expect(display.compactText).toBe("你好\n第二行");
+      expect(display.attachmentPaths).toEqual(["/tmp/demo.png"]);
+      expect(display.hasStrippedContext).toBe(true);
+    }
+  });
+
+  test("hides truncated Wise context in disk previews without restoring context-only text", () => {
+    expect(extractImportantUserInputForDisplay("你好\n<wise-page-development-verification>\n执行规则").compactText).toBe("你好");
+    expect(extractImportantUserInputForDisplay(PAGE_DEVELOPMENT_VERIFICATION_PROMPT).compactText).toBe("");
+  });
+
+  test("keeps user content following a closed context block and inline tag mentions", () => {
+    expect(extractImportantUserInputForDisplay(`你好\n${PAGE_DEVELOPMENT_VERIFICATION_PROMPT}\n继续处理`).compactText).toBe("你好\n继续处理");
+    const text = "解释 <wise-page-development-verification> 标签";
+    expect(extractImportantUserInputForDisplay(text).compactText).toBe(text);
+  });
+
   test("extracts Cursor user_query and drops injected blocks", () => {
     const full = [
       "[Image]",

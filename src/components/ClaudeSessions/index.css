@@ -4105,7 +4105,7 @@
      可能把百分比算成循环依赖 → 可用宽度塌成中文 min-content（一字一行）。 */
   contain: paint;
   overflow-y: auto;
-  padding: 0 12px 16px;
+  padding: 0 16px 16px;
   margin-top: 12px;
   /* 滚动容器用块级流式布局：避免 column flex 把视口剩余高度算进 scrollHeight，贴底时顶栏被顶出、底部留白 */
   display: block;
@@ -4238,9 +4238,9 @@
 
 /* 组间距：wrapper 不命中 .app-claude-message 相邻选择器 */
 .app-claude-messages-virtual-row--group-start {
-  padding-top: 14px;
-  padding-left: 12px;
-  padding-right: 12px;
+  padding-top: 8px;
+  padding-left: 0;
+  padding-right: 0;
 }
 
 /* 文件变更卡片属于上一轮回复，沿用左右对齐，但不叠加新消息组的顶部留白。 */
@@ -4333,7 +4333,7 @@
 
 /* 新发送者一组：仅留白区隔，无顶部分隔线 */
 .app-claude-messages > .app-claude-message + .app-claude-message:not(.app-claude-message--merged) {
-  margin-top: 14px; /* 不同发送者/消息组之间的呼吸空间 */
+  margin-top: 8px; /* 不同发送者/消息组之间的呼吸空间 */
   padding-top: 0;
 }
 
@@ -4343,13 +4343,13 @@
 }
 
 .app-claude-messages-virtual-row--merged {
-  padding-left: 12px;
+  padding-left: 0;
 }
 
 .app-claude-messages-virtual-row--user-sticky {
   /* 首条用户消息没有 group-start，也要与后续用户消息使用相同的左右留白。 */
-  padding-left: 12px;
-  padding-right: 12px;
+  padding-left: 0;
+  padding-right: 0;
   z-index: 5;
 }
 
@@ -4361,18 +4361,11 @@
 }
 
 .app-claude-message--user-sticky {
-  padding: 6px 12px;
-  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 20%, var(--ant-color-border-secondary));
-  border-radius: 12px;
-  /* 上浅下深的极弱渐变，让气泡有一点体积感，而不是一块平铺的浅蓝 */
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--ant-color-primary-bg) 58%, var(--ant-color-bg-container)) 0%,
-    color-mix(in srgb, var(--ant-color-primary-bg) 92%, var(--ant-color-bg-container)) 100%
-  );
-  box-shadow:
-    0 1px 2px color-mix(in srgb, var(--ant-color-text) 4%, transparent),
-    0 10px 24px -18px color-mix(in srgb, var(--ant-color-primary) 55%, transparent);
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 70%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ant-color-primary-bg) 35%, var(--ant-color-bg-container));
+  box-shadow: none;
   transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
 }
 
@@ -6795,10 +6788,10 @@ button.app-message-part-header:disabled:hover {
 .app-tool-edit-card {
   margin: 4px 0 0;
   border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--ant-color-bg-container);
   overflow: hidden;
-  box-shadow: var(--wise-card-shadow);
+  box-shadow: none;
 }
 
 .app-claude-messages .app-message-parts__tool-group .app-tool-edit-card {
@@ -6993,12 +6986,12 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-tool-edit-card__line--add {
-  background: rgba(16, 185, 129, 0.11);
+  background: rgba(16, 185, 129, 0.07);
   box-shadow: inset 3px 0 0 rgba(16, 185, 129, 0.58);
 }
 
 .app-tool-edit-card__line--remove {
-  background: rgba(239, 68, 68, 0.09);
+  background: rgba(239, 68, 68, 0.06);
   box-shadow: inset 3px 0 0 rgba(239, 68, 68, 0.48);
 }
 
@@ -7860,7 +7853,7 @@ button.app-message-part-header:disabled:hover {
 /* ── Input Area ── */
 
 .app-claude-input-area {
-  padding: 4px 6px 6px;
+  padding: 8px 16px 10px;
   flex-shrink: 0;
   min-width: 0;
 }
@@ -10432,7 +10425,7 @@ button.app-message-part-header:disabled:hover {
   border-radius: 8px;
   background: var(--ant-color-bg-container);
   overflow: hidden;
-  box-shadow: var(--wise-card-shadow);
+  box-shadow: none;
 }
 
 .app-turn-files-changed__head {
@@ -10441,7 +10434,7 @@ button.app-message-part-header:disabled:hover {
   justify-content: flex-start;
   gap: 6px;
   padding: 7px 10px;
-  min-height: 36px;
+  min-height: 32px;
   background: color-mix(in srgb, var(--ant-color-bg-layout) 52%, var(--ant-color-bg-container));
   border-bottom: 1px solid var(--ant-color-border-secondary);
 }
@@ -10462,8 +10455,8 @@ button.app-message-part-header:disabled:hover {
 .app-turn-files-changed__title {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--ant-color-text);
   line-height: 1.3;
 }
@@ -10562,7 +10555,7 @@ button.app-message-part-header:disabled:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
+  font-size: 13px;
   color: var(--ant-color-text);
   text-align: left;
 }
@@ -10585,7 +10578,7 @@ button.app-message-part-header:disabled:hover {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 14px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
 }
@@ -10819,35 +10812,30 @@ button.app-message-part-header:disabled:hover {
   color: var(--ant-color-text-secondary);
 }
 
-/* 会话列表统一阅读字号：正文、工具摘要和展开内容保持同一尺度。
-   仅作用于消息画布，不改变工具图标及周边导航控件的尺寸。 */
+/* 正文负责阅读，执行记录与附件信息采用次级字号，避免所有内容争夺注意力。 */
 .app-claude-messages :is(
   .app-message-part--text,
-  .app-claude-user-message-plain,
-  .app-claude-user-message-attachments,
-  .app-claude-user-message-collapsible__toggle,
-  .app-message-parts__tool-group-summary__text,
-  .app-message-part-reasoning-show__toggle,
   .app-system-dispatch-card__sentence,
   .app-system-dispatch-card__sentence-link,
   .app-markdown,
-  .app-markdown h1,
-  .app-markdown h2,
-  .app-markdown h3,
-  .app-markdown h4,
-  .app-markdown h5,
-  .app-markdown h6,
-  .app-markdown table,
-  .app-markdown pre,
-  .app-markdown pre code,
-  .app-tool-expanded-input-code,
-  .app-tool-output
+  .app-markdown table
 ) {
   font-size: var(--app-chat-font-size);
 }
 
+.app-claude-messages .app-claude-user-message-plain { font-size: 14px; }
+.app-claude-messages :is(
+  .app-claude-user-message-attachments,
+  .app-claude-user-message-collapsible__toggle,
+  .app-message-parts__tool-group-summary__text,
+  .app-message-part-reasoning-show__toggle
+) { font-size: 12px; }
+
+.app-claude-messages :is(.app-markdown pre, .app-markdown pre code, .app-tool-expanded-input-code, .app-tool-output) {
+  font-size: 12px;
+}
 .app-claude-messages .app-tool-output-markdown {
-  font-size: var(--app-chat-font-size) !important;
+  font-size: 13px !important;
 }
 
 /* Single-line input previews in compact transcript containers; full content stays expandable. */

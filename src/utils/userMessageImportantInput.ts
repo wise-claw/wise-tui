@@ -1,5 +1,22 @@
 import { buildComposerInsertFromPlainText } from "../services/claudeComposerPrompt";
 import { extractComposerAttachmentPathsFromText } from "../services/readComposerImage";
+import { applySessionDisplayLanguageToPrompt } from "./sessionDisplayLanguagePrompt";
+
+/** 只清理 Wise 自己的执行上下文；磁盘预览可能在规则闭合标签前被截断。 */
+function stripWiseExecutionContext(text: string): string {
+  let out = text;
+  for (const language of ["zh-CN", "en", "ja"] as const) {
+    const prefix = applySessionDisplayLanguageToPrompt(language, "");
+    if (out.startsWith(prefix)) {
+      out = out.slice(prefix.length);
+      break;
+    }
+  }
+  return out.replace(
+    /(?:^|\r?\n)[\t ]*<wise-page-development-verification>[\s\S]*?(?:<\/wise-page-development-verification>|$)/g,
+    "",
+  ).trim();
+}
 
 /** Cursor / Claude Code 注入块：列表展示时隐藏，保留 `<user_query>` 内正文。 */
 const STRIPPED_XML_BLOCK_TAGS = [
@@ -143,11 +160,11 @@ export function extractImportantUserInputForDisplay(fullText: string): Important
   const stripped = stripXmlLikeBlocks(trimmed, STRIPPED_XML_BLOCK_TAGS)
     .replace(/^\[Image\]\s*/i, "")
     .trim();
-  const candidate = fromUserQuery ?? fromCommandArgs ?? codexRequest?.text ?? stripped;
+  const candidate = stripWiseExecutionContext(fromUserQuery ?? fromCommandArgs ?? codexRequest?.text ?? stripped);
 
   const { composerMain } = buildComposerInsertFromPlainText(candidate);
   let compactText = composerMain.replace(JSONL_INLINE_ATTACHMENT_RE, "").replace(/\n{3,}/g, "\n\n").trim();
-  if (!compactText && !hasClaudeCommandExpansionBlocks(trimmed)) {
+  if (!compactText && stripWiseExecutionContext(trimmed) === trimmed && !hasClaudeCommandExpansionBlocks(trimmed)) {
     compactText = trimmed;
   }
 

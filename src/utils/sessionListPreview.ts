@@ -45,7 +45,7 @@ function normalizeUserPreviewText(text: string): string {
   const compact = display.compactText.trim();
   if (compact) return compact;
   if (display.attachmentPaths.length > 0) return "附图";
-  return trimmed;
+  return "";
 }
 
 /** 从内存消息推导侧栏/列表短标题（优先首条可展示用户正文）。 */
@@ -85,7 +85,8 @@ export function resolveSessionListPreviewSource(
   }
   const diskPreview = session.diskPreview?.trim() ?? "";
   if (diskPreview) {
-    return normalizeUserPreviewText(diskPreview) || diskPreview;
+    const preview = normalizeUserPreviewText(diskPreview);
+    if (preview) return preview;
   }
   const threadName = session.threadName?.trim() ?? "";
   if (threadName) return threadName;

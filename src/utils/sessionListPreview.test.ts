@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ClaudeMessage, ClaudeSession } from "../types";
+import { PAGE_DEVELOPMENT_VERIFICATION_PROMPT } from "./pageDevelopmentVerificationPrompt";
 import {
   deriveSessionListPreviewFromMessages,
   resolveSessionListPreviewSource,
@@ -31,6 +32,12 @@ function session(partial: Partial<ClaudeSession> & Pick<ClaudeSession, "messages
 }
 
 describe("sessionListPreview", () => {
+  test("Wise execution context stays out of titles from messages and truncated disk previews", () => {
+    expect(deriveSessionListPreviewFromMessages([userMsg(`你好\n\n${PAGE_DEVELOPMENT_VERIFICATION_PROMPT}`)])).toBe("你好");
+    expect(resolveSessionListPreviewSource(session({ messages: [], diskPreview: "你好\n<wise-page-development-verification>\n规则" }))).toBe("你好");
+    expect(resolveSessionListPreviewSource(session({ messages: [], diskPreview: PAGE_DEVELOPMENT_VERIFICATION_PROMPT, threadName: "会话" }))).toBe("会话");
+  });
+
   test("deriveSessionListPreviewFromMessages prefers first user text", () => {
     expect(
       deriveSessionListPreviewFromMessages([

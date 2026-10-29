@@ -4711,7 +4711,7 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
 .app-left-sidebar-project-and-files,
 .app-left-sidebar-requirements-panel,
 .app-left-sidebar-monitor-panel {
-  --app-sidebar-list-font-size: 13px;
+  --app-sidebar-list-font-size: 14px;
   --app-sidebar-list-line-height: 1.35;
   --app-sidebar-list-secondary-size: 12px;
   --app-sidebar-list-secondary-line-height: 1.3;

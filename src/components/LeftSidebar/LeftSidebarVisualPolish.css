@@ -1,15 +1,25 @@
 /* 左栏统一视觉层级：保留紧凑行高，靠表面、字重与轻量选中态区分功能区。 */
 .app-left-sidebar {
+  --app-sidebar-list-font-size: 14px;
+  --sidebar-text: color-mix(in srgb, var(--ant-color-text) 40%, var(--ant-color-text-secondary));
   --sidebar-surface: color-mix(in srgb, var(--ant-color-primary, #1677ff) 1.5%, var(--ant-color-bg-layout));
   --sidebar-header-height: 26px;
-  --sidebar-header-surface: var(--ant-color-bg-container);
+  --sidebar-header-surface: color-mix(in srgb, var(--ant-color-bg-container) 70%, var(--sidebar-surface));
   --sidebar-content-surface: color-mix(in srgb, var(--ant-color-bg-container) 65%, color-mix(in srgb, var(--ant-color-primary, #1677ff) 3%, var(--ant-color-bg-layout)));
   --app-workspace-rail-left-bg: var(--sidebar-surface);
   --app-workspace-rail-left-tint: linear-gradient(transparent, transparent);
   --app-workspace-rail-left-fallback: var(--sidebar-surface);
   --sidebar-hairline: color-mix(in srgb, var(--ant-color-border-secondary) 60%, transparent);
   --sidebar-hover: color-mix(in srgb, var(--ant-color-primary) 4%, transparent);
-  --sidebar-selected: color-mix(in srgb, var(--ant-color-primary) 9%, var(--sidebar-surface));
+  --sidebar-selected: color-mix(in srgb, var(--ant-color-primary) 6%, var(--sidebar-surface));
+}
+
+/* 文件/目录名与工作区标题使用同一字号，统计和时间保持次级层级。 */
+.app-left-sidebar .git-tree-node-name,
+.app-left-sidebar .git-file-name,
+.app-left-sidebar .repo-tree-node-name,
+.app-left-sidebar .repo-tree-file-name {
+  font-size: var(--app-sidebar-list-font-size);
 }
 
 /* 顶部操作区与下方 Git 工具条使用同一套安静的图标反馈。 */
@@ -89,7 +99,7 @@
 .app-left-sidebar .git-files-explorer-title {
   color: var(--ant-color-text-secondary) !important;
   font-size: 11.5px !important;
-  font-weight: 650 !important;
+  font-weight: 600 !important;
   letter-spacing: 0.01em !important;
   text-transform: none !important;
 }
@@ -266,6 +276,19 @@
   background: var(--sidebar-content-surface);
 }
 .app-left-sidebar .app-repository-list { padding-block: 4px; background: var(--sidebar-content-surface); }
+
+/* 工作区导航单独放宽行高，仓库与会话采用相同的垂直节奏。 */
+.app-left-sidebar .app-repository-list {
+  --app-sidebar-list-row-min-height: 26px;
+}
+.app-left-sidebar .app-repository-list .app-workspace-session-tree__row {
+  height: var(--app-sidebar-list-row-min-height);
+  min-height: var(--app-sidebar-list-row-min-height);
+}
+.app-left-sidebar .app-repository-list .app-workspace-session-tree__more {
+  min-height: var(--app-sidebar-list-row-min-height);
+  line-height: var(--app-sidebar-list-row-min-height);
+}
 .app-left-sidebar .git-panel-header { padding-inline: 8px; }
 
 /* Git 与文件树收起后保留原工具栏；内容保活以保留输入与树展开状态。 */
@@ -387,16 +410,38 @@
   display: none;
 }
 
-/* 当前会话所属仓库以亮蓝色标识，与会话行的选中背景形成两级定位。 */
+/* 当前仓库保留蓝色定位，降低饱和度，让右侧正文承担主要对比。 */
 .app-left-sidebar .app-repository-item--repo-active .app-repository-name,
 .app-left-sidebar .app-repository-row:has(.app-workspace-session-tree__row--active) > .app-repository-item--repo .app-repository-name {
-  color: var(--ant-color-primary, #1677ff);
-  font-weight: 650;
+  color: color-mix(in srgb, var(--ant-color-primary, #1677ff) 70%, var(--ant-color-text-secondary));
+  font-weight: 600;
 }
 .app-left-sidebar .app-repository-item--repo-active .app-repository-icon--folder,
 .app-left-sidebar .app-repository-row:has(.app-workspace-session-tree__row--active) > .app-repository-item--repo .app-repository-icon--folder {
-  color: var(--ant-color-primary, #1677ff);
+  color: color-mix(in srgb, var(--ant-color-primary, #1677ff) 60%, var(--ant-color-text-secondary));
 }
+
+/* 导航保留字号和字重，以较柔和的文字与语义色退到内容画布之后。 */
+.app-left-sidebar .git-tree-node-name,
+.app-left-sidebar .git-file-name,
+.app-left-sidebar .repo-tree-node--dir .repo-tree-node-name,
+.app-left-sidebar .repo-tree-file-name,
+.app-left-sidebar .app-repository-name,
+.app-left-sidebar .app-workspace-session-tree__title {
+  color: var(--sidebar-text);
+}
+.app-left-sidebar .app-workspace-session-tree__row--active .app-workspace-session-tree__title {
+  color: var(--ant-color-text);
+}
+.app-left-sidebar .git-tree-node-stats,
+.app-left-sidebar .git-file-counts { font-weight: 400; }
+.app-left-sidebar .git-file-add {
+  color: color-mix(in srgb, var(--ant-color-success-text) 70%, var(--ant-color-text-secondary));
+}
+.app-left-sidebar .git-file-del {
+  color: color-mix(in srgb, var(--ant-color-error-text) 70%, var(--ant-color-text-secondary));
+}
+.app-left-sidebar .explorer-tree-material-icon { filter: saturate(0.65); }
 
 /* 分区工具栏统一右侧基线，紧凑排列操作入口。 */
 .app-left-sidebar .app-repository-header-actions {
