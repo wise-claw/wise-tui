@@ -14,9 +14,12 @@
   --sidebar-selected: color-mix(in srgb, var(--ant-color-primary) 6%, var(--sidebar-surface));
 }
 
-/* 文件/目录名与工作区标题使用同一字号，统计和时间保持次级层级。 */
+/* Git 变更目录与文件名比工作区导航小一档，保持主次层级。 */
 .app-left-sidebar .git-tree-node-name,
-.app-left-sidebar .git-file-name,
+.app-left-sidebar .git-file-name {
+  font-size: 13px;
+}
+
 .app-left-sidebar .repo-tree-node-name,
 .app-left-sidebar .repo-tree-file-name {
   font-size: var(--app-sidebar-list-font-size);
