@@ -554,6 +554,29 @@
   pointer-events: none;
 }
 
+.app-chat-topbar-git-stats {
+  border: 0;
+  background: transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+
+.app-chat-topbar-git-stats:hover { background: var(--ant-color-fill-tertiary); }
+.app-chat-topbar-git-stats:focus-visible { outline: 2px solid var(--ant-color-primary); }
+
+.app-chat-topbar-git-stats__add { color: var(--ant-color-success, #52c41a); }
+.app-chat-topbar-git-stats__del { color: var(--ant-color-error, #ff4d4f); }
+.app-chat-topbar-git-stats__separator { color: var(--ant-color-text-tertiary); }
+
 /* 顶栏「消息/文件」切换器：紧凑纯文字胶囊，融入玻璃顶栏。
    外层 fill-content 淡灰胶囊提供分组感；thumb 用 bg-container 白底 + 微阴影浮起；
    item 18px 高、4px 圆角、窄横向内边距，未选中 secondary、选中 text + 500。 */

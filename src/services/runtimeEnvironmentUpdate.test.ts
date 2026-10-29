@@ -173,3 +173,14 @@ test("failed manual detection can be retried without leaving the checking state 
   await checkRuntimeVersion("codex", true);
   expect(getRuntimeVersion("codex").error).toBeUndefined();
 });
+
+test("a successful command that leaves the selected runtime unchanged is a failed update", async () => {
+  await checkRuntimeVersion("codex");
+  invoke.mockImplementation(async (command: string) => {
+    if (command === "agent_registry_update_builtin") return [{ ...agents()[0], installedVersion: "codex-cli 0.1.0" }];
+    throw new Error(`unexpected command: ${command}`);
+  });
+  await expect(updateRuntimeEnvironment("codex")).rejects.toThrow("更新未生效");
+  expect(getRuntimeVersion("codex").error).toContain("另一份安装");
+  expect(getRuntimeVersion("codex").info?.upgradable).toBe(true);
+});

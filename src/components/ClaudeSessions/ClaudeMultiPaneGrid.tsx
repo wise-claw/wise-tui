@@ -858,35 +858,33 @@ const MultiPaneExtraPaneCell = memo(
       shared.paneTopbarShared ? (
         <Topbar
           {...shared.paneTopbarShared}
-          sessionSelector={<>
-            {dualPaneRepositoryPicker ? (
-              <Dropdown
-                trigger={["click"]}
-                menu={{
-                  selectable: true,
-                  selectedKeys: [dualPaneRepositoryPicker.valueKey],
-                  items: buildWorkspaceRepositoryFlatSelectOptions(
-                    dualPaneRepositoryPicker.projects ?? [],
-                    dualPaneRepositoryPicker.repositories,
-                    { includeProjects: Boolean(dualPaneRepositoryPicker.onSelectProjectId) },
-                  ).map((item) => ({ key: item.value, label: item.label })),
-                  onClick: ({ key }) => {
-                    markPaneActive(absolutePaneIndex);
-                    if (key.startsWith("repo:")) dualPaneRepositoryPicker.onSelectRepositoryId(Number(key.slice(5)));
-                    else if (key.startsWith("project:")) dualPaneRepositoryPicker.onSelectProjectId?.(key.slice(8));
-                  },
-                }}
-              >
-                <button type="button" className="app-claude-pane-repository-dropdown" aria-label="切换仓库" title="切换仓库">
-                  <span>{dualPaneRepositoryPicker.valueKey.startsWith("project:")
-                    ? projects.find((project) => `project:${project.id}` === dualPaneRepositoryPicker.valueKey)?.name ?? resolvedRepo.name
-                    : resolvedRepo.name}</span>
-                  <DownOutlined />
-                </button>
-              </Dropdown>
-            ) : null}
-            {sessionPicker}
-          </>}
+          repositorySelector={dualPaneRepositoryPicker ? (
+            <Dropdown
+              trigger={["click"]}
+              menu={{
+                selectable: true,
+                selectedKeys: [dualPaneRepositoryPicker.valueKey],
+                items: buildWorkspaceRepositoryFlatSelectOptions(
+                  dualPaneRepositoryPicker.projects ?? [],
+                  dualPaneRepositoryPicker.repositories,
+                  { includeProjects: Boolean(dualPaneRepositoryPicker.onSelectProjectId) },
+                ).map((item) => ({ key: item.value, label: item.label })),
+                onClick: ({ key }) => {
+                  markPaneActive(absolutePaneIndex);
+                  if (key.startsWith("repo:")) dualPaneRepositoryPicker.onSelectRepositoryId(Number(key.slice(5)));
+                  else if (key.startsWith("project:")) dualPaneRepositoryPicker.onSelectProjectId?.(key.slice(8));
+                },
+              }}
+            >
+              <button type="button" className="app-claude-pane-repository-dropdown" aria-label="切换仓库" title="切换仓库">
+                <span>{dualPaneRepositoryPicker.valueKey.startsWith("project:")
+                  ? projects.find((project) => `project:${project.id}` === dualPaneRepositoryPicker.valueKey)?.name ?? resolvedRepo.name
+                  : resolvedRepo.name}</span>
+                <DownOutlined />
+              </button>
+            </Dropdown>
+          ) : null}
+          sessionSelector={sessionPicker}
           paneFileTreeOpen={fileTreeRailOpen}
           onToggleFileTree={onToggleFileTree}
           onToggleSidebar={undefined}

@@ -397,3 +397,38 @@
 .app-left-sidebar .app-repository-row:has(.app-workspace-session-tree__row--active) > .app-repository-item--repo .app-repository-icon--folder {
   color: var(--ant-color-primary, #1677ff);
 }
+
+/* 分区工具栏统一右侧基线，紧凑排列操作入口。 */
+.app-left-sidebar .app-repository-header-actions {
+  margin-left: auto;
+  justify-content: flex-end;
+  gap: 0;
+  flex-shrink: 0;
+}
+.app-left-sidebar .app-repository-header-actions .app-repository-header-btn,
+.app-left-sidebar .app-repo-panel-collapse-btn {
+  width: 18px !important;
+  min-width: 18px !important;
+  height: 18px !important;
+}
+.app-left-sidebar .app-repo-panel-collapse-btn { right: 8px; top: 4px; }
+.app-left-sidebar .app-repo-panel-collapsible .git-panel-header,
+.app-left-sidebar .app-repo-panel-collapsible .git-files-explorer-bar {
+  padding-right: 28px !important;
+}
+.app-left-sidebar .git-panel-header-right {
+  margin-left: auto;
+  justify-content: flex-end;
+  gap: 0;
+}
+.app-left-sidebar .git-panel-header-right .git-header-sync-actions.ant-space {
+  gap: 0 !important;
+  column-gap: 0 !important;
+}
+.app-left-sidebar .git-panel-header-right .ant-btn.ant-btn-sm {
+  width: 18px;
+  min-width: 18px;
+  max-width: 18px;
+  height: 18px;
+  padding: 0;
+}

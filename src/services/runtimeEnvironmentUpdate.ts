@@ -77,6 +77,9 @@ export function updateRuntimeEnvironment(engine: SessionExecutionEngine): Promis
     const agents = await updateBuiltinAgent(kind);
     const agent = agents.find(entry => entry.kind === kind);
     if (!agent?.available) throw new Error("更新后未探测到执行环境，请检查安装结果后重试");
+    if (!agent.installedVersion || versionNumber(agent.installedVersion) === versionNumber(state.info?.installed)) {
+      throw new Error(`更新未生效：实际使用的版本仍为 ${agent.installedVersion ?? "未知"}，请检查当前执行文件是否来自另一份安装`);
+    }
     // Re-read the installed version after updating; do not trust the cached upgradable flag.
     let info: LatestVersionInfo = { ...state.info!, installed: agent.installedVersion };
     try {

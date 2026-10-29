@@ -1,3 +1,6 @@
+import { useGitPanelVisible } from "../../stores/visibleGitPanelsStore";
+import { requestGitPanelFocus } from "../../constants/gitPanelEvents";
+import { useGitRepositoryStats } from "../../hooks/useGitRepositoryStats";
 import { resolveSessionExecutionEngine } from "../../utils/sessionExecutionEngine";
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import { SessionTitleTrigger } from "./SessionTitleTrigger";
@@ -165,7 +168,9 @@ function TopbarBtn({
 export interface TopbarProps {
   /** 当前窗格选中的执行环境，优先于仓库默认值。 */
   executionEngine?: SessionExecutionEngine;
-  /** 分屏会话选择替换仓库标题，避免额外占一行。 */
+  /** 分屏仓库切换入口，位于 Git 数量之前。 */
+  repositorySelector?: ReactNode;
+  /** 分屏会话选择，位于 Git 数量之后。 */
   sessionSelector?: ReactNode;
   activeProject?: ProjectItem | null;
   activeWorkspaceFocus?: WorkspaceFocus;
@@ -250,6 +255,7 @@ export type PaneTopbarSharedProps = Omit<
 };
 
 export const Topbar = memo(function Topbar({
+  repositorySelector,
   sessionSelector,
   executionEngine: preferredExecutionEngine,
   activeProject,
@@ -321,6 +327,8 @@ export const Topbar = memo(function Topbar({
   );
   const { contextRepository, openPath: topbarOpenPath } = topbarContext;
   const topbarToolsReady = topbarOpenPath.length > 0;
+  const gitStats = useGitRepositoryStats(topbarOpenPath);
+  const gitPanelVisible = useGitPanelVisible(topbarOpenPath);
 
   const repositoryRunCommand = useRepositoryRunCommand({
     repository: contextRepository,
@@ -397,7 +405,7 @@ export const Topbar = memo(function Topbar({
                 options={centerSwitcherOptions}
               />
             ) : null}
-            {sessionSelector ?? (showRepoTitle ? (
+            {repositorySelector ?? (!sessionSelector && showRepoTitle ? (
               <>
                 <div className="app-topbar-divider" />
                 <HoverHint title="点击复制绝对路径">
@@ -437,7 +445,23 @@ export const Topbar = memo(function Topbar({
                 ) : null}
               </>
             ) : null)}
-            {!sessionSelector && mainSessionForDataLink ? <SessionTitleTrigger session={mainSessionForDataLink} /> : null}
+            {topbarToolsReady && !gitPanelVisible ? (
+              <button
+                type="button"
+                className="app-chat-topbar-git-stats"
+                aria-label={`Git 变更合计，新增 ${gitStats.additions} 行，删除 ${gitStats.deletions} 行`}
+                title="查看 Git 变更（含已暂存和未暂存）"
+                onClick={() => {
+                  if (collapsed) onToggleSidebar?.();
+                  requestGitPanelFocus(topbarOpenPath);
+                }}
+              >
+                <span className="app-chat-topbar-git-stats__add">+{gitStats.additions}</span>
+                <span className="app-chat-topbar-git-stats__separator" aria-hidden="true">/</span>
+                <span className="app-chat-topbar-git-stats__del">−{gitStats.deletions}</span>
+              </button>
+            ) : null}
+            {sessionSelector ?? (mainSessionForDataLink ? <SessionTitleTrigger session={mainSessionForDataLink} /> : null)}
             {topbarLabel && topbarChrome.showRemoteEntryTopbar ? (
               <RemoteEntryTopbarStrip onOpenRemoteChannels={onOpenRemoteChannels} />
             ) : null}

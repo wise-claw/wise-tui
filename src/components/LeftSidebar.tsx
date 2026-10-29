@@ -1,3 +1,4 @@
+import { WISE_GIT_PANEL_FOCUS_REQUESTED } from "../constants/gitPanelEvents";
 import { useRepositoryNumberShortcuts } from "../hooks/useRepositoryNumberShortcuts";
 import { collectFlatWorkspaceRepositories } from "../utils/repositoryWorkspaceTree";
 import { filterVisibleWorkspaceRepositories } from "../utils/workspaceHiddenRepositories";
@@ -1030,6 +1031,17 @@ export function LeftSidebar({
     [onRepositorySelect, repositories],
   );
 
+  useEffect(() => {
+    const onGitFocusRequested = (event: Event) => {
+      const path = (event as CustomEvent<{ repositoryPath?: string }>).detail?.repositoryPath?.trim();
+      const repository = repositories.find((item) => item.path.trim() === path);
+      if (repository) setRepoPanelTreeSelection({ kind: "repository", repositoryId: repository.id });
+      handleLeftBottomTabChange("git");
+    };
+    window.addEventListener(WISE_GIT_PANEL_FOCUS_REQUESTED, onGitFocusRequested);
+    return () => window.removeEventListener(WISE_GIT_PANEL_FOCUS_REQUESTED, onGitFocusRequested);
+  }, [repositories, handleLeftBottomTabChange]);
+
   const numberedRepositories = useMemo(
     () => filterVisibleWorkspaceRepositories(
       collectFlatWorkspaceRepositories(repositories, floatingRepositories, workspaceRepositoryOrder),
@@ -1491,6 +1503,7 @@ export function LeftSidebar({
             onReorder={handleSectionReorder}
           >
             <LeftSidebarRepoPanelBottomSlot
+              sidebarVisible={!collapsed && !parked}
               showLeftRepoPanel={showLeftRepoPanel}
               showLeftSidebarWorkspaceList={showLeftSidebarWorkspaceList}
               repoPanelRenderState={repoPanelRenderState}

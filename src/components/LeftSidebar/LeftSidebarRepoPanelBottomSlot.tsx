@@ -1,4 +1,6 @@
-import { memo, Suspense, useCallback, useMemo, useState, type ReactNode } from "react";
+import { registerVisibleGitPanel } from "../../stores/visibleGitPanelsStore";
+import { WISE_GIT_PANEL_FOCUS_REQUESTED } from "../../constants/gitPanelEvents";
+import { memo, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Spin } from "antd";
 import { ExpandIcon } from "./SidebarIcons";
 import { HoverHint } from "../shared/HoverHint";
@@ -16,6 +18,7 @@ const GitPanelLazy = lazy(() => import("../GitPanel").then((module) => ({ defaul
 
 export type LeftSidebarRepoPanelBottomSlotProps = {
   showLeftRepoPanel: boolean;
+  sidebarVisible?: boolean;
   showLeftSidebarWorkspaceList: boolean;
   repoPanelRenderState: {
     showGitOnLeft: boolean;
@@ -51,6 +54,7 @@ function toEqualProps(
 }
 
 function LeftSidebarRepoPanelBottomSlotInner({
+  sidebarVisible = true,
   showLeftRepoPanel,
   repoPanelRenderState,
   leftBottomTab,
@@ -64,6 +68,22 @@ function LeftSidebarRepoPanelBottomSlotInner({
   onRepositoryFileTreeSearchChange,
 }: LeftSidebarRepoPanelBottomSlotProps) {
   const [collapsedPanels, setCollapsedPanels] = useState({ git: false, files: false });
+  useEffect(() => {
+    const expand = () => setCollapsedPanels(previous => ({ ...previous, git: false }));
+    window.addEventListener(WISE_GIT_PANEL_FOCUS_REQUESTED, expand);
+    return () => window.removeEventListener(WISE_GIT_PANEL_FOCUS_REQUESTED, expand);
+  }, []);
+
+  useEffect(() => {
+    if (!sidebarVisible || !showLeftRepoPanel || !bottomTabPanelsReady ||
+        !repoPanelRenderState.showGitOnLeft || collapsedPanels.git) return;
+    return registerVisibleGitPanel([
+      effectiveRepoPanelPath,
+      ...gitPanelRepositoryEntries.map(entry => entry.path),
+    ]);
+  }, [sidebarVisible, showLeftRepoPanel, bottomTabPanelsReady, repoPanelRenderState.showGitOnLeft,
+    collapsedPanels.git, effectiveRepoPanelPath, gitPanelRepositoryEntries]);
+
   const collapseToggle = (panel: LeftBottomTab) => {
     const collapsed = collapsedPanels[panel];
     const label = panel === "git" ? "Git" : "文件树";
@@ -232,6 +252,7 @@ export const LeftSidebarRepoPanelBottomSlot = memo(
   LeftSidebarRepoPanelBottomSlotInner,
   (prev, next) =>
     leftSidebarRepoPanelBottomSlotPropsEqual(toEqualProps(prev), toEqualProps(next)) &&
+    prev.sidebarVisible === next.sidebarVisible &&
     prev.showLeftRepoPanel === next.showLeftRepoPanel &&
     prev.showLeftSidebarWorkspaceList === next.showLeftSidebarWorkspaceList &&
     prev.repoPanelRenderState.leftTabMode === next.repoPanelRenderState.leftTabMode,

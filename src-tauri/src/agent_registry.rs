@@ -1197,6 +1197,29 @@ pub async fn agent_registry_install_builtin(
     run_agent_registry_npm_global_install(normalized_kind, package, registry, db).await
 }
 
+/// Native Codex installs must update the executable actually selected by the runtime.
+fn is_standalone_codex(binary: &Path, home: &Path) -> bool {
+    let root = std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".codex"))
+        .join("packages/standalone");
+    match (std::fs::canonicalize(binary), std::fs::canonicalize(root)) {
+        (Ok(binary), Ok(root)) => binary.starts_with(root),
+        _ => false,
+    }
+}
+
+fn verify_builtin_update(agents: &[DetectedAgent], kind: &str, previous: Option<&str>) -> Result<(), String> {
+    verify_builtin_install(agents, kind)?;
+    let installed = installed_version_from_snapshot(agents, kind).unwrap_or_default();
+    if previous == Some(installed.as_str()) {
+        return Err(format!(
+            "更新命令已结束，但实际使用的 {kind} 版本仍为 {installed}，更新未生效。请检查是否存在多份安装，以及当前执行文件的安装来源。"
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn agent_registry_update_builtin(
     kind: String,
@@ -1215,8 +1238,32 @@ pub async fn agent_registry_update_builtin(
         return Err(format!("{} 尚未就绪，请先一键安装", agent.name()));
     }
 
+    let previous = installed_version_from_snapshot(&snapshot, &normalized_kind);
+    if normalized_kind == "codex" {
+        let home = dirs::home_dir().ok_or_else(|| "无法解析用户主目录".to_string())?;
+        let binary = tokio::task::spawn_blocking(crate::codex_binary::find_codex_binary)
+            .await.map_err(|e| e.to_string())??;
+        if is_standalone_codex(Path::new(&binary), &home) {
+            let path_env = crate::codex_binary::codex_merged_path_env();
+            let output = tokio::task::spawn_blocking(move || {
+                Command::new(&binary).arg("update")
+                    .env("PATH", path_env).env("HOME", home)
+                    .stdin(std::process::Stdio::null())
+                    .output().map_err(|e| format!("执行 Codex 原生更新失败：{e}"))
+            }).await.map_err(|e| format!("更新任务被中断：{e}"))??;
+            if !output.status.success() {
+                return Err(format!("Codex 原生更新失败：\n{}\n{}",
+                    String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)));
+            }
+            let agents = registry.refresh_all(true, &db.0, &OsProbe).await?;
+            verify_builtin_update(&agents, &normalized_kind, previous.as_deref())?;
+            return Ok(agents);
+        }
+    }
     let package = resolve_builtin_npm_package(&normalized_kind, true)?;
-    run_agent_registry_npm_global_install(normalized_kind, package, registry, db).await
+    let agents = run_agent_registry_npm_global_install(normalized_kind.clone(), package, registry, db).await?;
+    verify_builtin_update(&agents, &normalized_kind, previous.as_deref())?;
+    Ok(agents)
 }
 
 fn parse_builtin_uninstall_kind(kind: &str) -> Result<BuiltinInstallSpec, String> {
@@ -1923,6 +1970,34 @@ mod tests {
         assert!(verify_builtin_install(&[DetectedAgent::Codex(agent.clone())], "codex").is_ok());
         agent.available = false;
         assert!(verify_builtin_install(&[DetectedAgent::Codex(agent)], "codex").is_err());
+    }
+
+    #[test]
+    fn update_must_change_the_effective_runtime_version() {
+        let mut agent = sample_synthetic("codex", "Codex", "codex");
+        agent.available = true;
+        agent.installed_version = Some("codex-cli 0.159.3".into());
+        assert!(verify_builtin_update(&[DetectedAgent::Codex(agent.clone())], "codex", Some("codex-cli 0.159.3"))
+            .unwrap_err().contains("更新未生效"));
+        agent.installed_version = Some("codex-cli 0.165.0".into());
+        assert!(verify_builtin_update(&[DetectedAgent::Codex(agent)], "codex", Some("codex-cli 0.159.3")).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn standalone_update_route_follows_the_selected_symlink() {
+        use std::os::unix::fs::symlink;
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join(".codex/packages/standalone/releases/test/bin");
+        std::fs::create_dir_all(&root).unwrap();
+        let binary = root.join("codex");
+        std::fs::write(&binary, "fixture").unwrap();
+        let link = home.path().join("codex");
+        symlink(&binary, &link).unwrap();
+        assert!(is_standalone_codex(&link, home.path()));
+        let npm = home.path().join("npm-codex");
+        std::fs::write(&npm, "fixture").unwrap();
+        assert!(!is_standalone_codex(&npm, home.path()));
     }
 
     #[tokio::test]
