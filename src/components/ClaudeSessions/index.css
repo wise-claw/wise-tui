@@ -10685,9 +10685,10 @@ button.app-message-part-header:disabled:hover {
   border-radius: 6px;
   padding: 3px 6px;
   background: transparent;
-  color: var(--ant-color-text-secondary);
+  color: color-mix(in srgb, var(--ant-color-text) 80%, var(--ant-color-text-secondary));
   font: inherit;
   font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
   -webkit-app-region: no-drag;
 }

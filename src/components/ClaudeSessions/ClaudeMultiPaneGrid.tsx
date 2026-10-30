@@ -364,7 +364,8 @@ interface MultiPanePrimaryPaneProps {
    */
   primaryPaneRuntimeOverride?: import("../../types/paneRuntimeOverride").PaneRuntimeOverride | null;
   initialNotificationPanelCollapsed: boolean;
-  onCreateNewSession: () => void;
+  creatingNewSession: boolean;
+  onCreateNewSession: (repository?: Repository) => void;
   paneAuxLayout: PaneAuxLayout;
 }
 
@@ -378,6 +379,7 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
   primaryPaneRuntimeOverride = null,
   initialNotificationPanelCollapsed,
   onCreateNewSession,
+  creatingNewSession,
   paneAuxLayout,
 }: MultiPanePrimaryPaneProps) {
   const sessionId = session.id;
@@ -510,6 +512,7 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
         workspaceMode={shared.workspaceMode}
         initialNotificationPanelCollapsed={initialNotificationPanelCollapsed}
         onSwitchSession={shared.onSwitchSession}
+        creatingNewSession={creatingNewSession}
         onCreateNewSession={onCreateNewSession}
         onOpenBuiltinAssistant={shared.onOpenBuiltinAssistant}
         onActivateAssistant={shared.onActivateAssistant}
@@ -606,6 +609,7 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
   prev.workflowTasks === next.workflowTasks &&
   prev.initialNotificationPanelCollapsed === next.initialNotificationPanelCollapsed &&
   prev.onCreateNewSession === next.onCreateNewSession &&
+  prev.creatingNewSession === next.creatingNewSession &&
   // resolveLayout 每次 grid 重渲都新建 paneAuxLayout 对象，身份比较恒 false 会击穿 memo；
   // 与 MultiPaneExtraPaneCell 对齐改为逐字段比较。
   prev.paneAuxLayout.panelBelowMessages === next.paneAuxLayout.panelBelowMessages &&
@@ -637,7 +641,7 @@ interface MultiPaneExtraPaneCellProps {
   projects: ProjectItem[];
   paneRepoTreeData: PaneRepoTreeNode[];
   projectsById: Map<string, ProjectItem>;
-  onCreatePaneSession: (paneIdx: number) => void;
+  onCreatePaneSession: (paneIdx: number, repository?: Repository) => void;
   onPickerOpenChange: (paneIdx: number, open: boolean) => void;
   setCreatingPaneSlots: Dispatch<SetStateAction<Record<number, boolean>>>;
   onPaneSessionSelect?: (slotIndex: number, sessionId: string) => void;
@@ -971,7 +975,8 @@ const MultiPaneExtraPaneCell = memo(
             workspaceMode={shared.workspaceMode}
             initialNotificationPanelCollapsed={initialNotificationPanelCollapsed}
             onSwitchSession={onPaneSessionSelect ? (id) => onPaneSessionSelect(paneIdx, id) : shared.onSwitchSession}
-            onCreateNewSession={() => onCreatePaneSession(paneIdx)}
+            creatingNewSession={isCreating}
+            onCreateNewSession={(repository) => onCreatePaneSession(paneIdx, repository)}
             onOpenBuiltinAssistant={shared.onOpenBuiltinAssistant}
             onActivateAssistant={shared.onActivateAssistant}
             onOpenAssistantsHub={shared.onOpenAssistantsHub}
@@ -1285,8 +1290,9 @@ export interface ClaudeMultiPaneGridProps {
   pendingCollapseNotificationForSessionId: string | null;
   creatingPaneSlots: Record<number, boolean>;
   paneRepoPickerOpenBySlot: Record<number, boolean>;
-  onCreatePrimarySession: () => void;
-  onCreatePaneSession: (paneIdx: number) => void;
+  creatingPrimarySession?: boolean;
+  onCreatePrimarySession: (repository?: Repository) => void;
+  onCreatePaneSession: (paneIdx: number, repository?: Repository) => void;
   onPickerOpenChange: (paneIdx: number, open: boolean) => void;
   setCreatingPaneSlots: Dispatch<SetStateAction<Record<number, boolean>>>;
   onPaneSessionSelect?: (slotIndex: number, sessionId: string) => void;
@@ -1321,6 +1327,7 @@ export const ClaudeMultiPaneGrid = memo(function ClaudeMultiPaneGrid({
   pendingCollapseNotificationForSessionId,
   creatingPaneSlots,
   paneRepoPickerOpenBySlot,
+  creatingPrimarySession = false,
   onCreatePrimarySession,
   onCreatePaneSession,
   onPickerOpenChange,
@@ -1495,6 +1502,7 @@ export const ClaudeMultiPaneGrid = memo(function ClaudeMultiPaneGrid({
           initialNotificationPanelCollapsed={
             pendingCollapseNotificationForSessionId === activeSession.id
           }
+          creatingNewSession={creatingPrimarySession}
           onCreateNewSession={onCreatePrimarySession}
           paneAuxLayout={primaryPaneAuxLayout}
         />

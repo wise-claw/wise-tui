@@ -461,7 +461,12 @@ export const Topbar = memo(function Topbar({
                 <span className="app-chat-topbar-git-stats__del">−{gitStats.deletions}</span>
               </button>
             ) : null}
-            {sessionSelector ?? (mainSessionForDataLink ? <SessionTitleTrigger session={mainSessionForDataLink} /> : null)}
+            {sessionSelector ?? (mainSessionForDataLink ? (
+              <>
+                {showRepoTitle || repositorySelector ? <div className="app-topbar-divider" aria-hidden="true" /> : null}
+                <SessionTitleTrigger session={mainSessionForDataLink} />
+              </>
+            ) : null)}
             {topbarLabel && topbarChrome.showRemoteEntryTopbar ? (
               <RemoteEntryTopbarStrip onOpenRemoteChannels={onOpenRemoteChannels} />
             ) : null}

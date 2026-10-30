@@ -1,0 +1,20 @@
+/** Run against the local Vite server: node scripts/acceptance/composer-files.accept.mjs [base URL]. */
+import { execFileSync } from "node:child_process";
+import { strict as assert } from "node:assert";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+const cli = join(homedir(), ".wise/bin/wise");
+let pageId;
+const run = (...args) => JSON.parse(execFileSync(cli, ["browse", ...args, ...(pageId && args[0] !== "tab" ? ["--tab", pageId] : [])], {encoding:"utf8"})).data;
+const base = process.argv[2] || "http://localhost:16088";
+pageId = run("tab", "new", base+"/scripts/acceptance/composer-files.html").pageId;
+run("wait","timeout","700");
+const native = run("eval", "(async () => {\nconst pause=()=>new Promise(r=>setTimeout(r,300));\nwindow.isTauri=true;\nwindow.__composerFilesFixture.selected=null;\ndocument.querySelector('button[aria-label=\"添加文件\"]').click(); await pause();\nif(document.querySelector(\".app-claude-context-item\")) throw Error(\"取消选择添加了文件\");\nwindow.__composerFilesFixture.selected=[\"/外部 文件/需求.pdf\",\"/外部 文件/design.png\"];\ndocument.querySelector('button[aria-label=\"添加文件\"]').click(); await pause();\nif(!document.querySelector(\".app-claude-context-item\")?.textContent.includes(\"/外部 文件\")) throw Error(\"原生文件真实路径丢失\");\nif(!document.querySelector(\".app-claude-image-thumb-wrap img\")) throw Error(\"原生图片未显示\");\ndocument.querySelector('button[aria-label=\"移除上下文\"]').click();\ndocument.querySelector('button[aria-label=\"移除图片\"]').click(); await pause();\nwindow.isTauri=false;\nreturn {passed:true,checks:[\"原生选择取消\",\"原生多选真实路径\",\"原生图片预览\"]};\n})()");
+assert.equal(native.passed,true);
+const browser = run("eval", "(async () => {\nconst pause=()=>new Promise(r=>setTimeout(r,300));\nconst attach=async()=>{ const old=HTMLInputElement.prototype.click;\nHTMLInputElement.prototype.click=function(){HTMLInputElement.prototype.click=old; const dt=new DataTransfer();\ndt.items.add(new File([\"附件内容\"],\"需求.txt\",{type:\"text/plain\"}));\nconst bytes=Uint8Array.from(atob(\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6kXcAAAAASUVORK5CYII=\"),c=>c.charCodeAt(0));\ndt.items.add(new File([bytes],\"design.png\",{type:\"image/png\"})); Object.defineProperty(this,\"files\",{value:dt.files}); this.dispatchEvent(new Event(\"change\",{bubbles:true}));};\ndocument.querySelector('button[aria-label=\"添加文件\"]').click(); await pause();};\ndocument.querySelector('button[aria-label=\"移除上下文\"]')?.click();\ndocument.querySelector('button[aria-label=\"移除图片\"]')?.click(); await pause();\nawait attach();\nif(!document.querySelector(\".app-claude-context-item\")?.textContent.includes(\"需求.txt\")) throw Error(\"文件附件未显示\");\nif(!document.querySelector(\".app-claude-image-thumb-wrap img\")) throw Error(\"图片缩略图未显示\");\ndocument.querySelector('button[aria-label=\"移除上下文\"]').click();\ndocument.querySelector('button[aria-label=\"移除图片\"]').click(); await pause();\nif(document.querySelector(\".app-claude-context-item\")||document.querySelector(\".app-claude-image-thumb-wrap\")) throw Error(\"附件未移除\");\nawait attach();\ndocument.querySelector('button[aria-label=\"发送消息（Enter）\"]')?.click();\nif (!document.querySelector('button[aria-label=\"发送消息（Enter）\"]')) {\n const b=[...document.querySelectorAll(\"button\")].find(b=>b.title===\"发送消息（Enter）\"); if(!b) throw Error(\"发送按钮缺失\"); b.click();}\nawait pause(); const sent=document.querySelector(\"#sent\").textContent;\nif(!sent.includes(\"@/fixture/composer-files/需求.txt\")||!sent.includes(\"@/fixture/composer-images/design.png\")) throw Error(\"发送缺附件：\"+sent);\nif(document.querySelector(\".app-claude-context-item\")||document.querySelector(\".app-claude-image-thumb-wrap\")) throw Error(\"发送成功后附件未清空\");\nreturn {passed:true,checks:[\"多选文件与图片\",\"文件路径显示\",\"图片缩略图\",\"移除附件\",\"仅附件发送\",\"成功后清空\"],sent};\n})()");
+assert.equal(browser.passed,true);
+const report={passed:true,url:base+"/scripts/acceptance/composer-files.html",native,browser};
+writeFileSync("/tmp/wise-composer-files-acceptance.json",JSON.stringify(report,null,2));
+console.log(JSON.stringify(report,null,2));
+

@@ -10,6 +10,7 @@ import type {
   WorkflowTemplateItem,
   SessionConversationTaskItem,
 } from "../../types";
+import { NewSessionRepositoryPicker } from "./NewSessionRepositoryPicker";
 import { Button, Empty, message } from "antd";
 import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -43,7 +44,9 @@ function SessionEmptyState({
   title,
   hint,
   primaryAction,
+  repositoryPicker,
 }: {
+  repositoryPicker?: import("react").ReactNode;
   title: string;
   hint: string;
   primaryAction?: {
@@ -67,6 +70,7 @@ function SessionEmptyState({
       >
         {primaryAction ? (
           <div className="app-claude-session-empty__actions">
+            {repositoryPicker}
             <Button
               type="primary"
               onClick={primaryAction.onClick}
@@ -452,6 +456,10 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
     );
   }, [extraPanes, workflowTasksByCreator]);
 
+  const [emptyTargetRepositoryId, setEmptyTargetRepositoryId] = useState<number | null>(null);
+  useEffect(() => {
+    setEmptyTargetRepositoryId(null);
+  }, [activeSession?.id, activeRepositoryId, activeProject?.id, activeWorkspaceFocus]);
   const [creatingPrimarySession, setCreatingPrimarySession] = useState(false);
   const creatingPrimarySessionRef = useRef(false);
   useBusyTimeout(creatingPrimarySession, () => {
@@ -484,7 +492,7 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
     sessions,
   ]);
 
-  const handleCreatePrimarySession = useCallback(() => {
+  const handleCreatePrimarySession = useCallback((repository?: Repository) => {
     if (creatingPrimarySessionRef.current) {
       return;
     }
@@ -498,11 +506,11 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
 
     void (async () => {
       try {
-        if (activeWorkspaceFocus === "project" && activeProject && onNewProjectSession) {
+        if (!repository && activeWorkspaceFocus === "project" && activeProject && onNewProjectSession) {
           await onNewProjectSession(activeProject);
           return;
         }
-        const targetRepository = resolveNewSessionRepository();
+        const targetRepository = repository ?? resolveNewSessionRepository();
         if (!targetRepository) {
           message.warning("请先选择工作区或仓库");
           return;
@@ -523,8 +531,8 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
   ]);
 
   const handleCreatePaneSession = useCallback(
-    (slotIndex: number) => {
-      const repo = resolvedPaneRepositories[slotIndex] ?? activeRepository;
+    (slotIndex: number, repository?: Repository) => {
+      const repo = repository ?? resolvedPaneRepositories[slotIndex] ?? activeRepository;
       if (!repo || !onNewPaneSession) return;
       if (creatingPaneSlots[slotIndex]) return;
       setPaneRepoPickerOpenBySlot((prev) => ({ ...prev, [slotIndex]: false }));
@@ -698,11 +706,20 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
   if (!activeSession) {
     return (
       <SessionEmptyState
-        title="暂无 Claude Code 会话"
+        title="开始新会话"
+        repositoryPicker={
+          <NewSessionRepositoryPicker
+            repositories={repositories ?? []}
+            selectedRepositoryId={emptyTargetRepositoryId ?? (activeWorkspaceFocus === "project" ? null : resolveNewSessionRepository()?.id) ?? null}
+            defaultProject={activeWorkspaceFocus === "project" ? activeProject : null}
+            onSelect={setEmptyTargetRepositoryId}
+            disabled={creatingPrimarySession}
+          />
+        }
         hint="使用下方「新建会话」开始对话，或从「历史会话」恢复已有会话。"
         primaryAction={{
           label: "新建会话",
-          onClick: handleCreatePrimarySession,
+          onClick: () => handleCreatePrimarySession(repositories?.find((repo) => repo.id === emptyTargetRepositoryId)),
           loading: creatingPrimarySession,
           disabled: creatingPrimarySession,
         }}
@@ -730,6 +747,7 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
           pendingCollapseNotificationForSessionId={pendingCollapseNotificationForSessionId}
           creatingPaneSlots={creatingPaneSlots}
           paneRepoPickerOpenBySlot={paneRepoPickerOpenBySlot}
+          creatingPrimarySession={creatingPrimarySession}
           onCreatePrimarySession={handleCreatePrimarySession}
           onCreatePaneSession={handleCreatePaneSession}
           onPickerOpenChange={handlePanePickerOpenChange}

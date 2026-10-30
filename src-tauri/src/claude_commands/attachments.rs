@@ -389,6 +389,31 @@ pub(crate) fn save_composer_image(
     Ok(dest.to_string_lossy().to_string())
 }
 
+/// 保存系统拖入的普通附件；与图片分目录，避免图片清理误删文件。
+#[tauri::command]
+pub(crate) async fn save_composer_file(
+    project_path: String,
+    filename: String,
+    base64_data: String,
+) -> Result<String, String> {
+    crate::blocking_ipc::run_blocking("save_composer_file", move || {
+        if !Path::new(&project_path).is_dir() {
+            return Err("仓库路径无效".into());
+        }
+        let safe_name = filename.replace(['/', '\\', '\0'], "_");
+        if safe_name.trim().is_empty() || safe_name == "." || safe_name == ".." {
+            return Err("文件名无效".into());
+        }
+        let bytes = B64.decode(&base64_data).map_err(|e| format!("解码附件失败：{e}"))?;
+        let directory = wise_dir()?.join("composer-files")
+            .join(repository_bucket_key(&project_path)).join(Uuid::new_v4().to_string());
+        fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+        let destination = directory.join(safe_name);
+        fs::write(&destination, bytes).map_err(|e| format!("保存附件失败：{e}"))?;
+        Ok(destination.to_string_lossy().into_owned())
+    }).await
+}
+
 /// 读取 `~/.wise/composer-images/` 下已落盘图片，返回 `data:*;base64,...` 供 Composer 缩略图恢复。
 #[tauri::command]
 pub(crate) async fn read_composer_image(abs_path: String) -> Result<String, String> {

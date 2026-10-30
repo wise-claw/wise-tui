@@ -2,7 +2,7 @@
 .app-claude-semi-chat-input-mount-placeholder {
   width: 100%;
   min-height: calc(
-    var(--app-semi-ai-chat-editor-min-lines, 1) * var(--app-semi-ai-chat-editor-line-px, 22px) + 18px
+    var(--app-semi-ai-chat-editor-min-lines, 1) * var(--app-semi-ai-chat-editor-line-px, 24px) + 18px
   );
   box-sizing: border-box;
 }
@@ -37,15 +37,15 @@
   --semi-color-info: var(--ant-color-info);
   --semi-color-shadow: color-mix(in srgb, var(--ant-color-text) 12%, transparent);
   /* 与下方 `.tiptap` 行高一致，供编辑区 min/max-height 计算 */
-  --app-semi-ai-chat-editor-line-px: 22px;
+  --app-semi-ai-chat-editor-line-px: 24px;
   --app-semi-ai-chat-editor-min-lines: 1;
   --app-semi-ai-chat-editor-max-lines: 3;
   min-width: 0;
 }
 
-/* 会话输入：与消息区 13px 正文基准对齐；字重参照 Codex，macOS 中文落到 PingFang Medium */
+/* 会话输入采用 15px 正文与 24px 行高，便于连续输入和阅读。 */
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-editor-content .tiptap {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 500;
   line-height: var(--app-semi-ai-chat-editor-line-px);
   min-height: calc(
@@ -54,13 +54,13 @@
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-editor-content .tiptap .node-inputSlot {
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 15px;
+  line-height: 22px;
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-editor-content .tiptap .select-slot {
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 15px;
+  line-height: 22px;
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-editor-content .tiptap .wise-composer-code-selection-ref {

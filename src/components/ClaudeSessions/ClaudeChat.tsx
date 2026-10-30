@@ -182,7 +182,7 @@ interface Props {
   ) => void;
   /** 由父级在「返回主会话」等场景传入，使重挂载后面板默认收起 */
   initialNotificationPanelCollapsed?: boolean;
-  onCreateNewSession?: () => void;
+  onCreateNewSession?: (repository?: Repository) => void;
   /** 新建主会话进行中 */
   creatingNewSession?: boolean;
   /** 从快捷条「更多」直达指定内置助手对话页 */
@@ -2144,6 +2144,10 @@ export function ClaudeChatInner({
       >
         {!deferHeavySubtree ? (
           <ClaudeChatQuickActionsChrome
+            key={`${session.id}:${activeWorkspaceFocus}:${activeProject?.id ?? ""}`}
+            repositories={repositories}
+            defaultRepository={sessionRepository ?? undefined}
+            defaultProject={paneIndex === 0 && activeWorkspaceFocus === "project" ? activeProject : null}
             sessionId={session.id}
             repositoryId={sessionRepository?.id ?? null}
             onCreateNewSession={onCreateNewSession}

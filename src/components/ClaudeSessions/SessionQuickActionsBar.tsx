@@ -40,6 +40,8 @@ export interface SessionQuickActionsBarProps {
   commonPhrasesSlot?: ReactNode;
   /** 主行尾部的额外 slot（位于常用语之后、「更多」按钮之前） */
   extraTrailingSlot?: ReactNode;
+  /** 新建会话前的目标仓库选择器。 */
+  leadingSlot?: ReactNode;
 }
 
 const BUILTIN_ACTION_MENU_ICONS: Partial<Record<SessionQuickActionId, ReactNode>> = {
@@ -105,6 +107,7 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
   onOpenAssistantsHub,
   commonPhrasesSlot = null,
   extraTrailingSlot = null,
+  leadingSlot = null,
 }: SessionQuickActionsBarProps) {
   const { layout, setLayout, resetLayout, persistLayout, catalog, assistantsById } =
     useSessionQuickActionsLayout();
@@ -246,6 +249,7 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
       <div className="app-session-quick-actions app-session-quick-actions--dingtalk">
         <div className="app-session-quick-actions__row" role="toolbar" aria-label="会话快捷操作">
           <div className="app-session-quick-actions__primary">
+            {leadingSlot}
             {primary.map((id) => renderPill(id))}
             {commonPhrasesSlot}
             {extraTrailingSlot}

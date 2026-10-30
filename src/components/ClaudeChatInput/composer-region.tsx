@@ -1,3 +1,6 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
+import { prepareComposerBrowserFile, prepareComposerFilePath, type ComposerFileAttachment } from "../../services/composerFileAttachments";
 import { updateComposerFooterLayout } from "./composerFooterLayout";
 import { handleComposerTabKeyDown } from "./composerSteering";
 import { useCodexPersistentSession } from "../../hooks/useCodexPersistentSession";
@@ -790,6 +793,7 @@ function ComposerInner({
   /** 文本粘贴后抑制 @ / 指令触发的截止时间戳（Date.now）。粘贴的邮箱/路径/单斜杠不应误开弹出面板或文件搜索。 */
   const suppressTriggerAfterPasteUntilRef = useRef(0);
   const composerSendInFlightRef = useRef(false);
+  const attachmentImportsRef = useRef(0);
   /** 会话切换 generation token：每次切换 bump，在途 rAF setContent tick 据此判 stale 提前作废。 */
   const composerSessionGenerationRef = useRef(0);
   /** 正在异步写入 Tiptap 的 setContent 任务数：>0 时 React 与 Tiptap 不一致，syncCanSendComposer 必须把 canSend 钉为 false，
@@ -1923,6 +1927,10 @@ function ComposerInner({
 
   const handleSend = useCallback(
     async (plainFromEditor?: string, mode?: "steer") => {
+      if (attachmentImportsRef.current > 0) {
+        message.info("文件正在添加，请稍候再发送");
+        return;
+      }
       if (composerSendInFlightRef.current) return;
       composerSendInFlightRef.current = true;
       const sendScope = createComposerSendScope(composerSessionGenerationRef);
@@ -3030,36 +3038,38 @@ function ComposerInner({
     });
   }, [syncCanSendComposer]);
 
-  /** 从系统/Finder 拖入的文件：图片进缩略图，其它文件插入 @ 药丸（与附件按钮一致） */
-  const handleNativeFilesDropped = useCallback(
-    (files: File[]) => {
-      const surface = plainSurfaceRef.current;
-      if (!surface) {
-        logClaudeDrop("handleNativeFilesDropped.skip", { reason: "surface_null", fileCount: files.length });
-        return;
-      }
-      logClaudeDrop("handleNativeFilesDropped.start", {
-        fileCount: files.length,
-        files: files.map((f) => ({ name: f.name, type: f.type, size: f.size })),
-      });
-      const mentionNames: string[] = [];
-      for (const file of files) {
-        if (isImageFile(file)) {
-          logClaudeDrop("handleNativeFilesDropped.branch", { name: file.name, branch: "image_thumbnail" });
-          addImageFilesFromList([file]);
-        } else {
-          logClaudeDrop("handleNativeFilesDropped.branch", { name: file.name, branch: "mention_insert" });
-          mentionNames.push(file.name);
+  /** 添加结果只写回发起操作的会话，失败按文件提示并保留其它成功项。 */
+  const importAttachments = useCallback(async (
+    sources: Array<File | string>,
+  ) => {
+    const generation = composerSessionGenerationRef.current;
+    attachmentImportsRef.current += 1;
+    try {
+      for (const source of sources) {
+        if (composerSessionGenerationRef.current !== generation) return;
+        try {
+          const result: ComposerFileAttachment = typeof source === "string"
+            ? await prepareComposerFilePath(source)
+            : await prepareComposerBrowserFile(session.repositoryPath, source);
+          if (composerSessionGenerationRef.current !== generation) return;
+          if ("image" in result) setImagesRef.current((prev) => [...prev, result.image]);
+          else contextAdd({ type: "file", path: result.path, key: `file:${result.path}` });
+        } catch (error) {
+          if (composerSessionGenerationRef.current === generation) {
+            message.error(`添加文件失败：${typeof source === "string" ? source : source.name}（${String(error)}）`);
+          }
         }
       }
-      if (mentionNames.length > 0) {
-        insertAtPathMentions(mentionNames);
-      }
-    },
-    [addImageFilesFromList, insertAtPathMentions],
-  );
+    } finally {
+      attachmentImportsRef.current -= 1;
+    }
+  }, [session.repositoryPath, contextAdd, message]);
 
-  /** 右栏「开发文件」树拖入：插入 `@仓库相对路径`（与系统文件拖入非图片行为一致）。 */
+  const handleNativeFilesDropped = useCallback((files: File[]) => {
+    void importAttachments(files);
+  }, [importAttachments]);
+
+  /** 右栏「开发文件」树拖入：保留已有的 `@仓库相对路径` 插入能力。 */
   const handleRepositoryPathsDropped = useCallback(
     (paths: string[]) => {
       insertAtPathMentions(paths);
@@ -3194,33 +3204,40 @@ function ComposerInner({
   }, []);
 
   const handleFileAttach = useCallback(() => {
+    if (isTauri()) {
+      const generation = composerSessionGenerationRef.current;
+      void openFileDialog({ multiple: true, directory: false, title: "添加文件" })
+        .then((paths) => {
+          if (paths && composerSessionGenerationRef.current === generation) {
+            return importAttachments(Array.isArray(paths) ? paths : [paths]);
+          }
+        }).catch((error) => message.error(`打开文件选择器失败：${String(error)}`));
+      return;
+    }
+    // 浏览器预览也挂载 input，避免部分 WebView 忽略游离节点的 click。
+    const generation = composerSessionGenerationRef.current;
     const input = document.createElement("input");
     input.type = "file";
     input.multiple = true;
     input.accept = "*/*";
+    input.style.display = "none";
     input.onchange = () => {
-      if (!input.files) return;
-      const mentionNames: string[] = [];
-      Array.from(input.files).forEach((file) => {
-        if (isImageFile(file)) {
-          addImageFilesFromList([file]);
-        } else {
-          mentionNames.push(file.name);
-        }
-      });
-      if (mentionNames.length > 0) {
-        insertAtPathMentions(mentionNames);
+      if (input.files && composerSessionGenerationRef.current === generation) {
+        void importAttachments(Array.from(input.files));
       }
+      input.remove();
     };
+    input.oncancel = () => input.remove();
+    document.body.appendChild(input);
     input.click();
-  }, [addImageFilesFromList, insertAtPathMentions]);
+  }, [importAttachments, message]);
 
   const handleFileAttachRef = useRef(handleFileAttach);
   useEffect(() => {
     handleFileAttachRef.current = handleFileAttach;
   }, [handleFileAttach]);
 
-  /** ⌘I / Ctrl+I：与附件按钮相同，打开系统文件选择（图片进缩略图，其它插入 @） */
+  /** ⌘I / Ctrl+I：与附件按钮相同，打开系统文件选择。 */
   useEffect(() => {
     function onGlobalKey(e: KeyboardEvent) {
       const mod = e.metaKey || e.ctrlKey;
@@ -3444,7 +3461,8 @@ function ComposerInner({
             size="small"
             className="app-claude-composer-attach-btn"
             onClick={handleFileAttach}
-            title="上传图片或文件（⌘I / Ctrl+I）"
+            aria-label="添加文件"
+            title="添加图片或文件（⌘I / Ctrl+I）"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <line x1="12" y1="5" x2="12" y2="19" />
