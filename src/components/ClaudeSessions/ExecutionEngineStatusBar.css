@@ -13,5 +13,9 @@
   line-height: 1.5;
 }
 .app-engine-status b { color: var(--ant-color-text-secondary); font-weight: 500; }
-.app-engine-status__duration { margin-right: auto; white-space: nowrap; }
+.app-engine-status__duration { white-space: nowrap; }
 @media (max-width: 620px) { .app-engine-status { gap: 4px 9px; font-size: 10px; } }
+
+.app-engine-status .app-claude-context-compact-ring { width: auto; height: auto; min-width: 0; gap: 5px; border-radius: 4px; font: inherit; white-space: nowrap; }
+.app-engine-status__context-label { color: var(--ant-color-text-secondary); }
+.app-engine-status__daily { margin-right: auto; white-space: nowrap; }

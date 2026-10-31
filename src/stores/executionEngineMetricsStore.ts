@@ -93,3 +93,40 @@ function publishMetrics() {
 }
 
 export function resetEngineMetricsForTests() { turns.clear(); streamMessageIds.clear(); snapshot = {}; }
+
+/** 最近 3 秒可见流式文本的估算速率；各会话独立，避免并发会话互相覆盖。 */
+type LiveRate = { tokensPerSecond: number; updatedAt: number };
+let liveSnapshot: Record<string, LiveRate> = {};
+const liveSamples = new Map<string, Array<{ at: number; bytes: number }>>();
+export const getLiveEngineRates = () => liveSnapshot;
+
+export function recordLiveEngineOutput(sessionId: string, raw: unknown, now = Date.now()): void {
+  if (!raw || typeof raw !== "object") return;
+  const data = raw as { type?: string; event?: { type?: string; delta?: { type?: string; text?: string } }; message?: { content?: Array<{ type?: string; text?: string; stream_id?: string }> } };
+  let text = "";
+  if (data.type === "stream_event" && data.event?.type === "content_block_delta" && data.event.delta?.type === "text_delta") {
+    text = data.event.delta.text ?? "";
+  } else if (data.type === "assistant" && Array.isArray(data.message?.content)) {
+    text = data.message.content.filter(block => block.type === "text" && block.stream_id).map(block => block.text ?? "").join("");
+  }
+  if (!text) return;
+  const samples = liveSamples.get(sessionId) ?? [];
+  samples.push({ at: now, bytes: new TextEncoder().encode(text).length });
+  while (samples.length > 1 && samples[0]!.at < now - 3000) samples.shift();
+  liveSamples.set(sessionId, samples);
+  const previous = liveSnapshot[sessionId];
+  if (previous && now - previous.updatedAt < 250) return;
+  const elapsed = Math.max(1000, now - samples[0]!.at);
+  const bytes = samples.reduce((sum, sample) => sum + sample.bytes, 0);
+  liveSnapshot = { ...liveSnapshot, [sessionId]: { tokensPerSecond: bytes / 4 * 1000 / elapsed, updatedAt: now } };
+  listeners.forEach(listener => listener());
+}
+
+export function clearLiveEngineRate(sessionId: string): void {
+  liveSamples.delete(sessionId);
+  if (!(sessionId in liveSnapshot)) return;
+  const next = { ...liveSnapshot };
+  delete next[sessionId];
+  liveSnapshot = next;
+  listeners.forEach(listener => listener());
+}

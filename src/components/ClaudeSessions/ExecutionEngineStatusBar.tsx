@@ -1,12 +1,17 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import type { ClaudeSession } from "../../types";
 import { formatSessionTurnElapsed } from "../../utils/sessionTurnTiming";
-import { getEngineMetrics, subscribeEngineMetrics, type EngineMetric } from "../../stores/executionEngineMetricsStore";
+import { getLiveEngineRates, subscribeEngineMetrics } from "../../stores/executionEngineMetricsStore";
 import { EMPTY_ENGINE_QUOTA, readCodexQuota, type EngineQuota, type QuotaWindow } from "../../services/executionEngineQuota";
+import { getClaudeCodeUsageSnapshot } from "../../services/claudeCodeUsage";
+import { formatContextTokenCount } from "../../services/claudeContextBreakdown";
+import { getSessionContextMetrics, contextPercentToneClassName, getContextPercentTone } from "../../services/claudeSessionContext";
+import { useContextBreakdown } from "../../hooks/useContextBreakdown";
+import { useWiseComposerFooterChromeVisibility } from "../../hooks/useWiseComposerFooterChromeVisibility";
+import { ContextCompactProgressRing } from "../ClaudeChatInput/ContextCompactProgressRing";
 import "./ExecutionEngineStatusBar.css";
 
-const rate = (metric?: EngineMetric) => metric && metric.elapsedMs > 0 ? `${(metric.outputTokens * 1000 / metric.elapsedMs).toFixed(1)} tok/s` : "—";
 const percent = (window: QuotaWindow | null) => window ? `${Math.round(window.remaining)}%` : "—";
 const time = (stamp: number | null) => stamp ? new Date(stamp).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
 const resetHint = (window: QuotaWindow | null) => window?.resetsAt ? `重置时间：${new Date(window.resetsAt).toLocaleString("zh-CN")}` : "该执行环境暂未提供此窗口额度";
@@ -24,9 +29,45 @@ function SessionTurnTimer({ timing }: { timing: ClaudeSession["turnTiming"] }) {
   </span>;
 }
 
-export function ExecutionEngineStatusBar({ engine, turnTiming }: { engine: SessionExecutionEngine; turnTiming?: ClaudeSession["turnTiming"] }) {
-  const metrics = useSyncExternalStore(subscribeEngineMetrics, getEngineMetrics, getEngineMetrics);
+function SessionContext({ session }: { session: ClaudeSession }) {
+  const { breakdown, loading, ensureBreakdown } = useContextBreakdown(session);
+  const visibility = useWiseComposerFooterChromeVisibility();
+  const metrics = useMemo(() => getSessionContextMetrics(session), [session]);
+  if (!visibility.showComposerFooterContextRing) return null;
+  return <ContextCompactProgressRing percent={metrics.ctxPercent}
+    toneClassName={contextPercentToneClassName(getContextPercentTone(metrics.ctxPercent))}
+    data-ui-anchor="session-context-ring-btn" breakdown={breakdown} breakdownLoading={loading}
+    onBreakdownOpen={() => { void ensureBreakdown(); }} />;
+}
+
+function localDateKey(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+export function ExecutionEngineStatusBar({ engine, turnTiming, session }: { engine: SessionExecutionEngine; turnTiming?: ClaudeSession["turnTiming"]; session?: ClaudeSession }) {
+  const rates = useSyncExternalStore(subscribeEngineMetrics, getLiveEngineRates, getLiveEngineRates);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!session) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [session?.id]);
   const selected = engine;
+  const [todayTokens, setTodayTokens] = useState<number | null>(null);
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    let disposed = false;
+    const update = () => {
+      if (document.visibilityState === "hidden") return;
+      void getClaudeCodeUsageSnapshot().then(value => {
+        if (!disposed) setTodayTokens(value ? (value.day.buckets.find(bucket => bucket.sortKey === localDateKey(new Date()))?.totalTokens ?? 0) : null);
+      }).catch(() => { if (!disposed) setTodayTokens(null); });
+    };
+    update();
+    const timer = window.setInterval(update, 60_000);
+    document.addEventListener("visibilitychange", update);
+    return () => { disposed = true; clearInterval(timer); document.removeEventListener("visibilitychange", update); };
+  }, []);
   const [quota, setQuota] = useState<EngineQuota>(EMPTY_ENGINE_QUOTA);
   useEffect(() => {
     if (engine !== "codex" && engine !== "codex-rpc") return;
@@ -41,11 +82,13 @@ export function ExecutionEngineStatusBar({ engine, turnTiming }: { engine: Sessi
     return () => { disposed = true; clearInterval(timer); document.removeEventListener("visibilitychange", update); };
   }, [engine]);
   const selectedQuota = selected === "codex-rpc" || selected === "codex" ? quota : EMPTY_ENGINE_QUOTA;
-  const selectedMetric = metrics[selected];
+  const liveRate = session ? rates[session.id] : undefined;
   return (
     <div className="app-engine-status" role="region" aria-label="执行环境速率与额度">
       <SessionTurnTimer timing={turnTiming} />
-      <span title={`每次模型请求返回用量后更新：输出 token ÷ 回合耗时（包含工具等待） · ${selectedMetric?.samples ?? 0} 个回合 · 速率更新 ${time(selectedMetric?.updatedAt ?? null)}`}>平均 <b>{rate(selectedMetric)}</b></span>
+      {session ? <SessionContext session={session} /> : null}
+      <span className="app-engine-status__daily" title={`本机各支持的 AI 工具当日落盘用量，包含输入、输出及缓存 token${todayTokens === null ? "" : `：${todayTokens.toLocaleString("zh-CN")}`}`}>今日 token <b>{todayTokens === null ? "—" : formatContextTokenCount(todayTokens)}</b></span>
+      <span title="最近 3 秒可见流式文本的估算速率（按 UTF-8 字节数估算 token，不含隐藏推理）">实时 <b>{liveRate && now - liveRate.updatedAt < 3000 ? `约 ${liveRate.tokensPerSecond.toFixed(1)} tok/s` : "—"}</b></span>
       <span title={resetHint(selectedQuota.fiveHour)}>5小时可用 <b>{percent(selectedQuota.fiveHour)}</b></span>
       <span title={resetHint(selectedQuota.weekly)}>周可用 <b>{percent(selectedQuota.weekly)}</b></span>
       <span title={`${resetHint(selectedQuota.fiveHour)}${selectedQuota.unavailable && selectedQuota.updatedAt ? "（暂未刷新，显示上次获取的数据）" : ""}`} className="app-engine-status__updated">5小时重置 {time(selectedQuota.fiveHour?.resetsAt ?? null)}{selectedQuota.unavailable && selectedQuota.updatedAt ? "（旧）" : ""}</span>

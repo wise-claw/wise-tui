@@ -132,8 +132,6 @@ import { addToHistory, promptLength, navigatePromptHistory, canNavigateHistoryAt
 import { Button, Checkbox, message, Popover, Select, Tabs, Tag } from "antd";
 import { buildWorkspaceRepositoryFlatSelectOptions } from "../../utils/workspaceRepositoryTreeSelect";
 import { HUD_SELECT_BUILTIN_PLACEMENTS, HUD_SELECT_POPUP_ALIGN, hudSelectPopupContainer } from "../../utils/hudSelectPopup";
-import { ContextCompactProgressRing } from "./ContextCompactProgressRing";
-import { useContextBreakdown } from "../../hooks/useContextBreakdown";
 import { ComposerVoiceSettingsPanel } from "./ComposerVoiceSettingsPanel";
 import { ComposerRuntimeSettingsTrigger } from "./ComposerRuntimeSettingsTrigger";
 import { ComposerModelPicker } from "./ComposerModelPicker";
@@ -748,8 +746,6 @@ function ComposerInner({
   onHudImagePreviewChange,
   conversationTarget,
 }: ComposerInnerProps) {
-  const { breakdown, loading: contextBreakdownLoading, ensureBreakdown } =
-    useContextBreakdown(session);
   const composerFooterChrome = useWiseComposerFooterChromeVisibility();
   /** 含题卡/待办/底栏等整块输入 chrome，用于 Esc 命中判定（仅 shellRef 会漏掉模型选择、停止等） */
   const composerEscapeRootRef = useRef<HTMLDivElement>(null);
@@ -3358,11 +3354,6 @@ function ComposerInner({
     });
   }, []);
 
-  /** 稳定回调：ContextCompactProgressRing 已 memo，onBreakdownOpen 须引用稳定，否则内联箭头让 bail out 静默失效。 */
-  const handleContextBreakdownOpen = useCallback(() => {
-    void ensureBreakdown();
-  }, [ensureBreakdown]);
-
   useLayoutEffect(() => {
     if (!hudChrome) return;
     onHudOverlayChange?.(Boolean(trigger.mode) || hudRepoSelect.overlayWanted);
@@ -3672,19 +3663,6 @@ function ComposerInner({
           />
         ) : null}
         {repositoryPickerSelect}
-        {!conversationTarget && composerFooterChrome.showComposerFooterContextRing ? (
-          <ContextCompactProgressRing
-            className="app-claude-semi-footer-compact-context"
-            data-ui-anchor="session-context-ring-btn"
-            percent={bottomStatus.ctxPercent}
-            toneClassName={bottomStatus.ctxToneClass}
-            ctxStatusLine={bottomStatus.ctxSegment}
-            breakdown={breakdown}
-            breakdownLoading={contextBreakdownLoading}
-            maintaining={backgroundContextCompactInFlight}
-            onBreakdownOpen={handleContextBreakdownOpen}
-          />
-        ) : null}
         {shouldShowStopButton(composerBusy, Boolean(_onCancel)) ? (
           <HoverHint title="结束当前运行（会话消息区内 Esc）" placement="top">
             <Button
@@ -3702,16 +3680,10 @@ function ComposerInner({
     );
   }, [
     conversationTarget,
-    bottomStatus.ctxPercent,
-    bottomStatus.ctxSegment,
-    bottomStatus.ctxToneClass,
-    breakdown,
     backgroundContextCompactInFlight,
     composerFooterChrome,
     composerBusy,
-    contextBreakdownLoading,
     dualPaneRepositoryPicker,
-    ensureBreakdown,
     handleFileAttach,
     handleScreenshot,
     hudChrome,

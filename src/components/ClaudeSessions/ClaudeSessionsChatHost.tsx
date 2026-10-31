@@ -10,7 +10,6 @@ import type {
   WorkflowTemplateItem,
   SessionConversationTaskItem,
 } from "../../types";
-import { NewSessionRepositoryPicker } from "./NewSessionRepositoryPicker";
 import { Button, Empty, message } from "antd";
 import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -44,9 +43,7 @@ function SessionEmptyState({
   title,
   hint,
   primaryAction,
-  repositoryPicker,
 }: {
-  repositoryPicker?: import("react").ReactNode;
   title: string;
   hint: string;
   primaryAction?: {
@@ -70,7 +67,6 @@ function SessionEmptyState({
       >
         {primaryAction ? (
           <div className="app-claude-session-empty__actions">
-            {repositoryPicker}
             <Button
               type="primary"
               onClick={primaryAction.onClick}
@@ -456,10 +452,6 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
     );
   }, [extraPanes, workflowTasksByCreator]);
 
-  const [emptyTargetRepositoryId, setEmptyTargetRepositoryId] = useState<number | null>(null);
-  useEffect(() => {
-    setEmptyTargetRepositoryId(null);
-  }, [activeSession?.id, activeRepositoryId, activeProject?.id, activeWorkspaceFocus]);
   const [creatingPrimarySession, setCreatingPrimarySession] = useState(false);
   const creatingPrimarySessionRef = useRef(false);
   useBusyTimeout(creatingPrimarySession, () => {
@@ -707,19 +699,10 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
     return (
       <SessionEmptyState
         title="开始新会话"
-        repositoryPicker={
-          <NewSessionRepositoryPicker
-            repositories={repositories ?? []}
-            selectedRepositoryId={emptyTargetRepositoryId ?? (activeWorkspaceFocus === "project" ? null : resolveNewSessionRepository()?.id) ?? null}
-            defaultProject={activeWorkspaceFocus === "project" ? activeProject : null}
-            onSelect={setEmptyTargetRepositoryId}
-            disabled={creatingPrimarySession}
-          />
-        }
         hint="使用下方「新建会话」开始对话，或从「历史会话」恢复已有会话。"
         primaryAction={{
           label: "新建会话",
-          onClick: () => handleCreatePrimarySession(repositories?.find((repo) => repo.id === emptyTargetRepositoryId)),
+          onClick: () => handleCreatePrimarySession(),
           loading: creatingPrimarySession,
           disabled: creatingPrimarySession,
         }}

@@ -111,6 +111,7 @@ function ContextCompactProgressRingImpl({
             transform={`rotate(-90 ${center} ${center})`}
           />
         </svg>
+        <span className="app-engine-status__context-label">上下文 {pct}%</span>
         {ctxStatusLine ? (
           <span className="app-claude-context-compact-ring__sr-only">{ctxStatusLine}</span>
         ) : null}

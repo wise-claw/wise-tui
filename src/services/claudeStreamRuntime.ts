@@ -1,5 +1,5 @@
 import { applyStreamSessionBatch, type StreamSessionUpdate } from "./streamSessionBatch";
-import { recordEngineUsage, finalizeEngineUsage } from "../stores/executionEngineMetricsStore";
+import { recordEngineUsage, finalizeEngineUsage, recordLiveEngineOutput, clearLiveEngineRate } from "../stores/executionEngineMetricsStore";
 import { appendTurnDuration } from "../utils/turnDuration";
 import { recordRequirementExecution } from "./requirementExecutionRecords";
 import { startTransition, type MutableRefObject } from "react";
@@ -453,6 +453,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     line: string,
     parsed: unknown,
   ) {
+    recordLiveEngineOutput(tid, parsed);
     const metricType = parsed && typeof parsed === "object" ? (parsed as { type?: string }).type : undefined;
     const eventType = metricType === "stream_event" ? (parsed as { event?: { type?: string } }).event?.type : undefined;
     if (metricType === "result" || metricType === "assistant" || metricType === "wise_engine_metrics" || eventType === "message_start" || eventType === "message_delta") {
@@ -898,7 +899,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     if (!shouldApplyClaudeTurnComplete(awaitingThisTurn)) {
       return false;
     }
-    if (session) finalizeEngineUsage(session);
+    if (session) { finalizeEngineUsage(session); clearLiveEngineRate(session.id); }
     const streamingResident = sessionUsesStreamingConnection(session);
     const payloadSuccess = resolveSuccessFromCompletePayload(payload);
     const buf = assistantStreamTextByTabRef.current;

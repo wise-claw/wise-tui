@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from "bun:test";
-import { getEngineMetrics, recordEngineUsage, finalizeEngineUsage, resetEngineMetricsForTests } from "./executionEngineMetricsStore";
+import { getEngineMetrics, recordEngineUsage, finalizeEngineUsage, resetEngineMetricsForTests, recordLiveEngineOutput, getLiveEngineRates, clearLiveEngineRate } from "./executionEngineMetricsStore";
 import type { ClaudeSession } from "../types";
 beforeEach(resetEngineMetricsForTests);
 const session = (id = "one"): ClaudeSession => ({ id, messages: [{ id: 1, role: "user", content: "hi", parts: [], timestamp: 1000 }] } as ClaudeSession);
@@ -69,4 +69,17 @@ test("工具结果不成为新轮次，重新发送同一条消息按新的派�
   recordEngineUsage(resend, "codex", { type: "wise_engine_metrics", outputTokens: 50 }, 11000);
   expect(getEngineMetrics().codex?.samples).toBe(2);
   expect(getEngineMetrics().codex?.outputTokens).toBe(150);
+});
+
+
+test("实时速率按会话统计流式增量，完成后清除", () => {
+  const delta = (text: string) => ({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+  recordLiveEngineOutput("live-a", delta("abcd"), 1000);
+  recordLiveEngineOutput("live-a", delta("abcdefgh"), 2000);
+  recordLiveEngineOutput("live-b", { type: "assistant", message: { content: [{ type: "text", text: "abcdefgh", stream_id: "item" }] } }, 2000);
+  expect(getLiveEngineRates()["live-a"]?.tokensPerSecond).toBe(3);
+  expect(getLiveEngineRates()["live-b"]?.tokensPerSecond).toBe(2);
+  clearLiveEngineRate("live-a");
+  expect(getLiveEngineRates()["live-a"]).toBeUndefined();
+  clearLiveEngineRate("live-b");
 });

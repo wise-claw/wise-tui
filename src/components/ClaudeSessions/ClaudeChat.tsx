@@ -2239,7 +2239,7 @@ export function ClaudeChatInner({
         ) : (
           <div ref={composerTrayRef} className="app-claude-composer-tray app-claude-composer-tray--deferred" aria-hidden />
         )}
-        <ExecutionEngineStatusBar engine={sessionExecutionEngine} turnTiming={session.turnTiming} />
+        <ExecutionEngineStatusBar engine={sessionExecutionEngine} turnTiming={session.turnTiming} session={session} />
       </div>
         </div>
       </div>

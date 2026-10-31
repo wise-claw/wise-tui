@@ -49,7 +49,7 @@ test("左侧计时实时增长，完成后冻结并清理定时器，新发送�
   expect(timers.size).toBe(1);
 });
 
-test("空闲显示占位符，请求返回用量后右侧立即显示速度", async () => {
+test("空闲时实时速率显示占位符，不把完成的用量当作实时速率", async () => {
   await act(async () => { renderer = create(<ExecutionEngineStatusBar engine="claude" />); });
   expect(value(0)).toBe("—");
   expect(value(1)).toBe("—");
@@ -58,5 +58,5 @@ test("空闲显示占位符，请求返回用量后右侧立即显示速度", as
   await act(async () => {
     recordEngineUsage(current, "claude", { type: "assistant", message: { id: "request-1", usage: { output_tokens: 100 } } }, 3000);
   });
-  expect(value(1)).toBe("50.0 tok/s");
+  expect(value(2)).toBe("—");
 });
