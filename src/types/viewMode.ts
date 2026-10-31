@@ -53,7 +53,7 @@ export type AuthorPane =
   | "auto-approve"
   | "code-review";
 
-export const DEFAULT_AUTHOR_PANE: AuthorPane = "agents";
+export const DEFAULT_AUTHOR_PANE: AuthorPane = "assistants";
 
 export const WORKSPACE_SCOPED_AUTHOR_PANES: ReadonlySet<AuthorPane> = new Set([
   "agents",

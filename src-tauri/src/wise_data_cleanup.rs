@@ -186,15 +186,17 @@ pub fn open_wise_home_dir(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn list_wise_data_cleanup_categories(
     app: tauri::AppHandle,
+    include_image_references: Option<bool>,
 ) -> Result<Vec<WiseDataCategoryUsage>, String> {
     crate::blocking_ipc::run_blocking("list_wise_data_cleanup_categories", move || {
-        list_wise_data_cleanup_categories_blocking(&app.state::<WiseDb>())
+        list_wise_data_cleanup_categories_blocking(&app.state::<WiseDb>(), include_image_references.unwrap_or(true))
     })
     .await
 }
 
 fn list_wise_data_cleanup_categories_blocking(
     db: &WiseDb,
+    include_image_references: bool,
 ) -> Result<Vec<WiseDataCategoryUsage>, String> {
     let wise = wise_dir()?;
     let mut out = Vec::with_capacity(CATEGORIES.len());
@@ -219,7 +221,7 @@ fn list_wise_data_cleanup_categories_blocking(
             path
         };
         let (referenced_file_count, gc_eligible_file_count, gc_eligible_byte_size) =
-            if cat.id == "composer_images" {
+            if cat.id == "composer_images" && include_image_references {
                 match composer_image_gc::composer_image_gc_stats(db) {
                     Ok(stats) => (
                         Some(stats.referenced_files),

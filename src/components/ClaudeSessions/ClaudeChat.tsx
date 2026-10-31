@@ -2149,6 +2149,8 @@ export function ClaudeChatInner({
             defaultRepository={sessionRepository ?? undefined}
             defaultProject={paneIndex === 0 && activeWorkspaceFocus === "project" ? activeProject : null}
             sessionId={session.id}
+            paneIndex={paneIndex}
+            repositoryPath={session.repositoryPath}
             repositoryId={sessionRepository?.id ?? null}
             onCreateNewSession={onCreateNewSession}
             creatingNewSession={creatingNewSession}

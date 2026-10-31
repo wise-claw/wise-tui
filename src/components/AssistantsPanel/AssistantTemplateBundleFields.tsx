@@ -165,7 +165,7 @@ export function AssistantTemplateBundleFields({
   return (
     <div className="assistant-template-bundle-fields">
       <div className="assistant-template-bundle-fields__section">
-        <Typography.Text strong title="从本机技能目录选择默认挂载的 Skill；保存后可在助手设置中继续调整。">Skills</Typography.Text>
+        <Typography.Text strong title="从本机技能目录选择默认挂载的 Skill；保存后可在助手设置中继续调整。">技能</Typography.Text>
         <Typography.Paragraph type="secondary" className="assistant-template-bundle-fields__help">
           从本机技能目录选择默认挂载的 Skill；保存后可在助手设置中继续调整。
         </Typography.Paragraph>
@@ -176,7 +176,7 @@ export function AssistantTemplateBundleFields({
             mode="multiple"
             allowClear
             size="small"
-            placeholder={skillOptions.length > 0 ? "选择默认 Skill" : "暂无可用 Skill，请先在技能市场添加"}
+            placeholder={skillOptions.length > 0 ? "选择默认 Skill" : "暂无可用技能"}
             options={skillOptions}
             value={selectedIdsFromBundle(skillBundle)}
             onChange={(ids) => onSkillBundleChange(buildBundleFromSelection(ids, skillPool))}
@@ -186,9 +186,9 @@ export function AssistantTemplateBundleFields({
         )}
       </div>
       <div className="assistant-template-bundle-fields__section">
-        <Typography.Text strong title="选择助手默认启用的 MCP 服务；需先在 MCP 工具中注册。">MCP</Typography.Text>
+        <Typography.Text strong title="选择此快捷操作默认启用的 MCP 服务。">MCP</Typography.Text>
         <Typography.Paragraph type="secondary" className="assistant-template-bundle-fields__help">
-          选择助手默认启用的 MCP 服务；需先在 MCP 工具中注册。
+          选择此快捷操作默认启用的 MCP 服务。
         </Typography.Paragraph>
         {mcpLoading ? (
           <Spin size="small" />
@@ -197,7 +197,7 @@ export function AssistantTemplateBundleFields({
             mode="multiple"
             allowClear
             size="small"
-            placeholder={mcpOptions.length > 0 ? "选择默认 MCP" : "暂无 MCP 服务，请先在 MCP 工具中添加"}
+            placeholder={mcpOptions.length > 0 ? "选择默认 MCP" : "暂无可用 MCP 服务"}
             options={mcpOptions}
             value={selectedIdsFromBundle(mcpBundle)}
             onChange={(ids) => onMcpBundleChange(buildBundleFromSelection(ids, mcpPool))}

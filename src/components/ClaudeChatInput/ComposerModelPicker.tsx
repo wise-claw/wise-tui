@@ -2,7 +2,7 @@ import { resolveCodexComposerModelDisplay } from "../../utils/codexComposerModel
 import { DeleteOutlined } from "@ant-design/icons";
 import { Dropdown, Input, Modal, Spin, message, type MenuProps } from "antd";
 import { HoverHint } from "../shared/HoverHint";
-import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { getClaudeModelPickerOptions } from "../../services/claude";
 import { listCodexModels, type CodexModelListItem } from "../../services/codex";
@@ -249,6 +249,7 @@ interface Props {
   sessionExecutionEngine?: SessionExecutionEngine;
   model: string;
   onModelChange: (model: string) => void;
+  reasoningControl?: ReactNode;
   disabled?: boolean;
   /** 右栏紧凑模式：触发按钮只渲染图标。 */
   iconOnly?: boolean;
@@ -259,6 +260,7 @@ function ComposerModelPickerImpl({
   sessionExecutionEngine: sessionExecutionEngineProp,
   model,
   onModelChange,
+  reasoningControl,
   disabled = false,
   iconOnly = false,
 }: Props) {
@@ -1418,6 +1420,16 @@ function ComposerModelPickerImpl({
                   />
                 </div>
                 <div className="app-composer-model-picker-dropdown-menu-scroll">{menu}</div>
+                {reasoningControl ? (
+                  <div
+                    className="app-composer-model-picker-dropdown-reasoning"
+                    onMouseDown={stopSemiComposerPointerBubble}
+                    onClick={stopSemiComposerPointerBubble}
+                  >
+                    <span>推理强度</span>
+                    {reasoningControl}
+                  </div>
+                ) : null}
                 {isCodexEngine || isClaudeEngine || isDeepseekEngine ? (
                   <div
                     className="app-composer-model-picker-dropdown-footer"

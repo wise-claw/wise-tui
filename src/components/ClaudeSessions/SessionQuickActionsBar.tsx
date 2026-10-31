@@ -1,6 +1,7 @@
 import {
   ApartmentOutlined,
   AppstoreOutlined,
+  MessageOutlined,
   CodeOutlined,
   CommentOutlined,
   LinkOutlined,
@@ -36,6 +37,7 @@ export interface SessionQuickActionsBarProps {
   onActivateAssistant?: (assistant: AssistantEntry) => void | Promise<void>;
   /** 进入 Author 域「助手模板」管理页 */
   onOpenAssistantsHub?: () => void;
+  onOpenCommonPhrases?: () => void;
   /** 常用语 chip，展示在快捷条主行（「更多」按钮之前） */
   commonPhrasesSlot?: ReactNode;
   /** 主行尾部的额外 slot（位于常用语之后、「更多」按钮之前） */
@@ -105,6 +107,7 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
   onOpenBuiltinAssistant,
   onActivateAssistant,
   onOpenAssistantsHub,
+  onOpenCommonPhrases,
   commonPhrasesSlot = null,
   extraTrailingSlot = null,
   leadingSlot = null,
@@ -218,6 +221,9 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
     });
 
     items.push({ type: "divider" });
+    if (onOpenCommonPhrases) items.push({
+      key: "__common-phrases", label: "常用语", icon: <MessageOutlined />, onClick: onOpenCommonPhrases,
+    });
     items.push({
       key: "__customize",
       label: "自定义快捷操作",
@@ -227,7 +233,7 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
     if (onOpenAssistantsHub) {
       items.push({
         key: "__assistants-hub",
-        label: "管理助手模板",
+        label: "管理快捷操作",
         icon: <UserOutlined />,
         onClick: onOpenAssistantsHub,
       });
@@ -242,6 +248,7 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
     onActivateAssistant,
     assistantsById,
     onOpenAssistantsHub,
+    onOpenCommonPhrases,
   ]);
 
   return (
@@ -263,16 +270,16 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
               classNames={{ root: "app-session-quick-more-dropdown" }}
             >
               <button
-                title="更多快捷操作"
+                title="快捷操作"
                 type="button"
                 className="app-session-quick-pill app-session-quick-pill--more"
                 aria-haspopup="menu"
-                aria-label="更多快捷操作"
+                aria-label="快捷操作"
               >
                 <span className="app-session-quick-pill__icon app-session-quick-pill__icon--neutral" aria-hidden>
                   <AppstoreOutlined />
                 </span>
-                <span className="app-session-quick-pill__label">更多</span>
+                <span className="app-session-quick-pill__label">快捷</span>
               </button>
             </Dropdown>
           </div>
@@ -291,7 +298,11 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
         onLayoutChange={setLayout}
         onReset={resetLayout}
         availability={availability}
-        onOpenAssistantsHub={onOpenAssistantsHub}
+        onOpenAssistantsHub={onOpenAssistantsHub ? () => {
+          setCustomizeOpen(false);
+          void persistLayout();
+          onOpenAssistantsHub();
+        } : undefined}
       />
     </>
   );

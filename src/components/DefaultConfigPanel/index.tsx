@@ -194,7 +194,7 @@ export function DefaultConfigPanel() {
         checked: composerFooterChrome.showComposerFooterContextRing,
       },
       {
-        label: "常用语",
+        label: "快捷菜单常用语",
         value: "phrases",
         checked: composerFooterChrome.showComposerFooterCommonPhrases,
       },

@@ -317,26 +317,16 @@ describe("AuthorPanel", () => {
     const { props } = buildProps();
     const html = await renderAuthorPanel(props);
     for (const label of [
-      "终端",
-      "工作流",
-      "我的扩展",
-      "扩展市场",
-      "助手模板",
+      "快捷操作",
       "协作智能体",
-      "MCP 工具",
-      "技能",
       "仓库智能体",
-      "钩子",
-      "插件",
       "执行环境",
       "默认配置",
       "数据清理",
-      "自动批准",
       "代码审查",
       "定时自动化",
       "远程入口",
       "快捷键",
-      "沙箱",
       "能力",
       "自动化",
       "通道",
@@ -376,17 +366,17 @@ describe("AuthorPanel", () => {
   });
 
   test("removed artifacts route falls back to the default configuration pane", async () => {
-    expect(resolveAuthorNavPane("artifacts")).toBe("agents");
+    expect(resolveAuthorNavPane("artifacts")).toBe("assistants");
     const { props } = buildProps({ pane: resolveAuthorNavPane("artifacts") });
     const html = await renderAuthorPanel(props);
     expect(html).not.toContain("产物检查台");
-    expect(html).toContain('data-stub="agents"');
+    expect(html).not.toContain('data-stub="agents"');
   });
 
   test("does not persist the removed artifacts pane as the last settings page", async () => {
     const { setAppSetting } = await import("../../services/appSettingsStore");
     writeAuthorPaneToStorage("artifacts");
-    expect(setAppSetting).toHaveBeenCalledWith("wise.author.lastPane", "agents");
+    expect(setAppSetting).toHaveBeenCalledWith("wise.author.lastPane", "assistants");
   });
 
   test("workspaces pane renders the workspace list", async () => {
@@ -451,11 +441,11 @@ describe("AuthorPanel", () => {
     expect(html).toContain("精选市场");
   });
 
-  test("defaults pane renders session defaults and links to every configuration category", async () => {
+  test("defaults pane renders all settings groups", async () => {
     const { props } = buildProps({ pane: "defaults" });
     const html = await renderAuthorPanel(props);
     expect(html).toContain("会话处理方式");
-    for (const category of ["会话与输入", "Agent 与运行", "工作台布局", "文件与产物", "自动化与反馈", "关于与更新"]) {
+    for (const category of ["新建会话", "引擎与默认权限", "侧栏与工作区", "Git / 文件树", "反馈与自我优化", "版本更新"]) {
       expect(html).toContain(category);
     }
     expect(html).toContain("输入框");

@@ -18,23 +18,15 @@ function settingLabels(node: ReactNode): string {
 }
 
 export function DefaultConfigBrowser({ sections }: { sections: ConfigSection[] }) {
-  const [activeKey, setActiveKey] = useState<string>("session");
   const [query, setQuery] = useState("");
   const contentRef = useRef<HTMLDivElement>(null);
   const searching = query.trim().length > 0;
-  const activeCategory = DEFAULT_CONFIG_CATEGORIES.find((category) => category.key === activeKey)!;
   const visibleSections = searching
     ? sections.filter((section) => {
       const category = DEFAULT_CONFIG_CATEGORIES.find((item) => item.sections.some((key) => key === section.key));
       return matchesConfigSearch(query, `${category?.title ?? ""} ${section.title} ${section.keywords ?? ""} ${settingLabels(section.content)}`);
     })
-    : activeCategory.sections.flatMap((key) => sections.filter((section) => section.key === key));
-
-  function selectCategory(key: string) {
-    setActiveKey(key);
-    setQuery("");
-    if (contentRef.current) contentRef.current.scrollTop = 0;
-  }
+    : sections;
 
   return (
     <div className="app-default-config-panel">
@@ -55,22 +47,10 @@ export function DefaultConfigBrowser({ sections }: { sections: ConfigSection[] }
         />
       </header>
       <div className="app-default-config-browser__body">
-        <nav className="app-default-config-browser__nav" aria-label="默认配置分类">
-          {DEFAULT_CONFIG_CATEGORIES.map((category) => (
-            <button
-              key={category.key}
-              type="button"
-              aria-current={!searching && activeKey === category.key ? "page" : undefined}
-              onClick={() => selectCategory(category.key)}
-            >
-              {category.title}
-            </button>
-          ))}
-        </nav>
         <div ref={contentRef} className="app-default-config-browser__content" tabIndex={0} aria-label="配置内容">
           <div className="app-default-config-browser__intro" aria-live="polite">
-            <h3>{searching ? "搜索结果" : activeCategory.title}</h3>
-            <p>{searching ? `找到 ${visibleSections.length} 个相关设置分组` : activeCategory.description}</p>
+            <h3>{searching ? "搜索结果" : "全部设置"}</h3>
+            <p>{searching ? `找到 ${visibleSections.length} 个相关设置分组` : "按分组浏览和调整工作台默认设置。"}</p>
           </div>
           {visibleSections.length === 0 ? (
             <div className="app-default-config-browser__empty">

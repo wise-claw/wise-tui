@@ -76,9 +76,9 @@ describe("AssistantsPanel", () => {
       </AntApp>,
     );
 
-    expect(html).toContain("助手模板");
-    expect(html).toContain("同步模板");
-    expect(html).toContain("新增模板");
+    expect(html).toContain("快捷操作");
+    expect(html).toContain("同步快捷操作");
+    expect(html).toContain("新增快捷操作");
     expect(html).toContain("扩展贡献");
     expect(html).toContain("app-assistants-hub-body");
   });

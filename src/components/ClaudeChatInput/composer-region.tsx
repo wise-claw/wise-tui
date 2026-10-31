@@ -109,7 +109,6 @@ import {
   collectClipboardImageFiles,
   isImageFile,
 } from "../../utils/collectClipboardImageFiles";
-import { ComposerCommonPhrasesManageTrigger } from "./ComposerCommonPhrasesManageTrigger";
 import { ImageThumbnails } from "./attachment-manager";
 import { QuestionDock } from "./dock/question-dock";
 import { PermissionDock } from "./dock/permission-dock";
@@ -817,19 +816,10 @@ function ComposerInner({
     atMentionShortcutBindings.map(binding => [binding.targetKey, binding.displayKeys]),
   ), [atMentionShortcutBindings]);
   const {
-    editablePhrases: composerEditablePhrases,
-    globalPhrases: composerGlobalPhrases,
     bindings: composerCommonPhraseBindings,
-    loading: composerCommonPhrasesLoading,
-    saving: composerCommonPhrasesSaving,
-    persist: persistComposerCommonPhrases,
-    scope: composerCommonPhrasesScope,
   } = useComposerCommonPhrases({ repositoryId });
   const {
     text: composerDefaultInstruction,
-    loading: composerDefaultInstructionLoading,
-    saving: composerDefaultInstructionSaving,
-    save: saveComposerDefaultInstruction,
   } = useComposerDefaultInstruction(paneIndex);
   useEffect(() => {
     void loadSlashCatalog(session.repositoryPath?.trim() || null, {
@@ -3628,7 +3618,7 @@ function ComposerInner({
             }
           />
         ) : null}
-        {!conversationTarget && sessionExecutionEngine === "codex-rpc" ? (
+        {!conversationTarget && !composerFooterChrome.showComposerFooterModelPicker && sessionExecutionEngine === "codex-rpc" ? (
           <ComposerCodexReasoningEffortBadge
             sessionId={session.id}
             effort={session.codexReasoningEffort}
@@ -3650,7 +3640,7 @@ function ComposerInner({
             }
           />
         ) : null}
-        {!conversationTarget && isClaudeEngine ? (
+        {!conversationTarget && !composerFooterChrome.showComposerFooterModelPicker && isClaudeEngine ? (
           <ComposerClaudeReasoningEffortBadge
             effort={session.claudeReasoningEffort}
             onEffortChange={onUpdateSessionClaudeReasoningEffort}
@@ -3732,22 +3722,6 @@ function ComposerInner({
         ) : (
           <>
         {conversationTarget?.footer}
-        {/* 右栏紧凑模式：跳过常用语 trigger。仍受全局 composerFooterChrome 控制以保持中栏一致。 */}
-        {!compactFooterChrome && composerFooterChrome.showComposerFooterCommonPhrases ? (
-          <ComposerCommonPhrasesManageTrigger
-            phrases={composerEditablePhrases}
-            globalPhrases={composerGlobalPhrases}
-            loading={composerCommonPhrasesLoading}
-            saving={composerCommonPhrasesSaving}
-            onPersist={persistComposerCommonPhrases}
-            scope={composerCommonPhrasesScope}
-            defaultInstruction={composerDefaultInstruction}
-            defaultInstructionLoading={composerDefaultInstructionLoading}
-            defaultInstructionSaving={composerDefaultInstructionSaving}
-            onDefaultInstructionSave={saveComposerDefaultInstruction}
-            repositoryPath={session.repositoryPath}
-          />
-        ) : null}
         {!conversationTarget && composerFooterChrome.showComposerFooterRuntimeSettings ? (
           <ComposerRuntimeSettingsTrigger
             engine={sessionExecutionEngine}
@@ -3790,6 +3764,20 @@ function ComposerInner({
             // 选择器内部按会话/引擎清理显式选择；保留组件和已加载目录，避免切换时重挂载。
             model={model}
             onModelChange={handleComposerModelChange}
+            reasoningControl={sessionExecutionEngine === "codex-rpc" ? (
+              <ComposerCodexReasoningEffortBadge
+                sessionId={session.id}
+                effort={session.codexReasoningEffort}
+                onEffortChange={onUpdateSessionCodexReasoningEffort}
+                disabled={isSessionBusy}
+              />
+            ) : isClaudeEngine ? (
+              <ComposerClaudeReasoningEffortBadge
+                effort={session.claudeReasoningEffort}
+                onEffortChange={onUpdateSessionClaudeReasoningEffort}
+                disabled={isSessionBusy}
+              />
+            ) : undefined}
             disabled={isSessionBusy}
             iconOnly={
               compactFooterChrome ||
@@ -3826,18 +3814,13 @@ function ComposerInner({
       onSessionExecutionEngineChange,
       onOpenExecutionEnvironment,
       handleComposerModelChange,
+      onUpdateSessionCodexReasoningEffort,
+      onUpdateSessionClaudeReasoningEffort,
+      isClaudeEngine,
       session,
       sessionExecutionEngine,
       model,
-      composerEditablePhrases,
-      composerGlobalPhrases,
-      composerCommonPhrasesLoading,
-      composerCommonPhrasesSaving,
-      persistComposerCommonPhrases,
       composerDefaultInstruction,
-      composerDefaultInstructionLoading,
-      composerDefaultInstructionSaving,
-      saveComposerDefaultInstruction,
       composerFooterChrome,
       paneCount,
       paneIndex,

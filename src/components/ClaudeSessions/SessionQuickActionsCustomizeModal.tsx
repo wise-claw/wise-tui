@@ -1,5 +1,5 @@
 import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
-import { Button, Modal, Segmented, Switch, Tag } from "antd";
+import { Button, Modal, Switch, Tag } from "antd";
 import {
   isSessionQuickActionAvailable,
   moveLayoutItem,
@@ -36,14 +36,21 @@ export function SessionQuickActionsCustomizeModal({
   availability,
   onOpenAssistantsHub,
 }: SessionQuickActionsCustomizeModalProps) {
-  const items = layout.items;
+  const items = layout.items.filter((item) => item.id !== "compact-context");
 
   const patchItem = (id: SessionQuickActionId, patch: Partial<Pick<SessionQuickActionLayoutItem, "visible" | "zone">>) => {
     onLayoutChange(updateLayoutItem(layout, id, patch, catalog));
   };
 
   const moveItem = (id: SessionQuickActionId, direction: "up" | "down") => {
-    onLayoutChange(moveLayoutItem(layout, id, direction, catalog));
+    let next = moveLayoutItem(layout, id, direction, catalog);
+    // 已迁出的旧条目仍保存在布局中；排序时跳过它。
+    const index = next.items.findIndex((item) => item.id === id);
+    const crossedIndex = direction === "up" ? index + 1 : index - 1;
+    if (next.items[crossedIndex]?.id === "compact-context") {
+      next = moveLayoutItem(next, id, direction, catalog);
+    }
+    onLayoutChange(next);
   };
 
   return (
@@ -61,7 +68,7 @@ export function SessionQuickActionsCustomizeModal({
         <div className="app-session-quick-customize-modal__footer">
           {onOpenAssistantsHub ? (
             <Button type="link" onClick={onOpenAssistantsHub}>
-              管理助手模板
+              管理快捷操作
             </Button>
           ) : (
             <span />
@@ -78,7 +85,7 @@ export function SessionQuickActionsCustomizeModal({
       }
     >
       <p className="app-session-quick-customize-modal__hint">
-        开关显示 · 外显/更多 · ↑↓ 排序。列表包含全部助手模板（内置 / 自定义 / 扩展），调整会自动写入本地数据库。
+        开关显示 · ↑↓ 排序。列表包含全部快捷操作（内置 / 自定义 / 扩展），调整会自动写入本地数据库。
       </p>
       <ul className="app-session-quick-customize-modal__list">
         {items.map((item, index) => {
@@ -111,21 +118,6 @@ export function SessionQuickActionsCustomizeModal({
                 checked={item.visible}
                 aria-label={`${meta.label} 显示`}
                 onChange={(checked) => patchItem(item.id, { visible: checked })}
-              />
-              <Segmented
-                size="small"
-                className="app-session-quick-customize-modal__zone"
-                disabled={!item.visible}
-                value={item.zone}
-                options={[
-                  { label: "外显", value: "primary" },
-                  { label: "更多", value: "overflow" },
-                ]}
-                onChange={(value) => {
-                  if (value === "primary" || value === "overflow") {
-                    patchItem(item.id, { zone: value });
-                  }
-                }}
               />
               <div className="app-session-quick-customize-modal__sort">
                 <Button

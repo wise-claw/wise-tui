@@ -1,4 +1,8 @@
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
+import { Modal } from "antd";
+import { useWiseComposerFooterChromeVisibility } from "../../hooks/useWiseComposerFooterChromeVisibility";
+import { useComposerDefaultInstruction } from "../../hooks/useComposerDefaultInstruction";
+import { ComposerCommonPhrasesPanel } from "../ClaudeChatInput/ComposerCommonPhrasesPanel";
 import { filterComposerCommonPhrasesForQuickBar } from "../../constants/composerCommonPhrase";
 import { dispatchApplyComposerCommonPhrase } from "../../constants/composerCommonPhraseEvents";
 import { useComposerCommonPhrases } from "../../hooks/useComposerCommonPhrases";
@@ -8,6 +12,8 @@ import { SessionQuickActionsBar } from "./SessionQuickActionsBar";
 
 export interface ClaudeChatQuickActionsChromeProps {
   sessionId: string;
+  paneIndex?: number;
+  repositoryPath?: string;
   /** 当前会话所属仓库 id；提供时常用语走「仓库优先 + 全局兜底」，多屏下各 pane 显示各自仓库的。 */
   repositoryId?: number | null;
   repositories?: Repository[];
@@ -24,6 +30,8 @@ export interface ClaudeChatQuickActionsChromeProps {
 
 export const ClaudeChatQuickActionsChrome = memo(function ClaudeChatQuickActionsChrome({
   sessionId,
+  paneIndex,
+  repositoryPath,
   repositoryId,
   onCreateNewSession,
   creatingNewSession = false,
@@ -32,7 +40,10 @@ export const ClaudeChatQuickActionsChrome = memo(function ClaudeChatQuickActions
   onOpenAssistantsHub,
   composerSessionBusyWithoutEnqueue = false,
 }: ClaudeChatQuickActionsChromeProps) {
-  const { phrases: composerCommonPhrases } = useComposerCommonPhrases({ repositoryId });
+  const [phrasesOpen, setPhrasesOpen] = useState(false);
+  const { showComposerFooterCommonPhrases } = useWiseComposerFooterChromeVisibility();
+  const { phrases: composerCommonPhrases, editablePhrases, globalPhrases, loading, saving, persist, scope } = useComposerCommonPhrases({ repositoryId });
+  const instruction = useComposerDefaultInstruction(paneIndex);
   const applyCommonPhrase = useCallback(
     (phrase: Parameters<typeof dispatchApplyComposerCommonPhrase>[1]) => {
       dispatchApplyComposerCommonPhrase(sessionId, phrase);
@@ -57,13 +68,23 @@ export const ClaudeChatQuickActionsChrome = memo(function ClaudeChatQuickActions
   );
 
   return (
+    <>
     <SessionQuickActionsBar
       onCreateNewSession={onCreateNewSession}
       creatingNewSession={creatingNewSession}
       onOpenBuiltinAssistant={onOpenBuiltinAssistant}
       onActivateAssistant={onActivateAssistant}
       onOpenAssistantsHub={onOpenAssistantsHub}
+      onOpenCommonPhrases={showComposerFooterCommonPhrases ? () => setPhrasesOpen(true) : undefined}
       commonPhrasesSlot={commonPhrasesSlot}
     />
+    <Modal title="常用语" open={phrasesOpen} onCancel={() => setPhrasesOpen(false)} footer={null} destroyOnHidden width={400}>
+      <ComposerCommonPhrasesPanel phrases={editablePhrases} globalPhrases={globalPhrases}
+        loading={loading} saving={saving} onPersist={persist} scope={scope}
+        defaultInstruction={instruction.text} defaultInstructionLoading={instruction.loading}
+        defaultInstructionSaving={instruction.saving} onDefaultInstructionSave={instruction.save}
+        repositoryPath={repositoryPath} />
+    </Modal>
+    </>
   );
 });

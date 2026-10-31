@@ -47,12 +47,9 @@ describe("默认配置导航", () => {
     expect([...keys].sort()).toEqual(["session", "engines", "terminal", "leftSidebar", "gitFiles", "composer", "chrome", "repoShortcuts", "dev", "updates"].sort());
   });
 
-  test("opens common session settings and switches categories", () => {
+  test("默认铺开展示所有设置分组", () => {
     mount();
-    expect(titles()).toEqual(["新建会话", "输入框"]);
-    const button = renderer!.root.findAllByType("button").find((node) => node.children.includes("文件与产物"))!;
-    act(() => button.props.onClick());
-    expect(titles()).toEqual(["Git / 文件树"]);
+    expect(titles()).toEqual(["新建会话", "输入框", "引擎与默认权限", "Git / 文件树", "版本更新"]);
   });
 
   test("searches labels and details across categories and clears empty results", () => {
@@ -67,7 +64,7 @@ describe("默认配置导航", () => {
     expect(titles()).toEqual([]);
     const clear = renderer!.root.findAllByType("button").find((node) => node.children.includes("清除搜索"))!;
     act(() => clear.props.onClick());
-    expect(titles()).toEqual(["新建会话", "输入框"]);
+    expect(titles()).toEqual(["新建会话", "输入框", "引擎与默认权限", "Git / 文件树", "版本更新"]);
   });
 
   test("normalizes whitespace and case while requiring every search word", () => {

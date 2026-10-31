@@ -66,7 +66,7 @@ export interface AssistantsPanelProps {
   activeProjectName?: string | null;
   activeRepositoryPath?: string | null;
   workflowTemplates?: WorkflowTemplateItem[];
-  /** 激活助手模板（对话 / 链接 / 工作流 / 脚本） */
+  /** 激活快捷操作（对话 / 链接 / 工作流 / 脚本） */
   onActivateAssistant?: (assistant: AssistantEntry) => void | Promise<void>;
   /** @deprecated 使用 onActivateAssistant */
   onOpenAssistant?: (assistantId: string) => void;
@@ -263,12 +263,12 @@ export function AssistantsPanel({
     (row: AssistantEntry) => {
       const deleteHint =
         row.source === "custom"
-          ? "将永久删除该自定义模板及其助手级覆盖配置。"
+          ? "将永久删除该自定义快捷操作及其覆盖配置。"
           : row.source === "builtin"
-            ? "将从助手列表与快捷操作中移除该内置模板。"
-            : "将从助手列表与快捷操作中移除该扩展模板。";
+            ? "将移除该内置快捷操作。"
+            : "将移除该扩展快捷操作。";
       Modal.confirm({
-        title: `删除助手「${row.name}」？`,
+        title: `删除快捷操作「${row.name}」？`,
         content: deleteHint,
         okText: "删除",
         okButtonProps: { danger: true },
@@ -311,7 +311,7 @@ export function AssistantsPanel({
   }, [agents, editor.row?.engineId]);
 
   const filterTabs = (
-    <AuthorPanelHubTabs aria-label="助手筛选">
+    <AuthorPanelHubTabs aria-label="快捷操作筛选">
       <AuthorPanelHubTab
         active={filter === "all"}
         label="全部"
@@ -345,15 +345,15 @@ export function AssistantsPanel({
         className="app-assistants-panel author-panel-page--hub-body"
         id="assistants"
         icon={<UserOutlined />}
-        title="助手模板"
+        title="快捷操作"
         subtitle="任务入口、系统提示词与 Claude Code 编排预设"
         actions={
           <>
-            <Button title="同步模板" size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchAll()}>
-              同步模板
+            <Button title="同步快捷操作" size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchAll()}>
+              同步快捷操作
             </Button>
-            <Button title="新增模板" size="small" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-              新增模板
+            <Button title="新增快捷操作" size="small" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+              新增快捷操作
             </Button>
           </>
         }
@@ -367,10 +367,10 @@ export function AssistantsPanel({
           mode="manage"
           emptyDescription={
             filter === "custom"
-              ? "暂无自定义模板，可点击「新增模板」创建"
+              ? "暂无自定义快捷操作，可点击「新增快捷操作」创建"
               : filter === "extension"
-                ? "暂无扩展贡献的助手，请在扩展市场中安装并启用扩展"
-                : "此类别暂无助手"
+                ? "暂无扩展贡献的快捷操作，请在扩展市场中安装并启用扩展"
+                : "此类别暂无快捷操作"
           }
           resolveEngineStatus={(assistant) =>
             resolveAssistantEntryKind(assistant) === "dispatch_direct"
@@ -390,7 +390,7 @@ export function AssistantsPanel({
               !activeRepositoryPath?.trim();
             const disabled = needsProject || needsRepository;
             const disabledHint = needsProject
-              ? "请先在左栏选择工作区后再执行助手模板"
+              ? "请先在左栏选择工作区后再执行快捷操作"
               : needsRepository
                 ? "请先在左栏选择仓库后再执行"
                 : undefined;
@@ -415,37 +415,53 @@ export function AssistantsPanel({
       />
 
       <Drawer
-        title={editor.row ? `编辑模板 · ${editor.row.name}` : "新增模板"}
+        title={editor.row ? `编辑快捷操作 · ${editor.row.name}` : "新增快捷操作"}
         className="assistant-template-editor"
         open={editor.open}
         onClose={closeDrawer}
         size="large"
+        styles={{ wrapper: { width: "min(720px, 100vw)" } }}
         destroyOnHidden
         footer={
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-            <Button size="small" onClick={closeDrawer}>
+            <Button onClick={closeDrawer}>
               取消
             </Button>
-            <Button size="small" type="primary" loading={saving} onClick={() => void handleSave()}>
+            <Button type="primary" loading={saving} onClick={() => void handleSave()}>
               保存
             </Button>
           </div>
         }
       >
-        <Form form={form} layout="vertical" requiredMark={false} size="small" className="assistant-template-editor__form">
+        <Form form={form} layout="vertical" requiredMark={false} size="middle" className="assistant-template-editor__form">
           <Form.Item name="id" hidden>
             <Input />
           </Form.Item>
-          <Form.Item className="assistant-template-editor__half" name="name" label="模板名称" rules={[{ required: true, message: "需要填写模板名称" }]}>
+          <div className="assistant-template-editor__intro">
+            <span className="assistant-template-editor__intro-icon"><PlusOutlined /></span>
+            <div><strong>{editor.row ? "完善快捷操作" : "创建你的快捷操作"}</strong><p>把常用任务保存下来，在会话中随时使用。</p></div>
+          </div>
+          <section className="assistant-template-editor__card" aria-label="基本信息">
+          <div className="assistant-template-editor__section-heading">
+            <span className="assistant-template-editor__step">01</span>
+            <div><h3>基本信息</h3><p>给操作起个容易识别的名字。</p></div>
+          </div>
+          <Form.Item className="assistant-template-editor__half" name="name" label="操作名称" rules={[{ required: true, message: "需要填写操作名称" }]}>
             <Input placeholder="例如：代码审查助手" />
           </Form.Item>
           <Form.Item className="assistant-template-editor__half" name="description" label="描述（可选）">
-            <Input placeholder="一句话说明这个助手适合做什么" />
+            <Input placeholder="一句话说明这个操作适合做什么" />
           </Form.Item>
+          </section>
+          <section className="assistant-template-editor__card" aria-label="执行方式">
+          <div className="assistant-template-editor__section-heading">
+            <span className="assistant-template-editor__step">02</span>
+            <div><h3>执行方式</h3><p>选择操作类型，设置需要执行的内容。</p></div>
+          </div>
           <Form.Item
             name="entryKind"
             className={watchedEntryKind === "dispatch_direct" ? "assistant-template-editor__half" : undefined}
-            label="入口类型"
+            label="操作类型"
             rules={[{ required: true, message: "需要选择入口类型" }]}
           >
             <Select
@@ -462,32 +478,37 @@ export function AssistantsPanel({
                 className="assistant-template-editor__half"
                 label="运行环境"
                 rules={[{ required: true, message: "需要选择运行环境" }]}
-                extra="自定义命令暂不能直接派发。"
+                extra="选择用于执行此操作的 Agent。"
               >
                 <Select options={engineOptions} placeholder="优先选择 Claude Code" />
               </Form.Item>
-              <Form.Item name="model" label="模型（可选）">
-                <Input placeholder="例如 claude-sonnet-4-6" />
-              </Form.Item>
               <Form.Item
                 name="systemPrompt"
-                label="系统提示词"
-                extra="支持 Markdown，开始对话时注入。"
+                label="任务指令（可选）"
+                extra="说明希望 Agent 如何完成任务，支持 Markdown。"
               >
-                <Input.TextArea rows={4} placeholder="你是一个负责代码审查的工程助手…" />
+                <Input.TextArea rows={5} placeholder="例如：审查当前代码变更，说明潜在问题并提出改进建议。" />
               </Form.Item>
-              {bundleLoading ? (
-                <div className="assistant-template-bundle-fields">
-                  <Typography.Text type="secondary">读取 Skill / MCP 配置…</Typography.Text>
+              <details className="assistant-template-editor__advanced">
+                <summary><span>高级设置</span><small>模型、技能和 MCP</small></summary>
+                <div className="assistant-template-editor__advanced-content">
+                  <Form.Item name="model" label="指定模型（可选）" extra="留空时使用运行环境的默认模型。">
+                    <Input placeholder="例如 claude-sonnet-4-6" />
+                  </Form.Item>
+                  {bundleLoading ? (
+                    <div className="assistant-template-bundle-fields">
+                      <Typography.Text type="secondary">读取技能和 MCP 配置…</Typography.Text>
+                    </div>
+                  ) : (
+                    <AssistantTemplateBundleFields
+                      skillBundle={skillBundle}
+                      mcpBundle={mcpBundle}
+                      onSkillBundleChange={setSkillBundle}
+                      onMcpBundleChange={setMcpBundle}
+                    />
+                  )}
                 </div>
-              ) : (
-                <AssistantTemplateBundleFields
-                  skillBundle={skillBundle}
-                  mcpBundle={mcpBundle}
-                  onSkillBundleChange={setSkillBundle}
-                  onMcpBundleChange={setMcpBundle}
-                />
-              )}
+              </details>
             </>
           ) : null}
           {watchedEntryKind === "open_link" ? (
@@ -515,7 +536,7 @@ export function AssistantsPanel({
               <Form.Item
                 name="entryWorkflowId"
                 label="团队工作流（可选）"
-                help="不选时：跳过工作流入队，直接 executeSession（与「立即执行」等价）。选择后：按所选工作流入队，由 leader worker 拉起。"
+                help="留空时直接执行；选择后按该工作流派发。"
               >
                 <Select
                   allowClear
@@ -575,6 +596,7 @@ export function AssistantsPanel({
               )}
             </>
           ) : null}
+          </section>
         </Form>
       </Drawer>
     </>

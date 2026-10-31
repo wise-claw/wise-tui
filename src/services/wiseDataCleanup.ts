@@ -26,8 +26,8 @@ export async function openWiseHomeDir(): Promise<void> {
   await invoke("open_wise_home_dir");
 }
 
-export async function listWiseDataCleanupCategories(): Promise<WiseDataCategoryUsage[]> {
-  return invoke<WiseDataCategoryUsage[]>("list_wise_data_cleanup_categories");
+export async function listWiseDataCleanupCategories(includeImageReferences = true): Promise<WiseDataCategoryUsage[]> {
+  return invoke<WiseDataCategoryUsage[]>("list_wise_data_cleanup_categories", { includeImageReferences });
 }
 
 export async function cleanupWiseDataCategories(

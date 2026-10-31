@@ -12,13 +12,25 @@ describe("AuthorPanelTabs", () => {
     expect(AUTHOR_TAB_GROUPS.some((group) => group.title === "Claude Code")).toBe(false);
   });
 
-  test("exposes 终端 while keeping the removed artifact page out of navigation", () => {
+  test("keeps removed entries out of navigation while preserving direct routes", () => {
     const labels = AUTHOR_TAB_GROUPS.flatMap((group) => group.items.map((item) => `${item.key}:${item.label}`));
-    expect(labels).toContain("agents:终端");
+    expect(labels).not.toContain("agents:终端");
+    expect(labels).not.toContain("workflows:工作流");
+    expect(isAuthorPane("agents")).toBe(true);
+    expect(isAuthorPane("workflows")).toBe(true);
+    for (const [key, label] of [["mcp", "MCP 工具"], ["skills", "技能"], ["my-extensions", "我的扩展"]]) {
+      expect(labels).not.toContain(`${key}:${label}`);
+      expect(isAuthorPane(key)).toBe(true);
+    }
     expect(labels).not.toContain("artifacts:产物检查台");
-    expect(labels).toContain("sandbox:沙箱");
-    expect(labels).toContain("claude-plugins:插件");
-    expect(labels).toContain("hooks:钩子");
+    for (const [key, label] of [["auto-approve", "自动批准"], ["sandbox", "沙箱"]]) {
+      expect(labels).not.toContain(`${key}:${label}`);
+      expect(isAuthorPane(key)).toBe(true);
+    }
+    for (const [key, label] of [["extensions", "扩展市场"], ["hooks", "钩子"], ["claude-plugins", "插件"]]) {
+      expect(labels).not.toContain(`${key}:${label}`);
+      expect(isAuthorPane(key)).toBe(true);
+    }
     expect(labels).toContain("agents-explorer:仓库智能体");
     expect(labels).toContain("collab-agents:协作智能体");
     expect(isAuthorPane("artifacts")).toBe(true);

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { formatBytes } from "../LeftSidebar/systemSessions";
 import {
   getComposerImageGcConfig,
+  getComposerImageGcStats,
   runComposerImageGc,
   saveComposerImageGcConfig,
   type ComposerImageGcConfig,
@@ -60,18 +61,19 @@ export function DataCleanupPanel() {
   const [gcConfig, setGcConfig] = useState<ComposerImageGcConfig | null>(null);
   const [gcConfigDraft, setGcConfigDraft] = useState<ComposerImageGcConfig | null>(null);
   const [loading, setLoading] = useState(true);
+  const [checkingImages, setCheckingImages] = useState(false);
   const [busyId, setBusyId] = useState<string | "all-images" | "composer-gc" | "composer-config" | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
       const [cats, config] = await Promise.all([
-        listWiseDataCleanupCategories(),
+        listWiseDataCleanupCategories(false),
         getComposerImageGcConfig(),
       ]);
       setCategories(cats);
       setGcConfig(config);
-      setGcConfigDraft(config);
+      setGcConfigDraft((draft) => draft ?? config);
     } catch (err) {
       message.error(`读取数据占用失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -91,6 +93,9 @@ export function DataCleanupPanel() {
         const removed = results.reduce((sum, r) => sum + r.removedFiles, 0);
         if (removed === 0) {
           message.info("所选目录已为空，无需清理");
+        } else {
+          const freed = results.reduce((sum, r) => sum + r.freedBytes, 0);
+          message.success(`已清理 ${removed} 个文件，释放 ${formatBytes(freed)}`);
         }
         await refresh();
       } catch (err) {
@@ -101,6 +106,23 @@ export function DataCleanupPanel() {
     },
     [message, refresh],
   );
+
+  const checkComposerImages = useCallback(async () => {
+    setCheckingImages(true);
+    try {
+      const stats = await getComposerImageGcStats();
+      setCategories((current) => current.map((item) => item.id === "composer_images" ? {
+        ...item,
+        referencedFileCount: stats.referencedFiles,
+        gcEligibleFileCount: stats.gcEligibleFiles,
+        gcEligibleByteSize: stats.gcEligibleBytes,
+      } : item));
+    } catch (err) {
+      message.error(`检查图片引用失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setCheckingImages(false);
+    }
+  }, [message]);
 
   const openWiseHome = useCallback(async () => {
     try {
@@ -184,6 +206,7 @@ export function DataCleanupPanel() {
               size="small"
               icon={<ReloadOutlined />}
               loading={loading}
+              disabled={checkingImages || Boolean(busyId)}
               onClick={() => void refresh()}
             >
               刷新占用
@@ -202,7 +225,7 @@ export function DataCleanupPanel() {
             okText="清理"
             cancelText="取消"
             okButtonProps={{ danger: true }}
-            disabled={loading || imageFiles === 0}
+            disabled={loading || checkingImages || Boolean(busyId) || imageFiles === 0}
             onConfirm={() =>
               void runCleanup([...WISE_IMAGE_CLEANUP_CATEGORY_IDS], "all-images")
             }
@@ -213,7 +236,7 @@ export function DataCleanupPanel() {
               danger
               icon={<DeleteOutlined />}
               loading={busyId === "all-images"}
-              disabled={loading || imageFiles === 0}
+              disabled={loading || checkingImages || Boolean(busyId) || imageFiles === 0}
             >
               清理全部图片
             </Button>
@@ -276,7 +299,7 @@ export function DataCleanupPanel() {
               size="small"
               type="primary"
               loading={busyId === "composer-config"}
-              disabled={loading || !gcConfigDirty}
+              disabled={loading || checkingImages || Boolean(busyId) || !gcConfigDirty}
               onClick={() => void saveGcConfig()}
             >
               保存回收策略
@@ -295,20 +318,25 @@ export function DataCleanupPanel() {
             </div>
             <div className="app-data-cleanup-row__control">
               <Space size={4} wrap>
-              {item.id === "composer_images" ? (
+              {item.id === "composer_images" && item.gcEligibleFileCount == null ? (
+                <Button size="small" loading={checkingImages} disabled={loading || Boolean(busyId)} onClick={() => void checkComposerImages()}>
+                  检查可安全清理
+                </Button>
+              ) : null}
+              {item.id === "composer_images" && item.gcEligibleFileCount != null ? (
                 <Popconfirm
                   title="清理无引用 Composer 图片？"
                   description="仅删除未被会话引用且超过保留期的图片，不影响当前会话附图。"
                   okText="清理"
                   cancelText="取消"
                   okButtonProps={{ danger: true }}
-                  disabled={loading || composerGcEligible === 0}
+                  disabled={loading || checkingImages || Boolean(busyId) || composerGcEligible === 0}
                   onConfirm={() => void runComposerGc()}
                 >
                   <Button
                     size="small"
                     loading={busyId === "composer-gc"}
-                    disabled={loading || composerGcEligible === 0}
+                    disabled={loading || checkingImages || Boolean(busyId) || composerGcEligible === 0}
                   >
                     清理无引用
                     {composerGcEligible > 0 ? ` (${formatBytes(composerGcBytes)})` : ""}
@@ -325,14 +353,14 @@ export function DataCleanupPanel() {
                 okText="清理"
                 cancelText="取消"
                 okButtonProps={{ danger: true }}
-                disabled={loading || !item.exists || item.fileCount === 0}
+                disabled={loading || checkingImages || Boolean(busyId) || !item.exists || item.fileCount === 0}
                 onConfirm={() => void runCleanup([item.id], item.id)}
               >
                 <Button
                   size="small"
                   danger
                   loading={busyId === item.id}
-                  disabled={loading || !item.exists || item.fileCount === 0}
+                  disabled={loading || checkingImages || Boolean(busyId) || !item.exists || item.fileCount === 0}
                 >
                   清理
                 </Button>

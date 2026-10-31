@@ -37,9 +37,7 @@ export const AUTHOR_TAB_GROUPS: Array<{ title: string; items: AuthorTabDefinitio
   {
     title: "能力",
     items: [
-      { key: "agents", label: "终端", description: "配置执行环境、默认指令和仓库关联", icon: <CodeOutlined /> },
-      { key: "workflows", label: "工作流", description: "阶段派发、验收和工作流画布", icon: <BranchesOutlined /> },
-      { key: "assistants", label: "助手模板", description: "角色模板、模型和系统提示词", icon: <UserOutlined /> },
+      { key: "assistants", label: "快捷操作", description: "任务入口、模型和系统提示词", icon: <UserOutlined /> },
       {
         key: "collab-agents",
         label: "协作智能体",
@@ -52,22 +50,6 @@ export const AUTHOR_TAB_GROUPS: Array<{ title: string; items: AuthorTabDefinitio
         label: "仓库智能体",
         description: "仓库 .agents 下的命令、技能与智能体",
         icon: <CompassOutlined />,
-      },
-      { key: "mcp", label: "MCP 工具", description: "服务器、推荐项和扩展工具协议", icon: <ApiOutlined /> },
-      { key: "skills", label: "技能", description: "skills.sh、外部目录和扩展技能", icon: <ToolOutlined /> },
-      {
-        key: "my-extensions",
-        label: "我的扩展",
-        description: "全局或仓库级 MCP、技能、插件、钩子与脚本",
-        icon: <AppstoreOutlined />,
-      },
-      { key: "extensions", label: "扩展市场", description: "本地扩展、远程索引和贡献能力", icon: <AppstoreAddOutlined /> },
-      { key: "hooks", label: "钩子", description: "工具链事件、权限和自动化", icon: <ApartmentOutlined /> },
-      {
-        key: "claude-plugins",
-        label: "插件",
-        description: "精选插件与 oh-my-claudecode 等安装源",
-        icon: <BlockOutlined />,
       },
     ],
   },
@@ -93,18 +75,11 @@ export const AUTHOR_TAB_GROUPS: Array<{ title: string; items: AuthorTabDefinitio
         icon: <SlidersOutlined />,
       },
       {
-        key: "auto-approve",
-        label: "自动批准",
-        description: "全局或按仓库设置 Permission / 提问的自动通过策略",
-        icon: <SafetyCertificateOutlined />,
-      },
-      {
         key: "code-review",
         label: "代码审查",
         description: "推送前门闸、默认范围、结果复用与过期标注策略",
         icon: <AuditOutlined />,
       },
-      { key: "sandbox", label: "沙箱", description: "权限、隔离和运行说明", icon: <IconClaudeSandboxHelp /> },
       { key: "shortcuts", label: "快捷键", description: "桌面操作和窗口控制", icon: <IconKeyboardShortcuts /> },
       {
         key: "data-cleanup",
@@ -117,6 +92,32 @@ export const AUTHOR_TAB_GROUPS: Array<{ title: string; items: AuthorTabDefinitio
 ];
 
 export const AUTHOR_TABS: AuthorTabDefinition[] = [
+  // 保留直达路由，已有集成仍可打开这些页面。
+  {
+    key: "auto-approve",
+    label: "自动批准",
+    description: "全局或按仓库设置 Permission / 提问的自动通过策略",
+    icon: <SafetyCertificateOutlined />,
+  },
+  { key: "sandbox", label: "沙箱", description: "权限、隔离和运行说明", icon: <IconClaudeSandboxHelp /> },
+  { key: "extensions", label: "扩展市场", description: "本地扩展、远程索引和贡献能力", icon: <AppstoreAddOutlined /> },
+  { key: "hooks", label: "钩子", description: "工具链事件、权限和自动化", icon: <ApartmentOutlined /> },
+  {
+    key: "claude-plugins",
+    label: "插件",
+    description: "精选插件与 oh-my-claudecode 等安装源",
+    icon: <BlockOutlined />,
+  },
+  { key: "mcp", label: "MCP 工具", description: "服务器、推荐项和扩展工具协议", icon: <ApiOutlined /> },
+  { key: "skills", label: "技能", description: "skills.sh、外部目录和扩展技能", icon: <ToolOutlined /> },
+  {
+    key: "my-extensions",
+    label: "我的扩展",
+    description: "全局或仓库级 MCP、技能、插件、钩子与脚本",
+    icon: <AppstoreOutlined />,
+  },
+  { key: "agents", label: "终端", description: "配置执行环境、默认指令和仓库关联", icon: <CodeOutlined /> },
+  { key: "workflows", label: "工作流", description: "阶段派发、验收和工作流画布", icon: <BranchesOutlined /> },
   // 「工作区」已从导航分组中移除，但保留为可路由 AuthorPane，
   // 以兼容深链跳转、isAuthorPane 校验与 AuthorPanel 路由分支。
   {

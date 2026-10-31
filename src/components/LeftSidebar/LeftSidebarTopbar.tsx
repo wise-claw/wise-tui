@@ -2,13 +2,12 @@ import { ClaudeCodeUsageHeaderBtn } from "../ClaudeCodeUsagePopover";
 import { WindowChromeDragUnderlay } from "../shared/WindowChromeDragUnderlay";
 import { HoverHint } from "../shared/HoverHint";
 import { ClaudeCodeToolsTopbarTrigger } from "../ClaudeSessions/ClaudeCodeToolsTopbarTrigger";
-import { DefaultConfigTopbarTrigger } from "./DefaultConfigTopbarTrigger";
-import { NewMainWindowTopbarTrigger } from "./NewMainWindowTopbarTrigger";
 import { IconSettings } from "../icons/IconSettings";
-import { IconFileTreeExplorer } from "../WorkspaceFileTreeRail/IconFileTreeExplorer";
 import type { AuthorPane } from "../../types/viewMode";
 import { resetOverlayDragCursorOnInteractiveHover } from "../../services/windowChromeDrag";
-import { useCallback, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, type PointerEvent as ReactPointerEvent } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { safeUnlisten } from "../../utils/safeTauriUnlisten";
 import "./NewMainWindowTopbarTrigger.css";
 
 interface LeftSidebarTopbarProps {
@@ -31,11 +30,17 @@ export function LeftSidebarTopbar({
   authorDisabled = false,
   authorTooltip = "工作台配置",
   activeRepositoryPath,
-  activeRepositoryId = null,
-  fileTreeRailOpen = false,
-  onToggleFileTreeRail,
   onOpenAuthor,
 }: LeftSidebarTopbarProps) {
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    void listen("global-open-default-config", () => onOpenAuthor("defaults"))
+      .then((fn) => { if (cancelled) safeUnlisten(fn); else unlisten = fn; })
+      .catch(() => {});
+    return () => { cancelled = true; safeUnlisten(unlisten); };
+  }, [onOpenAuthor]);
+
   const handleActionsPointerOver = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     resetOverlayDragCursorOnInteractiveHover(event.target);
   }, []);
@@ -63,8 +68,6 @@ export function LeftSidebarTopbar({
             <IconSettings />
           </button>
         </HoverHint>
-        <NewMainWindowTopbarTrigger activeRepositoryId={activeRepositoryId} />
-        <DefaultConfigTopbarTrigger />
         <ClaudeCodeUsageHeaderBtn repositoryPath={activeRepositoryPath} />
         <ClaudeCodeToolsTopbarTrigger
           key={executionEngine}
@@ -74,21 +77,7 @@ export function LeftSidebarTopbar({
           repositoryPath={executionRepositoryPath || activeRepositoryPath}
           onOpenAuthorConfig={authorDisabled ? undefined : onOpenAuthor}
         />
-        {onToggleFileTreeRail ? (
-          <HoverHint title={fileTreeRailOpen ? "关闭文件树" : "打开文件树"}>
-            <button
-              type="button"
-              className={`app-left-sidebar-topbar-btn${
-                fileTreeRailOpen ? " app-left-sidebar-topbar-btn--active" : ""
-              }`}
-              aria-label={fileTreeRailOpen ? "关闭文件树" : "打开文件树"}
-              aria-pressed={fileTreeRailOpen}
-              onClick={onToggleFileTreeRail}
-            >
-              <IconFileTreeExplorer />
-            </button>
-          </HoverHint>
-        ) : null}
+
       </div>
     </div>
   );
