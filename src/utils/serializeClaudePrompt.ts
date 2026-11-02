@@ -73,5 +73,13 @@ export function mergeContextFileMentions(body: string, contextItems: ContextItem
     if (out.length > 0 && !/\s$/.test(out)) out += " ";
     out += mention;
   }
-  return out.trim();
+  return mergeContextQuotes(out.trim(), contextItems);
+}
+
+/** 将引用附件的完整原文随消息发送。 */
+export function mergeContextQuotes(body: string, contextItems: ContextItem[]): string {
+  const quotes = contextItems.flatMap((item) => item.quoteText?.trim()
+    ? [item.quoteText.trim().split("\n").map((line) => `> ${line}`).join("\n")]
+    : []);
+  return [body.trim(), ...quotes].filter(Boolean).join("\n\n");
 }

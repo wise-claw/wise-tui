@@ -1,3 +1,4 @@
+import { OPEN_SELECTION_IN_SPLIT } from "./services/messageSelectionActions";
 import {
   Suspense,
   useCallback,
@@ -2368,6 +2369,21 @@ export default function App() {
     setPrimaryPaneRuntimeOverride,
     updateSessionModel,
   });
+
+  useEffect(() => {
+    const openSelection = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId: string; text: string }>).detail;
+      const source = sessions.find((item) => item.id === detail?.sessionId);
+      const repository = repositories.find((item) => item.path === source?.repositoryPath);
+      if (!source || !repository || !detail.text) {
+        message.warning("无法为当前会话创建分屏，请先选择仓库");
+        return;
+      }
+      void handleNewPaneSessionInNextSlot(repository, source.repositoryPath, detail.text);
+    };
+    window.addEventListener(OPEN_SELECTION_IN_SPLIT, openSelection);
+    return () => window.removeEventListener(OPEN_SELECTION_IN_SPLIT, openSelection);
+  }, [sessions, repositories, handleNewPaneSessionInNextSlot]);
 
   // 桥接 handleSessionTabIdMigrated（定义在上方）到 useMainLayoutModes 的 markSessionTabMigrated。
   markSessionTabMigratedRef.current = markSessionTabMigrated;

@@ -658,6 +658,8 @@ export interface ImageAttachmentPart {
 
 export type ContextItem = {
   type: "file";
+  /** 会话消息选区，以引用附件形式随消息发送。 */
+  quoteText?: string;
   path: string;
   selection?: FileSelection;
   comment?: string;

@@ -1,3 +1,4 @@
+import { queueSelectionForComposer } from "../services/messageSelectionActions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { safeUnlisten } from "../utils/safeTauriUnlisten";
@@ -683,7 +684,7 @@ export function useMainLayoutModes({
 
   /** 侧栏「分屏打开会话」：新建隔离会话并占用下一空窗格；主屏与左栏当前仓库保持不变。 */
   const handleNewPaneSessionInNextSlot = useCallback(
-    async (repository: Repository, sessionPath?: string) => {
+    async (repository: Repository, sessionPath?: string, selectedQuote?: string) => {
       const path = (sessionPath ?? repository.path).trim();
       if (!path) {
         message.warning("仓库路径为空");
@@ -694,6 +695,7 @@ export function useMainLayoutModes({
           skipActivate: true,
         });
         inheritMainSessionModel(sessionId);
+        if (selectedQuote) queueSelectionForComposer(sessionId, selectedQuote);
 
         if (paneCountRef.current === 1) {
           await promoteToDualPaneWithSession(sessionId, repository.id);

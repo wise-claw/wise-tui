@@ -1,3 +1,5 @@
+import { createPortal } from "react-dom";
+import { OPEN_SELECTION_IN_SPLIT, queueSelectionForComposer } from "../../services/messageSelectionActions";
 import { Modal } from "antd";
 import wiseLogoUrl from "../../../app-icon.png";
 import { AppShortcutsPopoverBody } from "../AppShortcutsPopoverBody";
@@ -5,6 +7,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type FocusEvent,
@@ -114,6 +117,51 @@ export const ClaudeChatMessagesPane = memo(function ClaudeChatMessagesPane({
   sessionExecutionEngine = "claude",
 }: ClaudeChatMessagesPaneProps) {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [selectionAction, setSelectionAction] = useState<{ text: string; left: number; top: number; bottom: number } | null>(null);
+  const selectionToolbarRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const toolbar = selectionToolbarRef.current;
+    if (!toolbar || !selectionAction) return;
+    const { width, height } = toolbar.getBoundingClientRect();
+    const left = Math.max(8, Math.min(selectionAction.left, window.innerWidth - width - 8));
+    const above = selectionAction.top - height - 8;
+    toolbar.style.left = `${left}px`;
+    toolbar.style.top = `${above >= 8 ? above : Math.min(selectionAction.bottom + 8, window.innerHeight - height - 8)}px`;
+  }, [selectionAction]);
+  useEffect(() => {
+    setSelectionAction(null);
+    const dismiss = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest(".app-message-selection-actions")) {
+        setSelectionAction(null);
+      }
+    };
+    const dismissOnScroll = () => setSelectionAction(null);
+    document.addEventListener("pointerdown", dismiss);
+    const scroll = messagesScrollRef.current;
+    scroll?.addEventListener("scroll", dismissOnScroll);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      scroll?.removeEventListener("scroll", dismissOnScroll);
+    };
+  }, [session.id, messagesScrollRef]);
+  const captureSelection = () => {
+    const selection = window.getSelection();
+    const root = messagesScrollRef.current;
+    if (!selection || selection.isCollapsed || !root || !selection.anchorNode || !selection.focusNode ||
+        !root.contains(selection.anchorNode) || !root.contains(selection.focusNode)) return;
+    const text = selection.toString().trim();
+    if (!text || !selection.rangeCount) return;
+    const rect = selection.getRangeAt(0).getBoundingClientRect();
+    setSelectionAction({ text, left: rect.left, top: rect.top, bottom: rect.bottom });
+  };
+  const useSelection = (split: boolean) => {
+    if (!selectionAction) return;
+    const text = selectionAction.text;
+    if (split) window.dispatchEvent(new CustomEvent(OPEN_SELECTION_IN_SPLIT, { detail: { sessionId: session.id, text } }));
+    else queueSelectionForComposer(session.id, text);
+    setSelectionAction(null);
+    window.getSelection()?.removeAllRanges();
+  };
   const streamingActive = isClaudeChatSessionStreaming(session.status);
   const transcriptHydrating = useSyncExternalStore(
     subscribeSessionTranscriptHydrating,
@@ -174,7 +222,15 @@ export const ClaudeChatMessagesPane = memo(function ClaudeChatMessagesPane({
         messagesScrollRef.current?.focus({ preventScroll: true });
       }}
       onBlur={onMessagesBlur}
+      onMouseUp={captureSelection}
+      onKeyUp={captureSelection}
     >
+      {selectionAction ? createPortal(
+        <div ref={selectionToolbarRef} className="app-message-selection-actions" role="toolbar" aria-label="选中文字操作" onMouseDown={(event) => event.preventDefault()}>
+          <button type="button" onClick={() => useSelection(false)}>添加到对话</button>
+          <button type="button" onClick={() => useSelection(true)}>在分屏中提问</button>
+        </div>, document.body
+      ) : null}
       {session.messages.length === 0 ? (
         <div className="app-claude-messages-empty">
           {!transcriptHydrating ? (

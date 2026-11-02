@@ -20,6 +20,19 @@ export function ContextItems({ items }: ContextItemsProps) {
 }
 
 function ContextItemChip({ item, onRemove }: { item: ContextItem; onRemove: () => void }) {
+  if (item.quoteText !== undefined) {
+    return (
+      <div className="app-claude-context-item" title={item.quoteText}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11 }}>
+          <span aria-hidden="true">❝</span>
+          <span style={{ fontWeight: 500 }}>引用消息</span>
+          <button type="button" title="移除引用" aria-label="移除引用" onClick={onRemove}
+            style={{ marginLeft: "auto", border: 0, background: "transparent", color: "var(--ant-color-text-tertiary)", cursor: "pointer" }}>×</button>
+        </div>
+        <div style={{ fontSize: 11, color: "var(--ant-color-text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.quoteText}</div>
+      </div>
+    );
+  }
   const filename = item.path.split("/").pop() ?? item.path;
   const directory = item.path.includes("/") ? item.path.slice(0, item.path.lastIndexOf("/")) : "";
 

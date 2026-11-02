@@ -1,6 +1,7 @@
 import type { ContextItem, ImageAttachmentPart, Prompt } from "../types";
 import {
   mergeContextFileMentions,
+  mergeContextQuotes,
   serializePromptPartsToClaudeString,
 } from "../utils/serializeClaudePrompt";
 import { applyComposerDefaultInstruction } from "../utils/composerDefaultInstruction";
@@ -127,7 +128,7 @@ export async function buildClaudeComposerSendPayload(
 ): Promise<ClaudeComposerSendPayload> {
   let main = serializePromptPartsToClaudeString(opts.prompt, { trimEnd: true });
   const slashOnly = extractClaudeNativeSlashCommandForOutbound(main);
-  if (slashOnly) {
+  if (slashOnly && !opts.contextItems.some((item) => item.quoteText)) {
     const bubbleMain =
       opts.userBubbleMain !== undefined
         ? normalizeComposerPlainMain(opts.userBubbleMain, false)
@@ -142,6 +143,8 @@ export async function buildClaudeComposerSendPayload(
   const nativeSlash = isClaudeNativeSlashCommandText(main);
   if (!nativeSlash) {
     main = mergeContextFileMentions(main, opts.contextItems);
+  } else {
+    main = mergeContextQuotes(main, opts.contextItems);
   }
   main = collapseRepeatedComposerMain(main);
   if (opts.images.length > 0) {
@@ -161,7 +164,7 @@ export async function buildClaudeComposerSendPayload(
   const outbound = formatComposerMessageWithImages(main, imageBits);
   const bubbleMain =
     opts.userBubbleMain !== undefined
-      ? normalizeComposerPlainMain(opts.userBubbleMain, opts.images.length > 0)
+      ? mergeContextQuotes(normalizeComposerPlainMain(opts.userBubbleMain, opts.images.length > 0), opts.contextItems)
       : main;
   const userBubblePrompt = formatComposerMessageWithImages(bubbleMain, imageBits);
   return { outbound, userBubblePrompt, imageDiskPaths };

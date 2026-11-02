@@ -10854,3 +10854,24 @@ button.app-message-part-header:disabled:hover {
   flex-shrink: 0;
   line-height: 22px;
 }
+
+.app-message-selection-actions {
+  position: fixed;
+  z-index: 1100;
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--ant-color-border, #ddd);
+  border-radius: 8px;
+  background: var(--ant-color-bg-elevated, #fff);
+  box-shadow: 0 4px 16px #0002;
+}
+.app-message-selection-actions button {
+  padding: 7px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.app-message-selection-actions button + button { border-left: 1px solid var(--ant-color-border, #ddd); }
+.app-message-selection-actions button:hover { background: var(--ant-color-fill-secondary, #eee); }

@@ -1,3 +1,4 @@
+import { takePendingSelections } from "../../services/messageSelectionActions";
 import { isTauri } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { prepareComposerBrowserFile, prepareComposerFilePath, type ComposerFileAttachment } from "../../services/composerFileAttachments";
@@ -3307,6 +3308,20 @@ function ComposerInner({
       );
     };
   }, [applyComposerCommonPhrase, session.id]);
+
+  useEffect(() => {
+    const drain = () => {
+      for (const text of takePendingSelections(session.id)) {
+        contextAdd({ type: "file", path: "", quoteText: text, key: `quote:${crypto.randomUUID()}` });
+      }
+    };
+    const apply = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === session.id) drain();
+    };
+    window.addEventListener("wise:selection-composer-ready", apply);
+    drain();
+    return () => window.removeEventListener("wise:selection-composer-ready", apply);
+  }, [session.id, contextAdd]);
 
   useEffect(() => {
     return registerGlobalAtMentionShortcutRecipient(session.id, (targetKey) => {
