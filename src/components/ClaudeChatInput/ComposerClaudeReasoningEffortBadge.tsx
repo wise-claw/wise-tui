@@ -57,7 +57,7 @@ export function ComposerClaudeReasoningEffortBadge({
       open={open}
       onOpenChange={setOpen}
       arrow={false}
-      overlayClassName="app-codex-permission-mode-popover"
+      overlayClassName="app-codex-permission-mode-popover app-composer-reasoning-popover"
       content={
         <div className="app-codex-permission-mode-menu" role="menu" aria-label="推理强度">
           <div className="app-codex-permission-mode-menu__header">推理强度</div>

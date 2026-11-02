@@ -169,3 +169,8 @@
 .app-codex-permission-mode-menu__item.is-danger.is-selected .app-codex-permission-mode-menu__check {
   color: var(--ant-color-warning);
 }
+
+/* The reasoning picker is opened from within the model dropdown. */
+.app-composer-reasoning-popover.ant-popover {
+  z-index: 1201;
+}
