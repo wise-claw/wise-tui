@@ -8,7 +8,7 @@ import {
 import { REQUIREMENTS_PANEL_VISIBLE_ROWS_DEFAULT } from "../../constants/requirementsPanelLayout";
 
 export function useLeftSidebarRequirementsPanelSetting() {
-  const [visible, setVisible] = useState(true);
+  const [visible, setVisible] = useState(false);
   const [visibleRows, setVisibleRows] = useState(REQUIREMENTS_PANEL_VISIBLE_ROWS_DEFAULT);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);

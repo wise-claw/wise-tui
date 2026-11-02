@@ -149,7 +149,7 @@ impl CodexRpcSession {
         // --- Initialize handshake ---
         let init_params = InitializeParams {
             client_info: ClientInfo {
-                name: "wise-tui".to_string(),
+                name: "wise".to_string(),
                 version: "0.1.0".to_string(),
             },
             capabilities: Some(ClientCapabilities {

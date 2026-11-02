@@ -313,6 +313,8 @@ pub fn wise_notification_list_recent(
 
 #[tauri::command]
 pub fn wise_main_window_focus(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    app.show().map_err(|e| e.to_string())?;
     crate::main_window::focus_main_workspace_window(&app)
 }
 

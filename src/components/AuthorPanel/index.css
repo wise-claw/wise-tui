@@ -262,7 +262,7 @@ html.app-host-macos-chrome .app-author-config-sider .author-panel__nav-drag {
 }
 
 .author-panel-nav-item--back {
-  width: max-content;
+  width: 100%;
   flex-shrink: 0;
   min-height: 30px;
   gap: 3px;

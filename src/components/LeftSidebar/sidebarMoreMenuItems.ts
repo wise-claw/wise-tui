@@ -414,16 +414,11 @@ export function buildFloatingRepositoryMoreMenuItems(
     trellisReady = false,
     onConfigureRepositoryIconBadge,
     onOpenRepositoryMainOwner,
-    onConfigureSddMode,
-    onNewPaneSession,
-    onOpenSplitSession,
     onOpenScheduledTasks,
     onOpenRequirements,
     onOpenExecutableTasks,
     onPromoteToNewProject,
     onJoinExistingProject,
-    onHide,
-    onOpenRepositoryInTerminal,
     onMainSessionRun,
     runCommandRunning = false,
     runRowPinned = false,
@@ -432,10 +427,11 @@ export function buildFloatingRepositoryMoreMenuItems(
   } = input;
 
   const openItems = repositoryOpenMenuItems({
-    onOpenInTerminal: Boolean(onOpenRepositoryInTerminal),
+    onOpenInEditor: false,
+    onOpenInTerminal: false,
     includeBrowser: true,
-    onNewPaneSession: Boolean(onNewPaneSession),
-    onOpenSplitSession: Boolean(onOpenSplitSession),
+    onNewPaneSession: false,
+    onOpenSplitSession: false,
     scopeOpenAppId: repositoryOpenAppId,
   });
   const sessionKeys = new Set(["new-session", "open-split-session"]);
@@ -453,7 +449,10 @@ export function buildFloatingRepositoryMoreMenuItems(
 
   return sidebarMenuWithSectionsAndDanger(
     [
-      onOpenCollabAgents ? sidebarMenuSection([{ key: "collab-agents", label: "协作智能体…" }]) : null,
+      sidebarMenuSection([
+        { key: "add-group", label: "添加群组" },
+        onOpenCollabAgents ? { key: "collab-agents", label: "协作智能体…" } : null,
+      ]),
       sidebarMenuSection(accessItems),
       sessionItems.length > 0 ? sidebarMenuSection(sessionItems) : null,
       sidebarMenuSection(
@@ -461,7 +460,6 @@ export function buildFloatingRepositoryMoreMenuItems(
           onConfigureRepositoryIconBadge,
           onOpenRepositoryMainOwner,
           mainOwnerLabel: "主 Owner 智能体…",
-          onConfigureSddMode,
           scopeOpenAppId: repositoryOpenAppId,
           onMainSessionRun,
           runCommandRunning,
@@ -488,9 +486,6 @@ export function buildFloatingRepositoryMoreMenuItems(
               children: joinChildren,
             }
           : null,
-      ]),
-      sidebarMenuSection([
-        onHide ? { key: "hide", label: "隐藏" } : null,
       ]),
     ],
     [{ key: "remove", label: "移除仓库", danger: true }],

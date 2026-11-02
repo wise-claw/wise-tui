@@ -500,16 +500,16 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
           isActive={Boolean(activeKey) && (session.id === activeKey || session.claudeSessionId?.trim() === activeKey)}
           rowPreference={preferences[sidebarSessionPreferenceKey(repositoryPath, session)]}
           onRename={setRenaming} {...rowActions} />;
-      }).map((rowElement, index) => (
+      }).map((rowElement) => (
         <div key={rowElement.key} className="app-workspace-session-tree__line">
           {rowElement}
-          {hasMoreRows && index === visibleRows.length - 1 ? (
-            <button type="button" className="app-workspace-session-tree__more" onClick={handleMore}>
-              更多会话
-            </button>
-          ) : null}
         </div>
       ))}
+      {hasMoreRows ? (
+        <button type="button" className="app-workspace-session-tree__more" onClick={handleMore}>
+          更多会话
+        </button>
+      ) : null}
     </div>
   );
 }

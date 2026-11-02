@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { runWhenIdle } from "../utils/deferIdle";
+import { useFinderRepositoryImport } from "./useFinderRepositoryImport";
 import type { AddRepositoryOptions, ProjectItem, Repository, RepositoryAcquireParams } from "../types";
 import {
   createRepositoryFromPathWithType,
@@ -652,6 +653,10 @@ export function useRepositoryList() {
     },
     [repositories, flushPersistActiveProjectId],
   );
+
+  useFinderRepositoryImport(!loading && isPrimaryMainWindowRef.current, async (path) => {
+    await handleAddFloatingRepository("frontend", undefined, undefined, path);
+  });
 
   /**
    * 将 Standalone Repo 升格为 Workspace：创建 project 记录 → 关联 repo → 切换到该 Workspace 卡。

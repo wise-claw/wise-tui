@@ -23,6 +23,7 @@ import {
   saveWiseDefaultConfig,
   WISE_DEFAULT_CONFIG_KEY,
   WISE_DEFAULT_CONFIG_ONESHOT_TO_STREAMING_MIGRATION_KEY,
+  WISE_REQUIREMENTS_PANEL_DEFAULT_HIDDEN_MIGRATION_KEY,
   WISE_DEFAULT_EXECUTION_ENGINE_CHANGED,
   WISE_LEFT_SIDEBAR_MONITOR_PANEL_CHANGED,
   WISE_LEFT_SIDEBAR_WORKSPACE_LIST_CHANGED,
@@ -85,7 +86,7 @@ describe("wiseDefaultConfigStore", () => {
     storage = installWindowLocalStorageStub();
     storage.clear();
     getAppSetting.mockReset();
-    getAppSetting.mockImplementation(async () => null);
+    getAppSetting.mockImplementation(async (key: string) => key === WISE_REQUIREMENTS_PANEL_DEFAULT_HIDDEN_MIGRATION_KEY ? "1" : null);
     setAppSetting.mockReset();
     setAppSetting.mockImplementation(async () => undefined);
     deleteAppSetting.mockReset();
@@ -106,7 +107,7 @@ describe("wiseDefaultConfigStore", () => {
     expect(config.leftSidebarHubQuickEntries).toEqual(["mcp", "skills", "automation", "assistants"]);
     expect(config.showLeftSidebarMonitorPanel).toBe(true);
     expect(config.showLeftSidebarWorkspaceList).toBe(true);
-    expect(config.showLeftSidebarRequirementsPanel).toBe(true);
+    expect(config.showLeftSidebarRequirementsPanel).toBe(false);
     expect(config.requirementsPanelVisibleRows).toBe(6);
     expect(config.showRepositoryIconBadgesInWorkspaceList).toBe(false);
     expect(config.workspaceListPlacement).toBe("top");
@@ -247,8 +248,28 @@ describe("wiseDefaultConfigStore", () => {
     expect(seen).toEqual([false]);
   });
 
+  test("requirements panel defaults to hidden and preserves an explicit choice", async () => {
+    expect((await loadWiseDefaultConfig()).showLeftSidebarRequirementsPanel).toBe(false);
+    getAppSetting.mockImplementation(async (key: string) => {
+      if (key === WISE_REQUIREMENTS_PANEL_DEFAULT_HIDDEN_MIGRATION_KEY) return "1";
+      if (key === WISE_DEFAULT_CONFIG_KEY) return JSON.stringify({ version: 1, connectionKind: "streaming", showLeftSidebarRequirementsPanel: true });
+      return null;
+    });
+    expect((await loadWiseDefaultConfig()).showLeftSidebarRequirementsPanel).toBe(true);
+  });
+
+  test("existing visible panel is hidden once and can be enabled again", async () => {
+    const settings = new Map<string, string>([[WISE_DEFAULT_CONFIG_KEY, JSON.stringify({ version: 1, connectionKind: "streaming", showLeftSidebarRequirementsPanel: true })]]);
+    getAppSetting.mockImplementation(async (key: string) => settings.get(key) ?? null);
+    setAppSetting.mockImplementation(async (key: string, value: string) => { settings.set(key, value); });
+    expect((await loadWiseDefaultConfig()).showLeftSidebarRequirementsPanel).toBe(false);
+    await saveWiseDefaultConfig({ showLeftSidebarRequirementsPanel: true });
+    expect((await loadWiseDefaultConfig()).showLeftSidebarRequirementsPanel).toBe(true);
+  });
+
   test("save requirements panel visibility dispatches event", async () => {
     getAppSetting.mockImplementation(async (key: string) => {
+      if (key === WISE_REQUIREMENTS_PANEL_DEFAULT_HIDDEN_MIGRATION_KEY) return "1";
       if (key === WISE_DEFAULT_CONFIG_ONESHOT_TO_STREAMING_MIGRATION_KEY) return "1";
       if (key === WISE_DEFAULT_CONFIG_KEY) {
         return JSON.stringify({

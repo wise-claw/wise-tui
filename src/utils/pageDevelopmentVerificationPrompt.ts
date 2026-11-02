@@ -1,10 +1,6 @@
 import type { SessionExecutionEngine } from "../types";
-import { listBuiltinSlashCommandsForEngine } from "../constants/engineSlashCommands";
-import { splitLeadingAtMentionPrefix } from "./composerDefaultInstruction";
-import { parseComposerLocalSlashCommand } from "./composerLocalSlashCommand";
-import { SESSION_DISPLAY_LANGUAGE_PROMPT_PREFIX } from "./sessionDisplayLanguagePrompt";
 
-/** 由执行引擎根据需求、上下文和实际改动决策，不用关键词替代模型判断。 */
+/** 保留历史消息格式，供旧会话展示与兼容测试使用。 */
 export const PAGE_DEVELOPMENT_VERIFICATION_PROMPT = `<wise-page-development-verification>
 Wise 页面开发与回归规则（补充执行上下文，遵循用户的明确范围与工具权限）：
 - 自主判断：结合本轮需求、会话上下文、仓库启动方式和实际 diff 判断是否需要浏览器回归；实现过程中范围改变时重新判断。页面新增或修改、布局/样式/响应式、路由、表单、交互状态、前后端页面联动，以及页面缺陷修复，通常需要真实浏览器验证，不必等待用户要求“打开浏览器”。纯文档、纯后端、纯分析或不改变页面可观察行为的重构，可用针对性测试验证并跳过浏览器；用户明确要求不启动浏览器时遵从。
@@ -15,25 +11,10 @@ Wise 页面开发与回归规则（补充执行上下文，遵循用户的明确
 - 交付证据：页面开发完成时说明是否进行了浏览器回归、判断依据、实际验证的地址/流程、结果及截图或报告路径；跳过或受阻时说明原因、已完成的替代检查和剩余未验证项。不得把模拟数据、未执行的步骤或环境不可用写成“回归通过”。
 </wise-page-development-verification>`;
 
-/** 仅在发送给引擎时追加，不改变输入框、用户消息或原生控制命令。 */
+/** 不再向会话注入浏览器验收指令。 */
 export function applyPageDevelopmentVerificationToPrompt(
   prompt: string,
-  engine: SessionExecutionEngine,
+  _engine: SessionExecutionEngine,
 ): string {
-  if (!prompt.trim() || prompt.endsWith(PAGE_DEVELOPMENT_VERIFICATION_PROMPT)) return prompt;
-
-  // 非 Claude 引擎可能已经添加回复语言前缀；只按原始正文判断命令语义。
-  const languageEnd = prompt.startsWith(SESSION_DISPLAY_LANGUAGE_PROMPT_PREFIX) ? prompt.indexOf("\n\n") : -1;
-  const routingText = languageEnd >= 0 ? prompt.slice(languageEnd + 2) : prompt;
-  const { body } = splitLeadingAtMentionPrefix(routingText.trim());
-  const slash = body.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/u);
-  if (slash) {
-    // 控制命令的参数不是开发需求；带任务的自定义技能/默认指令仍获得回归规则。
-    const command = slash[1]!.toLowerCase();
-    const local = parseComposerLocalSlashCommand(`/${command}`);
-    const builtin = listBuiltinSlashCommandsForEngine(engine).some((item) => item.label.toLowerCase() === command);
-    if (!slash[2]?.trim() || (local && local.kind !== "ultracode") || builtin) return prompt;
-  }
-
-  return `${prompt}\n\n${PAGE_DEVELOPMENT_VERIFICATION_PROMPT}`;
+  return prompt;
 }

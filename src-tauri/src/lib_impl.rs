@@ -118,6 +118,10 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            if let Err(error) = crate::finder_import::install_quick_action() {
+                eprintln!("Finder 快速操作安装失败: {error}");
+            }
             use keyboard_types::{Code, Modifiers};
             use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
             let screenshot_shortcut = Shortcut::new(None, Code::F3);
@@ -453,6 +457,8 @@ pub fn run() {
 
     builder
         .invoke_handler(tauri::generate_handler![
+            crate::finder_import::list_finder_import_requests,
+            crate::finder_import::acknowledge_finder_import_request,
             app_state_commands::greet,
             app_state_commands::list_repositories,
             app_state_commands::reconcile_repository_children,

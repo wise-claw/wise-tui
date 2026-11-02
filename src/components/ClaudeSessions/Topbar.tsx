@@ -28,7 +28,6 @@ import { normalizeRepositoryPathKey } from "../../utils/repositoryMainSessionBin
 import { FccTopbarTrigger } from "./FccTopbarTrigger";
 import { OpencodeGoProxyTopbarTrigger } from "./OpencodeGoProxyTopbarTrigger";
 import { FccTrafficTopbarTrigger } from "./FccTrafficTopbarTrigger";
-import { LlmProxyTopbarTrigger } from "./LlmProxyTopbarTrigger";
 import { ClaudeChatSessionTopbarOverflow } from "./ClaudeChatSessionTopbarOverflow";
 import { DEFAULT_OPEN_APP_ID } from "../OpenAppMenu/constants";
 import { getOpenAppPreferenceSync, hydrateOpenAppPreference } from "../../services/openAppPreference";
@@ -581,9 +580,6 @@ export const Topbar = memo(function Topbar({
         ) : null}
         {topbarToolsReady && topbarChrome.showOpencodeProxyTopbar ? (
           <OpencodeGoProxyTopbarTrigger />
-        ) : null}
-        {topbarToolsReady && topbarChrome.showLlmProxyTopbar ? (
-          <LlmProxyTopbarTrigger repositoryPath={topbarOpenPath} executionEngine={executionEngine} />
         ) : null}
         {onSearch && (
           <TopbarBtn

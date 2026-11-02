@@ -46,7 +46,7 @@ impl OpencodeAcpSession {
                 terminal: false,
             },
             client_info: ClientInfo {
-                name: "wise-tui".to_string(),
+                name: "wise".to_string(),
                 version: env!("CARGO_PKG_VERSION").to_string(),
             },
         };

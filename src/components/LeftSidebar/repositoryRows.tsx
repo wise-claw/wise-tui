@@ -1,5 +1,4 @@
 import { createRepositoryGroup } from "../../stores/collabGroupNavigationStore";
-import { TeamOutlined } from "@ant-design/icons";
 import { memo, useRef, useState, type ReactNode } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { getKnownOpenAppIcon } from "../OpenAppMenu/openAppIcons";
@@ -957,8 +956,6 @@ function FloatingRepositoryRowInner({
             />
           ) : null}
           <span className="app-repository-quick-actions">
-            <button type="button" className="app-repository-header-btn" title="添加群组" aria-label={`在 ${repositoryFolderBasename(repository)} 中添加群组`}
-              onClick={(e) => { e.stopPropagation(); if (!expanded) onToggleExpand?.(); createRepositoryGroup(repository.id); }}><TeamOutlined /></button>
             {onNewPaneSession ? (
               <DeferredHoverTooltip title="新建会话（⌘N / Ctrl+N，当前选中仓库）">
                 <button
@@ -1052,6 +1049,10 @@ function FloatingRepositoryRowInner({
                 return;
               }
               setMoreMenuOpen(false);
+              if (key === "add-group") {
+                if (!expanded) onToggleExpand?.();
+                createRepositoryGroup(repository.id);
+              }
               if (key === "copy-path") void copyRepositoryPath();
               if (key === "finder") onOpenInFinder(repository);
               if (key === "editor") onOpenRepositoryInEditor(repository);

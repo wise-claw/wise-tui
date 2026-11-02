@@ -9,11 +9,6 @@ import { HoverHint } from "../shared/HoverHint";
 import { memo, useCallback, useMemo, useState } from "react";
 import type { ClaudeSession } from "../../types";
 import { PANE_COUNT_OPTIONS, type PaneCount } from "../../constants/mainLayoutWidths";
-import { useWiseTopbarChromeVisibility } from "../../hooks/useWiseTopbarChromeVisibility";
-import { FccTopbarTrigger } from "./FccTopbarTrigger";
-import { FccTrafficTopbarTrigger } from "./FccTrafficTopbarTrigger";
-import { OpencodeGoProxyTopbarTrigger } from "./OpencodeGoProxyTopbarTrigger";
-import { LlmProxyTopbarTrigger } from "./LlmProxyTopbarTrigger";
 import { SessionDataLinkTopbarTrigger } from "./SessionDataLinkTopbarTrigger";
 import {
   SessionFeedbackLoopTopbarTrigger,
@@ -54,7 +49,6 @@ export interface ClaudeChatSessionTopbarOverflowProps {
 
 export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTopbarOverflow({
   repositoryPath,
-  executionEngine = "claude",
   repositoryId,
   browserToolsEnabled = false,
   themeEnabled = false,
@@ -69,38 +63,25 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
   onToggleTerminal,
 }: ClaudeChatSessionTopbarOverflowProps) {
   const { mode: themeMode } = useAppTheme();
-  const topbarChrome = useWiseTopbarChromeVisibility();
   const [menuOpen, setMenuOpen] = useState(false);
   const [activePanel, setActivePanel] = useState<SessionTopbarOverflowPanel | null>(null);
 
   const overflowItems = useMemo(() => {
     const items: Array<{ key: SessionTopbarOverflowPanel; label: string; disabled?: boolean }> = [];
+    if (onChangePaneCount) items.push({ key: "multiPane", label: paneChangeInFlight ? "多屏（切换中…）" : `多屏 · ${paneCount}屏（⌥K / Alt+K）`, disabled: paneChangeInFlight });
+    if (onToggleTerminal) items.push({ key: "terminal", label: `${terminalActive ? "收起内置终端" : "打开内置终端"}（Ctrl+\u0060）` });
     items.push(
       { key: "sessionDataLink", label: "全链路分析" },
       { key: "sessionFeedbackLoop", label: "反馈神经网" },
     );
-    if (onChangePaneCount) items.push({ key: "multiPane", label: paneChangeInFlight ? "多屏（切换中…）" : `多屏 · ${paneCount}屏（⌥K / Alt+K）`, disabled: paneChangeInFlight });
-    if (onToggleTerminal) items.push({ key: "terminal", label: `${terminalActive ? "收起内置终端" : "打开内置终端"}（Ctrl+\u0060）` });
     if (browserToolsEnabled) {
       items.push({ key: "pageMonitor", label: "页面监控" });
-      items.push({ key: "browserAutomation", label: "浏览器设置" });
     }
+    if (browserToolsEnabled) items.push({ key: "browserAutomation", label: "浏览器设置" });
     items.push({ key: "computerUse", label: "桌面控制设置" });
-    if (!topbarChrome.showFccTopbar) {
-      items.push({ key: "fcc", label: "Free Claude Code" });
-    }
-    if (!topbarChrome.showFccTrafficTopbar) {
-      items.push({ key: "fccTraffic", label: "FCC 请求流量" });
-    }
-    if (!topbarChrome.showOpencodeProxyTopbar) {
-      items.push({ key: "opencodeProxy", label: "OpenCode 代理" });
-    }
-    if (!topbarChrome.showLlmProxyTopbar) {
-      items.push({ key: "llmProxy", label: "LLM 代理" });
-    }
     if (themeEnabled) items.push({ key: "theme", label: `主题 · ${WISE_THEME_MODE_LABELS[themeMode]}` });
     return items;
-  }, [themeEnabled, themeMode, browserToolsEnabled, topbarChrome, mainSessionForDataLink, onChangePaneCount, onToggleTerminal, paneChangeInFlight, paneCount, terminalActive]);
+  }, [themeEnabled, themeMode, browserToolsEnabled, onChangePaneCount, onToggleTerminal, paneChangeInFlight, paneCount, terminalActive]);
 
   const handlePanelOpenChange = useCallback((panel: SessionTopbarOverflowPanel, open: boolean) => {
     setActivePanel((current) => open ? panel : current === panel ? null : current);
@@ -211,36 +192,6 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
           onOpenChange={(open) => handlePanelOpenChange("computerUse", open)} />
       ) : null}
 
-      {!topbarChrome.showFccTopbar && activePanel === "fcc" ? (
-        <FccTopbarTrigger
-          triggerHidden
-          open
-          onOpenChange={(open) => handlePanelOpenChange("fcc", open)}
-        />
-      ) : null}
-      {!topbarChrome.showFccTrafficTopbar && activePanel === "fccTraffic" ? (
-        <FccTrafficTopbarTrigger
-          triggerHidden
-          open
-          onOpenChange={(open) => handlePanelOpenChange("fccTraffic", open)}
-        />
-      ) : null}
-      {!topbarChrome.showOpencodeProxyTopbar && activePanel === "opencodeProxy" ? (
-        <OpencodeGoProxyTopbarTrigger
-          triggerHidden
-          open
-          onOpenChange={(open) => handlePanelOpenChange("opencodeProxy", open)}
-        />
-      ) : null}
-      {!topbarChrome.showLlmProxyTopbar && activePanel === "llmProxy" ? (
-        <LlmProxyTopbarTrigger
-          executionEngine={executionEngine}
-          repositoryPath={repositoryPath}
-          triggerHidden
-          open
-          onOpenChange={(open) => handlePanelOpenChange("llmProxy", open)}
-        />
-      ) : null}
       {activePanel === "sessionDataLink" ? (
         <SessionDataLinkTopbarTrigger
           mainSession={mainSessionForDataLink}

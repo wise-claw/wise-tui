@@ -850,23 +850,12 @@ export function DefaultConfigPanel() {
             title="需求列表"
             detail="拖动模块顶部边界调整高度；新增需求须指定归属仓库"
             control={
-              <div className="app-default-config-row__control--monitor">
-                <div className="app-default-config-monitor-panel__field">
-                  <span className="app-default-config-monitor-panel__field-label">显示</span>
-                  <DefaultConfigOptionPick<"hidden" | "visible">
-                    aria-label="左栏需求列表默认显示"
-                    disabled={leftSidebarRequirementsPanel.loading || leftSidebarRequirementsPanel.saving}
-                    value={leftSidebarRequirementsPanel.visible ? "visible" : "hidden"}
-                    options={[
-                      { label: "显示", value: "visible" },
-                      { label: "隐藏", value: "hidden" },
-                    ]}
-                    onChange={(value) => {
-                      void leftSidebarRequirementsPanel.saveVisible(value === "visible");
-                    }}
-                  />
-                </div>
-              </div>
+              <Switch
+                aria-label="显示左栏需求列表"
+                disabled={leftSidebarRequirementsPanel.loading || leftSidebarRequirementsPanel.saving}
+                checked={leftSidebarRequirementsPanel.visible}
+                onChange={(checked) => { void leftSidebarRequirementsPanel.saveVisible(checked); }}
+              />
             }
           />
 

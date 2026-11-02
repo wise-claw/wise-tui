@@ -6,7 +6,7 @@ import {
 
 /** 左栏需求列表面板默认显隐（`wise.defaultConfig.v1`）。 */
 export function useLeftSidebarRequirementsPanelDefault() {
-  const [visible, setVisible] = useState(true);
+  const [visible, setVisible] = useState(false);
 
   const apply = useCallback((next: boolean) => {
     setVisible(next);

@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { UserMessageDisplayBody } from "../../src/components/ClaudeSessions/UserMessageDisplayBody";
 import { ClaudeChatMessageRow } from "../../src/components/ClaudeSessions/ClaudeChatMessageRow";
 import { App, ConfigProvider } from "antd";
-import { applyPageDevelopmentVerificationToPrompt } from "../../src/utils/pageDevelopmentVerificationPrompt";
+import { applyPageDevelopmentVerificationToPrompt, PAGE_DEVELOPMENT_VERIFICATION_PROMPT } from "../../src/utils/pageDevelopmentVerificationPrompt";
 import { applySessionDisplayLanguageToPrompt } from "../../src/utils/sessionDisplayLanguagePrompt";
 import { deriveSessionListPreviewFromMessages } from "../../src/utils/sessionListPreview";
 import type { ClaudeMessage } from "../../src/types";
@@ -11,7 +11,7 @@ import "../../src/App.css";
 import "../../src/components/ClaudeSessions/index.css";
 
 const fixtures = [
-  ["complete", applySessionDisplayLanguageToPrompt("zh-CN", applyPageDevelopmentVerificationToPrompt("你好", "codex"))],
+  ["complete", applySessionDisplayLanguageToPrompt("zh-CN", `你好\n\n${PAGE_DEVELOPMENT_VERIFICATION_PROMPT}`)],
   ["truncated", "你好\n<wise-page-development-verification>\n执行说明和上下文"],
   ["long", applyPageDevelopmentVerificationToPrompt("请检查页面。\n".repeat(30), "codex")],
 ];

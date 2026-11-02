@@ -204,13 +204,28 @@ describe("buildFloatingRepositoryMoreMenuItems", () => {
       }),
     );
     expect(labels).toContain("升格为工作区…");
+    expect(labels).toContain("添加群组");
     expect(labels).toContain("加入工作区");
-    expect(labels).toContain("隐藏");
+    expect(labels).not.toContain("隐藏");
     expect(labels).toContain("移除仓库");
     expect(labels).not.toContain("添加待办事项");
     expect(labels).not.toContain("配置角标");
     expect(labels).not.toContain("仓库需求");
     expect(labels).not.toContain("可执行任务");
+  });
+
+  test("standalone repository menu omits the removed shortcuts", () => {
+    const labels = menuLabels(buildFloatingRepositoryMoreMenuItems({
+      joinableProjects: [], onNewPaneSession: true, onOpenSplitSession: true,
+      onConfigureSddMode: true, onOpenRepositoryInTerminal: true, onHide: true,
+    }));
+    for (const label of ["新建会话", "分屏打开会话", "配置 Claude 插件", "隐藏"]) {
+      expect(labels).not.toContain(label);
+    }
+    expect(labels.some((label) => label.startsWith("在 ") && label.endsWith(" 中打开"))).toBe(false);
+    expect(labels).toContain("打开目录");
+    expect(labels).toContain("配置打开方式");
+    expect(labels).toContain("移除仓库");
   });
 
   test("omits hide when handler is missing", () => {

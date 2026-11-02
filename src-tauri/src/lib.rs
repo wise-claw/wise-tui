@@ -101,6 +101,7 @@ mod remote_channels;
 mod project_relative_files;
 mod project_workspace_paths;
 mod repository_files;
+mod finder_import;
 mod skills_sh;
 mod skills;
 mod subagents_parser;

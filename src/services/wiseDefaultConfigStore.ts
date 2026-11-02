@@ -78,6 +78,8 @@ export const WISE_DEFAULT_CONFIG_KEY = "wise.defaultConfig.v1";
 /** 一次性：产品默认由逐轮改为长驻后，将已持久化的 `oneshot` 升为 `streaming`。 */
 export const WISE_DEFAULT_CONFIG_ONESHOT_TO_STREAMING_MIGRATION_KEY =
   "wise.defaultConfig.oneshotToStreaming.v1";
+export const WISE_REQUIREMENTS_PANEL_DEFAULT_HIDDEN_MIGRATION_KEY =
+  "wise.defaultConfig.requirementsPanelDefaultHidden.v1";
 
 /** @deprecated 迁移后删除；读路径仅用于迁入 `wise.defaultConfig.v1`。 */
 export const CLAUDE_DEFAULT_CONNECTION_KIND_KEY = "wise.claudeDefaultConnectionKind.v1";
@@ -255,7 +257,7 @@ export interface WiseDefaultConfigV1 {
   showLeftSidebarMonitorPanel: boolean;
   /** 左栏工作区与仓库树是否显示；默认显示。 */
   showLeftSidebarWorkspaceList: boolean;
-  /** 左栏需求列表面板是否显示；默认显示。 */
+  /** 左栏需求列表面板是否显示；默认隐藏。 */
   showLeftSidebarRequirementsPanel: boolean;
   /** 左栏需求列表内容区默认可见行数（超出滚动）。 */
   requirementsPanelVisibleRows: number;
@@ -385,7 +387,7 @@ const DEFAULT_CONFIG: WiseDefaultConfigV1 = {
   leftSidebarHubQuickEntries: [...DEFAULT_LEFT_SIDEBAR_HUB_QUICK_ENTRIES],
   showLeftSidebarMonitorPanel: true,
   showLeftSidebarWorkspaceList: true,
-  showLeftSidebarRequirementsPanel: true,
+  showLeftSidebarRequirementsPanel: false,
   requirementsPanelVisibleRows: REQUIREMENTS_PANEL_VISIBLE_ROWS_DEFAULT,
   workspaceListVisibleRows: WORKSPACE_LIST_VISIBLE_ROWS_DEFAULT,
   workspaceListPlacement: "top",
@@ -1260,7 +1262,24 @@ function syncDefaultExecutionEngineCache(config: WiseDefaultConfigV1): WiseDefau
   return config;
 }
 
+let requirementsVisibilityMigration: Promise<void> | null = null;
+
+async function migrateRequirementsVisibility(): Promise<void> {
+  if ((await getAppSetting(WISE_REQUIREMENTS_PANEL_DEFAULT_HIDDEN_MIGRATION_KEY)) !== "1") {
+    const existing = parseConfigJson(await getAppSetting(WISE_DEFAULT_CONFIG_KEY));
+    if (existing?.showLeftSidebarRequirementsPanel) {
+      await persistConfig({ ...existing, showLeftSidebarRequirementsPanel: false });
+      dispatchLeftSidebarRequirementsPanelChanged(false);
+    }
+    await setAppSetting(WISE_REQUIREMENTS_PANEL_DEFAULT_HIDDEN_MIGRATION_KEY, "1");
+  }
+}
+
 export async function loadWiseDefaultConfig(): Promise<WiseDefaultConfigV1> {
+  requirementsVisibilityMigration ??= migrateRequirementsVisibility().finally(() => {
+    requirementsVisibilityMigration = null;
+  });
+  await requirementsVisibilityMigration;
   const fromJson = parseConfigJson(await getAppSetting(WISE_DEFAULT_CONFIG_KEY));
   if (fromJson) {
     return syncDefaultExecutionEngineCache(

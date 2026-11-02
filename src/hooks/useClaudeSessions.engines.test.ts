@@ -1,7 +1,6 @@
 import { beforeEach, expect, mock, spyOn, test } from "bun:test";
 import type { ClaudeEngineHandlersDeps } from "./useClaudeSessions.engines";
 import type { ClaudeMessage, ClaudeSession } from "../types";
-import { PAGE_DEVELOPMENT_VERIFICATION_PROMPT } from "../utils/pageDevelopmentVerificationPrompt";
 
 const invoke = mock(async (command: string) =>
   command === "codex_auth_status"
@@ -93,7 +92,7 @@ for (const [engine, command, nested] of [
   ["qoder", "execute_qoder_code", false],
   ["deepseek", "execute_deepseek_acp", true],
 ] as const) {
-  test(`${engine} sends regression context through the actual transport without changing user messages`, async () => {
+  test(`${engine} sends the original prompt through the actual transport`, async () => {
     const { deps } = harness();
     const user: ClaudeMessage = { id: 1, role: "user", content: "修复页面交互", parts: [], timestamp: 1 };
     deps.sessionsRef.current[0]!.messages.push(user);
@@ -102,14 +101,14 @@ for (const [engine, command, nested] of [
     expect(call).toBeDefined();
     const args = (call as unknown as [string, Record<string, unknown>])[1];
     const payload = (nested ? args.params : args) as { prompt: string };
-    expect(payload.prompt).toBe(`${user.content}\n\n${PAGE_DEVELOPMENT_VERIFICATION_PROMPT}`);
+    expect(payload.prompt).toBe(user.content);
     expect(deps.sessionsRef.current[0]!.messages[0]).toEqual(user);
     for (const meta of deps.claudeInvocationInflightRef.current.values()) meta.detach();
   });
 }
 
 for (const mode of ["resume", "streaming", "followup"] as const) {
-  test(`Claude ${mode} also carries regression context for keyword-free continuation`, async () => {
+  test(`Claude ${mode} does not add regression context to continuation`, async () => {
     const { deps } = harness();
     deps.sessionsRef.current[0]!.claudeSessionId = "real";
     if (mode === "followup") deps.streamingProcessByTabRef.current.set("tab", { claudeSessionId: "real" });
@@ -121,7 +120,7 @@ for (const mode of ["resume", "streaming", "followup"] as const) {
     const call = invoke.mock.calls.find(([name]) => name === command);
     expect(call).toBeDefined();
     const args = (call as unknown as [string, Record<string, string>])[1];
-    expect(args[mode === "streaming" ? "initialPrompt" : "prompt"]).toContain(`${prompt}\n\n${PAGE_DEVELOPMENT_VERIFICATION_PROMPT}`);
+    expect(args[mode === "streaming" ? "initialPrompt" : "prompt"]).toContain(prompt);
     for (const meta of deps.claudeInvocationInflightRef.current.values()) meta.detach();
   });
 }

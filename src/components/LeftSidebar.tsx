@@ -138,7 +138,7 @@ export function LeftSidebar({
   leftSidebarHubQuickEntryIds = [],
   showLeftSidebarMonitorPanel = true,
   showLeftSidebarWorkspaceList = true,
-  showLeftSidebarRequirementsPanel = true,
+  showLeftSidebarRequirementsPanel = false,
   leftSidebarSectionOrder: leftSidebarSectionOrderProp,
   workspaceListPlacement = "top",
   showRepositoryIconBadgesInWorkspaceList = false,

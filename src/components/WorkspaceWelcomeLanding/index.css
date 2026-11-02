@@ -132,3 +132,65 @@
   .app-workspace-welcome-landing__highlights { gap: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .app-workspace-welcome-landing__card { transition: none; } }
+
+.app-workspace-welcome-landing__shell {
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 8px 4px;
+}
+.app-welcome-runtime {
+  margin-bottom: 24px;
+  padding: 12px 16px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 16px;
+  background: var(--ant-color-bg-container);
+}
+.app-welcome-runtime__heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.app-welcome-runtime h2 { margin: 0; font-size: 14px; }
+.app-welcome-runtime p { margin: 4px 0 0; color: var(--welcome-muted); font-size: 12px; }
+.app-welcome-runtime__engines { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; }
+.app-welcome-runtime__engine { display: flex; align-items: center; gap: 6px; min-height: 24px; font-size: 12px; }
+.app-welcome-runtime__default { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: 12px; }
+.app-welcome-runtime__default .ant-select { min-width: 180px; }
+.app-welcome-runtime .ant-alert { margin-top: 12px; }
+.app-workspace-welcome-landing__card:disabled { opacity: 0.45; cursor: not-allowed; transform: none; box-shadow: none; }
+
+/* 首次准备与仓库入口同屏展示，把空间优先留给可操作内容。 */
+@media (min-width: 761px) {
+  .app-workspace-welcome-landing { row-gap: 16px; padding: 36px 40px 18px; }
+  .app-workspace-welcome-landing__hero { margin-bottom: 16px; }
+  .app-workspace-welcome-landing__intro h1 { font-size: 32px; line-height: 1.25; }
+  .app-workspace-welcome-landing__intro h1 br { display: none; }
+  .app-workspace-welcome-landing__eyebrow { margin-bottom: 10px; }
+  .app-workspace-welcome-landing__mission { margin-top: 10px; font-size: 13px; }
+  .app-workspace-welcome-landing__art { height: 130px; width: 230px; }
+  .app-workspace-welcome-landing__orbit { width: 180px; height: 90px; }
+  .app-workspace-welcome-landing__orbit--c { width: 155px; height: 110px; }
+  .app-workspace-welcome-landing__emblem { width: 76px; height: 76px; border-radius: 22px; }
+  .app-workspace-welcome-landing__emblem img { width: 56px; height: 56px; }
+  .app-workspace-welcome-landing__satellite--blue { top: 90px; }
+  .app-workspace-welcome-landing__satellite--green { top: 20px; }
+  .app-workspace-welcome-landing__art-caption { display: none; }
+  .app-welcome-runtime { padding: 12px 16px; margin-bottom: 16px; }
+  .app-welcome-runtime__engines { margin-top: 10px; gap: 6px 18px; }
+  .app-welcome-runtime__default { margin-top: 10px; }
+  .app-workspace-welcome-landing__section-heading { margin-bottom: 10px; }
+  .app-workspace-welcome-landing__card { padding: 14px 18px; border-radius: 14px; }
+  .app-workspace-welcome-landing__card-top { margin-bottom: 8px; }
+  .app-workspace-welcome-landing__card-top > .anticon { font-size: 20px; }
+  .app-workspace-welcome-landing__card-title { font-size: 16px; }
+  .app-workspace-welcome-landing__card-desc { margin-top: 6px; line-height: 1.6; font-size: 12px; }
+  .app-workspace-welcome-landing__card-desc br { display: none; }
+  .app-workspace-welcome-landing__card-footer { margin-top: 10px; padding-top: 9px; }
+  .app-workspace-welcome-landing__footnote { margin: 10px 0; }
+  .app-workspace-welcome-landing__highlights { padding-top: 10px; }
+}
+@media (min-width: 761px) and (max-height: 720px) {
+  .app-workspace-welcome-landing__hero { grid-template-columns: 1fr; }
+  .app-workspace-welcome-landing__art { display: none; }
+  .app-workspace-welcome-landing__eyebrow,
+  .app-workspace-welcome-landing__highlights { display: none; }
+  .app-workspace-welcome-landing__intro h1 { font-size: 28px; }
+}

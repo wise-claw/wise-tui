@@ -6,6 +6,8 @@ import {
   TeamOutlined,
 } from "@ant-design/icons";
 import wiseLogoUrl from "../../../app-icon.png";
+import { useState } from "react";
+import { ExecutionEnvironmentSetup } from "./ExecutionEnvironmentSetup";
 import "./index.css";
 
 export interface WorkspaceWelcomeLandingProps {
@@ -17,6 +19,7 @@ export function WorkspaceWelcomeLanding({
   onAddWorkspace,
   onAddStandaloneRepo,
 }: WorkspaceWelcomeLandingProps) {
+  const [runtimeReady, setRuntimeReady] = useState(false);
   return (
     <div className="app-workspace-welcome-landing" role="region" aria-label="欢迎使用 Wise">
       <div className="app-workspace-welcome-landing__backdrop" aria-hidden="true" />
@@ -44,15 +47,16 @@ export function WorkspaceWelcomeLanding({
           </div>
         </section>
 
+        <ExecutionEnvironmentSetup onReadyChange={setRuntimeReady} />
         <div className="app-workspace-welcome-landing__section-heading"><h2>从一个工作区开始</h2><span>本地仓库 · 多仓协作</span></div>
         <div className="app-workspace-welcome-landing__cards">
-          <button title="选择文件夹，打开本地仓库" type="button" className="app-workspace-welcome-landing__card app-workspace-welcome-landing__card--primary" onClick={onAddStandaloneRepo}>
+          <button disabled={!runtimeReady} title="选择文件夹，打开本地仓库" type="button" className="app-workspace-welcome-landing__card app-workspace-welcome-landing__card--primary" onClick={() => { if (runtimeReady) onAddStandaloneRepo(); }}>
             <span className="app-workspace-welcome-landing__card-top"><FolderOpenOutlined /><span className="app-workspace-welcome-landing__badge">在此设备</span></span>
             <span className="app-workspace-welcome-landing__card-title">打开本地仓库</span>
             <span className="app-workspace-welcome-landing__card-desc">从熟悉的项目出发，<br />让想法进入下一步。</span>
             <span className="app-workspace-welcome-landing__card-footer">选择文件夹<ArrowUpOutlined /></span>
           </button>
-          <button title="创建多仓库协作工作区" type="button" className="app-workspace-welcome-landing__card" onClick={onAddWorkspace}>
+          <button disabled={!runtimeReady} title="创建多仓库协作工作区" type="button" className="app-workspace-welcome-landing__card" onClick={() => { if (runtimeReady) onAddWorkspace(); }}>
             <span className="app-workspace-welcome-landing__card-top"><ApartmentOutlined /><span className="app-workspace-welcome-landing__badge">多仓 Hub</span></span>
             <span className="app-workspace-welcome-landing__card-title">创建协作工作区</span>
             <span className="app-workspace-welcome-landing__card-desc">汇聚多个仓库与 Agent，<br />编排协作，让工作有序推进。</span>

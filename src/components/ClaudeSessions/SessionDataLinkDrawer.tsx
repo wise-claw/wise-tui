@@ -40,6 +40,7 @@ import { useRepositoryUsageBaseline } from "../../hooks/useRepositoryUsageBaseli
 import { useOpencodeGoSessionTraces } from "../../hooks/useOpencodeGoSessionTraces";
 import { writeTextFileAbsolute } from "../../services/sessionLink";
 import { getLlmProxyStore } from "../../stores/claudeLlmProxyStore";
+import { LlmProxyTrafficPanel } from "../ProgressMonitorPanel/LlmProxyTrafficPanel";
 import { resolveSessionExecutionEngine } from "../../utils/sessionExecutionEngine";
 import {
   SESSION_LINK_FILTER_OPTIONS,
@@ -294,14 +295,17 @@ export function SessionDataLinkDrawer({
   const [searchText, setSearchText] = useState("");
   const [filterPreset, setFilterPreset] = useState<SessionLinkFilterPreset>("all");
   const [headerCopied, setHeaderCopied] = useState(false);
+  const [section, setSection] = useState<"analysis" | "proxy">("analysis");
   const headerCopyResetTimerRef = useRef<number | null>(null);
   const [turnDiagramTurn, setTurnDiagramTurn] = useState<number | null>(null);
   /** null = 默认展开最后一轮；[] = 用户已收起全部；非空 = 用户所选轮次 */
   const [activeTurnKeys, setActiveTurnKeys] = useState<string[] | null>(null);
   const [turnRange, setTurnRange] = useState<TurnRange | null>(null);
-  const proxyStore = getLlmProxyStore(session ? resolveSessionExecutionEngine(session, [], []) : "claude");
+  const executionEngine = session ? resolveSessionExecutionEngine(session, [], []) : "claude";
+  const proxyStore = getLlmProxyStore(executionEngine);
   const subscribeProxy = useCallback((listener: () => void) => open ? proxyStore.subscribe(listener) : () => {}, [open, proxyStore]);
   const proxySnap = useSyncExternalStore(subscribeProxy, proxyStore.getSnapshot, proxyStore.getSnapshot);
+  const proxyReady = proxySnap.status?.listening === true && proxySnap.status?.running === true;
 
   const messages = session?.messages ?? [];
   const repositoryPath = session?.repositoryPath?.trim() ?? "";
@@ -715,7 +719,7 @@ export function SessionDataLinkDrawer({
       destroyOnHidden
       open={open}
       onClose={onClose}
-      extra={
+      extra={proxyReady && section === "analysis" ? (
         <Space size={8} wrap>
           <Button
             title={headerCopied ? "已复制" : "复制 JSON"}
@@ -740,7 +744,7 @@ export function SessionDataLinkDrawer({
             </Button>
           </Dropdown>
         </Space>
-      }
+      ) : null}
       styles={{ body: { padding: 0, display: "flex", flexDirection: "column", height: "100%" } }}
     >
       <div className="app-session-data-link">
@@ -748,6 +752,20 @@ export function SessionDataLinkDrawer({
           <Empty className="app-session-data-link__empty" description="请先打开一个会话" />
         ) : (
           <>
+            <div className="app-session-link-proxy-nav">
+              <Segmented
+                aria-label="全链路分析与代理设置"
+                value={proxyReady ? section : "proxy"}
+                options={[{ label: "全链路分析", value: "analysis", disabled: !proxyReady }, { label: "LLM 代理", value: "proxy" }]}
+                onChange={(value) => setSection(value as "analysis" | "proxy")}
+              />
+            </div>
+            {!proxyReady || section === "proxy" ? (
+              <div className="app-session-link-proxy-panel">
+                {!proxyReady ? <Alert type="info" showIcon title="开启 LLM 代理后可使用全链路分析" /> : null}
+                <LlmProxyTrafficPanel executionEngine={executionEngine} repositoryPath={repositoryPath} />
+              </div>
+            ) : <>
             {jsonlError && <Alert type="warning" showIcon title="会话日志加载失败，当前展示内存中的记录" description={jsonlError} action={<Button size="small" onClick={refreshTranscript}>重试</Button>} />}
             <div className="app-session-data-link__toolbar">
               <div className="app-session-data-link__toolbar-left">
@@ -945,6 +963,7 @@ export function SessionDataLinkDrawer({
                 <ClaudeSessionSequenceDiagram events={diagramEvents} markInferredHttp />
               )}
             </div>
+            </>}
           </>
         )}
       </div>
