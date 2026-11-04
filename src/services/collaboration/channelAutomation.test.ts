@@ -42,6 +42,8 @@ describe("collab channel settings and routing", () => {
     expect(s).toEqual({ desktopToast: false, external: "none", types: ["task.failed"] });
     expect(parseCollabChannelSettings(undefined)).toEqual(DEFAULT_COLLAB_CHANNEL_SETTINGS);
     expect(DEFAULT_COLLAB_CHANNEL_SETTINGS.types).toEqual([...COLLAB_NOTIFY_TYPES]);
+    expect(COLLAB_NOTIFY_TYPES).not.toContain("requirement.verifying" as never);
+    expect(routeCollabOutboxItem({ ...DEFAULT_COLLAB_CHANNEL_SETTINGS, types: ["requirement.verifying"] }, { type: "requirement.verifying" })).toBe("skip");
   });
 
   test("routes unselected types and silent config to skip", () => {

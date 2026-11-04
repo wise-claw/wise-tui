@@ -54,14 +54,7 @@ pub fn save(c: &Connection, rule: &Automation) -> CResult<Automation> {
             return Err(CollabError::invalid("请填写事件名称"));
         }
         let agent = agents::get_agent(c, &rule.agent_id)?;
-        if agent.active_revision == 0
-            || agents::get_revision(c, &agent.id, agent.active_revision)?
-                .config
-                .scope
-                != "global"
-        {
-            return Err(CollabError::invalid("请选择已发布的全局智能体"));
-        }
+        if agent.active_revision == 0 { return Err(CollabError::invalid("请选择已发布的智能体")); }
         let now = now_ms();
         let id = if rule.id.is_empty() {
             new_id("auto")
@@ -173,14 +166,7 @@ fn fire(
     };
     let out = (|| {
         let profile = agents::get_agent(c, &rule.agent_id)?;
-        if profile.active_revision == 0
-            || agents::get_revision(c, &profile.id, profile.active_revision)?
-                .config
-                .scope
-                != "global"
-        {
-            return Err(CollabError::state("目标智能体已不再具有全局工作范围"));
-        }
+        if profile.active_revision == 0 { return Err(CollabError::state("目标智能体尚未发布")); }
         let matrix = runtime::load_matrix(c)?;
         requirements::dispatch_to_agent(
             c,

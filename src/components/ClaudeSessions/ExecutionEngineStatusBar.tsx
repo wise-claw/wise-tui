@@ -40,11 +40,16 @@ function SessionContext({ session }: { session: ClaudeSession }) {
     onBreakdownOpen={() => { void ensureBreakdown(); }} />;
 }
 
+function UnavailableSessionContext() {
+  const visibility = useWiseComposerFooterChromeVisibility();
+  return visibility.showComposerFooterContextRing ? <span title="暂无本次执行的上下文数据">上下文 <b>—</b></span> : null;
+}
+
 function localDateKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-export function ExecutionEngineStatusBar({ engine, turnTiming, session }: { engine: SessionExecutionEngine; turnTiming?: ClaudeSession["turnTiming"]; session?: ClaudeSession }) {
+export function ExecutionEngineStatusBar({ engine, turnTiming, session, showUnavailableContext = false }: { engine: SessionExecutionEngine; turnTiming?: ClaudeSession["turnTiming"]; session?: ClaudeSession; showUnavailableContext?: boolean }) {
   const rates = useSyncExternalStore(subscribeEngineMetrics, getLiveEngineRates, getLiveEngineRates);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -86,7 +91,7 @@ export function ExecutionEngineStatusBar({ engine, turnTiming, session }: { engi
   return (
     <div className="app-engine-status" role="region" aria-label="执行环境速率与额度">
       <SessionTurnTimer timing={turnTiming} />
-      {session ? <SessionContext session={session} /> : null}
+      {session ? <SessionContext session={session} /> : showUnavailableContext ? <UnavailableSessionContext /> : null}
       <span className="app-engine-status__daily" title={`本机各支持的 AI 工具当日落盘用量，包含输入、输出及缓存 token${todayTokens === null ? "" : `：${todayTokens.toLocaleString("zh-CN")}`}`}>今日 token <b>{todayTokens === null ? "—" : formatContextTokenCount(todayTokens)}</b></span>
       <span title="最近 3 秒可见流式文本的估算速率（按 UTF-8 字节数估算 token，不含隐藏推理）">实时 <b>{liveRate && now - liveRate.updatedAt < 3000 ? `约 ${liveRate.tokensPerSecond.toFixed(1)} tok/s` : "—"}</b></span>
       <span title={resetHint(selectedQuota.fiveHour)}>5小时可用 <b>{percent(selectedQuota.fiveHour)}</b></span>

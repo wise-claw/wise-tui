@@ -147,10 +147,12 @@ pub fn send_message(conn: &Connection, requirement_id: &str, msg: NewMessage) ->
     insert_delivery(conn, &id, "ui", "main", now)?;
     if NOTIFY_TYPES.contains(&msg.kind.as_str()) {
         insert_delivery(conn, &id, "channel", "default", now)?;
-        conn.execute(
-            "INSERT INTO collab_outbox (requirement_id, message_id, channel, created_at) VALUES (?1, ?2, 'channel', ?3)",
-            params![requirement_id, id, now],
-        )?;
+        if msg.kind != "requirement.verifying" {
+            conn.execute(
+                "INSERT INTO collab_outbox (requirement_id, message_id, channel, created_at) VALUES (?1, ?2, 'channel', ?3)",
+                params![requirement_id, id, now],
+            )?;
+        }
     }
     Ok(id)
 }

@@ -315,7 +315,7 @@ pub fn build_prompt(pkg: &Value) -> String {
         task["repository"]["path"].as_str().unwrap_or(""),
     ));
     if task["spec"]["globalAgent"] == true {
-        out = format!("# 全局智能体任务：{}\n\n在智能体独立工作目录中执行本任务，无需仓库或协作计划。使用已配置的技能、MCP、知识与记忆。产物保存到当前目录，在结果 summary 中说明产物路径及验证结果。\n\n", task["title"].as_str().unwrap_or(""));
+        out = format!("# 全局智能体任务：{}\n\n在智能体独立工作目录中执行本任务，无需仓库或协作计划。使用已配置的技能、MCP、知识与记忆。产物保存到当前目录，在结果 summary 中说明产物路径及验证结果。\n对于问候或简单问题，直接给出最终回答，无需先发送“会完成任务”之类的执行前提示。复杂任务可在有实际进展时简要更新，避免重复最终答复。结构化 result 用于内部状态，仍需按结束要求提交。\n\n", task["title"].as_str().unwrap_or(""));
     }
     section(&mut out, &format!("当前动作：{}", task["nextAction"].as_str().unwrap_or("start")), task["actionHint"].as_str().unwrap_or(""));
     section(

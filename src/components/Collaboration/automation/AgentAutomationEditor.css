@@ -1,0 +1,24 @@
+.agent-automation-editor .ant-modal-body { max-height: min(72vh, 820px); overflow-y: auto; padding-right: 4px; }
+.agent-automation-editor__intro { color: var(--ant-color-text-secondary); margin: 0 0 12px; }
+.agent-automation-editor__section { padding: 12px 14px; margin-bottom: 10px; border: 1px solid var(--ant-color-border-secondary); border-radius: 12px; }
+.agent-automation-editor__section h3 { display: flex; align-items: center; gap: 9px; font-size: 14px; margin: 0 0 10px; }
+.agent-automation-editor__section h3 > span { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--ant-color-primary-bg); color: var(--ant-color-primary); font-size: 12px; }
+.agent-automation-editor__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.agent-automation-editor__section .ant-form-item { margin-bottom: 10px; }
+.agent-automation-editor__section .ant-form-item:last-child { margin-bottom: 0; }
+.agent-automation-editor__label { display: block; margin-bottom: 8px; }
+.agent-automation-editor__frequency { display: flex; align-items: center; gap: 10px; }
+.agent-automation-editor__frequency .ant-select { min-width: 90px; }
+.agent-automation-editor__presets { margin: 8px 0 10px; }
+.agent-automation-editor__presets .ant-tag { cursor: pointer; padding: 0 8px; border-radius: 6px; }
+.agent-automation-editor__enable { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.agent-automation-editor__enable p, .agent-automation-editor__hint { color: var(--ant-color-text-secondary); font-size: 12px; margin: 5px 0 0; }
+.agent-automation-editor__hint { margin-top: 8px; line-height: 1.5; }
+@media (max-width: 600px) { .agent-automation-editor__grid { grid-template-columns: 1fr; gap: 0; } .agent-automation-editor__section { padding: 10px 12px; } }
+
+.agent-automation-editor__section .ant-alert { padding: 10px 12px; border-radius: 8px; }
+.agent-automation-editor__section .ant-alert-message,
+.agent-automation-editor__section .ant-alert-title { font-size: 12px; line-height: 1.5; }
+.agent-automation-editor__section .ant-alert-description { font-size: 12px; line-height: 1.5; margin-top: 3px; }
+.agent-automation-editor__section .ant-alert-icon { font-size: 16px; margin-inline-end: 8px; }
+.agent-automation-editor__section .ant-form-item-label { padding-bottom: 4px; }

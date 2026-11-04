@@ -385,8 +385,8 @@ pub fn claim_next(
                 Ok(path) => path,
                 Err(e) => { skip(&mut skipped, vec![Blocker::new(&e.code, e.message).decision()]); continue; }
             };
-            let manifest = match task.executor_agent_id.as_deref() {
-                Some(agent_id) => runtime::resolve(
+            let mut manifest = match task.executor_agent_id.as_deref() {
+                Some(agent_id) => runtime::resolve_with_engine(
                     conn,
                     &ResolveInput {
                         group_id: task.spec["groupId"].as_str(),
@@ -399,6 +399,7 @@ pub fn claim_next(
                         require_enabled: task.spec["groupId"].is_null(),
                     },
                     matrix,
+                    if task.spec["globalAgent"] == true { task.spec["engineOverride"].as_str() } else { None },
                 )?,
                 None => EffectiveConfigManifest {
                     engine_id: "claude".into(),
@@ -408,6 +409,11 @@ pub fn claim_next(
                     ..Default::default()
                 },
             };
+            if task.spec["globalAgent"] == true {
+                if let Some(model) = task.spec["modelOverride"].as_str() {
+                    manifest.model = Some(model.trim()).filter(|value| !value.is_empty()).map(str::to_owned);
+                }
+            }
             if manifest.blocked {
                 skip(
                     &mut skipped,
@@ -998,6 +1004,11 @@ pub fn finish_attempt(conn: &Connection, input: &FinishInput) -> CResult<Attempt
             }
         }
         finish_locked(conn, &att, &input.outcome, input.message.as_deref(), input.duration_ms, input.tokens)?;
+        if task.spec["globalAgent"] == true {
+            if let Some(reply) = input.reply.as_deref().filter(|text| !text.trim().is_empty()) {
+                conn.execute("UPDATE collab_attempts SET result_json = json_set(result_json, '$.reply', ?2) WHERE id = ?1", params![att.id, reply])?;
+            }
+        }
         model::load_attempt(conn, &att.id)
     })
 }

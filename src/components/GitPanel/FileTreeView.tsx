@@ -226,7 +226,7 @@ export function FileTreeView({
   const tree = useMemo(() => buildFileTree(files), [files]);
 
   return (
-    <div className="git-file-list">
+    <div className="git-file-list git-file-list--tree">
       {tree.map((node) => (
         <MemoFileTreeNode
           key={node.path}

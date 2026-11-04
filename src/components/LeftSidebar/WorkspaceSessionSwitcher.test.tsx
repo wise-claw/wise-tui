@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { clearCompletedSessionRecords, getExecutedSessionIds, publishClaudeSessions } from "../../stores/claudeSessionsLiveStore";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ClaudeSession } from "../../types";
-import { groupOpenedSessions, repositoryShortcutSessions, nextRunningSession, sessionSwitchShortcut, WorkspaceSessionSwitcher } from "./WorkspaceSessionSwitcher";
+import { groupOpenedSessions, repositoryShortcutSessions, nextRunningSession, sessionSwitchShortcut, sessionActivityMessage, WorkspaceSessionSwitcher } from "./WorkspaceSessionSwitcher";
 
 const session = (id: string, status: ClaudeSession['status'], extra: Partial<ClaudeSession> = {}): ClaudeSession => ({
   id, status, claudeSessionId: `claude-${id}`, repositoryName: 'wise', repositoryPath: '/wise', model: '', messages: [], createdAt: 0, pendingPrompt: '', ...extra,
@@ -62,10 +62,17 @@ describe('opened session switcher', () => {
     expect(repositoryShortcutSessions(items, '')).toEqual([]);
     expect(nextRunningSession(candidates, candidates.at(-1)!.id, 1)?.id).toBe(candidates[0].id);
   });
+  test("shows the actual user message from a global agent task", () => {
+    const item = session("global", "running", { messages: [{ id: 1, role: "user", timestamp: 123, parts: [], content: "# 全局智能体任务：你好\n\n运行说明\n\n## 需求：你好\n\n你好\n第二行\n\n## 任务规格\n\n{}" }] });
+    expect(sessionActivityMessage(item)).toEqual({ text: "你好 第二行", timestamp: 123 });
+  });
   test('shows accessible counts including zero', () => {
+    publishClaudeSessions([session('run', 'running')]);
     const html = renderToStaticMarkup(<WorkspaceSessionSwitcher sessions={[session('run', 'running')]} activeSessionId={null} />);
-    expect(html).toContain('运行中 1，打开运行中会话列表');
-    expect(html).toContain('已完成 0，打开已完成会话列表');
-    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('aria-label="会话动态"');
+    expect(html).toContain('运行中 1');
+    expect(html).toContain('已完成 0');
+    expect(html).toContain('aria-label="调整会话动态高度"');
+    expect(html).toContain('aria-expanded="true"');
   });
 });

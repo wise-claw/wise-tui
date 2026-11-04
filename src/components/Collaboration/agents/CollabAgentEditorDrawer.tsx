@@ -1,3 +1,4 @@
+import { AgentAutomationHeader } from "../automation/GlobalAgentAutomations";
 import { canonicalExecutionEngineId, executionEngineSelectOptions } from "../../../constants/sessionExecutionEngine";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -273,6 +274,7 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
         ) : null
       }
     >
+      {profile && <AgentAutomationHeader agentId={profile.id} />}
       {error ? <Alert type="error" showIcon message={formatCollabError(error)} style={{ marginBottom: 12 }} /> : null}
       {!profile || !draft ? (
         <Empty description="加载中…" />

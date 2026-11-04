@@ -6,10 +6,9 @@ import { messageSummary, messageTypeLabel } from "./selectors";
 /** 协作消息 → 桌面提醒 / 外部渠道的映射设置（app_settings 持久化）。 */
 export const COLLAB_CHANNEL_SETTING_KEY = "wise.collaboration.channel.v1";
 
-/** 与 Rust `events::NOTIFY_TYPES` 对齐：进入 channel outbox 的消息类型。 */
+/** 可配置提醒的消息类型；验收状态仍保留在协作收件箱。 */
 export const COLLAB_NOTIFY_TYPES = [
   "decision.required",
-  "requirement.verifying",
   "requirement.done",
   "task.failed",
   "change.requested",
@@ -85,7 +84,7 @@ export function routeCollabOutboxItem(
   settings: CollabChannelSettings,
   message: Pick<CollabMessage, "type"> | null,
 ): CollabOutboxRoute {
-  if (!message) return "skip";
+  if (!message || message.type === "requirement.verifying") return "skip";
   if (!settings.types.includes(message.type)) return "skip";
   if (!settings.desktopToast && settings.external === "none") return "skip";
   return "notify";

@@ -274,7 +274,7 @@ function LeftSidebarSortableSectionInner({
   );
 
   const style = {
-    order: orderIndex,
+    order: orderIndex * 2,
     ...(resizable && userHeight !== null ? { "--sidebar-section-height": `${userHeight}px` } : {}),
   } as CSSProperties;
 

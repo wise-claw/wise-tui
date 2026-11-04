@@ -77,10 +77,12 @@ fn create_planner_task(
     Ok(id)
 }
 
-fn create_global_task(conn: &Connection, req: &RequirementRow, agent_id: &str, revision: i64) -> CResult<()> {
+fn create_global_task(conn: &Connection, req: &RequirementRow, agent_id: &str, revision: i64, model_override: Option<&str>, engine_override: Option<&str>) -> CResult<()> {
     let id = new_id("task");
     let now = now_ms();
-    let spec = json!({"globalAgent": true, "goal": req.body, "outputs": [], "verification": {"commands": []}});
+    let mut spec = json!({"globalAgent": true, "goal": req.body, "outputs": [], "verification": {"commands": []}});
+    if let Some(model) = model_override { spec["modelOverride"] = json!(model); }
+    if let Some(engine) = engine_override { spec["engineOverride"] = json!(engine); }
     conn.execute("INSERT INTO collab_tasks(id,requirement_id,plan_revision,task_key,title,kind,state,spec_json,spec_hash,executor_agent_id,profile_revision,attempt_budget,queued_at,created_at,updated_at)
         VALUES(?1,?2,1,'RUN',?3,'implement','ready',?4,?5,?6,?7,?8,?9,?9,?9)",
         params![id,req.id,req.title,spec.to_string(),hash_json(&spec),agent_id,revision,req.execution_attempt_budget,now])?;
@@ -104,6 +106,8 @@ pub struct DispatchIntentInput {
     pub title: Option<String>,
     pub body: String,
     pub attachments: Vec<String>,
+    pub model_override: Option<String>,
+    pub engine_override: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -141,10 +145,18 @@ pub fn dispatch_to_agent(
         if body.is_empty() {
             return Err(CollabError::invalid("派发内容不能为空"));
         }
-        let payload_hash = hash_json(&json!({
+        if let Some(engine) = input.engine_override.as_deref() {
+            if !matches!(engine, "claude" | "codex" | "codex-rpc" | "cursor" | "deepseek" | "gemini" | "opencode" | "qoder") {
+                return Err(CollabError::invalid("未知执行环境"));
+            }
+        }
+        let mut payload = json!({
             "agent": input.agent_id.trim(), "mode": mode, "body": body, "req": input.requirement_id,
             "project": input.project_context, "attachments": input.attachments,
-        }));
+        });
+        if let Some(model) = &input.model_override { payload["modelOverride"] = json!(model); }
+        if let Some(engine) = &input.engine_override { payload["engineOverride"] = json!(engine); }
+        let payload_hash = hash_json(&payload);
         let existing: Option<(String, String)> = conn
             .query_row(
                 "SELECT payload_hash, result_json FROM agent_dispatch_intents WHERE request_id = ?1",
@@ -291,7 +303,7 @@ pub fn dispatch_to_agent(
                 Some(request_id),
             )?;
             if global {
-                create_global_task(conn, &req, agent_id, profile.active_revision)?;
+                create_global_task(conn, &req, agent_id, profile.active_revision, input.model_override.as_deref(), input.engine_override.as_deref())?;
             } else if let Some(binding) = binding.as_ref() {
                 create_planner_task(conn, &req, agent_id, binding, profile.active_revision, "plan")?;
             }

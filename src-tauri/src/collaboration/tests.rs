@@ -2229,10 +2229,13 @@ fn global_agent_runs_and_settles_without_a_repository_or_project() {
     assert!(claim.task.repository_id.is_none());
     assert!(std::path::Path::new(&claim.working_directory).is_dir());
     assert!(claim.prompt.contains("全局智能体任务"));
+    assert!(claim.prompt.contains("对于问候或简单问题，直接给出最终回答"));
+    assert!(claim.prompt.contains("完成前必须提交结构化结果"));
     assert!(claim.prompt.contains("\"scope\":\"agent\""));
     assert!(!claim.prompt.contains("发布计划："));
     scheduler::record_result(&c,&claim.attempt.id,claim.attempt.fencing_token,&json!({"status":"succeeded","summary":"已生成 report.md"})).unwrap();
-    scheduler::finish_attempt(&c,&FinishInput {attempt_id:claim.attempt.id,fencing_token:claim.attempt.fencing_token,outcome:"completed".into(),..Default::default()}).unwrap();
+    let finished = scheduler::finish_attempt(&c,&FinishInput {attempt_id:claim.attempt.id,fencing_token:claim.attempt.fencing_token,outcome:"completed".into(),reply:Some("报告已完成".into()),..Default::default()}).unwrap();
+    assert_eq!(finished.result_json.unwrap()["reply"], "报告已完成");
     assert_eq!(model::load_task(&c,&claim.task.id).unwrap().state,"succeeded");
     assert_eq!(model::load_requirement(&c,&req.id).unwrap().stage,"verifying");
 }
@@ -2295,6 +2298,34 @@ fn global_automation_records_dispatch_failure_without_partial_tasks() {
     assert!(rule.last_run.unwrap()["error"].is_string());
     let tasks:i64=c.query_row("SELECT COUNT(*) FROM collab_tasks",[],|r|r.get(0)).unwrap();
     assert_eq!(tasks,0);
+}
+
+#[test]
+fn global_dispatch_model_override_reaches_claimed_manifest() {
+    let (c, repos, matrix, id) = global_env();
+    let input = DispatchIntentInput { request_id: "global-model".into(), agent_id: id, mode: "execute".into(), body: "生成日报".into(), model_override: Some("test-model".into()), ..Default::default() };
+    requirements::dispatch_to_agent(&c, &input, &repos, &matrix).unwrap();
+    let claimed = scheduler::claim_next(&c, &ClaimInput::default(), &repos, &matrix).unwrap().claimed.unwrap();
+    assert_eq!(claimed.manifest.model.as_deref(), Some("test-model"));
+    let mut changed = input.clone();
+    changed.model_override = Some("other-model".into());
+    assert_eq!(requirements::dispatch_to_agent(&c, &changed, &repos, &matrix).unwrap_err().code, codes::REQUEST_ID_REUSED);
+}
+
+#[test]
+fn global_dispatch_engine_override_reaches_claimed_manifest() {
+    let (c, repos, matrix, id) = global_env();
+    let input = DispatchIntentInput { request_id: "global-engine".into(), agent_id: id, mode: "execute".into(), body: "生成日报".into(), engine_override: Some("codex-rpc".into()), model_override: Some("test-model".into()), ..Default::default() };
+    requirements::dispatch_to_agent(&c, &input, &repos, &matrix).unwrap();
+    let claimed = scheduler::claim_next(&c, &ClaimInput::default(), &repos, &matrix).unwrap().claimed.unwrap();
+    assert_eq!(claimed.manifest.engine_id, "codex-rpc");
+    assert_eq!(claimed.manifest.model.as_deref(), Some("test-model"));
+    let mut changed = input.clone();
+    changed.engine_override = Some("claude".into());
+    assert_eq!(requirements::dispatch_to_agent(&c, &changed, &repos, &matrix).unwrap_err().code, codes::REQUEST_ID_REUSED);
+    changed.request_id = "invalid-engine".into();
+    changed.engine_override = Some("invalid".into());
+    assert!(requirements::dispatch_to_agent(&c, &changed, &repos, &matrix).is_err());
 }
 
 #[test]

@@ -87,6 +87,7 @@ import { RepositoryAssociateModal } from "./LeftSidebar/RepositoryAssociateModal
 import { RepositorySddModeModal } from "./LeftSidebar/RepositorySddModeModal";
 import { RepositoryIconBadgeModal } from "./LeftSidebar/RepositoryIconBadgeModal";
 import { WorkspaceSddModeModal } from "./LeftSidebar/WorkspaceSddModeModal";
+import { WorkspaceSessionSwitcher } from "./LeftSidebar/WorkspaceSessionSwitcher";
 import { LeftSidebarWorkspaceListSlot } from "./LeftSidebar/LeftSidebarWorkspaceListSlot";
 import {
   buildClaudeProcessFingerprint,
@@ -1269,6 +1270,9 @@ export function LeftSidebar({
           } as CSSProperties
         }
       >
+        {showLeftSidebarWorkspaceList ? <div className="workspace-session-activity-slot" style={{ order: sectionOrderIndex("workspace") * 2 - 1 }}>
+          <WorkspaceSessionSwitcher sessions={sessionsLiveRef.current} repositorySessions={monitorPanelSessions ?? sessions} repositoryPath={[...repositories, ...floatingRepositories].find(repository => repository.id === activeRepositoryId)?.path ?? findSessionByTabOrClaudeId(sessionsLiveRef.current, activeSessionId)?.repositoryPath ?? ""} activeSessionId={activeSessionId ?? null} onSelectSession={handleSessionSelectAndSyncRepoPanel} />
+        </div> : null}
         {showLeftSidebarWorkspaceList ? (
           <LeftSidebarSortableSection
             sectionId="workspace"

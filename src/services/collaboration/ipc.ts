@@ -187,6 +187,8 @@ export const dispatchCollabIntent = (input: {
   originSessionId?: string | null;
   originMessageId?: string | null;
   attachments?: string[];
+  modelOverride?: string;
+  engineOverride?: string;
 }) => invoke<CollabDispatchResult>("collab_dispatch_intent", { input });
 
 export const createCollabRequirement = (input: {

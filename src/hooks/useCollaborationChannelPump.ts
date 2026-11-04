@@ -24,6 +24,7 @@ export function useCollaborationChannelPump(): void {
     if (!isCurrentPrimaryMainWorkspaceWindowSync()) return;
     let disposed = false;
     let running = false;
+    const notificationKeys = new Set<string>();
 
     const tick = async () => {
       if (disposed || running) return;
@@ -33,6 +34,11 @@ export function useCollaborationChannelPump(): void {
         const items = await listDueCollabOutbox("channel", BATCH);
         for (const item of items) {
           if (disposed) break;
+          if (item.message?.type === "requirement.verifying") {
+            notification.destroy(`collab-${item.id}`);
+            await ackCollabOutbox(item.id, true);
+            continue;
+          }
           const settings = getCollabChannelSettings();
           if (routeCollabOutboxItem(settings, item.message) === "skip" || !item.message) {
             await ackCollabOutbox(item.id, true);
@@ -40,6 +46,7 @@ export function useCollaborationChannelPump(): void {
           }
           const note = formatCollabNotification(item.requirementTitle, item.message);
           if (settings.desktopToast && item.attempts === 0) {
+            notificationKeys.add(`collab-${item.id}`);
             notification.open({
               key: `collab-${item.id}`,
               message: note.title,
@@ -67,6 +74,7 @@ export function useCollaborationChannelPump(): void {
     const timer = window.setInterval(() => void tick(), PUMP_INTERVAL_MS);
     return () => {
       disposed = true;
+      for (const key of notificationKeys) notification.destroy(key);
       window.clearInterval(timer);
     };
   }, []);

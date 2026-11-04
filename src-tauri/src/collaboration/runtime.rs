@@ -342,6 +342,10 @@ fn apply_requirement(
 }
 
 pub fn resolve(conn: &Connection, input: &ResolveInput<'_>, matrix: &CapabilityMatrix) -> CResult<EffectiveConfigManifest> {
+    resolve_with_engine(conn, input, matrix, None)
+}
+
+pub fn resolve_with_engine(conn: &Connection, input: &ResolveInput<'_>, matrix: &CapabilityMatrix, engine_override: Option<&str>) -> CResult<EffectiveConfigManifest> {
     let profile = agents::get_agent(conn, input.agent_id)?;
     let mut blocked: Vec<String> = Vec::new();
     let mut degraded: Vec<String> = Vec::new();
@@ -367,7 +371,8 @@ pub fn resolve(conn: &Connection, input: &ResolveInput<'_>, matrix: &CapabilityM
     } else {
         None
     };
-    let normalized_config = locked.config.clone().normalized();
+    let mut normalized_config = locked.config.clone().normalized();
+    if let Some(engine) = engine_override { normalized_config.engine_id = engine.to_string(); }
     let config = &normalized_config;
 
     let binding = match input.repository_id {

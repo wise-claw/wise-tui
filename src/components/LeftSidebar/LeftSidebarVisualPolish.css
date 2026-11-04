@@ -541,7 +541,7 @@
   --sidebar-action-icon-size: 12px;
 }
 
-/* Git 变更树作为辅助信息，保留状态语义并给每行更多呼吸空间。 */
+/* Git 变更树保留适度对比，并为内容留出边距和行间距。 */
 .app-left-sidebar .git-section-header {
   min-height: 30px;
 }
@@ -549,19 +549,22 @@
   color: var(--ant-color-text-secondary);
   font-weight: 500;
 }
+.app-left-sidebar .git-file-list--tree {
+  padding-inline: 6px;
+}
 .app-left-sidebar .git-tree-node {
-  min-height: 28px;
+  min-height: 22px;
 }
 .app-left-sidebar .git-tree-node--dir {
   font-weight: 500;
 }
 .app-left-sidebar .git-tree-node--file .git-file-row {
-  min-height: 28px;
+  min-height: 22px;
   font-weight: 400;
 }
 .app-left-sidebar .git-tree-node-name,
 .app-left-sidebar .git-file-name {
-  color: var(--ant-color-text-secondary);
+  color: color-mix(in srgb, var(--ant-color-text) 70%, var(--ant-color-text-secondary));
   font-weight: 400;
 }
 .app-left-sidebar .git-tree-node-stats,
@@ -569,12 +572,12 @@
   font-size: 11px;
 }
 .app-left-sidebar .git-file-add {
-  color: color-mix(in srgb, var(--ant-color-success-text) 50%, var(--ant-color-text-tertiary));
+  color: color-mix(in srgb, var(--ant-color-success-text) 70%, var(--ant-color-text-secondary));
 }
 .app-left-sidebar .git-file-del {
-  color: color-mix(in srgb, var(--ant-color-error-text) 50%, var(--ant-color-text-tertiary));
+  color: color-mix(in srgb, var(--ant-color-error-text) 70%, var(--ant-color-text-secondary));
 }
 .app-left-sidebar .git-tree-node-icon .explorer-tree-material-icon {
-  filter: saturate(0.45);
-  opacity: 0.8;
+  filter: saturate(0.7);
+  opacity: 0.95;
 }
