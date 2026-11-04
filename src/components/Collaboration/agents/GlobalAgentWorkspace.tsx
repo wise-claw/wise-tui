@@ -1,3 +1,5 @@
+import { WindowChromeDragUnderlay } from "../../shared/WindowChromeDragUnderlay";
+import { resetOverlayDragCursorOnInteractiveHover } from "../../../services/windowChromeDrag";
 import { AgentAutomationHeader } from "../automation/GlobalAgentAutomations";
 import { useAgentRegistryCodexAvailable } from "../../../hooks/useAgentRegistryCodexAvailable";
 import { useAgentRegistryCursorAvailable } from "../../../hooks/useAgentRegistryCursorAvailable";
@@ -7,7 +9,7 @@ import { useAgentRegistryQoderAvailable } from "../../../hooks/useAgentRegistryQ
 import { useAgentRegistryDeepseekAvailable } from "../../../hooks/useAgentRegistryDeepseekAvailable";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { App, Alert, Button } from "antd";
-import { CloseOutlined, SettingOutlined } from "@ant-design/icons";
+import { ClearOutlined, CloseOutlined, SettingOutlined } from "@ant-design/icons";
 import { dispatchCollabIntent, formatCollabError, getCollabAgent, getCollabAgentRevision, getCollabRequirementSnapshot, listCollabRequirements, newCollabRequestId, onCollabChanged } from "../../../services/collaboration";
 import type { ClaudeMessage, ClaudeSession } from "../../../types";
 import type { CollabAgentProfile, CollabRequirementSnapshot } from "../../../types/collaboration";
@@ -37,8 +39,9 @@ function AgentWorkspace({ agentId }: { agentId: string }) {
 
   const [agent, setAgent] = useState<CollabAgentProfile | null>(null);
   const [allRuns, setRuns] = useState<CollabRequirementSnapshot[]>([]);
-  const [hiddenRunIds, setHiddenRunIds] = useState<Set<string>>(new Set());
+  const [hiddenRunIds, setHiddenRunIds] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem(`wise.globalAgent.hiddenRuns.${agentId}`) ?? "[]") as string[]); } catch { return new Set(); } });
   const [conversationIndex, setConversationIndex] = useState(0);
+  useEffect(() => { localStorage.setItem(`wise.globalAgent.hiddenRuns.${agentId}`, JSON.stringify([...hiddenRunIds])); }, [agentId, hiddenRunIds]);
   const runs = useMemo(() => allRuns.filter(run => !hiddenRunIds.has(run.requirement.id)), [allRuns, hiddenRunIds]);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -104,7 +107,7 @@ function AgentWorkspace({ agentId }: { agentId: string }) {
     finally { setBusy(false); }
   };
   return <div className="global-agent-workspace__content app-claude-chat">
-    <div className="global-agent-workspace__heading"><strong>{agent?.name ?? "全局智能体"}</strong><div><span id={`agent-automation-actions-${agentId}`} /><Button type="text" icon={<SettingOutlined />} onClick={() => setEditing(true)} aria-label="配置智能体" /><Button type="text" aria-label="关闭全局智能体" icon={<CloseOutlined />} onClick={closeRepositoryGroup} /></div></div>
+    <div className="global-agent-workspace__heading" onPointerOver={event => resetOverlayDragCursorOnInteractiveHover(event.target)}><WindowChromeDragUnderlay className="global-agent-workspace__drag" /><strong>{agent?.name ?? "全局智能体"}</strong><div><span id={`agent-automation-actions-${agentId}`} /><Button type="text" icon={<SettingOutlined />} onClick={() => setEditing(true)} aria-label="配置智能体" /><Button type="text" aria-label="关闭全局智能体" icon={<CloseOutlined />} onClick={closeRepositoryGroup} /></div></div>
     <AgentAutomationHeader agentId={agentId} actionsTargetId={`agent-automation-actions-${agentId}`} />
     {error && <Alert type="error" message={error} action={<Button onClick={() => void reload()}>重试</Button>} />}
     {agent && agent.status !== "enabled" && <Alert type="info" showIcon message="启用智能体后，即可直接交给它执行任务。" />}
@@ -117,7 +120,7 @@ function AgentWorkspace({ agentId }: { agentId: string }) {
       </div>
     </div> : <ClaudeSessionMessagesColumn session={session} listVariant="chat" />}
     <div className="app-claude-chat-bottom">
-      <ClaudeChatQuickActionsChrome sessionId={session.id} composerSessionBusyWithoutEnqueue={busy || agent?.status !== "enabled"} onCreateNewSession={() => { setHiddenRunIds(new Set(allRuns.map(run => run.requirement.id))); setConversationIndex(index => index + 1); }} />
+      <ClaudeChatQuickActionsChrome extraTrailingSlot={<button type="button" className="app-session-quick-pill" disabled={busy || session.status === "running" || runs.length === 0} onClick={() => { setHiddenRunIds(new Set(allRuns.map(run => run.requirement.id))); setConversationIndex(index => index + 1); }} title="清空当前会话消息，任务记录和自动化配置保留"><ClearOutlined /><span>清空会话</span></button>} sessionId={session.id} composerSessionBusyWithoutEnqueue={busy || agent?.status !== "enabled"} onCreateNewSession={() => { setHiddenRunIds(new Set(allRuns.map(run => run.requirement.id))); setConversationIndex(index => index + 1); }} />
       <ComposerRegion key={session.id} session={session} draftBucketKey={session.id}
       onExecute={noop} onSessionModelChange={noop} onCancel={noop} todos={[]} questionRequest={null} permissionRequest={null} followupItems={[]} revertItems={[]}
       respondQuestionAt={noop} dismissQuestionAt={noop} onRespondToPermission={noop} onSendFollowup={noop} onRestoreRevert={noop}

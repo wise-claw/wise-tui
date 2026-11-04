@@ -279,3 +279,8 @@
 .collab-group-member-info { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .collab-group-run { margin-block: 6px; overflow-wrap: anywhere; }
 .collab-group-path { overflow-wrap: anywhere; }
+
+.collab-sidebar-list__delete { flex-shrink: 0; opacity: 1; }
+.collab-sidebar-list li:hover .collab-sidebar-list__delete,
+.collab-sidebar-list li:focus-within .collab-sidebar-list__delete { opacity: 1; }
+@media (hover: none) { .collab-sidebar-list__delete { opacity: 1; } }

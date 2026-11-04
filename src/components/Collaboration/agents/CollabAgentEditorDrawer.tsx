@@ -1,6 +1,6 @@
 import { AgentAutomationHeader } from "../automation/GlobalAgentAutomations";
 import { canonicalExecutionEngineId, executionEngineSelectOptions } from "../../../constants/sessionExecutionEngine";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   App as AntApp,
@@ -21,7 +21,7 @@ import {
 import { useCollabAgent } from "../../../hooks/useCollabAgent";
 import {
   agentStatusLabel,
-  checkCollabAgent,
+  getCollabAgent,
   duplicateCollabAgent,
   findCollabAgentTemplate,
   formatCollabError,
@@ -29,14 +29,13 @@ import {
   getCollabCapabilityMatrix,
   listCollabAgents,
   listCollabResources,
-  probeCollabEngine,
   projectSelectOptions,
   setCollabAgentStatus,
   updateCollabAgent,
 } from "../../../services/collaboration";
 import { listMcpServers } from "../../../services/mcp";
 import { listProjects } from "../../../services/projectState";
-import { loadRepositories } from "../../../services/repository";
+import { loadRepositories, openInFinder } from "../../../services/repository";
 import type { ProjectItem, Repository } from "../../../types";
 import type {
   CollabAgentConfig,
@@ -59,27 +58,6 @@ interface Props {
   onClose: () => void;
   onDuplicated?: (agentId: string) => void;
 }
-
-interface CheckItem {
-  level: "ok" | "warning" | "blocking";
-  label: string;
-  detail: string;
-}
-
-function parseCheckItems(raw: unknown): CheckItem[] {
-  const items = (raw as { items?: unknown } | null)?.items;
-  if (!Array.isArray(items)) return [];
-  return items
-    .filter((i): i is Record<string, unknown> => typeof i === "object" && i !== null)
-    .map((i) => ({
-      level: i.level === "blocking" || i.level === "warning" ? i.level : "ok",
-      label: typeof i.label === "string" ? i.label : "",
-      detail: typeof i.detail === "string" ? i.detail : "",
-    }));
-}
-
-const CHECK_TONE: Record<CheckItem["level"], string> = { ok: "success", warning: "warning", blocking: "error" };
-const CHECK_LABEL: Record<CheckItem["level"], string> = { ok: "通过", warning: "降级", blocking: "阻塞" };
 
 /**
  * 仓库智能体编辑：概览、绑定仓库、灵魂设定/工作规则、知识/记忆、技能/MCP、运行策略，
@@ -153,26 +131,38 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
     }
   };
 
-  const saveDraft = async () => {
-    if (!profile || !draft) return false;
-    const ok = await run(
-      "save",
-      () =>
-        updateCollabAgent({
-          agentId: profile.id,
-          expectedRowVersion: profile.rowVersion,
-          name: meta.name.trim() || profile.name,
-          description: meta.description,
-          defaultOwnerProjectId: meta.defaultOwnerProjectId,
-          draft,
-        }),
-      "配置已保存",
-    );
-    if (ok) setDirty(false);
-    return ok;
+  const latestEdit = useRef({ draft, meta });
+  latestEdit.current = { draft, meta };
+  const saving = useRef<Promise<boolean> | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  useEffect(() => { setSaveError(null); }, [draft, meta]);
+  const saveDraft = async (): Promise<boolean> => {
+    if (saving.current) await saving.current;
+    if (!profile || !latestEdit.current.draft) return false;
+    const edit = latestEdit.current;
+    const operation = (async () => {
+      setBusy("save");
+      try {
+        const fresh = await getCollabAgent(profile.id);
+        await updateCollabAgent({ agentId: profile.id, expectedRowVersion: fresh.profile.rowVersion,
+          name: edit.meta.name.trim() || profile.name, description: edit.meta.description,
+          defaultOwnerProjectId: edit.meta.defaultOwnerProjectId, draft: edit.draft! });
+        if (latestEdit.current.draft === edit.draft && latestEdit.current.meta === edit.meta) setDirty(false);
+        setSaveError(null);
+        await reload();
+        return true;
+      } catch (e) { setSaveError(formatCollabError(e)); return false; }
+      finally { setBusy(null); saving.current = null; }
+    })();
+    saving.current = operation;
+    return operation;
   };
+  useEffect(() => {
+    if (!open || !dirty || busy || !draft || !profile || saveError) return;
+    const timer = window.setTimeout(() => { void saveDraft(); }, 500);
+    return () => window.clearTimeout(timer);
+  }, [open, dirty, busy, draft, meta, profile, saveError]);
 
-  const checkItems = useMemo(() => parseCheckItems(profile?.lastCheck), [profile?.lastCheck]);
   const engineOptions = useMemo(
     () => executionEngineSelectOptions([...Object.keys(matrix), draft?.engineId ?? "claude"]),
     [matrix, draft?.engineId],
@@ -186,7 +176,7 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
   return (
     <Drawer
       open={open}
-      onClose={onClose}
+      onClose={() => { void (async () => { if (dirty && !(await saveDraft())) return; onClose(); })(); }}
       width={920}
       destroyOnClose
       title={
@@ -194,7 +184,8 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
           <Space size={8} wrap>
             <span>{profile.name}</span>
             {status ? <Tag color={status.tone}>{status.label}</Tag> : null}
-            {dirty ? <Tag color="warning">有未保存修改</Tag> : null}
+            <Typography.Text type="secondary" copyable>{profile.id}</Typography.Text>
+            {busy === "save" ? <Tag>正在同步</Tag> : null}
           </Space>
         ) : (
           "智能体"
@@ -203,29 +194,6 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
       extra={
         profile ? (
           <Space size={6} wrap>
-            <Button size="small" disabled={!dirty} loading={busy === "save"} onClick={() => void saveDraft()}>
-              保存配置
-            </Button>
-            <Button
-              size="small"
-              loading={busy === "check"}
-              onClick={() =>
-                void (async () => {
-                  if (dirty && !(await saveDraft())) return;
-                  await run(
-                    "check",
-                    async () => {
-                      const r = await checkCollabAgent(profile.id, mcpIds.length ? mcpIds : null);
-                      if (!r.passed) throw { code: "INVALID_STATE", message: "检查未通过，请查看概览中的阻塞项" };
-                    },
-                    "检查通过",
-                  );
-                  setTab("overview");
-                })()
-              }
-            >
-              检查配置
-            </Button>
             {profile.status === "enabled" ? (
               <Popconfirm
                 title="停用后拒绝新派发，执行中的任务在检查点停止"
@@ -275,6 +243,7 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
       }
     >
       {profile && <AgentAutomationHeader agentId={profile.id} />}
+      {saveError && <Alert type="error" message={saveError} action={<Button onClick={() => { setSaveError(null); void saveDraft(); }}>重试同步</Button>} />}
       {error ? <Alert type="error" showIcon message={formatCollabError(error)} style={{ marginBottom: 12 }} /> : null}
       {!profile || !draft ? (
         <Empty description="加载中…" />
@@ -288,6 +257,7 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
               label: "概览",
               children: (
                 <Form layout="vertical" size="small">
+                  {data?.workspacePath && <Typography.Paragraph type="secondary" copyable={{ text: data.workspacePath }}>配置目录：<Typography.Link title="在文件管理器中打开" onClick={() => { void openInFinder(data.workspacePath!).catch(e => message.error(formatCollabError(e))); }}>{data.workspacePath}</Typography.Link></Typography.Paragraph>}
                   {isCollabTemplateOutdated(draft) ? (
                     <Alert
                       type="info"
@@ -353,25 +323,6 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
                       />
                     </Form.Item>
                   </Space>
-                  <div className="collab-section-title">
-                    检查结果
-                    <Button size="small" type="link" onClick={() => void run("probe", () => probeCollabEngine(), "已重新探测执行环境能力")}>
-                      重新探测引擎能力
-                    </Button>
-                  </div>
-                  {checkItems.length ? (
-                    <Space direction="vertical" size={4} style={{ width: "100%" }}>
-                      {checkItems.map((i, idx) => (
-                        <div key={idx} className="collab-card__line">
-                          <Tag color={CHECK_TONE[i.level]}>{CHECK_LABEL[i.level]}</Tag>
-                          <Typography.Text strong>{i.label}</Typography.Text>
-                          <Typography.Text type="secondary">{i.detail}</Typography.Text>
-                        </div>
-                      ))}
-                    </Space>
-                  ) : (
-                    <Typography.Text type="secondary">尚未检查。检查不修改业务文件，也不安装或连接未配置的外部服务。</Typography.Text>
-                  )}
                 </Form>
               ),
             },

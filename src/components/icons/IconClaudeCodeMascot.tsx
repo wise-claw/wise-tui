@@ -5,7 +5,7 @@ export function IconClaudeCodeMascot() {
   const maskId = useId().replace(/:/g, "");
 
   return (
-    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden>
+    <svg className="app-execution-engine-mascot" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden>
       <mask
         id={maskId}
         maskUnits="userSpaceOnUse"

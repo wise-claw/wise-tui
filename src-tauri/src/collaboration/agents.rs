@@ -519,6 +519,24 @@ fn bump(conn: &Connection, agent_id: &str) -> CResult<()> {
     Ok(())
 }
 
+fn write_current_config(conn: &Connection, agent_id: &str) -> CResult<()> {
+    let profile = get_agent(conn, agent_id)?;
+    let dir = if profile.draft.scope == "global" {
+        std::path::PathBuf::from(super::runtime::global_workspace(agent_id)?)
+    } else {
+        super::runtime::agent_config_root().ok_or_else(|| CollabError::state("无法定位智能体目录"))?.join(agent_id)
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| CollabError::state(e.to_string()))?;
+    for (name, content) in [
+        ("agent.json", serde_json::to_string_pretty(&serde_json::json!({"id": profile.id, "name": profile.name, "description": profile.description, "config": profile.draft}))?),
+        ("SOUL.md", profile.draft.soul_md.clone()),
+        ("AGENTS.md", profile.draft.agents_md.clone()),
+    ] {
+        crate::wise_paths::write_file_atomic(&dir.join(name), &content).map_err(CollabError::state)?;
+    }
+    Ok(())
+}
+
 pub fn create_agent(conn: &Connection, input: CreateAgentInput) -> CResult<AgentProfile> {
     tx(conn, |conn| {
     let name = input.name.trim();
@@ -545,6 +563,7 @@ pub fn create_agent(conn: &Connection, input: CreateAgentInput) -> CResult<Agent
         ],
     )?;
     insert_revision(conn, &id, &config, "import", None, "")?;
+    write_current_config(conn, &id)?;
     get_agent(conn, &id)
     })
 }
@@ -592,6 +611,7 @@ pub fn update_agent(conn: &Connection, input: UpdateAgentInput) -> CResult<Agent
         } else {
             bump(conn, &input.agent_id)?;
         }
+        write_current_config(conn, &input.agent_id)?;
         get_agent(conn, &input.agent_id)
     })
 }

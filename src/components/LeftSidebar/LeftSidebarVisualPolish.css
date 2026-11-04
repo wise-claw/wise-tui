@@ -1,6 +1,6 @@
 /* 左栏统一视觉层级：保留紧凑行高，靠表面、字重与轻量选中态区分功能区。 */
 .app-left-sidebar {
-  --app-sidebar-list-font-size: 14px;
+  --app-sidebar-list-font-size: 13px;
   --sidebar-text: color-mix(in srgb, var(--ant-color-text) 40%, var(--ant-color-text-secondary));
   --sidebar-surface: color-mix(in srgb, var(--ant-color-primary, #1677ff) 1.5%, var(--ant-color-bg-layout));
   --sidebar-header-height: 26px;
@@ -580,4 +580,10 @@
 .app-left-sidebar .git-tree-node-icon .explorer-tree-material-icon {
   filter: saturate(0.7);
   opacity: 0.95;
+}
+
+.app-left-sidebar .app-left-sidebar-requirements-panel__row-title,
+.app-left-sidebar .global-agents-list .repository-group-row__name,
+.app-left-sidebar .app-workspace-session-tree__title {
+  font-size: 13px;
 }

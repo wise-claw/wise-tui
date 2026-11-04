@@ -12,6 +12,7 @@ import { SessionQuickActionsBar } from "./SessionQuickActionsBar";
 
 export interface ClaudeChatQuickActionsChromeProps {
   sessionId: string;
+  extraTrailingSlot?: React.ReactNode;
   paneIndex?: number;
   repositoryPath?: string;
   /** 当前会话所属仓库 id；提供时常用语走「仓库优先 + 全局兜底」，多屏下各 pane 显示各自仓库的。 */
@@ -30,6 +31,7 @@ export interface ClaudeChatQuickActionsChromeProps {
 
 export const ClaudeChatQuickActionsChrome = memo(function ClaudeChatQuickActionsChrome({
   sessionId,
+  extraTrailingSlot,
   paneIndex,
   repositoryPath,
   repositoryId,
@@ -76,6 +78,7 @@ export const ClaudeChatQuickActionsChrome = memo(function ClaudeChatQuickActions
       onActivateAssistant={onActivateAssistant}
       onOpenAssistantsHub={onOpenAssistantsHub}
       onOpenCommonPhrases={showComposerFooterCommonPhrases ? () => setPhrasesOpen(true) : undefined}
+      extraTrailingSlot={extraTrailingSlot}
       commonPhrasesSlot={commonPhrasesSlot}
     />
     <Modal title="常用语" open={phrasesOpen} onCancel={() => setPhrasesOpen(false)} footer={null} destroyOnHidden width={400}>

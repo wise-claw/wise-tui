@@ -1416,7 +1416,8 @@ fn refresh_aggregate(conn: &Connection, requirement_id: &str) -> CResult<()> {
     let open_decisions = model::list_decisions(conn, requirement_id, true)?.len();
     let all_done = !live.is_empty() && live.iter().all(|t| t.state == "succeeded");
     let only_plan = live.iter().all(|t| t.kind == "plan");
-    let stage = if req.business_status == "done" {
+    let global_conversation_done = all_done && live.iter().all(|t| t.spec["globalAgent"] == true) && open_changes == 0 && open_decisions == 0;
+    let stage = if req.business_status == "done" || global_conversation_done {
         "done"
     } else if req.active_plan_revision == 0 || only_plan {
         "planning"
@@ -1427,7 +1428,7 @@ fn refresh_aggregate(conn: &Connection, requirement_id: &str) -> CResult<()> {
     } else {
         "executing"
     };
-    let business = if req.business_status == "done" {
+    let business = if req.business_status == "done" || global_conversation_done {
         "done"
     } else if stage == "verifying" {
         "verifying"

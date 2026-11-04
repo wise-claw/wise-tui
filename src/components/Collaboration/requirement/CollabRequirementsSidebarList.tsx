@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { Tag } from "antd";
+import { App, Button, Popconfirm, Tag } from "antd";
+import { DeleteOutlined } from "@ant-design/icons";
+import { getAppSettingJson, setAppSettingJson } from "../../../services/appSettingsStore";
 import {
   listCollabRequirements,
   onCollabChanged,
@@ -29,6 +31,17 @@ function matches(r: CollabRequirementSummary, statusFilters: readonly CollabBusi
 
 /** 需求列表中的多仓库协作需求：总进度、需决策 / 待验收提示，点击打开需求详情。 */
 export function CollabRequirementsSidebarList({ visible, statusFilters, executionFilter, onCountChange }: Props) {
+  const { message } = App.useApp();
+  const [deletedIds, setDeletedIds] = useState<string[]>([]);
+  useEffect(() => { void getAppSettingJson<string[]>("wise.requirements.removed.v1").then(ids => setDeletedIds(ids ?? [])).catch(() => {}); }, []);
+  const remove = async (r: CollabRequirementSummary) => {
+    try {
+      const stored = await getAppSettingJson<string[]>("wise.requirements.removed.v1") ?? [];
+      const next = [...new Set([...stored, r.id])];
+      await setAppSettingJson("wise.requirements.removed.v1", next);
+      setDeletedIds(next);
+    } catch { message.error("删除失败，请重试"); throw new Error("删除失败"); }
+  };
   const [rows, setRows] = useState<CollabRequirementSummary[]>([]);
 
   useEffect(() => {
@@ -62,7 +75,7 @@ export function CollabRequirementsSidebarList({ visible, statusFilters, executio
     };
   }, [onCountChange, visible]);
 
-  const shown = rows.filter((r) => matches(r, statusFilters, executionFilter));
+  const shown = rows.filter((r) => !deletedIds.includes(r.id) && matches(r, statusFilters, executionFilter));
   if (!shown.length) return null;
 
   return (
@@ -101,6 +114,7 @@ export function CollabRequirementsSidebarList({ visible, statusFilters, executio
                 {r.counts.repositories > 1 ? `${r.counts.repositories} 仓 · ` : ""}
                 {progress}%
               </span>
+              {(r.businessStatus === "done" || r.controlStatus === "cancelled") && <span onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}><Popconfirm title={`删除需求「${r.title}」？`} description="从需求列表移除，关联执行记录保留。" okText="确定" cancelText="取消" okButtonProps={{ danger: true }} onConfirm={() => remove(r)}><Button className="collab-sidebar-list__delete" type="text" size="small" danger icon={<DeleteOutlined />} aria-label={`删除需求 ${r.title}`} title="删除需求" /></Popconfirm></span>}
             </div>
           </li>
         );

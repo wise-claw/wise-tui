@@ -1,3 +1,5 @@
+import { useGroupNavigation } from "../stores/collabGroupNavigationStore";
+import { getCollabAgent } from "../services/collaboration";
 import { WISE_GIT_PANEL_FOCUS_REQUESTED } from "../constants/gitPanelEvents";
 import { useRepositoryNumberShortcuts } from "../hooks/useRepositoryNumberShortcuts";
 import { collectFlatWorkspaceRepositories } from "../utils/repositoryWorkspaceTree";
@@ -807,7 +809,20 @@ export function LeftSidebar({
     );
   }, [repoPanelTreeSelection, projects, repositories]);
 
+  const { globalAgentId } = useGroupNavigation();
+  const [globalDirectory, setGlobalDirectory] = useState<{ id: string; path: string; name: string } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    if (!globalAgentId) { setGlobalDirectory(null); return; }
+    void getCollabAgent(globalAgentId).then(data => {
+      if (!cancelled && data.workspacePath) setGlobalDirectory({ id: globalAgentId, path: data.workspacePath, name: data.profile.name });
+    }).catch(() => { if (!cancelled) setGlobalDirectory(null); });
+    return () => { cancelled = true; };
+  }, [globalAgentId]);
+  const selectedGlobalDirectory = globalDirectory?.id === globalAgentId ? globalDirectory : null;
+
   const repoPanelRepositoryPath =
+    selectedGlobalDirectory?.path ||
     repoPanelTreeView?.path.trim() ||
     activeSessionRepositoryPath ||
     (activeRepositoryPath?.trim() ? normalizeSessionRepositoryPath(activeRepositoryPath) : "");
@@ -817,6 +832,7 @@ export function LeftSidebar({
   }, [activeSessionId, sessionsStructureKey, sessionsLatestRef]);
 
   const repoPanelRepositoryName =
+    selectedGlobalDirectory?.name ||
     repoPanelTreeView?.label.trim() ||
     activeRepositoryName?.trim() ||
     activeSessionRepositoryName ||
@@ -832,6 +848,7 @@ export function LeftSidebar({
   useEffect(() => {
     let cancelled = false;
     const candidate = repoPanelRepositoryPath.trim();
+    if (globalAgentId) { setAccessibleRepoPanelPath(selectedGlobalDirectory?.path ?? ""); return; }
     if (!candidate) {
       setAccessibleRepoPanelPath("");
       return;
@@ -880,6 +897,8 @@ export function LeftSidebar({
     };
   }, [
     repoPanelRepositoryPath,
+    globalAgentId,
+    selectedGlobalDirectory,
     repoPanelTreeView?.activeProjectId,
     activeProjectId,
     projects,
@@ -887,7 +906,7 @@ export function LeftSidebar({
     activeSessionRepositoryPath,
   ]);
 
-  const effectiveRepoPanelPath = accessibleRepoPanelPath.trim() || repoPanelRepositoryPath.trim();
+  const effectiveRepoPanelPath = globalAgentId ? selectedGlobalDirectory?.path ?? "" : accessibleRepoPanelPath.trim() || repoPanelRepositoryPath.trim();
   const repoPanelSelectedRepository = repositories.find((item) =>
     normalizeSessionRepositoryPath(item.path) === normalizeSessionRepositoryPath(effectiveRepoPanelPath),
   );

@@ -1,0 +1,29 @@
+.agent-automation-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 10px; padding: 12px 20px; }
+.agent-automation-card { min-width: 0; border: 1px solid var(--ant-color-border-secondary); border-radius: 10px; background: var(--ant-color-bg-container); padding: 12px 14px; }
+.agent-automation-card header { display: flex; align-items: center; gap: 8px; }
+.agent-automation-card__icon { color: var(--ant-color-primary); display: grid; place-items: center; width: 26px; height: 26px; background: var(--ant-color-primary-bg); border-radius: 7px; flex-shrink: 0; }
+.agent-automation-card__title { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ant-color-text); font: inherit; font-size: 13px; font-weight: 600; text-align: left; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.agent-automation-card__title:hover { color: var(--ant-color-primary); }
+.agent-automation-card__title:focus-visible { outline: 2px solid var(--ant-color-primary); outline-offset: 3px; }
+.agent-automation-card dl { margin: 12px 0 0; display: grid; gap: 7px; font-size: 12px; }
+.agent-automation-card dl > div { display: flex; justify-content: space-between; gap: 14px; }
+.agent-automation-card dt { color: var(--ant-color-text-tertiary); white-space: nowrap; }
+.agent-automation-card dd { margin: 0; color: var(--ant-color-text-secondary); text-align: right; overflow-wrap: anywhere; }
+.agent-automation-card__agent { margin-top: 6px; color: var(--ant-color-text-tertiary); font-size: 12px; }
+.agent-automation-card--paused .agent-automation-card__icon { color: var(--ant-color-text-tertiary); background: var(--ant-color-fill-tertiary); }
+.agent-automation-card__error { color: var(--ant-color-error); font-size: 12px; margin-top: 10px; overflow-wrap: anywhere; }
+
+/* 顶部任务摘要采用紧凑卡片，不随容器宽度拉伸。 */
+.agent-automation-cards { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 20px; }
+.agent-automation-card { flex: 0 1 200px; width: 200px; max-width: 100%; padding: 5px 8px; border-radius: 6px; }
+.agent-automation-card header { gap: 6px; }
+.agent-automation-card__icon { width: 18px; height: 18px; background: transparent; border-radius: 0; font-size: 13px; }
+.agent-automation-card__title { font-size: 12px; }
+.agent-automation-card header .ant-btn { width: 20px; height: 20px; min-width: 20px; padding: 0; }
+.agent-automation-card dl { display: flex; flex-wrap: wrap; gap: 3px 10px; margin-top: 2px; font-size: 11px; }
+.agent-automation-card dl > div { display: inline-flex; gap: 4px; }
+.agent-automation-card dt { display: none; }
+.agent-automation-card dl > div + div::before { content: "下次"; color: var(--ant-color-text-tertiary); }
+.agent-automation-card dd { text-align: left; }
+.agent-automation-card__agent { margin-top: 3px; font-size: 11px; }
+.agent-automation-card__error { margin-top: 2px; font-size: 11px; }

@@ -2216,6 +2216,11 @@ fn dispatch_global(c: &Connection, repos: &RepoDirectory, matrix: &CapabilityMat
 #[test]
 fn global_agent_runs_and_settles_without_a_repository_or_project() {
     let (c,repos,matrix,id)=global_env();
+    let directory = std::path::PathBuf::from(runtime::global_workspace(&id).unwrap());
+    let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(directory.join("agent.json")).unwrap()).unwrap();
+    assert_eq!(saved["id"], id);
+    assert!(directory.join("SOUL.md").is_file());
+    assert!(directory.join("AGENTS.md").is_file());
     let (report,passed)=runtime::check_agent(&c,&id,&repos,None,&matrix).unwrap();
     assert!(passed,"{report}");
     let out=dispatch_global(&c,&repos,&matrix,&id,"global-once");
@@ -2237,7 +2242,11 @@ fn global_agent_runs_and_settles_without_a_repository_or_project() {
     let finished = scheduler::finish_attempt(&c,&FinishInput {attempt_id:claim.attempt.id,fencing_token:claim.attempt.fencing_token,outcome:"completed".into(),reply:Some("报告已完成".into()),..Default::default()}).unwrap();
     assert_eq!(finished.result_json.unwrap()["reply"], "报告已完成");
     assert_eq!(model::load_task(&c,&claim.task.id).unwrap().state,"succeeded");
-    assert_eq!(model::load_requirement(&c,&req.id).unwrap().stage,"verifying");
+    assert_eq!(model::load_requirement(&c,&req.id).unwrap().stage,"done");
+    assert_eq!(model::load_requirement(&c,&req.id).unwrap().business_status,"done");
+    c.execute("UPDATE collab_requirements SET stage='verifying', business_status='verifying' WHERE id=?1", params![req.id]).unwrap();
+    scheduler::evaluate_all(&c).unwrap();
+    assert_eq!(model::load_requirement(&c,&req.id).unwrap().business_status,"done");
 }
 #[test]
 fn global_workspace_lock_serializes_same_agent_and_isolates_other_agents() {
@@ -2352,4 +2361,47 @@ fn legacy_unbound_agents_do_not_silently_gain_global_execution() {
     let matrix=runtime::load_matrix(&c).unwrap();
     let out=requirements::dispatch_to_agent(&c,&DispatchIntentInput { request_id:"legacy-unbound".into(),agent_id:id,mode:"execute".into(),body:"执行".into(),..Default::default() },&repos,&matrix);
     assert_eq!(out.unwrap_err().code,codes::AMBIGUOUS_TARGET);
+}
+
+#[test]
+fn global_agent_uses_saved_rules_skills_and_mcp_on_next_execution() {
+    let (c, repos, matrix, id) = global_env();
+    let profile = agents::get_agent(&c, &id).unwrap();
+    let directory = std::path::PathBuf::from(runtime::global_workspace(&id).unwrap());
+    let skill_dir = directory.join("test-skill");
+    std::fs::create_dir_all(&skill_dir).unwrap();
+    let skill_path = skill_dir.join("SKILL.md");
+    std::fs::write(&skill_path, "# Report skill\nProduce a report.").unwrap();
+    let mut config = profile.draft.clone();
+    config.engine_id = "claude".into();
+    config.soul_md = "GLOBAL_SOUL_TEST".into();
+    config.agents_md = "GLOBAL_RULES_TEST".into();
+    config.skill_bindings = vec![agents::SkillBinding {
+        id: "report-test".into(), label: "报告技能".into(), required: true,
+        source_path: Some(skill_path.to_string_lossy().into_owned()), ..Default::default()
+    }];
+    let mcp_path = directory.join("test-mcp.json");
+    std::fs::write(&mcp_path, r#"{"mcpServers":{"report-mcp-test":{"command":"echo","args":[]}}}"#).unwrap();
+    config.mcp_bindings = vec![agents::McpBinding {
+        server_id: "report-mcp-test".into(), label: "报告工具".into(), source_path: Some(mcp_path.to_string_lossy().into_owned()), ..Default::default()
+    }];
+    agents::update_agent(&c, agents::UpdateAgentInput {
+        agent_id: id.clone(), expected_row_version: profile.row_version,
+        draft: Some(config), ..Default::default()
+    }).unwrap();
+    let local_skill = directory.join("skills/conversation-created/SKILL.md");
+    std::fs::create_dir_all(local_skill.parent().unwrap()).unwrap();
+    std::fs::write(&local_skill, "# Created via conversation").unwrap();
+    std::fs::write(directory.join("AGENTS.md"), "CONVERSATION_RULES_TEST").unwrap();
+    dispatch_global(&c, &repos, &matrix, &id, "saved-config-execution");
+    let result = scheduler::claim_next(&c, &ClaimInput::default(), &repos, &matrix).unwrap();
+    assert!(result.claimed.is_some(), "{}", serde_json::to_string(&result).unwrap());
+    let claim = result.claimed.unwrap();
+    assert!(claim.spawn.append_system_prompt.contains("GLOBAL_SOUL_TEST"));
+    assert!(claim.spawn.append_system_prompt.contains("CONVERSATION_RULES_TEST"));
+    assert!(claim.spawn.append_system_prompt.contains(local_skill.to_str().unwrap()));
+    assert!(claim.spawn.append_system_prompt.contains(skill_path.to_str().unwrap()));
+    assert!(claim.spawn.add_dirs.contains(&skill_dir.to_string_lossy().into_owned()));
+    assert!(claim.spawn.mcp_extra_config_paths.contains(&mcp_path.to_string_lossy().into_owned()));
+    assert_eq!(std::fs::read_to_string(directory.join("AGENTS.md")).unwrap(), "CONVERSATION_RULES_TEST");
 }

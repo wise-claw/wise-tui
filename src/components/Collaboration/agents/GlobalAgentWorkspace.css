@@ -31,3 +31,8 @@
   background: transparent;
 }
 .global-agents-list .repository-group-member-settings { height: 100%; margin-right: 4px; }
+
+.global-agent-workspace__heading { position: relative; }
+.global-agent-workspace__drag { position: absolute; inset: 0; z-index: 0; cursor: grab; }
+.global-agent-workspace__heading > strong { position: relative; pointer-events: none; }
+.global-agent-workspace__heading > div:not(.global-agent-workspace__drag) { position: relative; z-index: 1; }

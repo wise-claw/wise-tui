@@ -3,6 +3,7 @@ import { getCollabAgent, normalizeCollabError, onCollabChanged } from "../servic
 import type { CollabAgentBinding, CollabAgentProfile, CollabAgentRevision, CollabError } from "../types/collaboration";
 
 export interface CollabAgentState {
+  workspacePath?: string | null;
   profile: CollabAgentProfile;
   bindings: CollabAgentBinding[];
   activeRevision: CollabAgentRevision | null;

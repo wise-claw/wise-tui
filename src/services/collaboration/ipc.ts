@@ -66,7 +66,7 @@ export const listCollabAgents = (includeArchived = false) =>
   invoke<CollabAgentSummary[]>("collab_list_agents", { includeArchived });
 
 export const getCollabAgent = (agentId: string) =>
-  invoke<{ profile: CollabAgentProfile; bindings: CollabAgentBinding[]; activeRevision: CollabAgentRevision | null; groupScopes?: import("../../types/collaboration").CollabAgentGroupScope[] }>(
+  invoke<{ workspacePath?: string | null; profile: CollabAgentProfile; bindings: CollabAgentBinding[]; activeRevision: CollabAgentRevision | null; groupScopes?: import("../../types/collaboration").CollabAgentGroupScope[] }>(
     "collab_get_agent",
     { agentId },
   );

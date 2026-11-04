@@ -264,6 +264,35 @@ pub fn global_workspace(agent_id: &str) -> CResult<String> {
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// Agent-owned files may be authored through the conversation's normal file tools.
+fn apply_workspace_configuration(agent_id: &str, config: &mut AgentConfig) -> CResult<()> {
+    if config.scope != "global" { return Ok(()); }
+    let directory = PathBuf::from(global_workspace(agent_id)?);
+    for (name, target) in [("AGENTS.md", &mut config.agents_md), ("SOUL.md", &mut config.soul_md)] {
+        let path = directory.join(name);
+        if path.is_file() {
+            *target = std::fs::read_to_string(&path).map_err(|e| super::error::CollabError::state(format!("无法读取 {}：{e}", path.display())))?;
+        }
+    }
+    for root in ["skills", ".agents/skills", ".claude/skills"] {
+        let base = directory.join(root);
+        if !base.is_dir() { continue; }
+        let entries = std::fs::read_dir(&base).map_err(|e| super::error::CollabError::state(e.to_string()))?;
+        let mut paths: Vec<PathBuf> = entries.filter_map(Result::ok).map(|entry| entry.path().join("SKILL.md")).filter(|path| path.is_file()).collect();
+        paths.sort();
+        for path in paths {
+            let source = path.to_string_lossy().into_owned();
+            if config.skill_bindings.iter().any(|skill| skill.source_path.as_deref() == Some(source.as_str())) { continue; }
+            let name = path.parent().and_then(Path::file_name).and_then(|name| name.to_str()).unwrap_or("skill");
+            config.skill_bindings.push(SkillBinding {
+                id: format!("workspace:{}", sha256_hex(&source)), label: name.into(),
+                source_path: Some(source), ..Default::default()
+            });
+        }
+    }
+    Ok(())
+}
+
 pub fn revision_dir(agent_id: &str, revision: i64) -> Option<PathBuf> {
     agent_config_root().map(|root| root.join(agent_id).join(format!("r{revision}")))
 }
@@ -372,6 +401,7 @@ pub fn resolve_with_engine(conn: &Connection, input: &ResolveInput<'_>, matrix: 
         None
     };
     let mut normalized_config = locked.config.clone().normalized();
+    apply_workspace_configuration(input.agent_id, &mut normalized_config)?;
     if let Some(engine) = engine_override { normalized_config.engine_id = engine.to_string(); }
     let config = &normalized_config;
 
@@ -526,6 +556,10 @@ pub fn resolve_with_engine(conn: &Connection, input: &ResolveInput<'_>, matrix: 
                 continue;
             }
         }
+        if cap.skill_mount != VERIFIED && !strict && s.source_path.as_deref().is_some_and(|p| Path::new(p).is_file()) {
+            degraded.push(format!("技能「{}」通过 SKILL.md 路径加载", s.label));
+            continue;
+        }
         if cap.skill_mount != VERIFIED {
             let reason = format!("引擎 {} 无法独立挂载技能「{}」（{}）", cap.engine_id, s.label, cap.skill_mount);
             let (mut st, mut rs) = (s.status.clone(), s.reason.clone());
@@ -639,11 +673,12 @@ pub const READ_ONLY_DISALLOWED_TOOLS: &str = "Edit,Write,MultiEdit,NotebookEdit"
 
 /// Builds the engine launch config; the system prompt carries SOUL/AGENTS.md, never the repo files.
 pub fn spawn_config(conn: &Connection, manifest: &EffectiveConfigManifest, read_only: bool, add_dirs: Vec<String>) -> CResult<SpawnConfig> {
-    let config = if manifest.profile_revision > 0 {
+    let mut config = if manifest.profile_revision > 0 {
         agents::get_revision(conn, &manifest.agent_id, manifest.profile_revision)?.config
     } else {
         AgentConfig::default()
     };
+    apply_workspace_configuration(&manifest.agent_id, &mut config)?;
     let override_md = if let Some(group) = manifest.group_id.as_deref() {
         super::groups::binding(conn, group, &manifest.agent_id)?.override_cfg.agents_md.unwrap_or_default()
     } else { match manifest.binding_id.as_deref() {
@@ -668,7 +703,7 @@ pub fn spawn_config(conn: &Connection, manifest: &EffectiveConfigManifest, read_
         prompt.push_str("\n\n");
     }
     if config.scope == "global" && manifest.repository_id.is_none() {
-        prompt.push_str("## 全局执行约定\n\n在独立工作目录完成任务，无需仓库或协作计划。未声明交付包时，通过 wise-collab result 提交结构化结果，在 summary 中写明产物路径和验证结果。\n\n");
+        prompt.push_str("## 全局执行约定\n\n在独立工作目录完成任务，无需仓库或协作计划。用户要求创建或安装技能时，直接使用文件工具写入当前目录的 skills/<技能名>/SKILL.md，并将配套脚本与资料放在同一技能目录；后续任务会自动发现。用户要求调整自身规则时可编辑当前目录 AGENTS.md、SOUL.md，后续任务会读取。不要只描述操作步骤，应实际创建文件并报告路径。未声明交付包时，通过 wise-collab result 提交结构化结果，在 summary 中写明产物路径和验证结果。\n\n");
     }
     if manifest.group_id.is_some() {
         prompt.push_str("## 群组任务的交付约定\n\n本轮由共享工作范围中的群消息唤醒。若任务未声明交付包（outputs 为空），通过 wise-collab result 提交本轮结果即可，在 summary 中写明实际产物路径、变更和验证结果。模板中“任务结束前必须发布交付包”的约定仅适用于声明了输出的需求任务；不要在群消息任务中发布计划或空交付包。需要其他成员继续时先发群消息交接，再结束本轮。\n\n");
