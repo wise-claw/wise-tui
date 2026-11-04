@@ -1,0 +1,7 @@
+.failed-sessions-float { position: relative; height: 0; z-index: 12; }
+.failed-sessions-float__ball { position: absolute; bottom: 8px; left: 4px; display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 38px; height: 38px; padding: 0 8px; border-radius: 50%; border: 1px solid var(--ant-color-error-border); background: var(--ant-color-error-bg); color: var(--ant-color-error); box-shadow: 0 2px 8px #0002; cursor: pointer; font-size: 12px; }
+.failed-sessions-float__list { width: min(320px, 75vw); max-height: 320px; overflow: auto; }
+.failed-sessions-float__list button { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 9px; background: transparent; border: 0; border-bottom: 1px solid var(--ant-color-border-secondary); text-align: left; cursor: pointer; color: var(--ant-color-text); }
+.failed-sessions-float__list button:hover { background: var(--ant-color-fill-tertiary); }
+.failed-sessions-float__list strong { font-size: 12px; overflow-wrap: anywhere; }
+.failed-sessions-float__list span { font-size: 11px; color: var(--ant-color-error); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 70px; overflow: auto; }

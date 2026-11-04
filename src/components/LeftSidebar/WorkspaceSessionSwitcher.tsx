@@ -62,9 +62,9 @@ export function WorkspaceSessionSwitcher({ sessions, activeSessionId, onSelectSe
   const currentRepositorySessions = repositoryShortcutSessions(repositorySessions, repositoryPath, preferences);
   const live = useClaudeSessionsLiveSnapshot();
   const allSessions = live.length ? live : sessions;
-  const { running, completed, failed } = groupOpenedSessions(allSessions, useExecutedSessionIds());
+  const { running, completed } = groupOpenedSessions(allSessions, useExecutedSessionIds());
   const [collapsed, setCollapsed] = useState(false);
-  const [selectedGroup, setSelectedGroup] = useState<"running" | "completed" | "failed">("running");
+  const [selectedGroup, setSelectedGroup] = useState<"running" | "completed">("running");
   const [height, setHeight] = useState(() => {
     try {
       const saved = Number(localStorage.getItem("wise.leftPanel.sessionActivity.height"));
@@ -73,6 +73,11 @@ export function WorkspaceSessionSwitcher({ sessions, activeSessionId, onSelectSe
   });
   const resizeRef = useRef<{ y: number; height: number; original: number } | null>(null);
   const select = (id: string) => { onSelectSession?.(id); };
+  useEffect(() => {
+    const open = (event: Event) => { const id = (event as CustomEvent<string>).detail; if (typeof id === "string") onSelectSession?.(id); };
+    window.addEventListener("wise:open-failed-session", open);
+    return () => window.removeEventListener("wise:open-failed-session", open);
+  }, [onSelectSession]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!onSelectSession) return;
@@ -99,8 +104,8 @@ export function WorkspaceSessionSwitcher({ sessions, activeSessionId, onSelectSe
         <div className="workspace-session-activity__leading">
           <span className="app-repository-header-title">会话动态</span>
           <div className="workspace-session-activity__tabs" role="tablist" aria-label="会话状态" onClick={event => event.stopPropagation()}>
-            {(["running", "completed", "failed"] as const).map(group => <button key={group} type="button" role="tab" aria-selected={selectedGroup === group} className={`workspace-session-activity__tab workspace-session-switcher-${group}`} onClick={() => { setSelectedGroup(group); setCollapsed(false); }}>
-              {group === "running" ? "运行中" : group === "failed" ? "失败" : "已完成"} {group === "running" ? running.length : group === "failed" ? failed.length : completed.length}
+            {(["running", "completed"] as const).map(group => <button key={group} type="button" role="tab" aria-selected={selectedGroup === group} className={`workspace-session-activity__tab workspace-session-switcher-${group}`} onClick={() => { setSelectedGroup(group); setCollapsed(false); }}>
+              {group === "running" ? "运行中" : "已完成"} {group === "running" ? running.length : completed.length}
             </button>)}
           </div>
         </div>
@@ -111,9 +116,9 @@ export function WorkspaceSessionSwitcher({ sessions, activeSessionId, onSelectSe
       {!collapsed && <div className="workspace-session-activity__body">
         {(() => {
           const isRunning = selectedGroup === "running";
-          const isFailed = selectedGroup === "failed";
+          const isFailed = false;
           const label = isRunning ? "运行中" : isFailed ? "失败" : "已完成";
-          const items = isRunning ? running : isFailed ? failed : completed;
+          const items = isRunning ? running : completed;
           return <div className="workspace-session-switcher-panel" role="tabpanel" aria-label={`${label}会话`}>
             {items.length === 0 ? <div className="workspace-session-activity__empty">暂无会话</div> : !isRunning && !isFailed && <div className="workspace-session-switcher-panel-head"><span /><button type="button" onClick={() => clearCompletedSessionRecords(completed.map(item => item.id))}>清空</button></div>}
             {items.map(item => {

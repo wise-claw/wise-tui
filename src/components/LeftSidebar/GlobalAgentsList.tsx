@@ -8,13 +8,11 @@ import "../Collaboration/groups/repositoryGroups.css";
 const Editor = lazy(() => import("../Collaboration/agents/CollabAgentEditorDrawer").then(m => ({ default: m.CollabAgentEditorDrawer })));
 
 /** Global identities are visible even when this workspace contains no repositories. */
-export function GlobalAgentsList() {
+export function useGlobalAgents() {
   const [agents, setAgents] = useState<CollabAgentSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<string | null>(null);
-  const state = useGroupNavigation();
   const reload = useCallback(async () => {
-    try { setAgents((await listCollabAgents()).filter(a => a.scope === "global")); setError(null); }
+    try { setAgents((await listCollabAgents()).filter(a => a.scope === "global" && a.status !== "disabled")); setError(null); }
     catch (e) { setError(formatCollabError(e)); }
   }, []);
   useEffect(() => {
@@ -24,6 +22,12 @@ export function GlobalAgentsList() {
     void onCollabChanged(() => void reload()).then(fn => { if (disposed) fn(); else off = fn; });
     return () => { disposed = true; off?.(); };
   }, [reload]);
+  return { agents, error, reload };
+}
+
+export function GlobalAgentsList({ agents, error, reload }: ReturnType<typeof useGlobalAgents>) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const state = useGroupNavigation();
   if (!error && agents.length === 0) return null;
   return <section className="global-agents-list" aria-label="全局智能体">
     {error ? <div role="alert" className="repository-group-error">{error}<Button size="small" onClick={() => void reload()}>重试</Button></div> : <ul className="repository-group-list">{agents.map(a => <li key={a.id} className={`repository-group-member-heading${state.globalAgentId === a.id ? " global-agents-list__item--active" : ""}`}>

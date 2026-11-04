@@ -1,5 +1,6 @@
 import { Checkbox, Popover } from "antd";
 import { useMemo } from "react";
+import type { CollabAgentSummary } from "../../types/collaboration";
 import type { Repository } from "../../types";
 import { repositoryFolderBasename } from "../../utils/repositoryType";
 import { DeferredHoverTooltip } from "../shared/DeferredHoverTooltip";
@@ -8,6 +9,10 @@ import "./WorkspaceRepositoryVisibilityPopover.css";
 
 export interface WorkspaceRepositoryVisibilityPopoverProps {
   repositories: readonly Repository[];
+  agents: readonly CollabAgentSummary[];
+  hiddenAgentIds: readonly string[];
+  onSetAgentHidden: (id: string, hidden: boolean) => void;
+  onShowAllAgents: () => void;
   hiddenIds: readonly number[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -17,6 +22,10 @@ export interface WorkspaceRepositoryVisibilityPopoverProps {
 
 export function WorkspaceRepositoryVisibilityPopover({
   repositories,
+  agents,
+  hiddenAgentIds,
+  onSetAgentHidden,
+  onShowAllAgents,
   hiddenIds,
   open,
   onOpenChange,
@@ -28,8 +37,10 @@ export function WorkspaceRepositoryVisibilityPopover({
     (count, repo) => count + (hiddenSet.has(repo.id) ? 1 : 0),
     0,
   );
+  const hiddenAgentSet = useMemo(() => new Set(hiddenAgentIds), [hiddenAgentIds]);
+  const hiddenAgentCount = agents.filter(agent => hiddenAgentSet.has(agent.id)).length;
   const tooltip =
-    hiddenCount > 0 ? `配置仓库显示（已隐藏 ${hiddenCount} 个）` : "配置仓库显示";
+    hiddenCount + hiddenAgentCount > 0 ? `配置显示（已隐藏 ${hiddenCount + hiddenAgentCount} 个）` : "配置显示";
 
   return (
     <Popover
@@ -45,7 +56,7 @@ export function WorkspaceRepositoryVisibilityPopover({
       }}
       content={
         <div className="app-workspace-repo-visibility-popover__body">
-          <div className="app-workspace-repo-visibility-popover__title">显示仓库</div>
+          <div className="app-workspace-repo-visibility-popover__title">显示</div>
           {repositories.length === 0 ? (
             <div className="app-workspace-repo-visibility-popover__empty">暂无仓库</div>
           ) : (
@@ -73,12 +84,19 @@ export function WorkspaceRepositoryVisibilityPopover({
               })}
             </div>
           )}
-          {hiddenCount > 0 && onShowAll ? (
+          {agents.length > 0 && <div className="app-workspace-repo-visibility-popover__list">
+            {agents.map(agent => <div key={agent.id} className="app-workspace-repo-visibility-popover__row">
+              <Checkbox checked={!hiddenAgentSet.has(agent.id)} onChange={event => onSetAgentHidden(agent.id, !event.target.checked)}>
+                <span className="app-workspace-repo-visibility-popover__name" title={agent.name}>{agent.name}（全局智能体）</span>
+              </Checkbox>
+            </div>)}
+          </div>}
+          {(hiddenCount > 0 || hiddenAgentCount > 0) ? (
             <div className="app-workspace-repo-visibility-popover__footer">
               <button
                 type="button"
                 className="app-workspace-repo-visibility-popover__footer-btn"
-                onClick={onShowAll}
+                onClick={() => { onShowAll?.(); onShowAllAgents(); }}
               >
                 全部显示
               </button>

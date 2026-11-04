@@ -1,7 +1,7 @@
-import { GlobalAgentsList } from "./GlobalAgentsList";
+import { GlobalAgentsList, useGlobalAgents } from "./GlobalAgentsList";
 import "../Collaboration/agents/GlobalAgentWorkspace.css";
 import { RepositoryGroupList, useRepositoryGroups } from "./RepositoryGroupList";
-import { closeRepositoryGroup, openGlobalAgent } from "../../stores/collabGroupNavigationStore";
+import { closeRepositoryGroup, openGlobalAgent, useGroupNavigation } from "../../stores/collabGroupNavigationStore";
 import { useWorkspaceRepositoryNumbers } from "../../hooks/useWorkspaceRepositoryNumbers";
 import type { MutableRefObject, ReactNode } from "react";
 import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -269,7 +269,12 @@ function ProjectRepositoryListInner({
 
   const [creatingGlobalAgent, setCreatingGlobalAgent] = useState(false);
   const [newGlobalAgentId, setNewGlobalAgentId] = useState<string | null>(null);
-  const [globalAgentListVersion, setGlobalAgentListVersion] = useState(0);
+  const globalAgents = useGlobalAgents();
+  const { globalAgentId } = useGroupNavigation();
+  const [hiddenAgentIds, setHiddenAgentIds] = useState<string[]>(() => {
+    try { const value = JSON.parse(localStorage.getItem("wise.sidebar.hiddenGlobalAgentIds.v1") ?? "[]"); return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []; } catch { return []; }
+  });
+  const updateHiddenAgentIds = (ids: string[]) => { setHiddenAgentIds(ids); try { localStorage.setItem("wise.sidebar.hiddenGlobalAgentIds.v1", JSON.stringify(ids)); } catch { /* Storage may be unavailable. */ } };
 
   const onWorkspaceListPointerEnter = useCallback(() => {
     setWorkspacePointerActive(true);
@@ -287,8 +292,8 @@ function ProjectRepositoryListInner({
   return (
     <>
       <Suspense fallback={null}>
-        {creatingGlobalAgent && <CreateGlobalAgent open onClose={() => setCreatingGlobalAgent(false)} onCreated={id => { setCreatingGlobalAgent(false); setNewGlobalAgentId(id); setGlobalAgentListVersion(v => v + 1); openGlobalAgent(id); }} />}
-        {newGlobalAgentId && <GlobalAgentEditor open agentId={newGlobalAgentId} onClose={() => { setNewGlobalAgentId(null); setGlobalAgentListVersion(v => v + 1); }} />}
+        {creatingGlobalAgent && <CreateGlobalAgent open onClose={() => setCreatingGlobalAgent(false)} onCreated={id => { setCreatingGlobalAgent(false); setNewGlobalAgentId(id); void globalAgents.reload(); openGlobalAgent(id); }} />}
+        {newGlobalAgentId && <GlobalAgentEditor open agentId={newGlobalAgentId} onClose={() => { setNewGlobalAgentId(null); void globalAgents.reload(); }} />}
       </Suspense>
       <div
         className="app-repository-header"
@@ -321,13 +326,17 @@ function ProjectRepositoryListInner({
             repositoriesById={repositoriesById}
             floatingRepositories={floatingRepositories}
           />
-          {onSetWorkspaceRepositoryHidden && flatRepositories.length > 0 ? (
+          {(onSetWorkspaceRepositoryHidden || globalAgents.agents.length > 0) ? (
             <WorkspaceRepositoryVisibilityPopover
               repositories={flatRepositories}
               hiddenIds={hiddenWorkspaceRepositoryIds}
               open={visibilityOpen}
               onOpenChange={setVisibilityOpen}
-              onSetHidden={onSetWorkspaceRepositoryHidden}
+              onSetHidden={(id, hidden) => onSetWorkspaceRepositoryHidden?.(id, hidden)}
+              agents={globalAgents.agents}
+              hiddenAgentIds={hiddenAgentIds}
+              onSetAgentHidden={(id, hidden) => updateHiddenAgentIds(hidden ? [...hiddenAgentIds.filter(item => item !== id), id] : hiddenAgentIds.filter(item => item !== id))}
+              onShowAllAgents={() => updateHiddenAgentIds([])}
               onShowAll={onShowAllWorkspaceRepositories}
             />
           ) : null}
@@ -362,7 +371,7 @@ function ProjectRepositoryListInner({
         onMouseEnter={onWorkspaceListPointerEnter}
         onMouseLeave={onWorkspaceListPointerLeave}
       >
-        <GlobalAgentsList key={globalAgentListVersion} />
+        <GlobalAgentsList {...globalAgents} agents={globalAgents.agents.filter(agent => !hiddenAgentIds.includes(agent.id))} />
         {visibleRepositories.map((repository, index) => {
           const expanded =
             expandedRepositoryIds == null
@@ -386,7 +395,7 @@ function ProjectRepositoryListInner({
               key={repository.id}
               repositoryNumber={showRepositoryNumbers ? index + 1 : undefined}
               repository={repository}
-              isActiveRepository={repository.id === activeRepositoryId}
+              isActiveRepository={!globalAgentId && repository.id === activeRepositoryId}
               joinableProjects={EMPTY_JOINABLE_PROJECTS}
               onRepositorySelect={(id) => { closeRepositoryGroup(); onRepositorySelect(id); }}
               onOpenInFinder={onOpenInFinder}

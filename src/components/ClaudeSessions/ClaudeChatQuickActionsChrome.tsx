@@ -1,3 +1,4 @@
+import { FailedSessionsFloat } from "./FailedSessionsFloat";
 import { memo, useCallback, useMemo, useState } from "react";
 import { Modal } from "antd";
 import { useWiseComposerFooterChromeVisibility } from "../../hooks/useWiseComposerFooterChromeVisibility";
@@ -71,6 +72,7 @@ export const ClaudeChatQuickActionsChrome = memo(function ClaudeChatQuickActions
 
   return (
     <>
+    <FailedSessionsFloat />
     <SessionQuickActionsBar
       onCreateNewSession={onCreateNewSession}
       creatingNewSession={creatingNewSession}
