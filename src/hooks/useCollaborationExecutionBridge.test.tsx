@@ -2,6 +2,7 @@ import { afterEach, expect, mock, test } from "bun:test";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import * as logic from "../services/collaboration/executionBridge";
+import { normalizeCollabError } from "../services/collaboration/errors";
 import { getCollabSessionSpawnExtras, migrateCollabSessionBindings } from "../stores/collabSessionSpawnStore";
 
 (globalThis as any).window = globalThis;
@@ -21,7 +22,7 @@ const execute = mock(() => {
 });
 mock.module("../services/collaboration", () => ({
   ...logic, materializeCollabAttemptMcp: materialize, migrateCollabExecutionSession: migrate,
-  normalizeCollabError: (e: any) => ({ code: e?.code ?? "ERROR", message: e?.message ?? String(e) }),
+  normalizeCollabError,
   bindCollabSession: mock(async () => ({})), claimCollabTask: mock(async () => ({ claimed: queued.shift() ?? null })),
   confirmCollabLaunch: mock(async () => ({ proceed: true })), finishCollabAttempt: finish,
   getCollabAutomationSettings: () => ({ paused: false, globalLimit: 4 }), hydrateCollabAutomationSettings: async () => ({}),
@@ -113,4 +114,13 @@ test("group turns launch with the original message and finish with the original 
   expect(execute.mock.calls[0]?.[1]).toBe(claimed.prompt);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2150)); });
   expect(finish.mock.calls[0]?.[0]).toMatchObject({ attemptId: "original-group-turn", reply, outcome: "completed" });
+});
+
+
+test("global agent launches in its own directory without a repository", async () => {
+  queued = [{ ...task("global-agent"), repository: null, workingDirectory: "/tmp/wise-global-agent" }];
+  await act(async () => { renderer = create(createElement(Harness, { ready: true })); await tick(); });
+  expect(createSession.mock.calls[0]?.[0]).toBe("/tmp/wise-global-agent");
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(finish).not.toHaveBeenCalled();
 });

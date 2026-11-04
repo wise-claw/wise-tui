@@ -266,6 +266,16 @@ pub fn task_blockers(conn: &Connection, req: &RequirementRow, task: &TaskRow) ->
     Ok(out)
 }
 
+pub fn execution_directory(task: &TaskRow, repos: &RepoDirectory) -> CResult<String> {
+    if let Some(id) = task.repository_id {
+        return repos.get(&id).map(|r| r.path.clone()).ok_or_else(|| CollabError::state("任务目标仓库不在 Wise 仓库列表中"));
+    }
+    if task.spec["globalAgent"] == true {
+        if let Some(agent) = task.executor_agent_id.as_deref() { return runtime::global_workspace(agent); }
+    }
+    Err(CollabError::state("任务尚未指定工作范围"))
+}
+
 fn workspace_key(task: &TaskRow) -> Option<String> {
     if let Some(path) = task.workspace_binding.get("path").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) {
         return Some(format!("path:{}", path.trim()));
@@ -317,6 +327,7 @@ pub struct ClaimedTask {
     pub requirement_id: String,
     pub requirement_title: String,
     pub repository: Option<RepoInfo>,
+    pub working_directory: String,
     pub session_name: String,
     pub prompt: String,
     pub spawn: SpawnConfig,
@@ -370,12 +381,9 @@ pub fn claim_next(
                 continue;
             }
             let repo = task.repository_id.and_then(|id| repos.get(&id)).cloned();
-            let Some(repo) = repo else {
-                skip(
-                    &mut skipped,
-                    vec![Blocker::new(codes::AMBIGUOUS_TARGET, "任务目标仓库不在 Wise 仓库列表中或尚未指定").decision()],
-                );
-                continue;
+            let cwd = match execution_directory(&task, repos) {
+                Ok(path) => path,
+                Err(e) => { skip(&mut skipped, vec![Blocker::new(&e.code, e.message).decision()]); continue; }
             };
             let manifest = match task.executor_agent_id.as_deref() {
                 Some(agent_id) => runtime::resolve(
@@ -386,7 +394,7 @@ pub fn claim_next(
                         revision: task.profile_revision,
                         project_id: task.project_id.as_deref(),
                         repository_id: task.repository_id,
-                        repository_path: Some(&repo.path),
+                        repository_path: repo.as_ref().map(|r| r.path.as_str()),
                         known_mcp_server_ids: input.known_mcp_server_ids.as_deref(),
                         require_enabled: task.spec["groupId"].is_null(),
                     },
@@ -411,12 +419,12 @@ pub fn claim_next(
                 );
                 continue;
             }
-            if let Err(e)=super::mcp::resolve(conn,&manifest,&repo.path) {
+            if let Err(e)=super::mcp::resolve(conn,&manifest,&cwd) {
                 skip(&mut skipped,vec![Blocker::new(&e.code,e.message)]);
                 continue;
             }
             let read_only = task.kind == "plan" || task.spec["groupMode"] == "discuss" || manifest.access_scope.as_deref() == Some("read");
-            let ws_key = if read_only { None } else { workspace_key(&task) };
+            let ws_key = if read_only { None } else { workspace_key(&task).or_else(|| Some(format!("path:{cwd}"))) };
             if let Some(key) = ws_key.as_deref() {
                 if let Some(holder) = workspace_busy(conn, key)? {
                     skip(
@@ -473,7 +481,7 @@ pub fn claim_next(
                 )?;
             }
             let task = model::load_task(conn, &task.id)?;
-            let package = super::context::build_package(conn, &req, &task, &attempt_id, &manifest, &repo, repos)?;
+            let package = super::context::build_package(conn, &req, &task, &attempt_id, &manifest, repo.as_ref(), repos)?;
             conn.execute(
                 "UPDATE collab_attempts SET input_manifest_json = ?2 WHERE id = ?1",
                 params![attempt_id, package.get("inputManifest").cloned().unwrap_or(Value::Null).to_string()],
@@ -527,7 +535,8 @@ pub fn claim_next(
                     task,
                     requirement_id: req.id.clone(),
                     requirement_title: req.title.clone(),
-                    repository: Some(repo),
+                    repository: repo,
+                    working_directory: cwd,
                     session_name,
                     prompt,
                     spawn,
@@ -1092,7 +1101,7 @@ pub(crate) fn finish_locked(
         result = if state == "failed" { "failed" } else { "succeeded" };
     } else if outcome == "completed" && reported_status.as_deref() == Some("blocked") {
         result = "blocked";
-        if task.spec["groupId"].is_string() {
+        if task.spec["groupId"].is_string() || task.spec["globalAgent"] == true {
             next_state = "failed";
             failure_reason = Some(format!("等待补充或人工重试：{}", att.reported.as_ref().and_then(|r|r["summary"].as_str()).unwrap_or("智能体需要外部条件")));
         } else { next_state = "ready"; }
@@ -1116,7 +1125,7 @@ pub(crate) fn finish_locked(
 
     let mut failure_count = task.failure_count;
     if next_state == "failed" {
-        failure_count = if result == "blocked" && task.spec["groupId"].is_string() {task.attempt_budget} else {failure_count + 1};
+        failure_count = if result == "blocked" && (task.spec["groupId"].is_string() || task.spec["globalAgent"] == true) {task.attempt_budget} else {failure_count + 1};
         if failure_count < task.attempt_budget {
             next_state = "ready";
             next_action = "retry".into();

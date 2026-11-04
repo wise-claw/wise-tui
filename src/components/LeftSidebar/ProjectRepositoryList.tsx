@@ -1,9 +1,11 @@
+import { GlobalAgentsList } from "./GlobalAgentsList";
+import "../Collaboration/agents/GlobalAgentWorkspace.css";
 import { RepositoryGroupList, useRepositoryGroups } from "./RepositoryGroupList";
-import { closeRepositoryGroup } from "../../stores/collabGroupNavigationStore";
+import { closeRepositoryGroup, openGlobalAgent } from "../../stores/collabGroupNavigationStore";
 import { useWorkspaceRepositoryNumbers } from "../../hooks/useWorkspaceRepositoryNumbers";
 import type { MutableRefObject, ReactNode } from "react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { App as AntdApp, Typography } from "antd";
+import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { App as AntdApp, Dropdown, Typography } from "antd";
 import { DeferredHoverTooltip } from "../shared/DeferredHoverTooltip";
 import { LEFT_SIDEBAR_SCROLLING_CLASS } from "../../constants/leftSidebarScrollPerformance";
 import { useScrollEndClass } from "../../hooks/useScrollEndClass";
@@ -41,6 +43,9 @@ import { RepositoryWorkspaceSessionTree } from "./RepositoryWorkspaceSessionTree
 import { WorkspaceRepositoryVisibilityPopover } from "./WorkspaceRepositoryVisibilityPopover";
 import { projectRepositoryListPropsEqual } from "./projectRepositoryListPropsEqual";
 
+
+const CreateGlobalAgent = lazy(() => import("../Collaboration/agents/CollabAgentCreateModal").then(m => ({ default: m.CollabAgentCreateModal })));
+const GlobalAgentEditor = lazy(() => import("../Collaboration/agents/CollabAgentEditorDrawer").then(m => ({ default: m.CollabAgentEditorDrawer })));
 
 const EMPTY_JOINABLE_PROJECTS: Workspace[] = [];
 
@@ -262,6 +267,10 @@ function ProjectRepositoryListInner({
     [onSetWorkspaceRepositoryHidden],
   );
 
+  const [creatingGlobalAgent, setCreatingGlobalAgent] = useState(false);
+  const [newGlobalAgentId, setNewGlobalAgentId] = useState<string | null>(null);
+  const [globalAgentListVersion, setGlobalAgentListVersion] = useState(0);
+
   const onWorkspaceListPointerEnter = useCallback(() => {
     setWorkspacePointerActive(true);
   }, []);
@@ -277,6 +286,10 @@ function ProjectRepositoryListInner({
 
   return (
     <>
+      <Suspense fallback={null}>
+        {creatingGlobalAgent && <CreateGlobalAgent open onClose={() => setCreatingGlobalAgent(false)} onCreated={id => { setCreatingGlobalAgent(false); setNewGlobalAgentId(id); setGlobalAgentListVersion(v => v + 1); openGlobalAgent(id); }} />}
+        {newGlobalAgentId && <GlobalAgentEditor open agentId={newGlobalAgentId} onClose={() => { setNewGlobalAgentId(null); setGlobalAgentListVersion(v => v + 1); }} />}
+      </Suspense>
       <div
         className="app-repository-header"
         onClick={setSectionCollapsed ? () => setSectionCollapsed(!sectionCollapsed) : undefined}
@@ -290,18 +303,17 @@ function ProjectRepositoryListInner({
           className="app-repository-header-actions"
           onClick={(e) => { e.stopPropagation(); }}
         >
-          {onAddFloatingRepositoryClick ? (
-            <DeferredHoverTooltip title="添加仓库">
-              <button
-                title="添加仓库"
-                className="app-repository-header-btn"
-                aria-label="添加仓库"
-                onClick={onAddFloatingRepositoryClick}
-              >
-                <PlusIcon />
-              </button>
-            </DeferredHoverTooltip>
-          ) : null}
+          <Dropdown trigger={["click"]} menu={{ items: [
+            ...(onAddFloatingRepositoryClick ? [{ key: "repository", label: "添加仓库" }] : []),
+            { key: "global-agent", label: "创建全局智能体" },
+          ], onClick: ({ key }) => {
+            if (key === "repository") onAddFloatingRepositoryClick?.();
+            if (key === "global-agent") setCreatingGlobalAgent(true);
+          } }}>
+            <button type="button" title="添加" className="app-repository-header-btn" aria-label="添加">
+              <PlusIcon />
+            </button>
+          </Dropdown>
           <LeftSidebarQuickActionsPopover
             projectId={activeProjectId}
             repositoryId={activeRepositoryId}
@@ -350,6 +362,7 @@ function ProjectRepositoryListInner({
         onMouseEnter={onWorkspaceListPointerEnter}
         onMouseLeave={onWorkspaceListPointerLeave}
       >
+        <GlobalAgentsList key={globalAgentListVersion} />
         {visibleRepositories.map((repository, index) => {
           const expanded =
             expandedRepositoryIds == null

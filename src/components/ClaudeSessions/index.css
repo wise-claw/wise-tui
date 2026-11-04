@@ -4105,7 +4105,7 @@
      可能把百分比算成循环依赖 → 可用宽度塌成中文 min-content（一字一行）。 */
   contain: paint;
   overflow-y: auto;
-  padding: 0 16px 16px;
+  padding: 0 clamp(20px, 2vw, 36px) 16px;
   margin-top: 12px;
   /* 滚动容器用块级流式布局：避免 column flex 把视口剩余高度算进 scrollHeight，贴底时顶栏被顶出、底部留白 */
   display: block;

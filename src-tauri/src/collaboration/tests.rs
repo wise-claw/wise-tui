@@ -1619,32 +1619,31 @@ fn agent_configs_are_isolated_and_repository_scoped() {
     assert!(on_api.repo_rules.is_empty());
 }
 
-// AC-33 / AC-27：草稿不影响运行；发布显式生效；回退保留历史；必需能力失效阻塞，可选能力降级；权限撤销即时生效。
+// 保存立即生效；运行中的任务保留快照；兼容回退与能力撤销。
 #[test]
 fn agent_lifecycle_drafts_rollback_and_required_capabilities() {
     let env = setup();
     let d = dispatch(&env, "lc-1", "execute", "需求");
     let rid = d.requirement_id.unwrap();
     let p = agents::get_agent(&env.conn, &env.owner).unwrap();
+    let original_revision = p.active_revision;
     let mut draft = p.draft.clone();
     draft.agents_md = "草稿规则".into();
-    agents::update_agent(&env.conn, agents::UpdateAgentInput { agent_id: env.owner.clone(), expected_row_version: p.row_version, draft: Some(draft), ..Default::default() }).unwrap();
+    let updated = agents::update_agent(&env.conn, agents::UpdateAgentInput { agent_id: env.owner.clone(), expected_row_version: p.row_version, draft: Some(draft), ..Default::default() }).unwrap();
+    assert!(updated.active_revision > original_revision);
     let planner = claim(&env);
     assert!(planner.spawn.append_system_prompt.contains("商城主责 的工作规则") && !planner.spawn.append_system_prompt.contains("草稿规则"), "drafts never affect runs");
     finish(&env, &planner, "stopped");
-    let p = agents::get_agent(&env.conn, &env.owner).unwrap();
-    let r2 = agents::publish_agent(&env.conn, &env.owner, p.row_version, "v2").unwrap();
-    assert_eq!(r2.revision, 2);
     let again = claim(&env);
     assert_eq!(again.requirement_id, rid);
     assert!(again.spawn.append_system_prompt.contains("商城主责 的工作规则"), "an in-flight requirement keeps its locked revision");
     finish(&env, &again, "stopped");
     let new_req = dispatch(&env, "lc-2", "execute", "新需求");
-    assert_eq!(model::load_requirement(&env.conn, new_req.requirement_id.as_deref().unwrap()).unwrap().profile_revision, Some(2), "new work uses the published revision");
+    assert_eq!(model::load_requirement(&env.conn, new_req.requirement_id.as_deref().unwrap()).unwrap().profile_revision, Some(updated.active_revision), "new work uses the saved configuration");
     let p = agents::get_agent(&env.conn, &env.owner).unwrap();
-    let r3 = agents::rollback_agent(&env.conn, &env.owner, 1, p.row_version).unwrap();
-    assert_eq!((r3.revision, r3.rollback_of), (3, Some(1)));
-    assert_eq!(agents::get_agent(&env.conn, &env.owner).unwrap().revisions.len(), 3, "history is never rewritten");
+    let r3 = agents::rollback_agent(&env.conn, &env.owner, original_revision, p.row_version).unwrap();
+    assert_eq!((r3.revision, r3.rollback_of), (updated.active_revision + 1, Some(original_revision)));
+    assert_eq!(agents::get_agent(&env.conn, &env.owner).unwrap().revisions.len() as i64, r3.revision, "history is never rewritten");
 
     let missing = std::env::temp_dir().join("wise-collab-missing-skill").join("SKILL.md").to_string_lossy().into_owned();
     let optional = republish(&env, &env.owner, |c| {
@@ -2198,4 +2197,128 @@ fn group_execution_session_history_remains_available_while_next_task_is_pending(
     assert_eq!(next["members"][0]["taskState"], "ready");
     assert_eq!(next["members"][0]["sessionId"], session);
     assert!(next["members"][0]["executionSessionIds"].as_array().unwrap().iter().any(|id| id == &json!(session)));
+}
+
+fn global_env() -> (Connection, RepoDirectory, CapabilityMatrix, String) {
+    let conn = crate::wise_db::open_migrated_test_connection();
+    let mut cfg = AgentConfig::default();
+    cfg.scope = "global".into();
+    cfg.run_policy.isolation = "best_effort".into();
+    let id = enabled_agent_with(&conn, "全局研究员", &[], cfg);
+    let matrix = runtime::load_matrix(&conn).unwrap();
+    (conn, RepoDirectory::new(), matrix, id)
+}
+fn dispatch_global(c: &Connection, repos: &RepoDirectory, matrix: &CapabilityMatrix, id: &str, key: &str) -> requirements::DispatchResult {
+    requirements::dispatch_to_agent(c, &DispatchIntentInput {
+        request_id:key.into(), agent_id:id.into(),mode:"execute".into(),body:"生成资料报告并记录产物".into(),..Default::default()
+    },repos,matrix).unwrap()
+}
+#[test]
+fn global_agent_runs_and_settles_without_a_repository_or_project() {
+    let (c,repos,matrix,id)=global_env();
+    let (report,passed)=runtime::check_agent(&c,&id,&repos,None,&matrix).unwrap();
+    assert!(passed,"{report}");
+    let out=dispatch_global(&c,&repos,&matrix,&id,"global-once");
+    let replay=dispatch_global(&c,&repos,&matrix,&id,"global-once");
+    assert!(replay.replayed);
+    assert_eq!(out.requirement_id,replay.requirement_id);
+    let req=model::load_requirement(&c,out.requirement_id.as_deref().unwrap()).unwrap();
+    assert!(req.owner_project_id.is_none());
+    let claim=scheduler::claim_next(&c,&ClaimInput::default(),&repos,&matrix).unwrap().claimed.unwrap();
+    assert!(claim.repository.is_none());
+    assert!(claim.task.repository_id.is_none());
+    assert!(std::path::Path::new(&claim.working_directory).is_dir());
+    assert!(claim.prompt.contains("全局智能体任务"));
+    assert!(claim.prompt.contains("\"scope\":\"agent\""));
+    assert!(!claim.prompt.contains("发布计划："));
+    scheduler::record_result(&c,&claim.attempt.id,claim.attempt.fencing_token,&json!({"status":"succeeded","summary":"已生成 report.md"})).unwrap();
+    scheduler::finish_attempt(&c,&FinishInput {attempt_id:claim.attempt.id,fencing_token:claim.attempt.fencing_token,outcome:"completed".into(),..Default::default()}).unwrap();
+    assert_eq!(model::load_task(&c,&claim.task.id).unwrap().state,"succeeded");
+    assert_eq!(model::load_requirement(&c,&req.id).unwrap().stage,"verifying");
+}
+#[test]
+fn global_workspace_lock_serializes_same_agent_and_isolates_other_agents() {
+    let (c,repos,matrix,id)=global_env();
+    dispatch_global(&c,&repos,&matrix,&id,"global-a");
+    dispatch_global(&c,&repos,&matrix,&id,"global-b");
+    let one=scheduler::claim_next(&c,&ClaimInput::default(),&repos,&matrix).unwrap().claimed.unwrap();
+    let two=scheduler::claim_next(&c,&ClaimInput::default(),&repos,&matrix).unwrap();
+    assert!(two.claimed.is_none());
+    assert!(!two.skipped.is_empty());
+    assert_ne!(runtime::global_workspace("other-agent").unwrap(),one.working_directory);
+}
+fn global_rule(id:&str,kind:&str) -> super::automations::Automation {
+    super::automations::Automation {id:String::new(),name:"自动报告".into(),agent_id:id.into(),prompt:"整理报告".into(),trigger_kind:kind.into(),interval_minutes:1,event_name:"report.ready".into(),enabled:true,next_run_at:0,revision:0,last_run:None}
+}
+#[test]
+fn global_automation_schedule_is_durable_coalesced_and_obeys_pause() {
+    let (c,repos,_matrix,id)=global_env();
+    let rule=super::automations::save(&c,&global_rule(&id,"interval")).unwrap();
+    c.execute("UPDATE agent_automations SET next_run_at=1 WHERE id=?1",params![rule.id]).unwrap();
+    c.execute("INSERT INTO app_settings(key,value) VALUES('wise.automation.pause.v1','{\"global\":true}')",[]).unwrap();
+    assert_eq!(super::automations::tick(&c,&repos).unwrap(),0);
+    c.execute("DELETE FROM app_settings",[]).unwrap();
+    assert_eq!(super::automations::tick(&c,&repos).unwrap(),1);
+    assert_eq!(super::automations::tick(&c,&repos).unwrap(),0);
+    let updated=super::automations::list(&c).unwrap().pop().unwrap();
+    assert!(updated.next_run_at>super::util::now_ms());
+    assert!(updated.last_run.unwrap()["requirementId"].is_string());
+    let first=super::automations::run_now(&c,&rule.id,"run-once",&repos).unwrap();
+    assert_eq!(first,super::automations::run_now(&c,&rule.id,"run-once",&repos).unwrap());
+}
+#[test]
+fn global_automation_events_are_deduplicated_and_do_not_feed_back() {
+    let (c,repos,_matrix,id)=global_env();
+    let rule=super::automations::save(&c,&global_rule(&id,"event")).unwrap();
+    let payload=json!({"url":"https://example.com"});
+    super::automations::enqueue_event(&c,"event-1","report.ready",&payload,None).unwrap();
+    super::automations::enqueue_event(&c,"event-1","report.ready",&payload,None).unwrap();
+    super::automations::enqueue_event(&c,"other","unrelated",&payload,None).unwrap();
+    assert_eq!(super::automations::tick(&c,&repos).unwrap(),1);
+    assert_eq!(super::automations::tick(&c,&repos).unwrap(),0);
+    assert!(super::automations::enqueue_event(&c,"event-1","report.ready",&json!({}),None).is_err());
+    let latest=super::automations::list(&c).unwrap().pop().unwrap();
+    let req=latest.last_run.unwrap()["requirementId"].as_str().unwrap().to_string();
+    super::events::append_event(&c,&req,"report.ready",payload,None,None).unwrap();
+    assert_eq!(super::automations::tick(&c,&repos).unwrap(),0);
+    super::automations::delete(&c,&rule.id).unwrap();
+    assert!(model::load_requirement(&c,&req).is_ok());
+}
+#[test]
+fn global_automation_records_dispatch_failure_without_partial_tasks() {
+    let (c,repos,_matrix,id)=global_env();
+    let rule=super::automations::save(&c,&global_rule(&id,"interval")).unwrap();
+    let profile=agents::get_agent(&c,&id).unwrap();
+    agents::set_agent_status(&c,&id,"disable",profile.row_version).unwrap();
+    assert!(super::automations::run_now(&c,&rule.id,"disabled",&repos).unwrap().is_none());
+    let rule=super::automations::list(&c).unwrap().pop().unwrap();
+    assert!(rule.last_run.unwrap()["error"].is_string());
+    let tasks:i64=c.query_row("SELECT COUNT(*) FROM collab_tasks",[],|r|r.get(0)).unwrap();
+    assert_eq!(tasks,0);
+}
+
+#[test]
+fn global_revision_requeues_the_same_task_without_creating_a_repository_plan() {
+    let (c,repos,matrix,id)=global_env();
+    let req=dispatch_global(&c,&repos,&matrix,&id,"global-revise").requirement_id.unwrap();
+    let task=model::list_tasks(&c,&req,true).unwrap().pop().unwrap();
+    c.execute("UPDATE collab_tasks SET state='succeeded' WHERE id=?1",params![task.id]).unwrap();
+    requirements::dispatch_to_agent(&c,&DispatchIntentInput {
+        request_id:"global-revise-more".into(), agent_id:id,mode:"execute".into(),body:"再增加英文摘要".into(),requirement_id:Some(req.clone()),..Default::default()
+    },&repos,&matrix).unwrap();
+    let tasks=model::list_tasks(&c,&req,true).unwrap();
+    assert_eq!(tasks.len(),1);
+    assert_eq!(tasks[0].state,"ready");
+    assert!(tasks[0].spec["goal"].as_str().unwrap().contains("再增加英文摘要"));
+    assert_eq!(tasks[0].spec_revision,task.spec_revision+1);
+    assert!(scheduler::claim_next(&c,&ClaimInput::default(),&repos,&matrix).unwrap().claimed.is_some());
+}
+#[test]
+fn legacy_unbound_agents_do_not_silently_gain_global_execution() {
+    let c=crate::wise_db::open_migrated_test_connection();
+    let id=enabled_agent(&c,"旧仓库身份",&[],vec![]);
+    let repos=RepoDirectory::new();
+    let matrix=runtime::load_matrix(&c).unwrap();
+    let out=requirements::dispatch_to_agent(&c,&DispatchIntentInput { request_id:"legacy-unbound".into(),agent_id:id,mode:"execute".into(),body:"执行".into(),..Default::default() },&repos,&matrix);
+    assert_eq!(out.unwrap_err().code,codes::AMBIGUOUS_TARGET);
 }

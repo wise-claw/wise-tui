@@ -256,6 +256,14 @@ pub fn agent_config_root() -> Option<PathBuf> {
     crate::wise_dir().ok().map(|d| d.join("repository-agents"))
 }
 
+/// Repository-independent, stable workspace. Hash the identity so imported ids cannot escape it.
+pub fn global_workspace(agent_id: &str) -> CResult<String> {
+    let root = agent_config_root().ok_or_else(|| super::error::CollabError::state("无法定位智能体工作目录"))?;
+    let path = root.join("workspaces").join(sha256_hex(agent_id));
+    std::fs::create_dir_all(&path).map_err(|e| super::error::CollabError::state(format!("无法创建智能体工作目录：{e}")))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 pub fn revision_dir(agent_id: &str, revision: i64) -> Option<PathBuf> {
     agent_config_root().map(|root| root.join(agent_id).join(format!("r{revision}")))
 }
@@ -379,6 +387,10 @@ pub fn resolve(conn: &Connection, input: &ResolveInput<'_>, matrix: &CapabilityM
         }
         None => None,
     };
+    if input.repository_id.is_none() && input.require_enabled
+        && (config.scope != "global" || active_config.as_ref().is_some_and(|c| c.scope != "global")) {
+        blocked.push("该智能体未发布全局工作范围".into());
+    }
     let ov = binding.as_ref().map(|b| b.override_cfg.clone()).unwrap_or_default();
 
     // Knowledge: base refs + repository-specific refs (repository pin wins).
@@ -650,6 +662,9 @@ pub fn spawn_config(conn: &Connection, manifest: &EffectiveConfigManifest, read_
         prompt.push_str(override_md.trim());
         prompt.push_str("\n\n");
     }
+    if config.scope == "global" && manifest.repository_id.is_none() {
+        prompt.push_str("## 全局执行约定\n\n在独立工作目录完成任务，无需仓库或协作计划。未声明交付包时，通过 wise-collab result 提交结构化结果，在 summary 中写明产物路径和验证结果。\n\n");
+    }
     if manifest.group_id.is_some() {
         prompt.push_str("## 群组任务的交付约定\n\n本轮由共享工作范围中的群消息唤醒。若任务未声明交付包（outputs 为空），通过 wise-collab result 提交本轮结果即可，在 summary 中写明实际产物路径、变更和验证结果。模板中“任务结束前必须发布交付包”的约定仅适用于声明了输出的需求任务；不要在群消息任务中发布计划或空交付包。需要其他成员继续时先发群消息交接，再结束本轮。\n\n");
     }
@@ -731,7 +746,20 @@ pub fn check_agent(
     for scope in super::groups::scopes_for_agent(conn,agent_id)? {
         scopes.push((serde_json::from_value(scope["binding"].clone())?,scope["groupId"].as_str().map(str::to_string)));
     }
-    if scopes.is_empty() {
+    let global = profile.active_revision > 0 && agents::get_revision(conn, agent_id, profile.active_revision)?.config.scope == "global";
+    if global {
+        match global_workspace(agent_id) {
+            Ok(path) => add("ok", "全局工作目录".into(), path),
+            Err(e) => { add("blocking", "全局工作目录".into(), e.message); blocking += 1; }
+        }
+        let manifest = resolve(conn, &ResolveInput {
+            group_id: None, agent_id, revision: None, project_id: None, repository_id: None,
+            repository_path: None, known_mcp_server_ids, require_enabled: false,
+        }, matrix)?;
+        for reason in manifest.block_reasons { add("blocking", "全局能力".into(), reason); blocking += 1; }
+        for reason in manifest.degradations { add("warning", "全局能力".into(), reason); }
+    }
+    if scopes.is_empty() && !global {
         add("blocking", "工作范围".into(), "请绑定仓库或加入一个群组工作范围".into());
         blocking += 1;
     }

@@ -77,6 +77,18 @@ fn create_planner_task(
     Ok(id)
 }
 
+fn create_global_task(conn: &Connection, req: &RequirementRow, agent_id: &str, revision: i64) -> CResult<()> {
+    let id = new_id("task");
+    let now = now_ms();
+    let spec = json!({"globalAgent": true, "goal": req.body, "outputs": [], "verification": {"commands": []}});
+    conn.execute("INSERT INTO collab_tasks(id,requirement_id,plan_revision,task_key,title,kind,state,spec_json,spec_hash,executor_agent_id,profile_revision,attempt_budget,queued_at,created_at,updated_at)
+        VALUES(?1,?2,1,'RUN',?3,'implement','ready',?4,?5,?6,?7,?8,?9,?9,?9)",
+        params![id,req.id,req.title,spec.to_string(),hash_json(&spec),agent_id,revision,req.execution_attempt_budget,now])?;
+    conn.execute("UPDATE collab_requirements SET stage='executing', active_plan_revision=1 WHERE id=?1", params![req.id])?;
+    append_event(conn, &req.id, "task.created", json!({"taskId": id, "agentId": agent_id, "scope": "global"}), Some(&id), None)?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DispatchIntentInput {
@@ -152,7 +164,11 @@ pub fn dispatch_to_agent(
         let agent_id = input.agent_id.trim();
         let (profile, config) = active_config(conn, agent_id)?;
         let bindings = agents::list_bindings(conn, agent_id, false)?;
-        if bindings.is_empty() {
+        let global = config.scope == "global";
+        if global && mode == "plan" {
+            return Err(CollabError::invalid("全局智能体支持直接执行或讨论；仓库规划请使用仓库智能体"));
+        }
+        if bindings.is_empty() && !global {
             return Err(CollabError::new(codes::AMBIGUOUS_TARGET, format!("智能体「{}」尚未绑定任何仓库", profile.name))
                 .suggest("bind_repository"));
         }
@@ -163,7 +179,7 @@ pub fn dispatch_to_agent(
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .or_else(|| profile.default_owner_project_id.clone());
-        let binding = primary_binding(conn, agent_id, project_context.as_deref())?.expect("bindings not empty");
+        let binding = if global { None } else { primary_binding(conn, agent_id, project_context.as_deref())? };
         let now = now_ms();
 
         let mut result = DispatchResult {
@@ -176,15 +192,16 @@ pub fn dispatch_to_agent(
             if profile.active_revision == 0 {
                 return Err(CollabError::new(codes::AGENT_DISABLED, "智能体尚未发布配置，无法以其身份讨论"));
             }
-            let repo = repos.get(&binding.repository_id);
+            let repo = binding.as_ref().and_then(|b| repos.get(&b.repository_id));
+            let global_path = if global { Some(runtime::global_workspace(agent_id)?) } else { None };
             let manifest = runtime::resolve(
                 conn,
                 &ResolveInput {
                     group_id: None,
                     agent_id,
                     revision: None,
-                    project_id: Some(&binding.project_id),
-                    repository_id: Some(binding.repository_id),
+                    project_id: binding.as_ref().map(|b| b.project_id.as_str()),
+                    repository_id: binding.as_ref().map(|b| b.repository_id),
                     repository_path: repo.map(|r| r.path.as_str()),
                     known_mcp_server_ids: None,
                     require_enabled: false,
@@ -193,15 +210,15 @@ pub fn dispatch_to_agent(
             )?;
             let spawn = runtime::spawn_config(conn, &manifest, true, Vec::new())?;
             let prompt = format!(
-                "【讨论模式】你是仓库智能体「{}」。本轮只讨论与分析：不要修改文件、不要创建需求或启动执行。\n\n{}",
+                "【讨论模式】你是智能体「{}」。本轮只讨论与分析：不要修改文件、不要创建需求或启动执行。\n\n{}",
                 profile.name, body
             );
             result.state = "discussing".into();
             result.message = format!("已与「{}」开启讨论（只读，不创建需求）", profile.name);
             result.discussion = Some(json!({
-                "repositoryId": binding.repository_id,
-                "repositoryPath": repo.map(|r| r.path.clone()),
-                "projectId": binding.project_id,
+                "repositoryId": binding.as_ref().map(|b| b.repository_id),
+                "repositoryPath": repo.map(|r| r.path.clone()).or(global_path),
+                "projectId": binding.as_ref().map(|b| b.project_id.clone()),
                 "prompt": prompt,
                 "spawn": spawn,
                 "manifest": manifest,
@@ -228,7 +245,7 @@ pub fn dispatch_to_agent(
                 .map(str::to_string)
                 .unwrap_or_else(|| derive_title(body));
             let rp = &config.run_policy;
-            let owner_project = project_context.clone().or(Some(binding.project_id.clone()));
+            let owner_project = if global { None } else { project_context.clone().or(binding.as_ref().map(|b| b.project_id.clone())) };
             conn.execute(
                 "INSERT INTO collab_requirements (
                     id, title, body, image_paths_json, owner_project_id, owner_agent_id, profile_revision, stage,
@@ -273,10 +290,16 @@ pub fn dispatch_to_agent(
                 None,
                 Some(request_id),
             )?;
-            create_planner_task(conn, &req, agent_id, &binding, profile.active_revision, "plan")?;
+            if global {
+                create_global_task(conn, &req, agent_id, profile.active_revision)?;
+            } else if let Some(binding) = binding.as_ref() {
+                create_planner_task(conn, &req, agent_id, binding, profile.active_revision, "plan")?;
+            }
             result.requirement_id = Some(id);
-            result.state = "planning".into();
-            result.message = if mode == "plan" {
+            result.state = if global { "queued" } else { "planning" }.into();
+            result.message = if global {
+                format!("「{}」将在全局工作目录中执行", profile.name)
+            } else if mode == "plan" {
                 format!("「{}」将先产出计划，采用前需要你确认", profile.name)
             } else {
                 format!("「{}」将自主规划并按仓库派发执行", profile.name)
@@ -566,6 +589,17 @@ fn apply_revision(conn: &Connection, req: &RequirementRow, revision: i64, text: 
         params![req.id, revision],
     )?;
     super::acceptance::mark_stale(conn, &req.id)?;
+    if let Some(task) = model::list_tasks(conn, &req.id, true)?.into_iter().find(|t| t.spec["globalAgent"] == true) {
+        super::scheduler::request_stop_for_task(conn, &task.id, "requirement_revised")?;
+        let mut spec = task.spec.clone();
+        spec["goal"] = json!(body);
+        conn.execute("UPDATE collab_tasks SET spec_json=?2,spec_hash=?3,spec_revision=spec_revision+1,
+            state=CASE WHEN state='running' THEN state ELSE 'ready' END,next_action='resume',failure_count=0,
+            result_json=NULL,revision=revision+1,queued_at=?4,updated_at=?4 WHERE id=?1",
+            params![task.id,spec.to_string(),hash_json(&spec),now])?;
+        conn.execute("UPDATE collab_requirements SET stage='executing' WHERE id=?1", params![req.id])?;
+        return Ok(());
+    }
     // The coordinator re-plans by impact; the running planner attempt (if any) stops at a checkpoint.
     let planner: Option<String> = conn
         .query_row(

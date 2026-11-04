@@ -84,6 +84,7 @@ export interface CollabRunPolicy {
 }
 
 export interface CollabAgentConfig {
+  scope?: "global" | "repository";
   soulMd: string;
   agentsMd: string;
   knowledgeRefs: CollabKnowledgeRef[];
@@ -162,6 +163,7 @@ export interface CollabAgentProfile {
 
 /** `collab_list_agents` 行：摘要 + 绑定。 */
 export interface CollabAgentSummary {
+  scope?: "global" | "repository";
   id: string;
   name: string;
   status: CollabAgentStatus;
@@ -719,6 +721,7 @@ export interface CollabSessionRequirement {
 // ── 执行桥 ──
 
 export interface CollabClaimedTask {
+  workingDirectory?: string;
   attempt: CollabAttempt;
   task: CollabTask;
   requirementId: string;

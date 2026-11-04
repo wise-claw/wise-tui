@@ -1,6 +1,7 @@
+import { openGlobalAgent } from "../../../stores/collabGroupNavigationStore";
 import { executionEngineDisplayName } from "../../../constants/sessionExecutionEngine";
 import { useCallback, useEffect, useState } from "react";
-import { Button, Tag, Tooltip } from "antd";
+import { Button, Tag } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import { agentStatusLabel, DISPATCH_MODE_LABELS, listCollabAgents, onCollabChanged } from "../../../services/collaboration";
 import type { CollabAgentSummary } from "../../../types/collaboration";
@@ -44,7 +45,7 @@ export function CollabAgentsHubSection({ presentation = "hub" }: { presentation?
     <>
     <section className="cockpit-hub__recents collab-hub-agents" aria-label="智能体模板">
       <div className="collab-hub-agents__head">
-        <h2 className="cockpit-hub__section-title">{presentation === "sidebar" ? "智能体模板" : "仓库智能体"}</h2>
+        <h2 className="cockpit-hub__section-title">{presentation === "sidebar" ? "智能体" : "智能体"}</h2>
         <span>
           <Button size="small" type="link" onClick={() => setShowArchived((v) => !v)}>
             {showArchived ? "隐藏已归档" : "显示已归档"}
@@ -56,7 +57,7 @@ export function CollabAgentsHubSection({ presentation = "hub" }: { presentation?
       </div>
       {agents.length === 0 ? (
         <p className="collab-hub-agents__empty">
-          {presentation === "sidebar" ? "创建智能体、配置能力并发布，再为它选择共同工作范围即可保活。" : "仓库智能体是可以反复接收需求的持久身份：绑定一个或多个仓库，在输入框 @它 即可讨论、规划或执行需求。"}
+          {presentation === "sidebar" ? "创建智能体并配置共同工作范围。" : "全局智能体无需仓库，可从工作区直接执行或由事件、定时任务唤醒；仓库智能体继续按绑定范围协作。"}
         </p>
       ) : (
         <ul className="cockpit-hub__recent-list">
@@ -64,26 +65,20 @@ export function CollabAgentsHubSection({ presentation = "hub" }: { presentation?
             const status = agentStatusLabel(a.status);
             return (
               <li key={a.id}>
-                <button type="button" className="cockpit-hub__recent-item" onClick={() => setEditingId(a.id)}>
+                <button type="button" className="cockpit-hub__recent-item" onClick={() => a.scope === "global" ? openGlobalAgent(a.id) : setEditingId(a.id)}>
                   <span className="cockpit-hub__recent-title">
                     <span className="collab-hub-agents__dot" style={{ background: a.avatarColor ?? "var(--ant-color-primary, #1677ff)" }} />
                     {a.name}
                     <Tag color={status.tone} style={{ marginInlineStart: 8 }}>
                       {status.label}
                     </Tag>
-                    {a.hasUnpublishedChanges ? (
-                      <Tooltip title="草稿有未发布的修改，新需求仍使用生效版本">
-                        <Tag color="warning">未发布</Tag>
-                      </Tooltip>
-                    ) : null}
                   </span>
                   <span className="cockpit-hub__recent-meta">
-                    {a.bindings.filter((b) => b.status === "active").length} 个仓库
+                    {a.scope === "global" ? "全局 · 独立工作目录" : `${a.bindings.filter((b) => b.status === "active").length} 个仓库`}
                     {" · "}
                     {executionEngineDisplayName(a.engineId)}
                     {" · 默认"}
                     {DISPATCH_MODE_LABELS[a.defaultMode]?.label ?? a.defaultMode}
-                    {a.activeRevision ? ` · v${a.activeRevision}` : " · 未发布"}
                     {a.description ? ` · ${a.description}` : ""}
                   </span>
                 </button>

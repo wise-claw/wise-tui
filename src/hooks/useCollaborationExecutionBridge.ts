@@ -168,9 +168,9 @@ export function useCollaborationExecutionBridge({
           message,
         }).catch(() => undefined);
       };
-      const repoPath = claimed.repository?.path?.trim();
+      const repoPath = claimed.workingDirectory?.trim() || claimed.repository?.path?.trim();
       if (!repoPath) {
-        await failBeforeSession("任务没有可执行的仓库路径");
+        await failBeforeSession("任务没有可执行的工作目录");
         return;
       }
       let extras;

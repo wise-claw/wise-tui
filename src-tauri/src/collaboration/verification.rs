@@ -141,17 +141,9 @@ pub fn prepare_run(
                 .suggest("revise_plan")
         })?,
     };
-    let repo = task
-        .repository_id
-        .and_then(|id| repos.get(&id))
-        .ok_or_else(|| CollabError::new(codes::AMBIGUOUS_TARGET, "任务目标仓库不可用"))?;
-    let cwd = task
-        .workspace_binding
-        .get("path")
-        .and_then(Value::as_str)
-        .filter(|p| !p.trim().is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| repo.path.clone());
+    let cwd = if let Some(path) = task.workspace_binding.get("path").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) {
+        path.to_string()
+    } else { super::scheduler::execution_directory(&task, repos)? };
     let timeout_ms = task
         .spec
         .get("verification")

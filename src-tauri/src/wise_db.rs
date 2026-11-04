@@ -69,6 +69,8 @@ const MIGRATION_052: &str = include_str!("../migrations/052_workspace_quick_acti
 const MIGRATION_053: &str = include_str!("../migrations/053_assistant_custom_script_file.sql");
 const MIGRATION_054: &str = include_str!("../migrations/054_collaboration.sql");
 const MIGRATION_055: &str = include_str!("../migrations/055_agent_groups.sql");
+const MIGRATION_058: &str = include_str!("../migrations/058_agent_immediate_use.sql");
+const MIGRATION_057: &str = include_str!("../migrations/057_global_agent_automation.sql");
 const MIGRATION_056: &str = include_str!("../migrations/056_agent_groups_runtime.sql");
 const PLATFORM_SPLIT_PROMPT_SEED_JSON: &str =
     include_str!("../migrations/005_platform_split_prompt_seed.json");
@@ -310,6 +312,8 @@ const MIGRATIONS: &[Migration] = &[
         name: "056_agent_groups_runtime",
         action: MigrationAction::Sql(MIGRATION_056),
     },
+    Migration { name: "057_global_agent_automation", action: MigrationAction::Sql(MIGRATION_057) },
+    Migration { name: "058_agent_immediate_use", action: MigrationAction::Sql(MIGRATION_058) },
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -2017,6 +2021,8 @@ mod tests {
                 "054_collaboration",
                 "055_agent_groups",
                 "056_agent_groups_runtime",
+                "057_global_agent_automation",
+                "058_agent_immediate_use",
             ]
         );
     }

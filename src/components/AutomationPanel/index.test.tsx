@@ -91,6 +91,14 @@ describe("AutomationPanel", () => {
     expect(html).toContain("暂停领取");
   });
 
+  test("global agent automation remains available without repositories", () => {
+    const html = renderToStaticMarkup(<AutomationPanel repositories={[]} activeRepositoryId={null} />);
+    expect(html).toContain("智能体自动化");
+    expect(html).toContain("新建智能体任务");
+    expect(html).toContain("创建全局智能体");
+    expect(html).toContain("发送事件");
+  });
+
   test("renders close control when onClose is provided", () => {
     const html = renderToStaticMarkup(
       <AutomationPanel

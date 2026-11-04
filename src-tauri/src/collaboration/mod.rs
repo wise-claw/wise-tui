@@ -6,6 +6,7 @@
 
 pub mod acceptance;
 pub mod agents;
+pub mod automations;
 pub mod artifacts;
 pub mod bridge;
 pub mod changes;

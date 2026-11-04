@@ -284,7 +284,7 @@ export function CollabGroupsHubSection({ presentation = "hub", groupId, memberAg
         {globallyPaused && <Alert type="warning" showIcon title="自动化全局调度暂停中，恢复群组不会解除全局暂停。消息已保留。" />}
         {group.archivedAt && <Alert type="info" title="群组已归档，消息和执行历史保留可查。" />}
         {!group.members.length && <Alert type="warning" title="群中暂无成员，添加成员后即可发送问题。" />}
-        <Typography.Paragraph type="secondary">修改配置会更新该智能体的共享配置；保存草稿并发布后，后续任务使用新版本。</Typography.Paragraph>
+        <Typography.Paragraph type="secondary">修改配置会更新该智能体的共享配置；保存后，后续任务使用更新后的配置。</Typography.Paragraph>
         <div aria-label="群成员">{group.members.map((m) => <div key={m.instanceId} className="collab-group-member">
           <div className="collab-group-member-info"><Button type="link" size="small" onClick={() => editMember(m.agentId)}>{m.name}</Button><Tag>{groupMemberState(group, m)}</Tag>
             {!!m.pendingCount && <Typography.Text type="secondary">{m.pendingCount} 项待办</Typography.Text>}

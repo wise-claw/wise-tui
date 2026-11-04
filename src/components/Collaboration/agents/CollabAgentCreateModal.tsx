@@ -54,9 +54,10 @@ interface FormState {
   repositoryIds: number[];
 }
 
-/** 创建阶段直接配置身份、能力与运行策略，保存为可继续编辑的草稿。 */
+/** 创建阶段直接配置身份、能力与运行策略，创建后即可继续编辑。 */
 function emptyAgentConfig(): CollabAgentConfig {
   return {
+    scope: "global",
     soulMd: "",
     agentsMd: "",
     engineId: "claude",
@@ -110,7 +111,7 @@ export function CollabAgentCreateModal({
 
   useEffect(() => {
     if (!open) return;
-    setConfig(emptyAgentConfig());
+    setConfig({ ...emptyAgentConfig(), scope: presetRepositoryIds?.length || presetProjectId ? "repository" : "global" });
     setTab("identity");
     void listCollabResources(null)
       .then(setResources)
@@ -173,7 +174,7 @@ export function CollabAgentCreateModal({
         assistants.find((a) => a.id === form.assistantId) ?? null;
       let directory = projects;
       const bound: { repositoryId: number; projectId: string }[] = [];
-      for (const repositoryId of form.repositoryIds) {
+      for (const repositoryId of config.scope === "global" ? [] : form.repositoryIds) {
         const repo = repositories.find((r) => r.id === repositoryId);
         if (!repo) continue;
         const ensured = await ensureRepositoryProject(
@@ -189,7 +190,7 @@ export function CollabAgentCreateModal({
         description: form.description.trim(),
         avatarColor: assistant?.avatarColor ?? null,
         assistantId: assistant?.id ?? null,
-        defaultOwnerProjectId: bound[0]?.projectId ?? presetProjectId ?? null,
+        defaultOwnerProjectId: config.scope === "global" ? null : bound[0]?.projectId ?? presetProjectId ?? null,
         config: {
           ...config,
           engineId: canonicalExecutionEngineId(form.engineId),
@@ -215,7 +216,7 @@ export function CollabAgentCreateModal({
       }
       if (failed.length)
         message.warning(`已创建，部分仓库绑定失败：${failed.join("；")}`);
-      else message.success("已创建智能体草稿，检查并发布后即可接收需求");
+      else message.success("智能体已创建，可以接收任务");
       onCreated(profile.id);
     } catch (e) {
       message.error(formatCollabError(e));
@@ -233,10 +234,10 @@ export function CollabAgentCreateModal({
   return (
     <Modal
       open={open}
-      title="新建仓库智能体"
+      title="新建智能体"
       width={1040}
       className="agent-create-modal"
-      okText="创建草稿"
+      okText="创建智能体"
       cancelText="取消"
       confirmLoading={busy}
       onOk={() => void submit()}
@@ -257,7 +258,7 @@ export function CollabAgentCreateModal({
               <Form layout="vertical">
                 {section(
                   "定义它是谁",
-                  "说明职责，选择执行环境，并指定可以参与的仓库。",
+                  "说明职责与执行环境，选择独立运行或参与仓库协作。",
                 )}
                 <div className="agent-create-grid">
                   <Form.Item label="名称" required>
@@ -336,7 +337,12 @@ export function CollabAgentCreateModal({
                     />
                   </Form.Item>
                 </div>
-                <Form.Item
+                <Form.Item label="工作范围" extra="全局智能体使用独立工作目录，可直接通过事件、定时任务或手动执行。">
+                  <Select aria-label="工作范围" value={config.scope ?? "repository"} options={[
+                    { value: "global", label: "全局 · 无需仓库" }, { value: "repository", label: "仓库协作" },
+                  ]} onChange={(scope: "global" | "repository") => patch({ scope })} />
+                </Form.Item>
+                {config.scope !== "global" && <Form.Item
                   label="绑定仓库"
                   extra="一个身份可以参与多个仓库，按仓库拆分并执行任务。"
                 >
@@ -351,7 +357,7 @@ export function CollabAgentCreateModal({
                       setForm({ ...form, repositoryIds })
                     }
                   />
-                </Form.Item>
+                </Form.Item>}
               </Form>
             ),
           },
@@ -610,7 +616,7 @@ export function CollabAgentCreateModal({
       />
       <div className="agent-create-footer">
         <Typography.Text type="secondary">
-          创建后保存为草稿，检查并发布后即可接收需求。
+          创建后即可接收任务。
         </Typography.Text>
       </div>
     </Modal>

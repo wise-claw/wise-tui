@@ -159,7 +159,7 @@ pub fn build_package(
     task: &TaskRow,
     attempt_id: &str,
     manifest: &EffectiveConfigManifest,
-    repo: &RepoInfo,
+    repo: Option<&RepoInfo>,
     repos: &RepoDirectory,
 ) -> CResult<Value> {
     let attempt = model::load_attempt(conn, attempt_id)?;
@@ -251,7 +251,7 @@ pub fn build_package(
             "id": task.id, "key": task.task_key, "title": task.title, "kind": task.kind, "role": task.role,
             "spec": task.spec, "specRevision": task.spec_revision, "nextAction": task.next_action,
             "actionHint": action_hint(&task.next_action), "delegationDepth": task.delegation_depth,
-            "repository": repo_json(repo), "failureCount": task.failure_count, "attemptBudget": task.attempt_budget,
+            "repository": repo.map(repo_json), "failureCount": task.failure_count, "attemptBudget": task.attempt_budget,
             "lastFailure": last_failure,
             "declaredVerification": super::verification::declared_commands(task),
         },
@@ -314,6 +314,9 @@ pub fn build_prompt(pkg: &Value) -> String {
         task["repository"]["name"].as_str().unwrap_or(""),
         task["repository"]["path"].as_str().unwrap_or(""),
     ));
+    if task["spec"]["globalAgent"] == true {
+        out = format!("# 全局智能体任务：{}\n\n在智能体独立工作目录中执行本任务，无需仓库或协作计划。使用已配置的技能、MCP、知识与记忆。产物保存到当前目录，在结果 summary 中说明产物路径及验证结果。\n\n", task["title"].as_str().unwrap_or(""));
+    }
     section(&mut out, &format!("当前动作：{}", task["nextAction"].as_str().unwrap_or("start")), task["actionHint"].as_str().unwrap_or(""));
     section(
         &mut out,
@@ -381,7 +384,10 @@ pub fn build_prompt(pkg: &Value) -> String {
 - `{cli} memory '{{\"content\":\"…\",\"scope\":\"repository\",\"evidence\":[…]}}'`：提交记忆候选（验收后才转为已验证）\n\
 - `{cli} runtime-use '{{\"resourceId\":\"…\"}}'` / `{cli} runtime-release '{{\"resourceId\":\"…\"}}'`：复用 / 释放已登记的本地服务（最后一个使用者释放后才会停止）\n"
     );
-    if matches!(kind, "implement" | "repair" | "env") {
+    if task["spec"]["globalAgent"] == true {
+        tools = tools.replace("\"scope\":\"repository\"", "\"scope\":\"agent\"");
+    }
+    if matches!(kind, "implement" | "repair" | "env") && task["spec"]["globalAgent"] != true {
         tools.push_str(&format!(
             "- `{cli} artifact '{{\"name\":\"<声明的输出>\",\"commitSha\":\"…\",\"contract\":{{\"operations\":[…]}},\"endpoint\":\"…\",\"healthUrl\":\"…\",\"deployedCommit\":\"…\",\"testEvidenceRunIds\":[\"…\"]}}'`：发布交付包（先提交代码、部署并 verify；commit 与部署指纹必须一致）\n\
 - `{cli} runtime-resource '{{\"name\":\"…\",\"stopMethod\":\"…\",\"endpoint\":\"…\",\"port\":0}}'`：登记你启动的本地服务，便于共享与清理\n"

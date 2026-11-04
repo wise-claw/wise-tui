@@ -25,13 +25,11 @@ import {
   findCollabAgentTemplate,
   formatCollabError,
   isCollabTemplateOutdated,
-  getCollabAgent,
   getCollabCapabilityMatrix,
   listCollabAgents,
   listCollabResources,
   probeCollabEngine,
   projectSelectOptions,
-  publishCollabAgent,
   setCollabAgentStatus,
   updateCollabAgent,
 } from "../../../services/collaboration";
@@ -50,7 +48,6 @@ import type {
 import { CollabAgentBindingsPanel } from "./CollabAgentBindingsPanel";
 import { CollabAgentEffectiveConfigPanel } from "./CollabAgentEffectiveConfigPanel";
 import { CollabAgentMemoryPanel } from "./CollabAgentMemoryPanel";
-import { CollabAgentRevisionsPanel } from "./CollabAgentRevisionsPanel";
 import { CollabAgentModelSelect } from "./CollabAgentModelSelect";
 import { CollabAgentSkillsPanel } from "./CollabAgentSkillsPanel";
 import "../collaboration.css";
@@ -85,7 +82,7 @@ const CHECK_LABEL: Record<CheckItem["level"], string> = { ok: "通过", warning:
 
 /**
  * 仓库智能体编辑：概览、绑定仓库、灵魂设定/工作规则、知识/记忆、技能/MCP、运行策略，
- * 以及按仓库查看实际生效配置与版本。保存草稿不影响已发布版本。
+ * 以及按仓库查看实际生效配置。
  */
 export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }: Props) {
   const { message } = AntApp.useApp();
@@ -168,7 +165,7 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
           defaultOwnerProjectId: meta.defaultOwnerProjectId,
           draft,
         }),
-      "草稿已保存",
+      "配置已保存",
     );
     if (ok) setDirty(false);
     return ok;
@@ -196,18 +193,17 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
           <Space size={8} wrap>
             <span>{profile.name}</span>
             {status ? <Tag color={status.tone}>{status.label}</Tag> : null}
-            <Tag>{profile.activeRevision ? `生效 v${profile.activeRevision}` : "未发布"}</Tag>
-            {profile.hasUnpublishedChanges || dirty ? <Tag color="warning">有未发布修改</Tag> : null}
+            {dirty ? <Tag color="warning">有未保存修改</Tag> : null}
           </Space>
         ) : (
-          "仓库智能体"
+          "智能体"
         )
       }
       extra={
         profile ? (
           <Space size={6} wrap>
             <Button size="small" disabled={!dirty} loading={busy === "save"} onClick={() => void saveDraft()}>
-              保存草稿
+              保存配置
             </Button>
             <Button
               size="small"
@@ -229,27 +225,6 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
             >
               检查配置
             </Button>
-            <Popconfirm
-              title="发布新版本"
-              description="发布后只影响后续新需求；运行中的需求继续使用原版本。"
-              onConfirm={() =>
-                void (async () => {
-                  if (dirty && !(await saveDraft())) return;
-                  await run(
-                    "publish",
-                    async () => {
-                      const fresh = await getCollabAgent(profile.id);
-                      await publishCollabAgent(profile.id, fresh.profile.rowVersion);
-                    },
-                    "已发布新版本",
-                  );
-                })()
-              }
-            >
-              <Button size="small" type="primary" loading={busy === "publish"}>
-                发布版本
-              </Button>
-            </Popconfirm>
             {profile.status === "enabled" ? (
               <Popconfirm
                 title="停用后拒绝新派发，执行中的任务在检查点停止"
@@ -279,7 +254,7 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
                 void run("dup", async () => {
                   const copy = await duplicateCollabAgent(profile.id, `${profile.name} 副本`);
                   onDuplicated?.(copy.id);
-                }, "已复制为新草稿")
+                }, "已复制智能体")
               }
             >
               复制
@@ -329,6 +304,11 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
                         setDirty(true);
                       }}
                     />
+                  </Form.Item>
+                  <Form.Item label="工作范围" extra="全局智能体在独立工作目录运行，可由事件和定时任务唤醒。">
+                    <Select aria-label="工作范围" value={draft.scope ?? "repository"} options={[
+                      { value: "global", label: "全局 · 无需仓库" }, { value: "repository", label: "仓库协作" },
+                    ]} onChange={(scope: "global" | "repository") => patchDraft({ scope })} />
                   </Form.Item>
                   <Form.Item label="职责说明">
                     <Input.TextArea
@@ -593,6 +573,7 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
               label: "实际生效配置",
               children: (
                 <CollabAgentEffectiveConfigPanel
+                  global={data?.activeRevision?.config.scope === "global"}
                   agentId={profile.id}
                   bindings={(data?.bindings ?? []).filter((b) => b.status === "active")}
                   groupScopes={data?.groupScopes ?? []}
@@ -600,19 +581,6 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
                   repositories={repositories}
                   knownMcpServerIds={mcpIds}
                   activeRevision={profile.activeRevision}
-                />
-              ),
-            },
-            {
-              key: "revisions",
-              label: `版本（${profile.revisions.length}）`,
-              children: (
-                <CollabAgentRevisionsPanel
-                  profile={profile}
-                  onRolledBack={() => {
-                    setDirty(false);
-                    void reload();
-                  }}
                 />
               ),
             },

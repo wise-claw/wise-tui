@@ -767,12 +767,13 @@ pub(crate) async fn collab_mark_inbox_read(app: AppHandle, message_ids: Vec<Stri
 // ── 后台维护 ──
 
 pub(crate) async fn maintenance_tick(app: AppHandle) -> CResult<()> {
-    let (expired, stale) = db(&app, |c| {
+    let (expired, stale, triggered) = db_repos(&app, |c, repos| {
         let expired = scheduler::expire_leases(c)?;
         let stale = super::artifacts::stale_health_versions(c, super::artifacts::HEALTH_TTL_MS)?;
         scheduler::evaluate_all(c)?;
         super::events::compact_outbox(c)?;
-        Ok((expired, stale))
+        let triggered = super::automations::tick(c, repos)?;
+        Ok((expired, stale, triggered))
     })
     .await?;
     let mut touched: Vec<String> = Vec::new();
@@ -787,7 +788,7 @@ pub(crate) async fn maintenance_tick(app: AppHandle) -> CResult<()> {
         .await?;
         touched.push(rid);
     }
-    if !expired.is_empty() || !touched.is_empty() {
+    if !expired.is_empty() || !touched.is_empty() || triggered > 0 {
         notify(&app, None);
     }
     Ok(())
@@ -851,8 +852,8 @@ pub(crate) async fn collab_materialize_mcp(app: AppHandle, attempt_id: String, f
         let task=model::load_task(c,&att.task_id)?;
         if task.spec["groupId"].is_string() {super::groups::authorize_attempt(c,&task,&att,false)?;}
         let manifest:runtime::EffectiveConfigManifest=serde_json::from_value(att.effective_config_manifest)?;
-        let repo=task.repository_id.and_then(|id|repos.get(&id)).ok_or_else(||CollabError::state("工作范围仓库不存在"))?;
-        super::mcp::materialize(c,&manifest,&repo.path)
+        let cwd = scheduler::execution_directory(&task, repos)?;
+        super::mcp::materialize(c,&manifest,&cwd)
     }).await
 }
 
@@ -875,4 +876,32 @@ pub(crate) async fn collab_attempt_spawn(app: AppHandle, attempt_id: String, fen
         }
         Ok(spawn)
     }).await
+}
+
+// ── 全局智能体自动化 ──
+#[tauri::command]
+pub(crate) async fn collab_list_agent_automations(app: AppHandle) -> CResult<Vec<super::automations::Automation>> {
+    db(&app, super::automations::list).await
+}
+#[tauri::command]
+pub(crate) async fn collab_save_agent_automation(app: AppHandle, input: super::automations::Automation) -> CResult<super::automations::Automation> {
+    mutate(&app,None,move |c,_|super::automations::save(c,&input)).await
+}
+#[tauri::command]
+pub(crate) async fn collab_delete_agent_automation(app: AppHandle, automation_id: String) -> CResult<()> {
+    mutate(&app,None,move |c,_|super::automations::delete(c,&automation_id)).await
+}
+#[tauri::command]
+pub(crate) async fn collab_run_agent_automation(app: AppHandle, automation_id: String, request_id: String) -> CResult<Option<String>> {
+    mutate(&app,None,move |c,repos|super::automations::run_now(c,&automation_id,&request_id,repos)).await
+}
+/// Shared event ingress for Channels and other integrations. Reuse event_id on redelivery.
+#[tauri::command]
+pub(crate) async fn collab_emit_agent_event(app: AppHandle, event_id: String, name: String, payload: Value) -> CResult<()> {
+    mutate(&app,None,move |c,repos|super::util::tx(c,|c| {
+        if event_id.trim().is_empty() { return Err(CollabError::invalid("事件需要唯一 ID")); }
+        super::automations::enqueue_event(c,&format!("external:{event_id}"),&name,&payload,None)?;
+        super::automations::tick(c,repos)?;
+        Ok(())
+    })).await
 }

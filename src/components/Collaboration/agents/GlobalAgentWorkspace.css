@@ -1,0 +1,25 @@
+.app-workspace-main:has(> .global-agent-workspace-layer) > :not(.global-agent-workspace-layer) { visibility: hidden; }
+.global-agent-workspace-layer { position: absolute; inset: 0; z-index: 5; background: var(--ant-color-bg-container, #fff); overflow: auto; }
+.global-agent-workspace__content { max-width: 1000px; margin: 0 auto; padding: 24px; }
+.global-agent-workspace__heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.global-agent-workspace__composer { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; margin: 20px 0 28px; }
+.global-agents-list { margin: 0; }
+.global-agents-list .repository-group-list { padding: 0; }
+.global-agents-list .repository-group-member-heading {
+  width: calc(100% - 6px);
+  height: var(--app-sidebar-list-row-min-height, 22px);
+  margin-inline: 3px;
+  border-radius: 5px;
+  box-sizing: border-box;
+}
+.global-agents-list .repository-group-member-heading:hover { background: var(--sidebar-hover, var(--ant-color-fill-tertiary)); }
+.global-agents-list .global-agents-list__item--active { background: var(--sidebar-selected, var(--ant-color-primary-bg)); }
+.global-agents-list .repository-group-row {
+  height: 100%;
+  min-height: 0;
+  padding: 0 4px 0 18px;
+  font-size: var(--app-sidebar-list-font-size, 13px);
+  font-weight: 500;
+  background: transparent;
+}
+.global-agents-list .repository-group-member-settings { height: 100%; margin-right: 4px; }

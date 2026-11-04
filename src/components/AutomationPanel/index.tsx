@@ -12,6 +12,7 @@ import { AuthorPanelPageShell } from "../AuthorPanel/AuthorPanelPageShell";
 import { RepositoryScheduledTasksModal } from "../RepositoryScheduledTasksModal";
 import { CollabAutomationSection } from "../Collaboration/automation/CollabAutomationSection";
 import "./index.css";
+import { GlobalAgentAutomations } from "../Collaboration/automation/GlobalAgentAutomations";
 
 interface AutomationPanelProps {
   repositories: Repository[];
@@ -89,8 +90,8 @@ export function AutomationPanel({ repositories, activeRepositoryId, workflowTemp
   }, [tasks, query]);
 
   const panel = (
-    <AuthorPanelPageShell className="app-automation-panel" icon={<FieldTimeOutlined />} title="定时自动化"
-      subtitle="统一管理定时任务、执行计划与运行记录" actions={(
+    <AuthorPanelPageShell className="app-automation-panel" icon={<FieldTimeOutlined />} title="自动化"
+      subtitle="通过事件或时间触发智能体，统一查看任务与运行记录" actions={(
         <>
           <label className="app-automation-panel__pause">
             <Switch size="small" aria-label="全局暂停" checked={automationPause.global}
@@ -107,6 +108,8 @@ export function AutomationPanel({ repositories, activeRepositoryId, workflowTemp
           {onClose ? <Button size="small" type="text" aria-label="关闭" icon={<CloseOutlined />} onClick={onClose} /> : null}
         </>
       )}>
+      <GlobalAgentAutomations />
+      <div className="collab-section-title">目录定时任务</div>
       <div className="app-automation-global-toolbar">
         <span>共 {tasks.length} 个任务 · {tasks.filter(entry => entry.task.enabled).length} 个已启用</span>
         <Input size="small" allowClear aria-label="搜索定时任务" placeholder="搜索任务名称或执行内容" value={query} onChange={event => setQuery(event.target.value)} />

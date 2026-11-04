@@ -6,6 +6,7 @@ import type { ProjectItem, Repository } from "../../../types";
 import type { CollabAgentBinding, CollabAgentGroupScope, CollabEffectiveConfigManifest } from "../../../types/collaboration";
 
 interface Props {
+  global?: boolean;
   agentId: string;
   bindings: CollabAgentBinding[];
   groupScopes?: CollabAgentGroupScope[];
@@ -36,6 +37,7 @@ const STATUS_COLOR: Record<string, string> = {
 
 /** 先选仓库与版本，再展示每一项的来源与状态；不把所有仓库的配置拼在一起预览。 */
 export function CollabAgentEffectiveConfigPanel({
+  global = false,
   agentId,
   bindings,
   groupScopes = [],
@@ -44,15 +46,15 @@ export function CollabAgentEffectiveConfigPanel({
   knownMcpServerIds,
   activeRevision,
 }: Props) {
-  const [bindingId, setBindingId] = useState<string | null>(bindings[0]?.id ?? null);
+  const [bindingId, setBindingId] = useState<string | null>(global ? null : bindings[0]?.id ?? null);
   const [manifest, setManifest] = useState<CollabEffectiveConfigManifest | null>(null);
   const [error, setError] = useState<string | null>(null);
   const allBindings = [...bindings, ...groupScopes.map((scope) => scope.binding)];
-  const binding = allBindings.find((b) => b.id === bindingId) ?? allBindings[0] ?? null;
+  const binding = global && bindingId === null ? null : allBindings.find((b) => b.id === bindingId) ?? allBindings[0] ?? null;
   const groupId = groupScopes.find((scope) => scope.binding.id === binding?.id)?.groupId;
 
   useEffect(() => {
-    if (!binding) {
+    if (!binding && !global) {
       setManifest(null);
       return;
     }
@@ -62,8 +64,8 @@ export function CollabAgentEffectiveConfigPanel({
       agentId,
       groupId,
       revision: activeRevision || null,
-      projectId: binding.projectId,
-      repositoryId: binding.repositoryId,
+      projectId: binding?.projectId ?? null,
+      repositoryId: binding?.repositoryId ?? null,
       knownMcpServerIds: knownMcpServerIds.length ? knownMcpServerIds : null,
     })
       .then((next) => { if (!disposed) setManifest(next); })
@@ -73,14 +75,14 @@ export function CollabAgentEffectiveConfigPanel({
         setError(formatCollabError(e));
       });
     return () => { disposed = true; };
-  }, [activeRevision, agentId, binding, groupId, knownMcpServerIds]);
+  }, [activeRevision, agentId, binding, global, groupId, knownMcpServerIds]);
 
   const label = (b: CollabAgentBinding) =>
     `${repositories.find((r) => r.id === b.repositoryId)?.name ?? `#${b.repositoryId}`} · ${
       projects.find((p) => p.id === b.projectId)?.name ?? b.projectId
     }`;
 
-  if (!allBindings.length) return <Empty description="绑定仓库或加入群组后，可查看工作范围下的实际生效配置" />;
+  if (!allBindings.length && !global) return <Empty description="绑定仓库或加入群组后，可查看工作范围下的实际生效配置" />;
 
   return (
     <Space direction="vertical" style={{ width: "100%" }} size={10}>
@@ -88,19 +90,19 @@ export function CollabAgentEffectiveConfigPanel({
         <span>工作范围</span>
         <Select
           style={{ width: 320 }}
-          value={binding?.id}
-          options={allBindings.map((b) => ({ value: b.id, label: groupScopes.find((scope) => scope.binding.id === b.id)?.name ? `群组：${groupScopes.find((scope) => scope.binding.id === b.id)!.name} · ${label(b)}` : label(b) }))}
-          onChange={setBindingId}
+          value={binding?.id ?? "global"}
+          options={[...(global ? [{value: "global", label: "全局工作目录"}] : []), ...allBindings.map((b) => ({ value: b.id, label: groupScopes.find((scope) => scope.binding.id === b.id)?.name ? `群组：${groupScopes.find((scope) => scope.binding.id === b.id)!.name} · ${label(b)}` : label(b) }))]}
+          onChange={(id) => setBindingId(id === "global" ? null : id)}
         />
         <Typography.Text type="secondary">
-          {activeRevision ? `按生效版本 v${activeRevision} 解析` : "尚未发布，按草稿解析"}
+          {activeRevision ? "按当前生效配置解析" : "按当前配置解析"}
         </Typography.Text>
       </Space>
       {error ? <Alert type="error" showIcon message={error} /> : null}
       {manifest ? (
         <>
           {manifest.blocked ? (
-            <Alert type="error" showIcon message="该仓库下无法执行" description={manifest.blockReasons.join("；")} />
+            <Alert type="error" showIcon message="该工作范围下无法执行" description={manifest.blockReasons.join("；")} />
           ) : null}
           {manifest.degradations.length ? (
             <Alert type="warning" showIcon message="降级项" description={manifest.degradations.join("；")} />

@@ -93,6 +93,7 @@ pub fn append_event(
         "INSERT INTO collab_outbox (requirement_id, event_id, channel, created_at) VALUES (?1, ?2, 'ui', ?3)",
         params![requirement_id, id, now],
     )?;
+    super::automations::enqueue_event(conn, &id, kind, &json!({"requirementId":requirement_id,"payload":payload}), Some(requirement_id))?;
     Ok((id, seq))
 }
 

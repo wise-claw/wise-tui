@@ -94,9 +94,14 @@ impl Default for RunPolicy {
     }
 }
 
+fn repository_scope(scope: &String) -> bool { scope == "repository" }
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentConfig {
+    /// Global agents execute in their own workspace; absent on legacy revisions.
+    #[serde(skip_serializing_if = "repository_scope")]
+    pub scope: String,
     pub soul_md: String,
     pub agents_md: String,
     pub knowledge_refs: Vec<KnowledgeRef>,
@@ -114,6 +119,7 @@ pub struct AgentConfig {
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
+            scope: "repository".into(),
             soul_md: String::new(),
             agents_md: String::new(),
             knowledge_refs: Vec::new(),
@@ -132,6 +138,7 @@ impl Default for AgentConfig {
 
 impl AgentConfig {
     pub fn normalized(mut self) -> Self {
+        if self.scope != "global" { self.scope = "repository".into(); }
         self.engine_id = self.engine_id.trim().to_string();
         if self.engine_id == "codex" {
             self.engine_id = "codex-rpc".into();
@@ -149,6 +156,7 @@ impl AgentConfig {
         if !matches!(rp.default_mode.as_str(), "discuss" | "plan" | "execute") {
             rp.default_mode = "execute".into();
         }
+        if self.scope == "global" && rp.default_mode == "plan" { rp.default_mode = "execute".into(); }
         if !matches!(rp.isolation.as_str(), "strict" | "best_effort") {
             rp.isolation = "strict".into();
         }
@@ -423,11 +431,15 @@ pub fn get_agent(conn: &Connection, agent_id: &str) -> CResult<AgentProfile> {
     let draft_hash = hash_json(&serde_json::to_value(&draft)?);
     let active_config_hash: Option<String> = conn
         .query_row(
-            "SELECT config_hash FROM repository_agent_revisions WHERE agent_id = ?1 AND revision = ?2",
+            "SELECT CASE WHEN config_hash = '' THEN config_json ELSE config_hash END, config_hash = '' FROM repository_agent_revisions WHERE agent_id = ?1 AND revision = ?2",
             params![row.0, row.7],
-            |r| r.get(0),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
         )
-        .optional()?;
+        .optional()?
+        .map(|(value, is_json)| if is_json {
+            let config: AgentConfig = parse_json_or(&value, AgentConfig::default());
+            hash_json(&serde_json::to_value(config).unwrap_or_default())
+        } else { value });
     Ok(AgentProfile {
         bindings: list_bindings(conn, &row.0, true)?,
         revisions: revision_summaries(conn, &row.0)?,
@@ -508,6 +520,7 @@ fn bump(conn: &Connection, agent_id: &str) -> CResult<()> {
 }
 
 pub fn create_agent(conn: &Connection, input: CreateAgentInput) -> CResult<AgentProfile> {
+    tx(conn, |conn| {
     let name = input.name.trim();
     if name.is_empty() {
         return Err(CollabError::invalid("智能体名称不能为空"));
@@ -519,7 +532,7 @@ pub fn create_agent(conn: &Connection, input: CreateAgentInput) -> CResult<Agent
         "INSERT INTO repository_agent_profiles (
             id, assistant_id, name, description, avatar_color, default_owner_project_id, status,
             active_revision, draft_json, draft_updated_at, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'draft', 0, ?7, ?8, ?8, ?8)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'enabled', 0, ?7, ?8, ?8, ?8)",
         params![
             id,
             input.assistant_id.as_deref().map(str::trim).filter(|s| !s.is_empty()),
@@ -531,7 +544,9 @@ pub fn create_agent(conn: &Connection, input: CreateAgentInput) -> CResult<Agent
             now
         ],
     )?;
+    insert_revision(conn, &id, &config, "import", None, "")?;
     get_agent(conn, &id)
+    })
 }
 
 pub fn update_agent(conn: &Connection, input: UpdateAgentInput) -> CResult<AgentProfile> {
@@ -572,7 +587,11 @@ pub fn update_agent(conn: &Connection, input: UpdateAgentInput) -> CResult<Agent
                 params![input.agent_id, to_json(&draft.normalized()), now],
             )?;
         }
-        bump(conn, &input.agent_id)?;
+        if let Some(draft) = input.draft {
+            insert_revision(conn, &input.agent_id, &draft.normalized(), "import", None, "")?;
+        } else {
+            bump(conn, &input.agent_id)?;
+        }
         get_agent(conn, &input.agent_id)
     })
 }
@@ -590,7 +609,7 @@ fn revoked_capabilities(prev: &AgentConfig, next: &AgentConfig) -> bool {
             }
         }
     });
-    skill_removed || mcp_removed
+    skill_removed || mcp_removed || (prev.scope == "global" && next.scope != "global")
 }
 
 fn insert_revision(
@@ -691,22 +710,7 @@ pub fn set_agent_status(conn: &Connection, agent_id: &str, action: &str, expecte
         let next = match action {
             "enable" => {
                 if profile.active_revision == 0 {
-                    return Err(CollabError::state("请先发布一个配置版本再启用"));
-                }
-                let check_ok = profile
-                    .last_check
-                    .as_ref()
-                    .map(|c| {
-                        c.get("passed").and_then(Value::as_bool) == Some(true)
-                            && c.get("revision").and_then(Value::as_i64) == Some(profile.active_revision)
-                    })
-                    .unwrap_or(false);
-                if !check_ok {
-                    return Err(CollabError::new(
-                        codes::REQUIRED_CAPABILITY_MISSING,
-                        "当前生效版本尚未通过「检查配置」，请先检查后再启用",
-                    )
-                    .suggest("check_agent"));
+                    insert_revision(conn, agent_id, &profile.draft, "import", None, "")?;
                 }
                 "enabled"
             }
@@ -883,6 +887,7 @@ pub fn agent_summary_json(profile: &AgentProfile) -> Value {
         "assistantId": profile.assistant_id,
         "defaultOwnerProjectId": profile.default_owner_project_id,
         "hasUnpublishedChanges": profile.has_unpublished_changes,
+        "scope": profile.draft.scope,
         "engineId": profile.draft.engine_id,
         "defaultMode": profile.draft.run_policy.default_mode,
         "updatedAt": profile.updated_at,

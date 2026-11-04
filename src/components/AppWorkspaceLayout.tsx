@@ -1,3 +1,4 @@
+import { GlobalAgentWorkspace } from "./Collaboration/agents/GlobalAgentWorkspace";
 import { RepositoryGroupWorkspace } from "./Collaboration/groups/RepositoryGroupWorkspace";
 import "./Collaboration/groups/repositoryGroups.css";
 import { getClaudeSessionSnapshot } from "../stores/claudeSessionsLiveStore";
@@ -2012,6 +2013,7 @@ export function AppWorkspaceLayout({
                       </ErrorBoundary>
                     </div>
                   ) : null}
+                  <GlobalAgentWorkspace />
                   <RepositoryGroupWorkspace onReloadExecutionTranscript={claudeSessionsProps.onReloadFullDiskTranscript} />
                 </div>
               </Layout>

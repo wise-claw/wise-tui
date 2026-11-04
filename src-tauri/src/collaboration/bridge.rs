@@ -148,8 +148,8 @@ pub fn agent_command(
             let task = model::load_task(conn, &live.task_id)?;
             let req = model::load_requirement(conn, &task.requirement_id)?;
             let manifest: EffectiveConfigManifest = serde_json::from_value(live.effective_config_manifest.clone()).unwrap_or_default();
-            let repo = task.repository_id.and_then(|id| repos.get(&id)).cloned().unwrap_or_default();
-            let pkg = super::context::build_package(conn, &req, &task, &live.id, &manifest, &repo, repos)?;
+            let repo = task.repository_id.and_then(|id| repos.get(&id));
+            let pkg = super::context::build_package(conn, &req, &task, &live.id, &manifest, repo, repos)?;
             v(Ok(json!({ "prompt": super::context::build_prompt(&pkg), "package": pkg })))
         }
         "messages" => {
