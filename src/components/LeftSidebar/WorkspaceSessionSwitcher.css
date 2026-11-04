@@ -58,3 +58,6 @@
 .workspace-session-activity__empty { text-align: center; color: var(--ant-color-text-tertiary); font-size: 12px; }
 
 .workspace-session-activity .workspace-session-switcher-row-text small { max-width: 42%; }
+.workspace-session-switcher-failed { color: var(--ant-color-error); }
+.workspace-session-switcher-error { width: 100%; padding: 0 8px 6px 24px; font-size: 11px; line-height: 1.5; color: var(--ant-color-error); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 66px; overflow-y: auto; }
+.workspace-session-switcher-item:has(.workspace-session-switcher-error) { flex-wrap: wrap; }

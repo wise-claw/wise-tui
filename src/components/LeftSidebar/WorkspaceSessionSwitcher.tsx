@@ -21,12 +21,14 @@ export function sessionActivityMessage(session: ClaudeSession) {
 export function groupOpenedSessions(sessions: readonly ClaudeSession[], executedIds: ReadonlySet<string>) {
   const running: ClaudeSession[] = [];
   const completed: ClaudeSession[] = [];
+  const failed: ClaudeSession[] = [];
   for (const session of sessions) {
+    if (session.status === "error") { failed.push(session); continue; }
     if (session.isSide) continue;
     if (session.status === "running" || session.status === "connecting") running.push(session);
     else if (executedIds.has(session.id) && (session.status === "completed" || session.status === "idle")) completed.push(session);
   }
-  return { running, completed };
+  return { running, completed, failed };
 }
 
 export function nextRunningSession(sessions: readonly ClaudeSession[], activeId: string | null, direction: number) {
@@ -60,9 +62,9 @@ export function WorkspaceSessionSwitcher({ sessions, activeSessionId, onSelectSe
   const currentRepositorySessions = repositoryShortcutSessions(repositorySessions, repositoryPath, preferences);
   const live = useClaudeSessionsLiveSnapshot();
   const allSessions = live.length ? live : sessions;
-  const { running, completed } = groupOpenedSessions(allSessions, useExecutedSessionIds());
+  const { running, completed, failed } = groupOpenedSessions(allSessions, useExecutedSessionIds());
   const [collapsed, setCollapsed] = useState(false);
-  const [selectedGroup, setSelectedGroup] = useState<"running" | "completed">("running");
+  const [selectedGroup, setSelectedGroup] = useState<"running" | "completed" | "failed">("running");
   const [height, setHeight] = useState(() => {
     try {
       const saved = Number(localStorage.getItem("wise.leftPanel.sessionActivity.height"));
@@ -97,8 +99,8 @@ export function WorkspaceSessionSwitcher({ sessions, activeSessionId, onSelectSe
         <div className="workspace-session-activity__leading">
           <span className="app-repository-header-title">会话动态</span>
           <div className="workspace-session-activity__tabs" role="tablist" aria-label="会话状态" onClick={event => event.stopPropagation()}>
-            {(["running", "completed"] as const).map(group => <button key={group} type="button" role="tab" aria-selected={selectedGroup === group} className={`workspace-session-activity__tab workspace-session-switcher-${group}`} onClick={() => { setSelectedGroup(group); setCollapsed(false); }}>
-              {group === "running" ? "运行中" : "已完成"} {group === "running" ? running.length : completed.length}
+            {(["running", "completed", "failed"] as const).map(group => <button key={group} type="button" role="tab" aria-selected={selectedGroup === group} className={`workspace-session-activity__tab workspace-session-switcher-${group}`} onClick={() => { setSelectedGroup(group); setCollapsed(false); }}>
+              {group === "running" ? "运行中" : group === "failed" ? "失败" : "已完成"} {group === "running" ? running.length : group === "failed" ? failed.length : completed.length}
             </button>)}
           </div>
         </div>
@@ -109,15 +111,17 @@ export function WorkspaceSessionSwitcher({ sessions, activeSessionId, onSelectSe
       {!collapsed && <div className="workspace-session-activity__body">
         {(() => {
           const isRunning = selectedGroup === "running";
-          const label = isRunning ? "运行中" : "已完成";
-          const items = isRunning ? running : completed;
+          const isFailed = selectedGroup === "failed";
+          const label = isRunning ? "运行中" : isFailed ? "失败" : "已完成";
+          const items = isRunning ? running : isFailed ? failed : completed;
           return <div className="workspace-session-switcher-panel" role="tabpanel" aria-label={`${label}会话`}>
-            {items.length === 0 ? <div className="workspace-session-activity__empty">暂无会话</div> : !isRunning && <div className="workspace-session-switcher-panel-head"><span /><button type="button" onClick={() => clearCompletedSessionRecords(completed.map(item => item.id))}>清空</button></div>}
+            {items.length === 0 ? <div className="workspace-session-activity__empty">暂无会话</div> : !isRunning && !isFailed && <div className="workspace-session-switcher-panel-head"><span /><button type="button" onClick={() => clearCompletedSessionRecords(completed.map(item => item.id))}>清空</button></div>}
             {items.map(item => {
               const activity = sessionActivityMessage(item);
               return <div className="workspace-session-switcher-item" key={item.id}>
-                <button type="button" disabled={!onSelectSession} className="workspace-session-switcher-row" title={activity.text} aria-current={item.id === activeSessionId || item.claudeSessionId === activeSessionId ? "true" : undefined} onClick={() => select(item.id)}><span className={`workspace-session-switcher-${selectedGroup}`}>{isRunning ? "●" : "✓"}</span><span className="workspace-session-switcher-row-text"><span>{activity.text}</span><small>{formatWorkspaceSidebarRelativeTime(normalizeSessionTimestampMs(activity.timestamp))}</small></span></button>
-                {!isRunning && <button type="button" className="workspace-session-switcher-clear" aria-label={`清空已完成会话 ${activity.text}`} onClick={() => clearCompletedSessionRecords([item.id])}>×</button>}
+                <button type="button" disabled={!onSelectSession} className="workspace-session-switcher-row" title={activity.text} aria-current={item.id === activeSessionId || item.claudeSessionId === activeSessionId ? "true" : undefined} onClick={() => select(item.id)}><span className={`workspace-session-switcher-${selectedGroup}`}>{isRunning ? "●" : isFailed ? "!" : "✓"}</span><span className="workspace-session-switcher-row-text"><span>{activity.text}</span><small>{formatWorkspaceSidebarRelativeTime(normalizeSessionTimestampMs(activity.timestamp))}</small></span></button>
+                {isFailed && <div className="workspace-session-switcher-error">{[...item.messages].reverse().find(message => message.role === "system" && message.content.trim())?.content || "执行失败，点击上方会话查看详情"}</div>}
+                {!isRunning && !isFailed && <button type="button" className="workspace-session-switcher-clear" aria-label={`清空已完成会话 ${activity.text}`} onClick={() => clearCompletedSessionRecords([item.id])}>×</button>}
               </div>;
             })}
           </div>;

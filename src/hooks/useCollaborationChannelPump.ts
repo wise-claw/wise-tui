@@ -1,3 +1,4 @@
+import { scheduleUnifiedTimer, cancelUnifiedTimer } from "../services/unifiedTimer";
 import { useEffect } from "react";
 import { notification } from "antd";
 import {
@@ -71,11 +72,11 @@ export function useCollaborationChannelPump(): void {
     };
 
     void tick();
-    const timer = window.setInterval(() => void tick(), PUMP_INTERVAL_MS);
+    const timer = scheduleUnifiedTimer(() => void tick(), PUMP_INTERVAL_MS, true);
     return () => {
       disposed = true;
       for (const key of notificationKeys) notification.destroy(key);
-      window.clearInterval(timer);
+      cancelUnifiedTimer(timer);
     };
   }, []);
 }

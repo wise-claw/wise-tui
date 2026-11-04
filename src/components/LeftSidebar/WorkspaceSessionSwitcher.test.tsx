@@ -15,6 +15,10 @@ describe('opened session switcher', () => {
     expect(grouped.running.map(s => s.id)).toEqual(['run', 'connect']);
     expect(grouped.completed.map(s => s.id)).toEqual(['done', 'resident']);
   });
+  test('includes failed ordinary and side sessions without requiring completion tracking', () => {
+    const grouped = groupOpenedSessions([session('normal', 'error'), session('agent', 'error', { isSide: true }), session('cancel', 'cancelled')], new Set());
+    expect(grouped.failed.map(item => item.id)).toEqual(['normal', 'agent']);
+  });
   test('cycles both ways, resolves engine IDs and starts from another workspace', () => {
     const items = [session('a', 'running'), session('b', 'running'), session('c', 'running')];
     expect(nextRunningSession(items, 'c', 1)?.id).toBe('a');

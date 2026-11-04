@@ -1,3 +1,4 @@
+import { scheduleUnifiedTimer, cancelUnifiedTimer } from "../services/unifiedTimer";
 import { useEffect, useRef, type MutableRefObject } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { materializeClaudeSpawnMcpConfig, listRunningClaudeSessions } from "../services/claude";
@@ -444,9 +445,9 @@ export function useCollaborationExecutionBridge({
       return sessionId;
     });
 
-    const reconcileTimer = window.setInterval(() => { if (initialized && !disposed) void reconcileOnStart(); }, 30_000);
-    const watchTimer = window.setInterval(() => void watchTick(), WATCH_INTERVAL_MS);
-    const claimTimer = window.setInterval(() => void claimTick(), COLLAB_CLAIM_INTERVAL_MS);
+    const reconcileTimer = scheduleUnifiedTimer(() => { if (initialized && !disposed) void reconcileOnStart(); }, 30_000, true);
+    const watchTimer = scheduleUnifiedTimer(() => void watchTick(), WATCH_INTERVAL_MS, true);
+    const claimTimer = scheduleUnifiedTimer(() => void claimTick(), COLLAB_CLAIM_INTERVAL_MS, true);
     void Promise.all([hydrateCollabAutomationSettings(), hydrateAutomationPause()]).then(async () => {
       if (disposed) return;
       await reconcileOnStart();
@@ -464,9 +465,9 @@ export function useCollaborationExecutionBridge({
     return () => {
       disposed = true;
       registerCollabDiscussionHandler(null);
-      window.clearInterval(reconcileTimer);
-      window.clearInterval(watchTimer);
-      window.clearInterval(claimTimer);
+      cancelUnifiedTimer(reconcileTimer);
+      cancelUnifiedTimer(watchTimer);
+      cancelUnifiedTimer(claimTimer);
       if (claimSoon != null) window.clearTimeout(claimSoon);
       unlisten?.();
     };

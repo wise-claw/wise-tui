@@ -1,3 +1,4 @@
+import { scheduleUnifiedTimer, cancelUnifiedTimer } from "../services/unifiedTimer";
 /** WebView DevTools 停靠时 outer/inner 差值通常会明显变大（Safari/WKWebView）。 */
 const DEVTOOLS_CHROME_PX = 120;
 
@@ -64,12 +65,12 @@ export function startAdaptiveInterval(
   hiddenMs: number,
   options: { runWhenHidden?: boolean; ignoreInteractionRelief?: boolean } = {},
 ): () => void {
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let timer: number | null = null;
   let disposed = false;
   let tickInFlight = false;
 
   const clearTimer = () => {
-    if (timer) clearTimeout(timer);
+    if (timer !== null) cancelUnifiedTimer(timer);
     timer = null;
   };
 
@@ -80,7 +81,7 @@ export function startAdaptiveInterval(
     if (typeof document !== "undefined" && document.visibilityState !== "visible" && !options.runWhenHidden) return;
     // 每一拍重新计算倍率，使 DevTools / 主线程拥塞变化无需重建轮询器即可生效。
     const delay = Math.max(1, readVisiblePollIntervalMs(visibleMs, hiddenMs));
-    timer = setTimeout(() => {
+    timer = scheduleUnifiedTimer(() => {
       timer = null;
       tick();
     }, delay);
