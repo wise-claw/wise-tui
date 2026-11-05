@@ -188,7 +188,7 @@ function repositoryConfigureMenuItems(input: {
     REPOSITORY_MAIN_OWNER_MENU_ENABLED && onOpenRepositoryMainOwner
       ? { key: "main-owner", label: mainOwnerLabel }
       : null,
-    onOpenCollabAgents ? { key: "collab-agents", label: "仓库智能体…" } : null,
+    onOpenCollabAgents ? { key: "collab-agents", label: "添加仓库智能体" } : null,
     onOpenCollabAgents ? { key: "collab-sharing", label: "项目协作与共享…" } : null,
     onConfigureOpenApp ? openAppConfigureMenuItem(scopeOpenAppId) : null,
     onConfigureSddMode ? { key: "sdd-mode", label: "配置 Claude 插件" } : null,
@@ -347,7 +347,7 @@ export function buildProjectRepositoryMoreMenuItems(
     [
       onOpenCollabAgents
         ? sidebarMenuSection([
-            { key: "collab-agents", label: "协作智能体…" },
+            { key: "collab-agents", label: "添加仓库智能体" },
             { key: "collab-sharing", label: "项目协作与共享…" },
           ])
         : null,
@@ -451,7 +451,7 @@ export function buildFloatingRepositoryMoreMenuItems(
     [
       sidebarMenuSection([
         { key: "add-group", label: "添加群组" },
-        onOpenCollabAgents ? { key: "collab-agents", label: "协作智能体…" } : null,
+        onOpenCollabAgents ? { key: "collab-agents", label: "添加仓库智能体" } : null,
       ]),
       sidebarMenuSection(accessItems),
       sessionItems.length > 0 ? sidebarMenuSection(sessionItems) : null,

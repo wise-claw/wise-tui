@@ -275,6 +275,7 @@ pub(crate) async fn collab_memory_revisions(app: AppHandle, memory_id: String) -
 
 #[tauri::command]
 pub(crate) async fn collab_dispatch_intent(app: AppHandle, input: super::requirements::DispatchIntentInput) -> CResult<super::requirements::DispatchResult> {
+    bridge::ensure_started(app.clone()).await.map_err(|error| CollabError::new(codes::IO_ERROR, error))?;
     let out = db_repos(&app, move |c, repos| {
         let matrix = runtime::load_matrix(c)?;
         super::requirements::dispatch_to_agent(c, &input, repos, &matrix)

@@ -5123,8 +5123,8 @@
 }
 
 .app-claude-user-message-collapsible__body {
-  /* 默认最多两行（正文行高 22px），超出部分通过「展开全文」查看。 */
-  max-height: 44px;
+  /* 与消息正文的 14px / 1.62 行高保持一致。 */
+  max-height: 22.68px;
   overflow: hidden;
   word-break: break-word;
 }

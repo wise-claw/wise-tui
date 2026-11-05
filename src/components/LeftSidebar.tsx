@@ -436,6 +436,13 @@ export function LeftSidebar({
       ),
     [filesPanelPlacement, gitPanelPlacement, leftBottomTab, repoPanelRightRailAvailable, repoPanelSplitMode],
   );
+  const [showSessionActivity, setShowSessionActivity] = useState(() => {
+    try { return localStorage.getItem("wise.leftSidebar.sessionActivity.visible") !== "false"; } catch { return true; }
+  });
+  const handleSessionActivityVisibility = (visible: boolean) => {
+    setShowSessionActivity(visible);
+    try { localStorage.setItem("wise.leftSidebar.sessionActivity.visible", String(visible)); } catch { /* Storage may be unavailable. */ }
+  };
   const [bottomTabPanelsReady, setBottomTabPanelsReady] = useState(false);
   const [monitorPanelMounted, setMonitorPanelMounted] = useState(false);
   const { monitorSessionsFingerprint, transcriptSessionsFingerprint } = useMonitorSidebarFingerprints(
@@ -1237,6 +1244,7 @@ export function LeftSidebar({
       onMouseLeave={chromePanelHoverHandlers.onMouseLeave}
     >
       <LeftSidebarTopbar
+        views={{ workspace: showLeftSidebarWorkspaceList, requirements: showLeftSidebarRequirementsPanel, git: gitPanelPlacement === "visible", files: filesPanelPlacement === "visible", sessions: showSessionActivity, onSessionsChange: handleSessionActivityVisibility }}
         executionEngine={executionToolsEngine}
         executionSessionId={executionToolsSessionId}
         executionRepositoryPath={executionToolsRepositoryPath}
@@ -1289,7 +1297,7 @@ export function LeftSidebar({
           } as CSSProperties
         }
       >
-        {showLeftSidebarWorkspaceList ? <div className="workspace-session-activity-slot" style={{ order: sectionOrderIndex("workspace") * 2 - 1 }}>
+        {showSessionActivity ? <div className="workspace-session-activity-slot" style={{ order: sectionOrderIndex("workspace") * 2 - 1 }}>
           <WorkspaceSessionSwitcher sessions={sessionsLiveRef.current} repositorySessions={monitorPanelSessions ?? sessions} repositoryPath={[...repositories, ...floatingRepositories].find(repository => repository.id === activeRepositoryId)?.path ?? findSessionByTabOrClaudeId(sessionsLiveRef.current, activeSessionId)?.repositoryPath ?? ""} activeSessionId={activeSessionId ?? null} onSelectSession={handleSessionSelectAndSyncRepoPanel} />
         </div> : null}
         {showLeftSidebarWorkspaceList ? (

@@ -378,6 +378,10 @@ pub fn build_prompt(pkg: &Value) -> String {
     let mut tools = format!(
         "所有协作状态都通过 `{cli} <命令> '<JSON>'` 写入（本机 Wise 协调服务，输出为 JSON）：\n\
 - `{cli} context`：重新获取本任务上下文\n\
+- `{cli} agent-incoming`：实时读取本次消息及经服务认证的发送者身份\n\
+- `{cli} directory`：实时查询 Wise 智能体与仓库目录\n\
+- `{cli} agent-send '{{\"requestId\":\"唯一ID\",\"agentId\":\"目标ID\",\"content\":\"消息\"}}'`：联系目录中的智能体，返回持久化执行记录；请在本轮结束后让对方执行写任务，避免占着工作区租约等待\n\
+- `{cli} agent-replies '{{\"requestId\":\"原消息ID\"}}'`：查询该消息的处理状态与结果；不传 requestId 列出本智能体最近发出的消息，使用返回的 messageId 可跨任务查询\n\
 - `{cli} checkpoint '{{\"completed\":[…],\"todo\":[…],\"codeLocation\":{{…}},\"resumeNotes\":\"…\"}}'`：保存检查点（停止或等待前必须保存）\n\
 - `{cli} verify '{{\"command\":\"<声明的验证命令>\"}}'`：由 Wise 执行验证并记录证据（只有它产生的 runId 被交付校验采信）\n\
 - `{cli} resources '{{\"query\":\"…\"}}'` / `{cli} resource '{{\"id\":\"…\"}}'`：检索 / 读取已授权共享知识\n\
@@ -425,7 +429,8 @@ pub fn build_group_instructions(pkg: &Value) -> String {
         "# 群聊运行上下文\n你是群中的独立智能体。当前用户消息按原文发送，请直接回应消息内容，像正常对话一样回答。不要把消息改写成任务摘要，不要机械复述‘收到群消息’、outputs 或连通性检查。\n\
          你的最终回答原文会自动显示到群里；result.summary 仅用于内部任务状态，不能替代回答。完成前使用 `{cli} result '{{\"status\":\"succeeded\",\"summary\":\"内部状态\"}}'` 提交状态（失败 failed，等待外部条件 blocked），随后正常输出完整回答。\n\
          需要其他成员处理时使用 `{cli} group-send '{{\"requestId\":\"唯一ID\",\"content\":\"消息原文\",\"mentions\":[\"agentId\"],\"mode\":\"discuss\"}}'`；不要无意义互相唤醒。执行写协作前先结束本轮释放写租约，不能占着写租约等待。\n\
-         `{cli} group-context` / `group-messages` 可刷新群员和共享消息；`{cli} context` 可查看完整授权、资源与任务状态；协作工具、检查点、受控验证、资源与记忆能力继续可用。\n\
+         跨群组或跨项目联系其他智能体使用 `{cli} agent-send`，参数 requestId、agentId、content；通过 `{cli} agent-replies` 配合原 requestId 查询状态和结果。通信最多 8 跳，不要无意义互相唤醒。\n\
+         `{cli} directory` 可实时查询 Wise 智能体与仓库；`{cli} group-context` / `group-messages` 可刷新群员和共享消息；`{cli} context` 可查看完整授权、资源与任务状态；协作工具、检查点、受控验证、资源与记忆能力继续可用。\n\
          仅在群共享工作范围内按授权执行，跨仓库问题通过协作工具沟通。\n本轮模式：{}。discuss 只分析沟通，不修改文件、不启动服务。没有声明交付包时不要求发布交付包。\n\n共享工作范围、成员与消息：\n{}",
         pkg["task"]["spec"]["groupMode"].as_str().unwrap_or("execute"), pretty(&pkg["group"]),
     )

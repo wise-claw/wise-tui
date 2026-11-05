@@ -120,7 +120,7 @@ describe("buildProjectRepositoryMoreMenuItems", () => {
         repositoryOpenAppId: "cursor",
       }),
     );
-    expect(labels[0]).toBe("协作智能体…");
+    expect(labels[0]).toBe("添加仓库智能体");
     expect(labels).toContain("项目协作与共享…");
   });
 

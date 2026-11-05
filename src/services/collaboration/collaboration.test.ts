@@ -267,6 +267,13 @@ describe("composer intent", () => {
     ).toBe("none");
   });
 
+  test("an explicitly mentioned disabled agent cannot fall through into ordinary chat", () => {
+    const decision = decideCollabComposerIntent({ text: "@停用助手 做任务", selection: sel(), agents, sessionRequirements: [] });
+    expect(decision.kind).toBe("error");
+    if (decision.kind === "error") expect(decision.message).toContain("未启用");
+    expect(decideCollabComposerIntent({ text: "@a2 聊方案", selection: sel({ mode: "discuss" }), agents, sessionRequirements: [] })).toMatchObject({ kind: "dispatch", agentId: "a2", mode: "discuss" });
+  });
+
   test("@agent mention dispatches with stable id and strips the mention", () => {
     const d = decideCollabComposerIntent({ text: "@订单研发 实现优惠展示", selection: sel(), agents, sessionRequirements: [] });
     expect(d).toEqual({

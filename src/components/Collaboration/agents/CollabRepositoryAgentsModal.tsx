@@ -16,9 +16,17 @@ import type { CollabAgentBinding, CollabAgentSummary } from "../../../types/coll
 import { CollabAgentCreateModal } from "./CollabAgentCreateModal";
 import { CollabAgentEditorDrawer } from "./CollabAgentEditorDrawer";
 
-interface Row {
+export interface Row {
   agent: CollabAgentSummary;
   bindings: CollabAgentBinding[];
+}
+
+export function repositoryAgentRows(agents: readonly CollabAgentSummary[], scope: { projectId: string | null; repositoryId: number | null }) {
+  const repositoryAgents = agents.filter(agent => agent.scope !== "global" && agent.status !== "archived");
+  const matches = (binding: CollabAgentBinding) => binding.status === "active" && (scope.projectId == null || binding.projectId === scope.projectId) && (scope.repositoryId == null || binding.repositoryId === scope.repositoryId);
+  const rows: Row[] = repositoryAgents.map(agent => ({ agent, bindings: agent.bindings.filter(matches) })).filter(row => row.bindings.length > 0);
+  const bindable = repositoryAgents.filter(agent => !rows.some(row => row.agent.id === agent.id));
+  return { rows, bindable };
 }
 
 /** 仓库 / 工作区设置入口：查看绑定到此处的智能体，绑定已有或新建并绑定。 */
@@ -69,15 +77,10 @@ export function CollabRepositoryAgentsModal() {
 
   if (!scope) return null;
 
-  const matches = (b: CollabAgentBinding) =>
-    b.status === "active" && (scope.projectId == null || b.projectId === scope.projectId) && (scope.repositoryId == null || b.repositoryId === scope.repositoryId);
-  const rows: Row[] = agents
-    .map((agent) => ({ agent, bindings: agent.bindings.filter(matches) }))
-    .filter((r) => r.bindings.length > 0);
-  const bindable = agents.filter((a) => !rows.some((r) => r.agent.id === a.id) && a.status !== "archived");
+  const { rows, bindable } = repositoryAgentRows(agents, scope);
 
   const bindExisting = async () => {
-    if (!pick || scope.repositoryId == null || binding) return;
+    if (!pick || !bindable.some(agent => agent.id === pick) || scope.repositoryId == null || binding) return;
     setBinding(true);
     try {
       let projectId = scope.projectId;
@@ -88,6 +91,7 @@ export function CollabRepositoryAgentsModal() {
         projectId = (await ensureRepositoryProject(projects, repository)).projectId;
       }
       await bindCollabAgent({ agentId: pick, projectId, repositoryId: scope.repositoryId });
+      window.dispatchEvent(new CustomEvent("wise:repository-agent-added", { detail: scope.repositoryId }));
       setPick(null);
       message.success("已绑定，可在智能体配置中设置职责与覆盖项");
       load();
@@ -100,12 +104,12 @@ export function CollabRepositoryAgentsModal() {
 
   return (
     <>
-      <Modal open title={`协作智能体 · ${scope.title}`} footer={null} width={640} onCancel={closeCollabAgentScope}>
+      <Modal open title={`仓库智能体 · ${scope.title}`} footer={null} width={640} onCancel={closeCollabAgentScope}>
         <Space direction="vertical" style={{ width: "100%" }} size={12}>
           <List
             size="small"
             dataSource={rows}
-            locale={{ emptyText: <Empty description="还没有智能体绑定到这里" /> }}
+            locale={{ emptyText: <Empty description="当前仓库尚未添加智能体" /> }}
             renderItem={({ agent, bindings }) => {
               const status = agentStatusLabel(agent.status);
               return (
@@ -152,18 +156,21 @@ export function CollabRepositoryAgentsModal() {
               <>
                 <Select
                   style={{ width: 240 }}
-                  placeholder="绑定已有智能体"
+                  placeholder="选择已有仓库智能体"
                   value={pick ?? undefined}
+                  showSearch
+                  optionFilterProp="label"
+                  notFoundContent="暂无可添加的仓库智能体"
                   options={bindable.map((a) => ({ value: a.id, label: a.name }))}
                   onChange={setPick}
                 />
                 <Button disabled={!pick} loading={binding} onClick={() => void bindExisting()}>
-                  绑定
+                  添加
                 </Button>
               </>
             ) : null}
             <Button type="primary" onClick={() => setCreating(true)}>
-              新建智能体
+              新建仓库智能体
             </Button>
           </Space>
         </Space>
@@ -171,11 +178,20 @@ export function CollabRepositoryAgentsModal() {
       <CollabAgentCreateModal
         open={creating}
         presetProjectId={scope.projectId}
+        requiredRepositoryId={scope.repositoryId}
         presetRepositoryIds={presetRepositoryIds}
         onClose={() => setCreating(false)}
         onCreated={(id) => {
           setCreating(false);
           load();
+          if (scope.repositoryId != null) {
+            const repositoryId = scope.repositoryId;
+            void listCollabAgents().then(items => {
+              if (items.some(agent => agent.id === id && agent.bindings.some(binding => binding.repositoryId === repositoryId && binding.status === "active"))) {
+                window.dispatchEvent(new CustomEvent("wise:repository-agent-added", { detail: repositoryId }));
+              }
+            }).catch(() => {});
+          }
           setEditingId(id);
         }}
       />

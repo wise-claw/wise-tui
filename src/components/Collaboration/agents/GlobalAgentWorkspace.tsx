@@ -10,7 +10,8 @@ import { useAgentRegistryDeepseekAvailable } from "../../../hooks/useAgentRegist
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { App, Alert, Button } from "antd";
 import { ClearOutlined, CloseOutlined, SettingOutlined } from "@ant-design/icons";
-import { dispatchCollabIntent, formatCollabError, getCollabAgent, getCollabAgentRevision, getCollabRequirementSnapshot, listCollabRequirements, newCollabRequestId, onCollabChanged } from "../../../services/collaboration";
+import { dispatchCollabIntent, listCollabAgents, formatCollabError, getCollabAgent, getCollabAgentRevision, getCollabRequirementSnapshot, listCollabRequirements, newCollabRequestId, onCollabChanged } from "../../../services/collaboration";
+import { decideCollabComposerIntent, DEFAULT_COLLAB_COMPOSER_SELECTION } from "../../../services/collaboration/composerIntent";
 import type { ClaudeMessage, ClaudeSession } from "../../../types";
 import type { CollabAgentProfile, CollabRequirementSnapshot } from "../../../types/collaboration";
 import { closeRepositoryGroup, useGroupNavigation } from "../../../stores/collabGroupNavigationStore";
@@ -28,7 +29,7 @@ import "./GlobalAgentWorkspace.css";
 const Editor = lazy(() => import("./CollabAgentEditorDrawer").then(m => ({ default: m.CollabAgentEditorDrawer })));
 const noop = () => {};
 
-function AgentWorkspace({ agentId }: { agentId: string }) {
+function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectContext?: string | null }) {
   const { message } = App.useApp();
   const codexAvailable = useAgentRegistryCodexAvailable();
   const cursorAvailable = useAgentRegistryCursorAvailable();
@@ -101,13 +102,26 @@ function AgentWorkspace({ agentId }: { agentId: string }) {
     if (!body.trim() || busy) return;
     setBusy(true);
     try {
-      await dispatchCollabIntent({ requestId: newCollabRequestId("global"), agentId, mode: "execute", body: body.trim(), modelOverride, engineOverride });
+      const decision = decideCollabComposerIntent({
+        text: body,
+        selection: DEFAULT_COLLAB_COMPOSER_SELECTION,
+        agents: await listCollabAgents(),
+        sessionRequirements: [],
+      });
+      if (decision.kind === "error") throw new Error(decision.message);
+      const targetId = decision.kind === "dispatch" ? decision.agentId : agentId;
+      await dispatchCollabIntent({ requestId: newCollabRequestId("global"), agentId: targetId,
+        projectContext: targetId === agentId ? projectContext : undefined, mode: "execute",
+        body: decision.kind === "dispatch" ? decision.body : body.trim(),
+        modelOverride: targetId === agentId ? modelOverride : undefined,
+        engineOverride: targetId === agentId ? engineOverride : undefined });
+      if (targetId !== agentId) message.success("已发送给所选智能体");
       await reload();
     } catch (e) { message.error(formatCollabError(e)); throw e; }
     finally { setBusy(false); }
   };
   return <div className="global-agent-workspace__content app-claude-chat">
-    <div className="global-agent-workspace__heading" onPointerOver={event => resetOverlayDragCursorOnInteractiveHover(event.target)}><WindowChromeDragUnderlay className="global-agent-workspace__drag" /><strong>{agent?.name ?? "全局智能体"}</strong><div><span id={`agent-automation-actions-${agentId}`} /><Button type="text" icon={<SettingOutlined />} onClick={() => setEditing(true)} aria-label="配置智能体" /><Button type="text" aria-label="关闭全局智能体" icon={<CloseOutlined />} onClick={closeRepositoryGroup} /></div></div>
+    <div className="global-agent-workspace__heading" onPointerOver={event => resetOverlayDragCursorOnInteractiveHover(event.target)}><WindowChromeDragUnderlay className="global-agent-workspace__drag" /><strong>{agent?.name ?? "全局智能体"}</strong><div><span id={`agent-automation-actions-${agentId}`} /><Button type="text" icon={<SettingOutlined />} onClick={() => setEditing(true)} aria-label="配置智能体" /><Button type="text" aria-label="关闭智能体" icon={<CloseOutlined />} onClick={closeRepositoryGroup} /></div></div>
     <AgentAutomationHeader agentId={agentId} actionsTargetId={`agent-automation-actions-${agentId}`} />
     {error && <Alert type="error" message={error} action={<Button onClick={() => void reload()}>重试</Button>} />}
     {agent && agent.status !== "enabled" && <Alert type="info" showIcon message="启用智能体后，即可直接交给它执行任务。" />}
@@ -133,5 +147,5 @@ function AgentWorkspace({ agentId }: { agentId: string }) {
 export function GlobalAgentWorkspace() {
   const state = useGroupNavigation();
   if (!state.globalAgentId) return null;
-  return <div className="global-agent-workspace-layer"><AgentWorkspace key={state.globalAgentId} agentId={state.globalAgentId} /></div>;
+  return <div className="global-agent-workspace-layer"><AgentWorkspace key={state.globalAgentId} agentId={state.globalAgentId} projectContext={state.agentProjectContext} /></div>;
 }

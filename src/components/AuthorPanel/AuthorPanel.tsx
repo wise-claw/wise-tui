@@ -43,9 +43,6 @@ const ArtifactsPanel = lazy(() =>
 const AssistantsPanel = lazy(() =>
   import("../AssistantsPanel").then((m) => ({ default: m.AssistantsPanel })),
 );
-const CollabAgentsAuthorPage = lazy(() =>
-  import("../Collaboration/agents/CollabAgentsAuthorPage").then((m) => ({ default: m.CollabAgentsAuthorPage })),
-);
 const AutomationPanel = lazy(() =>
   import("../AutomationPanel").then((m) => ({ default: m.AutomationPanel })),
 );
@@ -86,8 +83,8 @@ const ClaudePluginMarketHub = lazy(() =>
 );
 const McpHub = lazy(() => import("../McpHub").then((m) => ({ default: m.McpHub })));
 const SkillsHub = lazy(() => import("../SkillsHub").then((m) => ({ default: m.SkillsHub })));
-const AgentsExplorerPanel = lazy(() =>
-  import("../AgentsExplorerPanel").then((m) => ({ default: m.AgentsExplorerPanel })),
+const AgentManagementPage = lazy(() =>
+  import("../AgentsExplorerPanel/AgentManagementPage").then((m) => ({ default: m.AgentManagementPage })),
 );
 const WorkflowConfigModal = lazy(() =>
   import("../WorkflowConfigModal").then((m) => ({ default: m.WorkflowConfigModal })),
@@ -222,7 +219,8 @@ const AuthorPaneContent = memo(function AuthorPaneContent({
       case "skills":
         return <SkillsHub {...skillsHubProps} onClose={undefined} />;
       case "agents-explorer":
-        return <AgentsExplorerPanel repositoryPath={repositoryPath} onClose={undefined} />;
+      case "collab-agents":
+        return <AgentManagementPage />;
       case "claude-plugins":
         return <ClaudePluginMarketHub onClose={undefined} />;
       case "hooks":
@@ -301,8 +299,6 @@ const AuthorPaneContent = memo(function AuthorPaneContent({
         return <ExtensionsPanel />;
       case "assistants":
         return <AssistantsPanel {...assistantsPanelProps} />;
-      case "collab-agents":
-        return <CollabAgentsAuthorPage />;
       case "engine-registry":
         return <AgentRegistrySection />;
       case "automation":

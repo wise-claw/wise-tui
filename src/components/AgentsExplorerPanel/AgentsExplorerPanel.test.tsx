@@ -60,6 +60,9 @@ describe("AgentsExplorerPanel", () => {
     );
 
     expect(html).toContain("仓库智能体");
+    expect(html).toContain("所有智能体");
+    expect(html).toContain("新建智能体");
+    expect(html).toContain("当前仓库 .agents 资源");
     expect(html).toContain("浏览仓库 .agents 目录下的命令、技能、智能体与资产");
     expect(html).toContain("命令");
     expect(html).toContain("技能");

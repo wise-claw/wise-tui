@@ -188,7 +188,7 @@ function LeftSidebarRepoPanelBottomSlotInner({
         }
       >
         <GitPanelLazy
-          headerPrefix={leftTabSwitcherPrefix ?? undefined}
+          headerPrefix={leftTabSwitcherPrefix ?? <span className="app-repo-panel-view-title">源代码管理</span>}
           repositoryPath={effectiveRepoPanelPath}
           repositoryName={repoPanelRepositoryName}
           repositoryEntries={gitPanelRepositoryEntries}
@@ -212,7 +212,7 @@ function LeftSidebarRepoPanelBottomSlotInner({
     >
       {collapseToggle("files")}
       <ActiveRepositoryFilesPanel
-        headerPrefix={leftTabSwitcherPrefix ?? undefined}
+        headerPrefix={leftTabSwitcherPrefix ?? <span className="app-repo-panel-view-title">文件</span>}
         activeRepositoryPath={effectiveRepoPanelPath}
         activeRepositoryName={repoPanelRepositoryName}
         search={repositoryFileTreeSearch}

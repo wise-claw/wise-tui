@@ -1896,7 +1896,7 @@ export default function App() {
     enterCockpit(cockpitView("automation"));
   }, [enterCockpit]);
   const openAssistantsFromSidebar = useCallback(() => {
-    enterAuthorPane("collab-agents");
+    enterAuthorPane("agents-explorer");
   }, [enterAuthorPane]);
   const openAssistantTemplates = useCallback(() => {
     enterAuthorPane("assistants");
@@ -3265,7 +3265,7 @@ export default function App() {
         onOpenAutomationHub: openAutomationHubFromSidebar,
         assistantsHubActive:
           viewMode.view.kind === "author" &&
-          (viewMode.view.pane === "assistants" || viewMode.view.pane === "collab-agents"),
+          (viewMode.view.pane === "assistants" || viewMode.view.pane === "collab-agents" || viewMode.view.pane === "agents-explorer"),
         onOpenAssistantsHub: openAssistantsFromSidebar,
         claudePluginsHubActive: viewMode.view.kind === "author" && viewMode.view.pane === "claude-plugins",
         onOpenClaudePluginsHub: openClaudePluginsFromSidebar,

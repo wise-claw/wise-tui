@@ -221,6 +221,18 @@ pub fn dispatch_to_agent(
                 matrix,
             )?;
             let spawn = runtime::spawn_config(conn, &manifest, true, Vec::new())?;
+            let mut spawn = spawn;
+            if let Some(cli) = super::bridge::cli_path() {
+                let cli = cli.to_string_lossy();
+                let (identity, secret) = super::discussion_identity::issue(conn, agent_id)?;
+                if let Err(error) = super::bridge::write_discussion_credentials(&identity, &secret) {
+                    super::discussion_identity::revoke(&identity);
+                    return Err(error);
+                }
+                spawn.append_system_prompt.push_str(&format!(
+                    "\nWise 实时目录：执行 `{cli} --discussion {identity} directory` 查询所有智能体和仓库。名单以服务实时返回为准。使用相同命令前缀的 agent-send（requestId、agentId、content）联系智能体，agent-replies（原 requestId）查询回复。目录可见性不扩大本轮只读权限。\n"
+                ));
+            }
             let prompt = format!(
                 "【讨论模式】你是智能体「{}」。本轮只讨论与分析：不要修改文件、不要创建需求或启动执行。\n\n{}",
                 profile.name, body

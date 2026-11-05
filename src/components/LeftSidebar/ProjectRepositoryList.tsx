@@ -1,6 +1,7 @@
 import { GlobalAgentsList, useGlobalAgents } from "./GlobalAgentsList";
 import "../Collaboration/agents/GlobalAgentWorkspace.css";
 import { RepositoryGroupList, useRepositoryGroups } from "./RepositoryGroupList";
+import { RepositoryAgentsList, useRepositoryAgents } from "./RepositoryAgentsList";
 import { closeRepositoryGroup, openGlobalAgent, useGroupNavigation } from "../../stores/collabGroupNavigationStore";
 import { useWorkspaceRepositoryNumbers } from "../../hooks/useWorkspaceRepositoryNumbers";
 import type { MutableRefObject, ReactNode } from "react";
@@ -238,7 +239,17 @@ function ProjectRepositoryListInner({
     },
   );
 
+  useEffect(() => {
+    const onAgentAdded = (event: Event) => {
+      const id = (event as CustomEvent<unknown>).detail;
+      if (typeof id === "number" && expandedRepositoryIds && !expandedRepositoryIds.has(id)) onToggleRepositoryExpand?.(id);
+    };
+    window.addEventListener("wise:repository-agent-added", onAgentAdded);
+    return () => window.removeEventListener("wise:repository-agent-added", onAgentAdded);
+  }, [expandedRepositoryIds, onToggleRepositoryExpand]);
+
   const repositoryGroups = useRepositoryGroups();
+  const repositoryAgents = useRepositoryAgents();
   const runCommandRowPinnedMap = useRepositoryRunCommandRowPinnedMap();
   const { message } = AntdApp.useApp();
   const [workspaceDropHint, setWorkspaceDropHint] = useState<RepositoryReorderUi["dropHint"]>(null);
@@ -439,6 +450,7 @@ function ProjectRepositoryListInner({
               }
               repositoryReorder={reorderUi}
             >
+              {expanded ? <RepositoryAgentsList agents={repositoryAgents.agents} repositoryId={repository.id} onActivate={() => onRepositorySelect(repository.id)} /> : null}
               {expanded ? <RepositoryGroupList onChanged={repositoryGroups.retry} activeSessionId={activeSessionId} groups={repositoryGroups.groups} repositoryId={repository.id} onActivate={() => onRepositorySelect(repository.id)} /> : null}
               {expanded ? (
                 <RepositoryWorkspaceSessionTree
@@ -467,6 +479,7 @@ function ProjectRepositoryListInner({
             </FloatingRepositoryRow>
           );
         })}
+        {repositoryAgents.error && <div className="repository-group-error" role="alert">智能体加载失败：{repositoryAgents.error}<button type="button" onClick={() => void repositoryAgents.reload()}>重试</button></div>}
         {repositoryGroups.error && <div className="repository-group-error" role="alert">群组加载失败：{repositoryGroups.error}<button type="button" onClick={repositoryGroups.retry}>重试</button></div>}
         {visibleRepositories.length === 0 && (
           <div

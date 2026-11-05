@@ -1,0 +1,46 @@
+.agent-management-list.ant-list-bordered .ant-list-item {
+  padding: 8px 14px;
+}
+
+.agent-management-list .ant-list-item-meta {
+  align-items: center;
+  min-width: 0;
+}
+
+.agent-management-list .ant-list-item-meta-title {
+  margin-bottom: 2px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.agent-management-list .ant-tag {
+  margin-inline-end: 0;
+  padding-inline: 6px;
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.agent-management-list .ant-list-item-meta-description {
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.agent-management-list__details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+
+.agent-management-list .ant-list-item-action {
+  margin-inline-start: 12px;
+}
+
+.agent-management-list .ant-list-item-action > li {
+  padding-inline: 4px;
+}
+
+.agent-management-list .ant-list-item-action .ant-btn {
+  height: 26px;
+  padding-inline: 6px;
+  font-size: 12px;
+}

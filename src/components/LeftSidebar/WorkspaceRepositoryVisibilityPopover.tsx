@@ -57,9 +57,16 @@ export function WorkspaceRepositoryVisibilityPopover({
       content={
         <div className="app-workspace-repo-visibility-popover__body">
           <div className="app-workspace-repo-visibility-popover__title">显示</div>
-          {repositories.length === 0 ? (
+          {agents.length > 0 && <div className="app-workspace-repo-visibility-popover__list">
+            {agents.map(agent => <div key={agent.id} className="app-workspace-repo-visibility-popover__row">
+              <Checkbox checked={!hiddenAgentSet.has(agent.id)} onChange={event => onSetAgentHidden(agent.id, !event.target.checked)}>
+                <span className="app-workspace-repo-visibility-popover__name" title={agent.name}>{agent.name}（全局智能体）</span>
+              </Checkbox>
+            </div>)}
+          </div>}
+          {repositories.length === 0 && agents.length === 0 ? (
             <div className="app-workspace-repo-visibility-popover__empty">暂无仓库</div>
-          ) : (
+          ) : repositories.length > 0 ? (
             <div className="app-workspace-repo-visibility-popover__list">
               {repositories.map((repository) => {
                 const visible = !hiddenSet.has(repository.id);
@@ -83,14 +90,7 @@ export function WorkspaceRepositoryVisibilityPopover({
                 );
               })}
             </div>
-          )}
-          {agents.length > 0 && <div className="app-workspace-repo-visibility-popover__list">
-            {agents.map(agent => <div key={agent.id} className="app-workspace-repo-visibility-popover__row">
-              <Checkbox checked={!hiddenAgentSet.has(agent.id)} onChange={event => onSetAgentHidden(agent.id, !event.target.checked)}>
-                <span className="app-workspace-repo-visibility-popover__name" title={agent.name}>{agent.name}（全局智能体）</span>
-              </Checkbox>
-            </div>)}
-          </div>}
+          ) : null}
           {(hiddenCount > 0 || hiddenAgentCount > 0) ? (
             <div className="app-workspace-repo-visibility-popover__footer">
               <button

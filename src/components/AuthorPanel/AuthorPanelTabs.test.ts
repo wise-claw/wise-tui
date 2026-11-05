@@ -31,8 +31,9 @@ describe("AuthorPanelTabs", () => {
       expect(labels).not.toContain(`${key}:${label}`);
       expect(isAuthorPane(key)).toBe(true);
     }
-    expect(labels).toContain("agents-explorer:仓库智能体");
-    expect(labels).toContain("collab-agents:协作智能体");
+    expect(labels).toContain("agents-explorer:智能体");
+    expect(labels).not.toContain("collab-agents:协作智能体");
+    expect(isAuthorPane("collab-agents")).toBe(true);
     expect(isAuthorPane("artifacts")).toBe(true);
     expect(AUTHOR_TABS.some((tab) => tab.key === "workspaces")).toBe(true);
   });

@@ -53,3 +53,5 @@ pub type RepoDirectory = HashMap<i64, RepoInfo>;
 pub fn repo_directory(items: impl IntoIterator<Item = RepoInfo>) -> RepoDirectory {
     items.into_iter().map(|r| (r.id, r)).collect()
 }
+
+pub mod discussion_identity;

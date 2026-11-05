@@ -4,6 +4,7 @@ export interface GroupActionRequest { kind: "members" | "settings"; sequence: nu
 let actionSequence = 0;
 interface GroupNavigation {
   globalAgentId: string | null;
+  agentProjectContext?: string | null;
   actionRequest?: GroupActionRequest | null;
   groupId: string | null;
   memberAgentId: string | null;
@@ -23,4 +24,4 @@ export const closeRepositoryGroup = () => update(CLOSED);
 export const cancelRepositoryGroupCreate = () => update({ ...state, createRepositoryId: null });
 export const useGroupNavigation = () => useSyncExternalStore(subscribe, () => state, () => CLOSED);
 
-export const openGlobalAgent = (agentId: string) => update({ ...CLOSED, globalAgentId: agentId });
+export const openGlobalAgent = (agentId: string, agentProjectContext?: string | null) => update({ ...CLOSED, globalAgentId: agentId, agentProjectContext });

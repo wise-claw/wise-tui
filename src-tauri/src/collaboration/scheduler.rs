@@ -1004,10 +1004,8 @@ pub fn finish_attempt(conn: &Connection, input: &FinishInput) -> CResult<Attempt
             }
         }
         finish_locked(conn, &att, &input.outcome, input.message.as_deref(), input.duration_ms, input.tokens)?;
-        if task.spec["globalAgent"] == true {
-            if let Some(reply) = input.reply.as_deref().filter(|text| !text.trim().is_empty()) {
-                conn.execute("UPDATE collab_attempts SET result_json = json_set(result_json, '$.reply', ?2) WHERE id = ?1", params![att.id, reply])?;
-            }
+        if let Some(reply) = input.reply.as_deref().filter(|text| !text.trim().is_empty()) {
+            conn.execute("UPDATE collab_attempts SET result_json = json_set(COALESCE(result_json, '{}'), '$.reply', ?2) WHERE id = ?1", params![att.id, reply])?;
         }
         model::load_attempt(conn, &att.id)
     })

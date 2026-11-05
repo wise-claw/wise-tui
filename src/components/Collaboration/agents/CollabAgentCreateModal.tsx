@@ -42,6 +42,9 @@ interface Props {
   onClose: () => void;
   onCreated: (agentId: string) => void;
   /** 从仓库 / 项目设置进入时预选。 */
+  defaultScope?: "global" | "repository";
+  /** 从仓库入口创建时必须绑定该仓库。 */
+  requiredRepositoryId?: number | null;
   presetProjectId?: string | null;
   presetRepositoryIds?: number[];
 }
@@ -86,6 +89,8 @@ export function CollabAgentCreateModal({
   onCreated,
   presetProjectId,
   presetRepositoryIds,
+  defaultScope,
+  requiredRepositoryId,
 }: Props) {
   const { message } = AntApp.useApp();
   const [projects, setProjects] = useState<ProjectItem[]>([]);
@@ -111,7 +116,7 @@ export function CollabAgentCreateModal({
 
   useEffect(() => {
     if (!open) return;
-    setConfig({ ...emptyAgentConfig(), scope: presetRepositoryIds?.length || presetProjectId ? "repository" : "global" });
+    setConfig({ ...emptyAgentConfig(), scope: presetRepositoryIds?.length || presetProjectId ? "repository" : defaultScope ?? "global" });
     setTab("identity");
     void listCollabResources(null)
       .then(setResources)
@@ -153,7 +158,7 @@ export function CollabAgentCreateModal({
     void getCollabCapabilityMatrix()
       .then((m) => setEngines(Object.keys(m)))
       .catch(() => setEngines([]));
-  }, [open, presetProjectId, presetRepositoryIds]);
+  }, [open, presetProjectId, presetRepositoryIds, defaultScope]);
 
   const repoOptions = useMemo(
     () => repositorySelectOptions(repositories, projects),
@@ -166,6 +171,11 @@ export function CollabAgentCreateModal({
     if (!name) {
       setTab("identity");
       message.warning("请填写智能体名称");
+      return;
+    }
+    if (requiredRepositoryId != null && (!form.repositoryIds.includes(requiredRepositoryId) || !repositories.some(repo => repo.id === requiredRepositoryId))) {
+      setTab("identity");
+      message.error("当前仓库不可用，请重新打开后再试");
       return;
     }
     setBusy(true);
@@ -234,10 +244,10 @@ export function CollabAgentCreateModal({
   return (
     <Modal
       open={open}
-      title="新建智能体"
+      title={requiredRepositoryId != null ? "新建仓库智能体" : "新建智能体"}
       width={1040}
       className="agent-create-modal"
-      okText="创建智能体"
+      okText={requiredRepositoryId != null ? "创建并添加" : "创建智能体"}
       cancelText="取消"
       confirmLoading={busy}
       onOk={() => void submit()}
@@ -338,13 +348,13 @@ export function CollabAgentCreateModal({
                   </Form.Item>
                 </div>
                 <Form.Item label="工作范围" extra="全局智能体使用独立工作目录，可直接通过事件、定时任务或手动执行。">
-                  <Select aria-label="工作范围" value={config.scope ?? "repository"} options={[
+                  <Select aria-label="工作范围" disabled={requiredRepositoryId != null} value={config.scope ?? "repository"} options={[
                     { value: "global", label: "全局 · 无需仓库" }, { value: "repository", label: "仓库协作" },
                   ]} onChange={(scope: "global" | "repository") => patch({ scope })} />
                 </Form.Item>
                 {config.scope !== "global" && <Form.Item
                   label="绑定仓库"
-                  extra="一个身份可以参与多个仓库，按仓库拆分并执行任务。"
+                  extra={requiredRepositoryId != null ? "当前仓库为必选，创建后会自动绑定。" : "一个身份可以参与多个仓库，按仓库拆分并执行任务。"}
                 >
                   <Select
                     mode="multiple"
@@ -354,7 +364,7 @@ export function CollabAgentCreateModal({
                     value={form.repositoryIds}
                     options={repoOptions}
                     onChange={(repositoryIds: number[]) =>
-                      setForm({ ...form, repositoryIds })
+                      setForm({ ...form, repositoryIds: requiredRepositoryId != null ? [...new Set([requiredRepositoryId, ...repositoryIds])] : repositoryIds })
                     }
                   />
                 </Form.Item>}

@@ -126,6 +126,7 @@ import {
   getCachedCollabSessionRequirements,
   getCollabComposerAgents,
   refreshCollabSessionRequirements,
+  loadCollabComposerAgentsForSend,
 } from "../../stores/collabComposerStore";
 import { composerArrowShortcut } from "./composerArrowShortcut";
 import { addToHistory, promptLength, navigatePromptHistory, canNavigateHistoryAtCursor } from "./prompt-history";
@@ -2157,10 +2158,13 @@ function ComposerInner({
       }
 
       // 普通会话仅在本条消息显式以 `@智能体名` 开头时派发，不继承已移除选择栏的接收者。
+      const mentionAgents = /^[@＠]/.test(logicalSnap.trim())
+        ? await awaitForComposer(loadCollabComposerAgentsForSend())
+        : getCollabComposerAgents();
       const collabDecision = decideCollabComposerIntent({
         text: logicalSnap,
         selection: DEFAULT_COLLAB_COMPOSER_SELECTION,
-        agents: getCollabComposerAgents(),
+        agents: mentionAgents,
         sessionRequirements: getCachedCollabSessionRequirements(session.id),
       });
       if (collabDecision.kind === "error") {

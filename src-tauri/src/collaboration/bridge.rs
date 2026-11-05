@@ -143,6 +143,99 @@ pub fn agent_command(
             };
             v(Ok(data))
         }
+        "agent-incoming" => {
+            super::scheduler::live_attempt(conn, &att.id, fencing, false)?;
+            let mut query = conn.prepare(
+                "SELECT i.request_id,CASE WHEN i.origin_session_id='wise-discussion' THEN i.origin_message_id ELSE t.executor_agent_id END,i.body FROM agent_dispatch_intents i
+                 LEFT JOIN collab_tasks t ON t.id=i.origin_message_id
+                 WHERE i.requirement_id=?1 AND i.origin_session_id IN ('wise-peer','wise-discussion') ORDER BY i.created_at"
+            )?;
+            let messages = query.query_map(rusqlite::params![att.requirement_id], |row| {
+                Ok(json!({"id":row.get::<_,String>(0)?,"senderAgentId":row.get::<_,Option<String>>(1)?,"content":row.get::<_,String>(2)?}))
+            })?.collect::<Result<Vec<_>, _>>()?;
+            v(Ok(json!({"messages":messages})))
+        }
+        "agent-replies" => {
+            super::scheduler::live_attempt(conn, &att.id, fencing, false)?;
+            let sender = authenticated_task.executor_agent_id.as_deref()
+                .ok_or_else(|| CollabError::state("本任务缺少智能体身份"))?;
+            let Some(request) = str_arg(body, "requestId") else {
+                let mut query = conn.prepare(
+                    "SELECT i.request_id,i.agent_id,i.requirement_id,i.body,i.created_at FROM agent_dispatch_intents i
+                     JOIN collab_tasks t ON t.id=i.origin_message_id
+                     WHERE i.origin_session_id='wise-peer' AND t.executor_agent_id=?1
+                     ORDER BY i.created_at DESC LIMIT 100"
+                )?;
+                let messages = query.query_map(rusqlite::params![sender], |row| Ok(json!({
+                    "messageId":row.get::<_,String>(0)?,"agentId":row.get::<_,String>(1)?,
+                    "requirementId":row.get::<_,Option<String>>(2)?,"content":row.get::<_,String>(3)?,
+                    "createdAt":row.get::<_,i64>(4)?
+                })))?.collect::<Result<Vec<_>,_>>()?;
+                return v(Ok(json!({"messages":messages})));
+            };
+            let key = format!("peer:{}:{}", att.task_id, request);
+            let raw: String = conn.query_row(
+                "SELECT i.result_json FROM agent_dispatch_intents i JOIN collab_tasks t ON t.id=i.origin_message_id
+                 WHERE i.origin_session_id='wise-peer' AND t.executor_agent_id=?1 AND (i.request_id=?2 OR i.request_id=?3)
+                 ORDER BY i.created_at DESC LIMIT 1",
+                rusqlite::params![sender,key,request], |row| row.get(0),
+            ).map_err(|_| CollabError::invalid("本智能体没有这条发出的消息"))?;
+            let dispatch: super::requirements::DispatchResult = serde_json::from_str(&raw)?;
+            let requirement_id = dispatch.requirement_id.as_deref()
+                .ok_or_else(|| CollabError::state("消息没有关联执行记录"))?;
+            let requirement = model::load_requirement(conn, requirement_id)?;
+            let tasks = model::list_tasks(conn, requirement_id, true)?;
+            let replies = model::list_attempts_for_requirement(conn, requirement_id)?
+                .into_iter().map(|attempt| json!({"attemptId":attempt.id,"state":attempt.state,
+                    "result":attempt.result_json,"reported":attempt.reported})).collect::<Vec<_>>();
+            v(Ok(json!({"requestId":request,"agentId":dispatch.agent_id,
+                "requirementId":requirement_id,"status":requirement.business_status,
+                "tasks":tasks,"replies":replies})))
+        }
+        "agent-send" => {
+            super::scheduler::live_attempt(conn, &att.id, fencing, false)?;
+            let sender = authenticated_task.executor_agent_id.as_deref()
+                .ok_or_else(|| CollabError::state("本任务缺少智能体身份"))?;
+            let target = str_arg(body, "agentId").ok_or_else(|| CollabError::invalid("需要 agentId"))?;
+            if target == sender { return Err(CollabError::invalid("请指定其他智能体")); }
+            let request = str_arg(body, "requestId").ok_or_else(|| CollabError::invalid("需要 requestId"))?;
+            let content = str_arg(body, "content").ok_or_else(|| CollabError::invalid("消息不能为空"))?;
+            // Persist lineage separately from the message text so descendants cannot reset the hop budget.
+            let depth: i64 = conn.query_row(
+                "WITH RECURSIVE ancestors(requirement_id, depth) AS (
+                    SELECT ?1, 0 UNION ALL
+                    SELECT t.requirement_id, a.depth + 1 FROM ancestors a
+                    JOIN agent_dispatch_intents i ON i.requirement_id=a.requirement_id AND i.origin_session_id='wise-peer'
+                    JOIN collab_tasks t ON t.id=i.origin_message_id WHERE a.depth < 8
+                ) SELECT MAX(depth) FROM ancestors",
+                rusqlite::params![att.requirement_id], |row| row.get(0),
+            )?;
+            if depth >= 8 { return Err(CollabError::new(codes::BUDGET_EXHAUSTED, "智能体通信已达到 8 跳上限，请结束当前通信链")); }
+            let input = super::requirements::DispatchIntentInput {
+                origin_session_id: Some("wise-peer".into()),
+                origin_message_id: Some(att.task_id.clone()),
+                request_id: format!("peer:{}:{}", att.task_id, request),
+                agent_id: target.into(), mode: "execute".into(),
+                body: content.into(),
+                ..Default::default()
+            };
+            let matrix = super::runtime::load_matrix(conn)?;
+            v(Ok(serde_json::to_value(super::requirements::dispatch_to_agent(conn, &input, repos, &matrix)?)?))
+        }
+        "directory" => {
+            super::scheduler::live_attempt(conn, &att.id, fencing, false)?;
+            let agents = super::agents::list_agents(conn, false)?
+                .iter()
+                .map(|agent| {
+                    let mut summary = super::agents::agent_summary_json(agent);
+                    summary["bindings"] = json!(super::agents::list_bindings(conn, &agent.id, false)?);
+                    Ok(summary)
+                })
+                .collect::<CResult<Vec<_>>>()?;
+            let mut repositories = repos.values().collect::<Vec<_>>();
+            repositories.sort_by_key(|repository| repository.id);
+            v(Ok(json!({ "agents": agents, "repositories": repositories })))
+        }
         "context" => {
             let live = super::scheduler::live_attempt(conn, &att.id, fencing, true)?;
             let task = model::load_task(conn, &live.task_id)?;
@@ -338,6 +431,38 @@ async fn run_agent_command(app: AppHandle, attempt_id: String, secret: String, c
     Ok(out)
 }
 
+pub fn remove_discussion_credentials(id: &str) {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') { return; }
+    if let Some(dir) = collab_dir() {
+        let _ = std::fs::remove_file(dir.join("discussions").join(format!("{id}.json")));
+    }
+}
+
+pub fn write_discussion_credentials(id: &str, secret: &str) -> CResult<()> {
+    let dir = collab_dir().ok_or_else(|| CollabError::state("无法定位讨论目录"))?.join("discussions");
+    std::fs::create_dir_all(&dir).map_err(|e| CollabError::state(e.to_string()))?;
+    restrict(&dir, 0o700);
+    let path = dir.join(format!("{id}.json"));
+    crate::wise_paths::write_file_atomic(&path, &json!({"secret":secret}).to_string())
+        .map_err(CollabError::state)?;
+    restrict(&path, 0o600);
+    Ok(())
+}
+
+async fn handle_discussion(AxumState(inner): AxumState<Inner>, AxumPath(cmd): AxumPath<String>, headers: HeaderMap, body: Option<Json<Value>>) -> Response {
+    let body = body.map(|Json(v)|v).unwrap_or(json!({}));
+    let id = headers.get("x-wise-discussion").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let secret = headers.get("x-wise-secret").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    reply(blocking(move || {
+        let db = inner.app.state::<crate::wise_db::WiseDb>();
+        let conn = db.conn();
+        let agent = super::discussion_identity::authorize(&conn, &id, &secret)?;
+        let result = super::discussion_identity::command(&conn, &super::commands::repos_of(&inner.app), &agent, &cmd, &body)?;
+        if cmd == "agent-send" { notify(&inner.app, None); }
+        Ok(result)
+    }).await)
+}
+
 async fn handle(AxumState(inner): AxumState<Inner>, AxumPath(cmd): AxumPath<String>, headers: HeaderMap, body: Option<Json<Value>>) -> Response {
     let header = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").trim().to_string();
     let attempt = header("x-wise-attempt");
@@ -446,6 +571,7 @@ pub async fn ensure_started(app: AppHandle) -> Result<u16, String> {
     let router = Router::new()
         .route("/health", get(health))
         .route("/v1/collab/{cmd}", post(handle))
+        .route("/v1/discussion/{cmd}", post(handle_discussion))
         .route("/v1/manage/{cmd}", post(handle_management))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(Inner { app: app.clone(), management_secret });

@@ -60,7 +60,7 @@ export function decideCollabComposerIntent(params: {
     const normalized = text.startsWith("＠") ? `@${text.slice(1)}` : text;
     const parsed = parseCollabRecipient(normalized, agents, [], {
       kinds: ["agent"],
-      includeDisabled: selection.mode === "discuss",
+      includeDisabled: true,
     });
     if (parsed.ambiguous) {
       return { kind: "error", message: `有多个名为「${parsed.token}」的智能体，请在接收者中选择` };

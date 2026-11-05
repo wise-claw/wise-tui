@@ -33,14 +33,8 @@ mock.module("../WorkflowConfigModal", () => ({
   ),
 }));
 
-mock.module("../AgentsExplorerPanel", () => ({
-  AgentsExplorerPanel: ({ repositoryPath }: { repositoryPath?: string | null }) => (
-    <section data-stub="agents-explorer">AgentsExplorer:{repositoryPath ?? ""}</section>
-  ),
-}));
-
-mock.module("../Collaboration/agents/CollabAgentsAuthorPage", () => ({
-  CollabAgentsAuthorPage: () => <section data-stub="collab-agents">协作智能体页</section>,
+mock.module("../AgentsExplorerPanel/AgentManagementPage", () => ({
+  AgentManagementPage: () => <section data-stub="agent-management">统一智能体管理</section>,
 }));
 
 mock.module("../ClaudeHooksConfigPanel", () => ({
@@ -318,8 +312,7 @@ describe("AuthorPanel", () => {
     const html = await renderAuthorPanel(props);
     for (const label of [
       "快捷操作",
-      "协作智能体",
-      "仓库智能体",
+      "智能体",
       "执行环境",
       "默认配置",
       "数据清理",
@@ -420,18 +413,18 @@ describe("AuthorPanel", () => {
     expect(html).toContain("技能");
   });
 
-  test("collab-agents pane mounts the collaboration agents page", async () => {
+  test("legacy collab-agents pane mounts unified agent management", async () => {
     const { props } = buildProps({ pane: "collab-agents" });
     const html = await renderAuthorPanel(props);
-    expect(html).toContain('data-stub="collab-agents"');
-    expect(html).toContain("协作智能体页");
+    expect(html).toContain('data-stub="agent-management"');
+    expect(html).toContain("统一智能体管理");
   });
 
-  test("agents-explorer pane mounts AgentsExplorerPanel with repository path", async () => {
+  test("agents-explorer pane mounts unified agent management", async () => {
     const { props } = buildProps({ pane: "agents-explorer" });
     const html = await renderAuthorPanel(props);
-    expect(html).toContain('data-stub="agents-explorer"');
-    expect(html).toContain("AgentsExplorer:/repo");
+    expect(html).toContain('data-stub="agent-management"');
+    expect(html).toContain("统一智能体管理");
   });
 
   test("claude-plugins pane mounts ClaudePluginMarketHub", async () => {

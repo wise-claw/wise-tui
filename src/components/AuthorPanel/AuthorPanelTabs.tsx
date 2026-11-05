@@ -38,17 +38,11 @@ export const AUTHOR_TAB_GROUPS: Array<{ title: string; items: AuthorTabDefinitio
     title: "能力",
     items: [
       { key: "assistants", label: "快捷操作", description: "任务入口、模型和系统提示词", icon: <UserOutlined /> },
-      {
-        key: "collab-agents",
-        label: "协作智能体",
-        description: "绑定仓库、独立配置，从输入框派发多仓库需求",
-        icon: <ApartmentOutlined />,
-      },
       { key: "engine-registry", label: "执行环境", description: "本机 CLI 与 Agent 运行入口", icon: <ThunderboltOutlined /> },
       {
         key: "agents-explorer",
-        label: "仓库智能体",
-        description: "仓库 .agents 下的命令、技能与智能体",
+        label: "智能体",
+        description: "统一管理全局和仓库智能体",
         icon: <CompassOutlined />,
       },
     ],
@@ -92,6 +86,8 @@ export const AUTHOR_TAB_GROUPS: Array<{ title: string; items: AuthorTabDefinitio
 ];
 
 export const AUTHOR_TABS: AuthorTabDefinition[] = [
+  // 旧入口保留路由兼容，内容指向统一智能体管理。
+  { key: "collab-agents", label: "智能体", description: "统一管理全局和仓库智能体", icon: <CompassOutlined /> },
   // 保留直达路由，已有集成仍可打开这些页面。
   {
     key: "auto-approve",

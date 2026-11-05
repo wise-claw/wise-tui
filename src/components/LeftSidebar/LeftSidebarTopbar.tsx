@@ -9,8 +9,10 @@ import { useCallback, useEffect, type PointerEvent as ReactPointerEvent } from "
 import { listen } from "@tauri-apps/api/event";
 import { safeUnlisten } from "../../utils/safeTauriUnlisten";
 import "./NewMainWindowTopbarTrigger.css";
+import { SidebarViewsMenu, type SidebarViewsMenuProps } from "./SidebarViewsMenu";
 
 interface LeftSidebarTopbarProps {
+  views: SidebarViewsMenuProps;
   executionEngine?: import("../../constants/sessionExecutionEngine").SessionExecutionEngine;
   executionRepositoryPath?: string;
   executionSessionId?: string;
@@ -24,6 +26,7 @@ interface LeftSidebarTopbarProps {
 }
 
 export function LeftSidebarTopbar({
+  views,
   executionEngine = "claude",
   executionRepositoryPath,
   executionSessionId,
@@ -77,7 +80,7 @@ export function LeftSidebarTopbar({
           repositoryPath={executionRepositoryPath || activeRepositoryPath}
           onOpenAuthorConfig={authorDisabled ? undefined : onOpenAuthor}
         />
-
+        <SidebarViewsMenu {...views} />
       </div>
     </div>
   );

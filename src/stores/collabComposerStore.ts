@@ -76,6 +76,15 @@ function toRecipient(a: CollabAgentSummary): CollabRecipientAgent & { defaultMod
   };
 }
 
+/** Sending an explicit mention requires a fresh directory; a failed read must not route it as ordinary chat. */
+export async function loadCollabComposerAgentsForSend(): Promise<CollabRecipientAgent[]> {
+  const rows = await listCollabAgents(false);
+  agents = rows.map(toRecipient);
+  agentsLoaded = true;
+  emit(agentListeners);
+  return agents;
+}
+
 export function refreshCollabComposerAgents(): Promise<void> {
   if (agentsLoading) return agentsLoading;
   agentsLoading = listCollabAgents(false)

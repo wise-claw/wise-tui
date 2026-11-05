@@ -277,7 +277,13 @@ fn management_published_skill_mcp_and_model_reach_the_effective_runtime_manifest
         .as_array()
         .unwrap()
         .iter()
-        .any(|v| v["id"] == "review" && v["status"] == "blocked"));
+        .any(|v| v["id"] == "review" && v["status"] == "active"));
+    // best_effort supports an existing SKILL.md through its explicit source path.
+    // Strict isolation still requires verified native mounting.
+    manage(&env, "agent.config.set", json!({"agentId":id,"patch":{"runPolicy":{"isolation":"strict"}}}));
+    manage(&env, "agent.publish", json!({"agentId":id}));
+    let strict = manage(&env, "agent.effective", json!({"agentId":id,"projectId":"p1","repositoryId":WEB}));
+    assert!(strict["skills"].as_array().unwrap().iter().any(|v| v["id"] == "review" && v["status"] == "blocked"));
     // Simulate a verified native skill mount; CLI must honor the same probe evidence as the UI.
     let mut matrix = runtime::load_matrix(&env.conn).unwrap();
     matrix.get_mut("claude").unwrap().skill_mount = runtime::VERIFIED.into();

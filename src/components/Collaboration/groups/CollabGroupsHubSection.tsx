@@ -1,3 +1,5 @@
+import { decideGroupComposerIntent } from "../../../services/collaboration/groupComposerIntent";
+import { listCollabAgents, dispatchComposerToCollabAgent } from "../../../services/collaboration";
 import { AgentAutomationHeader } from "../automation/GlobalAgentAutomations";
 import { CollabMemberExecution } from "./CollabMemberExecution";
 import type { GroupActionRequest } from "../../../stores/collabGroupNavigationStore";
@@ -177,7 +179,21 @@ export function CollabGroupsHubSection({ presentation = "hub", groupId, memberAg
     pendingSends.current.set(dispatchKey, request);
     operation.current = true; setBusy("send");
     try {
-      await sendCollabGroupMessage({ groupId: targetId, requestId: request.id, content: submitted, mentions, mode });
+      const agents = /^[@＠]/.test(submitted.trim()) ? await listCollabAgents() : [];
+      const decision = decideGroupComposerIntent(submitted, mode, agents,
+        group.members.map(member => member.agentId), focusedMember?.agentId ?? null);
+      if (decision.kind === "error") throw new Error(decision.message);
+      if (decision.kind === "direct") {
+        const target = agents.find(agent => agent.id === decision.agentId)!;
+        const outcome = await dispatchComposerToCollabAgent({ originSessionId: `group:${targetId}`,
+          agentId: target.id, agentName: target.name, mode: decision.mode,
+          body: decision.body, requirementId: null, attachments: [] });
+        message.success(outcome.result.message);
+      } else {
+        await sendCollabGroupMessage({ groupId: targetId, requestId: request.id,
+          content: decision.body,
+          mentions: decision.agentId ? [decision.agentId] : [], mode });
+      }
       pendingSends.current.delete(dispatchKey);
       if (mounted.current) setSendErrors((errors) => ({ ...errors, [dispatchKey]: "" }));
     } catch (error) {

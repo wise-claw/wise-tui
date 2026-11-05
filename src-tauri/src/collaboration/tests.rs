@@ -479,6 +479,9 @@ fn dispatch_is_idempotent_by_request_id() {
     let discuss = dispatch(&env, "req-discuss", "discuss", "先聊聊方案");
     assert!(discuss.requirement_id.is_none(), "discuss mode never creates a requirement");
     assert!(discuss.discussion.is_some());
+    let instructions = discuss.discussion.as_ref().unwrap()["spawn"]["appendSystemPrompt"].as_str().unwrap();
+    assert!(instructions.contains("--discussion discussion"));
+    assert!(instructions.contains(" directory"));
     let plan = dispatch(&env, "req-plan", "plan", "只出方案");
     let req = model::load_requirement(&env.conn, plan.requirement_id.as_deref().unwrap()).unwrap();
     assert!(req.plan_approval_required);
@@ -1792,6 +1795,9 @@ fn group_broadcast_context_mentions_and_result_share_run_end_to_end() {
     let env=setup();let g=group(&env,vec![env.owner.clone(),env.backend.clone()]);
     group_send(&env,&g,"q","一起分析问题",vec![env.owner.clone()]);
     let c=claim(&env);
+    let directory=run(&env,&c,"directory",json!({}));
+    assert!(directory["agents"].as_array().unwrap().iter().any(|a| a["id"] == env.backend));
+    assert!(directory["repositories"].as_array().unwrap().iter().any(|r| r["id"] == WEB));
     let context=run(&env,&c,"group-context",json!({}));
     assert_eq!(context["members"].as_array().unwrap().len(),2);
     assert_eq!(context["messages"][0]["content"],"一起分析问题");
@@ -2404,4 +2410,129 @@ fn global_agent_uses_saved_rules_skills_and_mcp_on_next_execution() {
     assert!(claim.spawn.add_dirs.contains(&skill_dir.to_string_lossy().into_owned()));
     assert!(claim.spawn.mcp_extra_config_paths.contains(&mcp_path.to_string_lossy().into_owned()));
     assert_eq!(std::fs::read_to_string(directory.join("AGENTS.md")).unwrap(), "CONVERSATION_RULES_TEST");
+}
+
+#[test]
+fn peer_send_crosses_group_and_project_boundaries_with_authenticated_identity_and_replay() {
+    let env = setup();
+    let g = group(&env, vec![env.owner.clone()]);
+    group_send(&env, &g, "start-peer", "联系其他项目", vec![env.owner.clone()]);
+    let c = claim(&env);
+    let payload = json!({"requestId":"cross-project", "agentId":env.ops, "senderAgentId":"forged", "content":"请检查部署状态"});
+    let first = run(&env, &c, "agent-send", payload.clone());
+    assert_eq!(first["agentId"], env.ops);
+    let reply = run(&env, &c, "agent-replies", json!({"requestId":"cross-project"}));
+    assert_eq!(reply["requirementId"], first["requirementId"]);
+    assert!(run_err(&env, &c, "agent-replies", json!({"requestId":"unknown"})).message.contains("没有"));
+    let requirement = model::load_requirement(&env.conn, first["requirementId"].as_str().unwrap()).unwrap();
+    assert_eq!(requirement.body, "请检查部署状态");
+    assert!(!requirement.body.contains("forged"));
+    assert_eq!(run(&env, &c, "agent-send", payload)["replayed"], true);
+    assert_eq!(run_err(&env, &c, "agent-send", json!({"requestId":"cross-project", "agentId":env.ops,"content":"different"})).code, codes::REQUEST_ID_REUSED);
+    assert_eq!(run_err(&env, &c, "agent-send", json!({"requestId":"self", "agentId":env.owner,"content":"loop"})).code, codes::INVALID_PAYLOAD);
+    let receiver = claim(&env);
+    let p = agents::get_agent(&env.conn, &env.ops).unwrap();
+    agents::update_agent(&env.conn, agents::UpdateAgentInput {
+        agent_id: env.ops.clone(), expected_row_version: p.row_version,
+        name: Some("更新后的运维".into()), ..Default::default()
+    }).unwrap();
+    let directory = run(&env, &c, "directory", json!({}));
+    assert!(directory["agents"].as_array().unwrap().iter().any(|a| a["name"] == "更新后的运维"));
+    let sent = run(&env, &c, "agent-replies", json!({}));
+    let message_id = sent["messages"][0]["messageId"].as_str().unwrap();
+    assert_eq!(run(&env, &c, "agent-replies", json!({"requestId":message_id}))["requirementId"], first["requirementId"]);
+    assert!(run_err(&env, &receiver, "agent-replies", json!({"requestId":message_id})).message.contains("没有"));
+    let incoming = run(&env, &receiver, "agent-incoming", json!({}));
+    assert_eq!(incoming["messages"][0]["senderAgentId"], env.owner);
+    assert_eq!(incoming["messages"][0]["content"], "请检查部署状态");
+    scheduler::finish_attempt(&env.conn, &FinishInput {
+        attempt_id: receiver.attempt.id.clone(), fencing_token: receiver.attempt.fencing_token,
+        outcome: "error".into(), reply: Some("部署检查需要凭据".into()), ..Default::default()
+    }).unwrap();
+    let response = run(&env, &c, "agent-replies", json!({"requestId":"cross-project"}));
+    assert!(response["replies"].as_array().unwrap().iter().any(|r| r["result"]["reply"] == "部署检查需要凭据"));
+    let lineage: (String, String) = env.conn.query_row(
+        "SELECT origin_session_id,origin_message_id FROM agent_dispatch_intents WHERE request_id=?1",
+        params![format!("peer:{}:cross-project", c.task.id)], |r| Ok((r.get(0)?,r.get(1)?)),
+    ).unwrap();
+    assert_eq!(lineage, ("wise-peer".into(), c.task.id.clone()));
+    // Even corrupt/cyclic lineage terminates at the server-side hop budget.
+    env.conn.execute("UPDATE agent_dispatch_intents SET requirement_id=?1 WHERE request_id=?2",
+        params![c.attempt.requirement_id, format!("peer:{}:cross-project", c.task.id)]).unwrap();
+    assert_eq!(run_err(&env, &c, "agent-send", json!({"requestId":"too-deep","agentId":env.ops,"content":"stop"})).code, codes::BUDGET_EXHAUSTED);
+    run(&env, &c, "result", json!({"status":"succeeded","summary":"已联系"}));
+    finish(&env, &c, "completed");
+    assert_eq!(run_err(&env, &c, "directory", json!({})).code, codes::STALE_ATTEMPT);
+}
+
+#[test]
+fn global_and_repository_agents_discover_and_message_each_other() {
+    let env = setup();
+    let global = enabled_agent_with(&env.conn, "全局通讯员", &[], AgentConfig {
+        scope: "global".into(),
+        run_policy: agents::RunPolicy { isolation: "best_effort".into(), ..Default::default() },
+        ..Default::default()
+    });
+    requirements::dispatch_to_agent(&env.conn, &DispatchIntentInput {
+        request_id: "global-directory-start".into(), agent_id: global.clone(),
+        mode: "execute".into(), body: "查询目录并联系仓库".into(), ..Default::default()
+    }, &env.repos, &env.matrix).unwrap();
+    let caller = claim(&env);
+    let directory = run(&env, &caller, "directory", json!({}));
+    assert_eq!(directory["repositories"].as_array().unwrap().len(), env.repos.len());
+    for id in [&global, &env.owner, &env.backend, &env.ops] {
+        assert!(directory["agents"].as_array().unwrap().iter().any(|a| a["id"] == *id));
+    }
+    run(&env, &caller, "agent-send", json!({"requestId":"to-repo","agentId":env.ops,"content":"请回复全局通讯员"}));
+    let receiver = claim(&env);
+    assert_eq!(run(&env, &receiver, "agent-incoming", json!({}))["messages"][0]["senderAgentId"], global);
+    run(&env, &receiver, "agent-send", json!({"requestId":"to-global","agentId":global,"content":"仓库收到消息"}));
+    let return_dispatch = run(&env, &receiver, "agent-replies", json!({"requestId":"to-global"}));
+    let returned = model::load_requirement(&env.conn, return_dispatch["requirementId"].as_str().unwrap()).unwrap();
+    assert_eq!(returned.owner_agent_id.as_deref(), Some(global.as_str()));
+    assert_eq!(returned.body, "仓库收到消息");
+}
+
+#[test]
+fn discussion_identity_is_bound_to_the_published_agent_and_can_be_revoked() {
+    let env = setup();
+    let (id, secret) = super::discussion_identity::issue(&env.conn, &env.owner).unwrap();
+    assert_eq!(super::discussion_identity::authorize(&env.conn, &id, &secret).unwrap(), env.owner);
+    assert_eq!(super::discussion_identity::authorize(&env.conn, &id, "forged").unwrap_err().code, codes::FORBIDDEN);
+    super::bridge::write_discussion_credentials(&id, &secret).unwrap();
+    let credential_path = super::bridge::collab_dir().unwrap().join("discussions").join(format!("{id}.json"));
+    assert!(credential_path.exists());
+    super::discussion_identity::revoke(&id);
+    assert!(!credential_path.exists());
+    assert_eq!(super::discussion_identity::authorize(&env.conn, &id, &secret).unwrap_err().code, codes::FORBIDDEN);
+}
+
+#[test]
+fn discussion_sends_persistent_messages_and_receiver_can_authenticate_sender() {
+    let env = setup();
+    let (id, secret) = super::discussion_identity::issue(&env.conn, &env.owner).unwrap();
+    let sender = super::discussion_identity::authorize(&env.conn, &id, &secret).unwrap();
+    let directory=super::discussion_identity::command(&env.conn,&env.repos,&sender,"directory",&json!({})).unwrap();
+    assert_eq!(directory["selfAgentId"],env.owner);
+    assert_eq!(directory["repositories"].as_array().unwrap().len(),env.repos.len());
+    assert!(directory["agents"].as_array().unwrap().iter().any(|a|a["id"]==env.ops));
+    let payload = json!({"requestId":"discussion-send", "agentId":env.ops,"content":"请核查运维状态"});
+    let sent = super::discussion_identity::command(&env.conn,&env.repos,&sender,"agent-send",&payload).unwrap();
+    assert_eq!(super::discussion_identity::command(&env.conn,&env.repos,&sender,"agent-send",&payload).unwrap()["replayed"], true);
+    let receiver = claim(&env);
+    let incoming = run(&env,&receiver,"agent-incoming",json!({}));
+    assert_eq!(incoming["messages"][0]["senderAgentId"], env.owner);
+    assert_eq!(incoming["messages"][0]["content"], "请核查运维状态");
+    let reply = super::discussion_identity::command(&env.conn,&env.repos,&sender,"agent-replies",&json!({"requestId":"discussion-send"})).unwrap();
+    assert_eq!(reply["requirementId"],sent["requirementId"]);
+    assert!(super::discussion_identity::command(&env.conn,&env.repos,&env.ops,"agent-replies",&json!({"requestId":"discussion-send"})).is_err());
+    assert!(super::discussion_identity::command(&env.conn,&env.repos,&sender,"plan",&json!({})).is_err());
+}
+
+#[test]
+fn discussion_identity_is_invalidated_when_agent_authorization_changes() {
+    let env = setup();
+    let (id,secret)=super::discussion_identity::issue(&env.conn,&env.owner).unwrap();
+    env.conn.execute("UPDATE repository_agent_profiles SET auth_version=auth_version+1 WHERE id=?1",params![env.owner]).unwrap();
+    assert_eq!(super::discussion_identity::authorize(&env.conn,&id,&secret).unwrap_err().code,codes::FORBIDDEN);
 }

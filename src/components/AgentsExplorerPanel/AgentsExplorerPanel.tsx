@@ -31,6 +31,7 @@ import {
   AuthorPanelPageShell,
 } from "../AuthorPanel/AuthorPanelPageShell";
 import "./AgentsExplorerPanel.css";
+import { RepositoryAgentsManager } from "./RepositoryAgentsManager";
 
 export interface AgentsExplorerPanelProps {
   repositoryPath?: string | null;
@@ -327,7 +328,7 @@ export function AgentsExplorerPanel({ repositoryPath, onClose }: AgentsExplorerP
     <AuthorPanelPageShell
       icon={<CompassOutlined />}
       title="仓库智能体"
-      subtitle="浏览仓库 .agents 目录下的命令、技能、智能体与资产（只读）"
+      subtitle="管理所有仓库智能体，浏览仓库 .agents 目录下的命令、技能、智能体与资产（只读）"
       actions={
         <Space size={8} wrap>
           <Input
@@ -354,7 +355,9 @@ export function AgentsExplorerPanel({ repositoryPath, onClose }: AgentsExplorerP
         </Space>
       }
     >
+      <RepositoryAgentsManager />
       <div className="app-agents-explorer">
+        <Typography.Title level={4}>当前仓库 .agents 资源</Typography.Title>
         <AuthorPanelHubTabs aria-label="Agents 资产分类">
           {(
             [

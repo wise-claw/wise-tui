@@ -44,6 +44,14 @@ async fn http_management(
     super::super::bridge::reply(result)
 }
 
+async fn http_discussion(State(env): State<Arc<Mutex<Env>>>, HttpPath(cmd): HttpPath<String>, headers: HeaderMap, Json(body): Json<Value>) -> axum::response::Response {
+    let env = env.lock().unwrap();
+    let header = |key: &str| headers.get(key).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let result = super::super::discussion_identity::authorize(&env.conn,header("x-wise-discussion"),header("x-wise-secret"))
+        .and_then(|agent| super::super::discussion_identity::command(&env.conn,&env.repos,&agent,&cmd,&body));
+    super::super::bridge::reply(result)
+}
+
 struct Bridge {
     env: Arc<Mutex<Env>>,
     cli: PathBuf,
@@ -62,6 +70,7 @@ impl Bridge {
         let router = Router::new()
             .route("/v1/collab/{cmd}", post(http_command))
             .route("/v1/manage/{cmd}", post(http_management))
+            .route("/v1/discussion/{cmd}", post(http_discussion))
             .with_state(env.clone());
         let task = tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
@@ -180,12 +189,15 @@ async fn model_run(b: &Bridge, c: &ClaimedTask) -> Value {
     let mut context = c.context.clone();
     context["cli"] = json!(b.cli.to_string_lossy());
     let prompt = super::super::context::build_prompt(&context);
+    // Production instructions refer to the installed bridge. This fixture owns a separate bridge.
+    let system_prompt = c.spawn.append_system_prompt.replace(
+        c.context["cli"].as_str().unwrap_or("wise-collab"), &b.cli.to_string_lossy());
     let mut command = tokio::process::Command::new("claude");
     command
         .current_dir(repository)
-        .args(["-p", "--output-format", "json", "--max-turns", "12"])
+        .args(["-p", "--output-format", "json", "--max-turns", "30"])
         .arg("--append-system-prompt")
-        .arg(&c.spawn.append_system_prompt)
+        .arg(&system_prompt)
         .arg("--allowedTools")
         .arg(format!(
             "Read,Bash({}:*),{}",
@@ -218,7 +230,7 @@ async fn model_run(b: &Bridge, c: &ClaimedTask) -> Value {
         command.arg("--model").arg(model);
     }
     command.arg("--").arg(&prompt);
-    let output = tokio::time::timeout(Duration::from_secs(110), command.output())
+    let output = tokio::time::timeout(Duration::from_secs(240), command.output())
         .await
         .expect("model round timed out")
         .unwrap();
@@ -235,8 +247,8 @@ async fn model_run(b: &Bridge, c: &ClaimedTask) -> Value {
     });
     assert!(
         output.status.success() && result["is_error"] != true,
-        "model failed: {}",
-        result["result"]
+        "model failed (exit {:?}): {}",
+        output.status.code(), result
     );
     result
 }
@@ -344,13 +356,16 @@ for line in sys.stdin:
         },
     )
     .unwrap();
-    group_send(&env,&g,"live-question","协调员：先阅读挂载的共享验收技能，并实际调用已挂载共享 MCP 的 shared_probe 工具。通过 group-send 把读取和工具返回的两个校验标记一起发给核验员，mentions 填其 agentId，然后提交 result。核验员收到定向消息后核对两个实际标记，在 result.summary 中完整复述两个标记并给出核验结论。不要执行其他文件或网络操作。",vec![ids[0].clone()]);
+    group_send(&env,&g,"live-question","协调员：先实际执行 directory 查询 Wise 实时目录，找出不属于本群的全部智能体名称和所有仓库名称。再阅读挂载的共享验收技能，并实际调用已挂载共享 MCP 的 shared_probe 工具。通过 group-send 把目录中查到的名称、读取和工具返回的两个校验标记一起发给核验员，mentions 填其 agentId，然后提交 result。核验员收到定向消息后核对两个实际标记，在 result.summary 中完整复述目录名称、两个标记并给出核验结论。不要执行其他文件或网络操作。",vec![ids[0].clone()]);
     let first = claim(&env);
     let b = Bridge::start(env).await;
     let first_result = model_run(&b, &first).await;
     let second = {
         let env = b.env.lock().unwrap();
-        finish(&env, &first, "completed");
+        scheduler::finish_attempt(&env.conn,&FinishInput {
+            attempt_id:first.attempt.id.clone(),fencing_token:first.attempt.fencing_token,
+            outcome:"completed".into(),reply:first_result["result"].as_str().map(str::to_string),..Default::default()
+        }).unwrap();
         claim(&env)
     };
     assert_eq!(
@@ -359,7 +374,10 @@ for line in sys.stdin:
     );
     let second_result = model_run(&b, &second).await;
     let env = b.env.lock().unwrap();
-    finish(&env, &second, "completed");
+    scheduler::finish_attempt(&env.conn,&FinishInput {
+        attempt_id:second.attempt.id.clone(),fencing_token:second.attempt.fencing_token,
+        outcome:"completed".into(),reply:second_result["result"].as_str().map(str::to_string),..Default::default()
+    }).unwrap();
     let history =
         super::super::groups::history(&env.conn, g["id"].as_str().unwrap(), 0, 100).unwrap();
     let final_result = history
@@ -370,6 +388,8 @@ for line in sys.stdin:
         .as_str()
         .unwrap()
         .contains(&skill_marker));
+    assert!(final_result["content"].as_str().unwrap().contains("运维智能体"), "real model must discover a nonmember from the live directory");
+    assert!(final_result["content"].as_str().unwrap().contains("ops"));
     assert!(final_result["content"]
         .as_str()
         .unwrap()
@@ -645,4 +665,27 @@ async fn management_cli_shell_http_configures_agents_groups_skills_and_mcp_witho
     let out=run(call(&["agent","list"],json!({})),None).await;
     assert!(!out.status.success());
     assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap()["error"]["code"],"FORBIDDEN");
+}
+
+#[tokio::test]
+async fn discussion_cli_authenticates_and_preserves_message_payload() {
+    let env = setup();
+    let (id,secret) = super::super::discussion_identity::issue(&env.conn,&env.owner).unwrap();
+    let payload = json!({"requestId":"wire-discussion","agentId":env.ops,"content":"中文\n引号 \" 与 $HOME"}).to_string();
+    let b = Bridge::start(env).await;
+    let dir = b.cli.parent().unwrap().join("discussions");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{id}.json")),json!({"secret":secret}).to_string()).unwrap();
+    let result = tokio::process::Command::new("sh").arg(&b.cli).args(["--discussion",&id,"agent-send",&payload]).output().await.unwrap();
+    assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stdout));
+    let response:Value=serde_json::from_slice(&result.stdout).unwrap();
+    let env = b.env.lock().unwrap();
+    let requirement=model::load_requirement(&env.conn,response["data"]["requirementId"].as_str().unwrap()).unwrap();
+    assert_eq!(requirement.body,serde_json::from_str::<Value>(&payload).unwrap()["content"].as_str().unwrap());
+    drop(env);
+    let rejected=tokio::process::Command::new("sh").arg(&b.cli).args(["--discussion",&id,"agent","list"]).output().await.unwrap();
+    assert!(!rejected.status.success());
+    super::super::discussion_identity::revoke(&id);
+    let expired=tokio::process::Command::new("sh").arg(&b.cli).args(["--discussion",&id,"agent-send",&payload]).output().await.unwrap();
+    assert!(!expired.status.success());
 }

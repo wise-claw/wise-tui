@@ -1,3 +1,4 @@
+import { useCollabComposerAgents } from "../../stores/collabComposerStore";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { Spin } from "antd";
@@ -348,6 +349,7 @@ export function SlashPopover({
     sessionExecutionEngine,
   ]);
 
+  const collabAgents = useCollabComposerAgents();
   const options = useMemo(() => {
     if (mode === "slash") {
       return slashFiltered.options;
@@ -366,8 +368,13 @@ export function SlashPopover({
       qoderAvailable,
       deepseekAvailable,
     );
-    return conversationMode ? atOptions.filter((option) => option.type === "agent" || option.type === "file") : atOptions;
+    const directoryOptions: SlashOption[] = collabAgents
+      .filter(agent => agent.status === "enabled" && (!query || `${agent.name} ${agent.id}`.toLowerCase().includes(query.toLowerCase())))
+      .map(agent => ({ type: "agent", label: agent.name, name: agent.id, description: "Wise 智能体" }));
+    const combined = [...directoryOptions, ...atOptions];
+    return conversationMode ? combined.filter((option) => option.type === "agent" || option.type === "file") : combined;
   }, [
+    collabAgents,
     conversationMode,
     mode,
     query,
