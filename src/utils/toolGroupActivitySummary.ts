@@ -66,7 +66,7 @@ export function classifyToolActivity(part: ToolUsePart): ToolActivityKind | null
   if (name === "grep" || name === "rg" || name === "web_search" || name === "websearch") {
     return "search";
   }
-  if (name === "bash" || name === "exec" || name === "shell") return "command";
+  if (name === "bash" || name === "exec" || name === "shell" || name === "run_command") return "command";
   return "tool";
 }
 

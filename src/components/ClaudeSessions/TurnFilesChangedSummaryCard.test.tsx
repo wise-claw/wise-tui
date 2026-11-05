@@ -115,6 +115,16 @@ describe("TurnFilesChangedSummaryCard 折叠展示", () => {
     );
   });
 
+  test("紧凑模式只展示文件和数量，较多文件仍可展开", () => {
+    act(() => root?.render(<TurnFilesChangedSummaryCard compact files={makeFiles(10)} />));
+    expect(container.querySelector(".app-turn-files-changed__head")).toBeNull();
+    expect(fileRows(container)).toHaveLength(8);
+    expect(container.textContent).toContain("+1");
+    const toggle = container.querySelector<HTMLButtonElement>(".app-turn-files-changed__toggle")!;
+    act(() => toggle.click());
+    expect(fileRows(container)).toHaveLength(10);
+  });
+
   test("空列表不渲染卡片", () => {
     const host = renderCard([]);
     expect(host.querySelector(".app-turn-files-changed")).toBeNull();

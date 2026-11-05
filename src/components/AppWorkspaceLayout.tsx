@@ -2013,8 +2013,8 @@ export function AppWorkspaceLayout({
                       </ErrorBoundary>
                     </div>
                   ) : null}
-                  <GlobalAgentWorkspace />
-                  <RepositoryGroupWorkspace onReloadExecutionTranscript={claudeSessionsProps.onReloadFullDiskTranscript} />
+                  <GlobalAgentWorkspace parked={authorMode || missionControlMode} />
+                  <RepositoryGroupWorkspace parked={authorMode || missionControlMode} onReloadExecutionTranscript={claudeSessionsProps.onReloadFullDiskTranscript} />
                 </div>
               </Layout>
 

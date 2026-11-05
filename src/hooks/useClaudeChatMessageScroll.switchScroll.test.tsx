@@ -210,6 +210,11 @@ async function tick(ms: number): Promise<void> {
   act(() => flushRaf());
 }
 
+async function settleFollow(): Promise<void> {
+  // RAF 的每一帧需要时间推进；模拟真实浏览器而非在同一时刻同步冲刷所有回调。
+  for (let i = 0; i < 18; i++) await tick(20);
+}
+
 function expectAtBottom(sc: HTMLDivElement, rows: number, rowH: number = ROW_H): void {
   expect(sc.scrollTop).toBe(Math.max(0, rows * rowH - CLIENT_H));
 }
@@ -385,7 +390,7 @@ describe("会话切换后消息列表贴底", () => {
       root!.render(<Host session={growing} />);
     });
     await tick(300);
-    for (let i = 0; i < 8; i++) act(() => flushRaf());
+    await settleFollow();
 
     expect(getClaudeChatUserPausedFollow()).toBe(false);
     expectAtBottom(sc, 24);
@@ -415,7 +420,7 @@ describe("会话切换后消息列表贴底", () => {
       root!.render(<Host session={makeSession("R", 13, "running")} />);
     });
     await tick(200);
-    for (let i = 0; i < 8; i++) act(() => flushRaf());
+    await settleFollow();
 
     expect(getClaudeChatUserPausedFollow()).toBe(false);
     expectAtBottom(sc, 13);
@@ -431,7 +436,7 @@ describe("会话切换后消息列表贴底", () => {
       root!.render(<Host session={growing} />);
     });
     await tick(300);
-    for (let i = 0; i < 8; i++) act(() => flushRaf());
+    await settleFollow();
     expect(getClaudeChatUserPausedFollow()).toBe(false);
     expectAtBottom(sc, 16);
   });
@@ -481,9 +486,28 @@ describe("会话切换后消息列表贴底", () => {
       root!.render(<Host session={growing} />);
     });
     await tick(300);
-    for (let i = 0; i < 8; i++) act(() => flushRaf());
+    await settleFollow();
     expect(getClaudeChatUserPausedFollow()).toBe(false);
     expectAtBottom(sc, 24);
+  });
+
+  test("平滑跟随尚未结束时上翻立即暂停", async () => {
+    await act(async () => { root!.render(<Host session={makeSession("R", 20, "running")} />); });
+    const sc = getScrollEl();
+    installBrowserLikeScroll(sc);
+    await tick(200);
+    expectAtBottom(sc, 20);
+    await act(async () => { root!.render(<Host session={makeSession("R", 24, "running")} />); });
+    await tick(20);
+    expect(sc.scrollTop).toBeGreaterThan(1000);
+    expect(sc.scrollTop).toBeLessThan(1240);
+    const event = new Event("wheel", { cancelable: true, bubbles: true });
+    Object.defineProperty(event, "deltaY", { value: -120 });
+    act(() => sc.dispatchEvent(event));
+    expect(getClaudeChatUserPausedFollow()).toBe(true);
+    const stoppedAt = sc.scrollTop;
+    await settleFollow();
+    expect(sc.scrollTop).toBe(stoppedAt);
   });
 
   test("流式中 wheel 向下不暂停、向上暂停；滚回底部恢复跟随", async () => {

@@ -41,6 +41,7 @@ export function collectTurnFileChanges(
   messages: readonly ClaudeMessage[],
 ): TurnFileChangeEntry[] {
   const byPath = new Map<string, TurnFileChangeEntry>();
+  const observedChanges: TurnFileChangeEntry[] = [];
 
   for (const msg of messages) {
     if (msg.role !== "assistant" && msg.role !== "user") continue;
@@ -50,6 +51,19 @@ export function collectTurnFileChanges(
       if (part.type !== "tool_use") continue;
       // 仅统计已完成编辑；running/error 或 input 未到齐时不计入总结。
       if (part.status !== "completed") continue;
+      if (part.name === "wise_turn_file_changes") {
+        const changes = part.input && typeof part.input === "object" ? part.input.changes : null;
+        if (Array.isArray(changes)) {
+          for (const change of changes) {
+            if (!change || typeof change !== "object") continue;
+            const { filePath, addedLineCount, removedLineCount } = change as Record<string, unknown>;
+            if (typeof filePath !== "string" || !filePath.trim()) continue;
+            const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+            observedChanges.push({ filePath, fileName: fileNameFromPath(filePath), addedLineCount: count(addedLineCount), removedLineCount: count(removedLineCount) });
+          }
+        }
+        continue;
+      }
       for (const preview of previewsForFileEditPart(part)) {
         const key = normalizeFilePathKey(preview.filePath);
         if (!key) continue;
@@ -69,6 +83,17 @@ export function collectTurnFileChanges(
     }
   }
 
+  // Snapshot counts describe the net worktree change. Replace matching structured
+  // edits instead of counting them twice; retain structured edits outside Git.
+  for (const file of observedChanges) {
+    const key = normalizeFilePathKey(file.filePath);
+    for (const existingKey of byPath.keys()) {
+      if (existingKey === key || key.endsWith(`/${existingKey.replace(/^\.\//, "")}`) || existingKey.endsWith(`/${key.replace(/^\.\//, "")}`)) {
+        byPath.delete(existingKey);
+      }
+    }
+    byPath.set(key, file);
+  }
   return Array.from(byPath.values());
 }
 

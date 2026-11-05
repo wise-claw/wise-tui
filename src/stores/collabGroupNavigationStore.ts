@@ -5,6 +5,8 @@ let actionSequence = 0;
 interface GroupNavigation {
   globalAgentId: string | null;
   agentProjectContext?: string | null;
+  /** Present for a repository-scoped agent selected under a specific repository. */
+  agentRepositoryId?: number | null;
   actionRequest?: GroupActionRequest | null;
   groupId: string | null;
   memberAgentId: string | null;
@@ -22,6 +24,11 @@ export const closeRepositoryGroupIfSelected = (groupId: string) => { if (state.g
 export const createRepositoryGroup = (repositoryId: number) => update({ ...CLOSED, createRepositoryId: repositoryId });
 export const closeRepositoryGroup = () => update(CLOSED);
 export const cancelRepositoryGroupCreate = () => update({ ...state, createRepositoryId: null });
-export const useGroupNavigation = () => useSyncExternalStore(subscribe, () => state, () => CLOSED);
+export const getGroupNavigationSnapshot = () => state;
+export const useGroupNavigation = () => useSyncExternalStore(subscribe, getGroupNavigationSnapshot, () => CLOSED);
 
 export const openGlobalAgent = (agentId: string, agentProjectContext?: string | null) => update({ ...CLOSED, globalAgentId: agentId, agentProjectContext });
+
+/** Open a bound agent in its repository context. */
+export const openRepositoryAgent = (agentId: string, repositoryId: number, agentProjectContext?: string | null) =>
+  update({ ...CLOSED, globalAgentId: agentId, agentRepositoryId: repositoryId, agentProjectContext });

@@ -39,6 +39,11 @@ export const AUTHOR_TAB_GROUPS: Array<{ title: string; items: AuthorTabDefinitio
     items: [
       { key: "assistants", label: "快捷操作", description: "任务入口、模型和系统提示词", icon: <UserOutlined /> },
       { key: "engine-registry", label: "执行环境", description: "本机 CLI 与 Agent 运行入口", icon: <ThunderboltOutlined /> },
+      { key: "skills", label: "技能", description: "浏览和管理技能、来源与扩展", icon: <ToolOutlined /> },
+      { key: "mcp", label: "MCP 工具", description: "管理本地及远程 MCP 服务和工具", icon: <ApiOutlined /> },
+      { key: "claude-plugins", label: "插件", description: "浏览和安装 Claude 插件市场中的插件", icon: <BlockOutlined /> },
+      { key: "extensions", label: "扩展市场", description: "浏览本地扩展、远程索引和贡献能力", icon: <AppstoreAddOutlined /> },
+      { key: "my-extensions", label: "我的扩展", description: "查看全局或仓库级 MCP、技能、插件、钩子与脚本", icon: <AppstoreOutlined /> },
       {
         key: "agents-explorer",
         label: "智能体",
@@ -51,6 +56,8 @@ export const AUTHOR_TAB_GROUPS: Array<{ title: string; items: AuthorTabDefinitio
     title: "自动化",
     items: [
       { key: "automation", label: "定时自动化", description: "Cron、Mission 和会话续跑", icon: <FieldTimeOutlined /> },
+      { key: "workflows", label: "工作流", description: "阶段派发、验收和工作流画布", icon: <BranchesOutlined /> },
+      { key: "hooks", label: "钩子", description: "管理工具链事件触发与自动化", icon: <ApartmentOutlined /> },
     ],
   },
   {
@@ -96,24 +103,7 @@ export const AUTHOR_TABS: AuthorTabDefinition[] = [
     icon: <SafetyCertificateOutlined />,
   },
   { key: "sandbox", label: "沙箱", description: "权限、隔离和运行说明", icon: <IconClaudeSandboxHelp /> },
-  { key: "extensions", label: "扩展市场", description: "本地扩展、远程索引和贡献能力", icon: <AppstoreAddOutlined /> },
-  { key: "hooks", label: "钩子", description: "工具链事件、权限和自动化", icon: <ApartmentOutlined /> },
-  {
-    key: "claude-plugins",
-    label: "插件",
-    description: "精选插件与 oh-my-claudecode 等安装源",
-    icon: <BlockOutlined />,
-  },
-  { key: "mcp", label: "MCP 工具", description: "服务器、推荐项和扩展工具协议", icon: <ApiOutlined /> },
-  { key: "skills", label: "技能", description: "skills.sh、外部目录和扩展技能", icon: <ToolOutlined /> },
-  {
-    key: "my-extensions",
-    label: "我的扩展",
-    description: "全局或仓库级 MCP、技能、插件、钩子与脚本",
-    icon: <AppstoreOutlined />,
-  },
   { key: "agents", label: "终端", description: "配置执行环境、默认指令和仓库关联", icon: <CodeOutlined /> },
-  { key: "workflows", label: "工作流", description: "阶段派发、验收和工作流画布", icon: <BranchesOutlined /> },
   // 「工作区」已从导航分组中移除，但保留为可路由 AuthorPane，
   // 以兼容深链跳转、isAuthorPane 校验与 AuthorPanel 路由分支。
   {

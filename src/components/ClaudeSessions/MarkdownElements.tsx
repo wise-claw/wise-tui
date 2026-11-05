@@ -1,6 +1,7 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { message } from "antd";
-import ReactMarkdown, { type Components, type UrlTransform } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components, type UrlTransform } from "react-markdown";
+import { ChatAudioRepositoryContext, MarkdownAudio, localAudioPath } from "./MarkdownAudio";
 import remarkGfm from "remark-gfm";
 import { attachExternalLinkDelegation, isSafeExternalHref, openExternalUrl } from "../../services/openExternal";
 import { plainTextToLinkedHtml } from "../../utils/autolinkUrl";
@@ -103,6 +104,28 @@ const MarkdownImage = memo(function MarkdownImage({
 
   return <img src={src} alt={alt} {...props} onError={() => setFailedSrc(sourceKey)} />;
 });
+
+const MarkdownChatImage: NonNullable<Components["img"]> = (props) => {
+  const repository = useContext(ChatAudioRepositoryContext);
+  const path = repository !== null ? localAudioPath(props.src) : null;
+  return path ? <MarkdownAudio path={path} label={props.alt} /> : <MarkdownImage {...props} />;
+};
+
+const MarkdownChatLink: NonNullable<Components["a"]> = ({ href, children, node: _node, ...props }) => {
+  const repository = useContext(ChatAudioRepositoryContext);
+  const path = repository !== null ? localAudioPath(href) : null;
+  if (path) return <MarkdownAudio path={path} />;
+  return (
+    <a {...props} href={href} className="app-markdown-link" target="_blank" rel="noopener noreferrer"
+      onClick={(event) => {
+        if (!href || !isSafeExternalHref(href)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void openExternalUrl(href);
+      }}
+    >{children}</a>
+  );
+};
 
 const MarkdownFencedCodeBlock = memo(function MarkdownFencedCodeBlock({
   text,
@@ -255,7 +278,7 @@ export const MarkdownBody = memo(function MarkdownBody({
       remarkPlugins={[remarkGfm]}
       rehypePlugins={rehypePlugins}
       components={mergedComponents}
-      urlTransform={urlTransform}
+      urlTransform={urlTransform ?? ((url) => localAudioPath(url) ? url : defaultUrlTransform(url))}
     >
       {displaySource}
     </ReactMarkdown>
@@ -269,24 +292,8 @@ export function createMarkdownComponents(opts: {
   const { streaming, depth } = opts;
 
   return {
-    img: (props) => <MarkdownImage {...props} />,
-    a: ({ href, children, node: _node, ...props }) => (
-      <a
-        {...props}
-        href={href}
-        className="app-markdown-link"
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={(event) => {
-          if (!href || !isSafeExternalHref(href)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          void openExternalUrl(href);
-        }}
-      >
-        {children}
-      </a>
-    ),
+    img: MarkdownChatImage,
+    a: MarkdownChatLink,
     // 保留原始标题层级：基础 .app-markdown 已有 16/14.5/13.5 的大小阶梯，
     // chat-prose 还会给 h2 加分隔线；此前统一降级为 h3/h4/h5 使 ##/### 几乎与正文同号。
     h1: ({ children }) => <h1 className="app-markdown-h">{children}</h1>,

@@ -12,29 +12,22 @@ describe("AuthorPanelTabs", () => {
     expect(AUTHOR_TAB_GROUPS.some((group) => group.title === "Claude Code")).toBe(false);
   });
 
-  test("keeps removed entries out of navigation while preserving direct routes", () => {
+  test("exposes capability and automation pages while preserving direct routes", () => {
     const labels = AUTHOR_TAB_GROUPS.flatMap((group) => group.items.map((item) => `${item.key}:${item.label}`));
-    expect(labels).not.toContain("agents:终端");
-    expect(labels).not.toContain("workflows:工作流");
-    expect(isAuthorPane("agents")).toBe(true);
-    expect(isAuthorPane("workflows")).toBe(true);
-    for (const [key, label] of [["mcp", "MCP 工具"], ["skills", "技能"], ["my-extensions", "我的扩展"]]) {
-      expect(labels).not.toContain(`${key}:${label}`);
+    for (const [key, label] of [
+      ["mcp", "MCP 工具"], ["skills", "技能"], ["my-extensions", "我的扩展"],
+      ["extensions", "扩展市场"], ["hooks", "钩子"], ["claude-plugins", "插件"],
+      ["workflows", "工作流"],
+    ]) {
+      expect(labels).toContain(`${key}:${label}`);
       expect(isAuthorPane(key)).toBe(true);
     }
-    expect(labels).not.toContain("artifacts:产物检查台");
-    for (const [key, label] of [["auto-approve", "自动批准"], ["sandbox", "沙箱"]]) {
-      expect(labels).not.toContain(`${key}:${label}`);
-      expect(isAuthorPane(key)).toBe(true);
-    }
-    for (const [key, label] of [["extensions", "扩展市场"], ["hooks", "钩子"], ["claude-plugins", "插件"]]) {
-      expect(labels).not.toContain(`${key}:${label}`);
-      expect(isAuthorPane(key)).toBe(true);
-    }
+    expect(new Set(AUTHOR_TABS.map((tab) => tab.key)).size).toBe(AUTHOR_TABS.length);
     expect(labels).toContain("agents-explorer:智能体");
-    expect(labels).not.toContain("collab-agents:协作智能体");
-    expect(isAuthorPane("collab-agents")).toBe(true);
-    expect(isAuthorPane("artifacts")).toBe(true);
-    expect(AUTHOR_TABS.some((tab) => tab.key === "workspaces")).toBe(true);
+    expect(labels).not.toContain("agents:终端");
+    expect(labels).not.toContain("artifacts:产物检查台");
+    for (const key of ["agents", "auto-approve", "sandbox", "collab-agents", "artifacts", "workspaces"]) {
+      expect(isAuthorPane(key)).toBe(true);
+    }
   });
 });

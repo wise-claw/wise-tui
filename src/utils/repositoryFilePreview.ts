@@ -66,11 +66,15 @@ const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "i
 
 const VIDEO_EXTENSIONS = new Set(["mp4", "mov", "webm", "avi", "mkv", "m4v", "wmv", "flv", "mpeg", "mpg"]);
 
+const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "ogg", "m4a", "aac", "flac"]);
+const INLINE_VIDEO_EXTENSIONS = new Set(["mp4", "webm", "mov", "m4v"]);
+
 const EXCEL_EXTENSIONS = new Set(["xlsx", "xls", "xlsm", "xlsb", "csv"]);
 
 const PPT_EXTENSIONS = new Set(["pptx", "ppt", "ppsx", "pps"]);
 
 export type RepositoryBinaryPreviewState =
+  | { kind: "audio" | "video"; relativePath: string; blobUrl: string; absolutePath: string }
   | { kind: "image"; relativePath: string; src: string }
   | { kind: "pdf"; relativePath: string; blobUrl: string }
   | { kind: "docx"; relativePath: string; html: string }
@@ -132,6 +136,19 @@ export function isVideoFilePath(path: string): boolean {
   return VIDEO_EXTENSIONS.has(getPathExt(path));
 }
 
+export function isAudioFilePath(path: string): boolean {
+  return AUDIO_EXTENSIONS.has(getPathExt(path));
+}
+
+export function isInlineVideoFilePath(path: string): boolean {
+  return INLINE_VIDEO_EXTENSIONS.has(getPathExt(path));
+}
+
+export function mediaMimeType(path: string): string {
+  const types: Record<string, string> = { mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", m4a: "audio/mp4", aac: "audio/aac", flac: "audio/flac", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm" };
+  return types[getPathExt(path)] ?? "application/octet-stream";
+}
+
 export function isExcelFilePath(path: string): boolean {
   return EXCEL_EXTENSIONS.has(getPathExt(path));
 }
@@ -142,11 +159,13 @@ export function isPptFilePath(path: string): boolean {
 
 /** 点击后交给系统默认应用打开（视频 / Excel / PPT 等），不用 Monaco。 */
 export function isRepositoryExternalDefaultAppPath(path: string): boolean {
-  return isVideoFilePath(path) || isExcelFilePath(path) || isPptFilePath(path);
+  return (isVideoFilePath(path) && !isInlineVideoFilePath(path)) || isExcelFilePath(path) || isPptFilePath(path);
 }
 
 export function isRepositoryBinaryPreviewPath(path: string): boolean {
   return (
+    isAudioFilePath(path) ||
+    isInlineVideoFilePath(path) ||
     isImageFilePath(path) ||
     isPdfFilePath(path) ||
     isDocxFilePath(path) ||

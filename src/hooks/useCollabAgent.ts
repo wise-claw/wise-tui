@@ -4,6 +4,7 @@ import type { CollabAgentBinding, CollabAgentProfile, CollabAgentRevision, Colla
 
 export interface CollabAgentState {
   workspacePath?: string | null;
+  configPath?: string | null;
   profile: CollabAgentProfile;
   bindings: CollabAgentBinding[];
   activeRevision: CollabAgentRevision | null;

@@ -2,7 +2,7 @@ import { getAppSetting, setAppSetting } from "../../services/appSettingsStore";
 import { DEFAULT_AUTHOR_PANE, type AuthorPane } from "../../types/viewMode";
 import { AUTHOR_TAB_STORAGE_KEY, isAuthorPane } from "./AuthorPanelTabs";
 
-const HIDDEN_NAV_PANES = new Set(["agents", "workflows", "mcp", "skills", "my-extensions", "extensions", "hooks", "claude-plugins", "auto-approve", "sandbox"]);
+const HIDDEN_NAV_PANES = new Set(["agents", "auto-approve", "sandbox"]);
 
 /** 侧栏可见 Tab + 工作区等直达 Pane。 */
 export function resolveAuthorNavPane(pane: AuthorPane | string, fallback: AuthorPane = DEFAULT_AUTHOR_PANE): AuthorPane {

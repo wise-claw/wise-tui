@@ -1692,25 +1692,7 @@ pub(crate) fn add_claude_mcp_server_blocking(
         scope.to_string(),
     ];
 
-    if let Some(envs) = &env_pairs {
-        for e in envs {
-            let e = e.trim();
-            if !e.is_empty() {
-                args.push("-e".into());
-                args.push(e.to_string());
-            }
-        }
-    }
-    if let Some(hdrs) = &headers {
-        for h in hdrs {
-            let h = h.trim();
-            if !h.is_empty() {
-                args.push("-H".into());
-                args.push(h.to_string());
-            }
-        }
-    }
-
+    // Claude 的 -e/-H 是变长参数；名称必须先于它们，避免被吞作环境变量。
     args.push(name.trim().to_string());
 
     match transport.as_str() {
@@ -1721,6 +1703,11 @@ pub(crate) fn add_claude_mcp_server_blocking(
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "HTTP/SSE 需要填写 url".to_string())?;
             args.push(url);
+            if let Some(hdrs) = &headers {
+                for h in hdrs.iter().map(|h| h.trim()).filter(|h| !h.is_empty()) {
+                    args.extend(["-H".into(), h.to_string()]);
+                }
+            }
         }
         "stdio" => {
             let cmd = command
@@ -1728,6 +1715,11 @@ pub(crate) fn add_claude_mcp_server_blocking(
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "stdio 需要填写 command（可执行文件）".to_string())?;
+            if let Some(envs) = &env_pairs {
+                for e in envs.iter().map(|e| e.trim()).filter(|e| !e.is_empty()) {
+                    args.extend(["-e".into(), e.to_string()]);
+                }
+            }
             args.push("--".into());
             args.push(cmd);
             if let Some(parts) = &command_args {

@@ -7,6 +7,7 @@ import {
   ReloadOutlined,
   SearchOutlined,
 } from "@ant-design/icons";
+import { invoke } from "@tauri-apps/api/core";
 import { Alert, Badge, Button, Empty, Input, Spin, Switch, Tabs, Tag, Typography } from "antd";
 import { HoverHint } from "../shared/HoverHint";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -20,6 +21,7 @@ import { AuthorPanelPageShell } from "../AuthorPanel/AuthorPanelPageShell";
 import { ComputerUseMcpSection } from "../ComputerUseMcpSection";
 import { RECOMMENDED_MCP_SERVERS, type RecommendedMcp } from "./recommendedMcps";
 import { McpOneClickInstallModal } from "./McpOneClickInstallModal";
+import { CodexMcpList, type CodexMcpSummary } from "./CodexMcpList";
 import "../ClaudeMcpLayout.css";
 import "../HubCard/index.css";
 import "./McpHub.css";
@@ -33,6 +35,16 @@ interface Props {
 export function McpHub({ repositoryPath, onClose }: Props) {
   const embeddedInAuthor = !onClose;
   const [hubSearch, setHubSearch] = useState("");
+  const [codexServers, setCodexServers] = useState<CodexMcpSummary[]>([]);
+  const [codexError, setCodexError] = useState<string | null>(null);
+  const refreshCodex = useCallback(async () => {
+    try {
+      setCodexServers(await invoke<CodexMcpSummary[]>("list_codex_mcp_config"));
+      setCodexError(null);
+    } catch (error) {
+      setCodexError(error instanceof Error ? error.message : String(error));
+    }
+  }, []);
   const [addOpen, setAddOpen] = useState(false);
   const [selectedMcpForInstall, setSelectedMcpForInstall] = useState<RecommendedMcp | null>(null);
   const [installOpen, setInstallOpen] = useState(false);
@@ -87,12 +99,14 @@ export function McpHub({ repositoryPath, onClose }: Props) {
     await refreshMcp();
     await refreshDriverStatus();
     await refreshExtServers();
-  }, [refreshMcp, refreshExtServers, refreshDriverStatus]);
+    await refreshCodex();
+  }, [refreshMcp, refreshExtServers, refreshDriverStatus, refreshCodex]);
 
   useEffect(() => {
     void refreshDriverStatus();
     void refreshExtServers();
-  }, [refreshExtServers, refreshDriverStatus]);
+    void refreshCodex();
+  }, [refreshExtServers, refreshDriverStatus, refreshCodex]);
 
   useEffect(() => {
     if (!onClose) return;
@@ -143,68 +157,16 @@ export function McpHub({ repositoryPath, onClose }: Props) {
     return !computerUseMcpLikelyRegistered(mcpData);
   }, [cuaDriverStatus, mcpData]);
 
-  const uninstalledCount = useMemo(() => {
-    let count = 0;
-    for (const mcp of RECOMMENDED_MCP_SERVERS) {
-      if (!installedNames.has(mcp.name.toLowerCase())) {
-        count++;
-      }
-    }
-    return count;
-  }, [installedNames]);
-
-  const pendingInstallCount = useMemo(() => {
-    let count = uninstalledCount;
-    if (cuaDriverStatus?.platformMacos && (!cuaDriverStatus.installed || !computerUseMcpLikelyRegistered(mcpData))) {
-      count++;
-    }
-    return count;
-  }, [cuaDriverStatus, mcpData, uninstalledCount]);
-
-  if (mcpError) {
-    return (
-      <div className="app-mcp-hub-root">
-        <header className="app-mcp-hub-header">
-          <div className="app-mcp-hub-header-top">
-            <Typography.Title level={5} className="app-mcp-hub-title">
-              MCP 工具市场
-            </Typography.Title>
-            {onClose ? (
-              <HoverHint title="关闭（Esc）">
-                <Button
-                  type="text"
-                  size="small"
-                  className="app-mcp-hub-close-btn"
-                  icon={<CloseOutlined />}
-                  aria-label="关闭"
-                  onClick={onClose}
-                />
-              </HoverHint>
-            ) : null}
-          </div>
-        </header>
-        <div className="app-claude-mcp-panel-error app-mcp-hub-error-body">{mcpError}</div>
-      </div>
-    );
-  }
-
   const installedTabLabel =
-    mcpCount > 0 ? (
+    mcpCount + codexServers.length > 0 ? (
       <span>
-        已安装 <Badge count={mcpCount} size="small" style={{ marginLeft: 4 }} />
+        已安装 <Badge count={mcpCount + codexServers.length} size="small" style={{ marginLeft: 4 }} />
       </span>
     ) : (
       "已安装"
     );
 
-  const pendingTabLabel =
-    pendingInstallCount > 0 ? (
-      <span>
-        未安装 <Badge count={pendingInstallCount} size="small" style={{ marginLeft: 4 }} />
-      </span>
-    ) : (
-      "未安装"
-    );
+  const pendingTabLabel = "推荐接入";
 
   const extensionTabLabel =
     extServers.length > 0 ? (
@@ -346,6 +308,7 @@ export function McpHub({ repositoryPath, onClose }: Props) {
           <div className="app-mcp-hub-grid">
             {filteredRecommendations.map((mcp) => {
               const isInstalled = installedNames.has(mcp.name.toLowerCase());
+              const codexInstalled = codexServers.some((entry) => entry.name.toLowerCase() === mcp.name.toLowerCase());
               let categoryColor = "default";
               if (mcp.category === "开发与数据") categoryColor = "success";
               else if (mcp.category === "搜索与信息") categoryColor = "processing";
@@ -366,6 +329,7 @@ export function McpHub({ repositoryPath, onClose }: Props) {
                     <div className="app-mcp-hub-card-headline">
                       <div className="app-mcp-hub-card-name-row">
                         <span className="app-mcp-hub-card-name">{mcp.name}</span>
+                        {codexInstalled ? <Tag color="blue">Codex 已配置</Tag> : null}
                         <Tag className="app-mcp-hub-card-tag" color={categoryColor}>
                           {mcp.category}
                         </Tag>
@@ -391,7 +355,7 @@ export function McpHub({ repositoryPath, onClose }: Props) {
                   <div className="app-mcp-hub-card-actions" style={{ marginTop: "auto", display: "flex", justifyContent: "flex-end" }}>
                     {isInstalled ? (
                       <Tag icon={<CheckOutlined />} color="success" style={{ marginInlineEnd: 0 }}>
-                        已连通就绪
+                        Claude 已配置
                       </Tag>
                     ) : (
                       <Button
@@ -403,7 +367,7 @@ export function McpHub({ repositoryPath, onClose }: Props) {
                           setInstallOpen(true);
                         }}
                       >
-                        安装
+                        {codexInstalled ? "配置到其他环境" : "安装"}
                       </Button>
                     )}
                   </div>
@@ -489,6 +453,8 @@ export function McpHub({ repositoryPath, onClose }: Props) {
 
   const hubBody = (
     <>
+      {mcpError ? <Alert type="warning" showIcon title="Claude MCP 配置读取失败" description={mcpError} /> : null}
+      {codexError ? <Alert type="warning" showIcon title="Codex MCP 配置读取失败" description={codexError} /> : null}
       {cuaDriverError ? <Alert type="warning" showIcon title="桌面控制驱动状态未知" description={cuaDriverError} /> : null}
       <Tabs
         activeKey={activeTab}
@@ -501,6 +467,8 @@ export function McpHub({ repositoryPath, onClose }: Props) {
               {cuaDriverStatus?.platformMacos && !showComputerUseInPending ? (
                 <ComputerUseMcpSection repositoryPath={repositoryPath} active onRefreshMcpList={() => void refreshAll()} />
               ) : null}
+              <CodexMcpList servers={codexServers} error={codexError} query={hubSearch} />
+              <div className="app-mcp-hub-pending-subtitle">Claude MCP 配置</div>
               {installedPanel}
             </>
           ) },
@@ -524,6 +492,7 @@ export function McpHub({ repositoryPath, onClose }: Props) {
         }}
         mcp={selectedMcpForInstall}
         repositoryPath={repositoryPath}
+        defaultTarget={selectedMcpForInstall && codexServers.some((item) => item.name.toLowerCase() === selectedMcpForInstall.name.toLowerCase()) ? "claude" : undefined}
         onInstalled={() => void refreshAll()}
       />
     </>

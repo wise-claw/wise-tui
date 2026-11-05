@@ -1,0 +1,58 @@
+import { describe, expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { ToolUsePart } from "../../types";
+import { compactFileEditEntries, latestToolActivity, ToolGroupDisplay } from "./MessageParts";
+import { ChatRepositoryProvider } from "./chatRepositoryContext";
+
+function tool(id: string, name: string, input: Record<string, unknown>, status: ToolUsePart["status"]): ToolUsePart {
+  return { id, type: "tool_use", name, input, status };
+}
+
+describe("latest tool activity", () => {
+  test("shows the most recent running command under its count", () => {
+    const parts = [tool("a", "Bash", { command: "pwd" }, "completed"), tool("b", "Bash", { command: "rg -n hello src" }, "running")];
+    const html = renderToStaticMarkup(<ToolGroupDisplay parts={parts.map((part, originalIndex) => ({ part, originalIndex }))} />);
+    expect(html).toContain("执行 2 条命令");
+    expect(html).toContain("正在执行");
+    expect(html).toContain("rg -n hello src");
+    expect(html.indexOf("执行 2 条命令")).toBeLessThan(html.indexOf("正在执行"));
+    expect(html).toContain("app-tool-latest-activity__pulse");
+  });
+  test("uses active item when simultaneous later work has already finished", () => {
+    const active = tool("read", "Read", { file_path: "/repo/main.ts" }, "running");
+    const completed = tool("done", "Bash", { command: "pwd" }, "completed");
+    expect(latestToolActivity([active, completed])).toMatchObject({ action: "正在读取", detail: "main.ts", part: active });
+  });
+  test("retains the latest completed or failed activity and skips unknown entries", () => {
+    expect(latestToolActivity([tool("done", "Bash", { command: "bun test" }, "completed")])).toMatchObject({ action: "已执行", detail: "bun test", running: false });
+    expect(latestToolActivity([tool("error", "Read", { file_path: "/repo/a.ts" }, "error")])).toMatchObject({ action: "读取失败", detail: "a.ts" });
+    expect(latestToolActivity([tool("unknown", "unknown", {}, "completed")])).toBeNull();
+  });
+});
+
+
+describe("compact file edits", () => {
+  test("groups multiple file edits without rendering patch bodies", () => {
+    const parts = [
+      tool("one", "Edit", { file_path: "/repo/src/a.ts", old_string: "before_a", new_string: "after_a" }, "completed"),
+      tool("two", "Edit", { file_path: "/repo/src/b.css", old_string: "before_b", new_string: "after_b" }, "completed"),
+    ];
+    const html = renderToStaticMarkup(<ChatRepositoryProvider repositoryPath="/repo"><ToolGroupDisplay parts={parts.map((part, originalIndex) => ({ part, originalIndex }))} /></ChatRepositoryProvider>);
+    expect(html.match(/app-turn-files-changed--compact/g)).toHaveLength(1);
+    expect(html).toContain("a.ts");
+    expect(html).toContain("b.css");
+    expect(html).toContain("+1");
+    expect(html).toContain("-1");
+    expect(html).not.toContain("before_a");
+    expect(html).not.toContain("after_b");
+    expect(html).not.toContain("app-tool-edit-card__body");
+    expect(html).toContain("app-turn-files-changed__filename--clickable");
+  });
+  test("merges relative and absolute references to the same file", () => {
+    const parts = [
+      tool("one", "Edit", { file_path: "src/a.ts", old_string: "one", new_string: "two" }, "completed"),
+      tool("two", "Edit", { file_path: "/repo/src/a.ts", old_string: "two", new_string: "three" }, "completed"),
+    ];
+    expect(compactFileEditEntries(parts, "/repo")).toEqual([expect.objectContaining({ fileName: "a.ts", addedLineCount: 2, removedLineCount: 2 })]);
+  });
+});

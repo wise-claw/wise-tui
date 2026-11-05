@@ -13,8 +13,10 @@ import {
 } from "../../utils/assistantTextParts";
 import { isSkillToolPart, skillToolDisplayName } from "../../utils/skillToolPart";
 import { LinkifiedPre } from "./LinkifiedPre";
-import { Markdown, StreamingReplyHint, ThinkingHintIcon } from "./Markdown";
-import { ToolFileEditCard } from "./ToolFileEditCard";
+import { Markdown, StreamingReplyHint, ThinkingDots, ThinkingHintIcon } from "./Markdown";
+import { TurnFilesChangedSummaryCard } from "./TurnFilesChangedSummaryCard";
+import type { TurnFileChangeEntry } from "../../utils/turnFileChangeSummary";
+import { useChatRepositoryPath } from "./chatRepositoryContext";
 import { WORKFLOW_UI_EVENT_FOCUS_TASK_TOOL } from "../../constants/workflowUiEvents";
 import {
   canonicalFileEditToolName,
@@ -23,8 +25,9 @@ import {
   extractToolFileEditPreview,
   isFileEditToolName,
   isToolEditNoiseOutput,
+  relativePathInRepository,
 } from "../../utils/toolFileEditPreview";
-import { buildToolGroupActivitySummary } from "../../utils/toolGroupActivitySummary";
+import { buildToolGroupActivitySummary, classifyToolActivity } from "../../utils/toolGroupActivitySummary";
 import { useOpenSubagentMessages } from "./subagentMessageContext";
 import {
   buildSubagentCardModel,
@@ -243,6 +246,7 @@ const ReasoningPartDisplay = memo(function ReasoningPartDisplay({
               <span className={streaming ? "app-status-text-shimmer" : undefined}>
                 {streaming ? "思考中" : "思考:"}
               </span>
+              {streaming ? <ThinkingDots /> : null}
             </div>
           )}
           {hasBody && expanded ? (
@@ -623,6 +627,7 @@ export function shouldRenderOutputAsMarkdown(part: ToolUsePart): boolean {
     /^(?:#+\s|[-*+]\s|\d+\.\s)/m.test(text) ||  // headings, bullets, numbered lists at the start of any line
     /^(?:---|___|\*\*\*)$/m.test(text) ||       // horizontal lines
     /^```/m.test(text) ||                       // 围栏代码块（整段为 ``` 代码时仍按 Markdown 渲染）
+    /!\[[^\]\n]*\]\((?:<[^>\n]+>|[^)\n]+)\)/.test(text) || // 图片或音频产物
     /\*\*[^*\n]+\*\*/.test(text) ||             // **bold**
     /`[^`\n]+`/.test(text) ||                   // `inline code`
     /(?:^|[^A-Za-z0-9_])__[^_\n]+__(?:[^A-Za-z0-9_]|$)/m.test(text) ||     // __bold__（两侧非单词字符）
@@ -800,8 +805,6 @@ const ToolUsePartDisplay = memo(function ToolUsePartDisplay({
         : "";
   const outputStreaming = part.status === "running";
   const showCompactEditCard = Boolean(editPreview && !hasExpandableBody && !isErrorState);
-  const editToolName = canonicalFileEditToolName(part.name);
-  const isPatchEdit = editToolName === "apply_patch" || editToolName === "applypatch";
   const { onPointerDown: onTogglePointerDown, consumeHadTextSelection } = useClickAfterSelectionGuard();
   const { copied, copy } = useCopyToClipboard();
   const copyText =
@@ -897,12 +900,12 @@ const ToolUsePartDisplay = memo(function ToolUsePartDisplay({
       </div>
       )}
       {editPreview ? (
-        <ToolFileEditCard
-          preview={editPreview}
-          streaming={outputStreaming}
-          // 补丁卡片直接以文件名为标题；外层已有工具标题时也不重复动作。
-          actionLabel={showCompactEditCard && !isPatchEdit ? info.label : undefined}
-        />
+        <TurnFilesChangedSummaryCard compact files={[{
+          filePath: editPreview.filePath,
+          fileName: editPreview.fileName,
+          addedLineCount: editPreview.addedLineCount,
+          removedLineCount: editPreview.removedLineCount,
+        }]} />
       ) : null}
       {expanded && hasExpandableBody ? (
         <div className="app-message-part-content">
@@ -955,7 +958,52 @@ function hasExpandableToolBody(
   return false;
 }
 
-const ToolGroupDisplay = memo(function ToolGroupDisplay({
+export function latestToolActivity(parts: readonly ToolUsePart[]): {
+  part: ToolUsePart; action: string; detail: string; running: boolean; kind: string;
+} | null {
+  const named = parts.filter((part) => classifyToolActivity(part) !== null);
+  const part = [...named].reverse().find((item) => item.status === "running" || item.status === "pending") ?? named[named.length - 1];
+  if (!part) return null;
+  const info = getToolDisplayInfo(part);
+  const kind = classifyToolActivity(part) ?? "tool";
+  const failed = part.status === "error" || Boolean(part.error?.trim());
+  const running = !failed && (part.status === "running" || part.status === "pending");
+  const name = part.name.trim().toLowerCase();
+  const isRead = ["read", "read_file", "view_file"].includes(name);
+  const base = kind === "command" ? "执行" : isRead ? "读取" : kind === "search" ? "搜索" : kind === "edit" ? "处理" : "调用";
+  const action = failed ? `${base}失败` : part.status === "pending" ? `等待${base}` : running ? `正在${base}` : `已${base}`;
+  const fallback = kind === "command" ? "命令" : info.label;
+  const display = kind === "tool" && info.subtitle && info.label !== info.subtitle
+    ? `${info.label} · ${info.subtitle}`
+    : info.subtitle || fallback;
+  const detail = display.replace(/\s*\n\s*/g, " ").trim();
+  return { part, action, detail, running, kind };
+}
+
+/** Merge consecutive edit events into one row per file, retaining all line counts. */
+export function compactFileEditEntries(parts: readonly ToolUsePart[], repositoryPath: string | null = null): TurnFileChangeEntry[] {
+  const files = new Map<string, TurnFileChangeEntry>();
+  for (const part of parts) {
+    const preview = extractToolFileEditPreview(part);
+    if (!preview) continue;
+    const key = (repositoryPath ? relativePathInRepository(repositoryPath, preview.filePath) ?? preview.filePath : preview.filePath).replace(/\\/g, "/");
+    const existing = files.get(key);
+    if (existing) {
+      existing.addedLineCount += preview.addedLineCount;
+      existing.removedLineCount += preview.removedLineCount;
+    } else {
+      files.set(key, {
+        filePath: preview.filePath,
+        fileName: preview.fileName,
+        addedLineCount: preview.addedLineCount,
+        removedLineCount: preview.removedLineCount,
+      });
+    }
+  }
+  return [...files.values()];
+}
+
+export const ToolGroupDisplay = memo(function ToolGroupDisplay({
   parts,
   /** 流式末段工具组：即便工具已结束，仍在摘要行播光波（承接原「思考中」提示）。 */
   shimmerActive = false,
@@ -963,12 +1011,18 @@ const ToolGroupDisplay = memo(function ToolGroupDisplay({
   parts: { part: ToolUsePart; originalIndex: number }[];
   shimmerActive?: boolean;
 }) {
+  const repositoryPath = useChatRepositoryPath();
   const toolParts = useMemo(() => parts.map(({ part }) => part), [parts]);
   const summary = useMemo(() => buildToolGroupActivitySummary(toolParts), [toolParts]);
+  const latest = useMemo(() => latestToolActivity(toolParts), [toolParts]);
   const { editItems, otherItems } = useMemo(() => {
     const edits: { part: ToolUsePart; originalIndex: number }[] = [];
     const others: { part: ToolUsePart; originalIndex: number }[] = [];
     for (const item of parts) {
+      if (item.part.status === "error" || item.part.error?.trim()) {
+        others.push(item);
+        continue;
+      }
       const expanded = expandFileEditToolParts(item.part);
       const editSlices = expanded.filter((part) => extractToolFileEditPreview(part));
       if (editSlices.length > 0) {
@@ -979,6 +1033,7 @@ const ToolGroupDisplay = memo(function ToolGroupDisplay({
     }
     return { editItems: dedupePathOnlyFileEditParts(edits), otherItems: others };
   }, [parts]);
+  const editFiles = useMemo(() => compactFileEditEntries(editItems.map(({ part }) => part), repositoryPath), [editItems, repositoryPath]);
   const hasOtherDetails = otherItems.length > 0;
   const keys = useMemo(
     () => parts.map(({ part, originalIndex }) => toolPartStableKey(part, originalIndex)),
@@ -1050,21 +1105,27 @@ const ToolGroupDisplay = memo(function ToolGroupDisplay({
           </span>
         ) : null}
       </button>
-      {editItems.length > 0 ? (
+      {!detailsOpen && latest ? (
+        <div
+          key={latest.part.id}
+          className={`app-tool-latest-activity${latest.running ? " app-tool-latest-activity--running" : ""}`}
+          title={`${latest.action} ${latest.detail}`}
+        >
+          <span className="app-tool-latest-activity__icon" aria-hidden>
+            {latest.kind === "command" ? (
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="1.5" y="2" width="13" height="12" rx="2" /><path d="m4.5 5.5 2 2-2 2M8.5 10h3" /></svg>
+            ) : (
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M3 2.5h7l3 3v8H3z"/><path d="M10 2.5v3h3M5.2 8h5.6M5.2 10.5h5.6"/></svg>
+            )}
+          </span>
+          <span className="app-tool-latest-activity__action">{latest.action}</span>
+          <span className="app-tool-latest-activity__detail">{latest.detail}</span>
+          {latest.running ? <span className="app-tool-latest-activity__pulse" aria-label="进行中" /> : null}
+        </div>
+      ) : null}
+      {editFiles.length > 0 ? (
         <div className="app-message-parts__tool-group-edits">
-          {editItems.map(({ part, originalIndex }) => {
-            const key = toolPartStableKey(part, originalIndex);
-            return (
-              <ToolUsePartDisplay
-                key={key}
-                part={part}
-                expanded={expandedMap[key] ?? false}
-                onExpandedChange={(next) =>
-                  setExpandedMap((prev) => ({ ...prev, [key]: next }))
-                }
-              />
-            );
-          })}
+          <TurnFilesChangedSummaryCard compact files={editFiles} />
         </div>
       ) : null}
       {detailsOpen && hasOtherDetails ? (

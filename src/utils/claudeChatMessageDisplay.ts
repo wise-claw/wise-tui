@@ -145,6 +145,7 @@ export function isRenderableMessagePart(part: MessagePart): boolean {
     case "reasoning":
       return !isBlankDisplayText(part.text);
     case "tool_use":
+      if (part.name === "wise_turn_file_changes") return false;
       // AskUserQuestion 的问答由 Dock 题卡承载，消息列表过滤其工具卡片；其 tool_result
       // 已 fold 进同一 tool_use（按 id），一并隐藏，避免「只见答案不见问题」的割裂。
       if (isAskUserQuestionToolName(part.name)) return false;

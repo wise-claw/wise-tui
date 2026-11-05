@@ -358,6 +358,10 @@ export function tryPatchChatMessageListRowsTail(
       folded: prevFolded ? [...prevFolded] : foldChatMessagesForList(prevMessages),
     };
   }
+  // Tail patch intentionally skips rebuilding turn summaries. After a turn settles,
+  // even a metadata or late transcript update must take the full path so summaries
+  // are neither removed nor omitted when snapshot data arrives.
+  if (options.sessionStatus !== "running" && options.sessionStatus !== "connecting") return null;
   if (prevMessages.length === 0 || nextMessages.length === 0) return null;
 
   // 追加一条：前缀引用全相同 → 增量 fold，再尽量复用前缀 rows。
@@ -435,7 +439,7 @@ export function tryPatchChatMessageListRowsTail(
     }
     if (row.kind === "files-changed-summary") {
       // 保留已完成轮次的修改总结（位于末条 message 之前）。
-      if (passedLastMessageSlot) continue;
+      if (passedLastMessageSlot) return null;
       prefixRows.push(row);
       continue;
     }
@@ -532,7 +536,9 @@ function tryPatchRowsAfterFoldAppend(
     if (row) suffix.push(row);
   }
   const nextRows = coalesceConsecutiveToolActivityRows([...prefixRows, ...suffix]);
-  // 吸收路径可能改写已完成工具状态；files-changed 仍 defer 到 idle 全量重建。
+  // The suffix rebuild discarded summary rows above. Restore completed turns even
+  // while a later turn is streaming; only the active turn remains deferred.
+  appendFilesChangedSummaryRows(nextRows, nextFolded, options.sessionStatus);
   if (options.showListEndThinkingHint) {
     nextRows.push(THINKING_HINT_ROW);
   }

@@ -9,7 +9,7 @@ export interface RecommendedMcpEnvVar {
 
 export interface RecommendedMcp {
   name: string;
-  category: "开发与数据" | "搜索与信息" | "办公与写作" | "智能辅助";
+  category: "开发与数据" | "搜索与信息" | "办公与写作" | "智能辅助" | "音视频生成";
   description: string;
   command: string;
   args: string[];
@@ -18,6 +18,29 @@ export interface RecommendedMcp {
 }
 
 export const RECOMMENDED_MCP_SERVERS: RecommendedMcp[] = [
+  {
+    name: "wise-qwen3-tts",
+    category: "音视频生成",
+    description: "本地 Qwen3-TTS 中文语音生成，无需 API Key。需要 uv；首次使用从 ModelScope 下载模型（内存充足时自动选择 1.7B，否则使用 0.6B），之后可离线运行。输出 WAV 到选定仓库。CPU 推理可能较慢。",
+    command: "uv",
+    args: ["run", "--script"],
+    tools: ["generate_speech"],
+    envVars: [{ name: "WISE_TTS_OUTPUT_DIR", label: "语音产物目录（建议选择仓库）", placeholder: "请输入已存在的仓库绝对路径", required: true, isPath: true }],
+  },
+  {
+    name: "MiniMax",
+    category: "音视频生成",
+    description: "MiniMax 官方 MCP，支持文字转语音和视频生成。需要安装 uv、提供对应地区的 API Key；生成调用可能产生费用。将输出目录设为当前仓库后，可在产物中心查看结果。",
+    command: "uvx",
+    args: ["minimax-mcp", "-y"],
+    tools: ["text_to_audio", "generate_video", "query_video_generation"],
+    envVars: [
+      { name: "MINIMAX_API_KEY", label: "MiniMax API Key", placeholder: "请输入 API Key", required: true },
+      { name: "MINIMAX_API_HOST", label: "API 地址（须与 Key 地区一致）", placeholder: "中国大陆：https://api.minimaxi.com；国际：https://api.minimax.io", required: true },
+      { name: "MINIMAX_MCP_BASE_PATH", label: "本地产物目录（建议选择仓库）", placeholder: "请输入仓库的绝对路径", required: true, isPath: true },
+      { name: "MINIMAX_API_RESOURCE_MODE", label: "产物返回方式", placeholder: "输入 local，将音视频保存到本地", required: true },
+    ],
+  },
   {
     name: "filesystem",
     category: "开发与数据",

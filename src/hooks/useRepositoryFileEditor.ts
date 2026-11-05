@@ -17,6 +17,9 @@ import {
 import { base64ToArrayBuffer, joinRepositoryAbsolutePath } from "../utils/repositoryPreviewBinary";
 import { openInFinder } from "../services/repository";
 import {
+  isAudioFilePath,
+  isInlineVideoFilePath,
+  mediaMimeType,
   isDocxFilePath,
   isImageFilePath,
   isLegacyDocFilePath,
@@ -521,7 +524,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
 
   const closeRepositoryBinaryPreview = useCallback(() => {
     setRepositoryBinaryPreview((prev) => {
-      if (prev?.kind === "pdf") {
+      if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
         URL.revokeObjectURL(prev.blobUrl);
       }
       return null;
@@ -539,7 +542,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
 
       if (isLegacyDocFilePath(relativePath)) {
         setRepositoryBinaryPreview((prev) => {
-          if (prev?.kind === "pdf") {
+          if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
             URL.revokeObjectURL(prev.blobUrl);
           }
           return { kind: "doc", relativePath, absolutePath: absPath };
@@ -548,11 +551,26 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
       }
 
       try {
+        if (isAudioFilePath(relativePath) || isInlineVideoFilePath(relativePath)) {
+          const stat = await statProjectRelativeFile(rootPath, relativePath);
+          if (stat.byteLen > 45 * 1024 * 1024) {
+            message.info("文件超过应用内预览大小限制，正在使用系统默认应用打开。");
+            await openInFinder(absPath);
+            return;
+          }
+          const b64 = await readProjectRelativeFileBase64(rootPath, relativePath);
+          const blobUrl = URL.createObjectURL(new Blob([base64ToArrayBuffer(b64)], { type: mediaMimeType(relativePath) }));
+          setRepositoryBinaryPreview((prev) => {
+            if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") URL.revokeObjectURL(prev.blobUrl);
+            return { kind: isAudioFilePath(relativePath) ? "audio" : "video", relativePath, blobUrl, absolutePath: absPath };
+          });
+          return;
+        }
         if (isImageFilePath(relativePath)) {
           const b64 = await readProjectRelativeFileBase64(rootPath, relativePath);
           const mime = mimeTypeForImagePath(relativePath);
           setRepositoryBinaryPreview((prev) => {
-            if (prev?.kind === "pdf") {
+            if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
               URL.revokeObjectURL(prev.blobUrl);
             }
             return { kind: "image", relativePath, src: `data:${mime};base64,${b64}` };
@@ -565,7 +583,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
           const blob = new Blob([buf], { type: "application/pdf" });
           const blobUrl = URL.createObjectURL(blob);
           setRepositoryBinaryPreview((prev) => {
-            if (prev?.kind === "pdf") {
+            if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
               URL.revokeObjectURL(prev.blobUrl);
             }
             return { kind: "pdf", relativePath, blobUrl };
@@ -582,7 +600,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
             FORBID_TAGS: ["style", "script"],
           });
           setRepositoryBinaryPreview((prev) => {
-            if (prev?.kind === "pdf") {
+            if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
               URL.revokeObjectURL(prev.blobUrl);
             }
             return { kind: "docx", relativePath, html };
@@ -1640,7 +1658,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
   useEffect(
     () => () => {
       setRepositoryBinaryPreview((prev) => {
-        if (prev?.kind === "pdf") {
+        if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
           URL.revokeObjectURL(prev.blobUrl);
         }
         return null;

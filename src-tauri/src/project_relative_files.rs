@@ -657,3 +657,66 @@ mod tests {
         assert_eq!(matched.relative_path, "safe.ts");
     }
 }
+
+/// Read audio referenced by a chat message, limited to its repository or Wise data.
+#[tauri::command]
+pub(crate) async fn read_chat_audio_base64(
+    project_path: Option<String>,
+    audio_path: String,
+) -> Result<String, String> {
+    crate::blocking_ipc::run_blocking("read_chat_audio_base64", move || {
+        read_chat_audio_base64_blocking(project_path.as_deref(), &audio_path, &crate::wise_paths::wise_dir()?)
+    }).await
+}
+
+fn read_chat_audio_base64_blocking(project_path: Option<&str>, audio_path: &str, wise_root: &Path) -> Result<String, String> {
+    let path = Path::new(audio_path.trim());
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !["wav", "mp3", "m4a", "aac", "ogg", "flac"].contains(&ext.as_str()) {
+        return Err("不支持的音频格式".into());
+    }
+    let (canonical, metadata) = if path.is_absolute() {
+        let canonical = path.canonicalize().map_err(|e| format!("无法访问音频：{e}"))?;
+        let in_wise = wise_root.canonicalize().ok().is_some_and(|root| canonical.starts_with(root));
+        let in_project = project_path.filter(|s| !s.trim().is_empty())
+            .and_then(|root| canonicalize_project_dir(root).ok())
+            .is_some_and(|root| canonical.starts_with(root));
+        if !in_wise && !in_project { return Err("音频不在当前仓库或 Wise 数据目录中".into()); }
+        let metadata = fs::metadata(&canonical).map_err(|e| format!("无法读取音频：{e}"))?;
+        (canonical, metadata)
+    } else {
+        let root = project_path.filter(|s| !s.trim().is_empty()).ok_or("未选择音频所属仓库")?;
+        resolve_project_relative_regular_file(root, audio_path.trim())?
+    };
+    if !metadata.is_file() { return Err("音频不是普通文件".into()); }
+    if metadata.len() > MAX_BINARY_PREVIEW_BYTES { return Err("音频超过 45MB，无法在会话内播放".into()); }
+    let bytes = fs::read(canonical).map_err(|e| format!("无法读取音频：{e}"))?;
+    Ok(STANDARD.encode(bytes))
+}
+
+#[cfg(test)]
+mod chat_audio_tests {
+    use super::*;
+    #[test]
+    fn reads_only_audio_within_repository_or_wise_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        let wise = temp.path().join("wise");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&wise).unwrap();
+        fs::write(repo.join("voice.wav"), b"test").unwrap();
+        fs::write(wise.join("voice.mp3"), b"test").unwrap();
+        fs::write(temp.path().join("outside.wav"), b"secret").unwrap();
+        fs::write(repo.join("file.txt"), b"secret").unwrap();
+        let root = repo.to_str().unwrap();
+        assert_eq!(read_chat_audio_base64_blocking(Some(root), "voice.wav", &wise).unwrap(), "dGVzdA==");
+        assert!(read_chat_audio_base64_blocking(Some(root), wise.join("voice.mp3").to_str().unwrap(), &wise).is_ok());
+        assert!(read_chat_audio_base64_blocking(Some(root), "../outside.wav", &wise).is_err());
+        assert!(read_chat_audio_base64_blocking(Some(root), temp.path().join("outside.wav").to_str().unwrap(), &wise).is_err());
+        assert!(read_chat_audio_base64_blocking(Some(root), "file.txt", &wise).is_err());
+        #[cfg(unix)] {
+            std::os::unix::fs::symlink(temp.path().join("outside.wav"), repo.join("escape.wav")).unwrap();
+            assert!(read_chat_audio_base64_blocking(Some(root), "escape.wav", &wise).is_err());
+        }
+    }
+}

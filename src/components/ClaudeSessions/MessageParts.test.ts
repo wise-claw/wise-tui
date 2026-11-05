@@ -51,6 +51,11 @@ describe("shouldRenderOutputAsMarkdown", () => {
     expect(shouldRenderOutputAsMarkdown(buildPart("exec", summary))).toBe(true);
   });
 
+  test("renders MCP audio artifact output as markdown", () => {
+    expect(shouldRenderOutputAsMarkdown(buildPart("mcp__wise-qwen3-tts__generate_speech", "语音已生成\n\n![播放语音](</repo/voice file.wav>)"))).toBe(true);
+    expect(shouldRenderOutputAsMarkdown(buildPart("bash", "![播放语音](/repo/voice.wav)"))).toBe(false);
+  });
+
   test("detects headings and bullet lists correctly as markdown", () => {
     expect(shouldRenderOutputAsMarkdown(buildPart("search_web", "## Search Results\nHere is what I found"))).toBe(true);
     expect(shouldRenderOutputAsMarkdown(buildPart("custom_workflow", "Here is a list:\n- item 1\n- item 2"))).toBe(true);

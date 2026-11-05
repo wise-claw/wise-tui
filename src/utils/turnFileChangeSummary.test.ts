@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ClaudeMessage, ToolUsePart } from "../types";
+import { extractPartsFromParsed } from "../services/claudeStreamParser";
 import {
   buildTurnFileChangeSummaryPlacements,
   collectTurnFileChanges,
@@ -95,6 +96,29 @@ describe("collectTurnFileChanges", () => {
         }),
       ]),
     ).toEqual([]);
+  });
+
+  test("reads persisted Codex snapshot events into file summaries", () => {
+    const result = extractPartsFromParsed({ type: "assistant", message: { role: "assistant", content: [
+      { type: "tool_use", id: "wise-turn-file-changes-1", name: "wise_turn_file_changes", status: "completed", input: { changes: [
+        { filePath: "/repo/upload.sh", addedLineCount: 1, removedLineCount: 0 },
+      ] } },
+    ] } });
+    const files = collectTurnFileChanges([msg({ id: 1, role: "assistant", parts: result.parts })]);
+    expect(files).toEqual([{ filePath: "/repo/upload.sh", fileName: "upload.sh", addedLineCount: 1, removedLineCount: 0 }]);
+  });
+
+  test("includes files observed after shell commands without double-counting structured edits", () => {
+    const files = collectTurnFileChanges([msg({ id: 1, role: "assistant", parts: [
+      editPart("upload.sh", "#!/bin/sh", "#!/bin/sh\necho hello", "edit"),
+      { id: "snapshot", type: "tool_use", name: "wise_turn_file_changes", status: "completed", input: { changes: [
+        { filePath: "/repo/upload.sh", addedLineCount: 1, removedLineCount: 0 },
+        { filePath: "/repo/other.txt", addedLineCount: 2, removedLineCount: 1 },
+      ] }, output: "" },
+    ] })]);
+    expect(files).toHaveLength(2);
+    expect(files.find((item) => item.fileName === "upload.sh")).toMatchObject({ filePath: "/repo/upload.sh", addedLineCount: 1, removedLineCount: 0 });
+    expect(files.find((item) => item.fileName === "other.txt")).toMatchObject({ addedLineCount: 2, removedLineCount: 1 });
   });
 
   test("merges same path edits and sums line counts", () => {

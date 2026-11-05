@@ -78,7 +78,7 @@ function filesFingerprint(files: readonly TurnFileChangeEntry[]): string {
 }
 
 export const TurnFilesChangedSummaryCard = memo(
-  function TurnFilesChangedSummaryCard({ files, onUndo }: { files: readonly TurnFileChangeEntry[]; onUndo?: () => void }) {
+  function TurnFilesChangedSummaryCard({ files, onUndo, compact = false }: { files: readonly TurnFileChangeEntry[]; onUndo?: () => void; compact?: boolean }) {
     const repositoryPath = useChatRepositoryPath();
     const recoveredCounts = useRecoveredLineCounts(files, repositoryPath);
     const [expanded, setExpanded] = useState(false);
@@ -123,9 +123,9 @@ export const TurnFilesChangedSummaryCard = memo(
 
     return (
       <div
-        className={`app-turn-files-changed${hasMore ? " app-turn-files-changed--has-more" : ""}${cardExpanded ? "" : " app-turn-files-changed--collapsed"}`}
+        className={`app-turn-files-changed${compact ? " app-turn-files-changed--compact" : ""}${hasMore ? " app-turn-files-changed--has-more" : ""}${cardExpanded ? "" : " app-turn-files-changed--collapsed"}`}
       >
-        <div className="app-turn-files-changed__head">
+        {!compact ? <div className="app-turn-files-changed__head">
           <span className="app-turn-files-changed__head-icon" aria-hidden>
             <DiffOutlined />
           </span>
@@ -152,7 +152,7 @@ export const TurnFilesChangedSummaryCard = memo(
           >
             {cardExpanded ? <UpOutlined /> : <DownOutlined />}
           </button>
-        </div>
+        </div> : null}
         {cardExpanded ? (
           <>
             <ul className="app-turn-files-changed__list">
@@ -224,5 +224,5 @@ export const TurnFilesChangedSummaryCard = memo(
       </div>
     );
   },
-  (prev, next) => prev.onUndo === next.onUndo && filesFingerprint(prev.files) === filesFingerprint(next.files),
+  (prev, next) => prev.onUndo === next.onUndo && prev.compact === next.compact && filesFingerprint(prev.files) === filesFingerprint(next.files),
 );

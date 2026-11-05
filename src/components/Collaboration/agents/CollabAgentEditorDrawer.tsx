@@ -257,7 +257,7 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
               label: "概览",
               children: (
                 <Form layout="vertical" size="small">
-                  {data?.workspacePath && <Typography.Paragraph type="secondary" copyable={{ text: data.workspacePath }}>配置目录：<Typography.Link title="在文件管理器中打开" onClick={() => { void openInFinder(data.workspacePath!).catch(e => message.error(formatCollabError(e))); }}>{data.workspacePath}</Typography.Link></Typography.Paragraph>}
+                  {data?.configPath && <Typography.Paragraph type="secondary" copyable={{ text: data.configPath }}>配置目录：<Typography.Link title="在文件管理器中打开" onClick={() => { void openInFinder(data.configPath!).catch(e => message.error(formatCollabError(e))); }}>{data.configPath}</Typography.Link></Typography.Paragraph>}
                   {isCollabTemplateOutdated(draft) ? (
                     <Alert
                       type="info"

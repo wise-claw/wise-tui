@@ -87,7 +87,8 @@ pub(crate) async fn collab_get_agent(app: AppHandle, agent_id: String) -> CResul
         let bindings = agents::list_bindings(c, &agent_id, true)?;
         let active = if profile.active_revision > 0 { Some(agents::get_revision(c, &agent_id, profile.active_revision)?) } else { None };
         let workspace_path = if profile.draft.scope == "global" { Some(runtime::global_workspace(&agent_id)?) } else { None };
-        Ok(json!({ "workspacePath": workspace_path, "profile": profile, "bindings": bindings, "activeRevision": active, "groupScopes":super::groups::scopes_for_agent(c,&agent_id)? }))
+        let config_path = agents::config_directory(&agent_id, &profile.draft.scope)?.to_string_lossy().into_owned();
+        Ok(json!({ "workspacePath": workspace_path, "configPath": config_path, "profile": profile, "bindings": bindings, "activeRevision": active, "groupScopes":super::groups::scopes_for_agent(c,&agent_id)? }))
     })
     .await
 }

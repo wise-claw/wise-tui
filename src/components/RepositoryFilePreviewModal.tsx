@@ -39,6 +39,12 @@ export function RepositoryFilePreviewModal({ preview, onClose }: Props) {
             (preview.kind === "image" ? " app-repository-file-preview-body--image" : "")
           }
         >
+          {preview.kind === "audio" || preview.kind === "video" ? (
+            <div>
+              {preview.kind === "audio" ? <audio controls src={preview.blobUrl} style={{ width: "100%" }} /> : <video controls src={preview.blobUrl} style={{ width: "100%", maxHeight: "70vh" }} />}
+              <Button onClick={() => void openInFinder(preview.absolutePath).catch((err) => message.error(`打开失败：${toUiErrorMessage(err)}`))}>用默认应用打开</Button>
+            </div>
+          ) : null}
           {preview.kind === "image" ? <RepositoryImagePreview src={preview.src} alt={preview.relativePath} /> : null}
           {preview.kind === "pdf" ? (
             <iframe

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { attachExternalLinkDelegation } from "../../services/openExternal";
 import { attachWiseLinkDelegation } from "../../services/wiseUiNavigation";
 import { useMarkdownDisplaySource } from "../../hooks/useMarkdownDisplaySource";
+import { useSmoothStreamingText } from "../../hooks/useSmoothStreamingText";
 import { coerceMarkdownSourceText } from "../../utils/markdownRenderPipeline";
 import { renderMermaidInContainer } from "../../utils/mermaidRender";
 import { MarkdownBody } from "./MarkdownElements";
@@ -29,6 +30,14 @@ export function ThinkingHintIcon() {
   );
 }
 
+export function ThinkingDots() {
+  return (
+    <span className="app-thinking-dots" aria-hidden="true">
+      <span /><span /><span />
+    </span>
+  );
+}
+
 export function StreamingReplyHint() {
   return (
     <div className="app-markdown-streaming-hint" role="status" aria-live="polite" aria-label="思考中">
@@ -36,6 +45,7 @@ export function StreamingReplyHint() {
         <ThinkingHintIcon />
       </span>
       <span className="app-markdown-streaming-hint__label app-status-text-shimmer">思考中</span>
+      <ThinkingDots />
     </div>
   );
 }
@@ -52,7 +62,8 @@ export function Markdown({ text, streaming, showPendingHint, className }: Props)
   const isStreaming = Boolean(streaming);
   const showHint = showPendingHint ?? isStreaming;
   const containerRef = useRef<HTMLDivElement>(null);
-  const { source: displaySource, plain: streamingPlain } = useMarkdownDisplaySource(safeText, isStreaming);
+  const smoothText = useSmoothStreamingText(safeText, isStreaming);
+  const { source: displaySource, plain: streamingPlain } = useMarkdownDisplaySource(smoothText, isStreaming);
 
   useLayoutEffect(() => {
     const container = containerRef.current;

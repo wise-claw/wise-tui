@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   isMonacoSupportedFilePath,
+  isRepositoryBinaryPreviewPath,
+  mediaMimeType,
   isRepositoryExternalDefaultAppPath,
   monacoLanguageFromRepositoryPath,
   shouldOpenRepositoryFileInMonaco,
@@ -25,7 +27,8 @@ describe("shouldOpenRepositoryFileInMonaco", () => {
 
 describe("isRepositoryExternalDefaultAppPath", () => {
   test("detects video excel ppt", () => {
-    expect(isRepositoryExternalDefaultAppPath("clip.mov")).toBe(true);
+    expect(isRepositoryExternalDefaultAppPath("clip.mov")).toBe(false);
+    expect(isRepositoryExternalDefaultAppPath("clip.mkv")).toBe(true);
     expect(isRepositoryExternalDefaultAppPath("data.csv")).toBe(true);
     expect(isRepositoryExternalDefaultAppPath("slides.ppt")).toBe(true);
     expect(isRepositoryExternalDefaultAppPath("readme.md")).toBe(false);
@@ -43,5 +46,15 @@ describe("monacoLanguageFromRepositoryPath", () => {
   test("falls back to plaintext for unknown extensions", () => {
     expect(monacoLanguageFromRepositoryPath("foo.xyz")).toBe("plaintext");
     expect(monacoLanguageFromRepositoryPath("src/main.ts")).toBe("typescript");
+  });
+});
+
+
+describe("media preview", () => {
+  test("routes common media to preview with the correct MIME type", () => {
+    expect(isRepositoryBinaryPreviewPath("voice.MP3")).toBe(true);
+    expect(isRepositoryBinaryPreviewPath("clip.mp4")).toBe(true);
+    expect(mediaMimeType("voice.mp3")).toBe("audio/mpeg");
+    expect(mediaMimeType("clip.webm")).toBe("video/webm");
   });
 });

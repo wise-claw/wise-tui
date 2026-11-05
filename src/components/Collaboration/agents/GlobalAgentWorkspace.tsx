@@ -144,8 +144,8 @@ function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectC
     {editing && <Suspense fallback={null}><Editor open agentId={agentId} onClose={() => { setEditing(false); void reload(); }} /></Suspense>}
   </div>;
 }
-export function GlobalAgentWorkspace() {
+export function GlobalAgentWorkspace({ parked = false }: { parked?: boolean }) {
   const state = useGroupNavigation();
   if (!state.globalAgentId) return null;
-  return <div className="global-agent-workspace-layer"><AgentWorkspace key={state.globalAgentId} agentId={state.globalAgentId} projectContext={state.agentProjectContext} /></div>;
+  return <div className={`global-agent-workspace-layer${parked ? " app-workspace-layer--parked" : ""}`}><AgentWorkspace key={state.globalAgentId} agentId={state.globalAgentId} projectContext={state.agentProjectContext} /></div>;
 }

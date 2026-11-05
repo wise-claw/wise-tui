@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import { ChatAudioRepositoryContext } from "./MarkdownAudio";
 import { OPEN_SELECTION_IN_SPLIT, queueSelectionForComposer } from "../../services/messageSelectionActions";
 import { Modal } from "antd";
 import wiseLogoUrl from "../../../app-icon.png";
@@ -60,6 +61,7 @@ function chatMessagesPanePropsEqual(
   next: Readonly<ClaudeChatMessagesPaneProps>,
 ): boolean {
   if (prev.session.id !== next.session.id) return false;
+  if (prev.session.repositoryPath !== next.session.repositoryPath) return false;
   if (prev.session.status !== next.session.status) return false;
   if (prev.session.diskTranscriptPartial !== next.session.diskTranscriptPartial) return false;
   if (prev.session.transcriptMemoryUnlimited !== next.session.transcriptMemoryUnlimited) return false;
@@ -208,6 +210,7 @@ export const ClaudeChatMessagesPane = memo(function ClaudeChatMessagesPane({
   ]);
 
   return (
+    <ChatAudioRepositoryContext.Provider value={session.repositoryPath}>
     <div
       ref={messagesScrollRef}
       className={`app-claude-messages${session.messages.length === 0 ? " app-claude-messages--empty" : ""}`}
@@ -284,5 +287,6 @@ export const ClaudeChatMessagesPane = memo(function ClaudeChatMessagesPane({
         />
       )}
     </div>
+    </ChatAudioRepositoryContext.Provider>
   );
 }, chatMessagesPanePropsEqual);

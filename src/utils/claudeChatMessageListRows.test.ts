@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import type { ClaudeMessage } from "../types";
+import { sessionMessagesFromJsonlLines } from "./sessionMessagesMemory";
 import {
   buildChatMessageListRows,
+  buildChatMessageListRowsWithFolded,
   foldChatMessagesForList,
   shouldShowListEndThinkingHint,
   tryPatchChatMessageListRowsTail,
@@ -298,6 +300,22 @@ describe("buildChatMessageListRows", () => {
     expect(rows.map((r) => r.kind)).toEqual(["message", "message"]);
   });
 
+  test("shows a file summary for actual changes recorded after a shell command", () => {
+    const messages: ClaudeMessage[] = [
+      { id: 1, role: "user", content: "追加 hello", timestamp: 10 },
+      { id: 2, role: "assistant", content: "已完成", timestamp: 11, parts: [{ type: "text", text: "已完成" }] },
+      { id: 3, role: "assistant", content: "", timestamp: 12, parts: [
+        { type: "tool_use", id: "snapshot", name: "wise_turn_file_changes", status: "completed", input: { changes: [
+          { filePath: "/repo/upload.sh", addedLineCount: 1, removedLineCount: 0 },
+        ] }, output: "" },
+      ] },
+    ];
+    const rows = buildChatMessageListRows(messages, { sessionStatus: "completed", showListEndThinkingHint: false });
+    const summary = rows.find((row) => row.kind === "files-changed-summary");
+    expect(summary?.kind === "files-changed-summary" && summary.files[0]?.fileName).toBe("upload.sh");
+    expect(rows.filter((row) => row.kind === "message")).toHaveLength(2);
+  });
+
   test("appends files-changed-summary after idle turn with file edits", () => {
     const messages = [
       msg({ id: 1, role: "user", content: "edit", timestamp: 10 }),
@@ -492,6 +510,76 @@ describe("tryPatchChatMessageListRowsTail", () => {
     expect(patched!.rows[0]).toBe(initialRows[0]);
     expect(patched!.rows[1]!.kind === "message" && patched!.rows[1]!.msg.content).toBe("world!");
     expect(patched!.rows.map((row) => row.kind)).toEqual(["message", "message", "thinking-hint"]);
+  });
+
+  test("keeps a snapshot summary after reloading the persisted transcript", () => {
+    const lines = [
+      JSON.stringify({ type: "user", timestamp: 1000, message: { role: "user", content: "修改文件" } }),
+      JSON.stringify({ type: "assistant", timestamp: 1001, message: { role: "assistant", content: [{ type: "text", text: "完成" }] } }),
+      JSON.stringify({ type: "assistant", timestamp: 1002, message: { role: "assistant", content: [{
+        type: "tool_use", id: "snapshot", name: "wise_turn_file_changes", status: "completed",
+        input: { changes: [{ filePath: "/repo/upload.sh", addedLineCount: 1, removedLineCount: 0 }] },
+      }] } }),
+    ];
+    const { messages } = sessionMessagesFromJsonlLines(lines, { tailRequestLines: 20, fullTranscript: true });
+    const rows = buildChatMessageListRows(messages, { sessionStatus: "completed", showListEndThinkingHint: false });
+    const summary = rows.find((row) => row.kind === "files-changed-summary");
+    expect(summary?.kind === "files-changed-summary" && summary.files[0]?.fileName).toBe("upload.sh");
+  });
+
+  test("does not drop a completed turn file summary when the last message updates", () => {
+    const messages = [
+      msg({ id: 1, role: "user", content: "追加 hello", timestamp: 10 }),
+      msg({ id: 2, role: "assistant", content: "完成", parts: [
+        { type: "text", text: "完成" },
+        { type: "tool_use", id: "snapshot", name: "wise_turn_file_changes", status: "completed", input: { changes: [
+          { filePath: "/repo/upload.sh", addedLineCount: 1, removedLineCount: 0 },
+        ] }, output: "" },
+      ] }),
+    ];
+    const options = { sessionStatus: "completed" as const, showListEndThinkingHint: false };
+    const previous = buildChatMessageListRowsWithFolded(messages, options);
+    expect(previous.rows.some((row) => row.kind === "files-changed-summary")).toBe(true);
+    const next = [messages[0]!, { ...messages[1]!, timestamp: messages[1]!.timestamp + 1 }];
+    const patched = tryPatchChatMessageListRowsTail(messages, next, previous.rows, options, previous.folded);
+    const rows = patched?.rows ?? buildChatMessageListRows(next, options);
+    expect(rows.some((row) => row.kind === "files-changed-summary")).toBe(true);
+  });
+
+  test("builds a summary when a snapshot arrives after completion", () => {
+    const user = msg({ id: 1, role: "user", content: "修改文件", timestamp: 10 });
+    const reply = msg({ id: 2, role: "assistant", content: "完成", parts: [{ type: "text", text: "完成" }] });
+    const previousMessages = [user, reply];
+    const options = { sessionStatus: "completed" as const, showListEndThinkingHint: false };
+    const previous = buildChatMessageListRowsWithFolded(previousMessages, options);
+    const next = [user, { ...reply, parts: [...reply.parts!, {
+      type: "tool_use" as const, id: "snapshot", name: "wise_turn_file_changes", status: "completed" as const,
+      input: { changes: [{ filePath: "/repo/upload.sh", addedLineCount: 1, removedLineCount: 0 }] }, output: "",
+    }] }];
+    const patched = tryPatchChatMessageListRowsTail(previousMessages, next, previous.rows, options, previous.folded);
+    const rows = patched?.rows ?? buildChatMessageListRows(next, options);
+    expect(rows.some((row) => row.kind === "files-changed-summary")).toBe(true);
+  });
+
+  test("retains earlier file summaries as a later turn appends assistant output", () => {
+    const messages = [
+      msg({ id: 1, role: "user", content: "修改文件", timestamp: 10 }),
+      msg({ id: 2, role: "assistant", content: "完成", parts: [
+        { type: "text", text: "完成" },
+        { type: "tool_use", id: "snapshot", name: "wise_turn_file_changes", status: "completed", input: { changes: [
+          { filePath: "/repo/upload.sh", addedLineCount: 1, removedLineCount: 0 },
+        ] }, output: "" },
+      ] }),
+      msg({ id: 3, role: "user", content: "继续", timestamp: 20 }),
+      msg({ id: 4, role: "assistant", content: "正在处理" }),
+    ];
+    const options = { sessionStatus: "running" as const, showListEndThinkingHint: false };
+    const previous = buildChatMessageListRowsWithFolded(messages, options);
+    expect(previous.rows.filter((row) => row.kind === "files-changed-summary")).toHaveLength(1);
+    const next = [...messages, msg({ id: 5, role: "assistant", content: "继续处理" })];
+    const patched = tryPatchChatMessageListRowsTail(messages, next, previous.rows, options, previous.folded);
+    const rows = patched?.rows ?? buildChatMessageListRows(next, options);
+    expect(rows.filter((row) => row.kind === "files-changed-summary")).toHaveLength(1);
   });
 
   test("returns null when a prefix message reference changes", () => {

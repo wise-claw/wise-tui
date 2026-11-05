@@ -519,13 +519,17 @@ fn bump(conn: &Connection, agent_id: &str) -> CResult<()> {
     Ok(())
 }
 
-fn write_current_config(conn: &Connection, agent_id: &str) -> CResult<()> {
-    let profile = get_agent(conn, agent_id)?;
-    let dir = if profile.draft.scope == "global" {
+pub(crate) fn config_directory(agent_id: &str, scope: &str) -> CResult<std::path::PathBuf> {
+    Ok(if scope == "global" {
         std::path::PathBuf::from(super::runtime::global_workspace(agent_id)?)
     } else {
         super::runtime::agent_config_root().ok_or_else(|| CollabError::state("无法定位智能体目录"))?.join(agent_id)
-    };
+    })
+}
+
+fn write_current_config(conn: &Connection, agent_id: &str) -> CResult<()> {
+    let profile = get_agent(conn, agent_id)?;
+    let dir = config_directory(agent_id, &profile.draft.scope)?;
     std::fs::create_dir_all(&dir).map_err(|e| CollabError::state(e.to_string()))?;
     for (name, content) in [
         ("agent.json", serde_json::to_string_pretty(&serde_json::json!({"id": profile.id, "name": profile.name, "description": profile.description, "config": profile.draft}))?),

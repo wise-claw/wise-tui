@@ -1,0 +1,17 @@
+.app-markdown-audio {
+  display: inline-flex;
+  vertical-align: middle;
+  flex-direction: column;
+  gap: 8px;
+  width: min(100%, 440px);
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 12px;
+  background: var(--ant-color-bg-container);
+}
+.app-markdown-audio__heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.app-markdown-audio__heading .anticon { color: var(--ant-color-primary); }
+.app-markdown-audio__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-markdown-audio audio { display: block; width: 100%; max-width: 100%; }
+.app-markdown-audio__status { color: var(--ant-color-text-secondary); font-size: 12px; }

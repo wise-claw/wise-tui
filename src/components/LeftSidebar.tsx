@@ -1,3 +1,4 @@
+import { resolveAgentPanelContext } from "./LeftSidebar/agentRepositoryPanel";
 import { useGroupNavigation } from "../stores/collabGroupNavigationStore";
 import { getCollabAgent } from "../services/collaboration";
 import { WISE_GIT_PANEL_FOCUS_REQUESTED } from "../constants/gitPanelEvents";
@@ -816,34 +817,39 @@ export function LeftSidebar({
     );
   }, [repoPanelTreeSelection, projects, repositories]);
 
-  const { globalAgentId } = useGroupNavigation();
+  const { globalAgentId, agentRepositoryId } = useGroupNavigation();
   const [globalDirectory, setGlobalDirectory] = useState<{ id: string; path: string; name: string } | null>(null);
   useEffect(() => {
     let cancelled = false;
     if (!globalAgentId) { setGlobalDirectory(null); return; }
+    setGlobalDirectory(null);
     void getCollabAgent(globalAgentId).then(data => {
-      if (!cancelled && data.workspacePath) setGlobalDirectory({ id: globalAgentId, path: data.workspacePath, name: data.profile.name });
+      if (!cancelled && data.configPath) setGlobalDirectory({ id: globalAgentId, path: data.configPath, name: data.profile.name });
     }).catch(() => { if (!cancelled) setGlobalDirectory(null); });
     return () => { cancelled = true; };
-  }, [globalAgentId]);
-  const selectedGlobalDirectory = globalDirectory?.id === globalAgentId ? globalDirectory : null;
+  }, [globalAgentId, agentRepositoryId]);
+  const agentPanel = resolveAgentPanelContext({
+    agentId: globalAgentId,
+    repositoryId: agentRepositoryId,
+    globalDirectory,
+  });
 
-  const repoPanelRepositoryPath =
-    selectedGlobalDirectory?.path ||
-    repoPanelTreeView?.path.trim() ||
-    activeSessionRepositoryPath ||
-    (activeRepositoryPath?.trim() ? normalizeSessionRepositoryPath(activeRepositoryPath) : "");
+  const repoPanelRepositoryPath = agentPanel
+    ? agentPanel.path
+    : repoPanelTreeView?.path.trim() ||
+      activeSessionRepositoryPath ||
+      (activeRepositoryPath?.trim() ? normalizeSessionRepositoryPath(activeRepositoryPath) : "");
   const activeSessionRepositoryName = useMemo(() => {
     if (!activeSessionId) return "";
     return findSessionByTabOrClaudeId(sessionsLatestRef.current, activeSessionId)?.repositoryName?.trim() ?? "";
   }, [activeSessionId, sessionsStructureKey, sessionsLatestRef]);
 
-  const repoPanelRepositoryName =
-    selectedGlobalDirectory?.name ||
-    repoPanelTreeView?.label.trim() ||
-    activeRepositoryName?.trim() ||
-    activeSessionRepositoryName ||
-    repositoryFolderBasename({ path: repoPanelRepositoryPath, name: activeRepositoryName ?? "" });
+  const repoPanelRepositoryName = agentPanel
+    ? agentPanel.name || repositoryFolderBasename({ path: agentPanel.path, name: "" })
+    : repoPanelTreeView?.label.trim() ||
+      activeRepositoryName?.trim() ||
+      activeSessionRepositoryName ||
+      repositoryFolderBasename({ path: repoPanelRepositoryPath, name: activeRepositoryName ?? "" });
   const [accessibleRepoPanelPath, setAccessibleRepoPanelPath] = useState(repoPanelRepositoryPath);
 
   useEffect(() => {
@@ -855,7 +861,7 @@ export function LeftSidebar({
   useEffect(() => {
     let cancelled = false;
     const candidate = repoPanelRepositoryPath.trim();
-    if (globalAgentId) { setAccessibleRepoPanelPath(selectedGlobalDirectory?.path ?? ""); return; }
+    if (agentPanel) { setAccessibleRepoPanelPath(agentPanel.path); return; }
     if (!candidate) {
       setAccessibleRepoPanelPath("");
       return;
@@ -905,7 +911,8 @@ export function LeftSidebar({
   }, [
     repoPanelRepositoryPath,
     globalAgentId,
-    selectedGlobalDirectory,
+    agentPanel?.kind,
+    agentPanel?.path,
     repoPanelTreeView?.activeProjectId,
     activeProjectId,
     projects,
@@ -913,7 +920,7 @@ export function LeftSidebar({
     activeSessionRepositoryPath,
   ]);
 
-  const effectiveRepoPanelPath = globalAgentId ? selectedGlobalDirectory?.path ?? "" : accessibleRepoPanelPath.trim() || repoPanelRepositoryPath.trim();
+  const effectiveRepoPanelPath = agentPanel ? agentPanel.path : accessibleRepoPanelPath.trim() || repoPanelRepositoryPath.trim();
   const repoPanelSelectedRepository = repositories.find((item) =>
     normalizeSessionRepositoryPath(item.path) === normalizeSessionRepositoryPath(effectiveRepoPanelPath),
   );
@@ -990,6 +997,7 @@ export function LeftSidebar({
 
   const gitPanelRepositoryEntries = useMemo(
     () => {
+      if (agentPanel) return [];
       const childIds = repositoryChildrenByParentPath[
         normalizeSessionRepositoryPath(effectiveRepoPanelPath)
       ] ?? [];
@@ -1018,6 +1026,8 @@ export function LeftSidebar({
     },
     [
       repositoryChildrenByParentPath,
+      agentPanel?.kind,
+      agentRepositoryId,
       repoPanelTreeSelection,
       projects,
       repositories,

@@ -46,6 +46,8 @@ mod opencode_acp_model_choices;
 mod opencode_acp_session;
 mod opencode_acp_stream_adapter;
 mod opencode_acp_transport;
+mod qwen_tts;
+mod turn_file_snapshot;
 mod qoder_binary;
 mod qoder_commands;
 mod qoder_stream_adapter;

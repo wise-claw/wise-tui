@@ -4125,7 +4125,9 @@
    整列塌成中文 min-content（一字一行）。 */
 .app-claude-messages-virtual-row {
   width: 100%;
-  max-width: 100%;
+  max-width: 900px;
+  margin-left: 0;
+  margin-right: auto;
   box-sizing: border-box;
   /* 不用 layout/paint contain：在 flex 子项上会算成极窄宽度，中文会逐字竖排 */
 }
@@ -10875,3 +10877,71 @@ button.app-message-part-header:disabled:hover {
 }
 .app-message-selection-actions button + button { border-left: 1px solid var(--ant-color-border, #ddd); }
 .app-message-selection-actions button:hover { background: var(--ant-color-fill-secondary, #eee); }
+
+/* 最近一项工具活动：保持单行、轻量出现，不影响详情的展开与选择。 */
+.app-tool-latest-activity {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 8px 5px;
+  color: var(--ant-color-text-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+  animation: app-tool-latest-enter 180ms ease-out both;
+}
+.app-tool-latest-activity__icon { display: inline-flex; flex: 0 0 14px; }
+.app-tool-latest-activity__icon svg { width: 14px; height: 14px; }
+.app-tool-latest-activity__action { flex: none; }
+.app-tool-latest-activity__detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-tool-latest-activity__pulse {
+  flex: 0 0 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ant-color-primary);
+  animation: app-tool-latest-pulse 1.5s ease-in-out infinite;
+}
+@keyframes app-tool-latest-enter {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes app-tool-latest-pulse {
+  0%, 100% { opacity: .35; transform: scale(.8); }
+  50% { opacity: .9; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-tool-latest-activity, .app-tool-latest-activity__pulse { animation: none; }
+}
+.app-claude-messages--scrolling .app-tool-latest-activity__pulse { animation-play-state: paused; }
+
+.app-thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 1em;
+  color: var(--ant-color-text-tertiary);
+}
+.app-thinking-dots > span {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: app-thinking-dot-wave 1.2s ease-in-out infinite;
+}
+.app-thinking-dots > span:nth-child(2) { animation-delay: 0.15s; }
+.app-thinking-dots > span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes app-thinking-dot-wave {
+  0%, 60%, 100% { transform: translateY(0); opacity: .45; }
+  30% { transform: translateY(-3px); opacity: 1; }
+}
+.app-claude-messages--scrolling .app-thinking-dots > span { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .app-thinking-dots > span { animation: none; opacity: .7; }
+}
+
+/* 多个连续编辑合并为紧凑文件列表；完整差异通过打开文件查看。 */
+.app-turn-files-changed--compact { margin: 0; }
+.app-turn-files-changed--compact .app-turn-files-changed__list { padding: 3px 4px; }
+.app-turn-files-changed--compact .app-turn-files-changed__row { min-height: 28px; padding: 3px 6px; }

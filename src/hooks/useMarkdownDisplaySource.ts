@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useRef, useSyncExternalStore } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   coerceMarkdownSourceText,
   prepareMarkdownForDisplay,
@@ -136,6 +136,15 @@ export function useMarkdownDisplaySource(text: string, streaming: boolean): Mark
     at: 0,
   });
   const wasStreamingRef = useRef(streaming);
+  const [trailingRevision, setTrailingRevision] = useState(0);
+
+  // A throttled final chunk must still appear when the stream pauses without another update.
+  useEffect(() => {
+    if (!streaming || !stabilizedText || !lastBuiltRef.current.text || lastBuiltRef.current.text === stabilizedText) return;
+    const delay = resolveStreamingRebuildMinMs(stabilizedText.length, { congested, scrollRelief }) + 1;
+    const timer = window.setTimeout(() => setTrailingRevision((value) => value + 1), delay);
+    return () => window.clearTimeout(timer);
+  }, [streaming, stabilizedText, congested, scrollRelief]);
 
   return useMemo(() => {
     if (wasStreamingRef.current && !streaming) {
@@ -185,5 +194,5 @@ export function useMarkdownDisplaySource(text: string, streaming: boolean): Mark
     const source = prepareMarkdownForDisplay(stabilizedText, { streaming: true });
     lastBuiltRef.current = { text: stabilizedText, source, plain: false, at: now };
     return { source, plain: false };
-  }, [stabilizedText, streaming, congested, scrollRelief]);
+  }, [stabilizedText, streaming, congested, scrollRelief, trailingRevision]);
 }

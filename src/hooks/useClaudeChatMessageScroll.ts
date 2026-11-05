@@ -15,9 +15,9 @@ import { shouldShowListEndThinkingHint } from "../utils/claudeChatMessageListRow
 import type { ChatMessageListNavigationHandle } from "../components/ClaudeSessions/ClaudeVirtualMessageList";
 
 /** 流式贴底：每帧最多移动的像素（越大越跟手，越小越丝滑） */
-const SCROLL_FOLLOW_MAX_STEP_PX = 96;
+const SCROLL_FOLLOW_MAX_STEP_PX = 72;
 /** 流式贴底读 layout 的最小间隔，避免每 RAF 强制 sync layout */
-const SCROLL_FOLLOW_MIN_INTERVAL_MS = 36;
+const SCROLL_FOLLOW_MIN_INTERVAL_MS = 16;
 /** 闲置会话 Markdown 挂载会连发 DOM 变更；合并贴底，避免切换会话时消息区连跳。 */
 const IDLE_HYDRATE_SCROLL_DEBOUNCE_MS = 80;
 /** 距底部小于该值仍视为贴底：内容高度变化 / 窗口回收 clamp 触发的 scroll 不应暂停跟随。 */
@@ -90,10 +90,10 @@ export function useClaudeChatMessageScroll({ session, hideMessages = false }: Us
       if (gap <= 0.5) return;
 
       programmaticScrollRef.current = true;
-      if (!opts?.smooth || gap <= SCROLL_FOLLOW_MAX_STEP_PX) {
+      if (!opts?.smooth || gap <= 2) {
         sc.scrollTop = target;
       } else {
-        sc.scrollTop = current + Math.min(gap, SCROLL_FOLLOW_MAX_STEP_PX);
+        sc.scrollTop = current + Math.min(SCROLL_FOLLOW_MAX_STEP_PX, Math.max(2, gap * 0.3));
       }
       lastScrollTopRef.current = sc.scrollTop;
       window.requestAnimationFrame(() => {
@@ -188,8 +188,9 @@ export function useClaudeChatMessageScroll({ session, hideMessages = false }: Us
       return;
     }
     lastScrollFollowLayoutAtRef.current = now;
-    // 流式贴底直接 snap：分步 smooth 会在距底 > reclaim 阈值时触发 onScroll 误判为用户上翻。
-    applyScrollTowardBottom(sc);
+    // 流式内容增长时分帧跟随；主动上翻仍由 wheel 立即暂停。
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+    applyScrollTowardBottom(sc, { smooth: streaming && !reduceMotion });
 
     if (streaming && shouldAutoFollow()) {
       scrollFollowLoopRafRef.current = window.requestAnimationFrame(() => tickScrollFollowLoopRef.current());
@@ -204,13 +205,14 @@ export function useClaudeChatMessageScroll({ session, hideMessages = false }: Us
     const sc = messagesScrollRef.current;
     if (!sc) return;
 
-    applyScrollTowardBottom(sc);
-
     if (isSessionStreaming()) {
+      const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+      applyScrollTowardBottom(sc, { smooth: !reduceMotion });
       ensureScrollFollowLoop();
       return;
     }
 
+    applyScrollTowardBottom(sc);
     window.requestAnimationFrame(() => {
       if (!shouldAutoFollow()) return;
       if (!canScrollForNewContent()) return;
@@ -398,7 +400,6 @@ export function useClaudeChatMessageScroll({ session, hideMessages = false }: Us
     };
 
     const onWheel = (event: WheelEvent) => {
-      if (programmaticScrollRef.current) return;
       if (Math.abs(event.deltaY) <= 2) return;
       markClaudeScrollInteraction();
       ensureScrollContainerFocus();

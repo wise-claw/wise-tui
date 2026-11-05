@@ -186,7 +186,7 @@ mock.module("../../services/agentRegistry", () => ({
 }));
 
 const { AuthorPanel } = await import("./AuthorPanel");
-const { resolveAuthorNavPane, writeAuthorPaneToStorage } = await import("./authorPaneStorage");
+const { resolveAuthorNavPane, readAuthorPaneFromSettings, writeAuthorPaneToStorage } = await import("./authorPaneStorage");
 const { AuthorPanelNav } = await import("./AuthorPanelNav");
 
 /** Panes are `lazy`; wait for every Suspense boundary so assertions see pane content. */
@@ -314,6 +314,13 @@ describe("AuthorPanel", () => {
       "快捷操作",
       "智能体",
       "执行环境",
+      "技能",
+      "MCP 工具",
+      "插件",
+      "扩展市场",
+      "我的扩展",
+      "工作流",
+      "钩子",
       "默认配置",
       "数据清理",
       "代码审查",
@@ -344,6 +351,14 @@ describe("AuthorPanel", () => {
     const { setAppSetting } = await import("../../services/appSettingsStore");
     writeAuthorPaneToStorage("skills");
     expect(setAppSetting).toHaveBeenCalledWith("wise.author.lastPane", "skills");
+  });
+
+  test("restores the last selected capability page from settings", async () => {
+    const { getAppSetting } = await import("../../services/appSettingsStore");
+    for (const pane of ["skills", "mcp", "claude-plugins", "extensions", "my-extensions", "workflows", "hooks"]) {
+      (getAppSetting as ReturnType<typeof mock>).mockResolvedValueOnce(pane);
+      expect(await readAuthorPaneFromSettings()).toBe(pane);
+    }
   });
 
   test("persists workbench panes through the settings store", async () => {

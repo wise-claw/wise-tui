@@ -1,5 +1,7 @@
 import {
   ApartmentOutlined,
+  AudioOutlined,
+  VideoCameraOutlined,
   CodeOutlined,
   DiffOutlined,
   EyeOutlined,
@@ -24,6 +26,8 @@ import {
 import { formatCockpitRunStatusLabel } from "../../utils/cockpitConversation";
 import { openWorkspaceRequirementExecutionSession } from "../../stores/workspaceMemoPanelStore";
 import {
+  isAudioFilePath,
+  isVideoFilePath,
   isDocxFilePath,
   isImageFilePath,
   isLegacyDocFilePath,
@@ -55,7 +59,7 @@ interface PreviewLane {
   icon: ReactNode;
 }
 
-type PreviewLaneKey = "all" | "markdown" | "diff" | "image" | "pdf" | "office" | "html" | "code" | "runs" | "collab";
+type PreviewLaneKey = "all" | "markdown" | "diff" | "image" | "pdf" | "office" | "html" | "code" | "runs" | "collab" | "media";
 
 interface ArtifactFile {
   path: string;
@@ -69,6 +73,7 @@ const PREVIEW_LANES: PreviewLane[] = [
   { key: "all", title: "全部", icon: <EyeOutlined /> },
   { key: "markdown", title: "Markdown", icon: <FileMarkdownOutlined /> },
   { key: "diff", title: "Diff", icon: <DiffOutlined /> },
+  { key: "media", title: "音视频", icon: <VideoCameraOutlined /> },
   { key: "image", title: "图片", icon: <FileImageOutlined /> },
   { key: "pdf", title: "PDF", icon: <FilePdfOutlined /> },
   { key: "office", title: "Office", icon: <FileWordOutlined /> },
@@ -108,6 +113,8 @@ function isDiffArtifactPath(path: string): boolean {
 }
 
 function artifactFor(path: string): ArtifactFile {
+  if (isAudioFilePath(path)) return { path, kind: "音频", lane: "media", tone: "primary", icon: <AudioOutlined /> };
+  if (isVideoFilePath(path)) return { path, kind: "视频", lane: "media", tone: "primary", icon: <VideoCameraOutlined /> };
   if (isImageFilePath(path)) {
     return { path, kind: "图片", lane: "image", tone: "success", icon: <FileImageOutlined /> };
   }

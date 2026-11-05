@@ -3,7 +3,7 @@ use crate::{
     chrome_devtools_monitor, chrome_page_monitor_bridge, stagehand_browse, in_app_shortcuts,
     repository_action_shortcuts,
     claude_code_line_edits, claude_code_usage, claude_commands, codex_commands, codex_models, codex_rpc_commands, codex_rpc_disk, deepseek_config, opencode_commands, opencode_acp_commands,
-    qoder_commands, claude_config_dir,
+    qoder_commands, qwen_tts, claude_config_dir,
     claude_llm_proxy, claude_model_profiles,
     cursor_agent, cursor_acp_commands, cursor_disk, fcc_traces, free_claude_code, opencode_go_proxy,
     code_review_commands, cua_driver, dingtalk_enterprise_bot, dingtalk_stream_gateway, extensions, git_commands,
@@ -118,6 +118,9 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
+            if let Err(error) = qwen_tts::refresh_existing_qwen_tts_mcp() {
+                eprintln!("[qwen-tts] {error}");
+            }
             #[cfg(target_os = "macos")]
             if let Err(error) = crate::finder_import::install_quick_action() {
                 eprintln!("Finder 快速操作安装失败: {error}");
@@ -740,12 +743,16 @@ pub fn run() {
             repository_files::create_repository_directory,
             repository_files::delete_repository_entry,
             repository_files::rename_repository_entry,
+            qwen_tts::prepare_qwen_tts_mcp,
+            qwen_tts::add_codex_stdio_mcp,
+            qwen_tts::list_codex_mcp_config,
             project_relative_files::detect_workspace_sdd_signals,
             project_relative_files::read_project_relative_file,
             project_relative_files::read_first_project_relative_file,
             project_relative_files::read_project_relative_file_for_editor,
             project_relative_files::stat_project_relative_file,
             project_relative_files::read_project_relative_file_base64,
+            project_relative_files::read_chat_audio_base64,
             project_relative_files::list_project_relative_directory,
             project_relative_files::write_project_relative_file,
             project_relative_files::append_project_relative_file,

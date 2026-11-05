@@ -1,4 +1,5 @@
 import { App, Form, Input, Modal, Select } from "antd";
+import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
 import { addClaudeMcpServer } from "../../services/claude";
 import type { RecommendedMcp } from "./recommendedMcps";
@@ -9,10 +10,11 @@ interface Props {
   onClose: () => void;
   mcp: RecommendedMcp | null;
   repositoryPath?: string | null;
+  defaultTarget?: "codex" | "claude";
   onInstalled: () => void | Promise<void>;
 }
 
-export function McpOneClickInstallModal({ open, onClose, mcp, repositoryPath, onInstalled }: Props) {
+export function McpOneClickInstallModal({ open, onClose, mcp, repositoryPath, defaultTarget, onInstalled }: Props) {
   const { message } = App.useApp();
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
@@ -27,22 +29,23 @@ export function McpOneClickInstallModal({ open, onClose, mcp, repositoryPath, on
         if (ev.isPath && repositoryPath) {
           initialValues[ev.name] = repositoryPath;
         } else {
-          initialValues[ev.name] = "";
+          initialValues[ev.name] = ev.name === "MINIMAX_API_RESOURCE_MODE" ? "local" : ev.name === "MINIMAX_API_HOST" ? "https://api.minimaxi.com" : "";
         }
       }
     }
 
     form.setFieldsValue({
+      target: defaultTarget ?? (mcp.name === "wise-qwen3-tts" ? "codex" : "claude"),
       scope: repositoryPath ? "local" : "user",
       ...initialValues,
     });
-  }, [open, mcp, repositoryPath, form]);
+  }, [open, mcp, repositoryPath, defaultTarget, form]);
 
   const submit = useCallback(async () => {
     if (!mcp) return;
     const v = await form.validateFields();
 
-    if ((v.scope === "local" || v.scope === "project") && !repositoryPath?.trim()) {
+    if (v.target === "claude" && (v.scope === "local" || v.scope === "project") && !repositoryPath?.trim()) {
       message.error("当前未打开工作区，无法在 local 范围进行安装");
       return;
     }
@@ -67,21 +70,41 @@ export function McpOneClickInstallModal({ open, onClose, mcp, repositoryPath, on
       }
     }
 
-    const payload: ClaudeMcpAddPayload = {
-      scope: v.scope,
-      transport: "stdio",
-      name: mcp.name,
-      repositoryPath: repositoryPath ?? null,
-      url: null,
-      command: mcp.command,
-      args: [...mcp.args, ...extraArgs],
-      headers: null,
-      envPairs: envPairs.length > 0 ? envPairs : null,
-    };
+    if (v.target === "claude" && mcp.name === "wise-qwen3-tts" && v.scope === "project") {
+      message.error("本地语音适配器和产物目录包含本机路径，请选择 local 或 user 范围。");
+      return;
+    }
+    if (v.target === "claude" && mcp.name === "MiniMax" && v.scope === "project") {
+      message.error("API Key 不应写入共享项目配置，请选择 local 或 user 范围。");
+      return;
+    }
 
     setSubmitting(true);
     try {
-      await addClaudeMcpServer(payload);
+      const scriptPath = mcp.name === "wise-qwen3-tts"
+        ? await invoke<string>("prepare_qwen_tts_mcp")
+        : null;
+      const payload: ClaudeMcpAddPayload = {
+        scope: v.scope,
+        transport: "stdio",
+        name: mcp.name,
+        repositoryPath: repositoryPath ?? null,
+        url: null,
+        command: mcp.command,
+        args: [...mcp.args, ...(scriptPath ? [scriptPath] : []), ...extraArgs],
+        headers: null,
+        envPairs: envPairs.length > 0 ? envPairs : null,
+      };
+
+      if (v.target === "codex") {
+        await invoke("add_codex_stdio_mcp", {
+          name: payload.name, command: payload.command, commandArgs: payload.args ?? [], envPairs,
+        });
+        message.success("已写入 Codex 配置。依赖和模型可能尚未下载，请重启会话并检查连接状态。");
+      } else {
+        await addClaudeMcpServer(payload);
+        message.success("已添加到 Claude MCP 配置。");
+      }
       onClose();
       await onInstalled();
     } catch (e) {
@@ -109,8 +132,15 @@ export function McpOneClickInstallModal({ open, onClose, mcp, repositoryPath, on
       </div>
 
       <Form form={form} layout="vertical" size="small" colon={false}>
-        <Form.Item name="scope" label="安装范围" rules={[{ required: true, message: "请选择范围" }]}>
-          <Select
+        <Form.Item name="target" label="执行环境" rules={[{ required: true, message: "请选择执行环境" }]}>
+          <Select options={[{ value: "codex", label: "Codex" }, { value: "claude", label: "Claude Code" }]} />
+        </Form.Item>
+        <Form.Item noStyle shouldUpdate={(previous, current) => previous.target !== current.target}>
+          {({ getFieldValue }) => getFieldValue("target") === "codex" ? (
+            <div style={{ marginBottom: 12 }}>将写入 Codex 用户级 MCP 配置；注册成功不代表模型已下载或服务已连通。</div>
+          ) : (
+            <Form.Item name="scope" label="安装范围" rules={[{ required: true, message: "请选择范围" }]}>
+              <Select
             size="small"
             popupMatchSelectWidth={false}
             options={[
@@ -122,7 +152,9 @@ export function McpOneClickInstallModal({ open, onClose, mcp, repositoryPath, on
                   ]
                 : []),
             ]}
-          />
+              />
+            </Form.Item>
+          )}
         </Form.Item>
 
         {mcp.envVars?.map((ev) => (
@@ -132,7 +164,9 @@ export function McpOneClickInstallModal({ open, onClose, mcp, repositoryPath, on
             label={ev.label}
             rules={[{ required: ev.required, message: `请输入 ${ev.label}` }]}
           >
-            <Input size="small" placeholder={ev.placeholder} autoComplete="off" />
+            {ev.name === "MINIMAX_API_RESOURCE_MODE" ? (
+              <Select options={[{ value: "local", label: "本地文件（产物中心可查看）" }, { value: "url", label: "链接" }]} />
+            ) : <Input size="small" placeholder={ev.placeholder} autoComplete="off" type={ev.name.endsWith("API_KEY") ? "password" : "text"} />}
           </Form.Item>
         ))}
 
