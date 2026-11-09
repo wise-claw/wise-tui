@@ -45,10 +45,10 @@ pub(crate) async fn add_codex_stdio_mcp(
     if !output.status.success() {
         return Err(format!("Codex MCP 配置失败：{}", String::from_utf8_lossy(&output.stderr).trim()));
     }
-    if name == "wise-qwen3-tts" {
+    if name == "wise-qwen3-tts" || name == "wise-image-gen" || name == "wise-video-gen" {
         let path = crate::codex_config_dir::user_codex_dir().join("config.toml");
         let original = fs::read_to_string(&path).map_err(|e| format!("已添加 MCP，但无法读取 Codex 配置以设置超时：{e}"))?;
-        let updated = configure_qwen_timeouts(&original)?;
+        let updated = configure_wise_mcp_timeouts(&original, &name)?;
         if updated != original {
             fs::write(&path, updated).map_err(|e| format!("已添加 MCP，但无法设置 Codex 超时：{e}"))?;
         }
@@ -56,13 +56,13 @@ pub(crate) async fn add_codex_stdio_mcp(
     Ok(())
 }
 
-fn configure_qwen_timeouts(contents: &str) -> Result<String, String> {
+fn configure_wise_mcp_timeouts(contents: &str, server: &str) -> Result<String, String> {
     let mut config = contents.parse::<toml_edit::DocumentMut>()
         .map_err(|e| format!("无法解析 Codex 配置：{e}"))?;
     let table = config.get_mut("mcp_servers")
-        .and_then(|v| v.get_mut("wise-qwen3-tts"))
+        .and_then(|v| v.get_mut(server))
         .and_then(toml_edit::Item::as_table_mut)
-        .ok_or("已添加 MCP，但找不到 Qwen MCP 配置项")?;
+        .ok_or("已添加 MCP，但找不到 Wise MCP 配置项")?;
     if !table.contains_key("startup_timeout_sec") && !table.contains_key("startup_timeout_ms") {
         table.insert("startup_timeout_sec", toml_edit::value(180));
     }
@@ -74,15 +74,22 @@ fn configure_qwen_timeouts(contents: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod timeout_tests {
-    use super::configure_qwen_timeouts;
+    use super::configure_wise_mcp_timeouts;
     #[test]
     fn adds_timeouts_without_overwriting_existing_settings() {
         let input = "# preserved\n[mcp_servers.wise-qwen3-tts]\ncommand = \"uv\"\ntool_timeout_sec = 900\n";
-        let output = configure_qwen_timeouts(input).unwrap();
+        let output = configure_wise_mcp_timeouts(input, "wise-qwen3-tts").unwrap();
         assert!(output.contains("# preserved"));
         assert!(output.contains("startup_timeout_sec = 180"));
         assert!(output.contains("tool_timeout_sec = 900"));
         assert!(!output.contains("tool_timeout_sec = 1800"));
+    }
+    #[test]
+    fn configures_image_gen_timeouts() {
+        let input = "[mcp_servers.wise-image-gen]\ncommand = \"uv\"\n";
+        let output = configure_wise_mcp_timeouts(input, "wise-image-gen").unwrap();
+        assert!(output.contains("startup_timeout_sec = 180"));
+        assert!(output.contains("tool_timeout_sec = 1800"));
     }
 }
 

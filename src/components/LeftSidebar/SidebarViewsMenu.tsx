@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { App, Dropdown } from "antd";
-import { CheckOutlined, MoreOutlined } from "@ant-design/icons";
+import { CheckOutlined, EllipsisOutlined } from "@ant-design/icons";
 import "./SidebarViewsMenu.css";
 import { saveLeftSidebarRequirementsPanelVisibleToStore, saveLeftSidebarWorkspaceListVisibleToStore, saveRepoPanelPlacementToStore } from "../../services/wiseDefaultConfigStore";
 
@@ -38,6 +38,6 @@ export function SidebarViewsMenu({ workspace, requirements, git, files, sessions
     finally { setSaving(false); }
   };
   return <Dropdown trigger={["click"]} placement="bottomRight" overlayClassName="app-sidebar-views-dropdown" menu={{ items: views.map(view => ({ key: view.key, label: view.label, icon: view.checked ? <CheckOutlined /> : <span className="app-sidebar-views-dropdown__unchecked" />, disabled: saving })), onClick: ({ key }) => void toggle(key) }}>
-    <button type="button" className="app-left-sidebar-topbar-btn" aria-label="配置左栏模块显示" title="配置左栏模块显示"><MoreOutlined /></button>
+    <button type="button" className="app-left-sidebar-topbar-btn" aria-label="配置左栏模块显示" title="配置左栏模块显示"><EllipsisOutlined /></button>
   </Dropdown>;
 }

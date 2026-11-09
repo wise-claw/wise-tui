@@ -18,8 +18,7 @@ import {
 } from "./claudeChatHelpers";
 import { buildClaudeSessionHoverTitle } from "../../utils/claudeSessionIdTooltip";
 import type { SessionGroup } from "./sessionGrouping";
-import { applyStarterPromptToComposer } from "../../constants/workflowUiEvents";
-import { buildComposerInsertFromPlainText } from "../../services/claudeComposerPrompt";
+import { insertSessionUserQuestionIntoComposer } from "../../utils/sessionUserQuestionComposer";
 import {
   FEATURE_SESSION_LIST_PAGE_SIZE,
   type RefreshHistorySessionsScope,
@@ -54,18 +53,6 @@ function SessionUserQuestionCopyButton({ text }: { text: string }) {
       />
     </HoverHint>
   );
-}
-
-function insertSessionUserQuestionIntoComposer(sessionId: string, text: string) {
-  const trimmed = text.trim();
-  if (!trimmed) return;
-  const { composerMain, attachmentPaths } = buildComposerInsertFromPlainText(trimmed);
-  applyStarterPromptToComposer({
-    sessionId,
-    prompt: trimmed,
-    composerMain,
-    attachmentPaths,
-  });
 }
 
 export interface ClaudeChatSessionFeatureToolbarProps {

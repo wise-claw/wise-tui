@@ -12,6 +12,20 @@
   margin-left: 11px;
   padding: 0 0 2px;
   border-left: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 72%, transparent);
+  /* 展开仓库 / 切换仓库时整棵会话树淡入，避免列表一次性弹出。 */
+  animation: app-workspace-session-tree-enter 0.18s var(--wise-ease-out, cubic-bezier(0.33, 1, 0.68, 1));
+}
+
+@keyframes app-workspace-session-tree-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .app-workspace-session-tree__empty {
@@ -241,6 +255,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .app-workspace-session-tree {
+    animation: none;
+  }
+
   .app-workspace-session-status__svg--spin {
     animation: none;
   }

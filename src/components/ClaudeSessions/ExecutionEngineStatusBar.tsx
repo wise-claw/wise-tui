@@ -10,6 +10,8 @@ import { getSessionContextMetrics, contextPercentToneClassName, getContextPercen
 import { useContextBreakdown } from "../../hooks/useContextBreakdown";
 import { useWiseComposerFooterChromeVisibility } from "../../hooks/useWiseComposerFooterChromeVisibility";
 import { ContextCompactProgressRing } from "../ClaudeChatInput/ContextCompactProgressRing";
+import { SessionErrorLogEntry } from "./SessionErrorLogEntry";
+import { SessionUserMessagesEntry } from "./SessionUserMessagesEntry";
 import "./ExecutionEngineStatusBar.css";
 
 const percent = (window: QuotaWindow | null) => window ? `${Math.round(window.remaining)}%` : "—";
@@ -49,7 +51,7 @@ function localDateKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-export function ExecutionEngineStatusBar({ engine, turnTiming, session, showUnavailableContext = false }: { engine: SessionExecutionEngine; turnTiming?: ClaudeSession["turnTiming"]; session?: ClaudeSession; showUnavailableContext?: boolean }) {
+export function ExecutionEngineStatusBar({ engine, turnTiming, session, showUnavailableContext = false, onScrollToSessionMessageId, onReplayUserMessage, onOpenSession }: { engine: SessionExecutionEngine; turnTiming?: ClaudeSession["turnTiming"]; session?: ClaudeSession; showUnavailableContext?: boolean; onScrollToSessionMessageId?: (messageId: number) => void; onReplayUserMessage?: (prompt: string) => void; onOpenSession?: (sessionId: string) => void }) {
   const rates = useSyncExternalStore(subscribeEngineMetrics, getLiveEngineRates, getLiveEngineRates);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -90,6 +92,14 @@ export function ExecutionEngineStatusBar({ engine, turnTiming, session, showUnav
   const liveRate = session ? rates[session.id] : undefined;
   return (
     <div className="app-engine-status" role="region" aria-label="执行环境速率与额度">
+      {session && onScrollToSessionMessageId ? (
+        <SessionUserMessagesEntry
+          session={session}
+          onScrollToMessage={onScrollToSessionMessageId}
+          onReplayMessage={onReplayUserMessage}
+        />
+      ) : null}
+      {session ? <SessionErrorLogEntry onOpenSession={onOpenSession} /> : null}
       <SessionTurnTimer timing={turnTiming} />
       {session ? <SessionContext session={session} /> : showUnavailableContext ? <UnavailableSessionContext /> : null}
       <span className="app-engine-status__daily" title={`本机各支持的 AI 工具当日落盘用量，包含输入、输出及缓存 token${todayTokens === null ? "" : `：${todayTokens.toLocaleString("zh-CN")}`}`}>今日 token <b>{todayTokens === null ? "—" : formatContextTokenCount(todayTokens)}</b></span>

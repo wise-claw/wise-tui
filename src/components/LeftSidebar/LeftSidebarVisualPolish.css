@@ -131,6 +131,12 @@
   background: var(--sidebar-hover);
 }
 
+/* 仓库 / 项目行选中态跟随主题色渐变，避免点击时色块瞬间跳位。 */
+.app-left-sidebar .app-left-sidebar-project-and-files .app-repository-list .app-repository-item--repo,
+.app-left-sidebar .app-left-sidebar-project-and-files .app-repository-list .app-repository-item--project {
+  transition: background-color 0.14s var(--wise-ease-out, ease-out), color 0.14s var(--wise-ease-out, ease-out);
+}
+
 .app-left-sidebar .app-repository-item--project.app-repository-item--project-active,
 .app-left-sidebar .app-repository-item--repo.app-repository-item--repo-active {
   background: var(--sidebar-selected) !important;
@@ -152,7 +158,7 @@
   width: calc(100% - 6px);
   margin-inline: 3px;
   border-radius: 7px;
-  transition: background-color 0.15s ease;
+  transition: background-color 0.15s var(--wise-ease-out, ease-out), color 0.15s var(--wise-ease-out, ease-out);
 }
 
 .app-left-sidebar .app-workspace-session-tree__row--active,

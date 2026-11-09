@@ -314,6 +314,8 @@ export function McpHub({ repositoryPath, onClose }: Props) {
               else if (mcp.category === "搜索与信息") categoryColor = "processing";
               else if (mcp.category === "办公与写作") categoryColor = "warning";
               else if (mcp.category === "智能辅助") categoryColor = "purple";
+              else if (mcp.category === "图片生成") categoryColor = "magenta";
+              else if (mcp.category === "音视频生成") categoryColor = "cyan";
 
               const commandPreview = `${mcp.command} ${mcp.args.join(" ")}`;
               const cardClass = `app-mcp-hub-card app-mcp-hub-card--recommend ${

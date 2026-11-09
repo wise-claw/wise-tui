@@ -1,3 +1,4 @@
+import { trimComposerPaste } from "./composerPaste";
 import { AIChatInput, ConfigProvider as SemiConfigProvider } from "@douyinfe/semi-ui";
 import semiLocaleZhCN from "@douyinfe/semi-ui/lib/es/locale/source/zh_CN";
 import type { Content } from "@douyinfe/semi-ui/lib/es/aiChatInput/interface";
@@ -185,7 +186,10 @@ export function ComposerPlainEditSurface({
     if (!el) return;
     // 纯文本粘贴整块内容不应触发 @ / 指令弹出；capture 阶段先于 Tiptap 消费事件，只设窗口不拦截。
     // 用户已在主动 @ / 指令补全中（如输入 `@src/` 想粘贴补全路径）时保留 trigger，让 detect 扩展 query。
-    const onPasteCapture = () => {
+    const onPasteCapture = (event: ClipboardEvent) => {
+      if (!Array.from(event.clipboardData?.files ?? []).some(file => file.type.startsWith("image/"))) {
+        trimComposerPaste(event, aiChatRef.current?.getEditor?.());
+      }
       if (triggerRef.current.mode) return;
       suppressTriggerAfterPasteUntilRef.current = Date.now() + PASTE_TRIGGER_SUPPRESS_MS;
       setTrigger((prev) =>

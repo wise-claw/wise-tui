@@ -2,6 +2,8 @@ import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 import { message } from "antd";
 import ReactMarkdown, { defaultUrlTransform, type Components, type UrlTransform } from "react-markdown";
 import { ChatAudioRepositoryContext, MarkdownAudio, localAudioPath } from "./MarkdownAudio";
+import { MarkdownImageCard, localImagePath } from "./MarkdownImage";
+import { MarkdownVideoCard, localVideoPath } from "./MarkdownVideo";
 import remarkGfm from "remark-gfm";
 import { attachExternalLinkDelegation, isSafeExternalHref, openExternalUrl } from "../../services/openExternal";
 import { plainTextToLinkedHtml } from "../../utils/autolinkUrl";
@@ -107,14 +109,25 @@ const MarkdownImage = memo(function MarkdownImage({
 
 const MarkdownChatImage: NonNullable<Components["img"]> = (props) => {
   const repository = useContext(ChatAudioRepositoryContext);
-  const path = repository !== null ? localAudioPath(props.src) : null;
-  return path ? <MarkdownAudio path={path} label={props.alt} /> : <MarkdownImage {...props} />;
+  if (repository !== null) {
+    const imagePath = localImagePath(props.src);
+    if (imagePath) return <MarkdownImageCard path={imagePath} label={props.alt} />;
+    const videoPath = localVideoPath(props.src);
+    if (videoPath) return <MarkdownVideoCard path={videoPath} label={props.alt} />;
+    const audioPath = localAudioPath(props.src);
+    if (audioPath) return <MarkdownAudio path={audioPath} label={props.alt} />;
+  }
+  return <MarkdownImage {...props} />;
 };
 
 const MarkdownChatLink: NonNullable<Components["a"]> = ({ href, children, node: _node, ...props }) => {
   const repository = useContext(ChatAudioRepositoryContext);
-  const path = repository !== null ? localAudioPath(href) : null;
-  if (path) return <MarkdownAudio path={path} />;
+  if (repository !== null) {
+    const videoPath = localVideoPath(href);
+    if (videoPath) return <MarkdownVideoCard path={videoPath} />;
+    const audioPath = localAudioPath(href);
+    if (audioPath) return <MarkdownAudio path={audioPath} />;
+  }
   return (
     <a {...props} href={href} className="app-markdown-link" target="_blank" rel="noopener noreferrer"
       onClick={(event) => {
@@ -278,7 +291,7 @@ export const MarkdownBody = memo(function MarkdownBody({
       remarkPlugins={[remarkGfm]}
       rehypePlugins={rehypePlugins}
       components={mergedComponents}
-      urlTransform={urlTransform ?? ((url) => localAudioPath(url) ? url : defaultUrlTransform(url))}
+      urlTransform={urlTransform ?? ((url) => (localAudioPath(url) || localImagePath(url) || localVideoPath(url)) ? url : defaultUrlTransform(url))}
     >
       {displaySource}
     </ReactMarkdown>

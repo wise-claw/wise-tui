@@ -9,7 +9,7 @@ export interface RecommendedMcpEnvVar {
 
 export interface RecommendedMcp {
   name: string;
-  category: "开发与数据" | "搜索与信息" | "办公与写作" | "智能辅助" | "音视频生成";
+  category: "开发与数据" | "搜索与信息" | "办公与写作" | "智能辅助" | "音视频生成" | "图片生成";
   description: string;
   command: string;
   args: string[];
@@ -26,6 +26,34 @@ export const RECOMMENDED_MCP_SERVERS: RecommendedMcp[] = [
     args: ["run", "--script"],
     tools: ["generate_speech"],
     envVars: [{ name: "WISE_TTS_OUTPUT_DIR", label: "语音产物目录（建议选择仓库）", placeholder: "请输入已存在的仓库绝对路径", required: true, isPath: true }],
+  },
+  {
+    name: "wise-image-gen",
+    category: "图片生成",
+    description: "通过 OpenAI 兼容的图片生成接口（OpenAI、DashScope 兼容模式、SiliconFlow 等）按提示词生成图片，保存到当前仓库并在会话中内联展示，支持放大预览与下载。需要 uv 与对应服务的 API Key；生成调用可能产生费用。",
+    command: "uv",
+    args: ["run", "--script"],
+    tools: ["generate_image"],
+    envVars: [
+      { name: "WISE_IMAGE_API_KEY", label: "图片服务 API Key", placeholder: "请输入 API Key", required: true },
+      { name: "WISE_IMAGE_API_BASE", label: "API 地址（OpenAI 兼容，可选）", placeholder: "https://api.openai.com/v1" },
+      { name: "WISE_IMAGE_MODEL", label: "模型名称（可选）", placeholder: "gpt-image-1" },
+      { name: "WISE_IMAGE_OUTPUT_DIR", label: "图片产物目录（建议选择仓库）", placeholder: "请输入已存在的仓库绝对路径", required: true, isPath: true },
+    ],
+  },
+  {
+    name: "wise-video-gen",
+    category: "音视频生成",
+    description: "通过 MiniMax / 海螺视频生成接口按提示词生成短片（6 或 10 秒），自动轮询任务并下载到当前仓库，在会话中内联播放与下载。需要 uv 与 MiniMax API Key；生成耗时较长且可能产生费用。",
+    command: "uv",
+    args: ["run", "--script"],
+    tools: ["generate_video"],
+    envVars: [
+      { name: "WISE_VIDEO_API_KEY", label: "MiniMax API Key", placeholder: "请输入 API Key", required: true },
+      { name: "WISE_VIDEO_API_BASE", label: "API 地址（可选，须与 Key 地区一致）", placeholder: "https://api.minimaxi.com" },
+      { name: "WISE_VIDEO_MODEL", label: "模型名称（可选）", placeholder: "MiniMax-Hailuo-02" },
+      { name: "WISE_VIDEO_OUTPUT_DIR", label: "视频产物目录（建议选择仓库）", placeholder: "请输入已存在的仓库绝对路径", required: true, isPath: true },
+    ],
   },
   {
     name: "MiniMax",

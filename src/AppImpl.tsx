@@ -296,6 +296,7 @@ import {
   listWorkflowProjectIds,
 } from "./services/projectPrdScope";
 import { isCurrentPrimaryMainWorkspaceWindowSync } from "./services/mainWindow";
+import { startSessionExecutionErrorLogCapture } from "./stores/sessionExecutionErrorLogStore";
 
 
 interface PersistedMultiPaneSlotV1 {
@@ -476,6 +477,11 @@ export default function App() {
   searchRepositoryPathOverrideRef.current = searchRepositoryPathOverride;
   /** 右侧 Inspector 历史会话消息抽屉（由中栏「历史会话」列表打开；默认收起右栏时不强制展开） */
   const [inspectorHistorySessionId, setInspectorHistorySessionId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isCurrentPrimaryMainWorkspaceWindowSync()) return;
+    return startSessionExecutionErrorLogCapture();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;

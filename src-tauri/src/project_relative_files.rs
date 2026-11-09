@@ -9,6 +9,8 @@ use std::time::UNIX_EPOCH;
 const MAX_LIST_DIR_ENTRIES: usize = 200;
 const MAX_FIRST_FILE_CANDIDATES: usize = 32;
 const MAX_BINARY_PREVIEW_BYTES: u64 = 45 * 1024 * 1024;
+/// 会话内联视频产物上限（生成短片通常远小于此）；超过则提示用系统应用打开。
+const MAX_CHAT_VIDEO_BYTES: u64 = 100 * 1024 * 1024;
 /// 仓库文件编辑器可读/可写的 UTF-8 正文上限（与前端 Monaco 大文件路径对齐）。
 const MAX_EDITOR_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -694,6 +696,78 @@ fn read_chat_audio_base64_blocking(project_path: Option<&str>, audio_path: &str,
     Ok(STANDARD.encode(bytes))
 }
 
+/// Read an image referenced by a chat message, limited to its repository or Wise data.
+#[tauri::command]
+pub(crate) async fn read_chat_image_base64(
+    project_path: Option<String>,
+    image_path: String,
+) -> Result<String, String> {
+    crate::blocking_ipc::run_blocking("read_chat_image_base64", move || {
+        read_chat_image_base64_blocking(project_path.as_deref(), &image_path, &crate::wise_paths::wise_dir()?)
+    }).await
+}
+
+fn read_chat_image_base64_blocking(project_path: Option<&str>, image_path: &str, wise_root: &Path) -> Result<String, String> {
+    let path = Path::new(image_path.trim());
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif"].contains(&ext.as_str()) {
+        return Err("不支持的图片格式".into());
+    }
+    let (canonical, metadata) = if path.is_absolute() {
+        let canonical = path.canonicalize().map_err(|e| format!("无法访问图片：{e}"))?;
+        let in_wise = wise_root.canonicalize().ok().is_some_and(|root| canonical.starts_with(root));
+        let in_project = project_path.filter(|s| !s.trim().is_empty())
+            .and_then(|root| canonicalize_project_dir(root).ok())
+            .is_some_and(|root| canonical.starts_with(root));
+        if !in_wise && !in_project { return Err("图片不在当前仓库或 Wise 数据目录中".into()); }
+        let metadata = fs::metadata(&canonical).map_err(|e| format!("无法读取图片：{e}"))?;
+        (canonical, metadata)
+    } else {
+        let root = project_path.filter(|s| !s.trim().is_empty()).ok_or("未选择图片所属仓库")?;
+        resolve_project_relative_regular_file(root, image_path.trim())?
+    };
+    if !metadata.is_file() { return Err("图片不是普通文件".into()); }
+    if metadata.len() > MAX_BINARY_PREVIEW_BYTES { return Err("图片超过 45MB，无法在会话内展示".into()); }
+    let bytes = fs::read(canonical).map_err(|e| format!("无法读取图片：{e}"))?;
+    Ok(STANDARD.encode(bytes))
+}
+
+/// Read an inline-playable video referenced by a chat message, limited to its repository or Wise data.
+#[tauri::command]
+pub(crate) async fn read_chat_video_base64(
+    project_path: Option<String>,
+    video_path: String,
+) -> Result<String, String> {
+    crate::blocking_ipc::run_blocking("read_chat_video_base64", move || {
+        read_chat_video_base64_blocking(project_path.as_deref(), &video_path, &crate::wise_paths::wise_dir()?)
+    }).await
+}
+
+fn read_chat_video_base64_blocking(project_path: Option<&str>, video_path: &str, wise_root: &Path) -> Result<String, String> {
+    let path = Path::new(video_path.trim());
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !["mp4", "webm", "mov", "m4v"].contains(&ext.as_str()) {
+        return Err("不支持的会话内视频格式".into());
+    }
+    let (canonical, metadata) = if path.is_absolute() {
+        let canonical = path.canonicalize().map_err(|e| format!("无法访问视频：{e}"))?;
+        let in_wise = wise_root.canonicalize().ok().is_some_and(|root| canonical.starts_with(root));
+        let in_project = project_path.filter(|s| !s.trim().is_empty())
+            .and_then(|root| canonicalize_project_dir(root).ok())
+            .is_some_and(|root| canonical.starts_with(root));
+        if !in_wise && !in_project { return Err("视频不在当前仓库或 Wise 数据目录中".into()); }
+        let metadata = fs::metadata(&canonical).map_err(|e| format!("无法读取视频：{e}"))?;
+        (canonical, metadata)
+    } else {
+        let root = project_path.filter(|s| !s.trim().is_empty()).ok_or("未选择视频所属仓库")?;
+        resolve_project_relative_regular_file(root, video_path.trim())?
+    };
+    if !metadata.is_file() { return Err("视频不是普通文件".into()); }
+    if metadata.len() > MAX_CHAT_VIDEO_BYTES { return Err("视频超过 100MB，请用系统默认应用打开".into()); }
+    let bytes = fs::read(canonical).map_err(|e| format!("无法读取视频：{e}"))?;
+    Ok(STANDARD.encode(bytes))
+}
+
 #[cfg(test)]
 mod chat_audio_tests {
     use super::*;
@@ -717,6 +791,60 @@ mod chat_audio_tests {
         #[cfg(unix)] {
             std::os::unix::fs::symlink(temp.path().join("outside.wav"), repo.join("escape.wav")).unwrap();
             assert!(read_chat_audio_base64_blocking(Some(root), "escape.wav", &wise).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod chat_image_tests {
+    use super::*;
+    #[test]
+    fn reads_only_images_within_repository_or_wise_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        let wise = temp.path().join("wise");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&wise).unwrap();
+        fs::write(repo.join("art.png"), b"test").unwrap();
+        fs::write(wise.join("art.webp"), b"test").unwrap();
+        fs::write(temp.path().join("outside.png"), b"secret").unwrap();
+        fs::write(repo.join("file.txt"), b"secret").unwrap();
+        let root = repo.to_str().unwrap();
+        assert_eq!(read_chat_image_base64_blocking(Some(root), "art.png", &wise).unwrap(), "dGVzdA==");
+        assert!(read_chat_image_base64_blocking(Some(root), wise.join("art.webp").to_str().unwrap(), &wise).is_ok());
+        assert!(read_chat_image_base64_blocking(Some(root), "../outside.png", &wise).is_err());
+        assert!(read_chat_image_base64_blocking(Some(root), temp.path().join("outside.png").to_str().unwrap(), &wise).is_err());
+        assert!(read_chat_image_base64_blocking(Some(root), "file.txt", &wise).is_err());
+        #[cfg(unix)] {
+            std::os::unix::fs::symlink(temp.path().join("outside.png"), repo.join("escape.png")).unwrap();
+            assert!(read_chat_image_base64_blocking(Some(root), "escape.png", &wise).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod chat_video_tests {
+    use super::*;
+    #[test]
+    fn reads_only_inline_videos_within_repository_or_wise_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        let wise = temp.path().join("wise");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&wise).unwrap();
+        fs::write(repo.join("clip.mp4"), b"test").unwrap();
+        fs::write(wise.join("clip.webm"), b"test").unwrap();
+        fs::write(temp.path().join("outside.mp4"), b"secret").unwrap();
+        fs::write(repo.join("clip.mkv"), b"unsupported").unwrap();
+        let root = repo.to_str().unwrap();
+        assert_eq!(read_chat_video_base64_blocking(Some(root), "clip.mp4", &wise).unwrap(), "dGVzdA==");
+        assert!(read_chat_video_base64_blocking(Some(root), wise.join("clip.webm").to_str().unwrap(), &wise).is_ok());
+        assert!(read_chat_video_base64_blocking(Some(root), "../outside.mp4", &wise).is_err());
+        assert!(read_chat_video_base64_blocking(Some(root), temp.path().join("outside.mp4").to_str().unwrap(), &wise).is_err());
+        assert!(read_chat_video_base64_blocking(Some(root), "clip.mkv", &wise).is_err());
+        #[cfg(unix)] {
+            std::os::unix::fs::symlink(temp.path().join("outside.mp4"), repo.join("escape.mp4")).unwrap();
+            assert!(read_chat_video_base64_blocking(Some(root), "escape.mp4", &wise).is_err());
         }
     }
 }

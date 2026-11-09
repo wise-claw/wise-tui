@@ -56,6 +56,16 @@ describe("shouldRenderOutputAsMarkdown", () => {
     expect(shouldRenderOutputAsMarkdown(buildPart("bash", "![播放语音](/repo/voice.wav)"))).toBe(false);
   });
 
+  test("renders MCP image artifact output as markdown", () => {
+    expect(shouldRenderOutputAsMarkdown(buildPart("mcp__wise-image-gen__generate_image", "图片已生成（1 张）：\n\n![一只猫](</repo/wise-image-abc.png>)"))).toBe(true);
+    expect(shouldRenderOutputAsMarkdown(buildPart("image_generation", "![生成图片](/repo/art.png)"))).toBe(true);
+  });
+
+  test("renders MCP video artifact output as markdown", () => {
+    expect(shouldRenderOutputAsMarkdown(buildPart("mcp__wise-video-gen__generate_video", "视频已生成：/repo/clip.mp4\n\n![一段视频](</repo/clip.mp4>)"))).toBe(true);
+    expect(shouldRenderOutputAsMarkdown(buildPart("mcp__MiniMax__generate_video", "![生成视频](/repo/wise-video.mp4)"))).toBe(true);
+  });
+
   test("detects headings and bullet lists correctly as markdown", () => {
     expect(shouldRenderOutputAsMarkdown(buildPart("search_web", "## Search Results\nHere is what I found"))).toBe(true);
     expect(shouldRenderOutputAsMarkdown(buildPart("custom_workflow", "Here is a list:\n- item 1\n- item 2"))).toBe(true);

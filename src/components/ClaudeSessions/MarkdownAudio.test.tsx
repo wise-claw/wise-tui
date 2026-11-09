@@ -20,7 +20,8 @@ describe("chat audio", () => {
     expect(html.match(/app-markdown-audio__heading/g)).toHaveLength(2);
     expect(html).toContain("voice file.wav");
     expect(html).toContain("output.mp3");
-    expect(html).toContain('<img src="image.png"');
+    expect(html).toContain("app-markdown-image");
+    expect(html).not.toContain('<img src="image.png"');
   });
   test("keeps regular markdown links outside chat", () => {
     const html = renderToStaticMarkup(<MarkdownBody source="[音频](output.mp3)" />);

@@ -1,3 +1,4 @@
+import { trimComposerPaste } from "./composerPaste";
 import { takePendingSelections } from "../../services/messageSelectionActions";
 import { isTauri } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
@@ -3166,6 +3167,7 @@ function ComposerInner({
         addImageFilesFromList(imageFiles);
         return;
       }
+      trimComposerPaste(e, aiChatRef.current?.getEditor?.());
       // 纯文本粘贴：整块插入内容不应触发 @ / 指令弹出，否则粘贴的邮箱/路径/单斜杠会误开
       // 弹出面板与文件搜索查询造成卡顿。仅当用户未处于主动 @ / 指令补全中才抑制——
       // 若已在补全（如已输入 `@src/` 想粘贴补全路径），保留 trigger 让 detect 扩展 query。

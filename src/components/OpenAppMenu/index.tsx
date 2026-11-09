@@ -1,16 +1,10 @@
 import { Button, Dropdown } from "antd";
 import { HoverHint } from "../shared/HoverHint";
 import { useRepositoryShortcutHints, withRepositoryShortcutHint } from "../../hooks/useRepositoryShortcutHints";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { OpenAppTarget } from "../../types";
 import { canOpenAppTarget, openWorkspaceWithOpenAppTarget } from "../../services/openWorkspaceWithPreference";
-import {
-  ensureMacTerminalsDetected,
-  isMacPlatform,
-  isTerminalOpenAppId,
-} from "../../services/macosTerminal";
-import { setTerminalAppPreference } from "../../services/terminalAppPreference";
-import { mergeMacOpenAppTargets } from "../../utils/macosOpenAppTargets";
+import { isTerminalOpenAppId } from "../../services/macosTerminal";
 import {
   DEFAULT_OPEN_APP_ID,
   DEFAULT_OPEN_APP_TARGETS,
@@ -49,26 +43,11 @@ export function OpenAppMenu({
 }: Props) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const shortcutHints = useRepositoryShortcutHints();
-  const [macMergedTargets, setMacMergedTargets] = useState<readonly OpenAppTarget[] | null>(null);
-
-  useEffect(() => {
-    if (!isMacPlatform()) return;
-    let cancelled = false;
-    void ensureMacTerminalsDetected().then((detected) => {
-      if (cancelled || detected.length === 0) return;
-      setMacMergedTargets(mergeMacOpenAppTargets(detected));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const availableTargets =
-    openTargets && openTargets.length > 0
-      ? openTargets
-      : macMergedTargets && macMergedTargets.length > 0
-        ? macMergedTargets
-        : DEFAULT_OPEN_APP_TARGETS;
+  const availableTargets = useMemo(
+    () => (openTargets && openTargets.length > 0 ? openTargets : DEFAULT_OPEN_APP_TARGETS)
+      .filter(target => !isTerminalOpenAppId(target.id) && target.kind !== "finder"),
+    [openTargets],
+  );
 
   const resolvedOpenAppId =
     availableTargets.find((t) => t.id === selectedOpenAppId)?.id ??
@@ -107,9 +86,6 @@ export function OpenAppMenu({
     if (!canOpenTarget(target)) return;
     onSelectOpenAppId(target.id);
     void setOpenAppPreference(target.id);
-    if (isTerminalOpenAppId(target.id)) {
-      void setTerminalAppPreference(target.id);
-    }
     setDropdownOpen(false);
     await openWorkspaceWithOpenAppTarget(path, target.target);
   }

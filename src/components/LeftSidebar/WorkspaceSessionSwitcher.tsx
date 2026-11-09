@@ -8,6 +8,7 @@ import { ExpandIcon } from "./SidebarIcons";
 import { buildWorkspaceSidebarTreeRows, formatWorkspaceSidebarRelativeTime } from "../../utils/repositoryWorkspaceTree";
 import { useMinuteTick } from "../../stores/minuteTickStore";
 import { sidebarSessionPreferenceKey, useSidebarSessionPreferences } from "../../stores/sidebarSessionPreferencesStore";
+import { OPEN_FAILED_SESSION_EVENT } from "../../constants/sessionNavigationEvents";
 
 export function sessionActivityMessage(session: ClaudeSession) {
   const message = [...session.messages].reverse().find(item => item.role === "user" && item.content.trim());
@@ -75,8 +76,8 @@ export function WorkspaceSessionSwitcher({ sessions, activeSessionId, onSelectSe
   const select = (id: string) => { onSelectSession?.(id); };
   useEffect(() => {
     const open = (event: Event) => { const id = (event as CustomEvent<string>).detail; if (typeof id === "string") onSelectSession?.(id); };
-    window.addEventListener("wise:open-failed-session", open);
-    return () => window.removeEventListener("wise:open-failed-session", open);
+    window.addEventListener(OPEN_FAILED_SESSION_EVENT, open);
+    return () => window.removeEventListener(OPEN_FAILED_SESSION_EVENT, open);
   }, [onSelectSession]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

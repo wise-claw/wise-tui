@@ -1588,6 +1588,11 @@ pub(crate) fn map_item_completed(item: &crate::codex_rpc_types::ThreadItem) -> V
                 .unwrap_or("completed");
             let failed = status.eq_ignore_ascii_case("failed")
                 || status.eq_ignore_ascii_case("error");
+            let output = if !failed && !saved_path.is_empty() {
+                Some(format!("![生成图片](<{saved_path}>)"))
+            } else {
+                None
+            };
             vec![assistant_tool_use_line(
                 &item.id,
                 "image_generation",
@@ -1601,7 +1606,7 @@ pub(crate) fn map_item_completed(item: &crate::codex_rpc_types::ThreadItem) -> V
                     },
                 }),
                 if failed { "error" } else { "completed" },
-                None,
+                output.as_deref(),
                 if failed {
                     Some("图片生成失败".to_string())
                 } else {

@@ -74,6 +74,14 @@ export function McpOneClickInstallModal({ open, onClose, mcp, repositoryPath, de
       message.error("本地语音适配器和产物目录包含本机路径，请选择 local 或 user 范围。");
       return;
     }
+    if (v.target === "claude" && mcp.name === "wise-image-gen" && v.scope === "project") {
+      message.error("图片适配器含本机路径且 API Key 不应写入共享项目配置，请选择 local 或 user 范围。");
+      return;
+    }
+    if (v.target === "claude" && mcp.name === "wise-video-gen" && v.scope === "project") {
+      message.error("视频适配器含本机路径且 API Key 不应写入共享项目配置，请选择 local 或 user 范围。");
+      return;
+    }
     if (v.target === "claude" && mcp.name === "MiniMax" && v.scope === "project") {
       message.error("API Key 不应写入共享项目配置，请选择 local 或 user 范围。");
       return;
@@ -81,9 +89,13 @@ export function McpOneClickInstallModal({ open, onClose, mcp, repositoryPath, de
 
     setSubmitting(true);
     try {
-      const scriptPath = mcp.name === "wise-qwen3-tts"
-        ? await invoke<string>("prepare_qwen_tts_mcp")
-        : null;
+      const bundledAdapters: Record<string, string> = {
+        "wise-qwen3-tts": "prepare_qwen_tts_mcp",
+        "wise-image-gen": "prepare_wise_image_gen_mcp",
+        "wise-video-gen": "prepare_wise_video_gen_mcp",
+      };
+      const prepareCommand = bundledAdapters[mcp.name];
+      const scriptPath = prepareCommand ? await invoke<string>(prepareCommand) : null;
       const payload: ClaudeMcpAddPayload = {
         scope: v.scope,
         transport: "stdio",

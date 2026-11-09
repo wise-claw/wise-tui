@@ -108,11 +108,14 @@ function GitSingleRepoPanel({
     ? normalizeSessionExecutionEngine(matchedEntry.executionEngine)
     : undefined;
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
-  const [status, setStatus] = useState<GitStatusResponse | null>(null);
+  // 切仓时先用该仓上次的 status 同步落首帧，避免「空白 → 加载中 → 列表」两段跳变。
+  const [status, setStatus] = useState<GitStatusResponse | null>(() =>
+    repositoryPath?.trim() ? getResolvedGitStatus(repositoryPath) : null,
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [openingRemote, setOpeningRemote] = useState(false);
   const [loading, setLoading] = useState<Record<string, boolean>>({
-    status: false,
+    status: Boolean(repositoryPath?.trim()) && !status,
     stage: false,
     unstage: false,
     commit: false,

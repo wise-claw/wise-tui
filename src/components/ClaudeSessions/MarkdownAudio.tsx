@@ -8,7 +8,7 @@ import "./MarkdownAudio.css";
 /** A null context means this Markdown is not in a repository-backed chat. */
 export const ChatAudioRepositoryContext = createContext<string | null>(null);
 
-export function localAudioPath(src: string | undefined): string | null {
+export function localMediaPath(src: string | undefined, isMatch: (path: string) => boolean): string | null {
   if (!src) return null;
   let path = src;
   if (/^file:/i.test(path)) {
@@ -23,7 +23,11 @@ export function localAudioPath(src: string | undefined): string | null {
     if (path.startsWith("//") || /[?#]/.test(path)) return null;
     try { path = decodeURIComponent(path); } catch { return null; }
   }
-  return isAudioFilePath(path) ? path : null;
+  return isMatch(path) ? path : null;
+}
+
+export function localAudioPath(src: string | undefined): string | null {
+  return localMediaPath(src, isAudioFilePath);
 }
 
 export const MarkdownAudio = memo(function MarkdownAudio({ path, label }: { path: string; label?: string }) {

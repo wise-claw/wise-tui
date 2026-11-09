@@ -61,6 +61,23 @@ export function inferPendingQueueTargetFromPrompt(
   };
 }
 
+/**
+ * 「再次执行」等旁路入口不经过输入框：占用中或队列非空时直发会被 executeSession 拒单，
+ * 且调用方拿不到任何反馈（消息静默丢失）。返回 null 表示可以直发，否则返回应入队的任务。
+ */
+export function resolveReplayPendingTask(
+  promptText: string,
+  state: { sessionStatus?: string; pendingTaskCount: number },
+): Omit<PendingExecutionTask, "id" | "createdAt"> | null {
+  const busy = state.sessionStatus === "running" || state.sessionStatus === "connecting";
+  if (!busy && state.pendingTaskCount === 0) return null;
+  return {
+    promptText,
+    executorLabel: PENDING_QUEUE_MAIN_EXECUTOR_LABEL,
+    targetType: "main",
+  };
+}
+
 /** 队列行展示：只显示执行体（主会话 / @员工 / 团队），不展示模型名。 */
 export function resolvePendingQueueExecutorDisplayLabel(
   task: Pick<

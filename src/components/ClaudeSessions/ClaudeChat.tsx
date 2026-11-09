@@ -35,6 +35,7 @@ import { composerRegionChunk } from "./ClaudeChatComposerTray";
 import type { CenterView } from "../../stores/paneCenterViewControlStore";
 import { adjustMainWindowLogicalWidthByDelta } from "../../services/mainWindowLayout";
 import { useSessionAuxReuseInCenterTabs } from "../../hooks/useSessionAuxReuseInCenterTabs";
+import { useKeyChangeEnterAnimation } from "../../hooks/useKeyChangeEnterAnimation";
 
 /** 会话功能栏默认宽度；比窗口扩展量略大，让右栏打开时消息区适度收窄。 */
 const SESSION_AUX_RAIL_DEFAULT_WIDTH_PX = 640;
@@ -63,6 +64,7 @@ import type { ClaudeSessionConnectionKind } from "../../constants/claudeConnecti
 import type { DualPaneComposerRepositoryPickerProps } from "../ClaudeChatInput";
 import { PendingTaskQueuePanel } from "./PendingTaskQueuePanel";
 import { usePendingTaskQueue } from "../../hooks/usePendingTaskQueue";
+import { resolveReplayPendingTask } from "../../utils/pendingQueueExecutor";
 import { useQuestionDockTabsForRepository } from "../../hooks/useQuestionDockTabs";
 import {
   wiseNotificationListRecent,
@@ -501,6 +503,7 @@ export function ClaudeChatInner({
 }: Props) {
   const chatRootRef = useRef<HTMLDivElement>(null);
   const composerTrayRef = useRef<HTMLDivElement>(null);
+  useKeyChangeEnterAnimation(chatRootRef, session.id);
 
   const backgroundInvocationDockEnabled = useMemo(() => {
     if (session.status === "running" || session.status === "connecting") return true;
@@ -599,13 +602,6 @@ export function ClaudeChatInner({
   const onCancelForEscRef = useRef(onCancel);
   onCancelForEscRef.current = onCancel;
 
-  const replayUserMessage = useCallback(
-    (prompt: string) => {
-      void onExecute(session.id, prompt);
-    },
-    [onExecute, session.id],
-  );
-
   /** 点击消息区等非控件时让中栏获得焦点，便于 Esc 终止 Claude Code（否则 activeElement 常在 body） */
   const onChatPointerDownCapture = useCallback((e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -679,6 +675,23 @@ export function ClaudeChatInner({
     session.repositoryPath,
   );
   const showPendingTaskQueue = pendingTasks.length > 0;
+
+  const replayUserMessage = useCallback(
+    (prompt: string) => {
+      const trimmed = prompt.trim();
+      if (!trimmed) return;
+      const queued = resolveReplayPendingTask(trimmed, {
+        sessionStatus: session.status,
+        pendingTaskCount: pendingTasks.length,
+      });
+      if (queued) {
+        addTask(queued);
+        return;
+      }
+      void onExecute(session.id, trimmed);
+    },
+    [addTask, onExecute, pendingTasks.length, session.id, session.status],
+  );
 
   // 声明本窗格拥有该会话队列的前台消费权；切走 / 离屏卸挂后由后台 flush 接管。
   useEffect(() => claimPendingTaskQueueOwner(session.id), [session.id]);
@@ -2241,7 +2254,14 @@ export function ClaudeChatInner({
         ) : (
           <div ref={composerTrayRef} className="app-claude-composer-tray app-claude-composer-tray--deferred" aria-hidden />
         )}
-        <ExecutionEngineStatusBar engine={sessionExecutionEngine} turnTiming={session.turnTiming} session={session} />
+        <ExecutionEngineStatusBar
+          engine={sessionExecutionEngine}
+          turnTiming={session.turnTiming}
+          session={session}
+          onScrollToSessionMessageId={scrollToSessionMessageId}
+          onReplayUserMessage={replayUserMessage}
+          onOpenSession={onSwitchSession}
+        />
       </div>
         </div>
       </div>

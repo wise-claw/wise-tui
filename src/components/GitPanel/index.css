@@ -17,6 +17,29 @@
   overflow: hidden;
 }
 
+/* 切仓后新内容（加载态 / 列表 / 空态）淡入，避免整块面板瞬时替换。 */
+.git-panel-body > * {
+  animation: git-panel-content-enter 0.18s var(--wise-ease-out, cubic-bezier(0.33, 1, 0.68, 1));
+}
+
+@keyframes git-panel-content-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .git-panel-body > * {
+    animation: none;
+  }
+}
+
 .app-git-panel--multi {
   min-height: 0;
 }

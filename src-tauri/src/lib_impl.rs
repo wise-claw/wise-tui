@@ -3,7 +3,7 @@ use crate::{
     chrome_devtools_monitor, chrome_page_monitor_bridge, stagehand_browse, in_app_shortcuts,
     repository_action_shortcuts,
     claude_code_line_edits, claude_code_usage, claude_commands, codex_commands, codex_models, codex_rpc_commands, codex_rpc_disk, deepseek_config, opencode_commands, opencode_acp_commands,
-    qoder_commands, qwen_tts, claude_config_dir,
+    qoder_commands, qwen_tts, wise_image_gen, wise_video_gen, claude_config_dir,
     claude_llm_proxy, claude_model_profiles,
     cursor_agent, cursor_acp_commands, cursor_disk, fcc_traces, free_claude_code, opencode_go_proxy,
     code_review_commands, cua_driver, dingtalk_enterprise_bot, dingtalk_stream_gateway, extensions, git_commands,
@@ -120,6 +120,12 @@ pub fn run() {
         .setup(|app| {
             if let Err(error) = qwen_tts::refresh_existing_qwen_tts_mcp() {
                 eprintln!("[qwen-tts] {error}");
+            }
+            if let Err(error) = wise_image_gen::refresh_existing_wise_image_gen_mcp() {
+                eprintln!("[wise-image-gen] {error}");
+            }
+            if let Err(error) = wise_video_gen::refresh_existing_wise_video_gen_mcp() {
+                eprintln!("[wise-video-gen] {error}");
             }
             #[cfg(target_os = "macos")]
             if let Err(error) = crate::finder_import::install_quick_action() {
@@ -746,6 +752,8 @@ pub fn run() {
             qwen_tts::prepare_qwen_tts_mcp,
             qwen_tts::add_codex_stdio_mcp,
             qwen_tts::list_codex_mcp_config,
+            wise_image_gen::prepare_wise_image_gen_mcp,
+            wise_video_gen::prepare_wise_video_gen_mcp,
             project_relative_files::detect_workspace_sdd_signals,
             project_relative_files::read_project_relative_file,
             project_relative_files::read_first_project_relative_file,
@@ -753,6 +761,8 @@ pub fn run() {
             project_relative_files::stat_project_relative_file,
             project_relative_files::read_project_relative_file_base64,
             project_relative_files::read_chat_audio_base64,
+            project_relative_files::read_chat_image_base64,
+            project_relative_files::read_chat_video_base64,
             project_relative_files::list_project_relative_directory,
             project_relative_files::write_project_relative_file,
             project_relative_files::append_project_relative_file,
