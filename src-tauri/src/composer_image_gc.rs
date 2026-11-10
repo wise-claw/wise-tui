@@ -478,27 +478,38 @@ fn prune_empty_dirs(root: &Path) {
 pub fn spawn_composer_image_gc_scanner(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(COMPOSER_IMAGE_GC_STARTUP_DELAY_SECS)).await;
-        if let Some(db) = app.try_state::<WiseDb>() {
-            match run_composer_image_gc(&db) {
-                Ok(result) if result.removed_files > 0 => {
-                    eprintln!(
-                        "[composer_image_gc] startup removed {} files, freed {} bytes",
-                        result.removed_files, result.freed_bytes
-                    );
-                }
-                Err(error) => {
-                    eprintln!("[composer_image_gc] startup scan failed: {error}");
-                }
-                _ => {}
+        let startup_app = app.clone();
+        match crate::blocking_ipc::run_blocking("composer_image_gc_startup", move || {
+            let Some(db) = startup_app.try_state::<WiseDb>() else {
+                return Ok(None);
+            };
+            run_composer_image_gc(&db).map(Some)
+        })
+        .await
+        {
+            Ok(Some(result)) if result.removed_files > 0 => {
+                eprintln!(
+                    "[composer_image_gc] startup removed {} files, freed {} bytes",
+                    result.removed_files, result.freed_bytes
+                );
             }
+            Err(error) => {
+                eprintln!("[composer_image_gc] startup scan failed: {error}");
+            }
+            _ => {}
         }
 
         loop {
             tokio::time::sleep(Duration::from_secs(COMPOSER_IMAGE_GC_SCAN_INTERVAL_SECS)).await;
-            let Some(db) = app.try_state::<WiseDb>() else {
-                continue;
-            };
-            if let Err(error) = run_composer_image_gc(&db) {
+            let periodic_app = app.clone();
+            if let Err(error) = crate::blocking_ipc::run_blocking("composer_image_gc_periodic", move || {
+                let Some(db) = periodic_app.try_state::<WiseDb>() else {
+                    return Ok(());
+                };
+                run_composer_image_gc(&db).map(|_| ())
+            })
+            .await
+            {
                 eprintln!("[composer_image_gc] periodic scan failed: {error}");
             }
         }

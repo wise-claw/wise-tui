@@ -443,10 +443,17 @@ fn list_codex_rpc_disk_sessions_blocking(
         return Ok(Vec::new());
     }
 
-    let mut out: Vec<CodexRpcDiskSessionItem> = Vec::new();
-    let entries = match fs::read_dir(&dir) {
+    Ok(list_codex_rpc_disk_sessions_in_dir(&dir, scan_codex_rpc_head))
+}
+
+fn list_codex_rpc_disk_sessions_in_dir(
+    dir: &Path,
+    mut scan_head: impl FnMut(&Path) -> (String, Option<String>, Option<String>),
+) -> Vec<CodexRpcDiskSessionItem> {
+    let mut candidates = Vec::new();
+    let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(_) => return Ok(Vec::new()),
+        Err(_) => return Vec::new(),
     };
     for entry in entries {
         let entry = match entry {
@@ -466,19 +473,25 @@ fn list_codex_rpc_disk_sessions_blocking(
             continue;
         }
         let updated_at_ms = file_mtime_ms(&path);
-        let (preview, resume_session_id, model_hint) = scan_codex_rpc_head(&path);
-        out.push(CodexRpcDiskSessionItem {
-            session_id: stem.to_string(),
-            updated_at_ms,
-            preview,
-            model_hint,
-            resume_session_id,
-        });
+        candidates.push((stem.to_string(), path, updated_at_ms));
     }
 
-    out.sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
-    out.truncate(CODEX_RPC_LIST_MAX);
-    Ok(out)
+    // Stable sort retains read_dir order for equal mtimes, including at the limit.
+    candidates.sort_by(|a, b| b.2.cmp(&a.2));
+    candidates.truncate(CODEX_RPC_LIST_MAX);
+    candidates
+        .into_iter()
+        .map(|(session_id, path, updated_at_ms)| {
+            let (preview, resume_session_id, model_hint) = scan_head(&path);
+            CodexRpcDiskSessionItem {
+                session_id,
+                updated_at_ms,
+                preview,
+                model_hint,
+                resume_session_id,
+            }
+        })
+        .collect()
 }
 
 /// 列出 Wise 在本仓库通过 Codex RPC 落盘的会话（`~/.wise/codex-runs`）。
@@ -601,6 +614,114 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "first\nsecond\nthird\nfourth\n");
         drop(writer);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn list_many_codex_sessions_matches_full_scan_and_only_scans_selected() {
+        let dir = tempfile::tempdir().unwrap();
+        for index in (0..96).rev() {
+            let path = dir.path().join(format!("session_{index:08}_listme.jsonl"));
+            let rows = [
+                serde_json::json!({"type":"system","message":{"model":if index % 2 == 0 { Some(" first-model ") } else { None }}}),
+                serde_json::json!({"type":"user","isMeta":true,"message":{"content":"skip meta"}}),
+                serde_json::json!({"type":"user","message":{"content":"<local-command-caveat>skip"}}),
+                serde_json::json!({"type":"user","message":{"content":" <command-name>skip"}}),
+                serde_json::json!({"type":"codex_session","session_id":format!(" thread-{index} ")}),
+                serde_json::json!({"type":"codex_session","sessionId":"ignored-thread"}),
+                serde_json::json!({"type":"user","message":{"content":[
+                    {"type":"image","text":"skip image"},
+                    {"type":"text","text":format!(" 请求 {index} {} ", "内容".repeat(100))},
+                    {"text":" 补充 "}
+                ]}}),
+                serde_json::json!({"type":"assistant","message":{"model":" late-model "}}),
+                serde_json::json!({"type":"user","message":{"content":"not the first preview"}}),
+            ];
+            let transcript = format!("not-json\n{}\n", rows.map(|row| row.to_string()).join("\n"));
+            let bytes = match index {
+                93 => format!("{}{transcript}", "not-json\n".repeat(PREVIEW_MAX_LINES)).into_bytes(),
+                94 => b"\xffinvalid utf8\n".to_vec(),
+                95 => Vec::new(),
+                _ => transcript.into_bytes(),
+            };
+            fs::write(path, bytes).unwrap();
+        }
+        for name in [
+            "short.jsonl".to_string(),
+            "session_invalid!.jsonl".to_string(),
+            "session_roundtrip_test.jsonl".to_string(),
+            "session_wrong_ext.JSONL".to_string(),
+            format!("{}.jsonl", "x".repeat(129)),
+        ] {
+            fs::write(dir.path().join(name), "excluded").unwrap();
+        }
+
+        // Unique mtimes, ties spanning the cutoff, and all-equal mtimes.
+        for group_size in [1, 10, 96] {
+            for index in 0..96 {
+                let path = dir.path().join(format!("session_{index:08}_listme.jsonl"));
+                let modified = UNIX_EPOCH
+                    + std::time::Duration::from_secs(1_700_000_000 + index / group_size);
+                fs::File::open(path).unwrap().set_modified(modified).unwrap();
+            }
+
+            // The old scan-all / stable-sort / truncate algorithm is the oracle.
+            let mut expected = Vec::new();
+            for entry in fs::read_dir(dir.path()).unwrap() {
+                let path = entry.unwrap().path();
+                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+                if path.extension().and_then(|e| e.to_str()) != Some("jsonl")
+                    || !is_safe_codex_tab_session_id(stem)
+                    || stem.contains("roundtrip")
+                {
+                    continue;
+                }
+                let updated_at_ms = file_mtime_ms(&path);
+                let (preview, resume_session_id, model_hint) = scan_codex_rpc_head(&path);
+                expected.push(CodexRpcDiskSessionItem {
+                    session_id: stem.to_string(),
+                    updated_at_ms,
+                    preview,
+                    model_hint,
+                    resume_session_id,
+                });
+            }
+            assert_eq!(expected.len(), 96);
+            expected.sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
+            expected.truncate(CODEX_RPC_LIST_MAX);
+
+            let mut scanned = Vec::new();
+            let actual = list_codex_rpc_disk_sessions_in_dir(dir.path(), |path| {
+                scanned.push(path.to_path_buf());
+                scan_codex_rpc_head(path)
+            });
+            assert_eq!(actual, expected);
+            assert_eq!(actual.len(), 64);
+            assert_eq!(scanned, expected.iter().map(|item| {
+                dir.path().join(format!("{}.jsonl", item.session_id))
+            }).collect::<Vec<_>>());
+            for item in &actual {
+                let index: usize = item.session_id.split('_').nth(1).unwrap().parse().unwrap();
+                if index >= 93 {
+                    assert_eq!((&item.preview, &item.resume_session_id, &item.model_hint),
+                        (&String::new(), &None, &None));
+                } else {
+                    assert_eq!(item.preview, format!("请求 {index} {}\n补充", "内容".repeat(100)));
+                    assert_eq!(item.resume_session_id, Some(format!("thread-{index}")));
+                    assert_eq!(item.model_hint.as_deref(), Some(if index % 2 == 0 {
+                        "first-model"
+                    } else {
+                        "late-model"
+                    }));
+                }
+            }
+        }
+
+        let missing = dir.path().join("missing.jsonl");
+        assert_eq!(file_mtime_ms(&missing), 0);
+        assert_eq!(scan_codex_rpc_head(&missing), (String::new(), None, None));
+        assert!(list_codex_rpc_disk_sessions_in_dir(&missing, |_| {
+            panic!("missing directory must not scan")
+        }).is_empty());
     }
 
     #[test]

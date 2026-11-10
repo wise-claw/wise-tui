@@ -32,6 +32,12 @@ export interface DiskTranscriptCandidate {
   key: string;
 }
 
+export type DiskTranscriptReloadCache = WeakMap<ClaudeSession, {
+  engine: SessionExecutionEngine;
+  candidateKeys: string;
+  revisions: string[];
+}>;
+
 type LoadSessionTranscriptLines = (
   session: ClaudeSession,
   sessionId: string,
@@ -137,11 +143,12 @@ async function loadSessionTranscriptLinesWithKeyFallback(
   engine: SessionExecutionEngine,
   tailLines: number | null,
   loadSessionTranscriptLines: LoadSessionTranscriptLines,
-): Promise<{ lines: string[]; diskKey: string; diskSource?: DiskTranscriptSource }> {
+): Promise<{ lines: string[]; diskKey: string; diskSource?: DiskTranscriptSource; hadReadError?: boolean }> {
   const candidates = resolveDiskTranscriptCandidates(session, engine);
   if (candidates.length === 0) return { lines: [], diskKey: "" };
   let lastLines: string[] = [];
   let lastKey = candidates[0]!.key;
+  let hadReadError = false;
   for (const candidate of candidates) {
     lastKey = candidate.key;
     let lines: string[] = [];
@@ -154,14 +161,15 @@ async function loadSessionTranscriptLinesWithKeyFallback(
       );
     } catch {
       // 单个来源不可读（路径校验失败等）不应中断其余候选。
+      hadReadError = true;
       continue;
     }
     lastLines = lines;
     if (lines.length > 0) {
-      return { lines, diskKey: candidate.key, diskSource: candidate.source };
+      return { lines, diskKey: candidate.key, diskSource: candidate.source, hadReadError };
     }
   }
-  return { lines: lastLines, diskKey: lastKey };
+  return { lines: lastLines, diskKey: lastKey, hadReadError };
 }
 
 function cloneDiskAssistantMessage(message: ClaudeMessage): ClaudeMessage {
@@ -506,6 +514,11 @@ export async function reloadFullDiskTranscriptByKey(params: {
   diskTailLinesBySession: Map<string, number>;
   resolveSessionExecutionEngine: (session: ClaudeSession) => SessionExecutionEngine;
   loadSessionTranscriptLines: LoadSessionTranscriptLines;
+  sync?: {
+    cache: DiskTranscriptReloadCache;
+    getRevisions: (repositoryPath: string, candidates: readonly DiskTranscriptCandidate[]) => Promise<(string | null)[]>;
+    getSession: (tabId: string) => ClaudeSession | undefined;
+  };
 }): Promise<boolean> {
   const raw = params.sessionKey.trim();
   if (!raw) return false;
@@ -515,7 +528,23 @@ export async function reloadFullDiskTranscriptByKey(params: {
   const repositoryPath = session.repositoryPath?.trim();
   const engine = params.resolveSessionExecutionEngine(session);
   if (!repositoryPath) return false;
-  const { lines, diskKey, diskSource } = await loadSessionTranscriptLinesWithKeyFallback(
+  const candidates = params.sync ? resolveDiskTranscriptCandidates(session, engine) : [];
+  const candidateKeys = JSON.stringify(candidates);
+  const revisions = params.sync
+    ? await params.sync.getRevisions(repositoryPath, candidates).catch(() => [])
+    : [];
+  const checkpoint = params.sync?.cache.get(session);
+  if (
+    checkpoint &&
+    checkpoint.engine === engine &&
+    checkpoint.candidateKeys === candidateKeys &&
+    checkpoint.revisions.every((revision, index) => revisions[index] === revision) &&
+    params.sync?.getSession(tabId) === session
+  ) {
+    return true;
+  }
+  params.sync?.cache.delete(session);
+  const { lines, diskKey, diskSource, hadReadError } = await loadSessionTranscriptLinesWithKeyFallback(
     session,
     engine,
     null,
@@ -540,7 +569,7 @@ export async function reloadFullDiskTranscriptByKey(params: {
       return false;
     }
   }
-  let applied = false;
+  let appliedSession: ClaudeSession | undefined;
   params.setSessions((prev) =>
     prev.map((row) => {
       if (row.id !== tabId || row.historyClearedAt !== session.historyClearedAt) return row;
@@ -564,9 +593,8 @@ export async function reloadFullDiskTranscriptByKey(params: {
                 ),
             )
           : merged;
-        applied = true;
         const previewFromMessages = deriveSessionListPreviewFromMessages(recoveredMessages);
-        return {
+        appliedSession = {
           ...row,
           messages: recoveredMessages,
           ...(diskSource === "native_codex" ? { nativeCliSource: "codex" as const } : {}),
@@ -575,11 +603,11 @@ export async function reloadFullDiskTranscriptByKey(params: {
           transcriptMemoryUnlimited: true,
           status: terminalDiskTranscriptRecoveredStatus(row.status, hasAssistant, true),
         };
+        return appliedSession;
       }
       recoveredMessages = sanitizedDisk;
-      applied = true;
       const previewFromMessages = deriveSessionListPreviewFromMessages(recoveredMessages);
-      return {
+      appliedSession = {
         ...row,
         messages: recoveredMessages,
         ...(diskSource === "native_codex" ? { nativeCliSource: "codex" as const } : {}),
@@ -589,10 +617,24 @@ export async function reloadFullDiskTranscriptByKey(params: {
         transcriptMemoryUnlimited: true,
         status: row.status,
       };
+      return appliedSession;
     }),
   );
-  if (applied) {
+  if (appliedSession) {
     params.diskTailLinesBySession.set(tabId, lines.length);
+    const sourceIndex = candidates.findIndex(
+      (candidate) => candidate.source === diskSource && candidate.key === diskKey,
+    );
+    const prefix = revisions.slice(0, sourceIndex + 1);
+    // 只记住成功应用前的版本；较高优先级来源出现或读取期间续写都会触发下次加载。
+    if (
+      !hadReadError &&
+      sourceIndex >= 0 &&
+      prefix.length === sourceIndex + 1 &&
+      prefix.every((revision): revision is string => typeof revision === "string")
+    ) {
+      params.sync?.cache.set(appliedSession, { engine, candidateKeys, revisions: prefix });
+    }
   }
   // 返回 true 表示已处理（含最新 row 运行态保护主动跳过）；仅硬失败（无磁盘/空消息）返回 false。
   return true;

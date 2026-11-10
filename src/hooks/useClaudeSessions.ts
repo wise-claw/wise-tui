@@ -90,7 +90,7 @@ import {
 import type { ClaudeSpawnCliExtras } from "../services/claudeSpawnExtras";
 import { claudeSpawnExtrasForNativeSlashCommand } from "../services/claudeSpawnExtras";
 import { deleteClaudeDiskSession, loadClaudeSessionJsonl, loadCodexRpcSessionJsonl } from "../services/claudeDisk";
-import { loadNativeCliSessionTranscript } from "../services/nativeCliSessions";
+import { getDiskTranscriptRevisions, loadNativeCliSessionTranscript } from "../services/nativeCliSessions";
 import { loadCursorSessionJsonl } from "../services/cursorDisk";
 import {
   collectInvocationSnapshotMemoryKeys,
@@ -267,6 +267,7 @@ import {
   shouldRequestDiskTranscriptHydration,
   shouldUpgradeDiskTailToFullTranscript,
   terminalDiskTranscriptRecoveredStatus,
+  type DiskTranscriptReloadCache,
 } from "./useClaudeSessions.transcript";
 import { CLAUDE_NO_VISIBLE_REPLY_FAILURE_HINT } from "../utils/claudeTurnCompleteGate";
 import { restoreRevertById, sendFollowupById } from "./useClaudeSessions.dock";
@@ -1880,7 +1881,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
   );
 
   const reloadFullDiskTranscript = useCallback(
-    async (sessionKey: string): Promise<void> => {
+    async (sessionKey: string, syncCache?: DiskTranscriptReloadCache): Promise<void> => {
       try {
         await reloadFullDiskTranscriptByKey({
           sessionKey,
@@ -1889,6 +1890,11 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
           diskTailLinesBySession: diskTailLinesBySessionRef.current,
           resolveSessionExecutionEngine,
           loadSessionTranscriptLines,
+          sync: syncCache ? {
+            cache: syncCache,
+            getRevisions: getDiskTranscriptRevisions,
+            getSession: (tabId) => sessionsRef.current.find((row) => row.id === tabId),
+          } : undefined,
         });
       } catch {
         /* ignore */
@@ -2736,6 +2742,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     let disposed = false;
     let syncing = false;
     let lastIndexRefresh = 0;
+    const syncCache: DiskTranscriptReloadCache = new WeakMap();
     const sync = async () => {
       if (disposed || syncing || document.visibilityState === "hidden") return;
       const session = sessionsRef.current.find((item) => item.id === activeSessionId);
@@ -2751,7 +2758,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
           lastIndexRefresh = Date.now();
           await refreshDiskSessionsForRepository(session.repositoryPath, session.repositoryName);
         }
-        if (!disposed) await reloadFullDiskTranscript(session.id);
+        if (!disposed) await reloadFullDiskTranscript(session.id, syncCache);
       } finally { syncing = false; }
     };
     const run = () => { void sync().catch(() => {}); };

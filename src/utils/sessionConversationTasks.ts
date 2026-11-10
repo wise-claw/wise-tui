@@ -191,7 +191,7 @@ function mergeToolStatus(prev: ToolUsePart, next: ToolUsePart): ToolUsePart["sta
   return "completed";
 }
 
-function mergeToolUseParts(messages: ClaudeSession["messages"]): ToolUsePart[] {
+function mergeToolUsePartsById(messages: ClaudeSession["messages"]): Map<string, ToolUsePart> {
   const byId = new Map<string, ToolUsePart>();
   for (const message of messages) {
     for (const part of message.parts) {
@@ -212,7 +212,11 @@ function mergeToolUseParts(messages: ClaudeSession["messages"]): ToolUsePart[] {
       });
     }
   }
-  return [...byId.values()];
+  return byId;
+}
+
+function mergeToolUseParts(messages: ClaudeSession["messages"]): ToolUsePart[] {
+  return [...mergeToolUsePartsById(messages).values()];
 }
 
 function labelFromToolPart(part: ToolUsePart): { label: string; subtitle?: string } {
@@ -239,46 +243,77 @@ function labelFromToolPart(part: ToolUsePart): { label: string; subtitle?: strin
   return { label: name || "Task" };
 }
 
-function hasSettledAfterToolUse(messages: ClaudeSession["messages"], toolId: string): boolean {
-  let found = false;
-  for (const message of messages) {
-    if (!found) {
-      if (message.parts.some((part) => part.type === "tool_use" && part.id === toolId)) {
-        found = true;
+interface ConversationTaskToolIndex {
+  mergedById: Map<string, ToolUsePart>;
+  firstMessageIndexById: Map<string, number>;
+  firstTurnTimestampById: Map<string, number>;
+  lastUserResultIndexById: Map<string, number>;
+  lastAssistantTextIndex: number;
+}
+
+/** 状态沿用全历史合并与首次出现位置，展示时间只取当前轮次首次出现的消息。 */
+function indexConversationTaskTools(
+  messages: ClaudeSession["messages"],
+  turnStartIndex: number,
+): ConversationTaskToolIndex {
+  const firstMessageIndexById = new Map<string, number>();
+  const firstTurnTimestampById = new Map<string, number>();
+  const lastUserResultIndexById = new Map<string, number>();
+  let lastAssistantTextIndex = -1;
+  for (let messageIndex = 0; messageIndex < messages.length; messageIndex += 1) {
+    const message = messages[messageIndex]!;
+    const userToolIds = message.role === "user" ? new Set<string>() : null;
+    for (const part of message.parts) {
+      if (message.role === "assistant" && part.type === "text"
+        && typeof part.text === "string" && part.text.trim().length > 0) {
+        lastAssistantTextIndex = messageIndex;
       }
-      continue;
-    }
-    if (message.role === "user") {
-      const result = message.parts.find(
-        (part): part is ToolUsePart => part.type === "tool_use" && part.id === toolId,
-      );
-      if (result?.output?.trim() || result?.status === "completed" || result?.status === "error") {
-        return true;
+      if (part.type !== "tool_use") continue;
+      if (!firstMessageIndexById.has(part.id)) {
+        firstMessageIndexById.set(part.id, messageIndex);
       }
-    }
-    if (message.role === "assistant") {
-      const hasText = message.parts.some(
-        (part) => part.type === "text" && typeof part.text === "string" && part.text.trim().length > 0,
-      );
-      if (hasText) return true;
+      if (messageIndex >= turnStartIndex && !firstTurnTimestampById.has(part.id)) {
+        firstTurnTimestampById.set(part.id, message.timestamp);
+      }
+      // 与原先每条 user 消息的 find 一致：同 ID 只检查第一个 part。
+      if (userToolIds && !userToolIds.has(part.id)) {
+        userToolIds.add(part.id);
+        if (part.output?.trim() || part.status === "completed" || part.status === "error") {
+          lastUserResultIndexById.set(part.id, messageIndex);
+        }
+      }
     }
   }
-  return false;
+  return {
+    mergedById: mergeToolUsePartsById(messages),
+    firstMessageIndexById,
+    firstTurnTimestampById,
+    lastUserResultIndexById,
+    lastAssistantTextIndex,
+  };
+}
+
+function hasSettledAfterToolUse(index: ConversationTaskToolIndex, toolId: string): boolean {
+  const firstIndex = index.firstMessageIndexById.get(toolId);
+  if (firstIndex == null) return false;
+  // 必须是后续消息；工具所在 assistant 消息自带正文不能使自身完成。
+  return index.lastAssistantTextIndex > firstIndex
+    || (index.lastUserResultIndexById.get(toolId) ?? -1) > firstIndex;
 }
 
 function resolveConversationTaskToolStatus(
   part: ToolUsePart,
-  messages: ClaudeSession["messages"],
+  index: ConversationTaskToolIndex,
   sessionStatus?: ClaudeSession["status"],
 ): SessionConversationTaskItem["status"] | null {
-  const merged = mergeToolUseParts(messages).find((item) => item.id === part.id);
+  const merged = index.mergedById.get(part.id);
   if (merged?.status === "error" || merged?.error?.trim()) return "failed";
   if (merged?.status === "completed" || merged?.output?.trim()) return "completed";
   if (part.status === "error" || part.error?.trim()) return "failed";
   if (part.status === "completed" || part.output?.trim()) return "completed";
   if (part.status === "pending" || part.status === "running") {
     if (sessionStatus === "cancelled" || sessionStatus === "error") return "failed";
-    if (hasSettledAfterToolUse(messages, part.id)) return "completed";
+    if (hasSettledAfterToolUse(index, part.id)) return "completed";
     if (sessionStatus === "idle" && merged?.output?.trim()) {
       return "completed";
     }
@@ -862,9 +897,12 @@ export function buildSessionConversationTasks(input: {
     }
   }
 
+  let toolIndex: ConversationTaskToolIndex | undefined;
   for (const part of mergeToolUseParts(turnMessages)) {
     if (!isConversationTaskTool(part)) continue;
-    const status = resolveConversationTaskToolStatus(part, session.messages, session.status);
+    // 普通对话 / 非任务工具不需要全历史索引。
+    toolIndex ??= indexConversationTaskTools(session.messages, session.messages.length - turnMessages.length);
+    const status = resolveConversationTaskToolStatus(part, toolIndex, session.status);
     if (!status) continue;
     const { label, subtitle } = labelFromToolPart(part);
     const preview =
@@ -878,9 +916,7 @@ export function buildSessionConversationTasks(input: {
       subtitle,
       status,
       previewText: truncate(preview),
-      updatedAt: turnMessages.find((message) =>
-        message.parts.some((item) => item.type === "tool_use" && item.id === part.id),
-      )?.timestamp ?? Date.now(),
+      updatedAt: toolIndex.firstTurnTimestampById.get(part.id) ?? Date.now(),
       source: "message_tool",
       toolUseId: part.id,
       sessionId: session.id,

@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
-import type { ClaudeSession } from "../types";
+import { describe, expect, mock, spyOn, test } from "bun:test";
+import type { ClaudeSession, SessionExecutionEngine } from "../types";
+import * as transcriptMemory from "../utils/sessionMessagesMemory";
 import {
   applyDiskTranscriptTail,
   diskTranscriptLooksMidTurnTruncated,
@@ -1277,6 +1278,436 @@ describe("Codex CLI updates in an existing Wise tab", () => {
     expect(sessions[0]!.claudeSessionId).toBe(threadId);
     expect(sessions[0]!.nativeCliSource).toBe("codex");
     expect(sessions[0]!.messages.map((message) => message.content)).toEqual(["before", "from CLI"]);
+  });
+});
+
+describe("reloadFullDiskTranscriptByKey optional sync", () => {
+  type ReloadParams = Parameters<typeof reloadFullDiskTranscriptByKey>[0];
+  type Sync = NonNullable<ReloadParams["sync"]>;
+
+  function diskLines(...contents: string[]): string[] {
+    return contents.map((content, index) => {
+      const role = index % 2 === 0 ? "user" : "assistant";
+      return JSON.stringify({
+        type: role,
+        timestamp: new Date((index + 1) * 1000).toISOString(),
+        message: { role, content: role === "assistant" ? [{ type: "text", text: content }] : content },
+      });
+    });
+  }
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => { resolve = done; });
+    return { promise, resolve };
+  }
+
+  function fixture(overrides: Partial<ClaudeSession> = {}, engine: SessionExecutionEngine = "claude") {
+    const session = terminalWorker({
+      id: "sync-session", claudeSessionId: "sync-session", repositoryName: "demo",
+      status: "idle", messages: [], ...overrides,
+    });
+    const state = {
+      sessions: [session], engine, lines: diskLines("disk", "reply"),
+      revisions: resolveDiskTranscriptCandidates(session, engine).map((): string | null => "v1"),
+    };
+    const cache: Sync["cache"] = new WeakMap();
+    const diskTailLinesBySession = new Map<string, number>();
+    const load = mock<ReloadParams["loadSessionTranscriptLines"]>(async () => state.lines);
+    const getRevisions = mock<Sync["getRevisions"]>(async () => [...state.revisions]);
+    const getSession = mock<Sync["getSession"]>((id) => state.sessions.find((row) => row.id === id));
+    const setSessions = mock<ReloadParams["setSessions"]>((update) => { state.sessions = update(state.sessions); });
+    return {
+      state, cache, diskTailLinesBySession, load, getRevisions, getSession, setSessions,
+      get session() { return state.sessions[0]!; },
+      reload(withSync = true) {
+        return reloadFullDiskTranscriptByKey({
+          sessionKey: state.sessions[0]!.id, sessions: state.sessions, setSessions,
+          diskTailLinesBySession, resolveSessionExecutionEngine: () => state.engine,
+          loadSessionTranscriptLines: load,
+          ...(withSync ? { sync: { cache, getRevisions, getSession } } : {}),
+        });
+      },
+    };
+  }
+
+  function nativeFallback() {
+    const f = fixture({ nativeCliSource: "codex" }, "codex-rpc");
+    f.state.revisions[0] = "missing";
+    f.load.mockImplementation(async (_session, _key, _tail, source) =>
+      source === "native_codex" ? [] : f.state.lines);
+    return f;
+  }
+
+  test("unchanged polls skip loading, parsing and state replacement on the exact applied object", async () => {
+    const f = fixture();
+    const original = f.session;
+    const parse = spyOn(transcriptMemory, "sessionMessagesFromJsonlLines");
+    try {
+      expect(await f.reload()).toBe(true);
+      const applied = f.session;
+      const sessions = f.state.sessions;
+      const messages = applied.messages;
+      expect(applied).not.toBe(original);
+      expect(f.cache.has(original)).toBe(false);
+      expect(f.cache.get(applied)).toEqual({
+        engine: "claude",
+        candidateKeys: JSON.stringify(resolveDiskTranscriptCandidates(applied, "claude")),
+        revisions: ["v1"],
+      });
+      expect(messages.map((message) => message.content)).toEqual(["disk", "reply"]);
+      expect(parse).toHaveBeenCalledTimes(1);
+      for (let poll = 0; poll < 3; poll += 1) expect(await f.reload()).toBe(true);
+      expect(f.load).toHaveBeenCalledTimes(1);
+      expect(f.load).toHaveBeenCalledWith(original, "sync-session", null, "claude");
+      expect(parse).toHaveBeenCalledTimes(1);
+      expect(f.setSessions).toHaveBeenCalledTimes(1);
+      expect(f.getRevisions).toHaveBeenCalledTimes(4);
+      expect(f.getRevisions).toHaveBeenLastCalledWith("/repo", resolveDiskTranscriptCandidates(applied, "claude"));
+      expect(f.state.sessions).toBe(sessions);
+      expect(f.session).toBe(applied);
+      expect(f.session.messages).toBe(messages);
+      expect(f.diskTailLinesBySession.get(applied.id)).toBe(2);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  test.each([
+    ["append", ["disk", "reply", "new turn"]],
+    ["truncate", ["disk"]],
+  ] as const)("changed revision reloads a transcript %s", async (_name, contents) => {
+    const f = fixture();
+    await f.reload();
+    const previous = f.session;
+    f.state.lines = diskLines(...contents);
+    f.state.revisions[0] = "v2";
+    expect(await f.reload()).toBe(true);
+    expect(f.load).toHaveBeenCalledTimes(2);
+    expect(f.setSessions).toHaveBeenCalledTimes(2);
+    expect(f.session.messages).not.toBe(previous.messages);
+    expect(f.session.messages.map((message) => message.content)).toEqual([...contents]);
+    expect(f.diskTailLinesBySession.get(f.session.id)).toBe(contents.length);
+    expect(f.cache.has(previous)).toBe(false);
+    expect(f.cache.get(f.session)?.revisions).toEqual(["v2"]);
+    await f.reload();
+    expect(f.load).toHaveBeenCalledTimes(2);
+  });
+
+  test("an earlier empty native source becoming available supersedes an unchanged fallback", async () => {
+    const f = nativeFallback();
+    await f.reload();
+    const fallback = f.session;
+    expect(f.cache.get(fallback)?.revisions).toEqual(["missing", "v1"]);
+    await f.reload();
+    expect(f.load).toHaveBeenCalledTimes(2);
+    f.state.revisions[0] = "native-v1";
+    f.load.mockImplementation(async (_session, _key, _tail, source) =>
+      source === "native_codex" ? diskLines("native", "complete history") : f.state.lines);
+    await f.reload();
+    expect(f.load.mock.calls.map((call) => call[3])).toEqual(["native_codex", "codex_rpc", "native_codex"]);
+    expect(f.session.messages).not.toBe(fallback.messages);
+    expect(f.session.messages.map((message) => message.content)).toEqual(["native", "complete history"]);
+    expect(f.cache.get(f.session)?.revisions).toEqual(["native-v1"]);
+    await f.reload();
+    expect(f.load).toHaveBeenCalledTimes(3);
+  });
+
+  test("a selected source disappearing reloads the unchanged lower-priority fallback", async () => {
+    const f = fixture({ nativeCliSource: "codex" }, "codex-rpc");
+    await f.reload();
+    const native = f.session;
+    f.state.revisions[0] = "missing";
+    f.load.mockImplementation(async (_session, _key, _tail, source) =>
+      source === "native_codex" ? [] : diskLines("fallback", "saved reply"));
+    await f.reload();
+    expect(f.load.mock.calls.map((call) => call[3])).toEqual(["native_codex", "native_codex", "codex_rpc"]);
+    expect(f.session.messages).not.toBe(native.messages);
+    expect(f.session.messages.map((message) => message.content)).toEqual(["fallback", "saved reply"]);
+    expect(f.cache.get(f.session)?.revisions).toEqual(["missing", "v1"]);
+    await f.reload();
+    expect(f.load).toHaveBeenCalledTimes(3);
+  });
+
+  test.each([0, 1])("unsupported or changed revisions below selected source %i do not invalidate it", async (selected) => {
+    const f = selected === 0 ? fixture() : nativeFallback();
+    f.state.revisions.fill(null, selected + 1);
+    await f.reload();
+    const applied = f.session;
+    expect(f.cache.get(applied)?.revisions).toEqual(f.state.revisions.slice(0, selected + 1) as string[]);
+    await f.reload();
+    f.state.revisions[selected + 1] = "now-supported-v2";
+    await f.reload();
+    f.state.revisions[selected + 1] = null;
+    await f.reload();
+    expect(f.load).toHaveBeenCalledTimes(selected + 1);
+    expect(f.setSessions).toHaveBeenCalledTimes(1);
+    expect(f.session).toBe(applied);
+    expect(f.session.messages).toBe(applied.messages);
+  });
+
+  test.each([
+    ["null preceding revision", [null, "v1", "v1", "v1"]],
+    ["null selected revision", ["missing", null, "v1", "v1"]],
+    ["incomplete prefix", ["missing"]],
+    ["revision lookup rejection", new Error("revision unavailable")],
+  ] as const)("%s never skips or blocks a full read", async (_name, unavailable) => {
+    const f = nativeFallback();
+    await f.reload();
+    const previouslyCached = f.session;
+    const revisions = [...f.state.revisions];
+    f.getRevisions.mockImplementation(async () => {
+      if (unavailable instanceof Error) throw unavailable;
+      return [...unavailable];
+    });
+    for (let poll = 0; poll < 2; poll += 1) {
+      const previous = f.session;
+      expect(await f.reload()).toBe(true);
+      expect(f.session.messages).not.toBe(previous.messages);
+      expect(f.cache.has(f.session)).toBe(false);
+    }
+    expect(f.cache.has(previouslyCached)).toBe(false);
+    expect(f.load).toHaveBeenCalledTimes(6);
+    expect(f.setSessions).toHaveBeenCalledTimes(3);
+    f.getRevisions.mockResolvedValue(revisions);
+    await f.reload();
+    expect(f.cache.get(f.session)?.revisions).toEqual(["missing", "v1"]);
+    await f.reload();
+    expect(f.load).toHaveBeenCalledTimes(8);
+  });
+
+  test("a preceding loader error is not cached so the native source can recover without a revision change", async () => {
+    const f = fixture({ nativeCliSource: "codex" }, "codex-rpc");
+    f.load.mockImplementationOnce(async () => { throw new Error("temporarily unreadable"); });
+    await f.reload();
+    const fallback = f.session;
+    expect(f.cache.has(fallback)).toBe(false);
+    expect(f.load).toHaveBeenCalledTimes(2);
+    f.load.mockImplementation(async () => diskLines("recovered native", "reply"));
+    await f.reload();
+    expect(f.load.mock.calls.map((call) => call[3])).toEqual(["native_codex", "codex_rpc", "native_codex"]);
+    expect(f.session.messages).not.toBe(fallback.messages);
+    expect(f.session.messages[0]?.content).toBe("recovered native");
+    expect(f.cache.get(f.session)?.revisions).toEqual(["v1"]);
+    await f.reload();
+    expect(f.load).toHaveBeenCalledTimes(3);
+  });
+
+  test.each([
+    ["empty sources", [], undefined, 3],
+    ["unparseable lines", ["not json"], undefined, 1],
+    ["cleared history", diskLines("disk", "reply"), 3000, 1],
+  ] as const)("%s is not cached", async (_name, lines, historyClearedAt, attempts) => {
+    const f = fixture({ historyClearedAt });
+    const original = f.session;
+    f.state.lines = [...lines];
+    expect(await f.reload()).toBe(false);
+    expect(await f.reload()).toBe(false);
+    expect(f.load).toHaveBeenCalledTimes(attempts * 2);
+    expect(f.setSessions).not.toHaveBeenCalled();
+    expect(f.session).toBe(original);
+    expect(f.cache.has(original)).toBe(false);
+    expect(f.diskTailLinesBySession.size).toBe(0);
+  });
+
+  test("a rejected terminal merge removes the old checkpoint and is retried", async () => {
+    const f = fixture({ repositoryName: "demo/员工:终端02" });
+    await f.reload();
+    const applied = f.session;
+    expect(f.cache.has(applied)).toBe(true);
+    f.state.lines = diskLines("disk", "different disk reply", "another turn");
+    f.state.revisions[0] = "v2";
+    expect(await f.reload()).toBe(true);
+    expect(f.cache.has(applied)).toBe(false);
+    expect(await f.reload()).toBe(true);
+    expect(f.load).toHaveBeenCalledTimes(3);
+    expect(f.setSessions).toHaveBeenCalledTimes(3);
+    expect(f.session).toBe(applied);
+    expect(f.session.messages).toBe(applied.messages);
+    expect(f.diskTailLinesBySession.get(applied.id)).toBe(2);
+  });
+
+  test("manual reloads without sync always read even after a successful cached poll", async () => {
+    const f = fixture();
+    await f.reload();
+    for (let reload = 0; reload < 2; reload += 1) {
+      const previous = f.session;
+      expect(await f.reload(false)).toBe(true);
+      expect(f.session).not.toBe(previous);
+      expect(f.session.messages).not.toBe(previous.messages);
+      expect(f.cache.has(f.session)).toBe(false);
+    }
+    expect(f.load).toHaveBeenCalledTimes(3);
+    expect(f.load.mock.calls.every((call) => call[2] === null)).toBe(true);
+    expect(f.setSessions).toHaveBeenCalledTimes(3);
+    expect(f.getRevisions).toHaveBeenCalledTimes(1);
+    expect(f.getSession).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["memory edit", { messages: [{ role: "user", content: "local edit", timestamp: 9 }] }],
+    ["memory eviction", { messages: [], diskTranscriptPartial: true, transcriptMemoryUnlimited: false }],
+    ["history clear", { historyClearedAt: 500 }],
+    ["status", { status: "completed" }],
+    ["repository", { repositoryPath: "/other-repo" }],
+    ["tab id", { id: "other-tab" }],
+    ["disk id", { claudeSessionId: "other-disk-session" }],
+  ] satisfies [string, Partial<ClaudeSession>][])("a new session object after %s invalidates unchanged revisions", async (_name, patch) => {
+    const f = fixture();
+    await f.reload();
+    const cached = f.session;
+    const changed = { ...cached, ...patch };
+    f.state.sessions = [changed];
+    const candidates = resolveDiskTranscriptCandidates(changed, f.state.engine);
+    f.state.revisions = candidates.map(() => "v1");
+    expect(f.cache.has(cached)).toBe(true);
+    expect(f.cache.has(changed)).toBe(false);
+    expect(await f.reload()).toBe(true);
+    expect(f.load).toHaveBeenCalledTimes(2);
+    expect(f.load).toHaveBeenLastCalledWith(changed, candidates[0]!.key, null, candidates[0]!.source);
+    expect(f.getRevisions).toHaveBeenLastCalledWith(changed.repositoryPath, candidates);
+    expect(f.session).not.toBe(changed);
+    expect(f.session.messages).not.toBe(changed.messages);
+    expect(f.cache.has(changed)).toBe(false);
+    expect(f.cache.has(f.session)).toBe(true);
+    await f.reload();
+    expect(f.load).toHaveBeenCalledTimes(2);
+  });
+
+  test("a different engine invalidates the same object even with identical candidates and revisions", async () => {
+    const f = fixture();
+    await f.reload();
+    const cached = f.session;
+    const candidates = resolveDiskTranscriptCandidates(cached, f.state.engine);
+    f.state.engine = "gemini";
+    expect(resolveDiskTranscriptCandidates(cached, f.state.engine)).toEqual(candidates);
+    expect(f.session).toBe(cached);
+    await f.reload();
+    expect(f.load).toHaveBeenCalledTimes(2);
+    expect(f.session.messages).not.toBe(cached.messages);
+    expect(f.cache.get(f.session)?.engine).toBe("gemini");
+    await f.reload();
+    expect(f.load).toHaveBeenCalledTimes(2);
+  });
+
+  test("candidate ordering invalidates the same object with the same engine and revision values", async () => {
+    const f = fixture({ id: "tab-a", claudeSessionId: "disk-b" }, "deepseek");
+    await f.reload();
+    const cached = f.session;
+    const before = resolveDiskTranscriptCandidates(cached, f.state.engine);
+    Object.assign(cached, { id: "disk-b", claudeSessionId: "tab-a" });
+    const after = resolveDiskTranscriptCandidates(cached, f.state.engine);
+    expect(after).not.toEqual(before);
+    expect(after.map((candidate) => JSON.stringify(candidate)).sort())
+      .toEqual(before.map((candidate) => JSON.stringify(candidate)).sort());
+    expect(f.session).toBe(cached);
+    expect(f.cache.has(cached)).toBe(true);
+    await f.reload();
+    expect(f.load).toHaveBeenCalledTimes(2);
+    expect(f.load).toHaveBeenLastCalledWith(cached, "disk-b", null, "claude");
+    expect(f.session.messages).not.toBe(cached.messages);
+    expect(f.cache.get(f.session)?.candidateKeys).toBe(JSON.stringify(after));
+    await f.reload();
+    expect(f.load).toHaveBeenCalledTimes(2);
+  });
+
+  test.each(["replaced", "removed"])("a session %s during the revision await cannot cause a stale cache hit", async (change) => {
+    const f = fixture();
+    await f.reload();
+    const cached = f.session;
+    const revisions = deferred<(string | null)[]>();
+    f.getRevisions.mockImplementationOnce(() => revisions.promise);
+    const reload = f.reload();
+    expect(f.getRevisions).toHaveBeenCalledTimes(2);
+    f.state.sessions = change === "removed" ? [] : [{ ...cached, messages: [] }];
+    revisions.resolve([...f.state.revisions]);
+    expect(await reload).toBe(true);
+    expect(f.getSession).toHaveBeenLastCalledWith(cached.id);
+    expect(f.load).toHaveBeenCalledTimes(2);
+    expect(f.setSessions).toHaveBeenCalledTimes(2);
+    expect(f.cache.has(cached)).toBe(false);
+    if (change === "removed") {
+      expect(f.state.sessions).toEqual([]);
+    } else {
+      expect(f.session).not.toBe(cached);
+      expect(f.session.messages).not.toBe(cached.messages);
+      expect(f.cache.has(f.session)).toBe(true);
+    }
+  });
+
+  test.each(["running", "connecting"] as const)("%s protection does not cache an unapplied transcript", async (status) => {
+    const f = fixture({ status, messages: [{ role: "user", content: "just sent", timestamp: 9 }] });
+    const original = f.session;
+    expect(await f.reload()).toBe(false);
+    expect(await f.reload()).toBe(false);
+    expect(f.load).toHaveBeenCalledTimes(2);
+    expect(f.setSessions).not.toHaveBeenCalled();
+    expect(f.session).toBe(original);
+    expect(f.cache.has(original)).toBe(false);
+    expect(f.diskTailLinesBySession.size).toBe(0);
+    f.state.sessions = [{ ...original, status: "idle" }];
+    expect(await f.reload()).toBe(true);
+    expect(f.cache.has(f.session)).toBe(true);
+    await f.reload();
+    expect(f.load).toHaveBeenCalledTimes(3);
+  });
+
+  test.each(["running", "clear"])("%s protection during a full read is not incorrectly cached", async (change) => {
+    const f = fixture();
+    const original = f.session;
+    const started = deferred<void>();
+    const read = deferred<string[]>();
+    f.load.mockImplementationOnce(() => { started.resolve(); return read.promise; });
+    const reload = f.reload();
+    await started.promise;
+    const latest: ClaudeSession = change === "running"
+      ? { ...original, status: "running", messages: [{ role: "user", content: "just sent", timestamp: 9 }] }
+      : { ...original, historyClearedAt: 1000, messages: [] };
+    f.state.sessions = [latest];
+    read.resolve(f.state.lines);
+    expect(await reload).toBe(true);
+    expect(f.session).toBe(latest);
+    expect(f.session.messages).toBe(latest.messages);
+    expect(f.cache.has(original)).toBe(false);
+    expect(f.cache.has(latest)).toBe(false);
+    expect(f.diskTailLinesBySession.size).toBe(0);
+    expect(await f.reload()).toBe(change === "clear");
+    expect(f.load).toHaveBeenCalledTimes(2);
+    if (change === "running") {
+      expect(f.session).toBe(latest);
+      expect(f.cache.has(latest)).toBe(false);
+    } else {
+      expect(f.session.messages.map((message) => message.content)).toEqual(["reply"]);
+      expect(f.cache.has(f.session)).toBe(true);
+      await f.reload();
+      expect(f.load).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  test("remembers the pre-read revision so a write during the full read is loaded next poll", async () => {
+    const f = fixture();
+    const started = deferred<void>();
+    const read = deferred<string[]>();
+    const oldLines = f.state.lines;
+    f.load.mockImplementationOnce(() => { started.resolve(); return read.promise; });
+    const reload = f.reload();
+    await started.promise;
+    expect(f.getRevisions).toHaveBeenCalledTimes(1);
+    f.state.revisions[0] = "v2";
+    f.state.lines = diskLines("disk", "reply", "written during read");
+    read.resolve(oldLines);
+    await reload;
+    const applied = f.session;
+    expect(f.cache.get(applied)?.revisions).toEqual(["v1"]);
+    expect(f.getRevisions).toHaveBeenCalledTimes(1);
+    await f.reload();
+    expect(f.load).toHaveBeenCalledTimes(2);
+    expect(f.session.messages).not.toBe(applied.messages);
+    expect(f.session.messages.map((message) => message.content)).toEqual(["disk", "reply", "written during read"]);
+    expect(f.cache.get(f.session)?.revisions).toEqual(["v2"]);
+    await f.reload();
+    expect(f.load).toHaveBeenCalledTimes(2);
+    expect(f.getRevisions).toHaveBeenCalledTimes(3);
   });
 });
 

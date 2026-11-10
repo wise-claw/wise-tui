@@ -124,11 +124,6 @@ export function useMarkdownDisplaySource(text: string, streaming: boolean): Mark
   // 流式默认即时渲染，避免 useDeferredValue 叠 throttle 造成「顿一下才出字」；
   // 仅主线程拥堵或侧栏滚动时改走 deferred，优先保证滚动/输入响应。
   const renderText = streaming && yieldToInteraction ? deferredText : safeText;
-  const stabilizedText = useMemo(
-    () => (streaming ? stabilizeStreamingMarkdown(renderText) : renderText),
-    [renderText, streaming],
-  );
-
   const lastBuiltRef = useRef<{ text: string; source: string; plain: boolean; at: number }>({
     text: "",
     source: "",
@@ -140,11 +135,11 @@ export function useMarkdownDisplaySource(text: string, streaming: boolean): Mark
 
   // A throttled final chunk must still appear when the stream pauses without another update.
   useEffect(() => {
-    if (!streaming || !stabilizedText || !lastBuiltRef.current.text || lastBuiltRef.current.text === stabilizedText) return;
-    const delay = resolveStreamingRebuildMinMs(stabilizedText.length, { congested, scrollRelief }) + 1;
+    if (!streaming || !renderText || !lastBuiltRef.current.text || lastBuiltRef.current.text === renderText) return;
+    const delay = resolveStreamingRebuildMinMs(renderText.length, { congested, scrollRelief }) + 1;
     const timer = window.setTimeout(() => setTrailingRevision((value) => value + 1), delay);
     return () => window.clearTimeout(timer);
-  }, [streaming, stabilizedText, congested, scrollRelief]);
+  }, [streaming, renderText, congested, scrollRelief]);
 
   return useMemo(() => {
     if (wasStreamingRef.current && !streaming) {
@@ -152,38 +147,40 @@ export function useMarkdownDisplaySource(text: string, streaming: boolean): Mark
     }
     wasStreamingRef.current = streaming;
 
-    if (!stabilizedText.trim()) {
-      lastBuiltRef.current = { text: stabilizedText, source: "", plain: false, at: performance.now() };
+    if (!renderText.trim()) {
+      lastBuiltRef.current = { text: renderText, source: "", plain: false, at: performance.now() };
       return { source: "", plain: false };
     }
 
     if (!streaming) {
-      const source = prepareMarkdownForDisplay(stabilizedText, { streaming: false });
-      lastBuiltRef.current = { text: stabilizedText, source, plain: false, at: performance.now() };
+      const source = prepareMarkdownForDisplay(renderText, { streaming: false });
+      lastBuiltRef.current = { text: renderText, source, plain: false, at: performance.now() };
       return { source, plain: false };
     }
 
     const prev = lastBuiltRef.current;
     const now = performance.now();
-    const rebuildMinMs = resolveStreamingRebuildMinMs(stabilizedText.length, {
+    const rebuildMinMs = resolveStreamingRebuildMinMs(renderText.length, {
       congested,
       scrollRelief,
     });
-    const degradeToPlain = shouldDegradeStreamingToPlain(stabilizedText, congested);
+    const degradeToPlain = shouldDegradeStreamingToPlain(renderText, congested);
     const withinThrottle =
       prev.text
-      && stabilizedText.startsWith(prev.text)
+      && renderText.startsWith(prev.text)
       && prev.source
       && prev.plain === degradeToPlain
       && now - prev.at < rebuildMinMs
-      && !shouldBypassStreamingRebuildThrottle(stabilizedText);
+      && !shouldBypassStreamingRebuildThrottle(renderText);
     if (withinThrottle) {
       return { source: prev.source, plain: prev.plain };
     }
 
+    // 补出的围栏/表格闭合符不是原始增量的前缀，必须在节流判定后补全。
+    const stabilizedText = stabilizeStreamingMarkdown(renderText);
     if (degradeToPlain) {
       const plainSource = normalizeInlineHtmlBreakTags(stabilizedText);
-      lastBuiltRef.current = { text: stabilizedText, source: plainSource, plain: true, at: now };
+      lastBuiltRef.current = { text: renderText, source: plainSource, plain: true, at: now };
       return { source: plainSource, plain: true };
     }
 
@@ -192,7 +189,7 @@ export function useMarkdownDisplaySource(text: string, streaming: boolean): Mark
     }
 
     const source = prepareMarkdownForDisplay(stabilizedText, { streaming: true });
-    lastBuiltRef.current = { text: stabilizedText, source, plain: false, at: now };
+    lastBuiltRef.current = { text: renderText, source, plain: false, at: now };
     return { source, plain: false };
-  }, [stabilizedText, streaming, congested, scrollRelief, trailingRevision]);
+  }, [renderText, streaming, congested, scrollRelief, trailingRevision]);
 }

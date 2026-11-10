@@ -120,6 +120,43 @@ function scrollElementIntoScrollContainer(
   sc.scrollTo({ top: Math.max(0, Math.min(maxTop, nextTop)), behavior });
 }
 
+interface StickyUserMessageShift {
+  row: HTMLElement;
+  offset: number;
+}
+
+export function syncStickyUserMessageRows(
+  sc: HTMLDivElement,
+  rows: readonly HTMLElement[],
+  previousShift: StickyUserMessageShift | null,
+): StickyUserMessageShift | null {
+  // 只复位确实位移的行；直接扣 CSS 位移量会在祖先缩放动画中混用坐标系。
+  if (previousShift) previousShift.row.style.transform = "";
+  const scrollTop = sc.scrollTop;
+  let activeIndex = 0;
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i]!.offsetTop <= scrollTop + 1) activeIndex = i;
+    else break;
+  }
+  let active = rows[activeIndex];
+  const next = rows[activeIndex + 1];
+  let shift: StickyUserMessageShift | null = null;
+  if (active && next) {
+    const activeRect = active.getBoundingClientRect();
+    const nextRect = next.getBoundingClientRect();
+    const overlap = Math.max(0, activeRect.bottom - nextRect.top);
+    if (overlap >= activeRect.height) active = next;
+    else if (overlap > 0) shift = { row: active, offset: overlap };
+  }
+  if (shift) {
+    shift.row.style.transform = `translate3d(0, -${shift.offset}px, 0)`;
+  }
+  for (const row of rows) {
+    row.classList.toggle("app-claude-messages-virtual-row--user-sticky-active", row === active);
+  }
+  return shift;
+}
+
 export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHandle, Props>(
   function ChatMessageListVirtualBody(
     {
@@ -289,47 +326,20 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
     });
     elementCacheRef.current = nextElementCache;
 
-    // 原生 sticky 会让多个用户行同时停在顶部。这里用一帧一帧的推挤距离驱动交接：
-    // 下一条消息接近时，前一条先向上移出，完全离开后才切换 active。
+    const stickyShiftRef = useRef<StickyUserMessageShift | null>(null);
+
     useLayoutEffect(() => {
       if (!pinUserMessages) return;
       const sc = scrollContainerRef.current;
       if (!sc) return;
       let frame = 0;
+      const stickyRows = Array.from(
+        sc.querySelectorAll<HTMLElement>(".app-claude-messages-virtual-row--user-sticky"),
+      );
 
       const syncActiveUserMessage = () => {
         frame = 0;
-        const rows = Array.from(
-          sc.querySelectorAll<HTMLElement>(".app-claude-messages-virtual-row--user-sticky"),
-        );
-        if (rows.length === 0) return;
-        // 先还原上一帧的推出位移，使用自然布局计算本帧的碰撞距离。
-        for (const row of rows) row.style.transform = "";
-        const scrollTop = sc.scrollTop;
-        let active: HTMLElement | undefined;
-        for (const row of rows) {
-          // offsetTop 取自然文档流位置，不受当前 sticky 行视觉位置影响。
-          if (row.offsetTop <= scrollTop + 1) active = row;
-          else break;
-        }
-        active ??= rows[0];
-
-        const activeIndex = active ? rows.indexOf(active) : -1;
-        const next = activeIndex >= 0 ? rows[activeIndex + 1] : undefined;
-        if (active && next) {
-          const activeRect = active.getBoundingClientRect();
-          const nextRect = next.getBoundingClientRect();
-          const overlap = Math.max(0, activeRect.bottom - nextRect.top);
-          if (overlap >= activeRect.height) {
-            active = next;
-          } else if (overlap > 0) {
-            // 不使用 CSS transition：位移本身跟随滚动帧，避免交接时滞后或二次动画。
-            active.style.transform = `translate3d(0, -${overlap}px, 0)`;
-          }
-        }
-        for (const row of rows) {
-          row.classList.toggle("app-claude-messages-virtual-row--user-sticky-active", row === active);
-        }
+        stickyShiftRef.current = syncStickyUserMessageRows(sc, stickyRows, stickyShiftRef.current);
       };
       const onScroll = () => {
         if (frame === 0) frame = window.requestAnimationFrame(syncActiveUserMessage);

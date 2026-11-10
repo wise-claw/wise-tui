@@ -1,5 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { NativeCliDiskSessionItem, NativeCliEngine } from "../types";
+import type { DiskTranscriptSource } from "../utils/sessionExecutionEngine";
+
+export function getDiskTranscriptRevisions(
+  repositoryPath: string,
+  candidates: readonly { source: DiskTranscriptSource; key: string }[],
+): Promise<(string | null)[]> {
+  return invoke<(string | null)[]>("get_disk_transcript_revisions", {
+    projectPath: repositoryPath,
+    candidates,
+  });
+}
 
 /**
  * 列出外部 CLI 自己的会话索引。

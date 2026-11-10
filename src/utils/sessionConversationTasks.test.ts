@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ClaudeSession } from "../types";
+import type { ClaudeMessage, ClaudeSession, MessagePart, ToolUsePart } from "../types";
 import {
   buildBackgroundScriptConversationTasks,
   buildFeedbackLoopConversationTasks,
@@ -604,6 +604,225 @@ describe("buildSessionConversationTasks", () => {
     });
     expect(items[0]?.previewText).toContain("全部完成");
     expect(items[0]?.previewText).not.toContain("你好 Claude");
+  });
+});
+
+describe("buildSessionConversationTasks indexed tool history", () => {
+  function tool(id: string, partial: Partial<ToolUsePart> = {}): ToolUsePart {
+    return { type: "tool_use", id, name: "Task", input: {}, status: "running", ...partial };
+  }
+
+  function message(role: ClaudeMessage["role"], timestamp: number, parts: MessagePart[], content = ""): ClaudeMessage {
+    return { id: timestamp, role, timestamp, parts, content };
+  }
+
+  const text = (value: string): MessagePart => ({ type: "text", text: value });
+
+  test.each([
+    { status: "completed", output: "历史输出" },
+    { status: "error", output: "历史输出" },
+    { status: "completed", output: "历史输出", error: "历史错误" },
+  ] satisfies Partial<ToolUsePart>[])("merges reused IDs across turns without leaking historical rows or labels: %j", (history) => {
+    const items = buildSessionConversationTasks({
+      session: session({
+        messages: [
+          message("user", 100, [text("第一轮")]),
+          message("assistant", 200, [
+            tool("reused", { ...history, input: { description: "历史标题" } }),
+            tool("old-only", { status: "completed" }),
+          ]),
+          message("user", 300, [text("第二轮")]),
+          message("assistant", 400, [tool("reused", { name: "Agent", input: { description: "本轮标题" } })]),
+          message("assistant", 500, [tool("reused", { name: "", input: { description: "后续标题" } })]),
+        ],
+      }),
+    });
+    expect(items).toEqual([{
+      key: "tool:reused",
+      label: "本轮标题",
+      subtitle: "Agent",
+      status: history.status === "error" || history.error ? "failed" : "completed",
+      previewText: "Agent",
+      updatedAt: 400,
+      source: "message_tool",
+      toolUseId: "reused",
+      sessionId: "sess-1",
+      repositoryPath: "/repo",
+      cancellable: false,
+      cancelMode: undefined,
+    }]);
+  });
+
+  test.each([0, 900])("uses the first raw tool timestamp in the current turn, including %i", (firstTimestamp) => {
+    const items = buildSessionConversationTasks({
+      session: session({
+        messages: [
+          message("assistant", 100, [tool("reused", { status: "completed" })]),
+          // 本轮首次出现还没有工具名；同一条可展示 user 消息属于本轮。
+          message("user", firstTimestamp, [text("新一轮"), tool("reused", { name: "" })]),
+          message("assistant", 500, [tool("reused", { name: "Agent", input: { description: "本轮任务" } })]),
+          message("assistant", 200, [tool("reused", { status: "completed", output: "本轮输出" })]),
+        ],
+      }),
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ label: "本轮任务", previewText: "本轮输出", updatedAt: firstTimestamp });
+  });
+
+  test("settles reused IDs against their first historical occurrence, not their current-turn occurrence", () => {
+    const items = buildSessionConversationTasks({
+      session: session({
+        messages: [
+          message("assistant", 100, [tool("reused")]),
+          message("assistant", 200, [text("上一轮完成")]),
+          message("user", 300, [text("新一轮")]),
+          message("assistant", 400, [tool("reused"), tool("new")]),
+        ],
+      }),
+    });
+    expect(items.map(({ toolUseId, status, updatedAt }) => ({ toolUseId, status, updatedAt }))).toEqual([
+      { toolUseId: "new", status: "running", updatedAt: 400 },
+      { toolUseId: "reused", status: "completed", updatedAt: 400 },
+    ]);
+  });
+
+  test.each(["pending", "running"] as const)("does not settle %s tools from text in the same or an earlier message", (status) => {
+    for (const textFirst of [true, false]) {
+      const parts = [tool("agent", { status }), text("开始执行")];
+      const items = buildSessionConversationTasks({
+        session: session({
+          status: "running",
+          messages: [
+            message("assistant", 100, [text("前文")]),
+            message("assistant", 200, textFirst ? [...parts].reverse() : parts),
+            message("assistant", 300, [text(" \n\t "), { type: "reasoning", text: "思考中" }], "仅 content 不算正文"),
+            message("system", 400, [text("系统正文不算助手回复")]),
+          ],
+        }),
+      });
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ status: "running", cancellable: true, cancelMode: "session" });
+    }
+  });
+
+  test.each(["执行完成", "No response requested."])("settles from later nonempty assistant text regardless of timestamp or display filtering: %s", (reply) => {
+    const items = buildSessionConversationTasks({
+      session: session({
+        messages: [
+          message("assistant", 500, [tool("agent")]),
+          message("assistant", 100, [text(reply)]),
+        ],
+      }),
+    });
+    expect(items[0]).toMatchObject({ status: "completed", updatedAt: 500, cancellable: false });
+  });
+
+  test.each([
+    { status: "completed" },
+    { status: "running", output: "返回结果" },
+    { status: "error", output: "部分结果" },
+  ] satisfies Partial<ToolUsePart>[])("uses later user results only for the matching tool and retains error precedence: %j", (result) => {
+    const items = buildSessionConversationTasks({
+      session: session({
+        messages: [
+          message("assistant", 100, [tool("agent"), tool("unrelated")]),
+          message("user", 200, [tool("agent", { name: "", ...result })]),
+          message("user", 300, [tool("agent", { name: "", output: " " })]),
+        ],
+      }),
+    });
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ toolUseId: "unrelated", status: "running" });
+    expect(items[1]).toMatchObject({ toolUseId: "agent", status: result.status === "error" ? "failed" : "completed" });
+  });
+
+  test.each(["idle", "running", "error", "cancelled"] as const)("preserves tool error/completion precedence over session %s and later text", (sessionStatus) => {
+    const items = buildSessionConversationTasks({
+      session: session({
+        status: sessionStatus,
+        messages: [
+          message("assistant", 100, [
+            tool("explicit-error", { status: "error", output: "部分结果" }),
+            tool("error-text", { status: "completed", output: "结果", error: "失败" }),
+            tool("completed", { status: "completed" }),
+            tool("output", { output: "结果" }),
+            tool("pending", { status: "pending" }),
+            tool("running"),
+          ]),
+          message("assistant", 200, [text("后续回复")]),
+        ],
+      }),
+    });
+    const unfinishedStatus = sessionStatus === "error" || sessionStatus === "cancelled" ? "failed" : "completed";
+    expect(Object.fromEntries(items.map((item) => [item.toolUseId, item.status]))).toEqual({
+      "explicit-error": "failed",
+      "error-text": "failed",
+      completed: "completed",
+      output: "completed",
+      pending: unfinishedStatus,
+      running: unfinishedStatus,
+    });
+  });
+
+  test.each(["completed", "running", "settled"] as const)("indexes %s tools with linear message/ID getter reads", (state) => {
+    function countReads(count: number) {
+      let partsReads = 0;
+      let idReads = 0;
+      const messages = Array.from({ length: count }, (_, i): ClaudeMessage => {
+        const part: ToolUsePart = {
+          ...tool(`agent-${i}`, { status: state === "completed" ? "completed" : "running" }),
+          get id() {
+            idReads += 1;
+            return `agent-${i}`;
+          },
+        };
+        return {
+          ...message("assistant", i + 1, []),
+          get parts() {
+            partsReads += 1;
+            return [part];
+          },
+        };
+      });
+      if (state === "settled") messages.push(message("assistant", count + 1, [text("完成")]));
+      const items = buildSessionConversationTasks({ session: session({ messages }) });
+      expect(items).toHaveLength(count);
+      expect(items.every((item) => item.status === (state === "running" ? "running" : "completed"))).toBe(true);
+      expect(items[0]).toMatchObject({ toolUseId: `agent-${count - 1}`, updatedAt: count });
+      return { partsReads, idReads };
+    }
+
+    const small = countReads(750);
+    const large = countReads(1500);
+    // 不使用耗时阈值：分别约束消息扫描与工具查找，防止任一热点退回 O(N²)。
+    expect(large.partsReads).toBeLessThanOrEqual(1500 * 8);
+    expect(large.idReads).toBeLessThanOrEqual(1500 * 40);
+    expect(large.partsReads).toBeLessThanOrEqual(small.partsReads * 2 + 16);
+    expect(large.idReads).toBeLessThanOrEqual(small.idReads * 2 + 16);
+  });
+
+  test.each(["none", "Read", "Bash"])("does not index historical messages when current tools are %s", (name) => {
+    let historicalPartsReads = 0;
+    const history: ClaudeMessage = {
+      ...message("assistant", 100, []),
+      get parts() {
+        historicalPartsReads += 1;
+        return [tool("old-task", { status: "completed" })];
+      },
+    };
+    const items = buildSessionConversationTasks({
+      session: session({
+        messages: [
+          history,
+          message("user", 200, [text("新一轮")]),
+          message("assistant", 300, name === "none" ? [text("普通回复")] : [tool("ordinary", { name })]),
+        ],
+      }),
+      directBatchInvocations: [{ phase: "progress", invocationKey: "inv-1", sessionId: "sess-1" }],
+    });
+    expect(historicalPartsReads).toBe(0);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ source: "invocation_stream", invocationKey: "inv-1", status: "running" });
   });
 });
 

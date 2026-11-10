@@ -9,7 +9,8 @@
 //! 这里只负责「发现 + 读回 Wise 流式行」；列表合并、引擎绑定和续接判定在前端完成，
 //! 与既有 `list_claude_disk_sessions` 路径保持一致。
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
@@ -660,15 +661,32 @@ fn codex_rollout_files_for_session(session_id: &str) -> Vec<PathBuf> {
     let Some(root) = codex_sessions_root() else {
         return Vec::new();
     };
-    let mut found: Vec<(String, i64, PathBuf)> = Vec::new();
-    for entry in walkdir::WalkDir::new(&root)
-        .follow_links(false)
-        .into_iter()
-        .filter_map(Result::ok)
-    {
+    collect_codex_session_rollouts(&root, session_id, false, |path| {
+        let mtime = file_mtime_ms(path);
+        let first_line = read_first_line(path).ok_or(())?;
+        Ok((first_line, mtime, path.to_path_buf()))
+    })
+    .unwrap_or_default()
+}
+
+/// Share selection with the loader: traversal order, eight header-validated matches,
+/// then stable timestamp/mtime ordering. Only the probe treats I/O errors as uncertain.
+fn collect_codex_session_rollouts<T>(
+    root: &Path,
+    session_id: &str,
+    strict: bool,
+    mut inspect: impl FnMut(&Path) -> Result<(String, i64, T), ()>,
+) -> Result<Vec<T>, ()> {
+    let mut found = Vec::new();
+    for entry in walkdir::WalkDir::new(root).follow_links(false) {
         if found.len() >= 8 {
             break;
         }
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) if strict => return Err(()),
+            Err(_) => continue,
+        };
         if !entry.file_type().is_file() {
             continue;
         }
@@ -680,22 +698,22 @@ fn codex_rollout_files_for_session(session_id: &str) -> Vec<PathBuf> {
         if !name.contains(session_id) {
             continue;
         }
-        let path = path.to_path_buf();
-        let mtime = file_mtime_ms(&path);
-        // 二次校验：文件名带 id 但 session_meta 可能指向别的会话（fork/续写后缀）。
-        let Some(first_line) = read_first_line(&path) else {
-            continue;
+        let (first_line, mtime, value) = match inspect(path) {
+            Ok(value) => value,
+            Err(()) if strict => return Err(()),
+            Err(()) => continue,
         };
+        // 二次校验：文件名带 id 但 session_meta 可能指向别的会话（fork/续写后缀）。
         let Some(meta) = parse_codex_rollout_meta(&first_line) else {
             continue;
         };
         if meta.session_id != session_id {
             continue;
         }
-        found.push((meta.timestamp.unwrap_or_default(), mtime, path));
+        found.push((meta.timestamp.unwrap_or_default(), mtime, value));
     }
     found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    found.into_iter().map(|(_, _, path)| path).collect()
+    Ok(found.into_iter().map(|(_, _, value)| value).collect())
 }
 
 fn read_codex_transcript(session_id: &str, tail: Option<usize>) -> Vec<String> {
@@ -840,6 +858,189 @@ fn tail_lines(mut lines: Vec<String>, tail: Option<usize>) -> Vec<String> {
     }
 }
 
+/// Ordered fallback candidates; a revision is only a hint, never transcript data.
+#[derive(Debug, Deserialize)]
+pub(crate) struct DiskTranscriptRevisionCandidate {
+    source: String,
+    key: String,
+}
+
+fn validate_revision_request(
+    project: &str,
+    candidates: &mut [DiskTranscriptRevisionCandidate],
+) -> Result<(), String> {
+    if project.is_empty() || project.contains('\0') || !Path::new(project).is_absolute() {
+        return Err("projectPath 必须是有效的绝对路径".to_string());
+    }
+    for candidate in candidates {
+        let key = candidate.key.trim();
+        let valid = match candidate.source.as_str() {
+            "native_codex" => is_safe_native_session_id(key),
+            "codex_rpc" | "cursor" => {
+                (8..=128).contains(&key.len())
+                    && key
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            }
+            // Unsupported sources are never used to build a filesystem path.
+            _ => continue,
+        };
+        if !valid {
+            return Err("转录候选 key 含非法字符".to_string());
+        }
+        candidate.key = key.to_string();
+    }
+    Ok(())
+}
+
+/// Hash only length-delimited metadata, never transcript contents. Raw OS path
+/// bytes avoid collisions between distinct non-UTF-8 rollout paths.
+fn revision_token(parts: &[&[u8]]) -> String {
+    let mut hash = Sha256::new();
+    for part in parts {
+        hash.update((part.len() as u64).to_le_bytes());
+        hash.update(part);
+    }
+    format!("disk-v1:{:x}", hash.finalize())
+}
+
+fn time_nanos(time: std::time::SystemTime) -> i128 {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(duration) => duration.as_nanos() as i128,
+        Err(error) => -(error.duration().as_nanos() as i128),
+    }
+}
+
+fn file_metadata_revision(path: &Path, metadata: &fs::Metadata) -> Option<String> {
+    if !metadata.is_file() {
+        return None;
+    }
+    let modified = time_nanos(metadata.modified().ok()?);
+    let created = match metadata.created() {
+        Ok(time) => Some(time_nanos(time)),
+        // Unix inode/device/ctime still identify replacements without birth time.
+        Err(error) if cfg!(unix) && error.kind() == std::io::ErrorKind::Unsupported => None,
+        Err(_) => return None,
+    };
+    let common = format!("{}:{modified}:{created:?}", metadata.len());
+    #[cfg(unix)]
+    let identity = {
+        use std::os::unix::fs::MetadataExt;
+        format!(
+            "{}:{}:{}:{}:{}",
+            metadata.ctime(),
+            metadata.ctime_nsec(),
+            metadata.dev(),
+            metadata.ino(),
+            metadata.mode()
+        )
+    };
+    #[cfg(not(unix))]
+    let identity = format!("{}", metadata.permissions().readonly());
+    Some(revision_token(&[
+        b"file",
+        path.as_os_str().as_encoded_bytes(),
+        common.as_bytes(),
+        identity.as_bytes(),
+    ]))
+}
+
+fn direct_transcript_revision(path: &Path) -> Option<String> {
+    // Opening (rather than just stat-ing) verifies the loader can read the file.
+    match fs::File::open(path) {
+        Ok(file) => file_metadata_revision(path, &file.metadata().ok()?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(revision_token(&[
+            b"absent",
+            path.as_os_str().as_encoded_bytes(),
+        ])),
+        Err(_) => None,
+    }
+}
+
+fn codex_revision_head(path: &Path) -> Result<(String, i64, String), ()> {
+    let file = fs::File::open(path).map_err(|_| ())?;
+    let metadata = file.metadata().map_err(|_| ())?;
+    let revision = file_metadata_revision(path, &metadata).ok_or(())?;
+    // Match the loader's millisecond ordering, but fingerprint nanosecond changes.
+    let mtime = metadata
+        .modified()
+        .map_err(|_| ())?
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0);
+    let mut first_line = String::new();
+    BufReader::new(file.take(PREVIEW_MAX_BYTES as u64 + 1))
+        .read_line(&mut first_line)
+        .map_err(|_| ())?;
+    if first_line.len() > PREVIEW_MAX_BYTES {
+        return Err(());
+    }
+    // Reopen to catch replacement/removal as well as changes during header reading.
+    if direct_transcript_revision(path).as_ref() != Some(&revision) {
+        return Err(());
+    }
+    Ok((first_line, mtime, revision))
+}
+
+fn native_codex_revision(root: &Path, session_id: &str) -> Option<String> {
+    if !fs::metadata(root).ok()?.is_dir() {
+        return None;
+    }
+    // Never cache discovery: an external CLI may create another matching rollout.
+    // Do not apply list-only cwd/source/originator filters absent from the loader.
+    let revisions =
+        collect_codex_session_rollouts(root, session_id, true, codex_revision_head).ok()?;
+    Some(revision_token(&[
+        b"native_codex",
+        root.as_os_str().as_encoded_bytes(),
+        session_id.as_bytes(),
+        revisions.join(",").as_bytes(),
+    ]))
+}
+
+fn disk_transcript_revision_blocking(
+    project: &str,
+    candidate: &DiskTranscriptRevisionCandidate,
+) -> Option<String> {
+    match candidate.source.as_str() {
+        "native_codex" => {
+            native_codex_revision(&home_dir()?.join(".codex/sessions"), &candidate.key)
+        }
+        "codex_rpc" => direct_transcript_revision(
+            &crate::codex_rpc_disk::codex_rpc_session_jsonl_path(project, &candidate.key).ok()?,
+        ),
+        "cursor" => direct_transcript_revision(
+            &crate::cursor_disk::cursor_session_jsonl_path(project, &candidate.key).ok()?,
+        ),
+        _ => None,
+    }
+}
+
+/// Callers must compare only the prefix through the source actually loaded; any
+/// None in that prefix means use the existing loader. No source is removed here.
+#[tauri::command]
+pub(crate) async fn get_disk_transcript_revisions(
+    project_path: String,
+    mut candidates: Vec<DiskTranscriptRevisionCandidate>,
+) -> Result<Vec<Option<String>>, String> {
+    let project = project_path.trim().to_string();
+    validate_revision_request(&project, &mut candidates)?;
+    tokio::task::spawn_blocking(move || {
+        if !fs::metadata(&project)
+            .map(|meta| meta.is_dir())
+            .unwrap_or(false)
+        {
+            return vec![None; candidates.len()];
+        }
+        candidates
+            .iter()
+            .map(|candidate| disk_transcript_revision_blocking(&project, candidate))
+            .collect()
+    })
+    .await
+    .map_err(|e| format!("get_disk_transcript_revisions 任务异常: {e}"))
+}
+
 #[tauri::command]
 pub(crate) async fn list_native_cli_disk_sessions(
     engine: String,
@@ -893,6 +1094,393 @@ pub(crate) async fn load_native_cli_session_transcript(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn revision_candidate(source: &str, key: &str) -> DiskTranscriptRevisionCandidate {
+        DiskTranscriptRevisionCandidate {
+            source: source.into(),
+            key: key.into(),
+        }
+    }
+
+    fn set_revision_mtime(path: &Path, nanos: u64) {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + std::time::Duration::from_nanos(nanos))
+            .unwrap();
+    }
+
+    fn write_revision_rollout(path: &Path, session: &str, timestamp: &str) {
+        let header = serde_json::json!({"type":"session_meta", "payload": {
+            "id": session, "timestamp": timestamp, "cwd": "/other-project",
+            "source": "exec", "originator": "wise"
+        }});
+        // Invalid body UTF-8 must not affect a metadata/first-line-only probe.
+        let mut bytes = format!("{header}\n").into_bytes();
+        bytes.extend_from_slice(b"\xffbody\n");
+        fs::write(path, bytes).unwrap();
+    }
+
+    fn revision_loader_paths(root: &Path, session: &str) -> Vec<PathBuf> {
+        collect_codex_session_rollouts(root, session, false, |path| {
+            let mtime = file_mtime_ms(path);
+            Ok((read_first_line(path).ok_or(())?, mtime, path.to_path_buf()))
+        })
+        .unwrap()
+    }
+
+    fn expected_native_revision(root: &Path, session: &str, paths: &[PathBuf]) -> Option<String> {
+        let revisions: Option<Vec<_>> = paths
+            .iter()
+            .map(|path| direct_transcript_revision(path))
+            .collect();
+        Some(revision_token(&[
+            b"native_codex",
+            root.as_os_str().as_encoded_bytes(),
+            session.as_bytes(),
+            revisions?.join(",").as_bytes(),
+        ]))
+    }
+
+    #[test]
+    fn disk_revision_tracks_append_truncate_rewrite_and_replacement() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        fs::write(&path, b"first\n").unwrap();
+        let first = direct_transcript_revision(&path).unwrap();
+        assert_eq!(direct_transcript_revision(&path).as_ref(), Some(&first));
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"second\n")
+            .unwrap();
+        let appended = direct_transcript_revision(&path).unwrap();
+        assert_ne!(first, appended);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(6)
+            .unwrap();
+        let truncated = direct_transcript_revision(&path).unwrap();
+        assert_ne!(appended, truncated);
+        fs::write(&path, b"other\n").unwrap();
+        set_revision_mtime(&path, 1_700_000_000_000_000_100);
+        let rewritten = direct_transcript_revision(&path).unwrap();
+        assert_ne!(truncated, rewritten);
+        let mtime_ms = file_mtime_ms(&path);
+        set_revision_mtime(&path, 1_700_000_000_000_000_200);
+        assert_eq!(file_mtime_ms(&path), mtime_ms);
+        let nanos_changed = direct_transcript_revision(&path).unwrap();
+        assert_ne!(rewritten, nanos_changed);
+        let replacement = dir.path().join("replacement.jsonl");
+        fs::write(&replacement, b"again\n").unwrap();
+        set_revision_mtime(&replacement, 1_700_000_000_000_000_200);
+        fs::rename(&replacement, &path).unwrap();
+        let replaced = direct_transcript_revision(&path).unwrap();
+        assert_ne!(nanos_changed, replaced);
+        assert_eq!(direct_transcript_revision(&path), Some(replaced));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn disk_revision_detects_same_size_rewrite_with_restored_mtime_and_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        fs::write(&path, b"before\n").unwrap();
+        set_revision_mtime(&path, 1_700_000_000_000_000_100);
+        let before = direct_transcript_revision(&path).unwrap();
+        fs::write(&path, b"after!\n").unwrap();
+        set_revision_mtime(&path, 1_700_000_000_000_000_100);
+        let after = direct_transcript_revision(&path).unwrap();
+        assert_ne!(
+            before, after,
+            "ctime must detect a rewrite with unchanged size/mtime"
+        );
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+        assert_ne!(direct_transcript_revision(&path), Some(after));
+    }
+
+    #[test]
+    fn disk_revision_missing_present_missing_and_path_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested/session.jsonl");
+        let absent = direct_transcript_revision(&path).unwrap();
+        assert_eq!(direct_transcript_revision(&path), Some(absent.clone()));
+        assert_ne!(
+            direct_transcript_revision(&dir.path().join("another.jsonl")),
+            Some(absent.clone())
+        );
+        fs::create_dir(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"body\n").unwrap();
+        let present = direct_transcript_revision(&path).unwrap();
+        assert_ne!(present, absent);
+        let alias = dir.path().join("alias.jsonl");
+        fs::hard_link(&path, &alias).unwrap();
+        assert_ne!(
+            direct_transcript_revision(&path),
+            direct_transcript_revision(&alias)
+        );
+        fs::remove_file(&path).unwrap();
+        assert_eq!(direct_transcript_revision(&path), Some(absent));
+    }
+
+    #[test]
+    fn disk_revision_native_discovers_paths_and_preserves_timestamp_mtime_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let id = "session-12345678";
+        let empty = native_codex_revision(root, id).unwrap();
+        assert_eq!(native_codex_revision(root, id), Some(empty.clone()));
+        let late = root.join(format!("rollout-late-{id}.jsonl"));
+        let early = root.join(format!("new/day/rollout-early-{id}.jsonl"));
+        write_revision_rollout(&late, id, "2026-01-02");
+        set_revision_mtime(&late, 1_000_000_000);
+        let one = native_codex_revision(root, id).unwrap();
+        assert_ne!(empty, one);
+        fs::create_dir_all(early.parent().unwrap()).unwrap();
+        write_revision_rollout(&early, id, "2026-01-01");
+        set_revision_mtime(&early, 2_000_000_000);
+        let paths = vec![early.clone(), late.clone()];
+        assert_eq!(revision_loader_paths(root, id), paths);
+        let two = native_codex_revision(root, id).unwrap();
+        assert_ne!(one, two);
+        assert_eq!(
+            Some(two.clone()),
+            expected_native_revision(root, id, &paths)
+        );
+        assert_eq!(native_codex_revision(root, id), Some(two.clone()));
+
+        write_revision_rollout(&early, id, "2026-01-03");
+        let reversed = vec![late.clone(), early.clone()];
+        assert_eq!(revision_loader_paths(root, id), reversed);
+        assert_ne!(native_codex_revision(root, id), Some(two));
+        assert_eq!(
+            native_codex_revision(root, id),
+            expected_native_revision(root, id, &reversed)
+        );
+        write_revision_rollout(&early, id, "2026-01-02");
+        set_revision_mtime(&early, 2_000_000_000);
+        assert_eq!(revision_loader_paths(root, id), reversed);
+        let before_mtime = native_codex_revision(root, id);
+        set_revision_mtime(&early, 500_000_000);
+        assert_eq!(revision_loader_paths(root, id), paths);
+        assert_ne!(native_codex_revision(root, id), before_mtime);
+        assert_eq!(
+            native_codex_revision(root, id),
+            expected_native_revision(root, id, &paths)
+        );
+
+        let before_rename = native_codex_revision(root, id);
+        let renamed = root.join(format!("rollout-renamed-{id}.jsonl"));
+        fs::rename(&early, &renamed).unwrap();
+        assert_ne!(native_codex_revision(root, id), before_rename);
+        fs::remove_file(&renamed).unwrap();
+        assert_eq!(revision_loader_paths(root, id), vec![late]);
+    }
+
+    #[test]
+    fn disk_revision_native_validates_headers_and_caps_first_eight_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let id = "session-12345678";
+        let wrong = root.join(format!("rollout-wrong-{id}.jsonl"));
+        let invalid = root.join(format!("rollout-invalid-{id}.jsonl"));
+        write_revision_rollout(&wrong, "other-session", "2025");
+        fs::write(&invalid, b"not session_meta\n").unwrap();
+        // A correct header alone is insufficient: name and extension must match too.
+        write_revision_rollout(&root.join("rollout-other.jsonl"), id, "2025");
+        write_revision_rollout(&root.join(format!("rollout-{id}.txt")), id, "2025");
+        assert!(revision_loader_paths(root, id).is_empty());
+        let mut valid = Vec::new();
+        for index in 0..10 {
+            let path = root.join(format!("rollout-{index}-{id}.jsonl"));
+            write_revision_rollout(&path, id, "2026");
+            set_revision_mtime(&path, 1_000_000_000);
+            valid.push(path);
+        }
+        // Equal sort keys retain discovery order, not lexical filename order.
+        let discovery: Vec<_> = walkdir::WalkDir::new(root)
+            .into_iter()
+            .map(Result::unwrap)
+            .map(|entry| entry.into_path())
+            .filter(|path| valid.contains(path))
+            .collect();
+        let expected = discovery[..8].to_vec();
+        assert_eq!(revision_loader_paths(root, id), expected);
+        let before = native_codex_revision(root, id).unwrap();
+        assert_eq!(
+            Some(before.clone()),
+            expected_native_revision(root, id, &expected)
+        );
+        // The ninth match must remain outside the cap even with an earlier timestamp.
+        write_revision_rollout(&discovery[8], id, "2020");
+        assert_eq!(native_codex_revision(root, id), Some(before.clone()));
+        // A filename hit whose header stops matching must be replaced by the next match.
+        write_revision_rollout(&expected[0], "other-session", "2026");
+        let selected = revision_loader_paths(root, id);
+        assert_eq!(selected.len(), 8);
+        assert!(!selected.contains(&expected[0]));
+        assert!(selected.contains(&discovery[8]));
+        assert_ne!(native_codex_revision(root, id), Some(before));
+        assert_eq!(
+            native_codex_revision(root, id),
+            expected_native_revision(root, id, &selected)
+        );
+    }
+
+    #[test]
+    fn disk_revision_uncertain_io_never_becomes_absence() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(direct_transcript_revision(root), None);
+        assert_eq!(
+            native_codex_revision(&root.join("missing"), "session-12345678"),
+            None
+        );
+        let path = root.join("rollout-session-12345678.jsonl");
+        fs::write(&path, b"\xffinvalid header\n").unwrap();
+        assert_eq!(native_codex_revision(root, "session-12345678"), None);
+        assert!(revision_loader_paths(root, "session-12345678").is_empty());
+        assert_eq!(
+            direct_transcript_revision(&path.join("not-a-directory")),
+            None
+        );
+        fs::write(&path, vec![b'x'; PREVIEW_MAX_BYTES + 1]).unwrap();
+        assert_eq!(native_codex_revision(root, "session-12345678"), None);
+        // Exercise the strict traversal policy without relying on OS permissions.
+        assert!(collect_codex_session_rollouts::<()>(
+            &root.join("missing"),
+            "session-12345678",
+            true,
+            |_| unreachable!()
+        )
+        .is_err());
+        assert!(collect_codex_session_rollouts::<()>(
+            &root.join("missing"),
+            "session-12345678",
+            false,
+            |_| unreachable!()
+        )
+        .unwrap()
+        .is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn disk_revision_unreadable_files_and_traversal_errors_are_uncertain() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("rollout-session-12345678.jsonl");
+        write_revision_rollout(&path, "session-12345678", "2026");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0)).unwrap();
+        // Privileged runners can still open mode-000 files; readability is what matters.
+        if fs::File::open(&path).is_err() {
+            assert_eq!(direct_transcript_revision(&path), None);
+            assert_eq!(native_codex_revision(root, "session-12345678"), None);
+        }
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let blocked = root.join("blocked");
+        fs::create_dir(&blocked).unwrap();
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0)).unwrap();
+        if fs::read_dir(&blocked).is_err() {
+            assert_eq!(native_codex_revision(root, "session-12345678"), None);
+        }
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
+        let loop_path = root.join("loop.jsonl");
+        symlink(&loop_path, &loop_path).unwrap();
+        assert_eq!(direct_transcript_revision(&loop_path), None);
+    }
+
+    #[tokio::test]
+    async fn disk_revision_ipc_validates_and_preserves_candidate_positions() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().to_str().unwrap();
+        for invalid_project in ["", "relative/path", "/nul\0path"] {
+            assert!(
+                get_disk_transcript_revisions(invalid_project.into(), vec![])
+                    .await
+                    .is_err()
+            );
+        }
+        for source in ["native_codex", "codex_rpc", "cursor"] {
+            for key in [
+                "",
+                "short",
+                "../../escape",
+                "abcdefgh/../escape",
+                "abcdefgh\\escape",
+            ] {
+                assert!(get_disk_transcript_revisions(
+                    project.into(),
+                    vec![revision_candidate(source, key)]
+                )
+                .await
+                .is_err());
+            }
+        }
+        let mut native = vec![revision_candidate("native_codex", " session.with.dots ")];
+        validate_revision_request(project, &mut native).unwrap();
+        assert_eq!(native[0].key, "session.with.dots");
+        assert!(validate_revision_request(
+            project,
+            &mut [revision_candidate("cursor", "session.with.dots")]
+        )
+        .is_err());
+        let unsupported = ["unknown", "claude", "native_deepseek", "native_cursor"];
+        let result = get_disk_transcript_revisions(
+            project.into(),
+            unsupported
+                .iter()
+                .map(|source| revision_candidate(source, "../../never-resolved"))
+                .collect(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, vec![None; unsupported.len()]);
+        let key = uuid::Uuid::new_v4().to_string();
+        let batch = || {
+            vec![
+                revision_candidate("codex_rpc", &key),
+                revision_candidate("claude", &key),
+                revision_candidate("cursor", &key),
+                revision_candidate("codex_rpc", &key),
+            ]
+        };
+        let revisions = get_disk_transcript_revisions(project.into(), batch())
+            .await
+            .unwrap();
+        assert_eq!(revisions.len(), 4);
+        assert!(revisions[0].is_some());
+        assert!(revisions[1].is_none());
+        assert!(revisions[2].is_some());
+        assert_eq!(revisions[0], revisions[3]);
+        assert_ne!(revisions[0], revisions[2]);
+        assert_eq!(
+            get_disk_transcript_revisions(project.into(), batch())
+                .await
+                .unwrap(),
+            revisions
+        );
+        assert_eq!(
+            get_disk_transcript_revisions(
+                dir.path().join("missing-project").to_str().unwrap().into(),
+                batch(),
+            )
+            .await
+            .unwrap(),
+            vec![None; 4]
+        );
+        assert!(get_disk_transcript_revisions(project.into(), vec![])
+            .await
+            .unwrap()
+            .is_empty());
+    }
 
     #[test]
     fn codex_transcript_reads_past_legacy_line_limit_and_bounds_tail() {

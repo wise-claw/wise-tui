@@ -954,6 +954,7 @@ pub fn run() {
             claude_commands::project_skills::format_claude_project_skill_file,
             native_cli_sessions::list_native_cli_disk_sessions,
             native_cli_sessions::load_native_cli_session_transcript,
+            native_cli_sessions::get_disk_transcript_revisions,
             claude_commands::disk_sessions::list_claude_disk_sessions,
             claude_commands::disk_sessions::load_claude_session_jsonl,
             claude_commands::subagent_transcripts::load_claude_subagent_jsonl,
