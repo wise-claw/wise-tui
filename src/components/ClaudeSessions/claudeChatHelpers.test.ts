@@ -223,6 +223,7 @@ describe("claudeChatHelpers", () => {
       hasFiles: false,
       hasRequirements: false,
       hasQuickActions: false,
+      hasTodos: false,
       hasTerminal: false,
     })).toEqual([{ label: "消息", value: "messages" }]);
     expect(
@@ -230,9 +231,10 @@ describe("claudeChatHelpers", () => {
         hasFiles: true,
         hasRequirements: true,
         hasQuickActions: false,
+        hasTodos: true,
         hasTerminal: true,
       }).map((option) => option.value),
-    ).toEqual(["messages", "files", "requirements", "terminal"]);
+    ).toEqual(["messages", "files", "requirements", "todos", "terminal"]);
   });
 
   test("resolveSessionAuxWorkbench keeps side-by-side rail when explicitly selected", () => {
@@ -242,6 +244,7 @@ describe("claudeChatHelpers", () => {
       hasFilesPanel: true,
       hasRequirementsPanel: false,
       hasQuickActionsPanel: false,
+      hasTodosPanel: false,
       hasTerminalPanel: false,
       centerView: "messages",
     });
@@ -259,6 +262,7 @@ describe("claudeChatHelpers", () => {
       hasFilesPanel: true,
       hasRequirementsPanel: false,
       hasQuickActionsPanel: false,
+      hasTodosPanel: false,
       hasTerminalPanel: true,
       centerView: "messages",
     });
@@ -274,6 +278,7 @@ describe("claudeChatHelpers", () => {
       hasFilesPanel: true,
       hasRequirementsPanel: false,
       hasQuickActionsPanel: false,
+      hasTodosPanel: false,
       hasTerminalPanel: true,
       centerView: "files",
     });

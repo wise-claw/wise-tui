@@ -18,6 +18,7 @@ mock.module("../../stores/sidebarSessionPreferencesStore", () => ({
   useSidebarSessionPreferences: () => ({}),
   sidebarSessionPreferenceKey: (_path: string, session: ClaudeSession) => session.id,
   updateSidebarSessionPreference: async () => {},
+  getPinnedSidebarSessionIds: () => new Set<string>(),
 }));
 mock.module("antd", () => ({
   Dropdown: ({ children }: { children: ReactNode }) => children,

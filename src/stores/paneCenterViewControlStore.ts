@@ -39,6 +39,7 @@ export type CenterView =
   | "files"
   | "requirements"
   | "quickActions"
+  | "todos"
   | "terminal";
 
 type CenterViewSetter = (view: CenterView) => void;

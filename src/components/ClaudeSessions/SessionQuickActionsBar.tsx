@@ -224,20 +224,13 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
     if (onOpenCommonPhrases) items.push({
       key: "__common-phrases", label: "常用语", icon: <MessageOutlined />, onClick: onOpenCommonPhrases,
     });
+    // 自定义与管理合并为一个入口：弹窗内调整显示/排序，页脚进入助手模板编辑。
     items.push({
       key: "__customize",
-      label: "自定义快捷操作",
+      label: "管理快捷操作",
       icon: <SettingOutlined />,
       onClick: () => setCustomizeOpen(true),
     });
-    if (onOpenAssistantsHub) {
-      items.push({
-        key: "__assistants-hub",
-        label: "管理快捷操作",
-        icon: <UserOutlined />,
-        onClick: onOpenAssistantsHub,
-      });
-    }
     return items;
   }, [
     overflow,
@@ -247,7 +240,6 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
     onOpenBuiltinAssistant,
     onActivateAssistant,
     assistantsById,
-    onOpenAssistantsHub,
     onOpenCommonPhrases,
   ]);
 

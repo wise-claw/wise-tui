@@ -202,6 +202,8 @@ export interface ClaudeSessionsChatHostProps {
   panelBelowRequirements?: React.ReactNode;
   /** 快捷操作中栏节点；与其它 slot 并存，由 centerView 互斥显隐。 */
   panelBelowQuickActions?: React.ReactNode;
+  /** 待办事项中栏节点；与其它 slot 并存，由 centerView 互斥显隐。 */
+  panelBelowTodos?: React.ReactNode;
   /** 内置终端节点；与其它中栏 slot 在 DOM 中并存，由 centerView 互斥显隐。 */
   panelBelowTerminal?: React.ReactNode;
   /** 中栏当前视图（由顶栏切换器控制）：单屏路径透传给 ClaudeChat；多屏各 pane 自持。 */
@@ -327,6 +329,7 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
   panelBelowMessages,
   panelBelowRequirements,
   panelBelowQuickActions,
+  panelBelowTodos,
   panelBelowTerminal,
   centerView,
   onCenterViewChange,
@@ -827,6 +830,7 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
           panelBelowMessages={panelBelowMessages}
           panelBelowRequirements={panelBelowRequirements}
           panelBelowQuickActions={panelBelowQuickActions}
+          panelBelowTodos={panelBelowTodos}
           panelBelowTerminal={panelBelowTerminal}
           centerView={centerView}
           onCenterViewChange={onCenterViewChange}

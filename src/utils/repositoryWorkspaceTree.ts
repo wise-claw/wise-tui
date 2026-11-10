@@ -1,4 +1,5 @@
 import { groupExecutionOwner } from "../stores/groupExecutionSessionsStore";
+import { getPinnedSidebarSessionIds } from "../stores/sidebarSessionPreferencesStore";
 import type {
   ClaudeSession,
   EmployeeMonitorItem,
@@ -71,7 +72,7 @@ export function listWorkspaceSidebarHistorySessions(
 }
 
 /**
- * 侧栏当前会画出来的会话（每个仓库按时间取前 N 条）。
+ * 侧栏当前会画出来的会话（每个仓库按时间取前 N 条未置顶会话 + 全部置顶会话）。
  * 内存回收不能把这些会话的正文和标题清成「新会话」。
  */
 export function collectDisplayedWorkspaceSessionIds(
@@ -79,6 +80,7 @@ export function collectDisplayedWorkspaceSessionIds(
   perRepositoryLimit: number = WORKSPACE_SIDEBAR_ROW_PREVIEW_LIMIT,
 ): Set<string> {
   const limit = Math.max(1, perRepositoryLimit);
+  const pinnedIds = getPinnedSidebarSessionIds();
   const paths = new Set<string>();
   for (const session of sessions) {
     const path = session.repositoryPath?.trim();
@@ -86,8 +88,13 @@ export function collectDisplayedWorkspaceSessionIds(
   }
   const ids = new Set<string>();
   for (const path of paths) {
-    const shown = listWorkspaceSidebarHistorySessions(sessions, path).slice(0, limit);
+    const shown = listWorkspaceSidebarHistorySessions(sessions, path)
+      .filter((session) => !pinnedIds.has(session.id))
+      .slice(0, limit);
     for (const session of shown) ids.add(session.id);
+  }
+  for (const session of sessions) {
+    if (pinnedIds.has(session.id)) ids.add(session.id);
   }
   return ids;
 }

@@ -55,7 +55,7 @@ export function SessionQuickActionsCustomizeModal({
 
   return (
     <Modal
-      title="自定义快捷操作"
+      title="管理快捷操作"
       open={open}
       onCancel={onClose}
       onOk={onClose}
@@ -68,7 +68,7 @@ export function SessionQuickActionsCustomizeModal({
         <div className="app-session-quick-customize-modal__footer">
           {onOpenAssistantsHub ? (
             <Button type="link" onClick={onOpenAssistantsHub}>
-              管理快捷操作
+              编辑快捷操作
             </Button>
           ) : (
             <span />

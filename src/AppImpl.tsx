@@ -102,6 +102,8 @@ import {
 } from "./stores/executionEnvironmentDispatchStore";
 import { useMacTerminalDetectionBootstrap } from "./hooks/useMacTerminalDetectionBootstrap";
 import { useBackgroundScriptRuntimeSync } from "./hooks/useBackgroundScriptRuntimeSync";
+import { useWorkspaceTodoCountsBootstrap } from "./hooks/useWorkspaceTodoCountsBootstrap";
+import { attachWorkspaceTodosOpenListener } from "./stores/workspaceTodosPanelStore";
 import type { ScheduledTasksOverlayTarget } from "./components/RepositoryScheduledTasksModal";
 import { activateAssistantTemplate } from "./services/assistantTemplateActivation";
 import { dispatchCockpitAssistantBrief } from "./services/cockpitBriefDispatch";
@@ -362,6 +364,8 @@ export default function App() {
   const { modal: appModal } = AntdApp.useApp();
   useMacTerminalDetectionBootstrap();
   useBackgroundScriptRuntimeSync();
+  useWorkspaceTodoCountsBootstrap();
+  useEffect(() => attachWorkspaceTodosOpenListener(), []);
   const [lastAuthorPane, setLastAuthorPane] = useState(() => readAuthorPaneFromStorage());
   const [assistantInitialTarget, setAssistantInitialTarget] = useState<OpenAssistantDetail | null>(null);
   const [assistantOpenRequestKey, setAssistantOpenRequestKey] = useState(0);

@@ -55,3 +55,18 @@ function subscribe(listener: () => void) {
 export function useSidebarSessionPreferences() {
   return useSyncExternalStore(subscribe, () => snapshot, () => snapshot);
 }
+
+/** 置顶会话 id（不限仓库路径）：置顶行不占默认展示行数、永远可见，内存回收需保留其正文。 */
+export function getPinnedSidebarSessionIds(): Set<string> {
+  const ids = new Set<string>();
+  for (const [key, value] of Object.entries(snapshot)) {
+    if (!value.pinned) continue;
+    try {
+      const parsed: unknown = JSON.parse(key);
+      if (Array.isArray(parsed) && typeof parsed[1] === "string") ids.add(parsed[1]);
+    } catch {
+      /* 损坏的偏好键忽略 */
+    }
+  }
+  return ids;
+}

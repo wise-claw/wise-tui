@@ -3,7 +3,12 @@ export interface WorkspaceTodoItem {
   title: string;
   completed: boolean;
   dueAt: number | null;
+  /** 富文本正文（Markdown，含本地图片路径）。空串表示无正文。 */
   notes: string;
+  /** 四象限：重要维度。 */
+  important: boolean;
+  /** 四象限：紧急维度。 */
+  urgent: boolean;
   sortOrder: number;
   createdAt: number;
   updatedAt: number;
@@ -14,6 +19,48 @@ export interface WorkspaceTodosPayloadV1 {
   items: WorkspaceTodoItem[];
 }
 
+/** 艾森豪威尔四象限。do=重要且紧急；schedule=重要不紧急；delegate=紧急不重要；eliminate=不重要不紧急。 */
+export type WorkspaceTodoQuadrant = "do" | "schedule" | "delegate" | "eliminate";
+
+export interface WorkspaceTodoQuadrantMeta {
+  key: WorkspaceTodoQuadrant;
+  label: string;
+  action: string;
+  hint: string;
+  important: boolean;
+  urgent: boolean;
+}
+
+/** 看板顺序：左上 do、右上 schedule、左下 delegate、右下 eliminate。 */
+export const WORKSPACE_TODO_QUADRANTS: readonly WorkspaceTodoQuadrantMeta[] = [
+  { key: "do", label: "重要且紧急", action: "立即做", hint: "危机与截止任务，优先处理", important: true, urgent: true },
+  { key: "schedule", label: "重要不紧急", action: "计划做", hint: "目标与成长，安排时间专注推进", important: true, urgent: false },
+  { key: "delegate", label: "紧急不重要", action: "委派做", hint: "干扰与琐事，尽量委派或快速完成", important: false, urgent: true },
+  { key: "eliminate", label: "不重要不紧急", action: "减少做", hint: "消遣与低价值，尽量精简或稍后", important: false, urgent: false },
+];
+
+const QUADRANT_BY_KEY = new Map(WORKSPACE_TODO_QUADRANTS.map((meta) => [meta.key, meta]));
+
+export function workspaceTodoQuadrantMeta(quadrant: WorkspaceTodoQuadrant): WorkspaceTodoQuadrantMeta {
+  return QUADRANT_BY_KEY.get(quadrant) ?? QUADRANT_BY_KEY.get("schedule")!;
+}
+
+export function resolveWorkspaceTodoQuadrant(
+  item: Pick<WorkspaceTodoItem, "important" | "urgent">,
+): WorkspaceTodoQuadrant {
+  if (item.important && item.urgent) return "do";
+  if (item.important) return "schedule";
+  if (item.urgent) return "delegate";
+  return "eliminate";
+}
+
+export function workspaceTodoQuadrantFlags(
+  quadrant: WorkspaceTodoQuadrant,
+): { important: boolean; urgent: boolean } {
+  const meta = workspaceTodoQuadrantMeta(quadrant);
+  return { important: meta.important, urgent: meta.urgent };
+}
+
 export function createWorkspaceTodoId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
     return crypto.randomUUID();
@@ -21,14 +68,21 @@ export function createWorkspaceTodoId(): string {
   return `wtodo_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function createWorkspaceTodoItem(title: string, now = Date.now()): WorkspaceTodoItem {
+export function createWorkspaceTodoItem(
+  title: string,
+  now = Date.now(),
+  quadrant: WorkspaceTodoQuadrant = "schedule",
+): WorkspaceTodoItem {
   const trimmed = title.trim();
+  const flags = workspaceTodoQuadrantFlags(quadrant);
   return {
     id: createWorkspaceTodoId(),
     title: trimmed || "无标题",
     completed: false,
     dueAt: null,
     notes: "",
+    important: flags.important,
+    urgent: flags.urgent,
     sortOrder: now,
     createdAt: now,
     updatedAt: now,
@@ -55,6 +109,8 @@ function normalizeItem(raw: unknown): WorkspaceTodoItem | null {
     completed: row.completed === true,
     dueAt,
     notes: typeof row.notes === "string" ? row.notes : "",
+    important: typeof row.important === "boolean" ? row.important : true,
+    urgent: row.urgent === true,
     sortOrder,
     createdAt,
     updatedAt,

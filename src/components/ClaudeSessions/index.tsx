@@ -232,6 +232,7 @@ export interface ClaudeSessionsProps {
   panelBelowMessages?: React.ReactNode;
   panelBelowRequirements?: React.ReactNode;
   panelBelowQuickActions?: React.ReactNode;
+  panelBelowTodos?: React.ReactNode;
   hideMessages?: boolean;
   hideSessionTools?: boolean;
   /** 中栏「消息/文件」视图当前值（由 layout 壳层提升持有，全局 Topbar 的 Segmented
@@ -380,6 +381,7 @@ function ClaudeSessionsShell({
   panelBelowMessages,
   panelBelowRequirements,
   panelBelowQuickActions,
+  panelBelowTodos,
   centerView,
   hideMessages = false,
   hideSessionTools = false,
@@ -817,6 +819,10 @@ function ClaudeSessionsShell({
     panelBelowQuickActions ?? resolvePaneAuxLayout?.(0)?.panelBelowQuickActions,
     0,
   );
+  const effectivePanelBelowTodos = resolveCenterPanel(
+    panelBelowTodos ?? resolvePaneAuxLayout?.(0)?.panelBelowTodos,
+    0,
+  );
   const effectivePanelBelowTerminal = resolveCenterPanel(
     resolvePaneAuxLayout?.(0)?.panelBelowTerminal,
     0,
@@ -844,6 +850,10 @@ function ClaudeSessionsShell({
             (paneIndex === 0 ? panelBelowQuickActions : undefined),
           paneIndex,
         ),
+        panelBelowTodos: resolveCenterPanel(
+          base.panelBelowTodos ?? (paneIndex === 0 ? panelBelowTodos : undefined),
+          paneIndex,
+        ),
         panelBelowTerminal: resolveCenterPanel(base.panelBelowTerminal, paneIndex),
       };
     },
@@ -853,6 +863,7 @@ function ClaudeSessionsShell({
       panelBelowMessages,
       panelBelowRequirements,
       panelBelowQuickActions,
+      panelBelowTodos,
       resolveCenterPanel,
       resolvePaneAuxLayout,
     ],
@@ -983,6 +994,7 @@ function ClaudeSessionsShell({
           panelBelowMessages={effectivePanelBelowMessages}
           panelBelowRequirements={effectivePanelBelowRequirements}
           panelBelowQuickActions={effectivePanelBelowQuickActions}
+          panelBelowTodos={effectivePanelBelowTodos}
           panelBelowTerminal={effectivePanelBelowTerminal}
           centerView={centerView}
           hideMessages={hideMessages}

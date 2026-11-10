@@ -259,8 +259,24 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
     const pinned = (row: typeof a) => row.kind === "session" && preferences[sidebarSessionPreferenceKey(repositoryPath, row.item)]?.pinned ? 1 : 0;
     return pinned(b) - pinned(a);
   }), [allRows, preferences, repositoryPath]);
-  const visibleRows = sortedRows.slice(0, rowLimit);
-  const hasMoreRows = allRows.length > rowLimit;
+  // 置顶行永远可见且不占默认展示行数：限额只约束未置顶的行，否则置顶会把普通会话挤进「更多」。
+  const { pinnedRows, unpinnedRows } = useMemo(() => {
+    const pinnedRows: typeof sortedRows = [];
+    const unpinnedRows: typeof sortedRows = [];
+    for (const row of sortedRows) {
+      if (row.kind === "session" && preferences[sidebarSessionPreferenceKey(repositoryPath, row.item)]?.pinned) {
+        pinnedRows.push(row);
+      } else {
+        unpinnedRows.push(row);
+      }
+    }
+    return { pinnedRows, unpinnedRows };
+  }, [sortedRows, preferences, repositoryPath]);
+  const visibleRows = useMemo(
+    () => [...pinnedRows, ...unpinnedRows.slice(0, rowLimit)],
+    [pinnedRows, unpinnedRows, rowLimit],
+  );
+  const hasMoreRows = unpinnedRows.length > rowLimit;
   const hasAny = allRows.length > 0;
 
   // 行内相对时间在渲染期计算，需分钟级心跳推动，否则会一直停在首次渲染的值。

@@ -301,6 +301,8 @@ interface Props {
   panelBelowRequirements?: React.ReactNode;
   /** 快捷操作中栏节点；与文件/需求/终端在 DOM 中可并存，由 centerView 互斥显隐。 */
   panelBelowQuickActions?: React.ReactNode;
+  /** 待办事项中栏节点；与文件/需求/快捷操作/终端在 DOM 中可并存，由 centerView 互斥显隐。 */
+  panelBelowTodos?: React.ReactNode;
   /** 内置终端节点；与其它中栏 slot 在 DOM 中并存，由 centerView 互斥显隐。 */
   panelBelowTerminal?: React.ReactNode;
   hideMessages?: boolean;
@@ -466,6 +468,7 @@ export function ClaudeChatInner({
   panelBelowMessages,
   panelBelowRequirements,
   panelBelowQuickActions,
+  panelBelowTodos,
   panelBelowTerminal,
   hideMessages = false,
   hideSessionTools = false,
@@ -1858,9 +1861,10 @@ export function ClaudeChatInner({
   const hasFilesPanel = Boolean(panelBelowMessages);
   const hasRequirementsPanel = Boolean(panelBelowRequirements);
   const hasQuickActionsPanel = Boolean(panelBelowQuickActions);
+  const hasTodosPanel = Boolean(panelBelowTodos);
   const hasTerminalPanel = Boolean(panelBelowTerminal);
   const hasAnyAuxPanel =
-    hasFilesPanel || hasRequirementsPanel || hasQuickActionsPanel || hasTerminalPanel;
+    hasFilesPanel || hasRequirementsPanel || hasQuickActionsPanel || hasTodosPanel || hasTerminalPanel;
   const reuseInCenterTabs = useSessionAuxReuseInCenterTabs();
   const auxWorkbench = resolveSessionAuxWorkbench({
     reuseInCenterTabs,
@@ -1868,6 +1872,7 @@ export function ClaudeChatInner({
     hasFilesPanel,
     hasRequirementsPanel,
     hasQuickActionsPanel,
+    hasTodosPanel,
     hasTerminalPanel,
     centerView,
   });
@@ -1878,6 +1883,7 @@ export function ClaudeChatInner({
     filesPaneVisible,
     requirementsPaneVisible,
     quickActionsPaneVisible,
+    todosPaneVisible,
     terminalPaneVisible,
     auxView,
   } = auxWorkbench;
@@ -1978,6 +1984,7 @@ export function ClaudeChatInner({
     hasFilesPanel ? { label: "文件", value: "files" as const } : null,
     hasRequirementsPanel ? { label: "需求", value: "requirements" as const } : null,
     hasQuickActionsPanel ? { label: "快捷操作", value: "quickActions" as const } : null,
+    hasTodosPanel ? { label: "待办", value: "todos" as const } : null,
     hasTerminalPanel ? { label: "终端", value: "terminal" as const } : null,
   ].filter((item): item is NonNullable<typeof item> => item !== null);
 
@@ -2085,6 +2092,9 @@ export function ClaudeChatInner({
       ) : null}
       {panelBelowQuickActions && quickActionsPaneVisible ? (
         <div className="app-claude-chat-center-pane">{panelBelowQuickActions}</div>
+      ) : null}
+      {panelBelowTodos && todosPaneVisible ? (
+        <div className="app-claude-chat-center-pane">{panelBelowTodos}</div>
       ) : null}
       {panelBelowTerminal ? (
         <div

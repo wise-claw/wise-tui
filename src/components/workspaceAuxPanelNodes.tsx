@@ -8,6 +8,11 @@ const LazyWorkspaceQuickActionsCenterPanel = lazy(() =>
     default: module.WorkspaceQuickActionsCenterPanel,
   })),
 );
+const LazyWorkspaceTodosCenterPanel = lazy(() =>
+  import("./WorkspaceTodosCenterPanel").then((module) => ({
+    default: module.WorkspaceTodosCenterPanel,
+  })),
+);
 
 /**
  * 稳定节点：写入 `panelBelowMessages` 时 identity 不随 layout 重渲变化（下游按引用比较）。
@@ -22,5 +27,11 @@ export const WORKSPACE_MEMO_PANEL_NODE = (
 export const WORKSPACE_QUICK_ACTIONS_PANEL_NODE = (
   <Suspense fallback={null}>
     <LazyWorkspaceQuickActionsCenterPanel />
+  </Suspense>
+);
+
+export const WORKSPACE_TODOS_PANEL_NODE = (
+  <Suspense fallback={null}>
+    <LazyWorkspaceTodosCenterPanel />
   </Suspense>
 );

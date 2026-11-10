@@ -38,7 +38,8 @@ import {
   buildFlatWorkspaceReorderUi,
   type RepositoryReorderUi,
 } from "./repositoryRows";
-import { LeftSidebarQuickActionsPopover } from "./LeftSidebarQuickActionsPopover";
+import { setWorkspaceQuickActionsPanelContext } from "../../stores/workspaceQuickActionsPanelStore";
+import { LeftSidebarTodosButton } from "./LeftSidebarTodosButton";
 import { WorkspaceSettingsDropdown } from "./WorkspaceSettingsDropdown";
 import { RepositoryWorkspaceSessionTree } from "./RepositoryWorkspaceSessionTree";
 import { WorkspaceRepositoryVisibilityPopover } from "./WorkspaceRepositoryVisibilityPopover";
@@ -300,6 +301,32 @@ function ProjectRepositoryListInner({
     };
   }, []);
 
+  // 快捷操作入口按钮已移除，仍同步上下文供 ⌥Q 打开的中栏面板读取。
+  const quickActionsAdditionalRepositoryIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const id of repositoriesById.keys()) {
+      if (Number.isFinite(id) && id > 0) ids.add(id);
+    }
+    for (const repo of floatingRepositories) {
+      if (Number.isFinite(repo.id) && repo.id > 0) ids.add(repo.id);
+    }
+    return [...ids];
+  }, [repositoriesById, floatingRepositories]);
+  const quickActionsCanManage =
+    Boolean(activeProjectId?.trim()) ||
+    activeRepositoryId != null ||
+    projects.length > 0 ||
+    repositoriesById.size > 0 ||
+    floatingRepositories.length > 0;
+  useEffect(() => {
+    setWorkspaceQuickActionsPanelContext({
+      projectId: activeProjectId,
+      repositoryId: activeRepositoryId,
+      additionalRepositoryIds: quickActionsAdditionalRepositoryIds,
+      canManage: quickActionsCanManage,
+    });
+  }, [activeProjectId, activeRepositoryId, quickActionsAdditionalRepositoryIds, quickActionsCanManage]);
+
   return (
     <>
       <Suspense fallback={null}>
@@ -330,13 +357,7 @@ function ProjectRepositoryListInner({
               <PlusIcon />
             </button>
           </Dropdown>
-          <LeftSidebarQuickActionsPopover
-            projectId={activeProjectId}
-            repositoryId={activeRepositoryId}
-            workspaces={projects}
-            repositoriesById={repositoriesById}
-            floatingRepositories={floatingRepositories}
-          />
+          <LeftSidebarTodosButton />
           {(onSetWorkspaceRepositoryHidden || globalAgents.agents.length > 0) ? (
             <WorkspaceRepositoryVisibilityPopover
               repositories={flatRepositories}

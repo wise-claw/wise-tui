@@ -2011,6 +2011,30 @@
   --app-composer-tray-h: 200px;
   /* 会话功能顶栏高度：供绝对定位的 owner 标题垂直居中 */
   --app-session-feature-panel-height: 32px;
+  /* 单屏挂载（首次进入 / 从多屏返回）淡入上移，与切换会话的过渡同节奏 */
+  animation: app-claude-chat-enter 0.18s var(--wise-ease-out, cubic-bezier(0.33, 1, 0.68, 1));
+}
+
+/* 多屏窗格内的 ClaudeChat 由窗格级联入场接管，避免双重动画 */
+.app-claude-sessions__pane .app-claude-chat {
+  animation: none;
+}
+
+@keyframes app-claude-chat-enter {
+  from {
+    opacity: 0.55;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-claude-chat {
+    animation: none;
+  }
 }
 
 /*

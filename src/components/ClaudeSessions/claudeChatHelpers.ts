@@ -25,6 +25,7 @@ export type CenterViewSlotPresence = {
   hasFiles: boolean;
   hasRequirements: boolean;
   hasQuickActions: boolean;
+  hasTodos: boolean;
   hasTerminal: boolean;
 };
 
@@ -36,6 +37,7 @@ export function buildCenterSwitcherOptions(slots: CenterViewSlotPresence): Cente
   if (slots.hasFiles) opts.push({ label: "文件", value: "files" });
   if (slots.hasRequirements) opts.push({ label: "需求", value: "requirements" });
   if (slots.hasQuickActions) opts.push({ label: "快捷操作", value: "quickActions" });
+  if (slots.hasTodos) opts.push({ label: "待办", value: "todos" });
   if (slots.hasTerminal) opts.push({ label: "终端", value: "terminal" });
   return opts;
 }
@@ -45,18 +47,21 @@ export function resolveEffectiveCenterView(input: {
   hasFilesPanel: boolean;
   hasRequirementsPanel: boolean;
   hasQuickActionsPanel: boolean;
+  hasTodosPanel: boolean;
   hasTerminalPanel: boolean;
 }): CenterView {
-  const { centerView, hasFilesPanel, hasRequirementsPanel, hasQuickActionsPanel, hasTerminalPanel } =
+  const { centerView, hasFilesPanel, hasRequirementsPanel, hasQuickActionsPanel, hasTodosPanel, hasTerminalPanel } =
     input;
   if (centerView === "messages") return "messages";
   if (centerView === "files" && hasFilesPanel) return "files";
   if (centerView === "requirements" && hasRequirementsPanel) return "requirements";
   if (centerView === "quickActions" && hasQuickActionsPanel) return "quickActions";
+  if (centerView === "todos" && hasTodosPanel) return "todos";
   if (centerView === "terminal" && hasTerminalPanel) return "terminal";
   if (hasFilesPanel) return "files";
   if (hasRequirementsPanel) return "requirements";
   if (hasQuickActionsPanel) return "quickActions";
+  if (hasTodosPanel) return "todos";
   if (hasTerminalPanel) return "terminal";
   return "messages";
 }
@@ -65,11 +70,13 @@ function fallbackAuxView(input: {
   hasFilesPanel: boolean;
   hasRequirementsPanel: boolean;
   hasQuickActionsPanel: boolean;
+  hasTodosPanel: boolean;
   hasTerminalPanel: boolean;
 }): CenterView {
   if (input.hasFilesPanel) return "files";
   if (input.hasRequirementsPanel) return "requirements";
   if (input.hasQuickActionsPanel) return "quickActions";
+  if (input.hasTodosPanel) return "todos";
   if (input.hasTerminalPanel) return "terminal";
   return "messages";
 }
@@ -85,6 +92,7 @@ export function resolveSessionAuxWorkbench(input: {
   hasFilesPanel: boolean;
   hasRequirementsPanel: boolean;
   hasQuickActionsPanel: boolean;
+  hasTodosPanel: boolean;
   hasTerminalPanel: boolean;
   centerView: CenterView;
 }): {
@@ -95,6 +103,7 @@ export function resolveSessionAuxWorkbench(input: {
   filesPaneVisible: boolean;
   requirementsPaneVisible: boolean;
   quickActionsPaneVisible: boolean;
+  todosPaneVisible: boolean;
   terminalPaneVisible: boolean;
   auxView: CenterView;
 } {
@@ -102,6 +111,7 @@ export function resolveSessionAuxWorkbench(input: {
     input.hasFilesPanel ||
     input.hasRequirementsPanel ||
     input.hasQuickActionsPanel ||
+    input.hasTodosPanel ||
     input.hasTerminalPanel;
   const effectiveCenterView = resolveEffectiveCenterView(input);
   const exclusiveCenterTabs = hasAnyAuxPanel && input.reuseInCenterTabs && !input.hideMessages;
@@ -123,6 +133,7 @@ export function resolveSessionAuxWorkbench(input: {
     filesPaneVisible: input.hasFilesPanel && auxMatches("files"),
     requirementsPaneVisible: input.hasRequirementsPanel && auxMatches("requirements"),
     quickActionsPaneVisible: input.hasQuickActionsPanel && auxMatches("quickActions"),
+    todosPaneVisible: input.hasTodosPanel && auxMatches("todos"),
     terminalPaneVisible: input.hasTerminalPanel && auxMatches("terminal"),
     auxView,
   };
@@ -138,6 +149,8 @@ function isCenterViewSlotAvailable(view: CenterView, slots: CenterViewSlotPresen
       return slots.hasRequirements;
     case "quickActions":
       return slots.hasQuickActions;
+    case "todos":
+      return slots.hasTodos;
     case "terminal":
       return slots.hasTerminal;
     default:
@@ -145,11 +158,12 @@ function isCenterViewSlotAvailable(view: CenterView, slots: CenterViewSlotPresen
   }
 }
 
-/** slot 关闭时的回退优先级：文件 → 需求 → 快捷操作 → 终端 → 消息。 */
+/** slot 关闭时的回退优先级：文件 → 需求 → 快捷操作 → 待办 → 终端 → 消息。 */
 export function fallbackCenterView(slots: CenterViewSlotPresence): CenterView {
   if (slots.hasFiles) return "files";
   if (slots.hasRequirements) return "requirements";
   if (slots.hasQuickActions) return "quickActions";
+  if (slots.hasTodos) return "todos";
   if (slots.hasTerminal) return "terminal";
   return "messages";
 }
@@ -165,6 +179,7 @@ export function resolveCenterViewAfterSlotChange(input: {
   hasFiles: boolean;
   hasRequirements?: boolean;
   hasQuickActions?: boolean;
+  hasTodos?: boolean;
   hasTerminal: boolean;
   userChosen: boolean;
   pending: CenterView | null;
@@ -173,6 +188,7 @@ export function resolveCenterViewAfterSlotChange(input: {
     hasFiles: input.hasFiles,
     hasRequirements: Boolean(input.hasRequirements),
     hasQuickActions: Boolean(input.hasQuickActions),
+    hasTodos: Boolean(input.hasTodos),
     hasTerminal: input.hasTerminal,
   };
 
@@ -228,7 +244,7 @@ export function useCenterView(
   const userChosenViewRef = useRef(false);
   // 程序化切视图时目标 panel 可能尚未挂载；fallback 不得在 pending 期间打回 messages。
   const pendingProgrammaticViewRef = useRef<CenterView | null>(null);
-  const { hasFiles, hasRequirements, hasQuickActions, hasTerminal } = slots;
+  const { hasFiles, hasRequirements, hasQuickActions, hasTodos, hasTerminal } = slots;
   const setCenterView = useCallback((view: CenterView) => {
     userChosenViewRef.current = true;
     pendingProgrammaticViewRef.current = null;
@@ -246,6 +262,7 @@ export function useCenterView(
       hasFiles,
       hasRequirements,
       hasQuickActions,
+      hasTodos,
       hasTerminal,
       userChosen: userChosenViewRef.current,
       pending: pendingProgrammaticViewRef.current,
@@ -254,7 +271,7 @@ export function useCenterView(
     if (next.centerView !== centerView) {
       setCenterViewRaw(next.centerView);
     }
-  }, [centerView, hasFiles, hasRequirements, hasQuickActions, hasTerminal]);
+  }, [centerView, hasFiles, hasRequirements, hasQuickActions, hasTodos, hasTerminal]);
   return {
     centerView,
     setCenterView,

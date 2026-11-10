@@ -22,6 +22,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -45,6 +46,7 @@ import {
   resolveCompanionPaneRenderDecision,
   shouldLazyMountMultiPaneExtraCells,
 } from "../../utils/multiPanePerformance";
+import { animatePaneGridEntrance } from "../../utils/multiPaneEnterAnimation";
 import {
   clampTwoPaneSplitRatio,
   DEFAULT_TWO_PANE_SPLIT_RATIO,
@@ -61,6 +63,7 @@ import { buildCenterSwitcherOptions, CenterViewControlContext, useCenterView } f
 import { registerPaneCenterViewSetter, syncPaneCenterView } from "../../stores/paneCenterViewControlStore";
 import { useWorkspaceMemoPanelOpen } from "../../stores/workspaceMemoPanelStore";
 import { useWorkspaceQuickActionsPanelOpen } from "../../stores/workspaceQuickActionsPanelStore";
+import { useWorkspaceTodosPanelOpen } from "../../stores/workspaceTodosPanelStore";
 import {
   closeTerminalCenterPanelOnPane,
   collapseTerminalCenterPanelOnPane,
@@ -68,7 +71,7 @@ import {
   toggleTerminalCenterPanel,
   useTerminalCenterPanelState,
 } from "../../stores/terminalCenterPanelStore";
-import { WORKSPACE_MEMO_PANEL_NODE, WORKSPACE_QUICK_ACTIONS_PANEL_NODE } from "../workspaceAuxPanelNodes";
+import { WORKSPACE_MEMO_PANEL_NODE, WORKSPACE_QUICK_ACTIONS_PANEL_NODE, WORKSPACE_TODOS_PANEL_NODE } from "../workspaceAuxPanelNodes";
 import type { CenterView } from "./ClaudeChat";
 import { PaneFileTreeWidthContext, PaneWorkspace } from "./PaneWorkspace";
 
@@ -402,17 +405,20 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
 
   const memoOpen = useWorkspaceMemoPanelOpen();
   const quickActionsOpen = useWorkspaceQuickActionsPanelOpen();
+  const todosOpen = useWorkspaceTodosPanelOpen();
   const { terminalVisible, terminalMounted, terminalPanel } = usePaneLocalTerminalPanel(
     0,
     activeRepository,
   );
-  // 文件 / 需求 / 快捷操作 / terminal：各自独立 slot，DOM 可并存，由 centerView 互斥显隐。
+  // 文件 / 需求 / 快捷操作 / 待办 / terminal：各自独立 slot，DOM 可并存，由 centerView 互斥显隐。
   const panelBelowMessages = paneAuxLayout.panelBelowMessages;
   const panelBelowRequirements =
     paneAuxLayout.panelBelowRequirements ?? (memoOpen ? WORKSPACE_MEMO_PANEL_NODE : undefined);
   const panelBelowQuickActions =
     paneAuxLayout.panelBelowQuickActions ??
     (quickActionsOpen ? WORKSPACE_QUICK_ACTIONS_PANEL_NODE : undefined);
+  const panelBelowTodos =
+    paneAuxLayout.panelBelowTodos ?? (todosOpen ? WORKSPACE_TODOS_PANEL_NODE : undefined);
   // 用 terminalMounted 布尔值作为 useCenterView 的信号（避免 ReactNode identity 变化触发自动切换），
   // 用 terminalPanel（实际终端面板）作为渲染内容（替代 sentinel 隐藏 div）。
   const {
@@ -425,6 +431,7 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
       hasFiles: Boolean(panelBelowMessages),
       hasRequirements: Boolean(panelBelowRequirements),
       hasQuickActions: Boolean(panelBelowQuickActions),
+      hasTodos: Boolean(panelBelowTodos),
       hasTerminal: terminalMounted,
     },
     paneAuxLayout.hideMessages,
@@ -435,9 +442,10 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
         hasFiles: Boolean(panelBelowMessages),
         hasRequirements: Boolean(panelBelowRequirements),
         hasQuickActions: Boolean(panelBelowQuickActions),
+        hasTodos: Boolean(panelBelowTodos),
         hasTerminal: terminalMounted,
       }),
-    [panelBelowMessages, panelBelowRequirements, panelBelowQuickActions, terminalMounted],
+    [panelBelowMessages, panelBelowRequirements, panelBelowQuickActions, panelBelowTodos, terminalMounted],
   );
   // useMemo 稳定引用：否则每次 grid 重渲都新建数组，Topbar 的 memo(topbarPropsEqual) 对
   // 数组做 Object.is 比较恒 false，memo 永不命中、每个 pane 重渲都整棵重渲 Topbar chrome。
@@ -572,6 +580,7 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
             panelBelowMessages={panelBelowMessages}
             panelBelowRequirements={panelBelowRequirements}
             panelBelowQuickActions={panelBelowQuickActions}
+            panelBelowTodos={panelBelowTodos}
             panelBelowTerminal={terminalPanel}
             hideMessages={paneAuxLayout.hideMessages}
             hideSessionTools={paneAuxLayout.hideSessionTools}
@@ -615,6 +624,7 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
   prev.paneAuxLayout.panelBelowMessages === next.paneAuxLayout.panelBelowMessages &&
   prev.paneAuxLayout.panelBelowRequirements === next.paneAuxLayout.panelBelowRequirements &&
   prev.paneAuxLayout.panelBelowQuickActions === next.paneAuxLayout.panelBelowQuickActions &&
+  prev.paneAuxLayout.panelBelowTodos === next.paneAuxLayout.panelBelowTodos &&
   prev.paneAuxLayout.hideMessages === next.paneAuxLayout.hideMessages &&
   prev.paneAuxLayout.hideSessionTools === next.paneAuxLayout.hideSessionTools &&
   prev.paneCount === next.paneCount &&
@@ -742,7 +752,7 @@ const MultiPaneExtraPaneCell = memo(
       absolutePaneIndex,
       resolvedRepo,
     );
-    // 文件 / 终端独立 slot；需求/快捷操作仅挂 pane 0，extra pane 不展示。
+    // 文件 / 终端独立 slot；需求/快捷操作/待办仅挂 pane 0，extra pane 不展示。
     const panelBelowMessages = paneAuxLayout.panelBelowMessages;
     const {
       centerView,
@@ -754,6 +764,7 @@ const MultiPaneExtraPaneCell = memo(
         hasFiles: Boolean(panelBelowMessages),
         hasRequirements: false,
         hasQuickActions: false,
+        hasTodos: false,
         hasTerminal: terminalMounted,
       },
       hidePaneMessages,
@@ -764,6 +775,7 @@ const MultiPaneExtraPaneCell = memo(
           hasFiles: Boolean(panelBelowMessages),
           hasRequirements: false,
           hasQuickActions: false,
+          hasTodos: false,
           hasTerminal: terminalMounted,
         }),
       [panelBelowMessages, terminalMounted],
@@ -1265,6 +1277,7 @@ const MultiPaneExtraPaneCell = memo(
     prev.paneAuxLayout.panelBelowMessages === next.paneAuxLayout.panelBelowMessages &&
     prev.paneAuxLayout.panelBelowRequirements === next.paneAuxLayout.panelBelowRequirements &&
     prev.paneAuxLayout.panelBelowQuickActions === next.paneAuxLayout.panelBelowQuickActions &&
+    prev.paneAuxLayout.panelBelowTodos === next.paneAuxLayout.panelBelowTodos &&
     prev.paneAuxLayout.hideMessages === next.paneAuxLayout.hideMessages &&
     prev.paneAuxLayout.hideSessionTools === next.paneAuxLayout.hideSessionTools,
 );
@@ -1441,6 +1454,13 @@ export const ClaudeMultiPaneGrid = memo(function ClaudeMultiPaneGrid({
     // 屏数变化是显著的布局切换：重置最近聚焦 pane，避免残留旧索引（可能已超出新屏数
     // 或指向非预期 pane）导致文件树点击路由错位；之后 fallback primary，直到用户再次聚焦某屏。
     resetActivePaneIndex();
+  }, [paneCount]);
+
+  // 打开多屏 / 改变屏数时网格瞬间重排：窗格级联淡入把硬切掩盖成一次有序落位。
+  useLayoutEffect(() => {
+    const container = multiPanesRef.current;
+    if (!container) return;
+    return animatePaneGridEntrance(container);
   }, [paneCount]);
 
   useEffect(() => {

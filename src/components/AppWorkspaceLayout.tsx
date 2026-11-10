@@ -93,13 +93,14 @@ import { buildCenterSwitcherOptions, CenterViewControlContext, useCenterView } f
 import { registerPaneCenterViewSetter, syncPaneCenterView } from "../stores/paneCenterViewControlStore";
 import { useWorkspaceMemoPanelOpen } from "../stores/workspaceMemoPanelStore";
 import { useWorkspaceQuickActionsPanelOpen } from "../stores/workspaceQuickActionsPanelStore";
+import { useWorkspaceTodosPanelOpen } from "../stores/workspaceTodosPanelStore";
 import { openTerminalCenterPanel, useTerminalCenterPanelState } from "../stores/terminalCenterPanelStore";
 import {
   setRepositoryRunCommandAutoFixHandler,
 } from "../stores/repositoryRunCommandRuntimeStore";
 import { setPageMonitorAutoFixHandler } from "../stores/chromeDevtoolsMonitorRuntimeStore";
 import type { CenterView } from "./ClaudeSessions/ClaudeChat";
-import { WORKSPACE_MEMO_PANEL_NODE, WORKSPACE_QUICK_ACTIONS_PANEL_NODE } from "./workspaceAuxPanelNodes";
+import { WORKSPACE_MEMO_PANEL_NODE, WORKSPACE_QUICK_ACTIONS_PANEL_NODE, WORKSPACE_TODOS_PANEL_NODE } from "./workspaceAuxPanelNodes";
 import { DeferredWorkspaceRequirementModal } from "./WorkspaceMemoPanel/DeferredWorkspaceRequirementModal";
 import { TERMINAL_CENTER_SLOT_SENTINEL } from "./TerminalPanel/terminalCenterSlot";
 import { WorkspaceFileTreeRail } from "./WorkspaceFileTreeRail";
@@ -516,6 +517,8 @@ interface ConnectedClaudeSessionsProps {
   memoOpen: boolean;
   /** 全局快捷操作中栏面板是否打开（独立 CenterView slot，可与需求同开）。 */
   quickActionsOpen: boolean;
+  /** 全局待办事项中栏面板是否打开（独立 CenterView slot，可与需求/快捷操作同开）。 */
+  todosOpen: boolean;
 }
 
 function connectedClaudeSessionsPropsEqual(
@@ -527,6 +530,7 @@ function connectedClaudeSessionsPropsEqual(
   if (prev.centerView !== next.centerView) return false;
   if (prev.memoOpen !== next.memoOpen) return false;
   if (prev.quickActionsOpen !== next.quickActionsOpen) return false;
+  if (prev.todosOpen !== next.todosOpen) return false;
   return claudeSessionsShellPropsEqual(prev.claudeSessionsProps, next.claudeSessionsProps);
 }
 
@@ -538,15 +542,17 @@ const ConnectedClaudeSessions = memo(function ConnectedClaudeSessions({
   centerView,
   memoOpen,
   quickActionsOpen,
+  todosOpen,
 }: ConnectedClaudeSessionsProps) {
   const terminalCenter = useTerminalCenterPanelState();
-  // resolvePaneAuxLayout 被 shell memo 的 skipFunctions 忽略；终端/需求/快捷操作开闭必须 bump 版本号，
+  // resolvePaneAuxLayout 被 shell memo 的 skipFunctions 忽略；终端/需求/快捷操作/待办开闭必须 bump 版本号，
   // 否则第二屏及以后收不到最新 panelBelow*（按钮亮了但面板不挂）。
   const auxLayoutVersion =
     ((centerAuxPanelsNodeByPaneVersion & 0xffff) << 16) |
     ((memoOpen ? 1 : 0) << 15) |
     ((quickActionsOpen ? 1 : 0) << 14) |
-    (terminalCenter.revision & 0x3fff);
+    ((todosOpen ? 1 : 0) << 13) |
+    (terminalCenter.revision & 0x1fff);
   const resolvePaneAuxLayout = useCallback(
     (paneIndex: number): PaneAuxLayout => {
       // 多 pane 下各 pane 独立判断自己是否挂文件编辑器。
@@ -560,6 +566,8 @@ const ConnectedClaudeSessions = memo(function ConnectedClaudeSessions({
         paneIndex === 0 && memoOpen ? WORKSPACE_MEMO_PANEL_NODE : undefined;
       const quickActionsPanel =
         paneIndex === 0 && quickActionsOpen ? WORKSPACE_QUICK_ACTIONS_PANEL_NODE : undefined;
+      const todosPanel =
+        paneIndex === 0 && todosOpen ? WORKSPACE_TODOS_PANEL_NODE : undefined;
       const terminalPanel = terminalCenter.mountedPaneIndexes.includes(paneIndex)
         ? TERMINAL_CENTER_SLOT_SENTINEL
         : null;
@@ -567,6 +575,7 @@ const ConnectedClaudeSessions = memo(function ConnectedClaudeSessions({
         filePanel == null &&
         requirementsPanel == null &&
         quickActionsPanel == null &&
+        todosPanel == null &&
         terminalPanel == null
       ) {
         return { hideMessages: false, hideSessionTools: false };
@@ -575,12 +584,13 @@ const ConnectedClaudeSessions = memo(function ConnectedClaudeSessions({
         panelBelowMessages: filePanel,
         panelBelowRequirements: requirementsPanel,
         panelBelowQuickActions: quickActionsPanel,
+        panelBelowTodos: todosPanel,
         panelBelowTerminal: terminalPanel,
         hideMessages: false,
         hideSessionTools: false,
       };
     },
-    [centerAuxPanelsNodeByPane, memoOpen, quickActionsOpen, terminalCenter.mountedPaneIndexes],
+    [centerAuxPanelsNodeByPane, memoOpen, quickActionsOpen, todosOpen, terminalCenter.mountedPaneIndexes],
   );
 
   const primaryAux = resolvePaneAuxLayout(0);
@@ -593,6 +603,7 @@ const ConnectedClaudeSessions = memo(function ConnectedClaudeSessions({
         panelBelowMessages={primaryAux.panelBelowMessages}
         panelBelowRequirements={primaryAux.panelBelowRequirements}
         panelBelowQuickActions={primaryAux.panelBelowQuickActions}
+        panelBelowTodos={primaryAux.panelBelowTodos}
         resolvePaneAuxLayout={resolvePaneAuxLayout}
         centerAuxPanelsNodeByPaneVersion={auxLayoutVersion}
         centerView={centerView}
@@ -1225,6 +1236,7 @@ export function AppWorkspaceLayout({
   // centerAuxPanelsNodeByPane 定义之后以避开 TDZ。
   const memoOpen = useWorkspaceMemoPanelOpen();
   const quickActionsOpen = useWorkspaceQuickActionsPanelOpen();
+  const todosOpen = useWorkspaceTodosPanelOpen();
   const terminalCenter = useTerminalCenterPanelState();
   // 五态切换：文件 / 需求 / 快捷操作 / 终端各自独立 slot，DOM 可并存，由 centerView 互斥显隐。
   // 终端用 mounted（含收起保活）作为 slot 信号，与多屏一致；收起时仍保留
@@ -1241,6 +1253,7 @@ export function AppWorkspaceLayout({
       hasFiles: primaryHasFiles,
       hasRequirements: memoOpen,
       hasQuickActions: quickActionsOpen,
+      hasTodos: todosOpen,
       hasTerminal: primaryHasTerminal,
     },
     false, // 单屏 primary 的 hideMessages 恒为 false
@@ -1261,9 +1274,10 @@ export function AppWorkspaceLayout({
         hasFiles: primaryHasFiles,
         hasRequirements: memoOpen,
         hasQuickActions: quickActionsOpen,
+        hasTodos: todosOpen,
         hasTerminal: primaryHasTerminal,
       }),
-    [primaryHasFiles, primaryHasTerminal, memoOpen, quickActionsOpen],
+    [primaryHasFiles, primaryHasTerminal, memoOpen, quickActionsOpen, todosOpen],
   );
 
   // 单屏下把 pane 0 的 requestCenterView 注册到跨层控制通道，供
@@ -1908,6 +1922,7 @@ export function AppWorkspaceLayout({
                             centerAuxPanelsNodeByPaneVersion={centerAuxPanelsNodeByPaneVersion}
                             memoOpen={memoOpen}
                             quickActionsOpen={quickActionsOpen}
+                            todosOpen={todosOpen}
                           />
                           </CenterViewControlContext.Provider>
                         </Suspense>

@@ -50,10 +50,18 @@ pub struct WorkspaceTodoItemDto {
     pub due_at: Option<i64>,
     #[serde(default)]
     pub notes: String,
+    #[serde(default = "default_todo_important")]
+    pub important: bool,
+    #[serde(default)]
+    pub urgent: bool,
     #[serde(default)]
     pub sort_order: i64,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+fn default_todo_important() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -163,6 +171,8 @@ fn normalize_todo_item(raw: WorkspaceTodoItemDto) -> Option<WorkspaceTodoItemDto
         completed: raw.completed,
         due_at,
         notes: raw.notes,
+        important: raw.important,
+        urgent: raw.urgent,
         sort_order,
         created_at,
         updated_at,
@@ -289,8 +299,8 @@ fn replace_todos_conn(
         let mut insert = conn
             .prepare_cached(
                 "INSERT INTO workspace_todos (
-                    scope_kind, scope_id, id, title, completed, due_at, notes, sort_order, created_at, updated_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    scope_kind, scope_id, id, title, completed, due_at, notes, important, urgent, sort_order, created_at, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             )
             .map_err(|e| e.to_string())?;
         for item in items {
@@ -303,6 +313,8 @@ fn replace_todos_conn(
                     if item.completed { 1 } else { 0 },
                     item.due_at,
                     item.notes,
+                    if item.important { 1 } else { 0 },
+                    if item.urgent { 1 } else { 0 },
                     item.sort_order,
                     item.created_at,
                     item.updated_at,
@@ -340,7 +352,7 @@ fn list_todos_conn(
 ) -> Result<WorkspaceTodosPayloadDto, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, title, completed, due_at, notes, sort_order, created_at, updated_at
+            "SELECT id, title, completed, due_at, notes, important, urgent, sort_order, created_at, updated_at
              FROM workspace_todos
              WHERE scope_kind = ?1 AND scope_id = ?2
              ORDER BY completed ASC, sort_order ASC, updated_at DESC",
@@ -349,15 +361,19 @@ fn list_todos_conn(
     let rows = stmt
         .query_map(params![scope_kind, scope_id], |row| {
             let completed_int: i64 = row.get(2)?;
+            let important_int: i64 = row.get(5)?;
+            let urgent_int: i64 = row.get(6)?;
             Ok(WorkspaceTodoItemDto {
                 id: row.get(0)?,
                 title: row.get(1)?,
                 completed: completed_int != 0,
                 due_at: row.get(3)?,
                 notes: row.get(4)?,
-                sort_order: row.get(5)?,
-                created_at: row.get(6)?,
-                updated_at: row.get(7)?,
+                important: important_int != 0,
+                urgent: urgent_int != 0,
+                sort_order: row.get(7)?,
+                created_at: row.get(8)?,
+                updated_at: row.get(9)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -482,6 +498,9 @@ pub fn seed_migrate_workspace_todos_to_global(conn: &Connection) -> Result<(), S
                 completed: completed_int != 0,
                 due_at: row.get(3)?,
                 notes: row.get(4)?,
+                // 048 先于 059 执行，此时尚无四象限列；旧待办默认归入「重要不紧急」。
+                important: true,
+                urgent: false,
                 sort_order: row.get(5)?,
                 created_at: row.get(6)?,
                 updated_at: row.get(7)?,
@@ -779,6 +798,8 @@ mod tests {
             .expect("pinned schema applies");
         conn.execute_batch(include_str!("../migrations/052_workspace_quick_actions_category.sql"))
             .expect("category schema applies");
+        conn.execute_batch(include_str!("../migrations/059_workspace_todos_quadrant.sql"))
+            .expect("todos quadrant schema applies");
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS app_settings (
                key TEXT PRIMARY KEY NOT NULL,
@@ -820,6 +841,8 @@ mod tests {
             completed: false,
             due_at: None,
             notes: String::new(),
+            important: true,
+            urgent: true,
             sort_order: 1,
             created_at: 10,
             updated_at: 20,
@@ -828,6 +851,8 @@ mod tests {
         let loaded = list_todos_conn(&conn, "project", "p1").expect("load");
         assert_eq!(loaded.items.len(), 1);
         assert_eq!(loaded.items[0].title, "Buy milk");
+        assert!(loaded.items[0].important);
+        assert!(loaded.items[0].urgent);
     }
 
     #[test]

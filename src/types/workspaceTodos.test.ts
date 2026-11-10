@@ -3,7 +3,9 @@ import {
   createWorkspaceTodoItem,
   isWorkspaceTodoOverdue,
   parseWorkspaceTodosPayload,
+  resolveWorkspaceTodoQuadrant,
   sortWorkspaceTodoItems,
+  workspaceTodoQuadrantFlags,
 } from "./workspaceTodos";
 
 describe("workspaceTodos", () => {
@@ -44,6 +46,8 @@ describe("workspaceTodos", () => {
           completed: false,
           dueAt: 100,
           notes: "",
+          important: true,
+          urgent: false,
           sortOrder: 1,
           createdAt: 1,
           updatedAt: 1,
@@ -59,6 +63,8 @@ describe("workspaceTodos", () => {
           completed: true,
           dueAt: 100,
           notes: "",
+          important: true,
+          urgent: false,
           sortOrder: 1,
           createdAt: 1,
           updatedAt: 1,
@@ -83,6 +89,8 @@ describe("workspaceTodos", () => {
         completed: false,
         dueAt: null,
         notes: "",
+        important: true,
+        urgent: false,
         sortOrder: 20,
         createdAt: 1,
         updatedAt: 1,
@@ -93,11 +101,44 @@ describe("workspaceTodos", () => {
         completed: false,
         dueAt: null,
         notes: "",
+        important: true,
+        urgent: false,
         sortOrder: 10,
         createdAt: 1,
         updatedAt: 1,
       },
     ]);
     expect(sorted.map((row) => row.id)).toEqual(["1", "2"]);
+  });
+});
+
+describe("workspaceTodos quadrant", () => {
+  test("createWorkspaceTodoItem defaults to schedule quadrant", () => {
+    const item = createWorkspaceTodoItem("计划任务");
+    expect(item.important).toBe(true);
+    expect(item.urgent).toBe(false);
+    expect(resolveWorkspaceTodoQuadrant(item)).toBe("schedule");
+  });
+
+  test("createWorkspaceTodoItem honors explicit quadrant", () => {
+    const item = createWorkspaceTodoItem("危机", Date.now(), "do");
+    expect(resolveWorkspaceTodoQuadrant(item)).toBe("do");
+    expect(workspaceTodoQuadrantFlags("delegate")).toEqual({ important: false, urgent: true });
+    expect(workspaceTodoQuadrantFlags("eliminate")).toEqual({ important: false, urgent: false });
+  });
+
+  test("resolveWorkspaceTodoQuadrant maps all four combinations", () => {
+    expect(resolveWorkspaceTodoQuadrant({ important: true, urgent: true })).toBe("do");
+    expect(resolveWorkspaceTodoQuadrant({ important: true, urgent: false })).toBe("schedule");
+    expect(resolveWorkspaceTodoQuadrant({ important: false, urgent: true })).toBe("delegate");
+    expect(resolveWorkspaceTodoQuadrant({ important: false, urgent: false })).toBe("eliminate");
+  });
+
+  test("parseWorkspaceTodosPayload defaults legacy items to schedule", () => {
+    const payload = parseWorkspaceTodosPayload(
+      JSON.stringify({ version: 1, items: [{ id: "legacy", title: "旧任务", createdAt: 1, updatedAt: 1 }] }),
+    );
+    expect(payload.items[0]?.important).toBe(true);
+    expect(payload.items[0]?.urgent).toBe(false);
   });
 });

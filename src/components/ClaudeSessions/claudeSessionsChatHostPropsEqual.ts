@@ -59,6 +59,7 @@ export function claudeSessionsChatHostPropsEqual(
   if (prev.panelBelowMessages !== next.panelBelowMessages) return false;
   if (prev.panelBelowRequirements !== next.panelBelowRequirements) return false;
   if (prev.panelBelowQuickActions !== next.panelBelowQuickActions) return false;
+  if (prev.panelBelowTodos !== next.panelBelowTodos) return false;
   if (prev.panelBelowTerminal !== next.panelBelowTerminal) return false;
   if (prev.centerAuxPanelsNodeByPaneVersion !== next.centerAuxPanelsNodeByPaneVersion) return false;
   if (prev.omcBatchPipelineActive !== next.omcBatchPipelineActive) return false;
@@ -87,6 +88,7 @@ export function claudeSessionsChatHostPropsEqual(
       "panelBelowMessages",
       "panelBelowRequirements",
       "panelBelowQuickActions",
+      "panelBelowTodos",
       "panelBelowTerminal",
     ],
     skipFunctions: true,
