@@ -2,7 +2,7 @@ import { isCanvasDocumentPath } from "./canvasArtifacts";
 
 /** Canvas accepts browser-native artifacts; JSX/TSX still require the project's build. */
 export function isRepositoryCanvasPath(path: string): boolean {
-  return /\.(html?|svg)$/i.test(path) || isCanvasDocumentPath(path);
+  return /\.svg$/i.test(path) || isCanvasDocumentPath(path);
 }
 
 /** Opaque-origin iframe plus CSP: artifact scripts never share Wise's origin or IPC. */

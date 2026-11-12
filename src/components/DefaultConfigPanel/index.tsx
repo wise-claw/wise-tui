@@ -997,27 +997,27 @@ export function DefaultConfigPanel() {
           />
           <DefaultConfigRow
             title="文件打开"
-            hint="侧栏点击"
-            detail="默认在当前会话屏内打开文件，也可选择新开一屏"
+            hint="所有文件入口"
+            detail="文件统一在当前会话的消息区打开，或固定在会话右侧并排显示"
             control={
-              <DefaultConfigOptionPick<"current" | "new-pane">
-                aria-label="文件树打开方式"
+              <DefaultConfigOptionPick<"current" | "right">
+                aria-label="文件打开位置"
                 disabled={fileTreeOpenInNewPane.loading || fileTreeOpenInNewPane.saving}
-                value={fileTreeOpenInNewPane.openInNewPane ? "new-pane" : "current"}
+                value={fileTreeOpenInNewPane.openOnRight ? "right" : "current"}
                 options={[
                   { label: "会话屏", value: "current" },
-                  { label: "新屏", value: "new-pane" },
+                  { label: "右侧", value: "right" },
                 ]}
                 onChange={(value) => {
-                  void fileTreeOpenInNewPane.save(value === "new-pane");
+                  void fileTreeOpenInNewPane.save(value === "right");
                 }}
               />
             }
           />
           <DefaultConfigRow
             title="会话右栏"
-            hint="消息区复用"
-            detail="默认在会话屏内通过顶部标签切换消息、文件等内容，也可选择并排显示"
+            hint="其它功能"
+            detail="未打开文件时，设置需求、终端等功能使用顶部 Tab 或右侧并排显示"
             control={
               <DefaultConfigOptionPick<"rail" | "tabs">
                 aria-label="会话右栏展示方式"

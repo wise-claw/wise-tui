@@ -21,7 +21,7 @@ export function conversationCanvasArtifacts(source: string): ConversationCanvasA
     }
     const close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
     if (close && close[1][0] === fence.marker && close[1].length >= fence.length) {
-      if (["html", "htm", "svg"].includes(fence.lang) && fence.lines.join("\n").trim() && artifacts.length <= 12) {
+      if (fence.lang === "svg" && fence.lines.join("\n").trim() && artifacts.length <= 12) {
         const index = artifacts.length;
         artifacts.push({ title: `${fence.lang === "svg" ? "设计图" : "页面"} ${index}`, path: `画布-${index}.${fence.lang}`, content: fence.lines.join("\n") });
       }

@@ -34,6 +34,7 @@ import { ClaudeChatQuickActionsChrome } from "./ClaudeChatQuickActionsChrome";
 import { composerRegionChunk } from "./ClaudeChatComposerTray";
 import type { CenterView } from "../../stores/paneCenterViewControlStore";
 import { adjustMainWindowLogicalWidthByDelta } from "../../services/mainWindowLayout";
+import { useFileTreeOpenOnRight } from "../../hooks/useFileTreeOpenOnRight";
 import { useSessionAuxReuseInCenterTabs } from "../../hooks/useSessionAuxReuseInCenterTabs";
 import { useKeyChangeEnterAnimation } from "../../hooks/useKeyChangeEnterAnimation";
 
@@ -1866,8 +1867,10 @@ export function ClaudeChatInner({
   const hasAnyAuxPanel =
     hasFilesPanel || hasRequirementsPanel || hasQuickActionsPanel || hasTodosPanel || hasTerminalPanel;
   const reuseInCenterTabs = useSessionAuxReuseInCenterTabs();
+  const filesOpenOnRight = useFileTreeOpenOnRight();
   const auxWorkbench = resolveSessionAuxWorkbench({
     reuseInCenterTabs,
+    fileOpenPlacement: filesOpenOnRight ? "right" : "current",
     hideMessages,
     hasFilesPanel,
     hasRequirementsPanel,

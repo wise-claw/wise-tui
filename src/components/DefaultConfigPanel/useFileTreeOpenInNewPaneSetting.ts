@@ -6,15 +6,19 @@ import {
   WISE_FILE_TREE_OPEN_IN_NEW_PANE_CHANGED,
 } from "../../services/wiseDefaultConfigStore";
 
+/**
+ * 「文件打开」偏好：`true` 表示文件固定在当前会话右侧并排显示，`false` 表示在会话屏内打开。
+ * 存储键沿用历史的 `fileTreeOpenInNewPane`（原「新屏」语义），以便旧偏好平滑迁移。
+ */
 export function useFileTreeOpenInNewPaneSetting() {
-  const [openInNewPane, setOpenInNewPane] = useState(false);
+  const [openOnRight, setOpenOnRight] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      setOpenInNewPane(await loadFileTreeOpenInNewPaneFromStore());
+      setOpenOnRight(await loadFileTreeOpenInNewPaneFromStore());
     } finally {
       setLoading(false);
     }
@@ -29,7 +33,7 @@ export function useFileTreeOpenInNewPaneSetting() {
     const onChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ openInNewPane?: boolean }>).detail;
       if (typeof detail?.openInNewPane === "boolean") {
-        setOpenInNewPane(detail.openInNewPane);
+        setOpenOnRight(detail.openInNewPane);
       } else {
         void refresh();
       }
@@ -42,11 +46,11 @@ export function useFileTreeOpenInNewPaneSetting() {
 
   const save = useCallback(
     async (next: boolean) => {
-      if (next === openInNewPane) return;
+      if (next === openOnRight) return;
       setSaving(true);
       try {
         await saveFileTreeOpenInNewPaneToStore(next);
-        setOpenInNewPane(next);
+        setOpenOnRight(next);
       } catch (err) {
         message.error(`保存失败：${err instanceof Error ? err.message : String(err)}`);
         throw err;
@@ -54,8 +58,8 @@ export function useFileTreeOpenInNewPaneSetting() {
         setSaving(false);
       }
     },
-    [openInNewPane],
+    [openOnRight],
   );
 
-  return { openInNewPane, loading, saving, refresh, save };
+  return { openOnRight, loading, saving, refresh, save };
 }

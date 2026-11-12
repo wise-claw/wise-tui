@@ -95,6 +95,8 @@ export function resolveSessionAuxWorkbench(input: {
   hasTodosPanel: boolean;
   hasTerminalPanel: boolean;
   centerView: CenterView;
+  /** 文件存在时由“文件打开”设置决定位置；缺省沿用旧版全局右栏设置。 */
+  fileOpenPlacement?: "current" | "right";
 }): {
   effectiveCenterView: CenterView;
   sideBySideAux: boolean;
@@ -114,8 +116,12 @@ export function resolveSessionAuxWorkbench(input: {
     input.hasTodosPanel ||
     input.hasTerminalPanel;
   const effectiveCenterView = resolveEffectiveCenterView(input);
-  const exclusiveCenterTabs = hasAnyAuxPanel && input.reuseInCenterTabs && !input.hideMessages;
-  const sideBySideAux = hasAnyAuxPanel && !input.hideMessages && !input.reuseInCenterTabs;
+  const reuseInCenterTabs =
+    input.hasFilesPanel && input.fileOpenPlacement
+      ? input.fileOpenPlacement === "current"
+      : input.reuseInCenterTabs;
+  const exclusiveCenterTabs = hasAnyAuxPanel && reuseInCenterTabs && !input.hideMessages;
+  const sideBySideAux = hasAnyAuxPanel && !input.hideMessages && !reuseInCenterTabs;
   const auxView =
     effectiveCenterView === "messages" && sideBySideAux
       ? fallbackAuxView(input)

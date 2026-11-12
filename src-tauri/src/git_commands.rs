@@ -1207,11 +1207,14 @@ fn git_show_revision_blocking(
     repository_path: String,
     revision_path: String,
 ) -> Result<String, String> {
+    // 固定 C locale：stderr 关键字匹配依赖英文报错，本地化后（如 zh_CN）
+    // 「exists on disk, but not in」会变成中文，导致新增文件被误判为加载失败。
     let output = Command::new("git")
         .arg("-C")
         .arg(&repository_path)
         .arg("show")
         .arg(&revision_path)
+        .env("LC_ALL", "C")
         .output()
         .map_err(|e| format!("git show failed to start: {}", e))?;
 

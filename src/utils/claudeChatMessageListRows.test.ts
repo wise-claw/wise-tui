@@ -206,18 +206,37 @@ describe("buildChatMessageListRows", () => {
     expect(rows.map((row) => (row.kind === "message" ? row.msg.id : row.kind))).toEqual([1, 3]);
   });
 
-  test("merges consecutive same-sender rows", () => {
+  test("coalesces consecutive assistant rows into one bubble", () => {
     const messages = [
-      msg({ id: 1, role: "user", content: "a" }),
-      msg({ id: 2, role: "user", content: "b" }),
+      msg({ id: 1, role: "assistant", content: "a" }),
+      msg({ id: 2, role: "assistant", content: "b" }),
     ];
     const rows = buildChatMessageListRows(messages, {
       sessionStatus: "idle",
       showListEndThinkingHint: false,
     });
-    expect(rows).toHaveLength(2);
+    // 助手分段在 fold 阶段已 coalesce，列表只保留一条，不再产生 merged 行。
+    expect(rows).toHaveLength(1);
     expect(rows[0]!.kind === "message" && rows[0]!.mergedWithPrevious).toBe(false);
-    expect(rows[1]!.kind === "message" && rows[1]!.mergedWithPrevious).toBe(true);
+  });
+
+  test("keeps consecutive user messages as separate bubbles", () => {
+    const messages = [
+      msg({ id: 1, role: "user", content: "你好" }),
+      msg({ id: 2, role: "user", content: "你好" }),
+      msg({ id: 3, role: "user", content: "你好" }),
+    ];
+    const rows = buildChatMessageListRows(messages, {
+      sessionStatus: "idle",
+      showListEndThinkingHint: false,
+    });
+    expect(rows).toHaveLength(3);
+    // 每条用户消息都要独立成组：否则第二条起会失去用户消息卡片样式。
+    expect(rows.map((row) => (row.kind === "message" ? row.mergedWithPrevious : null))).toEqual([
+      false,
+      false,
+      false,
+    ]);
   });
 
   test("folds absorbed tool_result user rows before building list rows", () => {

@@ -295,6 +295,43 @@ describe("claudeChatHelpers", () => {
     expect(layout.auxView).toBe("files");
   });
 
+  test("resolveSessionAuxWorkbench keeps files side-by-side when 文件打开 selects 右侧", () => {
+    const layout = resolveSessionAuxWorkbench({
+      reuseInCenterTabs: true,
+      fileOpenPlacement: "right",
+      hideMessages: false,
+      hasFilesPanel: true,
+      hasRequirementsPanel: false,
+      hasQuickActionsPanel: false,
+      hasTodosPanel: false,
+      hasTerminalPanel: false,
+      centerView: "messages",
+    });
+    expect(layout.sideBySideAux).toBe(true);
+    expect(layout.exclusiveCenterTabs).toBe(false);
+    expect(layout.messagesPaneVisible).toBe(true);
+    expect(layout.filesPaneVisible).toBe(true);
+    expect(layout.auxView).toBe("files");
+  });
+
+  test("resolveSessionAuxWorkbench honors 会话屏 placement even when the rail default is side-by-side", () => {
+    const layout = resolveSessionAuxWorkbench({
+      reuseInCenterTabs: false,
+      fileOpenPlacement: "current",
+      hideMessages: false,
+      hasFilesPanel: true,
+      hasRequirementsPanel: false,
+      hasQuickActionsPanel: false,
+      hasTodosPanel: false,
+      hasTerminalPanel: false,
+      centerView: "messages",
+    });
+    expect(layout.sideBySideAux).toBe(false);
+    expect(layout.exclusiveCenterTabs).toBe(true);
+    expect(layout.messagesPaneVisible).toBe(true);
+    expect(layout.filesPaneVisible).toBe(false);
+  });
+
   test("resolveSessionAuxWorkbench exclusive tabs hide files while viewing messages", () => {
     const onMessages = resolveSessionAuxWorkbench({
       reuseInCenterTabs: true,

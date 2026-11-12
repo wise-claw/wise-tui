@@ -15,6 +15,7 @@ import { message, Popover, Segmented, Spin } from "antd";
 import { Suspense, memo, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { useWiseTopbarChromeVisibility } from "../../hooks/useWiseTopbarChromeVisibility";
 import { useRepositoryShortcutHints, withRepositoryShortcutHint } from "../../hooks/useRepositoryShortcutHints";
+import { useFileTreeOpenOnRight } from "../../hooks/useFileTreeOpenOnRight";
 import { useSessionAuxReuseInCenterTabs } from "../../hooks/useSessionAuxReuseInCenterTabs";
 import { RemoteEntryTopbarStrip } from "../RemoteEntryTopbarStrip";
 import { WorkspaceQuickActionsTopbarStrip } from "../WorkspaceQuickActionsTopbarStrip";
@@ -297,8 +298,13 @@ export const Topbar = memo(function Topbar({
   const shortcutHints = useRepositoryShortcutHints();
   const hudActive = useWiseHudModeActive();
   const reuseInCenterTabs = useSessionAuxReuseInCenterTabs();
+  const filesOpenOnRight = useFileTreeOpenOnRight();
+  const hasFilesCenterView = centerSwitcherOptions.some((option) => option.value === "files");
+  // 文件固定在右侧并排时，消息与文件不再互斥，顶部切换器没有意义。
+  const filesAreSideBySide = hasFilesCenterView && filesOpenOnRight;
   const showCenterSwitcher =
     reuseInCenterTabs &&
+    !filesAreSideBySide &&
     centerSwitcherVisible &&
     Boolean(onCenterViewChange) &&
     centerSwitcherOptions.length > 1;

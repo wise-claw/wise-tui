@@ -8,9 +8,9 @@ export type GitPanelOpenFileOptions = {
   line?: number | null;
   /** Absolute root for read/write; defaults to hook `repositoryPath` (active repo). */
   fileRootPath?: string;
-  /** 来自侧栏文件树点击；配合默认配置决定是否新开一屏。 */
+  /** 来自侧栏文件树点击；配合默认配置决定文件在会话屏内还是会话右侧打开。 */
   fromFileTree?: boolean;
-  /** 入口指定编辑器宿主（左栏为第一屏，本屏文件树为所在屏），优先于新屏偏好。 */
+  /** 入口指定编辑器宿主（左栏 Git 差异为第一屏，本屏文件树为所在屏），优先于最近聚焦屏。 */
   targetPaneIndex?: number;
 };
 

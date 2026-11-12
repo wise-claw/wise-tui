@@ -131,10 +131,16 @@ function buildSingleChatMessageListRow(
   );
   const prevInSession = prevRenderableIndex >= 0 ? messages[prevRenderableIndex] : undefined;
   const shouldMergeSystemMessages = msg.role !== "system" && prevInSession?.role !== "system";
+  const senderGroupKey = getMessageSenderGroupKey(msg);
+  // 用户消息是独立发送：连续多条用户消息各自保留气泡卡片。若跟随「同一发送者合并」，
+  // 第二条起会退化成裸文本（只有首条有底色/描边），看起来像丢了用户消息样式。
+  // 助手分段（含 tool_result 折叠后的行）仍需合并，避免重复留白。
+  const canMergeWithPrevious = senderGroupKey !== "user:normal";
   const mergedWithPrevious =
     shouldMergeSystemMessages &&
+    canMergeWithPrevious &&
     prevInSession !== undefined &&
-    getMessageSenderGroupKey(prevInSession) === getMessageSenderGroupKey(msg);
+    getMessageSenderGroupKey(prevInSession) === senderGroupKey;
 
   return {
     kind: "message",

@@ -14,7 +14,7 @@ export function useRepositoryFileEditorOpenFile(): OpenRepositoryFileHandler {
   return value;
 }
 
-/** 固定入口的目标屏，优先于最近聚焦屏和文件树新屏偏好。 */
+/** 固定入口的目标屏，优先于最近聚焦屏。 */
 export function useRepositoryFileEditorOpenFileInPane(paneIndex: number): OpenRepositoryFileHandler {
   const openFile = useRepositoryFileEditorOpenFile();
   return useCallback((path, options) => {

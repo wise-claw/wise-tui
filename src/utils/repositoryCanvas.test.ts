@@ -4,10 +4,10 @@ import { buildRepositoryCanvasDocument, isRepositoryCanvasPath } from "./reposit
 
 describe("repository Canvas documents", () => {
   test("recognizes browser artifacts without treating source modules as runnable pages", () => {
-    for (const path of ["output/demo.html", "demo.HTM", "diagram.SVG", "产品方案.md", "design.MARKDOWN"]) {
+    for (const path of ["diagram.SVG", "产品方案.md", "design.MARKDOWN"]) {
       expect(isRepositoryCanvasPath(path)).toBe(true);
     }
-    for (const path of ["app.tsx", "demo.html.ts", "image.png"]) {
+    for (const path of ["output/demo.html", "demo.HTM", "app.tsx", "demo.html.ts", "image.png"]) {
       expect(isRepositoryCanvasPath(path)).toBe(false);
     }
   });

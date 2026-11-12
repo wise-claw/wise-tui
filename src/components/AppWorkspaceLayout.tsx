@@ -58,15 +58,8 @@ import type { RepositoryFilePreviewModal } from "./RepositoryFilePreviewModal";
 import type { SkillsHub } from "./SkillsHub";
 import type { ScheduledTasksOverlayTarget } from "./RepositoryScheduledTasksModal";
 import { resolveWorkspaceMainSession } from "../utils/resolveWorkspaceMainSession";
-import type { PaneCount, PaneSlot } from "../constants/mainLayoutWidths";
-import {
-  loadFileTreeOpenInNewPaneFromStore,
-  WISE_FILE_TREE_OPEN_IN_NEW_PANE_CHANGED,
-} from "../services/wiseDefaultConfigStore";
-import { planFileViewerPaneIndex } from "../utils/fileViewerPanePlacement";
 import { resolveRepositoryForSession } from "../utils/repositoryMainSessionBinding";
 import type { PaneAuxLayout } from "./ClaudeSessions/paneAuxLayout";
-import { waitLayoutFrames } from "../services/mainWindowLayout";
 import type { WorkflowTemplateItem } from "../types";
 import { resolveCockpitHubPane, type ViewMode } from "../types/viewMode";
 import { resolveEngineForSession } from "../utils/sessionExecutionEngine";
@@ -191,20 +184,6 @@ type RevealFileInExplorerHandler = (
   relativePath: string,
   isDirectory?: boolean,
 ) => void;
-
-let fileViewerPaneSlotCounter = 0;
-function createFileViewerPaneSlot(): PaneSlot {
-  fileViewerPaneSlotCounter += 1;
-  return {
-    slotId: `file-viewer-${Date.now()}-${fileViewerPaneSlotCounter}`,
-    sessionId: null,
-    repositoryId: null,
-  };
-}
-
-function isPlainRepositoryFileOpen(options?: GitPanelOpenFileOptions): boolean {
-  return !options?.fromGitChanges && !options?.fromCommit && !options?.fromCommitCompare;
-}
 
 interface RepositoryFileEditorPanelContextValue {
   activePath: string | null;
@@ -456,7 +435,8 @@ const ConnectedLeftSidebar = memo(function ConnectedLeftSidebar({
   parked,
   siderWidth,
 }: ConnectedLeftSidebarProps) {
-  // 左栏及由它提供上下文的全局文件树/Git 列表统一在第一屏打开。
+  // 左栏及由它提供上下文的全局文件树/Git 列表统一在第一屏打开；
+  // 文件是在会话屏内还是会话右侧展示，由「文件打开」偏好驱动会话右栏布局。
   const openRepositoryFile = useRepositoryFileEditorOpenFileInPane(0);
   return (
     <ErrorBoundary type="local" fallbackTitle="侧栏出错">
@@ -1371,10 +1351,9 @@ export function AppWorkspaceLayout({
    *  1) `fileRootPath` 精确匹配 `paneEditorApisRef` 中某 host 的 `repositoryPath`。
    *  2) 否则（rootPath 为空，或 rootPath 未命中）→ 走 fileEditorTargetPaneIndex
    *     指定的 host（仅适用 rootPath 为空的"无 rootPath"调用方：例如
-   *     `openRepositoryFileWithPreference` 在 `fileTreeOpenInNewPane` 路径下
-   *     由 line 1179 显式 setFileEditorTargetPaneIndex 后立即调本函数），并校验
-   *     该 host 的 repositoryPath 与 rootPath 一致（避免 stale target 把请求串到
-   *     错 pane）。
+   *     `openRepositoryFileWithPreference` 由 file 树入口显式 setFileEditorTargetPaneIndex
+   *     后立即调本函数），并校验该 host 的 repositoryPath 与 rootPath 一致（避免 stale
+   *     target 把请求串到错 pane）。
    *  3) 都没有 → primary (pane 0) host。
    *  4) 极端边界（所有 host 都没注册）→ message.warning 提示。
    *
@@ -1388,7 +1367,6 @@ export function AppWorkspaceLayout({
    *  retry 用 ref 读最新 target，确保 host repositoryPath 不匹配时仍能 fallback 到 routing 刚设的 target host。 */
   const fileEditorTargetPaneIndexRef = useRef<number | null>(null);
   fileEditorTargetPaneIndexRef.current = fileEditorTargetPaneIndex;
-  const [fileTreeOpenInNewPane, setFileTreeOpenInNewPane] = useState(false);
   /** paneCount 的 ref：供 retry fallback 判断当前是否多屏 —— 多屏下不回退 primary host，
    *  避免 exactMatch 失败时把第二屏文件错开到第一屏（错屏 + close 按钮不在本屏）。 */
   const paneCountRef = useRef(claudeSessionsProps.paneCount ?? 1);
@@ -1506,32 +1484,6 @@ export function AppWorkspaceLayout({
     [],
   );
 
-  useEffect(() => {
-    let cancelled = false;
-    void loadFileTreeOpenInNewPaneFromStore().then((value) => {
-      if (!cancelled) setFileTreeOpenInNewPane(value);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const onChanged = (event: Event) => {
-      const detail = (event as CustomEvent<{ openInNewPane?: boolean }>).detail;
-      if (typeof detail?.openInNewPane === "boolean") {
-        setFileTreeOpenInNewPane(detail.openInNewPane);
-      } else {
-        void loadFileTreeOpenInNewPaneFromStore().then(setFileTreeOpenInNewPane);
-      }
-    };
-    window.addEventListener(WISE_FILE_TREE_OPEN_IN_NEW_PANE_CHANGED, onChanged as EventListener);
-    return () => {
-      window.removeEventListener(WISE_FILE_TREE_OPEN_IN_NEW_PANE_CHANGED, onChanged as EventListener);
-    };
-  }, []);
-
   const prevAnyPaneEditorVisibleRef = useRef(false);
   /**
    * 任一 pane 的 file editor 由可见 → 不可见时，广播关闭事件给 scroll 等监听者；
@@ -1550,8 +1502,8 @@ export function AppWorkspaceLayout({
   }, [centerAuxPanelsNodeByPaneVersion]);
 
   const openRepositoryFileWithPreference = useCallback(
-    async (relativePath: string, options?: GitPanelOpenFileOptions) => {
-      // 本屏文件树显式指定目标，优先于全局新屏偏好和最近聚焦的窗格。
+    (relativePath: string, options?: GitPanelOpenFileOptions) => {
+      // 本屏文件树显式指定目标，优先于最近聚焦的窗格。
       const requestedPaneIndex = options?.targetPaneIndex;
       if (
         requestedPaneIndex != null &&
@@ -1563,45 +1515,14 @@ export function AppWorkspaceLayout({
         openRepositoryFileInPaneByRootPath(relativePath, options, requestedPaneIndex);
         return;
       }
-      const fromFileTree = options?.fromFileTree === true;
-      const plainFile = isPlainRepositoryFileOpen(options);
-      if (fromFileTree && fileTreeOpenInNewPane && plainFile) {
-        const currentPaneCount = claudeSessionsProps.paneCount ?? 1;
-        let targetPaneIndex = fileEditorTargetPaneIndex;
-        const needsNewTarget =
-          targetPaneIndex == null || targetPaneIndex >= currentPaneCount;
 
-        if (needsNewTarget) {
-          const plan = planFileViewerPaneIndex({
-            paneCount: currentPaneCount as PaneCount,
-            extraPanes: claudeSessionsProps.extraPanes ?? [],
-            createSlot: createFileViewerPaneSlot,
-          });
-          targetPaneIndex = plan.targetPaneIndex;
-
-          if (plan.nextPaneCount !== currentPaneCount && claudeSessionsProps.onChangePaneCount) {
-            const expanded = await Promise.resolve(
-              claudeSessionsProps.onChangePaneCount(plan.nextPaneCount) as void | boolean,
-            );
-            if (expanded === false) {
-              setFileEditorTargetPaneIndex(null);
-              openRepositoryFileInPaneByRootPath(relativePath, options, null);
-              return;
-            }
-            await waitLayoutFrames(1);
-          }
-        }
-
-        setFileEditorTargetPaneIndex(targetPaneIndex);
-        openRepositoryFileInPaneByRootPath(relativePath, options, targetPaneIndex);
-        return;
-      }
-
-      if (fromFileTree && !fileTreeOpenInNewPane) {
+      if (options?.fromFileTree === true) {
         // 多屏下路由到最近聚焦的 pane：文件树是全局的（绑定 primary 仓库，不绑定某屏），
         // 用户点击某屏聚焦后，文件树点击的文件应在该屏打开。activeIdx 为 null（未聚焦 / 单屏）
         // 或超出当前屏数时 fallback primary。传 number override 走 routingExplicit 快路，直接在
         // target host 打开（按 options.fileRootPath 加载，不依赖 host.repositoryPath 校验）。
+        // 文件在「会话屏内」还是「会话右侧」展示由 `fileTreeOpenInNewPane` 偏好驱动会话右栏布局，
+        // 不改变目标屏，也不再额外创建屏。
         const currentPaneCount = claudeSessionsProps.paneCount ?? 1;
         const activeIdx = currentPaneCount > 1 ? getActivePaneIndex() : null;
         if (activeIdx != null && activeIdx < currentPaneCount) {
@@ -1616,11 +1537,7 @@ export function AppWorkspaceLayout({
       openRepositoryFileInPaneByRootPath(relativePath, options);
     },
     [
-      claudeSessionsProps.extraPanes,
-      claudeSessionsProps.onChangePaneCount,
       claudeSessionsProps.paneCount,
-      fileEditorTargetPaneIndex,
-      fileTreeOpenInNewPane,
       openRepositoryFileInPaneByRootPath,
     ],
   );
