@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatCollabError, getCollabGroupHistory, mergeCollabGroupMessages, onCollabChanged } from "../../../services/collaboration";
 import type { CollabGroupMessage } from "../../../types/collaboration";
+import { startAdaptiveInterval } from "../../../utils/adaptivePoll";
 
 /** Cursor pages are merged, refreshes are serialized, and old-group responses cannot replace a new chat. */
 export function useGroupHistory(groupId: string | null, requirementId?: string) {
@@ -63,8 +64,8 @@ export function useGroupHistory(groupId: string | null, requirementId?: string) 
     if (!groupId) return;
     void refresh();
     void onCollabChanged((rid) => { if (rid == null || rid === requirementId) void refresh(); }).then((fn) => { if (disposed) fn(); else unlisten = fn; }).catch(() => {});
-    const timer = window.setInterval(() => void refresh(), 5000);
-    return () => { disposed = true; unlisten?.(); window.clearInterval(timer); };
+    const stopPolling = startAdaptiveInterval(() => void refresh(), 5000, 30000);
+    return () => { disposed = true; unlisten?.(); stopPolling(); };
   }, [groupId, requirementId]);
   const refresh = useCallback(() => reloadRef.current(), []);
   const loadOlder = useCallback(() => olderRef.current(), []);

@@ -1,5 +1,6 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { Input, Modal, Select, Spin, Typography } from "antd";
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readComposerImageAsDataUrl } from "../../services/readComposerImage";
 import {
   countMarkdownImages,
@@ -14,7 +15,7 @@ import {
 import { ErrorBoundary } from "../ErrorBoundary";
 import "./index.css";
 
-const TiptapEditor = lazy(() =>
+const TiptapEditor = lazyWithRetry(() =>
   import("../TiptapEditor").then((module) => ({ default: module.TiptapEditor })),
 );
 

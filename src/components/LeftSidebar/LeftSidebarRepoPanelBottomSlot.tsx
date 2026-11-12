@@ -1,10 +1,11 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { registerVisibleGitPanel } from "../../stores/visibleGitPanelsStore";
 import { WISE_GIT_PANEL_FOCUS_REQUESTED } from "../../constants/gitPanelEvents";
 import { memo, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Spin } from "antd";
 import { ExpandIcon } from "./SidebarIcons";
 import { HoverHint } from "../shared/HoverHint";
-import { lazy } from "react";
+
 import type { GitPanelOpenFileOptions } from "../GitPanel/types";
 import type { GitPanelRepositoryEntry } from "../../utils/workspaceRepositoryTreeSelect";
 import { useRepoPanelSplitHeightPx } from "../../hooks/useRepoPanelSplitHeightPx";
@@ -14,7 +15,7 @@ import { LeftSidebarBottomTabSwitcher } from "./LeftSidebarBottomTabSwitcher";
 import type { LeftBottomTab } from "./sidebarStorage";
 import { leftSidebarRepoPanelBottomSlotPropsEqual } from "./leftSidebarRepoPanelBottomSlotPropsEqual";
 
-const GitPanelLazy = lazy(() => import("../GitPanel").then((module) => ({ default: module.GitPanel })));
+const GitPanelLazy = lazyWithRetry(() => import("../GitPanel").then((module) => ({ default: module.GitPanel })));
 
 export type LeftSidebarRepoPanelBottomSlotProps = {
   showLeftRepoPanel: boolean;

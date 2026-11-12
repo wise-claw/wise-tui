@@ -6652,21 +6652,6 @@ button.app-message-part-header:disabled:hover {
   background: color-mix(in srgb, var(--ant-color-error) 40%, transparent);
 }
 
-@keyframes app-tool-pulse {
-  0% {
-    transform: scale(0.95);
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ant-color-primary) 70%, transparent);
-  }
-  70% {
-    transform: scale(1);
-    box-shadow: 0 0 0 5px color-mix(in srgb, var(--ant-color-primary) 0%, transparent);
-  }
-  100% {
-    transform: scale(0.95);
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ant-color-primary) 0%, transparent);
-  }
-}
-
 .app-tool-status-dot {
   display: inline-block;
   width: 8px;
@@ -6679,8 +6664,14 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-tool-status-dot--running {
-  background: var(--ant-color-primary);
-  animation: app-tool-pulse 2s infinite ease-in-out;
+  background: transparent;
+  border: 1.5px solid color-mix(in srgb, var(--ant-color-primary) 30%, transparent);
+  border-top-color: var(--ant-color-primary);
+  animation: app-tool-spin 0.8s linear infinite;
+}
+
+@keyframes app-tool-spin {
+  to { transform: rotate(360deg); }
 }
 
 .app-tool-status-dot--completed {
@@ -10925,7 +10916,6 @@ button.app-message-part-header:disabled:hover {
   color: var(--ant-color-text-tertiary);
   font-size: 12px;
   line-height: 1.5;
-  animation: app-tool-latest-enter 180ms ease-out both;
 }
 .app-tool-latest-activity__icon { display: inline-flex; flex: 0 0 14px; }
 .app-tool-latest-activity__icon svg { width: 14px; height: 14px; }
@@ -10939,10 +10929,6 @@ button.app-message-part-header:disabled:hover {
   background: var(--ant-color-primary);
   animation: app-tool-latest-pulse 1.5s ease-in-out infinite;
 }
-@keyframes app-tool-latest-enter {
-  from { opacity: 0; transform: translateY(3px); }
-  to { opacity: 1; transform: translateY(0); }
-}
 @keyframes app-tool-latest-pulse {
   0%, 100% { opacity: .35; transform: scale(.8); }
   50% { opacity: .9; transform: scale(1); }
@@ -10951,6 +10937,138 @@ button.app-message-part-header:disabled:hover {
   .app-tool-latest-activity, .app-tool-latest-activity__pulse { animation: none; }
 }
 .app-claude-messages--scrolling .app-tool-latest-activity__pulse { animation-play-state: paused; }
+
+/* 工具运行中：旋转指示 + 行内扫光；完成时旧状态翻滚退出、新状态翻滚进入。 */
+.app-tool-group-spinner {
+  flex: 0 0 10px;
+  width: 10px;
+  height: 10px;
+  align-self: center;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--ant-color-primary) 25%, transparent);
+  border-top-color: var(--ant-color-primary);
+  animation: app-tool-spin 0.9s linear infinite;
+}
+
+.app-tool-latest-activity__status {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  min-width: 0;
+  perspective: 420px;
+}
+.app-tool-latest-activity__status-current {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  transform-origin: 50% 100%;
+}
+.app-tool-latest-activity__roll-exit {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  pointer-events: none;
+  transform-origin: 50% 100%;
+  animation: app-tool-roll-out 340ms cubic-bezier(0.4, 0, 0.7, 0.4) both;
+}
+.app-tool-latest-activity__roll-enter { animation: app-tool-roll-in 340ms cubic-bezier(0.2, 0.7, 0.3, 1.1) both; }
+.app-tool-status-roll {
+  display: inline-flex;
+  transform-origin: 50% 100%;
+  animation: app-tool-roll-in 340ms cubic-bezier(0.2, 0.7, 0.3, 1.1) both;
+}
+@keyframes app-tool-roll-out {
+  from { opacity: 1; transform: rotateX(0deg) translateY(0); }
+  to { opacity: 0; transform: rotateX(-88deg) translateY(-5px); }
+}
+@keyframes app-tool-roll-in {
+  from { opacity: 0; transform: rotateX(88deg) translateY(5px); }
+  60% { opacity: 1; transform: rotateX(-12deg) translateY(0); }
+  to { opacity: 1; transform: rotateX(0deg) translateY(0); }
+}
+
+.app-tool-latest-activity--running {
+  position: relative;
+  overflow: hidden;
+  color: var(--ant-color-text-secondary);
+  animation: app-tool-roll-in 300ms cubic-bezier(0.2, 0.7, 0.3, 1.1) both;
+}
+.app-tool-latest-activity--running::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    100deg,
+    transparent 32%,
+    color-mix(in srgb, var(--ant-color-primary) 12%, transparent) 50%,
+    transparent 68%
+  );
+  transform: translateX(-100%);
+  animation: app-tool-sweep 1.6s ease-in-out infinite;
+}
+.app-tool-latest-activity--running .app-tool-latest-activity__icon {
+  color: var(--ant-color-primary);
+  animation: app-tool-icon-bob 1.2s ease-in-out infinite;
+}
+@keyframes app-tool-sweep {
+  0% { transform: translateX(-100%); }
+  60%, 100% { transform: translateX(100%); }
+}
+@keyframes app-tool-icon-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1.5px); }
+}
+
+.app-message-part--tool-running > .app-message-part-tool-head {
+  position: relative;
+  overflow: hidden;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ant-color-primary) 6%, transparent);
+}
+.app-message-part--tool-running > .app-message-part-tool-head::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    100deg,
+    transparent 32%,
+    color-mix(in srgb, var(--ant-color-primary) 14%, transparent) 50%,
+    transparent 68%
+  );
+  transform: translateX(-100%);
+  animation: app-tool-sweep 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-tool-group-spinner,
+  .app-tool-status-dot--running,
+  .app-tool-latest-activity--running,
+  .app-tool-latest-activity--running::after,
+  .app-tool-latest-activity--running .app-tool-latest-activity__icon,
+  .app-tool-latest-activity__roll-exit,
+  .app-tool-latest-activity__roll-enter,
+  .app-tool-status-roll,
+  .app-message-part--tool-running > .app-message-part-tool-head::after {
+    animation: none;
+  }
+  .app-tool-latest-activity__roll-exit { display: none; }
+}
+.app-claude-messages--scrolling .app-tool-group-spinner,
+.app-claude-messages--scrolling .app-tool-status-dot--running,
+.app-claude-messages--scrolling .app-tool-latest-activity--running::after,
+.app-claude-messages--scrolling .app-tool-latest-activity--running .app-tool-latest-activity__icon,
+.app-claude-messages--scrolling .app-message-part--tool-running > .app-message-part-tool-head::after {
+  animation-play-state: paused;
+}
 
 .app-thinking-dots {
   display: inline-flex;

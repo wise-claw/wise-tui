@@ -1,7 +1,8 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { DeleteOutlined, EyeOutlined, PlusOutlined } from "@ant-design/icons";
 import { Button, Form, Input, Modal, Select, Space, Switch, Typography } from "antd";
 import type { FormInstance } from "antd";
-import { Suspense, lazy, useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import type { WorkflowPromptInjectionMode, WorkflowPromptMessageRole } from "../../types/workflowPrompt";
 import { DEFAULT_WORKFLOW_PROMPT_CONFIG } from "../../types/workflowPrompt";
 import { previewPromptConfig } from "../../services/workflowPromptTemplate";
@@ -9,7 +10,7 @@ import { WORKFLOW_PROMPT_BUILTIN_VARIABLES } from "../../services/workflowPrompt
 import type { WorkflowPromptTemplateConfig } from "../../types/workflowPrompt";
 import type { CanvasNodeItem } from "../workflowGraph/workflowX6CanvasShared";
 
-const TiptapEditor = lazy(() => import("../TiptapEditor").then((module) => ({ default: module.TiptapEditor })));
+const TiptapEditor = lazyWithRetry(() => import("../TiptapEditor").then((module) => ({ default: module.TiptapEditor })));
 
 export interface WorkflowPromptNodeFormValues {
   title: string;

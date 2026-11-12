@@ -448,7 +448,18 @@ function linesFromApplyPatch(command: string): ToolFileEditPreviewLine[] {
   return result;
 }
 
+/** tool part 视为不可变：同一对象重复取预览（memo 比较 + 渲染）只算一次。 */
+const previewCache = new WeakMap<ToolUsePart, ToolFileEditPreview | null>();
+
 export function extractToolFileEditPreview(part: ToolUsePart): ToolFileEditPreview | null {
+  const cached = previewCache.get(part);
+  if (cached !== undefined) return cached;
+  const preview = computeToolFileEditPreview(part);
+  previewCache.set(part, preview);
+  return preview;
+}
+
+function computeToolFileEditPreview(part: ToolUsePart): ToolFileEditPreview | null {
   if (!isFileEditToolName(part.name)) return null;
   // 流式中断 / 未完成的 tool_use 常见 input 为 null/undefined；缺省为空对象，改从 locations / 补丁头取路径。
   const rawInput = part.input;

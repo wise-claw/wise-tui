@@ -1,5 +1,6 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { Spin } from "antd";
-import { lazy, Suspense, memo, type RefObject } from "react";
+import { Suspense, memo, type RefObject } from "react";
 import type { ComposerRegionProps } from "../ClaudeChatInput";
 import { BackgroundInvocationDock } from "./BackgroundInvocationDock";
 import { claudeChatComposerTrayPropsEqual } from "./claudeChatComposerTrayPropsEqual";
@@ -7,7 +8,7 @@ import { claudeChatComposerTrayPropsEqual } from "./claudeChatComposerTrayPropsE
 /** Semi AIChatInput（Tiptap/ProseMirror）与聊天输入区同 chunk，按需加载。 */
 export const composerRegionChunk = import("../ClaudeChatInput/composer-region");
 
-const ComposerRegionLazy = lazy(() =>
+const ComposerRegionLazy = lazyWithRetry(() =>
   composerRegionChunk.then((module) => ({ default: module.ComposerRegion })),
 );
 

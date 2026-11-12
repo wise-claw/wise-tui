@@ -1,11 +1,12 @@
-import { lazy, Suspense, useSyncExternalStore } from "react";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
+import { Suspense, useSyncExternalStore } from "react";
 import {
   getRepositoryRunCommandModalSnapshot,
   subscribeRepositoryRunCommandModal,
 } from "../../stores/repositoryRunCommandModalStore";
 import type { Repository } from "../../types";
 
-const LazyRepositoryRunCommandModal = lazy(() =>
+const LazyRepositoryRunCommandModal = lazyWithRetry(() =>
   import("./RepositoryRunCommandModal").then((module) => ({
     default: module.RepositoryRunCommandModal,
   })),

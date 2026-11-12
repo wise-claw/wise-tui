@@ -1,4 +1,5 @@
-import { lazy } from "react";
+import { lazyWithRetry } from "../utils/lazyWithRetry";
+
 import { runWhenIdle } from "../utils/deferIdle";
 import { prefetchModule } from "../utils/prefetchModule";
 
@@ -18,7 +19,7 @@ runWhenIdle(
   { timeoutMs: 4000 },
 );
 
-export const LazyAppWorkspaceLayout = lazy(() =>
+export const LazyAppWorkspaceLayout = lazyWithRetry(() =>
   appWorkspaceLayoutModule.then((module) => ({ default: module.AppWorkspaceLayout })),
 );
 

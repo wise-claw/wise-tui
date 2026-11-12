@@ -1,3 +1,4 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import {
   ApiOutlined,
   AppstoreOutlined,
@@ -15,7 +16,7 @@ import {
 import { App, Button, Empty, Input, Space, Spin, Typography } from "antd";
 import { HoverHint } from "../shared/HoverHint";
 import { openPath } from "@tauri-apps/plugin-opener";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AuthorPanelEmptyShell,
   AuthorPanelHubTab,
@@ -49,7 +50,7 @@ import { ExtensionSnapshotTree } from "./ExtensionSnapshotTree";
 import { MyExtensionsUsageHelpIcon } from "./usageGuide";
 import "./index.css";
 
-const MonacoEditor = lazy(() =>
+const MonacoEditor = lazyWithRetry(() =>
   import("../../utils/preloadMonacoEditor").then((m) => m.loadMonacoEditorReact()),
 );
 

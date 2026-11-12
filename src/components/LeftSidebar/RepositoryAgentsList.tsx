@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { openRepositoryAgent, useGroupNavigation } from "../../stores/collabGroupNavigationStore";
 import { App as AntApp } from "antd";
 import { CopyOutlined, MoreOutlined, PauseCircleOutlined, RobotOutlined, SettingOutlined } from "@ant-design/icons";
@@ -7,7 +8,7 @@ import { SidebarMoreMenuDropdown } from "./SidebarMoreMenuDropdown";
 import type { CollabAgentSummary } from "../../types/collaboration";
 import "../Collaboration/groups/repositoryGroups.css";
 
-const AgentEditor = lazy(() => import("../Collaboration/agents/CollabAgentEditorDrawer").then(module => ({ default: module.CollabAgentEditorDrawer })));
+const AgentEditor = lazyWithRetry(() => import("../Collaboration/agents/CollabAgentEditorDrawer").then(module => ({ default: module.CollabAgentEditorDrawer })));
 
 export function agentsForRepository(agents: readonly CollabAgentSummary[], repositoryId: number) {
   return agents.filter(agent => agent.scope !== "global" && agent.status !== "disabled" && agent.status !== "archived" && agent.bindings.some(binding => binding.repositoryId === repositoryId && binding.status === "active"));

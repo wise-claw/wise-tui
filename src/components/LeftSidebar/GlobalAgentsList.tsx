@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { App as AntApp, Button } from "antd";
 import { CopyOutlined, EllipsisOutlined, PauseCircleOutlined, RobotOutlined, SettingOutlined } from "@ant-design/icons";
 import { agentStatusLabel, duplicateCollabAgent, formatCollabError, getCollabAgent, listCollabAgents, onCollabChanged, setCollabAgentStatus } from "../../services/collaboration";
@@ -6,7 +7,7 @@ import type { CollabAgentSummary } from "../../types/collaboration";
 import { openGlobalAgent, useGroupNavigation } from "../../stores/collabGroupNavigationStore";
 import { SidebarMoreMenuDropdown } from "./SidebarMoreMenuDropdown";
 import "../Collaboration/groups/repositoryGroups.css";
-const Editor = lazy(() => import("../Collaboration/agents/CollabAgentEditorDrawer").then(m => ({ default: m.CollabAgentEditorDrawer })));
+const Editor = lazyWithRetry(() => import("../Collaboration/agents/CollabAgentEditorDrawer").then(m => ({ default: m.CollabAgentEditorDrawer })));
 
 /** Global identities are visible even when this workspace contains no repositories. */
 export function useGlobalAgents() {

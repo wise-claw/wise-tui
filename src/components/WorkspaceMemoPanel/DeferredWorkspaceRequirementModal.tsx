@@ -1,11 +1,12 @@
-import { Suspense, lazy, useState } from "react";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
+import { Suspense, useState } from "react";
 import {
   useWorkspaceRequirementCreateModalOpen,
   useWorkspaceRequirementEditModalOpen,
 } from "../../stores/workspaceMemoPanelStore";
 import type { WorkspaceRequirementModalProps } from "./WorkspaceRequirementModal";
 
-const LazyWorkspaceRequirementModal = lazy(() =>
+const LazyWorkspaceRequirementModal = lazyWithRetry(() =>
   import("./WorkspaceRequirementModal").then((module) => ({
     default: module.WorkspaceRequirementModal,
   })),

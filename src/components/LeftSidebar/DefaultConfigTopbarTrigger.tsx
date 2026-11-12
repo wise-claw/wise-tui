@@ -1,12 +1,13 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { Popover } from "antd";
 import { HoverHint } from "../shared/HoverHint";
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { safeUnlisten } from "../../utils/safeTauriUnlisten";
 import { IconDefaultConfig } from "./SidebarIcons";
 import "./DefaultConfigTopbarTrigger.css";
 
-const DefaultConfigPanel = lazy(() =>
+const DefaultConfigPanel = lazyWithRetry(() =>
   import("../DefaultConfigPanel").then((module) => ({ default: module.DefaultConfigPanel })),
 );
 

@@ -1,5 +1,6 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { Button, Input, Select } from "antd";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import {
   SESSION_EXECUTION_ENGINE_LABELS,
   type SessionExecutionEngine,
@@ -15,12 +16,12 @@ import { ClaudeModelTopbarPanelLazy } from "./ClaudeModelTopbarPanel.lazy";
 import { IconExecutionEngine } from "../icons/IconExecutionEngine";
 import "./ExecutionEnvironmentToolsPanel.css";
 
-const CursorConfig = lazy(() =>
+const CursorConfig = lazyWithRetry(() =>
   import("../ClaudeConfigDirPanel/CursorSdkConfigModal").then((module) => ({
     default: module.CursorSdkConfigModal,
   })),
 );
-const DeepseekConfig = lazy(() =>
+const DeepseekConfig = lazyWithRetry(() =>
   import("./DeepseekHarnessSettingsModal").then((module) => ({
     default: module.DeepseekHarnessSettingsModal,
   })),

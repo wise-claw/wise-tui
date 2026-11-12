@@ -1,7 +1,7 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { ExecutionEngineStatusBar } from "./ExecutionEngineStatusBar";
 import { message, Modal, Spin } from "antd";
 import {
-  lazy,
   Suspense,
   memo,
   useRef,
@@ -46,7 +46,7 @@ const SESSION_AUX_RAIL_MIDDLE_SHRINK_PX = 320;
 /** 中栏最小可用宽度，与右栏拖拽 resize 的 460 下限保持一致。 */
 const SESSION_AUX_RAIL_MIDDLE_MIN_PX = 460;
 
-const ClaudeChatComposerTrayLazy = lazy(() =>
+const ClaudeChatComposerTrayLazy = lazyWithRetry(() =>
   import("./ClaudeChatComposerTray").then((module) => ({ default: module.ClaudeChatComposerTray })),
 );
 import { ClaudeChatNotificationDock } from "./ClaudeChatNotificationDock";

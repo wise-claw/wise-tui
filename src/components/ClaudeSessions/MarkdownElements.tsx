@@ -1,4 +1,4 @@
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { message } from "antd";
 import ReactMarkdown, { defaultUrlTransform, type Components, type UrlTransform } from "react-markdown";
 import { ChatAudioRepositoryContext, MarkdownAudio, localAudioPath } from "./MarkdownAudio";
@@ -10,6 +10,7 @@ import { plainTextToLinkedHtml } from "../../utils/autolinkUrl";
 import { highlightMarkdownCode, formatMarkdownCodeLanguageLabel } from "../../utils/markdownCodeHighlight";
 import { isProseFenceLanguage, planFencedBlockDisplay, prepareMarkdownForDisplay } from "../../utils/markdownRenderPipeline";
 import { renderMermaidInContainer } from "../../utils/mermaidRender";
+import { splitMarkdownIntoStableBlocks } from "../../utils/markdownStableBlocks";
 import "./markdownCodeHighlight.css";
 
 const MAX_NESTED_MARKDOWN_DEPTH = 4;
@@ -256,6 +257,34 @@ const MarkdownMermaidBlock = memo(function MarkdownMermaidBlock({
   );
 });
 
+const REMARK_PLUGINS = [remarkGfm];
+const defaultMarkdownUrlTransform: UrlTransform = (url) =>
+  (localAudioPath(url) || localImagePath(url) || localVideoPath(url)) ? url : defaultUrlTransform(url);
+
+/** 稳定块单独 memo：流式重建时前缀块源码不变 → 跳过重解析，只有尾块重渲。 */
+const MarkdownStableChunk = memo(function MarkdownStableChunk({
+  source,
+  components,
+  rehypePlugins,
+  urlTransform,
+}: {
+  source: string;
+  components: Components;
+  rehypePlugins?: any[];
+  urlTransform?: UrlTransform;
+}) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={REMARK_PLUGINS}
+      rehypePlugins={rehypePlugins}
+      components={components}
+      urlTransform={urlTransform ?? defaultMarkdownUrlTransform}
+    >
+      {source}
+    </ReactMarkdown>
+  );
+});
+
 export const MarkdownBody = memo(function MarkdownBody({
   source,
   streaming = false,
@@ -284,14 +313,38 @@ export const MarkdownBody = memo(function MarkdownBody({
     [defaultComponents, componentsOverrides],
   );
 
+  const stableChunks = useMemo(
+    () => (depth === 0 ? splitMarkdownIntoStableBlocks(displaySource) : null),
+    [depth, displaySource],
+  );
+
   if (!displaySource.trim()) return null;
+
+  if (stableChunks) {
+    return (
+      <>
+        {stableChunks.map((chunk, index) => (
+          <Fragment key={index}>
+            {/* ReactMarkdown 在顶层块之间输出 "\n"；块接缝补回，DOM 与单块渲染逐字一致。 */}
+            {index > 0 ? "\n" : null}
+            <MarkdownStableChunk
+              source={chunk}
+              components={mergedComponents}
+              rehypePlugins={rehypePlugins}
+              urlTransform={urlTransform}
+            />
+          </Fragment>
+        ))}
+      </>
+    );
+  }
 
   return (
     <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={REMARK_PLUGINS}
       rehypePlugins={rehypePlugins}
       components={mergedComponents}
-      urlTransform={urlTransform ?? ((url) => (localAudioPath(url) || localImagePath(url) || localVideoPath(url)) ? url : defaultUrlTransform(url))}
+      urlTransform={urlTransform ?? defaultMarkdownUrlTransform}
     >
       {displaySource}
     </ReactMarkdown>

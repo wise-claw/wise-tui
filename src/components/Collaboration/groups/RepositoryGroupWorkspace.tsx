@@ -1,6 +1,7 @@
-import { lazy, Suspense } from "react";
+import { lazyWithRetry } from "../../../utils/lazyWithRetry";
+import { Suspense } from "react";
 import { cancelRepositoryGroupCreate, closeRepositoryGroup, openRepositoryGroup, useGroupNavigation } from "../../../stores/collabGroupNavigationStore";
-const Groups = lazy(() => import("./CollabGroupsHubSection").then((module) => ({ default: module.CollabGroupsHubSection })));
+const Groups = lazyWithRetry(() => import("./CollabGroupsHubSection").then((module) => ({ default: module.CollabGroupsHubSection })));
 
 export function RepositoryGroupWorkspace({ onReloadExecutionTranscript, parked = false }: { onReloadExecutionTranscript?: (sessionId: string) => void | Promise<void>; parked?: boolean } = {}) {
   const state = useGroupNavigation();

@@ -1,8 +1,9 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { Typography } from "antd";
-import { Suspense, lazy } from "react";
+import { Suspense } from "react";
 import "./index.css";
 
-const TiptapEditor = lazy(() =>
+const TiptapEditor = lazyWithRetry(() =>
   import("../TiptapEditor").then((module) => ({ default: module.TiptapEditor })),
 );
 

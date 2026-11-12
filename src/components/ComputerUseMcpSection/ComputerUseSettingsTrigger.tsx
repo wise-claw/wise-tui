@@ -1,7 +1,8 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { Popover, Spin } from "antd";
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
 
-const ComputerUseMcpSection = lazy(() => import(".").then((m) => ({ default: m.ComputerUseMcpSection })));
+const ComputerUseMcpSection = lazyWithRetry(() => import(".").then((m) => ({ default: m.ComputerUseMcpSection })));
 
 /** Independent settings within the existing session tools surface. */
 export function ComputerUseSettingsTrigger({ repositoryPath, open, onOpenChange }: {

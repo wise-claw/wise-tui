@@ -1,8 +1,9 @@
-import { lazy, Suspense, useState } from "react";
+import { lazyWithRetry } from "../utils/lazyWithRetry";
+import { Suspense, useState } from "react";
 import { Button, Spin } from "antd";
 import { MONACO_LARGE_FILE_CHAR_THRESHOLD } from "../utils/monacoLargeFile";
 
-const ConversationCanvasModal = lazy(() => import("./ConversationCanvasModal"));
+const ConversationCanvasModal = lazyWithRetry(() => import("./ConversationCanvasModal"));
 
 export function ConversationCanvasButton({ source }: { source: string }) {
   const [open, setOpen] = useState(false);

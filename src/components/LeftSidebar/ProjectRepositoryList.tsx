@@ -1,3 +1,4 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { GlobalAgentsList, useGlobalAgents } from "./GlobalAgentsList";
 import "../Collaboration/agents/GlobalAgentWorkspace.css";
 import { RepositoryGroupList, useRepositoryGroups } from "./RepositoryGroupList";
@@ -5,7 +6,7 @@ import { RepositoryAgentsList, useRepositoryAgents } from "./RepositoryAgentsLis
 import { closeRepositoryGroup, openGlobalAgent, useGroupNavigation } from "../../stores/collabGroupNavigationStore";
 import { useWorkspaceRepositoryNumbers } from "../../hooks/useWorkspaceRepositoryNumbers";
 import type { MutableRefObject, ReactNode } from "react";
-import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { App as AntdApp, Dropdown, Typography } from "antd";
 import { DeferredHoverTooltip } from "../shared/DeferredHoverTooltip";
 import { LEFT_SIDEBAR_SCROLLING_CLASS } from "../../constants/leftSidebarScrollPerformance";
@@ -46,8 +47,8 @@ import { WorkspaceRepositoryVisibilityPopover } from "./WorkspaceRepositoryVisib
 import { projectRepositoryListPropsEqual } from "./projectRepositoryListPropsEqual";
 
 
-const CreateGlobalAgent = lazy(() => import("../Collaboration/agents/CollabAgentCreateModal").then(m => ({ default: m.CollabAgentCreateModal })));
-const GlobalAgentEditor = lazy(() => import("../Collaboration/agents/CollabAgentEditorDrawer").then(m => ({ default: m.CollabAgentEditorDrawer })));
+const CreateGlobalAgent = lazyWithRetry(() => import("../Collaboration/agents/CollabAgentCreateModal").then(m => ({ default: m.CollabAgentCreateModal })));
+const GlobalAgentEditor = lazyWithRetry(() => import("../Collaboration/agents/CollabAgentEditorDrawer").then(m => ({ default: m.CollabAgentEditorDrawer })));
 
 const EMPTY_JOINABLE_PROJECTS: Workspace[] = [];
 

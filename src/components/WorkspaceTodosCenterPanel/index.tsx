@@ -7,17 +7,9 @@ import {
   PictureOutlined,
   PlusOutlined,
 } from "@ant-design/icons";
-import { App, Button, Checkbox, Empty, Segmented, Spin, Tag, Tooltip } from "antd";
+import { App, Button, Checkbox, Empty, Spin, Tag, Tooltip } from "antd";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type DragEvent,
-  type MouseEvent,
-} from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { defaultUrlTransform, type UrlTransform } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import { useWorkspaceTodos } from "../../hooks/useWorkspaceTodos";
@@ -28,11 +20,9 @@ import {
   isWorkspaceTodoOverdue,
   resolveWorkspaceTodoQuadrant,
   sortWorkspaceTodoItems,
-  WORKSPACE_TODO_QUADRANTS,
   workspaceTodoQuadrantFlags,
+  workspaceTodoQuadrantMeta,
   type WorkspaceTodoItem,
-  type WorkspaceTodoQuadrant,
-  type WorkspaceTodoQuadrantMeta,
 } from "../../types/workspaceTodos";
 import { countMarkdownImages } from "../../utils/markdownImages";
 import { MarkdownBody } from "../ClaudeSessions/MarkdownElements";
@@ -42,9 +32,7 @@ import {
 } from "./WorkspaceTodoEditModal";
 import "./index.css";
 
-type EditState =
-  | { mode: "create"; quadrant: WorkspaceTodoQuadrant }
-  | { mode: "edit"; item: WorkspaceTodoItem };
+type EditState = { mode: "create" } | { mode: "edit"; item: WorkspaceTodoItem };
 
 function thumbSrc(path: string): string {
   try {
@@ -72,70 +60,123 @@ const allowTodoImageUrl: UrlTransform = (url) => {
   return defaultUrlTransform(url);
 };
 
-interface TodoCardProps {
+interface TodoRowProps {
   item: WorkspaceTodoItem;
-  dragging: boolean;
+  selected: boolean;
+  onSelect: (item: WorkspaceTodoItem) => void;
+  onToggleComplete: (item: WorkspaceTodoItem) => void;
+}
+
+const TodoRow = memo(function TodoRow({
+  item,
+  selected,
+  onSelect,
+  onToggleComplete,
+}: TodoRowProps) {
+  const quadrantMeta = workspaceTodoQuadrantMeta(resolveWorkspaceTodoQuadrant(item));
+  const overdue = isWorkspaceTodoOverdue(item);
+  return (
+    <li
+      className={[
+        "app-workspace-todos-panel__row",
+        selected ? "app-workspace-todos-panel__row--selected" : "",
+        item.completed ? "app-workspace-todos-panel__row--done" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      data-quadrant={quadrantMeta.key}
+    >
+      <Checkbox
+        checked={item.completed}
+        onChange={() => onToggleComplete(item)}
+        aria-label={item.completed ? "标记为未完成" : "标记为已完成"}
+        className="app-workspace-todos-panel__row-check"
+      />
+      <button
+        type="button"
+        className="app-workspace-todos-panel__row-main"
+        onClick={() => onSelect(item)}
+        aria-current={selected ? "true" : undefined}
+      >
+        <span className="app-workspace-todos-panel__row-line">
+          <span
+            className="app-workspace-todos-panel__card-action"
+            title={`${quadrantMeta.label} · ${quadrantMeta.hint}`}
+          >
+            {quadrantMeta.action}
+          </span>
+          <span className="app-workspace-todos-panel__row-title" title={item.title}>
+            {item.title}
+          </span>
+        </span>
+        {item.dueAt != null ? (
+          <span
+            className={[
+              "app-workspace-todos-panel__row-sub",
+              overdue ? "app-workspace-todos-panel__row-sub--overdue" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+          >
+            {formatWorkspaceTodoDueLabel(item.dueAt)}
+          </span>
+        ) : null}
+      </button>
+    </li>
+  );
+});
+
+interface TodoDetailProps {
+  item: WorkspaceTodoItem;
   onToggleComplete: (item: WorkspaceTodoItem) => void;
   onEdit: (item: WorkspaceTodoItem) => void;
   onDelete: (item: WorkspaceTodoItem) => void;
-  onDragStart: (item: WorkspaceTodoItem, event: DragEvent<HTMLElement>) => void;
-  onDragEnd: () => void;
 }
 
-const TodoCard = memo(function TodoCard({
+const TodoDetail = memo(function TodoDetail({
   item,
-  dragging,
   onToggleComplete,
   onEdit,
   onDelete,
-  onDragStart,
-  onDragEnd,
-}: TodoCardProps) {
+}: TodoDetailProps) {
+  const quadrantMeta = workspaceTodoQuadrantMeta(resolveWorkspaceTodoQuadrant(item));
   const overdue = isWorkspaceTodoOverdue(item);
   const imageCount = countMarkdownImages(item.notes);
   const detailMarkdown = useMemo(
     () => (item.notes ? hydrateTodoImageSources(item.notes) : ""),
     [item.notes],
   );
-  const stop = useCallback((event: MouseEvent<HTMLElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-  }, []);
-
   return (
-    <li
+    <article
       className={[
-        "app-workspace-todos-panel__card",
-        item.completed ? "app-workspace-todos-panel__card--done" : "",
-        dragging ? "app-workspace-todos-panel__card--dragging" : "",
+        "app-workspace-todos-panel__detail",
+        item.completed ? "app-workspace-todos-panel__detail--done" : "",
       ]
         .filter(Boolean)
         .join(" ")}
-      draggable
-      onDragStart={(event) => onDragStart(item, event)}
-      onDragEnd={onDragEnd}
+      data-quadrant={quadrantMeta.key}
     >
-      <div className="app-workspace-todos-panel__card-head">
+      <header className="app-workspace-todos-panel__detail-header">
         <Checkbox
           checked={item.completed}
           onChange={() => onToggleComplete(item)}
           aria-label={item.completed ? "标记为未完成" : "标记为已完成"}
-          className="app-workspace-todos-panel__card-check"
         />
-        <span className="app-workspace-todos-panel__card-title" title={item.title}>
-          {item.title}
+        <h2 className="app-workspace-todos-panel__detail-title">{item.title}</h2>
+        <span
+          className="app-workspace-todos-panel__card-action"
+          title={`${quadrantMeta.label} · ${quadrantMeta.hint}`}
+        >
+          {quadrantMeta.action}
         </span>
-        <span className="app-workspace-todos-panel__card-actions">
+        <span className="app-workspace-todos-panel__detail-actions">
           <Button
             type="text"
             size="small"
             icon={<EditOutlined />}
             aria-label="编辑待办"
             title="编辑"
-            onClick={(event) => {
-              stop(event);
-              onEdit(item);
-            }}
+            onClick={() => onEdit(item)}
           />
           <Button
             type="text"
@@ -144,154 +185,54 @@ const TodoCard = memo(function TodoCard({
             icon={<DeleteOutlined />}
             aria-label="删除待办"
             title="删除"
-            onClick={(event) => {
-              stop(event);
-              onDelete(item);
-            }}
+            onClick={() => onDelete(item)}
           />
         </span>
+      </header>
+      <div className="app-workspace-todos-panel__detail-meta">
+        {item.dueAt != null ? (
+          <Tag
+            icon={<ClockCircleOutlined />}
+            color={overdue ? "error" : undefined}
+            className="app-workspace-todos-panel__due-tag"
+          >
+            {formatWorkspaceTodoDueLabel(item.dueAt)}
+          </Tag>
+        ) : null}
+        {imageCount > 0 ? (
+          <Tag icon={<PictureOutlined />} className="app-workspace-todos-panel__image-tag">
+            {imageCount}
+          </Tag>
+        ) : null}
+        <span className="app-workspace-todos-panel__detail-quadrant" title={quadrantMeta.hint}>
+          {quadrantMeta.label}
+        </span>
       </div>
-      {item.dueAt != null || imageCount > 0 ? (
-        <div className="app-workspace-todos-panel__card-meta">
-          {item.dueAt != null ? (
-            <Tag
-              icon={<ClockCircleOutlined />}
-              color={overdue ? "error" : undefined}
-              className="app-workspace-todos-panel__due-tag"
-            >
-              {formatWorkspaceTodoDueLabel(item.dueAt)}
-            </Tag>
-          ) : null}
-          {imageCount > 0 ? (
-            <Tag icon={<PictureOutlined />} className="app-workspace-todos-panel__image-tag">
-              {imageCount}
-            </Tag>
-          ) : null}
-        </div>
-      ) : null}
       {detailMarkdown ? (
-        <div className="app-workspace-todos-panel__card-notes app-markdown">
+        <div className="app-workspace-todos-panel__detail-notes app-markdown">
           <MarkdownBody
             source={detailMarkdown}
             rehypePlugins={[rehypeRaw]}
             urlTransform={allowTodoImageUrl}
           />
         </div>
-      ) : null}
-    </li>
-  );
-});
-
-interface QuadrantCellProps {
-  meta: WorkspaceTodoQuadrantMeta;
-  items: WorkspaceTodoItem[];
-  layout: "list" | "board";
-  dragId: string | null;
-  dropActive: boolean;
-  onAdd: (quadrant: WorkspaceTodoQuadrant) => void;
-  onToggleComplete: (item: WorkspaceTodoItem) => void;
-  onEdit: (item: WorkspaceTodoItem) => void;
-  onDelete: (item: WorkspaceTodoItem) => void;
-  onDragStart: (item: WorkspaceTodoItem, event: DragEvent<HTMLElement>) => void;
-  onDragEnd: () => void;
-  onDragOver: (quadrant: WorkspaceTodoQuadrant, event: DragEvent<HTMLElement>) => void;
-  onDragLeave: (quadrant: WorkspaceTodoQuadrant) => void;
-  onDrop: (quadrant: WorkspaceTodoQuadrant, event: DragEvent<HTMLElement>) => void;
-}
-
-const QuadrantCell = memo(function QuadrantCell({
-  meta,
-  items,
-  layout,
-  dragId,
-  dropActive,
-  onAdd,
-  onToggleComplete,
-  onEdit,
-  onDelete,
-  onDragStart,
-  onDragEnd,
-  onDragOver,
-  onDragLeave,
-  onDrop,
-}: QuadrantCellProps) {
-  const incomplete = items.reduce((n, item) => (item.completed ? n : n + 1), 0);
-  return (
-    <section
-      className={[
-        "app-workspace-todos-panel__quadrant",
-        `app-workspace-todos-panel__quadrant--${meta.key}`,
-        layout === "list" ? "app-workspace-todos-panel__quadrant--list" : "",
-        dropActive ? "app-workspace-todos-panel__quadrant--drop" : "",
-      ]
-        .filter(Boolean)
-        .join(" ")}
-      aria-label={`${meta.label}（${meta.action}）`}
-      onDragOver={(event) => onDragOver(meta.key, event)}
-      onDragLeave={() => onDragLeave(meta.key)}
-      onDrop={(event) => onDrop(meta.key, event)}
-    >
-      <header className="app-workspace-todos-panel__quadrant-header">
-        <span className="app-workspace-todos-panel__quadrant-dot" aria-hidden />
-        <span className="app-workspace-todos-panel__quadrant-label" title={meta.hint}>
-          {meta.label}
-        </span>
-        <span className="app-workspace-todos-panel__quadrant-action">{meta.action}</span>
-        <span className="app-workspace-todos-panel__quadrant-count">{incomplete}</span>
-        <Button
-          type="text"
-          size="small"
-          icon={<PlusOutlined />}
-          className="app-workspace-todos-panel__quadrant-add"
-          aria-label={`在「${meta.label}」新增待办`}
-          title={`新增到「${meta.label}」`}
-          onClick={() => onAdd(meta.key)}
-        />
-      </header>
-      {items.length === 0 ? (
-        <button
-          type="button"
-          className={
-            layout === "list"
-              ? "app-workspace-todos-panel__quadrant-empty app-workspace-todos-panel__quadrant-empty--list"
-              : "app-workspace-todos-panel__quadrant-empty"
-          }
-          onClick={() => onAdd(meta.key)}
-        >
-          <PlusOutlined /> 添加待办
-        </button>
       ) : (
-        <ul className="app-workspace-todos-panel__list">
-          {items.map((item) => (
-            <TodoCard
-              key={item.id}
-              item={item}
-              dragging={dragId === item.id}
-              onToggleComplete={onToggleComplete}
-              onEdit={onEdit}
-              onDelete={onDelete}
-              onDragStart={onDragStart}
-              onDragEnd={onDragEnd}
-            />
-          ))}
-        </ul>
+        <div className="app-workspace-todos-panel__detail-empty">无正文</div>
       )}
-    </section>
+    </article>
   );
 });
 
 /**
- * 右栏待办事项：艾森豪威尔四象限看板（2×2）。
- * 卡片支持完成勾选、编辑、删除，并可在象限间拖拽调整重要/紧急归属；正文为富文本图文。
+ * 右栏待办事项：备忘录式左右栏。左栏扁平列表（前置象限行动标签），右栏选中项详情。
+ * 支持完成勾选、编辑、删除；象限归属在编辑弹窗中调整；正文为富文本图文。
  */
 export function WorkspaceTodosCenterPanel() {
   const { message, modal } = App.useApp();
   const { loading, items, setItems } = useWorkspaceTodos();
-  const [viewMode, setViewMode] = useState<"list" | "board">("list");
   const [showCompleted, setShowCompleted] = useState(false);
   const [editState, setEditState] = useState<EditState | null>(null);
-  const [dragId, setDragId] = useState<string | null>(null);
-  const [dropQuadrant, setDropQuadrant] = useState<WorkspaceTodoQuadrant | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const handleClose = useCallback(() => {
     closeWorkspaceTodosPanel();
@@ -313,19 +254,12 @@ export function WorkspaceTodosCenterPanel() {
     return () => window.removeEventListener("keydown", handleCloseShortcut, { capture: true });
   }, [handleClose, editState]);
 
-  const grouped = useMemo(() => {
-    const map: Record<WorkspaceTodoQuadrant, WorkspaceTodoItem[]> = {
-      do: [],
-      schedule: [],
-      delegate: [],
-      eliminate: [],
-    };
-    for (const item of sortWorkspaceTodoItems(items)) {
-      if (item.completed && !showCompleted) continue;
-      map[resolveWorkspaceTodoQuadrant(item)].push(item);
-    }
-    return map;
-  }, [items, showCompleted]);
+  const visibleItems = useMemo(
+    () => sortWorkspaceTodoItems(items).filter((item) => showCompleted || !item.completed),
+    [items, showCompleted],
+  );
+
+  const selected = visibleItems.find((item) => item.id === selectedId) ?? visibleItems[0] ?? null;
 
   const incompleteCount = useMemo(
     () => items.reduce((n, item) => (item.completed ? n : n + 1), 0),
@@ -361,21 +295,6 @@ export function WorkspaceTodosCenterPanel() {
     [items, modal, setItems],
   );
 
-  const moveItem = useCallback(
-    (itemId: string, quadrant: WorkspaceTodoQuadrant) => {
-      const flags = workspaceTodoQuadrantFlags(quadrant);
-      const now = Date.now();
-      setItems(
-        items.map((row) =>
-          row.id === itemId
-            ? { ...row, important: flags.important, urgent: flags.urgent, updatedAt: now }
-            : row,
-        ),
-      );
-    },
-    [items, setItems],
-  );
-
   const handleSubmit = useCallback(
     async (input: WorkspaceTodoEditInput) => {
       const now = Date.now();
@@ -404,54 +323,20 @@ export function WorkspaceTodosCenterPanel() {
       created.notes = input.notes;
       created.dueAt = input.dueAt;
       setItems([...items, created]);
+      setSelectedId(created.id);
       message.success("待办已新增");
     },
     [editState, items, message, setItems],
   );
 
-  const handleDragStart = useCallback(
-    (item: WorkspaceTodoItem, event: DragEvent<HTMLElement>) => {
-      setDragId(item.id);
-      event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData("text/plain", item.id);
-    },
-    [],
-  );
-  const handleDragEnd = useCallback(() => {
-    setDragId(null);
-    setDropQuadrant(null);
-  }, []);
-  const handleDragOver = useCallback(
-    (quadrant: WorkspaceTodoQuadrant, event: DragEvent<HTMLElement>) => {
-      if (!dragId) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = "move";
-      setDropQuadrant(quadrant);
-    },
-    [dragId],
-  );
-  const handleDragLeave = useCallback((quadrant: WorkspaceTodoQuadrant) => {
-    setDropQuadrant((current) => (current === quadrant ? null : current));
-  }, []);
-  const handleDrop = useCallback(
-    (quadrant: WorkspaceTodoQuadrant, event: DragEvent<HTMLElement>) => {
-      event.preventDefault();
-      const itemId = dragId || event.dataTransfer.getData("text/plain");
-      setDropQuadrant(null);
-      setDragId(null);
-      if (!itemId) return;
-      const item = items.find((row) => row.id === itemId);
-      if (!item || resolveWorkspaceTodoQuadrant(item) === quadrant) return;
-      moveItem(itemId, quadrant);
-    },
-    [dragId, items, moveItem],
-  );
-
-  const openCreate = useCallback((quadrant: WorkspaceTodoQuadrant) => {
-    setEditState({ mode: "create", quadrant });
+  const openCreate = useCallback(() => {
+    setEditState({ mode: "create" });
   }, []);
   const openEdit = useCallback((item: WorkspaceTodoItem) => {
     setEditState({ mode: "edit", item });
+  }, []);
+  const handleSelect = useCallback((item: WorkspaceTodoItem) => {
+    setSelectedId(item.id);
   }, []);
 
   const closeShortcutLabel =
@@ -476,16 +361,6 @@ export function WorkspaceTodosCenterPanel() {
             <span className="app-workspace-todos-panel__status">
               {loading ? "加载中…" : `${incompleteCount} 项待办`}
             </span>
-            <Segmented
-              size="small"
-              value={viewMode}
-              onChange={(value) => setViewMode(value as "list" | "board")}
-              options={[
-                { label: "列表", value: "list" },
-                { label: "四象限", value: "board" },
-              ]}
-              aria-label="待办展示方式"
-            />
             {completedCount > 0 ? (
               <Tooltip title={showCompleted ? "隐藏已完成" : "显示已完成"}>
                 <Button
@@ -506,7 +381,7 @@ export function WorkspaceTodosCenterPanel() {
               size="small"
               icon={<PlusOutlined />}
               aria-label="新增待办"
-              onClick={() => openCreate("schedule")}
+              onClick={() => openCreate()}
             >
               新增
             </Button>
@@ -529,45 +404,40 @@ export function WorkspaceTodosCenterPanel() {
             <Spin size="small" />
           </div>
         ) : items.length === 0 ? (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="暂无待办，按重要 / 紧急程度归类到四象限"
-          >
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => openCreate("schedule")}
-            >
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无待办">
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreate()}>
               新增待办
             </Button>
           </Empty>
+        ) : visibleItems.length === 0 ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="所有待办已完成" />
         ) : (
-          <div
-            className={
-              viewMode === "board"
-                ? "app-workspace-todos-panel__grid"
-                : "app-workspace-todos-panel__list-view"
-            }
-          >
-            {WORKSPACE_TODO_QUADRANTS.map((meta) => (
-              <QuadrantCell
-                key={meta.key}
-                meta={meta}
-                items={grouped[meta.key]}
-                layout={viewMode}
-                dragId={dragId}
-                dropActive={dropQuadrant === meta.key && dragId != null}
-                onAdd={openCreate}
-                onToggleComplete={toggleComplete}
-                onEdit={openEdit}
-                onDelete={deleteItem}
-                onDragStart={handleDragStart}
-                onDragEnd={handleDragEnd}
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
-              />
-            ))}
+          <div className="app-workspace-todos-panel__split">
+            <aside className="app-workspace-todos-panel__sidebar" aria-label="待办列表">
+              <ul className="app-workspace-todos-panel__rows">
+                {visibleItems.map((item) => (
+                  <TodoRow
+                    key={item.id}
+                    item={item}
+                    selected={selected?.id === item.id}
+                    onSelect={handleSelect}
+                    onToggleComplete={toggleComplete}
+                  />
+                ))}
+              </ul>
+            </aside>
+            <section className="app-workspace-todos-panel__detail-pane" aria-label="待办详情">
+              {selected ? (
+                <TodoDetail
+                  item={selected}
+                  onToggleComplete={toggleComplete}
+                  onEdit={openEdit}
+                  onDelete={deleteItem}
+                />
+              ) : (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="选择左侧待办查看详情" />
+              )}
+            </section>
           </div>
         )}
       </div>
@@ -576,7 +446,7 @@ export function WorkspaceTodosCenterPanel() {
         open={editState != null}
         mode={editState?.mode === "edit" ? "edit" : "create"}
         initialItem={editState?.mode === "edit" ? editState.item : null}
-        defaultQuadrant={editState?.mode === "create" ? editState.quadrant : "schedule"}
+        defaultQuadrant="schedule"
         onClose={() => setEditState(null)}
         onSubmit={handleSubmit}
       />

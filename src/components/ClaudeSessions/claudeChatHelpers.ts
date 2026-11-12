@@ -415,11 +415,18 @@ export function notificationConversationInSessionInboxScope(
   return notificationInboxConversationMatchesSession(c, sess, allSessions);
 }
 
+/** 结构字段极少变化，但 sessions 每 tick 换新数组；按身份缓存避免每面板每 tick 复制+排序。 */
+const notificationScopeFingerprintCache = new WeakMap<readonly ClaudeSession[], string>();
+
 export function buildSessionsNotificationScopeFingerprint(sessions: readonly ClaudeSession[]): string {
-  return [...sessions]
+  const cached = notificationScopeFingerprintCache.get(sessions);
+  if (cached !== undefined) return cached;
+  const fingerprint = [...sessions]
     .map((s) => `${s.id}\0${s.repositoryPath ?? ""}\0${s.claudeSessionId ?? ""}`)
     .sort()
     .join("\n");
+  notificationScopeFingerprintCache.set(sessions, fingerprint);
+  return fingerprint;
 }
 
 export function buildPendingTasksQueueFingerprint(tasks: readonly PendingExecutionTask[]): string {
@@ -436,12 +443,22 @@ export function buildPendingTasksQueueFingerprint(tasks: readonly PendingExecuti
 }
 
 /** 当前仓库内 running/connecting 会话 id，用于待办队列自动派发 gate（避免依赖 sessions 数组引用）。 */
+/** 同一 sessions 数组被多个聊天面板共享；按数组身份缓存，每 tick 每个仓库只算一次。 */
+const repoRunningFingerprintCache = new WeakMap<readonly ClaudeSession[], Map<string, string>>();
+
 export function buildRepoRunningSessionsFingerprint(
   sessions: readonly ClaudeSession[],
   repositoryPath: string,
 ): string {
   const repoKey = sessionRepoPathKey(repositoryPath);
-  return sessions
+  let byRepo = repoRunningFingerprintCache.get(sessions);
+  if (!byRepo) {
+    byRepo = new Map();
+    repoRunningFingerprintCache.set(sessions, byRepo);
+  }
+  const cached = byRepo.get(repoKey);
+  if (cached !== undefined) return cached;
+  const fingerprint = sessions
     .filter(
       (s) =>
         sessionRepoPathKey(s.repositoryPath) === repoKey &&
@@ -450,6 +467,8 @@ export function buildRepoRunningSessionsFingerprint(
     .map((s) => s.id)
     .sort()
     .join(",");
+  byRepo.set(repoKey, fingerprint);
+  return fingerprint;
 }
 
 export function notificationRowInSessionInboxScope(
@@ -544,12 +563,25 @@ export function getLatestDispatchedTeamName(session: ClaudeSession): string | nu
 /** 会话列表标题：单行折叠空白；超长由 CSS ellipsis 裁切，保留完整原文供 title 悬停。 */
 export const SESSION_LIST_TITLE_MAX = 42;
 
+/** 预览只依赖 messages 与三个标量；按数组身份+标量缓存，顶栏比较器/标签/列表同 tick 共享一次推导。 */
+const sessionPreviewCache = new WeakMap<ClaudeSession["messages"], Map<string, string>>();
+
 export function getSessionPreview(session: ClaudeSession): string {
+  const scalarKey = `${session.repositoryName ?? ""}\u0000${session.diskPreview ?? ""}\u0000${session.threadName ?? ""}`;
+  let byScalars = sessionPreviewCache.get(session.messages);
+  if (!byScalars) {
+    byScalars = new Map();
+    sessionPreviewCache.set(session.messages, byScalars);
+  }
+  const cached = byScalars.get(scalarKey);
+  if (cached !== undefined) return cached;
   const repo = session.repositoryName ?? "";
   const source = resolveSessionListPreviewSource(session);
-  if (!source) return "新会话";
-  const line = stripRedundantRepoBracketPrefix(source, repo).replace(/\s+/g, " ").trim();
-  return line || "新会话";
+  const preview = !source
+    ? "新会话"
+    : stripRedundantRepoBracketPrefix(source, repo).replace(/\s+/g, " ").trim() || "新会话";
+  byScalars.set(scalarKey, preview);
+  return preview;
 }
 
 export function buildAiCommitSummary(status: GitStatusResponse): string {

@@ -1,6 +1,7 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { Popover } from "antd";
 import { HoverHint } from "../shared/HoverHint";
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import type { AuthorPane } from "../../types/viewMode";
 import { runWhenIdle } from "../../utils/deferIdle";
 import { IconExecutionEngine } from "../icons/IconExecutionEngine";
@@ -8,11 +9,11 @@ import { SESSION_EXECUTION_ENGINE_LABELS, type SessionExecutionEngine } from "..
 import { prefetchClaudeCodeToolsSurface } from "./prefetchClaudeCodeToolsSurface";
 import "./ClaudeCodeToolsTopbarTrigger.css";
 
-const ClaudeCodeToolsPanel = lazy(() =>
+const ClaudeCodeToolsPanel = lazyWithRetry(() =>
   import("../ClaudeCodeToolsPanel").then((module) => ({ default: module.ClaudeCodeToolsPanel })),
 );
 
-const ExecutionEnvironmentToolsPanel = lazy(() =>
+const ExecutionEnvironmentToolsPanel = lazyWithRetry(() =>
   import("./ExecutionEnvironmentToolsPanel").then((module) => ({ default: module.ExecutionEnvironmentToolsPanel })),
 );
 

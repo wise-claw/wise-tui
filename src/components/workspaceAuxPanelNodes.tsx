@@ -1,14 +1,15 @@
-import { Suspense, lazy } from "react";
+import { lazyWithRetry } from "../utils/lazyWithRetry";
+import { Suspense } from "react";
 
-const LazyWorkspaceMemoPanel = lazy(() =>
+const LazyWorkspaceMemoPanel = lazyWithRetry(() =>
   import("./WorkspaceMemoPanel").then((module) => ({ default: module.WorkspaceMemoPanel })),
 );
-const LazyWorkspaceQuickActionsCenterPanel = lazy(() =>
+const LazyWorkspaceQuickActionsCenterPanel = lazyWithRetry(() =>
   import("./WorkspaceQuickActionsCenterPanel").then((module) => ({
     default: module.WorkspaceQuickActionsCenterPanel,
   })),
 );
-const LazyWorkspaceTodosCenterPanel = lazy(() =>
+const LazyWorkspaceTodosCenterPanel = lazyWithRetry(() =>
   import("./WorkspaceTodosCenterPanel").then((module) => ({
     default: module.WorkspaceTodosCenterPanel,
   })),

@@ -1,5 +1,6 @@
-import { lazy } from "react";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 
-export const ClaudeModelTopbarPanelLazy = lazy(() =>
+
+export const ClaudeModelTopbarPanelLazy = lazyWithRetry(() =>
   import("./ClaudeModelTopbarPanel").then((module) => ({ default: module.ClaudeModelTopbarPanel })),
 );

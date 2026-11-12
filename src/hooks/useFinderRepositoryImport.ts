@@ -57,7 +57,10 @@ export function useFinderRepositoryImport(enabled: boolean, importPath: (path: s
       } finally { running = false; }
     };
     void poll();
-    const timer = window.setInterval(() => void poll(), 3000);
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      void poll();
+    }, 3000);
     const wake = () => { void poll(); };
     window.addEventListener("focus", wake);
     return () => { disposed = true; window.clearInterval(timer); window.removeEventListener("focus", wake); };

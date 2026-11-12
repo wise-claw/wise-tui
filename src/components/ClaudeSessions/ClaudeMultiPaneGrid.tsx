@@ -1,3 +1,4 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { resolveSessionExecutionEngine } from "../../utils/sessionExecutionEngine";
 import { useSidebarSessionPreferences } from "../../stores/sidebarSessionPreferencesStore";
 import { filterPaneSessionOptions, buildPaneSessionOptions, type PaneSessionOption } from "../../utils/paneSessionOptions";
@@ -17,7 +18,6 @@ import { Button, Dropdown, Empty, message, Spin, TreeSelect, Select } from "antd
 import { DownOutlined, LoadingOutlined } from "@ant-design/icons";
 import { buildWorkspaceRepositoryFlatSelectOptions } from "../../utils/workspaceRepositoryTreeSelect";
 import {
-  lazy,
   memo,
   Suspense,
   useCallback,
@@ -75,7 +75,7 @@ import { WORKSPACE_MEMO_PANEL_NODE, WORKSPACE_QUICK_ACTIONS_PANEL_NODE, WORKSPAC
 import type { CenterView } from "./ClaudeChat";
 import { PaneFileTreeWidthContext, PaneWorkspace } from "./PaneWorkspace";
 
-const TerminalPanelLazy = lazy(() =>
+const TerminalPanelLazy = lazyWithRetry(() =>
   import("../TerminalPanel").then((module) => ({ default: module.TerminalPanel })),
 );
 

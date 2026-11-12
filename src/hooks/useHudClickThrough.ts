@@ -16,6 +16,20 @@ export function useHudClickThrough(): void {
     let desired = true;
     let inflight = false;
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    // 窗口几何仅在移动/缩放时变化：缓存后每拍只剩 cursorPosition 一次 IPC（原为三次）。
+    let geometry: { x: number; y: number; scale: number } | null = null;
+    const unlistenGeometry: Array<() => void> = [];
+    const invalidateGeometry = () => {
+      geometry = null;
+    };
+    const readGeometry = async () => {
+      if (!geometry) {
+        const [pos, scale] = await Promise.all([win.outerPosition(), win.scaleFactor()]);
+        if (cancelled) return null;
+        geometry = { x: pos.x, y: pos.y, scale };
+      }
+      return geometry;
+    };
 
     const clearPoll = () => {
       if (pollTimer) {
@@ -56,12 +70,9 @@ export function useHudClickThrough(): void {
     const pollCursor = async () => {
       if (cancelled) return;
       try {
-        const [cursor, pos, scale] = await Promise.all([
-          cursorPosition(),
-          win.outerPosition(),
-          win.scaleFactor(),
-        ]);
-        const through = throughAtClient((cursor.x - pos.x) / scale, (cursor.y - pos.y) / scale);
+        const [cursor, geo] = await Promise.all([cursorPosition(), readGeometry()]);
+        if (cancelled || !geo) return;
+        const through = throughAtClient((cursor.x - geo.x) / geo.scale, (cursor.y - geo.y) / geo.scale);
         await apply(through);
         if (through) schedulePoll();
       } catch {
@@ -78,6 +89,12 @@ export function useHudClickThrough(): void {
     };
 
     window.addEventListener("mousemove", onMouseMove, true);
+    for (const subscribe of [win.onMoved.bind(win), win.onResized.bind(win)]) {
+      void subscribe(invalidateGeometry).then((unlisten) => {
+        if (cancelled) unlisten();
+        else unlistenGeometry.push(unlisten);
+      }).catch(() => undefined);
+    }
     void apply(true).then(() => {
       if (!cancelled) void pollCursor();
     });
@@ -86,6 +103,7 @@ export function useHudClickThrough(): void {
       cancelled = true;
       clearPoll();
       window.removeEventListener("mousemove", onMouseMove, true);
+      for (const unlisten of unlistenGeometry) unlisten();
       void win.setIgnoreCursorEvents(false).catch(() => undefined);
     };
   }, []);

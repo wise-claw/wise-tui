@@ -1,15 +1,17 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { registerGroupExecutionSessions } from "../../stores/groupExecutionSessionsStore";
 import { getClaudeSessionsSnapshot, publishClaudeSessions } from "../../stores/claudeSessionsLiveStore";
 import { App as AntApp } from "antd";
 import { SidebarMoreMenuDropdown } from "./SidebarMoreMenuDropdown";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { DownOutlined, RightOutlined, TeamOutlined, UserOutlined, SettingOutlined, MoreOutlined, PauseCircleOutlined, PlayCircleOutlined, InboxOutlined } from "@ant-design/icons";
 import { archiveCollabGroup, controlCollabGroup, listCollabGroups, onCollabChanged, formatCollabError, groupMemberState, GROUP_RUN_LABELS } from "../../services/collaboration";
 import { closeRepositoryGroupIfSelected, openRepositoryGroupAction, openRepositoryGroupMember, openRepositoryGroup, useGroupNavigation } from "../../stores/collabGroupNavigationStore";
 import type { CollabAgentGroup } from "../../types/collaboration";
+import { startAdaptiveInterval } from "../../utils/adaptivePoll";
 import "../Collaboration/groups/repositoryGroups.css";
 
-const AgentEditor = lazy(() => import("../Collaboration/agents/CollabAgentEditorDrawer").then((module) => ({ default: module.CollabAgentEditorDrawer })));
+const AgentEditor = lazyWithRetry(() => import("../Collaboration/agents/CollabAgentEditorDrawer").then((module) => ({ default: module.CollabAgentEditorDrawer })));
 
 /** One subscription for the whole repository tree, including collapsed repositories. */
 export function useRepositoryGroups() {
@@ -30,8 +32,8 @@ export function useRepositoryGroups() {
     };
     void refresh();
     void onCollabChanged(() => void refresh()).then((fn) => { if (disposed) fn(); else unlisten = fn; }).catch(() => {});
-    const timer = window.setInterval(() => void refresh(), 5000);
-    return () => { disposed = true; unlisten?.(); window.clearInterval(timer); };
+    const stopPolling = startAdaptiveInterval(() => void refresh(), 5000, 30000);
+    return () => { disposed = true; unlisten?.(); stopPolling(); };
   }, [revision]);
   const retry = useCallback(() => setRevision((value) => value + 1), []);
   return { groups, error, retry };

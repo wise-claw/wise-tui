@@ -1,3 +1,4 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { resolveSessionExecutionEngine } from "../../utils/sessionExecutionEngine";
 import type {
   ClaudeComposerExecuteBubbleOptions,
@@ -13,7 +14,6 @@ import type {
 } from "../../types";
 import { Spin } from "antd";
 import {
-  lazy,
   memo,
   Suspense,
   useCallback,
@@ -64,7 +64,7 @@ import { prefetchNewSessionSurface } from "./prefetchNewSessionSurface";
 import { claudeSessionsShellPropsEqual } from "./claudeSessionsPropsEqual";
 import "./index.css";
 
-const TerminalPanelLazy = lazy(() =>
+const TerminalPanelLazy = lazyWithRetry(() =>
   import("../TerminalPanel").then((module) => ({ default: module.TerminalPanel })),
 );
 

@@ -1,9 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
+import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import type { ClaudeSession, ToolUsePart } from "../../types";
 import { SubagentMessageContext } from "./subagentMessageContext";
 import "./SubagentMessagesDrawer.css";
 
-const SubagentMessagesDrawer = lazy(() => import("./SubagentMessagesDrawer"));
+const SubagentMessagesDrawer = lazyWithRetry(() => import("./SubagentMessagesDrawer"));
 
 /** 抽屉放在虚拟消息行之外，上翻消息时不会随卡片卸载。 */
 export function SubagentMessagesProvider({ session, children }: {

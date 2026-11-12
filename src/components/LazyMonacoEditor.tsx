@@ -1,10 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, type ComponentProps } from "react";
+import { lazyWithRetry } from "../utils/lazyWithRetry";
+import { Suspense, useCallback, useEffect, useRef, type ComponentProps } from "react";
 import { Spin } from "antd";
 import type { IDisposable } from "monaco-editor";
 import { installMonacoTrackpadSelectionGuard } from "../utils/monacoTrackpadSelectionGuard";
 import { loadMonacoEditorReact } from "../utils/preloadMonacoEditor";
 
-const MonacoEditorLazy = lazy(() => loadMonacoEditorReact());
+const MonacoEditorLazy = lazyWithRetry(() => loadMonacoEditorReact());
 
 type MonacoEditorProps = ComponentProps<typeof MonacoEditorLazy>;
 

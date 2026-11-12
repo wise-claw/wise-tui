@@ -90,7 +90,8 @@ export function Markdown({ text, streaming, showPendingHint, className }: Props)
       if (linkUnsub) linkUnsub();
       wiseLinkUnsub();
     };
-  }, [displaySource]);
+    // 容器节点稳定，委托对后续新增子节点同样生效；无需随 source 变化重挂监听。
+  }, []);
 
   const isContinuation = safeText.includes("This session is being continued from a previous conversation");
 

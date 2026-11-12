@@ -12,6 +12,7 @@ import {
   CONTEXT_SATURATED_TAIL_MIN_PERCENT,
   DEFAULT_MAX_CONTEXT_TOKENS,
   estimateContextPercent,
+  estimateMessageTokens,
   estimateSessionTokens,
   estimateTokensFromJsonlLines,
   formatContextStatusHint,
@@ -255,6 +256,15 @@ describe("claudeSessionContext", () => {
       },
     ]);
     expect(estimateSessionTokens(s)).toBeGreaterThan(0);
+  });
+
+  test("estimateMessageTokens 按消息身份缓存，替换后的新对象按新内容重算", () => {
+    const message = { id: 1, role: "assistant" as const, content: "abcd", parts: [], timestamp: 1 };
+    const first = estimateMessageTokens(message);
+    expect(first).toBeGreaterThan(0);
+    expect(estimateMessageTokens(message)).toBe(first);
+    const grown = { ...message, content: "abcd".repeat(10) };
+    expect(estimateMessageTokens(grown)).toBeGreaterThan(first);
   });
 
   describe("composeCompactNoticeTokens / 压缩降噪", () => {

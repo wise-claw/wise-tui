@@ -1,13 +1,14 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { DeleteOutlined, PlusOutlined, QuestionCircleOutlined } from "@ant-design/icons";
 import { HoverHint } from "../shared/HoverHint";
 import { Button, Form, Input, Modal, Select, Space, Switch } from "antd";
 import type { FormInstance } from "antd";
-import { Suspense, lazy } from "react";
+import { Suspense } from "react";
 import type { WorkflowStageOutcomeCriterion } from "../../types";
 import type { CanvasNodeItem } from "../workflowGraph/workflowX6CanvasShared";
 import { OPTIMIZE_TONE_OPTIONS, type OptimizeTone } from "./optimizeTone";
 
-const TiptapEditor = lazy(() => import("../TiptapEditor").then((module) => ({ default: module.TiptapEditor })));
+const TiptapEditor = lazyWithRetry(() => import("../TiptapEditor").then((module) => ({ default: module.TiptapEditor })));
 
 export interface WorkflowNodeEditFormValues {
   title: string;

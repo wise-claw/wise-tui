@@ -130,14 +130,15 @@ export function syncStickyUserMessageRows(
   rows: readonly HTMLElement[],
   previousShift: StickyUserMessageShift | null,
 ): StickyUserMessageShift | null {
-  // 只复位确实位移的行；直接扣 CSS 位移量会在祖先缩放动画中混用坐标系。
-  if (previousShift) previousShift.row.style.transform = "";
+  // offsetTop 不受 transform 影响：先读完布局量再清位移，避免读写交替触发两次强制回流。
   const scrollTop = sc.scrollTop;
   let activeIndex = 0;
   for (let i = 0; i < rows.length; i++) {
     if (rows[i]!.offsetTop <= scrollTop + 1) activeIndex = i;
     else break;
   }
+  // 只复位确实位移的行；直接扣 CSS 位移量会在祖先缩放动画中混用坐标系。
+  if (previousShift) previousShift.row.style.transform = "";
   let active = rows[activeIndex];
   const next = rows[activeIndex + 1];
   let shift: StickyUserMessageShift | null = null;
@@ -327,6 +328,9 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
     elementCacheRef.current = nextElementCache;
 
     const stickyShiftRef = useRef<StickyUserMessageShift | null>(null);
+    const scheduleStickySyncRef = useRef<() => void>(() => {});
+    // 流式 tick 只改末条正文、row.key 不变：签名稳定 → 不重查 DOM、不重挂 scroll 监听。
+    const stickyRowsSignature = visibleRows.map((row) => row.key).join("|");
 
     useLayoutEffect(() => {
       if (!pinUserMessages) return;
@@ -341,17 +345,24 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
         frame = 0;
         stickyShiftRef.current = syncStickyUserMessageRows(sc, stickyRows, stickyShiftRef.current);
       };
-      const onScroll = () => {
+      const scheduleSync = () => {
         if (frame === 0) frame = window.requestAnimationFrame(syncActiveUserMessage);
       };
+      scheduleStickySyncRef.current = scheduleSync;
 
-      sc.addEventListener("scroll", onScroll, { passive: true });
+      sc.addEventListener("scroll", scheduleSync, { passive: true });
       syncActiveUserMessage();
       return () => {
-        sc.removeEventListener("scroll", onScroll);
+        scheduleStickySyncRef.current = () => {};
+        sc.removeEventListener("scroll", scheduleSync);
         if (frame !== 0) window.cancelAnimationFrame(frame);
       };
-    }, [pinUserMessages, rows, scrollContainerRef, visibleStartIndex, scrollGeneration]);
+    }, [pinUserMessages, stickyRowsSignature, scrollContainerRef, visibleStartIndex, scrollGeneration]);
+
+    // 正文增高仍逐帧同步吸顶位移，但经 rAF 合帧，不在 paint 前强制回流。
+    useLayoutEffect(() => {
+      scheduleStickySyncRef.current();
+    }, [rows]);
 
     return (
       <>

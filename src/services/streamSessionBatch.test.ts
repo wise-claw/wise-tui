@@ -43,3 +43,26 @@ test("无匹配及无变化批次保留原数组", () => {
   expect(applyStreamSessionBatch(sessions, [append("missing", "x")])).toBe(sessions);
   expect(applyStreamSessionBatch(sessions, [{ tid: "a", apply: (s) => s }])).toBe(sessions);
 });
+
+test("连续帧复用上一帧索引，跨帧别名变更与逐事件 map 等价", () => {
+  const first = Array.from({ length: 12 }, (_, i) => session(String(i)));
+  const frame1 = Array.from({ length: 40 }, (_, i) => append(String(i % 12), `f1-${i},`));
+  const frame2: StreamSessionUpdate[] = [
+    { tid: "real-3", apply: (s) => ({ ...s, claudeSessionId: "renamed" }) },
+    ...Array.from({ length: 40 }, (_, i) => append(i % 2 ? "renamed" : String(i % 12), `f2-${i},`)),
+  ];
+  const after1 = applyStreamSessionBatch(first, frame1);
+  const actual = applyStreamSessionBatch(after1, frame2);
+  const expected = frame2.reduce((all, update) => all.map((s) =>
+    s.id === update.tid || s.claudeSessionId === update.tid ? update.apply(s) : s,
+  ), after1);
+  expect(actual).toEqual(expected);
+});
+
+test("不同数组交替传入时索引缓存不串扰", () => {
+  const a = [session("a")];
+  const b = [session("b")];
+  expect(applyStreamSessionBatch(a, [append("a", "1")])[0]!.pendingPrompt).toBe("1");
+  expect(applyStreamSessionBatch(b, [append("b", "2")])[0]!.pendingPrompt).toBe("2");
+  expect(applyStreamSessionBatch(a, [append("a", "1")])[0]!.pendingPrompt).toBe("1");
+});

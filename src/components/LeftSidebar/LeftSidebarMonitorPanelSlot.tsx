@@ -1,4 +1,5 @@
-import { lazy, memo, Suspense, useRef, type CSSProperties } from "react";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
+import { memo, Suspense, useRef, type CSSProperties } from "react";
 import type { LeftSidebarProps } from "./types";
 import type { ClaudeSession } from "../../types";
 import {
@@ -10,7 +11,7 @@ import { useMonitorPanelVisibleRows } from "../../hooks/useMonitorPanelVisibleRo
 import { useScrollEndClass } from "../../hooks/useScrollEndClass";
 import { prefetchModule } from "../../utils/prefetchModule";
 
-const ProgressMonitorPanel = lazy(() =>
+const ProgressMonitorPanel = lazyWithRetry(() =>
   import("../ProgressMonitorPanel").then((module) => ({ default: module.ProgressMonitorPanel })),
 );
 

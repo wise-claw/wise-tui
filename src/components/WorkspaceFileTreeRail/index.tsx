@@ -1,7 +1,8 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { WISE_REPOSITORY_CARD_ACTION, type RepositoryCardActionDetail } from "../../constants/repositoryCardEvents";
 import { CloseOutlined } from "@ant-design/icons";
 import { Spin } from "antd";
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ActiveRepositoryFilesPanel } from "../LeftSidebar/ActiveRepositoryFilesPanel";
 import { LeftSidebarBottomTabPanes } from "../LeftSidebar/LeftSidebarBottomTabPanes";
 import { LeftSidebarBottomTabSwitcher } from "../LeftSidebar/LeftSidebarBottomTabSwitcher";
@@ -10,7 +11,7 @@ import { HoverHint } from "../shared/HoverHint";
 import type { WorkspaceFileTreeRailContext } from "./types";
 import "./index.css";
 
-const GitPanelLazy = lazy(() => import("../GitPanel").then((module) => ({ default: module.GitPanel })));
+const GitPanelLazy = lazyWithRetry(() => import("../GitPanel").then((module) => ({ default: module.GitPanel })));
 
 export interface WorkspaceFileTreeRailProps extends WorkspaceFileTreeRailContext {
   widthPx: number;

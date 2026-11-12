@@ -1,3 +1,4 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import {
   CloseOutlined,
   DeploymentUnitOutlined,
@@ -9,7 +10,7 @@ import {
 } from "@ant-design/icons";
 import { Button, Empty, Input, Space, Tabs, message } from "antd";
 import { HoverHint } from "../shared/HoverHint";
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { ClaudeMcpConfigPanelHandle } from "../ClaudeMcpConfigPanel";
 import type { ProjectSkillsPanelHandle } from "./ProjectSkillsPanel";
 import type { ClaudeHooksConfigPanelHandle } from "../ClaudeHooksConfigPanel";
@@ -35,23 +36,23 @@ import { runWhenIdle } from "../../utils/deferIdle";
 import type { AuthorPane } from "../../types/viewMode";
 import "./index.css";
 
-const ClaudeMcpConfigPanel = lazy(() =>
+const ClaudeMcpConfigPanel = lazyWithRetry(() =>
   import("../ClaudeMcpConfigPanel").then((module) => ({ default: module.ClaudeMcpConfigPanel })),
 );
-const ProjectSkillsPanel = lazy(() =>
+const ProjectSkillsPanel = lazyWithRetry(() =>
   import("./ProjectSkillsPanel").then((module) => ({ default: module.ProjectSkillsPanel })),
 );
-const ClaudeHooksConfigPanel = lazy(() =>
+const ClaudeHooksConfigPanel = lazyWithRetry(() =>
   import("../ClaudeHooksConfigPanel").then((module) => ({ default: module.ClaudeHooksConfigPanel })),
 );
-const SubagentsPanel = lazy(() => import("./SubagentsPanel").then((module) => ({ default: module.SubagentsPanel })));
-const ClaudePluginsPanel = lazy(() =>
+const SubagentsPanel = lazyWithRetry(() => import("./SubagentsPanel").then((module) => ({ default: module.SubagentsPanel })));
+const ClaudePluginsPanel = lazyWithRetry(() =>
   import("./ClaudePluginsPanel").then((module) => ({ default: module.ClaudePluginsPanel })),
 );
-const ClaudeMemoryPanel = lazy(() =>
+const ClaudeMemoryPanel = lazyWithRetry(() =>
   import("./ClaudeMemoryPanel").then((module) => ({ default: module.ClaudeMemoryPanel })),
 );
-const ClaudeProcessPanel = lazy(() =>
+const ClaudeProcessPanel = lazyWithRetry(() =>
   import("./ClaudeProcessPanel").then((module) => ({ default: module.ClaudeProcessPanel })),
 );
 

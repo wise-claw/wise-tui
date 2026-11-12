@@ -1,4 +1,5 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazyWithRetry } from "../utils/lazyWithRetry";
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { IDisposable } from "monaco-editor";
 import { Button, Spin } from "antd";
@@ -43,7 +44,7 @@ import { isRepositoryCanvasPath } from "../utils/repositoryCanvas";
 import { RepositoryCanvasPreview } from "./RepositoryCanvasPreview";
 import { createRepositoryMarkdownLinkComponent } from "./RepositoryMarkdownLink";
 
-const MonacoEditor = lazy(() =>
+const MonacoEditor = lazyWithRetry(() =>
   import("../utils/preloadMonacoEditor").then((m) => m.loadMonacoEditorReact()),
 );
 

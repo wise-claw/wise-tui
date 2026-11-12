@@ -1,3 +1,4 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { useGitPanelVisible } from "../../stores/visibleGitPanelsStore";
 import { requestGitPanelFocus } from "../../constants/gitPanelEvents";
 import { useGitRepositoryStats } from "../../hooks/useGitRepositoryStats";
@@ -11,7 +12,7 @@ import { IconHud } from "../icons/IconHud";
 import { wiseHudToggle } from "../../services/wiseHud";
 import { useWiseHudModeActive } from "../../stores/wiseHudModeStore";
 import { message, Popover, Segmented, Spin } from "antd";
-import { lazy, Suspense, memo, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { Suspense, memo, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { useWiseTopbarChromeVisibility } from "../../hooks/useWiseTopbarChromeVisibility";
 import { useRepositoryShortcutHints, withRepositoryShortcutHint } from "../../hooks/useRepositoryShortcutHints";
 import { useSessionAuxReuseInCenterTabs } from "../../hooks/useSessionAuxReuseInCenterTabs";
@@ -39,10 +40,10 @@ import { topbarPropsEqual } from "./topbarPropsEqual";
 import type { CenterView } from "./ClaudeChat";
 import { IconFileTreeExplorer } from "../WorkspaceFileTreeRail/IconFileTreeExplorer";
 
-const RunCommandPanelLazy = lazy(() =>
+const RunCommandPanelLazy = lazyWithRetry(() =>
   import("../RunCommand").then((module) => ({ default: module.RunCommandPanel })),
 );
-const ExternalTerminalCommandPopoverLazy = lazy(() =>
+const ExternalTerminalCommandPopoverLazy = lazyWithRetry(() =>
   import("./ExternalTerminalCommandPopover").then((module) => ({
     default: module.ExternalTerminalCommandPopover,
   })),

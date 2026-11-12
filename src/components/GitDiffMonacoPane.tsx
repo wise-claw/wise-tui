@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazyWithRetry } from "../utils/lazyWithRetry";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Spin } from "antd";
 import type * as Monaco from "monaco-editor";
 import type { editor as MonacoEditorNamespace } from "monaco-editor";
@@ -20,7 +21,7 @@ import { useMonacoCodeReviewFindingDecorations } from "../hooks/useMonacoCodeRev
 import { MonacoSelectionChatToolbar } from "./MonacoSelectionChatToolbar";
 import { loadMonacoEditorReact } from "../utils/preloadMonacoEditor";
 
-const DiffEditor = lazy(() =>
+const DiffEditor = lazyWithRetry(() =>
   loadMonacoEditorReact().then((m) => ({ default: m.DiffEditor })),
 );
 

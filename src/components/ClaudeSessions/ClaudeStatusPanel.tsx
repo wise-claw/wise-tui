@@ -168,10 +168,10 @@ export function ClaudeStatusPanel({ repositoryPath, session }: ClaudeStatusPanel
       cache.total = nextTotal;
       estimatedTokens = nextTotal;
     }
-    setMetrics({
-      estimatedTokens,
-      ctxPercent: estimateContextPercent(estimatedTokens),
-    });
+    // 值未变时保持引用不变：否则每个流式 tick 都重建定时器并刷新快照。
+    setMetrics((prev) => prev.estimatedTokens === estimatedTokens
+      ? prev
+      : { estimatedTokens, ctxPercent: estimateContextPercent(estimatedTokens) });
   }, [messageSignature, session.messages]);
 
   useEffect(() => {

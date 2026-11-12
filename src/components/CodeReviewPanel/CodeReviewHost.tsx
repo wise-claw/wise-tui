@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
+import { Suspense, useEffect, useState } from "react";
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import { normalizeSessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import {
@@ -10,7 +11,7 @@ import { publishCodeReviewFindings } from "../../stores/codeReviewFindingsStore"
 import type { CodeReviewRun, CodeReviewScope } from "../../types/codeReview";
 import type { GitPanelOpenFileOptions } from "../GitPanel/types";
 
-const LazyCodeReviewDrawer = lazy(() =>
+const LazyCodeReviewDrawer = lazyWithRetry(() =>
   import("./CodeReviewDrawer").then((module) => ({ default: module.CodeReviewDrawer })),
 );
 

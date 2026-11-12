@@ -2763,12 +2763,12 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     };
     const run = () => { void sync().catch(() => {}); };
     run();
-    const timer = window.setInterval(run, 3_000);
+    const stopPolling = startAdaptiveInterval(run, 3_000, 30_000);
     window.addEventListener("focus", run);
     document.addEventListener("visibilitychange", run);
     return () => {
       disposed = true;
-      window.clearInterval(timer);
+      stopPolling();
       window.removeEventListener("focus", run);
       document.removeEventListener("visibilitychange", run);
     };

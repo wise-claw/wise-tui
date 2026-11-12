@@ -804,6 +804,13 @@ const ToolUsePartDisplay = memo(function ToolUsePartDisplay({
         ? input.task_id.trim()
         : "";
   const outputStreaming = part.status === "running";
+  const [statusRoll, setStatusRoll] = useState(0);
+  const prevToolStatusRef = useRef(part.status);
+  useEffect(() => {
+    const prev = prevToolStatusRef.current;
+    prevToolStatusRef.current = part.status;
+    if (shouldRollToolStatus(prev, part.status)) setStatusRoll((n) => n + 1);
+  }, [part.status]);
   const showCompactEditCard = Boolean(editPreview && !hasExpandableBody && !isErrorState);
   const { onPointerDown: onTogglePointerDown, consumeHadTextSelection } = useClickAfterSelectionGuard();
   const { copied, copy } = useCopyToClipboard();
@@ -837,7 +844,7 @@ const ToolUsePartDisplay = memo(function ToolUsePartDisplay({
 
   return (
     <div
-      className={`app-message-part app-message-part--tool${isSkill ? " app-message-part--skill" : ""}${isToolResult ? " app-message-part--tool-result" : ""}${isErrorState ? " app-message-part--tool-error" : ""}${editPreview ? " app-message-part--tool-edit-preview" : ""}${expanded ? " app-message-part--expanded" : ""}`}
+      className={`app-message-part app-message-part--tool${isSkill ? " app-message-part--skill" : ""}${isToolResult ? " app-message-part--tool-result" : ""}${isErrorState ? " app-message-part--tool-error" : ""}${editPreview ? " app-message-part--tool-edit-preview" : ""}${expanded ? " app-message-part--expanded" : ""}${part.status === "running" ? " app-message-part--tool-running" : ""}`}
       data-task-id={taskId || undefined}
       data-tool-name={part.name.trim().toLowerCase() || "result"}
     >
@@ -856,7 +863,14 @@ const ToolUsePartDisplay = memo(function ToolUsePartDisplay({
             setExpanded(!expanded);
           }}
         >
-          <span className="app-message-part-header__leading">{statusIcon}</span>
+          <span className="app-message-part-header__leading">
+            <span
+              key={`${part.status}:${statusRoll}`}
+              className={statusRoll > 0 ? "app-tool-status-roll" : undefined}
+            >
+              {statusIcon}
+            </span>
+          </span>
           <span className="app-message-part-header__main">
             <span className="app-message-part-title">{info.label}</span>
             {isErrorState ? <span className="app-message-part-fail-chip">失败</span> : null}
@@ -958,6 +972,19 @@ function hasExpandableToolBody(
   return false;
 }
 
+/** 仅「运行/等待 → 结束」播翻滚过渡；历史水合与同状态重渲染不重播。 */
+export function shouldRollToolStatus(previous: string | null, next: string): boolean {
+  return (previous === "running" || previous === "pending") && next !== previous;
+}
+
+function toolActivityIcon(kind: string) {
+  return kind === "command" ? (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="1.5" y="2" width="13" height="12" rx="2" /><path d="m4.5 5.5 2 2-2 2M8.5 10h3" /></svg>
+  ) : (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M3 2.5h7l3 3v8H3z"/><path d="M10 2.5v3h3M5.2 8h5.6M5.2 10.5h5.6"/></svg>
+  );
+}
+
 export function latestToolActivity(parts: readonly ToolUsePart[]): {
   part: ToolUsePart; action: string; detail: string; running: boolean; kind: string;
 } | null {
@@ -1003,6 +1030,26 @@ export function compactFileEditEntries(parts: readonly ToolUsePart[], repository
   return [...files.values()];
 }
 
+type ToolGroupEntry = { part: ToolUsePart; originalIndex: number };
+
+/** 流式 tick 会重建 parts 数组；按渲染指纹比较，避免整组工具卡每 tick 重渲。 */
+function toolGroupDisplayEqual(
+  prev: Readonly<{ parts: ToolGroupEntry[]; shimmerActive?: boolean }>,
+  next: Readonly<{ parts: ToolGroupEntry[]; shimmerActive?: boolean }>,
+): boolean {
+  if (prev.shimmerActive !== next.shimmerActive) return false;
+  if (prev.parts === next.parts) return true;
+  if (prev.parts.length !== next.parts.length) return false;
+  for (let i = 0; i < prev.parts.length; i += 1) {
+    const a = prev.parts[i]!;
+    const b = next.parts[i]!;
+    if (a.originalIndex !== b.originalIndex) return false;
+    if (a.part === b.part) continue;
+    if (toolPartRenderFingerprint(a.part) !== toolPartRenderFingerprint(b.part)) return false;
+  }
+  return true;
+}
+
 export const ToolGroupDisplay = memo(function ToolGroupDisplay({
   parts,
   /** 流式末段工具组：即便工具已结束，仍在摘要行播光波（承接原「思考中」提示）。 */
@@ -1043,16 +1090,33 @@ export const ToolGroupDisplay = memo(function ToolGroupDisplay({
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const { onPointerDown, consumeHadTextSelection } = useClickAfterSelectionGuard();
   const showShimmer = summary.running || shimmerActive;
+  const [rollExit, setRollExit] = useState<{ key: number; action: string; kind: string } | null>(null);
+  const prevLatestRef = useRef<{ id: string; status: string; action: string; kind: string } | null>(null);
+  useEffect(() => {
+    const prev = prevLatestRef.current;
+    const cur = latest
+      ? { id: latest.part.id, status: latest.part.status, action: latest.action, kind: latest.kind }
+      : null;
+    prevLatestRef.current = cur;
+    if (prev && cur && prev.id === cur.id && shouldRollToolStatus(prev.status, cur.status)) {
+      setRollExit({ key: Date.now(), action: prev.action, kind: prev.kind });
+    }
+  }, [latest]);
 
+  // keys 每 tick 都是新数组；按签名比较，无变化时返回原 state 让 React 跳过第二遍渲染。
+  const keysSignature = keys.join("|");
   useEffect(() => {
     setExpandedMap((prev) => {
       const next: Record<string, boolean> = {};
+      let changed = false;
       for (const key of keys) {
         next[key] = prev[key] ?? false;
+        if (!(key in prev)) changed = true;
       }
-      return next;
+      return changed || Object.keys(prev).length !== keys.length ? next : prev;
     });
-  }, [keys]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keysSignature]);
 
   return (
     <div
@@ -1077,6 +1141,7 @@ export const ToolGroupDisplay = memo(function ToolGroupDisplay({
         }}
       >
         <span className="app-message-parts__tool-group-summary__text">
+          {showShimmer ? <span className="app-tool-group-spinner" aria-hidden /> : null}
           <span
             className={`app-message-parts__tool-group-summary__label${
               showShimmer ? " app-status-text-shimmer" : ""
@@ -1111,14 +1176,36 @@ export const ToolGroupDisplay = memo(function ToolGroupDisplay({
           className={`app-tool-latest-activity${latest.running ? " app-tool-latest-activity--running" : ""}`}
           title={`${latest.action} ${latest.detail}`}
         >
-          <span className="app-tool-latest-activity__icon" aria-hidden>
-            {latest.kind === "command" ? (
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="1.5" y="2" width="13" height="12" rx="2" /><path d="m4.5 5.5 2 2-2 2M8.5 10h3" /></svg>
-            ) : (
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M3 2.5h7l3 3v8H3z"/><path d="M10 2.5v3h3M5.2 8h5.6M5.2 10.5h5.6"/></svg>
-            )}
+          <span className="app-tool-latest-activity__status">
+            {rollExit ? (
+              <span
+                key={rollExit.key}
+                className="app-tool-latest-activity__roll-exit"
+                onAnimationEnd={() => setRollExit(null)}
+                aria-hidden
+              >
+                <span className="app-tool-latest-activity__icon">{toolActivityIcon(rollExit.kind)}</span>
+                <span className="app-tool-latest-activity__action">{rollExit.action}</span>
+              </span>
+            ) : null}
+            <span
+              key={`${latest.kind}:${latest.part.status}`}
+              className={`app-tool-latest-activity__status-current${
+                rollExit ? " app-tool-latest-activity__roll-enter" : ""
+              }`}
+            >
+              <span className="app-tool-latest-activity__icon" aria-hidden>
+                {toolActivityIcon(latest.kind)}
+              </span>
+              <span
+                className={`app-tool-latest-activity__action${
+                  latest.running ? " app-status-text-shimmer" : ""
+                }`}
+              >
+                {latest.action}
+              </span>
+            </span>
           </span>
-          <span className="app-tool-latest-activity__action">{latest.action}</span>
           <span className="app-tool-latest-activity__detail">{latest.detail}</span>
           {latest.running ? <span className="app-tool-latest-activity__pulse" aria-label="进行中" /> : null}
         </div>
@@ -1147,7 +1234,7 @@ export const ToolGroupDisplay = memo(function ToolGroupDisplay({
       ) : null}
     </div>
   );
-});
+}, toolGroupDisplayEqual);
 
 function toolPartDisplayEqual(
   prev: Readonly<{ part: ToolUsePart; expanded?: boolean; onExpandedChange?: (expanded: boolean) => void }>,
@@ -1511,12 +1598,12 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
   // reasoning 即使正文为空也要渲染（流式启动期的「思考中」卡片）；空正文由
   // ReasoningPartDisplay 走 head 分支（图标 + 思考中/思考:），其余 part 仍按可渲染性过滤。
   // showThinking=false 时 reasoning 直接出局，避免隐藏后仍占位（折叠卡/正在思考卡）。
-  const visibleParts = parts.filter(
-    (part) => (part.type === "reasoning" ? showThinking : isRenderableMessagePart(part)),
+  const visibleParts = useMemo(
+    () => parts.filter((part) => (part.type === "reasoning" ? showThinking : isRenderableMessagePart(part))),
+    [parts, showThinking],
   );
+  const groups = useMemo(() => buildMergedTextGroups(visibleParts), [visibleParts]);
   if (visibleParts.length === 0) return null;
-
-  const groups = buildMergedTextGroups(visibleParts);
   if (groups.length === 0) return null;
 
   const lastOriginalIdx = visibleParts.length - 1;

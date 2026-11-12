@@ -98,6 +98,21 @@ export function resetEngineMetricsForTests() { turns.clear(); streamMessageIds.c
 type LiveRate = { tokensPerSecond: number; updatedAt: number };
 let liveSnapshot: Record<string, LiveRate> = {};
 const liveSamples = new Map<string, Array<{ at: number; bytes: number }>>();
+/** 与 TextEncoder.encode().length 一致但不分配字节缓冲：流式每 token 都会调用。 */
+export function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) { bytes += 1; continue; }
+    if (code < 0x800) { bytes += 2; continue; }
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) { bytes += 4; i += 1; continue; }
+    }
+    bytes += 3;
+  }
+  return bytes;
+}
 export const getLiveEngineRates = () => liveSnapshot;
 
 export function recordLiveEngineOutput(sessionId: string, raw: unknown, now = Date.now()): void {
@@ -111,7 +126,7 @@ export function recordLiveEngineOutput(sessionId: string, raw: unknown, now = Da
   }
   if (!text) return;
   const samples = liveSamples.get(sessionId) ?? [];
-  samples.push({ at: now, bytes: new TextEncoder().encode(text).length });
+  samples.push({ at: now, bytes: utf8ByteLength(text) });
   while (samples.length > 1 && samples[0]!.at < now - 3000) samples.shift();
   liveSamples.set(sessionId, samples);
   const previous = liveSnapshot[sessionId];

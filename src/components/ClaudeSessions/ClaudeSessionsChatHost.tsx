@@ -1,3 +1,4 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import type {
   ClaudeComposerExecuteBubbleOptions,
   ClaudeSession,
@@ -11,7 +12,7 @@ import type {
   SessionConversationTaskItem,
 } from "../../types";
 import { Button, Empty, message } from "antd";
-import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   resolveRepositoryForSession,
 } from "../../utils/repositoryMainSessionBinding";
@@ -30,10 +31,10 @@ import { getClaudeSessionSnapshot } from "../../stores/claudeSessionsLiveStore";
 import { useBackgroundPendingTaskQueueFlush } from "../../hooks/useBackgroundPendingTaskQueueFlush";
 import { useBusyTimeout } from "../../hooks/useBusyTimeout";
 
-const ClaudeMultiPaneGridLazy = lazy(() =>
+const ClaudeMultiPaneGridLazy = lazyWithRetry(() =>
   import("./ClaudeMultiPaneGrid").then((module) => ({ default: module.ClaudeMultiPaneGrid })),
 );
-const ClaudeSessionChatWithDockLazy = lazy(() =>
+const ClaudeSessionChatWithDockLazy = lazyWithRetry(() =>
   import("./ClaudeSessionChatWithDock").then((module) => ({
     default: module.ClaudeSessionChatWithDock,
   })),

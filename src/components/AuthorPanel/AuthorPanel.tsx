@@ -1,3 +1,4 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { Button, Empty, Input, Space, Spin } from "antd";
 import {
   DeploymentUnitOutlined,
@@ -6,7 +7,6 @@ import {
   SearchOutlined,
 } from "@ant-design/icons";
 import {
-  lazy,
   memo,
   useEffect,
   useMemo,
@@ -37,56 +37,56 @@ import "./AuthorPanelSurfaces.css";
 // Only one pane is visible at a time; loading every pane (x6 canvas, plugin
 // market, hooks editor, ...) up front made the first open of the
 // configuration center pay for all of them.
-const ArtifactsPanel = lazy(() =>
+const ArtifactsPanel = lazyWithRetry(() =>
   import("../ArtifactsPanel").then((m) => ({ default: m.ArtifactsPanel })),
 );
-const AssistantsPanel = lazy(() =>
+const AssistantsPanel = lazyWithRetry(() =>
   import("../AssistantsPanel").then((m) => ({ default: m.AssistantsPanel })),
 );
-const AutomationPanel = lazy(() =>
+const AutomationPanel = lazyWithRetry(() =>
   import("../AutomationPanel").then((m) => ({ default: m.AutomationPanel })),
 );
-const ChannelsPanel = lazy(() =>
+const ChannelsPanel = lazyWithRetry(() =>
   import("../ChannelsPanel").then((m) => ({ default: m.ChannelsPanel })),
 );
-const ClaudeHooksConfigPanel = lazy(() =>
+const ClaudeHooksConfigPanel = lazyWithRetry(() =>
   import("../ClaudeHooksConfigPanel").then((m) => ({ default: m.ClaudeHooksConfigPanel })),
 );
-const AutoApprovePanel = lazy(() =>
+const AutoApprovePanel = lazyWithRetry(() =>
   import("../AutoApprovePanel").then((m) => ({ default: m.AutoApprovePanel })),
 );
-const CodeReviewSettingsPanel = lazy(() =>
+const CodeReviewSettingsPanel = lazyWithRetry(() =>
   import("../CodeReviewSettingsPanel").then((m) => ({ default: m.CodeReviewSettingsPanel })),
 );
-const DataCleanupPanel = lazy(() =>
+const DataCleanupPanel = lazyWithRetry(() =>
   import("../DataCleanupPanel").then((m) => ({ default: m.DataCleanupPanel })),
 );
-const DefaultConfigPanel = lazy(() =>
+const DefaultConfigPanel = lazyWithRetry(() =>
   import("../DefaultConfigPanel").then((m) => ({ default: m.DefaultConfigPanel })),
 );
-const AgentRegistrySection = lazy(() =>
+const AgentRegistrySection = lazyWithRetry(() =>
   import("../ClaudeConfigDirPanel/AgentRegistrySection").then((m) => ({
     default: m.AgentRegistrySection,
   })),
 );
-const EmployeeConfigModal = lazy(() =>
+const EmployeeConfigModal = lazyWithRetry(() =>
   import("../EmployeeConfigModal").then((m) => ({ default: m.EmployeeConfigModal })),
 );
-const ExtensionsPanel = lazy(() =>
+const ExtensionsPanel = lazyWithRetry(() =>
   import("../ExtensionsPanel").then((m) => ({ default: m.ExtensionsPanel })),
 );
-const MyExtensionsPanel = lazy(() =>
+const MyExtensionsPanel = lazyWithRetry(() =>
   import("../MyExtensionsPanel").then((m) => ({ default: m.MyExtensionsPanel })),
 );
-const ClaudePluginMarketHub = lazy(() =>
+const ClaudePluginMarketHub = lazyWithRetry(() =>
   import("../ClaudePluginMarketHub").then((m) => ({ default: m.ClaudePluginMarketHub })),
 );
-const McpHub = lazy(() => import("../McpHub").then((m) => ({ default: m.McpHub })));
-const SkillsHub = lazy(() => import("../SkillsHub").then((m) => ({ default: m.SkillsHub })));
-const AgentManagementPage = lazy(() =>
+const McpHub = lazyWithRetry(() => import("../McpHub").then((m) => ({ default: m.McpHub })));
+const SkillsHub = lazyWithRetry(() => import("../SkillsHub").then((m) => ({ default: m.SkillsHub })));
+const AgentManagementPage = lazyWithRetry(() =>
   import("../AgentsExplorerPanel/AgentManagementPage").then((m) => ({ default: m.AgentManagementPage })),
 );
-const WorkflowConfigModal = lazy(() =>
+const WorkflowConfigModal = lazyWithRetry(() =>
   import("../WorkflowConfigModal").then((m) => ({ default: m.WorkflowConfigModal })),
 );
 

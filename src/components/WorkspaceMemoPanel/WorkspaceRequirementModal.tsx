@@ -1,5 +1,6 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { Button, Modal, Select, Space, Spin, Typography, message } from "antd";
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { dispatchRequirementToExecutionEnvironment } from "../../constants/pendingTaskQueueEvents";
 import { readComposerImageAsDataUrl } from "../../services/readComposerImage";
 import {
@@ -39,7 +40,7 @@ import { ErrorBoundary } from "../ErrorBoundary";
 import "./index.css";
 import type { TiptapEditorProps } from "../TiptapEditor";
 
-const TiptapEditor = lazy(() =>
+const TiptapEditor = lazyWithRetry(() =>
   import("../TiptapEditor").then((module) => ({ default: module.TiptapEditor })),
 );
 

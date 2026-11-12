@@ -1,3 +1,4 @@
+import { lazyWithRetry } from "../../../utils/lazyWithRetry";
 import { WindowChromeDragUnderlay } from "../../shared/WindowChromeDragUnderlay";
 import { resetOverlayDragCursorOnInteractiveHover } from "../../../services/windowChromeDrag";
 import { AgentAutomationHeader } from "../automation/GlobalAgentAutomations";
@@ -7,7 +8,7 @@ import { useAgentRegistryGeminiAvailable } from "../../../hooks/useAgentRegistry
 import { useAgentRegistryOpencodeAvailable } from "../../../hooks/useAgentRegistryOpencodeAvailable";
 import { useAgentRegistryQoderAvailable } from "../../../hooks/useAgentRegistryQoderAvailable";
 import { useAgentRegistryDeepseekAvailable } from "../../../hooks/useAgentRegistryDeepseekAvailable";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { App, Alert, Button } from "antd";
 import { ClearOutlined, CloseOutlined, SettingOutlined } from "@ant-design/icons";
 import { dispatchCollabIntent, listCollabAgents, formatCollabError, getCollabAgent, getCollabAgentRevision, getCollabRequirementSnapshot, listCollabRequirements, newCollabRequestId, onCollabChanged } from "../../../services/collaboration";
@@ -26,7 +27,7 @@ import type { SessionExecutionEngine } from "../../../constants/sessionExecution
 import { ComposerModelPicker } from "../../ClaudeChatInput/ComposerModelPicker";
 import { normalizeSessionExecutionEngine } from "../../../constants/sessionExecutionEngine";
 import "./GlobalAgentWorkspace.css";
-const Editor = lazy(() => import("./CollabAgentEditorDrawer").then(m => ({ default: m.CollabAgentEditorDrawer })));
+const Editor = lazyWithRetry(() => import("./CollabAgentEditorDrawer").then(m => ({ default: m.CollabAgentEditorDrawer })));
 const noop = () => {};
 
 function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectContext?: string | null }) {

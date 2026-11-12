@@ -141,7 +141,12 @@ export function canStartBackgroundCompactAfterEstimate(input: {
   );
 }
 
+/** 消息对象不可变（流式更新整体替换）；按身份缓存，避免每 tick 对全部 tool_use 重新 JSON.stringify。 */
+const messageTokenEstimateCache = new WeakMap<ClaudeSession["messages"][number], number>();
+
 export function estimateMessageTokens(message: ClaudeSession["messages"][number]): number {
+  const cached = messageTokenEstimateCache.get(message);
+  if (cached !== undefined) return cached;
   let textChars = message.content.length;
   for (const part of message.parts) {
     if (part.type === "text" || part.type === "reasoning") {
@@ -153,7 +158,9 @@ export function estimateMessageTokens(message: ClaudeSession["messages"][number]
       textChars += (part.error ?? "").length;
     }
   }
-  return Math.max(0, Math.round(textChars / 4));
+  const tokens = Math.max(0, Math.round(textChars / 4));
+  messageTokenEstimateCache.set(message, tokens);
+  return tokens;
 }
 
 export function estimateTokensFromMessages(messages: readonly ClaudeSession["messages"][number][]): number {

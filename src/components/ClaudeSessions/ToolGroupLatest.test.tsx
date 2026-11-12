@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ToolUsePart } from "../../types";
-import { compactFileEditEntries, latestToolActivity, ToolGroupDisplay } from "./MessageParts";
+import { compactFileEditEntries, latestToolActivity, shouldRollToolStatus, ToolGroupDisplay } from "./MessageParts";
 import { ChatRepositoryProvider } from "./chatRepositoryContext";
 
 function tool(id: string, name: string, input: Record<string, unknown>, status: ToolUsePart["status"]): ToolUsePart {
@@ -17,6 +17,27 @@ describe("latest tool activity", () => {
     expect(html).toContain("rg -n hello src");
     expect(html.indexOf("执行 2 条命令")).toBeLessThan(html.indexOf("正在执行"));
     expect(html).toContain("app-tool-latest-activity__pulse");
+    expect(html).toContain("app-tool-group-spinner");
+    expect(html).toContain("app-tool-latest-activity--running");
+    expect(html).toContain("app-status-text-shimmer");
+    expect(html).not.toContain("app-tool-latest-activity__roll-exit");
+  });
+  test("completed groups render static status without spinners or roll layers", () => {
+    const parts = [tool("a", "Bash", { command: "pwd" }, "completed")];
+    const html = renderToStaticMarkup(<ToolGroupDisplay parts={parts.map((part, originalIndex) => ({ part, originalIndex }))} />);
+    expect(html).toContain("已执行");
+    expect(html).not.toContain("app-tool-group-spinner");
+    expect(html).not.toContain("app-tool-latest-activity--running");
+    expect(html).not.toContain("app-tool-latest-activity__roll-exit");
+    expect(html).not.toContain("app-tool-latest-activity__roll-enter");
+  });
+  test("roll transition only fires from running/pending to a different status", () => {
+    expect(shouldRollToolStatus("running", "completed")).toBe(true);
+    expect(shouldRollToolStatus("pending", "error")).toBe(true);
+    expect(shouldRollToolStatus("running", "running")).toBe(false);
+    expect(shouldRollToolStatus("completed", "completed")).toBe(false);
+    expect(shouldRollToolStatus(null, "running")).toBe(false);
+    expect(shouldRollToolStatus("completed", "running")).toBe(false);
   });
   test("uses active item when simultaneous later work has already finished", () => {
     const active = tool("read", "Read", { file_path: "/repo/main.ts" }, "running");

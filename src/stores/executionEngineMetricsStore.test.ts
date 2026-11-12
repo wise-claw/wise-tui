@@ -1,7 +1,15 @@
 import { beforeEach, expect, test } from "bun:test";
-import { getEngineMetrics, recordEngineUsage, finalizeEngineUsage, resetEngineMetricsForTests, recordLiveEngineOutput, getLiveEngineRates, clearLiveEngineRate } from "./executionEngineMetricsStore";
+import { getEngineMetrics, recordEngineUsage, finalizeEngineUsage, resetEngineMetricsForTests, recordLiveEngineOutput, getLiveEngineRates, clearLiveEngineRate, utf8ByteLength } from "./executionEngineMetricsStore";
 import type { ClaudeSession } from "../types";
 beforeEach(resetEngineMetricsForTests);
+
+test("utf8ByteLength 与 TextEncoder 字节数一致（含代理对与孤立代理）", () => {
+  const encoder = new TextEncoder();
+  const samples = ["", "abc", "中文标题", "😀🚀", "a😀b中c", "\uD800", "\uDC00", "x\uD800y", "é", "\u07FF", "\uFFFF"];
+  for (const text of samples) {
+    expect(utf8ByteLength(text)).toBe(encoder.encode(text).length);
+  }
+});
 const session = (id = "one"): ClaudeSession => ({ id, messages: [{ id: 1, role: "user", content: "hi", parts: [], timestamp: 1000 }] } as ClaudeSession);
 test("真实输出用量按回合去重，重复结果不会重复累计", () => {
   const result = { type: "result", duration_ms: 2000, usage: { output_tokens: 100 } };

@@ -13,6 +13,7 @@ import {
 import { hydrateAutomationPause, useAutomationPause } from "../../../services/automationPauseStore";
 import type { CollabAgentGroup, CollabGroupRun } from "../../../types/collaboration";
 import { useCollabDirectory } from "../resources/useCollabDirectory";
+import { startAdaptiveInterval } from "../../../utils/adaptivePoll";
 import { CollabAgentCreateModal } from "../agents/CollabAgentCreateModal";
 import { CollabAgentEditorDrawer } from "../agents/CollabAgentEditorDrawer";
 import { CollabGroupScopeFields, CollabGroupSettings, emptyGroupScope } from "./CollabGroupSettings";
@@ -146,8 +147,8 @@ export function CollabGroupsHubSection({ presentation = "hub", groupId, memberAg
     const refresh = async () => { if (disposed || inFlight) return; inFlight = true; try { await load(); } finally { inFlight = false; } };
     void refresh();
     void onCollabChanged(() => void refresh()).then((fn) => { if (disposed) fn(); else unlisten = fn; }).catch(() => {});
-    const timer = window.setInterval(() => void refresh(), 5000);
-    return () => { disposed = true; unlisten?.(); window.clearInterval(timer); listGeneration.current++; };
+    const stopPolling = startAdaptiveInterval(() => void refresh(), 5000, 30000);
+    return () => { disposed = true; unlisten?.(); stopPolling(); listGeneration.current++; };
   }, [load, includeArchived]);
 
   const run = async (key: string, action: () => Promise<void>) => {

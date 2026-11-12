@@ -1,3 +1,4 @@
+import { lazyWithRetry } from "../utils/lazyWithRetry";
 import { GlobalAgentWorkspace } from "./Collaboration/agents/GlobalAgentWorkspace";
 import { RepositoryGroupWorkspace } from "./Collaboration/groups/RepositoryGroupWorkspace";
 import "./Collaboration/groups/repositoryGroups.css";
@@ -111,58 +112,58 @@ const leftSidebarChunk = import("./LeftSidebar");
 const claudeSessionsChunk = import("./ClaudeSessions");
 const topbarChunk = import("./ClaudeSessions/Topbar");
 
-const LazyLeftSidebar = lazy(() =>
+const LazyLeftSidebar = lazyWithRetry(() =>
   leftSidebarChunk.then((module) => ({ default: module.LeftSidebar })),
 );
 // 直接为 lazy 标注 props，让 `ComponentProps<typeof LazyClaudeSessions>` 能反推完整 props（含 paneTopbarShared）。
 const LazyClaudeSessions = lazy<ComponentType<ClaudeSessionsExternalProps>>(() =>
   claudeSessionsChunk.then((module) => ({ default: module.ClaudeSessions })),
 );
-const LazyTopbar = lazy(() => topbarChunk.then((module) => ({ default: module.Topbar })));
+const LazyTopbar = lazyWithRetry(() => topbarChunk.then((module) => ({ default: module.Topbar })));
 // 单例 hydrate：AppWorkspaceLayout 一旦进入 import graph 即触发；多 pane 共用同一份内存副本。
 // 多次调用由 `hydrateOpenAppPreference` 内部 `hydrated/hydrating` 守卫去重。
 void hydrateOpenAppPreference();
-const LazyAuthorPanel = lazy(() =>
+const LazyAuthorPanel = lazyWithRetry(() =>
   import("./AuthorPanel/AuthorPanel").then((module) => ({ default: module.AuthorPanel })),
 );
-const LazyAuthorPanelNav = lazy(() =>
+const LazyAuthorPanelNav = lazyWithRetry(() =>
   import("./AuthorPanel/AuthorPanelNav").then((module) => ({ default: module.AuthorPanelNav })),
 );
-const LazyCockpitOnboarding = lazy(() =>
+const LazyCockpitOnboarding = lazyWithRetry(() =>
   import("./Cockpit/CockpitOnboarding").then((module) => ({ default: module.CockpitOnboarding })),
 );
-const LazyWorkspaceWelcomeLanding = lazy(() =>
+const LazyWorkspaceWelcomeLanding = lazyWithRetry(() =>
   import("./WorkspaceWelcomeLanding").then((module) => ({ default: module.WorkspaceWelcomeLanding })),
 );
-const LazyCommandPalette = lazy(() =>
+const LazyCommandPalette = lazyWithRetry(() =>
   import("./CommandPalette").then((module) => ({ default: module.CommandPalette })),
 );
-const LazyMcpHub = lazy(() => import("./McpHub").then((module) => ({ default: module.McpHub })));
-const LazySkillsHub = lazy(() => import("./SkillsHub").then((module) => ({ default: module.SkillsHub })));
-const LazyAutomationPanel = lazy(() =>
+const LazyMcpHub = lazyWithRetry(() => import("./McpHub").then((module) => ({ default: module.McpHub })));
+const LazySkillsHub = lazyWithRetry(() => import("./SkillsHub").then((module) => ({ default: module.SkillsHub })));
+const LazyAutomationPanel = lazyWithRetry(() =>
   import("./AutomationPanel").then((module) => ({ default: module.AutomationPanel })),
 );
-const LazyRepositoryScheduledTasksModal = lazy(() =>
+const LazyRepositoryScheduledTasksModal = lazyWithRetry(() =>
   import("./RepositoryScheduledTasksModal").then((module) => ({
     default: module.RepositoryScheduledTasksModal,
   })),
 );
-const LazyProgressMonitorDrawer = lazy(() =>
+const LazyProgressMonitorDrawer = lazyWithRetry(() =>
   import("./ProgressMonitorDrawer").then((module) => ({ default: module.ProgressMonitorDrawer })),
 );
-const LazyMonitorHistorySessionTranscriptDrawer = lazy(() =>
+const LazyMonitorHistorySessionTranscriptDrawer = lazyWithRetry(() =>
   import("./ProgressMonitorPanel/MonitorHistorySessionTranscriptDrawer").then((module) => ({
     default: module.MonitorHistorySessionTranscriptDrawer,
   })),
 );
-const LazyRepositoryFileEditorPanel = lazy(() =>
+const LazyRepositoryFileEditorPanel = lazyWithRetry(() =>
   import("./RepositoryFileEditorPanel").then((module) => ({ default: module.RepositoryFileEditorPanel })),
 );
-const LazyRepositoryFilePreviewModal = lazy(() =>
+const LazyRepositoryFilePreviewModal = lazyWithRetry(() =>
   import("./RepositoryFilePreviewModal").then((module) => ({ default: module.RepositoryFilePreviewModal })),
 );
 
-const CockpitSurface = lazy(() =>
+const CockpitSurface = lazyWithRetry(() =>
   import("./CockpitSurface").then((module) => ({ default: module.CockpitSurface })),
 );
 const MemoLeftSidebar = memo(LazyLeftSidebar, areLeftSidebarPropsEqual);

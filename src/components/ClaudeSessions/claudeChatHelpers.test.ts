@@ -3,6 +3,8 @@ import type { ClaudeSession, GitStatusResponse, TaskItem } from "../../types";
 import {
   buildAiCommitSummary,
   buildCenterSwitcherOptions,
+  buildRepoRunningSessionsFingerprint,
+  buildSessionsNotificationScopeFingerprint,
   buildTaskExecutionPrompt,
   extractEmployeeNameFromBracketPreview,
   extractOmcCommandFromUserPrompt,
@@ -39,6 +41,44 @@ describe("claudeChatHelpers", () => {
   test("normalizes repo path and worktree labels", () => {
     expect(sessionRepoPathKey("C:\\repo/")).toBe("C:/repo");
     expect(formatWorktreePathRelative("/repo", "/repo/a/b")).toBe("a/b");
+  });
+
+  test("buildRepoRunningSessionsFingerprint 只计同仓库 running/connecting，缓存不串数组", () => {
+    const running = { ...sess("s1", "/repo/a"), status: "running" as const };
+    const connecting = { ...sess("s2", "/repo/a"), status: "connecting" as const };
+    const idle = { ...sess("s3", "/repo/a"), status: "idle" as const };
+    const otherRepo = { ...sess("s4", "/repo/b"), status: "running" as const };
+    const sessions = [running, connecting, idle, otherRepo];
+    expect(buildRepoRunningSessionsFingerprint(sessions, "/repo/a")).toBe("s1,s2");
+    expect(buildRepoRunningSessionsFingerprint(sessions, "/repo/b")).toBe("s4");
+    const next = sessions.map((s) => (s.id === "s3" ? { ...s, status: "running" as const } : s));
+    expect(buildRepoRunningSessionsFingerprint(next, "/repo/a")).toBe("s1,s2,s3");
+    expect(buildRepoRunningSessionsFingerprint(sessions, "/repo/a")).toBe("s1,s2");
+  });
+
+  test("getSessionPreview 缓存随 messages 替换与标量变化刷新", () => {
+    const base = sess("p", "/repo");
+    base.messages = [{ role: "user", content: "第一个标题", timestamp: 1 }];
+    expect(getSessionPreview(base)).toBe("第一个标题");
+    expect(getSessionPreview(base)).toBe("第一个标题");
+    base.diskPreview = "磁盘兜底标题";
+    base.messages = [];
+    expect(getSessionPreview(base)).toBe("磁盘兜底标题");
+    const sameMessages = base.messages;
+    base.diskPreview = "另一个兜底";
+    expect(getSessionPreview(base)).toBe("另一个兜底");
+    expect(base.messages).toBe(sameMessages);
+  });
+
+  test("buildSessionsNotificationScopeFingerprint 缓存不串数组且反映结构变化", () => {
+    const a = [sess("s1", "/repo", "real-1"), sess("s2", "/repo")];
+    const first = buildSessionsNotificationScopeFingerprint(a);
+    expect(buildSessionsNotificationScopeFingerprint(a)).toBe(first);
+    const renamed = a.map((s) => (s.id === "s2" ? { ...s, claudeSessionId: "real-2" } : s));
+    const second = buildSessionsNotificationScopeFingerprint(renamed);
+    expect(second).not.toBe(first);
+    expect(second).toContain("real-2");
+    expect(buildSessionsNotificationScopeFingerprint(a)).toBe(first);
   });
 
   test("formats role labels and task prompt", () => {

@@ -1,7 +1,8 @@
-import { lazy, Suspense } from "react";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
+import { Suspense } from "react";
 import { Modal, Spin } from "antd";
 
-const LazySettings = lazy(() => import("./index").then(module => ({ default: module.CodeReviewSettingsPanel })));
+const LazySettings = lazyWithRetry(() => import("./index").then(module => ({ default: module.CodeReviewSettingsPanel })));
 
 export function CodeReviewSettingsModal({ open, repositoryPath, onClose }: {
   open: boolean;

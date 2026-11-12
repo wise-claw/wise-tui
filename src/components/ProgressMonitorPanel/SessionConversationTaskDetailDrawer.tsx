@@ -1,5 +1,6 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { Button, Drawer, Empty, Spin, Tag } from "antd";
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ClaudeSession, SessionConversationTaskItem } from "../../types";
 import { useDockSlice } from "../../hooks/useDockSlice";
 import type { ComposerRegionProps } from "../ClaudeChatInput";
@@ -34,7 +35,7 @@ import "../ClaudeSessions/index.css";
 import "./index.css";
 
 /** 与主会话输入区共用同一 chunk；打开前预热可避免首点懒加载等待。 */
-const ComposerRegionLazy = lazy(() =>
+const ComposerRegionLazy = lazyWithRetry(() =>
   composerRegionChunk.then((module) => ({ default: module.ComposerRegion })),
 );
 

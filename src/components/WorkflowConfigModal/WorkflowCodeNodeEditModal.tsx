@@ -1,7 +1,8 @@
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { DeleteOutlined, EyeOutlined, PlusOutlined } from "@ant-design/icons";
 import { Button, Form, Input, InputNumber, Modal, Select, Space, Switch, Typography } from "antd";
 import type { FormInstance } from "antd";
-import { Suspense, lazy, useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import {
   WORKFLOW_CODE_BUILTIN_VARIABLES,
   WORKFLOW_CODE_LANGUAGE_OPTIONS,
@@ -12,7 +13,7 @@ import type { WorkflowCodeExecutionConfig, WorkflowCodeExecutionMode, WorkflowCo
 import { DEFAULT_WORKFLOW_CODE_CONFIG } from "../../types/workflowCode";
 import type { CanvasNodeItem } from "../workflowGraph/workflowX6CanvasShared";
 
-const MonacoEditor = lazy(() =>
+const MonacoEditor = lazyWithRetry(() =>
   import("../../utils/preloadMonacoEditor").then((m) => m.loadMonacoEditorReact()),
 );
 
