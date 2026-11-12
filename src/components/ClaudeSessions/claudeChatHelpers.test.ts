@@ -332,6 +332,57 @@ describe("claudeChatHelpers", () => {
     expect(layout.filesPaneVisible).toBe(false);
   });
 
+  test("resolveSessionAuxWorkbench opens todos side-by-side when 文件打开 selects 右侧 without a file", () => {
+    const layout = resolveSessionAuxWorkbench({
+      reuseInCenterTabs: true,
+      fileOpenPlacement: "right",
+      hideMessages: false,
+      hasFilesPanel: false,
+      hasRequirementsPanel: false,
+      hasQuickActionsPanel: false,
+      hasTodosPanel: true,
+      hasTerminalPanel: false,
+      centerView: "todos",
+    });
+    expect(layout.sideBySideAux).toBe(true);
+    expect(layout.exclusiveCenterTabs).toBe(false);
+    expect(layout.messagesPaneVisible).toBe(true);
+    expect(layout.todosPaneVisible).toBe(true);
+    expect(layout.auxView).toBe("todos");
+  });
+
+  test("resolveSessionAuxWorkbench applies 文件打开 placement to requirements without a file", () => {
+    const sideBySide = resolveSessionAuxWorkbench({
+      reuseInCenterTabs: true,
+      fileOpenPlacement: "right",
+      hideMessages: false,
+      hasFilesPanel: false,
+      hasRequirementsPanel: true,
+      hasQuickActionsPanel: false,
+      hasTodosPanel: false,
+      hasTerminalPanel: false,
+      centerView: "requirements",
+    });
+    expect(sideBySide.sideBySideAux).toBe(true);
+    expect(sideBySide.messagesPaneVisible).toBe(true);
+    expect(sideBySide.requirementsPaneVisible).toBe(true);
+
+    const centerTabs = resolveSessionAuxWorkbench({
+      reuseInCenterTabs: false,
+      fileOpenPlacement: "current",
+      hideMessages: false,
+      hasFilesPanel: false,
+      hasRequirementsPanel: true,
+      hasQuickActionsPanel: false,
+      hasTodosPanel: false,
+      hasTerminalPanel: false,
+      centerView: "requirements",
+    });
+    expect(centerTabs.exclusiveCenterTabs).toBe(true);
+    expect(centerTabs.messagesPaneVisible).toBe(false);
+    expect(centerTabs.requirementsPaneVisible).toBe(true);
+  });
+
   test("resolveSessionAuxWorkbench exclusive tabs hide files while viewing messages", () => {
     const onMessages = resolveSessionAuxWorkbench({
       reuseInCenterTabs: true,

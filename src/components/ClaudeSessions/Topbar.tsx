@@ -299,12 +299,18 @@ export const Topbar = memo(function Topbar({
   const hudActive = useWiseHudModeActive();
   const reuseInCenterTabs = useSessionAuxReuseInCenterTabs();
   const filesOpenOnRight = useFileTreeOpenOnRight();
-  const hasFilesCenterView = centerSwitcherOptions.some((option) => option.value === "files");
-  // 文件固定在右侧并排时，消息与文件不再互斥，顶部切换器没有意义。
-  const filesAreSideBySide = hasFilesCenterView && filesOpenOnRight;
+  // 文件、需求、待办挂载时会跟随「文件打开」设置：固定在右侧并排时，
+  // 消息与功能栏不再互斥，顶部切换器没有意义（右栏自带 Tab 切换）。
+  const placementDrivenAux = centerSwitcherOptions.some(
+    (option) =>
+      option.value === "files" ||
+      option.value === "requirements" ||
+      option.value === "todos",
+  );
+  const auxAreSideBySide = placementDrivenAux && filesOpenOnRight;
   const showCenterSwitcher =
     reuseInCenterTabs &&
-    !filesAreSideBySide &&
+    !auxAreSideBySide &&
     centerSwitcherVisible &&
     Boolean(onCenterViewChange) &&
     centerSwitcherOptions.length > 1;

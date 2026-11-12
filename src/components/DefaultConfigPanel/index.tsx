@@ -997,8 +997,8 @@ export function DefaultConfigPanel() {
           />
           <DefaultConfigRow
             title="文件打开"
-            hint="所有文件入口"
-            detail="文件统一在当前会话的消息区打开，或固定在会话右侧并排显示"
+            hint="文件 / 需求 / 待办"
+            detail="文件、需求、待办统一在当前会话的消息区打开，或固定在会话右侧并排显示"
             control={
               <DefaultConfigOptionPick<"current" | "right">
                 aria-label="文件打开位置"
@@ -1017,7 +1017,7 @@ export function DefaultConfigPanel() {
           <DefaultConfigRow
             title="会话右栏"
             hint="其它功能"
-            detail="未打开文件时，设置需求、终端等功能使用顶部 Tab 或右侧并排显示"
+            detail="快捷操作、终端等功能使用顶部 Tab 或右侧并排显示"
             control={
               <DefaultConfigOptionPick<"rail" | "tabs">
                 aria-label="会话右栏展示方式"

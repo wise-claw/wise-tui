@@ -95,7 +95,7 @@ export function resolveSessionAuxWorkbench(input: {
   hasTodosPanel: boolean;
   hasTerminalPanel: boolean;
   centerView: CenterView;
-  /** 文件存在时由“文件打开”设置决定位置；缺省沿用旧版全局右栏设置。 */
+  /** 文件、需求或待办面板挂载时由“文件打开”设置决定位置；缺省沿用旧版全局右栏设置。 */
   fileOpenPlacement?: "current" | "right";
 }): {
   effectiveCenterView: CenterView;
@@ -116,8 +116,11 @@ export function resolveSessionAuxWorkbench(input: {
     input.hasTodosPanel ||
     input.hasTerminalPanel;
   const effectiveCenterView = resolveEffectiveCenterView(input);
+  const placementDecidesLayout =
+    (input.hasFilesPanel || input.hasRequirementsPanel || input.hasTodosPanel) &&
+    input.fileOpenPlacement !== undefined;
   const reuseInCenterTabs =
-    input.hasFilesPanel && input.fileOpenPlacement
+    placementDecidesLayout
       ? input.fileOpenPlacement === "current"
       : input.reuseInCenterTabs;
   const exclusiveCenterTabs = hasAnyAuxPanel && reuseInCenterTabs && !input.hideMessages;

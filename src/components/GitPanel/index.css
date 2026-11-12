@@ -1403,7 +1403,8 @@
 }
 
 .app-claude-branch-popover__item-wrap:hover .app-claude-branch-popover__item-delete.ant-btn,
-.app-claude-branch-popover__item-wrap:focus-within .app-claude-branch-popover__item-delete.ant-btn {
+.app-claude-branch-popover__item-wrap:focus-within .app-claude-branch-popover__item-delete.ant-btn,
+.app-claude-branch-popover__item-delete.ant-btn.ant-btn-loading {
   opacity: 1;
   pointer-events: auto;
 }

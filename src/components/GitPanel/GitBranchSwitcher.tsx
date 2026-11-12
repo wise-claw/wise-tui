@@ -312,10 +312,11 @@ export function GitBranchSwitcher({
                         <button
                           type="button"
                           className={`app-claude-branch-popover__item ${item.isCurrent ? "app-claude-branch-popover__item--active" : ""}`}
+                          title={item.name}
                           onClick={() => void handleCheckoutBranch(item.name)}
                           disabled={branchActionLoading || branchDeletingName != null}
                         >
-                          <span className="app-claude-branch-popover__item-name">{item.name}</span>
+                          <span className="app-claude-branch-popover__item-name" title={item.name}>{item.name}</span>
                           <span className="app-claude-branch-popover__item-meta">
                             {item.author ? `${item.author} · ` : ""}
                             {formatRelativeTime(item.lastCommitTimestamp)}
@@ -361,10 +362,11 @@ export function GitBranchSwitcher({
                         key={`remote-${item.name}`}
                         type="button"
                         className={`app-claude-branch-popover__item ${item.isCurrent ? "app-claude-branch-popover__item--active" : ""}`}
+                        title={item.name}
                         onClick={() => void handleCheckoutBranch(item.name)}
                         disabled={branchActionLoading}
                       >
-                        <span className="app-claude-branch-popover__item-name">{item.name}</span>
+                        <span className="app-claude-branch-popover__item-name" title={item.name}>{item.name}</span>
                         <span className="app-claude-branch-popover__item-meta">
                           {item.author ? `${item.author} · ` : ""}
                           {formatRelativeTime(item.lastCommitTimestamp)}
@@ -383,7 +385,7 @@ export function GitBranchSwitcher({
         type="text"
         size="small"
         className={`app-claude-branch-trigger git-branch-switcher-trigger${className ? ` ${className}` : ""}`}
-        title="切换分支"
+        title={`切换分支：${activeBranch}`}
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
           <line x1="6" y1="3" x2="6" y2="19" />
