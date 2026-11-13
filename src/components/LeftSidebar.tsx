@@ -449,10 +449,6 @@ export function LeftSidebar({
     setSessionActivityGroup(group);
     handleSessionActivityVisibility(true);
   }, [handleSessionActivityVisibility]);
-  const workspaceSessionSummary = useMemo(
-    () => showSessionActivity ? null : <WorkspaceSessionSummary sessions={sessionsLiveRef.current} onOpenGroup={openSessionActivity} />,
-    [showSessionActivity, openSessionActivity, sessionsLiveRef, sessionsStructureKey],
-  );
   const [bottomTabPanelsReady, setBottomTabPanelsReady] = useState(false);
   const [monitorPanelMounted, setMonitorPanelMounted] = useState(false);
   const { monitorSessionsFingerprint, transcriptSessionsFingerprint } = useMonitorSidebarFingerprints(
@@ -1126,6 +1122,11 @@ export function LeftSidebar({
     },
     [_onSelectSession, sessionsLatestRef, projects, activeProjectId, activeWorkspaceFocus,
       repositories, repositoryMainSessionBindings, activeRepositoryId],
+  );
+
+  const workspaceSessionSummary = useMemo(
+    () => showSessionActivity ? null : <WorkspaceSessionSummary sessions={sessionsLiveRef.current} activeSessionId={activeSessionId ?? null} onSelectSession={handleSessionSelectAndSyncRepoPanel} onOpenGroup={openSessionActivity} />,
+    [showSessionActivity, openSessionActivity, sessionsLiveRef, sessionsStructureKey, activeSessionId, handleSessionSelectAndSyncRepoPanel],
   );
 
   const workspacePrefetchPathsKey = repositories

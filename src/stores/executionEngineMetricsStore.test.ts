@@ -80,7 +80,7 @@ test("工具结果不成为新轮次，重新发送同一条消息按新的派�
 });
 
 
-test("实时速率按会话统计流式增量，完成后清除", () => {
+test("实时速率按会话统计流式增量，完成后保留上次速率供回显", () => {
   const delta = (text: string) => ({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
   recordLiveEngineOutput("live-a", delta("abcd"), 1000);
   recordLiveEngineOutput("live-a", delta("abcdefgh"), 2000);
@@ -88,6 +88,9 @@ test("实时速率按会话统计流式增量，完成后清除", () => {
   expect(getLiveEngineRates()["live-a"]?.tokensPerSecond).toBe(3);
   expect(getLiveEngineRates()["live-b"]?.tokensPerSecond).toBe(2);
   clearLiveEngineRate("live-a");
-  expect(getLiveEngineRates()["live-a"]).toBeUndefined();
+  expect(getLiveEngineRates()["live-a"]?.tokensPerSecond).toBe(3);
   clearLiveEngineRate("live-b");
+  expect(getLiveEngineRates()["live-b"]?.tokensPerSecond).toBe(2);
+  recordLiveEngineOutput("live-a", delta("ab"), 9000);
+  expect(getLiveEngineRates()["live-a"]?.tokensPerSecond).toBe(0.5);
 });

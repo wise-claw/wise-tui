@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { ExecutionEngineStatusBar } from "./ExecutionEngineStatusBar";
+import { ExecutionEngineStatusBar, LiveRateLabel } from "./ExecutionEngineStatusBar";
 import { recordEngineUsage, resetEngineMetricsForTests } from "../../stores/executionEngineMetricsStore";
 import type { ClaudeSession } from "../../types";
 
@@ -17,6 +17,8 @@ beforeEach(() => {
   globals.window = {
     setInterval: (callback: () => void) => { timers.set(++serial, callback); return serial; },
     clearInterval: (id: number) => timers.delete(id),
+    setTimeout: (callback: () => void) => { timers.set(++serial, callback); return serial; },
+    clearTimeout: (id: number) => timers.delete(id),
   };
 });
 afterEach(async () => {
@@ -29,6 +31,7 @@ afterEach(async () => {
   resetEngineMetricsForTests();
 });
 const value = (index: number) => renderer!.root.findAllByType("b")[index]!.children.join("");
+const rateText = () => renderer!.root.findAllByType("b").find(node => String(node.props.className ?? "").split(" ").includes("app-engine-status__rate"))!.children.join("");
 
 test("左侧计时实时增长，完成后冻结并清理定时器，新发送从零开始", async () => {
   setSystemTime(1000);
@@ -59,4 +62,15 @@ test("空闲时实时速率显示占位符，不把完成的用量当作实时�
     recordEngineUsage(current, "claude", { type: "assistant", message: { id: "request-1", usage: { output_tokens: 100 } } }, 3000);
   });
   expect(value(2)).toBe("—");
+});
+
+test("实时速率回显上次实测值，过期标记为旧而非清空", async () => {
+  setSystemTime(1000);
+  await act(async () => { renderer = create(<LiveRateLabel rate={{ tokensPerSecond: 1, updatedAt: 1000 }} />); });
+  expect(rateText()).toBe("约 1.0 tok/s");
+  setSystemTime(5000);
+  await act(async () => { timers.forEach(callback => callback()); });
+  expect(rateText()).toBe("约 1.0 tok/s（旧）");
+  await act(async () => renderer!.update(<LiveRateLabel rate={undefined} />));
+  expect(rateText()).toBe("—");
 });

@@ -83,8 +83,9 @@ describe('opened session switcher', () => {
     publishClaudeSessions([session('run', 'running')]);
     const html = renderToStaticMarkup(<WorkspaceSessionSummary sessions={[session('run', 'running')]} />);
     expect(html).toContain('workspace-session-summary');
-    expect(html).toContain('aria-label="运行中 1，打开会话动态"');
-    expect(html).toContain('aria-label="已完成 0，打开会话动态"');
+    expect(html).toContain('workspace-session-summary__trigger');
+    expect(html).toContain('aria-label="会话动态：运行中 1，已完成 0"');
+    expect(html).toContain('aria-haspopup="dialog"');
   });
   test('opens on the requested group when controlled from the summary', () => {
     publishClaudeSessions([session('run', 'running')]);

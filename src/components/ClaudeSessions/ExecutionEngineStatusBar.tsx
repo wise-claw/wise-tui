@@ -51,19 +51,27 @@ function localDateKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
+const RATE_TITLE = "最近 3 秒可见流式文本的估算速率（按 UTF-8 字节数估算 token，不含隐藏推理）";
+
+/** 实时速率标签：流式新鲜时显示实测值，过期/回合结束后回显上次实测值并标记为旧。 */
+export function LiveRateLabel({ rate }: { rate?: { tokensPerSecond: number; updatedAt: number } }) {
+  const isFresh = rate != null && Date.now() - rate.updatedAt < 3000;
+  // 新鲜度只在 3s 窗口到点翻转：一次性 timeout 取代每秒重渲整条状态栏。
+  const [, setWindowExpired] = useState(0);
+  const updatedAt = rate?.updatedAt;
+  useEffect(() => {
+    if (updatedAt === undefined) return;
+    const remaining = updatedAt + 3000 - Date.now();
+    if (remaining <= 0) return;
+    const timer = window.setTimeout(() => setWindowExpired((value) => value + 1), remaining);
+    return () => window.clearTimeout(timer);
+  }, [updatedAt]);
+  return <span title={rate && !isFresh ? "当前无新增流式输出，回显上次实测速率（按 UTF-8 字节数估算 token，不含隐藏推理）" : RATE_TITLE}>实时 <b className={rate && !isFresh ? "app-engine-status__rate app-engine-status__rate--stale" : "app-engine-status__rate"}>{rate ? `约 ${rate.tokensPerSecond.toFixed(1)} tok/s${isFresh ? "" : "（旧）"}` : "—"}</b></span>;
+}
+
 export function ExecutionEngineStatusBar({ engine, turnTiming, session, showUnavailableContext = false, onScrollToSessionMessageId, onReplayUserMessage, onOpenSession }: { engine: SessionExecutionEngine; turnTiming?: ClaudeSession["turnTiming"]; session?: ClaudeSession; showUnavailableContext?: boolean; onScrollToSessionMessageId?: (messageId: number) => void; onReplayUserMessage?: (prompt: string) => void; onOpenSession?: (sessionId: string) => void }) {
   const rates = useSyncExternalStore(subscribeEngineMetrics, getLiveEngineRates, getLiveEngineRates);
   const liveRate = session ? rates[session.id] : undefined;
-  // 新鲜度只在 3s 窗口到点翻转：一次性 timeout 取代每秒重渲整条状态栏。
-  const [, setRateWindowExpired] = useState(0);
-  const rateUpdatedAt = liveRate?.updatedAt;
-  useEffect(() => {
-    if (rateUpdatedAt === undefined) return;
-    const remaining = rateUpdatedAt + 3000 - Date.now();
-    if (remaining <= 0) return;
-    const timer = window.setTimeout(() => setRateWindowExpired((value) => value + 1), remaining);
-    return () => window.clearTimeout(timer);
-  }, [rateUpdatedAt]);
   const selected = engine;
   const [todayTokens, setTodayTokens] = useState<number | null>(null);
   useEffect(() => {
@@ -107,7 +115,7 @@ export function ExecutionEngineStatusBar({ engine, turnTiming, session, showUnav
       <SessionTurnTimer timing={turnTiming} />
       {session ? <SessionContext session={session} /> : showUnavailableContext ? <UnavailableSessionContext /> : null}
       <span className="app-engine-status__daily" title={`本机各支持的 AI 工具当日落盘用量，包含输入、输出及缓存 token${todayTokens === null ? "" : `：${todayTokens.toLocaleString("zh-CN")}`}`}>今日 token <b>{todayTokens === null ? "—" : formatContextTokenCount(todayTokens)}</b></span>
-      <span title="最近 3 秒可见流式文本的估算速率（按 UTF-8 字节数估算 token，不含隐藏推理）">实时 <b>{liveRate && Date.now() - liveRate.updatedAt < 3000 ? `约 ${liveRate.tokensPerSecond.toFixed(1)} tok/s` : "—"}</b></span>
+      <LiveRateLabel rate={liveRate} />
       <span title={resetHint(selectedQuota.fiveHour)}>5小时可用 <b>{percent(selectedQuota.fiveHour)}</b></span>
       <span title={resetHint(selectedQuota.weekly)}>周可用 <b>{percent(selectedQuota.weekly)}</b></span>
       <span title={`${resetHint(selectedQuota.fiveHour)}${selectedQuota.unavailable && selectedQuota.updatedAt ? "（暂未刷新，显示上次获取的数据）" : ""}`} className="app-engine-status__updated">5小时重置 {time(selectedQuota.fiveHour?.resetsAt ?? null)}{selectedQuota.unavailable && selectedQuota.updatedAt ? "（旧）" : ""}</span>

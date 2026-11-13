@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Dropdown } from "antd";
 import type { ClaudeSession } from "../../types";
 import { getSessionPreview } from "../ClaudeSessions/claudeChatHelpers";
 import { normalizeSessionTimestampMs } from "../ClaudeSessions/sessionGrouping";
@@ -9,6 +10,7 @@ import { buildWorkspaceSidebarTreeRows, formatWorkspaceSidebarRelativeTime } fro
 import { useMinuteTick } from "../../stores/minuteTickStore";
 import { sidebarSessionPreferenceKey, useSidebarSessionPreferences } from "../../stores/sidebarSessionPreferencesStore";
 import { OPEN_FAILED_SESSION_EVENT } from "../../constants/sessionNavigationEvents";
+import { MAIN_LAYOUT_LEFT_SIDER_WIDTH_PX } from "../../constants/mainLayoutWidths";
 
 export function sessionActivityMessage(session: ClaudeSession) {
   const message = [...session.messages].reverse().find(item => item.role === "user" && item.content.trim());
@@ -53,23 +55,112 @@ export function repositoryShortcutSessions(sessions: readonly ClaudeSession[], r
 
 export type SessionActivityGroup = "running" | "completed";
 
-/** 会话动态隐藏时，工作区标题旁的紧凑入口；点击直接恢复对应分组。 */
-export function WorkspaceSessionSummary({ sessions, onOpenGroup }: {
+/** 会话动态列表行：运行中/已完成分组共用，面板与标题旁 dropdown 复用同一渲染。 */
+function SessionActivityList({ group, items, activeSessionId, onSelectSession }: {
+  group: SessionActivityGroup;
+  items: readonly ClaudeSession[];
+  activeSessionId?: string | null;
+  onSelectSession?: (id: string) => void;
+}) {
+  useMinuteTick();
+  const isRunning = group === "running";
+  const label = isRunning ? "运行中" : "已完成";
+  return <div className="workspace-session-switcher-panel" role="tabpanel" aria-label={`${label}会话`}>
+    {items.length === 0 && <div className="workspace-session-activity__empty">暂无会话</div>}
+    {items.map(item => {
+      const activity = sessionActivityMessage(item);
+      return <div className="workspace-session-switcher-item" key={item.id}>
+        <button type="button" disabled={!onSelectSession} className="workspace-session-switcher-row" title={activity.text} aria-current={item.id === activeSessionId || item.claudeSessionId === activeSessionId ? "true" : undefined} onClick={() => onSelectSession?.(item.id)}><span className={`workspace-session-switcher-${group}`}>{isRunning ? "●" : "✓"}</span><span className="workspace-session-switcher-row-text"><span>{activity.text}</span><small>{formatWorkspaceSidebarRelativeTime(normalizeSessionTimestampMs(activity.timestamp))}</small></span></button>
+        {!isRunning && <button type="button" className="workspace-session-switcher-clear" aria-label={`清空已完成会话 ${activity.text}`} onClick={() => clearCompletedSessionRecords([item.id])}>×</button>}
+      </div>;
+    })}
+  </div>;
+}
+
+/** 会话动态隐藏时，工作区标题旁的紧凑入口；点击展开与左栏同宽的详情 dropdown。 */
+export function WorkspaceSessionSummary({ sessions, activeSessionId, onSelectSession, onOpenGroup }: {
   sessions: readonly ClaudeSession[];
+  activeSessionId?: string | null;
+  onSelectSession?: (id: string) => void;
   onOpenGroup?: (group: SessionActivityGroup) => void;
 }) {
   const live = useClaudeSessionsLiveSnapshot();
   const allSessions = live.length ? live : sessions;
   const { running, completed } = groupOpenedSessions(allSessions, useExecutedSessionIds());
+  const [open, setOpen] = useState(false);
+  const [group, setGroup] = useState<SessionActivityGroup>("running");
+  const [popupLayout, setPopupLayout] = useState({ width: MAIN_LAYOUT_LEFT_SIDER_WIDTH_PX, offsetX: 0 });
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const items = group === "running" ? running : completed;
+  const handleOpenChange = (next: boolean) => {
+    if (next) {
+      const sidebarRect = document.querySelector(".app-left-sidebar")?.getBoundingClientRect();
+      const triggerRect = triggerRef.current?.getBoundingClientRect();
+      setPopupLayout({
+        width: sidebarRect?.width || MAIN_LAYOUT_LEFT_SIDER_WIDTH_PX,
+        offsetX: sidebarRect && triggerRect ? Math.round(sidebarRect.left - triggerRect.left) : 0,
+      });
+      setGroup(running.length > 0 ? "running" : "completed");
+    }
+    setOpen(next);
+  };
+  const selectSession = (id: string) => {
+    onSelectSession?.(id);
+    setOpen(false);
+  };
   return (
     <span className="workspace-session-summary" onClick={event => event.stopPropagation()}>
-      {(["running", "completed"] as const).map(group => {
-        const count = group === "running" ? running.length : completed.length;
-        const label = group === "running" ? "运行中" : "已完成";
-        return <button key={group} type="button" className={`workspace-session-summary__btn workspace-session-summary__btn--${group}`} title={`${label} ${count} · 打开会话动态`} aria-label={`${label} ${count}，打开会话动态`} onClick={() => onOpenGroup?.(group)}>
-          {label} {count}
-        </button>;
-      })}
+      <Dropdown
+        trigger={["click"]}
+        placement="bottomLeft"
+        open={open}
+        onOpenChange={handleOpenChange}
+        getPopupContainer={() => document.body}
+        align={{ points: ["tl", "bl"], offset: [popupLayout.offsetX, 6] }}
+        rootClassName="workspace-session-summary-dropdown"
+        popupRender={() => (
+          <div
+            className="workspace-session-summary-panel"
+            style={{ width: popupLayout.width }}
+            role="dialog"
+            aria-label="会话动态"
+            onClick={event => event.stopPropagation()}
+            onWheel={event => event.stopPropagation()}
+          >
+            <div className="workspace-session-summary-panel__head">
+              <div className="workspace-session-activity__tabs" role="tablist" aria-label="会话状态">
+                {(["running", "completed"] as const).map(tab => <button key={tab} type="button" role="tab" aria-selected={group === tab} className={`workspace-session-activity__tab workspace-session-switcher-${tab}`} onClick={() => setGroup(tab)}>
+                  {tab === "running" ? "运行中" : "已完成"} {tab === "running" ? running.length : completed.length}
+                </button>)}
+              </div>
+              {group === "completed" && <button type="button" className="workspace-session-activity__clear" disabled={completed.length === 0} onClick={() => clearCompletedSessionRecords(completed.map(item => item.id))}>清空</button>}
+            </div>
+            <div className="workspace-session-summary-panel__body">
+              <SessionActivityList group={group} items={items} activeSessionId={activeSessionId} onSelectSession={selectSession} />
+            </div>
+            {onOpenGroup && <button type="button" className="workspace-session-summary-panel__open" onClick={() => { onOpenGroup(group); setOpen(false); }}>在侧栏展开会话动态</button>}
+          </div>
+        )}
+      >
+        <button
+          ref={triggerRef}
+          type="button"
+          className="workspace-session-summary__trigger"
+          title={`会话动态 · 运行中 ${running.length} · 已完成 ${completed.length}`}
+          aria-label={`会话动态：运行中 ${running.length}，已完成 ${completed.length}`}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+        >
+          <span className="workspace-session-summary__metric workspace-session-summary__metric--running">
+            <span className={`workspace-session-summary__dot${running.length > 0 ? " workspace-session-summary__dot--active" : ""}`} aria-hidden="true" />
+            {running.length}
+          </span>
+          <span className="workspace-session-summary__metric workspace-session-summary__metric--completed">
+            <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true" focusable="false"><path d="M2.2 6.4 4.7 8.9 9.8 3.4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            {completed.length}
+          </span>
+        </button>
+      </Dropdown>
     </span>
   );
 }
@@ -143,23 +234,7 @@ export function WorkspaceSessionSwitcher({ sessions, activeSessionId, onSelectSe
         </div>
       </div>
       {!collapsed && <div className="workspace-session-activity__body">
-        {(() => {
-          const isRunning = selectedGroup === "running";
-          const isFailed = false;
-          const label = isRunning ? "运行中" : isFailed ? "失败" : "已完成";
-          const items = isRunning ? running : completed;
-          return <div className="workspace-session-switcher-panel" role="tabpanel" aria-label={`${label}会话`}>
-            {items.length === 0 && <div className="workspace-session-activity__empty">暂无会话</div>}
-            {items.map(item => {
-              const activity = sessionActivityMessage(item);
-              return <div className="workspace-session-switcher-item" key={item.id}>
-                <button type="button" disabled={!onSelectSession} className="workspace-session-switcher-row" title={activity.text} aria-current={item.id === activeSessionId || item.claudeSessionId === activeSessionId ? "true" : undefined} onClick={() => select(item.id)}><span className={`workspace-session-switcher-${selectedGroup}`}>{isRunning ? "●" : isFailed ? "!" : "✓"}</span><span className="workspace-session-switcher-row-text"><span>{activity.text}</span><small>{formatWorkspaceSidebarRelativeTime(normalizeSessionTimestampMs(activity.timestamp))}</small></span></button>
-                {isFailed && <div className="workspace-session-switcher-error">{[...item.messages].reverse().find(message => message.role === "system" && message.content.trim())?.content || "执行失败，点击上方会话查看详情"}</div>}
-                {!isRunning && !isFailed && <button type="button" className="workspace-session-switcher-clear" aria-label={`清空已完成会话 ${activity.text}`} onClick={() => clearCompletedSessionRecords([item.id])}>×</button>}
-              </div>;
-            })}
-          </div>;
-        })()}
+        <SessionActivityList group={selectedGroup} items={selectedGroup === "running" ? running : completed} activeSessionId={activeSessionId} onSelectSession={onSelectSession ? select : undefined} />
       </div>}
     </section>
   );

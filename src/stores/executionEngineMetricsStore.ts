@@ -92,7 +92,7 @@ function publishMetrics() {
   listeners.forEach(listener => listener());
 }
 
-export function resetEngineMetricsForTests() { turns.clear(); streamMessageIds.clear(); snapshot = {}; }
+export function resetEngineMetricsForTests() { turns.clear(); streamMessageIds.clear(); snapshot = {}; liveSnapshot = {}; liveSamples.clear(); }
 
 /** 最近 3 秒可见流式文本的估算速率；各会话独立，避免并发会话互相覆盖。 */
 type LiveRate = { tokensPerSecond: number; updatedAt: number };
@@ -134,14 +134,19 @@ export function recordLiveEngineOutput(sessionId: string, raw: unknown, now = Da
   const elapsed = Math.max(1000, now - samples[0]!.at);
   const bytes = samples.reduce((sum, sample) => sum + sample.bytes, 0);
   liveSnapshot = { ...liveSnapshot, [sessionId]: { tokensPerSecond: bytes / 4 * 1000 / elapsed, updatedAt: now } };
+  // 保留回显值后会话条目不再随完成删除，限制常驻内存：淘汰最久未更新的会话。
+  const ids = Object.keys(liveSnapshot);
+  if (ids.length > 200) {
+    let oldest = ids[0]!;
+    for (const id of ids) if (liveSnapshot[id]!.updatedAt < liveSnapshot[oldest]!.updatedAt) oldest = id;
+    const next = { ...liveSnapshot };
+    delete next[oldest];
+    liveSnapshot = next;
+  }
   listeners.forEach(listener => listener());
 }
 
+/** 回合结束只清空采样窗口，保留最近一次实测速率供状态栏回显（过期后标记为旧）。 */
 export function clearLiveEngineRate(sessionId: string): void {
   liveSamples.delete(sessionId);
-  if (!(sessionId in liveSnapshot)) return;
-  const next = { ...liveSnapshot };
-  delete next[sessionId];
-  liveSnapshot = next;
-  listeners.forEach(listener => listener());
 }

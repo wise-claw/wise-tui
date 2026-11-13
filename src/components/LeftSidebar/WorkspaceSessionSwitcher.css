@@ -1,11 +1,25 @@
 .workspace-session-switcher { display: inline-flex; margin-left: 8px; }
 .workspace-session-switcher-trigger { display: flex; align-items: center; gap: 7px; padding: 2px 3px; border: 0; border-radius: 5px; background: transparent; font: inherit; font-size: 11px; cursor: pointer; }
-.workspace-session-summary { display: inline-flex; flex-shrink: 0; align-items: center; gap: 10px; margin-left: 10px; vertical-align: baseline; }
-.workspace-session-summary__btn { display: inline-flex; align-items: center; padding: 1px 3px; border: 0; border-radius: 4px; background: transparent; font: inherit; font-size: 11px; font-weight: 500; line-height: 16px; white-space: nowrap; cursor: pointer; }
-.workspace-session-summary__btn:hover { background: var(--ant-color-fill-tertiary); }
-.workspace-session-summary__btn:focus-visible { outline: 1px solid var(--ant-color-primary); outline-offset: 1px; }
-.workspace-session-summary__btn--running { color: var(--ant-color-primary); }
-.workspace-session-summary__btn--completed { color: var(--ant-color-text-secondary); }
+.workspace-session-summary { display: inline-flex; flex-shrink: 0; align-items: center; margin-left: 8px; vertical-align: baseline; }
+.workspace-session-summary__trigger { display: inline-flex; align-items: center; gap: 7px; padding: 1px 5px; border: 0; border-radius: 4px; background: transparent; font: inherit; font-size: 11px; font-weight: 500; line-height: 16px; white-space: nowrap; cursor: pointer; }
+.workspace-session-summary__trigger:hover, .workspace-session-summary__trigger[aria-expanded="true"] { background: var(--ant-color-fill-tertiary); }
+.workspace-session-summary__trigger:focus-visible { outline: 1px solid var(--ant-color-primary); outline-offset: 1px; }
+.workspace-session-summary__metric { display: inline-flex; align-items: center; gap: 4px; }
+.workspace-session-summary__metric--running { color: var(--ant-color-primary); }
+.workspace-session-summary__metric--completed { color: var(--ant-color-text-secondary); }
+.workspace-session-summary__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ant-color-text-quaternary); }
+.workspace-session-summary__dot--active { background: currentColor; animation: workspace-session-summary-pulse 1.4s ease-in-out infinite; }
+@keyframes workspace-session-summary-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
+.workspace-session-summary-panel { box-sizing: border-box; display: flex; flex-direction: column; max-width: calc(100vw - 24px); max-height: min(420px, calc(100vh - 96px)); border: 1px solid var(--ant-color-border-secondary); border-radius: var(--ant-border-radius-lg, 8px); background: var(--ant-color-bg-elevated); color: var(--ant-color-text); box-shadow: var(--ant-box-shadow-secondary); overflow: hidden; }
+.workspace-session-summary-panel__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px 4px; border-bottom: 1px solid var(--ant-color-border-secondary); }
+.workspace-session-summary-panel__body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 6px; }
+.workspace-session-summary-panel__body::-webkit-scrollbar { width: 6px; }
+.workspace-session-summary-panel__body::-webkit-scrollbar-thumb { border-radius: 3px; background: var(--ant-color-fill-secondary); }
+.workspace-session-summary-panel__body::-webkit-scrollbar-thumb:hover { background: var(--ant-color-fill); }
+.workspace-session-summary-panel__body .workspace-session-switcher-panel { width: 100%; }
+.workspace-session-summary-panel__body .workspace-session-activity__empty { padding: 12px 0; }
+.workspace-session-summary-panel__open { flex-shrink: 0; border: 0; border-top: 1px solid var(--ant-color-border-secondary); background: transparent; color: var(--ant-color-text-secondary); font: inherit; font-size: 11px; padding: 6px 8px; cursor: pointer; text-align: center; }
+.workspace-session-summary-panel__open:hover { background: var(--ant-color-fill-tertiary); color: var(--ant-color-primary); }
 .workspace-session-switcher-running { color: var(--ant-color-primary); }
 .workspace-session-switcher-completed { color: var(--ant-color-success); }
 .workspace-session-switcher-panel { width: min(260px, calc(100vw - 48px)); }
