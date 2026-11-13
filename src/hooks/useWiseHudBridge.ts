@@ -7,6 +7,10 @@ import { restoreComposerFocusAfterHudExit } from "../services/globalScreenshotHo
 import { wiseHudExit, wiseHudIsActive } from "../services/wiseHud";
 import { getWiseHudModeActive, setWiseHudModeActive } from "../stores/wiseHudModeStore";
 import { getAssistantsSnapshot } from "../stores/assistantsStore";
+import {
+  getClaudeSessionsSnapshot,
+  subscribeClaudeSessionsLive,
+} from "../stores/claudeSessionsLiveStore";
 import type { AssistantEntry } from "../types/assistant";
 import { resolveSessionExecutionEngine } from "../utils/sessionExecutionEngine";
 import { collectTauriListeners, safeUnlisten } from "../utils/safeTauriUnlisten";
@@ -73,6 +77,13 @@ function snapshotKey(snapshot: WiseHudSessionSnapshot): string {
   return JSON.stringify(snapshot);
 }
 
+/**
+ * 详情展开时主窗 `sessions` 走结构订阅，流式 token 只进 live store；
+ * HUD 快照必须自行订阅 live 才能看到实时正文。节流窗口取 80ms，
+ * 与结构快照的去抖一致，且不会因持续 token 把定时器不断重置而饿死。
+ */
+const HUD_LIVE_PUBLISH_MIN_MS = 80;
+
 export function useWiseHudBridge({
   sessions,
   activeSessionId,
@@ -127,6 +138,9 @@ export function useWiseHudBridge({
   const addFloatingRepositoryFromPathRef = useRef(addFloatingRepositoryFromPath);
   const lastKeyRef = useRef("");
   const publishTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const livePublishTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const liveUnsubscribeRef = useRef<(() => void) | null>(null);
+  const lastLiveSessionRef = useRef<ClaudeSession | null>(null);
   const hadRunningInHudRef = useRef(false);
   const detailsOpenRef = useRef(false);
   const repositoryRunStatusRef = useRef(repositoryRunStatus);
@@ -148,9 +162,14 @@ export function useWiseHudBridge({
   addFloatingRepositoryFromPathRef.current = addFloatingRepositoryFromPath;
   repositoryRunStatusRef.current = repositoryRunStatus;
 
-  const buildSnapshot = (): WiseHudSessionSnapshot => {
+  const buildSnapshot = useCallback((): WiseHudSessionSnapshot => {
+    // live store 持有流式最新正文；App 壳的 `sessions` 只在结构变化时推进。
+    const liveSessions = getClaudeSessionsSnapshot();
+    const allSessions = liveSessions.length > 0 ? liveSessions : sessionsRef.current;
     const session =
-      sessionsRef.current.find((item) => item.id === activeSessionIdRef.current) ?? null;
+      allSessions.find((item) => item.id === activeSessionIdRef.current) ??
+      sessionsRef.current.find((item) => item.id === activeSessionIdRef.current) ??
+      null;
     const engine = session
       ? resolveSessionExecutionEngine(
           session,
@@ -159,7 +178,7 @@ export function useWiseHudBridge({
           activeRepositoryRef.current,
         )
       : "claude";
-    const runningCount = countHudRunningSessions(sessionsRef.current);
+    const runningCount = countHudRunningSessions(allSessions);
     if (runningCount > 0) hadRunningInHudRef.current = true;
     return buildWiseHudSessionSnapshot(session, engine, {
       repositories: repositoriesRef.current,
@@ -171,26 +190,67 @@ export function useWiseHudBridge({
       // 会拿到空 messages 并错误显示“暂无消息”。HUD 激活期间详情可能可见，
       // 退出后仍保持轻量快照，避免主窗口后台持续传输完整会话记录。
       includeMessages: detailsOpenRef.current || getWiseHudModeActive(),
-      sessions: sessionsRef.current,
+      sessions: allSessions,
     });
-  };
+  }, []);
 
-  const publishNow = () => {
+  const publishNow = useCallback(() => {
     if (!isCurrentPrimaryMainWorkspaceWindowSync()) return;
     const snapshot = buildSnapshot();
     const key = snapshotKey(snapshot);
     if (key === lastKeyRef.current) return;
     lastKeyRef.current = key;
     void emit(WISE_HUD_STATE_EVENT, snapshot);
-  };
+  }, [buildSnapshot]);
 
-  const publishSoon = () => {
+  const publishSoon = useCallback(() => {
     if (publishTimer.current) clearTimeout(publishTimer.current);
     publishTimer.current = setTimeout(() => {
       publishTimer.current = null;
       publishNow();
     }, 80);
-  };
+  }, [publishNow]);
+
+  const publishLiveNow = useCallback(() => {
+    if (!isCurrentPrimaryMainWorkspaceWindowSync()) return;
+    const liveSessions = getClaudeSessionsSnapshot();
+    const activeSession =
+      liveSessions.find((item) => item.id === activeSessionIdRef.current) ?? null;
+    if (activeSession === lastLiveSessionRef.current) return;
+    lastLiveSessionRef.current = activeSession;
+    // live 通知已保证当前会话对象变化；跳过全量 JSON 去重，避免长会话每帧序列化。
+    lastKeyRef.current = "";
+    void emit(WISE_HUD_STATE_EVENT, buildSnapshot());
+  }, [buildSnapshot]);
+
+  const scheduleLivePublish = useCallback(() => {
+    if (livePublishTimer.current !== null) return;
+    livePublishTimer.current = setTimeout(() => {
+      livePublishTimer.current = null;
+      publishLiveNow();
+    }, HUD_LIVE_PUBLISH_MIN_MS);
+  }, [publishLiveNow]);
+
+  const stopLiveSnapshotSubscription = useCallback(() => {
+    liveUnsubscribeRef.current?.();
+    liveUnsubscribeRef.current = null;
+    if (livePublishTimer.current !== null) {
+      clearTimeout(livePublishTimer.current);
+      livePublishTimer.current = null;
+    }
+  }, []);
+
+  /** 仅在 HUD 详情可见时订阅 live，避免后台常驻时持续为完整正文做快照。 */
+  const syncLiveSnapshotSubscription = useCallback(() => {
+    const wanted = detailsOpenRef.current && getWiseHudModeActive();
+    if (!wanted) {
+      stopLiveSnapshotSubscription();
+      return;
+    }
+    if (liveUnsubscribeRef.current) return;
+    lastLiveSessionRef.current = null;
+    liveUnsubscribeRef.current = subscribeClaudeSessionsLive(scheduleLivePublish);
+  }, [scheduleLivePublish, stopLiveSnapshotSubscription]);
 
   useEffect(() => {
     if (!isCurrentPrimaryMainWorkspaceWindowSync()) return;
@@ -205,11 +265,26 @@ export function useWiseHudBridge({
   }, [sessions, activeSessionId, repositories, employees, activeRepository, repositoryRunStatus]);
 
   useEffect(() => {
+    lastLiveSessionRef.current = null;
+  }, [activeSessionId]);
+
+  useEffect(() => {
     if (!isCurrentPrimaryMainWorkspaceWindowSync()) return;
     void wiseHudIsActive()
-      .then((active) => setWiseHudModeActive(active))
-      .catch(() => setWiseHudModeActive(false));
-  }, []);
+      .then((active) => {
+        setWiseHudModeActive(active);
+        syncLiveSnapshotSubscription();
+      })
+      .catch(() => {
+        setWiseHudModeActive(false);
+        syncLiveSnapshotSubscription();
+      });
+  }, [syncLiveSnapshotSubscription]);
+
+  useEffect(
+    () => () => stopLiveSnapshotSubscription(),
+    [stopLiveSnapshotSubscription],
+  );
 
   useEffect(() => {
     if (!isCurrentPrimaryMainWorkspaceWindowSync()) return undefined;
@@ -242,14 +317,18 @@ export function useWiseHudBridge({
         if (active == null) return;
         setWiseHudModeActive(active);
         if (active) {
+          const liveSessions = getClaudeSessionsSnapshot();
           hadRunningInHudRef.current =
-            countHudRunningSessions(sessionsRef.current) > 0;
+            countHudRunningSessions(
+              liveSessions.length > 0 ? liveSessions : sessionsRef.current,
+            ) > 0;
           lastKeyRef.current = "";
           publishNow();
         } else {
           detailsOpenRef.current = false;
           restoreComposerFocusAfterHudExit(activeSessionIdRef.current);
         }
+        syncLiveSnapshotSubscription();
       }));
       pending.push(listen<unknown>(WISE_HUD_SELECT_REPOSITORY_EVENT, (event) => {
         const payload = parseWiseHudSelectRepositoryPayload(event.payload);
@@ -286,6 +365,7 @@ export function useWiseHudBridge({
         if (!payload) return;
         detailsOpenRef.current = payload.open;
         lastKeyRef.current = "";
+        syncLiveSnapshotSubscription();
         publishNow();
       }));
       pending.push(listen<unknown>(WISE_HUD_ACTIVATE_ASSISTANT_EVENT, (event) => {

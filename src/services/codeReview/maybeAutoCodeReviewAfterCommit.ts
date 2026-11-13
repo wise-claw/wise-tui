@@ -1,5 +1,8 @@
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
-import { openCodeReviewDrawer } from "../../constants/workflowUiEvents";
+import {
+  openCodeReviewDrawer,
+  type OpenCodeReviewDetail,
+} from "../../constants/workflowUiEvents";
 import { loadCodeReviewSettings } from "./codeReviewSettings";
 
 /**
@@ -10,7 +13,7 @@ export async function maybeAutoCodeReviewAfterCommit(input: {
   repositoryPath: string;
   repositoryName?: string;
   executionEngine?: SessionExecutionEngine | string | null;
-}): Promise<boolean> {
+}, openReview: (detail: OpenCodeReviewDetail) => void = openCodeReviewDrawer): Promise<boolean> {
   const repositoryPath = input.repositoryPath.trim();
   if (!repositoryPath) return false;
 
@@ -21,7 +24,7 @@ export async function maybeAutoCodeReviewAfterCommit(input: {
     return false;
   }
 
-  openCodeReviewDrawer({
+  openReview({
     repositoryPath,
     repositoryName: input.repositoryName,
     executionEngine: input.executionEngine,

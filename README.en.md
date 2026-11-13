@@ -85,6 +85,7 @@ HUD is Wise’s lightweight always-on-top overlay for calling AI while you work 
 - **Context switching**: search and switch repositories, sessions, runtimes, and models from the overlay, or add a local repository directly.
 - **Multi-session control**: view session tabs, running states, and completion notifications, then expand details to review the active session.
 - **One-click execution**: create sessions, submit / stop tasks, activate assistant templates, run repository commands, and trigger workspace quick actions from HUD.
+- **Git shortcuts**: with the HUD composer focused, use `⌘⇧C / Ctrl+Shift+C` to commit, `⌘⇧P / Ctrl+Shift+P` to commit and push, and `⌘⇧U / Ctrl+Shift+U` to pull; `⌘⇧R / Ctrl+Shift+R` returns to the main window and opens code review.
 - **Context stays attached**: use rich text, `@` file context, images, slash commands, and desktop screenshots. Press `⌥Z / Alt+Z` to focus the composer for the current mode.
 - **Visible status**: see active work, Git additions / deletions, and completion results; HUD position, size, and detail height are persisted.
 

@@ -355,6 +355,7 @@ describe("parseWiseHud payloads", () => {
     expect(isWiseHudForwardEvent("wise-hud-activate-assistant")).toBe(true);
     expect(isWiseHudForwardEvent("wise-hud-toggle-repository-run")).toBe(true);
     expect(isWiseHudForwardEvent("wise-hud-add-repository")).toBe(true);
+    expect(isWiseHudForwardEvent("wise:open-code-review")).toBe(true);
     expect(isWiseHudForwardEvent("wise-hud-state")).toBe(false);
     expect(isWiseHudForwardEvent("wise-hud-session-complete")).toBe(false);
   });

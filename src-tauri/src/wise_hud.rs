@@ -541,6 +541,7 @@ const HUD_FORWARD_EVENTS: &[&str] = &[
     "wise-hud-activate-assistant",
     "wise-hud-toggle-repository-run",
     "wise-hud-add-repository",
+    "wise:open-code-review",
 ];
 
 fn is_hud_forward_event(event: &str) -> bool {
@@ -684,6 +685,7 @@ mod tests {
         assert!(is_hud_forward_event("wise-hud-toggle-repository-run"));
         assert!(is_hud_forward_event("wise-hud-activate-assistant"));
         assert!(is_hud_forward_event("wise-hud-add-repository"));
+        assert!(is_hud_forward_event("wise:open-code-review"));
         assert!(!is_hud_forward_event("wise-hud-active-changed"));
         assert!(!is_hud_forward_event("wise-hud-state"));
         assert!(!is_hud_forward_event(""));

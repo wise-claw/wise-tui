@@ -16,6 +16,10 @@ import {
   WISE_HUD_TOGGLE_REPOSITORY_RUN_EVENT,
   WISE_HUD_ADD_REPOSITORY_EVENT,
 } from "../utils/wiseHudSnapshot";
+import {
+  WISE_UI_EVENT_OPEN_CODE_REVIEW,
+  type OpenCodeReviewDetail,
+} from "../constants/workflowUiEvents";
 
 /** HUD 窗不能用全局 emit：主窗隐藏后收不到。经 Rust 打到 `main`，失败再 emitTo。 */
 async function emitToPrimaryMain(event: string, payload?: unknown): Promise<void> {
@@ -149,6 +153,11 @@ export async function wiseHudAddRepository(folderPath: string): Promise<void> {
   const trimmed = folderPath.trim();
   if (!trimmed) return;
   await emitToPrimaryMain(WISE_HUD_ADD_REPOSITORY_EVENT, { folderPath: trimmed });
+}
+
+/** HUD 内没有审查抽屉，转到主窗口展示。 */
+export async function wiseHudOpenCodeReview(detail: OpenCodeReviewDetail): Promise<void> {
+  await emitToPrimaryMain(WISE_UI_EVENT_OPEN_CODE_REVIEW, detail);
 }
 
 /** HUD 的原生目录选择器；取消时返回 null。 */

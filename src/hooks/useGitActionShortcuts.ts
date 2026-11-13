@@ -10,6 +10,11 @@ export interface GitShortcutTarget {
   executionEngine?: SessionExecutionEngine;
 }
 
+export type GitShortcutActionRunner = (
+  action: GitShortcutAction,
+  target: GitShortcutTarget,
+) => void | Promise<void>;
+
 export function matchGitActionShortcut(event: KeyboardEvent): GitShortcutAction | null {
   if (event.isComposing || event.repeat || event.altKey || !event.shiftKey || event.metaKey === event.ctrlKey) return null;
   if (event.code === "KeyC" || event.key.toLowerCase() === "c") return "commit";
@@ -42,18 +47,28 @@ export function bindGitActionShortcuts(
   return () => window.removeEventListener("keydown", handle, true);
 }
 
-export function useGitActionShortcuts(resolveTarget: (event: KeyboardEvent) => GitShortcutTarget | null): void {
+export function useGitActionShortcuts(
+  resolveTarget: (event: KeyboardEvent) => GitShortcutTarget | null,
+  runAction?: GitShortcutActionRunner,
+): void {
   const resolveRef = useRef(resolveTarget);
   resolveRef.current = resolveTarget;
+  const runActionRef = useRef(runAction);
+  runActionRef.current = runAction;
   const runningPaths = useRef(new Set<string>());
   useEffect(() => bindGitActionShortcuts(event => resolveRef.current(event), (action, target) => {
     const path = target.repositoryPath.trim();
     if (runningPaths.current.has(path)) return;
     if (action !== "review" && requestGitShortcutAction({ path, action })) return;
     runningPaths.current.add(path);
-    void import("../services/gitShortcutAction").then(({ runGitShortcutAction }) =>
-      runGitShortcutAction(action, { ...target, repositoryPath: path }),
-    ).catch(error => message.error(`Git 操作失败：${error instanceof Error ? error.message : String(error)}`))
+    const nextTarget = { ...target, repositoryPath: path };
+    const runner = runActionRef.current;
+    const task = runner
+      ? Promise.resolve().then(() => runner(action, nextTarget))
+      : import("../services/gitShortcutAction").then(({ runGitShortcutAction }) =>
+        runGitShortcutAction(action, nextTarget),
+      );
+    void task.catch(error => message.error(`Git 操作失败：${error instanceof Error ? error.message : String(error)}`))
       .finally(() => runningPaths.current.delete(path));
   }), []);
 }

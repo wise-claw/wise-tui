@@ -12,6 +12,7 @@ import {
   isSessionExecutionEngine,
   type SessionExecutionEngine,
 } from "../constants/sessionExecutionEngine";
+import { WISE_UI_EVENT_OPEN_CODE_REVIEW } from "../constants/workflowUiEvents";
 import { formatClaudeModelLabel } from "./claudeModel";
 import { isAssistantDisplayNoiseText } from "./claudeChatMessageDisplay";
 import { isCodeReviewPromptHistorySession } from "./codeReviewPromptSession";
@@ -128,6 +129,7 @@ const HUD_FORWARD_EVENTS = [
   WISE_HUD_ACTIVATE_ASSISTANT_EVENT,
   WISE_HUD_TOGGLE_REPOSITORY_RUN_EVENT,
   WISE_HUD_ADD_REPOSITORY_EVENT,
+  WISE_UI_EVENT_OPEN_CODE_REVIEW,
 ] as const;
 
 export type WiseHudForwardEvent = (typeof HUD_FORWARD_EVENTS)[number];

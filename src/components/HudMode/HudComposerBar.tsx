@@ -42,7 +42,9 @@ import {
 } from "../../utils/hudSessionDetailsMotion";
 import { buildRepositoryMentionOptions } from "../../utils/projectRoleTagOptions";
 import { useGitRepositoryStats } from "../../hooks/useGitRepositoryStats";
+import { useGitActionShortcuts, type GitShortcutActionRunner } from "../../hooks/useGitActionShortcuts";
 import { refreshGitRepositoryStats } from "../../stores/gitRepositoryStatsStore";
+import { resolveHudGitShortcutTarget } from "../../utils/hudGitShortcutTarget";
 import {
   aiCommitPullPushRepository,
   gitCommitPullPushNoopMessage,
@@ -72,6 +74,15 @@ export interface HudComposerBarProps {
 
 /** HUD 重挂载或切换会话时，仍按仓库阻止重复提交推送。 */
 const hudGitSyncingRepositoryPaths = new Set<string>();
+
+const runHudGitShortcut: GitShortcutActionRunner = (action, target) => {
+  const path = target.repositoryPath.trim();
+  if (!path || hudGitSyncingRepositoryPaths.has(path)) return;
+  hudGitSyncingRepositoryPaths.add(path);
+  return import("../../services/gitShortcutAction")
+    .then(({ runHudGitShortcutAction }) => runHudGitShortcutAction(action, target))
+    .finally(() => hudGitSyncingRepositoryPaths.delete(path));
+};
 
 function IconHudExit() {
   return (
@@ -337,6 +348,7 @@ export function HudComposerBar({
 }: HudComposerBarProps) {
   const { message } = App.useApp();
   const session = useMemo(() => hudComposerSessionToClaudeSession(snapshot), [snapshot]);
+  useGitActionShortcuts(() => resolveHudGitShortcutTarget(snapshot), runHudGitShortcut);
   const shellRef = useRef<HTMLDivElement | null>(null);
   const [menuOverlay, setMenuOverlay] = useState(false);
   const [contextOverlay, setContextOverlay] = useState(false);

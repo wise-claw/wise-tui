@@ -1,7 +1,7 @@
 import { Modal, message } from "antd";
 import type { GitShortcutAction } from "../constants/gitUiEvents";
 import { WISE_GIT_REPOSITORY_STATUS_REFRESH } from "../constants/gitUiEvents";
-import { openCodeReviewDrawer } from "../constants/workflowUiEvents";
+import { openCodeReviewDrawer, type OpenCodeReviewDetail } from "../constants/workflowUiEvents";
 import type { GitShortcutTarget } from "../hooks/useGitActionShortcuts";
 import { gitCommit, gitPull, gitStageAll, gitStatus } from "./git";
 import { generateGitCommitMessageByAi } from "./gitCommitMessageAi";
@@ -11,6 +11,7 @@ import { promptGitCommitMessage, reportGitPushError, reportGitPushOutcome } from
 import { refreshGitRepositoryStats } from "../stores/gitRepositoryStatsStore";
 import { refreshGitRepositoryExplorerStatus } from "../stores/gitRepositoryExplorerStatusStore";
 import { loadCodeReviewSettings } from "./codeReview/codeReviewSettings";
+import { wiseHudExit, wiseHudOpenCodeReview } from "./wiseHud";
 
 const dependencies = {
   gitStatus, gitStageAll, gitCommit, gitPull, generateGitCommitMessageByAi, commitPullPushRepository,
@@ -106,4 +107,25 @@ export async function runGitShortcutAction(action: GitShortcutAction, target: Gi
     refreshGitRepositoryExplorerStatus(repositoryPath);
     window.dispatchEvent(new CustomEvent(WISE_GIT_REPOSITORY_STATUS_REFRESH, { detail: { path: repositoryPath } }));
   }
+}
+
+/**
+ * HUD 内直接执行提交 / 推送 / 拉取，反馈留在浮窗；
+ * 审查抽屉只在主窗口挂载，因此先退出 HUD 再转发打开请求。
+ */
+export async function runHudGitShortcutAction(
+  action: GitShortcutAction,
+  target: GitShortcutTarget,
+): Promise<void> {
+  const openReview = (detail: OpenCodeReviewDetail) => {
+    void wiseHudExit()
+      .then(() => wiseHudOpenCodeReview(detail))
+      .catch((error) => {
+        message.error(`打开代码审查失败：${error instanceof Error ? error.message : String(error)}`);
+      });
+  };
+  return runGitShortcutAction(action, target, {
+    openCodeReviewDrawer: openReview,
+    maybeAutoCodeReviewAfterCommit: (input) => maybeAutoCodeReviewAfterCommit(input, openReview),
+  });
 }
