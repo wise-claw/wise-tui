@@ -1,14 +1,15 @@
-//! 应用内快捷键：仅在主窗口聚焦时注册，并在回调里再次校验聚焦状态，
+//! 应用内快捷键：仅在主窗口或 HUD 窗聚焦时注册，并在回调里再次校验聚焦状态，
 //! 避免在其他应用中误触。
 //!
-//! - `filename` / `content`：统一为 Ctrl+F / Ctrl+Shift+F（macOS 也用 CONTROL 而非 SUPER），
+//! - `filename` / `content`：macOS 为 ⌘J / ⌘K，其余平台为 Ctrl+J / Ctrl+K，
 //!   避免占用 ⌘F / ⌘⇧F，让 Monaco 编辑器在聚焦时能正常触发自身内查找。
 //! - `new_session`：⌘N / Ctrl+N，新建会话；刻意做成「应用内」，避免在别的 App 里误触。
+//!   HUD 模式下主窗已隐藏，改由 HUD 窗聚焦驱动注册，并派发给 HUD 输入面。
 //! - `close_multi_pane`：⌥⇧K / Alt+Shift+K，关闭多屏回到单屏；仅主窗聚焦时生效。
 //!
 //! 双重保险：
-//! 1. 主窗口 `Focused` 事件驱动注册/注销（见 `set_main_window_search_shortcuts_active`）。
-//! 2. 回调里再调 `main_window_focused` 兜底，应对 `Focused` 事件漏报/延迟。
+//! 1. 主窗口 / HUD 窗 `Focused` 事件驱动注册/注销（见 `sync_in_app_shortcuts_for_focus`）。
+//! 2. 回调里再查一次聚焦状态兜底，应对 `Focused` 事件漏报/延迟。
 
 use keyboard_types::{Code, Modifiers};
 use std::sync::Mutex;
@@ -38,6 +39,18 @@ fn main_window_focused(app: &AppHandle) -> bool {
     false
 }
 
+/// HUD 模式下主窗被 hide，只有 HUD 持有焦点；两者任一聚焦即视为应用内。
+fn in_app_shortcuts_active(main_focused: bool, hud_focused: bool) -> bool {
+    main_focused || hud_focused
+}
+
+fn composer_surface_focused(app: &AppHandle) -> bool {
+    in_app_shortcuts_active(
+        main_window_focused(app),
+        crate::wise_hud::hud_is_focused(app),
+    )
+}
+
 struct InAppSearchShortcutState {
     filename: Shortcut,
     content: Shortcut,
@@ -48,10 +61,12 @@ struct InAppSearchShortcutState {
 
 impl InAppSearchShortcutState {
     fn new() -> Self {
-        // 文件名 / 内容搜索统一走 Ctrl+F / Ctrl+Shift+F（macOS 也用 CONTROL），
+        // 文件名 / 内容搜索走 ⌘J / ⌘K（macOS）或 Ctrl+J / Ctrl+K（其余平台），
         // 释放 ⌘F / ⌘⇧F 给 Monaco 编辑器自身处理内查找。
-        let filename_mods = Modifiers::CONTROL;
-        let content_mods = Modifiers::CONTROL | Modifiers::SHIFT;
+        #[cfg(target_os = "macos")]
+        let search_mods = Modifiers::SUPER;
+        #[cfg(not(target_os = "macos"))]
+        let search_mods = Modifiers::CONTROL;
 
         #[cfg(target_os = "macos")]
         let new_session_mods = Modifiers::SUPER;
@@ -59,8 +74,8 @@ impl InAppSearchShortcutState {
         let new_session_mods = Modifiers::CONTROL;
 
         Self {
-            filename: Shortcut::new(Some(filename_mods), Code::KeyF),
-            content: Shortcut::new(Some(content_mods), Code::KeyF),
+            filename: Shortcut::new(Some(search_mods), Code::KeyJ),
+            content: Shortcut::new(Some(search_mods), Code::KeyK),
             new_session: Shortcut::new(Some(new_session_mods), Code::KeyN),
             close_multi_pane: Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyK),
             registered: false,
@@ -125,12 +140,12 @@ pub fn register_search_shortcuts(app: &AppHandle) -> Result<(), String> {
                     return;
                 }
                 // 全局快捷键插件不会替我们校验窗口聚焦；为避免在别的
-                // App 里误触，最后一道兜底就是这里再查一次主窗口状态。
-                if !main_window_focused(&app_for_new_session) {
+                // App 里误触，最后一道兜底就是这里再查一次输入面状态。
+                if !composer_surface_focused(&app_for_new_session) {
                     return;
                 }
-                // 只发给当前聚焦主窗，避免多窗/HMR 下事件落到未开需求面板的 webview。
-                crate::main_window::emit_to_focused_main_workspace_window(
+                // HUD 开着时只打 HUD，否则只打当前聚焦主窗，避免多窗/HMR 下重复建会话。
+                crate::wise_hud::emit_to_active_composer_surface(
                     &app_for_new_session,
                     "global-create-new-session",
                     (),
@@ -193,14 +208,44 @@ pub fn set_main_window_search_shortcuts_active(app: &AppHandle, active: bool) ->
     }
 }
 
+/// 按真实聚焦状态同步注册，避免主窗 blur 与 HUD focus 的事件先后顺序把快捷键误注销。
+pub fn sync_in_app_shortcuts_for_focus(app: &AppHandle) -> Result<(), String> {
+    set_main_window_search_shortcuts_active(app, composer_surface_focused(app))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn search_uses_only_the_two_control_f_bindings() {
+    fn search_uses_j_k_with_platform_modifier() {
         let state = InAppSearchShortcutState::new();
-        assert_eq!(state.filename, Shortcut::new(Some(Modifiers::CONTROL), Code::KeyF));
-        assert_eq!(state.content, Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyF));
+        #[cfg(target_os = "macos")]
+        let search_mods = Modifiers::SUPER;
+        #[cfg(not(target_os = "macos"))]
+        let search_mods = Modifiers::CONTROL;
+        assert_eq!(state.filename, Shortcut::new(Some(search_mods), Code::KeyJ));
+        assert_eq!(state.content, Shortcut::new(Some(search_mods), Code::KeyK));
+    }
+
+    #[test]
+    fn new_session_uses_platform_modifier() {
+        let state = InAppSearchShortcutState::new();
+        #[cfg(target_os = "macos")]
+        let new_session_mods = Modifiers::SUPER;
+        #[cfg(not(target_os = "macos"))]
+        let new_session_mods = Modifiers::CONTROL;
+        assert_eq!(
+            state.new_session,
+            Shortcut::new(Some(new_session_mods), Code::KeyN)
+        );
+    }
+
+    #[test]
+    fn in_app_shortcuts_stay_registered_while_hud_focused() {
+        assert!(in_app_shortcuts_active(true, false));
+        assert!(in_app_shortcuts_active(false, true));
+        assert!(in_app_shortcuts_active(true, true));
+        assert!(!in_app_shortcuts_active(false, false));
     }
 }

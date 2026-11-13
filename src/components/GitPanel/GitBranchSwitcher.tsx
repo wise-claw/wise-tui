@@ -318,7 +318,6 @@ export function GitBranchSwitcher({
                         >
                           <span className="app-claude-branch-popover__item-name" title={item.name}>{item.name}</span>
                           <span className="app-claude-branch-popover__item-meta">
-                            {item.author ? `${item.author} · ` : ""}
                             {formatRelativeTime(item.lastCommitTimestamp)}
                           </span>
                         </button>
@@ -368,7 +367,6 @@ export function GitBranchSwitcher({
                       >
                         <span className="app-claude-branch-popover__item-name" title={item.name}>{item.name}</span>
                         <span className="app-claude-branch-popover__item-meta">
-                          {item.author ? `${item.author} · ` : ""}
                           {formatRelativeTime(item.lastCommitTimestamp)}
                         </span>
                       </button>

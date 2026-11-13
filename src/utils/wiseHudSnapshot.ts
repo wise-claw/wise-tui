@@ -42,6 +42,8 @@ export const WISE_HUD_TOGGLE_REPOSITORY_RUN_EVENT = "wise-hud-toggle-repository-
 export const WISE_HUD_ADD_REPOSITORY_EVENT = "wise-hud-add-repository";
 /** 主窗口完成 HUD 仓库登记后回传结果给 HUD。 */
 export const WISE_HUD_ADD_REPOSITORY_RESULT_EVENT = "wise-hud-add-repository-result";
+/** 主窗口处理 HUD 提交后回传结果：会话占用中时消息已入待执行队列。 */
+export const WISE_HUD_SUBMIT_RESULT_EVENT = "wise-hud-submit-result";
 
 export const HUD_ASSISTANT_PREVIEW_MAX_LEN = 280;
 
@@ -114,6 +116,11 @@ export interface WiseHudSessionSnapshot {
 export interface WiseHudSubmitPayload {
   text: string;
   sessionId?: string;
+}
+
+export interface WiseHudSubmitResultPayload {
+  sessionId: string;
+  queued: boolean;
 }
 
 const HUD_FORWARD_EVENTS = [
@@ -530,6 +537,15 @@ export function parseWiseHudSubmitPayload(raw: unknown): WiseHudSubmitPayload | 
   const sessionId =
     typeof sessionRaw === "string" && sessionRaw.trim() ? sessionRaw.trim() : undefined;
   return sessionId ? { text: trimmed, sessionId } : { text: trimmed };
+}
+
+export function parseWiseHudSubmitResultPayload(raw: unknown): WiseHudSubmitResultPayload | null {
+  const obj = asSubmitObject(raw);
+  if (!obj) return null;
+  const sessionRaw = obj.sessionId;
+  const sessionId = typeof sessionRaw === "string" ? sessionRaw.trim() : "";
+  if (!sessionId || typeof obj.queued !== "boolean") return null;
+  return { sessionId, queued: obj.queued };
 }
 
 /** HUD 提交带的 sessionId 若仍在主窗会话列表中则用之，否则回退当前激活会话。 */

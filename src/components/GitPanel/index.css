@@ -1397,16 +1397,7 @@
   height: 22px;
   padding: 0;
   color: var(--ant-color-text-quaternary);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.15s ease, color 0.15s ease;
-}
-
-.app-claude-branch-popover__item-wrap:hover .app-claude-branch-popover__item-delete.ant-btn,
-.app-claude-branch-popover__item-wrap:focus-within .app-claude-branch-popover__item-delete.ant-btn,
-.app-claude-branch-popover__item-delete.ant-btn.ant-btn-loading {
-  opacity: 1;
-  pointer-events: auto;
+  transition: color 0.15s ease;
 }
 
 .app-claude-branch-popover__item-delete.ant-btn:hover {

@@ -2850,7 +2850,7 @@ export default function App() {
       // 只响应当前聚焦窗口，保持多窗口搜索范围独立。
       if (!isWiseAppFocused()) return;
       const scopeDir = (event.payload as { scopeDir?: string } | undefined)?.scopeDir;
-      // Ctrl+F 打开 Wise 文件名搜索（macOS 也用 Control 而非 Cmd）：
+      // ⌘J / Ctrl+J 打开 Wise 文件名搜索：
       // ⌘F 留给 Monaco 编辑器自身的内查找；带目录范围（文件树右键"在此搜索"）
       // 则限定搜索范围，否则全局搜索。
       openFilenameSearchPalette(scopeDir);

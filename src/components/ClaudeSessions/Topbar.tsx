@@ -597,7 +597,7 @@ export const Topbar = memo(function Topbar({
         {onSearch && (
           <TopbarBtn
             icon={<IconSearch />}
-            label="搜索：Ctrl+F 文件名，Ctrl+Shift+F 文件内容"
+            label="搜索：⌘J 文件名，⌘K 文件内容"
             onClick={onSearch}
           />
         )}

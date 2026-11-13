@@ -25,7 +25,9 @@ import {
 import {
   hudComposerSessionToClaudeSession,
   parseWiseHudActiveChanged,
+  parseWiseHudSubmitResultPayload,
   WISE_HUD_ACTIVE_EVENT,
+  WISE_HUD_SUBMIT_RESULT_EVENT,
   type WiseHudRunStatus,
   type WiseHudSessionSnapshot,
 } from "../../utils/wiseHudSnapshot";
@@ -545,6 +547,25 @@ export function HudComposerBar({
     void wiseHudSubmit(text, sessionId || snapshot.sessionId);
   }, [snapshot.sessionId]);
 
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    void listen<unknown>(WISE_HUD_SUBMIT_RESULT_EVENT, (event) => {
+      const result = parseWiseHudSubmitResultPayload(event.payload);
+      if (!result?.queued) return;
+      message.info("会话执行中，本则消息已加入待执行队列");
+    })
+      .then((next) => {
+        if (cancelled) next();
+        else unlisten = next;
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [message]);
+
   const repositoryMentionOptions = useMemo(
     () => buildRepositoryMentionOptions(snapshot.repositories),
     [snapshot.repositories],
@@ -629,6 +650,30 @@ export function HudComposerBar({
       unlistenActive?.();
     };
   }, [focusEditor]);
+
+  const activeRepositoryIdRef = useRef(snapshot.activeRepositoryId);
+  activeRepositoryIdRef.current = snapshot.activeRepositoryId;
+
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    void listen("global-create-new-session", () => {
+      if (activeRepositoryIdRef.current == null) {
+        message.warning("请先选择一个仓库");
+        return;
+      }
+      void wiseHudNewSession();
+    })
+      .then((fn) => {
+        if (cancelled) void safeUnlisten(fn);
+        else unlisten = fn;
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [message]);
 
   const contextPicker = (
     <HudContextPicker snapshot={snapshot} onOverlayWantedChange={setContextOverlayWanted} />

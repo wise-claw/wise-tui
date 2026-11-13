@@ -400,6 +400,13 @@ pub fn hud_is_visible(app: &AppHandle) -> bool {
         .unwrap_or(false)
 }
 
+/// HUD 是否持有系统焦点：HUD 模式下主窗已隐藏，应用内快捷键以此为生效前提。
+pub fn hud_is_focused(app: &AppHandle) -> bool {
+    app.get_webview_window(HUD_WINDOW_LABEL)
+        .and_then(|w| w.is_focused().ok())
+        .unwrap_or(false)
+}
+
 pub fn hud_enter(app: &AppHandle, db: &WiseDb) -> Result<(), String> {
     let hud = hud_window(app)?;
     let _ = hud.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));

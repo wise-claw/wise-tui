@@ -1,11 +1,12 @@
 import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { App as AntApp, Button } from "antd";
-import { CopyOutlined, EllipsisOutlined, PauseCircleOutlined, RobotOutlined, SettingOutlined } from "@ant-design/icons";
+import { CopyOutlined, PauseCircleOutlined, RobotOutlined, SettingOutlined } from "@ant-design/icons";
 import { agentStatusLabel, duplicateCollabAgent, formatCollabError, getCollabAgent, listCollabAgents, onCollabChanged, setCollabAgentStatus } from "../../services/collaboration";
 import type { CollabAgentSummary } from "../../types/collaboration";
 import { openGlobalAgent, useGroupNavigation } from "../../stores/collabGroupNavigationStore";
 import { SidebarMoreMenuDropdown } from "./SidebarMoreMenuDropdown";
+import { MoreIcon } from "./SidebarIcons";
 import "../Collaboration/groups/repositoryGroups.css";
 const Editor = lazyWithRetry(() => import("../Collaboration/agents/CollabAgentEditorDrawer").then(m => ({ default: m.CollabAgentEditorDrawer })));
 
@@ -55,7 +56,7 @@ export function GlobalAgentsList({ agents, error, reload }: ReturnType<typeof us
           else if (key === "duplicate") void mutate(a.id, async () => { const copy = await duplicateCollabAgent(a.id, `${a.name} 副本`); setEditing(copy.id); }, "已复制智能体").catch(() => {});
           else if (key === "disable") modal.confirm({ title: `停用「${a.name}」？`, content: "停用后拒绝新派发，执行中的任务在检查点停止。", okText: "停用", cancelText: "取消", okButtonProps: { danger: true }, onOk: () => mutate(a.id, async () => { const current = await getCollabAgent(a.id); await setCollabAgentStatus(a.id, "disable", current.profile.rowVersion); }, "已停用智能体") });
         }}>
-        <button type="button" className="repository-group-more" disabled={busy != null} title="智能体更多操作" aria-label={`${a.name}的更多操作`} onClick={event => event.stopPropagation()}><EllipsisOutlined /></button>
+        <button type="button" className="repository-group-more" disabled={busy != null} title="智能体更多操作" aria-label={`${a.name}的更多操作`} onClick={event => event.stopPropagation()}><MoreIcon /></button>
       </SidebarMoreMenuDropdown>
     </li>)}</ul>}
     <Suspense fallback={null}>

@@ -3,8 +3,9 @@ import { registerGroupExecutionSessions } from "../../stores/groupExecutionSessi
 import { getClaudeSessionsSnapshot, publishClaudeSessions } from "../../stores/claudeSessionsLiveStore";
 import { App as AntApp } from "antd";
 import { SidebarMoreMenuDropdown } from "./SidebarMoreMenuDropdown";
+import { MoreIcon } from "./SidebarIcons";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { DownOutlined, RightOutlined, TeamOutlined, UserOutlined, SettingOutlined, MoreOutlined, PauseCircleOutlined, PlayCircleOutlined, InboxOutlined } from "@ant-design/icons";
+import { DownOutlined, RightOutlined, TeamOutlined, UserOutlined, SettingOutlined, PauseCircleOutlined, PlayCircleOutlined, InboxOutlined } from "@ant-design/icons";
 import { archiveCollabGroup, controlCollabGroup, listCollabGroups, onCollabChanged, formatCollabError, groupMemberState, GROUP_RUN_LABELS } from "../../services/collaboration";
 import { closeRepositoryGroupIfSelected, openRepositoryGroupAction, openRepositoryGroupMember, openRepositoryGroup, useGroupNavigation } from "../../stores/collabGroupNavigationStore";
 import type { CollabAgentGroup } from "../../types/collaboration";
@@ -96,7 +97,7 @@ export function RepositoryGroupList({ groups, repositoryId, onActivate, activeSe
               onOk: () => mutate(group, async () => { await archiveCollabGroup(group.id); closeRepositoryGroupIfSelected(group.id); }, "群组已归档"),
             });
           }}>
-          <button type="button" className="repository-group-more" disabled={busyGroup != null} title="群组更多操作" aria-label={`${group.name}的更多操作`} onClick={(event) => event.stopPropagation()}><MoreOutlined /></button>
+          <button type="button" className="repository-group-more" disabled={busyGroup != null} title="群组更多操作" aria-label={`${group.name}的更多操作`} onClick={(event) => event.stopPropagation()}><MoreIcon /></button>
         </SidebarMoreMenuDropdown>
       </div>
       {expanded && <ul className="repository-group-members" aria-label={`${group.name}的成员会话`}>{group.members.map((member) => {

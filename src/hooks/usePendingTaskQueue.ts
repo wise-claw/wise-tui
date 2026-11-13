@@ -5,6 +5,7 @@ import {
   readPendingTaskQueue,
   writePendingTaskQueue,
 } from "../services/pendingTaskQueueStore";
+import { registerPendingTaskQueueEnqueueHandler } from "../services/pendingTaskQueueExternalEnqueue";
 
 const WRITE_FAIL_TOAST_COOLDOWN_MS = 14_000;
 
@@ -125,6 +126,11 @@ export function usePendingTaskQueue(sessionId: string, repositoryPath: string) {
       return row;
     },
     [bumpMutationEpoch, enqueueWrite, sessionId, repositoryPath],
+  );
+
+  useEffect(
+    () => registerPendingTaskQueueEnqueueHandler(sessionId, addTask),
+    [sessionId, addTask],
   );
 
   const removeTask = useCallback(

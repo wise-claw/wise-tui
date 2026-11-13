@@ -72,7 +72,7 @@ function CommandPaletteModeTabs({
         const active = searchMode === mode;
         return (
           <button
-            title={mode === "filename" ? "文件名搜索（Ctrl+F）" : "文件内容搜索（Ctrl+Shift+F）"}
+            title={mode === "filename" ? "文件名搜索（⌘J）" : "文件内容搜索（⌘K）"}
             key={mode}
             type="button"
             role="tab"

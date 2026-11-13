@@ -72,7 +72,7 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
       },
       {
         keys: "⌘N · Ctrl+N",
-        description: "为当前仓库新建一个对话会话。",
+        description: "为当前仓库新建一个对话会话；主窗口和 HUD 模式下均可使用。",
       },
       {
         keys: "⌘A · Ctrl+A",
@@ -105,11 +105,11 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
           "焦点在终端面板内时：关闭当前终端标签；仅剩一个时同时关闭面板。焦点在文件编辑器内时：关闭当前文件标签。需求面板打开且未在编辑弹窗时：关闭需求面板。快捷操作面板打开且未在编辑弹窗时：关闭快捷操作面板。",
       },
       {
-        keys: "Ctrl+F",
+        keys: "⌘J · Ctrl+J",
         description: "Wise 主窗口聚焦时打开全局搜索（文件名模式）。",
       },
       {
-        keys: "Ctrl+Shift+F",
+        keys: "⌘K · Ctrl+K",
         description: "Wise 主窗口聚焦时打开全局搜索（文件内容模式）。",
       },
       {

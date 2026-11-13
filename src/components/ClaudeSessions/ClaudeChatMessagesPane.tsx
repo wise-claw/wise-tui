@@ -256,7 +256,7 @@ export const ClaudeChatMessagesPane = memo(function ClaudeChatMessagesPane({
               <span title="切换 HUD 模式（Alt+H）">HUD 模式<kbd>⌥H</kbd></span>
               <span title="新建会话（Ctrl+N）">新建<kbd>⌘N</kbd></span>
               <span title="切换终端面板（Ctrl+`）">终端<kbd>⌃`</kbd></span>
-              <span title="搜索文件名（Ctrl+F）">搜索<kbd>Ctrl+F</kbd></span>
+              <span title="搜索文件名（⌘J）">搜索<kbd>⌘J</kbd></span>
               <button type="button" className="app-claude-messages-empty__shortcut-link"
                 onClick={() => setShortcutsOpen(true)}>全部快捷键</button>
               <Modal className="app-chat-shortcuts-modal" title="全部快捷键" open={shortcutsOpen} centered footer={null} width={560}

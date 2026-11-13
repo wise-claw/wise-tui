@@ -21,6 +21,9 @@ import {
 } from "../stores/repositoryRunCommandRuntimeStore";
 import { openRepositoryRunCommandModal } from "../stores/repositoryRunCommandModalStore";
 import { subscribeSessionCompletionNotifications } from "../services/sessionCompletionNotifications";
+import { enqueuePendingTaskExternally } from "../services/pendingTaskQueueExternalEnqueue";
+import { hasActiveSessionTurn } from "../stores/sessionTurnStore";
+import { PENDING_QUEUE_MAIN_EXECUTOR_LABEL } from "../utils/pendingQueueExecutor";
 import {
   buildWiseHudSessionSnapshot,
   countHudRunningSessions,
@@ -34,6 +37,7 @@ import {
   parseWiseHudSetDetailsOpenPayload,
   parseWiseHudToggleRepositoryRunPayload,
   parseWiseHudAddRepositoryPayload,
+  isHudSessionBusyStatus,
   WISE_HUD_ADD_REPOSITORY_RESULT_EVENT,
   resolveHudRunStatus,
   resolveHudSubmitSessionId,
@@ -49,6 +53,7 @@ import {
   WISE_HUD_SET_MODEL_EVENT,
   WISE_HUD_STATE_EVENT,
   WISE_HUD_SUBMIT_EVENT,
+  WISE_HUD_SUBMIT_RESULT_EVENT,
   WISE_HUD_TOGGLE_REPOSITORY_RUN_EVENT,
   WISE_HUD_ADD_REPOSITORY_EVENT,
   type WiseHudSessionSnapshot,
@@ -286,6 +291,56 @@ export function useWiseHudBridge({
     [stopLiveSnapshotSubscription],
   );
 
+  const resolveHudSubmitSession = useCallback((sessionId: string): ClaudeSession | null => {
+    const liveSessions = getClaudeSessionsSnapshot();
+    return (
+      liveSessions.find((item) => item.id === sessionId) ??
+      sessionsRef.current.find((item) => item.id === sessionId) ??
+      null
+    );
+  }, []);
+
+  const isHudSubmitTargetBusy = useCallback(
+    (sessionId: string): boolean => {
+      if (hasActiveSessionTurn(sessionId)) return true;
+      const session = resolveHudSubmitSession(sessionId);
+      return session ? isHudSessionBusyStatus(session.status) : false;
+    },
+    [resolveHudSubmitSession],
+  );
+
+  const enqueueHudSubmit = useCallback(
+    async (sessionId: string, text: string): Promise<void> => {
+      const session = resolveHudSubmitSession(sessionId);
+      const queued = await enqueuePendingTaskExternally({
+        sessionId,
+        repositoryPath: session?.repositoryPath ?? "",
+        task: {
+          promptText: text,
+          executorLabel: PENDING_QUEUE_MAIN_EXECUTOR_LABEL,
+          targetType: "main",
+        },
+      });
+      await emit(WISE_HUD_SUBMIT_RESULT_EVENT, { sessionId, queued: queued != null });
+    },
+    [resolveHudSubmitSession],
+  );
+
+  /** HUD 无队列 UI：占用中必须入队，否则 executeSession 返回 false 会静默丢消息。 */
+  const submitHudPrompt = useCallback(
+    async (sessionId: string, text: string): Promise<void> => {
+      if (isHudSubmitTargetBusy(sessionId)) {
+        await enqueueHudSubmit(sessionId, text);
+        return;
+      }
+      const accepted = await executeSessionRef.current(sessionId, text);
+      if (accepted === false && isHudSubmitTargetBusy(sessionId)) {
+        await enqueueHudSubmit(sessionId, text);
+      }
+    },
+    [enqueueHudSubmit, isHudSubmitTargetBusy],
+  );
+
   useEffect(() => {
     if (!isCurrentPrimaryMainWorkspaceWindowSync()) return undefined;
     let cancelled = false;
@@ -305,7 +360,7 @@ export function useWiseHudBridge({
           sessionsRef.current.map((item) => item.id),
         );
         if (!sessionId) return;
-        void executeSessionRef.current(sessionId, payload.text);
+        void submitHudPrompt(sessionId, payload.text);
       }));
       pending.push(listen(WISE_HUD_CANCEL_EVENT, () => {
         const sessionId = activeSessionIdRef.current;

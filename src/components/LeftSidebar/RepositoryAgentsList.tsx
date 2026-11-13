@@ -2,9 +2,10 @@ import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { openRepositoryAgent, useGroupNavigation } from "../../stores/collabGroupNavigationStore";
 import { App as AntApp } from "antd";
-import { CopyOutlined, MoreOutlined, PauseCircleOutlined, RobotOutlined, SettingOutlined } from "@ant-design/icons";
+import { CopyOutlined, PauseCircleOutlined, RobotOutlined, SettingOutlined } from "@ant-design/icons";
 import { agentStatusLabel, duplicateCollabAgent, formatCollabError, getCollabAgent, listCollabAgents, onCollabChanged, setCollabAgentStatus } from "../../services/collaboration";
 import { SidebarMoreMenuDropdown } from "./SidebarMoreMenuDropdown";
+import { MoreIcon } from "./SidebarIcons";
 import type { CollabAgentSummary } from "../../types/collaboration";
 import "../Collaboration/groups/repositoryGroups.css";
 
@@ -68,7 +69,7 @@ export function RepositoryAgentsList({ agents, repositoryId, onActivate }: { age
             onOk: () => mutate(agent, async () => { const current = await getCollabAgent(agent.id); await setCollabAgentStatus(agent.id, "disable", current.profile.rowVersion); }, "已停用智能体"),
           });
         }}>
-        <button type="button" className="repository-group-more" disabled={busy != null} title="智能体更多操作" aria-label={`${agent.name}的更多操作`} onClick={event => event.stopPropagation()}><MoreOutlined /></button>
+        <button type="button" className="repository-group-more" disabled={busy != null} title="智能体更多操作" aria-label={`${agent.name}的更多操作`} onClick={event => event.stopPropagation()}><MoreIcon /></button>
       </SidebarMoreMenuDropdown>
     </li>)}</ul>
     {editing && <Suspense fallback={null}><AgentEditor open agentId={editing} onClose={() => setEditing(null)} onDuplicated={setEditing} /></Suspense>}

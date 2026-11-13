@@ -594,4 +594,38 @@
   font-size: 13px;
 }
 
+/* 侧栏智能体/群组行「更多」与仓库行「更多」共用同一右侧基线：6px 行外边距 + 8px 行内边距 + 2px 操作间距。 */
+.app-left-sidebar .repository-group-list {
+  padding-right: 16px;
+}
+
+.app-left-sidebar .global-agents-list .repository-group-list {
+  padding: 0;
+}
+
+.app-left-sidebar .global-agents-list .repository-group-member-heading {
+  width: calc(100% - 12px);
+  margin-inline: 6px;
+  padding-right: 10px;
+}
+
+.app-left-sidebar .repository-group-more {
+  width: 18px;
+  min-width: 18px;
+  max-width: 18px;
+  height: 18px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-left-sidebar .repository-group-more svg {
+  width: 13px;
+  height: 13px;
+}
+
+.app-left-sidebar .repository-group-more:hover,
+.app-left-sidebar .repository-group-more:focus-visible {
+  color: var(--ant-color-text);
+  background: var(--ant-color-fill-content);
+}
+
 .app-repo-panel-view-title { color: var(--ant-color-text); font-size: 12px; font-weight: 600; white-space: nowrap; padding-right: 8px; }

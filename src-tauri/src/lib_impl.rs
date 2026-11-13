@@ -281,6 +281,7 @@ pub fn run() {
                     search_shortcuts_registered = true;
                 }
             }
+            let _ = in_app_shortcuts::sync_in_app_shortcuts_for_focus(app.handle());
 
             app.manage(wise_mascot::WiseToastMerge::default());
             app.manage(wise_push::WisePushControl::default());
@@ -345,12 +346,15 @@ pub fn run() {
         use tauri::menu::{Menu, MenuItem, Submenu};
         builder
             .on_window_event(|window, event| {
-                if main_window::is_main_workspace_window_label(window.label()) {
-                    if let tauri::WindowEvent::Focused(focused) = event {
-                        let _ = in_app_shortcuts::set_main_window_search_shortcuts_active(
-                            window.app_handle(),
-                            *focused,
-                        );
+                let is_main_workspace = main_window::is_main_workspace_window_label(window.label());
+                let is_hud = window.label() == wise_hud::HUD_WINDOW_LABEL;
+                if (is_main_workspace || is_hud)
+                    && matches!(event, tauri::WindowEvent::Focused(_))
+                {
+                    let _ = in_app_shortcuts::sync_in_app_shortcuts_for_focus(window.app_handle());
+                }
+                if is_main_workspace {
+                    if let tauri::WindowEvent::Focused(_) = event {
                         // Overlay 样式可能在首次聚焦后才完全套上，再关一次原生标题栏拖动。
                         #[cfg(target_os = "macos")]
                         if let Some(win) = window.app_handle().get_webview_window(window.label()) {
