@@ -1,4 +1,4 @@
-import { memo, type RefObject, useCallback } from "react";
+import { memo, type ReactNode, type RefObject, useCallback } from "react";
 import type {
   ClaudeHostProcess,
   ClaudeSession,
@@ -21,6 +21,7 @@ import { useSidebarRunningMainSessionIndicators } from "./useSidebarRunningMainS
 
 export type LeftSidebarWorkspaceListSlotProps = {
   showLeftSidebarWorkspaceList: boolean;
+  workspaceSessionSummary?: ReactNode;
   projects: Workspace[];
   repositories: Repository[];
   floatingRepositories: StandaloneRepo[];
@@ -172,6 +173,7 @@ function LeftSidebarWorkspaceListSlotInner(props: LeftSidebarWorkspaceListSlotPr
     <>
       {props.showLeftSidebarWorkspaceList ? (
         <ProjectRepositoryList
+          workspaceSessionSummary={props.workspaceSessionSummary}
           projects={props.projects}
           repositoriesById={projectRepositoryState.repositoriesById}
           floatingRepositories={props.floatingRepositories}
@@ -286,6 +288,7 @@ export const LeftSidebarWorkspaceListSlot = memo(
       prev.workspaceRepositoryOrder !== next.workspaceRepositoryOrder ||
       prev.hiddenWorkspaceRepositoryIds !== next.hiddenWorkspaceRepositoryIds ||
       prev.pinnedProjectIds !== next.pinnedProjectIds ||
+      prev.workspaceSessionSummary !== next.workspaceSessionSummary ||
       prev.workspaceSessions !== next.workspaceSessions ||
       prev.employeeMonitorItems !== next.employeeMonitorItems ||
       prev.sessionConversationTaskItems !== next.sessionConversationTaskItems ||

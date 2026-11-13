@@ -4,11 +4,13 @@ import { setAppThemeMode, useAppTheme } from "../../stores/appThemeStore";
 import { PageMonitorTopbarTrigger } from "../ChromeDevtoolsMonitor";
 import { BrowserAutomationTopbarTrigger } from "../BrowserAutomation/BrowserAutomationTopbarTrigger";
 import { ComputerUseSettingsTrigger } from "../ComputerUseMcpSection/ComputerUseSettingsTrigger";
-import { Dropdown, type MenuProps } from "antd";
+import { Dropdown, message, type MenuProps } from "antd";
 import { HoverHint } from "../shared/HoverHint";
 import { memo, useCallback, useMemo, useState } from "react";
 import type { ClaudeSession } from "../../types";
 import { PANE_COUNT_OPTIONS, type PaneCount } from "../../constants/mainLayoutWidths";
+import { useFileTreeOpenOnRight } from "../../hooks/useFileTreeOpenOnRight";
+import { saveFileTreeOpenInNewPaneToStore } from "../../services/wiseDefaultConfigStore";
 import { SessionDataLinkTopbarTrigger } from "./SessionDataLinkTopbarTrigger";
 import {
   SessionFeedbackLoopTopbarTrigger,
@@ -65,10 +67,29 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
   const { mode: themeMode } = useAppTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const [activePanel, setActivePanel] = useState<SessionTopbarOverflowPanel | null>(null);
+  const filesOpenOnRight = useFileTreeOpenOnRight();
+  const [savingAttachmentPlacement, setSavingAttachmentPlacement] = useState(false);
+
+  const saveAttachmentPlacement = useCallback(async (openOnRight: boolean) => {
+    if (openOnRight === filesOpenOnRight || savingAttachmentPlacement) return;
+    setSavingAttachmentPlacement(true);
+    try {
+      await saveFileTreeOpenInNewPaneToStore(openOnRight);
+    } catch (error) {
+      message.error(`保存失败：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setSavingAttachmentPlacement(false);
+    }
+  }, [filesOpenOnRight, savingAttachmentPlacement]);
 
   const overflowItems = useMemo(() => {
     const items: Array<{ key: SessionTopbarOverflowPanel; label: string; disabled?: boolean }> = [];
     if (onChangePaneCount) items.push({ key: "multiPane", label: paneChangeInFlight ? "多屏（切换中…）" : `多屏 · ${paneCount}屏（⌥K / Alt+K）`, disabled: paneChangeInFlight });
+    items.push({
+      key: "attachmentPlacement",
+      label: `附件打开 · ${filesOpenOnRight ? "右侧" : "会话屏"}`,
+      disabled: savingAttachmentPlacement,
+    });
     if (onToggleTerminal) items.push({ key: "terminal", label: `${terminalActive ? "收起内置终端" : "打开内置终端"}（Ctrl+\u0060）` });
     items.push(
       { key: "sessionDataLink", label: "全链路分析" },
@@ -81,7 +102,7 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
     items.push({ key: "computerUse", label: "桌面控制设置" });
     if (themeEnabled) items.push({ key: "theme", label: `主题 · ${WISE_THEME_MODE_LABELS[themeMode]}` });
     return items;
-  }, [themeEnabled, themeMode, browserToolsEnabled, onChangePaneCount, onToggleTerminal, paneChangeInFlight, paneCount, terminalActive]);
+  }, [themeEnabled, themeMode, browserToolsEnabled, onChangePaneCount, onToggleTerminal, paneChangeInFlight, paneCount, terminalActive, filesOpenOnRight, savingAttachmentPlacement]);
 
   const handlePanelOpenChange = useCallback((panel: SessionTopbarOverflowPanel, open: boolean) => {
     setActivePanel((current) => open ? panel : current === panel ? null : current);
@@ -98,6 +119,15 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
         label: count === 1 ? "单屏（⌥⇧K / Alt+Shift+K）" : `${count}屏`,
         disabled: count === paneCount || paneChangeInFlight,
       })),
+    } : item.key === "attachmentPlacement" ? {
+      key: item.key,
+      icon: topbarOverflowMenuIcon(item.key),
+      label: <span className="app-topbar-overflow-menu-label">{item.label}</span>,
+      disabled: item.disabled,
+      children: [
+        { key: "attachmentPlacement:current", label: "会话屏内" },
+        { key: "attachmentPlacement:right", label: "右侧并排" },
+      ],
     } : item.key === "theme" ? {
       key: item.key,
       icon: topbarOverflowMenuIcon(item.key),
@@ -123,7 +153,10 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
       <Dropdown
         menu={{
           items: menuItems,
-          selectedKeys: [`theme:${themeMode}`],
+          selectedKeys: [
+            `theme:${themeMode}`,
+            `attachmentPlacement:${filesOpenOnRight ? "right" : "current"}`,
+          ],
           className: "app-topbar-overflow-menu-inner",
           onClick: ({ key, domEvent }) => {
             domEvent.stopPropagation();
@@ -136,6 +169,11 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
             if (key.startsWith("pane:")) {
               const count = Number(key.slice(5)) as PaneCount;
               if (PANE_COUNT_OPTIONS.includes(count) && count !== paneCount) onChangePaneCount?.(count);
+              setMenuOpen(false);
+              return;
+            }
+            if (key.startsWith("attachmentPlacement:")) {
+              void saveAttachmentPlacement(key === "attachmentPlacement:right");
               setMenuOpen(false);
               return;
             }

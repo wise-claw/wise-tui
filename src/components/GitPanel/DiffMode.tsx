@@ -17,6 +17,7 @@ import type { SessionExecutionEngine } from "../../constants/sessionExecutionEng
 import { cancelClaudeInvocation } from "../../services/claude";
 import { needsPublishBranch } from "../../services/gitCommitPullPush";
 import { generateGitCommitMessageByAi } from "../../services/gitCommitMessageAi";
+import { gitLog } from "../../services/git";
 import type { GitFileStatus, GitStatusResponse } from "../../types";
 import { normalizeConventionalCommitMessage } from "../../utils/conventionalCommitMessage";
 import { openCodeReviewDrawer } from "../../constants/workflowUiEvents";
@@ -35,6 +36,13 @@ import { GitBranchSwitcher } from "./GitBranchSwitcher";
 import { promptGitCommitMessage, resolvePushMessageAfterAi, type GitCommitDraftHandle } from "./promptGitCommitMessage";
 import { RevertIcon } from "./RevertIcon";
 import type { FileTreeNode, GitPanelOpenFileOptions, UnstagedViewMode } from "./types";
+import {
+  commitMessageArrowShortcut,
+  loadCommitMessageHistory,
+  navigateCommitMessageHistory,
+  recordCommitMessage,
+  seedCommitMessageHistory,
+} from "./commitMessageHistory";
 
 const { TextArea } = Input;
 const { Text } = Typography;
@@ -101,12 +109,67 @@ function DiffModeInner({
   const [stagedCollapsed, setStagedCollapsed] = useState(false);
   const [aiSummaryLoading, setAiSummaryLoading] = useState(false);
   const [pushPreparing, setPushPreparing] = useState(false);
+  const [commitHistory, setCommitHistory] = useState<string[]>([]);
   const commitMsgRef = useRef(commitMsg);
   const hasChangesRef = useRef(false);
   const commitSubmitLockRef = useRef(false);
   const aiInvocationKeyRef = useRef<string | null>(null);
   const aiGenerationCancelledRef = useRef(false);
+  const commitHistoryRef = useRef<string[]>([]);
+  const commitHistoryIndexRef = useRef(-1);
+  const commitHistoryDraftRef = useRef("");
+  const commitHistoryLoadGenerationRef = useRef(0);
+  const repositoryPathRef = useRef(repositoryPath);
   commitMsgRef.current = commitMsg;
+  commitHistoryRef.current = commitHistory;
+  repositoryPathRef.current = repositoryPath;
+
+  const resetCommitHistoryNavigation = useCallback(() => {
+    commitHistoryIndexRef.current = -1;
+    commitHistoryDraftRef.current = "";
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const generation = ++commitHistoryLoadGenerationRef.current;
+    resetCommitHistoryNavigation();
+    commitHistoryRef.current = [];
+    setCommitHistory([]);
+    void (async () => {
+      let history = await loadCommitMessageHistory(repositoryPath);
+      if (cancelled || generation !== commitHistoryLoadGenerationRef.current) return;
+      if (history.length === 0) {
+        try {
+          const log = await gitLog(repositoryPath, 20);
+          history = await seedCommitMessageHistory(
+            repositoryPath,
+            log.entries.map((entry) => entry.summary),
+          );
+        } catch {
+          history = [];
+        }
+      }
+      if (cancelled || generation !== commitHistoryLoadGenerationRef.current) return;
+      commitHistoryRef.current = history;
+      setCommitHistory(history);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [repositoryPath, resetCommitHistoryNavigation]);
+
+  const recordCommitMessageForRepository = useCallback(
+    (message: string) => {
+      const generation = ++commitHistoryLoadGenerationRef.current;
+      void recordCommitMessage(repositoryPath, message).then((history) => {
+        if (generation !== commitHistoryLoadGenerationRef.current || repositoryPathRef.current !== repositoryPath) return;
+        commitHistoryRef.current = history;
+        setCommitHistory(history);
+      });
+      resetCommitHistoryNavigation();
+    },
+    [repositoryPath, resetCommitHistoryNavigation],
+  );
 
   useEffect(() => {
     if (!commitDraftHandleRef) return;
@@ -230,6 +293,7 @@ function DiffModeInner({
     try {
       const generated = await generateCommitMessageByAi();
       if (aiGenerationCancelledRef.current) return;
+      resetCommitHistoryNavigation();
       setCommitMsg(generated.message);
       if (generated.aiFailed) {
         message.warning(`AI 生成失败，已填充默认提交信息：${generated.failureReason ?? "未知原因"}`);
@@ -240,7 +304,7 @@ function DiffModeInner({
       }
       aiInvocationKeyRef.current = null;
     }
-  }, [aiSummaryLoading, generateCommitMessageByAi]);
+  }, [aiSummaryLoading, generateCommitMessageByAi, resetCommitHistoryNavigation]);
 
   const cancelPushPreparation = useCallback(() => {
     aiGenerationCancelledRef.current = true;
@@ -261,9 +325,10 @@ function DiffModeInner({
     if (!rawMsg || !hasChangesRef.current) return;
     const trimmed = normalizeConventionalCommitMessage(rawMsg);
     commitSubmitLockRef.current = true;
+    recordCommitMessageForRepository(trimmed);
     onCommit(trimmed);
     setCommitMsg("");
-  }, [loading.commit, loading.commitAndPush, onCommit]);
+  }, [loading.commit, loading.commitAndPush, onCommit, recordCommitMessageForRepository]);
 
   const submitCommitAndPush = useCallback(async () => {
     if (loading.commit || loading.commitAndPush || commitSubmitLockRef.current || pushPreparing || aiSummaryLoading) {
@@ -309,6 +374,7 @@ function DiffModeInner({
         const afterAi = resolvePushMessageAfterAi(generated);
         if (afterAi.kind === "push") {
           trimmed = afterAi.message;
+          resetCommitHistoryNavigation();
           setCommitMsg(trimmed);
         } else {
           const entered = await promptGitCommitMessage({
@@ -322,6 +388,7 @@ function DiffModeInner({
             return;
           }
           trimmed = entered;
+          resetCommitHistoryNavigation();
           setCommitMsg(trimmed);
         }
       }
@@ -421,6 +488,7 @@ function DiffModeInner({
         aiInvocationKeyRef.current = null;
       }
 
+      recordCommitMessageForRepository(trimmed);
       onCommitAndPush(trimmed);
       setCommitMsg("");
     } catch {
@@ -437,6 +505,8 @@ function DiffModeInner({
     onCommitAndPush,
     pushPreparing,
     repositoryPath,
+    recordCommitMessageForRepository,
+    resetCommitHistoryNavigation,
     status,
   ]);
 
@@ -489,7 +559,7 @@ function DiffModeInner({
               }}
             >
               <TextArea
-                title="提交信息：⌘Enter / Ctrl+Enter 提交；⌘⇧Enter / Ctrl+Shift+Enter 提交并推送"
+                title="提交信息：空内容时 ↑/↓ 回显历史；⌘Enter / Ctrl+Enter 提交；⌘⇧Enter / Ctrl+Shift+Enter 提交并推送"
                 className="git-commit-card__input"
                 variant="borderless"
                 placeholder={
@@ -500,8 +570,32 @@ function DiffModeInner({
                       : "待推送提交，可 AI 生成描述后推送"
                 }
                 value={commitMsg}
-                onChange={(e) => setCommitMsg(e.target.value)}
+                onChange={(e) => {
+                  resetCommitHistoryNavigation();
+                  setCommitMsg(e.target.value);
+                }}
                 onKeyDown={(event) => {
+                  const direction = commitMessageArrowShortcut(event.nativeEvent);
+                  const navigatingHistory = commitHistoryIndexRef.current !== -1;
+                  const canNavigateHistory =
+                    direction === "up"
+                      ? navigatingHistory || commitMsgRef.current.trim().length === 0
+                      : direction === "down" && navigatingHistory;
+                  if (direction && canNavigateHistory) {
+                    const result = navigateCommitMessageHistory(
+                      direction,
+                      commitMsgRef.current,
+                      commitHistoryIndexRef.current,
+                      commitHistoryRef.current,
+                      commitHistoryDraftRef.current,
+                    );
+                    if (result.index !== commitHistoryIndexRef.current) {
+                      event.preventDefault();
+                      if (result.savedDraft != null) commitHistoryDraftRef.current = result.savedDraft;
+                      commitHistoryIndexRef.current = result.index;
+                      setCommitMsg(result.message);
+                    }
+                  }
                   if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
                   event.preventDefault();
                   if (event.shiftKey) {

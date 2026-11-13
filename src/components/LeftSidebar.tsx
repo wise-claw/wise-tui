@@ -90,7 +90,7 @@ import { RepositoryAssociateModal } from "./LeftSidebar/RepositoryAssociateModal
 import { RepositorySddModeModal } from "./LeftSidebar/RepositorySddModeModal";
 import { RepositoryIconBadgeModal } from "./LeftSidebar/RepositoryIconBadgeModal";
 import { WorkspaceSddModeModal } from "./LeftSidebar/WorkspaceSddModeModal";
-import { WorkspaceSessionSwitcher } from "./LeftSidebar/WorkspaceSessionSwitcher";
+import { WorkspaceSessionSwitcher, WorkspaceSessionSummary, type SessionActivityGroup } from "./LeftSidebar/WorkspaceSessionSwitcher";
 import { LeftSidebarWorkspaceListSlot } from "./LeftSidebar/LeftSidebarWorkspaceListSlot";
 import {
   buildClaudeProcessFingerprint,
@@ -440,10 +440,19 @@ export function LeftSidebar({
   const [showSessionActivity, setShowSessionActivity] = useState(() => {
     try { return localStorage.getItem("wise.leftSidebar.sessionActivity.visible") !== "false"; } catch { return true; }
   });
-  const handleSessionActivityVisibility = (visible: boolean) => {
+  const [sessionActivityGroup, setSessionActivityGroup] = useState<SessionActivityGroup>("running");
+  const handleSessionActivityVisibility = useCallback((visible: boolean) => {
     setShowSessionActivity(visible);
     try { localStorage.setItem("wise.leftSidebar.sessionActivity.visible", String(visible)); } catch { /* Storage may be unavailable. */ }
-  };
+  }, []);
+  const openSessionActivity = useCallback((group: SessionActivityGroup) => {
+    setSessionActivityGroup(group);
+    handleSessionActivityVisibility(true);
+  }, [handleSessionActivityVisibility]);
+  const workspaceSessionSummary = useMemo(
+    () => showSessionActivity ? null : <WorkspaceSessionSummary sessions={sessionsLiveRef.current} onOpenGroup={openSessionActivity} />,
+    [showSessionActivity, openSessionActivity, sessionsLiveRef, sessionsStructureKey],
+  );
   const [bottomTabPanelsReady, setBottomTabPanelsReady] = useState(false);
   const [monitorPanelMounted, setMonitorPanelMounted] = useState(false);
   const { monitorSessionsFingerprint, transcriptSessionsFingerprint } = useMonitorSidebarFingerprints(
@@ -1308,7 +1317,7 @@ export function LeftSidebar({
         }
       >
         {showSessionActivity ? <div className="workspace-session-activity-slot" style={{ order: sectionOrderIndex("workspace") * 2 - 1 }}>
-          <WorkspaceSessionSwitcher sessions={sessionsLiveRef.current} repositorySessions={monitorPanelSessions ?? sessions} repositoryPath={[...repositories, ...floatingRepositories].find(repository => repository.id === activeRepositoryId)?.path ?? findSessionByTabOrClaudeId(sessionsLiveRef.current, activeSessionId)?.repositoryPath ?? ""} activeSessionId={activeSessionId ?? null} onSelectSession={handleSessionSelectAndSyncRepoPanel} />
+          <WorkspaceSessionSwitcher sessions={sessionsLiveRef.current} repositorySessions={monitorPanelSessions ?? sessions} repositoryPath={[...repositories, ...floatingRepositories].find(repository => repository.id === activeRepositoryId)?.path ?? findSessionByTabOrClaudeId(sessionsLiveRef.current, activeSessionId)?.repositoryPath ?? ""} activeSessionId={activeSessionId ?? null} onSelectSession={handleSessionSelectAndSyncRepoPanel} selectedGroup={sessionActivityGroup} onSelectedGroupChange={setSessionActivityGroup} />
         </div> : null}
         {showLeftSidebarWorkspaceList ? (
           <LeftSidebarSortableSection
@@ -1327,6 +1336,7 @@ export function LeftSidebar({
               activeWorkspaceFocus={activeWorkspaceFocus}
               activeRepositoryId={activeRepositoryId}
               showRepositoryIconBadgesInWorkspaceList={showRepositoryIconBadgesInWorkspaceList}
+              workspaceSessionSummary={workspaceSessionSummary}
               pinnedProjectIds={pinnedProjectIds}
               sectionCollapsed={showRepoPanel ? workspaceListSectionCollapsed : false}
               onSectionCollapsedChange={

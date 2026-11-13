@@ -339,10 +339,10 @@ function ProjectRepositoryListInner({
         onClick={setSectionCollapsed ? () => setSectionCollapsed(!sectionCollapsed) : undefined}
         style={setSectionCollapsed ? { cursor: 'pointer' } : undefined}
       >
-        <Typography.Text className="app-repository-header-title">
-          工作区
+        <div className="app-repository-header-main">
+          <Typography.Text className="app-repository-header-title">工作区</Typography.Text>
           {workspaceSessionSummary}
-        </Typography.Text>
+        </div>
         <div
           className="app-repository-header-actions"
           onClick={(e) => { e.stopPropagation(); }}

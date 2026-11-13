@@ -179,5 +179,10 @@ export function extractImportantUserInputForDisplay(fullText: string): Important
 
 /** jsonl / 磁盘 transcript 入库：把 Claude 斜杠命令展开块还原为用户可见正文。 */
 export function normalizeClaudeUserMessageForDisplay(fullText: string): string {
-  return extractImportantUserInputForDisplay(fullText).compactText;
+  const display = extractImportantUserInputForDisplay(fullText);
+  if (display.attachmentPaths.length === 0) return display.compactText;
+  // 附件路径必须回写到消息正文：列表展示会再从正文解析出路径渲染缩略图，
+  // 若这里只保留 compactText，刷新/续接会话后附件会彻底丢失。
+  const tail = display.attachmentPaths.map((path) => `@${path}`).join(" ");
+  return display.compactText.trim() ? `${display.compactText.trim()}\n\n附图：${tail}` : `附图：${tail}`;
 }

@@ -92,3 +92,30 @@ describe("UserMessageDisplayBody @引用高亮", () => {
     expect(host.querySelector(".app-claude-user-message-plain")?.textContent).toBe(text);
   });
 });
+
+describe("UserMessageDisplayBody 附件展示", () => {
+  test("图片附件渲染为可点击预览的缩略图，不再只显示附件数量", () => {
+    const host = renderMessage("[附图 /tmp/demo.png]");
+    expect(host.querySelectorAll(".app-claude-user-message-image-attachment").length).toBe(1);
+    expect(host.querySelector(".app-claude-user-message-image-attachments")).not.toBeNull();
+    expect(host.querySelector(".app-claude-user-message-attachments")).toBeNull();
+  });
+
+  test("Composer 附图：@路径 格式同样渲染缩略图", () => {
+    const host = renderMessage("看一下\n\n附图：@/tmp/demo.png");
+    expect(host.querySelector(".app-claude-user-message-plain")?.textContent).toBe("看一下");
+    expect(host.querySelectorAll(".app-claude-user-message-image-attachment").length).toBe(1);
+  });
+
+  test("非图片附件仍显示数量", () => {
+    const host = renderMessage("[附图 /tmp/report.pdf]");
+    expect(host.querySelector(".app-claude-user-message-attachments")?.textContent).toBe("1 个附件");
+    expect(host.querySelector(".app-claude-user-message-image-attachments")).toBeNull();
+  });
+
+  test("图片与非图片附件同时存在时分别展示", () => {
+    const host = renderMessage("[附图 /tmp/demo.png]\n[附图 /tmp/report.pdf]");
+    expect(host.querySelectorAll(".app-claude-user-message-image-attachment").length).toBe(1);
+    expect(host.querySelector(".app-claude-user-message-attachments")?.textContent).toBe("1 个附件");
+  });
+});

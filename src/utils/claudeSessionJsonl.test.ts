@@ -577,3 +577,35 @@ describe("parseClaudeSessionJsonlLines — Codex reasoning 占位工具卡", () 
     expect(messages).toEqual([]);
   });
 });
+
+describe("parseClaudeSessionJsonlLines — user attachment preservation", () => {
+  test("keeps composer image paths after normalizing disk transcript text", () => {
+    const line = JSON.stringify({
+      type: "user",
+      message: {
+        role: "user",
+        content: [{ type: "text", text: "看一下这个\n\n附图：@/tmp/demo.png" }],
+      },
+      timestamp: 1,
+    });
+    const [message] = parseClaudeSessionJsonlLines([line]);
+    expect(message?.content).toBe("看一下这个\n\n附图：@/tmp/demo.png");
+    expect(message?.parts[0]).toEqual({
+      type: "text",
+      text: "看一下这个\n\n附图：@/tmp/demo.png",
+    });
+  });
+
+  test("keeps jsonl inline image markers after normalization", () => {
+    const line = JSON.stringify({
+      type: "user",
+      message: {
+        role: "user",
+        content: [{ type: "text", text: "看一下这个\n[附图 /tmp/demo.png]" }],
+      },
+      timestamp: 1,
+    });
+    const [message] = parseClaudeSessionJsonlLines([line]);
+    expect(message?.content).toBe("看一下这个\n\n附图：@/tmp/demo.png");
+  });
+});

@@ -1,9 +1,13 @@
+import { PictureOutlined } from "@ant-design/icons";
+import { Image } from "antd";
 import { memo, useMemo, useState } from "react";
 import type { ClaudeMessage } from "../../types";
 import { userMessagePlainTextForDisplay } from "../../utils/claudeChatMessageDisplay";
 import { stripAppliedDefaultInstructionFromDisplayText } from "../../utils/composerDefaultInstruction";
+import { isImageFilePath } from "../../utils/repositoryFilePreview";
 import { extractImportantUserInputForDisplay } from "../../utils/userMessageImportantInput";
 import { splitUserMessageAtRefs } from "../../utils/userMessageAtRefs";
+import { useChatImageUrl } from "./MarkdownImage";
 import { UserMessageCollapsibleBody } from "./UserMessageCollapsibleBody";
 
 interface Props {
@@ -56,6 +60,66 @@ function UserMessagePlainText({ text }: { text: string }) {
   );
 }
 
+function attachmentFileName(path: string): string {
+  return path.split(/[\\/]/).pop() || path;
+}
+
+/** 用户消息里的图片附件：缩略图直接点开灯箱预览，避免只显示「N 个附件」而无法查看图片。 */
+const UserMessageImageAttachment = memo(function UserMessageImageAttachment({ path }: { path: string }) {
+  const current = useChatImageUrl(path);
+  const filename = attachmentFileName(path);
+  if (!current.url) {
+    return (
+      <div
+        className="app-claude-user-message-image-attachment app-claude-user-message-image-attachment--pending"
+        title={current.error ? `无法预览 ${filename}` : `正在加载 ${filename}`}
+        aria-label={current.error ? `无法预览 ${filename}` : `正在加载 ${filename}`}
+      >
+        <PictureOutlined aria-hidden />
+      </div>
+    );
+  }
+  return (
+    <div className="app-claude-user-message-image-attachment" title={`点击预览 ${filename}`}>
+      <Image
+        src={current.url}
+        alt={filename}
+        width={20}
+        height={20}
+        style={{ objectFit: "cover", display: "block" }}
+        preview={{ mask: <span className="app-claude-user-message-image-attachment__mask">预览</span> }}
+      />
+    </div>
+  );
+});
+
+function UserMessageAttachments({ paths }: { paths: string[] }) {
+  const imagePaths = paths.filter(isImageFilePath);
+  const filePaths = paths.filter((path) => !isImageFilePath(path));
+  return (
+    <>
+      {imagePaths.length > 0 ? (
+        <Image.PreviewGroup>
+          <div
+            className="app-claude-user-message-image-attachments"
+            role="group"
+            aria-label={`${imagePaths.length} 张图片附件`}
+          >
+            {imagePaths.map((path) => (
+              <UserMessageImageAttachment key={path} path={path} />
+            ))}
+          </div>
+        </Image.PreviewGroup>
+      ) : null}
+      {filePaths.length > 0 ? (
+        <div className="app-claude-user-message-attachments" title={filePaths.join("\n")}>
+          {filePaths.length} 个附件
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 /** 用户消息列表展示：默认仅重要输入（Cursor 风格），可展开完整原文。 */
 export const UserMessageDisplayBody = memo(function UserMessageDisplayBody({ msg }: Props) {
   const sourceKey = useMemo(() => userMessageDisplayKey(msg), [msg]);
@@ -91,12 +155,7 @@ export const UserMessageDisplayBody = memo(function UserMessageDisplayBody({ msg
       {display.attachmentPaths.length > 0 || display.hasStrippedContext ? (
         <div className="app-claude-user-message-meta-row">
           {display.attachmentPaths.length > 0 ? (
-            <div
-              className="app-claude-user-message-attachments"
-              title={display.attachmentPaths.join("\n")}
-            >
-              {display.attachmentPaths.length} 个附件
-            </div>
+            <UserMessageAttachments paths={display.attachmentPaths} />
           ) : null}
           {display.hasStrippedContext ? (
             <button

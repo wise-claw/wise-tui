@@ -2085,7 +2085,6 @@ function ComposerInner({
           setHistoryIndex(-1);
           finalizeTranscriptBaselineAfterSend();
         }
-        message.success("瞬时消息已提交，将在下一个可处理节点生效");
         return;
       }
 

@@ -1026,6 +1026,12 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
   padding: 0 10px;
 }
 
+.app-repository-header-main {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
 .app-repository-header-title {
   min-width: 0;
   font-size: 11px;

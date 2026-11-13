@@ -1,5 +1,11 @@
 .workspace-session-switcher { display: inline-flex; margin-left: 8px; }
 .workspace-session-switcher-trigger { display: flex; align-items: center; gap: 7px; padding: 2px 3px; border: 0; border-radius: 5px; background: transparent; font: inherit; font-size: 11px; cursor: pointer; }
+.workspace-session-summary { display: inline-flex; flex-shrink: 0; align-items: center; gap: 10px; margin-left: 10px; vertical-align: baseline; }
+.workspace-session-summary__btn { display: inline-flex; align-items: center; padding: 1px 3px; border: 0; border-radius: 4px; background: transparent; font: inherit; font-size: 11px; font-weight: 500; line-height: 16px; white-space: nowrap; cursor: pointer; }
+.workspace-session-summary__btn:hover { background: var(--ant-color-fill-tertiary); }
+.workspace-session-summary__btn:focus-visible { outline: 1px solid var(--ant-color-primary); outline-offset: 1px; }
+.workspace-session-summary__btn--running { color: var(--ant-color-primary); }
+.workspace-session-summary__btn--completed { color: var(--ant-color-text-secondary); }
 .workspace-session-switcher-running { color: var(--ant-color-primary); }
 .workspace-session-switcher-completed { color: var(--ant-color-success); }
 .workspace-session-switcher-panel { width: min(260px, calc(100vw - 48px)); }

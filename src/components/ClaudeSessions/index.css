@@ -5143,6 +5143,46 @@
   color: var(--ant-color-text-tertiary);
 }
 
+.app-claude-user-message-image-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-claude-user-message-image-attachment {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--ant-color-fill-quaternary);
+  cursor: zoom-in;
+}
+
+.app-claude-user-message-image-attachment .ant-image {
+  display: block;
+}
+
+.app-claude-user-message-image-attachment--pending {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ant-color-text-tertiary);
+  cursor: default;
+}
+
+.app-claude-user-message-image-attachment--pending .anticon {
+  font-size: 11px;
+}
+
+.app-claude-user-message-image-attachment__mask {
+  font-size: 8px;
+  line-height: 1;
+}
+
 .app-claude-user-message-collapsible {
   min-width: 0;
   max-width: 100%;

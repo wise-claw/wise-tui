@@ -51,12 +51,37 @@ export function repositoryShortcutSessions(sessions: readonly ClaudeSession[], r
     .sort((a, b) => Number(Boolean(preferences[sidebarSessionPreferenceKey(repositoryPath, b)]?.pinned)) - Number(Boolean(preferences[sidebarSessionPreferenceKey(repositoryPath, a)]?.pinned)));
 }
 
-export function WorkspaceSessionSwitcher({ sessions, activeSessionId, onSelectSession, repositorySessions = sessions, repositoryPath = "" }: {
+export type SessionActivityGroup = "running" | "completed";
+
+/** 会话动态隐藏时，工作区标题旁的紧凑入口；点击直接恢复对应分组。 */
+export function WorkspaceSessionSummary({ sessions, onOpenGroup }: {
+  sessions: readonly ClaudeSession[];
+  onOpenGroup?: (group: SessionActivityGroup) => void;
+}) {
+  const live = useClaudeSessionsLiveSnapshot();
+  const allSessions = live.length ? live : sessions;
+  const { running, completed } = groupOpenedSessions(allSessions, useExecutedSessionIds());
+  return (
+    <span className="workspace-session-summary" onClick={event => event.stopPropagation()}>
+      {(["running", "completed"] as const).map(group => {
+        const count = group === "running" ? running.length : completed.length;
+        const label = group === "running" ? "运行中" : "已完成";
+        return <button key={group} type="button" className={`workspace-session-summary__btn workspace-session-summary__btn--${group}`} title={`${label} ${count} · 打开会话动态`} aria-label={`${label} ${count}，打开会话动态`} onClick={() => onOpenGroup?.(group)}>
+          {label} {count}
+        </button>;
+      })}
+    </span>
+  );
+}
+
+export function WorkspaceSessionSwitcher({ sessions, activeSessionId, onSelectSession, repositorySessions = sessions, repositoryPath = "", selectedGroup: selectedGroupProp, onSelectedGroupChange }: {
   sessions: readonly ClaudeSession[];
   repositorySessions?: readonly ClaudeSession[];
   repositoryPath?: string;
   activeSessionId: string | null;
   onSelectSession?: (id: string) => void;
+  selectedGroup?: SessionActivityGroup;
+  onSelectedGroupChange?: (group: SessionActivityGroup) => void;
 }) {
   useMinuteTick();
   const preferences = useSidebarSessionPreferences();
@@ -65,7 +90,9 @@ export function WorkspaceSessionSwitcher({ sessions, activeSessionId, onSelectSe
   const allSessions = live.length ? live : sessions;
   const { running, completed } = groupOpenedSessions(allSessions, useExecutedSessionIds());
   const [collapsed, setCollapsed] = useState(false);
-  const [selectedGroup, setSelectedGroup] = useState<"running" | "completed">("running");
+  const [internalGroup, setInternalGroup] = useState<SessionActivityGroup>("running");
+  const selectedGroup = selectedGroupProp ?? internalGroup;
+  const setSelectedGroup = (group: SessionActivityGroup) => { setInternalGroup(group); onSelectedGroupChange?.(group); };
   const [height, setHeight] = useState(() => {
     try {
       const saved = Number(localStorage.getItem("wise.leftPanel.sessionActivity.height"));

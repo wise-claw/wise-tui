@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { clearCompletedSessionRecords, getExecutedSessionIds, publishClaudeSessions } from "../../stores/claudeSessionsLiveStore";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ClaudeSession } from "../../types";
-import { groupOpenedSessions, repositoryShortcutSessions, nextRunningSession, sessionSwitchShortcut, sessionActivityMessage, WorkspaceSessionSwitcher } from "./WorkspaceSessionSwitcher";
+import { groupOpenedSessions, repositoryShortcutSessions, nextRunningSession, sessionSwitchShortcut, sessionActivityMessage, WorkspaceSessionSwitcher, WorkspaceSessionSummary } from "./WorkspaceSessionSwitcher";
 
 const session = (id: string, status: ClaudeSession['status'], extra: Partial<ClaudeSession> = {}): ClaudeSession => ({
   id, status, claudeSessionId: `claude-${id}`, repositoryName: 'wise', repositoryPath: '/wise', model: '', messages: [], createdAt: 0, pendingPrompt: '', ...extra,
@@ -78,5 +78,17 @@ describe('opened session switcher', () => {
     expect(html).toContain('已完成 0');
     expect(html).toContain('aria-label="调整会话动态高度"');
     expect(html).toContain('aria-expanded="true"');
+  });
+  test('keeps a compact clickable summary in the workspace header when activity is hidden', () => {
+    publishClaudeSessions([session('run', 'running')]);
+    const html = renderToStaticMarkup(<WorkspaceSessionSummary sessions={[session('run', 'running')]} />);
+    expect(html).toContain('workspace-session-summary');
+    expect(html).toContain('aria-label="运行中 1，打开会话动态"');
+    expect(html).toContain('aria-label="已完成 0，打开会话动态"');
+  });
+  test('opens on the requested group when controlled from the summary', () => {
+    publishClaudeSessions([session('run', 'running')]);
+    const html = renderToStaticMarkup(<WorkspaceSessionSwitcher sessions={[session('run', 'running')]} activeSessionId={null} selectedGroup="completed" />);
+    expect(html).toMatch(/aria-selected="true"[^>]*workspace-session-switcher-completed/);
   });
 });

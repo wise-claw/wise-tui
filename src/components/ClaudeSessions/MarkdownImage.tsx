@@ -1,6 +1,6 @@
 import { DownloadOutlined, PictureOutlined } from "@ant-design/icons";
 import { Image } from "antd";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { memo, useContext, useEffect, useState } from "react";
 import { base64ToArrayBuffer } from "../../utils/repositoryPreviewBinary";
 import { isImageFilePath, mimeTypeForImagePath } from "../../utils/repositoryFilePreview";
@@ -11,14 +11,24 @@ export function localImagePath(src: string | undefined): string | null {
   return localMediaPath(src, isImageFilePath);
 }
 
-/** 会话内生成的图片卡片：安全读取仓库/Wise 目录内的图片，支持放大预览与下载。 */
-export const MarkdownImageCard = memo(function MarkdownImageCard({ path, label }: { path: string; label?: string }) {
+interface ChatImageUrlState {
+  path: string;
+  url?: string;
+  error?: boolean;
+}
+
+/** 读取会话图片为可预览的 blob URL；同一条消息内多处展示时复用同一套权限与错误处理。 */
+export function useChatImageUrl(path: string): ChatImageUrlState {
   const repositoryPath = useContext(ChatAudioRepositoryContext);
-  const [state, setState] = useState<{ path: string; url?: string; error?: boolean }>({ path });
+  const [state, setState] = useState<ChatImageUrlState>({ path });
   useEffect(() => {
     let active = true;
     let blobUrl: string | undefined;
     setState({ path });
+    if (!isTauri()) {
+      setState({ path, error: true });
+      return;
+    }
     void invoke<string>("read_chat_image_base64", { projectPath: repositoryPath || null, imagePath: path })
       .then((base64) => {
         if (!active) return;
@@ -28,9 +38,14 @@ export const MarkdownImageCard = memo(function MarkdownImageCard({ path, label }
       .catch(() => { if (active) setState({ path, error: true }); });
     return () => { active = false; if (blobUrl) URL.revokeObjectURL(blobUrl); };
   }, [path, repositoryPath]);
+  return state.path === path ? state : { path };
+}
+
+/** 会话内生成的图片卡片：安全读取仓库/Wise 目录内的图片，支持放大预览与下载。 */
+export const MarkdownImageCard = memo(function MarkdownImageCard({ path, label }: { path: string; label?: string }) {
+  const current = useChatImageUrl(path);
   const filename = path.split(/[\\/]/).pop() || label || "图片";
   const caption = label?.trim() || filename;
-  const current = state.path === path ? state : { path };
   return (
     <figure className="app-markdown-image" aria-label={caption}>
       <div className="app-markdown-image__head">
