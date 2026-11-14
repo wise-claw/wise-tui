@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Button, Select, Spin } from "antd";
 import { ReloadOutlined, ExpandOutlined, CompressOutlined } from "@ant-design/icons";
-import { buildRepositoryCanvasDocument, repositoryCanvasKeydownFromMessage } from "../utils/repositoryCanvas";
+import { buildRepositoryCanvasDocument, isHtmlCanvasPath, repositoryCanvasKeydownFromMessage } from "../utils/repositoryCanvas";
 import { loadRepositoryCanvasAssets } from "../services/repositoryCanvasAssets";
 import "./RepositoryCanvasPreview.css";
 
 export function RepositoryCanvasPreview({ content, path, root, children, toolbarStart }: { content: string; path: string; root?: string; children?: ReactNode; toolbarStart?: ReactNode }) {
   const isDocument = children != null;
+  // 整页 HTML 的用户语境是「预览页面」，Markdown / SVG 仍是「画布」。
+  const surfaceLabel = !isDocument && isHtmlCanvasPath(path) ? "预览" : "画布";
   const sectionRef = useRef<HTMLElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [revision, setRevision] = useState(0);
@@ -75,20 +77,20 @@ export function RepositoryCanvasPreview({ content, path, root, children, toolbar
   };
   const document = useMemo(() => buildRepositoryCanvasDocument(prepared?.content ?? content), [prepared, content]);
   return (
-    <section ref={sectionRef} tabIndex={-1} onMouseDown={handleMouseDown} className={`app-canvas${expanded ? " app-canvas--expanded" : ""}`} aria-label={`${path} 画布`}>
+    <section ref={sectionRef} tabIndex={-1} onMouseDown={handleMouseDown} className={`app-canvas${expanded ? " app-canvas--expanded" : ""}`} aria-label={`${path} ${surfaceLabel}`}>
       <div className="app-canvas__toolbar">
         {toolbarStart}
         <div className="app-canvas__actions">
           <Select size="small" aria-label="画布缩放" value={zoom} onChange={setZoom}
             options={[50, 75, 100, 125, 150, 200].map((value) => ({ value, label: `${value}%` }))} />
-          <Button title="刷新画布" size="small" icon={<ReloadOutlined />} onClick={() => setRevision((value) => value + 1)}>刷新画布</Button>
+          <Button title={`刷新${surfaceLabel}`} size="small" icon={<ReloadOutlined />} onClick={() => setRevision((value) => value + 1)}>刷新{surfaceLabel}</Button>
           <Button title={expanded ? "收起画布（Esc）" : "展开画布"} size="small" icon={expanded ? <CompressOutlined /> : <ExpandOutlined />}
             onClick={() => setExpanded((value) => !value)}>{expanded ? "收起画布" : "展开画布"}</Button>
         </div>
       </div>
       <div className="app-canvas__viewport" aria-busy={loading}>
-        {isDocument ? <div key={revision} className="app-canvas__document" style={{ width: `${10000 / zoom}%`, zoom: zoom / 100 }}>{children}</div> : loading ? <div className="app-canvas__loading"><Spin size="small" /> 正在加载画布资源…</div> : (
-          <iframe key={revision} ref={iframeRef} title={`${path} Canvas`} sandbox="allow-scripts" referrerPolicy="no-referrer"
+        {isDocument ? <div key={revision} className="app-canvas__document" style={{ width: `${10000 / zoom}%`, zoom: zoom / 100 }}>{children}</div> : loading ? <div className="app-canvas__loading"><Spin size="small" /> 正在加载{surfaceLabel}资源…</div> : (
+          <iframe key={revision} ref={iframeRef} title={`${path} ${surfaceLabel}`} sandbox="allow-scripts" referrerPolicy="no-referrer"
             srcDoc={document}
             style={{ width: `${10000 / zoom}%`, height: `${10000 / zoom}%`, zoom: zoom / 100 }} />
         )}

@@ -40,7 +40,7 @@ import { MarkdownBody } from "./ClaudeSessions/MarkdownElements";
 import { isCanvasDocumentPath } from "../utils/canvasArtifacts";
 import { DocumentCanvasPreview } from "./DocumentCanvasPreview";
 import { MARKDOWN_HTML_REHYPE_PLUGINS } from "../utils/rehypeMarkdownHtml";
-import { isRepositoryCanvasPath } from "../utils/repositoryCanvas";
+import { HTML_CANVAS_PREVIEW_MAX_CHARS, isHtmlCanvasPath, isRepositoryCanvasPath } from "../utils/repositoryCanvas";
 import { RepositoryCanvasPreview } from "./RepositoryCanvasPreview";
 import { createRepositoryMarkdownLinkComponent } from "./RepositoryMarkdownLink";
 
@@ -203,8 +203,11 @@ function RepositoryFileEditorTabSurface({
     [tab.relativePath],
   );
   const isCanvasFile = isRepositoryCanvasPath(tab.relativePath);
+  // HTML 是渲染整页，按钮文案用「预览」；Markdown / SVG 仍叫「画布」。
+  const isHtmlCanvasFile = isHtmlCanvasPath(tab.relativePath);
   const [canvasRequested, setCanvasRequested] = useState(true);
-  const canvasBlocked = contentLength >= MONACO_LARGE_FILE_CHAR_THRESHOLD;
+  const canvasBlocked =
+    contentLength >= (isHtmlCanvasFile ? HTML_CANVAS_PREVIEW_MAX_CHARS : MONACO_LARGE_FILE_CHAR_THRESHOLD);
   const canvasPreview = isCanvasFile && canvasRequested && !canvasBlocked;
   // 大文件全量 Markdown + rehypeRaw 会卡死主线程，禁止预览。
   const mdPreviewBlocked = isMdFile && contentLength >= MONACO_LARGE_FILE_CHAR_THRESHOLD;
@@ -563,8 +566,9 @@ function RepositoryFileEditorTabSurface({
   const canvasModeToggle = (
     <div className="app-file-editor-md-toggle">
       <Button size="small" type={canvasPreview ? "primary" : "default"} icon={<EyeOutlined />}
-        disabled={canvasBlocked} title={canvasBlocked ? "文件较大，请查看源码" : undefined}
-        onClick={() => setCanvasRequested(true)}>画布</Button>
+        disabled={canvasBlocked}
+        title={canvasBlocked ? "文件过大，请查看源码" : isHtmlCanvasFile ? "预览渲染后的页面（沙箱内运行，隔离于应用）" : undefined}
+        onClick={() => setCanvasRequested(true)}>{isHtmlCanvasFile ? "预览" : "画布"}</Button>
       <Button title="源码" size="small" type={canvasPreview ? "default" : "primary"} icon={<EditOutlined />}
         onClick={() => setCanvasRequested(false)}>源码</Button>
     </div>

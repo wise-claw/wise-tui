@@ -1226,6 +1226,43 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
   overflow: hidden;
 }
 
+/* 全屏展示：脱离中栏 flex，fixed 铺满整窗（盖住左栏/顶栏），Esc 或右上按钮退出。
+ * z-index 取 900：高于应用内布局层（左栏 1、分隔条、待办浮层 ≤ 10），
+ * 仍低于 antd 弹层（弹窗/下拉/气泡 1000+），全屏里打开的下拉与弹窗不会被压在下面。 */
+.app-file-editor-panel--fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  box-sizing: border-box;
+  min-height: 0;
+  border-bottom: 0;
+  border-radius: 0;
+}
+
+/* 全屏后标签栏就是整窗最顶行，而 macOS 叠加标题栏的红绿灯浮在内容之上，
+ * 会把第一个标签的文件名盖住。这里沿用左栏顶栏 / 文件树轨道 / cockpit 头部的同一套
+ * 安全区写法，只给标签条加左侧留白（不垫高整行，与 VS Code 的标题栏标签条一致）。
+ * 常态不生效：此时标签栏在中栏内，红绿灯压的是左栏顶栏。 */
+@media (display-mode: window-controls-overlay) {
+  .app-file-editor-panel--fullscreen .app-file-editor-tabs-scroll {
+    padding-left: max(14px, calc(env(titlebar-area-x, 0px) + env(titlebar-area-width, 0px) + 12px));
+  }
+}
+
+html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-tabs-scroll {
+  padding-left: max(84px, calc(env(titlebar-area-x, 0px) + env(titlebar-area-width, 0px) + 8px));
+}
+
+/* 兜底：`contain: paint` / `contain: layout`（会话区性能护栏）会把祖先变成 fixed 的包含块，
+ * 使「全屏」只铺满中栏而盖不住整个窗口。主路径已由面板 portal 到 .ant-app 解决；
+ * 这里覆盖 portal 目标缺失（非标准挂载）时的原地渲染路径。 */
+.app-main-layout:has(.app-file-editor-panel--fullscreen) .app-claude-chat-body,
+.app-main-layout:has(.app-file-editor-panel--fullscreen) .app-claude-chat-main,
+.app-main-layout:has(.app-file-editor-panel--fullscreen) .app-claude-chat-workbench,
+.app-main-layout:has(.app-file-editor-panel--fullscreen) .app-claude-chat-center-pane {
+  contain: none;
+}
+
 .app-file-editor-header {
   display: flex;
   flex-direction: column;

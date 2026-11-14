@@ -101,6 +101,12 @@ describe("UserMessageDisplayBody 附件展示", () => {
     expect(host.querySelector(".app-claude-user-message-attachments")).toBeNull();
   });
 
+  test("多图附件逐张渲染缩略图，不额外插入文字说明", () => {
+    const host = renderMessage("[附图 /tmp/a.png]\n[附图 /tmp/b.png]");
+    expect(host.querySelectorAll(".app-claude-user-message-image-attachment").length).toBe(2);
+    expect(host.querySelector(".app-claude-user-message-image-attachments")?.textContent).toBe("");
+  });
+
   test("Composer 附图：@路径 格式同样渲染缩略图", () => {
     const host = renderMessage("看一下\n\n附图：@/tmp/demo.png");
     expect(host.querySelector(".app-claude-user-message-plain")?.textContent).toBe("看一下");

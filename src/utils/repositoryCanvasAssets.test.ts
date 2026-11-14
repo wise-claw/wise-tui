@@ -35,6 +35,19 @@ describe("Canvas local assets", () => {
     expect(reads.sort()).toEqual(["fonts/a.woff2", "img/a.png", "pages/app.js"]);
     expect(result.warnings).toEqual([]);
   });
+  test("keeps whole-page structure so a generated report keeps its head and body class", async () => {
+    const result = await inlineCanvasAssets(
+      '<!doctype html><html lang="zh"><head><link rel="stylesheet" href="report.css"></head><body class="report theme-print"><h1>标题</h1><img src="cover.png"></body></html>',
+      "reports/report.html",
+      { text: async () => ".report{background:#f6f4ee}", base64: async () => "YWJj" },
+    );
+    expect(result.content).toContain("<html");
+    expect(result.content).toContain('lang="zh"');
+    expect(result.content).toContain('class="report theme-print"');
+    expect(result.content).toContain("background:#f6f4ee");
+    expect(result.content).toContain("data:image/png;base64,YWJj");
+    expect(result.warnings).toEqual([]);
+  });
   test("reports missing resources, unsupported imports and limits without discarding the page", async () => {
     const result = await inlineCanvasAssets('<h1>仍然可看</h1><img src="missing.png"><script type="module" src="app.js"></script><style>@import "other.css";</style>', "demo.html", {
       text: async () => "",

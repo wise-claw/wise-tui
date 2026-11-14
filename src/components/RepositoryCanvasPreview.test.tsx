@@ -25,6 +25,9 @@ test("Canvas isolates scripts, fits viewport, refreshes and reflects updated con
   let renderer: ReturnType<typeof create>;
   act(() => { renderer = create(<RepositoryCanvasPreview path="demo.html" content="<button>First</button>" />); });
   const root = renderer!.root;
+  // 整页 HTML 用「预览」文案，而不是 Markdown/SVG 的「画布」
+  expect(root.findByType("section").props["aria-label"]).toBe("demo.html 预览");
+  expect([root.findAllByType(Button)[0].props.children].flat().join("")).toBe("刷新预览");
   const initialFrame = root.findByType("iframe");
   expect(initialFrame.props.sandbox).toBe("allow-scripts");
   expect(initialFrame.props.referrerPolicy).toBe("no-referrer");
@@ -60,6 +63,7 @@ test("Canvas holds focus for panel shortcuts and replays forwarded iframe keys",
   // 挂载即聚焦容器，⌘W 的 panel.contains(activeElement) 才能命中
   expect(focusCalls).toBe(1);
   expect(root.findByType("section").props.tabIndex).toBe(-1);
+  expect(root.findByType("section").props["aria-label"]).toBe("demo.svg 画布");
 
   const section = root.findByType("section");
   act(() => section.props.onMouseDown({ target: document.body }));

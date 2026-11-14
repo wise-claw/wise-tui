@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { AimOutlined, CloseOutlined } from "@ant-design/icons";
+import { createPortal } from "react-dom";
+import { AimOutlined, CloseOutlined, CompressOutlined, ExpandOutlined } from "@ant-design/icons";
 import { Button, Dropdown, Spin, type MenuProps } from "antd";
 import { MemoRepositoryFileEditorTabSurface } from "./RepositoryFileEditorTabSurface";
 import { HoverHint } from "./shared/HoverHint";
@@ -25,6 +26,22 @@ function fileEditorRevealShortcutLabel(): string {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform)
     ? "⌥L"
     : "Alt+L";
+}
+
+/**
+ * 全屏叠层下 Esc 的归属判定：Monaco 的补全/查找面板、antd 弹窗/下拉打开时，
+ * 它们自己的 Esc 语义优先，不抢去退全屏（否则关个补全就把全屏弹掉）。
+ */
+function isEscapeOwnedByNestedLayer(target: EventTarget | null): boolean {
+  if (typeof document === "undefined") return false;
+  if (document.querySelector(".monaco-editor .suggest-widget.visible, .monaco-editor .find-widget.visible")) {
+    return true;
+  }
+  if (document.querySelector(".ant-modal-wrap")) return true;
+  return (
+    target instanceof Element &&
+    Boolean(target.closest(".ant-dropdown, .ant-popover, .ant-select-dropdown"))
+  );
 }
 
 interface Props {
@@ -74,6 +91,47 @@ export function RepositoryFileEditorPanel({
 }: Props) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const activeTab = tabs.find((tab) => tab.relativePath === activePath) ?? null;
+  /**
+   * 全屏展示：面板 fixed 铺满整窗（盖住左栏/顶栏），Esc 或按钮退出。
+   * 仅靠 fixed 还不够——会话区祖先带 `contain: paint / layout`（性能护栏），
+   * 会把 fixed 的包含块压成中栏那一块，所以真全屏时把面板 portal 到 `.ant-app`
+   * （与应用同层，逃出 contain；同时继承 antd cssVar 的 --ant-* 令牌）。
+   * 找不到 `.ant-app` 时退回原地渲染，由 CSS 里的 contain 解除规则兜底。
+   */
+  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreenHost, setFullscreenHost] = useState<HTMLElement | null>(null);
+
+  const enterFullscreen = useCallback(() => {
+    const host = panelRef.current?.closest<HTMLElement>(".ant-app") ?? null;
+    setFullscreenHost(host);
+    setFullscreen(true);
+  }, []);
+
+  const exitFullscreen = useCallback(() => {
+    setFullscreen(false);
+    setFullscreenHost(null);
+  }, []);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (isEscapeOwnedByNestedLayer(event.target)) return;
+      // 画布自身的「展开」是更内层叠层：Esc 先收画布，第二次才退全屏。
+      // （两者都挂在 window 捕获阶段，stopPropagation 拦不住同节点监听器，这里显式让位。）
+      if (panelRef.current?.querySelector(".app-canvas--expanded")) return;
+      // 阻止冒泡：全局 Esc 还会触发会话取消等语义，退全屏时不能连带。
+      event.preventDefault();
+      event.stopPropagation();
+      exitFullscreen();
+    };
+    window.addEventListener("keydown", handleEscape, true);
+    return () => window.removeEventListener("keydown", handleEscape, true);
+  }, [fullscreen, exitFullscreen]);
+
+  useEffect(() => {
+    if (tabs.length === 0) exitFullscreen();
+  }, [tabs.length, exitFullscreen]);
 
   const keepAliveLimit = useMemo(() => {
     let maxLen = 0;
@@ -266,8 +324,11 @@ export function RepositoryFileEditorPanel({
     [onActivePathChange, scheduleRevealTab],
   );
 
-  return (
-    <div ref={panelRef} className="app-file-editor-panel">
+  const panel = (
+    <div
+      ref={panelRef}
+      className={`app-file-editor-panel${fullscreen ? " app-file-editor-panel--fullscreen" : ""}`}
+    >
       <div className="app-file-editor-header">
         <div className="app-file-editor-tab-bar">
           <div className="app-file-editor-tabs-scroll" role="tablist" aria-label="已打开文件">
@@ -341,6 +402,16 @@ export function RepositoryFileEditorPanel({
             <Button title="关闭全部文件标签" type="text" size="small" onClick={onClosePanel}>
               全部关闭
             </Button>
+            <HoverHint title={fullscreen ? "退出全屏（Esc）" : "全屏铺满整窗（Esc 退出）"}>
+              <Button
+                type="text"
+                size="small"
+                icon={fullscreen ? <CompressOutlined /> : <ExpandOutlined />}
+                aria-label={fullscreen ? "退出全屏" : "全屏"}
+                aria-pressed={fullscreen}
+                onClick={fullscreen ? exitFullscreen : enterFullscreen}
+              />
+            </HoverHint>
           </div>
         </div>
       </div>
@@ -374,4 +445,7 @@ export function RepositoryFileEditorPanel({
       </div>
     </div>
   );
+
+  // 真全屏时挂到 .ant-app：逃出会话区的 contain 包含块，才铺得满整个窗口。
+  return fullscreen && fullscreenHost ? createPortal(panel, fullscreenHost) : panel;
 }

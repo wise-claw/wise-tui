@@ -88,7 +88,12 @@ const UserMessageImageAttachment = memo(function UserMessageImageAttachment({ pa
     );
   }
   return (
-    <div className="app-claude-user-message-image-attachment" title={`点击预览 ${filename}`}>
+    <div
+      className="app-claude-user-message-image-attachment"
+      title={`点击预览 ${filename}`}
+      role="button"
+      aria-label={`预览图片 ${filename}`}
+    >
       <Image
         src={current.url}
         alt={filename}

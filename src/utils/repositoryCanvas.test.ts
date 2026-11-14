@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import {
   buildRepositoryCanvasDocument,
+  isFullHtmlDocument,
+  isHtmlCanvasPath,
   isRepositoryCanvasPath,
   REPOSITORY_CANVAS_KEYDOWN_MESSAGE,
   repositoryCanvasKeydownFromMessage,
@@ -9,12 +11,22 @@ import {
 
 describe("repository Canvas documents", () => {
   test("recognizes browser artifacts without treating source modules as runnable pages", () => {
-    for (const path of ["diagram.SVG", "产品方案.md", "design.MARKDOWN"]) {
+    for (const path of ["diagram.SVG", "产品方案.md", "design.MARKDOWN", "output/demo.html", "demo.HTM"]) {
       expect(isRepositoryCanvasPath(path)).toBe(true);
     }
-    for (const path of ["output/demo.html", "demo.HTM", "app.tsx", "demo.html.ts", "image.png"]) {
+    for (const path of ["app.tsx", "demo.html.ts", "image.png"]) {
       expect(isRepositoryCanvasPath(path)).toBe(false);
     }
+  });
+
+  test("tells whole pages apart from Markdown documents", () => {
+    expect(isHtmlCanvasPath("report.html")).toBe(true);
+    expect(isHtmlCanvasPath("report.htm")).toBe(true);
+    expect(isHtmlCanvasPath("report.md")).toBe(false);
+    expect(isFullHtmlDocument("<!doctype html><html></html>")).toBe(true);
+    expect(isFullHtmlDocument("<html lang='zh'><body>x</body></html>")).toBe(true);
+    expect(isFullHtmlDocument("<header>片段</header>")).toBe(false);
+    expect(isFullHtmlDocument("<div>片段</div>")).toBe(false);
   });
 
   test("keeps full documents and scripts behind the first CSP and fixed base", () => {
@@ -30,6 +42,37 @@ describe("repository Canvas documents", () => {
     expect(policy).toContain("form-action 'none'");
     expect(policy).not.toContain("unsafe-eval");
     win.happyDOM.abort();
+  });
+
+  test("renders a generated HTML report with its own head and body attributes", () => {
+    const win = new Window({ settings: { enableJavaScriptEvaluation: false } });
+    const source = [
+      "<!doctype html>",
+      '<html lang="zh-CN">',
+      "<head><title>AI 创业项目</title><style>.hero{background:#f5f5f0}</style></head>",
+      '<body class="report theme-dark">',
+      '<section class="hero"><h1>十个跑通的 AI 创业项目</h1></section>',
+      "</body>",
+      "</html>",
+    ].join("");
+    win.document.write(buildRepositoryCanvasDocument(source));
+    expect(win.document.title).toBe("AI 创业项目");
+    expect(win.document.documentElement.getAttribute("lang")).toBe("zh-CN");
+    expect(win.document.body.className).toBe("report theme-dark");
+    expect(win.document.querySelector(".hero h1")?.textContent).toBe("十个跑通的 AI 创业项目");
+    expect(win.document.querySelector("style")?.textContent).toContain(".hero{background:#f5f5f0}");
+    // 沙箱壳只加一次，不能把整页再套进一层 body。
+    expect(win.document.querySelectorAll("body")).toHaveLength(1);
+    expect(win.document.querySelector("head base")?.getAttribute("href")).toBe("https://canvas.invalid/");
+    win.happyDOM.abort();
+  });
+
+  test("wraps fragments and headless html into the sandbox shell", () => {
+    const fragment = buildRepositoryCanvasDocument("<div>片段</div>");
+    expect(fragment).toContain("<body><div>片段</div>");
+    const headless = buildRepositoryCanvasDocument("<!doctype html><div>无 html 壳</div>");
+    expect(headless.startsWith("<!doctype html><head>")).toBe(true);
+    expect(headless).toContain("<div>无 html 壳</div>");
   });
 
   test("appends a syntactically valid shortcut forwarder after artifact content", () => {

@@ -5215,20 +5215,28 @@
 .app-claude-user-message-image-attachments {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   min-width: 0;
   max-width: 100%;
 }
 
+/* 用户附图缩略图：保持 20px 紧凑尺寸，靠一圈可见的实色边框把图片从消息背景里勾出来。 */
 .app-claude-user-message-image-attachment {
   flex: none;
   width: 20px;
   height: 20px;
-  border: 1px solid var(--ant-color-border-secondary);
+  /* 比 antd 的 border-secondary 明显一档：白底截图缩到 20px 也能看清边界。 */
+  border: 1px solid color-mix(in srgb, var(--ant-color-text) 26%, transparent);
   border-radius: 4px;
   overflow: hidden;
   background: var(--ant-color-fill-quaternary);
   cursor: zoom-in;
+  transition: border-color 0.15s ease;
+}
+
+.app-claude-user-message-image-attachment:hover {
+  border-color: var(--ant-color-primary);
 }
 
 .app-claude-user-message-image-attachment .ant-image {
