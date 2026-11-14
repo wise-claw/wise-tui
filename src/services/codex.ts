@@ -59,6 +59,8 @@ export async function executeCodexRpcCode(
   /** 智能体运行上下文，通过原生 developer instructions 传递。 */
   systemContext?: string,
   collabIsolation?: { scopeId: string; mcpConfigPath?: string; allowedTools?: string; readOnly?: boolean },
+  /** 持久目标：设置后由 app-server 自动开启 turn，prompt 仅用于转录展示。 */
+  goal?: { objective: string; tokenBudget?: number | null },
 ): Promise<void> {
   const normalizedResumeId = codexResumeSessionId?.trim() || null;
   const trimmedEffort = effort?.trim();
@@ -76,6 +78,12 @@ export async function executeCodexRpcCode(
       readOnly: readOnly === true,
       ...(systemContext ? { systemContext } : {}),
       ...(collabIsolation ? { collabIsolation } : {}),
+      ...(goal?.objective.trim()
+        ? {
+            goalObjective: goal.objective.trim(),
+            ...(goal.tokenBudget != null ? { goalTokenBudget: goal.tokenBudget } : {}),
+          }
+        : {}),
     },
   });
 }

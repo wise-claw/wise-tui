@@ -48,7 +48,27 @@ export type ComposerLocalSlashKind =
   | "status"
   | "models"
   | "ultracode"
+  | "goal"
   | "redirect";
+
+export type ComposerGoalSlashAction =
+  | "set"
+  | "status"
+  | "pause"
+  | "resume"
+  | "complete"
+  | "clear"
+  | "budget";
+
+export interface ComposerGoalSlashCommand {
+  action: ComposerGoalSlashAction;
+  /** action === "set" 时的目标文本 */
+  objective?: string;
+  /** action === "budget" 时的 token 预算；null = 不限；undefined = 仅查询 */
+  tokenBudget?: number | null;
+  /** 参数非法时的本地提示（不发给引擎） */
+  usageError?: string;
+}
 
 export interface ComposerLocalSlashCommand {
   kind: ComposerLocalSlashKind;
@@ -66,6 +86,8 @@ export interface ComposerLocalSlashCommand {
    * - 其它字符串 → 启用 ultracode 并作为 prompt 投递（`/ultracode <text>`）
    */
   ultracodePrompt?: string | null;
+  /** kind === "goal" 时的 Codex 持久目标操作 */
+  goal?: ComposerGoalSlashCommand;
 }
 
 const PLUGIN_SLASH_RE = /^\/plugin(?:\s+(.+))?$/i;
@@ -255,6 +277,69 @@ const CLAUDE_ONLY_LOCAL_HEADS = new Set([
 /** Codex agent 原生支持、在 app-server 会话可直发的命令（不再按 Claude 专用拦截）。 */
 const CODEX_NATIVE_HEAD_OVERRIDES = new Set(["hooks", "compact"]);
 
+const GOAL_PAUSE_VERBS = new Set(["pause", "暂停"]);
+const GOAL_RESUME_VERBS = new Set(["resume", "continue", "继续", "恢复"]);
+const GOAL_CLEAR_VERBS = new Set(["clear", "off", "stop", "remove", "delete", "清除", "删除"]);
+const GOAL_COMPLETE_VERBS = new Set(["complete", "done", "finish", "完成"]);
+const GOAL_STATUS_VERBS = new Set(["status", "show", "info", "状态", "查看"]);
+const GOAL_BUDGET_VERBS = new Set(["budget", "tokens", "预算"]);
+const GOAL_BUDGET_UNLIMITED = new Set(["off", "none", "unlimited", "clear", "0", "不限", "无"]);
+
+export const COMPOSER_GOAL_SUBCOMMAND_HELP = [
+  "Codex 持久目标（跨轮次保留，由 app-server 落盘）：",
+  "• /goal <目标文本> — 设置或更新目标，助手会持续推进直到完成",
+  "• /goal、/goal status — 查看目标、状态与 token/时间用量",
+  "• /goal pause、/goal resume — 暂停 / 继续目标",
+  "• /goal complete — 标记目标已完成",
+  "• /goal budget <数量|50k|off> — 设置 token 预算（off / 0 = 不限）",
+  "• /goal clear — 清除目标",
+].join("\n");
+
+/** 解析 `/goal`（仅 Codex 引擎本地处理；其余引擎给出中立指引）。 */
+export function parseComposerGoalSlashCommand(text: string): ComposerGoalSlashCommand | null {
+  const trimmed = text.trim();
+  if (!/^\/goal\b/i.test(trimmed)) return null;
+  const after = trimmed.replace(/^\/goal\s*/i, "").trim();
+  if (!after) return { action: "status" };
+
+  const parts = after.split(/\s+/);
+  const verb = (parts[0] ?? "").toLowerCase();
+  const rest = parts.slice(1).join(" ").trim();
+
+  if (GOAL_BUDGET_VERBS.has(verb)) {
+    if (!rest) return { action: "budget" };
+    const lowered = rest.toLowerCase();
+    if (GOAL_BUDGET_UNLIMITED.has(lowered)) return { action: "budget", tokenBudget: null };
+    const match = lowered.match(/^(\d+(?:\.\d+)?)([km])?$/);
+    const scale = match?.[2] === "k" ? 1_000 : match?.[2] === "m" ? 1_000_000 : 1;
+    const value = match ? Math.round(Number(match[1]) * scale) : Number.NaN;
+    if (!Number.isFinite(value) || value <= 0) {
+      return {
+        action: "budget",
+        usageError:
+          `无法识别的 token 预算「${rest}」。\n` +
+          "示例：/goal budget 50000、/goal budget 50k、/goal budget off（不限）。",
+      };
+    }
+    return { action: "budget", tokenBudget: value };
+  }
+  // 管理动词仅在「整条参数就是该动词」时生效：
+  // 否则 `/goal 完成 登录页` 这类中文目标会被误判为标记完成。
+  if (!rest) {
+    if (GOAL_PAUSE_VERBS.has(verb)) return { action: "pause" };
+    if (GOAL_RESUME_VERBS.has(verb)) return { action: "resume" };
+    if (GOAL_CLEAR_VERBS.has(verb)) return { action: "clear" };
+    if (GOAL_COMPLETE_VERBS.has(verb)) return { action: "complete" };
+    if (GOAL_STATUS_VERBS.has(verb)) return { action: "status" };
+  }
+  // `/goal set <文本>` 与 `/goal <文本>` 等价。
+  const objective = verb === "set" ? rest : after;
+  if (!objective) {
+    return { action: "set", usageError: "目标内容为空。用法：/goal <目标文本>。" };
+  }
+  return { action: "set", objective };
+}
+
 /**
  * 解析 Wise 本地处理的斜杠命令（嵌入式会话中原生 TUI 不可用者）。
  * 非 Claude 引擎：只拦截跨引擎可用的本地命令，Claude 专用 redirect / 插件命令不再误伤。
@@ -381,6 +466,25 @@ export function parseComposerLocalSlashCommand(
     return { kind: "ultracode", raw: trimmed, ultracodePrompt: after };
   }
 
+  // `/goal` 由 Wise 直接调用 Codex app-server 的 thread/goal/*，不经过模型回合。
+  if (head === "goal") {
+    if (catalogGroup !== "codex") {
+      const engineLabel = isClaudeEngine
+        ? "Claude Code"
+        : catalogGroup === "cursor"
+          ? "Cursor"
+          : "OpenCode";
+      return redirectCommand(
+        trimmed,
+        `「/goal」是 Codex 引擎的跨轮次持久目标命令，当前引擎为 ${engineLabel}。\n` +
+          "请切换到 Codex 引擎后使用，或直接用自然语言描述目标让助手持续推进。",
+      );
+    }
+    const goal = parseComposerGoalSlashCommand(trimmed);
+    if (goal) return { kind: "goal", raw: trimmed, goal };
+    return null;
+  }
+
   if (isClaudeEngine) {
     for (const entry of TUI_SLASH_REDIRECTS) {
       if (entry.test(trimmed)) {
@@ -472,6 +576,11 @@ export const COMPOSER_LOCAL_SLASH_HELP = [
   "• /ultracode — 切换当前会话的 ultracode 模式（per-session override 优先于全局）",
   "  /ultracode off         关闭本会话的 ultracode",
   "  /ultracode <文本>     启用 ultracode 并把文本作为 prompt 发送",
+  "• /goal <目标文本> — Codex 跨轮次持久目标（仅 Codex 引擎）",
+  "  /goal status          查看目标状态与 token/时间用量",
+  "  /goal pause|resume    暂停 / 继续目标",
+  "  /goal budget 50k|off  设置 token 预算（off = 不限）",
+  "  /goal complete|clear  标记完成 / 清除目标",
   "• /config、/settings — Wise 配置入口说明",
   "• /help — 显示本帮助",
   "",

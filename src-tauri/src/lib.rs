@@ -102,6 +102,7 @@ mod lib_impl;
 mod main_window;
 mod mcp;
 mod remote_channels;
+mod searxng;
 mod project_relative_files;
 mod project_workspace_paths;
 mod repository_files;

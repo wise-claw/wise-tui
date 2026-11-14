@@ -475,15 +475,25 @@
   color: #ffffff !important;
 }
 
+/* Ant Design 6：content-holder 已更名为 body-holder，新旧选择器都保留以兼容。 */
+.app-claude-plugin-hub-tabs .ant-tabs-body-holder,
 .app-claude-plugin-hub-tabs .ant-tabs-content-holder {
-  flex: 1;
+  flex: 1 1 0%;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
 }
 
+.app-claude-plugin-hub-tabs .ant-tabs-body {
+  width: 100%;
+  min-height: 0;
+}
+
+.app-claude-plugin-hub-tabs .ant-tabs-content,
 .app-claude-plugin-hub-tabs .ant-tabs-tabpane {
   padding: 0;
+  height: auto;
 }
 
 /* 配置中心：页头/筛选固定，网格单独滚动 */

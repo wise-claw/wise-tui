@@ -78,6 +78,25 @@
   background: color-mix(in srgb, var(--ant-color-warning-bg) 80%, transparent);
 }
 
+/* Codex 持久目标：底栏用轻量状态色区分推进 / 暂停 / 完成。 */
+.app-codex-permission-mode-pill[data-codex-goal-status="active"]:not(.app-codex-permission-mode-pill--icon-only) {
+  color: var(--ant-color-primary-text);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 38%, transparent);
+  background: var(--ant-color-primary-bg);
+}
+
+.app-codex-permission-mode-pill[data-codex-goal-status="paused"]:not(.app-codex-permission-mode-pill--icon-only) {
+  color: var(--ant-color-warning-text);
+  border-color: color-mix(in srgb, var(--ant-color-warning) 40%, transparent);
+  background: var(--ant-color-warning-bg);
+}
+
+.app-codex-permission-mode-pill[data-codex-goal-status="complete"]:not(.app-codex-permission-mode-pill--icon-only) {
+  color: var(--ant-color-success-text);
+  border-color: color-mix(in srgb, var(--ant-color-success) 38%, transparent);
+  background: var(--ant-color-success-bg);
+}
+
 .app-codex-permission-mode-popover .ant-popover-inner {
   padding: 0;
 }

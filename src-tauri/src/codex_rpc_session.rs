@@ -25,10 +25,11 @@ use crate::codex_rpc_types::{
     McpOAuthLoginParams, McpOAuthLoginResponse, McpServerStatusInfo, McpServerStatusListResponse,
     McpToolCallParams, McpToolCallResponse, ReviewStartParams, ReviewStartResponse,
     ServerNotification, ServerRequest, SkillInfo, SkillsListParams, ThreadArchiveParams,
-    ThreadDeleteParams, ThreadForkParams, ThreadListParams, ThreadListResponse, ThreadReadParams,
+    ThreadDeleteParams, ThreadForkParams, ThreadGoal, ThreadGoalClearParams, ThreadGoalGetParams,
+    ThreadGoalSetParams, ThreadListParams, ThreadListResponse, ThreadReadParams,
     ThreadResumeParams, ThreadStartParams, ThreadStartResponse, ThreadSummary,
     ThreadUnarchiveParams, TurnInterruptParams, TurnInputItem, TurnStartParams, TurnStartResponse,
-    TurnSteerParams,
+    TurnSteerParams, parse_thread_goal,
 };
 
 /// A fully-initialized Codex App-Server session.
@@ -518,6 +519,12 @@ impl CodexRpcSession {
         self.notification_rx = events.notifications;
         self.server_request_rx = events.requests;
         self.current_turn_id = None;
+    }
+
+    /// 丢弃空闲控制请求留下的目标/线程通知，避免下一次回合重放旧状态。
+    /// 只清 notification 队列；server request（审批等）必须保留给宿主处理。
+    pub(crate) fn drain_queued_notifications(&mut self) {
+        while self.notification_rx.try_recv().is_ok() {}
     }
 
     pub(crate) fn is_connected(&self) -> bool {
@@ -1232,6 +1239,137 @@ impl CodexRpcSession {
     }
 
     // -----------------------------------------------------------------------
+    // Thread goal methods (`thread/goal/*`)
+    // -----------------------------------------------------------------------
+
+    /// 设置或更新线程持久目标。缺省参数保持服务端原值（只改 status 即暂停/继续）。
+    /// `token_budget`：None 不改；Some(None) 取消预算；Some(Some(n)) 设为 n。
+    pub async fn set_thread_goal(
+        &mut self,
+        thread_id: &str,
+        objective: Option<&str>,
+        status: Option<&str>,
+        token_budget: Option<Option<u64>>,
+    ) -> Result<ThreadGoal> {
+        let params = ThreadGoalSetParams {
+            thread_id: thread_id.to_string(),
+            origin: Some("user".to_string()),
+            objective: objective.map(str::to_string),
+            status: status.map(str::to_string),
+            token_budget,
+        };
+        let params_value =
+            serde_json::to_value(&params).context("Failed to serialize thread/goal/set params")?;
+        let response = self
+            .transport
+            .send_request("thread/goal/set", Some(params_value))
+            .await
+            .context("thread/goal/set request failed")?;
+        match &response {
+            crate::codex_rpc_transport::JsonRpcMessage::Response { result, .. } => result
+                .get("goal")
+                .and_then(parse_thread_goal)
+                .ok_or_else(|| {
+                    anyhow!(
+                        "Failed to parse thread/goal/set response: {}",
+                        truncate_json_for_error(result)
+                    )
+                }),
+            crate::codex_rpc_transport::JsonRpcMessage::Error { error, .. } => Err(anyhow!(
+                "thread/goal/set failed: [{}] {}",
+                error.code,
+                error.message
+            )),
+            _ => Err(anyhow!("Unexpected response type for thread/goal/set")),
+        }
+    }
+
+    /// 目标模式：设置持久目标后由 app-server 自动开启 turn。
+    /// 返回空 turn id —— 真实 id 由 `turn/started` 通知回填（见 execute_codex_rpc 事件循环）。
+    pub async fn start_goal_turn(
+        &mut self,
+        objective: &str,
+        token_budget: Option<u64>,
+    ) -> Result<String> {
+        let thread_id = self
+            .current_thread_id
+            .clone()
+            .ok_or_else(|| anyhow!("No active thread for thread/goal/set"))?;
+        // 同时把目标置为 active：app-server 只在目标由暂停/完成重新激活，
+        // 或首次设置目标时自动开启回合；仅更新 objective 可能不会触发执行。
+        self.set_thread_goal(
+            &thread_id,
+            Some(objective),
+            Some("active"),
+            token_budget.map(Some),
+        )
+        .await?;
+        self.current_turn_id = None;
+        Ok(String::new())
+    }
+
+    /// 服务端主动开启的 turn（目标模式）回填 id，供 turn/interrupt 使用。
+    pub fn note_server_turn(&mut self, turn_id: String) {
+        self.current_turn_id = Some(turn_id);
+    }
+
+    /// 目标回合结束后清空 turn id；下一个自动回合会由 turn/started 重新回填。
+    pub fn clear_current_turn(&mut self) {
+        self.current_turn_id = None;
+    }
+
+    /// 读取线程持久目标；无目标时返回 None。
+    pub async fn get_thread_goal(&mut self, thread_id: &str) -> Result<Option<ThreadGoal>> {
+        let params = ThreadGoalGetParams {
+            thread_id: thread_id.to_string(),
+        };
+        let params_value =
+            serde_json::to_value(&params).context("Failed to serialize thread/goal/get params")?;
+        let response = self
+            .transport
+            .send_request("thread/goal/get", Some(params_value))
+            .await
+            .context("thread/goal/get request failed")?;
+        match &response {
+            crate::codex_rpc_transport::JsonRpcMessage::Response { result, .. } => {
+                Ok(result.get("goal").and_then(parse_thread_goal))
+            }
+            crate::codex_rpc_transport::JsonRpcMessage::Error { error, .. } => Err(anyhow!(
+                "thread/goal/get failed: [{}] {}",
+                error.code,
+                error.message
+            )),
+            _ => Err(anyhow!("Unexpected response type for thread/goal/get")),
+        }
+    }
+
+    /// 清除线程持久目标，返回服务端是否确实清除了目标。
+    pub async fn clear_thread_goal(&mut self, thread_id: &str) -> Result<bool> {
+        let params = ThreadGoalClearParams {
+            thread_id: thread_id.to_string(),
+            origin: Some("user".to_string()),
+        };
+        let params_value =
+            serde_json::to_value(&params).context("Failed to serialize thread/goal/clear params")?;
+        let response = self
+            .transport
+            .send_request("thread/goal/clear", Some(params_value))
+            .await
+            .context("thread/goal/clear request failed")?;
+        match &response {
+            crate::codex_rpc_transport::JsonRpcMessage::Response { result, .. } => {
+                Ok(result.get("cleared").and_then(Value::as_bool).unwrap_or(false))
+            }
+            crate::codex_rpc_transport::JsonRpcMessage::Error { error, .. } => Err(anyhow!(
+                "thread/goal/clear failed: [{}] {}",
+                error.code,
+                error.message
+            )),
+            _ => Err(anyhow!("Unexpected response type for thread/goal/clear")),
+        }
+    }
+
+    // -----------------------------------------------------------------------
     // Turn steering methods (Phase 5)
     // -----------------------------------------------------------------------
 
@@ -1554,5 +1692,140 @@ done
         let (requests_tx, mut requests) = mpsc::channel(2);
         drop(requests_tx);
         assert!(poll_session_event(&mut notifications, &mut requests).is_none());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn goal_turn_backfills_server_turn_and_sends_explicit_null_budget() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("fake-codex");
+        std::fs::write(&binary, r#"#!/bin/sh
+goal='{"threadId":"goal-thread","objective":"完成登录页","status":"active","tokenBudget":50000,"tokensUsed":0,"timeUsedSeconds":0,"createdAt":1,"updatedAt":2}'
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> requests.jsonl
+  case "$line" in
+    *'"id":'*) id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p') ;;
+    *) continue ;;
+  esac
+  case "$line" in
+    *'"method":"initialize"'*) result='{}' ;;
+    *'"method":"thread/start"'*) result='{"thread":{"id":"goal-thread"}}' ;;
+    *'"method":"thread/goal/set"'*) result="{\"goal\":$goal}" ;;
+    *'"method":"thread/goal/get"'*) result="{\"goal\":$goal}" ;;
+    *'"method":"thread/goal/clear"'*) result='{"cleared":true}' ;;
+    *) result='{}' ;;
+  esac
+  printf '{"id":%s,"result":%s}\n' "$id" "$result"
+  case "$line" in
+    *'"method":"thread/goal/set"'*)
+      case "$line" in
+        *'"objective"'*)
+          printf '{"method":"thread/goal/updated","params":{"threadId":"goal-thread","goal":%s}}\n' "$goal"
+          printf '{"method":"turn/started","params":{"threadId":"goal-thread","turn":{"id":"goal-turn-1"}}}\n'
+          printf '{"method":"turn/completed","params":{"threadId":"goal-thread","turn":{"id":"goal-turn-1","status":"completed","error":null}}}\n'
+          ;;
+      esac ;;
+  esac
+done
+"#).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cwd = dir.path().to_str().unwrap();
+        let mut session = CodexRpcSession::bootstrap(binary.to_str().unwrap(), None, Some(cwd))
+            .await
+            .unwrap();
+        let thread_id = session.start_thread(Some(cwd), None, None).await.unwrap();
+        assert_eq!(thread_id, "goal-thread");
+
+        let dispatched = session.start_goal_turn("完成登录页", Some(50_000)).await.unwrap();
+        assert!(dispatched.is_empty(), "目标模式的 turn id 只能由通知回填");
+        assert!(session.current_turn_id().is_none());
+
+        let mut events = session.take_events();
+        let mut adapt_state = crate::codex_rpc_stream_adapter::CodexRpcStreamAdaptState::default();
+        let mut saw_goal_line = false;
+        let mut backfilled = String::new();
+        let mut completed = false;
+        for _ in 0..12 {
+            let event = tokio::time::timeout(std::time::Duration::from_secs(2), events.next())
+                .await
+                .unwrap();
+            let notification = match event {
+                CodexRpcSessionEvent::Notification(notification) => notification,
+                _ => continue,
+            };
+            if let ServerNotification::TurnStarted { turn_id, .. } = &notification {
+                backfilled = turn_id.clone();
+                session.note_server_turn(turn_id.clone());
+            }
+            let adapted = crate::codex_rpc_stream_adapter::adapt_notification_to_stream_lines(
+                &notification,
+                "tab-1",
+                &mut adapt_state,
+            );
+            if adapted
+                .emit
+                .iter()
+                .any(|line| line.contains("\"subtype\":\"thread_goal_updated\""))
+            {
+                saw_goal_line = true;
+            }
+            if let ServerNotification::TurnCompleted { turn_id, status, .. } = &notification {
+                assert_eq!(turn_id, &backfilled);
+                assert_eq!(status, "completed");
+                completed = true;
+                break;
+            }
+        }
+        assert!(saw_goal_line, "目标快照必须投影成前端 system 行");
+        assert_eq!(backfilled, "goal-turn-1");
+        assert!(completed, "目标回合必须能正常收尾");
+        assert_eq!(session.current_turn_id(), Some("goal-turn-1"));
+        session.restore_events(events);
+
+        // 回填的 turn id 必须可用于 interrupt。
+        session.note_server_turn("goal-turn-1".to_string());
+        session.interrupt_turn().await.unwrap();
+
+        session
+            .set_thread_goal(&thread_id, None, Some("paused"), Some(None))
+            .await
+            .unwrap();
+        session
+            .set_thread_goal(&thread_id, None, Some("active"), None)
+            .await
+            .unwrap();
+        assert!(session.get_thread_goal(&thread_id).await.unwrap().is_some());
+        assert!(session.clear_thread_goal(&thread_id).await.unwrap());
+        session.shutdown().await.unwrap();
+
+        let raw = std::fs::read_to_string(dir.path().join("requests.jsonl")).unwrap();
+        let requests: Vec<serde_json::Value> = raw
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert!(
+            !requests.iter().any(|r| r["method"] == "turn/start"),
+            "目标模式由服务端开启回合，不得再发 turn/start"
+        );
+        let sets: Vec<_> = requests
+            .iter()
+            .filter(|r| r["method"] == "thread/goal/set")
+            .collect();
+        assert_eq!(sets.len(), 3);
+        assert_eq!(sets[0]["params"]["objective"], "完成登录页");
+        assert_eq!(sets[0]["params"]["status"], "active");
+        assert_eq!(sets[0]["params"]["origin"], "user");
+        assert_eq!(sets[0]["params"]["tokenBudget"], 50_000);
+        let paused_params = sets[1]["params"].as_object().unwrap();
+        assert!(paused_params.contains_key("tokenBudget"), "取消预算必须显式下发 null");
+        assert!(paused_params["tokenBudget"].is_null());
+        assert!(paused_params.get("objective").is_none());
+        assert!(sets[2]["params"].as_object().unwrap().get("tokenBudget").is_none());
+        let interrupt = requests
+            .iter()
+            .find(|r| r["method"] == "turn/interrupt")
+            .expect("目标回合应可中断");
+        assert_eq!(interrupt["params"]["turnId"], "goal-turn-1");
     }
 }

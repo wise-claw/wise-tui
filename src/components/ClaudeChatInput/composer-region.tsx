@@ -240,6 +240,11 @@ import { AutoApproveBadge } from "./AutoApproveBadge";
 import { ClaudePermissionModeBadge } from "./ClaudePermissionModeBadge";
 import { CodexPermissionModeBadge } from "./CodexPermissionModeBadge";
 import { ComposerCodexReasoningEffortBadge } from "./ComposerCodexReasoningEffortBadge";
+import { ComposerCodexGoalBadge } from "./ComposerCodexGoalBadge";
+import {
+  clearCodexGoalIntent,
+  setCodexGoalIntent,
+} from "../../stores/codexGoalIntentStore";
 import { ComposerClaudeReasoningEffortBadge } from "./ComposerClaudeReasoningEffortBadge";
 import { CodexApprovalDock } from "./dock/codex-approval-dock";
 import { useCodexApprovalPending } from "../../hooks/useCodexApprovalPending";
@@ -1914,6 +1919,22 @@ function ComposerInner({
     surface.setPlainAndCursor(next, next.length);
   }, [conversationTarget?.insertRequest, semiEditorReady]);
 
+  /** `/goal` 与目标徽标共用：先登记目标意图，再走正常派发链路开启 Codex 回合。 */
+  const dispatchCodexGoalTurn = useCallback(
+    async (objective: string, displayPrompt?: string) => {
+      const prompt = displayPrompt?.trim() || `/goal ${objective}`;
+      setCodexGoalIntent(session.id, { objective });
+      try {
+        await requireComposerDispatchAccepted(onExecute(session.id, prompt));
+      } catch (error) {
+        // 未真正派发时丢弃意图，避免下一条普通消息被误当成目标回合。
+        clearCodexGoalIntent(session.id);
+        throw error;
+      }
+    },
+    [session.id, onExecute],
+  );
+
   const handleSend = useCallback(
     async (plainFromEditor?: string, mode?: "steer") => {
       if (attachmentImportsRef.current > 0) {
@@ -2143,6 +2164,7 @@ function ComposerInner({
           compactSessionHistory: onCompactSessionHistory,
           clearSessionHistory: onClearSessionHistory,
           createNewSession: onCreateNewSession,
+          startCodexGoal: dispatchCodexGoalTurn,
         })
           .then((result) => {
             if (result?.trim()) {
@@ -2902,6 +2924,7 @@ function ComposerInner({
       onComposerInputClearedForSend,
       finalizeTranscriptBaselineAfterSend,
       onAppendSystemMessage,
+      dispatchCodexGoalTurn,
       onAppendUserMessage,
       onCompactSessionHistory,
       onClearSessionHistory,
@@ -3631,6 +3654,19 @@ function ComposerInner({
         {/* 引擎权限预设：紧挨语音按钮右侧（Semi 输入底栏可见工具区） */}
         {!conversationTarget && isCodexEngineFamily ? (
           <CodexPermissionModeBadge
+            iconOnly={
+              compactFooterChrome ||
+              paneCount > 1 ||
+              composerFooterChrome.composerFooterTriggerDisplayMode === "icon"
+            }
+          />
+        ) : null}
+        {!conversationTarget && sessionExecutionEngine === "codex-rpc" ? (
+          <ComposerCodexGoalBadge
+            sessionId={session.id}
+            threadId={session.claudeSessionId}
+            projectPath={session.repositoryPath ?? ""}
+            onResumeGoal={(objective) => dispatchCodexGoalTurn(objective, "/goal resume")}
             iconOnly={
               compactFooterChrome ||
               paneCount > 1 ||

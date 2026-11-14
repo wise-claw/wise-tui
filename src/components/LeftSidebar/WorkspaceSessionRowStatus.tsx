@@ -114,11 +114,11 @@ function ErrorIcon() {
   );
 }
 
-/** 未运行过的会话：中性占位，既补齐状态列对齐，也避免读成「已成功」。 */
+/** 未运行过的会话：中性圆环占位，与运行中/已完成/失败保持同一套状态图标语言。 */
 function IdleIcon() {
   return (
     <svg className="app-workspace-session-status__svg" viewBox="0 0 16 16" aria-hidden>
-      <circle className="app-workspace-session-status__dot--idle" cx="8" cy="8" r="2.5" />
+      <circle className="app-workspace-session-status__ring--idle" cx="8" cy="8" r="5.5" fill="none" />
     </svg>
   );
 }

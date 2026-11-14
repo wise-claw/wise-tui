@@ -1,0 +1,16 @@
+use_default_settings: true
+
+general:
+  instance_name: "Wise SearXNG"
+  contact_url: "http://localhost:8888/"
+
+server:
+  limiter: false
+  public_instance: false
+  image_proxy: true
+
+search:
+  safe_search: 0
+  formats:
+    - html
+    - json

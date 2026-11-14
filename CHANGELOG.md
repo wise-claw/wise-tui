@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 🔎 自托管联网搜索
+
+- **新增 SearXNG 联网搜索接入**：MCP Hub 推荐 `mcp-searxng`，支持搜索、URL 阅读、查询建议和实例能力探测；安装前可测试实例的 JSON 接口，提前发现未开启 `search.formats: [html, json]`、403 或 HTML 回落问题。
+- **提供可运行的自托管配置**：`extras/searxng` 内含仅监听本机的 Docker Compose、SearXNG 配置模板和启动说明；完整接入与排错见 `docs/guides/web-search.md`。
+
 ### 🗣️ 会话回复语言
 
 - **新增「回复语言」设置**：工作台配置 → 新建会话新增「回复语言」（默认跟随引擎 / 简体中文 / English / 日本語）。非「默认」时向会话注入语言要求：Claude 走 `--append-system-prompt`，Codex / Cursor / OpenCode / DeepSeek / Qoder 在每轮消息前缀注入；长驻会话下一轮即生效。代码、命令、路径、标识符与引用原文不受影响。
@@ -36,6 +41,7 @@
 
 ### 🐛 问题修复
 
+- **MCP「推荐接入」列表无法滚动**：配置中心里的 MCP Hub 之前把整页撑到视口高度之外，外层滚动被 `overflow: hidden` 截断，底部的推荐卡片无法到达。现在页头与 Tab 固定，已安装/推荐内容在 Tab 内容区独立滚动。
 - **Codex / Cursor 会话冷启动后只剩 2～3 条残片、今天的完整消息看不到**：`tabs.json` 不持久化 `diskTranscriptPartial`，而带 `executionEngine` 的会话又禁止清空内存正文，重启后 hydrate 把「user + 半截 assistant」当成完整会话跳过；磁盘上其实已有完整 `~/.wise/codex-runs` / `cursor-runs`。现对 Wise 落盘引擎在气泡 ≤4 且有磁盘证据时强制补全，磁盘索引合并后也会批量触发 hydrate；尾窗若丢掉用户回显则改拉全量而非直接放弃。
 - **Codex 会话不再出现空的「reasoning」幽灵行**：Codex app-server 的 `item/started` 会把 reasoning item 兜底映射成 `name="reasoning"` 的空工具卡（无入参、无输出），消息列表里就多出一行永远「执行中」、点不开的 `reasoning`；真正的思考内容其实另以 thinking part 完整到达（受「思考消息」开关控制）。现在 `item/started(reasoning)` 静默不再生成占位卡，前端合并时也会按 item id 回收这类无载荷占位卡，历史落盘的会话刷新后同样不再显示幽灵行。
 - **会话标签存档不再被并发写坏 / 静默清空**：`write_file_atomic` 固定使用 `<name>.json.save_tmp`，打包版与 dev 版（或用户连续启动两次）同时写 `~/.wise/tabs.json` 时会互相搬走、写坏同一个临时文件：一侧写盘静默失败，或留下解析不了的 JSON，下次启动读不出整份会话列表，工作区只剩几个「新会话」。现在临时文件名带进程 id / 序号 / 纳秒后缀，写入者互不干扰，失败时清理临时文件。

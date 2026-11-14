@@ -644,6 +644,16 @@ pub enum ServerNotification {
     ThreadCompacted {
         thread_id: String,
     },
+    /// `thread/goal/updated` — 持久目标被设置/推进/暂停/完成（含 token 与时间计量）。
+    ThreadGoalUpdated {
+        thread_id: String,
+        turn_id: Option<String>,
+        goal: ThreadGoal,
+    },
+    /// `thread/goal/cleared` — 持久目标被清除。
+    ThreadGoalCleared {
+        thread_id: String,
+    },
     /// `item/autoApprovalReview/started` — approval auto-review begins.
     AutoApprovalReviewStarted {
         review_id: String,
@@ -1244,6 +1254,43 @@ pub fn parse_notification(method: &str, params: Option<Value>) -> ServerNotifica
                 .unwrap_or("")
                 .to_string();
             ServerNotification::ThreadCompacted { thread_id }
+        }
+        "thread/goal/updated" => {
+            let thread_id = p
+                .get("threadId")
+                .or_else(|| p.get("thread_id"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let turn_id = p
+                .get("turnId")
+                .or_else(|| p.get("turn_id"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            match p.get("goal").and_then(parse_thread_goal) {
+                Some(goal) => ServerNotification::ThreadGoalUpdated {
+                    thread_id: if thread_id.is_empty() {
+                        goal.thread_id.clone()
+                    } else {
+                        thread_id
+                    },
+                    turn_id,
+                    goal,
+                },
+                None => ServerNotification::Unknown {
+                    method: method.to_string(),
+                    params: Some(p),
+                },
+            }
+        }
+        "thread/goal/cleared" => {
+            let thread_id = p
+                .get("threadId")
+                .or_else(|| p.get("thread_id"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            ServerNotification::ThreadGoalCleared { thread_id }
         }
         "item/autoApprovalReview/started" => {
             let review_id = p
@@ -1946,6 +1993,82 @@ pub struct ThreadReadParams {
     pub thread_id: String,
     /// 只读取元数据；历史消息应按 turns/items 分页读取。
     pub include_turns: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Thread goal types (`thread/goal/set` / `get` / `clear`)
+// ---------------------------------------------------------------------------
+
+/// 跨轮次持久目标。由 app-server 落盘到 thread_goals，resume 时回放快照。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadGoal {
+    pub thread_id: String,
+    pub objective: String,
+    /// active / paused / blocked / usageLimited / budgetLimited / complete
+    pub status: String,
+    #[serde(default)]
+    pub token_budget: Option<u64>,
+    #[serde(default)]
+    pub tokens_used: u64,
+    #[serde(default)]
+    pub time_used_seconds: u64,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+/// Parameters for `thread/goal/set`。缺省字段保持原值，因此全部 skip_serializing_if。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadGoalSetParams {
+    pub thread_id: String,
+    /// `user` 表示用户显式授权；缺省不视为用户授权。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objective: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// 外层 None = 不改预算；Some(None) = 显式 null（取消预算）；Some(Some(n)) = 设为 n。
+    /// app-server 拒绝 0，因此「不限」只能靠显式 null 表达。
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_field"
+    )]
+    pub token_budget: Option<Option<u64>>,
+}
+
+/// serde 双 Option：区分「字段缺省」与「字段显式为 null」。
+pub(crate) fn deserialize_optional_field<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    Ok(Some(Option::deserialize(deserializer)?))
+}
+
+/// Parameters for `thread/goal/get`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadGoalGetParams {
+    pub thread_id: String,
+}
+
+/// Parameters for `thread/goal/clear`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadGoalClearParams {
+    pub thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+
+/// `thread/goal/updated` / `thread/goal/cleared` 的 goal 载荷解析。
+pub fn parse_thread_goal(value: &Value) -> Option<ThreadGoal> {
+    serde_json::from_value::<ThreadGoal>(value.clone()).ok()
 }
 
 // ---------------------------------------------------------------------------
@@ -2726,5 +2849,33 @@ mod tests {
                 ..
             } if from_model == "gpt-5.4" && to_model == "gpt-5.4-mini" && r == "highRiskCyberActivity"
         ));
+    }
+
+    #[test]
+    fn thread_goal_set_budget_distinguishes_absent_null_and_value() {
+        let absent: ThreadGoalSetParams =
+            serde_json::from_value(json!({ "threadId": "thr" })).unwrap();
+        assert_eq!(absent.token_budget, None);
+        assert!(!serde_json::to_value(&absent)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("tokenBudget"));
+
+        let cleared: ThreadGoalSetParams =
+            serde_json::from_value(json!({ "threadId": "thr", "tokenBudget": null })).unwrap();
+        assert_eq!(cleared.token_budget, Some(None));
+        assert_eq!(
+            serde_json::to_value(&cleared).unwrap()["tokenBudget"],
+            json!(null)
+        );
+
+        let limited: ThreadGoalSetParams =
+            serde_json::from_value(json!({ "threadId": "thr", "tokenBudget": 50_000 })).unwrap();
+        assert_eq!(limited.token_budget, Some(Some(50_000)));
+        assert_eq!(
+            serde_json::to_value(&limited).unwrap()["tokenBudget"],
+            json!(50_000)
+        );
     }
 }

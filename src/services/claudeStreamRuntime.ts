@@ -29,6 +29,8 @@ import {
   extractResultErrorMessageFromParsed,
   extractSystemErrorMessageFromParsed,
   extractThreadNameUpdatedFromParsed,
+  extractThreadGoalClearedFromParsed,
+  extractThreadGoalUpdatedFromParsed,
   extractThreadStatusChangedFromParsed,
   formatClaudeResultErrorForSessionUi,
   isClaudeHarnessInjectedStreamText,
@@ -42,6 +44,7 @@ import {
   stripClaudeHarnessInjectedStreamText,
 } from "./claudeStreamParser";
 import { ingestClaudeStreamLineForHubParsed } from "../notifications/streamIngest";
+import { setCodexThreadGoalSnapshot } from "../stores/codexThreadGoalStore";
 import {
   appendAssistantPreviewTextMessage,
   appendSystemMessageBySessionOrClaudeId,
@@ -624,6 +627,15 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
           return { ...s, threadName: threadNameUpdated.name };
         }),
       );
+    }
+    // Codex `thread/goal/*`：目标快照投影到 per-tab store，供 composer chip 与 /goal status 使用。
+    const threadGoalUpdated = extractThreadGoalUpdatedFromParsed(parsed);
+    if (threadGoalUpdated) {
+      setCodexThreadGoalSnapshot(tid, threadGoalUpdated.goal);
+    }
+    const threadGoalCleared = extractThreadGoalClearedFromParsed(parsed);
+    if (threadGoalCleared) {
+      setCodexThreadGoalSnapshot(tid, null);
     }
     const {
       parts,

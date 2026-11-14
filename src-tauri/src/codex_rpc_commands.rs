@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::json;
@@ -35,6 +35,48 @@ use crate::codex_rpc_stream_adapter::{
 };
 use crate::codex_rpc_types::{ApprovalDecision, CommandExecParams, CommandExecResponse, ServerNotification, ServerRequest};
 use crate::wise_db::WiseDb;
+
+/// 目标模式首个回合的启动上限。app-server 接受目标后通常立即开回合，
+/// 这里只防登录态/进程异常导致会话永久卡在「执行中」。
+const CODEX_GOAL_INITIAL_TURN_TIMEOUT: Duration = Duration::from_secs(90);
+/// 目标回合之间的续跑等待。回合完成后 app-server 会立即自动开下一回合，
+/// 超时则结束本次流式订阅并保留目标，等待用户下一条消息或 /goal resume。
+const CODEX_GOAL_CONTINUATION_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// 目标模式的事件循环状态。目标可能跨多个自动回合推进，
+/// 只有目标进入终态（完成/暂停/受阻/额度或预算受限）或清除后才结束订阅。
+#[derive(Default)]
+struct CodexGoalLoopState {
+    terminal: bool,
+    completed_turns: u32,
+}
+
+impl CodexGoalLoopState {
+    fn observe(&mut self, notification: &ServerNotification) {
+        match notification {
+            ServerNotification::ThreadGoalUpdated { goal, .. } => {
+                // 终态一旦出现就不再被后续 active 快照覆盖；暂停/完成都应尽快收尾。
+                if !goal.status.eq_ignore_ascii_case("active") {
+                    self.terminal = true;
+                }
+            }
+            ServerNotification::ThreadGoalCleared { .. } => self.terminal = true,
+            _ => {}
+        }
+    }
+
+    fn note_turn_completed(&mut self) {
+        self.completed_turns = self.completed_turns.saturating_add(1);
+    }
+
+    fn turn_wait_timeout(&self) -> Duration {
+        if self.completed_turns == 0 {
+            CODEX_GOAL_INITIAL_TURN_TIMEOUT
+        } else {
+            CODEX_GOAL_CONTINUATION_TIMEOUT
+        }
+    }
+}
 
 /// 把 Wise 持久化的 sandbox/approval 设置转成 app-server `thread/start.config`。
 fn build_codex_rpc_thread_config(
@@ -246,6 +288,12 @@ pub(crate) struct ExecuteCodexRpcParams {
     /// 提交信息等短任务强制 read-only + never，避免等待审批或修改仓库。
     #[serde(default)]
     read_only: bool,
+    /// 持久目标模式：设置 `thread/goal/set` 后由 app-server 自动开启 turn，
+    /// 因此不调用 `turn/start`，turn id 从 `turn/started` 通知回填。
+    #[serde(default)]
+    goal_objective: Option<String>,
+    #[serde(default)]
+    goal_token_budget: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -742,7 +790,17 @@ pub(crate) async fn execute_codex_rpc(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let turn_result = if params.system_context.is_some()
+    let goal_objective = params
+        .goal_objective
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let turn_result = if let Some(objective) = goal_objective.as_deref() {
+        session
+            .start_goal_turn(objective, params.goal_token_budget)
+            .await
+    } else if params.system_context.is_some()
         && crate::codex_rpc_types::extract_composer_image_paths(trimmed_prompt).is_empty() {
         session.start_turn_with_items(vec![crate::codex_rpc_types::TurnInputItem::text(trimmed_prompt.to_string())], effort).await
     } else {
@@ -774,7 +832,9 @@ pub(crate) async fn execute_codex_rpc(
     // Consume events without taking the control mutex or polling on a timer.
     let mut events = session.take_events();
     let active_thread_id = session.current_thread_id().unwrap_or_default().to_string();
-    let active_turn_id = session.current_turn_id().unwrap_or_default().to_string();
+    let mut active_turn_id = session.current_turn_id().unwrap_or_default().to_string();
+    // 目标模式的 turn 由 app-server 自动开启，id 只能从 turn/started 通知取得。
+    let goal_mode = goal_objective.is_some();
     // Store the session for potential interrupt/shutdown.
     let session_arc = Arc::new(TokioMutex::new(session));
     {
@@ -822,10 +882,42 @@ pub(crate) async fn execute_codex_rpc(
         let mut completed_cleanly = false;
         let mut stream_adapt_state = CodexRpcStreamAdaptState::default();
         let mut transcript_writer = None;
+        let mut goal_state = CodexGoalLoopState::default();
+        let mut last_goal_turn_id = String::new();
 
         loop {
             use crate::codex_rpc_session::CodexRpcSessionEvent;
-            let result = events.next().await;
+            // 目标已进入终态且当前没有回合在跑：本次流式订阅可以收尾。
+            if goal_mode && active_turn_id.is_empty() && goal_state.terminal {
+                break;
+            }
+            // 目标模式下服务端可能迟迟不开 turn；有界等待，避免会话永久卡在「执行中」。
+            let result = if goal_mode && active_turn_id.is_empty() {
+                match tokio::time::timeout(goal_state.turn_wait_timeout(), events.next()).await {
+                    Ok(result) => result,
+                    Err(_) => {
+                        let text = if goal_state.completed_turns == 0 {
+                            success = false;
+                            "Codex 已接受持久目标，但未开启执行回合。请重试或检查 Codex 登录状态。"
+                        } else {
+                            // 目标本身仍保留；只是服务端暂未自动开下一回合。
+                            "Codex 目标暂未继续推进（等待下一回合超时）。可发送消息或 /goal resume 继续。"
+                        };
+                        let line = json!({
+                            "type": "assistant",
+                            "message": { "role": "assistant", "content": [{
+                                "type": "text",
+                                "text": text
+                            }] }
+                        }).to_string();
+                        persist_codex_rpc_event_lines(&mut transcript_writer, &project_path_loop, &session_id_loop, std::slice::from_ref(&line));
+                        emit_adapted_stream_payload(&app_loop, crate::claude_events::CLAUDE_STREAM_EVENT_OUTPUT, &session_id_loop, &line, invocation_key_loop.as_deref());
+                        break;
+                    }
+                }
+            } else {
+                events.next().await
+            };
 
             match result {
                 CodexRpcSessionEvent::Notification(ServerNotification::TurnCompleted {
@@ -841,20 +933,25 @@ pub(crate) async fn execute_codex_rpc(
                     }
                     completed_cleanly = status.eq_ignore_ascii_case("completed")
                         && thread_id == active_thread_id && turn_id == active_turn_id;
-                    if let Some(baseline) = turn_file_baseline.as_ref() {
-                        let baseline = baseline.clone();
-                        if let Ok(Ok(changes)) = tokio::task::spawn_blocking(move || crate::turn_file_snapshot::changes(&baseline)).await {
-                            if !changes.is_empty() {
-                                let line = json!({
-                                    "type": "assistant",
-                                    "message": { "role": "assistant", "content": [{
-                                        "type": "tool_use", "id": format!("wise-turn-file-changes-{turn_id}"),
-                                        "name": "wise_turn_file_changes", "status": "completed",
-                                        "input": { "changes": changes }
-                                    }] }
-                                }).to_string();
-                                persist_codex_rpc_event_lines(&mut transcript_writer, &project_path_loop, &session_id_loop, std::slice::from_ref(&line));
-                                emit_adapted_stream_payload(&app_loop, crate::claude_events::CLAUDE_STREAM_EVENT_OUTPUT, &session_id_loop, &line, invocation_key_loop.as_deref());
+                    last_goal_turn_id = turn_id.clone();
+                    // 目标模式会连续自动开多个回合；文件变更统一在目标收尾时汇总一次，
+                    // 避免每个回合都重复展示同一批累计变更。
+                    if !goal_mode {
+                        if let Some(baseline) = turn_file_baseline.as_ref() {
+                            let baseline = baseline.clone();
+                            if let Ok(Ok(changes)) = tokio::task::spawn_blocking(move || crate::turn_file_snapshot::changes(&baseline)).await {
+                                if !changes.is_empty() {
+                                    let line = json!({
+                                        "type": "assistant",
+                                        "message": { "role": "assistant", "content": [{
+                                            "type": "tool_use", "id": format!("wise-turn-file-changes-{turn_id}"),
+                                            "name": "wise_turn_file_changes", "status": "completed",
+                                            "input": { "changes": changes }
+                                        }] }
+                                    }).to_string();
+                                    persist_codex_rpc_event_lines(&mut transcript_writer, &project_path_loop, &session_id_loop, std::slice::from_ref(&line));
+                                    emit_adapted_stream_payload(&app_loop, crate::claude_events::CLAUDE_STREAM_EVENT_OUTPUT, &session_id_loop, &line, invocation_key_loop.as_deref());
+                                }
                             }
                         }
                     }
@@ -891,9 +988,31 @@ pub(crate) async fn execute_codex_rpc(
                             );
                         }
                     }
+                    if goal_mode {
+                        goal_state.note_turn_completed();
+                        // 回合已结束，先清空 turn id；下一回合由 turn/started 回填。
+                        active_turn_id.clear();
+                        session_arc.lock().await.clear_current_turn();
+                        if goal_state.terminal {
+                            break;
+                        }
+                        // 目标仍 active：继续等待 app-server 自动开启的下一回合。
+                        continue;
+                    }
                     break;
                 }
                 CodexRpcSessionEvent::Notification(notification) => {
+                    if goal_mode {
+                        goal_state.observe(&notification);
+                    }
+                    if goal_mode && active_turn_id.is_empty() {
+                        if let ServerNotification::TurnStarted { turn_id, thread_id } = &notification {
+                            if thread_id.is_empty() || *thread_id == active_thread_id {
+                                active_turn_id = turn_id.clone();
+                                session_arc.lock().await.note_server_turn(turn_id.clone());
+                            }
+                        }
+                    }
                     if matches!(&notification, ServerNotification::Error { .. }) {
                         success = false;
                     }
@@ -954,6 +1073,46 @@ pub(crate) async fn execute_codex_rpc(
                         _ => {
                             emit_approval_request(&app_loop, &session_id_loop, &request);
                         }
+                    }
+                }
+            }
+        }
+
+        // 目标模式跨多个自动回合，文件变更按整个目标汇总一次，避免重复卡片。
+        if goal_mode && completed_cleanly {
+            if let Some(baseline) = turn_file_baseline.as_ref() {
+                let baseline = baseline.clone();
+                if let Ok(Ok(changes)) =
+                    tokio::task::spawn_blocking(move || crate::turn_file_snapshot::changes(&baseline))
+                        .await
+                {
+                    if !changes.is_empty() {
+                        let line_id = if last_goal_turn_id.is_empty() {
+                            "wise-goal-file-changes".to_string()
+                        } else {
+                            format!("wise-goal-file-changes-{last_goal_turn_id}")
+                        };
+                        let line = json!({
+                            "type": "assistant",
+                            "message": { "role": "assistant", "content": [{
+                                "type": "tool_use", "id": line_id,
+                                "name": "wise_turn_file_changes", "status": "completed",
+                                "input": { "changes": changes }
+                            }] }
+                        }).to_string();
+                        persist_codex_rpc_event_lines(
+                            &mut transcript_writer,
+                            &project_path_loop,
+                            &session_id_loop,
+                            std::slice::from_ref(&line),
+                        );
+                        emit_adapted_stream_payload(
+                            &app_loop,
+                            crate::claude_events::CLAUDE_STREAM_EVENT_OUTPUT,
+                            &session_id_loop,
+                            &line,
+                            invocation_key_loop.as_deref(),
+                        );
                     }
                 }
             }
@@ -1902,6 +2061,311 @@ pub(crate) async fn read_codex_rpc_thread(
 }
 
 // ---------------------------------------------------------------------------
+// Thread goal (`thread/goal/set` / `get` / `clear`)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CodexRpcThreadGoalParams {
+    pub session_id: String,
+    #[serde(default)]
+    pub thread_id: Option<String>,
+    #[serde(default)]
+    pub project_path: Option<String>,
+    #[serde(default)]
+    pub objective: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    /// None = 不改预算；Some(None) = 取消预算（服务端只接受显式 null，0 会被拒绝）。
+    #[serde(
+        default,
+        deserialize_with = "crate::codex_rpc_types::deserialize_optional_field"
+    )]
+    pub token_budget: Option<Option<u64>>,
+}
+
+#[derive(Clone, Copy)]
+enum CodexGoalOp {
+    Set,
+    Get,
+    Clear,
+}
+
+enum CodexGoalOutcome {
+    Goal(Option<crate::codex_rpc_types::ThreadGoal>),
+    Cleared(bool),
+}
+
+/// 目标请求可用的运行时：活动回合共享锁，或临时独占（空闲池取用 / 冷启动）。
+enum CodexGoalRuntime {
+    Shared(Arc<TokioMutex<CodexRpcSession>>),
+    Owned {
+        session: CodexRpcSession,
+        thread_id: String,
+        /// 来自空闲池时携带 fingerprint，用完 park 回去供下一回合复用。
+        park: Option<u64>,
+    },
+}
+
+fn codex_goal_requested_thread(params: &CodexRpcThreadGoalParams) -> Option<String> {
+    params
+        .thread_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
+/// 取得一个已加载目标线程的运行时。活动回合优先，其次空闲池，最后冷启动并续接线程。
+async fn acquire_codex_goal_runtime(
+    app: &AppHandle,
+    db: &tauri::State<'_, WiseDb>,
+    params: &CodexRpcThreadGoalParams,
+) -> Result<CodexGoalRuntime, String> {
+    let store = app.state::<CodexRpcSessionStore>();
+    if store.closing.load(Ordering::Acquire) {
+        return Err("Codex 执行环境正在关闭".to_string());
+    }
+    if let Some(session) = store.sessions.lock().await.get(&params.session_id).cloned() {
+        return Ok(CodexGoalRuntime::Shared(session));
+    }
+
+    let requested = codex_goal_requested_thread(params);
+    let meta = store.idle.lock().await.entry_meta(&params.session_id);
+    if let Some((thread, fingerprint)) = meta {
+        let (taken, retired) = store.idle.lock().await.take(
+            &params.session_id,
+            requested.as_deref().or(Some(thread.as_str())),
+            fingerprint,
+            Instant::now(),
+        );
+        shutdown_idle_runtimes(retired).await;
+        if let Some(session) = taken {
+            if session.is_connected() {
+                return Ok(CodexGoalRuntime::Owned {
+                    session,
+                    thread_id: thread,
+                    park: Some(fingerprint),
+                });
+            }
+            shutdown_idle_runtimes(vec![session]).await;
+        }
+    }
+
+    let project_path = params
+        .project_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .ok_or_else(|| "缺少项目路径，无法连接 Codex app-server".to_string())?
+        .to_string();
+    let codex_path = tokio::task::spawn_blocking(find_codex_binary)
+        .await
+        .map_err(|e| format!("codex binary discovery task: {e}"))?
+        .map_err(|e| format!("codex binary: {e}"))?;
+    let spawn_env = crate::opencode_go_proxy::codex_spawn_env_overrides(db);
+    let mut session = CodexRpcSession::bootstrap(&codex_path, spawn_env.as_ref(), Some(&project_path))
+        .await
+        .map_err(|e| format!("Codex app-server 启动失败: {e}"))?;
+
+    let resumes_existing_thread = requested.is_some();
+    let thread_id = match requested {
+        Some(thread_id) => session
+            .resume_thread(&thread_id, Some(project_path.as_str()), None, None)
+            .await
+            .map(|_| thread_id)
+            .map_err(|e| format!("Codex 线程续接失败: {e}")),
+        None => session
+            .start_thread(Some(project_path.as_str()), None, None)
+            .await
+            .map_err(|e| format!("Codex thread 创建失败: {e}")),
+    };
+    let thread_id = match thread_id {
+        Ok(thread_id) => thread_id,
+        Err(error) => {
+            let _ = session.shutdown().await;
+            return Err(error);
+        }
+    };
+    if !resumes_existing_thread {
+        // 新建线程时下发绑定行，让该标签后续回合续接同一 thread（目标随之保留）。
+        emit_and_persist_rpc_output_line(
+            app,
+            &project_path,
+            &params.session_id,
+            &json!({ "type": "codex_session", "sessionId": &thread_id }).to_string(),
+            None,
+        );
+    }
+    Ok(CodexGoalRuntime::Owned {
+        session,
+        thread_id,
+        park: None,
+    })
+}
+
+async fn apply_codex_goal_op(
+    session: &mut CodexRpcSession,
+    thread_id: &str,
+    params: &CodexRpcThreadGoalParams,
+    op: CodexGoalOp,
+) -> Result<CodexGoalOutcome, String> {
+    match op {
+        CodexGoalOp::Set => {
+            let objective = params
+                .objective
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty());
+            let status = params
+                .status
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty());
+            if let Some(status) = status {
+                if !matches!(status, "active" | "paused" | "complete") {
+                    return Err(format!("不支持的目标状态：{status}"));
+                }
+            }
+            if objective.is_none() && status.is_none() && params.token_budget.is_none() {
+                return Err("目标内容为空".to_string());
+            }
+            if params.token_budget == Some(Some(0)) {
+                return Err("token 预算必须为正数；取消预算请用 /goal budget off".to_string());
+            }
+            let goal = session
+                .set_thread_goal(thread_id, objective, status, params.token_budget)
+                .await
+                .map_err(|e| format!("thread/goal/set failed: {e}"))?;
+            Ok(CodexGoalOutcome::Goal(Some(goal)))
+        }
+        CodexGoalOp::Get => {
+            let goal = session
+                .get_thread_goal(thread_id)
+                .await
+                .map_err(|e| format!("thread/goal/get failed: {e}"))?;
+            Ok(CodexGoalOutcome::Goal(goal))
+        }
+        CodexGoalOp::Clear => {
+            let cleared = session
+                .clear_thread_goal(thread_id)
+                .await
+                .map_err(|e| format!("thread/goal/clear failed: {e}"))?;
+            Ok(CodexGoalOutcome::Cleared(cleared))
+        }
+    }
+}
+
+/// 空闲态没有回合流，目标变更同样以 system 行下发，前端只有一条 ingestion 路径。
+fn emit_codex_goal_outcome(app: &AppHandle, session_id: &str, outcome: &CodexGoalOutcome) {
+    let line = match outcome {
+        CodexGoalOutcome::Goal(Some(goal)) => json!({
+            "type": "system",
+            "subtype": "thread_goal_updated",
+            "goal": goal,
+        }),
+        CodexGoalOutcome::Goal(None) | CodexGoalOutcome::Cleared(_) => json!({
+            "type": "system",
+            "subtype": "thread_goal_cleared",
+        }),
+    };
+    emit_rpc_output_line(app, session_id, &line.to_string(), None);
+}
+
+async fn run_codex_thread_goal(
+    app: AppHandle,
+    db: tauri::State<'_, WiseDb>,
+    params: CodexRpcThreadGoalParams,
+    op: CodexGoalOp,
+) -> Result<CodexGoalOutcome, String> {
+    let session_id = params.session_id.clone();
+    let runtime = acquire_codex_goal_runtime(&app, &db, &params).await?;
+    let outcome = match runtime {
+        CodexGoalRuntime::Shared(session_arc) => {
+            let mut session = session_arc.lock().await;
+            let thread_id = codex_goal_requested_thread(&params)
+                .or_else(|| session.current_thread_id().map(str::to_string))
+                .ok_or_else(|| "当前会话没有可用的 Codex 线程".to_string())?;
+            apply_codex_goal_op(&mut session, &thread_id, &params, op).await
+        }
+        CodexGoalRuntime::Owned {
+            mut session,
+            thread_id,
+            park,
+        } => {
+            let outcome = apply_codex_goal_op(&mut session, &thread_id, &params, op).await;
+            // 控制请求的通知已经由 emit_codex_goal_outcome 投影；清掉队列，
+            // 避免 park 后下一回合把旧的 goal/cleared 行再重放一遍。
+            if outcome.is_ok() {
+                tokio::task::yield_now().await;
+                session.drain_queued_notifications();
+            }
+            let store = app.state::<CodexRpcSessionStore>();
+            match park {
+                Some(fingerprint) if outcome.is_ok() && session.is_connected() => {
+                    let retired = store.idle.lock().await.park(
+                        session_id.clone(),
+                        thread_id,
+                        fingerprint,
+                        session,
+                        Instant::now(),
+                    );
+                    shutdown_idle_runtimes(retired).await;
+                    store.wake_idle_reaper().await;
+                }
+                _ => {
+                    let _ = session.shutdown().await;
+                }
+            }
+            outcome
+        }
+    };
+    if let Ok(outcome) = outcome.as_ref() {
+        emit_codex_goal_outcome(&app, &session_id, outcome);
+    }
+    outcome
+}
+
+/// 设置/更新当前会话的 Codex 持久目标（objective / status / tokenBudget 至少一项）。
+#[tauri::command]
+pub(crate) async fn set_codex_rpc_thread_goal(
+    app: AppHandle,
+    db: tauri::State<'_, WiseDb>,
+    params: CodexRpcThreadGoalParams,
+) -> Result<crate::codex_rpc_types::ThreadGoal, String> {
+    match run_codex_thread_goal(app, db, params, CodexGoalOp::Set).await? {
+        CodexGoalOutcome::Goal(Some(goal)) => Ok(goal),
+        _ => Err("thread/goal/set 未返回目标".to_string()),
+    }
+}
+
+/// 读取当前会话的 Codex 持久目标；无目标时返回 null。
+#[tauri::command]
+pub(crate) async fn get_codex_rpc_thread_goal(
+    app: AppHandle,
+    db: tauri::State<'_, WiseDb>,
+    params: CodexRpcThreadGoalParams,
+) -> Result<Option<crate::codex_rpc_types::ThreadGoal>, String> {
+    match run_codex_thread_goal(app, db, params, CodexGoalOp::Get).await? {
+        CodexGoalOutcome::Goal(goal) => Ok(goal),
+        _ => Err("thread/goal/get 返回了非目标结果".to_string()),
+    }
+}
+
+/// 清除当前会话的 Codex 持久目标，返回是否确实清除了目标。
+#[tauri::command]
+pub(crate) async fn clear_codex_rpc_thread_goal(
+    app: AppHandle,
+    db: tauri::State<'_, WiseDb>,
+    params: CodexRpcThreadGoalParams,
+) -> Result<bool, String> {
+    match run_codex_thread_goal(app, db, params, CodexGoalOp::Clear).await? {
+        CodexGoalOutcome::Cleared(cleared) => Ok(cleared),
+        _ => Err("thread/goal/clear 返回了非清除结果".to_string()),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Phase 5: Turn steering Tauri commands
 // ---------------------------------------------------------------------------
 
@@ -2030,6 +2494,79 @@ mod tests {
         assert_eq!(config["developer_instructions"], context);
         for (key, value) in base { assert_eq!(config[&key], value); }
         assert!(super::codex_rpc_thread_config_with_context(None, None).is_none());
+    }
+
+    #[test]
+    fn goal_ipc_params_keep_explicit_null_budget_and_goal_turn_fields() {
+        let cleared: super::CodexRpcThreadGoalParams = serde_json::from_value(serde_json::json!({
+            "sessionId": "tab-1", "threadId": "thr-1", "projectPath": "/repo", "tokenBudget": null,
+        }))
+        .unwrap();
+        assert_eq!(cleared.token_budget, Some(None));
+
+        let absent: super::CodexRpcThreadGoalParams = serde_json::from_value(serde_json::json!({
+            "sessionId": "tab-1", "status": "paused",
+        }))
+        .unwrap();
+        assert_eq!(absent.token_budget, None);
+        assert_eq!(absent.thread_id, None);
+
+        let execute: super::ExecuteCodexRpcParams = serde_json::from_value(serde_json::json!({
+            "prompt": "/goal 完成登录页", "goalObjective": "完成登录页", "goalTokenBudget": 50000,
+        }))
+        .unwrap();
+        assert_eq!(execute.goal_objective.as_deref(), Some("完成登录页"));
+        assert_eq!(execute.goal_token_budget, Some(50_000));
+
+        let plain: super::ExecuteCodexRpcParams =
+            serde_json::from_value(serde_json::json!({ "prompt": "你好" })).unwrap();
+        assert_eq!(plain.goal_objective, None);
+        assert_eq!(plain.goal_token_budget, None);
+    }
+
+    #[test]
+    fn goal_loop_keeps_running_until_terminal_status() {
+        fn goal(status: &str) -> crate::codex_rpc_types::ThreadGoal {
+            crate::codex_rpc_types::ThreadGoal {
+                thread_id: "thr-1".into(),
+                objective: "完成登录页".into(),
+                status: status.into(),
+                token_budget: None,
+                tokens_used: 0,
+                time_used_seconds: 0,
+                created_at: 1,
+                updated_at: 2,
+            }
+        }
+        let active = crate::codex_rpc_types::ServerNotification::ThreadGoalUpdated {
+            thread_id: "thr-1".into(),
+            turn_id: None,
+            goal: goal("active"),
+        };
+        let complete = crate::codex_rpc_types::ServerNotification::ThreadGoalUpdated {
+            thread_id: "thr-1".into(),
+            turn_id: None,
+            goal: goal("complete"),
+        };
+
+        let mut state = super::CodexGoalLoopState::default();
+        state.observe(&active);
+        assert!(!state.terminal, "active 目标必须继续等待自动回合");
+        assert_eq!(state.turn_wait_timeout(), super::CODEX_GOAL_INITIAL_TURN_TIMEOUT);
+        state.note_turn_completed();
+        assert_eq!(state.turn_wait_timeout(), super::CODEX_GOAL_CONTINUATION_TIMEOUT);
+        state.observe(&complete);
+        assert!(state.terminal);
+        // 终态后即使回放旧的 active 快照，也不能让循环重新进入等待。
+        state.observe(&active);
+        assert!(state.terminal);
+
+        let cleared = crate::codex_rpc_types::ServerNotification::ThreadGoalCleared {
+            thread_id: "thr-1".into(),
+        };
+        let mut cleared_state = super::CodexGoalLoopState::default();
+        cleared_state.observe(&cleared);
+        assert!(cleared_state.terminal);
     }
 
     #[test]

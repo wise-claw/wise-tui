@@ -18,10 +18,6 @@ import {
   formatWorkspaceSidebarRelativeTime,
   workspaceSidebarSessionUpdatedAt,
 } from "../../utils/repositoryWorkspaceTree";
-import {
-  NATIVE_CLI_ENGINE_LABELS,
-  NATIVE_CLI_ENGINE_SHORT_LABELS,
-} from "../../utils/nativeCliDiskSessions";
 import { WorkspaceSessionRowStatusSlot } from "./WorkspaceSessionRowStatus";
 import { CodexResidentSessionStatus } from "./CodexResidentSessionStatus";
 import "./RepositoryWorkspaceSessionTree.css";
@@ -121,10 +117,6 @@ const WorkspaceSessionHistoryRow = memo(function WorkspaceSessionHistoryRow({
   onRename: (value: { key: string; title: string }) => void;
 }) {
   useMinuteTick();
-  // 外部 CLI 原生会话才挂引擎徽标；默认 Claude 会话不加，避免每行一个无信息量标签。
-  // 落盘数据可能被改坏，取不到标签就不渲染，避免出现空徽标。
-  const nativeCliEngine = session.nativeCliSource;
-  const nativeCliBadgeLabel = nativeCliEngine ? NATIVE_CLI_ENGINE_LABELS[nativeCliEngine] : "";
   const preferenceKey = sidebarSessionPreferenceKey(repositoryPath, session);
   const preference = rowPreference;
   const title = preference?.title || getSessionPreview(session);
@@ -141,16 +133,6 @@ const WorkspaceSessionHistoryRow = memo(function WorkspaceSessionHistoryRow({
       onClick={openSession}
     >
       <WorkspaceSessionRowStatusSlot liveStatus={session.status} />
-      {nativeCliEngine && nativeCliBadgeLabel ? (
-        <span
-          className="app-workspace-session-tree__kind"
-          data-kind={nativeCliEngine}
-          title={nativeCliBadgeLabel}
-          aria-label={nativeCliBadgeLabel}
-        >
-          {NATIVE_CLI_ENGINE_SHORT_LABELS[nativeCliEngine]}
-        </span>
-      ) : null}
       <span className="app-workspace-session-tree__title" title={title}>
         {title}
       </span>

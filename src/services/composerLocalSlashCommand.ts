@@ -35,14 +35,32 @@ import {
   formatPluginMutateResult,
 } from "../utils/formatComposerPluginOutput";
 import {
+  COMPOSER_GOAL_SUBCOMMAND_HELP,
   COMPOSER_LOCAL_SLASH_HELP,
   parseComposerLocalSlashCommand,
   prepareSlashCommandOutboundForEngine,
   resolveComposerPluginInstallRef,
+  type ComposerGoalSlashCommand,
   type ComposerLocalSlashCommand,
   type ComposerPluginSlashCommand,
 } from "../utils/composerLocalSlashCommand";
 import { dispatchOpenModelPicker } from "./claudeModelProfiles";
+import {
+  clearCodexThreadGoal,
+  getCodexThreadGoal,
+  setCodexThreadGoal,
+  type CodexThreadGoal,
+  type CodexThreadGoalTarget,
+} from "./codexRpc";
+import {
+  getCodexThreadGoalSnapshot,
+  setCodexThreadGoalSnapshot,
+} from "../stores/codexThreadGoalStore";
+import {
+  codexGoalStatusLabel,
+  formatCodexGoalDuration,
+  formatCodexGoalTokens,
+} from "../utils/codexThreadGoal";
 
 export {
   parseComposerLocalSlashCommand,
@@ -58,6 +76,11 @@ export interface ComposerLocalSlashDeps {
   compactSessionHistory?: (sessionId: string, prompt?: string) => void | Promise<void>;
   clearSessionHistory?: (sessionId: string) => void | Promise<void>;
   createNewSession?: () => void | Promise<void>;
+  /**
+   * `/goal <文本>`：设置持久目标并开启 Codex 回合（由 composer 注入 send 链路）。
+   * displayPrompt 用于复用已展示的用户气泡（如 `/goal resume`），不影响目标正文。
+   */
+  startCodexGoal?: (objective: string, displayPrompt?: string) => void | Promise<void>;
 }
 
 async function loadInstalledPlugins(repositoryPath: string | null | undefined) {
@@ -462,6 +485,8 @@ function pendingLabelFor(command: ComposerLocalSlashCommand): string {
       ].join("\n");
     case "ultracode":
       return ""; // 由 caller 同步写 store，无需 spinner 文案
+    case "goal":
+      return "正在同步 Codex 持久目标…";
     default:
       return "正在处理命令…";
   }
@@ -480,6 +505,122 @@ export function composerLocalSlashPendingMessage(command: ComposerLocalSlashComm
     return null;
   }
   return pendingLabelFor(command);
+}
+
+function formatCodexGoalMarkdown(goal: CodexThreadGoal | null, heading: string): string {
+  if (!goal) {
+    return [
+      `## ${heading}`,
+      "",
+      "当前会话尚未设置持久目标。",
+      "",
+      COMPOSER_GOAL_SUBCOMMAND_HELP,
+    ].join("\n");
+  }
+  return [
+    `## ${heading}`,
+    "",
+    `- 目标：${goal.objective}`,
+    `- 状态：${codexGoalStatusLabel(goal.status)}`,
+    `- Token：${formatCodexGoalTokens(goal)}`,
+    `- 用时：${formatCodexGoalDuration(goal.timeUsedSeconds)}`,
+    `- 线程：${goal.threadId || "（未绑定）"}`,
+    "",
+    "管理：/goal pause · /goal resume · /goal budget 50k · /goal complete · /goal clear",
+  ].join("\n");
+}
+
+const GOAL_ACTION_HEADINGS: Record<string, string> = {
+  set: "已设置 Codex 持久目标",
+  pause: "已暂停 Codex 持久目标",
+  resume: "已继续 Codex 持久目标",
+  complete: "已标记 Codex 持久目标完成",
+  budget: "已更新 Codex 目标 token 预算",
+};
+
+async function executeGoalCommand(
+  command: ComposerGoalSlashCommand,
+  deps: ComposerLocalSlashDeps,
+): Promise<string | null> {
+  if (command.usageError) return command.usageError;
+  const session = deps.session;
+  if (resolveEngineSlashCatalogGroup(session?.executionEngine) !== "codex") {
+    return "「/goal」仅支持 Codex 引擎会话。请把会话引擎切换为 Codex 后重试。";
+  }
+
+  const projectPath = (deps.repositoryPath || session?.repositoryPath || "").trim();
+  const threadId = (session?.claudeSessionId ?? "").trim() || null;
+  const target: CodexThreadGoalTarget = { sessionId: deps.sessionId, threadId, projectPath };
+  const isQuery =
+    command.action === "status" ||
+    (command.action === "budget" && command.tokenBudget === undefined);
+
+  // 只读查询不冷启动 app-server：尚无线程时直接用本地投影回答。
+  if (isQuery && !threadId) {
+    return formatCodexGoalMarkdown(
+      getCodexThreadGoalSnapshot(deps.sessionId),
+      "Codex 持久目标",
+    );
+  }
+  // 没有线程就不存在服务端目标；避免为查询/暂停/清除冷启动空线程。
+  if (!threadId && command.action !== "set") {
+    return command.action === "clear"
+      ? "当前会话没有可清除的持久目标。"
+      : "当前会话尚未设置持久目标。请先用 /goal <目标文本> 设置。";
+  }
+  if (!projectPath) {
+    throw new Error("缺少项目路径，无法连接 Codex app-server");
+  }
+
+  if (command.action === "clear") {
+    const cleared = await clearCodexThreadGoal(target);
+    setCodexThreadGoalSnapshot(deps.sessionId, null);
+    return cleared ? "已清除 Codex 持久目标。" : "当前会话没有可清除的持久目标。";
+  }
+
+  if (isQuery) {
+    const goal = await getCodexThreadGoal(target);
+    setCodexThreadGoalSnapshot(deps.sessionId, goal);
+    return formatCodexGoalMarkdown(goal, "Codex 持久目标");
+  }
+
+  if (command.action === "set") {
+    const objective = command.objective?.trim();
+    if (!objective) throw new Error("目标内容为空。用法：/goal <目标文本>。");
+    // 目标由 app-server 自动开启 turn，必须走正常回合链路才能把输出流进会话。
+    if (!deps.startCodexGoal) {
+      throw new Error("当前环境不支持 /goal，请在 Codex 会话输入框中使用。");
+    }
+    await deps.startCodexGoal(objective, `/goal ${objective}`);
+    return null;
+  }
+
+  // 状态/预算类操作要求已有目标，避免 app-server 建出空目标。
+  const existing = await getCodexThreadGoal(target);
+  if (!existing) {
+    setCodexThreadGoalSnapshot(deps.sessionId, null);
+    return "当前会话尚未设置持久目标。请先用 /goal <目标文本> 设置。";
+  }
+  if (command.action === "resume" && deps.startCodexGoal) {
+    // app-server 的 active 只解除暂停，不会为已暂停目标主动开回合；
+    // 空闲时用目标正文开启一轮，让「继续目标」立即生效。
+    if (deps.session?.status === "running" || deps.session?.status === "connecting") {
+      return "目标正在推进中。";
+    }
+    await deps.startCodexGoal(existing.objective, "/goal resume");
+    return null;
+  }
+  const patch =
+    command.action === "pause"
+      ? { status: "paused" as const }
+      : command.action === "resume"
+        ? { status: "active" as const }
+        : command.action === "complete"
+          ? { status: "complete" as const }
+          : { tokenBudget: command.tokenBudget ?? null };
+  const goal = await setCodexThreadGoal(target, patch);
+  setCodexThreadGoalSnapshot(deps.sessionId, goal);
+  return formatCodexGoalMarkdown(goal, GOAL_ACTION_HEADINGS[command.action] ?? "Codex 持久目标");
 }
 
 export async function executeComposerLocalSlashCommand(
@@ -566,6 +707,10 @@ export async function executeComposerLocalSlashCommand(
     case "models":
       dispatchOpenModelPicker();
       return "模型切换面板已打开。";
+
+    case "goal":
+      if (!command.goal) throw new Error("目标命令解析失败");
+      return executeGoalCommand(command.goal, deps);
 
     case "config":
       return pendingLabelFor(command);

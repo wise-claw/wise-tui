@@ -101,6 +101,7 @@ HUD is Wise’s lightweight always-on-top overlay for calling AI while you work 
 - **Assistant templates** for roles, models, system prompts, scripts, and project bindings.
 - **Agents Explorer** for commands, skills, and agents discovered under a repository’s `.agents` directory.
 - **MCP Hub** for user, repository, shared, and extension-provided MCP servers.
+- **Web search** via self-hosted SearXNG and `mcp-searxng`, with one-click setup and a pre-install JSON connectivity check; see [Web search](docs/guides/web-search.md).
 - **Skills Hub** for discovering and installing skills from `skills.sh` and other sources.
 - **Hooks, plugins, and extensions** for events, permissions, curated plugins, and Wise-native contributions.
 - Extensions can contribute skills, themes, MCP servers, assistants, settings pages, and lifecycle scripts with declared permissions.

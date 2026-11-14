@@ -20,6 +20,26 @@
   padding: 0;
 }
 
+/* 配置中心：页头与 Tab 固定，推荐/已安装内容在 Tab 内单独滚动。 */
+.author-panel__scroll:has(.app-mcp-hub-root) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.author-panel__scroll:has(.app-mcp-hub-root) > .app-mcp-hub-root {
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+.author-panel-page.app-mcp-hub-root > .author-panel-page__body {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 /* 叠层模式：顶栏固定，Tab 内容区单独滚动 */
 .app-mcp-hub-root:not(.author-panel-page) > .app-mcp-hub-header {
   flex-shrink: 0;
@@ -172,6 +192,7 @@
 }
 
 .app-mcp-hub-tabs.ant-tabs-top > .ant-tabs-nav {
+  flex-shrink: 0;
   margin-bottom: 8px !important;
   background: color-mix(in srgb, var(--ant-color-fill-quaternary) 75%, transparent) !important;
   border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 50%, transparent) !important;
@@ -249,13 +270,24 @@
   color: #ffffff !important;
 }
 
+/* Ant Design 6 把 content-holder 改名为 body-holder，旧的 content-holder 选择器
+   不再命中任何节点，导致推荐接入/已安装列表被页面的 overflow:hidden 裁掉且无法滚动。 */
+.app-mcp-hub-tabs .ant-tabs-body-holder,
 .app-mcp-hub-tabs .ant-tabs-content-holder {
-  flex: 1;
+  flex: 1 1 0%;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
 }
 
+/* 面板撑满宽度即可，高度交给 body-holder 滚动，避免 content 被 100% 高度裁切。 */
+.app-mcp-hub-tabs .ant-tabs-body {
+  width: 100%;
+  min-height: 0;
+}
+
+.app-mcp-hub-tabs .ant-tabs-content,
 .app-mcp-hub-tabs .ant-tabs-tabpane {
   padding: 0;
 }
@@ -861,8 +893,9 @@
   height: 100%;
 }
 
+/* 标签面板高度随内容增长，滚动由 body-holder 承担 */
 .app-mcp-hub-tabs .ant-tabs-content {
-  height: 100%;
+  height: auto;
 }
 
 .app-mcp-hub-pending-pane {

@@ -63,6 +63,7 @@
   margin-bottom: 6px;
 }
 
+.app-ocgo-topbar-panel .ant-tabs-body-holder,
 .app-ocgo-topbar-panel .ant-tabs-content-holder {
   min-height: 0;
 }

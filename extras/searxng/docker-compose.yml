@@ -1,0 +1,30 @@
+name: wise-searxng
+
+services:
+  searxng:
+    image: docker.io/searxng/searxng:latest
+    container_name: wise-searxng
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8888:8080"
+    volumes:
+      - ./core-config:/etc/searxng:rw
+      - searxng-cache:/var/cache/searxng
+    environment:
+      SEARXNG_BASE_URL: http://localhost:8888/
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?请在 .env 中设置 SEARXNG_SECRET}
+      SEARXNG_LIMITER: "false"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "1"
+
+volumes:
+  searxng-cache:

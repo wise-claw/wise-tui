@@ -60,6 +60,11 @@ impl<T> IdleSessionPool<T> {
     pub fn get(&self, tab: &str) -> Option<&T> {
         self.entries.iter().find(|entry| entry.tab == tab).map(|entry| &entry.runtime)
     }
+    /// 空闲连接的 (thread, fingerprint)：控制类请求取用后需按原值 park 回，避免下次回合冷启动。
+    pub fn entry_meta(&self, tab: &str) -> Option<(String, u64)> {
+        self.entries.iter().find(|entry| entry.tab == tab)
+            .map(|entry| (entry.thread.clone(), entry.fingerprint))
+    }
     /// Invalid/expired entries are returned to the caller for shutdown outside the lock.
     pub fn take(
         &mut self,

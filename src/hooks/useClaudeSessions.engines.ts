@@ -32,6 +32,11 @@ import {
   setCodexRpcReasoningEffort,
 } from "../stores/codexRpcReasoningEffortStore";
 import {
+  clearCodexGoalIntent,
+  peekCodexGoalIntent,
+  takeCodexGoalIntent,
+} from "../stores/codexGoalIntentStore";
+import {
   codexReasoningEffortLabel,
   normalizeCodexReasoningEffort,
 } from "../constants/codexReasoningEffort";
@@ -471,7 +476,12 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     setCodexRpcReasoningEffort(tabSessionId, effort);
     const codexModelLabel = codexModel?.trim() || "默认";
     const effortLabel = codexReasoningEffortLabel(effort);
-    const resumeLabel = codexResumeSessionId?.trim() ? "续接会话" : "新会话";
+    const goalIntent = peekCodexGoalIntent(tabSessionId);
+    const resumeLabel = goalIntent
+      ? "持久目标"
+      : codexResumeSessionId?.trim()
+        ? "续接会话"
+        : "新会话";
     commitSessions((prev) =>
       appendSystemMessageBySessionId(
         prev,
@@ -490,6 +500,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
         if (!currentAuth.ready) await promptCodexApiKeyLogin();
       }
       assertCanSpawn(tabSessionId, signal);
+      const dispatchedGoalIntent = takeCodexGoalIntent(tabSessionId);
       await executeCodexRpcCode(
         repositoryPath,
         params.systemContext ? prompt : applyPageDevelopmentVerificationToPrompt(prompt, "codex-rpc"),
@@ -501,8 +512,10 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
         undefined,
         params.systemContext,
         params.collabIsolation,
+        dispatchedGoalIntent ?? undefined,
       );
     } catch (e) {
+      clearCodexGoalIntent(tabSessionId);
       detach?.();
       claudeInvocationInflightRef.current.delete(inv);
       throw e;

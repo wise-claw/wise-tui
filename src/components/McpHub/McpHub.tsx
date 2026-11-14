@@ -143,6 +143,7 @@ export function McpHub({ repositoryPath, onClose }: Props) {
       if (!needle) return true;
       return (
         mcp.name.toLowerCase().includes(needle) ||
+        (mcp.label?.toLowerCase().includes(needle) ?? false) ||
         mcp.category.toLowerCase().includes(needle) ||
         mcp.description.toLowerCase().includes(needle) ||
         mcp.tools.some((t) => t.toLowerCase().includes(needle))
@@ -330,7 +331,7 @@ export function McpHub({ repositoryPath, onClose }: Props) {
                     </span>
                     <div className="app-mcp-hub-card-headline">
                       <div className="app-mcp-hub-card-name-row">
-                        <span className="app-mcp-hub-card-name">{mcp.name}</span>
+                        <span className="app-mcp-hub-card-name">{mcp.label ?? mcp.name}</span>
                         {codexInstalled ? <Tag color="blue">Codex 已配置</Tag> : null}
                         <Tag className="app-mcp-hub-card-tag" color={categoryColor}>
                           {mcp.category}

@@ -42,9 +42,9 @@ describe("WorkspaceSessionRowStatus", () => {
     expect(html).toContain("运行中");
   });
 
-  test("未运行用中性点占位，不复用 completed 的成功视觉与弹跳动画", () => {
+  test("未运行用中性圆环占位，不复用 completed 的成功视觉与弹跳动画", () => {
     const html = renderToStaticMarkup(<WorkspaceSessionRowStatus status="idle" />);
-    expect(html).toContain("app-workspace-session-status__dot--idle");
+    expect(html).toContain("app-workspace-session-status__ring--idle");
     expect(html).toContain("未运行");
     expect(html).not.toContain("app-workspace-session-status__check");
     expect(html).not.toContain("app-workspace-session-status__fill");

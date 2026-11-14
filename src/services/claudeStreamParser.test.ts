@@ -12,6 +12,9 @@ import {
   extractSystemErrorMessageFromStreamLine,
   extractThreadNameUpdatedFromParsed,
   extractThreadStatusChangedFromParsed,
+  extractThreadGoalUpdatedFromParsed,
+  extractThreadGoalClearedFromParsed,
+  normalizeCodexThreadGoal,
   formatClaudeResultErrorForSessionUi,
   isClaudeHarnessInjectedStreamText,
   isClaudeToolCallParseFailureText,
@@ -599,5 +602,91 @@ describe("Write tool input validation diagnostics", () => {
   test("formatClaudeResultErrorForSessionUi still falls through to generic wrap for unrelated errors", () => {
     const out = formatClaudeResultErrorForSessionUi("Some other failure");
     expect(out).toBe("Claude 轮次失败: Some other failure");
+  });
+});
+
+describe("Codex thread goal stream projection", () => {
+  const goalPayload = {
+    threadId: "thr-1",
+    objective: "完成登录页",
+    status: "active",
+    tokenBudget: 50_000,
+    tokensUsed: 120,
+    timeUsedSeconds: 65,
+    createdAt: 1,
+    updatedAt: 2,
+  };
+
+  test("extractThreadGoalUpdatedFromParsed 读取快照与线程 id", () => {
+    expect(
+      extractThreadGoalUpdatedFromParsed({
+        type: "system",
+        subtype: "thread_goal_updated",
+        thread_id: "thr-1",
+        goal: goalPayload,
+      }),
+    ).toEqual({ goal: goalPayload, threadId: "thr-1" });
+  });
+
+  test("缺少 thread_id 时回退到 goal.threadId", () => {
+    expect(
+      extractThreadGoalUpdatedFromParsed({
+        type: "system",
+        subtype: "thread_goal_updated",
+        goal: goalPayload,
+      })?.threadId,
+    ).toBe("thr-1");
+  });
+
+  test("normalizeCodexThreadGoal 容忍缺省计量并把无预算收敛为 null", () => {
+    expect(
+      normalizeCodexThreadGoal({
+        threadId: "thr-1",
+        objective: "完成登录页",
+        status: "paused",
+      }),
+    ).toEqual({
+      threadId: "thr-1",
+      objective: "完成登录页",
+      status: "paused",
+      tokenBudget: null,
+      tokensUsed: 0,
+      timeUsedSeconds: 0,
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    expect(normalizeCodexThreadGoal(null)).toBeNull();
+    expect(normalizeCodexThreadGoal({ threadId: "thr-1", status: "active" })).toBeNull();
+    expect(normalizeCodexThreadGoal({ objective: "x", status: "" })).toBeNull();
+  });
+
+  test("无效或非 goal 系统行返回 null", () => {
+    expect(
+      extractThreadGoalUpdatedFromParsed({
+        type: "system",
+        subtype: "thread_goal_updated",
+        goal: { threadId: "thr-1" },
+      }),
+    ).toBeNull();
+    expect(
+      extractThreadGoalUpdatedFromParsed({ type: "system", subtype: "init" }),
+    ).toBeNull();
+    expect(extractThreadGoalUpdatedFromParsed("not-json")).toBeNull();
+  });
+
+  test("extractThreadGoalClearedFromParsed 读取清除通知", () => {
+    expect(
+      extractThreadGoalClearedFromParsed({
+        type: "system",
+        subtype: "thread_goal_cleared",
+        thread_id: " thr-1 ",
+      }),
+    ).toEqual({ threadId: "thr-1" });
+    expect(
+      extractThreadGoalClearedFromParsed({ type: "system", subtype: "thread_goal_cleared" }),
+    ).toEqual({ threadId: "" });
+    expect(
+      extractThreadGoalClearedFromParsed({ type: "system", subtype: "thread_goal_updated" }),
+    ).toBeNull();
   });
 });

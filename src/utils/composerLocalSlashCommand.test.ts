@@ -306,3 +306,106 @@ describe("resolveUltracodeToggleDecision", () => {
     expect(decision).toEqual({ next: true, prompt: null });
   });
 });
+
+import { parseComposerGoalSlashCommand } from "./composerLocalSlashCommand";
+
+describe("parseComposerGoalSlashCommand", () => {
+  test("裸 /goal 视为查看状态", () => {
+    expect(parseComposerGoalSlashCommand("/goal")).toEqual({ action: "status" });
+    expect(parseComposerGoalSlashCommand("  /goal   ")).toEqual({ action: "status" });
+    expect(parseComposerGoalSlashCommand("/goals")).toBeNull();
+    expect(parseComposerGoalSlashCommand("goal 完成登录页")).toBeNull();
+  });
+
+  test("目标文本与 set 子命令等价，保留多词正文", () => {
+    expect(parseComposerGoalSlashCommand("/goal 完成 登录页 并补齐测试")).toEqual({
+      action: "set",
+      objective: "完成 登录页 并补齐测试",
+    });
+    expect(parseComposerGoalSlashCommand("/goal set 完成登录页")).toEqual({
+      action: "set",
+      objective: "完成登录页",
+    });
+    expect(parseComposerGoalSlashCommand("/goal set")).toEqual({
+      action: "set",
+      usageError: expect.stringContaining("目标内容为空"),
+    });
+  });
+
+  test("管理动词支持英文与中文别名", () => {
+    expect(parseComposerGoalSlashCommand("/goal pause")).toEqual({ action: "pause" });
+    expect(parseComposerGoalSlashCommand("/goal 暂停")).toEqual({ action: "pause" });
+    expect(parseComposerGoalSlashCommand("/goal resume")).toEqual({ action: "resume" });
+    expect(parseComposerGoalSlashCommand("/goal 继续")).toEqual({ action: "resume" });
+    expect(parseComposerGoalSlashCommand("/goal clear")).toEqual({ action: "clear" });
+    expect(parseComposerGoalSlashCommand("/goal 清除")).toEqual({ action: "clear" });
+    expect(parseComposerGoalSlashCommand("/goal complete")).toEqual({ action: "complete" });
+    expect(parseComposerGoalSlashCommand("/goal 完成")).toEqual({ action: "complete" });
+    expect(parseComposerGoalSlashCommand("/goal status")).toEqual({ action: "status" });
+    expect(parseComposerGoalSlashCommand("/goal 状态")).toEqual({ action: "status" });
+  });
+
+  test("budget 解析纯数字 / k / m / 不限", () => {
+    expect(parseComposerGoalSlashCommand("/goal budget 50000")).toEqual({
+      action: "budget",
+      tokenBudget: 50_000,
+    });
+    expect(parseComposerGoalSlashCommand("/goal budget 50k")).toEqual({
+      action: "budget",
+      tokenBudget: 50_000,
+    });
+    expect(parseComposerGoalSlashCommand("/goal budget 1.5m")).toEqual({
+      action: "budget",
+      tokenBudget: 1_500_000,
+    });
+    expect(parseComposerGoalSlashCommand("/goal 预算 off")).toEqual({
+      action: "budget",
+      tokenBudget: null,
+    });
+    expect(parseComposerGoalSlashCommand("/goal budget")).toEqual({ action: "budget" });
+  });
+
+  test("非法预算给出用法错误而非静默忽略", () => {
+    const parsed = parseComposerGoalSlashCommand("/goal budget abc");
+    expect(parsed?.action).toBe("budget");
+    expect(parsed?.usageError).toContain("无法识别的 token 预算");
+    expect(parseComposerGoalSlashCommand("/goal budget 0")).toEqual({
+      action: "budget",
+      tokenBudget: null,
+    });
+    expect(parseComposerGoalSlashCommand("/goal budget -5")?.usageError).toBeTruthy();
+  });
+
+  test("以管理动词开头的目标正文仍按设置目标处理", () => {
+    expect(parseComposerGoalSlashCommand("/goal 完成 登录页")).toEqual({
+      action: "set",
+      objective: "完成 登录页",
+    });
+    expect(parseComposerGoalSlashCommand("/goal 继续 推进重构")).toEqual({
+      action: "set",
+      objective: "继续 推进重构",
+    });
+    expect(parseComposerGoalSlashCommand("/goal pause 一下再继续")).toEqual({
+      action: "set",
+      objective: "pause 一下再继续",
+    });
+  });
+});
+
+describe("parseComposerLocalSlashCommand goal 分派", () => {
+  test("codex-rpc 下 /goal 走本地 goal 分支", () => {
+    expect(parseComposerLocalSlashCommand("/goal 完成登录页", "codex-rpc")).toEqual({
+      kind: "goal",
+      raw: "/goal 完成登录页",
+      goal: { action: "set", objective: "完成登录页" },
+    });
+    expect(parseComposerLocalSlashCommand("/goal pause", "codex-rpc")?.kind).toBe("goal");
+  });
+
+  test("非 codex 引擎给出引擎提示而不是误发到 Claude", () => {
+    const claude = parseComposerLocalSlashCommand("/goal 完成登录页", "claude");
+    expect(claude?.kind).toBe("redirect");
+    expect(claude?.redirectMessage).toContain("Codex");
+    expect(parseComposerLocalSlashCommand("/goal status", "cursor")?.kind).toBe("redirect");
+  });
+});

@@ -30,7 +30,7 @@ export const CODEX_BUILTIN_SLASH_COMMANDS: readonly EngineBuiltinSlashCommand[] 
   { label: "fast", description: "切换 Fast 服务层级（1.5× 速度，需 ChatGPT 订阅）" },
   { label: "feedback", description: "提交会话日志与问题反馈" },
   { label: "fork", description: "分叉当前对话到新线程" },
-  { label: "goal", description: "设置跨轮次持久目标（实验功能，/goal clear 清除）" },
+  { label: "goal", description: "跨轮次持久目标：/goal <文本> 设置，status/pause/resume/budget/complete/clear 管理" },
   { label: "help", description: "显示帮助与可用命令（别名 /h）" },
   { label: "hooks", description: "查看、信任或禁用生命周期 Hook" },
   { label: "ide", description: "附带 IDE 打开文件与选区上下文" },

@@ -433,6 +433,85 @@ export function onCodexDynamicToolRequest(
 }
 
 // ---------------------------------------------------------------------------
+// Thread goal（跨轮次持久目标，app-server `thread/goal/*`）
+// ---------------------------------------------------------------------------
+
+export type CodexThreadGoalStatus =
+  | 'active'
+  | 'paused'
+  | 'blocked'
+  | 'usageLimited'
+  | 'budgetLimited'
+  | 'complete';
+
+export interface CodexThreadGoal {
+  threadId: string;
+  objective: string;
+  status: CodexThreadGoalStatus;
+  tokenBudget: number | null;
+  tokensUsed: number;
+  timeUsedSeconds: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** 目标所属会话：threadId 缺省时由后端取当前线程，projectPath 用于冷启动 app-server。 */
+export interface CodexThreadGoalTarget {
+  sessionId: string;
+  threadId?: string | null;
+  projectPath?: string | null;
+}
+
+export interface CodexThreadGoalPatch {
+  objective?: string;
+  status?: CodexThreadGoalStatus;
+  tokenBudget?: number | null;
+}
+
+function codexGoalInvokeParams(
+  target: CodexThreadGoalTarget,
+  patch?: CodexThreadGoalPatch,
+): Record<string, unknown> {
+  return {
+    sessionId: target.sessionId,
+    threadId: target.threadId?.trim() || undefined,
+    projectPath: target.projectPath?.trim() || undefined,
+    objective: patch?.objective,
+    status: patch?.status,
+    // null 必须原样下发：app-server 只认显式 null 取消预算，缺省字段会保持原值。
+    tokenBudget: patch?.tokenBudget,
+  };
+}
+
+/** 设置/更新持久目标；只传 status 即暂停或继续，不覆盖目标文本。 */
+export async function setCodexThreadGoal(
+  target: CodexThreadGoalTarget,
+  patch: CodexThreadGoalPatch,
+): Promise<CodexThreadGoal> {
+  return invoke('set_codex_rpc_thread_goal', {
+    params: codexGoalInvokeParams(target, patch),
+  });
+}
+
+/** 读取持久目标；无目标时返回 null。 */
+export async function getCodexThreadGoal(
+  target: CodexThreadGoalTarget,
+): Promise<CodexThreadGoal | null> {
+  return invoke('get_codex_rpc_thread_goal', {
+    params: codexGoalInvokeParams(target),
+  });
+}
+
+/** 清除持久目标，返回后端是否确实清除了目标。 */
+export async function clearCodexThreadGoal(
+  target: CodexThreadGoalTarget,
+): Promise<boolean> {
+  return invoke('clear_codex_rpc_thread_goal', {
+    params: codexGoalInvokeParams(target),
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Turn steering (Phase 5)
 // ---------------------------------------------------------------------------
 

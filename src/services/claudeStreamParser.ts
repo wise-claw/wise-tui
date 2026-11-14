@@ -1,4 +1,5 @@
 import type { MessagePart, ToolUsePart, ToolUseDiagnostics, ToolUseLocation } from "../types";
+import type { CodexThreadGoal } from "./codexRpc";
 import { unwrapClaudeStreamLineRoot } from "../notifications/streamIngest";
 import { humanizeClaudeError } from "../utils/humanizeClaudeError";
 
@@ -615,6 +616,59 @@ export function extractThreadNameUpdatedFromParsed(obj: unknown): { name: string
 /** 向后兼容薄包装：解析一次后转发到 {@link isHookStartedFromParsed}。 */
 export function isHookStartedStreamLine(line: string): boolean {
   return isHookStartedFromParsed(safeJsonParse(line));
+}
+
+/** Codex `thread/goal/updated` 适配行：返回目标快照与所属线程，否则 null。 */
+export function extractThreadGoalUpdatedFromParsed(
+  obj: unknown,
+): { goal: CodexThreadGoal; threadId: string } | null {
+  const json = asNonArrayRecord(obj) ?? EMPTY_RECORD;
+  const type = typeof json.type === "string" ? json.type : "";
+  const subtype = typeof json.subtype === "string" ? json.subtype : "";
+  if (type !== "system" || subtype !== "thread_goal_updated") return null;
+  const goal = normalizeCodexThreadGoal(asNonArrayRecord(json.goal));
+  if (!goal) return null;
+  const threadId =
+    typeof json.thread_id === "string" && json.thread_id.trim()
+      ? json.thread_id.trim()
+      : goal.threadId;
+  return { goal, threadId };
+}
+
+/** Codex `thread/goal/cleared` 适配行：返回被清除目标的线程 id（可能为空串）。 */
+export function extractThreadGoalClearedFromParsed(obj: unknown): { threadId: string } | null {
+  const json = asNonArrayRecord(obj) ?? EMPTY_RECORD;
+  const type = typeof json.type === "string" ? json.type : "";
+  const subtype = typeof json.subtype === "string" ? json.subtype : "";
+  if (type !== "system" || subtype !== "thread_goal_cleared") return null;
+  const threadId = typeof json.thread_id === "string" ? json.thread_id.trim() : "";
+  return { threadId };
+}
+
+/** 把 app-server 的 goal 载荷收敛为前端快照；缺 objective/status 视为无效。 */
+export function normalizeCodexThreadGoal(
+  raw: Record<string, unknown> | null,
+): CodexThreadGoal | null {
+  if (!raw) return null;
+  const threadId = typeof raw.threadId === "string" ? raw.threadId.trim() : "";
+  const objective = typeof raw.objective === "string" ? raw.objective : "";
+  const status = typeof raw.status === "string" ? raw.status.trim() : "";
+  if (!objective || !status) return null;
+  const numberOr = (value: unknown, fallback: number): number =>
+    typeof value === "number" && Number.isFinite(value) ? value : fallback;
+  return {
+    threadId,
+    objective,
+    status: status as CodexThreadGoal["status"],
+    tokenBudget:
+      typeof raw.tokenBudget === "number" && Number.isFinite(raw.tokenBudget)
+        ? raw.tokenBudget
+        : null,
+    tokensUsed: numberOr(raw.tokensUsed, 0),
+    timeUsedSeconds: numberOr(raw.timeUsedSeconds, 0),
+    createdAt: numberOr(raw.createdAt, 0),
+    updatedAt: numberOr(raw.updatedAt, 0),
+  };
 }
 
 export function extractSystemErrorMessageFromParsed(obj: unknown): string | null {

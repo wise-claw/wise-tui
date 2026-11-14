@@ -113,14 +113,6 @@
   color: var(--ant-color-success);
 }
 
-.app-workspace-session-tree__kind[data-kind="codex"] {
-  color: var(--ant-color-link);
-}
-
-.app-workspace-session-tree__kind[data-kind="deepseek"] {
-  color: var(--ant-color-purple);
-}
-
 .app-workspace-session-tree__title {
   flex: 1 1 auto;
   min-width: 0;
@@ -190,8 +182,9 @@
 }
 
 /* 中性占位不参与 fill-pop 动画：滚动复用行时不应反复弹跳。 */
-.app-workspace-session-status__dot--idle {
-  fill: var(--ant-color-text-quaternary);
+.app-workspace-session-status__ring--idle {
+  stroke: color-mix(in srgb, var(--ant-color-text-tertiary) 40%, transparent);
+  stroke-width: 1.75;
 }
 
 .app-workspace-session-status__check {

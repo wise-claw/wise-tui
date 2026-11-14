@@ -2,6 +2,8 @@ export interface RecommendedMcpEnvVar {
   name: string;
   label: string;
   placeholder: string;
+  /** 表单初始值；用于可预期的本地地址等，避免用户重复输入 */
+  defaultValue?: string;
   required?: boolean;
   isPath?: boolean;
   isArg?: boolean; // If true, appended as a command-line argument rather than an environment variable
@@ -9,6 +11,8 @@ export interface RecommendedMcpEnvVar {
 
 export interface RecommendedMcp {
   name: string;
+  /** 面向用户的中文名称；缺省时显示 name。 */
+  label?: string;
   category: "开发与数据" | "搜索与信息" | "办公与写作" | "智能辅助" | "音视频生成" | "图片生成";
   description: string;
   command: string;
@@ -102,6 +106,24 @@ export const RECOMMENDED_MCP_SERVERS: RecommendedMcp[] = [
     command: "npx",
     args: ["-y", "@modelcontextprotocol/server-memory"],
     tools: ["create_entities", "create_relations", "read_graph", "search_nodes"],
+  },
+  {
+    name: "searxng",
+    label: "SearXNG 联网搜索",
+    category: "搜索与信息",
+    description: "基于自托管 SearXNG 的免费联网搜索，采用社区最常用的 mcp-searxng 适配器，无需搜索 API Key。聚合 Google/Bing/DuckDuckGo 等引擎，支持网页搜索、URL 阅读（Markdown）、查询建议与实例能力探测。需先运行 SearXNG 实例（Docker 镜像 searxng/searxng，配置模板见项目 extras/searxng），并在 settings.yml 中开启 JSON 输出格式；npx 方式需要 Node.js 22+。",
+    command: "npx",
+    args: ["-y", "mcp-searxng"],
+    tools: ["searxng_web_search", "searxng_search_suggestions", "searxng_instance_info", "web_url_read"],
+    envVars: [
+      {
+        name: "SEARXNG_URL",
+        label: "SearXNG 实例地址",
+        placeholder: "例如 https://search.example.com（需开启 JSON 输出）",
+        defaultValue: "http://localhost:8888",
+        required: true,
+      },
+    ],
   },
   {
     name: "brave-search",

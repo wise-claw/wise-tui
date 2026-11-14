@@ -173,6 +173,7 @@ import {
 } from "../utils/claudeSessionSidecarMaps";
 import { pruneBackgroundContextCompactSessions } from "../stores/backgroundContextCompactStore";
 import { pruneCodexRpcReasoningEffortSessions } from "../stores/codexRpcReasoningEffortStore";
+import { pruneCodexThreadGoalSessions } from "../stores/codexThreadGoalStore";
 import {
   resolveCompanionSessionMessagesMax,
   resolveGlobalMessagesBudget,
@@ -981,6 +982,9 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       sidecarChanged = true;
     }
     if (pruneCodexRpcReasoningEffortSessions(liveTabIds)) {
+      sidecarChanged = true;
+    }
+    if (pruneCodexThreadGoalSessions(liveTabIds)) {
       sidecarChanged = true;
     }
     for (const key of [...backgroundCompactStateRef.current.keys()]) {
