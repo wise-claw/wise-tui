@@ -7,7 +7,7 @@ import { RepositoryCanvasPreview } from "./RepositoryCanvasPreview";
 const dom = new Window();
 const saved = new Map<string, PropertyDescriptor | undefined>();
 beforeAll(() => {
-  for (const key of ["window", "document", "HTMLElement", "Element", "Node", "ShadowRoot", "SVGElement", "getComputedStyle", "ResizeObserver", "IS_REACT_ACT_ENVIRONMENT"]) {
+  for (const key of ["window", "document", "HTMLElement", "Element", "Node", "ShadowRoot", "SVGElement", "KeyboardEvent", "MessageEvent", "getComputedStyle", "ResizeObserver", "IS_REACT_ACT_ENVIRONMENT"]) {
     saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     const value = key === "IS_REACT_ACT_ENVIRONMENT" ? true : (dom as unknown as Record<string, unknown>)[key];
     Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
@@ -41,5 +41,56 @@ test("Canvas isolates scripts, fits viewport, refreshes and reflects updated con
   expect(root.findByType("section").props.className).toContain("app-canvas--expanded");
   act(() => root.findAllByType(Button)[1].props.onClick());
   expect(root.findByType("section").props.className).not.toContain("app-canvas--expanded");
+  act(() => renderer!.unmount());
+});
+
+test("Canvas holds focus for panel shortcuts and replays forwarded iframe keys", () => {
+  const frameWindow = {} as Window;
+  let focusCalls = 0;
+  const createNodeMock = (element: { type: unknown }) => {
+    if (element.type === "iframe") return { contentWindow: frameWindow };
+    if (element.type === "section") return { focus: () => { focusCalls += 1; } };
+    return null;
+  };
+  let renderer: ReturnType<typeof create>;
+  act(() => {
+    renderer = create(<RepositoryCanvasPreview path="demo.svg" content="<svg xmlns='http://www.w3.org/2000/svg'/>" />, { createNodeMock });
+  });
+  const root = renderer!.root;
+  // 挂载即聚焦容器，⌘W 的 panel.contains(activeElement) 才能命中
+  expect(focusCalls).toBe(1);
+  expect(root.findByType("section").props.tabIndex).toBe(-1);
+
+  const section = root.findByType("section");
+  act(() => section.props.onMouseDown({ target: document.body }));
+  expect(focusCalls).toBe(2);
+  act(() => section.props.onMouseDown({ target: document.createElement("a") }));
+  expect(focusCalls).toBe(2);
+  act(() => section.props.onMouseDown({ target: document.createElement("iframe") }));
+  expect(focusCalls).toBe(2);
+
+  const seen: KeyboardEvent[] = [];
+  const onKey = (event: Event) => seen.push(event as KeyboardEvent);
+  window.addEventListener("keydown", onKey);
+  const post = (data: unknown, source: unknown) => {
+    const message = new MessageEvent("message", { data });
+    Object.defineProperty(message, "source", { value: source });
+    act(() => { window.dispatchEvent(message); });
+  };
+  post({ type: "wise-canvas-keydown", key: "w", code: "KeyW", metaKey: true }, frameWindow);
+  expect(seen.length).toBe(1);
+  expect(seen[0].key).toBe("w");
+  expect(seen[0].code).toBe("KeyW");
+  expect(seen[0].metaKey).toBe(true);
+  // 非本 iframe 的消息不重放
+  post({ type: "wise-canvas-keydown", key: "w", code: "KeyW", metaKey: true }, {});
+  expect(seen.length).toBe(1);
+  // Esc 直接收起展开画布，不重放到 window（避免误触全局 Esc）
+  act(() => root.findAllByType(Button)[1].props.onClick());
+  expect(root.findByType("section").props.className).toContain("app-canvas--expanded");
+  post({ type: "wise-canvas-keydown", key: "Escape", code: "Escape" }, frameWindow);
+  expect(root.findByType("section").props.className).not.toContain("app-canvas--expanded");
+  expect(seen.length).toBe(1);
+  window.removeEventListener("keydown", onKey);
   act(() => renderer!.unmount());
 });

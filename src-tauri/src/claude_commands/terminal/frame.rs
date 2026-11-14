@@ -47,19 +47,6 @@ pub(crate) struct TerminalFrameDto {
     pub lines: Vec<Vec<TerminalCellRun>>,
 }
 
-impl TerminalFrameDto {
-    /// 可视网格的指纹。PTY 经常在画面不变的情况下吐字节（光标查询、
-    /// 重绘同样的内容），据此跳过整屏 JSON 的推送。
-    pub(crate) fn fingerprint(&self) -> u64 {
-        use std::collections::hash_map::DefaultHasher;
-        use std::hash::{Hash, Hasher};
-
-        let mut hasher = DefaultHasher::new();
-        self.hash(&mut hasher);
-        hasher.finish()
-    }
-}
-
 #[derive(Clone, Copy)]
 struct StyleKey {
     fg: Rgb,

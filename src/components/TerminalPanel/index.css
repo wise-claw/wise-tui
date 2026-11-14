@@ -385,6 +385,9 @@
   display: flex;
   flex: 1;
   min-height: 0;
+  /* xterm 的 screen 是固定像素宽；flex 项默认 min-width:auto 会被它撑开，
+     fit 再按撑开后的宽度算 cols，于是每轮缩一列并触发 ResizeObserver 死循环。 */
+  min-width: 0;
   height: 100%;
   padding: 0;
 }
@@ -393,6 +396,7 @@
   position: relative;
   flex: 1;
   min-height: 0;
+  min-width: 0;
   border-radius: 0;
   overflow: hidden;
   background: var(--terminal-background);
@@ -400,48 +404,17 @@
   box-sizing: border-box;
   cursor: text;
   padding: 4px 0 4px 8px;
-  caret-color: transparent;
-  user-select: none;
-  -webkit-user-select: none;
 }
 
-.terminal-surface::selection,
-.terminal-surface *::selection {
-  background: transparent;
-}
-
-.terminal-canvas {
-  display: block;
-  background: var(--terminal-background) !important;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  pointer-events: none;
-}
-
-/* 铺满表面承接焦点与键盘；对齐 xterm 隐藏 textarea 策略。 */
-.terminal-input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
+/* xterm 自己管理选区与隐藏 textarea，外观交给它的 theme，这里只补齐布局与滚动条。 */
+.terminal-surface .xterm {
   height: 100%;
-  opacity: 0;
-  border: none;
-  outline: none;
-  resize: none;
-  padding: 0;
-  margin: 0;
-  overflow: hidden;
-  caret-color: transparent !important;
-  color: transparent !important;
-  background: transparent !important;
-  z-index: 1;
-  cursor: text;
-  /* 允许拖选；禁止浏览器原生文本选中干扰 canvas 选区。 */
-  user-select: none;
-  -webkit-user-select: none;
-  touch-action: none;
+}
+
+.terminal-surface .xterm-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--terminal-foreground) 28%, transparent)
+    transparent;
 }
 
 .terminal-overlay {

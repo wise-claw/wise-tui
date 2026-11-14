@@ -1,20 +1,26 @@
 import { Empty, Spin } from "antd";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { subscribeTerminalFrame, subscribeTerminalOutput } from "../../services/events";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { subscribeTerminalOutput } from "../../services/events";
 import { attachTerminalSession } from "../../services/terminal";
-import { getTerminalThemeState, subscribeTerminalTheme } from "../../stores/terminalThemeStore";
 import {
-  measureTerminalMetrics,
-  releaseTerminalCanvas,
-  renderTerminalFrame,
+  getTerminalThemeState,
+  subscribeTerminalTheme,
+} from "../../stores/terminalThemeStore";
+import {
+  readTerminalXtermTheme,
+  TERMINAL_FONT_FAMILY,
   TERMINAL_FONT_SIZE,
-  terminalFallbackPalette,
-} from "../../utils/alacrittyTerminalCanvas";
+  TERMINAL_LINE_HEIGHT,
+} from "../../utils/terminalXtermTheme";
 import {
   normalizeBackgroundScriptOutputText,
   resolveBackgroundScriptDisplayText,
 } from "../../utils/backgroundScriptOutput";
 import { shouldIgnoreTerminalError } from "../../utils/terminalErrors";
+import "@xterm/xterm/css/xterm.css";
 
 export interface BackgroundScriptTerminalViewProps {
   workspaceId: string;
@@ -32,137 +38,175 @@ export const BackgroundScriptTerminalView = memo(function BackgroundScriptTermin
   terminalId,
   fallbackOutput = "",
 }: BackgroundScriptTerminalViewProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const canvasActiveRef = useRef(false);
-  const [status, setStatus] = useState<"loading" | "canvas" | "text" | "empty">("loading");
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [status, setStatus] = useState<"loading" | "terminal" | "text">("loading");
   const [liveText, setLiveText] = useState("");
 
   const normalizedFallback = useMemo(
     () => normalizeBackgroundScriptOutputText(fallbackOutput),
     [fallbackOutput],
   );
+  // 脚本运行期间 fallbackOutput 每个 chunk 都在增长。它只能作为兜底文本读取，
+  // 不能进 attach effect 的依赖，否则每段输出都会销毁并重建 xterm、重发一次 attach。
+  const fallbackRef = useRef(normalizedFallback);
+  useEffect(() => {
+    fallbackRef.current = normalizedFallback;
+  }, [normalizedFallback]);
 
   useEffect(() => {
     setLiveText("");
     setStatus("loading");
 
-    const container = containerRef.current;
-    const canvas = canvasRef.current;
+    const host = hostRef.current;
     const wid = workspaceId.trim();
     const tid = terminalId.trim();
     if (!wid || !tid) {
-      setStatus(normalizedFallback ? "text" : "empty");
-      if (normalizedFallback) setLiveText(normalizedFallback);
+      setStatus("text");
       return;
     }
 
     let cancelled = false;
-    canvasActiveRef.current = false;
-    let frameUnsub: (() => void) | undefined;
-    let outputUnsub: (() => void) | undefined;
-    let themeUnsub: (() => void) | undefined;
+    let term: Terminal | null = null;
+    let fitAddon: FitAddon | null = null;
     let resizeObserver: ResizeObserver | undefined;
-    let latestFrame: import("../../types/terminal").TerminalFrame | null = null;
+    let themeUnsub: (() => void) | undefined;
+    let replayCursor = 0;
+    let mode: "pending" | "terminal" | "text" = "pending";
+    const pending: { data: string; cursor: number | null }[] = [];
     const textChunks: string[] = [];
 
     const showTextFallback = () => {
-      const merged = resolveBackgroundScriptDisplayText(textChunks, normalizedFallback);
-      setLiveText(merged);
-      setStatus(merged ? "text" : "empty");
-    };
-
-    const subscribeLiveOutput = () => {
-      if (outputUnsub) return;
-      outputUnsub = subscribeTerminalOutput((event) => {
-        if (event.workspaceId !== wid || event.terminalId !== tid) return;
-        if (!event.data) return;
-        textChunks.push(event.data);
-        if (!cancelled && !canvasActiveRef.current) {
-          const merged = resolveBackgroundScriptDisplayText(textChunks, normalizedFallback);
-          setLiveText(merged);
-          if (merged) setStatus("text");
-        }
-      });
-    };
-
-    const paint = () => {
-      if (cancelled || !latestFrame || !container || !canvas) return;
-      const metrics = measureTerminalMetrics(container, TERMINAL_FONT_SIZE);
-      renderTerminalFrame(
-        canvas,
-        latestFrame,
-        metrics,
-        terminalFallbackPalette(getTerminalThemeState().dark),
+      if (cancelled) return;
+      setLiveText(
+        resolveBackgroundScriptDisplayText(textChunks, fallbackRef.current),
       );
+      setStatus("text");
+    };
+
+    // 先订阅再 attach：期间到达的 chunk 先排队，attach 成功后按 cursor 去重补写。
+    const outputUnsub = subscribeTerminalOutput((event) => {
+      if (event.workspaceId !== wid || event.terminalId !== tid) return;
+      if (!event.data) return;
+      if (mode === "pending") {
+        pending.push({ data: event.data, cursor: event.cursor });
+        return;
+      }
+      if (mode === "terminal") {
+        if (term && (event.cursor === null || event.cursor > replayCursor)) {
+          term.write(event.data);
+        }
+        return;
+      }
+      textChunks.push(event.data);
+      showTextFallback();
+    });
+
+    const fit = () => {
+      if (cancelled || !fitAddon || !host) return;
+      if (host.clientWidth < 8 || host.clientHeight < 8) return;
+      try {
+        fitAddon.fit();
+      } catch {
+        // 布局未就绪时 fit 可能抛错，等下一次 ResizeObserver 回调。
+      }
     };
 
     void (async () => {
-      if (!container || !canvas) {
-        showTextFallback();
-        return;
-      }
       try {
         const attach = await attachTerminalSession(wid, tid, 0);
         if (cancelled) return;
-        latestFrame = attach.frame;
-        paint();
-        canvasActiveRef.current = true;
-        setStatus("canvas");
+        if (!host) {
+          mode = "text";
+          for (const chunk of pending) textChunks.push(chunk.data);
+          pending.length = 0;
+          showTextFallback();
+          return;
+        }
 
-        frameUnsub = subscribeTerminalFrame((event) => {
-          if (event.workspaceId !== wid || event.terminalId !== tid) return;
-          latestFrame = event.frame;
-          paint();
+        const instance = new Terminal({
+          allowProposedApi: true,
+          disableStdin: true,
+          cursorBlink: false,
+          scrollback: 2_000,
+          fontFamily: TERMINAL_FONT_FAMILY,
+          fontSize: TERMINAL_FONT_SIZE,
+          lineHeight: TERMINAL_LINE_HEIGHT,
+          theme: readTerminalXtermTheme(host, getTerminalThemeState().dark),
         });
+        term = instance;
+        fitAddon = new FitAddon();
+        instance.loadAddon(fitAddon);
+        instance.loadAddon(new Unicode11Addon());
+        instance.unicode.activeVersion = "11";
+        instance.open(host);
+
+        mode = "terminal";
+        replayCursor = attach.cursor;
+        if (attach.replay) instance.write(attach.replay);
+        for (const chunk of pending) {
+          if (chunk.cursor === null || chunk.cursor > replayCursor) {
+            instance.write(chunk.data);
+          }
+        }
+        pending.length = 0;
+        setStatus("terminal");
+        fit();
 
         themeUnsub = subscribeTerminalTheme(() => {
-          paint();
+          if (cancelled || !term) return;
+          term.options.theme = readTerminalXtermTheme(
+            hostRef.current,
+            getTerminalThemeState().dark,
+          );
         });
 
-        resizeObserver = new ResizeObserver(() => {
-          paint();
-        });
-        resizeObserver.observe(container);
+        resizeObserver = new ResizeObserver(fit);
+        resizeObserver.observe(host);
       } catch (error) {
         if (cancelled) return;
         if (!shouldIgnoreTerminalError(error)) {
           console.warn("attach background script terminal failed", error);
         }
-        subscribeLiveOutput();
+        mode = "text";
+        for (const chunk of pending) textChunks.push(chunk.data);
+        pending.length = 0;
         showTextFallback();
       }
     })();
 
     return () => {
       cancelled = true;
-      frameUnsub?.();
-      outputUnsub?.();
+      outputUnsub();
       themeUnsub?.();
       resizeObserver?.disconnect();
-      if (canvas) releaseTerminalCanvas(canvas);
+      term?.dispose();
+      term = null;
+      fitAddon = null;
     };
-  }, [normalizedFallback, terminalId, workspaceId]);
+  }, [terminalId, workspaceId]);
 
   const displayText = liveText || normalizedFallback;
 
   return (
     <div className="app-monitor-panel__background-script-terminal">
-      <div ref={containerRef} className="app-monitor-panel__background-script-terminal-viewport">
-        {status === "canvas" ? (
-          <canvas ref={canvasRef} className="app-monitor-panel__background-script-terminal-canvas" />
-        ) : null}
+      <div className="app-monitor-panel__background-script-terminal-viewport">
+        {/* 宿主始终渲染，xterm 才有确定尺寸可测量；文本兜底以覆盖层展示。 */}
+        <div
+          ref={hostRef}
+          className="app-monitor-panel__background-script-terminal-xterm"
+        />
         {status === "loading" ? (
           <div className="app-monitor-panel__background-script-terminal-loading" aria-busy="true">
             <Spin size="small" />
             <span>连接终端输出…</span>
           </div>
         ) : null}
-        {status === "text" && displayText ? (
-          <pre className="app-monitor-panel__background-script-terminal-text">{displayText}</pre>
-        ) : null}
-        {status === "empty" ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无脚本输出" />
+        {status === "text" ? (
+          displayText ? (
+            <pre className="app-monitor-panel__background-script-terminal-text">{displayText}</pre>
+          ) : (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无脚本输出" />
+          )
         ) : null}
       </div>
     </div>

@@ -43,16 +43,15 @@ export type TerminalFrame = {
 
 export type TerminalAttachResponse = {
   cursor: number;
-  /** 原始文本重放（运行面板等文本消费者）。 */
+  /** 原始文本重放，xterm.js 直接写入；cursor 用于与实时 terminal-output 去重。 */
   replay: string;
-  /** alacritty_terminal 可视网格，供内置终端 Canvas 渲染。 */
+  /** alacritty_terminal 可视网格快照，保留给只读快照消费者（terminal_scroll / terminal-frame）。 */
   frame: TerminalFrame;
 };
 
-/** 面板收起或切换 tab 时缓存的终端画面状态，用于重挂载后恢复。 */
+/** 面板收起或切换 tab 时缓存的终端尺寸与流位置，用于重挂载后恢复。 */
 export type TerminalSurfaceSnapshot = {
   cols?: number;
   rows?: number;
-  scrollY?: number;
   cursor: number;
 };

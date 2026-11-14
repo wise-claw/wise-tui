@@ -1,17 +1,24 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Button, Select, Spin } from "antd";
 import { ReloadOutlined, ExpandOutlined, CompressOutlined } from "@ant-design/icons";
-import { buildRepositoryCanvasDocument } from "../utils/repositoryCanvas";
+import { buildRepositoryCanvasDocument, repositoryCanvasKeydownFromMessage } from "../utils/repositoryCanvas";
 import { loadRepositoryCanvasAssets } from "../services/repositoryCanvasAssets";
 import "./RepositoryCanvasPreview.css";
 
 export function RepositoryCanvasPreview({ content, path, root, children, toolbarStart }: { content: string; path: string; root?: string; children?: ReactNode; toolbarStart?: ReactNode }) {
   const isDocument = children != null;
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [revision, setRevision] = useState(0);
   const [zoom, setZoom] = useState(100);
   const [expanded, setExpanded] = useState(false);
   const [prepared, setPrepared] = useState<{ content: string; warnings: string[] } | null>(null);
   const [loading, setLoading] = useState(Boolean(root) && !isDocument);
+  // 画布没有 Monaco textarea：挂载即聚焦容器，否则焦点留在文件树/输入框，
+  // 文件编辑器面板 ⌘W/⌘S/⌥L 的 panel.contains 判定失败，快捷键关不掉文件。
+  useEffect(() => {
+    sectionRef.current?.focus({ preventScroll: true });
+  }, []);
   useEffect(() => {
     let cancelled = false;
     setLoading(Boolean(root) && !isDocument);
@@ -37,9 +44,38 @@ export function RepositoryCanvasPreview({ content, path, root, children, toolbar
     window.addEventListener("keydown", close, true);
     return () => window.removeEventListener("keydown", close, true);
   }, [expanded]);
+  // iframe 内的 keydown 到不了宿主 window：接收转发脚本的 postMessage。
+  // Esc 直接收起展开画布（不重放，避免误触会话取消等全局 Esc）；⌘W/⌘S/⌥L 重放为
+  // window keydown，此时 activeElement 仍是面板内的 iframe，面板既有判定即可命中。
+  useEffect(() => {
+    if (isDocument) return;
+    const onMessage = (event: MessageEvent) => {
+      const frame = iframeRef.current;
+      if (!frame || event.source !== frame.contentWindow) return;
+      const detail = repositoryCanvasKeydownFromMessage(event.data);
+      if (!detail) return;
+      if (detail.key === "Escape") {
+        setExpanded(false);
+        return;
+      }
+      window.dispatchEvent(new KeyboardEvent("keydown", { ...detail, bubbles: true, cancelable: true }));
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [isDocument]);
+  const handleMouseDown = (event: ReactMouseEvent<HTMLElement>) => {
+    const target = event.target;
+    if (
+      target instanceof Element &&
+      target.closest("a, button, input, textarea, select, iframe, .ant-select, [contenteditable='true'], [contenteditable='']")
+    ) {
+      return;
+    }
+    sectionRef.current?.focus({ preventScroll: true });
+  };
   const document = useMemo(() => buildRepositoryCanvasDocument(prepared?.content ?? content), [prepared, content]);
   return (
-    <section className={`app-canvas${expanded ? " app-canvas--expanded" : ""}`} aria-label={`${path} 画布`}>
+    <section ref={sectionRef} tabIndex={-1} onMouseDown={handleMouseDown} className={`app-canvas${expanded ? " app-canvas--expanded" : ""}`} aria-label={`${path} 画布`}>
       <div className="app-canvas__toolbar">
         {toolbarStart}
         <div className="app-canvas__actions">
@@ -52,7 +88,7 @@ export function RepositoryCanvasPreview({ content, path, root, children, toolbar
       </div>
       <div className="app-canvas__viewport" aria-busy={loading}>
         {isDocument ? <div key={revision} className="app-canvas__document" style={{ width: `${10000 / zoom}%`, zoom: zoom / 100 }}>{children}</div> : loading ? <div className="app-canvas__loading"><Spin size="small" /> 正在加载画布资源…</div> : (
-          <iframe key={revision} title={`${path} Canvas`} sandbox="allow-scripts" referrerPolicy="no-referrer"
+          <iframe key={revision} ref={iframeRef} title={`${path} Canvas`} sandbox="allow-scripts" referrerPolicy="no-referrer"
             srcDoc={document}
             style={{ width: `${10000 / zoom}%`, height: `${10000 / zoom}%`, zoom: zoom / 100 }} />
         )}

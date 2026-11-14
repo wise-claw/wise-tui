@@ -134,8 +134,7 @@ export function RepositoryFileEditorPanel({
         return;
       }
       const panel = panelRef.current;
-      const target = event.target;
-      if (!panel || !(target instanceof Node) || !panel.contains(target)) {
+      if (!panel || !isKeyboardEventInsidePanel(panel, event)) {
         return;
       }
       event.preventDefault();

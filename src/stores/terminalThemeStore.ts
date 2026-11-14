@@ -16,7 +16,7 @@ import { getAppThemeState, subscribeAppTheme } from "./appThemeStore";
 
 export type TerminalThemeState = {
   mode: TerminalThemeMode;
-  /** 最终生效的深浅（Canvas 兜底色 / 后端调色板 / CSS data 属性共用）。 */
+  /** 最终生效的深浅（xterm 调色板 / 后端 ANSI 调色板 / CSS data 属性共用）。 */
   dark: boolean;
 };
 

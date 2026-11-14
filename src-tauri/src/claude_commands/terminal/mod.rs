@@ -12,14 +12,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
 
-use alacritty_terminal::event::{Event as AlacrittyEvent, EventListener, WindowSize};
+use alacritty_terminal::event::{Event as AlacrittyEvent, EventListener};
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{Config as TermConfig, Term};
 use alacritty_terminal::vte::ansi;
 
 use super::{claude_path_search_prefixes, merge_path_env};
-use frame::{default_indexed_rgb, serialize_frame, set_palette_is_dark, TerminalFrameDto};
+use frame::{serialize_frame, set_palette_is_dark, TerminalFrameDto};
 
 /// PTY reader 线程上限：触发 emit 的字节阈值（保留每次 emit 较小，防止单条 IPC payload 巨大）。
 const TERMINAL_EMIT_FLUSH_BYTES: usize = 16 * 1024;
@@ -65,22 +65,22 @@ pub(crate) struct TerminalAttachResponse {
     pub cursor: usize,
     /// 原始字节文本重放（运行面板 / URL 检测等仍依赖纯文本）。
     pub replay: String,
-    /// alacritty_terminal 可视网格快照，供内置终端 Canvas 渲染。
+    /// alacritty_terminal 可视网格快照。内置终端已改用 xterm.js 直接消费 replay，
+    /// 该字段与 `terminal_scroll` / `terminal-frame` 一并保留为只读快照能力。
     pub frame: TerminalFrameDto,
 }
 
-/// 是否应立刻把 pending/dirty 刷到前端。
+/// 是否应立刻把 pending 刷到前端。
 ///
 /// `reader_idle` 表示当前没有更多可读字节（recv 超时 / 即将回到阻塞 wait）。
 /// 旧逻辑只在下一次 `read()` 成功时检查时间窗，交互 shell 打印完提示符后会一直卡住，
 /// 直到用户再按键产生输出——M2 上更容易踩中这个时序。
 fn should_flush_terminal_output(
     pending_len: usize,
-    dirty: bool,
     last_flush_elapsed: Duration,
     reader_idle: bool,
 ) -> bool {
-    if pending_len == 0 && !dirty {
+    if pending_len == 0 {
         return false;
     }
     if pending_len >= TERMINAL_EMIT_FLUSH_BYTES || pending_len >= TERMINAL_PENDING_HARD_CAP {
@@ -218,54 +218,14 @@ fn replay_output(
     (stream_cursor, replay)
 }
 
+/// alacritty 在这里只负责生成只读网格快照（attach / frame / scroll / theme）。
+/// 终端查询（DA、DSR/CPR、OSC 颜色、CSI 18t、剪贴板读取）由前端 xterm.js 应答，
+/// 后端再写回 PTY 就成了两份应答，vim / less 等会把多出来的字节当成用户输入。
 #[derive(Clone)]
-struct EventProxy {
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    cols: Arc<Mutex<u16>>,
-    rows: Arc<Mutex<u16>>,
-}
+struct EventProxy;
 
 impl EventListener for EventProxy {
-    fn send_event(&self, event: AlacrittyEvent) {
-        match event {
-            AlacrittyEvent::PtyWrite(data) => {
-                if let Ok(mut writer) = self.writer.lock() {
-                    let _ = writer.write_all(data.as_bytes());
-                    let _ = writer.flush();
-                }
-            }
-            AlacrittyEvent::ColorRequest(index, format) => {
-                let rgb = default_indexed_rgb(index);
-                let seq = format(rgb);
-                if let Ok(mut writer) = self.writer.lock() {
-                    let _ = writer.write_all(seq.as_bytes());
-                    let _ = writer.flush();
-                }
-            }
-            AlacrittyEvent::TextAreaSizeRequest(format) => {
-                let cols = self.cols.lock().map(|g| *g).unwrap_or(80);
-                let rows = self.rows.lock().map(|g| *g).unwrap_or(24);
-                let seq = format(WindowSize {
-                    num_lines: rows,
-                    num_cols: cols,
-                    cell_width: 1,
-                    cell_height: 1,
-                });
-                if let Ok(mut writer) = self.writer.lock() {
-                    let _ = writer.write_all(seq.as_bytes());
-                    let _ = writer.flush();
-                }
-            }
-            AlacrittyEvent::ClipboardLoad(_, format) => {
-                let seq = format("");
-                if let Ok(mut writer) = self.writer.lock() {
-                    let _ = writer.write_all(seq.as_bytes());
-                    let _ = writer.flush();
-                }
-            }
-            _ => {}
-        }
-    }
+    fn send_event(&self, _event: AlacrittyEvent) {}
 }
 
 struct EmulatorState {
@@ -291,7 +251,7 @@ impl EmulatorState {
     }
 
     /// VT 解析吃的是 PTY 原始字节；alacritty 在异常序列上可能 panic。
-    /// 捕获后让会话优雅退出，而不是在 `panic=abort`/未捕获时拖垮整进程。
+    /// 捕获后由调用方降级快照，而不是让 panic 拖垮整进程或杀掉会话。
     fn try_advance(&mut self, bytes: &[u8]) -> Result<(), String> {
         if bytes.is_empty() {
             return Ok(());
@@ -419,10 +379,13 @@ impl TerminalManager {
         }
     }
 
-    fn append_output_for_key(&mut self, key: &str, text: &str) {
-        if let Some(session) = self.sessions.get_mut(key) {
-            session.append_output(text);
-        }
+    /// 追加输出并返回追加后的流位置。reader 线程把它随 chunk 一起发给前端，
+    /// 前端据此判断 chunk 是否已被 `terminal_attach` 的 replay 覆盖。
+    /// 会话可能已被 `close` 摘掉，此时返回 None。
+    fn append_output_for_key(&mut self, key: &str, text: &str) -> Option<usize> {
+        let session = self.sessions.get_mut(key)?;
+        session.append_output(text);
+        Some(session.info.cursor)
     }
 
     /// 把 reader 线程逻辑（utf-8 切分、VT 解析、flush、emit、wait、清理会话）抽出来，
@@ -473,103 +436,56 @@ impl TerminalManager {
             let mut carry = Vec::new();
             let mut pending = String::new();
             let mut last_flush = Instant::now();
-            let mut dirty = false;
-            let mut last_fingerprint: Option<u64> = None;
             let mut exit_reason: Option<String> = None;
+            // alacritty panic 会连带毒化它的 mutex，之后每次 lock 都失败。快照降级即可：
+            // 前端 xterm.js 直接消费原始字节，不依赖后端网格，没必要因此杀掉整个会话。
+            let mut snapshot_degraded = false;
 
-            let emit_frame = |emulator: &Arc<Mutex<EmulatorState>>,
-                              last_fingerprint: &mut Option<u64>|
-             -> Result<(), String> {
-                let frame = match emulator.lock() {
-                    Ok(emu) => emu.try_frame()?,
-                    Err(_) => return Ok(()),
-                };
-                // 画面没变就别推：整屏 JSON 的序列化和前端反序列化是长会话里
-                // 最持续的一笔开销，而 shell 输出字节不等于可视网格有变化。
-                let fingerprint = frame.fingerprint();
-                if *last_fingerprint == Some(fingerprint) {
-                    return Ok(());
+            let flush_pending = |pending: &mut String, last_flush: &mut Instant| {
+                if pending.is_empty() {
+                    return;
                 }
-                *last_fingerprint = Some(fingerprint);
+                let chunk = pending.as_str();
+                let mut cursor = None;
+                if let Some(manager) = app.try_state::<Mutex<TerminalManager>>() {
+                    if let Ok(mut guard) = manager.lock() {
+                        cursor = guard.append_output_for_key(&session_key, chunk);
+                    }
+                }
                 let _ = app.emit_to(
                     TERMINAL_EVENT_WINDOW,
-                    "terminal-frame",
+                    "terminal-output",
                     serde_json::json!({
                         "workspaceId": workspace_id,
                         "terminalId": terminal_id,
-                        "frame": frame,
+                        "data": chunk,
+                        "cursor": cursor,
                     }),
                 );
-                Ok(())
-            };
-
-            let flush_pending = |pending: &mut String,
-                                 last_flush: &mut Instant,
-                                 dirty: &mut bool,
-                                 emulator: &Arc<Mutex<EmulatorState>>,
-                                 last_fingerprint: &mut Option<u64>|
-             -> Result<(), String> {
-                if pending.is_empty() && !*dirty {
-                    return Ok(());
-                }
-                if !pending.is_empty() {
-                    let chunk = pending.as_str();
-                    if let Some(manager) = app.try_state::<Mutex<TerminalManager>>() {
-                        if let Ok(mut guard) = manager.lock() {
-                            guard.append_output_for_key(&session_key, chunk);
-                        }
-                    }
-                    let _ = app.emit_to(
-                        TERMINAL_EVENT_WINDOW,
-                        "terminal-output",
-                        serde_json::json!({
-                            "workspaceId": workspace_id,
-                            "terminalId": terminal_id,
-                            "data": chunk,
-                        }),
-                    );
-                    pending.clear();
-                }
-                if *dirty {
-                    emit_frame(emulator, last_fingerprint)?;
-                    *dirty = false;
-                }
+                pending.clear();
                 *last_flush = Instant::now();
-                Ok(())
             };
 
             loop {
                 match rx.recv_timeout(TERMINAL_EMIT_FLUSH_INTERVAL) {
                     Ok(PtyReaderEvent::Bytes(bytes)) => {
-                        let advance_result = match emulator.lock() {
-                            Ok(mut emu) => emu.try_advance(&bytes),
-                            Err(_) => Err("emulator lock poisoned".to_string()),
-                        };
-                        if let Err(message) = advance_result {
-                            exit_reason = Some(message);
-                            break;
+                        if !snapshot_degraded {
+                            let advanced = match emulator.lock() {
+                                Ok(mut emu) => emu.try_advance(&bytes),
+                                Err(_) => Err("emulator lock poisoned".to_string()),
+                            };
+                            if let Err(message) = advanced {
+                                snapshot_degraded = true;
+                                eprintln!("[terminal] VT 快照已停用（{session_key}）：{message}");
+                            }
                         }
-                        dirty = true;
                         carry.extend_from_slice(&bytes);
                         for text in drain_valid_utf8_chunks(&mut carry) {
                             pending.push_str(&text);
                         }
-                        if should_flush_terminal_output(
-                            pending.len(),
-                            dirty,
-                            last_flush.elapsed(),
-                            false,
-                        ) {
-                            if let Err(message) = flush_pending(
-                                &mut pending,
-                                &mut last_flush,
-                                &mut dirty,
-                                &emulator,
-                                &mut last_fingerprint,
-                            ) {
-                                exit_reason = Some(message);
-                                break;
-                            }
+                        if should_flush_terminal_output(pending.len(), last_flush.elapsed(), false)
+                        {
+                            flush_pending(&mut pending, &mut last_flush);
                         }
                     }
                     Ok(PtyReaderEvent::Error(message)) => {
@@ -578,22 +494,8 @@ impl TerminalManager {
                     }
                     Ok(PtyReaderEvent::Eof) => break,
                     Err(RecvTimeoutError::Timeout) => {
-                        if should_flush_terminal_output(
-                            pending.len(),
-                            dirty,
-                            last_flush.elapsed(),
-                            true,
-                        ) {
-                            if let Err(message) = flush_pending(
-                                &mut pending,
-                                &mut last_flush,
-                                &mut dirty,
-                                &emulator,
-                                &mut last_fingerprint,
-                            ) {
-                                exit_reason = Some(message);
-                                break;
-                            }
+                        if should_flush_terminal_output(pending.len(), last_flush.elapsed(), true) {
+                            flush_pending(&mut pending, &mut last_flush);
                         }
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -602,19 +504,9 @@ impl TerminalManager {
             if !carry.is_empty() {
                 pending.push_str(&String::from_utf8_lossy(&carry));
             }
-            if let Err(message) = flush_pending(
-                &mut pending,
-                &mut last_flush,
-                &mut dirty,
-                &emulator,
-                &mut last_fingerprint,
-            ) {
-                if exit_reason.is_none() {
-                    exit_reason = Some(message);
-                }
-            }
+            flush_pending(&mut pending, &mut last_flush);
 
-            // VT panic / 读错误时 shell 可能还活着；先杀再 wait，避免处理线程永久卡住。
+            // 读错误时 shell 可能还活着；先杀再 wait，避免处理线程永久卡住。
             if exit_reason.is_some() {
                 let _ = child.kill();
             }
@@ -652,16 +544,10 @@ impl TerminalManager {
     fn create_emulator(
         cols: u16,
         rows: u16,
-        writer: Arc<Mutex<Box<dyn Write + Send>>>,
     ) -> (Arc<Mutex<EmulatorState>>, Arc<Mutex<u16>>, Arc<Mutex<u16>>) {
         let size_cols = Arc::new(Mutex::new(cols));
         let size_rows = Arc::new(Mutex::new(rows));
-        let proxy = EventProxy {
-            writer,
-            cols: size_cols.clone(),
-            rows: size_rows.clone(),
-        };
-        let emulator = Arc::new(Mutex::new(EmulatorState::new(cols, rows, proxy)));
+        let emulator = Arc::new(Mutex::new(EmulatorState::new(cols, rows, EventProxy)));
         (emulator, size_cols, size_rows)
     }
 
@@ -737,7 +623,7 @@ impl TerminalManager {
 
         let killer = child.clone_killer();
         let (emulator, size_cols, size_rows) =
-            Self::create_emulator(safe_cols, safe_rows, writer.clone());
+            Self::create_emulator(safe_cols, safe_rows);
 
         let workspace_clone = workspace_id.clone();
         let terminal_clone = terminal_id.clone();
@@ -876,7 +762,7 @@ impl TerminalManager {
         let writer: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(Box::new(std::io::sink())));
         let (emulator, size_cols, size_rows) =
-            Self::create_emulator(safe_cols, safe_rows, writer.clone());
+            Self::create_emulator(safe_cols, safe_rows);
 
         let info = TerminalSessionInfo {
             workspace_id: workspace_id.clone(),
@@ -1440,9 +1326,7 @@ mod tests {
 
     #[test]
     fn try_advance_and_try_frame_accept_normal_output() {
-        let writer: Arc<Mutex<Box<dyn Write + Send>>> =
-            Arc::new(Mutex::new(Box::new(std::io::sink())));
-        let (emulator, _, _) = TerminalManager::create_emulator(40, 12, writer);
+        let (emulator, _, _) = TerminalManager::create_emulator(40, 12);
         let mut emu = emulator.lock().expect("lock");
         emu.try_advance(b"hello\n").expect("advance");
         let frame = emu.try_frame().expect("frame");
@@ -1460,7 +1344,6 @@ mod tests {
         // 旧 bug：小段输出落在 16ms 内后阻塞 read，画面卡住直到下一次按键。
         assert!(should_flush_terminal_output(
             32,
-            true,
             Duration::from_millis(1),
             true,
         ));
@@ -1470,19 +1353,16 @@ mod tests {
     fn flush_batches_while_reader_busy_inside_time_window() {
         assert!(!should_flush_terminal_output(
             32,
-            true,
             Duration::from_millis(1),
             false,
         ));
         assert!(should_flush_terminal_output(
             TERMINAL_EMIT_FLUSH_BYTES,
-            true,
             Duration::from_millis(1),
             false,
         ));
         assert!(should_flush_terminal_output(
             32,
-            true,
             TERMINAL_EMIT_FLUSH_INTERVAL,
             false,
         ));
@@ -1492,7 +1372,6 @@ mod tests {
     fn flush_skips_when_nothing_pending() {
         assert!(!should_flush_terminal_output(
             0,
-            false,
             TERMINAL_EMIT_FLUSH_INTERVAL,
             true,
         ));
@@ -1528,8 +1407,7 @@ mod tests {
     fn append_output_trims_buffer_when_exceeding_cap() {
         let writer: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(Box::new(std::io::sink())));
-        let (emulator, size_cols, size_rows) =
-            TerminalManager::create_emulator(80, 24, writer.clone());
+        let (emulator, size_cols, size_rows) = TerminalManager::create_emulator(80, 24);
         let mut session = TerminalSession {
             info: TerminalSessionInfo {
                 workspace_id: "0".to_string(),
@@ -1563,9 +1441,7 @@ mod tests {
 
     #[test]
     fn scroll_display_delta_moves_viewport_into_history() {
-        let writer: Arc<Mutex<Box<dyn Write + Send>>> =
-            Arc::new(Mutex::new(Box::new(std::io::sink())));
-        let (emulator, _cols, _rows) = TerminalManager::create_emulator(40, 8, writer);
+        let (emulator, _cols, _rows) = TerminalManager::create_emulator(40, 8);
         {
             let mut emu = emulator.lock().expect("lock");
             // 写入超过可视行数，形成可滚动历史。

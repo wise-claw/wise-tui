@@ -12,9 +12,14 @@ function createEventHub<T>(event: string) {
   const listeners = new Set<(data: T) => void>();
   let unlisten: UnlistenFn | null = null;
   let setupPromise: Promise<void> | null = null;
+  // listen 是异步的：订阅者可能在它落地前就退订，紧接着又重新订阅（切 tab / 重挂载）。
+  // 不作废旧的那次注册，它 resolve 后会覆盖 unlisten 句柄，留下一个永远收不回的重复监听，
+  // 同一段 PTY 输出被派发两遍——xterm 下表现为重影和重复的终端查询应答。
+  let epoch = 0;
 
   async function setup(onError?: (error: unknown) => void) {
     if (setupPromise) return setupPromise;
+    const setupEpoch = epoch;
     setupPromise = (async () => {
       try {
         const nextUnlisten = await listen<T>(event, ({ payload }) => {
@@ -26,9 +31,8 @@ function createEventHub<T>(event: string) {
             }
           }
         });
-        if (listeners.size === 0) {
+        if (setupEpoch !== epoch) {
           safeUnlisten(nextUnlisten);
-          if (setupPromise) setupPromise = null;
           return;
         }
         unlisten = nextUnlisten;
@@ -41,6 +45,7 @@ function createEventHub<T>(event: string) {
 
   function teardownIfIdle(): void {
     if (listeners.size > 0) return;
+    epoch += 1;
     safeUnlisten(unlisten);
     unlisten = null;
     setupPromise = null;
@@ -63,6 +68,7 @@ function createEventHub<T>(event: string) {
       return setup(onError);
     },
     teardown(): void {
+      epoch += 1;
       safeUnlisten(unlisten);
       unlisten = null;
       setupPromise = null;
@@ -77,6 +83,12 @@ export type TerminalOutputEvent = {
   workspaceId: string;
   terminalId: string;
   data: string;
+  /**
+   * 本 chunk 追加后的后端流位置（字节累计）。与 `terminal_attach` 返回的 cursor
+   * 同一坐标系，消费者据此判断 chunk 是否已被 replay 覆盖，避免重放段显示两遍。
+   * 会话已被 close 摘掉时为 null，此时无从比较，按新内容处理。
+   */
+  cursor: number | null;
 };
 
 export type TerminalExitEvent = {

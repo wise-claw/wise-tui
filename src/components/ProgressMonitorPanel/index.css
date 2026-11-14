@@ -1988,9 +1988,16 @@
   background: var(--ant-color-bg-container);
 }
 
-.app-monitor-panel__background-script-terminal-canvas {
-  display: block;
-  width: 100%;
+/* 宿主始终渲染且高度确定，xterm 的 fit 才能测出 cols/rows。 */
+.app-monitor-panel__background-script-terminal-xterm {
+  height: 100%;
+  min-height: 280px;
+  padding: 4px 6px;
+  box-sizing: border-box;
+}
+
+.app-monitor-panel__background-script-terminal-xterm .xterm {
+  height: 100%;
 }
 
 .app-monitor-panel__background-script-terminal-loading {
@@ -2005,10 +2012,12 @@
   background: color-mix(in srgb, var(--ant-color-bg-container) 88%, transparent);
 }
 
+/* 文本兜底覆盖在空宿主之上：进程已退出时不创建 xterm，宿主仍占位但无内容。 */
 .app-monitor-panel__background-script-terminal-text {
+  position: absolute;
+  inset: 0;
   margin: 0;
   padding: 12px 14px;
-  min-height: 280px;
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;

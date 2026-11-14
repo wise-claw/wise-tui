@@ -621,7 +621,7 @@ export function ClaudeChatInner({
       return;
     }
     // 内置终端表面自己管焦点；不要抢到 chatRoot，否则 Claude Code CLI 无法继续接收按键。
-    if (hit.closest(".terminal-shell, .terminal-surface, .terminal-input")) return;
+    if (hit.closest(".terminal-shell, .terminal-surface")) return;
     if (hit.closest(".app-session-quick-actions")) return;
     if (hit.closest("[data-wise-composer-root]")) return;
     if (hit.closest(".monaco-editor, .milkdown, .tiptap, .ProseMirror")) return;
@@ -662,8 +662,8 @@ export function ClaudeChatInner({
 
       // 内置终端里跑的是 Claude Code CLI：Esc 必须交给 PTY，不能在此取消会话并吞掉按键。
       const inTerminal =
-        (t instanceof Element && Boolean(t.closest(".terminal-shell, .terminal-input"))) ||
-        (ae instanceof Element && Boolean(ae.closest(".terminal-shell, .terminal-input")));
+        (t instanceof Element && Boolean(t.closest(".terminal-shell"))) ||
+        (ae instanceof Element && Boolean(ae.closest(".terminal-shell")));
       if (inTerminal) return;
 
       e.preventDefault();
