@@ -524,9 +524,26 @@
   color: var(--ant-color-text-tertiary);
 }
 
+/* 发布提示收成一条紧凑提示条：不再撑满剩余高度，图标/文案/操作贴在一起 */
 .git-diff-mode__empty--publish {
-  flex-wrap: wrap;
+  flex: none;
+  align-self: stretch;
   align-items: center;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  column-gap: 6px;
+  max-width: calc(100% - 24px);
+  margin: 10px 12px 8px;
+  padding: 5px 8px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: var(--ant-color-fill-quaternary);
+  text-align: left;
+}
+
+.git-diff-mode__empty--publish .git-diff-mode__empty-copy {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .git-diff-mode__empty-icon {
@@ -539,10 +556,13 @@
 }
 
 .git-diff-mode__publish-btn {
+  flex: 0 0 auto;
   height: auto;
+  margin-inline-start: 0;
   padding: 0 2px;
   font-size: 13px;
   line-height: 1.35;
+  white-space: nowrap;
 }
 
 .git-panel-body-placeholder {
@@ -556,6 +576,12 @@
 .app-git-panel--multi .git-diff-mode__empty {
   flex: none;
   padding: 6px 12px;
+}
+
+/* 多仓库卡片内保持同样的紧凑提示条外观 */
+.app-git-panel--multi .git-diff-mode__empty--publish {
+  margin: 8px 12px 4px;
+  padding: 4px 8px;
 }
 
 /* ── Header ── */

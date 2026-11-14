@@ -4047,6 +4047,7 @@ function ComposerInner({
       <div
         ref={inputAreaRef}
         className="app-claude-input-area"
+        data-wise-repo-file-drop-own="attach"
         onDragOver={handleInputAreaDragOver}
         onDragLeave={handleInputAreaDragLeave}
         onDropCapture={handleInputAreaDropCapture}

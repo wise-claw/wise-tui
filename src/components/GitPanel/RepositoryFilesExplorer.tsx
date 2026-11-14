@@ -406,6 +406,7 @@ export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
             : ""
         }`}
         onPointerLeave={() => setRowHoverPath(null)}
+        data-wise-repo-file-drop-own="move"
         onDragOver={treeDrop.onDragOver}
         onDragLeave={treeDrop.onDragLeave}
         onDrop={treeDrop.onDrop}

@@ -1,5 +1,7 @@
+import { FileOutlined } from "@ant-design/icons";
 import { createContext, useContext, useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { markPaneActive } from "../../stores/activePaneIndexStore";
+import { useRepositoryFileDragOpen } from "../../hooks/useRepositoryFileDragOpen";
 import {
   clampWorkspaceFileTreeRailWidthPx,
   WORKSPACE_FILE_TREE_RAIL_DEFAULT_WIDTH_PX,
@@ -68,6 +70,15 @@ export function PaneWorkspace({
     openFile(path, { ...options, fileRootPath: repositoryPath, targetPaneIndex: paneIndex });
   }, [openFile, paneIndex, repositoryPath]);
 
+  /** 从文件树把文件拖到本屏任意位置即可打开（与点击文件树同一条通路）。 */
+  const openDroppedFile = useCallback((relativePath: string) => {
+    handleOpenFile(relativePath, { fromFileTree: true });
+  }, [handleOpenFile]);
+  const fileDragOpen = useRepositoryFileDragOpen({
+    enabled: Boolean(repositoryPath?.trim()),
+    onOpenFile: openDroppedFile,
+  });
+
   return (
     <div
       ref={setRootRef}
@@ -75,6 +86,9 @@ export function PaneWorkspace({
       data-pane-index={paneIndex}
       onMouseDownCapture={() => markPaneActive(paneIndex)}
       onFocusCapture={() => markPaneActive(paneIndex)}
+      onDragOver={fileDragOpen.onDragOver}
+      onDragLeave={fileDragOpen.onDragLeave}
+      onDrop={fileDragOpen.onDrop}
     >
       {cornerButton}
       {open && repositoryPath ? (
@@ -94,6 +108,17 @@ export function PaneWorkspace({
       ) : null}
       <div className="app-pane-workspace-content">
         {children({ fileTreeRailOpen: open, onToggleFileTree: toggle })}
+        {fileDragOpen.dropTargetPath ? (
+          <div className="app-pane-file-drop" aria-hidden="true">
+            <div className="app-pane-file-drop__card">
+              <FileOutlined className="app-pane-file-drop__icon" />
+              <span className="app-pane-file-drop__text">
+                <span className="app-pane-file-drop__hint">松开打开</span>
+                <span className="app-pane-file-drop__path">{fileDragOpen.dropTargetPath}</span>
+              </span>
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );

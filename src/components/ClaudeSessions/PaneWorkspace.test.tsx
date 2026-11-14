@@ -1,11 +1,17 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import type { DragEvent as ReactDragEvent } from "react";
 import type { WorkspaceFileTreeRailProps } from "../WorkspaceFileTreeRail";
 import type { GitPanelOpenFileOptions } from "../GitPanel/types";
 import { RepositoryFileEditorOpenFileContext } from "../RepositoryFileEditorOpenFileContext";
 import { getActivePaneIndex, resetActivePaneIndex } from "../../stores/activePaneIndexStore";
 import { MainLayoutResizeHandle } from "../MainLayoutResizeHandle";
+import { REPOSITORY_FILE_DROP_OWN_ATTR } from "../../hooks/useRepositoryFileDragOpen";
+import {
+  WISE_REPOSITORY_FILE_DRAG_MIME,
+  setWiseRepositoryFileDragData,
+} from "../../utils/repositoryFileDrag";
 
 mock.module("../WorkspaceFileTreeRail", () => ({
   WorkspaceFileTreeRail: (props: WorkspaceFileTreeRailProps) => (
@@ -35,6 +41,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => renderer?.unmount());
   renderer = null;
+  // 拖拽会话是模块级状态：清掉，避免用例之间互相点亮落点提示。
+  window.dispatchEvent(new window.Event("dragend"));
   for (const [key, value] of previousGlobals) {
     if (value === undefined) delete globals[key];
     else globals[key] = value;
@@ -43,8 +51,37 @@ afterEach(() => {
   resetActivePaneIndex();
 });
 
-function pane(index: number, repositoryPath: string) {
-  return (
+/** 构造一次「文件树文件拖拽」事件：dragstart 的数据走真实工具函数，落点按需伪造 target。 */
+function repoFileDragEvent(
+  relativePath: string,
+  options?: { isDir?: boolean; target?: HTMLElement },
+) {
+  const isDir = options?.isDir === true;
+  const raw = JSON.stringify({ relativePath, isDir });
+  const dataTransfer = {
+    types: [WISE_REPOSITORY_FILE_DRAG_MIME],
+    dropEffect: "none",
+    effectAllowed: "uninitialized",
+    getData: (type: string) => (type === WISE_REPOSITORY_FILE_DRAG_MIME ? raw : ""),
+    setData: () => {},
+    clearData: () => {},
+  };
+  setWiseRepositoryFileDragData(dataTransfer as unknown as DataTransfer, relativePath, { isDir });
+  const state = { prevented: false };
+  const event = {
+    target: options?.target ?? document.createElement("div"),
+    preventDefault: () => { state.prevented = true; },
+    stopPropagation: () => {},
+    dataTransfer,
+  };
+  return {
+    event: event as unknown as ReactDragEvent<HTMLElement>,
+    dataTransfer,
+    get prevented() { return state.prevented; },
+  };
+}
+
+function pane(index: number, repositoryPath: string) {  return (
     <PaneWorkspace key={index} paneIndex={index} repositoryPath={repositoryPath} repositoryName={`repo-${index}`}>
       {({ fileTreeRailOpen, onToggleFileTree }) => (
         <button title={`toggle-${index}`} aria-pressed={fileTreeRailOpen} onClick={onToggleFileTree} />
@@ -126,5 +163,56 @@ describe("PaneWorkspace", () => {
     expect(opens[0]?.fileRootPath).toBe("/repo/new");
     act(() => renderer!.root.findByType(MainLayoutResizeHandle).props.onWidthChange(1));
     expect(renderer!.root.findByType(MainLayoutResizeHandle).props.startWidthPx).toBe(180);
+  });
+
+  test("dragging a repository file onto the pane opens it in that pane", () => {
+    const opens: Array<[string, GitPanelOpenFileOptions | undefined]> = [];
+    act(() => {
+      renderer = create(
+        <RepositoryFileEditorOpenFileContext.Provider value={(path, options) => opens.push([path, options])}>
+          {pane(0, "/repo/first")}{pane(1, "/repo/second")}
+        </RepositoryFileEditorOpenFileContext.Provider>,
+      );
+    });
+    const target = renderer!.root.findByProps({ "data-pane-index": 1 });
+    const dragOver = repoFileDragEvent("src/panel.ts");
+    act(() => target.props.onDragOver(dragOver.event));
+    expect(dragOver.prevented).toBe(true);
+    expect(dragOver.dataTransfer.dropEffect).toBe("copy");
+    // 悬停即显示落点提示，避免用户不知道松手会发生什么。
+    expect(renderer!.root.findAllByProps({ className: "app-pane-file-drop" })).toHaveLength(1);
+    expect(
+      renderer!.root.findAllByProps({ className: "app-pane-file-drop__path" })[0]?.children,
+    ).toEqual(["src/panel.ts"]);
+
+    act(() => target.props.onDrop(repoFileDragEvent("src/panel.ts").event));
+    expect(opens).toEqual([["src/panel.ts", {
+      fromFileTree: true, fileRootPath: "/repo/second", targetPaneIndex: 1,
+    }]]);
+    expect(getActivePaneIndex()).toBe(1);
+    expect(renderer!.root.findAllByProps({ className: "app-pane-file-drop" })).toHaveLength(0);
+  });
+
+  test("directory drops and containers owning the drop are left alone", () => {
+    const opens: string[] = [];
+    act(() => {
+      renderer = create(
+        <RepositoryFileEditorOpenFileContext.Provider value={(path) => opens.push(path)}>
+          {pane(0, "/repo/first")}
+        </RepositoryFileEditorOpenFileContext.Provider>,
+      );
+    });
+    const root = renderer!.root.findByProps({ "data-pane-index": 0 });
+    const dirDrop = repoFileDragEvent("docs", { isDir: true });
+    act(() => root.props.onDrop(dirDrop.event));
+    expect(dirDrop.prevented).toBe(false);
+
+    // 输入框 / 文件树自己处理落点（插入 @ 引用、移动文件），整屏打开要让开。
+    const ownTarget = document.createElement("div");
+    ownTarget.setAttribute(REPOSITORY_FILE_DROP_OWN_ATTR, "attach");
+    const ownDrop = repoFileDragEvent("README.md", { target: ownTarget });
+    act(() => root.props.onDrop(ownDrop.event));
+    expect(ownDrop.prevented).toBe(false);
+    expect(opens).toEqual([]);
   });
 });

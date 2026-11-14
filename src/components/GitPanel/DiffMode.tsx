@@ -726,7 +726,7 @@ function DiffModeInner({
         needsPublish ? (
           <div className="git-diff-mode__empty git-diff-mode__empty--publish" role="status">
             <CloudUploadOutlined className="git-diff-mode__empty-icon git-diff-mode__empty-icon--publish" aria-hidden />
-            <span>
+            <span className="git-diff-mode__empty-copy">
               本地分支「{status.branch}」尚未同步到远端
             </span>
             <Button
