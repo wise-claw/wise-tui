@@ -96,6 +96,13 @@ pub(crate) fn parse_codex_rollout_model(raw_line: &str) -> Option<String> {
 /// `item_completed` 里的 `UserMessage` 正文（真实用户输入；注入上下文不会走这里）。
 pub(crate) fn parse_codex_rollout_user_preview(raw_line: &str) -> Option<String> {
     let line = raw_line.trim();
+    // 目标回合没有 `UserMessage` item，用户输入被注入成 `user_goal` 上下文；
+    // 列表预览同样按 `/goal <目标>` 展示，避免这类会话在侧栏只剩助手标题。
+    if line.contains("codex_internal_context") && line.contains("user_goal") {
+        let value: Value = serde_json::from_str(line).ok()?;
+        let text = codex_response_item_user_text(&value)?;
+        return parse_codex_goal_context_objective(&text).map(|objective| format!("/goal {objective}"));
+    }
     if !line.contains("UserMessage") {
         return None;
     }
@@ -147,6 +154,13 @@ pub(crate) fn map_codex_rollout_line(raw_line: &str) -> Vec<String> {
             .unwrap_or_default();
     }
 
+    // 目标回合不会产生 `UserMessage` item：`/goal <目标>` 被 app-server 换成
+    // `<codex_internal_context source="user_goal">` 注入。这里把它还原成用户行，
+    // 否则从原生 rollout 重载会话时用户气泡整个消失、只剩模型输出。
+    if value.get("type").and_then(Value::as_str) == Some("response_item") {
+        return map_codex_goal_response_item(&value, ts_ms);
+    }
+
     if value.get("type").and_then(Value::as_str) != Some("event_msg") {
         return Vec::new();
     }
@@ -179,6 +193,53 @@ pub(crate) fn map_codex_rollout_line(raw_line: &str) -> Vec<String> {
         _ => Vec::new(),
     };
     lines
+}
+
+/// `response_item` 里唯一要还原的用户行：目标注入上下文（`source="user_goal"`）。
+/// 其它注入（`<skills_instructions>`、AGENTS.md、目标续跑上下文）都不是用户输入，必须忽略。
+fn map_codex_goal_response_item(value: &Value, ts_ms: Option<i64>) -> Vec<String> {
+    match codex_response_item_user_text(value).and_then(|text| parse_codex_goal_context_objective(&text)) {
+        Some(objective) => vec![user_turn_line(&format!("/goal {objective}"), ts_ms)],
+        None => Vec::new(),
+    }
+}
+
+/// 取 `response_item` 里 user 消息的正文（内容块可能是 `input_text` / `text`）。
+fn codex_response_item_user_text(value: &Value) -> Option<String> {
+    let payload = value.get("payload")?;
+    if payload.get("type").and_then(Value::as_str) != Some("message") {
+        return None;
+    }
+    if payload.get("role").and_then(Value::as_str) != Some("user") {
+        return None;
+    }
+    payload.get("content").and_then(Value::as_array).map(|blocks| {
+        blocks
+            .iter()
+            .filter_map(|block| block.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+}
+
+/// 从 `User set the goal: "<目标>"` 取出目标正文；续跑上下文（`source="goal"`）不算用户输入。
+fn parse_codex_goal_context_objective(text: &str) -> Option<String> {
+    if !text.contains(r#"<codex_internal_context source="user_goal">"#) {
+        return None;
+    }
+    let marker = "User set the goal:";
+    let rest = text.split_once(marker)?.1.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    // 目标正文可能跨行，用「引号 + 换行」收尾；兜底取最后一个引号。
+    let end = rest
+        .find("\"\n")
+        .or_else(|| rest.find("\"\r\n"))
+        .or_else(|| rest.rfind('"'))?;
+    let objective = rest[..end].trim();
+    if objective.is_empty() {
+        return None;
+    }
+    Some(objective.to_string())
 }
 
 fn map_rollout_item(item: &Value) -> Vec<String> {
@@ -501,6 +562,35 @@ mod tests {
         let line = r#"{"timestamp":"2026-09-25T23:41:23.511Z","ordinal":2,"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"You are a coding agent"}]}}"#;
         assert!(map_codex_rollout_line(line).is_empty());
         assert!(parse_codex_rollout_user_preview(line).is_none());
+    }
+
+    #[test]
+    fn restores_goal_prompt_from_user_goal_context() {
+        let line = r#"{"timestamp":"2026-11-14T09:48:31.000Z","ordinal":2,"type":"response_item","payload":{"type":"message","id":"msg-1","role":"user","content":[{"type":"input_text","text":"<codex_internal_context source=\"user_goal\">\nUser set the goal: \"你好\"\nUser set goal status: \"active\".\n</codex_internal_context>"}]}}"#;
+        let out = lines_of(map_codex_rollout_line(line));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["type"], "user");
+        assert_eq!(out[0]["message"]["content"][0]["text"], "/goal 你好");
+        assert!(out[0]["timestamp"].as_i64().unwrap() > 1_700_000_000_000);
+        // 侧栏预览同样能看到用户输入，而不是只剩助手标题。
+        assert_eq!(parse_codex_rollout_user_preview(line).as_deref(), Some("/goal 你好"));
+    }
+
+    #[test]
+    fn keeps_multiline_goal_objective_intact() {
+        let text = "<codex_internal_context source=\"user_goal\">\nUser set the goal: \"第一行\n第二行\"\nUser set goal status: \"active\".\n</codex_internal_context>";
+        assert_eq!(
+            parse_codex_goal_context_objective(text).as_deref(),
+            Some("第一行\n第二行")
+        );
+    }
+
+    #[test]
+    fn ignores_goal_continuation_and_other_injected_user_context() {
+        let continuation = r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<codex_internal_context source=\"goal\">\nContinue working toward the active thread goal.\n\n<objective>\n你好\n</objective>\n</codex_internal_context>"}]}}"#;
+        assert!(map_codex_rollout_line(continuation).is_empty());
+        let agents_md = r##"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /repo"}]}}"##;
+        assert!(map_codex_rollout_line(agents_md).is_empty());
     }
 
     #[test]

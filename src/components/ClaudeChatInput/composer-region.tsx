@@ -179,6 +179,7 @@ import { userMessagePlainTextForDisplay } from "../../utils/claudeChatMessageDis
 import { buildCursorComposerSendPayload } from "../../services/cursorComposerPrompt";
 import {
   executeComposerLocalSlashCommand,
+  composerLocalSlashDispatchesTurn,
   composerLocalSlashPendingMessage,
   parseComposerLocalSlashCommand,
   prepareSlashCommandOutboundForEngine,
@@ -240,7 +241,6 @@ import { AutoApproveBadge } from "./AutoApproveBadge";
 import { ClaudePermissionModeBadge } from "./ClaudePermissionModeBadge";
 import { CodexPermissionModeBadge } from "./CodexPermissionModeBadge";
 import { ComposerCodexReasoningEffortBadge } from "./ComposerCodexReasoningEffortBadge";
-import { ComposerCodexGoalBadge } from "./ComposerCodexGoalBadge";
 import {
   clearCodexGoalIntent,
   setCodexGoalIntent,
@@ -2151,7 +2151,12 @@ function ComposerInner({
         }
         const userText = logicalSnap.trim();
         clearComposerSurfaceSync(userText);
-        if (localSlashCommand.kind !== "clear") onAppendUserMessage?.(session.id, userText);
+        // `/goal <文本>`、`/goal resume` 会走正常回合派发，用户气泡由发送链路写入一次；
+        // 这里再补会多出一条完全相同的消息。查询/暂停/清除等只回文本的命令仍由这里补气泡。
+        const bubbleWrittenByTurn = composerLocalSlashDispatchesTurn(localSlashCommand);
+        if (localSlashCommand.kind !== "clear" && !bubbleWrittenByTurn) {
+          onAppendUserMessage?.(session.id, userText);
+        }
         const pendingLabel = composerLocalSlashPendingMessage(localSlashCommand);
         if (pendingLabel) {
           onAppendSystemMessage?.(session.id, pendingLabel);
@@ -3654,19 +3659,6 @@ function ComposerInner({
         {/* 引擎权限预设：紧挨语音按钮右侧（Semi 输入底栏可见工具区） */}
         {!conversationTarget && isCodexEngineFamily ? (
           <CodexPermissionModeBadge
-            iconOnly={
-              compactFooterChrome ||
-              paneCount > 1 ||
-              composerFooterChrome.composerFooterTriggerDisplayMode === "icon"
-            }
-          />
-        ) : null}
-        {!conversationTarget && sessionExecutionEngine === "codex-rpc" ? (
-          <ComposerCodexGoalBadge
-            sessionId={session.id}
-            threadId={session.claudeSessionId}
-            projectPath={session.repositoryPath ?? ""}
-            onResumeGoal={(objective) => dispatchCodexGoalTurn(objective, "/goal resume")}
             iconOnly={
               compactFooterChrome ||
               paneCount > 1 ||

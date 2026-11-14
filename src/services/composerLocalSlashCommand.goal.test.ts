@@ -190,3 +190,25 @@ describe("/goal 命令执行", () => {
     expect(getGoal).not.toHaveBeenCalled();
   });
 });
+
+describe("/goal 与普通消息一致的消息呈现", () => {
+  test("不再插入同步提示", async () => {
+    const { composerLocalSlashPendingMessage } = await import("./composerLocalSlashCommand");
+    const command = parseComposerLocalSlashCommand("/goal 完成登录页", "codex-rpc");
+    expect(command?.kind).toBe("goal");
+    expect(composerLocalSlashPendingMessage(command!)).toBeNull();
+  });
+
+  test("开回合的命令不写用户气泡，纯文本命令仍写", async () => {
+    const { composerLocalSlashDispatchesTurn } = await import("./composerLocalSlashCommand");
+    const set = parseComposerLocalSlashCommand("/goal 完成登录页", "codex-rpc");
+    const resume = parseComposerLocalSlashCommand("/goal resume", "codex-rpc");
+    const status = parseComposerLocalSlashCommand("/goal status", "codex-rpc");
+    const usage = parseComposerLocalSlashCommand("/goal", "codex-rpc");
+    expect(composerLocalSlashDispatchesTurn(set!)).toBe(true);
+    expect(composerLocalSlashDispatchesTurn(resume!)).toBe(true);
+    expect(composerLocalSlashDispatchesTurn(status!)).toBe(false);
+    // 参数非法时只回本地用法提示，不会开回合。
+    expect(composerLocalSlashDispatchesTurn(usage!)).toBe(false);
+  });
+});

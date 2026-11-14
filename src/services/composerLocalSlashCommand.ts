@@ -486,7 +486,8 @@ function pendingLabelFor(command: ComposerLocalSlashCommand): string {
     case "ultracode":
       return ""; // 由 caller 同步写 store，无需 spinner 文案
     case "goal":
-      return "正在同步 Codex 持久目标…";
+      // 目标命令与普通消息一致：只落用户气泡 + 回合输出，不插「正在同步…」这类状态提示。
+      return "";
     default:
       return "正在处理命令…";
   }
@@ -496,6 +497,8 @@ export function composerLocalSlashPendingMessage(command: ComposerLocalSlashComm
   if (
     command.kind === "help" ||
     command.kind === "config" ||
+    // `/goal` 与普通消息一致：只写用户气泡 + 回合输出，不插「正在同步…」提示。
+    command.kind === "goal" ||
     command.kind === "compact" ||
     command.kind === "clear" ||
     command.kind === "new" ||
@@ -505,6 +508,20 @@ export function composerLocalSlashPendingMessage(command: ComposerLocalSlashComm
     return null;
   }
   return pendingLabelFor(command);
+}
+
+/**
+ * 该命令会自己去开一轮 Codex 回合（`/goal <文本>`、`/goal resume`）。
+ * 这类命令的用户气泡由发送链路按普通消息写入，composer 不能再补一次，否则会出现两条相同气泡。
+ */
+export function composerLocalSlashDispatchesTurn(
+  command: ComposerLocalSlashCommand,
+): boolean {
+  if (command.kind !== "goal") return false;
+  // 参数非法时只回本地提示，不会真正开回合 → 气泡仍需 composer 自己写。
+  if (command.goal?.usageError) return false;
+  const action = command.goal?.action;
+  return action === "set" || action === "resume";
 }
 
 function formatCodexGoalMarkdown(goal: CodexThreadGoal | null, heading: string): string {

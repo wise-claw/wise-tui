@@ -13,7 +13,8 @@
 
 export type UserMessageAtRefToken =
   | { type: "text"; value: string }
-  | { type: "at"; value: string };
+  | { type: "at"; value: string }
+  | { type: "slash"; value: string };
 
 /** 全角 / 半角 `@`。 */
 const AT_SIGNS = new Set(["@", "＠"]);
@@ -58,7 +59,24 @@ function readAtRef(text: string, atIndex: number): { value: string; end: number 
   return { value: text.slice(atIndex, end), end };
 }
 
-/** 把消息正文切成「普通文本 / @引用」token 序列；无引用时返回单个 text token。 */
+/** `/cmd` 必须在行首（允许行首缩进），避免把 `a/b`、`https://x` 里的 `/` 当命令。 */
+function isSlashCommandBoundary(text: string, slashIndex: number): boolean {
+  if (slashIndex === 0) return true;
+  const lineStart = text.lastIndexOf("\n", slashIndex - 1) + 1;
+  return /^[ \t]*$/.test(text.slice(lineStart, slashIndex));
+}
+
+/** 只吃掉命令关键字本身（`/goal`、`/compact`），参数与正文留在普通文本里。 */
+function readSlashCommand(text: string, slashIndex: number): { value: string; end: number } | null {
+  const match = /^\/[A-Za-z][A-Za-z0-9_-]*/.exec(text.slice(slashIndex, slashIndex + 48));
+  if (!match) return null;
+  const end = slashIndex + match[0].length;
+  // 行首绝对路径（`/Users/sjl/repo`）不是命令：命令 token 后面只会是空白或行尾。
+  if (text[end] === "/") return null;
+  return { value: match[0], end };
+}
+
+/** 把消息正文切成「普通文本 / @引用 / 斜杠命令」token 序列；无特殊片段时返回单个 text token。 */
 export function splitUserMessageAtRefs(text: string): UserMessageAtRefToken[] {
   if (!text) return [];
   const tokens: UserMessageAtRefToken[] = [];
@@ -66,6 +84,18 @@ export function splitUserMessageAtRefs(text: string): UserMessageAtRefToken[] {
   let index = 0;
 
   while (index < text.length) {
+    if (text[index] === "/") {
+      const command = isSlashCommandBoundary(text, index) ? readSlashCommand(text, index) : null;
+      if (command) {
+        if (index > cursor) tokens.push({ type: "text", value: text.slice(cursor, index) });
+        tokens.push({ type: "slash", value: command.value });
+        cursor = command.end;
+        index = command.end;
+        continue;
+      }
+      index += 1;
+      continue;
+    }
     if (!AT_SIGNS.has(text[index]!)) {
       index += 1;
       continue;

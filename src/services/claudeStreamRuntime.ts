@@ -628,7 +628,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
         }),
       );
     }
-    // Codex `thread/goal/*`：目标快照投影到 per-tab store，供 composer chip 与 /goal status 使用。
+    // Codex `thread/goal/*`：目标快照投影到 per-tab store，供 /goal status 使用。
     const threadGoalUpdated = extractThreadGoalUpdatedFromParsed(parsed);
     if (threadGoalUpdated) {
       setCodexThreadGoalSnapshot(tid, threadGoalUpdated.goal);

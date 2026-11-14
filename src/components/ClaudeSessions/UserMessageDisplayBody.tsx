@@ -29,7 +29,7 @@ function userMessageDisplayKey(msg: ClaudeMessage): string {
 
 /**
  * 用户消息正文：按原文纯文本展示，避免 lint 日志等被 Markdown 误解析。
- * `@文件/目录` 引用按 Composer 语义加高亮，对照 Codex 桌面端把引用从正文里凸显出来。
+ * `@文件/目录` 引用与行首斜杠命令按 Composer 语义加高亮，让它们从正文里凸显出来。
  */
 function UserMessagePlainText({ text }: { text: string }) {
   const compactText = useMemo(
@@ -43,19 +43,27 @@ function UserMessagePlainText({ text }: { text: string }) {
   }
   return (
     <div className="app-claude-user-message-plain">
-      {tokens.map((token, index) =>
-        token.type === "at" ? (
-          <span
-            key={index}
-            className="app-claude-user-message-at-ref"
-            title={token.value}
-          >
-            {token.value}
-          </span>
-        ) : (
-          <span key={index}>{token.value}</span>
-        ),
-      )}
+      {tokens.map((token, index) => {
+        if (token.type === "at") {
+          return (
+            <span
+              key={index}
+              className="app-claude-user-message-at-ref"
+              title={token.value}
+            >
+              {token.value}
+            </span>
+          );
+        }
+        if (token.type === "slash") {
+          return (
+            <span key={index} className="app-claude-user-message-slash-command">
+              {token.value}
+            </span>
+          );
+        }
+        return <span key={index}>{token.value}</span>;
+      })}
     </div>
   );
 }

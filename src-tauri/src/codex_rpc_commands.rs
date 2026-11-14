@@ -896,22 +896,36 @@ pub(crate) async fn execute_codex_rpc(
                 match tokio::time::timeout(goal_state.turn_wait_timeout(), events.next()).await {
                     Ok(result) => result,
                     Err(_) => {
-                        let text = if goal_state.completed_turns == 0 {
+                        // 目标本身仍保留；只是服务端暂未自动开下一回合。
+                        // 这里不再补「等待超时」之类会话消息：目标进度靠模型自己的回复体现，
+                        // 只有从未开过回合（真正的失败）才落一条错误说明。
+                        if goal_state.completed_turns == 0 {
                             success = false;
-                            "Codex 已接受持久目标，但未开启执行回合。请重试或检查 Codex 登录状态。"
-                        } else {
-                            // 目标本身仍保留；只是服务端暂未自动开下一回合。
-                            "Codex 目标暂未继续推进（等待下一回合超时）。可发送消息或 /goal resume 继续。"
-                        };
-                        let line = json!({
-                            "type": "assistant",
-                            "message": { "role": "assistant", "content": [{
-                                "type": "text",
-                                "text": text
-                            }] }
-                        }).to_string();
-                        persist_codex_rpc_event_lines(&mut transcript_writer, &project_path_loop, &session_id_loop, std::slice::from_ref(&line));
-                        emit_adapted_stream_payload(&app_loop, crate::claude_events::CLAUDE_STREAM_EVENT_OUTPUT, &session_id_loop, &line, invocation_key_loop.as_deref());
+                            let line = json!({
+                                "type": "assistant",
+                                "message": {
+                                    "role": "assistant",
+                                    "content": [{
+                                        "type": "text",
+                                        "text": "Codex 已接受持久目标，但未开启执行回合。请重试或检查 Codex 登录状态。"
+                                    }]
+                                }
+                            })
+                            .to_string();
+                            persist_codex_rpc_event_lines(
+                                &mut transcript_writer,
+                                &project_path_loop,
+                                &session_id_loop,
+                                std::slice::from_ref(&line),
+                            );
+                            emit_adapted_stream_payload(
+                                &app_loop,
+                                crate::claude_events::CLAUDE_STREAM_EVENT_OUTPUT,
+                                &session_id_loop,
+                                &line,
+                                invocation_key_loop.as_deref(),
+                            );
+                        }
                         break;
                     }
                 }

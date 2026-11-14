@@ -26,8 +26,6 @@ pub struct CodexRpcStreamAdaptState {
     turn_token_usage: Option<Value>,
     metric_total_output: Option<u64>,
     metric_turn_output: u64,
-    /// 最近一次目标状态：用于抑制每轮计量快照的重复 transcript 文案。
-    last_goal_status: Option<String>,
     /// 目标模式一次订阅会跨多个自动回合；只有首回合需要发 system/init。
     turns_started: u32,
 }
@@ -652,6 +650,8 @@ fn map_notification_to_stream_lines(
         ]),
 
         ServerNotification::ThreadGoalUpdated { thread_id, goal, .. } => {
+            // 只把目标快照交给前端（/goal status、目标芯片读它），不生成任何会话消息：
+            // 会话里该显示的只有模型自己的回复，目标状态不应重复刷屏。
             let mut line = json!({
                 "type": "system",
                 "subtype": "thread_goal_updated",
@@ -660,20 +660,10 @@ fn map_notification_to_stream_lines(
             if !thread_id.is_empty() {
                 line["thread_id"] = json!(thread_id);
             }
-            let mut emit = vec![line.to_string()];
-            let mut persist = Vec::new();
-            // 目标每轮都会回放计量快照；只有状态变化才写入 transcript，避免刷屏。
-            if state.last_goal_status.as_deref() != Some(goal.status.as_str()) {
-                state.last_goal_status = Some(goal.status.clone());
-                let text = assistant_text_line(&codex_goal_status_text(goal));
-                emit.push(text.clone());
-                persist.push(text);
-            }
-            CodexRpcAdaptOutput::split(emit, persist)
+            CodexRpcAdaptOutput::split(vec![line.to_string()], Vec::new())
         }
 
         ServerNotification::ThreadGoalCleared { thread_id } => {
-            let had_goal = state.last_goal_status.take().is_some();
             let mut line = json!({
                 "type": "system",
                 "subtype": "thread_goal_cleared",
@@ -681,14 +671,7 @@ fn map_notification_to_stream_lines(
             if !thread_id.is_empty() {
                 line["thread_id"] = json!(thread_id);
             }
-            let mut emit = vec![line.to_string()];
-            let mut persist = Vec::new();
-            if had_goal {
-                let text = assistant_text_line("Codex 持久目标已清除。");
-                emit.push(text.clone());
-                persist.push(text);
-            }
-            CodexRpcAdaptOutput::split(emit, persist)
+            CodexRpcAdaptOutput::split(vec![line.to_string()], Vec::new())
         }
 
         ServerNotification::AutoApprovalReviewStarted {
@@ -1790,19 +1773,6 @@ pub(crate) fn map_item_completed(item: &crate::codex_rpc_types::ThreadItem) -> V
 // JSON envelope helpers (mirror codex_stream_adapter.rs)
 // ---------------------------------------------------------------------------
 
-/// 目标状态变化的中文播报；计量快照不重复写入。
-fn codex_goal_status_text(goal: &crate::codex_rpc_types::ThreadGoal) -> String {
-    let objective = goal.objective.trim();
-    match goal.status.as_str() {
-        "complete" => format!("Codex 目标已完成：{objective}"),
-        "paused" => format!("Codex 目标已暂停：{objective}"),
-        "blocked" => format!("Codex 目标受阻：{objective}"),
-        "usageLimited" => format!("Codex 目标因账号额度受限而暂停：{objective}"),
-        "budgetLimited" => format!("Codex 目标已达 token 预算上限：{objective}"),
-        _ => format!("Codex 目标进行中：{objective}"),
-    }
-}
-
 fn assistant_text_line(text: &str) -> String {
     assistant_content_line(vec![json!({ "type": "text", "text": text })])
 }
@@ -2087,7 +2057,7 @@ mod tests {
     }
 
     #[test]
-    fn thread_goal_updated_emits_snapshot_and_status_text_once() {
+    fn thread_goal_updated_emits_snapshot_only() {
         let mut state = CodexRpcStreamAdaptState::default();
         let notif = ServerNotification::ThreadGoalUpdated {
             thread_id: "thr-1".to_string(),
@@ -2095,57 +2065,24 @@ mod tests {
             goal: goal("thr-1", "active", 120),
         };
         let out = adapt(&notif, &mut state);
-        assert_eq!(out.emit.len(), 2);
+        // 只投影快照给 /goal status，不产生会话消息、不写 transcript。
+        assert_eq!(out.emit.len(), 1);
         assert!(out.emit[0].contains(r#""subtype":"thread_goal_updated""#));
         assert!(out.emit[0].contains(r#""threadId":"thr-1""#));
         assert!(out.emit[0].contains(r#""tokenBudget":50000"#));
-        assert!(out.emit[1].contains("Codex 目标进行中：完成登录页"));
-        assert_eq!(out.persist.len(), 1);
-
-        // 同状态的计量回放只更新快照，不再写 transcript。
-        let replay = ServerNotification::ThreadGoalUpdated {
-            thread_id: "thr-1".to_string(),
-            turn_id: Some("turn-1".to_string()),
-            goal: goal("thr-1", "active", 900),
-        };
-        let out2 = adapt(&replay, &mut state);
-        assert_eq!(out2.emit.len(), 1);
-        assert!(out2.persist.is_empty());
-
-        let done = ServerNotification::ThreadGoalUpdated {
-            thread_id: "thr-1".to_string(),
-            turn_id: None,
-            goal: goal("thr-1", "complete", 900),
-        };
-        let out3 = adapt(&done, &mut state);
-        assert_eq!(out3.emit.len(), 2);
-        assert!(out3.emit[1].contains("Codex 目标已完成"));
-        assert_eq!(out3.persist.len(), 1);
+        assert!(out.persist.is_empty());
     }
 
     #[test]
-    fn thread_goal_cleared_writes_text_only_when_goal_existed() {
+    fn thread_goal_cleared_emits_snapshot_only() {
         let mut state = CodexRpcStreamAdaptState::default();
         let cleared = ServerNotification::ThreadGoalCleared {
             thread_id: "thr-1".to_string(),
         };
-        let cold = adapt(&cleared, &mut state);
-        assert_eq!(cold.emit.len(), 1);
-        assert!(cold.emit[0].contains(r#""subtype":"thread_goal_cleared""#));
-        assert!(cold.persist.is_empty());
-
-        adapt(
-            &ServerNotification::ThreadGoalUpdated {
-                thread_id: "thr-1".to_string(),
-                turn_id: None,
-                goal: goal("thr-1", "active", 1),
-            },
-            &mut state,
-        );
-        let warm = adapt(&cleared, &mut state);
-        assert_eq!(warm.emit.len(), 2);
-        assert!(warm.emit[1].contains("Codex 持久目标已清除。"));
-        assert_eq!(warm.persist.len(), 1);
+        let out = adapt(&cleared, &mut state);
+        assert_eq!(out.emit.len(), 1);
+        assert!(out.emit[0].contains(r#""subtype":"thread_goal_cleared""#));
+        assert!(out.persist.is_empty());
     }
 
     #[test]
