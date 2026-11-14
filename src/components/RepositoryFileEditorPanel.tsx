@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { AimOutlined, CloseOutlined, CompressOutlined, ExpandOutlined } from "@ant-design/icons";
+import {
+  AimOutlined,
+  CloseOutlined,
+  CompressOutlined,
+  ExpandOutlined,
+  FileExcelOutlined,
+  FilePdfOutlined,
+  FilePptOutlined,
+  FileTextOutlined,
+  FileWordOutlined,
+} from "@ant-design/icons";
 import { Button, Dropdown, Spin, type MenuProps } from "antd";
 import { MemoRepositoryFileEditorTabSurface } from "./RepositoryFileEditorTabSurface";
 import { HoverHint } from "./shared/HoverHint";
@@ -12,6 +22,7 @@ import {
   estimateFileEditorTabContentLength,
   resolveFileEditorKeepAliveLimit,
 } from "../utils/monacoLargeFile";
+import type { RepositoryDocumentKind } from "../utils/repositoryDocumentPreview";
 
 /** keydown 目标或当前焦点任一在面板内（md 预览切换瞬间焦点可能短暂落在 body）。 */
 function isKeyboardEventInsidePanel(panel: HTMLElement, event: KeyboardEvent): boolean {
@@ -26,6 +37,24 @@ function fileEditorRevealShortcutLabel(): string {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform)
     ? "⌥L"
     : "Alt+L";
+}
+
+/** 文档预览标签页的类型图标（只读预览，与可编辑文本 tab 视觉区分）。 */
+function documentTabIcon(kind: RepositoryDocumentKind) {
+  switch (kind) {
+    case "pdf":
+      return <FilePdfOutlined />;
+    case "docx":
+      return <FileWordOutlined />;
+    case "sheet":
+      return <FileExcelOutlined />;
+    case "slides":
+      return <FilePptOutlined />;
+    case "unsupported":
+      return <FileTextOutlined />;
+    default:
+      return null;
+  }
 }
 
 /**
@@ -177,7 +206,8 @@ export function RepositoryFileEditorPanel({
   );
 
   useEffect(() => {
-    if (tabs.some((tab) => !tab.loading)) {
+    // 只有需要 Monaco 的 tab 才预热编辑器：纯文档预览（PDF/Word/Excel）不拉起 Monaco。
+    if (tabs.some((tab) => !tab.loading && !tab.documentPreview)) {
       void import("../utils/preloadMonacoEditor").then((m) => m.preloadMonacoEditor());
     }
   }, [tabs]);
@@ -356,7 +386,14 @@ export function RepositoryFileEditorPanel({
                       }
                     }}
                   >
-                    <span className={`app-file-editor-tab-label${tabDirty ? " app-file-editor-tab-label--dirty" : ""}`}>
+                    <span
+                      className={
+                        "app-file-editor-tab-label" +
+                        (tabDirty ? " app-file-editor-tab-label--dirty" : "") +
+                        (tab.documentPreview ? " app-file-editor-tab-label--document" : "")
+                      }
+                    >
+                      {tab.documentPreview ? documentTabIcon(tab.documentPreview.kind) : null}
                       {label}
                     </span>
                     <button

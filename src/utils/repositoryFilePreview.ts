@@ -157,6 +157,15 @@ export function isPptFilePath(path: string): boolean {
   return PPT_EXTENSIONS.has(getPathExt(path));
 }
 
+/**
+ * .pptx / .ppsx 是 OOXML 包，可应用内解析预览；
+ * 旧版二进制 .ppt / .pps 没有解析器，仍交给系统默认应用。
+ */
+export function isPptxFilePath(path: string): boolean {
+  const ext = getPathExt(path);
+  return ext === "pptx" || ext === "ppsx";
+}
+
 /** 点击后交给系统默认应用打开（视频 / Excel / PPT 等），不用 Monaco。 */
 export function isRepositoryExternalDefaultAppPath(path: string): boolean {
   return (isVideoFilePath(path) && !isInlineVideoFilePath(path)) || isExcelFilePath(path) || isPptFilePath(path);

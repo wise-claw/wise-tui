@@ -42,6 +42,7 @@ import { DocumentCanvasPreview } from "./DocumentCanvasPreview";
 import { MARKDOWN_HTML_REHYPE_PLUGINS } from "../utils/rehypeMarkdownHtml";
 import { HTML_CANVAS_PREVIEW_MAX_CHARS, isHtmlCanvasPath, isRepositoryCanvasPath } from "../utils/repositoryCanvas";
 import { RepositoryCanvasPreview } from "./RepositoryCanvasPreview";
+import { RepositoryDocumentPreview } from "./RepositoryDocumentPreview";
 import { createRepositoryMarkdownLinkComponent } from "./RepositoryMarkdownLink";
 
 const MonacoEditor = lazyWithRetry(() =>
@@ -106,7 +107,9 @@ export function repositoryFileEditorTabSurfacePropsEqual(
     a.diffOriginal !== b.diffOriginal ||
     a.gitCommitCompare?.baseSha !== b.gitCommitCompare?.baseSha ||
     a.gitCommitCompare?.headSha !== b.gitCommitCompare?.headSha ||
-    a.originalContent !== b.originalContent
+    a.originalContent !== b.originalContent ||
+    // 文档预览数据是解析产物：引用变化即需要重渲染（重新加载后是新对象）。
+    a.documentPreview !== b.documentPreview
   ) {
     return false;
   }
@@ -559,6 +562,27 @@ function RepositoryFileEditorTabSurface({
             onModifiedChange={(next) => onTabContentChange(tab.relativePath, next)}
           />
         ) : null}
+      </div>
+    );
+  }
+
+  // 文档预览 tab（PDF / Word / Excel）：只读渲染，与 Monaco/画布/Markdown 预览互斥。
+  if (tab.documentPreview) {
+    return (
+      <div
+        className={`app-file-editor-tab-surface${isActive ? " app-file-editor-tab-surface--active" : ""}`}
+        aria-hidden={!isActive}
+      >
+        <div className="app-file-editor-monaco-wrap">
+          {isActive ? (
+            <RepositoryDocumentPreview
+              payload={tab.documentPreview}
+              relativePath={tab.relativePath}
+              rootPath={tab.rootPath}
+              onReload={() => onReloadTab(tab.relativePath)}
+            />
+          ) : null}
+        </div>
       </div>
     );
   }

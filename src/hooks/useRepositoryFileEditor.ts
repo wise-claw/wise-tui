@@ -15,6 +15,11 @@ import {
   type ProjectRelativeFileStat,
 } from "../services/projectRelativeFiles";
 import { base64ToArrayBuffer, joinRepositoryAbsolutePath } from "../utils/repositoryPreviewBinary";
+import {
+  buildRepositoryDocumentPayload,
+  isRepositoryDocumentPreviewPath,
+  type RepositoryDocumentPayload,
+} from "../utils/repositoryDocumentPreview";
 import { openInFinder } from "../services/repository";
 import {
   isAudioFilePath,
@@ -103,6 +108,11 @@ export interface FileEditorTab {
    * 再次激活时按 diskStat/路径重读；为 true 时正文为空串不代表文件为空。
    */
   contentReleased?: boolean;
+  /**
+   * 文档预览标签页（PDF / Word / Excel）：内容以渲染数据形式持有，
+   * 不走 Monaco、不可编辑、不参与磁盘刷新与保存（产物重新生成后点「重新加载」重取）。
+   */
+  documentPreview?: RepositoryDocumentPayload;
 }
 
 /**
@@ -115,7 +125,7 @@ export interface FileEditorTab {
  * - clear-external-flag：磁盘又变回与 originalContent 一致，清除旧标记。
  */
 export type EditorTabRefreshDecision =
-  | { kind: "skip"; reason: "loading" | "diff" | "saving" | "released" }
+  | { kind: "skip"; reason: "loading" | "diff" | "saving" | "released" | "document" }
   | { kind: "unchanged" }
   | { kind: "reload-clean"; disk: string }
   | { kind: "mark-external-changed" }
@@ -133,6 +143,8 @@ export function planEditorTabRefresh(args: {
   const { tab, effectiveContent, diskContent, isSaving } = args;
   if (tab.loading) return { kind: "skip", reason: "loading" };
   if (tab.diffOriginal !== undefined) return { kind: "skip", reason: "diff" };
+  // 文档预览 tab 的正文恒为空串，磁盘内容无意义（重新加载走自己的路径）。
+  if (tab.documentPreview) return { kind: "skip", reason: "document" };
   if (isSaving) return { kind: "skip", reason: "saving" };
   // 正文已释放：originalContent 为空，不能走普通对比；由 fingerprint 路径或激活重读处理。
   if (tab.contentReleased) return { kind: "skip", reason: "released" };
@@ -172,9 +184,14 @@ export function mergeEditorRefreshScope(
  * Panel tab 点与 hook 内多处 dirty 统计共用，避免大文件每次 render O(n) 双扫。
  */
 export function isFileEditorTabDirty(
-  tab: Pick<FileEditorTab, "content" | "originalContent" | "contentReleased">,
+  tab: Pick<
+    FileEditorTab,
+    "content" | "originalContent" | "contentReleased" | "documentPreview"
+  >,
   pending?: string,
 ): boolean {
+  // 文档预览 tab 只读，正文恒为空串，永远不算脏。
+  if (tab.documentPreview) return false;
   if (tab.contentReleased) return false;
   const effective = pending ?? tab.content;
   if (effective === tab.originalContent) return false;
@@ -1064,8 +1081,95 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     [repositoryPath, paneIndex, updatePaneActivePath, updatePaneTabs],
   );
 
+  const loadRepositoryDocumentTab = useCallback(
+    async (relativePath: string, rootPath: string) => {
+      try {
+        const base64 = await readProjectRelativeFileBase64(rootPath, relativePath);
+        const bytes = new Uint8Array(base64ToArrayBuffer(base64));
+        const payload = await buildRepositoryDocumentPayload(relativePath, bytes);
+        updatePaneTabs(paneIndex, (prev) =>
+          prev.map((tab) =>
+            tab.relativePath === relativePath && tab.rootPath === rootPath
+              ? {
+                  ...tab,
+                  loading: false,
+                  documentPreview: payload,
+                  externalChanged: false,
+                  externalDeleted: false,
+                }
+              : tab,
+          ),
+        );
+      } catch (error) {
+        console.error("Failed to load repository document preview:", error);
+        // 保留标签页，用 unsupported 态给出「用默认应用打开」的出口，避免点开一片空白。
+        updatePaneTabs(paneIndex, (prev) =>
+          prev.map((tab) =>
+            tab.relativePath === relativePath && tab.rootPath === rootPath
+              ? {
+                  ...tab,
+                  loading: false,
+                  documentPreview: {
+                    kind: "unsupported",
+                    message: `读取失败：${toUiErrorMessage(error)}`,
+                  },
+                }
+              : tab,
+          ),
+        );
+      }
+    },
+    [paneIndex, updatePaneTabs],
+  );
+
+  /**
+   * PDF / Word / Excel：在面板内开一个只读预览标签页（与 Markdown 预览一致的心智模型：
+   * 同一个标签条、⌘W 关闭、分屏各自独立），不再弹窗、也不再整包交给系统应用。
+   */
+  const openRepositoryDocumentTab = useCallback(
+    (relativePath: string, options?: GitPanelOpenFileOptions) => {
+      const rootPath = resolveFileRootPath(repositoryPath, options);
+      if (!rootPath) {
+        missingFileRootMessage();
+        return;
+      }
+      requestPaneCenterView(paneIndex, "files");
+      updatePaneTabs(paneIndex, (prev) => {
+        const index = prev.findIndex((tab) => tab.relativePath === relativePath);
+        // 同名文件换 rootPath（跨仓库）时整体替换，避免沿用另一仓库的预览数据。
+        const slot: FileEditorTab = {
+          relativePath,
+          rootPath,
+          content: "",
+          originalContent: "",
+          loading: true,
+          focusLine: null,
+        };
+        if (index < 0) return [...prev, slot];
+        const next = [...prev];
+        next[index] = slot;
+        return next;
+      });
+      updatePaneActivePath(paneIndex, () => relativePath);
+      void loadRepositoryDocumentTab(relativePath, rootPath);
+    },
+    [
+      loadRepositoryDocumentTab,
+      paneIndex,
+      repositoryPath,
+      updatePaneActivePath,
+      updatePaneTabs,
+    ],
+  );
+
   const openRepositoryFile = useCallback(
     (relativePath: string, opts?: GitPanelOpenFileOptions) => {
+      // PDF / Word / Excel 优先走面板内预览标签页（只读），
+      // 因此要排在 binary preview（弹窗）与系统默认应用兜底之前。
+      if (isRepositoryDocumentPreviewPath(relativePath)) {
+        openRepositoryDocumentTab(relativePath, opts);
+        return;
+      }
       if (isRepositoryBinaryPreviewPath(relativePath)) {
         void openRepositoryBinaryPreview(relativePath, opts);
         return;
@@ -1099,7 +1203,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
       }
       void loadEditorFile(relativePath, opts);
     },
-    [paneIndex, loadEditorFile, loadCommitCompareDiffFile, loadCommitDiffFile, loadGitDiffFile, openRepositoryBinaryPreview, openRepositoryExternalFile, requestPaneCenterView],
+    [openRepositoryDocumentTab, paneIndex, loadEditorFile, loadCommitCompareDiffFile, loadCommitDiffFile, loadGitDiffFile, openRepositoryBinaryPreview, openRepositoryExternalFile, requestPaneCenterView],
   );
 
   const closeFileEditorPanel = useCallback(() => {
@@ -1183,6 +1287,10 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
       .get(paneIndex)
       ?.find((t) => t.relativePath === fileEditorActivePath);
     if (!tab || tab.loading) {
+      return;
+    }
+    // 文档预览 tab 只读：content 恒为空串，绝不能落到写入路径上。
+    if (tab.documentPreview) {
       return;
     }
     const saveKey = pendingKey(paneIndex, fileEditorActivePath);
@@ -1316,6 +1424,8 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         const snapshot = (fileEditorTabsRef.current.get(paneIndex) ?? []).filter((tab) => {
           if (tab.loading) return false;
           if (tab.diffOriginal !== undefined) return false;
+          // 文档预览 tab 没有可对比的正文，外部变更由「重新加载」按钮显式触发。
+          if (tab.documentPreview) return false;
           if (savingPathsRef.current.has(tab.relativePath)) return false;
           if (repoPath && tab.rootPath.trim() !== repoPath) return false;
           return true;
@@ -1515,6 +1625,14 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         missingFileRootMessage();
         return;
       }
+      // 文档预览 tab：重新读二进制并重解析（产物被重新生成后手动刷新）。
+      if (tab.documentPreview) {
+        updatePaneTabs(paneIndex, (prev) =>
+          prev.map((t) => (t.relativePath === relativePath ? { ...t, loading: true } : t)),
+        );
+        await loadRepositoryDocumentTab(relativePath, rootPath);
+        return;
+      }
       const rehydratingReleased = Boolean(tab.contentReleased);
       if (rehydratingReleased) {
         updatePaneTabs(paneIndex, (prev) =>
@@ -1572,7 +1690,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         message.error(`重新加载失败：${relativePath}`);
       }
     },
-    [applyExternalDiskContent, paneIndex, updatePaneTabs],
+    [applyExternalDiskContent, loadRepositoryDocumentTab, paneIndex, updatePaneTabs],
   );
 
   // 监听后端文件系统变更事件（notify watcher 发出 git-changed），刷新所属仓库的已打开 tab。

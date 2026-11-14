@@ -292,3 +292,31 @@ describe("editorDiskStatUnchanged", () => {
     expect(editorDiskStatUnchanged(stat, { mtimeMs: 100, byteLen: 2049 })).toBe(false);
   });
 });
+
+describe("文档预览 tab（PDF / Word / Excel）", () => {
+  const sheetTab = () =>
+    makeTab({
+      relativePath: "reports/summary.xlsx",
+      content: "",
+      originalContent: "",
+      documentPreview: {
+        kind: "sheet",
+        sheets: [{ name: "Sheet1", rows: [], hiddenRowCount: 0, hiddenColumnCount: 0 }],
+      },
+    });
+
+  test("磁盘刷新跳过文档预览 tab（正文恒为空，比对无意义）", () => {
+    const decision = planEditorTabRefresh({
+      tab: sheetTab(),
+      effectiveContent: "",
+      diskContent: "would-be-body",
+      isSaving: false,
+    });
+    expect(decision).toEqual({ kind: "skip", reason: "document" });
+  });
+
+  test("文档预览 tab 永不判脏（只读，不参与保存）", () => {
+    expect(isFileEditorTabDirty(sheetTab())).toBe(false);
+    expect(isFileEditorTabDirty(sheetTab(), "pending")).toBe(false);
+  });
+});

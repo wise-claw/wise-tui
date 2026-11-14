@@ -5,9 +5,11 @@ import {
   CodeOutlined,
   DiffOutlined,
   EyeOutlined,
+  FileExcelOutlined,
   FileImageOutlined,
   FileMarkdownOutlined,
   FilePdfOutlined,
+  FilePptOutlined,
   FileSearchOutlined,
   FileWordOutlined,
   HistoryOutlined,
@@ -29,9 +31,11 @@ import {
   isAudioFilePath,
   isVideoFilePath,
   isDocxFilePath,
+  isExcelFilePath,
   isImageFilePath,
   isLegacyDocFilePath,
   isPdfFilePath,
+  isPptxFilePath,
   isRepositoryBinaryPreviewPath,
   isRepositoryExternalDefaultAppPath,
   shouldOpenRepositoryFileInMonaco,
@@ -124,8 +128,14 @@ function artifactFor(path: string): ArtifactFile {
   if (isDocxFilePath(path)) {
     return { path, kind: "Word", lane: "office", tone: "default", icon: <FileWordOutlined /> };
   }
+  if (isExcelFilePath(path)) {
+    return { path, kind: "表格", lane: "office", tone: "success", icon: <FileExcelOutlined /> };
+  }
   if (isLegacyDocFilePath(path)) {
     return { path, kind: "系统打开", lane: "office", tone: "default", icon: <FileWordOutlined /> };
+  }
+  if (isPptxFilePath(path)) {
+    return { path, kind: "演示文稿", lane: "office", tone: "warning", icon: <FilePptOutlined /> };
   }
   if (isMarkdownPath(path)) {
     return { path, kind: "Markdown", lane: "markdown", tone: "success", icon: <FileMarkdownOutlined /> };
