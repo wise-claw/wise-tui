@@ -495,7 +495,14 @@
   right: 0;
   bottom: 0;
   height: 1px;
-  background: var(--ant-color-split);
+  /* 满幅后这条线横贯整个右侧，两端做淡出，避免像卡片硬边 */
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ant-color-split) 24%, transparent),
+    var(--ant-color-split) 14%,
+    var(--ant-color-split) 86%,
+    color-mix(in srgb, var(--ant-color-split) 24%, transparent)
+  );
   pointer-events: none;
   z-index: 2;
 }
@@ -4133,7 +4140,7 @@
   margin-top: 12px;
   /* 滚动容器用块级流式布局：避免 column flex 把视口剩余高度算进 scrollHeight，贴底时顶栏被顶出、底部留白 */
   display: block;
-  /* 消息画布保持容器白：底色差只出现在左栏，卡片层级由描边 + 阴影承担 */
+  /* 消息画布保持容器白：与左栏的底色差就是面板分界（会话主区满幅，不再有卡片描边） */
   background: var(--ant-color-bg-container);
   /* 多屏窗格父级可能设 content-visibility:auto，消息区必须始终绘制 */
   content-visibility: visible;
@@ -4837,14 +4844,16 @@
   box-sizing: border-box;
 }
 
-/* 助手回答与会话列表共用字号，统一流式与完整消息的阅读尺度。 */
+/* 助手回答与会话列表共用字号，统一流式与完整消息的阅读尺度。
+   正文用常规字重（400）：500 在系统字体下已明显偏粗，整段读起来「又粗又黑」，
+   层级交给标题 / 标签 / 字号承担。 */
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown {
   font-size: var(--app-chat-font-size);
   line-height: 1.75;
   letter-spacing: 0.008em;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose p,
@@ -4985,7 +4994,7 @@
 .app-claude-messages .app-message-part--text {
   font-size: 14px;
   line-height: 1.62;
-  font-weight: 500;
+  font-weight: 400;
   color: var(--ant-color-text);
 }
 
@@ -4999,6 +5008,41 @@
 .app-claude-messages .app-message-part--text .app-markdown strong,
 .app-claude-messages .app-message-part--text .app-markdown b {
   font-weight: 600;
+}
+
+/* 「**标签：**」式加粗 → 带色 chip（渲染见 MarkdownElements 的 MarkdownStrong）。
+   正文降到 400 后，层级改由颜色承担：四档低饱和色按标签文本哈希分配（同一标签跨消息稳定），
+   再与正文色 mix，保证浅色 / 深色主题下都有足够对比度，同时不出现纯黑加粗。 */
+.app-markdown-label {
+  --app-markdown-label-tone: var(--ant-color-primary, #1677ff);
+  display: inline;
+  padding: 0.04em 5px;
+  border-radius: 5px;
+  font-size: 0.95em;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: color-mix(in srgb, var(--app-markdown-label-tone) 74%, var(--ant-color-text));
+  background: color-mix(in srgb, var(--app-markdown-label-tone) 12%, transparent);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.app-markdown-label[data-tone="1"] {
+  --app-markdown-label-tone: var(--ant-purple-6, #722ed1);
+}
+
+.app-markdown-label[data-tone="2"] {
+  --app-markdown-label-tone: var(--ant-cyan-7, #08979c);
+}
+
+.app-markdown-label[data-tone="3"] {
+  --app-markdown-label-tone: var(--ant-green-7, #389e0d);
+}
+
+/* 冒号在标签里只是分隔符，压一档避免和标签主体争注意力。 */
+.app-markdown-label__colon {
+  margin-left: 1px;
+  color: color-mix(in srgb, var(--app-markdown-label-tone) 40%, var(--ant-color-text-tertiary));
 }
 
 /* 主会话助手 text part 的段落节奏：与下方 chat-prose/summary 取同一组数值。
@@ -5083,7 +5127,7 @@
   overflow-wrap: anywhere;
   word-break: break-word;
   line-height: 22px;
-  font-weight: 500;
+  font-weight: 400;
   color: var(--ant-color-text);
   min-width: 0;
   max-width: 100%;
@@ -5143,7 +5187,7 @@
   background: none;
   font-size: inherit;
   line-height: inherit;
-  font-weight: 500;
+  font-weight: 400;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
     "Courier New", monospace;
   color: var(--ant-color-primary, #1677ff);

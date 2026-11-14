@@ -6,9 +6,11 @@ describe("MarkdownBody inline code labels", () => {
   test("renders bold metadata labels from the reported session message", () => {
     const source = "- **元数据**保留 `**Type:** Build`、`**Languages:** Python`。";
     const html = renderToStaticMarkup(<MarkdownBody source={source} />);
+    // 无冒号的加粗仍是普通强调，标签样式的只有「主体 + 冒号」。
     expect(html).toContain("<strong>元数据</strong>");
-    expect(html).toContain("<code><strong>Type:</strong> Build</code>");
-    expect(html).toContain("<code><strong>Languages:</strong> Python</code>");
+    expect(html).toContain('<span class="app-markdown-label__colon">:</span>');
+    expect(html).toContain("</span> Build</code>");
+    expect(html).toContain("</span> Python</code>");
     expect(html).not.toContain("**Type:**");
   });
 

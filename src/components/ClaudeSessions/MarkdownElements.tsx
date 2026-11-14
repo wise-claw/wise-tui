@@ -257,6 +257,62 @@ const MarkdownMermaidBlock = memo(function MarkdownMermaidBlock({
   );
 });
 
+/**
+ * 「**标签：** 正文」式的行内加粗标签（如 `**最新旗舰：**`、`**注意：**`）。
+ *
+ * 助手回答里这类加粗多数是「标签 + 冒号」的引导语，而不是需要强调的句子。全部按 700/600
+ * 字重 + 正文色渲染时整段会显得「又粗又黑」，层级反而消失。这里把它们识别出来交给 CSS
+ * 做带色标签（chip），正文回归常规字重，层级由颜色而不是字重承担。
+ *
+ * 约束：只有「短、单行、以冒号结尾」的加粗才算标签，长句子和普通强调仍走 `<strong>`。
+ */
+const MARKDOWN_LABEL_PATTERN = /^([^：:\n]{1,18})([：:])$/u;
+
+export function parseMarkdownLabel(text: string): { body: string; colon: string } | null {
+  const match = MARKDOWN_LABEL_PATTERN.exec(text.trim());
+  if (!match) return null;
+  return { body: match[1] ?? "", colon: match[2] ?? "：" };
+}
+
+/** 标签配色档位：按文本哈希取，保证同一标签在重渲染 / 不同消息里颜色稳定。 */
+const MARKDOWN_LABEL_TONE_COUNT = 4;
+
+export function markdownLabelTone(text: string): number {
+  let hash = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    hash = (hash * 31 + text.charCodeAt(index)) >>> 0;
+  }
+  return hash % MARKDOWN_LABEL_TONE_COUNT;
+}
+
+/** 标签 chip：主体 + 弱化冒号。`text` 必须是「主体 + 冒号」的完整标签文本。 */
+function MarkdownLabelChip({ text, children }: { text: string; children?: ReactNode }) {
+  const label = parseMarkdownLabel(text);
+  const tone = markdownLabelTone(text);
+  // children 自带冒号（带内部标记的标签），不能再补一次。
+  if (children !== undefined) {
+    return (
+      <span className="app-markdown-label" data-tone={tone}>
+        {children}
+      </span>
+    );
+  }
+  return (
+    <span className="app-markdown-label" data-tone={tone}>
+      {label?.body ?? text}
+      {label ? <span className="app-markdown-label__colon">{label.colon}</span> : null}
+    </span>
+  );
+}
+
+function MarkdownStrong({ children, node: _node }: ComponentPropsWithoutRef<"strong"> & { node?: unknown }) {
+  const text = flattenCodeChildren(children);
+  if (!parseMarkdownLabel(text)) return <strong>{children}</strong>;
+  // 带内部标记（如 **注意 *重要*：**）时保留子节点，仅外包一层 chip。
+  if (typeof children === "string") return <MarkdownLabelChip text={children} />;
+  return <MarkdownLabelChip text={text}>{children}</MarkdownLabelChip>;
+}
+
 const REMARK_PLUGINS = [remarkGfm];
 const defaultMarkdownUrlTransform: UrlTransform = (url) =>
   (localAudioPath(url) || localImagePath(url) || localVideoPath(url)) ? url : defaultUrlTransform(url);
@@ -365,6 +421,8 @@ export function createMarkdownComponents(opts: {
     h1: ({ children }) => <h1 className="app-markdown-h">{children}</h1>,
     h2: ({ children }) => <h2 className="app-markdown-h">{children}</h2>,
     h3: ({ children }) => <h3 className="app-markdown-h">{children}</h3>,
+    // 「标签：」式加粗降级为带色 chip，普通强调保持 <strong>（不要两边都加粗加黑）。
+    strong: MarkdownStrong,
     pre: ({ children, node: _node, ...props }) => {
       const child = Array.isArray(children) ? children[0] : children;
       let className = "";
@@ -451,7 +509,14 @@ export function createMarkdownComponents(opts: {
           : null;
       return (
         <code className={className} {...props}>
-          {inlineLabel ? <><strong>{inlineLabel[1]}</strong>{inlineLabel[2]}</> : children}
+          {inlineLabel ? (
+            <>
+              <MarkdownLabelChip text={inlineLabel[1]} />
+              {inlineLabel[2]}
+            </>
+          ) : (
+            children
+          )}
         </code>
       );
     },

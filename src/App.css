@@ -4797,16 +4797,30 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
   background: var(--app-home-rail-bg) !important;
   box-shadow: none !important;
 }
+/* 满幅后左栏紧贴会话区：左栏自带的 1px 右边框会和分隔条的发丝线叠成双线。
+   这里只把颜色透明掉（保留 1px 占位，不影响宽度计算），分界交给分隔条统一画一条；
+   左栏收起成图标栏时没有分隔条，边框照旧保留。 */
+.app-main-layout:has(.app-claude-chat)
+  > .app-left-sidebar.ant-layout-sider:has(~ .app-main-layout-resize-handle) {
+  border-right-color: transparent !important;
+}
+/* 会话主区满幅铺满右侧：不再做成「悬浮卡片」。
+   曾经的 margin + 1px 描边 + 18px 圆角 + 外投影会把整块会话区从右侧再框一圈，
+   既白占一圈可用宽度，也让内容看起来被「装在盒子里」。满幅后左右分界只靠分隔条
+   的一条发丝线，画布直接用容器底色，窗口四角由系统裁切。 */
 .app-main-layout:has(.app-claude-chat):not(.app-main-layout--author) > .app-workspace-main {
-  margin: 8px 8px 10px 6px;
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 18px;
+  margin: 0;
+  border: none;
+  border-radius: 0;
   overflow: hidden;
   background: var(--ant-color-bg-container);
-  box-shadow: 0 6px 24px color-mix(in srgb, var(--ant-color-text) 4%, transparent);
+  box-shadow: none;
 }
+/* 底部栈（快捷条 + 输入框）的竖向节奏要一致：胶囊行上方的留白只由快捷条自身的
+   4px 提供，与胶囊行下方到输入框的 4px 同高；此前这里额外加了 10px 顶部内边距，
+   分隔线到「新建会话」之间就比下面那段高出一截，看着像一段孤立留白。 */
 .app-claude-chat .app-claude-chat-bottom {
-  padding: 10px 16px 16px;
+  padding: 0 16px 16px;
   box-shadow: 0 -1px 0 color-mix(in srgb, var(--ant-color-border-secondary) 65%, transparent);
 }
 .app-claude-chat .app-claude-input-area {
@@ -4821,11 +4835,7 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
   padding: 24px 12px;
 }
 @media (max-width: 760px), (max-height: 620px) {
-  .app-main-layout:has(.app-claude-chat):not(.app-main-layout--author) > .app-workspace-main {
-    margin: 4px;
-    border-radius: 12px;
-  }
-  .app-claude-chat .app-claude-chat-bottom { padding: 6px 10px 10px; }
+  .app-claude-chat .app-claude-chat-bottom { padding: 0 10px 10px; }
   .app-claude-chat .app-claude-semi-chat-input-wrap { --app-semi-ai-chat-editor-min-lines: 1; }
   .app-claude-chat .app-claude-messages-empty { padding: 12px; }
 }
