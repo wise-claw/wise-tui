@@ -4,6 +4,22 @@
 
 ## 启动
 
+推荐用一键脚本（幂等，可重复执行）：
+
+```bash
+cd extras/searxng
+./install.sh                 # 默认监听 127.0.0.1:8888
+./install.sh --port 8899     # 换端口
+./install.sh status          # 查看状态 + JSON 接口自检
+./install.sh logs            # 跟踪日志
+./install.sh down            # 停止，保留配置与缓存
+./install.sh uninstall       # 删除容器与缓存卷（--purge 同时删除 .env）
+```
+
+脚本会做这些事：检查 Docker / Compose、生成带随机 `SEARXNG_SECRET` 的 `.env`、拉镜像、`docker compose up -d`，然后轮询 `/search?...&format=json` 直到真的能返回 JSON 才报成功。
+
+手动启动等价于：
+
 ```bash
 cd extras/searxng
 cp .env.example .env

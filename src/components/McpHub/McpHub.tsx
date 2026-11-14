@@ -37,12 +37,16 @@ export function McpHub({ repositoryPath, onClose }: Props) {
   const [hubSearch, setHubSearch] = useState("");
   const [codexServers, setCodexServers] = useState<CodexMcpSummary[]>([]);
   const [codexError, setCodexError] = useState<string | null>(null);
+  const [codexLoading, setCodexLoading] = useState(false);
   const refreshCodex = useCallback(async () => {
+    setCodexLoading(true);
     try {
       setCodexServers(await invoke<CodexMcpSummary[]>("list_codex_mcp_config"));
       setCodexError(null);
     } catch (error) {
       setCodexError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCodexLoading(false);
     }
   }, []);
   const [addOpen, setAddOpen] = useState(false);
@@ -470,8 +474,24 @@ export function McpHub({ repositoryPath, onClose }: Props) {
               {cuaDriverStatus?.platformMacos && !showComputerUseInPending ? (
                 <ComputerUseMcpSection repositoryPath={repositoryPath} active onRefreshMcpList={() => void refreshAll()} />
               ) : null}
-              <CodexMcpList servers={codexServers} error={codexError} query={hubSearch} />
-              <div className="app-mcp-hub-pending-subtitle">Claude MCP 配置</div>
+              <CodexMcpList
+                servers={codexServers}
+                error={codexError}
+                query={hubSearch}
+                loading={codexLoading}
+                onRefresh={() => void refreshCodex()}
+                onRemoved={() => void refreshCodex()}
+                onGoRecommended={() => setActiveTab("pending")}
+              />
+              <div className="app-mcp-hub-section-head">
+                <span className="app-mcp-hub-pending-subtitle">Claude MCP 配置</span>
+                {mcpCount > 0 ? (
+                  <Tag className="app-mcp-hub-section-count" variant="filled">
+                    {mcpCount}
+                  </Tag>
+                ) : null}
+                <span className="app-mcp-hub-section-meta">支持 user / local / project 三种范围</span>
+              </div>
               {installedPanel}
             </>
           ) },

@@ -756,6 +756,7 @@ pub fn run() {
             qwen_tts::prepare_qwen_tts_mcp,
             qwen_tts::add_codex_stdio_mcp,
             qwen_tts::list_codex_mcp_config,
+            qwen_tts::remove_codex_mcp_server,
             searxng::test_searxng_instance,
             wise_image_gen::prepare_wise_image_gen_mcp,
             wise_video_gen::prepare_wise_video_gen_mcp,

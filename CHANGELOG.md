@@ -8,6 +8,7 @@
 
 - **新增 SearXNG 联网搜索接入**：MCP Hub 推荐 `mcp-searxng`，支持搜索、URL 阅读、查询建议和实例能力探测；安装前可测试实例的 JSON 接口，提前发现未开启 `search.formats: [html, json]`、403 或 HTML 回落问题。
 - **提供可运行的自托管配置**：`extras/searxng` 内含仅监听本机的 Docker Compose、SearXNG 配置模板和启动说明；完整接入与排错见 `docs/guides/web-search.md`。
+- **新增一键安装脚本**：`extras/searxng/install.sh` 幂等完成环境检查、随机 `SEARXNG_SECRET` 生成、镜像拉取与启动，并以 `/search?...&format=json` 轮询确认接口真正可用；支持 `--port` 换端口与 `status` / `logs` / `restart` / `down` / `uninstall` 维护子命令。
 
 ### 🗣️ 会话回复语言
 
@@ -35,6 +36,7 @@
 
 ### 🎨 交互调整
 
+- **MCP「已安装」里的 Codex 卡片从占位信息变成可操作卡片**：原先只显示名字和「已配置/已禁用」，现在展示启动命令、环境变量键名（值不下发，参数里的疑似密钥在 Rust 侧打码）、工作目录与启动/工具超时；支持 全部/启用/禁用 筛选、详情弹窗、复制命令，以及一键移除（走 `codex mcp remove`，仅影响 `~/.codex/config.toml`）。
 - **Git 提交信息支持 ↑ 回显**：提交信息框为空时按 `↑` 回显该仓库最近的提交信息，继续按 `↑` 往前翻、`↓` 回到当前草稿，与会话输入框一致；提交后自动写入历史，首次使用时以仓库最近提交作为种子。
 - **HUD 支持 Git 快捷键**：HUD 输入条聚焦时可直接用 `⌘⇧C / Ctrl+Shift+C` 提交、`⌘⇧P / Ctrl+Shift+P` 提交并推送、`⌘⇧U / Ctrl+Shift+U` 拉取、`⌘⇧R / Ctrl+Shift+R` 审查；审查会退出 HUD 并在主窗口打开抽屉，避免在浮窗内挤压详情。
 - **移除会话快捷条的「推送」按钮**：快捷条不再显示「新建会话」右侧的一体化提交/推送按钮；git 提交与推送能力保留在 Git 面板，快捷动作目录同步下线 `push` 项。

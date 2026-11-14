@@ -8,7 +8,17 @@ Wise 会话 → mcp-searxng (stdio) → SearXNG → Google / Bing / DuckDuckGo �
 
 ## 1. 启动 SearXNG
 
-仓库内提供了最小可用的 Docker Compose 配置：
+仓库内提供了最小可用的 Docker Compose 配置和一键脚本：
+
+```bash
+cd extras/searxng
+./install.sh                 # 生成 .env、拉镜像、启动并等待 JSON 接口就绪
+./install.sh --port 8899     # 换端口（默认 8888）
+./install.sh status          # 状态 + 接口自检
+./install.sh down            # 停止，保留配置与缓存
+```
+
+想手动控制时等价于：
 
 ```bash
 cd extras/searxng
