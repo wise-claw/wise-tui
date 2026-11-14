@@ -6,6 +6,7 @@ import {
   Input,
   InputNumber,
   Modal,
+  Segmented,
   Select,
   Switch,
   Tabs,
@@ -34,6 +35,14 @@ import type {
 } from "../../../types/collaboration";
 import { CollabAgentModelSelect } from "./CollabAgentModelSelect";
 import { CollabAgentSkillsPanel } from "./CollabAgentSkillsPanel";
+import { AgentDraftChatPanel, resolveAgentDraftWorkdir, useAgentDraftCandidates } from "./AgentDraftChatPanel";
+import { AgentDraftPreview } from "./AgentDraftPreview";
+import {
+  agentDraftFromConfig,
+  applyAgentDraftPatch,
+  applyAgentDraftToConfig,
+  type AgentDraftPatch,
+} from "../../../services/collaboration/agentDraftChat";
 import "./CollabAgentCreateModal.css";
 import type { AssistantEntry } from "../../../types/assistant";
 
@@ -99,6 +108,10 @@ export function CollabAgentCreateModal({
   const [engines, setEngines] = useState<string[]>([]);
   const [config, setConfig] = useState<CollabAgentConfig>(emptyAgentConfig);
   const [tab, setTab] = useState("identity");
+  /** 表单逐项配置 / 对话生成草稿：两者共用同一份状态，随时可切换。 */
+  const [mode, setMode] = useState<"form" | "chat">("form");
+  const [workdir, setWorkdir] = useState<string | null>(null);
+  const { candidates, loading: candidatesLoading } = useAgentDraftCandidates(open && mode === "chat");
   const [resources, setResources] = useState<CollabResource[]>([]);
   const [agents, setAgents] = useState<CollabAgentSummary[]>([]);
   const patch = (next: Partial<CollabAgentConfig>) =>
@@ -118,6 +131,7 @@ export function CollabAgentCreateModal({
     if (!open) return;
     setConfig({ ...emptyAgentConfig(), scope: presetRepositoryIds?.length || presetProjectId ? "repository" : defaultScope ?? "global" });
     setTab("identity");
+    setMode("form");
     void listCollabResources(null)
       .then(setResources)
       .catch(() => setResources([]));
@@ -165,12 +179,46 @@ export function CollabAgentCreateModal({
     [projects, repositories],
   );
 
+  const chatDraft = useMemo(
+    () =>
+      agentDraftFromConfig({
+        name: form.name,
+        description: form.description,
+        config,
+        scope: config.scope ?? "global",
+      }),
+    [config, form.description, form.name],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    let disposed = false;
+    void resolveAgentDraftWorkdir(repositories.find((r) => r.id === form.repositoryIds[0])?.path ?? null).then(
+      (path) => {
+        if (!disposed) setWorkdir(path);
+      },
+    );
+    return () => {
+      disposed = true;
+    };
+  }, [form.repositoryIds, open, repositories]);
+
+  /** 对话补丁回填：名称/职责回表单，其余能力与策略回配置，形成单一事实来源。 */
+  const applyChatPatch = (patch: AgentDraftPatch) => {
+    const next = applyAgentDraftPatch(chatDraft, patch);
+    setForm((f) => ({ ...f, name: next.name, description: next.description, engineId: next.engineId }));
+    setConfig((c) => applyAgentDraftToConfig(c, next, candidates));
+  };
+
   const submit = async () => {
     if (busy) return;
     const name = form.name.trim();
     if (!name) {
-      setTab("identity");
-      message.warning("请填写智能体名称");
+      if (mode === "chat") message.warning("先在对话里给它起个名字，或切到「表单配置」填写名称");
+      else {
+        setTab("identity");
+        message.warning("请填写智能体名称");
+      }
       return;
     }
     if (requiredRepositoryId != null && (!form.repositoryIds.includes(requiredRepositoryId) || !repositories.some(repo => repo.id === requiredRepositoryId))) {
@@ -255,8 +303,39 @@ export function CollabAgentCreateModal({
       destroyOnClose
     >
       <div className="agent-create-intro">
-        赋予智能体独立的身份、知识与工具，让它按你的规则持续工作。
+        赋予智能体独立的身份、知识与工具，让它按你的规则持续工作。可以直接对话生成，也可以逐项填写。
       </div>
+      <Segmented
+        className="agent-create-mode"
+        value={mode}
+        onChange={(value) => setMode(value === "chat" ? "chat" : "form")}
+        options={[
+          { value: "form", label: "表单配置" },
+          { value: "chat", label: "对话创建" },
+        ]}
+      />
+      {mode === "chat" ? (
+        <div className="agent-create-chat">
+          <AgentDraftChatPanel
+            draft={chatDraft}
+            candidates={candidates}
+            sourcesLoading={candidatesLoading}
+            workdir={workdir}
+            onApply={applyChatPatch}
+            suggestions={[
+              "创建一个代码评审官，负责审查提交质量，用 claude，全局运行",
+              "做一个交付验收智能体，负责验收结果与产物，接入 Jira，机器验收",
+              "生成身份和工作规则，并发上限 3，预算 60 分钟",
+            ]}
+            placeholder="例如：叫代码评审官，负责审查提交质量，挂代码评审技能，并发上限 2"
+          />
+          <AgentDraftPreview
+            draft={chatDraft}
+            candidates={candidates}
+            footer="确认无误后点「创建智能体」；需要逐项修改时切到「表单配置」，两边的值是同一份。"
+          />
+        </div>
+      ) : (
       <Tabs
         activeKey={tab}
         onChange={setTab}
@@ -624,6 +703,7 @@ export function CollabAgentCreateModal({
           },
         ]}
       />
+      )}
       <div className="agent-create-footer">
         <Typography.Text type="secondary">
           创建后即可接收任务。

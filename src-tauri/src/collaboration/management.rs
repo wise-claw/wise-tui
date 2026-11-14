@@ -88,12 +88,68 @@ pub const COMMANDS: &[&str] = &[
 pub fn help() -> Value {
     json!({"usage":"wise-collab <agent|group|catalog|repository|project|capabilities> <操作> [子操作] '<JSON>'",
         "payload":"支持 JSON 参数、- 从 stdin 读取、@/path/config.json 从文件读取。输出 {ok,data} / {ok,error}。",
+        "creation":"agent.create 支持顶层 scope（global / repository，覆盖 config.scope）与 activate（true 时创建后立即发布、检查并启用）；检查未通过时不启用，返回 INVALID_STATE 并在 details 中带 agentId、revision、report。",
         "configuration":"config.set 使用 patch 对 draft 或群 scope 深度合并。skills/mcp set 使用 bindings 数组，add 使用 binding，remove 使用 id/serverId。可传 expectedRowVersion 防止覆盖旧版本。",
         "publication":"智能体配置先保存草稿，再 publish、check、enable。群共享配置直接更新 scopeVersion，既有运行按原有机制停止并重新调度。",
         "taskUsage":"wise-collab --attempt <尝试ID> <任务命令> '<JSON>'",
         "taskCommands":["agent-incoming","directory","agent-send","agent-replies","context","messages","plan","checkpoint","verify","artifact","change","retest","change-rejection","result","memory","resources","resource","runtime-resource","runtime-use","runtime-release","group-context","group-messages","group-send"],
         "commands": COMMANDS})
 }
+/// `agent.create`：显式 `scope` 覆盖配置范围，`activate` 一步发布、检查并启用。
+fn create_agent_command(conn: &Connection, repos: &RepoDirectory, body: &Value) -> CResult<Value> {
+    let mut input: agents::CreateAgentInput = parse(body)?;
+    if let Some(raw) = body.get("scope") {
+        let scope = raw
+            .as_str()
+            .ok_or_else(|| CollabError::invalid("scope 必须是字符串"))?
+            .trim();
+        if !matches!(scope, "global" | "repository") {
+            return Err(CollabError::invalid(
+                "scope 只能是 global（全局，无需仓库）或 repository（仓库协作）",
+            ));
+        }
+        let mut config = input.config.take().unwrap_or_default();
+        config.scope = scope.to_string();
+        input.config = Some(config.normalized());
+    }
+    let profile = agents::create_agent(conn, input)?;
+    if !body["activate"].as_bool().unwrap_or(false) {
+        return output(profile);
+    }
+    let note = body["note"].as_str().unwrap_or("CLI 一步创建");
+    let revision = agents::publish_agent(conn, &profile.id, profile.row_version, note)?;
+    runtime::materialize_revision_files(&revision.agent_id, revision.revision, &revision.config)
+        .map_err(|e| CollabError::new(codes::IO_ERROR, e))?;
+    let matrix = runtime::load_matrix(conn)?;
+    let mcps = known_mcps(conn)?;
+    let (report, passed) = runtime::check_agent(conn, &profile.id, repos, Some(&mcps), &matrix)?;
+    let checked = agents::record_check(conn, &profile.id, &report, passed)?;
+    if !passed {
+        // 保留智能体与检查报告便于修复，但置为停用，避免未通过检查的身份接收任务。
+        let disabled = agents::set_agent_status(conn, &profile.id, "disable", checked.row_version)?;
+        return Err(
+            CollabError::new(codes::INVALID_STATE, "配置检查未通过，智能体已停用")
+                .with_details(json!({
+                    "agentId": profile.id,
+                    "revision": revision.revision,
+                    "status": disabled.status,
+                    "passed": false,
+                    "report": report,
+                    "next": "修复后用 agent.check 复查，再执行 agent.enable",
+                }))
+                .suggest("fix_check_report"),
+        );
+    }
+    let enabled = agents::set_agent_status(conn, &profile.id, "enable", checked.row_version)?;
+    let mut value = serde_json::to_value(enabled)?;
+    value["activation"] = json!({
+        "revision": revision.revision,
+        "passed": true,
+        "report": report,
+    });
+    Ok(value)
+}
+
 pub(super) fn parse<T: DeserializeOwned>(body: &Value) -> CResult<T> {
     serde_json::from_value(body.clone()).map_err(|e| CollabError::invalid(format!("参数无效：{e}")))
 }
@@ -333,7 +389,7 @@ pub fn command(
                 json!({"profile":agents::get_agent(conn,id)?, "bindings":agents::list_bindings(conn,id,true)?, "groupScopes":groups::scopes_for_agent(conn,id)?}),
             )
         }
-        "agent.create" => output(agents::create_agent(conn, parse(body)?)?),
+        "agent.create" => create_agent_command(conn, repos, body),
         "agent.update" => output(agents::update_agent(conn, parse(body)?)?),
         "agent.duplicate" => output(agents::duplicate_agent(
             conn,

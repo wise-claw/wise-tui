@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+### 💬 对话式创建与调整智能体
+
+- **创建支持对话完成**：「新建智能体」新增「表单配置 / 对话创建」双模式，一句话描述需求即可生成名称、职责、范围、执行环境、模型、灵魂设定、工作规则、技能、MCP、订阅知识与运行策略；右侧草稿实时预览，随时切回表单逐项微调，两处共用同一份状态。
+- **已建智能体可对话调整**：编辑器新增「对话调整」页签，改动直接写回草稿并沿用自动保存，支持「撤销上一轮」。
+- **始终可用**：解析优先走 `run_claude_quick` 单次调用，模型不可用、超时或输出不合法时自动退回本地规则解析，气泡标明「模型解析 / 本地规则解析」；技能 / MCP / 知识 / 执行环境只接受本地已有清单，不编造、不安装外部能力。
+
+### 🧰 命令行创建全局智能体
+
+- **`wise agent create` 一步创建全局智能体**：`agent create` 支持顶层 `scope`（`global` / `repository`，覆盖 `config.scope`）与 `activate`（创建后立即发布、检查、启用）。检查未通过时不启用，返回 `INVALID_STATE`，`details` 带 `agentId`、`revision` 与完整检查报告，修复后可用 `agent check` / `agent enable` 收尾。
+- **`wise` 增加智能体管理入口**：`~/.wise/bin/wise` 新增 `agent|group|catalog|project|repository|capabilities` 转发到 `~/.wise/collab/bin/wise-collab`，脚本与智能体无需记两套路径；默认行为不变，不传 `activate` 时仍只写配置。
+- **文档**：`docs/cli/collaboration.md` 增加全局智能体创建示例与 `activate` 语义。
+
 ### 🔎 自托管联网搜索
 
 - **新增 SearXNG 联网搜索接入**：MCP Hub 推荐 `mcp-searxng`，支持搜索、URL 阅读、查询建议和实例能力探测；安装前可测试实例的 JSON 接口，提前发现未开启 `search.formats: [html, json]`、403 或 HTML 回落问题。

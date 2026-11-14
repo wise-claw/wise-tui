@@ -54,3 +54,20 @@
     height: calc(100dvh - 310px);
   }
 }
+
+.agent-create-mode {
+  margin-bottom: 12px;
+}
+.agent-create-chat {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 16px;
+  height: min(62vh, 640px, calc(100dvh - 320px));
+  min-height: 320px;
+}
+@media (max-width: 780px) {
+  .agent-create-chat {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+}

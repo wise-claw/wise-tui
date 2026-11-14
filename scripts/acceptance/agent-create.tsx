@@ -5,7 +5,32 @@ import { App, Button, ConfigProvider } from "antd";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { CollabAgentCreateModal } from "../../src/components/Collaboration/agents/CollabAgentCreateModal";
 let payload: unknown;
+/** `?nomodel=1` 让单次模型调用失败，用于验证对话退回到本地规则解析。 */
+const noModel = new URLSearchParams(window.location.search).has("nomodel");
+const draftReply = JSON.stringify({
+  reply: "已按对话生成草稿",
+  draft: {
+    name: "对话创建官",
+    description: "负责把需求拆成可验收的任务",
+    skillIds: ["browser"],
+    mcpServerIds: ["docs"],
+    knowledgeIds: ["knowledge"],
+    soulMd: "# 身份\n你是对话创建官。",
+    run: { maxConcurrentAttempts: 3 },
+  },
+});
 mockIPC(async (command, args) => {
+  if (command === "run_claude_quick") {
+    if (noModel) throw new Error("Claude 调用超时");
+    const prompt = String((args as { prompt?: string } | undefined)?.prompt ?? "");
+    const turn = prompt.split("【本轮用户输入】").pop()?.trim() ?? "";
+    // 夹具按「本轮用户输入」返回不同补丁，模拟模型的多轮调整能力。
+    if (turn.includes("并发上限改成 5")) {
+      return JSON.stringify({ reply: "并发上限已改为 5", draft: { run: { maxConcurrentAttempts: 5 } } });
+    }
+    return draftReply;
+  }
+  if (command === "plugin:path|resolve_directory") return "/fixture/home";
   if (command === "collab_create_agent") {
     payload = args?.input;
     return { id: "acceptance-agent" };

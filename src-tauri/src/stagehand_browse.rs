@@ -382,7 +382,8 @@ fn install_cli_shims(sidecar_dir: &Path, runtime: &Path) -> Result<PathBuf, Stri
             runtime = runtime.display(),
             script = script.display(),
         );
-        let wise_body = "#!/bin/sh\nDIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nsub=\"$1\"\nshift\ncase \"$sub\" in\n  browse|browser)\n    exec \"$DIR/wise-browse\" \"$@\"\n    ;;\n  help|--help|-h|\"\")\n    echo \"Usage: wise browse <command> [args]\"\n    echo \"       wise-browse <command> [args]\"\n    exit 0\n    ;;\n  *)\n    echo \"Unknown command: $sub\" >&2\n    echo \"Usage: wise browse <command> [args]\" >&2\n    exit 1\n    ;;\nesac\n";
+        // browser 走 wise-browse；智能体 / 群组 / 目录管理转发到 wise-collab，脚本与智能体可直接调用。
+        let wise_body = "#!/bin/sh\nDIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nsub=\"$1\"\nshift\ncase \"$sub\" in\n  browse|browser)\n    exec \"$DIR/wise-browse\" \"$@\"\n    ;;\n  agent|group|catalog|project|repository|capabilities)\n    COLLAB=\"$HOME/.wise/collab/bin/wise-collab\"\n    if [ ! -x \"$COLLAB\" ]; then\n      echo \"未找到 wise-collab：启动一次 Wise 后会自动安装\" >&2\n      exit 1\n    fi\n    exec \"$COLLAB\" \"$sub\" \"$@\"\n    ;;\n  help|--help|-h|\"\")\n    echo \"Usage: wise browse <command> [args]\"\n    echo \"       wise agent <command> [args]\"\n    echo \"       wise group|catalog|project|repository|capabilities <command> [args]\"\n    echo \"       wise-browse <command> [args]\"\n    exit 0\n    ;;\n  *)\n    echo \"Unknown command: $sub\" >&2\n    echo \"Usage: wise browse|agent|group|catalog|project|repository|capabilities <command> [args]\" >&2\n    exit 1\n    ;;\nesac\n";
         write_unix_script(&wise_browse, &browse_body)?;
         write_unix_script(&wise, wise_body)?;
         Ok(wise_browse)

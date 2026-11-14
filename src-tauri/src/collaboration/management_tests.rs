@@ -334,3 +334,60 @@ fn management_published_skill_mcp_and_model_reach_the_effective_runtime_manifest
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+#[test]
+fn cli_creates_global_agents_with_explicit_scope_and_optional_activation() {
+    let env = setup();
+    let draft_only = manage(
+        &env,
+        "agent.create",
+        json!({"name":"交付官","description":"负责交付验收","scope":"global"}),
+    );
+    assert_eq!(draft_only["draft"]["scope"], "global");
+    assert!(draft_only.get("activation").is_none(), "默认只写配置，不额外发布检查");
+
+    let activated = manage(
+        &env,
+        "agent.create",
+        json!({
+            "name":"交付官·一步到位",
+            "description":"负责交付验收",
+            "scope":"global",
+            "activate": true,
+            "config":{"runPolicy":{"isolation":"best_effort"}},
+        }),
+    );
+    assert_eq!(activated["draft"]["scope"], "global");
+    assert_eq!(activated["activation"]["passed"], true);
+    assert_eq!(activated["status"].as_str(), Some("enabled"));
+    assert_eq!(activated["activeRevision"], activated["activation"]["revision"]);
+    assert!(
+        activated["activeRevision"].as_i64().unwrap() > draft_only["activeRevision"].as_i64().unwrap(),
+        "activate 会额外发布一个版本"
+    );
+
+    let bad_scope = management::command(
+        &env.conn,
+        &env.repos,
+        "agent.create",
+        &json!({"name":"越界范围","scope":"team"}),
+    )
+    .unwrap_err();
+    assert_eq!(bad_scope.code, codes::INVALID_PAYLOAD);
+
+    // 仓库协作智能体没有绑定工作范围时，检查不通过：创建保留、不启用，并回传报告。
+    let blocked = management::command(
+        &env.conn,
+        &env.repos,
+        "agent.create",
+        &json!({"name":"未绑仓库","scope":"repository","activate":true}),
+    )
+    .unwrap_err();
+    assert_eq!(blocked.code, codes::INVALID_STATE);
+    let details = blocked.details.expect("details 必须带检查报告");
+    let agent_id = details["agentId"].as_str().expect("details.agentId");
+    assert_eq!(details["passed"].as_bool(), Some(false));
+    assert!(details["report"]["items"].as_array().is_some(), "报告应包含检查项");
+    let profile = manage(&env, "agent.get", json!({"agentId": agent_id}));
+    assert_ne!(profile["profile"]["status"].as_str(), Some("enabled"));
+}

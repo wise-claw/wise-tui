@@ -50,6 +50,14 @@ import { CollabAgentEffectiveConfigPanel } from "./CollabAgentEffectiveConfigPan
 import { CollabAgentMemoryPanel } from "./CollabAgentMemoryPanel";
 import { CollabAgentModelSelect } from "./CollabAgentModelSelect";
 import { CollabAgentSkillsPanel } from "./CollabAgentSkillsPanel";
+import { AgentDraftChatPanel, resolveAgentDraftWorkdir, useAgentDraftCandidates } from "./AgentDraftChatPanel";
+import { AgentDraftPreview } from "./AgentDraftPreview";
+import {
+  agentDraftFromConfig,
+  applyAgentDraftPatch,
+  applyAgentDraftToConfig,
+  type AgentDraftPatch,
+} from "../../../services/collaboration/agentDraftChat";
 import "../collaboration.css";
 
 interface Props {
@@ -77,6 +85,10 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
   const [agents, setAgents] = useState<CollabAgentSummary[]>([]);
   const [mcpIds, setMcpIds] = useState<string[]>([]);
   const [tab, setTab] = useState("overview");
+  const [workdir, setWorkdir] = useState<string | null>(null);
+  const { candidates: draftCandidates, loading: draftCandidatesLoading } = useAgentDraftCandidates(
+    open && tab === "chat",
+  );
 
   const profile = data?.profile ?? null;
 
@@ -162,6 +174,41 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
     const timer = window.setTimeout(() => { void saveDraft(); }, 500);
     return () => window.clearTimeout(timer);
   }, [open, dirty, busy, draft, meta, profile, saveError]);
+
+  const chatDraft = useMemo(
+    () =>
+      draft
+        ? agentDraftFromConfig({
+            name: meta.name,
+            description: meta.description,
+            config: draft,
+            scope: draft.scope ?? "global",
+          })
+        : null,
+    [draft, meta.description, meta.name],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    let disposed = false;
+    const repoPath = data?.bindings.find((b) => b.status === "active")?.repositoryId;
+    const path = repositories.find((r) => r.id === repoPath)?.path ?? null;
+    void resolveAgentDraftWorkdir(path).then((resolved) => {
+      if (!disposed) setWorkdir(resolved);
+    });
+    return () => {
+      disposed = true;
+    };
+  }, [data?.bindings, open, repositories]);
+
+  /** 对话调整直接落到草稿，沿用现有自动保存与版本记录，无需额外确认步骤。 */
+  const applyChatPatch = (patch: AgentDraftPatch) => {
+    if (!draft || !chatDraft) return;
+    const next = applyAgentDraftPatch(chatDraft, patch);
+    setDraft(applyAgentDraftToConfig(draft, next, draftCandidates));
+    setMeta((m) => ({ ...m, name: next.name, description: next.description }));
+    setDirty(true);
+  };
 
   const engineOptions = useMemo(
     () => executionEngineSelectOptions([...Object.keys(matrix), draft?.engineId ?? "claude"]),
@@ -325,6 +372,33 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
                   </Space>
                 </Form>
               ),
+            },
+            {
+              key: "chat",
+              label: "对话调整",
+              children: chatDraft ? (
+                <div className="agent-editor-chat">
+                  <AgentDraftChatPanel
+                    draft={chatDraft}
+                    candidates={draftCandidates}
+                    sourcesLoading={draftCandidatesLoading}
+                    workdir={workdir}
+                    onApply={applyChatPatch}
+                    intro="用一句话改配置：名称、职责、执行环境、技能、MCP、记忆与运行策略都可以直接说，改动会实时写回并自动保存。"
+                    suggestions={[
+                      "并发上限改成 3，改成机器验收",
+                      "生成一份工作规则，强调先验证再交付",
+                      "接入 Jira，订阅接口规范",
+                    ]}
+                    placeholder="例如：把职责改成负责交付验收，取消自动沉淀经验"
+                  />
+                  <AgentDraftPreview
+                    draft={chatDraft}
+                    candidates={draftCandidates}
+                    footer="改动会自动保存；需要回到改动前，点上方「撤销上一轮」。"
+                  />
+                </div>
+              ) : null,
             },
             {
               key: "bindings",

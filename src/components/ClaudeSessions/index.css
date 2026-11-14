@@ -4396,7 +4396,7 @@
 .app-claude-message--user-sticky {
   padding: 8px 12px;
   border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 70%, transparent);
-  border-radius: 8px;
+  border-radius: 10px;
   background: color-mix(in srgb, var(--ant-color-primary-bg) 35%, var(--ant-color-bg-container));
   box-shadow: none;
   transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
@@ -4426,7 +4426,7 @@
   padding-right: 4px;
 }
 
-/* 系统消息：首行行盒保持紧凑。 */
+/* 系统消息：首行行盒保持紧凑。纯文本、无左侧竖线或容器。 */
 .app-claude-message--system .app-system-message {
   line-height: 22px;
 }
@@ -4645,6 +4645,14 @@
   font-size: 12px;
   line-height: 1.55;
   color: var(--ant-color-text-secondary);
+}
+
+/* 系统提示正文固定次级字号：`.app-claude-messages :is(…, .app-markdown)` 用
+   --app-chat-font-size(15px) 统一了正文尺度，与 `.app-system-message-md`（12px）
+   权重相同又更靠后，系统提示会被顶成正文大小；这里提高一层权重拉回 12.5px，
+   让「执行已取消」这类事件行始终比正文轻一档。 */
+.app-claude-messages .app-system-message .app-system-message-md.app-markdown {
+  font-size: 12.5px;
 }
 
 /* 错误态下 Markdown 文本跟随 error 色（覆盖 .app-system-message-md 的 secondary） */
@@ -5262,19 +5270,21 @@
 }
 
 .app-claude-user-message-collapsible__toggle {
-  margin-top: 0;
+  margin-top: 2px;
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--ant-color-primary);
+  /* 「展开全文 / 显示原始输入」是次要操作：常态用三级色，悬停才升到主色，
+     避免每条用户消息下面都挂一条亮蓝链接抢注意力。 */
+  color: var(--ant-color-text-tertiary);
   font-size: 11px;
   line-height: 1.4;
   cursor: pointer;
 }
 
 .app-claude-user-message-collapsible__toggle:hover {
-  color: var(--ant-color-primary-hover);
-  text-decoration: underline;
+  color: var(--ant-color-primary);
+  text-decoration: none;
 }
 
 /* 主列表：思考过程独立卡片，与正文/工具链视觉区分 */
@@ -10988,6 +10998,8 @@ button.app-message-part-header:disabled:hover {
 }
 .app-claude-user-message-collapsible--single-line .app-claude-user-message-collapsible__toggle {
   flex-shrink: 0;
+  /* 单行预览时切换按钮与正文同一行，不能带下方展开态的上外距。 */
+  margin-top: 0;
   line-height: 22px;
 }
 

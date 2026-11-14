@@ -22,6 +22,19 @@ cat agent-config.json | "$CLI" agent config set -
 
 ## 创建并配置智能体
 
+`agent create` 支持顶层 `scope` 覆盖 `config.scope`：`global`（全局智能体，无需仓库，在独立目录工作）或 `repository`（仓库协作，需再 `agent bind`）。加 `activate: true` 可一步完成「创建 → 发布 → 检查 → 启用」；检查未通过时不启用，返回 `INVALID_STATE`，「details」里带 `agentId`、`revision` 和完整检查报告，修复后用 `agent check` 复查、`agent enable` 启用。
+
+```sh
+# 全局智能体：只写配置，后续按需发布/检查/启用
+"$CLI" agent create '{"name":"交付官","description":"负责交付验收","scope":"global","config":{"engineId":"claude","runPolicy":{"isolation":"best_effort"}}}'
+
+# 全局智能体：一步到可用（脚本、CI、智能体自建）
+"$CLI" agent create '{"name":"交付官","description":"负责交付验收","scope":"global","activate":true,"note":"初始配置","config":{"runPolicy":{"isolation":"best_effort"}}}'
+```
+
+`~/.wise/bin/wise` 可直接转发：`wise agent create '{...}'`、`wise group list`、`wise catalog skills list`，等价于 `wise-collab` 的对应子命令（需要先启动过一次 Wise 以生成脚本）。
+
+
 ```sh
 "$CLI" agent create '{"name":"研发伙伴","description":"实现需求并验证","config":{"engineId":"codex","model":"YOUR_MODEL_ID","runPolicy":{"isolation":"best_effort"}}}'
 "$CLI" agent bind '{"agentId":"AGENT_ID","projectId":"PROJECT_ID","repositoryId":1,"responsibility":"研发与验证","accessScope":"read_write","isDefault":true}'
