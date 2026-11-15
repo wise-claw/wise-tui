@@ -16,7 +16,9 @@
 
 .app-canvas__document { box-sizing: border-box; min-height: 100%; margin: 0 auto; padding: 8px; }
 .app-canvas__paper { box-sizing: border-box; width: 100%; min-height: 100%; margin: 0 auto; padding: 16px 20px; background: var(--ant-color-bg-container, white); color: var(--ant-color-text, #222); border-radius: 8px; box-shadow: 0 2px 12px #0001; overflow-wrap: anywhere; }
-.app-canvas__paper table { display: block; max-width: 100%; overflow: auto; }
+/* 宽表由 .app-markdown-table-wrap 横向滚动；不可把 table 设成 display:block，
+   否则表格布局塌陷、16 列这种宽表会把单元格文字压成竖排。 */
+.app-canvas__paper table { border-collapse: collapse; }
 .app-canvas__source { flex: 1; min-height: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; }
 @media (max-width: 600px) { .app-canvas__document { padding: 4px; } .app-canvas__paper { padding: 12px; } }
 
@@ -45,7 +47,6 @@
   color: var(--ant-color-text-secondary);
 }
 .app-canvas__paper th, .app-canvas__paper td { padding: 8px 14px; border: 1px solid var(--ant-color-border-secondary, #e5e7eb); text-align: left; }
-.app-canvas__paper table { border-collapse: collapse; }
 .app-canvas__paper th { background: var(--ant-color-fill-quaternary, #f8fafc); }
 .app-canvas__toolbar select { margin-left: 8px; padding: 4px 8px; border: 1px solid var(--ant-color-border, #d9d9d9); border-radius: 6px; color: inherit; background: var(--ant-color-bg-container, white); }
 .app-canvas__paper.app-markdown blockquote {
