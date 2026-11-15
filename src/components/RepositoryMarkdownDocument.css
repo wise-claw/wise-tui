@@ -1,0 +1,109 @@
+/*
+ * 仓库 .md 文档体的展示样式（仅在 .app-markdown--file-doc 下生效，
+ * 不影响会话消息里的 Markdown）。配合 utils/repositoryMarkdownAdapt.ts：
+ * MkDocs / Pandoc 方言在这里被还原成「看起来像文档」的样子。
+ */
+
+.app-markdown--file-doc .app-md-container { margin: 0 0 1.25em; }
+.app-markdown--file-doc .app-md-container > :first-child { margin-top: 0; }
+.app-markdown--file-doc .app-md-container > :last-child { margin-bottom: 0; }
+
+/* hero：站点首页的头图区，本地预览收成一张浅底卡片，避免标题和正文混在一起 */
+.app-markdown--file-doc .app-md-container--hero {
+  margin: 0 0 1.75em;
+  padding: 1.7rem 1.6rem 1.5rem;
+  text-align: center;
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 75%, transparent);
+  border-radius: 14px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ant-color-primary-bg) 50%, var(--ant-color-bg-container, #fff)),
+    var(--ant-color-bg-container, #fff)
+  );
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ant-color-text) 4%, transparent);
+}
+.app-markdown--file-doc .app-md-container--hero h1 {
+  margin: 0 0 0.5em;
+  padding-bottom: 0;
+  border-bottom: 0;
+  font-size: 1.85em;
+}
+.app-markdown--file-doc .app-md-container--hero > p {
+  margin: 0 0 0.9em;
+  color: var(--ant-color-text-secondary);
+}
+
+/* 公式块：站点里是居中的等宽公式，预览里别退化成一行不起眼的 inline code */
+.app-markdown--file-doc .app-md-container--hero-formula {
+  margin: 0.9em auto 1.15em;
+  padding: 0.5em 1em;
+  max-width: 32rem;
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 80%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 65%, var(--ant-color-bg-container, #fff));
+}
+.app-markdown--file-doc .app-md-container--hero-formula p { margin: 0; }
+.app-markdown--file-doc .app-md-container--hero-formula code:not(pre code) {
+  font-size: 1.05em;
+  font-weight: 600;
+  background: transparent;
+  border: 0;
+}
+
+/* CTA 行：两个下载按钮并排，窄屏自动折行 */
+.app-markdown--file-doc .app-md-container--cta-row > p {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin: 0;
+}
+.app-markdown--file-doc .app-md-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0.45em 1em;
+  border: 1px solid var(--ant-color-primary);
+  border-radius: 6px;
+  background: var(--ant-color-primary);
+  color: var(--ant-color-bg-container, #fff);
+  font-size: 0.92em;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ant-color-text) 8%, transparent);
+}
+.app-markdown--file-doc .app-md-cta a,
+.app-markdown--file-doc .app-md-cta a:hover,
+.app-markdown--file-doc .app-md-cta .app-markdown-link {
+  color: inherit;
+  text-decoration: none;
+}
+.app-markdown--file-doc .app-md-cta:hover {
+  filter: brightness(1.06);
+}
+
+/* 构建占位提示（章节卡片等由构建脚本注入的区块） */
+.app-markdown--file-doc .app-md-note {
+  color: var(--ant-color-text-secondary);
+  font-size: 0.92em;
+}
+
+/*
+ * 宽表格：旧规则把 <table> 设成 display:block + max-width:100%，
+ * 16 列的语言表会被压到每格只剩几个汉字（「社区翻 / 译」竖排），
+ * 滚动条还落在 table 自己身上。改为表格按内容自然宽、外层 wrap 横向滚动。
+ */
+.app-markdown--file-doc .app-markdown-table-wrap { overflow-x: auto; }
+.app-markdown--file-doc .app-markdown-table-wrap table {
+  display: table;
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  overflow: visible;
+}
+.app-markdown--file-doc .app-markdown-table-wrap--wide :is(th, td) {
+  white-space: nowrap;
+  max-width: none;
+  padding-inline: 12px;
+}

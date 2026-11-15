@@ -1,4 +1,3 @@
-import { FileOutlined } from "@ant-design/icons";
 import { createContext, useContext, useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { markPaneActive } from "../../stores/activePaneIndexStore";
 import { useRepositoryFileDragOpen } from "../../hooks/useRepositoryFileDragOpen";
@@ -9,10 +8,18 @@ import {
 import type { GitPanelOpenFileOptions } from "../GitPanel/types";
 import { MainLayoutResizeHandle } from "../MainLayoutResizeHandle";
 import { useRepositoryFileEditorOpenFile } from "../RepositoryFileEditorOpenFileContext";
+import { RepositoryFileDropOverlay } from "./RepositoryFileDropOverlay";
 import { WorkspaceFileTreeRail } from "../WorkspaceFileTreeRail";
 import "./PaneWorkspace.css";
 
 export const PaneFileTreeWidthContext = createContext<((paneIndex: number, width: number) => void) | null>(null);
+
+/**
+ * 多屏下「文件拖入打开」由 PaneWorkspace 根节点接管；单屏没有这层包装，
+ * 由 ClaudeChat 根节点兜底。ClaudeChat 用本 Context 判断自己是否处在 PaneWorkspace
+ * 里，避免两个落点同时亮蒙层、drop 被处理两次。
+ */
+export const InsidePaneWorkspaceContext = createContext(false);
 
 interface PaneFileTreeControls {
   fileTreeRailOpen: boolean;
@@ -80,6 +87,7 @@ export function PaneWorkspace({
   });
 
   return (
+    <InsidePaneWorkspaceContext.Provider value={true}>
     <div
       ref={setRootRef}
       className="app-claude-sessions__pane app-claude-sessions__pane--workspace"
@@ -109,17 +117,10 @@ export function PaneWorkspace({
       <div className="app-pane-workspace-content">
         {children({ fileTreeRailOpen: open, onToggleFileTree: toggle })}
         {fileDragOpen.dropTargetPath ? (
-          <div className="app-pane-file-drop" aria-hidden="true">
-            <div className="app-pane-file-drop__card">
-              <FileOutlined className="app-pane-file-drop__icon" />
-              <span className="app-pane-file-drop__text">
-                <span className="app-pane-file-drop__hint">松开打开</span>
-                <span className="app-pane-file-drop__path">{fileDragOpen.dropTargetPath}</span>
-              </span>
-            </div>
-          </div>
+          <RepositoryFileDropOverlay relativePath={fileDragOpen.dropTargetPath} />
         ) : null}
       </div>
     </div>
+    </InsidePaneWorkspaceContext.Provider>
   );
 }

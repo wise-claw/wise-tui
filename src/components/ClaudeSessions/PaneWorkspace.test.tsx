@@ -180,9 +180,9 @@ describe("PaneWorkspace", () => {
     expect(dragOver.prevented).toBe(true);
     expect(dragOver.dataTransfer.dropEffect).toBe("copy");
     // 悬停即显示落点提示，避免用户不知道松手会发生什么。
-    expect(renderer!.root.findAllByProps({ className: "app-pane-file-drop" })).toHaveLength(1);
+    expect(renderer!.root.findAllByProps({ className: "app-repo-file-drop" })).toHaveLength(1);
     expect(
-      renderer!.root.findAllByProps({ className: "app-pane-file-drop__path" })[0]?.children,
+      renderer!.root.findAllByProps({ className: "app-repo-file-drop__path" })[0]?.children,
     ).toEqual(["src/panel.ts"]);
 
     act(() => target.props.onDrop(repoFileDragEvent("src/panel.ts").event));
@@ -190,7 +190,7 @@ describe("PaneWorkspace", () => {
       fromFileTree: true, fileRootPath: "/repo/second", targetPaneIndex: 1,
     }]]);
     expect(getActivePaneIndex()).toBe(1);
-    expect(renderer!.root.findAllByProps({ className: "app-pane-file-drop" })).toHaveLength(0);
+    expect(renderer!.root.findAllByProps({ className: "app-repo-file-drop" })).toHaveLength(0);
   });
 
   test("directory drops and containers owning the drop are left alone", () => {

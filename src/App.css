@@ -1690,7 +1690,8 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   border-radius: 10px;
   border: 1px solid var(--ant-color-border-secondary);
   box-shadow: 0 1px 2px color-mix(in srgb, var(--ant-color-text) 4%, transparent);
-  overflow: hidden;
+  /* 宽表按内容自然宽在外层横向滚动，不要裁掉多出来的列 */
+  overflow-x: auto;
 }
 
 .app-file-editor-md-preview .app-markdown--file-doc table {

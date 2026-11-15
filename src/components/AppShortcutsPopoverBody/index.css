@@ -219,7 +219,45 @@
   }
 }
 
+/* 会话内「全部快捷键」弹窗：比紧凑浮层放大一档字号，便于长时间阅读。 */
 .app-chat-shortcuts-modal .app-shortcuts-popover--compact {
   max-height: none;
   overflow: visible;
+  font-size: 13px;
+}
+
+.app-chat-shortcuts-modal .ant-modal-title {
+  font-size: 17px;
+}
+
+.app-chat-shortcuts-modal .app-shortcuts-popover--compact .app-shortcuts-popover__section-title {
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.app-chat-shortcuts-modal .app-shortcuts-popover--compact .app-shortcuts-popover__group + .app-shortcuts-popover__group {
+  margin-top: 12px;
+}
+
+.app-chat-shortcuts-modal .app-shortcuts-popover--compact .app-shortcuts-popover__row {
+  grid-template-columns: minmax(128px, 172px) minmax(0, 1fr);
+  gap: 6px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.app-chat-shortcuts-modal .app-shortcuts-popover--compact .app-shortcuts-popover__group .app-shortcuts-popover__row + .app-shortcuts-popover__row {
+  margin-top: 6px;
+}
+
+.app-chat-shortcuts-modal .app-shortcuts-popover--compact .app-shortcuts-popover__kbd {
+  font-size: 12px;
+  padding: 1px 6px;
+}
+
+@media (max-width: 420px) {
+  .app-chat-shortcuts-modal .app-shortcuts-popover--compact .app-shortcuts-popover__row {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
 }

@@ -1,0 +1,86 @@
+import { expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { RepositoryMarkdownDocument } from "./RepositoryMarkdownDocument";
+
+/** 真实世界样本：ai-agent-book/index.md（MkDocs + md_in_html + attr_list + frontmatter）。 */
+const HOMEPAGE = `---
+title: 深入理解 AI Agent
+description: 围绕核心公式 Agent = LLM + 上下文 + 工具,用 10 章把 AI Agent 从原理讲到工程实战的开源技术书。正文、配图、94 个配套实验全部开源。
+---
+
+<div class="hero" markdown>
+
+# 深入理解 AI Agent
+
+**设计原理与工程实践** · 一本完整开源的 AI Agent 技术书
+
+<div class="hero-formula" markdown>
+
+\`Agent = LLM + 上下文 + 工具\`
+
+</div>
+
+<div class="cta-row" markdown>
+
+📥 [中文 PDF](https://github.com/bojieli/ai-agent-book/releases/download/latest/AI-Agents-in-Depth-zh-CN.pdf){.cta}
+📚 [中文 EPUB](https://github.com/bojieli/ai-agent-book/releases/download/latest/AI-Agents-in-Depth-zh-CN.epub){.cta}
+
+</div>
+
+</div>
+
+---
+
+## 章节速览
+
+<!-- book-chapter-index -->
+
+---
+
+## 在线阅读 · 多语言
+
+使用顶部导航栏的语言 Tab 切换:
+
+| 中文 | English | Español | Bahasa Indonesia | العربية | 繁體中文（台灣） | Русский | தமிழ் | Tiếng Việt | 日本語 | Türkçe | 한국어 | Magyar | עברית | Português (Brasil) |
+|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| ✅ 原版 | 社区翻译 | 社区翻译 | 社区翻译 | 社区翻译 | 社区翻译 | 社区翻译 | 社区翻译 | 社区翻译 | 社区翻译 | 社区翻译 | 社区翻译 | 社区翻译 | 社区翻译 | 社区翻译 |
+
+---
+
+## 关于
+
+- **仓库**:[bojieli/ai-agent-book](https://github.com/bojieli/ai-agent-book)
+`;
+
+test("MkDocs 首页在画布里渲染成文档：无 frontmatter 正文、无裸属性、容器与按钮齐全", () => {
+  const html = renderToStaticMarkup(
+    <RepositoryMarkdownDocument source={HOMEPAGE} path="index.md" />,
+  );
+  expect(html).not.toContain("title: 深入理解 AI Agent");
+  expect(html).not.toContain("description: 围绕核心公式");
+  expect(html).not.toContain("{.cta}");
+  expect(html).not.toContain('<div class="hero"');
+  expect(html).not.toContain("&lt;div");
+
+  expect(html).toContain("app-md-container app-md-container--hero");
+  expect(html).toContain("app-md-container--hero-formula");
+  expect(html).toContain("app-md-container--cta-row");
+  expect(html).toContain('class="app-md-cta"');
+  expect(html).toContain("中文 PDF</a>");
+  expect(html).toContain("此处内容由构建脚本注入");
+
+  // 16 列语言表：宽表标记 + 真实 <table>，交给外层 wrap 横向滚动
+  expect(html).toContain("app-markdown-table-wrap--wide");
+  expect(html).toContain("<table>");
+  expect(html).toContain("Português (Brasil)");
+});
+
+test("普通 Markdown 仍逐字渲染，不引入容器或按钮包装", () => {
+  const html = renderToStaticMarkup(
+    <RepositoryMarkdownDocument source={"# 标题\n\n普通段落 [链接](https://example.com)\n"} path="notes.md" />,
+  );
+  expect(html).toContain("<h1");
+  expect(html).toContain("普通段落");
+  expect(html).not.toContain("app-md-container");
+  expect(html).not.toContain("app-md-cta");
+});

@@ -1,0 +1,53 @@
+/* 「文件树文件拖入即可打开」落点蒙层：多屏由 PaneWorkspace、单屏由 ClaudeChat 挂载。 */
+
+.app-repo-file-drop {
+  position: absolute;
+  inset: 6px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  border: 1.5px dashed var(--ant-color-primary);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ant-color-primary) 8%, var(--ant-color-bg-container));
+  pointer-events: none;
+}
+
+.app-repo-file-drop__card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(100%, 420px);
+  padding: 10px 14px;
+  border: 1px solid var(--ant-color-primary-border);
+  border-radius: 10px;
+  background: var(--ant-color-bg-elevated);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 12%);
+}
+
+.app-repo-file-drop__icon {
+  font-size: 18px;
+  color: var(--ant-color-primary);
+  flex-shrink: 0;
+}
+
+.app-repo-file-drop__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.app-repo-file-drop__hint {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+}
+
+.app-repo-file-drop__path {
+  font-size: 12.5px;
+  color: var(--ant-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

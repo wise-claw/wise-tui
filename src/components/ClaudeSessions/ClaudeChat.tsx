@@ -4,6 +4,7 @@ import { message, Modal, Spin } from "antd";
 import {
   Suspense,
   memo,
+  useContext,
   useRef,
   useEffect,
   useLayoutEffect,
@@ -146,6 +147,10 @@ import type {
   WorkflowTaskItem,
   WorkflowTemplateItem,
 } from "../../types";
+import { useRepositoryFileDragOpen } from "../../hooks/useRepositoryFileDragOpen";
+import { RepositoryFileEditorOpenFileContext } from "../RepositoryFileEditorOpenFileContext";
+import { InsidePaneWorkspaceContext } from "./PaneWorkspace";
+import { RepositoryFileDropOverlay } from "./RepositoryFileDropOverlay";
 
 function isWorkflowTraceEnabled(): boolean {
   if (typeof window === "undefined") return false;
@@ -714,6 +719,27 @@ export function ClaudeChatInner({
   );
   const gitRepositoryPath = sessionRepository?.path?.trim() || session.repositoryPath.trim();
   const omcBatchUserAbortRef = useRef(false);
+
+  /** 单屏没有 PaneWorkspace 包装，由本根节点兜底「文件树文件拖入打开」；
+   *  多屏时 InsidePaneWorkspaceContext 为 true，让给 pane 根节点处理，避免重复响应。 */
+  const insidePaneWorkspace = useContext(InsidePaneWorkspaceContext);
+  const openRepositoryFileFromLayout = useContext(RepositoryFileEditorOpenFileContext);
+  const openDroppedRepositoryFile = useCallback(
+    (relativePath: string) => {
+      openRepositoryFileFromLayout?.(relativePath, {
+        fromFileTree: true,
+        fileRootPath: gitRepositoryPath,
+      });
+    },
+    [openRepositoryFileFromLayout, gitRepositoryPath],
+  );
+  const fileDragOpen = useRepositoryFileDragOpen({
+    enabled:
+      !insidePaneWorkspace &&
+      openRepositoryFileFromLayout != null &&
+      Boolean(gitRepositoryPath.trim()),
+    onOpenFile: openDroppedRepositoryFile,
+  });
 
   const pendingTasksRef = useRef(pendingTasks);
   pendingTasksRef.current = pendingTasks;
@@ -1997,6 +2023,9 @@ export function ClaudeChatInner({
       className="app-claude-chat"
       tabIndex={-1}
       onPointerDownCapture={onChatPointerDownCapture}
+      onDragOver={fileDragOpen.onDragOver}
+      onDragLeave={fileDragOpen.onDragLeave}
+      onDrop={fileDragOpen.onDrop}
     >
       <div className="app-claude-chat-body">
         <div className="app-claude-chat-main">
@@ -2307,6 +2336,9 @@ export function ClaudeChatInner({
             })
           }
         />
+      {fileDragOpen.dropTargetPath ? (
+        <RepositoryFileDropOverlay relativePath={fileDragOpen.dropTargetPath} />
+      ) : null}
     </div>
   );
 }

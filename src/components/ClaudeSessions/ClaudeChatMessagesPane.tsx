@@ -259,7 +259,7 @@ export const ClaudeChatMessagesPane = memo(function ClaudeChatMessagesPane({
               <span title="搜索文件名（⌘J）">搜索<kbd>⌘J</kbd></span>
               <button type="button" className="app-claude-messages-empty__shortcut-link"
                 onClick={() => setShortcutsOpen(true)}>全部快捷键</button>
-              <Modal className="app-chat-shortcuts-modal" title="全部快捷键" open={shortcutsOpen} centered footer={null} width={560}
+              <Modal className="app-chat-shortcuts-modal" title="全部快捷键" open={shortcutsOpen} centered footer={null} width={620}
                 onCancel={() => setShortcutsOpen(false)}
                 styles={{ body: { maxHeight: "calc(100dvh - 160px)", overflowY: "auto", overflowX: "hidden" } }}>
                 <AppShortcutsPopoverBody />
