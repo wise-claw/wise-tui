@@ -49,6 +49,8 @@ import {
 } from "../utils/webPreviewUrl";
 import { openExternalUrl } from "../services/openExternal";
 import { toUiErrorMessage } from "../utils/appErrorMessage";
+import { BrowserStartPage } from "./BrowserStartPage";
+import { recordBrowserVisit, updateBrowserVisitTitle } from "../services/browserStartPage";
 
 /** 活跃 tab 的状态轮询间隔：兜底 SPA 标题 / 历史可用性（事件可能漏）。 */
 const WEB_PREVIEW_STATE_POLL_MS = 1200;
@@ -72,6 +74,8 @@ export function WebPageTabSurface({
   const addressInputRef = useRef<InputRef | null>(null);
   const [ready, setReady] = useState(false);
   const [ensureToken, setEnsureToken] = useState(0);
+  const readyRef = useRef(false);
+  const pendingNavigateRef = useRef<string | null>(null);
   /** null = 未编辑，显示当前 URL；非 null = 地址栏草稿。 */
   const [addressDraft, setAddressDraft] = useState<string | null>(null);
 
@@ -95,6 +99,8 @@ export function WebPageTabSurface({
   const patchRef = useRef(patch);
   patchRef.current = patch;
 
+  const isBlank = isWebPreviewBlankUrl(state.url);
+
   // 后端导航 / 页面加载 / 标题 / 新窗口事件 → tab 状态。
   useEffect(() => {
     return subscribeWebPreview(state.id, (event) => {
@@ -105,16 +111,19 @@ export function WebPageTabSurface({
             canGoBack: event.canGoBack,
             canGoForward: event.canGoForward,
           });
+          if (/^https?:\/\//i.test(event.url)) recordBrowserVisit(event.url);
           break;
         case "page-load":
           if (event.event === "started") {
             patchRef.current({ url: event.url, loading: true });
           } else {
             patchRef.current({ url: event.url, loading: false, error: null });
+            if (/^https?:\/\//i.test(event.url)) recordBrowserVisit(event.url);
           }
           break;
         case "title":
           patchRef.current({ title: event.title });
+          updateBrowserVisitTitle(stateRef.current.url, event.title);
           break;
         case "new-window":
           // target=_blank：交回前端在同一面板开新 web tab。
@@ -172,7 +181,15 @@ export function WebPageTabSurface({
         });
         if (cancelled) return;
         setReady(true);
+        readyRef.current = true;
         patchRef.current({ error: null });
+        const pendingUrl = pendingNavigateRef.current;
+        if (pendingUrl) {
+          pendingNavigateRef.current = null;
+          void navigateWebPreview(state.id, pendingUrl).catch((error) => {
+            patchRef.current({ loading: false, error: toUiErrorMessage(error) });
+          });
+        }
         const zoom = stateRef.current.zoom;
         if (zoom !== WEB_PREVIEW_ZOOM_DEFAULT) {
           void setWebPreviewZoom(state.id, zoom).catch(() => {});
@@ -209,9 +226,10 @@ export function WebPageTabSurface({
 
   // 可见性 = tab 激活 × 子 webview 就绪 × 无错误回退（浮层遮挡由运行时守卫另行压制）。
   // 错误回退盖在宿主上，但原生层永远压在 DOM 之上，出错时必须把子 webview 藏起来。
+  // 新标签页（blank）隐藏原生 webview，露出 DOM 起始页。
   useEffect(() => {
-    setWebPreviewVisible(state.id, isActive && ready && !state.error);
-  }, [state.id, isActive, ready, state.error]);
+    setWebPreviewVisible(state.id, isActive && ready && !state.error && !isBlank);
+  }, [state.id, isActive, ready, state.error, isBlank]);
 
   // 活跃时低频轮询页面状态，兜底事件漏报（SPA 标题、历史可用性）。
   useEffect(() => {
@@ -232,12 +250,19 @@ export function WebPageTabSurface({
     return () => window.clearInterval(timer);
   }, [state.id, isActive, ready]);
 
-  // 新标签页（about:blank）激活即聚焦地址栏：与浏览器新标签页一致，直接键入地址。
-  useEffect(() => {
-    if (isActive && isWebPreviewBlankUrl(state.url)) {
-      addressInputRef.current?.focus({ cursor: "all" });
-    }
-  }, [isActive, state.id, state.url]);
+  const navigateTo = useCallback(
+    (url: string) => {
+      patchRef.current({ url, title: "", loading: true, error: null });
+      if (!readyRef.current) {
+        pendingNavigateRef.current = url;
+        return;
+      }
+      void navigateWebPreview(state.id, url).catch((error) => {
+        patchRef.current({ loading: false, error: toUiErrorMessage(error) });
+      });
+    },
+    [state.id],
+  );
 
   const commitAddress = useCallback(() => {
     const draft = addressDraftRef.current;
@@ -249,11 +274,8 @@ export function WebPageTabSurface({
       message.warning("请输入有效的网页地址（http / https）或搜索词");
       return;
     }
-    patchRef.current({ url: normalized, title: "", loading: true, error: null });
-    void navigateWebPreview(state.id, normalized).catch((error) => {
-      patchRef.current({ loading: false, error: toUiErrorMessage(error) });
-    });
-  }, [state.id]);
+    navigateTo(normalized);
+  }, [navigateTo]);
 
   const handleBack = useCallback(() => {
     void goBackWebPreview(state.id).catch(() => {});
@@ -461,12 +483,15 @@ export function WebPageTabSurface({
             if (isActive) focusWebPreview(state.id);
           }}
         />
-        {!ready && !state.error ? (
+        {isBlank ? (
+          <BrowserStartPage isActive={isActive} onNavigate={navigateTo} />
+        ) : null}
+        {!ready && !state.error && !isBlank ? (
           <div className="app-web-preview-connecting">
             <Spin size="small" />
           </div>
         ) : null}
-        {state.error ? (
+        {state.error && !isBlank ? (
           <div className="app-web-preview-fallback" role="alert">
             <WarningOutlined className="app-web-preview-fallback-icon" />
             <div className="app-web-preview-fallback-title">页面无法内嵌显示</div>
