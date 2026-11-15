@@ -84,6 +84,9 @@ pub fn install_cli() -> Result<PathBuf, String> {
     let path = bin.join("wise-collab");
     crate::wise_paths::write_file_atomic(&path, &cli_script(&dir))?;
     restrict(&path, 0o755);
+    // App 每次启动都会走到这里：顺带自愈 ~/.wise/bin/wise 顶层分发脚本，
+    // 保证升级后 `wise open` 不会因旧 shim 残留而失效。
+    crate::wise_cli_dispatch::ensure_wise_dispatch_script();
     Ok(path)
 }
 
@@ -486,6 +489,11 @@ pub(super) fn authorize_management(expected: &str, headers: &HeaderMap) -> CResu
 async fn run_management(app: AppHandle, cmd: String, body: Value) -> CResult<Value> {
     use super::management::{parse, required, storage};
     use crate::skills::commands as skills;
+    // UI 动作不写协作数据：直接派发到主窗口后返回，避免末尾无意义的
+    // `wise-collab-changed` 刷新广播。
+    if cmd == "ui.open-web" {
+        return super::open_web::dispatch(&app, &body);
+    }
     let out = match cmd.as_str() {
         "capabilities.probe" => serde_json::to_value(super::commands::collab_probe_engine(app.clone()).await?)?,
         "catalog.skills.list" => {

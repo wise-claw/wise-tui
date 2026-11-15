@@ -86,8 +86,10 @@ pub const COMMANDS: &[&str] = &[
     "catalog.skills.export",
 ];
 pub fn help() -> Value {
-    json!({"usage":"wise-collab <agent|group|catalog|repository|project|capabilities> <操作> [子操作] '<JSON>'",
+    json!({"usage":"wise-collab <agent|group|catalog|repository|project|capabilities|ui> <操作> [子操作] '<JSON>'",
         "payload":"支持 JSON 参数、- 从 stdin 读取、@/path/config.json 从文件读取。输出 {ok,data} / {ok,error}。",
+        "uiUsage":"在 Wise 内置浏览器打开网页：wise open <url>（或 wise web open <url>）；等价管理命令 wise-collab ui open-web '{\"url\":\"https://example.com\",\"focus\":true}'。url 支持 http(s)、裸域名、搜索词与 about:blank。",
+        "uiCommands":["ui.open-web"],
         "creation":"agent.create 支持顶层 scope（global / repository，覆盖 config.scope）与 activate（true 时创建后立即发布、检查并启用）；检查未通过时不启用，返回 INVALID_STATE 并在 details 中带 agentId、revision、report。",
         "configuration":"config.set 使用 patch 对 draft 或群 scope 深度合并。skills/mcp set 使用 bindings 数组，add 使用 binding，remove 使用 id/serverId。可传 expectedRowVersion 防止覆盖旧版本。",
         "publication":"智能体配置先保存草稿，再 publish、check、enable。群共享配置直接更新 scopeVersion，既有运行按原有机制停止并重新调度。",

@@ -115,6 +115,10 @@ describe("wise browse argv", () => {
     );
     expect(skill).toContain("name: wise-browse");
     expect(skill).toContain("wise browse open https://www.google.com");
+    expect(skill).toContain("wise open https://example.com");
+    expect(skill).toContain("wise web open https://example.com");
+    expect(skill).toContain("内置网页标签页");
+    expect(skill).toContain("wise-collab ui open-web");
     expect(skill).toContain("打开谷歌官网");
     expect(skill).toContain("wise browse assert title contains Google");
     expect(skill).toContain("wise browse accept --file");

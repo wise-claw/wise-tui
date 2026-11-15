@@ -7,6 +7,23 @@ description: "Use wise browse for requested browser operations, automated tests,
 
 Use `wise browse` (alias `wise-browse`) for all in-session browser automation, including **automated testing** and **acceptance checks**. The Wise session-tools menu has a separate「浏览器设置」entry, which is **configuration only** (local/cloud/CDP, CLI install; window/login/model settings are under「高级设置」).「桌面控制设置」is a separate entry for native apps. Do not tell the user to operate the page from that icon.
 
+## 在 Wise 内置浏览器打开网页（给用户看）
+
+When the user just wants a page opened **inside Wise** — a link, a doc, a local dev server, or the result of your work — use `wise open`, **not** `wise browse open`:
+
+```bash
+wise open https://example.com
+wise web open https://example.com   # 等价写法
+wise open localhost:5173            # 本地服务
+wise open example.com               # 裸域名自动补 https
+wise open 谷歌官网                   # 无主机特征的输入转搜索
+wise open about:blank               # 新标签页
+```
+
+This opens a **内置网页标签页** in the Wise main window and focuses the window; an already-open URL is only focused. It does **not** start the automation Chromium and has no `snapshot` / `assert` / `screenshot` / `act` capability. Use `wise browse …` when you need to inspect, click, assert, or screenshot a page. Both commands are independent and can be used in the same conversation.
+
+Programmatic form: `wise-collab ui open-web '{"url":"https://example.com","focus":true}'` returns `{"ok":true,"data":{"opened":true,"url":"...","focused":true}}`.
+
 ## Workflow
 
 1. Confirm the goal (open a site, click, extract, **assert**, or **accept** a page).

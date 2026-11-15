@@ -138,6 +138,32 @@ Hub `save` 以 `name + source` 更新已有服务，保持其 ID；`source` 默�
 
 `mentions` 使用智能体 ID，空数组是发给全体；`mode` 可为 `execute` 或只读讨论 `discuss`。消息 `requestId` 用于幂等重试，同一 requestId 不能对应不同内容。归档保留消息和执行历史；`group list '{"includeArchived":true}'` 可查看归档群。
 
+## 在 Wise 内置浏览器打开网页
+
+`~/.wise/bin/wise` 顶层命令把 URL 直接送进 Wise 主窗口的**内置浏览器（网页标签页）**并聚焦窗口；同 URL 已打开时只聚焦既有 tab。会话里的智能体执行一条命令即可把页面展示给用户，不需要拼 JSON，也不需要知道端口与凭据。
+
+```sh
+wise open https://example.com
+wise web open https://example.com        # 等价写法
+wise open localhost:5173                 # 本地开发服务
+wise open example.com                    # 裸域名自动补 https
+wise open 谷歌官网                        # 无主机特征的输入转搜索
+wise open about:blank                    # 新标签页
+```
+
+底层管理命令供脚本 / 程序调用，与上面的入口完全等价：
+
+```sh
+"$CLI" ui open-web '{"url":"https://example.com","focus":true}'
+# {"ok":true,"data":{"opened":true,"url":"https://example.com","focused":true}}
+```
+
+`focus` 默认 `true`；设为 `false` 时只打开 tab、不抢焦点。地址归一化复用地址栏规则：接受 http(s)、`about:blank`、裸域名与搜索词，`javascript:` / `data:` / `file:` 等协议、控制字符与超长输入会被拒绝。该命令不写协作数据、不触发 `wise-collab-changed` 刷新广播，只向主工作区窗口派发一个事件，由前端复用 `openRepositoryFile(url)` 的既有分流打开网页 tab。
+
+`wise open` 与 `wise browse open` 是两条独立能力：前者是 Wise 内置浏览器标签页，后者启动独立的自动化 Chromium（见 `wise-browse` Skill 的 `snapshot` / `assert` / `screenshot`）。Windows 顶层 `wise.cmd` 目前只转发 `browse`，在 Windows 上请用上面的 `"$CLI" ui open-web` 形式。
+
+升级 Wise 后，顶层 `wise` 分发脚本会在 App 启动时按版本标记自动补齐 `open` 分支；手工改过脚本时可用 `wise help` 确认输出里是否包含 `wise open <url>`。
+
 ## 完整操作索引
 
 `help` 返回全部命令。下表中 `AGENT` 表示 `{"agentId":"…"}`，`GROUP` 表示 `{"groupId":"…"}`。

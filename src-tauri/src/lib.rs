@@ -116,6 +116,7 @@ mod composer_image_gc;
 mod composer_speech;
 mod sherpa_sensevoice;
 mod wise_data_cleanup;
+mod wise_cli_dispatch;
 mod wise_db;
 mod wise_hud;
 mod wise_island;

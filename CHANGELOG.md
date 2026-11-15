@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 🌐 wise open：对话里直接打开内置浏览器
+
+- **一条命令在 Wise 内置浏览器打开 URL**：`wise open <url>`（或 `wise web open <url>`）经本机管理桥派发到主工作区窗口，复用网页标签页既有链路；同 URL 已打开时只聚焦，默认同时聚焦 Wise 窗口。会话中的智能体执行一条 shell 命令即可把页面展示给用户，无需拼 JSON、无需知道端口与凭据。
+- **与浏览器自动化明确分工**：`wise browse open` 仍启动独立自动化 Chromium（snapshot / assert / screenshot）；`wise open` 只开内置网页 tab。随 App 安装的 `wise-browse` Skill、`wise help` 与 CLI 文档均写明两者差异。
+- **可编程入口**：`wise-collab ui open-web '{"url":"...","focus":true}'` 返回 `opened` / `url` / `focused`；不写协作数据、不触发 `wise-collab-changed` 刷新广播，沿用只监听 127.0.0.1 的管理凭据鉴权。
+- **升级自愈**：顶层 `wise` 分发脚本带版本标记，App 启动时协作桥安装 CLI 会补齐旧脚本里缺失的 `open` 分支，避免升级后 PATH 残留旧分发表。
+- **安全**：拒绝 `javascript:` / `data:` / `file:` 等协议、控制字符与超长输入；地址归一化复用地址栏规则（裸域名补 https、无主机特征转搜索、`about:blank` 开新标签页）。
+
 ### 📄 PDF / Word / Excel / PPT 面板内预览
 
 - **四种格式直接在文件面板里预览**：PDF、Word（.docx）、Excel（.xls / .xlsx / .xlsm / .csv）、PPT（.pptx）不再弹窗、也不再整包交给系统应用，而是在文件面板里开一个只读标签页，和 Markdown / HTML 一样参与标签条、⌘W 关闭与分屏。

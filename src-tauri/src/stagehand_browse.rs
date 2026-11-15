@@ -275,11 +275,7 @@ fn config_path() -> Result<PathBuf, String> {
 }
 
 fn wise_bin_dir() -> Result<PathBuf, String> {
-    let dir = wise_dir()
-        .map_err(|e| format!("无法解析 ~/.wise：{e}"))?
-        .join("bin");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建 ~/.wise/bin：{e}"))?;
-    Ok(dir)
+    crate::wise_cli_dispatch::wise_bin_dir()
 }
 
 fn find_wise_browse_binary() -> Option<PathBuf> {
@@ -340,6 +336,7 @@ fn copy_file(src: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(windows))]
 fn write_unix_script(path: &Path, body: &str) -> Result<(), String> {
     std::fs::write(path, body).map_err(|e| format!("写入 {} 失败：{e}", path.display()))?;
     #[cfg(unix)]
@@ -365,10 +362,10 @@ fn install_cli_shims(sidecar_dir: &Path, runtime: &Path) -> Result<PathBuf, Stri
             runtime = runtime.display(),
             script = script.display(),
         );
-        let wise_body = "@echo off\r\nset \"DIR=%~dp0\"\r\nif /I \"%1\"==\"browse\" (\r\n  shift\r\n  \"%DIR%wise-browse.cmd\" %*\r\n  exit /b %ERRORLEVEL%\r\n)\r\nif /I \"%1\"==\"browser\" (\r\n  shift\r\n  \"%DIR%wise-browse.cmd\" %*\r\n  exit /b %ERRORLEVEL%\r\n)\r\necho Usage: wise browse ^<command^> [args]\r\nexit /b 0\r\n";
         std::fs::write(&wise_browse, browse_body)
             .map_err(|e| format!("写入 {} 失败：{e}", wise_browse.display()))?;
-        std::fs::write(&wise, wise_body).map_err(|e| format!("写入 {} 失败：{e}", wise.display()))?;
+        std::fs::write(&wise, crate::wise_cli_dispatch::wise_dispatch_script())
+            .map_err(|e| format!("写入 {} 失败：{e}", wise.display()))?;
         return Ok(wise_browse);
     }
     #[cfg(not(windows))]
@@ -382,10 +379,8 @@ fn install_cli_shims(sidecar_dir: &Path, runtime: &Path) -> Result<PathBuf, Stri
             runtime = runtime.display(),
             script = script.display(),
         );
-        // browser 走 wise-browse；智能体 / 群组 / 目录管理转发到 wise-collab，脚本与智能体可直接调用。
-        let wise_body = "#!/bin/sh\nDIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nsub=\"$1\"\nshift\ncase \"$sub\" in\n  browse|browser)\n    exec \"$DIR/wise-browse\" \"$@\"\n    ;;\n  agent|group|catalog|project|repository|capabilities)\n    COLLAB=\"$HOME/.wise/collab/bin/wise-collab\"\n    if [ ! -x \"$COLLAB\" ]; then\n      echo \"未找到 wise-collab：启动一次 Wise 后会自动安装\" >&2\n      exit 1\n    fi\n    exec \"$COLLAB\" \"$sub\" \"$@\"\n    ;;\n  help|--help|-h|\"\")\n    echo \"Usage: wise browse <command> [args]\"\n    echo \"       wise agent <command> [args]\"\n    echo \"       wise group|catalog|project|repository|capabilities <command> [args]\"\n    echo \"       wise-browse <command> [args]\"\n    exit 0\n    ;;\n  *)\n    echo \"Unknown command: $sub\" >&2\n    echo \"Usage: wise browse|agent|group|catalog|project|repository|capabilities <command> [args]\" >&2\n    exit 1\n    ;;\nesac\n";
         write_unix_script(&wise_browse, &browse_body)?;
-        write_unix_script(&wise, wise_body)?;
+        write_unix_script(&wise, &crate::wise_cli_dispatch::wise_dispatch_script())?;
         Ok(wise_browse)
     }
 }
@@ -453,6 +448,7 @@ fn install_user_skill(app: &AppHandle) -> Result<(), String> {
 
 fn ensure_cli_lightweight(app: &AppHandle) {
     let _ = wise_bin_dir();
+    crate::wise_cli_dispatch::ensure_wise_dispatch_script();
     let _ = install_user_skill(app);
     let _ = sync_user_sidecar(app);
     if find_wise_browse_binary().is_some() {

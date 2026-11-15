@@ -1,6 +1,22 @@
 #!/bin/sh
-# Wise 群组和智能体管理，以及原有任务工具通道。由 Wise 自动安装。
+# Wise 群组和智能体管理、内置浏览器 UI 动作，以及原有任务工具通道。由 Wise 自动安装。
 DIR='@DIR@'
+# `wise open <url>` / `wise web open <url>` 的落地入口：裸 URL 无需拼 JSON，
+# 与 `wise-collab ui open-web '{"url":"..."}'` 走同一条鉴权后的管理通道。
+if [ "${1-}" = '--open' ]; then
+  shift
+  URL="$*"
+  [ -n "$URL" ] || { echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"用法：wise open <url>"}}'; exit 2; }
+  URL="$(printf '%s' "$URL" | tr -d '\011\012\015')"
+  [ -n "$URL" ] || { echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"url 不能为空"}}'; exit 2; }
+  ESCAPED="$(printf '%s' "$URL" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+  BODY="{\"url\":\"$ESCAPED\"}"
+  PORT=$(sed -n 's/.*"port":[ ]*\([0-9]*\).*/\1/p' "$DIR/bridge.json" 2>/dev/null)
+  SECRET=$(sed -n 's/.*"secret":[ ]*"\([^"]*\)".*/\1/p' "$DIR/management.json" 2>/dev/null)
+  [ -n "$PORT" ] && [ -n "$SECRET" ] || { echo '{"ok":false,"error":{"code":"NOT_FOUND","message":"Wise 管理服务未运行，请先启动 Wise"}}'; exit 3; }
+  exec curl --fail-with-body --connect-timeout 5 --max-time 30 -sS -X POST "http://127.0.0.1:$PORT/v1/manage/ui.open-web" \
+    -H "Content-Type: application/json" -H "X-Wise-Management-Secret: $SECRET" --data-binary "$BODY"
+fi
 ATTEMPT="${WISE_COLLAB_ATTEMPT:-}"
 EXPLICIT_ATTEMPT=0
 MODE=''
@@ -19,7 +35,7 @@ case "$CMD" in
 @HELP@
 WISE_HELP
     exit 0 ;;
-  agent|group|catalog|repository|project|capabilities|agent.*|group.*|catalog.*|repository.*|project.*|capabilities.*)
+  agent|group|catalog|repository|project|capabilities|ui|agent.*|group.*|catalog.*|repository.*|project.*|capabilities.*|ui.*)
     [ "$EXPLICIT_ATTEMPT" = 0 ] || { echo '{"ok":false,"error":{"code":"FORBIDDEN","message":"任务通道不能执行管理命令"}}'; exit 2; }
     [ "$MODE" != 'discussion' ] || { echo '{"ok":false,"error":{"code":"FORBIDDEN","message":"讨论通道不能执行管理命令"}}'; exit 2; }
     MODE='manage'

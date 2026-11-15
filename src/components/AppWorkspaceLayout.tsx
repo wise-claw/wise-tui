@@ -5,6 +5,7 @@ import "./Collaboration/groups/repositoryGroups.css";
 import { getClaudeSessionSnapshot } from "../stores/claudeSessionsLiveStore";
 import { findSessionByTabOrClaudeId } from "../utils/claudeSessionSelection";
 import { AppUpdateAutoCheck } from "../hooks/useAppUpdateAutoCheck";
+import { useWiseOpenWebPreview } from "../hooks/useWiseOpenWebPreview";
 import { repositoryCardFileTreeContext } from "./WorkspaceFileTreeRail/repositoryCardContext";
 import {
   RepositoryFileEditorOpenFileContext,
@@ -1558,6 +1559,10 @@ export function AppWorkspaceLayout({
       openRepositoryFileInPaneByRootPath,
     ],
   );
+
+  // `wise open <url>` / `wise-collab ui open-web`：本机 CLI 请求在当前工作区的
+  // 内置浏览器打开网页，复用上面同一个打开文件入口（URL 会自动分流到网页 tab）。
+  useWiseOpenWebPreview(openRepositoryFileWithPreference);
 
   /** 切换编辑器 Tab 时让文件树跟随定位到该文件。仅当文件树已可见时才触发，不强制展开侧栏。
    *  当前 hook 的 `setFileEditorActivePath` 是"按 paneIndex 的 setter 闭包"；routing

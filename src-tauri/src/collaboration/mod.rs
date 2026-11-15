@@ -21,6 +21,7 @@ pub mod memory;
 pub mod management;
 pub mod mcp;
 pub mod model;
+pub mod open_web;
 pub mod plans;
 pub mod requirements;
 pub mod resources;
