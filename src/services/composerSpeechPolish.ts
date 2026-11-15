@@ -25,6 +25,7 @@ function isTrivialSpeechSegment(raw: string): boolean {
 export async function polishComposerSpeechTranscript(
   projectPath: string,
   rawTranscript: string,
+  contextText = "",
 ): Promise<string> {
   const raw = rawTranscript.trim();
   if (!raw) return "";
@@ -39,7 +40,7 @@ export async function polishComposerSpeechTranscript(
   try {
     const out = await invoke<string>("run_claude_quick", {
       projectPath: cwd,
-      prompt: buildComposerSpeechPolishPrompt(raw),
+      prompt: buildComposerSpeechPolishPrompt(raw, contextText),
       timeoutMs: POLISH_TIMEOUT_MS,
       model: POLISH_MODEL,
     });

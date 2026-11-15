@@ -36,6 +36,12 @@ describe("normalizeComposerSpeechPreferences", () => {
     });
   });
 
+  test("maps legacy endingWordAutoSend to silenceAutoSend", () => {
+    expect(normalizeComposerSpeechPreferences({ sendMode: "endingWordAutoSend" })).toMatchObject({
+      sendMode: "silenceAutoSend",
+    });
+  });
+
   test("accepts silenceAutoSend and custom ending", () => {
     expect(
       normalizeComposerSpeechPreferences({

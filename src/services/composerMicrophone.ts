@@ -5,6 +5,9 @@ export type ComposerMicrophoneAccessResult =
   | { ok: true }
   | { ok: false; reason: "denied" | "unsupported" | "error"; message: string };
 
+/** 授权成功后缓存：后续起录跳过探测性 getUserMedia，避免设备反复开关丢掉起录头部音频。 */
+let cachedAccessGranted = false;
+
 /** 停止 getUserMedia 返回的麦克风流，避免占用设备。 */
 export function stopMediaStreamTracks(stream: MediaStream | null | undefined): void {
   if (!stream) return;
@@ -23,6 +26,7 @@ export function stopMediaStreamTracks(stream: MediaStream | null | undefined): v
  * 2. 再在 WebView 内请求 getUserMedia，满足 WKWebView / SpeechRecognition 要求
  */
 export async function ensureComposerMicrophoneAccess(): Promise<ComposerMicrophoneAccessResult> {
+  if (cachedAccessGranted) return { ok: true };
   if (isTauri()) {
     try {
       const nativeGranted = await invoke<boolean>("macos_request_microphone_access");
@@ -47,6 +51,7 @@ export async function ensureComposerMicrophoneAccess(): Promise<ComposerMicropho
   let stream: MediaStream | null = null;
   try {
     stream = await mediaDevices.getUserMedia({ audio: true });
+    cachedAccessGranted = true;
     return { ok: true };
   } catch (e) {
     const name = e instanceof DOMException ? e.name : "";

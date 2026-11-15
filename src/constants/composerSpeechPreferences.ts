@@ -1,7 +1,12 @@
 /** SQLite `app_settings` 键：Composer 语音听写交互偏好。 */
 export const COMPOSER_SPEECH_PREFERENCES_SETTING_KEY = "wise.composer.speech.v1" as const;
 
-/** 手动：仅转写入框，需点击停止后再手动发送。 */
+/**
+ * 发送方式收敛为两个主流模式：
+ * - manual：转写整理后入框，手动发送（默认）。
+ * - silenceAutoSend：停顿即整理并发送。
+ * 旧的 endingWordAutoSend 读取时映射为 silenceAutoSend，底层管线能力保留。
+ */
 export type ComposerSpeechSendMode = "manual" | "silenceAutoSend" | "endingWordAutoSend";
 
 /**

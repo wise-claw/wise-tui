@@ -163,6 +163,25 @@ pub fn run() {
                 })
                 .map_err(|e| e.to_string())?;
 
+            // ⌥V / Alt+V：按住说话（主流听写交互）。按下聚焦输入面并开始听写，
+            // 松开结束当前段转写，整理后入框。释放事件同样要派发，因此不能只过滤 Pressed。
+            let voice_dictation_shortcut = Shortcut::new(Some(Modifiers::ALT), Code::KeyV);
+            app.global_shortcut()
+                .on_shortcut(voice_dictation_shortcut, |_app, _shortcut, event| {
+                    let phase = if event.state() == ShortcutState::Pressed {
+                        let _ = wise_hud::focus_active_composer_surface(_app);
+                        "start"
+                    } else {
+                        "stop"
+                    };
+                    wise_hud::emit_to_active_composer_surface(
+                        _app,
+                        "global-voice-dictation",
+                        serde_json::json!({ "phase": phase }),
+                    );
+                })
+                .map_err(|e| e.to_string())?;
+
             // ⌥S / Alt+S：置顶主窗口并打开默认配置弹窗（与左栏按钮一致）
             let open_default_config_shortcut = Shortcut::new(Some(Modifiers::ALT), Code::KeyS);
             app.global_shortcut()

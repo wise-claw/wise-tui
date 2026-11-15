@@ -159,9 +159,6 @@ import {
   listenComposerSherpaModelsStatus,
   type ComposerSherpaSpeechCapabilities,
 } from "../../services/composerSherpaSpeech";
-import {
-  type ComposerSpeechPreferencesV1,
-} from "../../constants/composerSpeechPreferences";
 import type { ComposerSpeechEngine } from "../../constants/composerSpeech";
 import { formatSilenceAutoSendIdleSeconds } from "../../utils/composerSpeechSilenceIdle";
 import { logClaudeDrop } from "./drop-debug";
@@ -225,6 +222,10 @@ import {
   registerGlobalFocusComposerRecipient,
   registerGlobalScreenshotRecipient,
 } from "../../services/globalScreenshotHotkey";
+import {
+  noteComposerVoiceDictationFocus,
+  registerGlobalVoiceDictationRecipient,
+} from "../../services/globalVoiceDictationHotkey";
 import { wiseFocusActiveComposerSurface } from "../../services/wiseHud";
 import type { ControlRequestStatus } from "../../notifications";
 import type { QuestionDockTabSpec } from "../../hooks/useQuestionDockTabs";
@@ -258,22 +259,6 @@ function composerSpeechEngineHint(engine: ComposerSpeechEngine | null): string {
 function composerSpeechStopHint(engine: ComposerSpeechEngine | null): string {
   if (engine === "web") return "停止语音听写";
   return "点击停止录音并转写";
-}
-
-function composerSpeechVoiceCommandsHint(
-  prefs: Pick<
-    ComposerSpeechPreferencesV1,
-    | "voiceCommandsEnabled"
-    | "autoSendEndingText"
-    | "voiceCommandClearText"
-    | "voiceCommandCancelText"
-  >,
-): string | null {
-  if (!prefs.voiceCommandsEnabled) return null;
-  const send = prefs.autoSendEndingText || "发送";
-  const clear = prefs.voiceCommandClearText || "清除";
-  const cancel = prefs.voiceCommandCancelText || "取消";
-  return `口播「${send}」发送；「${clear}」清空输入；「${cancel}」结束执行`;
 }
 
 /** 双栏右侧主会话：输入框底栏在截屏按钮旁选择目标仓库 */
@@ -1390,6 +1375,25 @@ function ComposerInner({
         ? "listening"
         : "idle";
 
+  /** ⌥V 按住说话的行为表；每次渲染刷新，注册回调经 ref 取最新值避免闭包过期。 */
+  const voiceHotkeyActionsRef = useRef({ start: () => {}, stop: () => {} });
+  voiceHotkeyActionsRef.current = {
+    start: () => {
+      if (speechDictation.listening) return;
+      if (speechDictation.transcribing || speechPolishing) return;
+      if (isSessionBusy && !speechKeepAliveDuringBusy) return;
+      void speechDictation.start();
+    },
+    stop: () => {
+      if (!speechDictation.listening) return;
+      if (speechPrefs.sendMode === "manual") {
+        speechDictation.finalizeSegment({ continueListening: false });
+      } else {
+        speechDictation.stop();
+      }
+    },
+  };
+
   const [sherpaSpeechCaps, setSherpaSpeechCaps] = useState<ComposerSherpaSpeechCapabilities | null>(
     null,
   );
@@ -1441,44 +1445,9 @@ function ComposerInner({
     };
   }, []);
   const [speechMenuOpen, setSpeechMenuOpen] = useState(false);
-  const [draftAutoSendEndingText, setDraftAutoSendEndingText] = useState(
-    speechPrefs.autoSendEndingText,
-  );
-  const [draftVoiceCommandClearText, setDraftVoiceCommandClearText] = useState(
-    speechPrefs.voiceCommandClearText,
-  );
-  const [draftVoiceCommandCancelText, setDraftVoiceCommandCancelText] = useState(
-    speechPrefs.voiceCommandCancelText,
-  );
-  const [draftSilenceIdleSeconds, setDraftSilenceIdleSeconds] = useState(
-    speechPrefs.silenceAutoSendIdleMs / 1000,
-  );
-  const [draftManualSegmentIdleSeconds, setDraftManualSegmentIdleSeconds] = useState(
-    speechPrefs.manualSegmentIdleMs / 1000,
-  );
   const silenceIdleSecondsLabel = formatSilenceAutoSendIdleSeconds(
     speechPrefs.silenceAutoSendIdleMs,
   );
-  const manualSegmentIdleSecondsLabel = formatSilenceAutoSendIdleSeconds(
-    speechPrefs.manualSegmentIdleMs,
-  );
-
-  useEffect(() => {
-    if (speechMenuOpen) {
-      setDraftAutoSendEndingText(speechPrefs.autoSendEndingText);
-      setDraftVoiceCommandClearText(speechPrefs.voiceCommandClearText);
-      setDraftVoiceCommandCancelText(speechPrefs.voiceCommandCancelText);
-      setDraftSilenceIdleSeconds(speechPrefs.silenceAutoSendIdleMs / 1000);
-      setDraftManualSegmentIdleSeconds(speechPrefs.manualSegmentIdleMs / 1000);
-    }
-  }, [
-    speechMenuOpen,
-    speechPrefs.autoSendEndingText,
-    speechPrefs.voiceCommandCancelText,
-    speechPrefs.voiceCommandClearText,
-    speechPrefs.silenceAutoSendIdleMs,
-    speechPrefs.manualSegmentIdleMs,
-  ]);
 
   const handleDownloadSherpaModels = useCallback(() => {
     sherpaDownloadBlockedRef.current = false;
@@ -1520,16 +1489,6 @@ function ComposerInner({
       <ComposerVoiceSettingsPanel
         speechPrefs={speechPrefs}
         updateSpeechPrefs={updateSpeechPrefs}
-        draftSilenceIdleSeconds={draftSilenceIdleSeconds}
-        setDraftSilenceIdleSeconds={setDraftSilenceIdleSeconds}
-        draftManualSegmentIdleSeconds={draftManualSegmentIdleSeconds}
-        setDraftManualSegmentIdleSeconds={setDraftManualSegmentIdleSeconds}
-        draftAutoSendEndingText={draftAutoSendEndingText}
-        setDraftAutoSendEndingText={setDraftAutoSendEndingText}
-        draftVoiceCommandClearText={draftVoiceCommandClearText}
-        setDraftVoiceCommandClearText={setDraftVoiceCommandClearText}
-        draftVoiceCommandCancelText={draftVoiceCommandCancelText}
-        setDraftVoiceCommandCancelText={setDraftVoiceCommandCancelText}
         activeEngine={speechDictation.engine}
         sherpaSpeechCaps={sherpaSpeechCaps}
         sherpaModelsDownloading={sherpaModelsDownloading}
@@ -1540,11 +1499,6 @@ function ComposerInner({
       />
     ),
     [
-      draftAutoSendEndingText,
-      draftSilenceIdleSeconds,
-      draftManualSegmentIdleSeconds,
-      draftVoiceCommandCancelText,
-      draftVoiceCommandClearText,
       handleCancelSherpaDownload,
       handleDownloadSherpaModels,
       sherpaDownloadError,
@@ -3534,16 +3488,12 @@ function ComposerInner({
                 onCancel={() => speechDictation.cancel()}
                 onFinalizeNow={() => {
                   // manual 模式：直接停 + finalize 当前段（保留 listening=false）。
-                  // silenceAutoSend/endingWordAutoSend 模式：等价于 toggle 的"按一下停"，不影响后续自动发送节奏。
+                  // silenceAutoSend 模式：等价于 toggle 的"按一下停"，不影响后续自动发送节奏。
                   if (speechPrefs.sendMode === "manual") {
                     speechDictation.finalizeSegment({ continueListening: false });
                   } else {
                     speechDictation.stop();
                   }
-                }}
-                manualSegmentIdleMs={speechPrefs.manualSegmentIdleMs}
-                onManualSegmentIdleChange={(ms) => {
-                  void updateSpeechPrefs({ manualSegmentIdleMs: ms });
                 }}
               />
             ) : null}
@@ -3556,48 +3506,10 @@ function ComposerInner({
                   : speechPolishing
                     ? "正在整理转写…"
                     : speechDictation.listening
-                    ? speechPrefs.sendMode === "silenceAutoSend"
-                      ? `停顿 ${silenceIdleSecondsLabel} 秒无新语音将自动发送；录音持续至点击停止${
-                          composerSpeechVoiceCommandsHint(speechPrefs)
-                            ? `；${composerSpeechVoiceCommandsHint(speechPrefs)}`
-                            : ""
-                        }`
-                      : speechPrefs.sendMode === "endingWordAutoSend"
-                        ? `口播「${speechPrefs.autoSendEndingText}」将自动发送；录音持续至点击停止${
-                            composerSpeechVoiceCommandsHint(speechPrefs)
-                              ? `；${composerSpeechVoiceCommandsHint(speechPrefs)}`
-                              : ""
-                          }`
-                        : speechPrefs.sendMode === "manual"
-                          ? `停顿 ${manualSegmentIdleSecondsLabel} 秒自动转写入框并继续听下一段；录音持续至点击停止${
-                              composerSpeechVoiceCommandsHint(speechPrefs)
-                                ? `；${composerSpeechVoiceCommandsHint(speechPrefs)}`
-                                : ""
-                            }`
-                          : composerSpeechVoiceCommandsHint(speechPrefs)
-                            ? `${composerSpeechStopHint(speechDictation.engine)}；${composerSpeechVoiceCommandsHint(speechPrefs)}`
-                            : composerSpeechStopHint(speechDictation.engine)
-                    : speechPrefs.sendMode === "silenceAutoSend"
-                      ? `点击开始听写，停顿 ${silenceIdleSecondsLabel} 秒自动发送；需点击停止结束录音${
-                          composerSpeechVoiceCommandsHint(speechPrefs)
-                            ? `；${composerSpeechVoiceCommandsHint(speechPrefs)}`
-                            : ""
-                        }`
-                      : speechPrefs.sendMode === "endingWordAutoSend"
-                        ? `点击开始听写，口播「${speechPrefs.autoSendEndingText}」自动发送；需点击停止结束录音${
-                            composerSpeechVoiceCommandsHint(speechPrefs)
-                              ? `；${composerSpeechVoiceCommandsHint(speechPrefs)}`
-                              : ""
-                          }`
-                        : speechPrefs.sendMode === "manual"
-                          ? `点击开始听写，停顿 ${manualSegmentIdleSecondsLabel} 秒自动转写入框；需点击停止结束录音${
-                              composerSpeechVoiceCommandsHint(speechPrefs)
-                                ? `；${composerSpeechVoiceCommandsHint(speechPrefs)}`
-                                : ""
-                            }`
-                          : composerSpeechVoiceCommandsHint(speechPrefs)
-                            ? `${composerSpeechEngineHint(speechDictation.engine)}；${composerSpeechVoiceCommandsHint(speechPrefs)}；右键配置`
-                            : `${composerSpeechEngineHint(speechDictation.engine)}（手动发送）；右键配置`
+                      ? speechPrefs.sendMode === "silenceAutoSend"
+                        ? `听写中：停顿 ${silenceIdleSecondsLabel} 秒自动发送`
+                        : "听写中：点击停止，或松开 ⌥V / Alt+V 结束并整理入框"
+                      : "点击开始听写；⌥V / Alt+V 按住说话（全局），松开自动整理入框"
               }
               placement="top"
             >
@@ -3908,6 +3820,21 @@ function ComposerInner({
     });
   }, [session.id]);
 
+  /** ⌥V（全局按住说话）：按下开始听写，松开结束当前段并整理入框 */
+  useEffect(() => {
+    return registerGlobalVoiceDictationRecipient(session.id, {
+      onStart: () => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            aiChatRef.current?.focusEditor?.("end");
+          });
+        });
+        voiceHotkeyActionsRef.current.start();
+      },
+      onStop: () => voiceHotkeyActionsRef.current.stop(),
+    });
+  }, [session.id]);
+
   /**
    * 发送后重新聚焦输入框，支持连续输入。请求由 handleSend 的 finally 写入 store，
    * 跨越「发送导致 ClaudeChat 瞬时卸载/重挂」边界：旧编辑器 microtask 聚焦会落空，
@@ -3957,8 +3884,14 @@ function ComposerInner({
       onKeyDownCapture={handleComposerTabCapture}
       data-wise-composer-root=""
       data-session-id={session.id}
-      onFocusCapture={() => noteComposerScreenshotFocus(session.id)}
-      onPointerDownCapture={() => noteComposerScreenshotFocus(session.id)}
+      onFocusCapture={() => {
+        noteComposerScreenshotFocus(session.id);
+        noteComposerVoiceDictationFocus(session.id);
+      }}
+      onPointerDownCapture={() => {
+        noteComposerScreenshotFocus(session.id);
+        noteComposerVoiceDictationFocus(session.id);
+      }}
       onKeyDown={handleKeyDown}
     >
       {/* Docks above editor：同仓库多路 AskUserQuestion 时 Tabs 嵌在题卡顶栏（原「待你确认」行） */}

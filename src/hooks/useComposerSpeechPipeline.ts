@@ -265,7 +265,9 @@ export function useComposerSpeechPipeline({
       const projectPath = speechPrefsRef.current.speechPolishEnabled
         ? speechPolishProjectPathRef.current
         : "";
-      const promise = polishComposerSpeechTranscript(projectPath, spokenText)
+      // 带上输入框已有内容的尾部作为上文，让多段听写的衔接与术语保持一致。
+      const contextText = (surfaceRef.current?.getPlain() ?? "").slice(-200);
+      const promise = polishComposerSpeechTranscript(projectPath, spokenText, contextText)
         .then((processed) => {
           if (seq !== processingSeqRef.current) return;
           const finalText = processed.trim() || spokenText.trim();

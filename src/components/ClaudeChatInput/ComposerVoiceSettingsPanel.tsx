@@ -1,25 +1,14 @@
 import { DownloadOutlined } from "@ant-design/icons";
-import { Button, Input, InputNumber, Progress, Segmented, Switch, Tag } from "antd";
+import { Button, Progress, Segmented, Switch, Tag } from "antd";
 import type { ComposerSpeechEngine } from "../../constants/composerSpeech";
 import {
-  COMPOSER_SPEECH_MANUAL_SEGMENT_IDLE_MS_MAX,
-  COMPOSER_SPEECH_MANUAL_SEGMENT_IDLE_MS_MIN,
-  COMPOSER_SPEECH_SILENCE_AUTO_SEND_IDLE_MS_MAX,
-  COMPOSER_SPEECH_SILENCE_AUTO_SEND_IDLE_MS_MIN,
   type ComposerSpeechEnginePreference,
   type ComposerSpeechPreferencesV1,
-  type ComposerSpeechSendMode,
   type SenseVoiceLanguagePreference,
 } from "../../constants/composerSpeechPreferences";
 import type { ComposerSherpaSpeechCapabilities } from "../../services/composerSherpaSpeech";
 import { composerSpeechEnginePreferenceLabel } from "../../utils/composerSpeechEngine";
 import { SENSE_VOICE_LANGUAGE_OPTIONS } from "../../utils/senseVoiceLang";
-
-const SEND_MODE_OPTIONS: { label: string; value: ComposerSpeechSendMode }[] = [
-  { label: "手动", value: "manual" },
-  { label: "停顿", value: "silenceAutoSend" },
-  { label: "结束词", value: "endingWordAutoSend" },
-];
 
 const ENGINE_OPTIONS: ComposerSpeechEnginePreference[] = [
   "auto",
@@ -39,19 +28,14 @@ function sherpaProviderLabel(caps: ComposerSherpaSpeechCapabilities | null): str
   return caps.activeProvider;
 }
 
+function voiceHotkeyLabel(): string {
+  if (typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent)) return "⌥V";
+  return "Alt+V";
+}
+
 export interface ComposerVoiceSettingsPanelProps {
   speechPrefs: ComposerSpeechPreferencesV1;
   updateSpeechPrefs: (patch: Partial<ComposerSpeechPreferencesV1>) => Promise<ComposerSpeechPreferencesV1>;
-  draftSilenceIdleSeconds: number;
-  setDraftSilenceIdleSeconds: (value: number) => void;
-  draftManualSegmentIdleSeconds: number;
-  setDraftManualSegmentIdleSeconds: (value: number) => void;
-  draftAutoSendEndingText: string;
-  setDraftAutoSendEndingText: (value: string) => void;
-  draftVoiceCommandClearText: string;
-  setDraftVoiceCommandClearText: (value: string) => void;
-  draftVoiceCommandCancelText: string;
-  setDraftVoiceCommandCancelText: (value: string) => void;
   activeEngine: ComposerSpeechEngine | null;
   sherpaSpeechCaps: ComposerSherpaSpeechCapabilities | null;
   sherpaModelsDownloading: boolean;
@@ -64,16 +48,6 @@ export interface ComposerVoiceSettingsPanelProps {
 export function ComposerVoiceSettingsPanel({
   speechPrefs,
   updateSpeechPrefs,
-  draftSilenceIdleSeconds,
-  setDraftSilenceIdleSeconds,
-  draftManualSegmentIdleSeconds,
-  setDraftManualSegmentIdleSeconds,
-  draftAutoSendEndingText,
-  setDraftAutoSendEndingText,
-  draftVoiceCommandClearText,
-  setDraftVoiceCommandClearText,
-  draftVoiceCommandCancelText,
-  setDraftVoiceCommandCancelText,
   activeEngine,
   sherpaSpeechCaps,
   sherpaModelsDownloading,
@@ -91,33 +65,6 @@ export function ComposerVoiceSettingsPanel({
     activeEngine === "sensevoice";
   const providerLabel = sherpaProviderLabel(sherpaSpeechCaps);
 
-  const persistSilenceIdleSeconds = () => {
-    const nextMs = Math.round(draftSilenceIdleSeconds * 1000);
-    if (nextMs === speechPrefs.silenceAutoSendIdleMs) return;
-    void updateSpeechPrefs({ silenceAutoSendIdleMs: nextMs });
-  };
-
-  const persistManualSegmentIdleSeconds = () => {
-    const nextMs = Math.round(draftManualSegmentIdleSeconds * 1000);
-    if (nextMs === speechPrefs.manualSegmentIdleMs) return;
-    void updateSpeechPrefs({ manualSegmentIdleMs: nextMs });
-  };
-
-  const persistAutoSendEndingText = () => {
-    if (draftAutoSendEndingText === speechPrefs.autoSendEndingText) return;
-    void updateSpeechPrefs({ autoSendEndingText: draftAutoSendEndingText });
-  };
-
-  const persistVoiceCommandClearText = () => {
-    if (draftVoiceCommandClearText === speechPrefs.voiceCommandClearText) return;
-    void updateSpeechPrefs({ voiceCommandClearText: draftVoiceCommandClearText });
-  };
-
-  const persistVoiceCommandCancelText = () => {
-    if (draftVoiceCommandCancelText === speechPrefs.voiceCommandCancelText) return;
-    void updateSpeechPrefs({ voiceCommandCancelText: draftVoiceCommandCancelText });
-  };
-
   const handleEngineSelect = (mode: ComposerSpeechEnginePreference) => {
     void updateSpeechPrefs({ speechEngineMode: mode });
   };
@@ -130,75 +77,6 @@ export function ComposerVoiceSettingsPanel({
           {activeEngineLabel(activeEngine)}
         </Tag>
       </header>
-
-      <section className="app-composer-voice-panel__section">
-        <div className="app-composer-voice-panel__section-label">发送方式</div>
-        <Segmented<ComposerSpeechSendMode>
-          block
-          size="small"
-          className="app-composer-voice-panel__segmented"
-          options={SEND_MODE_OPTIONS}
-          value={speechPrefs.sendMode}
-          onChange={(value) => void updateSpeechPrefs({ sendMode: value })}
-        />
-        {speechPrefs.sendMode === "silenceAutoSend" ? (
-          <div className="app-composer-voice-panel__param app-composer-voice-panel__param--inline">
-            <span className="app-composer-voice-panel__param-label">停顿</span>
-            <InputNumber
-              size="small"
-              min={COMPOSER_SPEECH_SILENCE_AUTO_SEND_IDLE_MS_MIN / 1000}
-              max={COMPOSER_SPEECH_SILENCE_AUTO_SEND_IDLE_MS_MAX / 1000}
-              step={0.1}
-              value={draftSilenceIdleSeconds}
-              onChange={(value) => {
-                if (typeof value === "number" && Number.isFinite(value)) {
-                  setDraftSilenceIdleSeconds(value);
-                }
-              }}
-              onBlur={persistSilenceIdleSeconds}
-              onPressEnter={persistSilenceIdleSeconds}
-              className="app-composer-voice-panel__param-input"
-            />
-            <span className="app-composer-voice-panel__param-unit">秒</span>
-          </div>
-        ) : null}
-        {speechPrefs.sendMode === "manual" ? (
-          <div className="app-composer-voice-panel__param app-composer-voice-panel__param--inline">
-            <span className="app-composer-voice-panel__param-label">段尾停顿</span>
-            <InputNumber
-              size="small"
-              min={COMPOSER_SPEECH_MANUAL_SEGMENT_IDLE_MS_MIN / 1000}
-              max={COMPOSER_SPEECH_MANUAL_SEGMENT_IDLE_MS_MAX / 1000}
-              step={0.1}
-              value={draftManualSegmentIdleSeconds}
-              onChange={(value) => {
-                if (typeof value === "number" && Number.isFinite(value)) {
-                  setDraftManualSegmentIdleSeconds(value);
-                }
-              }}
-              onBlur={persistManualSegmentIdleSeconds}
-              onPressEnter={persistManualSegmentIdleSeconds}
-              className="app-composer-voice-panel__param-input"
-            />
-            <span className="app-composer-voice-panel__param-unit">秒</span>
-          </div>
-        ) : null}
-        {speechPrefs.sendMode === "endingWordAutoSend" && !speechPrefs.voiceCommandsEnabled ? (
-          <div className="app-composer-voice-panel__param">
-            <span className="app-composer-voice-panel__param-label">结束词</span>
-            <Input
-              size="small"
-              maxLength={16}
-              value={draftAutoSendEndingText}
-              onChange={(ev) => setDraftAutoSendEndingText(ev.target.value)}
-              onBlur={persistAutoSendEndingText}
-              onPressEnter={persistAutoSendEndingText}
-              placeholder="发送"
-              className="app-composer-voice-panel__param-input"
-            />
-          </div>
-        ) : null}
-      </section>
 
       <section className="app-composer-voice-panel__section">
         <div className="app-composer-voice-panel__section-label">识别引擎</div>
@@ -293,56 +171,6 @@ export function ComposerVoiceSettingsPanel({
       </section>
 
       <section className="app-composer-voice-panel__section app-composer-voice-panel__section--switches">
-        <div className="app-composer-voice-panel__switch-row">
-          <span>口播命令</span>
-          <Switch
-            size="small"
-            checked={speechPrefs.voiceCommandsEnabled}
-            onChange={(checked) => void updateSpeechPrefs({ voiceCommandsEnabled: checked })}
-          />
-        </div>
-        {speechPrefs.voiceCommandsEnabled ? (
-          <div className="app-composer-voice-panel__voice-commands">
-            <div className="app-composer-voice-panel__voice-commands-grid">
-              <label className="app-composer-voice-panel__voice-cmd" title="口播后发送输入框内容">
-                <span className="app-composer-voice-panel__voice-cmd-label">发送</span>
-                <Input
-                  size="small"
-                  maxLength={16}
-                  value={draftAutoSendEndingText}
-                  onChange={(ev) => setDraftAutoSendEndingText(ev.target.value)}
-                  onBlur={persistAutoSendEndingText}
-                  onPressEnter={persistAutoSendEndingText}
-                  placeholder="发送"
-                />
-              </label>
-              <label className="app-composer-voice-panel__voice-cmd" title="口播后清空会话输入框内容">
-                <span className="app-composer-voice-panel__voice-cmd-label">清除</span>
-                <Input
-                  size="small"
-                  maxLength={16}
-                  value={draftVoiceCommandClearText}
-                  onChange={(ev) => setDraftVoiceCommandClearText(ev.target.value)}
-                  onBlur={persistVoiceCommandClearText}
-                  onPressEnter={persistVoiceCommandClearText}
-                  placeholder="清除"
-                />
-              </label>
-              <label className="app-composer-voice-panel__voice-cmd" title="口播后结束当前会话执行">
-                <span className="app-composer-voice-panel__voice-cmd-label">取消</span>
-                <Input
-                  size="small"
-                  maxLength={16}
-                  value={draftVoiceCommandCancelText}
-                  onChange={(ev) => setDraftVoiceCommandCancelText(ev.target.value)}
-                  onBlur={persistVoiceCommandCancelText}
-                  onPressEnter={persistVoiceCommandCancelText}
-                  placeholder="取消"
-                />
-              </label>
-            </div>
-          </div>
-        ) : null}
         <div className="app-composer-voice-panel__switch-grid">
           <div
             className="app-composer-voice-panel__switch-row"
@@ -355,6 +183,22 @@ export function ComposerVoiceSettingsPanel({
               onChange={(checked) => void updateSpeechPrefs({ speechPolishEnabled: checked })}
             />
           </div>
+          <div
+            className="app-composer-voice-panel__switch-row"
+            title="开启：停顿后自动整理并发送；关闭：整理后仅入框，由你手动发送。"
+          >
+            <span>说完自动发送</span>
+            <Switch
+              size="small"
+              checked={speechPrefs.sendMode === "silenceAutoSend"}
+              onChange={(checked) =>
+                void updateSpeechPrefs({ sendMode: checked ? "silenceAutoSend" : "manual" })
+              }
+            />
+          </div>
+        </div>
+        <div className="app-composer-voice-panel__hint">
+          {voiceHotkeyLabel()} 按住说话：任意应用中按住即对当前会话听写，松开自动整理入框；右键语音图标可配置。
         </div>
       </section>
     </div>

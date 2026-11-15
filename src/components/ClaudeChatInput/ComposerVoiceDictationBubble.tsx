@@ -1,16 +1,15 @@
-import { Button, InputNumber } from "antd";
-import { CloseOutlined, CheckOutlined, PlusOutlined, MinusOutlined } from "@ant-design/icons";
+import { Button } from "antd";
+import { CloseOutlined, CheckOutlined } from "@ant-design/icons";
 import {
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type MutableRefObject,
 } from "react";
 
-const BAR_COUNT = 12;
+const BAR_COUNT = 16;
 /** 柱条最小可见高度（相对柱容器高度的比例），让静音态仍有底线。 */
 const MIN_BAR_RATIO = 0.18;
 /** 柱条最大高度比例。 */
@@ -21,11 +20,6 @@ const LISTEN_DECAY = 0.85;
 const POLISH_PULSE_PERIOD_MS = 900;
 /** rAF 节流上限（ms）。约 60fps。 */
 const FRAME_INTERVAL_MS = 1000 / 60;
-
-/** 手动脉冲度默认范围（毫秒）。与 `composerSpeechPreferences` 的 MIN/MAX 双向同步。 */
-const MANUAL_IDLE_MS_MIN = 400;
-const MANUAL_IDLE_MS_MAX = 10_000;
-const MANUAL_IDLE_MS_STEP = 100;
 
 export type ComposerVoiceBubblePhase = "idle" | "listening" | "transcribing" | "polishing";
 
@@ -40,10 +34,6 @@ export interface ComposerVoiceDictationBubbleProps {
   onCancel: () => void;
   /** 立即转写并停止当前段（继续保留 listening=false，与 toggle 的"按一下停"语义对齐）。 */
   onFinalizeNow: () => void;
-  /** 当前手动脉冲度（毫秒），在气泡里调节后透出。默认 1000ms。 */
-  manualSegmentIdleMs: number;
-  /** 用户调节脉冲度（毫秒）时回调。父级负责持久化与写回 prefs。 */
-  onManualSegmentIdleChange: (ms: number) => void;
 }
 
 interface BarState {
@@ -57,9 +47,9 @@ function isReducedMotion(): boolean {
 }
 
 /**
- * 听写中浮层。取代 composer-region.tsx 内的静态"听写中"气泡：
- * - 听写中：12 根柱条随电平起伏
- * - 转写/整理中：脉冲动效 + 圆点变黄
+ * 听写中浮层（胶囊形，样式见 composer-semi-tokens.css 的 app-voice-bubble）：
+ * - 听写中：镜像波形随电平起伏，红点脉冲
+ * - 转写/整理中：波形呼吸脉冲，徽标变琥珀色
  * - 隐藏状态：null（受 phase 控制）
  *
  * 性能：组件内部 rAF 循环读 `levelRef.current`，避免 React 重渲染。
@@ -70,8 +60,6 @@ export function ComposerVoiceDictationBubble({
   previewText,
   onCancel,
   onFinalizeNow,
-  manualSegmentIdleMs,
-  onManualSegmentIdleChange,
 }: ComposerVoiceDictationBubbleProps) {
   const [heights, setHeights] = useState<number[]>(() =>
     Array.from({ length: BAR_COUNT }, () => MIN_BAR_RATIO),
@@ -108,7 +96,7 @@ export function ComposerVoiceDictationBubble({
 
       if (phase === "listening" && !reducedMotion) {
         const level = Math.max(0, Math.min(1, levelRef.current ?? 0));
-        // 把"整段电平"映射为 12 根柱的目标振幅；靠近中心的略高、两侧稍弱
+        // 把"整段电平"映射为镜像波形的目标振幅；靠近中心的略高、两侧稍弱
         const next = barsStateRef.current.map((bar, idx) => {
           const distance = Math.abs(idx - (BAR_COUNT - 1) / 2) / ((BAR_COUNT - 1) / 2);
           const local = Math.max(0, level - distance * 0.35);
@@ -156,189 +144,49 @@ export function ComposerVoiceDictationBubble({
     };
   }, [levelRef, phase, reducedMotion]);
 
+  const statusLabel = useMemo(() => {
+    if (phase === "polishing") return "整理中";
+    if (phase === "transcribing") return "转写中";
+    return "听写中";
+  }, [phase]);
+
   const statusText = useMemo(() => {
-    if (phase === "polishing") return "整理中…";
-    if (phase === "transcribing") return "转写中…";
+    if (phase === "polishing") return "正在整理转写…";
+    if (phase === "transcribing") return "正在转写…";
     if (phase === "listening") return previewText.trim() ? previewText : "请说话…";
     return "";
   }, [phase, previewText]);
-
-  const dotColor = useMemo(() => {
-    if (phase === "polishing" || phase === "transcribing") {
-      return "var(--ant-color-warning, #d89614)";
-    }
-    return "var(--ant-color-error, #dc4446)";
-  }, [phase]);
 
   const handleFinalizeNow = useCallback(() => {
     onFinalizeNow();
   }, [onFinalizeNow]);
 
-  // 将外部毫秒值按 100ms 步进封箱，避免反复抖动；区间被用户偏好 normalize 工具覆盖。
-  const handleIdleMsChange = useCallback(
-    (next: number | null) => {
-      if (next == null || !Number.isFinite(next)) return;
-      const stepped = Math.round(next / MANUAL_IDLE_MS_STEP) * MANUAL_IDLE_MS_STEP;
-      const clamped = Math.min(MANUAL_IDLE_MS_MAX, Math.max(MANUAL_IDLE_MS_MIN, stepped));
-      if (clamped === manualSegmentIdleMs) return;
-      onManualSegmentIdleChange(clamped);
-    },
-    [manualSegmentIdleMs, onManualSegmentIdleChange],
-  );
-
-  const idleSecLabel = useMemo(
-    () => (manualSegmentIdleMs / 1000).toFixed(Math.abs(manualSegmentIdleMs % 1000) === 0 ? 0 : 1),
-    [manualSegmentIdleMs],
-  );
-
   if (phase === "idle") return null;
-
-  const bubbleStyle: CSSProperties = {
-    position: "absolute",
-    bottom: "calc(100% + 6px)",
-    left: 0,
-    zIndex: 20,
-    display: "flex",
-    alignItems: "center",
-    gap: 10,
-    padding: "8px 12px",
-    borderRadius: 12,
-    backgroundColor: "var(--ant-color-bg-container, #ffffff)",
-    border: "1px solid var(--ant-color-border-secondary)",
-    boxShadow: "var(--ant-box-shadow-secondary, 0 6px 16px rgba(0,0,0,0.16))",
-    fontSize: 12,
-    lineHeight: 1.45,
-    color: "var(--ant-color-text)",
-    minWidth: 280,
-    maxWidth: 420,
-    transform: "translateZ(0)",
-    isolation: "isolate",
-  };
 
   return (
     <div
-      className="app-claude-composer-voice-preview"
+      className={`app-voice-bubble app-voice-bubble--${phase}`}
       role="status"
       aria-live="polite"
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      style={bubbleStyle}
     >
-      <span
-        aria-hidden
-        style={{
-          flex: "0 0 auto",
-          width: 8,
-          height: 8,
-          borderRadius: "50%",
-          background: dotColor,
-          boxShadow: `0 0 0 4px color-mix(in srgb, ${dotColor} 18%, transparent)`,
-          animation:
-            phase === "listening" ? "app-voice-dot-pulse 1.2s ease-in-out infinite" : undefined,
-        }}
-      />
-      <div
-        style={{
-          flex: "0 0 auto",
-          display: "flex",
-          alignItems: "center",
-          gap: 2,
-          height: 24,
-        }}
-        aria-hidden
-      >
+      <span className="app-voice-bubble__status">
+        <span className="app-voice-bubble__dot" aria-hidden />
+        {statusLabel}
+      </span>
+      <span className="app-voice-bubble__wave" aria-hidden>
         {heights.map((h, idx) => (
           <span
             // eslint-disable-next-line react/no-array-index-key
             key={idx}
-            style={{
-              display: "inline-block",
-              width: 3,
-              height: `${Math.round(h * 22) + 2}px`,
-              borderRadius: 2,
-              background:
-                phase === "transcribing" || phase === "polishing"
-                  ? "var(--ant-color-warning, #d89614)"
-                  : "var(--ant-color-primary, #1677ff)",
-              opacity: phase === "listening" ? 0.85 : 0.9,
-              transition: reducedMotion ? "none" : "height 60ms ease-out",
-            }}
+            className="app-voice-bubble__bar"
+            style={{ height: `${Math.round(h * 100)}%` }}
           />
         ))}
-      </div>
-      <div
-        style={{
-          flex: "1 1 auto",
-          minWidth: 0,
-          display: "flex",
-          flexDirection: "column",
-          gap: 2,
-        }}
-      >
-        <span
-          style={{
-            color: "var(--ant-color-text-secondary, rgba(255,255,255,0.65))",
-            fontSize: 11,
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-          }}
-        >
-          {phase === "polishing"
-            ? "整理中…"
-            : phase === "transcribing"
-              ? "转写中…"
-              : "听写中"}
-        </span>
-        <span
-          style={{
-            whiteSpace: "pre-wrap",
-            wordBreak: "break-word",
-            maxHeight: 40,
-            overflow: "hidden",
-            color: "var(--ant-color-text)",
-          }}
-        >
-          {statusText}
-        </span>
-      </div>
-      <div
-        style={{
-          flex: "0 0 auto",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "flex-start",
-          gap: 2,
-        }}
-        aria-label="停顿时长"
-      >
-        <span
-          aria-hidden
-          style={{
-            color: "var(--ant-color-text-secondary, rgba(255,255,255,0.65))",
-            fontSize: 10,
-            lineHeight: 1.2,
-            whiteSpace: "nowrap",
-          }}
-        >
-          停顿 {idleSecLabel}s 转整理
-        </span>
-        <InputNumber
-          size="small"
-          value={manualSegmentIdleMs}
-          min={MANUAL_IDLE_MS_MIN}
-          max={MANUAL_IDLE_MS_MAX}
-          step={MANUAL_IDLE_MS_STEP}
-          controls={{ upIcon: <PlusOutlined />, downIcon: <MinusOutlined /> }}
-          disabled={phase === "transcribing" || phase === "polishing"}
-          onChange={handleIdleMsChange}
-          aria-label="停顿毫秒"
-          title="停顿毫秒（转整理等待时长，默认 1000ms）"
-          style={{ width: 96 }}
-          suffix="ms"
-        />
-      </div>
-      <div style={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 4 }}>
+      </span>
+      <span className="app-voice-bubble__text">{statusText}</span>
+      <span className="app-voice-bubble__actions">
         <Button
           size="small"
           type="text"
@@ -357,13 +205,7 @@ export function ComposerVoiceDictationBubble({
           aria-label="取消听写"
           title="取消听写"
         />
-      </div>
+      </span>
     </div>
   );
 }
-
-// CSS keyframes（注入在 ComposerChatInput 所在 CSS 文件中）：
-// @keyframes app-voice-dot-pulse {
-//   0%, 100% { transform: scale(1); opacity: 1; }
-//   50% { transform: scale(1.18); opacity: 0.7; }
-// }

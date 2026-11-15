@@ -93,6 +93,8 @@ export function useComposerSpeechDictation({
   const captureSampleRateRef = useRef(16_000);
   const pcmPendingRef = useRef<Float32Array[]>([]);
   const pcmFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 起录预滚窗口：后端会话创建期间先缓冲麦克风音频，会话就绪后一并冲刷，避免「按下即说」丢头。 */
+  const senseVoiceOpeningRef = useRef(false);
 
   // Web Speech：每段是一个独立 recognition 实例。
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -352,6 +354,7 @@ export function useComposerSpeechDictation({
     wantListeningRef.current = false;
     continueAfterFinalizeRef.current = false;
     webContinueRef.current = false;
+    senseVoiceOpeningRef.current = false;
 
     const active = currentSessionIdRef.current;
     const finalizing = finalizingSessionIdRef.current;
@@ -371,30 +374,29 @@ export function useComposerSpeechDictation({
   // ---- SenseVoice 段生命周期 ----
   const openSenseVoiceSegment = useCallback(async () => {
     if (!wantListeningRef.current) return;
+    senseVoiceOpeningRef.current = true;
     try {
-      const { sessionId, sampleRate } = await startComposerSherpaStreamingSpeech(
-        senseVoiceLangToInvokeArg(senseVoiceLangRef.current),
-      );
-      if (!wantListeningRef.current) {
-        void cancelComposerSherpaStreamingSpeech(sessionId).catch(() => undefined);
-        teardownSenseVoiceRecorder();
-        return;
-      }
-      currentSessionIdRef.current = sessionId;
-      targetSampleRateRef.current = sampleRate;
-      lastInterimRef.current = "";
-      emitInterim("");
-
+      // 先开麦采集：后端会话创建（首次含模型加载）期间音频进入预滚缓冲，不丢起录头部。
       if (!recorderRef.current) {
         const recorder = new ComposerAudioRecorder();
         recorderRef.current = recorder;
         await recorder.startStreaming({
-          sampleRate,
           onPcmChunk: (chunk, captureRate) => {
-            if (!currentSessionIdRef.current) return; // finalize 间隙丢弃
             if (captureRate > 0) captureSampleRateRef.current = captureRate;
+            if (currentSessionIdRef.current) {
+              pcmPendingRef.current.push(chunk);
+              schedulePcmFlush();
+              return;
+            }
+            if (!senseVoiceOpeningRef.current) return; // finalize 间隙丢弃
             pcmPendingRef.current.push(chunk);
-            schedulePcmFlush();
+            // 预滚上限 4 秒：后端异常挂起时丢弃最旧音频，避免内存无限增长。
+            const maxSamples = (captureSampleRateRef.current || 16_000) * 4;
+            let total = pcmPendingRef.current.reduce((sum, c) => sum + c.length, 0);
+            while (total > maxSamples && pcmPendingRef.current.length > 1) {
+              const dropped = pcmPendingRef.current.shift();
+              total -= dropped?.length ?? 0;
+            }
           },
           onAudioLevel: (level) => {
             audioLevelRef.current = level;
@@ -412,9 +414,27 @@ export function useComposerSpeechDictation({
         }
         captureSampleRateRef.current = recorder.getSampleRate();
       }
+
+      const { sessionId, sampleRate } = await startComposerSherpaStreamingSpeech(
+        senseVoiceLangToInvokeArg(senseVoiceLangRef.current),
+      );
+      if (!wantListeningRef.current) {
+        void cancelComposerSherpaStreamingSpeech(sessionId).catch(() => undefined);
+        senseVoiceOpeningRef.current = false;
+        teardownSenseVoiceRecorder();
+        return;
+      }
+      currentSessionIdRef.current = sessionId;
+      targetSampleRateRef.current = sampleRate;
+      senseVoiceOpeningRef.current = false;
+      lastInterimRef.current = "";
+      emitInterim("");
+      // 会话就绪：把预滚缓冲的起录音频一并冲刷进本段。
+      schedulePcmFlush();
       setTranscribing(false);
       setListening(true);
     } catch (e) {
+      senseVoiceOpeningRef.current = false;
       teardownAll();
       const msg = e instanceof Error ? e.message : String(e);
       onErrorRef.current?.(msg || "无法开始 SenseVoice 听写");

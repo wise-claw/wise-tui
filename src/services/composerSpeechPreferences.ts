@@ -17,7 +17,7 @@ let hydrating = false;
 const SEND_MODES = new Set<ComposerSpeechSendMode>(["manual", "silenceAutoSend", "endingWordAutoSend"]);
 
 function coerceSendMode(raw: unknown): ComposerSpeechSendMode {
-  if (raw === "holdAutoSend") return "silenceAutoSend";
+  if (raw === "holdAutoSend" || raw === "endingWordAutoSend") return "silenceAutoSend";
   return SEND_MODES.has(raw as ComposerSpeechSendMode)
     ? (raw as ComposerSpeechSendMode)
     : DEFAULT_COMPOSER_SPEECH_PREFERENCES.sendMode;
