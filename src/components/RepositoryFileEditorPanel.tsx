@@ -10,8 +10,10 @@ import {
   FilePptOutlined,
   FileTextOutlined,
   FileWordOutlined,
+  GlobalOutlined,
+  LoadingOutlined,
 } from "@ant-design/icons";
-import { Button, Dropdown, Spin, type MenuProps } from "antd";
+import { Button, Dropdown, message, Spin, type MenuProps } from "antd";
 import { MemoRepositoryFileEditorTabSurface } from "./RepositoryFileEditorTabSurface";
 import { HoverHint } from "./shared/HoverHint";
 import {
@@ -23,6 +25,13 @@ import {
   resolveFileEditorKeepAliveLimit,
 } from "../utils/monacoLargeFile";
 import type { RepositoryDocumentKind } from "../utils/repositoryDocumentPreview";
+import {
+  isWebPreviewBlankUrl,
+  webPreviewTabLabel,
+  WEB_PREVIEW_NEW_TAB_URL,
+  type WebPreviewTabState,
+} from "../utils/webPreviewUrl";
+import { openExternalUrl } from "../services/openExternal";
 
 /** keydown 目标或当前焦点任一在面板内（md 预览切换瞬间焦点可能短暂落在 body）。 */
 function isKeyboardEventInsidePanel(panel: HTMLElement, event: KeyboardEvent): boolean {
@@ -97,6 +106,10 @@ interface Props {
   onNavigateToFile?: (relativePath: string) => void;
   /** 在文件树中定位到指定文件（顶栏按钮 / tab 右键触发）。 */
   onRevealInExplorer?: (repositoryPath: string, relativePath: string) => void;
+  /** 打开网页预览 tab（标签条地球按钮 / 页面内 target=_blank）。 */
+  onOpenWebPage?: (url: string) => void;
+  /** 网页预览 tab 状态回写（导航事件 / 轮询 / 工具栏操作）。 */
+  onWebPreviewChange?: (relativePath: string, patch: Partial<WebPreviewTabState>) => void;
 }
 
 export function RepositoryFileEditorPanel({
@@ -117,6 +130,8 @@ export function RepositoryFileEditorPanel({
   onMdPreviewTabChange,
   onNavigateToFile,
   onRevealInExplorer,
+  onOpenWebPage,
+  onWebPreviewChange,
 }: Props) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const activeTab = tabs.find((tab) => tab.relativePath === activePath) ?? null;
@@ -201,13 +216,14 @@ export function RepositoryFileEditorPanel({
       activeTab.gitDiffSection !== "staged" &&
       !activeTab.gitCommitSha &&
       !activeTab.gitCommitCompare &&
+      !activeTab.webPreview &&
       dirty &&
       !saving,
   );
 
   useEffect(() => {
-    // 只有需要 Monaco 的 tab 才预热编辑器：纯文档预览（PDF/Word/Excel）不拉起 Monaco。
-    if (tabs.some((tab) => !tab.loading && !tab.documentPreview)) {
+    // 只有需要 Monaco 的 tab 才预热编辑器：纯文档预览（PDF/Word/Excel）与网页预览不拉起 Monaco。
+    if (tabs.some((tab) => !tab.loading && !tab.documentPreview && !tab.webPreview)) {
       void import("../utils/preloadMonacoEditor").then((m) => m.preloadMonacoEditor());
     }
   }, [tabs]);
@@ -333,6 +349,33 @@ export function RepositoryFileEditorPanel({
 
   const buildTabContextMenuItems = useCallback(
     (tab: FileEditorTab): MenuProps["items"] => {
+      if (tab.webPreview) {
+        const web = tab.webPreview;
+        return [
+          {
+            key: "web-reload",
+            label: "重新加载",
+            onClick: () => onReloadTab(tab.relativePath),
+          },
+          {
+            key: "web-copy-link",
+            label: "复制链接",
+            onClick: () => {
+              void navigator.clipboard.writeText(web.url).then(
+                () => message.success("已复制链接"),
+                () => message.error("复制失败"),
+              );
+            },
+          },
+          {
+            key: "web-open-external",
+            label: "在系统浏览器打开",
+            onClick: () => {
+              void openExternalUrl(web.url);
+            },
+          },
+        ];
+      }
       return [
         {
           key: "reveal-in-explorer",
@@ -342,7 +385,7 @@ export function RepositoryFileEditorPanel({
         },
       ];
     },
-    [onRevealInExplorer, revealShortcutLabel, revealTab],
+    [onRevealInExplorer, onReloadTab, revealShortcutLabel, revealTab],
   );
 
   /** 切换 tab：立即切激活路径；文件树定位防抖，避免连切时展开/滚动挤占首帧。 */
@@ -365,7 +408,10 @@ export function RepositoryFileEditorPanel({
             {tabs.map((tab) => {
               const isActive = tab.relativePath === activePath;
               const tabDirty = isFileEditorTabDirty(tab);
-              const label = tab.relativePath.split(/[/\\]/).pop() ?? tab.relativePath;
+              const webState = tab.webPreview;
+              const label = webState
+                ? webPreviewTabLabel(webState)
+                : (tab.relativePath.split(/[/\\]/).pop() ?? tab.relativePath);
               return (
                 <Dropdown
                   key={tab.relativePath}
@@ -377,7 +423,7 @@ export function RepositoryFileEditorPanel({
                     aria-selected={isActive}
                     tabIndex={0}
                     className={`app-file-editor-tab${isActive ? " app-file-editor-tab--active" : ""}`}
-                    title={tab.relativePath}
+                    title={webState ? (isWebPreviewBlankUrl(webState.url) ? "新标签页" : webState.url) : tab.relativePath}
                     onClick={() => handleActivateTab(tab)}
                     onKeyDown={(event) => {
                       if (event.key === "Enter" || event.key === " ") {
@@ -390,10 +436,15 @@ export function RepositoryFileEditorPanel({
                       className={
                         "app-file-editor-tab-label" +
                         (tabDirty ? " app-file-editor-tab-label--dirty" : "") +
-                        (tab.documentPreview ? " app-file-editor-tab-label--document" : "")
+                        (tab.documentPreview ? " app-file-editor-tab-label--document" : "") +
+                        (webState ? " app-file-editor-tab-label--web" : "")
                       }
                     >
-                      {tab.documentPreview ? documentTabIcon(tab.documentPreview.kind) : null}
+                      {webState ? (
+                        webState.loading ? <LoadingOutlined spin /> : <GlobalOutlined />
+                      ) : tab.documentPreview ? (
+                        documentTabIcon(tab.documentPreview.kind)
+                      ) : null}
                       {label}
                     </span>
                     <button
@@ -411,6 +462,17 @@ export function RepositoryFileEditorPanel({
             })}
           </div>
           <div className="app-file-editor-tab-bar-actions">
+            {onOpenWebPage ? (
+              <HoverHint title="打开网页（新标签页）">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<GlobalOutlined />}
+                  aria-label="打开网页"
+                  onClick={() => onOpenWebPage(WEB_PREVIEW_NEW_TAB_URL)}
+                />
+              </HoverHint>
+            ) : null}
             {onRevealInExplorer ? (
               <HoverHint title={`在文件树中定位（${revealShortcutLabel}）`}>
                 <Button
@@ -477,6 +539,8 @@ export function RepositoryFileEditorPanel({
               onReloadTab={onReloadTab}
               keepAlive={keepAlivePaths.includes(tab.relativePath)}
               onNavigateToFile={onNavigateToFile}
+              onOpenWebPage={onOpenWebPage}
+              onWebPreviewChange={onWebPreviewChange}
             />
           ))}
       </div>

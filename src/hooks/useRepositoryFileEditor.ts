@@ -53,6 +53,19 @@ import {
   WISE_MARKDOWN_DEFAULT_OPEN_MODE_CHANGED,
   type MarkdownDefaultOpenMode,
 } from "../services/wiseDefaultConfigStore";
+import {
+  createWebPreviewNewTabUrl,
+  createWebPreviewTabId,
+  isWebPreviewBlankUrl,
+  isWebPreviewUrl,
+  normalizeWebPreviewInput,
+  WEB_PREVIEW_ZOOM_DEFAULT,
+  type WebPreviewTabState,
+} from "../utils/webPreviewUrl";
+import {
+  destroyWebPreview,
+  reloadWebPreview,
+} from "../services/webPreviewRuntime";
 
 /** 外部变更触发磁盘重读的合并节流间隔（毫秒）。git-changed、窗口聚焦、轮询共用。 */
 const EDITOR_EXTERNAL_REFRESH_THROTTLE_MS = 300;
@@ -113,6 +126,11 @@ export interface FileEditorTab {
    * 不走 Monaco、不可编辑、不参与磁盘刷新与保存（产物重新生成后点「重新加载」重取）。
    */
   documentPreview?: RepositoryDocumentPayload;
+  /**
+   * 网页预览标签页：原生子 webview 渲染远程页面，只读、不参与磁盘刷新与保存。
+   * relativePath 即打开时归一化后的 URL（同 URL 重复打开聚焦既有 tab）。
+   */
+  webPreview?: WebPreviewTabState;
 }
 
 /**
@@ -125,7 +143,7 @@ export interface FileEditorTab {
  * - clear-external-flag：磁盘又变回与 originalContent 一致，清除旧标记。
  */
 export type EditorTabRefreshDecision =
-  | { kind: "skip"; reason: "loading" | "diff" | "saving" | "released" | "document" }
+  | { kind: "skip"; reason: "loading" | "diff" | "saving" | "released" | "document" | "web" }
   | { kind: "unchanged" }
   | { kind: "reload-clean"; disk: string }
   | { kind: "mark-external-changed" }
@@ -145,6 +163,8 @@ export function planEditorTabRefresh(args: {
   if (tab.diffOriginal !== undefined) return { kind: "skip", reason: "diff" };
   // 文档预览 tab 的正文恒为空串，磁盘内容无意义（重新加载走自己的路径）。
   if (tab.documentPreview) return { kind: "skip", reason: "document" };
+  // 网页预览 tab 渲染远程页面，与磁盘无关。
+  if (tab.webPreview) return { kind: "skip", reason: "web" };
   if (isSaving) return { kind: "skip", reason: "saving" };
   // 正文已释放：originalContent 为空，不能走普通对比；由 fingerprint 路径或激活重读处理。
   if (tab.contentReleased) return { kind: "skip", reason: "released" };
@@ -186,12 +206,12 @@ export function mergeEditorRefreshScope(
 export function isFileEditorTabDirty(
   tab: Pick<
     FileEditorTab,
-    "content" | "originalContent" | "contentReleased" | "documentPreview"
+    "content" | "originalContent" | "contentReleased" | "documentPreview" | "webPreview"
   >,
   pending?: string,
 ): boolean {
-  // 文档预览 tab 只读，正文恒为空串，永远不算脏。
-  if (tab.documentPreview) return false;
+  // 文档预览 / 网页预览 tab 只读，正文恒为空串，永远不算脏。
+  if (tab.documentPreview || tab.webPreview) return false;
   if (tab.contentReleased) return false;
   const effective = pending ?? tab.content;
   if (effective === tab.originalContent) return false;
@@ -654,6 +674,10 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
       // mdPreviewByPath key 是 `${rootPath}::${relativePath}`，先反查本 pane tab 拿 rootPath
       const tab = fileEditorTabsRef.current.get(paneIndex)?.find((t) => t.relativePath === relativePath);
       const tabRootPath = tab?.rootPath ?? "";
+      // 网页预览 tab：关闭即销毁原生子 webview（surface 卸载只隐藏，不销毁）。
+      if (tab?.webPreview) {
+        destroyWebPreview(tab.webPreview.id);
+      }
       setMdPreviewByPath((prev) => {
         const key = previewKey(tabRootPath, relativePath);
         if (prev[key] === undefined) return prev;
@@ -1162,8 +1186,78 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     ],
   );
 
+  /**
+   * 网页预览：在标签条内直接开 tab（与文件 tab 同一交互模型）。
+   * about:blank 新标签页每次独立开（地址栏接管输入）；同 URL 已打开时聚焦既有 tab。
+   * 子 webview 的创建 / keep-alive 由 surface 负责。
+   */
+  const openWebPreviewTab = useCallback(
+    (rawUrl: string) => {
+      const normalized = normalizeWebPreviewInput(rawUrl);
+      if (!normalized) {
+        message.warning("请输入有效的网页地址（http / https）");
+        return;
+      }
+      const url = isWebPreviewBlankUrl(normalized) ? createWebPreviewNewTabUrl() : normalized;
+      requestPaneCenterView(paneIndex, "files");
+      const existing = isWebPreviewBlankUrl(url)
+        ? undefined
+        : fileEditorTabsRef.current.get(paneIndex)?.find((t) => t.relativePath === url && t.webPreview);
+      if (existing?.webPreview) {
+        updatePaneActivePath(paneIndex, () => url);
+        return;
+      }
+      const slot: FileEditorTab = {
+        relativePath: url,
+        rootPath: "",
+        content: "",
+        originalContent: "",
+        loading: false,
+        focusLine: null,
+        webPreview: {
+          id: createWebPreviewTabId(),
+          initialUrl: url,
+          url,
+          title: "",
+          loading: true,
+          canGoBack: false,
+          canGoForward: false,
+          zoom: WEB_PREVIEW_ZOOM_DEFAULT,
+          error: null,
+        },
+      };
+      updatePaneTabs(paneIndex, (prev) => [...prev, slot]);
+      updatePaneActivePath(paneIndex, () => url);
+    },
+    [paneIndex, updatePaneActivePath, updatePaneTabs],
+  );
+
+  /** surface 把后端事件 / 轮询结果写回 tab 状态；无变化时保持引用相等。 */
+  const updateWebPreviewTab = useCallback(
+    (relativePath: string, patch: Partial<WebPreviewTabState>) => {
+      updatePaneTabs(paneIndex, (prev) => {
+        const idx = prev.findIndex((t) => t.relativePath === relativePath && t.webPreview);
+        if (idx < 0) return prev;
+        const tab = prev[idx]!;
+        const current = tab.webPreview!;
+        const keys = Object.keys(patch) as Array<keyof WebPreviewTabState>;
+        if (!keys.some((key) => current[key] !== patch[key])) return prev;
+        const next = [...prev];
+        next[idx] = { ...tab, webPreview: { ...current, ...patch } };
+        return next;
+      });
+    },
+    [paneIndex, updatePaneTabs],
+  );
+
   const openRepositoryFile = useCallback(
     (relativePath: string, opts?: GitPanelOpenFileOptions) => {
+      // 显式 http(s) / 新标签页地址 → 网页预览 tab（文件树 / Git 面板不会产出 URL，
+      // 此分支服务于「打开网页」菜单 / 标签条入口、命令式 openFile(url) 等）。
+      if (isWebPreviewUrl(relativePath)) {
+        openWebPreviewTab(relativePath);
+        return;
+      }
       // PDF / Word / Excel 优先走面板内预览标签页（只读），
       // 因此要排在 binary preview（弹窗）与系统默认应用兜底之前。
       if (isRepositoryDocumentPreviewPath(relativePath)) {
@@ -1203,7 +1297,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
       }
       void loadEditorFile(relativePath, opts);
     },
-    [openRepositoryDocumentTab, paneIndex, loadEditorFile, loadCommitCompareDiffFile, loadCommitDiffFile, loadGitDiffFile, openRepositoryBinaryPreview, openRepositoryExternalFile, requestPaneCenterView],
+    [openWebPreviewTab, openRepositoryDocumentTab, paneIndex, loadEditorFile, loadCommitCompareDiffFile, loadCommitDiffFile, loadGitDiffFile, openRepositoryBinaryPreview, openRepositoryExternalFile, requestPaneCenterView],
   );
 
   const closeFileEditorPanel = useCallback(() => {
@@ -1214,6 +1308,9 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
       return isFileEditorTabDirty(t, pending);
     }).length;
     const clearAll = () => {
+      for (const t of ownTabs) {
+        if (t.webPreview) destroyWebPreview(t.webPreview.id);
+      }
       updatePaneTabs(paneIndex, () => []);
       updatePaneActivePath(paneIndex, () => null);
       setEditorSaving(false);
@@ -1289,8 +1386,8 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     if (!tab || tab.loading) {
       return;
     }
-    // 文档预览 tab 只读：content 恒为空串，绝不能落到写入路径上。
-    if (tab.documentPreview) {
+    // 文档预览 / 网页预览 tab 只读：content 恒为空串，绝不能落到写入路径上。
+    if (tab.documentPreview || tab.webPreview) {
       return;
     }
     const saveKey = pendingKey(paneIndex, fileEditorActivePath);
@@ -1426,6 +1523,8 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
           if (tab.diffOriginal !== undefined) return false;
           // 文档预览 tab 没有可对比的正文，外部变更由「重新加载」按钮显式触发。
           if (tab.documentPreview) return false;
+          // 网页预览 tab 渲染远程页面，与磁盘无关。
+          if (tab.webPreview) return false;
           if (savingPathsRef.current.has(tab.relativePath)) return false;
           if (repoPath && tab.rootPath.trim() !== repoPath) return false;
           return true;
@@ -1620,6 +1719,15 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         .get(paneIndex)
         ?.find((t) => t.relativePath === relativePath);
       if (!tab || tab.loading) return;
+      // 网页预览 tab：重新加载远程页面（rootPath 为空，不能走下面的磁盘路径）。
+      if (tab.webPreview) {
+        const webTabId = tab.webPreview.id;
+        updateWebPreviewTab(relativePath, { loading: true, error: null });
+        void reloadWebPreview(webTabId).catch(() => {
+          updateWebPreviewTab(relativePath, { loading: false });
+        });
+        return;
+      }
       const rootPath = tab.rootPath.trim();
       if (!rootPath) {
         missingFileRootMessage();
@@ -1690,7 +1798,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         message.error(`重新加载失败：${relativePath}`);
       }
     },
-    [applyExternalDiskContent, loadRepositoryDocumentTab, paneIndex, updatePaneTabs],
+    [applyExternalDiskContent, loadRepositoryDocumentTab, paneIndex, updatePaneTabs, updateWebPreviewTab],
   );
 
   // 监听后端文件系统变更事件（notify watcher 发出 git-changed），刷新所属仓库的已打开 tab。
@@ -1878,6 +1986,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     fileEditorTabs,
     mdPreviewByPath,
     openRepositoryFile,
+    openWebPreviewTab,
     refreshOpenEditorTabsFromDisk,
     reloadEditorTabFromDisk,
     repositoryBinaryPreview,
@@ -1885,6 +1994,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     setEditorTabMdPreview,
     setFileEditorActivePath,
     updateFileEditorTabContent,
+    updateWebPreviewTab,
   };
 }
 

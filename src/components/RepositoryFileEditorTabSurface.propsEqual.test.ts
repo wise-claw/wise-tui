@@ -87,4 +87,61 @@ describe("repositoryFileEditorTabSurfacePropsEqual", () => {
     });
     expect(repositoryFileEditorTabSurfacePropsEqual(prev, next)).toBe(false);
   });
+
+  test("web tab 状态不变时保持 memo（引用不同的同值 webPreview）", () => {
+    const webPreview = {
+      id: "w-1",
+      initialUrl: "https://a.dev/",
+      url: "https://a.dev/",
+      title: "A",
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      zoom: 1,
+      error: null,
+    };
+    const prev = makeProps({
+      tab: makeTab({ relativePath: "https://a.dev/", rootPath: "", content: "", originalContent: "", webPreview }),
+    });
+    const next = makeProps({
+      tab: makeTab({ relativePath: "https://a.dev/", rootPath: "", content: "", originalContent: "", webPreview: { ...webPreview } }),
+      onTabContentChange: prev.onTabContentChange,
+      onCloseTab: prev.onCloseTab,
+      onReloadTab: prev.onReloadTab,
+      onMdPreviewRequestedChange: prev.onMdPreviewRequestedChange,
+    });
+    expect(repositoryFileEditorTabSurfacePropsEqual(prev, next)).toBe(true);
+  });
+
+  test("web tab 导航 / 加载 / 缩放变化触发更新", () => {
+    const webPreview = {
+      id: "w-1",
+      initialUrl: "https://a.dev/",
+      url: "https://a.dev/",
+      title: "A",
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      zoom: 1,
+      error: null,
+    };
+    const base = makeTab({ relativePath: "https://a.dev/", rootPath: "", content: "", originalContent: "", webPreview });
+    for (const patch of [
+      { url: "https://a.dev/p2", canGoBack: true },
+      { loading: true },
+      { title: "B" },
+      { zoom: 1.1 },
+      { error: "boom" },
+    ]) {
+      const prev = makeProps({ tab: base });
+      const next = makeProps({
+        tab: { ...base, webPreview: { ...webPreview, ...patch } },
+        onTabContentChange: prev.onTabContentChange,
+        onCloseTab: prev.onCloseTab,
+        onReloadTab: prev.onReloadTab,
+        onMdPreviewRequestedChange: prev.onMdPreviewRequestedChange,
+      });
+      expect(repositoryFileEditorTabSurfacePropsEqual(prev, next)).toBe(false);
+    }
+  });
 });

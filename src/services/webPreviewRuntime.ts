@@ -1,0 +1,370 @@
+/**
+ * 网页预览运行时：管理原生子 webview 的模块级 registry（keep-alive）。
+ *
+ * 文件中心视图在 centerView !== "files" 时会整体卸载，但子 webview 不应随之销毁：
+ * surface 卸载时仅隐藏，重挂载时按 tabId 复用；只有关闭 tab 才真正 destroy。
+ * 所有 IPC 都走后端 `web_preview_*` 命令（label 闸门 + 远程页面拿不到 Tauri IPC）。
+ */
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getAppThemeState } from "../stores/appThemeStore";
+import { clampWebPreviewZoom } from "../utils/webPreviewUrl";
+import { getCurrentMainWorkspaceWindowLabel } from "./mainWindow";
+
+export interface WebPreviewBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type WebPreviewRuntimeEvent =
+  | { type: "navigation"; url: string; canGoBack: boolean; canGoForward: boolean }
+  | { type: "page-load"; url: string; event: "started" | "finished" }
+  | { type: "title"; title: string }
+  | { type: "new-window"; url: string };
+
+export interface WebPreviewRemoteState {
+  url: string;
+  title: string;
+  readyState: string;
+  canGoBack: boolean;
+  canGoForward: boolean;
+}
+
+interface RuntimeEntry {
+  tabId: string;
+  label: string;
+  windowLabel: string;
+  created: boolean;
+  /** surface 期望的可见性（tab 激活且面板挂载）。 */
+  wantVisible: boolean;
+  /** 最近一次发给后端的可见性；null 表示需要重新同步。 */
+  lastSentVisible: boolean | null;
+  bounds: WebPreviewBounds | null;
+  listeners: Set<(event: WebPreviewRuntimeEvent) => void>;
+}
+
+const entries = new Map<string, RuntimeEntry>();
+let initPromise: Promise<void> | null = null;
+/** 应用级浮层（Modal / Drawer / Dropdown …）打开时临时隐藏所有预览，避免原生层遮挡。 */
+let overlayOpen = false;
+let overlayGuardStarted = false;
+let overlayCheckScheduled = false;
+
+export function isWebPreviewRuntimeAvailable(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ !==
+      "undefined"
+  );
+}
+
+function labelFor(tabId: string): string {
+  return `web-preview-${tabId}`;
+}
+
+function getOrCreateEntry(tabId: string): RuntimeEntry {
+  let entry = entries.get(tabId);
+  if (!entry) {
+    entry = {
+      tabId,
+      label: labelFor(tabId),
+      windowLabel: getCurrentMainWorkspaceWindowLabel() ?? "main",
+      created: false,
+      wantVisible: false,
+      lastSentVisible: null,
+      bounds: null,
+      listeners: new Set(),
+    };
+    entries.set(tabId, entry);
+  }
+  return entry;
+}
+
+function applyVisibility(entry: RuntimeEntry): void {
+  if (!entry.created) return;
+  const boundsOk =
+    entry.bounds != null && entry.bounds.width >= 1 && entry.bounds.height >= 1;
+  const desired = entry.wantVisible && !overlayOpen && boundsOk;
+  if (entry.lastSentVisible === desired) return;
+  entry.lastSentVisible = desired;
+  void invoke("web_preview_set_visible", { label: entry.label, visible: desired }).catch(
+    () => {
+      // webview 可能已被关闭（HMR 清理 / tab 关闭竞态）：下次同步时重试。
+      entry.lastSentVisible = null;
+    },
+  );
+}
+
+function dispatch(label: string, event: WebPreviewRuntimeEvent): void {
+  for (const entry of entries.values()) {
+    if (entry.label !== label) continue;
+    for (const listener of entry.listeners) {
+      try {
+        listener(event);
+      } catch {
+        /* 订阅者异常不影响其它订阅者 */
+      }
+    }
+  }
+}
+
+async function startGlobalListeners(): Promise<void> {
+  await Promise.all([
+    listen<{ label?: string; url?: string; canGoBack?: boolean; canGoForward?: boolean }>(
+      "web-preview://navigation",
+      (e) => {
+        const p = e.payload;
+        if (typeof p?.label !== "string" || typeof p.url !== "string") return;
+        dispatch(p.label, {
+          type: "navigation",
+          url: p.url,
+          canGoBack: p.canGoBack === true,
+          canGoForward: p.canGoForward === true,
+        });
+      },
+    ),
+    listen<{ label?: string; url?: string; event?: string }>(
+      "web-preview://page-load",
+      (e) => {
+        const p = e.payload;
+        if (typeof p?.label !== "string" || typeof p.url !== "string") return;
+        dispatch(p.label, {
+          type: "page-load",
+          url: p.url,
+          event: p.event === "started" ? "started" : "finished",
+        });
+      },
+    ),
+    listen<{ label?: string; title?: string }>("web-preview://title", (e) => {
+      const p = e.payload;
+      if (typeof p?.label !== "string" || typeof p.title !== "string") return;
+      dispatch(p.label, { type: "title", title: p.title });
+    }),
+    listen<{ label?: string; url?: string }>("web-preview://new-window", (e) => {
+      const p = e.payload;
+      if (typeof p?.label !== "string" || typeof p.url !== "string") return;
+      dispatch(p.label, { type: "new-window", url: p.url });
+    }),
+  ]);
+}
+
+/**
+ * antd 浮层渲染在 DOM 里，层级上永远低于原生子 webview：浮层打开期间隐藏预览，
+ * 关闭后恢复。排除 tooltip（hover 高频出现会造成闪烁）。
+ * Modal 关闭后 wrap 可能以 display:none 残留，故用几何可见性判断而非仅选择器命中。
+ */
+const OVERLAY_SELECTOR = [
+  ".ant-modal-wrap",
+  ".ant-drawer-open",
+  ".ant-dropdown:not(.ant-dropdown-hidden)",
+  ".ant-popover:not(.ant-popover-hidden)",
+  ".ant-select-dropdown:not(.ant-select-dropdown-hidden)",
+  ".ant-picker-dropdown:not(.ant-picker-dropdown-hidden)",
+  ".ant-cascader-dropdown",
+  ".ant-image-preview-wrap",
+].join(", ");
+
+function hasOpenOverlay(): boolean {
+  if (typeof document === "undefined") return false;
+  for (const node of document.querySelectorAll(OVERLAY_SELECTOR)) {
+    const el = node as HTMLElement;
+    if (el.getClientRects().length === 0) continue;
+    if (window.getComputedStyle(el).visibility === "hidden") continue;
+    return true;
+  }
+  return false;
+}
+
+function scheduleOverlayCheck(): void {
+  if (overlayCheckScheduled) return;
+  overlayCheckScheduled = true;
+  requestAnimationFrame(() => {
+    overlayCheckScheduled = false;
+    const open = hasOpenOverlay();
+    if (open === overlayOpen) return;
+    overlayOpen = open;
+    for (const entry of entries.values()) applyVisibility(entry);
+  });
+}
+
+function startOverlayGuard(): void {
+  if (overlayGuardStarted || typeof document === "undefined") return;
+  overlayGuardStarted = true;
+  const observer = new MutationObserver(scheduleOverlayCheck);
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["class"],
+  });
+  scheduleOverlayCheck();
+}
+
+/**
+ * 幂等初始化：HMR / 前端重载会丢失内存 registry，先清掉本窗口残留的子 webview
+ * （按窗口过滤，不影响其它主窗），再挂全局事件与浮层守卫。
+ */
+function ensureRuntimeInitialized(): Promise<void> {
+  if (!initPromise) {
+    initPromise = (async () => {
+      const windowLabel = getCurrentMainWorkspaceWindowLabel() ?? "main";
+      await invoke("web_preview_close_all", { windowLabel }).catch(() => {});
+      await startGlobalListeners();
+      startOverlayGuard();
+    })();
+  }
+  return initPromise;
+}
+
+/**
+ * 确保 tab 对应的子 webview 存在并位于给定几何位置。
+ * 已创建时仅同步几何与可见性（keep-alive 重挂载复用）。
+ */
+export async function ensureWebPreview(
+  tabId: string,
+  initialUrl: string,
+  bounds: WebPreviewBounds,
+): Promise<void> {
+  if (!isWebPreviewRuntimeAvailable()) {
+    throw new Error("网页预览仅在桌面应用内可用");
+  }
+  await ensureRuntimeInitialized();
+  const entry = getOrCreateEntry(tabId);
+  entry.bounds = bounds;
+  if (entry.created) {
+    await invoke("web_preview_set_bounds", {
+      label: entry.label,
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+    });
+    entry.lastSentVisible = null;
+    applyVisibility(entry);
+    return;
+  }
+  await invoke("web_preview_create", {
+    windowLabel: entry.windowLabel,
+    label: entry.label,
+    url: initialUrl,
+    x: bounds.x,
+    y: bounds.y,
+    width: Math.max(bounds.width, 1),
+    height: Math.max(bounds.height, 1),
+    dark: getAppThemeState().dark,
+  });
+  entry.created = true;
+  entry.lastSentVisible = null;
+  applyVisibility(entry);
+}
+
+export function setWebPreviewBounds(tabId: string, bounds: WebPreviewBounds): void {
+  const entry = entries.get(tabId);
+  if (!entry) return;
+  const wasCollapsed =
+    entry.bounds != null && (entry.bounds.width < 1 || entry.bounds.height < 1);
+  entry.bounds = bounds;
+  if (!entry.created) return;
+  const collapsed = bounds.width < 1 || bounds.height < 1;
+  void invoke("web_preview_set_bounds", {
+    label: entry.label,
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+  })
+    .then(() => {
+      // 后端在宽/高 < 1 时会顺手 hide；恢复尺寸后需要重新同步可见性。
+      if (wasCollapsed && !collapsed) entry.lastSentVisible = null;
+      applyVisibility(entry);
+    })
+    .catch(() => {});
+}
+
+export function setWebPreviewVisible(tabId: string, visible: boolean): void {
+  const entry = getOrCreateEntry(tabId);
+  entry.wantVisible = visible;
+  applyVisibility(entry);
+}
+
+export function subscribeWebPreview(
+  tabId: string,
+  listener: (event: WebPreviewRuntimeEvent) => void,
+): () => void {
+  const entry = getOrCreateEntry(tabId);
+  entry.listeners.add(listener);
+  return () => {
+    entry.listeners.delete(listener);
+  };
+}
+
+function requireCreatedEntry(tabId: string): RuntimeEntry {
+  const entry = entries.get(tabId);
+  if (!entry?.created) throw new Error("网页预览尚未就绪");
+  return entry;
+}
+
+export async function navigateWebPreview(tabId: string, url: string): Promise<void> {
+  const entry = requireCreatedEntry(tabId);
+  await invoke("web_preview_navigate", { label: entry.label, url });
+}
+
+export async function goBackWebPreview(tabId: string): Promise<void> {
+  const entry = requireCreatedEntry(tabId);
+  await invoke("web_preview_go_back", { label: entry.label });
+}
+
+export async function goForwardWebPreview(tabId: string): Promise<void> {
+  const entry = requireCreatedEntry(tabId);
+  await invoke("web_preview_go_forward", { label: entry.label });
+}
+
+export async function reloadWebPreview(tabId: string): Promise<void> {
+  const entry = requireCreatedEntry(tabId);
+  await invoke("web_preview_reload", { label: entry.label });
+}
+
+export async function stopWebPreview(tabId: string): Promise<void> {
+  const entry = requireCreatedEntry(tabId);
+  await invoke("web_preview_stop", { label: entry.label });
+}
+
+export async function setWebPreviewZoom(tabId: string, zoom: number): Promise<void> {
+  const entry = requireCreatedEntry(tabId);
+  await invoke("web_preview_set_zoom", {
+    label: entry.label,
+    zoom: clampWebPreviewZoom(zoom),
+  });
+}
+
+export function focusWebPreview(tabId: string): void {
+  const entry = entries.get(tabId);
+  if (!entry?.created) return;
+  void invoke("web_preview_focus", { label: entry.label }).catch(() => {});
+}
+
+export async function readWebPreviewState(tabId: string): Promise<WebPreviewRemoteState | null> {
+  const entry = entries.get(tabId);
+  if (!entry?.created) return null;
+  try {
+    const state = await invoke<WebPreviewRemoteState>("web_preview_read_state", {
+      label: entry.label,
+    });
+    if (typeof state?.url !== "string") return null;
+    return state;
+  } catch {
+    return null;
+  }
+}
+
+/** 关闭 tab 时销毁子 webview 与 registry 条目（surface 卸载不调用这里）。 */
+export function destroyWebPreview(tabId: string): void {
+  const entry = entries.get(tabId);
+  if (!entry) return;
+  entries.delete(tabId);
+  entry.listeners.clear();
+  if (!entry.created) return;
+  void invoke("web_preview_close", { label: entry.label }).catch(() => {});
+}

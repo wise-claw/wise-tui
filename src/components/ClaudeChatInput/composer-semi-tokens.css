@@ -43,9 +43,9 @@
   min-width: 0;
 }
 
-/* 会话输入采用 15px 正文与 24px 行高，便于连续输入和阅读。 */
+/* 会话输入采用 14px 正文与 24px 行高：与消息阅读字号一致，输入区更紧凑。 */
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-editor-content .tiptap {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 500;
   line-height: var(--app-semi-ai-chat-editor-line-px);
   min-height: calc(
@@ -54,12 +54,12 @@
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-editor-content .tiptap .node-inputSlot {
-  font-size: 15px;
+  font-size: 14px;
   line-height: 22px;
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-editor-content .tiptap .select-slot {
-  font-size: 15px;
+  font-size: 14px;
   line-height: 22px;
 }
 

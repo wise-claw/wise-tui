@@ -1,0 +1,498 @@
+/**
+ * 网页预览 tab 的交互表面：浏览器式工具栏（后退/前进/刷新/停止/地址栏/缩放/复制/
+ * 系统浏览器打开）+ 原生子 webview 宿主。
+ *
+ * 子 webview 由 `webPreviewRuntime` 模块级 registry keep-alive：本组件卸载（中心
+ * 视图切走 / LRU 逐出）只隐藏，重挂载复用；关闭 tab 才由 hook 调 destroy。
+ * 几何用 rAF + ResizeObserver 同步到原生层（viewport 坐标即窗口内容坐标）。
+ */
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Button, Input, message, Spin, type InputRef } from "antd";
+import {
+  ArrowLeftOutlined,
+  ArrowRightOutlined,
+  CloseOutlined,
+  CopyOutlined,
+  ExportOutlined,
+  GlobalOutlined,
+  LoadingOutlined,
+  ReloadOutlined,
+  WarningOutlined,
+  ZoomInOutlined,
+  ZoomOutOutlined,
+} from "@ant-design/icons";
+import {
+  ensureWebPreview,
+  focusWebPreview,
+  goBackWebPreview,
+  goForwardWebPreview,
+  isWebPreviewRuntimeAvailable,
+  navigateWebPreview,
+  readWebPreviewState,
+  reloadWebPreview,
+  setWebPreviewBounds,
+  setWebPreviewVisible,
+  setWebPreviewZoom,
+  stopWebPreview,
+  subscribeWebPreview,
+  type WebPreviewBounds,
+} from "../services/webPreviewRuntime";
+import {
+  clampWebPreviewZoom,
+  isWebPreviewBlankUrl,
+  normalizeWebPreviewInput,
+  WEB_PREVIEW_ZOOM_DEFAULT,
+  WEB_PREVIEW_ZOOM_MAX,
+  WEB_PREVIEW_ZOOM_MIN,
+  WEB_PREVIEW_ZOOM_STEP,
+  type WebPreviewTabState,
+} from "../utils/webPreviewUrl";
+import { openExternalUrl } from "../services/openExternal";
+import { toUiErrorMessage } from "../utils/appErrorMessage";
+
+/** 活跃 tab 的状态轮询间隔：兜底 SPA 标题 / 历史可用性（事件可能漏）。 */
+const WEB_PREVIEW_STATE_POLL_MS = 1200;
+
+interface WebPageTabSurfaceProps {
+  relativePath: string;
+  state: WebPreviewTabState;
+  isActive: boolean;
+  onStateChange?: (relativePath: string, patch: Partial<WebPreviewTabState>) => void;
+  onOpenUrl?: (url: string) => void;
+}
+
+export function WebPageTabSurface({
+  relativePath,
+  state,
+  isActive,
+  onStateChange,
+  onOpenUrl,
+}: WebPageTabSurfaceProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const addressInputRef = useRef<InputRef | null>(null);
+  const [ready, setReady] = useState(false);
+  const [ensureToken, setEnsureToken] = useState(0);
+  /** null = 未编辑，显示当前 URL；非 null = 地址栏草稿。 */
+  const [addressDraft, setAddressDraft] = useState<string | null>(null);
+
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const onStateChangeRef = useRef(onStateChange);
+  onStateChangeRef.current = onStateChange;
+  const onOpenUrlRef = useRef(onOpenUrl);
+  onOpenUrlRef.current = onOpenUrl;
+  const addressDraftRef = useRef(addressDraft);
+  addressDraftRef.current = addressDraft;
+
+  const patch = useCallback(
+    (next: Partial<WebPreviewTabState>) => {
+      onStateChangeRef.current?.(relativePath, next);
+    },
+    [relativePath],
+  );
+  const patchRef = useRef(patch);
+  patchRef.current = patch;
+
+  // 后端导航 / 页面加载 / 标题 / 新窗口事件 → tab 状态。
+  useEffect(() => {
+    return subscribeWebPreview(state.id, (event) => {
+      switch (event.type) {
+        case "navigation":
+          patchRef.current({
+            url: event.url,
+            canGoBack: event.canGoBack,
+            canGoForward: event.canGoForward,
+          });
+          break;
+        case "page-load":
+          if (event.event === "started") {
+            patchRef.current({ url: event.url, loading: true });
+          } else {
+            patchRef.current({ url: event.url, loading: false, error: null });
+          }
+          break;
+        case "title":
+          patchRef.current({ title: event.title });
+          break;
+        case "new-window":
+          // target=_blank：交回前端在同一面板开新 web tab。
+          onOpenUrlRef.current?.(event.url);
+          break;
+      }
+    });
+  }, [state.id]);
+
+  // 创建 / 复用子 webview，并把宿主几何持续同步到原生层。
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    if (!isWebPreviewRuntimeAvailable()) {
+      patchRef.current({
+        error: "当前环境不支持内嵌网页，请在系统浏览器中打开",
+        loading: false,
+      });
+      return;
+    }
+    let cancelled = false;
+    let raf = 0;
+    let lastSent: WebPreviewBounds | null = null;
+    const readBounds = (): WebPreviewBounds => {
+      const rect = host.getBoundingClientRect();
+      return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+    };
+    const syncBounds = () => {
+      const next = readBounds();
+      if (
+        lastSent &&
+        Math.abs(next.x - lastSent.x) < 0.5 &&
+        Math.abs(next.y - lastSent.y) < 0.5 &&
+        Math.abs(next.width - lastSent.width) < 0.5 &&
+        Math.abs(next.height - lastSent.height) < 0.5
+      ) {
+        return;
+      }
+      lastSent = next;
+      setWebPreviewBounds(state.id, next);
+    };
+    // 活跃时每帧比对几何：祖先布局变化（输入区增高、横幅出现）可能只改位置不改尺寸，
+    // ResizeObserver 捕捉不到；非活跃时由 RO 在 display 切换时同步一次零尺寸即可。
+    const loop = () => {
+      if (isActiveRef.current) syncBounds();
+      raf = requestAnimationFrame(loop);
+    };
+    const init = async () => {
+      const bounds = readBounds();
+      try {
+        await ensureWebPreview(state.id, state.initialUrl, {
+          ...bounds,
+          width: Math.max(bounds.width, 1),
+          height: Math.max(bounds.height, 1),
+        });
+        if (cancelled) return;
+        setReady(true);
+        patchRef.current({ error: null });
+        const zoom = stateRef.current.zoom;
+        if (zoom !== WEB_PREVIEW_ZOOM_DEFAULT) {
+          void setWebPreviewZoom(state.id, zoom).catch(() => {});
+        }
+        void readWebPreviewState(state.id).then((remote) => {
+          if (cancelled || !remote) return;
+          patchRef.current({
+            url: remote.url,
+            title: remote.title,
+            canGoBack: remote.canGoBack,
+            canGoForward: remote.canGoForward,
+            // readyState 兜底加载态：导航失败（DNS 等）时 page-load 事件可能漏报。
+            ...(remote.readyState ? { loading: remote.readyState === "loading" } : {}),
+          });
+        });
+      } catch (error) {
+        if (!cancelled) {
+          patchRef.current({ error: toUiErrorMessage(error), loading: false });
+        }
+      }
+    };
+    void init();
+    const observer = new ResizeObserver(syncBounds);
+    observer.observe(host);
+    raf = requestAnimationFrame(loop);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+      // keep-alive：卸载只隐藏，子 webview 留给重挂载复用。
+      setWebPreviewVisible(state.id, false);
+    };
+  }, [state.id, state.initialUrl, ensureToken]);
+
+  // 可见性 = tab 激活 × 子 webview 就绪 × 无错误回退（浮层遮挡由运行时守卫另行压制）。
+  // 错误回退盖在宿主上，但原生层永远压在 DOM 之上，出错时必须把子 webview 藏起来。
+  useEffect(() => {
+    setWebPreviewVisible(state.id, isActive && ready && !state.error);
+  }, [state.id, isActive, ready, state.error]);
+
+  // 活跃时低频轮询页面状态，兜底事件漏报（SPA 标题、历史可用性）。
+  useEffect(() => {
+    if (!isActive || !ready) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      void readWebPreviewState(state.id).then((remote) => {
+        if (!remote) return;
+        patchRef.current({
+          url: remote.url,
+          title: remote.title,
+          canGoBack: remote.canGoBack,
+          canGoForward: remote.canGoForward,
+          ...(remote.readyState ? { loading: remote.readyState === "loading" } : {}),
+        });
+      });
+    }, WEB_PREVIEW_STATE_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [state.id, isActive, ready]);
+
+  // 新标签页（about:blank）激活即聚焦地址栏：与浏览器新标签页一致，直接键入地址。
+  useEffect(() => {
+    if (isActive && isWebPreviewBlankUrl(state.url)) {
+      addressInputRef.current?.focus({ cursor: "all" });
+    }
+  }, [isActive, state.id, state.url]);
+
+  const commitAddress = useCallback(() => {
+    const draft = addressDraftRef.current;
+    if (draft == null) return;
+    setAddressDraft(null);
+    if (!draft.trim()) return;
+    const normalized = normalizeWebPreviewInput(draft);
+    if (!normalized) {
+      message.warning("请输入有效的网页地址（http / https）或搜索词");
+      return;
+    }
+    patchRef.current({ url: normalized, title: "", loading: true, error: null });
+    void navigateWebPreview(state.id, normalized).catch((error) => {
+      patchRef.current({ loading: false, error: toUiErrorMessage(error) });
+    });
+  }, [state.id]);
+
+  const handleBack = useCallback(() => {
+    void goBackWebPreview(state.id).catch(() => {});
+  }, [state.id]);
+  const handleForward = useCallback(() => {
+    void goForwardWebPreview(state.id).catch(() => {});
+  }, [state.id]);
+  const handleReload = useCallback(() => {
+    patchRef.current({ loading: true, error: null });
+    void reloadWebPreview(state.id).catch((error) => {
+      patchRef.current({ loading: false, error: toUiErrorMessage(error) });
+    });
+  }, [state.id]);
+  const handleStop = useCallback(() => {
+    void stopWebPreview(state.id).catch(() => {});
+    patchRef.current({ loading: false });
+  }, [state.id]);
+  const handleZoomBy = useCallback(
+    (delta: number) => {
+      const next = clampWebPreviewZoom(stateRef.current.zoom + delta);
+      patchRef.current({ zoom: next });
+      void setWebPreviewZoom(state.id, next).catch(() => {});
+    },
+    [state.id],
+  );
+  const handleZoomReset = useCallback(() => {
+    patchRef.current({ zoom: WEB_PREVIEW_ZOOM_DEFAULT });
+    void setWebPreviewZoom(state.id, WEB_PREVIEW_ZOOM_DEFAULT).catch(() => {});
+  }, [state.id]);
+  const handleCopyLink = useCallback(() => {
+    void navigator.clipboard.writeText(stateRef.current.url).then(
+      () => message.success("已复制链接"),
+      () => message.error("复制失败"),
+    );
+  }, []);
+  const handleOpenExternal = useCallback(() => {
+    void openExternalUrl(stateRef.current.url || stateRef.current.initialUrl);
+  }, []);
+  const handleRetry = useCallback(() => {
+    patchRef.current({ error: null, loading: true });
+    if (!ready) {
+      setEnsureToken((token) => token + 1);
+      return;
+    }
+    void navigateWebPreview(state.id, stateRef.current.url || stateRef.current.initialUrl).catch(
+      (error) => {
+        patchRef.current({ loading: false, error: toUiErrorMessage(error) });
+      },
+    );
+  }, [ready, state.id]);
+
+  const handleToolbarKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && (event.key === "l" || event.key === "L")) {
+        event.preventDefault();
+        addressInputRef.current?.focus({ cursor: "all" });
+        return;
+      }
+      if (mod && (event.key === "r" || event.key === "R")) {
+        event.preventDefault();
+        handleReload();
+        return;
+      }
+      if (event.altKey && event.key === "ArrowLeft") {
+        event.preventDefault();
+        handleBack();
+        return;
+      }
+      if (event.altKey && event.key === "ArrowRight") {
+        event.preventDefault();
+        handleForward();
+      }
+    },
+    [handleBack, handleForward, handleReload],
+  );
+
+  const zoomPercent = Math.round(state.zoom * 100);
+
+  return (
+    <div className="app-web-preview">
+      <div className="app-web-preview-toolbar" onKeyDown={handleToolbarKeyDown}>
+        <div className="app-web-preview-nav">
+          <Button
+            type="text"
+            size="small"
+            icon={<ArrowLeftOutlined />}
+            disabled={!state.canGoBack}
+            onClick={handleBack}
+            title="后退（⌥←）"
+            aria-label="后退"
+          />
+          <Button
+            type="text"
+            size="small"
+            icon={<ArrowRightOutlined />}
+            disabled={!state.canGoForward}
+            onClick={handleForward}
+            title="前进（⌥→）"
+            aria-label="前进"
+          />
+          {state.loading ? (
+            <Button
+              type="text"
+              size="small"
+              icon={<CloseOutlined />}
+              onClick={handleStop}
+              title="停止加载"
+              aria-label="停止加载"
+            />
+          ) : (
+            <Button
+              type="text"
+              size="small"
+              icon={<ReloadOutlined />}
+              onClick={handleReload}
+              title="重新加载（⌘R）"
+              aria-label="重新加载"
+            />
+          )}
+        </div>
+        <div className="app-web-preview-address">
+          <Input
+            ref={addressInputRef}
+            size="small"
+            value={addressDraft ?? (isWebPreviewBlankUrl(state.url) ? "" : state.url)}
+            placeholder="输入 URL 或搜索词，回车打开"
+            prefix={state.loading ? <LoadingOutlined spin /> : <GlobalOutlined />}
+            spellCheck={false}
+            autoComplete="off"
+            aria-label="网页地址"
+            onFocus={(event) => {
+              const current = stateRef.current.url;
+              setAddressDraft(isWebPreviewBlankUrl(current) ? "" : current);
+              event.target.select();
+            }}
+            onChange={(event) => setAddressDraft(event.target.value)}
+            onPressEnter={commitAddress}
+            onBlur={() => setAddressDraft(null)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                setAddressDraft(null);
+                event.currentTarget.blur();
+              }
+            }}
+          />
+        </div>
+        <div className="app-web-preview-tools">
+          <Button
+            type="text"
+            size="small"
+            icon={<ZoomOutOutlined />}
+            disabled={state.zoom <= WEB_PREVIEW_ZOOM_MIN}
+            onClick={() => handleZoomBy(-WEB_PREVIEW_ZOOM_STEP)}
+            title="缩小"
+            aria-label="缩小"
+          />
+          <button
+            type="button"
+            className="app-web-preview-zoom-label"
+            onClick={handleZoomReset}
+            title="点击重置为 100%"
+            aria-label={`缩放 ${zoomPercent}%，点击重置`}
+          >
+            {zoomPercent}%
+          </button>
+          <Button
+            type="text"
+            size="small"
+            icon={<ZoomInOutlined />}
+            disabled={state.zoom >= WEB_PREVIEW_ZOOM_MAX}
+            onClick={() => handleZoomBy(WEB_PREVIEW_ZOOM_STEP)}
+            title="放大"
+            aria-label="放大"
+          />
+          <span className="app-web-preview-toolbar-divider" aria-hidden="true" />
+          <Button
+            type="text"
+            size="small"
+            icon={<CopyOutlined />}
+            onClick={handleCopyLink}
+            title="复制链接"
+            aria-label="复制链接"
+          />
+          <Button
+            type="text"
+            size="small"
+            icon={<ExportOutlined />}
+            onClick={handleOpenExternal}
+            title="在系统浏览器打开"
+            aria-label="在系统浏览器打开"
+          />
+        </div>
+      </div>
+      {state.loading ? (
+        <div className="app-web-preview-progress" aria-hidden="true">
+          <div className="app-web-preview-progress-bar" />
+        </div>
+      ) : null}
+      <div className="app-web-preview-stage">
+        <div
+          ref={hostRef}
+          className="app-web-preview-host"
+          onMouseDown={() => {
+            if (isActive) focusWebPreview(state.id);
+          }}
+        />
+        {!ready && !state.error ? (
+          <div className="app-web-preview-connecting">
+            <Spin size="small" />
+          </div>
+        ) : null}
+        {state.error ? (
+          <div className="app-web-preview-fallback" role="alert">
+            <WarningOutlined className="app-web-preview-fallback-icon" />
+            <div className="app-web-preview-fallback-title">页面无法内嵌显示</div>
+            <div className="app-web-preview-fallback-detail">{state.error}</div>
+            <div className="app-web-preview-fallback-url" title={state.url}>
+              {state.url || state.initialUrl}
+            </div>
+            <div className="app-web-preview-fallback-actions">
+              <Button size="small" icon={<ReloadOutlined />} onClick={handleRetry}>
+                重试
+              </Button>
+              <Button
+                size="small"
+                type="primary"
+                icon={<ExportOutlined />}
+                onClick={handleOpenExternal}
+              >
+                在系统浏览器打开
+              </Button>
+              <Button size="small" icon={<CopyOutlined />} onClick={handleCopyLink}>
+                复制链接
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

@@ -74,3 +74,17 @@ test("实时速率回显上次实测值，过期标记为旧而非清空", async
   await act(async () => renderer!.update(<LiveRateLabel rate={undefined} />));
   expect(rateText()).toBe("—");
 });
+
+const quotaLabelCount = () =>
+  renderer!.root.findAllByType("span").filter(node =>
+    node.children.some(child => typeof child === "string" && /5小时可用|周可用|5小时重置/.test(child)),
+  ).length;
+
+test("多屏隐藏额度窗口（5小时可用 / 周可用 / 5小时重置），单屏恢复显示", async () => {
+  await act(async () => { renderer = create(<ExecutionEngineStatusBar engine="claude" />); });
+  expect(quotaLabelCount()).toBe(3);
+  await act(async () => renderer!.update(<ExecutionEngineStatusBar engine="claude" hideQuotaWindows />));
+  expect(quotaLabelCount()).toBe(0);
+  await act(async () => renderer!.update(<ExecutionEngineStatusBar engine="claude" hideQuotaWindows={false} />));
+  expect(quotaLabelCount()).toBe(3);
+});

@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  isFileEditorTabDirty,
   mdPreviewReducer,
+  planEditorTabRefresh,
   shouldSeedMarkdownPreviewOnOpen,
+  type FileEditorTab,
 } from "./useRepositoryFileEditor";
 
 /**
@@ -134,5 +137,42 @@ describe("shouldSeedMarkdownPreviewOnOpen", () => {
         defaultOpenMode: "preview",
       }),
     ).toBe(false);
+  });
+});
+
+describe("网页预览 tab 的只读守卫", () => {
+  const webTab: FileEditorTab = {
+    relativePath: "https://example.com/",
+    rootPath: "",
+    content: "",
+    originalContent: "",
+    loading: false,
+    webPreview: {
+      id: "w-test-1",
+      initialUrl: "https://example.com/",
+      url: "https://example.com/",
+      title: "Example",
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      zoom: 1,
+      error: null,
+    },
+  };
+
+  test("外部磁盘刷新决策跳过 web tab", () => {
+    expect(
+      planEditorTabRefresh({
+        tab: webTab,
+        effectiveContent: "",
+        diskContent: "whatever",
+        isSaving: false,
+      }),
+    ).toEqual({ kind: "skip", reason: "web" });
+  });
+
+  test("web tab 永远不算脏（即使 content 与 originalContent 不同）", () => {
+    expect(isFileEditorTabDirty(webTab)).toBe(false);
+    expect(isFileEditorTabDirty({ ...webTab, content: "dirty" }, "pending")).toBe(false);
   });
 });

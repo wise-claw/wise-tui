@@ -68,6 +68,7 @@ import { dispatchRepositoryFileEditorClosed, type OpenRepositoryFileDetail } fro
 import { requestExplorerFocus } from "../constants/explorerUiEvents";
 import { writePendingExplorerReveal } from "../utils/pendingExplorerReveal";
 import { resolveExplorerRevealTargetForOpen } from "../utils/explorerRevealTarget";
+import type { WebPreviewTabState } from "../utils/webPreviewUrl";
 import { useRepositoryFileEditor } from "../hooks/useRepositoryFileEditor";
 import { useWorkspaceFileTreeRail } from "../hooks/useWorkspaceFileTreeRail";
 import { useAgentRegistryCodexAvailable } from "../hooks/useAgentRegistryCodexAvailable";
@@ -210,6 +211,10 @@ interface RepositoryFileEditorPanelContextValue {
   onClosePreview: () => void;
   /** 该 panel 归属的 pane 索引；多 pane 下让面板内组件能定位自己的 pane host。 */
   paneIndex?: number;
+  /** 打开网页预览 tab（标签条地球按钮 / 页面内 target=_blank）。 */
+  onOpenWebPage?: (url: string) => void;
+  /** 网页预览 tab 状态回写。 */
+  onWebPreviewChange?: (relativePath: string, patch: Partial<WebPreviewTabState>) => void;
 }
 
 const RepositoryFileEditorVisibilityContext = createContext(false);
@@ -288,12 +293,14 @@ function PaneEditorHost({
     fileEditorTabs,
     mdPreviewByPath,
     openRepositoryFile,
+    openWebPreviewTab,
     reloadEditorTabFromDisk,
     repositoryBinaryPreview,
     saveEditor,
     setEditorTabMdPreview,
     setFileEditorActivePath,
     updateFileEditorTabContent,
+    updateWebPreviewTab,
   } = useRepositoryFileEditor({ repositoryPath: repositoryPath ?? null, paneIndex });
 
   // 把当前 host 的 openRepositoryFile 注册到 layout 的 dispatcher Map。
@@ -337,8 +344,12 @@ function PaneEditorHost({
         void saveEditor();
       },
       onTabContentChange: updateFileEditorTabContent,
+      onOpenWebPage: openWebPreviewTab,
+      onWebPreviewChange: updateWebPreviewTab,
       preview: repositoryBinaryPreview,
-      repositoryPath: activeTab?.rootPath ?? repositoryPath ?? null,
+      // web 预览 tab 的 rootPath 为空串：用 || 回退到 pane 仓库，避免空串顶掉
+      // 其它文件 tab 依赖的 repositoryPath（TS 环境 / git 装饰）。
+      repositoryPath: activeTab?.rootPath || repositoryPath || null,
       saving: editorSaving,
       tabs: fileEditorTabs,
     };
@@ -356,9 +367,11 @@ function PaneEditorHost({
     closeFileEditorPanel,
     closeRepositoryBinaryPreview,
     closeFileEditorTab,
+    openWebPreviewTab,
     reloadEditorTabFromDisk,
     saveEditor,
     updateFileEditorTabContent,
+    updateWebPreviewTab,
     repositoryBinaryPreview,
     editorSaving,
     fileEditorTabs,
@@ -614,6 +627,8 @@ const ConnectedRepositoryFileEditorPanel = memo(function ConnectedRepositoryFile
     onReloadTab,
     onSave,
     onTabContentChange,
+    onOpenWebPage,
+    onWebPreviewChange,
     repositoryPath,
     saving,
     tabs,
@@ -642,6 +657,8 @@ const ConnectedRepositoryFileEditorPanel = memo(function ConnectedRepositoryFile
           onTabContentChange={onTabContentChange}
           onNavigateToFile={openFile}
           onRevealInExplorer={revealInExplorer ?? undefined}
+          onOpenWebPage={onOpenWebPage}
+          onWebPreviewChange={onWebPreviewChange}
         />
       </Suspense>
     </ErrorBoundary>

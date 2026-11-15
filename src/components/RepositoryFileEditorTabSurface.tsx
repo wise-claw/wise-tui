@@ -42,6 +42,8 @@ import { RepositoryMarkdownDocument } from "./RepositoryMarkdownDocument";
 import { HTML_CANVAS_PREVIEW_MAX_CHARS, isHtmlCanvasPath, isRepositoryCanvasPath } from "../utils/repositoryCanvas";
 import { RepositoryCanvasPreview } from "./RepositoryCanvasPreview";
 import { RepositoryDocumentPreview } from "./RepositoryDocumentPreview";
+import { WebPageTabSurface } from "./WebPageTabSurface";
+import type { WebPreviewTabState } from "../utils/webPreviewUrl";
 
 const MonacoEditor = lazyWithRetry(() =>
   import("../utils/preloadMonacoEditor").then((m) => m.loadMonacoEditorReact()),
@@ -65,6 +67,10 @@ export interface RepositoryFileEditorTabSurfaceProps {
   onMdPreviewRequestedChange: (value: boolean) => void;
   /** Ctrl/Cmd+Click import/export 路径时导航打开目标文件。 */
   onNavigateToFile?: (relativePath: string) => void;
+  /** 网页预览：页面内 target=_blank 交回前端开新 web tab。 */
+  onOpenWebPage?: (url: string) => void;
+  /** 网页预览 tab 状态回写（hook 内 useCallback，引用稳定）。 */
+  onWebPreviewChange?: (relativePath: string, patch: Partial<WebPreviewTabState>) => void;
 }
 
 /**
@@ -86,7 +92,9 @@ export function repositoryFileEditorTabSurfacePropsEqual(
     prev.onCloseTab !== next.onCloseTab ||
     prev.onReloadTab !== next.onReloadTab ||
     prev.onMdPreviewRequestedChange !== next.onMdPreviewRequestedChange ||
-    prev.onNavigateToFile !== next.onNavigateToFile
+    prev.onNavigateToFile !== next.onNavigateToFile ||
+    prev.onOpenWebPage !== next.onOpenWebPage ||
+    prev.onWebPreviewChange !== next.onWebPreviewChange
   ) {
     return false;
   }
@@ -107,7 +115,16 @@ export function repositoryFileEditorTabSurfacePropsEqual(
     a.gitCommitCompare?.headSha !== b.gitCommitCompare?.headSha ||
     a.originalContent !== b.originalContent ||
     // 文档预览数据是解析产物：引用变化即需要重渲染（重新加载后是新对象）。
-    a.documentPreview !== b.documentPreview
+    a.documentPreview !== b.documentPreview ||
+    // 网页预览状态：url/title/loading/历史可用性/缩放/错误任一变化都需要重渲染。
+    a.webPreview?.id !== b.webPreview?.id ||
+    a.webPreview?.url !== b.webPreview?.url ||
+    a.webPreview?.title !== b.webPreview?.title ||
+    a.webPreview?.loading !== b.webPreview?.loading ||
+    a.webPreview?.canGoBack !== b.webPreview?.canGoBack ||
+    a.webPreview?.canGoForward !== b.webPreview?.canGoForward ||
+    a.webPreview?.zoom !== b.webPreview?.zoom ||
+    a.webPreview?.error !== b.webPreview?.error
   ) {
     return false;
   }
@@ -167,6 +184,8 @@ function RepositoryFileEditorTabSurface({
   mdPreviewRequested,
   onMdPreviewRequestedChange,
   onNavigateToFile,
+  onOpenWebPage,
+  onWebPreviewChange,
 }: RepositoryFileEditorTabSurfaceProps) {
   const monacoRef = useRef<typeof Monaco | null>(null);
   const editorRef = useRef<MonacoEditorNamespace.IStandaloneCodeEditor | null>(null);
@@ -572,6 +591,24 @@ function RepositoryFileEditorTabSurface({
             />
           ) : null}
         </div>
+      </div>
+    );
+  }
+
+  // 网页预览 tab：原生子 webview 渲染远程页面，工具栏 + keep-alive 几何同步。
+  if (tab.webPreview) {
+    return (
+      <div
+        className={`app-file-editor-tab-surface${isActive ? " app-file-editor-tab-surface--active" : ""}`}
+        aria-hidden={!isActive}
+      >
+        <WebPageTabSurface
+          relativePath={tab.relativePath}
+          state={tab.webPreview}
+          isActive={isActive}
+          onStateChange={onWebPreviewChange}
+          onOpenUrl={onOpenWebPage}
+        />
       </div>
     );
   }

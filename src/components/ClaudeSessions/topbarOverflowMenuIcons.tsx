@@ -14,6 +14,7 @@ export type SessionTopbarOverflowPanel =
   | "sessionFeedbackLoop"
   | "multiPane"
   | "attachmentPlacement"
+  | "webPage"
   | "terminal"
   | "pageMonitor"
   | "browserAutomation"
@@ -97,6 +98,21 @@ function IconSessionFeedbackLoopMenu() {
   );
 }
 
+function IconWebPageMenu() {
+  return (
+    <TopbarMenuIconSvg>
+      <circle cx="12" cy="12" r="8.25" stroke="currentColor" strokeWidth="1.75" />
+      <path d="M3.75 12h16.5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+      <path
+        d="M12 3.75c2.6 2.2 3.9 4.95 3.9 8.25s-1.3 6.05-3.9 8.25c-2.6-2.2-3.9-4.95-3.9-8.25s1.3-6.05 3.9-8.25Z"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+    </TopbarMenuIconSvg>
+  );
+}
+
 function IconMultiPaneMenu() {
   return <TopbarMenuIconSvg><rect x="3" y="4" width="8" height="16" rx="1.5" stroke="currentColor" strokeWidth="1.7" /><rect x="13" y="4" width="8" height="16" rx="1.5" stroke="currentColor" strokeWidth="1.7" /></TopbarMenuIconSvg>;
 }
@@ -124,6 +140,7 @@ const OVERFLOW_MENU_ICONS: Record<SessionTopbarOverflowPanel, ReactNode> = {
   sessionFeedbackLoop: <IconSessionFeedbackLoopMenu />,
   multiPane: <IconMultiPaneMenu />,
   attachmentPlacement: <IconAttachmentPlacementMenu />,
+  webPage: <IconWebPageMenu />,
   terminal: <IconTerminalMenu />,
   theme: <span className="app-topbar-overflow-menu-icon" aria-hidden><IconSun /></span>,
   pageMonitor: <span className="app-topbar-overflow-menu-icon" aria-hidden><IconPageMonitor /></span>,

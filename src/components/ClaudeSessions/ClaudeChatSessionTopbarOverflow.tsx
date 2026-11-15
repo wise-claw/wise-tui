@@ -6,7 +6,7 @@ import { BrowserAutomationTopbarTrigger } from "../BrowserAutomation/BrowserAuto
 import { ComputerUseSettingsTrigger } from "../ComputerUseMcpSection/ComputerUseSettingsTrigger";
 import { Dropdown, message, type MenuProps } from "antd";
 import { HoverHint } from "../shared/HoverHint";
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useContext, useMemo, useState } from "react";
 import type { ClaudeSession } from "../../types";
 import { PANE_COUNT_OPTIONS, type PaneCount } from "../../constants/mainLayoutWidths";
 import { useFileTreeOpenOnRight } from "../../hooks/useFileTreeOpenOnRight";
@@ -17,6 +17,8 @@ import {
   type SessionFeedbackLoopTopbarTriggerProps,
 } from "./SessionFeedbackLoopTopbarTrigger";
 import { topbarOverflowMenuIcon, type SessionTopbarOverflowPanel } from "./topbarOverflowMenuIcons";
+import { RepositoryFileEditorOpenFileContext } from "../RepositoryFileEditorOpenFileContext";
+import { WEB_PREVIEW_NEW_TAB_URL } from "../../utils/webPreviewUrl";
 
 export type { SessionTopbarOverflowPanel };
 
@@ -69,6 +71,7 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
   const [activePanel, setActivePanel] = useState<SessionTopbarOverflowPanel | null>(null);
   const filesOpenOnRight = useFileTreeOpenOnRight();
   const [savingAttachmentPlacement, setSavingAttachmentPlacement] = useState(false);
+  const openWebPageFile = useContext(RepositoryFileEditorOpenFileContext);
 
   const saveAttachmentPlacement = useCallback(async (openOnRight: boolean) => {
     if (openOnRight === filesOpenOnRight || savingAttachmentPlacement) return;
@@ -90,6 +93,7 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
       label: `附件打开 · ${filesOpenOnRight ? "右侧" : "会话屏"}`,
       disabled: savingAttachmentPlacement,
     });
+    if (openWebPageFile) items.push({ key: "webPage", label: "打开网页" });
     if (onToggleTerminal) items.push({ key: "terminal", label: `${terminalActive ? "收起内置终端" : "打开内置终端"}（Ctrl+\u0060）` });
     items.push(
       { key: "sessionDataLink", label: "全链路分析" },
@@ -102,7 +106,7 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
     items.push({ key: "computerUse", label: "桌面控制设置" });
     if (themeEnabled) items.push({ key: "theme", label: `主题 · ${WISE_THEME_MODE_LABELS[themeMode]}` });
     return items;
-  }, [themeEnabled, themeMode, browserToolsEnabled, onChangePaneCount, onToggleTerminal, paneChangeInFlight, paneCount, terminalActive, filesOpenOnRight, savingAttachmentPlacement]);
+  }, [themeEnabled, themeMode, browserToolsEnabled, onChangePaneCount, onToggleTerminal, paneChangeInFlight, paneCount, terminalActive, filesOpenOnRight, savingAttachmentPlacement, openWebPageFile]);
 
   const handlePanelOpenChange = useCallback((panel: SessionTopbarOverflowPanel, open: boolean) => {
     setActivePanel((current) => open ? panel : current === panel ? null : current);
@@ -174,6 +178,12 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
             }
             if (key.startsWith("attachmentPlacement:")) {
               void saveAttachmentPlacement(key === "attachmentPlacement:right");
+              setMenuOpen(false);
+              return;
+            }
+            if (key === "webPage") {
+              // 直接开新标签页：地址输入由 tab 内地址栏接管，不再弹层。
+              openWebPageFile?.(WEB_PREVIEW_NEW_TAB_URL);
               setMenuOpen(false);
               return;
             }

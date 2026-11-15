@@ -2300,6 +2300,7 @@ export function ClaudeChatInner({
           engine={sessionExecutionEngine}
           turnTiming={session.turnTiming}
           session={session}
+          hideQuotaWindows={paneCount > 1}
           onScrollToSessionMessageId={scrollToSessionMessageId}
           onReplayUserMessage={replayUserMessage}
           onOpenSession={onSwitchSession}
