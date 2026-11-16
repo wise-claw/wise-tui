@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { Collapse, Empty, Modal, Segmented, Spin, Typography } from "antd";
 import { gitBlameFile } from "../../services/git";
 import type { GitBlameFileResponse } from "../../types";
+import { formatBlameRelativeTime } from "../../utils/monacoGitBlame";
 import { groupBlameLinesByCommit } from "./graphBlameGroups";
 import { formatCommitDate } from "./gitPanelUtils";
 
@@ -60,6 +61,9 @@ function BlameLineRow({
           )}
         </td>
         <td className="git-graph-blame__author">{entry.author}</td>
+        <td className="git-graph-blame__time" title={formatCommitDate(entry.timestamp)}>
+          {formatBlameRelativeTime(entry.timestamp, Date.now())}
+        </td>
         <td className="git-graph-blame__summary" title={formatCommitDate(entry.timestamp)}>
           {entry.summary || "无描述"}
         </td>
@@ -69,7 +73,7 @@ function BlameLineRow({
       </tr>
       {expanded ? (
         <tr className="git-graph-blame__expand-row">
-          <td colSpan={5}>
+          <td colSpan={6}>
             <pre className="git-graph-blame__expand-pre">{entry.content || "（空行）"}</pre>
           </td>
         </tr>
@@ -173,6 +177,7 @@ export function GraphBlameModal({
                     <th>行</th>
                     <th>提交</th>
                     <th>作者</th>
+                    <th>时间</th>
                     <th>说明</th>
                     <th>内容</th>
                   </tr>
@@ -216,6 +221,9 @@ export function GraphBlameModal({
                         <span className="git-graph-blame__sha">{group.sha.slice(0, 7)}</span>
                       )}
                       <span className="git-graph-blame__author">{group.author}</span>
+                      <span className="git-graph-blame__time" title={formatCommitDate(group.timestamp)}>
+                        {formatBlameRelativeTime(group.timestamp, Date.now())}
+                      </span>
                       <span className="git-graph-blame__summary">{group.summary || "无描述"}</span>
                       <span className="git-graph-blame__group-count">{group.lines.length} 行</span>
                     </div>

@@ -1,5 +1,5 @@
 import { lazyWithRetry } from "../utils/lazyWithRetry";
-import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { IDisposable } from "monaco-editor";
 import { Button, Spin } from "antd";
@@ -36,6 +36,15 @@ import { MonacoSelectionChatToolbar } from "./MonacoSelectionChatToolbar";
 import { useGitRepositoryExplorerStatus } from "../hooks/useGitRepositoryExplorerStatus";
 import { useMonacoCodeReviewFindingDecorations } from "../hooks/useMonacoCodeReviewFindingDecorations";
 import { useMonacoGitModifiedLineDecorations } from "../hooks/useMonacoGitModifiedLineDecorations";
+import { useMonacoGitBlameAnnotations } from "../hooks/useMonacoGitBlameAnnotations";
+import { useMonacoGitBlameGutter, MONACO_GIT_BLAME_GUTTER_WIDTH_PX } from "../hooks/useMonacoGitBlameGutter";
+import {
+  isGitBlameGutterEnabled,
+  isGitBlameInlineEnabled,
+  subscribeGitBlameGutter,
+  subscribeGitBlameInline,
+} from "../stores/gitBlameInlineStore";
+import type { GitPanelOpenFileOptions } from "./GitPanel/types";
 import { isCanvasDocumentPath } from "../utils/canvasArtifacts";
 import { DocumentCanvasPreview } from "./DocumentCanvasPreview";
 import { RepositoryMarkdownDocument } from "./RepositoryMarkdownDocument";
@@ -47,6 +56,10 @@ import type { WebPreviewTabState } from "../utils/webPreviewUrl";
 
 const MonacoEditor = lazyWithRetry(() =>
   import("../utils/preloadMonacoEditor").then((m) => m.loadMonacoEditorReact()),
+);
+
+const LazyGitBlameCommitModal = lazyWithRetry(() =>
+  import("./GitBlameCommitModal").then((m) => ({ default: m.GitBlameCommitModal })),
 );
 
 export interface RepositoryFileEditorTabSurfaceProps {
@@ -71,6 +84,8 @@ export interface RepositoryFileEditorTabSurfaceProps {
   onOpenWebPage?: (url: string) => void;
   /** 网页预览 tab 状态回写（hook 内 useCallback，引用稳定）。 */
   onWebPreviewChange?: (relativePath: string, patch: Partial<WebPreviewTabState>) => void;
+  /** 行内 Git 追溯 → 提交详情弹窗内打开变更文件（commit diff）。 */
+  onOpenRepositoryFile?: (relativePath: string, options?: GitPanelOpenFileOptions) => void;
 }
 
 /**
@@ -94,7 +109,8 @@ export function repositoryFileEditorTabSurfacePropsEqual(
     prev.onMdPreviewRequestedChange !== next.onMdPreviewRequestedChange ||
     prev.onNavigateToFile !== next.onNavigateToFile ||
     prev.onOpenWebPage !== next.onOpenWebPage ||
-    prev.onWebPreviewChange !== next.onWebPreviewChange
+    prev.onWebPreviewChange !== next.onWebPreviewChange ||
+    prev.onOpenRepositoryFile !== next.onOpenRepositoryFile
   ) {
     return false;
   }
@@ -186,6 +202,7 @@ function RepositoryFileEditorTabSurface({
   onNavigateToFile,
   onOpenWebPage,
   onWebPreviewChange,
+  onOpenRepositoryFile,
 }: RepositoryFileEditorTabSurfaceProps) {
   const monacoRef = useRef<typeof Monaco | null>(null);
   const editorRef = useRef<MonacoEditorNamespace.IStandaloneCodeEditor | null>(null);
@@ -213,10 +230,6 @@ function RepositoryFileEditorTabSurface({
   const editorPath = isTypeScriptLikeRepositoryPath(tab.relativePath)
     ? monacoUriForRepositoryPath(tab.relativePath, repositoryPath)
     : monacoUriForRepositoryPath(tab.relativePath, tab.rootPath || repositoryPath);
-  const editorOptions = useMemo(
-    () => resolveWiseMonacoEditorOptionsFromLength(contentLength, tab.relativePath),
-    [optionsBucket, tab.relativePath],
-  );
 
   const isMdFile = useMemo(
     () => tab.relativePath.endsWith(".md") || tab.relativePath.endsWith(".mdx"),
@@ -297,6 +310,73 @@ function RepositoryFileEditorTabSurface({
     relativePath: tab.relativePath,
     enabled: Boolean(isActive && tab.diffOriginal === undefined),
   });
+
+  // ── 行内 Git 追溯（改动人 / 时间 / 提交），GitLens 风格 ──
+  const blameInlineEnabled = useSyncExternalStore(
+    subscribeGitBlameInline,
+    isGitBlameInlineEnabled,
+    () => true,
+  );
+  const blameGutterEnabled = useSyncExternalStore(
+    subscribeGitBlameGutter,
+    isGitBlameGutterEnabled,
+    () => false,
+  );
+  const [blameCommitSha, setBlameCommitSha] = useState<string | null>(null);
+  const blameRepoPath = tab.rootPath || repositoryPath || "";
+  const blameEligible = Boolean(
+    isActive &&
+      tab.diffOriginal === undefined &&
+      !tab.documentPreview &&
+      !tab.webPreview &&
+      !canvasPreview &&
+      !mdPreview &&
+      blameRepoPath &&
+      // 与 gutter 装饰同阈值：medium+ 文件不做 blame，避免大文件 IPC 与逐行比对开销。
+      shouldEnableMonacoGitLineDecorations(Math.max(tab.content.length, tab.originalContent.length)),
+  );
+  useMonacoGitBlameAnnotations({
+    editor: blameEligible ? (monacoEditorSurface?.editor ?? null) : null,
+    monaco: blameEligible ? (monacoEditorSurface?.monaco ?? null) : null,
+    repositoryPath: blameRepoPath,
+    relativePath: tab.relativePath,
+    fileDirty: tab.content !== tab.originalContent,
+    enabled: blameEligible && blameInlineEnabled,
+    gitStatusRevision: explorerGitStatus.generation,
+    onOpenCommit: setBlameCommitSha,
+  });
+  const blameGutterActive = blameEligible && blameGutterEnabled;
+  useMonacoGitBlameGutter({
+    editor: blameGutterActive ? (monacoEditorSurface?.editor ?? null) : null,
+    monaco: blameGutterActive ? (monacoEditorSurface?.monaco ?? null) : null,
+    repositoryPath: blameRepoPath,
+    relativePath: tab.relativePath,
+    enabled: blameGutterActive,
+    gitStatusRevision: explorerGitStatus.generation,
+    onOpenCommit: setBlameCommitSha,
+  });
+
+  /**
+   * 编辑器选项：整列追溯开启时给装饰带预留宽度（浮层在那条带里画字）。
+   * 宽度必须走 `options` 而不是 `editor.updateOptions`：@monaco-editor/react 每次
+   * options 变化都会整体重放，命令式改宽度会被下一次重放覆盖。
+   */
+  const editorOptions = useMemo(() => {
+    const base = resolveWiseMonacoEditorOptionsFromLength(contentLength, tab.relativePath);
+    return blameGutterActive
+      ? { ...base, lineDecorationsWidth: MONACO_GIT_BLAME_GUTTER_WIDTH_PX }
+      : base;
+  }, [blameGutterActive, optionsBucket, tab.relativePath]);
+  const handleBlameOpenCommitFile = useCallback(
+    (path: string, options?: GitPanelOpenFileOptions) => {
+      setBlameCommitSha(null);
+      onOpenRepositoryFile?.(path, options);
+    },
+    [onOpenRepositoryFile],
+  );
+  useEffect(() => {
+    if (!isActive) setBlameCommitSha(null);
+  }, [isActive]);
 
   useEffect(() => {
     if (tab.diffOriginal !== undefined) {
@@ -774,6 +854,16 @@ function RepositoryFileEditorTabSurface({
           )
         ) : null}
       </div>
+      {isActive && blameCommitSha !== null ? (
+        <Suspense fallback={null}>
+          <LazyGitBlameCommitModal
+            repositoryPath={blameRepoPath}
+            sha={blameCommitSha}
+            onClose={() => setBlameCommitSha(null)}
+            onOpenFile={onOpenRepositoryFile ? handleBlameOpenCommitFile : undefined}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

@@ -1,16 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   AimOutlined,
   CloseOutlined,
   CompressOutlined,
   ExpandOutlined,
+  EyeInvisibleOutlined,
+  EyeOutlined,
   FileExcelOutlined,
   FilePdfOutlined,
   FilePptOutlined,
   FileTextOutlined,
   FileWordOutlined,
   GlobalOutlined,
+  HistoryOutlined,
   LoadingOutlined,
 } from "@ant-design/icons";
 import { Button, Dropdown, message, Spin, type MenuProps } from "antd";
@@ -32,6 +35,24 @@ import {
   type WebPreviewTabState,
 } from "../utils/webPreviewUrl";
 import { openExternalUrl } from "../services/openExternal";
+import {
+  isGitBlameGutterEnabled,
+  isGitBlameInlineEnabled,
+  setGitBlameGutterEnabled,
+  setGitBlameInlineEnabled,
+  subscribeGitBlameGutter,
+  subscribeGitBlameInline,
+} from "../stores/gitBlameInlineStore";
+import type { GitPanelOpenFileOptions } from "./GitPanel/types";
+import { lazyWithRetry } from "../utils/lazyWithRetry";
+
+// 追溯详情 / 文件级 Blame 复用 Git Graph 的重型面板，按需加载。
+const LazyGitBlameCommitModal = lazyWithRetry(() =>
+  import("./GitBlameCommitModal").then((m) => ({ default: m.GitBlameCommitModal })),
+);
+const LazyGitBlameFileModal = lazyWithRetry(() =>
+  import("./GitBlameFileModal").then((m) => ({ default: m.GitBlameFileModal })),
+);
 
 /** keydown 目标或当前焦点任一在面板内（md 预览切换瞬间焦点可能短暂落在 body）。 */
 function isKeyboardEventInsidePanel(panel: HTMLElement, event: KeyboardEvent): boolean {
@@ -110,6 +131,8 @@ interface Props {
   onOpenWebPage?: (url: string) => void;
   /** 网页预览 tab 状态回写（导航事件 / 轮询 / 工具栏操作）。 */
   onWebPreviewChange?: (relativePath: string, patch: Partial<WebPreviewTabState>) => void;
+  /** 行内 Git 追溯 → 提交详情弹窗内打开变更文件（commit diff）。 */
+  onOpenRepositoryFile?: (relativePath: string, options?: GitPanelOpenFileOptions) => void;
 }
 
 export function RepositoryFileEditorPanel({
@@ -132,9 +155,47 @@ export function RepositoryFileEditorPanel({
   onRevealInExplorer,
   onOpenWebPage,
   onWebPreviewChange,
+  onOpenRepositoryFile,
 }: Props) {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const blameInlineEnabled = useSyncExternalStore(
+    subscribeGitBlameInline,
+    isGitBlameInlineEnabled,
+    () => true,
+  );
+  const blameGutterEnabled = useSyncExternalStore(
+    subscribeGitBlameGutter,
+    isGitBlameGutterEnabled,
+    () => false,
+  );
   const activeTab = tabs.find((tab) => tab.relativePath === activePath) ?? null;
+  /**
+   * Git 追溯相关叠层：
+   * - `blameFileTarget` 整文件 Blame（改动人 / 时间 / 逐行提交）
+   * - `blameCommit` 某个提交的详情（相关迭代：变更文件清单）
+   */
+  const [blameFileTarget, setBlameFileTarget] = useState<{ repoPath: string; filePath: string } | null>(null);
+  const [blameCommit, setBlameCommit] = useState<{ repoPath: string; sha: string } | null>(null);
+  const blameRepoPathFor = useCallback(
+    (tab: FileEditorTab | null) => tab?.rootPath || repositoryPath || "",
+    [repositoryPath],
+  );
+  /** 只有文本编辑 tab（非预览 / 非 diff）才有行级追溯可言。 */
+  const canOpenFileBlame = Boolean(
+    activeTab
+      && !activeTab.documentPreview
+      && !activeTab.webPreview
+      && activeTab.diffOriginal === undefined
+      && blameRepoPathFor(activeTab),
+  );
+  const openFileBlame = useCallback(
+    (tab: FileEditorTab) => {
+      const repoPath = blameRepoPathFor(tab);
+      if (!repoPath) return;
+      setBlameFileTarget({ repoPath, filePath: tab.relativePath });
+    },
+    [blameRepoPathFor],
+  );
   /**
    * 全屏展示：面板 fixed 铺满整窗（盖住左栏/顶栏），Esc 或按钮退出。
    * 仅靠 fixed 还不够——会话区祖先带 `contain: paint / layout`（性能护栏），
@@ -383,9 +444,16 @@ export function RepositoryFileEditorPanel({
           disabled: !onRevealInExplorer || !tab.rootPath,
           onClick: () => revealTab(tab),
         },
+        {
+          key: "file-blame",
+          label: "查看文件追溯（改动人 / 时间）",
+          icon: <HistoryOutlined />,
+          disabled: !blameRepoPathFor(tab) || tab.documentPreview !== undefined || tab.webPreview !== undefined || tab.diffOriginal !== undefined,
+          onClick: () => openFileBlame(tab),
+        },
       ];
     },
-    [onRevealInExplorer, onReloadTab, revealShortcutLabel, revealTab],
+    [blameRepoPathFor, onRevealInExplorer, onReloadTab, openFileBlame, revealShortcutLabel, revealTab],
   );
 
   /** 切换 tab：立即切激活路径；文件树定位防抖，避免连切时展开/滚动挤占首帧。 */
@@ -488,6 +556,57 @@ export function RepositoryFileEditorPanel({
               </HoverHint>
             ) : null}
             {dirty ? <span className="app-file-editor-dirty app-file-editor-dirty--tab-bar">未保存</span> : null}
+            <Dropdown
+              trigger={["click"]}
+              menu={{
+                items: [
+                  {
+                    key: "toggle-inline",
+                    icon: blameInlineEnabled ? <EyeInvisibleOutlined /> : <EyeOutlined />,
+                    label: blameInlineEnabled
+                      ? "隐藏行内追溯（光标行的改动人 / 时间）"
+                      : "显示行内追溯（光标行的改动人 / 时间）",
+                  },
+                  {
+                    key: "toggle-gutter",
+                    icon: blameGutterEnabled ? <EyeInvisibleOutlined /> : <EyeOutlined />,
+                    label: blameGutterEnabled
+                      ? "隐藏整列追溯（行号右侧逐行显示）"
+                      : "显示整列追溯（行号右侧逐行显示）",
+                    disabled: !canOpenFileBlame,
+                  },
+                  { type: "divider" },
+                  {
+                    key: "file-blame",
+                    icon: <HistoryOutlined />,
+                    label: "查看整文件追溯（逐行改动人 / 时间 / 提交）",
+                    disabled: !canOpenFileBlame,
+                  },
+                ],
+                onClick: ({ key }) => {
+                  if (key === "toggle-inline") {
+                    setGitBlameInlineEnabled(!blameInlineEnabled);
+                    return;
+                  }
+                  if (key === "toggle-gutter") {
+                    setGitBlameGutterEnabled(!blameGutterEnabled);
+                    return;
+                  }
+                  if (key === "file-blame" && activeTab) openFileBlame(activeTab);
+                },
+              }}
+            >
+              <Button
+                type="text"
+                size="small"
+                icon={<HistoryOutlined />}
+                aria-label="Git 追溯"
+                title="Git 追溯：改动人 / 时间 / 相关迭代"
+                className={
+                  blameInlineEnabled || blameGutterEnabled ? "app-file-editor-blame-toggle--on" : undefined
+                }
+              />
+            </Dropdown>
             <Button
               type="primary"
               size="small"
@@ -541,9 +660,38 @@ export function RepositoryFileEditorPanel({
               onNavigateToFile={onNavigateToFile}
               onOpenWebPage={onOpenWebPage}
               onWebPreviewChange={onWebPreviewChange}
+              onOpenRepositoryFile={onOpenRepositoryFile}
             />
           ))}
       </div>
+      {blameFileTarget ? (
+        <Suspense fallback={null}>
+          <LazyGitBlameFileModal
+            open
+            repositoryPath={blameFileTarget.repoPath}
+            filePath={blameFileTarget.filePath}
+            onClose={() => setBlameFileTarget(null)}
+            onSelectCommit={(sha) => setBlameCommit({ repoPath: blameFileTarget.repoPath, sha })}
+          />
+        </Suspense>
+      ) : null}
+      {blameCommit ? (
+        <Suspense fallback={null}>
+          <LazyGitBlameCommitModal
+            repositoryPath={blameCommit.repoPath}
+            sha={blameCommit.sha}
+            onClose={() => setBlameCommit(null)}
+            onOpenFile={
+              onOpenRepositoryFile
+                ? (path, options) => {
+                    setBlameCommit(null);
+                    onOpenRepositoryFile(path, options);
+                  }
+                : undefined
+            }
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 

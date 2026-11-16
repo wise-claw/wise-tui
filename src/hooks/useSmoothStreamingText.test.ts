@@ -16,4 +16,11 @@ describe("smooth streaming text", () => {
     expect(nextStreamingText("旧内容", "新内容")).toBe("新内容");
     expect(nextStreamingText("已完成", "已完成")).toBe("已完成");
   });
+  test("paces large bursts as typewriter and drains small backlog fast", () => {
+    const big = "x".repeat(3000);
+    const step = nextStreamingText("", big).length;
+    expect(step).toBeGreaterThan(0);
+    expect(step).toBeLessThanOrEqual(Math.ceil(3000 / 72) + 1);
+    expect(nextStreamingText("x".repeat(2990), big)).toBe("x".repeat(2992));
+  });
 });

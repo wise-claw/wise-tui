@@ -37,6 +37,7 @@ function renderAssistantMarkdownPart(
   streaming: boolean,
   partClassName?: string,
   markdownClassName?: string,
+  streamKey?: string,
 ) {
   const classes = partClassName
     ? { partClassName, markdownClassName }
@@ -48,6 +49,7 @@ function renderAssistantMarkdownPart(
         streaming={streaming}
         showPendingHint={false}
         className={classes.markdownClassName}
+        streamKey={streamKey}
       />
     </div>
   );
@@ -55,6 +57,7 @@ function renderAssistantMarkdownPart(
 
 function ClaudeChatMessageRowInner({
   msg,
+  sessionId,
   streamingThisBubble,
   mergedWithPrevious,
   toolUser,
@@ -105,6 +108,7 @@ function ClaudeChatMessageRowInner({
             streaming={streamingThisBubble}
             inlinePendingHint={false}
             showThinking={showThinking}
+            streamId={`${sessionId ?? "local"}:${msg.id}`}
           />
           {orphanMarkdown ? renderAssistantMarkdownPart(orphanMarkdown, false) : null}
         </>
@@ -114,7 +118,13 @@ function ClaudeChatMessageRowInner({
     if (isBlankDisplayText(text)) return null;
     if (msg.role === "assistant" && isAssistantDisplayNoiseText(text)) return null;
     const { partClassName, markdownClassName } = chatAssistantTextPartClassNames(text);
-    return renderAssistantMarkdownPart(text, streamingThisBubble, partClassName, markdownClassName);
+    return renderAssistantMarkdownPart(
+      text,
+      streamingThisBubble,
+      partClassName,
+      markdownClassName,
+      `${sessionId ?? "local"}:${msg.id}:c`,
+    );
   }
 
   function renderNonSystemContent() {

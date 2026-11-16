@@ -4331,6 +4331,11 @@ button.git-files-explorer-title.git-files-explorer-title--toggle:hover .git-file
   text-overflow: ellipsis;
 }
 
+.git-graph-blame__time {
+  white-space: nowrap;
+  color: var(--ant-color-text-tertiary);
+}
+
 .git-graph-blame__summary {
   max-width: 200px;
   overflow: hidden;

@@ -5,18 +5,46 @@ export function nextStreamingText(current: string, target: string): string {
   if (!target.startsWith(current)) return target;
   const remaining = target.length - current.length;
   if (remaining <= 0) return target;
-  // Catch up quickly after large bursts, while keeping short bursts visible over a few frames.
-  let end = Math.min(target.length, current.length + Math.max(2, Math.ceil(remaining / 5)));
+  // 大 burst（整条投递的引擎 / 首挂全文）按打字机节奏揭示；小股 delta 积压快速追平，避免附加延迟。
+  const pace = remaining > 480 ? 72 : remaining > 96 ? 24 : 5;
+  let end = Math.min(target.length, current.length + Math.max(2, Math.ceil(remaining / pace)));
   const previous = target.charCodeAt(end - 1);
   const next = target.charCodeAt(end);
   if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end++;
   return target.slice(0, end);
 }
 
+const REVEAL_CACHE_LIMIT = 128;
+const REVEAL_HEAD_CHARS = 32;
+/** 已揭示进度（按流 key）：虚拟列表滚出/切标签 remount 时续播，不重播已读正文。 */
+const revealProgressByKey = new Map<string, { len: number; head: string }>();
+
+function rememberReveal(key: string | undefined, shown: string): void {
+  if (!key) return;
+  revealProgressByKey.delete(key);
+  revealProgressByKey.set(key, { len: shown.length, head: shown.slice(0, REVEAL_HEAD_CHARS) });
+  if (revealProgressByKey.size > REVEAL_CACHE_LIMIT) {
+    const oldest = revealProgressByKey.keys().next().value;
+    if (oldest !== undefined) revealProgressByKey.delete(oldest);
+  }
+}
+
+function prefersReducedMotion(): boolean {
+  return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+}
+
+function initialShownText(text: string, streaming: boolean, key: string | undefined): string {
+  if (!streaming || prefersReducedMotion()) return text;
+  const cached = key ? revealProgressByKey.get(key) : undefined;
+  if (!cached) return "";
+  if (!text.startsWith(cached.head)) return text;
+  return text.slice(0, Math.min(cached.len, text.length));
+}
+
 /** Smooth only updates to the active stream; history and completed output remain immediate. */
-export function useSmoothStreamingText(text: string, streaming: boolean): string {
-  const [shown, setShown] = useState(text);
-  const shownRef = useRef(text);
+export function useSmoothStreamingText(text: string, streaming: boolean, streamKey?: string): string {
+  const [shown, setShown] = useState(() => initialShownText(text, streaming, streamKey));
+  const shownRef = useRef(shown);
   const targetRef = useRef(text);
   const rafRef = useRef<number | null>(null);
   const lastFrameRef = useRef(0);
@@ -36,6 +64,7 @@ export function useSmoothStreamingText(text: string, streaming: boolean): string
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
       shownRef.current = text;
+      rememberReveal(streamKey, text);
       setShown(text);
       return;
     }
@@ -48,11 +77,12 @@ export function useSmoothStreamingText(text: string, streaming: boolean): string
         shownRef.current = nextStreamingText(shownRef.current, targetRef.current);
         lastFrameRef.current = now;
       }
+      rememberReveal(streamKey, shownRef.current);
       setShown(shownRef.current);
       if (shownRef.current !== targetRef.current) rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
-  }, [text, streaming]);
+  }, [text, streaming, streamKey]);
 
   useEffect(() => () => {
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);

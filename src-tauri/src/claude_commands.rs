@@ -1392,6 +1392,8 @@ fn create_streaming_claude_command(
     cmd.arg("--input-format").arg("stream-json");
     cmd.arg("--output-format").arg("stream-json");
     cmd.arg("--verbose");
+    // 无此旗标时 stream-json 每轮只发整条 assistant 消息，UI 整段一次性弹出；前端 delta/reconcile 链路已就绪。
+    cmd.arg("--include-partial-messages");
     cmd.arg("--permission-mode").arg(
         permission_mode.unwrap_or(crate::claude_config_dir::CLAUDE_DEFAULT_PERMISSION_MODE),
     );

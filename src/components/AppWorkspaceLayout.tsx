@@ -660,6 +660,7 @@ const ConnectedRepositoryFileEditorPanel = memo(function ConnectedRepositoryFile
           onRevealInExplorer={revealInExplorer ?? undefined}
           onOpenWebPage={onOpenWebPage}
           onWebPreviewChange={onWebPreviewChange}
+          onOpenRepositoryFile={openFile}
         />
       </Suspense>
     </ErrorBoundary>

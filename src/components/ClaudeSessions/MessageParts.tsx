@@ -103,10 +103,12 @@ const TextPartDisplay = memo(function TextPartDisplay({
   part,
   streaming,
   showPendingHint,
+  streamKey,
 }: {
   part: TextPart;
   streaming: boolean;
   showPendingHint: boolean;
+  streamKey?: string;
 }) {
   const text = part.text;
   // 流式期 text 每 token 变化，但 class 仅在结构边界（summary / 长文 / 新段落）变化。
@@ -131,18 +133,20 @@ const TextPartDisplay = memo(function TextPartDisplay({
         streaming={streaming}
         showPendingHint={showPendingHint}
         className={markdownClassName}
+        streamKey={streamKey}
       />
     </div>
   );
 }, textPartDisplayEqual);
 
 function textPartDisplayEqual(
-  prev: Readonly<{ part: TextPart; streaming: boolean; showPendingHint: boolean }>,
-  next: Readonly<{ part: TextPart; streaming: boolean; showPendingHint: boolean }>,
+  prev: Readonly<{ part: TextPart; streaming: boolean; showPendingHint: boolean; streamKey?: string }>,
+  next: Readonly<{ part: TextPart; streaming: boolean; showPendingHint: boolean; streamKey?: string }>,
 ): boolean {
   return (
     prev.streaming === next.streaming &&
     prev.showPendingHint === next.showPendingHint &&
+    prev.streamKey === next.streamKey &&
     (prev.part === next.part || prev.part.text === next.part.text)
   );
 }
@@ -153,10 +157,12 @@ const ReasoningPartDisplay = memo(function ReasoningPartDisplay({
   part,
   streaming,
   showPendingHint,
+  streamKey,
 }: {
   part: ReasoningPart;
   streaming: boolean;
   showPendingHint: boolean;
+  streamKey?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -223,6 +229,7 @@ const ReasoningPartDisplay = memo(function ReasoningPartDisplay({
                 streaming={streaming}
                 showPendingHint={false}
                 className="app-message-part--reasoning-content"
+                streamKey={streamKey}
               />
               {collapsed && overflows ? (
                 <button
@@ -267,12 +274,13 @@ const ReasoningPartDisplay = memo(function ReasoningPartDisplay({
 }, reasoningPartDisplayEqual);
 
 function reasoningPartDisplayEqual(
-  prev: Readonly<{ part: ReasoningPart; streaming: boolean; showPendingHint: boolean }>,
-  next: Readonly<{ part: ReasoningPart; streaming: boolean; showPendingHint: boolean }>,
+  prev: Readonly<{ part: ReasoningPart; streaming: boolean; showPendingHint: boolean; streamKey?: string }>,
+  next: Readonly<{ part: ReasoningPart; streaming: boolean; showPendingHint: boolean; streamKey?: string }>,
 ): boolean {
   return (
     prev.streaming === next.streaming &&
     prev.showPendingHint === next.showPendingHint &&
+    prev.streamKey === next.streamKey &&
     (prev.part === next.part || prev.part.text === next.part.text)
   );
 }
@@ -1564,17 +1572,20 @@ function messagePartsDisplayEqual(
     streaming: boolean;
     inlinePendingHint?: boolean;
     showThinking?: boolean;
+    streamId?: string;
   }>,
   next: Readonly<{
     parts: MessagePart[];
     streaming: boolean;
     inlinePendingHint?: boolean;
     showThinking?: boolean;
+    streamId?: string;
   }>,
 ): boolean {
   if (prev.streaming !== next.streaming) return false;
   if (prev.inlinePendingHint !== next.inlinePendingHint) return false;
   if (prev.showThinking !== next.showThinking) return false;
+  if (prev.streamId !== next.streamId) return false;
   if (prev.parts === next.parts) return true;
   if (prev.parts.length !== next.parts.length) return false;
   for (let i = 0; i < prev.parts.length; i += 1) {
@@ -1590,11 +1601,14 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
   inlinePendingHint = true,
   /** 为 false 时整条隐藏「思考」卡片（默认配置「思考消息」关闭）。 */
   showThinking = true,
+  /** 会话:消息 稳定前缀；与 part 索引组合成流式揭示的恢复 key。 */
+  streamId,
 }: {
   parts: MessagePart[];
   streaming: boolean;
   inlinePendingHint?: boolean;
   showThinking?: boolean;
+  streamId?: string;
 }) {
   // reasoning 即使正文为空也要渲染（流式启动期的「思考中」卡片）；空正文由
   // ReasoningPartDisplay 走 head 分支（图标 + 思考中/思考:），其余 part 仍按可渲染性过滤。
@@ -1667,6 +1681,7 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
               part={mergedPart}
               streaming={streaming}
               showPendingHint={hintHere}
+              streamKey={streamId ? `${streamId}:t${group.firstOriginalIndex}` : undefined}
             />
           );
         }
@@ -1677,7 +1692,15 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
           streaming && inlinePendingHint && originalIndex === lastOriginalIdx;
         switch (part.type) {
           case "text":
-            return <TextPartDisplay key={key} part={part} streaming={streaming} showPendingHint={hintHere} />;
+            return (
+              <TextPartDisplay
+                key={key}
+                part={part}
+                streaming={streaming}
+                showPendingHint={hintHere}
+                streamKey={streamId ? `${streamId}:t${originalIndex}` : undefined}
+              />
+            );
           case "reasoning":
             return (
               <ReasoningPartDisplay
@@ -1687,6 +1710,7 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
                 showPendingHint={
                   hintHere || Boolean(streaming && inlinePendingHint && lastVisibleIsReasoning)
                 }
+                streamKey={streamId ? `${streamId}:r${originalIndex}` : undefined}
               />
             );
           case "tool_use":

@@ -55,14 +55,16 @@ interface Props {
   streaming?: boolean;
   showPendingHint?: boolean;
   className?: string;
+  /** 稳定流标识（会话:消息:part）：remount 时续播揭示进度，不重播已读正文。 */
+  streamKey?: string;
 }
 
-export function Markdown({ text, streaming, showPendingHint, className }: Props) {
+export function Markdown({ text, streaming, showPendingHint, className, streamKey }: Props) {
   const safeText = coerceMarkdownSourceText(text);
   const isStreaming = Boolean(streaming);
   const showHint = showPendingHint ?? isStreaming;
   const containerRef = useRef<HTMLDivElement>(null);
-  const smoothText = useSmoothStreamingText(safeText, isStreaming);
+  const smoothText = useSmoothStreamingText(safeText, isStreaming, streamKey);
   const { source: displaySource, plain: streamingPlain } = useMarkdownDisplaySource(smoothText, isStreaming);
 
   useLayoutEffect(() => {

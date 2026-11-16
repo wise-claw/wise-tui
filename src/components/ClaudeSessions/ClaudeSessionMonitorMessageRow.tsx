@@ -63,6 +63,7 @@ function ClaudeSessionMonitorMessageRowInner({
           streaming={streamingThisBubble}
           inlinePendingHint={false}
           showThinking={showThinking}
+          streamId={`${sessionId ?? "local"}:${msg.id}`}
         />
       );
     }
@@ -71,7 +72,12 @@ function ClaudeSessionMonitorMessageRowInner({
     if (msg.role === "assistant" && isAssistantDisplayNoiseText(text)) return null;
     return (
       <div className="app-message-part app-message-part--text">
-        <Markdown text={text} streaming={streamingThisBubble} showPendingHint={false} />
+        <Markdown
+          text={text}
+          streaming={streamingThisBubble}
+          showPendingHint={false}
+          streamKey={`${sessionId ?? "local"}:${msg.id}:c`}
+        />
       </div>
     );
   }

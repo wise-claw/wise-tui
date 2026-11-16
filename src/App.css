@@ -1543,6 +1543,83 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   opacity: 1;
 }
 
+/* ── 行内 Git 追溯（GitLens 风格行尾注解浮层） ── */
+.app-file-editor-monaco .wise-git-blame-chip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  padding: 0 4px;
+  box-sizing: border-box;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-style: italic;
+  color: var(--mission-dim);
+  border-radius: 4px;
+  opacity: 0.62;
+  pointer-events: auto;
+  cursor: default;
+  user-select: none;
+}
+
+.app-file-editor-monaco .wise-git-blame-chip--clickable {
+  cursor: pointer;
+}
+
+.app-file-editor-monaco .wise-git-blame-chip--clickable:hover {
+  opacity: 1;
+  text-decoration: underline;
+  background: var(--mission-surface-muted);
+}
+
+/* ── gutter 整列追溯（GitLens file blame annotation） ── */
+.app-file-editor-monaco .wise-git-blame-gutter {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.app-file-editor-monaco .wise-git-blame-gutter-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  padding: 0 6px 0 12px;
+  box-sizing: border-box;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-style: italic;
+  color: var(--mission-dim);
+  opacity: 0.72;
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+}
+
+.app-file-editor-monaco .wise-git-blame-gutter-row:hover {
+  opacity: 1;
+  text-decoration: underline;
+  background: var(--mission-surface-muted);
+}
+
+.app-file-editor-monaco .wise-git-blame-gutter-row--active {
+  opacity: 0.95;
+  color: var(--mission-muted);
+}
+
+.app-file-editor-blame-toggle--on {
+  color: var(--ant-color-primary) !important;
+}
+
+.wise-git-blame-commit-modal .git-graph-detail {
+  max-height: 72vh;
+  overflow: auto;
+}
+
 /* ── 网页预览 tab：原生子 webview + 浏览器式工具栏 ── */
 
 .app-file-editor-tab-label--web {
