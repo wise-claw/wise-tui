@@ -15,14 +15,17 @@
 .app-canvas__warnings li { overflow-wrap: anywhere; }
 
 .app-canvas__document { box-sizing: border-box; min-height: 100%; margin: 0 auto; padding: 8px; }
-.app-canvas__paper { box-sizing: border-box; width: 100%; min-height: 100%; margin: 0 auto; padding: 16px 20px; background: var(--ant-color-bg-container, white); color: var(--ant-color-text, #222); border-radius: 8px; box-shadow: 0 2px 12px #0001; overflow-wrap: anywhere; }
+.app-canvas__paper { box-sizing: border-box; width: 100%; min-height: 100%; margin: 0 auto; padding: 20px 24px 28px; background: var(--ant-color-bg-container, white); color: var(--ant-color-text, #222); border-radius: 8px; box-shadow: 0 2px 12px #0001; overflow-wrap: anywhere; }
 /* 宽表由 .app-markdown-table-wrap 横向滚动；不可把 table 设成 display:block，
    否则表格布局塌陷、16 列这种宽表会把单元格文字压成竖排。 */
 .app-canvas__paper table { border-collapse: collapse; }
 .app-canvas__source { flex: 1; min-height: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; }
 @media (max-width: 600px) { .app-canvas__document { padding: 4px; } .app-canvas__paper { padding: 12px; } }
 
-.app-canvas__paper { font-size: 14px; font-weight: 500; line-height: 1.75; }
+/* 文档画布是长文阅读面：与聊天气泡正文（15px）齐平，靠 1.8 行距拉开阅读节奏。
+   用 .app-canvas__paper.app-markdown 提高一层权重，避免被全局 .app-markdown 的 13px 顶掉；
+   工具栏的 100%/125% 缩放仍可在此之上临时放大整页。 */
+.app-canvas__paper.app-markdown { font-size: 15px; font-weight: 500; line-height: 1.8; }
 .app-canvas__paper > :first-child { margin-top: 0; }
 .app-canvas__paper > :last-child { margin-bottom: 0; }
 .app-canvas__paper.app-markdown code { font-weight: 400; }
@@ -35,7 +38,7 @@
   color: var(--ant-color-text-heading, var(--ant-color-text));
 }
 .app-canvas__paper.app-markdown h1 { font-size: 1.48em; }
-.app-canvas__paper.app-markdown h2 { font-size: 1.18em; }
+.app-canvas__paper.app-markdown h2 { font-size: 1.28em; }
 .app-canvas__paper.app-markdown h3 { font-size: 1.1em; }
 .app-canvas__paper.app-markdown h4,
 .app-canvas__paper.app-markdown h5,

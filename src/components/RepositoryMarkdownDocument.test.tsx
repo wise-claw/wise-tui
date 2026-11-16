@@ -84,3 +84,29 @@ test("普通 Markdown 仍逐字渲染，不引入容器或按钮包装", () => {
   expect(html).not.toContain("app-md-container");
   expect(html).not.toContain("app-md-cta");
 });
+
+test("有仓库根时相对 SVG 走本地读取占位，无仓库根的虚拟文档保持原行为", () => {
+  const source = "![图 1-1 Agent 与 Environment 的闭环交互](images/fig1-1.svg)\n";
+  const withRoot = renderToStaticMarkup(
+    <RepositoryMarkdownDocument source={source} path="docs/chapter1.md" rootPath="/repo/book" />,
+  );
+  expect(withRoot).toContain("正在加载图片");
+  expect(withRoot).not.toContain('src="images/fig1-1.svg"');
+
+  const withoutRoot = renderToStaticMarkup(
+    <RepositoryMarkdownDocument source={source} path="docs/chapter1.md" />,
+  );
+  expect(withoutRoot).toContain('src="images/fig1-1.svg"');
+});
+
+test("内联位图 data URL 放行，但非图片 data URL 仍被 URL 过滤拒绝", () => {
+  const inline = renderToStaticMarkup(
+    <RepositoryMarkdownDocument source={"![内嵌](data:image/png;base64,iVBORw0KGgo=)\n"} path="a.md" />,
+  );
+  expect(inline).toContain('src="data:image/png;base64,iVBORw0KGgo="');
+
+  const unsafe = renderToStaticMarkup(
+    <RepositoryMarkdownDocument source={"[链接](data:text/html;base64,PHNjcmlwdD4=)\n"} path="a.md" />,
+  );
+  expect(unsafe).not.toContain('href="data:text/html');
+});

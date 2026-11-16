@@ -703,7 +703,7 @@ function RepositoryFileEditorTabSurface({
         ) : null}
         {canvasPreview ? (
           isActive ? (isCanvasDocumentPath(tab.relativePath)
-            ? <DocumentCanvasPreview toolbarStart={canvasModeToggle} content={tab.content} path={tab.relativePath} onNavigateToFile={onNavigateToFile} />
+            ? <DocumentCanvasPreview toolbarStart={canvasModeToggle} content={tab.content} path={tab.relativePath} root={tab.rootPath || repositoryPath || undefined} onNavigateToFile={onNavigateToFile} />
             : <RepositoryCanvasPreview toolbarStart={canvasModeToggle} content={tab.content} path={tab.relativePath} root={tab.rootPath || repositoryPath || undefined} />) : null
         ) : mdPreview && isActive ? (
           <div
@@ -718,6 +718,7 @@ function RepositoryFileEditorTabSurface({
             <RepositoryMarkdownDocument
               source={tab.content}
               path={tab.relativePath}
+              rootPath={tab.rootPath || repositoryPath || undefined}
               onNavigateToFile={onNavigateToFile}
             />
           </div>

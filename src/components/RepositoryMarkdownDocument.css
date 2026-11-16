@@ -107,3 +107,28 @@
   max-width: none;
   padding-inline: 12px;
 }
+
+/*
+ * 本地图片从磁盘读取期间先占位，避免 <img> 以相对路径抢先加载失败；
+ * 读失败时把仓库相对路径显示出来，便于定位缺失的配图。
+ */
+.app-markdown--file-doc .app-markdown-image-loading,
+.app-markdown--file-doc .app-markdown-image-unavailable--path {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 1.5em;
+  padding: 3px 10px;
+  border: 1px dashed var(--ant-color-border-secondary);
+  border-radius: 6px;
+  background: var(--ant-color-fill-quaternary);
+  color: var(--ant-color-text-tertiary);
+  font-size: 0.8em;
+  line-height: 1.5;
+  vertical-align: middle;
+}
+.app-markdown--file-doc .app-markdown-image-unavailable--path {
+  overflow-wrap: anywhere;
+  color: var(--ant-color-text-secondary);
+}

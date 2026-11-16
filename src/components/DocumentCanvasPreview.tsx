@@ -5,12 +5,15 @@ import { RepositoryMarkdownDocument } from "./RepositoryMarkdownDocument";
 export function DocumentCanvasPreview({
   content,
   path,
+  root,
   onNavigateToFile,
   toolbarStart,
 }: {
   toolbarStart?: ReactNode;
   content: string;
   path: string;
+  /** 仓库绝对路径；提供后文档里的相对图片从磁盘读取内联展示。 */
+  root?: string;
   /** 提供后，文档内相对链接按仓库路径解析并交给文件编辑器打开。 */
   onNavigateToFile?: (relativePath: string) => void;
 }) {
@@ -19,6 +22,7 @@ export function DocumentCanvasPreview({
       <RepositoryMarkdownDocument
         source={content}
         path={path}
+        rootPath={root}
         onNavigateToFile={onNavigateToFile}
         className="app-markdown app-markdown--file-doc app-canvas__paper"
       />

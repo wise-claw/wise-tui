@@ -1,8 +1,10 @@
 import { memo, useMemo } from "react";
-import type { Components } from "react-markdown";
-import { MarkdownBody } from "./ClaudeSessions/MarkdownElements";
+import type { Components, UrlTransform } from "react-markdown";
+import { MarkdownBody, defaultMarkdownUrlTransform } from "./ClaudeSessions/MarkdownElements";
 import { createRepositoryMarkdownLinkComponent } from "./RepositoryMarkdownLink";
+import { createRepositoryMarkdownImageComponent } from "./RepositoryMarkdownImage";
 import { MARKDOWN_HTML_REHYPE_PLUGINS } from "../utils/rehypeMarkdownHtml";
+import { isInlineImageDataUrl } from "../utils/repositoryMarkdownImages";
 import {
   adaptRepositoryMarkdownSource,
   type AdaptedMarkdownNode,
@@ -34,6 +36,10 @@ const MarkdownTable: NonNullable<Components["table"]> = ({ children, node, ...pr
   );
 };
 
+/** 放行文档里内联的位图 data URL（严格限定 image/* + base64），其余沿用默认协议过滤。 */
+const repositoryMarkdownUrlTransform: UrlTransform = (url, key, node) =>
+  isInlineImageDataUrl(url) ? url : defaultMarkdownUrlTransform(url, key, node);
+
 function AdaptedNodes({
   nodes,
   components,
@@ -50,6 +56,7 @@ function AdaptedNodes({
             source={node.source}
             rehypePlugins={MARKDOWN_HTML_REHYPE_PLUGINS}
             components={components}
+            urlTransform={repositoryMarkdownUrlTransform}
           />
         ) : (
           <section key={index} className={node.className}>
@@ -68,23 +75,33 @@ function AdaptedNodes({
 export const RepositoryMarkdownDocument = memo(function RepositoryMarkdownDocument({
   source,
   path,
+  rootPath,
   onNavigateToFile,
   className = "app-markdown app-markdown--file-doc",
 }: {
   source: string;
+  /** 当前 md 的仓库相对路径，用于解析文档里的相对图片与链接。 */
   path: string;
+  /** 仓库绝对路径；提供后才启用本地图片读取（会话画布的虚拟文档没有磁盘对应物）。 */
+  rootPath?: string;
   onNavigateToFile?: (relativePath: string) => void;
   className?: string;
 }) {
   const adapted = useMemo(() => adaptRepositoryMarkdownSource(source), [source]);
+  // 独立的 img 组件引用不随 onNavigateToFile 变化，避免图片被反复卸载重读。
+  const imageComponent = useMemo(
+    () => (rootPath ? createRepositoryMarkdownImageComponent(rootPath, path) : undefined),
+    [rootPath, path],
+  );
   const components = useMemo<Components>(
     () => ({
       table: MarkdownTable,
+      ...(imageComponent ? { img: imageComponent } : {}),
       ...(onNavigateToFile
         ? { a: createRepositoryMarkdownLinkComponent(path, onNavigateToFile) }
         : {}),
     }),
-    [path, onNavigateToFile],
+    [imageComponent, path, onNavigateToFile],
   );
 
   return (

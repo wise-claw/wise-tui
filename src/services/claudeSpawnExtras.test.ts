@@ -68,7 +68,10 @@ describe("claudeSpawnExtras", () => {
       projects: [], repositories: [], preferredProjectId: null,
     });
     expect(loadFeedbackSettings).toHaveBeenCalledTimes(1);
-    expect(getAppSetting).toHaveBeenCalledTimes(2);
+    // 语言与 ultracode 是相互独立的设置，应在反馈设置返回前就并发发起；
+    // 自定义语言条目走 hydrate 缓存，是否命中缓存不影响这里的并发断言。
+    expect(getAppSetting).toHaveBeenCalledWith(SESSION_DISPLAY_LANGUAGE_KEY);
+    expect(getAppSetting).toHaveBeenCalledWith("wise.claudeDefaultSettings.v1");
     release();
     await pending;
     expect(loadFeedbackSettings).toHaveBeenCalledTimes(1);

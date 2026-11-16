@@ -4125,7 +4125,21 @@
 /* ── Messages ── */
 
 .app-claude-messages {
+  /* 会话正文的排版基准。此前字号、行高、字重分散在用户消息 / Markdown / 工具行
+     七八处硬编码（22px、1.62、1.75、500…），同一条回复的不同块读起来疏密不一。
+     统一在这里定义，下游只引用变量。 */
   --app-chat-font-size: 15px;
+  --app-chat-line-height: 1.72;
+  /* 常规档：用户提问、工具执行记录等辅助文本。 */
+  --app-chat-body-weight: 400;
+  /* 回答档：助手正文略重于常规（PingFang 的 Medium）。长文整段读下来更「实」，
+     与提问形成「答比问重」的层级——这是 Codex 桌面端的做法：内容本身有分量，
+     强调再靠 Semibold 拉开。400 → 500 是一档，再往上（600）整段会发黑。 */
+  --app-chat-answer-weight: 500;
+  /* 显式强调（`**加粗**`、列表引导词、小标题、标签 chip）：
+     中文只剩 Semibold 这一档在 500 之上，所以强调不再靠「继续加粗」，
+     重量差之外再叠一层结构与颜色（标题带分隔线的段距、标签 chip 的色调）。 */
+  --app-chat-emphasis-weight: 600;
   font-size: var(--app-chat-font-size);
   flex: 1 1 0;
   min-width: 0;
@@ -4394,10 +4408,12 @@
 }
 
 .app-claude-message--user-sticky {
-  padding: 8px 12px;
+  /* 上 9 / 下 8：正文行高偏松，顶部略多 1px 让首行视觉居中；
+     底部少 1px 是因为「展开全文」自带 4px 上间距，避免下方显空。 */
+  padding: 9px 12px 8px;
   border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 70%, transparent);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--ant-color-primary-bg) 35%, var(--ant-color-bg-container));
+  background: color-mix(in srgb, var(--ant-color-primary-bg) 30%, var(--ant-color-bg-container));
   box-shadow: none;
   transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
 }
@@ -4827,11 +4843,13 @@
   margin-top: 3px;
 }
 
+/* 正文与工具链互相衔接时留一档空气：4px 会让工具行紧贴在上一段的末行上，
+   缩进和画面感都被吃掉。 */
 .app-claude-messages .app-message-part--text + .app-message-parts__tool-group,
 .app-claude-messages .app-message-parts__tool-group + .app-message-part--text,
 .app-claude-messages .app-message-part--reasoning + .app-message-parts__tool-group,
 .app-claude-messages .app-message-parts__tool-group + .app-message-part--reasoning {
-  margin-top: 4px;
+  margin-top: 8px;
 }
 
 .app-claude-messages .app-message-part--completion-summary {
@@ -4853,15 +4871,16 @@
 }
 
 /* 助手回答与会话列表共用字号，统一流式与完整消息的阅读尺度。
-   正文用常规字重（400）：500 在系统字体下已明显偏粗，整段读起来「又粗又黑」，
-   层级交给标题 / 标签 / 字号承担。 */
+   正文用回答档字重（500）：提问是「一句话」，回答是「要读一段」的正文，
+   略重一点更立得住（参考 Codex 桌面端）。再粗（600）整段会发黑，
+   层级交给「加粗 / 标题 / 颜色」承担。 */
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown {
   font-size: var(--app-chat-font-size);
-  line-height: 1.75;
+  line-height: var(--app-chat-line-height, 1.72);
   letter-spacing: 0.008em;
-  font-weight: 400;
+  font-weight: var(--app-chat-answer-weight, 500);
 }
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose p,
@@ -4876,12 +4895,13 @@
   margin-bottom: 0;
 }
 
-/* 会话标题与正文同字号，用字重和段距表达层级。 */
+/* 正文升到 Medium 后，标题若仍与正文同字号，就只剩「同样粗、字更大一块」的错觉，
+   层级要靠字号重新拉开：h1 +1.5px、h2 +0.5px，h3 与正文同号只靠字重。 */
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose h1,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown h1,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown h1 {
-  font-size: var(--app-chat-font-size);
-  font-weight: 600;
+  font-size: 16.5px;
+  font-weight: var(--app-chat-emphasis-weight, 600);
   margin: 1.15em 0 0.5em;
   padding-bottom: 0.35em;
   border-bottom: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 68%, transparent);
@@ -4891,8 +4911,8 @@
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose h2,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown h2,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown h2 {
-  font-size: var(--app-chat-font-size);
-  font-weight: 600;
+  font-size: 15.5px;
+  font-weight: var(--app-chat-emphasis-weight, 600);
   margin: 1.05em 0 0.45em;
   padding-bottom: 0.35em;
   border-bottom: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 68%, transparent);
@@ -4903,7 +4923,7 @@
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown h3,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown h3 {
   font-size: var(--app-chat-font-size);
-  font-weight: 600;
+  font-weight: var(--app-chat-emphasis-weight, 600);
   margin: 0.95em 0 0.4em;
   line-height: 1.4;
 }
@@ -4962,7 +4982,7 @@
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown li > strong:first-child,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown li > strong:first-child {
   color: var(--ant-color-text);
-  font-weight: 600;
+  font-weight: var(--app-chat-emphasis-weight, 600);
 }
 
 /* 消息中的行内代码按正文显示，长路径保留换行能力。 */
@@ -5001,21 +5021,22 @@
 
 .app-claude-messages .app-message-part--text {
   font-size: 14px;
-  line-height: 1.62;
-  font-weight: 400;
+  line-height: var(--app-chat-line-height, 1.72);
+  font-weight: var(--app-chat-body-weight, 400);
   color: var(--ant-color-text);
 }
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--text {
   font-size: 15px;
-  line-height: 1.75;
+  line-height: var(--app-chat-line-height, 1.72);
 }
 
-/* Codex 式正文只保留常规 / 中粗两档：正文稳定用 500，标题和显式强调用 600。
-   避免 Markdown 标签默认 bold（700）在中文段落里显得突兀。 */
+/* 强调只有一档可加：系统中文只有 Regular / Medium / Semibold 三个真实字重，
+   正文已用 Medium（500），加粗只能到 Semibold（600）。避免 Markdown 默认 bold（700）
+   ——700 在 PingFang 上会回落成 600，只是多一次无谓的字重匹配。 */
 .app-claude-messages .app-message-part--text .app-markdown strong,
 .app-claude-messages .app-message-part--text .app-markdown b {
-  font-weight: 600;
+  font-weight: var(--app-chat-emphasis-weight, 600);
 }
 
 /* 「**标签：**」式加粗 → 带色 chip（渲染见 MarkdownElements 的 MarkdownStrong）。
@@ -5086,7 +5107,7 @@
   color: var(--ant-color-text);
 }
 
-/* 主会话：首行行盒高度对齐 22px 头像，保证「第一行 ↔ 头部」上下对齐。
+/* 主会话：首行行盒跟随正文行高（旧值 22px 对 15px 正文只有 1.47，中英混排显得挤）。
    勿用 width/max-width:100%：WKWebView（含 M 系列）在 flex/grid 不定宽下
    可能把百分比算成循环依赖，首段正文塌成中文 min-content（一字一行）。 */
 .app-claude-messages .app-message-part--text {
@@ -5099,16 +5120,17 @@
   border-radius: 0;
   background: transparent;
   box-sizing: border-box;
-  line-height: 22px;
+  line-height: var(--app-chat-line-height, 1.72);
 }
 
 .app-claude-messages .app-message-part--text .app-markdown > :first-child {
   margin-top: 0;
 }
 
+/* 首段不再单独压回 22px：那会让「工具行 → 首段」比其余段落更紧，
+   同一条回复里出现两种行距。 */
 .app-claude-messages .app-message-part--text .app-markdown p:first-child {
   margin-top: 0;
-  line-height: 22px;
 }
 
 /* 用户 / 助手正文共用裸排版：无气泡底色与描边，靠头像区分发送者。
@@ -5129,13 +5151,20 @@
   margin-top: 4px;
 }
 
+/* 元信息行自身已有上间距，行内按钮不再叠加一倍，避免「显示原始输入」被推得过远。 */
+.app-claude-user-message-meta-row .app-claude-user-message-collapsible__toggle {
+  margin-top: 0;
+}
+
 .app-claude-user-message-plain {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
-  line-height: 22px;
-  font-weight: 400;
+  /* 与助手正文同一条行高基准：此前写死 22px（1.47），用户消息比回复更挤。 */
+  line-height: var(--app-chat-line-height, 1.72);
+  font-weight: var(--app-chat-body-weight, 400);
+  letter-spacing: 0.01em;
   color: var(--ant-color-text);
   min-width: 0;
   max-width: 100%;
@@ -5266,8 +5295,8 @@
 }
 
 .app-claude-user-message-collapsible__body {
-  /* 与消息正文的 14px / 1.62 行高保持一致。 */
-  max-height: 22.68px;
+  /* 折叠高度 = 恰好一行正文：随字号 / 行高变量走，避免改了行高后露出半行。 */
+  max-height: calc(var(--app-chat-font-size, 15px) * var(--app-chat-line-height, 1.72));
   overflow: hidden;
   word-break: break-word;
 }
@@ -5278,16 +5307,19 @@
 }
 
 .app-claude-user-message-collapsible__toggle {
-  margin-top: 2px;
+  margin-top: 4px;
   padding: 0;
   border: none;
   background: transparent;
-  /* 「展开全文 / 显示原始输入」是次要操作：常态用三级色，悬停才升到主色，
-     避免每条用户消息下面都挂一条亮蓝链接抢注意力。 */
-  color: var(--ant-color-text-tertiary);
-  font-size: 11px;
-  line-height: 1.4;
+  /* 「展开全文 / 显示原始输入」是次要操作：常态压到次级色（11px + 三级色对比度不足
+     3.5:1，长会话里几乎看不见），悬停才升到主色。 */
+  color: color-mix(in srgb, var(--ant-color-text-secondary) 78%, var(--ant-color-text-tertiary));
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: 0.01em;
   cursor: pointer;
+  transition: color var(--wise-motion-fast) var(--wise-ease-out);
 }
 
 .app-claude-user-message-collapsible__toggle:hover {
@@ -5723,9 +5755,9 @@
   max-width: 100%;
   width: 100%;
   box-sizing: border-box;
-  min-height: 24px;
+  min-height: 26px;
   margin: 0;
-  padding: 2px 8px;
+  padding: 3px 8px;
   border: none;
   border-radius: 8px;
   background: transparent;
@@ -5750,8 +5782,10 @@
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.45;
+  /* 「执行 12 条命令」里的数字用等宽字形，跨行计数不会左右跳动 */
+  font-variant-numeric: tabular-nums;
 }
 
 .app-message-parts__tool-group-summary__label {
@@ -5760,6 +5794,9 @@
   text-overflow: clip;
   white-space: normal;
   overflow-wrap: anywhere;
+  /* 摘要行是「链标题」，比正文低两档但要比次级灰更立得住 */
+  font-weight: 500;
+  letter-spacing: 0.01em;
 }
 
 /* 执行中 / 思考中：主色高亮带快速扫过并伴随呼吸，强化“正在运行”的既视感 */
@@ -5838,7 +5875,13 @@
 .app-message-parts__tool-group-summary__chevron {
   flex-shrink: 0;
   display: inline-flex;
-  opacity: 0.55;
+  /* 0.55 在浅色底上几乎消失，看不出「可展开」 */
+  opacity: 0.72;
+  transition: opacity var(--wise-motion-fast) var(--wise-ease-out);
+}
+
+.app-message-parts__tool-group-summary:hover .app-message-parts__tool-group-summary__chevron {
+  opacity: 1;
 }
 
 .app-message-parts__tool-group-summary:disabled,
@@ -6098,9 +6141,11 @@
 .app-message-parts__tool-group .app-message-part-title {
   white-space: nowrap;
   flex-shrink: 0;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.2;
+  /* 600 在 11px 上会糊成一团黑，动作词降到 500、字号加半档更好认。 */
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
   padding: 0;
   border-radius: 0;
   background: transparent;
@@ -6126,9 +6171,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: inherit;
-  font-size: 11px;
-  line-height: 1.3;
-  color: var(--ant-color-text-tertiary);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--ant-color-text-secondary) 82%, var(--ant-color-text-tertiary));
   user-select: text;
 }
 
@@ -6142,7 +6187,9 @@
 .app-message-parts__tool-group .app-message-part--tool[data-tool-name="edit"] .app-message-part-subtitle,
 .app-message-parts__tool-group .app-message-part--tool[data-tool-name="write"] .app-message-part-subtitle {
   font-family: "SF Mono", "Fira Code", Consolas, monospace;
-  font-size: 10.5px;
+  /* 10.5px 的等宽在 15px 正文旁偏小，长期扫读命令容易累；与普通副标题同档 */
+  font-size: 11.5px;
+  letter-spacing: 0;
 }
 
 .app-message-parts__tool-group .app-message-part-header__tags {
@@ -6207,9 +6254,9 @@
 }
 
 .app-claude-messages .app-message-parts__tool-group .app-message-part--tool .app-message-part-header {
-  padding: 1px 3px;
+  padding: 2px 4px;
   gap: 4px;
-  min-height: 20px;
+  min-height: 22px;
   background: transparent;
   border: none;
 }
@@ -10978,11 +11025,11 @@ button.app-message-part-header:disabled:hover {
   font-size: var(--app-chat-font-size);
 }
 
-.app-claude-messages .app-claude-user-message-plain { font-size: 14px; }
+/* 用户提问与助手回答用同一字号：一个是「问」、一个是「答」，只该靠字重/底色分层，
+   不该让用户自己写的那句话比回答小一号。 */
 .app-claude-messages :is(
   .app-claude-user-message-attachments,
   .app-claude-user-message-collapsible__toggle,
-  .app-message-parts__tool-group-summary__text,
   .app-message-part-reasoning-show__toggle
 ) { font-size: 12px; }
 
@@ -11002,7 +11049,8 @@ button.app-message-part-header:disabled:hover {
 .app-claude-user-message-collapsible--single-line:not(.app-claude-user-message-collapsible--expanded) .app-claude-user-message-collapsible__body {
   flex: 1;
   min-width: 0;
-  max-height: 22px;
+  /* 一行的高度跟着正文行高走；写死 22px 会切掉半个字头 */
+  max-height: calc(var(--app-chat-font-size, 15px) * var(--app-chat-line-height, 1.72));
 }
 .app-claude-user-message-collapsible--single-line .app-claude-user-message-collapsible__toggle {
   flex-shrink: 0;
@@ -11036,18 +11084,34 @@ button.app-message-part-header:disabled:hover {
 .app-tool-latest-activity {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
   max-width: 100%;
-  padding: 3px 8px 5px;
+  padding: 2px 8px 4px;
   color: var(--ant-color-text-tertiary);
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.5;
 }
 .app-tool-latest-activity__icon { display: inline-flex; flex: 0 0 14px; }
 .app-tool-latest-activity__icon svg { width: 14px; height: 14px; }
 .app-tool-latest-activity__action { flex: none; }
-.app-tool-latest-activity__detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-tool-latest-activity__detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.6;
+  /* 比动作词深一档：同一行里「读了/执行了什么」比「已执行」更值得看 */
+  color: color-mix(in srgb, var(--ant-color-text-secondary) 82%, var(--ant-color-text-tertiary));
+}
+
+/* 只有真正的命令走等宽：读取 / 搜索 / 工具行的 detail 可能是中文说明，
+   等宽字体会让中文变形走样。 */
+.app-tool-latest-activity[data-tool-kind="command"] .app-tool-latest-activity__detail {
+  font-family: var(--ant-font-family-code, "SF Mono", Menlo, Consolas, monospace);
+  letter-spacing: 0;
+}
 .app-tool-latest-activity__pulse {
   flex: 0 0 5px;
   width: 5px;

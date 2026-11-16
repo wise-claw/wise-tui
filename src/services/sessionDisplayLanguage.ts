@@ -3,6 +3,7 @@ import {
   normalizeSessionDisplayLanguage,
   type SessionDisplayLanguage,
 } from "../constants/sessionDisplayLanguage";
+import { ensureCustomReplyLanguagesLoaded } from "./customReplyLanguages";
 import { getAppSetting, setAppSetting } from "./appSettingsStore";
 
 /** `app_settings` 键：会话助手回复语言。 */
@@ -44,9 +45,20 @@ export async function loadSessionDisplayLanguageFromStore(): Promise<SessionDisp
   }
 }
 
-/** 启动 / 首次对话前 hydrate，后续 `getCachedSessionDisplayLanguage` 即为最新值。 */
+/**
+ * 启动 / 首次对话前 hydrate，后续 `getCachedSessionDisplayLanguage` 即为最新值。
+ *
+ * 同时把自定义语言条目拉进内存：提示词构建是同步的，依赖这份缓存才能解析
+ * `custom:<id>`；自定义条目只在保存时变化，因此缓存不会读到陈旧数据。
+ */
 export function ensureSessionDisplayLanguageLoaded(): Promise<SessionDisplayLanguage> {
-  hydrationPromise ??= loadSessionDisplayLanguageFromStore();
+  hydrationPromise ??= (async () => {
+    const [language] = await Promise.all([
+      loadSessionDisplayLanguageFromStore(),
+      ensureCustomReplyLanguagesLoaded().catch(() => []),
+    ]);
+    return language;
+  })();
   return hydrationPromise;
 }
 

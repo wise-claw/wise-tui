@@ -1789,14 +1789,15 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   outline: none;
 }
 
-/* 仓库 .md 文件预览：文档阅读排版（与聊天气泡内 Markdown 解耦） */
+/* 仓库 .md 文件预览：文档阅读排版（与聊天气泡内 Markdown 解耦）。
+   正文 15px / 1.8 行距，与画布里的 md 文档保持一致，与聊天气泡正文齐平。 */
 .app-file-editor-md-preview .app-markdown--file-doc {
   max-width: 68rem;
   margin: 0 auto;
   padding: 28px 36px 56px;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 500;
-  line-height: 1.72;
+  line-height: 1.8;
   color: var(--ant-color-text);
   background: var(--ant-color-bg-container, #fff);
   border-inline: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 70%, transparent);

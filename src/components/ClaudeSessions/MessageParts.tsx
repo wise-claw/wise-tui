@@ -1174,6 +1174,7 @@ export const ToolGroupDisplay = memo(function ToolGroupDisplay({
         <div
           key={latest.part.id}
           className={`app-tool-latest-activity${latest.running ? " app-tool-latest-activity--running" : ""}`}
+          data-tool-kind={latest.kind}
           title={`${latest.action} ${latest.detail}`}
         >
           <span className="app-tool-latest-activity__status">

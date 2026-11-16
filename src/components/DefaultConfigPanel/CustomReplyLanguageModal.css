@@ -1,0 +1,51 @@
+.app-custom-reply-language-modal__hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ant-color-text-secondary);
+}
+
+.app-custom-reply-language-modal__list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 46dvh;
+  overflow-y: auto;
+}
+
+.app-custom-reply-language-modal__empty {
+  margin: 0;
+  padding: 18px 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-custom-reply-language-modal__row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 6px;
+  background: var(--ant-color-fill-quaternary);
+}
+
+.app-custom-reply-language-modal__row-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.app-custom-reply-language-modal__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.app-custom-reply-language-modal__footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

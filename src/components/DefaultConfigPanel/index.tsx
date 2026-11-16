@@ -59,6 +59,8 @@ import type { MarkdownDefaultOpenMode } from "../../services/wiseDefaultConfigSt
 import { useRepoPanelPlacementSetting } from "./useRepoPanelPlacementSetting";
 import { useSessionFeedbackLoopSetting } from "./useSessionFeedbackLoopSetting";
 import { useSessionDisplayLanguageSetting } from "./useSessionDisplayLanguageSetting";
+import { CustomReplyLanguageModal } from "./CustomReplyLanguageModal";
+import { customReplyLanguageValue } from "../../constants/customReplyLanguages";
 import { useOpenInTerminalShortcutSetting } from "./useOpenInTerminalShortcutSetting";
 import { useOpenInEditorShortcutSetting } from "./useOpenInEditorShortcutSetting";
 import {
@@ -103,6 +105,7 @@ export function DefaultConfigPanel() {
   const markdownDefaultOpenMode = useMarkdownDefaultOpenModeSetting();
   const feedbackLoop = useSessionFeedbackLoopSetting();
   const sessionDisplayLanguage = useSessionDisplayLanguageSetting();
+  const [customLanguageOpen, setCustomLanguageOpen] = useState(false);
   const openInTerminalShortcut = useOpenInTerminalShortcutSetting();
   const openInEditorShortcut = useOpenInEditorShortcutSetting();
   const [terminalEmployees, setTerminalEmployees] = useState<EmployeeItem[]>([]);
@@ -413,6 +416,24 @@ export function DefaultConfigPanel() {
     (codexDefaultSettings.sandboxMode != null || codexDefaultSettings.approvalPolicy != null);
   const showCodexRaw = codexRawPref || codexUnmatched;
 
+  const languageOptions = useMemo(() => {
+    const groups: Array<{ label: string; options: Array<{ value: string; label: string }> }> = [
+      {
+        label: "内置",
+        options: SESSION_DISPLAY_LANGUAGES.map((value) => ({
+          value,
+          label: SESSION_DISPLAY_LANGUAGE_LABELS[value],
+        })),
+      },
+    ];
+    const custom = sessionDisplayLanguage.customLanguages.map((item) => ({
+      value: customReplyLanguageValue(item.id),
+      label: item.label,
+    }));
+    if (custom.length > 0) groups.push({ label: "自定义", options: custom });
+    return groups;
+  }, [sessionDisplayLanguage.customLanguages]);
+
   const sections = [
     {
       key: "session",
@@ -462,22 +483,29 @@ export function DefaultConfigPanel() {
           <DefaultConfigRow
             title="回复语言"
             hint="助手输出"
-            detail="会话助手默认使用的回复语言；「默认」跟随各引擎 / 助手的提示词。代码、命令、路径与引用原文不受影响。"
+            detail="会话助手默认使用的回复语言；「默认」跟随各引擎 / 助手的提示词。「自定义」可新增内置列表以外的语言并改写注入措辞。代码、命令、路径与引用原文不受影响。"
             control={
-              <Select
-                size="small"
-                aria-label="会话回复语言"
-                disabled={sessionDisplayLanguage.loading || sessionDisplayLanguage.saving}
-                value={sessionDisplayLanguage.language}
-                style={{ minWidth: 140 }}
-                options={SESSION_DISPLAY_LANGUAGES.map((language) => ({
-                  value: language,
-                  label: SESSION_DISPLAY_LANGUAGE_LABELS[language],
-                }))}
-                onChange={(value) => {
-                  void sessionDisplayLanguage.save(value as SessionDisplayLanguage);
-                }}
-              />
+              <div className="app-default-config-language-control">
+                <Select
+                  size="small"
+                  aria-label="会话回复语言"
+                  disabled={sessionDisplayLanguage.loading || sessionDisplayLanguage.saving}
+                  value={sessionDisplayLanguage.language}
+                  style={{ minWidth: 140 }}
+                  options={languageOptions}
+                  onChange={(value) => {
+                    void sessionDisplayLanguage.save(value as SessionDisplayLanguage);
+                  }}
+                />
+                <Button
+                  size="small"
+                  type="text"
+                  disabled={sessionDisplayLanguage.loading}
+                  onClick={() => setCustomLanguageOpen(true)}
+                >
+                  自定义
+                </Button>
+              </div>
             }
           />
         </>
@@ -1386,14 +1414,26 @@ export function DefaultConfigPanel() {
   ];
 
   return (
-    <DefaultConfigBrowser sections={[
-      ...sections,
-      {
-        key: "updates",
-        title: "版本更新",
-        keywords: "Wise 版本 自动检查更新 发布页面",
-        content: <AppUpdateSection />,
-      },
-    ]} />
+    <>
+      <DefaultConfigBrowser sections={[
+        ...sections,
+        {
+          key: "updates",
+          title: "版本更新",
+          keywords: "Wise 版本 自动检查更新 发布页面",
+          content: <AppUpdateSection />,
+        },
+      ]} />
+      <CustomReplyLanguageModal
+        open={customLanguageOpen}
+        saving={sessionDisplayLanguage.saving}
+        languages={sessionDisplayLanguage.customLanguages}
+        onCancel={() => setCustomLanguageOpen(false)}
+        onSubmit={async (next, select) => {
+          await sessionDisplayLanguage.saveCustomLanguages(next, { select });
+          setCustomLanguageOpen(false);
+        }}
+      />
+    </>
   );
 }

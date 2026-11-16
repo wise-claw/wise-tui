@@ -12,6 +12,7 @@ import {
 import { buildFeedbackGlobalRulesSystemPromptBlock } from "../utils/sessionFeedbackGlobalRules";
 import { buildSessionDisplayLanguageSystemPromptBlock } from "../utils/sessionDisplayLanguagePrompt";
 import { loadSessionDisplayLanguageFromStore } from "./sessionDisplayLanguage";
+import { ensureCustomReplyLanguagesLoaded } from "./customReplyLanguages";
 import { loadSessionFeedbackLoopSettingsFromStore, type SessionFeedbackLoopSettings } from "./wiseDefaultConfigStore";
 import type { SessionDisplayLanguage } from "../constants/sessionDisplayLanguage";
 import { getAppSetting, WISE_CLAUDE_DEFAULT_SETTINGS_KEY } from "./appSettingsStore";
@@ -308,6 +309,8 @@ export async function resolveClaudeSpawnExtrasForSession(params: {
     loadSessionDisplayLanguageFromStore(),
     loadSessionFeedbackLoopSettingsFromStore(),
     loadGlobalUltracodeEnabled(),
+    // 自定义语言条目要先进内存缓存，语言块才解析得出 `custom:<id>`；hydrate 后不再走 IPC。
+    ensureCustomReplyLanguagesLoaded().catch(() => []),
   ]);
   let result = mergeSessionDisplayLanguageIntoSpawnExtras(base, language);
   result = mergeFeedbackLoopHabitsIntoSpawnExtras(result, params.session, feedbackSettings);

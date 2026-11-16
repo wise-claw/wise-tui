@@ -96,6 +96,15 @@
   max-width: 100%;
 }
 
+/* 回复语言：下拉 + 自定义入口并排，窄屏仍能贴边不换行。 */
+.app-default-config-language-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .app-default-config-row__control--stack {
   width: 100%;
   flex-shrink: 1;

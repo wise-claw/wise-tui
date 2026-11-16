@@ -17,6 +17,7 @@ import {
   WISE_SESSION_DISPLAY_LANGUAGE_CHANGED,
   WISE_SESSION_DISPLAY_LANGUAGE_KEY,
 } from "./sessionDisplayLanguage";
+import { resetCustomReplyLanguagesCacheForTests } from "./customReplyLanguages";
 
 function installWindowStub(): { dispatched: Array<{ type: string; detail: unknown }> } {
   const dispatched: Array<{ type: string; detail: unknown }> = [];
@@ -36,6 +37,8 @@ function installWindowStub(): { dispatched: Array<{ type: string; detail: unknow
 describe("sessionDisplayLanguage store", () => {
   beforeEach(() => {
     resetSessionDisplayLanguageCacheForTests();
+    // 自定义语言缓存与语言缓存同进程共享，一并清掉才能断言 IPC 次数。
+    resetCustomReplyLanguagesCacheForTests();
     getAppSetting.mockReset();
     getAppSetting.mockImplementation(async () => null);
     setAppSetting.mockReset();
@@ -71,6 +74,7 @@ describe("sessionDisplayLanguage store", () => {
     getAppSetting.mockImplementation(async () => "ja");
     expect(await ensureSessionDisplayLanguageLoaded()).toBe("ja");
     expect(await ensureSessionDisplayLanguageLoaded()).toBe("ja");
-    expect(getAppSetting).toHaveBeenCalledTimes(1);
+    // 语言与自定义语言条目各读一次；后续轮次走内存缓存。
+    expect(getAppSetting).toHaveBeenCalledTimes(2);
   });
 });

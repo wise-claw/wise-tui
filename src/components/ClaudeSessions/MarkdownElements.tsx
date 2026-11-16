@@ -81,7 +81,8 @@ const MarkdownCopyButton = memo(function MarkdownCopyButton({
   );
 });
 
-const MarkdownImage = memo(function MarkdownImage({
+/** 普通 <img> + 加载失败占位；仓库文档预览复用同一套失败表现。 */
+export const MarkdownImage = memo(function MarkdownImage({
   src,
   alt = "",
   // react-markdown 会给每个自定义组件注入 `node`（hast 节点）。若不剥离会随
@@ -314,7 +315,8 @@ function MarkdownStrong({ children, node: _node }: ComponentPropsWithoutRef<"str
 }
 
 const REMARK_PLUGINS = [remarkGfm];
-const defaultMarkdownUrlTransform: UrlTransform = (url) =>
+/** Markdown 默认 URL 过滤；需要放行额外协议的预览器可在此基础上包装。 */
+export const defaultMarkdownUrlTransform: UrlTransform = (url) =>
   (localAudioPath(url) || localImagePath(url) || localVideoPath(url)) ? url : defaultUrlTransform(url);
 
 /** 稳定块单独 memo：流式重建时前缀块源码不变 → 跳过重解析，只有尾块重渲。 */
