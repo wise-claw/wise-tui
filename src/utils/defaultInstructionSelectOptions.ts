@@ -1,4 +1,4 @@
-import { CLAUDE_BUILTIN_SLASH_COMMANDS } from "../constants/claudeCodeSlashCommands";
+import { claudeSlashCommandTokens } from "../constants/claudeCodeSlashCommands";
 import type { SlashCatalogSnapshot } from "../services/slashCatalogCache";
 import { normalizeComposerDefaultInstruction } from "./composerDefaultInstruction";
 import {
@@ -24,9 +24,7 @@ export interface DefaultInstructionSelectOptionGroup {
   options: DefaultInstructionSelectOption[];
 }
 
-const CLAUDE_RESERVED_LABELS = new Set(
-  CLAUDE_BUILTIN_SLASH_COMMANDS.map((cmd) => cmd.label.trim().toLowerCase()),
-);
+const CLAUDE_RESERVED_LABELS = claudeSlashCommandTokens();
 
 const OMC_VIRTUAL_GROUP_TITLE = "oh-my-claudecode";
 

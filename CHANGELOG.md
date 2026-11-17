@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### ⌨️ 斜杠命令目录补齐 Claude Code 官方全集，并加了同步守卫
+
+- **内置目录 100 → 123 条**：按官方命令参考逐条校对，补入 `/subtask`、`/artifacts`、`/artifact-capabilities`、`/artifact-diagramming`、`/advisor`、`/autocompact`、`/auto-mode-setup`、`/bug`、`/cd`、`/claude-in-chrome`、`/dataviz`、`/design`、`/design-consent`、`/design-login`、`/design-revoke`、`/design-sync`、`/import`、`/list-agents`、`/output-style`、`/plugin-authoring`、`/rate-limit-options`、`/restart`、`/skill-doctor`、`/slides`、`/update-config`、`/workflow-authoring` 共 26 条，描述写明所需版本与前提（如 artifacts 环境、v2.1.265+、云会话）。
+- **别名可检索、可识别**：内置命令新增 `aliases` 字段，`/bg`、`/rc`、`/tp`、`/peers`、`/bashes`、`/checkpoint`、`/undo`、`/allowed-tools`、`/checkup`、`/routines`、`/extra-usage` 等 20 个别名输入时能命中对应命令；别名同时进入插件 / Skill 的保留字表，避免自定义技能抢占 `/bg` 这类短名。
+- **跨引擎提示更准**：在 Codex / Cursor / OpenCode 会话里输入 Claude 专有命令的别名，会提示「`/background`（别名 `/bg`）是 Claude Code 命令」，而不是当成普通提问发出去。
+- **清理与标注**：移除官方参考中不存在的 `/history`、`/search`、`/todos`；`/ultraplan` 与 `/agents` 保留但标注「官方已移除 / 交互 UI 已移除」，老版本 CLI 用户仍有补全。
+- **同步守卫**：`claudeCodeSlashCommands.test.ts` 钉住官方 label 基线并校验 label/别名唯一与字母序，官方增删命令时测试会直接失败，避免目录静默漂移；空输入提示集补入 `/artifacts`、`/autocompact`、`/cd`、`/import`、`/subtask`、`/tasks`、`/status`、`/usage`。
+
 ### 🕐 文件查看可追溯每一行的改动人
 
 - **行尾追溯**：光标所在行的行尾显示「改动人, 相对时间 • 提交摘要」（VSCode GitLens 风格）；悬停给出改动人 / 绝对时间 / 提交摘要 / 短 sha，点击直接打开该提交详情 —— 变更文件清单可继续点开，看到这次迭代具体改了什么。

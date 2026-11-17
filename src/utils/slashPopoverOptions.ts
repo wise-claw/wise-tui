@@ -23,6 +23,8 @@ export interface SlashOption {
   type: "agent" | "team" | "repository" | "file" | "command" | "execution_engine";
   label: string;
   description?: string;
+  /** 命令的官方别名（Claude/Codex 等），仅参与查询匹配与冲突判断。 */
+  aliases?: readonly string[];
   path?: string;
   isDir?: boolean;
   name?: string;
@@ -44,6 +46,7 @@ function mapBuiltinSlashCommands(
     group,
     label: cmd.label,
     description: cmd.description,
+    ...(cmd.aliases && cmd.aliases.length > 0 ? { aliases: cmd.aliases } : {}),
   }));
 }
 
@@ -211,10 +214,16 @@ function splitRuntimeBuiltins(
   return { builtins };
 }
 
+function rowMatchesQuery(row: SlashOption, query: string): boolean {
+  if (slashCommandMatchesQuery(row.label, query)) return true;
+  // 官方别名也参与匹配：输入 /bg 应能找到 background。
+  return (row.aliases ?? []).some((alias) => slashCommandMatchesQuery(alias, query));
+}
+
 function filterSlashCommandRows(rows: SlashOption[], query: string): SlashOption[] {
   const q = query.trim();
   if (!q) return rows;
-  return rows.filter((row) => slashCommandMatchesQuery(row.label, query));
+  return rows.filter((row) => rowMatchesQuery(row, query));
 }
 
 function filterSkillRows(rows: SlashOption[], query: string): SlashOption[] {
@@ -258,9 +267,12 @@ export function getFilteredSlashOptions(
     : builtins.filter((row) => emptyHints.has(row.label.trim().toLowerCase()));
 
   // Skills / 已安装插件命令：各引擎都展示。Claude 插件管理模板仅 Claude 引擎展示。
-  // 与当前引擎内置同名时以内置为准，避免跨终端命令冲突。
+  // 与当前引擎内置同名（含官方别名）时以内置为准，避免跨终端命令冲突。
   const reservedBuiltinLabels = new Set(
-    builtins.map((row) => row.label.trim().toLowerCase()).filter(Boolean),
+    builtins
+      .flatMap((row) => [row.label, ...(row.aliases ?? [])])
+      .map((token) => token.trim().toLowerCase())
+      .filter(Boolean),
   );
   const withoutBuiltinCollision = (rows: SlashOption[]) =>
     rows.filter((row) => !reservedBuiltinLabels.has(row.label.trim().toLowerCase()));

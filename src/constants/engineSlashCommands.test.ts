@@ -87,6 +87,21 @@ describe("engineSlashCommands", () => {
     expect(result.unsupportedMessage).toContain("Codex");
   });
 
+  test("claude catalog sorted by label", () => {
+    const labels = listBuiltinSlashCommandsForEngine("claude").map((c) => c.label);
+    const sorted = [...labels].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    expect(labels).toEqual(sorted);
+  });
+
+  test("rewrite flags Claude aliases on non-Claude engines", () => {
+    const background = rewriteSlashCommandForEngine("/bg", "codex-rpc");
+    expect(background.outbound).toBe("/bg");
+    expect(background.unsupportedMessage).toContain("/background");
+
+    const remote = rewriteSlashCommandForEngine("/rc", "opencode");
+    expect(remote.unsupportedMessage).toContain("/remote-control");
+  });
+
   test("rewrite keeps Codex-native review", () => {
     expect(rewriteSlashCommandForEngine("/review", "codex-rpc")).toEqual({
       outbound: "/review",

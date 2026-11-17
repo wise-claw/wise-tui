@@ -98,6 +98,13 @@ describe("getFilteredSlashOptions", () => {
     expect(options.some((row) => row.label === "autofix-pr")).toBe(true);
   });
 
+  test("typed query matches official aliases", () => {
+    const detected = new Set<string>();
+    const { options } = getFilteredSlashOptions("bg", [], [], [], [], false, detected, "claude");
+
+    expect(options.some((row) => row.label === "background")).toBe(true);
+  });
+
   test("codex-rpc keeps extras but hides Claude plugin templates and colliding labels", () => {
     const detected = new Set<string>();
     const extras = {

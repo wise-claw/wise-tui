@@ -9,16 +9,15 @@ import { claudePluginListInstalled } from "./claudePluginMarket";
 import type { ClaudeProjectSkill } from "../types";
 import { resolveEngineSlashCatalogGroup } from "../constants/engineSlashCommands";
 import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine";
-import { CLAUDE_BUILTIN_SLASH_COMMANDS } from "../constants/claudeCodeSlashCommands";
+import { claudeSlashCommandTokens } from "../constants/claudeCodeSlashCommands";
 import {
   buildComposerPluginInstallSlashCommands,
   buildComposerPluginInstalledSlashCommands,
 } from "../constants/composerPluginSlashCommands";
 import { buildInstalledPluginSlashOptionsFromSkills } from "../utils/installedPluginSlashCommands";
 
-const CLAUDE_RESERVED_LABELS = new Set(
-  CLAUDE_BUILTIN_SLASH_COMMANDS.map((cmd) => cmd.label.trim().toLowerCase()),
-);
+// 官方 label + 别名都算保留字：避免插件/Skill 命令撞上 /bg、/rc 这类别名。
+const CLAUDE_RESERVED_LABELS = claudeSlashCommandTokens();
 
 const CACHE_TTL_MS = 30_000;
 

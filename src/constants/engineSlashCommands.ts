@@ -1,6 +1,7 @@
 import type { SessionExecutionEngine } from "./sessionExecutionEngine";
 import {
   CLAUDE_BUILTIN_SLASH_COMMANDS,
+  findClaudeBuiltinCommand,
   type ClaudeBuiltinSlashCommand,
 } from "./claudeCodeSlashCommands";
 
@@ -117,9 +118,12 @@ const EMPTY_QUERY_HINTS: Record<EngineSlashCatalogGroup, ReadonlySet<string>> = 
   claude: new Set([
     "add-dir",
     "agents",
+    "artifacts",
+    "autocompact",
     "background",
     "branch",
     "btw",
+    "cd",
     "clear",
     "code-review",
     "compact",
@@ -128,12 +132,17 @@ const EMPTY_QUERY_HINTS: Record<EngineSlashCatalogGroup, ReadonlySet<string>> = 
     "diff",
     "doctor",
     "help",
+    "import",
     "mcp",
     "model",
     "plugin",
     "resume",
     "review",
     "skills",
+    "status",
+    "subtask",
+    "tasks",
+    "usage",
   ]),
   codex: new Set([
     "clear",
@@ -253,7 +262,12 @@ export function rewriteSlashCommandForEngine(
   const head = trimmed.slice(1).split(/\s+/)[0]?.toLowerCase() ?? "";
   const rest = trimmed.slice(1 + head.length).trimStart();
   const catalog = listBuiltinSlashCommandsForEngine(engine);
-  const labels = new Set(catalog.map((cmd) => cmd.label.toLowerCase()));
+  // 当前引擎的 label 与官方别名都算「本引擎可识别」，避免别名被误判为 Claude 专用。
+  const labels = new Set<string>();
+  for (const cmd of catalog) {
+    labels.add(cmd.label.toLowerCase());
+    for (const alias of cmd.aliases ?? []) labels.add(alias.toLowerCase());
+  }
 
   let normalizedHead = head;
   if (group === "cursor" || group === "opencode") {
@@ -289,16 +303,16 @@ export function rewriteSlashCommandForEngine(
     return { outbound: rewritten };
   }
 
-  // Claude 目录里有、当前引擎没有的命令：明确提示，避免当普通 prompt 发给引擎。
-  const claudeHas = CLAUDE_BUILTIN_SLASH_COMMANDS.some(
-    (cmd) => cmd.label.toLowerCase() === head,
-  );
-  if (claudeHas) {
+  // Claude 目录里有（含官方别名）、当前引擎没有的命令：明确提示，避免当普通 prompt 发给引擎。
+  const claudeHit = findClaudeBuiltinCommand(head);
+  if (claudeHit) {
     const engineLabel =
       group === "codex" ? "Codex" : group === "cursor" ? "Cursor" : "OpenCode";
+    const canonical =
+      claudeHit.label.toLowerCase() === head ? `/${head}` : `/${claudeHit.label}（别名 /${head}）`;
     return {
       outbound: rewritten,
-      unsupportedMessage: `「/${head}」是 Claude Code 命令，当前引擎为 ${engineLabel}，请改用 ${engineLabel} 支持的斜杠命令（输入 / 查看）。`,
+      unsupportedMessage: `「${canonical}」是 Claude Code 命令，当前引擎为 ${engineLabel}，请改用 ${engineLabel} 支持的斜杠命令（输入 / 查看）。`,
     };
   }
 
