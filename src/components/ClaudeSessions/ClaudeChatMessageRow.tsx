@@ -14,10 +14,11 @@ import {
 } from "../../utils/claudeChatMessageDisplay";
 import { DispatchRecordMessage } from "./DispatchRecordMessage";
 import { UserMessageDisplayBody } from "./UserMessageDisplayBody";
+import { ChatMessageRowActions } from "./ChatMessageRowActions";
+import { useChatMessageCopyText } from "./useChatMessageCopyText";
 import { useShowThinkingMessages } from "../../stores/showThinkingMessagesStore";
 
 interface Props {
-  /** 保留：调用方仍按会话维度传入，消息行本身不再渲染行内操作按钮。 */
   sessionId?: string;
   msg: ClaudeMessage;
   streamingThisBubble: boolean;
@@ -28,7 +29,6 @@ interface Props {
   onOpenHistorySessionInInspector?: (sessionId: string) => void;
   onOpenSessionConversationTaskDetail?: (task: SessionConversationTaskItem) => void;
   sessionsForDispatchLookup?: SessionDispatchLookup;
-  /** 保留：「再次执行」按钮已去掉，回调仍由调用方提供以备其它入口复用。 */
   onReplayUserMessage?: (prompt: string) => void;
 }
 
@@ -66,7 +66,9 @@ function ClaudeChatMessageRowInner({
   onOpenHistorySessionInInspector,
   onOpenSessionConversationTaskDetail,
   sessionsForDispatchLookup,
+  onReplayUserMessage,
 }: Props) {
+  const copyText = useChatMessageCopyText(msg, sessionsForDispatchLookup);
   const showThinking = useShowThinkingMessages();
   const systemPlainText = useMemo(
     () => (msg.role === "system" ? systemMessagePlainText(msg) : ""),
@@ -154,6 +156,15 @@ function ClaudeChatMessageRowInner({
       className={`app-claude-message app-claude-message--${msg.role}${toolUser ? " app-claude-message--tool-user" : ""}${!toolUser && msg.role === "user" && !mergedWithPrevious ? " app-claude-message--user-sticky" : ""}${mergedWithPrevious ? " app-claude-message--merged" : ""}${streamingThisBubble ? " app-claude-message--streaming" : ""}`}
     >
       <div className="app-claude-message-body">
+        <ChatMessageRowActions
+          sessionId={sessionId}
+          msg={msg}
+          copyText={copyText}
+          toolUser={toolUser}
+          sessionsForDispatchLookup={sessionsForDispatchLookup}
+          onReplayUserMessage={msg.role === "user" && !toolUser ? onReplayUserMessage : undefined}
+          floating
+        />
         <div className="app-claude-message-content">{visibleBody}</div>
       </div>
     </div>
