@@ -83,3 +83,12 @@ describe("ToolFileEditCard 头部动作文案", () => {
     expect(host.querySelector(".app-tool-edit-card__filename")?.textContent).toBe("en.md");
   });
 });
+
+describe("ToolFileEditCard 文件行可点击性", () => {
+  test("未关联仓库时文件名仍是可点击按钮（点击后由统一入口给出提示）", () => {
+    const host = renderCard();
+    const filename = host.querySelector(".app-tool-edit-card__filename");
+    expect(filename?.tagName).toBe("BUTTON");
+    expect(filename?.classList.contains("app-tool-edit-card__filename--clickable")).toBe(true);
+  });
+});

@@ -1,17 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
-import { dispatchOpenRepositoryFile } from "../../constants/workflowUiEvents";
 import {
   groupFileEditDiffRows,
-  relativePathInRepository,
   type ToolFileEditPreviewLine,
 } from "../../utils/toolFileEditPreview";
 import { ExplorerTreeFileIcon } from "../GitPanel/explorerTreeChrome";
 import { highlightMarkdownCode } from "../../utils/markdownCodeHighlight";
 import type { ToolFileEditPreview } from "../../utils/toolFileEditPreview";
-import {
-  getClaudeChatMessageScrollBridge,
-  rememberChatScrollBeforeFileOpen,
-} from "../../stores/claudeChatMessageScrollBridge";
+import { openChatMessageFileFromRow } from "./chatMessageFileOpen";
 import {
   FILE_DIFF_RECOVERY_VERSION,
   loadWorkingTreeFileDiffLines,
@@ -122,30 +117,10 @@ export const ToolFileEditCard = memo(
     actionLabel?: string;
   }) {
     const repositoryPath = useChatRepositoryPath();
-    const canOpenFile = useMemo(() => {
-      if (!repositoryPath) return false;
-      return relativePathInRepository(repositoryPath, preview.filePath) != null;
-    }, [preview.filePath, repositoryPath]);
 
     const handleOpenFile = useCallback(
       (event: MouseEvent<HTMLButtonElement>) => {
-        if (!repositoryPath) return;
-        const relativePath = relativePathInRepository(repositoryPath, preview.filePath);
-        if (!relativePath) return;
-
-        const scrollContainer = event.currentTarget.closest(".app-claude-messages");
-        const messageId =
-          event.currentTarget.closest("[data-message-id]")?.getAttribute("data-message-id") ?? null;
-        if (scrollContainer instanceof HTMLElement) {
-          rememberChatScrollBeforeFileOpen({
-            scrollTop: scrollContainer.scrollTop,
-            messageId,
-          });
-        }
-        getClaudeChatMessageScrollBridge().pauseFollowForMessageNavigation();
-        dispatchOpenRepositoryFile({ repositoryPath, relativePath });
-        // 切到「文件」视图由 useRepositoryFileEditor.openRepositoryFile 统一处理
-        //（按目标 pane 切，避免共享仓库边界下误切消息所在 pane）。
+        openChatMessageFileFromRow(event, repositoryPath, preview.filePath);
       },
       [preview.filePath, repositoryPath],
     );
@@ -198,20 +173,14 @@ export const ToolFileEditCard = memo(
               ·
             </span>
           ) : null}
-          {canOpenFile ? (
-            <button
-              type="button"
-              className="app-tool-edit-card__filename app-tool-edit-card__filename--clickable"
-              title={preview.filePath}
-              onClick={handleOpenFile}
-            >
-              {preview.fileName}
-            </button>
-          ) : (
-            <span className="app-tool-edit-card__filename" title={preview.filePath}>
-              {preview.fileName}
-            </span>
-          )}
+          <button
+            type="button"
+            className="app-tool-edit-card__filename app-tool-edit-card__filename--clickable"
+            title={preview.filePath}
+            onClick={handleOpenFile}
+          >
+            {preview.fileName}
+          </button>
           {addedLineCount > 0 || removedLineCount > 0 ? (
             <span className="app-tool-edit-card__stats">
               {addedLineCount > 0 ? (

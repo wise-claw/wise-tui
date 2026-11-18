@@ -84,6 +84,25 @@ export function isEditorFileTooLargeError(error: unknown): boolean {
   return msg.includes("4MB 编辑器上限") || msg.includes("超过 4MB");
 }
 
+export type EditorFileReadFailureKind = "too-large" | "missing" | "not-regular-file" | "other";
+
+/** 编辑器读盘失败分类：供打开文件时给出区分「不存在 / 非文件 / 过大 / 其它」的提示。 */
+export function classifyEditorFileReadError(error: unknown): EditorFileReadFailureKind {
+  if (isEditorFileTooLargeError(error)) return "too-large";
+  let msg = "";
+  if (error instanceof Error) msg = error.message;
+  else if (typeof error === "string") msg = error;
+  else if (typeof error === "object" && error !== null) {
+    const maybe = (error as { message?: unknown }).message;
+    msg = typeof maybe === "string" ? maybe : String(error);
+  } else {
+    msg = String(error ?? "");
+  }
+  if (/文件不存在或无法访问|No such file|not found|cannot find/i.test(msg)) return "missing";
+  if (msg.includes("目标不是普通文件")) return "not-regular-file";
+  return "other";
+}
+
 /** 读取仓库内文件的原始字节（Base64），用于图片预览等不受 asset protocol scope 限制的场景。 */
 export async function readProjectRelativeFileBase64(
   repositoryPath: string,

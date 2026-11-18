@@ -1,12 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { DiffOutlined, DownOutlined, UndoOutlined, UpOutlined } from "@ant-design/icons";
-import { dispatchOpenRepositoryFile } from "../../constants/workflowUiEvents";
-import {
-  getClaudeChatMessageScrollBridge,
-  rememberChatScrollBeforeFileOpen,
-} from "../../stores/claudeChatMessageScrollBridge";
 import type { TurnFileChangeEntry } from "../../utils/turnFileChangeSummary";
 import { relativePathInRepository } from "../../utils/toolFileEditPreview";
+import { openChatMessageFileFromRow } from "./chatMessageFileOpen";
 import {
   FILE_DIFF_RECOVERY_VERSION,
   loadWorkingTreeFileDiffLines,
@@ -98,21 +94,7 @@ export const TurnFilesChangedSummaryCard = memo(
 
     const handleOpenFile = useCallback(
       (event: MouseEvent<HTMLButtonElement>, file: TurnFileChangeEntry) => {
-        if (!repositoryPath) return;
-        const relativePath = relativePathInRepository(repositoryPath, file.filePath);
-        if (!relativePath) return;
-
-        const scrollContainer = event.currentTarget.closest(".app-claude-messages");
-        const messageId =
-          event.currentTarget.closest("[data-message-id]")?.getAttribute("data-message-id") ?? null;
-        if (scrollContainer instanceof HTMLElement) {
-          rememberChatScrollBeforeFileOpen({
-            scrollTop: scrollContainer.scrollTop,
-            messageId,
-          });
-        }
-        getClaudeChatMessageScrollBridge().pauseFollowForMessageNavigation();
-        dispatchOpenRepositoryFile({ repositoryPath, relativePath });
+        openChatMessageFileFromRow(event, repositoryPath, file.filePath);
       },
       [repositoryPath],
     );
@@ -157,9 +139,6 @@ export const TurnFilesChangedSummaryCard = memo(
           <>
             <ul className="app-turn-files-changed__list">
           {visibleFiles.map((file) => {
-            const canOpen =
-              Boolean(repositoryPath) &&
-              relativePathInRepository(repositoryPath ?? "", file.filePath) != null;
             const recorded = hasRecordedLineCounts(file);
             const added = recorded ? file.addedLineCount : (recoveredCounts[file.filePath]?.added ?? 0);
             const removed = recorded
@@ -171,20 +150,14 @@ export const TurnFilesChangedSummaryCard = memo(
                   fileName={file.fileName}
                   className="app-turn-files-changed__icon"
                 />
-                {canOpen ? (
-                  <button
-                    type="button"
-                    className="app-turn-files-changed__filename app-turn-files-changed__filename--clickable"
-                    title={file.filePath}
-                    onClick={(event) => handleOpenFile(event, file)}
-                  >
-                    {file.fileName}
-                  </button>
-                ) : (
-                  <span className="app-turn-files-changed__filename" title={file.filePath}>
-                    {file.fileName}
-                  </span>
-                )}
+                <button
+                  type="button"
+                  className="app-turn-files-changed__filename app-turn-files-changed__filename--clickable"
+                  title={file.filePath}
+                  onClick={(event) => handleOpenFile(event, file)}
+                >
+                  {file.fileName}
+                </button>
                 {added > 0 || removed > 0 ? (
                   <span className="app-turn-files-changed__stats">
                     {added > 0 ? (

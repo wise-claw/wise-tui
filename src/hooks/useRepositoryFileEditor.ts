@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { GitPanelOpenFileOptions } from "../components/GitPanel/types";
 import { clearGitShowRevisionCache, gitShowRevisionForEditor } from "../services/git";
 import {
+  classifyEditorFileReadError,
   editorDiskStatUnchanged,
   isEditorFileTooLargeError,
   readProjectRelativeFileBase64,
@@ -778,12 +779,24 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
       } catch (error) {
         console.error("Failed to read file:", error);
         const absPath = joinRepositoryAbsolutePath(rootPath, relativePath);
-        void openInFinder(absPath).catch(() => undefined);
-        message.error(
-          isEditorFileTooLargeError(error)
-            ? `文件过大（超过 4MB），已用系统应用打开：${relativePath}`
-            : `读取文件失败：${relativePath}`,
-        );
+        const failure = classifyEditorFileReadError(error);
+        if (failure === "too-large") {
+          try {
+            await openInFinder(absPath);
+            message.info(`文件过大（超过 4MB），已用系统应用打开：${relativePath}`);
+          } catch (openError) {
+            message.error(
+              `文件过大（超过 4MB），系统应用打开也失败：${relativePath}（${toUiErrorMessage(openError)}）`,
+            );
+          }
+        } else if (failure === "missing") {
+          message.warning(`文件不存在或无法访问（可能已被删除、移动）：${relativePath}`);
+        } else if (failure === "not-regular-file") {
+          message.warning(`目标不是普通文件（可能是目录），无法在编辑器打开：${relativePath}`);
+        } else {
+          void openInFinder(absPath).catch(() => undefined);
+          message.error(`读取文件失败：${relativePath}（${toUiErrorMessage(error)}）`);
+        }
         updatePaneTabs(paneIndex, (prev) => {
           const nextTabs = prev.filter((t) => t.relativePath !== relativePath);
           updatePaneActivePath(paneIndex, (cur) => {
