@@ -3,15 +3,16 @@ import { memo, useRef, useState, type ReactNode } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { getKnownOpenAppIcon } from "../OpenAppMenu/openAppIcons";
 import { UserOutlined } from "@ant-design/icons";
-import { App as AntdApp, Popconfirm } from "antd";
+import { App as AntdApp, Input, Modal, Popconfirm } from "antd";
 import { DeferredHoverTooltip } from "../shared/DeferredHoverTooltip";
 import type { Repository, StandaloneRepo, Workspace } from "../../types";
-import { repositoryFolderBasename } from "../../utils/repositoryType";
+import { repositoryFolderBasename, repositorySidebarDisplayName } from "../../utils/repositoryType";
 import type { WorkspaceFocus } from "../../utils/workspaceMode";
 import { parseOpenAppConfigureMenuKey, repositoryEditorOpenMenuLabel, resolveEffectiveOpenAppId } from "../../utils/openAppScope";
 import { repositoryTerminalOpenAppIcon, repositoryTerminalOpenMenuLabel } from "../../utils/repositoryTerminalOpenMenu";
 import { reorderRepositoryIdsForDrop } from "./repositoryReorder";
 import { prefetchRepositoryWorkspace } from "../../services/repositoryWorkspacePrefetch";
+import { pickFolder } from "../../services/repository";
 import {
   handleRepositoryRowPointerDown,
   isKeyboardRepositoryRowClick,
@@ -369,6 +370,7 @@ function repositoryRowPropsEqual(
       a.name !== b.name ||
       a.repositoryType !== b.repositoryType ||
       a.iconDisplayName !== b.iconDisplayName ||
+      a.displayName !== b.displayName ||
       a.iconColor !== b.iconColor ||
       a.mainOwnerAgentName !== b.mainOwnerAgentName ||
       a.openAppId !== b.openAppId ||
@@ -553,7 +555,7 @@ function RepositoryRowInner({
           </span>
         ) : null}
         <span className="app-repository-name-block">
-          <span className="app-repository-name">{repositoryFolderBasename(repository)}</span>
+          <span className="app-repository-name">{repositorySidebarDisplayName(repository)}</span>
           {mainSessionRunning ? (
             <RunningMainSessionDot
               runningTitle="长驻会话运行中"
@@ -705,6 +707,7 @@ function floatingRepositoryRowPropsEqual(
       a.name !== b.name ||
       a.repositoryType !== b.repositoryType ||
       a.iconDisplayName !== b.iconDisplayName ||
+      a.displayName !== b.displayName ||
       a.iconColor !== b.iconColor ||
       a.mainOwnerAgentName !== b.mainOwnerAgentName ||
       a.openAppId !== b.openAppId ||
@@ -753,6 +756,8 @@ function FloatingRepositoryRowInner({
   onPromoteToNewProject,
   onJoinExistingProject,
   onRemove,
+  onRename,
+  onRebindPath,
   onHide,
   trellisReady = false,
   scheduledTasksTotalCount = 0,
@@ -792,6 +797,10 @@ function FloatingRepositoryRowInner({
   onPromoteToNewProject?: (repository: StandaloneRepo) => void;
   onJoinExistingProject?: (repository: StandaloneRepo, projectId: string) => void;
   onRemove: (repository: StandaloneRepo) => void;
+  /** 重命名侧栏显示名；null 恢复目录名。 */
+  onRename?: (repository: StandaloneRepo, displayName: string | null) => void | Promise<void>;
+  /** 重新绑定仓库目录。 */
+  onRebindPath?: (repository: StandaloneRepo, newPath: string) => Promise<Repository>;
   onHide?: (repository: StandaloneRepo) => void;
   trellisReady?: boolean;
   scheduledTasksTotalCount?: number;
@@ -824,7 +833,34 @@ function FloatingRepositoryRowInner({
   const trellisEnabled = repositoryTrellisEntrypointsEnabled(repository, trellisReady);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [renameSubmitting, setRenameSubmitting] = useState(false);
   const removeTriggeredRef = useRef(false);
+  const submitRename = async () => {
+    if (!onRename || renameSubmitting) return;
+    setRenameSubmitting(true);
+    try {
+      const trimmed = renameValue.trim();
+      await onRename(repository, trimmed.length > 0 ? trimmed : null);
+      setRenameOpen(false);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRenameSubmitting(false);
+    }
+  };
+  const rebindRepositoryDirectory = async () => {
+    if (!onRebindPath) return;
+    const picked = await pickFolder(repository.path);
+    if (!picked || picked === repository.path) return;
+    try {
+      await onRebindPath(repository, picked);
+      message.success("仓库目录已更新");
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err));
+    }
+  };
   const moreItems = buildFloatingRepositoryMoreMenuItems({
     joinableProjects,
     trellisEnabled,
@@ -845,6 +881,8 @@ function FloatingRepositoryRowInner({
     onJoinExistingProject: Boolean(onJoinExistingProject),
     onHide: Boolean(onHide),
     onOpenCollabAgents: true,
+    onRenameRepository: Boolean(onRename),
+    onRebindRepositoryPath: Boolean(onRebindPath),
     repositoryOpenAppId: repository.openAppId,
   });
   // 「移除仓库」菜单项点击后由行内受控 Popconfirm 承接确认（锚点独立于下拉菜单，避免随菜单销毁）。
@@ -947,7 +985,7 @@ function FloatingRepositoryRowInner({
           ) : null}
         </span>
         <span className="app-repository-name-block">
-          <span className="app-repository-name">{repositoryFolderBasename(repository)}</span>
+          <span className="app-repository-name">{repositorySidebarDisplayName(repository)}</span>
           {mainSessionRunning ? (
             <RunningMainSessionDot
               runningTitle="长驻会话运行中"
@@ -1054,6 +1092,11 @@ function FloatingRepositoryRowInner({
                 createRepositoryGroup(repository.id);
               }
               if (key === "copy-path") void copyRepositoryPath();
+              if (key === "rename") {
+                setRenameValue(repository.displayName?.trim() ?? "");
+                setRenameOpen(true);
+              }
+              if (key === "rebind-path") void rebindRepositoryDirectory();
               if (key === "finder") onOpenInFinder(repository);
               if (key === "editor") onOpenRepositoryInEditor(repository);
               if (key === "open-terminal") onOpenInTerminal?.(repository);
@@ -1101,9 +1144,32 @@ function FloatingRepositoryRowInner({
               <MoreIcon />
             </button>
           </SidebarMoreMenuDropdown>
+          <Modal
+            title="重命名仓库"
+            open={renameOpen}
+            okText="保存"
+            cancelText="取消"
+            confirmLoading={renameSubmitting}
+            onOk={() => void submitRename()}
+            onCancel={() => setRenameOpen(false)}
+            zIndex={1060}
+            width={360}
+          >
+            <Input
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              placeholder={`默认：${repositoryFolderBasename(repository)}`}
+              maxLength={64}
+              onPressEnter={() => void submitRename()}
+              autoFocus
+            />
+            <div style={{ marginTop: 8, fontSize: 12, color: "var(--ant-color-text-tertiary, #999)" }}>
+              仅修改侧栏显示名，不改动磁盘目录；留空恢复目录名。
+            </div>
+          </Modal>
           <Popconfirm
             classNames={{ root: "app-repository-remove-popconfirm" }}
-            title={`移除「${repositoryFolderBasename(repository)}」？`}
+            title={`移除「${repositorySidebarDisplayName(repository)}」？`}
             description="仅从列表移除，不删磁盘文件。"
             okText="移除"
             cancelText="取消"

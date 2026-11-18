@@ -19,9 +19,13 @@ import {
  * Open native folder picker dialog.
  * Returns selected directory path, or null if user cancelled.
  */
-export async function pickFolder(): Promise<string | null> {
+export async function pickFolder(defaultPath?: string): Promise<string | null> {
   try {
-    const result = await open({ directory: true, multiple: false });
+    const result = await open({
+      directory: true,
+      multiple: false,
+      defaultPath: defaultPath?.trim() || undefined,
+    });
     if (typeof result === "string") return result;
     if (Array.isArray(result)) {
       const arr = result as string[];
@@ -160,6 +164,22 @@ export async function updateRepositoryIconBadge(
     iconDisplayName: iconDisplayName && iconDisplayName.length > 0 ? iconDisplayName : null,
     iconColor: iconColor && iconColor.length > 0 ? iconColor : null,
   });
+}
+
+export async function updateRepositoryDisplayName(
+  id: number,
+  displayName: string | null,
+): Promise<Repository> {
+  const trimmed = displayName?.trim();
+  return invoke<Repository>("update_repository_display_name", {
+    id,
+    displayName: trimmed && trimmed.length > 0 ? trimmed : null,
+  });
+}
+
+/** 重新绑定仓库目录：更新注册路径，`name` 随后端同步为新目录末段。 */
+export async function updateRepositoryPath(id: number, path: string): Promise<Repository> {
+  return invoke<Repository>("update_repository_path", { id, path: path.trim() });
 }
 
 export async function updateRepositoryMainOwnerAgent(

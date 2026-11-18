@@ -399,6 +399,10 @@ export interface BuildFloatingRepositoryMoreMenuItemsInput {
   onJoinExistingProject?: boolean;
   onHide?: boolean;
   onOpenRepositoryInTerminal?: boolean;
+  /** 重命名仓库侧栏显示名。 */
+  onRenameRepository?: boolean;
+  /** 重新绑定仓库目录。 */
+  onRebindRepositoryPath?: boolean;
   repositoryOpenAppId?: string | null;
   /** 打开当前仓库的协作智能体弹窗，支持独立仓库。 */
   onOpenCollabAgents?: boolean;
@@ -419,6 +423,8 @@ export function buildFloatingRepositoryMoreMenuItems(
     onOpenExecutableTasks,
     onPromoteToNewProject,
     onJoinExistingProject,
+    onRenameRepository,
+    onRebindRepositoryPath,
     onMainSessionRun,
     runCommandRunning = false,
     runRowPinned = false,
@@ -453,7 +459,11 @@ export function buildFloatingRepositoryMoreMenuItems(
         { key: "add-group", label: "添加群组" },
         onOpenCollabAgents ? { key: "collab-agents", label: "添加仓库智能体" } : null,
       ]),
-      sidebarMenuSection(accessItems),
+      sidebarMenuSection([
+        ...accessItems,
+        onRenameRepository ? { key: "rename", label: "重命名" } : null,
+        onRebindRepositoryPath ? { key: "rebind-path", label: "重新绑定目录…" } : null,
+      ]),
       sessionItems.length > 0 ? sidebarMenuSection(sessionItems) : null,
       sidebarMenuSection(
         repositoryConfigureMenuItems({

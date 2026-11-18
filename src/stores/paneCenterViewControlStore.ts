@@ -45,8 +45,12 @@ export type CenterView =
 type CenterViewSetter = (view: CenterView) => void;
 
 const setters = new Map<number, CenterViewSetter>();
+/** 用户级 setter（顶栏 Segmented 点击同源）：置位 userChosen 闩并处理终端 uncollapse。 */
+const chooseSetters = new Map<number, CenterViewSetter>();
 /** 各 pane 最近一次已知的 centerView（request / sync），供终端快捷键判断「已在终端则收起」。 */
 const currentViews = new Map<number, CenterView>();
+/** 各 pane 顶栏切换器当前可见的 tab 顺序，供快捷键循环切换。 */
+const paneOptions = new Map<number, CenterView[]>();
 
 function normalizePaneIndex(paneIndex: number): number {
   if (!Number.isFinite(paneIndex) || paneIndex < 0) return 0;
@@ -58,14 +62,27 @@ function normalizePaneIndex(paneIndex: number): number {
  * 后注册者覆盖同 paneIndex 的旧 setter；React passive effect 保证切换时 cleanup 先于
  * setup 执行，不会出现死 setter 残留。
  */
-export function registerPaneCenterViewSetter(paneIndex: number, setter: CenterViewSetter | null): void {
+export function registerPaneCenterViewSetter(
+  paneIndex: number,
+  setter: CenterViewSetter | null,
+  chooseSetter?: CenterViewSetter | null,
+): void {
   const index = normalizePaneIndex(paneIndex);
   if (setter) {
     setters.set(index, setter);
+    if (chooseSetter) chooseSetters.set(index, chooseSetter);
+    else chooseSetters.delete(index);
   } else {
     setters.delete(index);
+    chooseSetters.delete(index);
     currentViews.delete(index);
+    paneOptions.delete(index);
   }
+}
+
+/** 同步某 pane 顶栏切换器的可见 tab 顺序（与 Segmented options 同源）。 */
+export function syncPaneCenterViewOptions(paneIndex: number, views: readonly CenterView[]): void {
+  paneOptions.set(normalizePaneIndex(paneIndex), [...views]);
 }
 
 /** 同步 pane 当前 centerView（顶栏 Segmented / effect 回退时调用）。 */
@@ -86,4 +103,35 @@ export function requestPaneCenterView(paneIndex: number, view: CenterView): void
   const index = normalizePaneIndex(paneIndex);
   currentViews.set(index, view);
   setters.get(index)?.(view);
+}
+
+/** 循环切换的纯解析：当前视图不在 options 中时按「消息」位（-1 → 首/尾）起步。 */
+export function resolveCycledCenterView(
+  options: readonly CenterView[],
+  current: CenterView,
+  direction: 1 | -1,
+): CenterView | null {
+  if (options.length < 2) return null;
+  const currentIndex = options.indexOf(current);
+  const baseIndex = currentIndex >= 0 ? currentIndex : direction === 1 ? -1 : 0;
+  const next = options[(baseIndex + direction + options.length) % options.length];
+  return next === current ? null : next;
+}
+
+/**
+ * 快捷键一键循环切换某 pane 的顶栏 tab（消息 → 文件 → 需求 → …）。
+ * 走用户级 setter（与点击 Segmented 同源）：置位 userChosen 闩、终端 tab 自动 uncollapse。
+ * 只有一个 tab 或 pane 未注册时 no-op，返回是否发生了切换。
+ */
+export function cyclePaneCenterView(paneIndex: number, direction: 1 | -1): boolean {
+  const index = normalizePaneIndex(paneIndex);
+  const options = paneOptions.get(index);
+  if (!options) return false;
+  const next = resolveCycledCenterView(options, currentViews.get(index) ?? "messages", direction);
+  if (next == null) return false;
+  const setter = chooseSetters.get(index) ?? setters.get(index);
+  if (!setter) return false;
+  currentViews.set(index, next);
+  setter(next);
+  return true;
 }

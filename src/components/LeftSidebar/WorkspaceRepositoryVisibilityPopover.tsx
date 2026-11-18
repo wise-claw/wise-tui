@@ -2,7 +2,7 @@ import { Checkbox, Popover } from "antd";
 import { useMemo } from "react";
 import type { CollabAgentSummary } from "../../types/collaboration";
 import type { Repository } from "../../types";
-import { repositoryFolderBasename } from "../../utils/repositoryType";
+import { repositorySidebarDisplayName } from "../../utils/repositoryType";
 import { DeferredHoverTooltip } from "../shared/DeferredHoverTooltip";
 import { VisibilityConfigIcon } from "./SidebarIcons";
 import "./WorkspaceRepositoryVisibilityPopover.css";
@@ -70,7 +70,7 @@ export function WorkspaceRepositoryVisibilityPopover({
             <div className="app-workspace-repo-visibility-popover__list">
               {repositories.map((repository) => {
                 const visible = !hiddenSet.has(repository.id);
-                const name = repositoryFolderBasename(repository);
+                const name = repositorySidebarDisplayName(repository);
                 return (
                   <div
                     key={repository.id}

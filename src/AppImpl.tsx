@@ -119,7 +119,7 @@ import { getActivePaneIndex, subscribeActivePaneIndex } from "./stores/activePan
 import { useGitActionShortcuts } from "./hooks/useGitActionShortcuts";
 import { resolveExecutionToolsContext } from "./utils/executionToolsContext";
 import { useDefaultExecutionEngineSetting } from "./components/DefaultConfigPanel/useDefaultExecutionEngineSetting";
-import { requestPaneCenterView } from "./stores/paneCenterViewControlStore";
+import { cyclePaneCenterView, requestPaneCenterView } from "./stores/paneCenterViewControlStore";
 import {
   requestWorkspaceRequirementCreate,
   toggleWorkspaceMemoPanel,
@@ -743,6 +743,8 @@ export default function App() {
     handleRemoveRepository,
     handleUpdateRepositorySddMode,
     handleUpdateRepositoryIconBadge,
+    handleRenameRepository,
+    handleRebindRepositoryPath,
     handleReorderRepositoriesInProject,
     handleReorderWorkspaceRepositories,
     handleSetWorkspaceRepositoryHidden,
@@ -1142,6 +1144,7 @@ export default function App() {
     handleCloseSession,
     handleDeleteHistorySession,
     handleRemoveRepositoryWithSessionCleanup,
+    handleRebindRepositoryPathWithSessionCleanup,
     handleDetachRepositoryFromProjectWithSessionCleanup,
   } = useAppSessionRouting({
     repositories,
@@ -1155,6 +1158,7 @@ export default function App() {
     setActiveRepositoryWithOwner,
     handleUpdateRepositoryMainOwnerAgent,
     handleRemoveRepository,
+    handleRebindRepositoryPath,
     handleDetachRepositoryFromProject,
     closeSession,
     deleteSession,
@@ -2945,6 +2949,16 @@ export default function App() {
         handleToggleTerminal();
         return;
       }
+      // ⌃Tab / ⌃⇧Tab（浏览器内 ⌃Tab 被浏览器占用，另备 ⌥` / ⌥⇧`）：
+      // 一键循环切换活动 pane 的顶栏中栏 tab（消息 → 文件 → 需求 → 快捷操作 → 待办 → 终端）。
+      if (
+        (e.ctrlKey && !e.metaKey && !e.altKey && e.code === "Tab") ||
+        (e.altKey && !e.metaKey && !e.ctrlKey && e.code === "Backquote")
+      ) {
+        e.preventDefault();
+        cyclePaneCenterView(getActivePaneIndex() ?? 0, e.shiftKey ? -1 : 1);
+        return;
+      }
       // ⌥R / Alt+R：打开或关闭需求中栏面板（与侧栏「需求」按钮一致）
       if (
         e.altKey &&
@@ -3305,6 +3319,8 @@ export default function App() {
         onSetWorkspaceRepositoryHidden: handleSetWorkspaceRepositoryHidden,
         onShowAllWorkspaceRepositories: handleShowAllWorkspaceRepositories,
         onRemoveRepository: handleRemoveRepositoryWithSessionCleanup,
+        onRenameRepository: handleRenameRepository,
+        onRebindRepositoryPath: handleRebindRepositoryPathWithSessionCleanup,
         onDetachRepositoryFromProject: handleDetachRepositoryFromProjectWithSessionCleanup,
         onUpdateRepositorySddMode: handleUpdateRepositorySddMode,
         onUpdateRepositoryIconBadge: handleUpdateRepositoryIconBadge,

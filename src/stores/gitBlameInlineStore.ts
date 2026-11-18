@@ -16,7 +16,8 @@ function createBooleanFlagStore(storageKey: string, defaultValue: boolean): Bool
   const readInitial = (): boolean => {
     if (typeof window === "undefined") return defaultValue;
     try {
-      return window.localStorage.getItem(storageKey) !== "0";
+      const raw = window.localStorage.getItem(storageKey);
+      return raw === null ? defaultValue : raw !== "0";
     } catch {
       return defaultValue;
     }
@@ -45,7 +46,7 @@ function createBooleanFlagStore(storageKey: string, defaultValue: boolean): Bool
       listeners.add(listener);
       const onStorage = (event: StorageEvent) => {
         if (event.key !== storageKey) return;
-        const next = event.newValue !== "0";
+        const next = event.newValue === null ? defaultValue : event.newValue !== "0";
         if (next === enabled) return;
         enabled = next;
         emit();

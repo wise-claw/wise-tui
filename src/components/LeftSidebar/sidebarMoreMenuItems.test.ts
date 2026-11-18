@@ -237,4 +237,26 @@ describe("buildFloatingRepositoryMoreMenuItems", () => {
     expect(labels).not.toContain("隐藏");
     expect(labels).toContain("移除仓库");
   });
+
+  test("includes rename and rebind actions when handlers are present", () => {
+    const labels = menuLabels(
+      buildFloatingRepositoryMoreMenuItems({
+        joinableProjects: [],
+        onRenameRepository: true,
+        onRebindRepositoryPath: true,
+      }),
+    );
+    expect(labels).toContain("重命名");
+    expect(labels).toContain("重新绑定目录…");
+  });
+
+  test("omits rename and rebind when handlers are missing", () => {
+    const labels = menuLabels(
+      buildFloatingRepositoryMoreMenuItems({
+        joinableProjects: [],
+      }),
+    );
+    expect(labels).not.toContain("重命名");
+    expect(labels).not.toContain("重新绑定目录…");
+  });
 });

@@ -43,6 +43,7 @@ interface UseAppSessionRoutingOptions {
     mainOwnerAgentName: string | null,
   ) => Promise<void>;
   handleRemoveRepository: (repository: Repository) => Promise<void>;
+  handleRebindRepositoryPath: (repository: Repository, newPath: string) => Promise<Repository>;
   handleDetachRepositoryFromProject: (projectId: string, repositoryId: number) => Promise<void>;
   closeSession: (sessionId: string) => void;
   deleteSession: (sessionId: string) => Promise<void>;
@@ -66,6 +67,7 @@ export function useAppSessionRouting({
   setActiveRepositoryWithOwner,
   handleUpdateRepositoryMainOwnerAgent,
   handleRemoveRepository,
+  handleRebindRepositoryPath,
   handleDetachRepositoryFromProject,
   closeSession,
   deleteSession,
@@ -148,6 +150,14 @@ export function useAppSessionRouting({
       await handleRemoveRepository(repository);
     },
     [closeSessionsForRepositoryPath, handleRemoveRepository],
+  );
+
+  const handleRebindRepositoryPathWithSessionCleanup = useCallback(
+    async (repository: Repository, newPath: string) => {
+      closeSessionsForRepositoryPath(repository.path);
+      return handleRebindRepositoryPath(repository, newPath);
+    },
+    [closeSessionsForRepositoryPath, handleRebindRepositoryPath],
   );
 
   const handleDetachRepositoryFromProjectWithSessionCleanup = useCallback(
@@ -364,6 +374,7 @@ export function useAppSessionRouting({
     handleCloseSession,
     handleDeleteHistorySession,
     handleRemoveRepositoryWithSessionCleanup,
+    handleRebindRepositoryPathWithSessionCleanup,
     handleDetachRepositoryFromProjectWithSessionCleanup,
     closeSessionsForRepositoryPath,
   };

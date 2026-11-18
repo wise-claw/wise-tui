@@ -45,44 +45,46 @@ interface ThemePalette {
 }
 
 const LIGHT_PALETTE: ThemePalette = {
-  primary: "#1677ff",
-  info: "#1677ff",
-  success: "#1a9e5f",
-  warning: "#d98511",
-  error: "#e0483e",
-  // 略偏冷的中性灰，比容器深一档，白卡片才能真正“浮”起来
-  bgLayout: "#eef1f6",
+  // macOS 系统蓝：比 AntD 默认 #1677ff 更纯净，选中态/链接的辨识度更高
+  primary: "#007aff",
+  info: "#007aff",
+  success: "#248a3d",
+  warning: "#c96a00",
+  error: "#e0342c",
+  // macOS 窗口底：中性灰 #f5f5f7，不带蓝味，白卡片浮得干净、久看不腻
+  bgLayout: "#f5f5f7",
   bgContainer: "#ffffff",
   bgElevated: "#ffffff",
-  siderBg: "#f5f7fa",
-  // 边框收敛到同一支冷灰，避免 AntD 默认 #d9d9d9 / #f0f0f0 冷暖不一、卡片轮廓发虚
-  border: "#dde4ee",
-  borderSecondary: "#e9eef6",
-  split: "#e9eef6",
-  // 加深辅助文字与提示字，保留层级的同时提高小字号可读性。
-  textSecondary: "#4c5868",
-  textTertiary: "#69778a",
-  textQuaternary: "#8390a3",
-  fillSecondary: "rgba(16, 24, 40, 0.06)",
-  fillTertiary: "rgba(16, 24, 40, 0.04)",
-  fillQuaternary: "rgba(16, 24, 40, 0.025)",
+  siderBg: "#f2f2f5",
+  // 发丝描边统一中性灰（对齐 macOS separator），冷暖一致、轮廓不发虚
+  border: "#d9d9de",
+  borderSecondary: "#e8e8ed",
+  split: "#e8e8ed",
+  // 对齐 macOS label 层级：secondary/tertiary/quaternary 逐级变浅但小字号仍可读
+  textSecondary: "#48484d",
+  textTertiary: "#6e6e73",
+  textQuaternary: "#8e8e93",
+  // macOS 系统填充基色 rgba(120,120,128,*)：hover/按压反馈是中性灰而非蓝黑
+  fillSecondary: "rgba(120, 120, 128, 0.14)",
+  fillTertiary: "rgba(120, 120, 128, 0.09)",
+  fillQuaternary: "rgba(120, 120, 128, 0.05)",
 };
 
 const DARK_PALETTE: ThemePalette = {
-  // 深色底上提亮主色，保证 AA 对比度
-  primary: "#4a92ff",
-  info: "#4a92ff",
-  success: "#3fb87a",
-  warning: "#e5a03a",
+  // macOS 深色系统蓝，深色底上保证 AA 对比度
+  primary: "#0a84ff",
+  info: "#0a84ff",
+  success: "#34c759",
+  warning: "#e8a33d",
   error: "#f0655c",
-  // 比 AntD 默认 #000/#141414 更柔和的冷灰，长时间阅读不压眼
-  bgLayout: "#0f1114",
-  bgContainer: "#171a1e",
-  bgElevated: "#20242a",
-  siderBg: "#141719",
-  border: "#2e343c",
-  borderSecondary: "#242a31",
-  split: "#242a31",
+  // macOS 深色窗口层级：#1c1c1e 容器 + 更深的铺底，中性灰长时间阅读不压眼
+  bgLayout: "#141416",
+  bgContainer: "#1c1c1e",
+  bgElevated: "#2a2a2c",
+  siderBg: "#18181a",
+  border: "#3a3a3c",
+  borderSecondary: "#2c2c2e",
+  split: "#2c2c2e",
   textSecondary: "rgba(255, 255, 255, 0.76)",
   textTertiary: "rgba(255, 255, 255, 0.58)",
   textQuaternary: "rgba(255, 255, 255, 0.42)",
@@ -122,10 +124,10 @@ function shadowTokens(dark: boolean) {
     } as const;
   }
   return {
-    // 浅色下先用 1px 接触阴影定住轮廓，再用大半径负扩散做柔和环境光
-    boxShadow: "0 1px 2px rgba(16, 24, 40, 0.05), 0 8px 20px -10px rgba(16, 24, 40, 0.14)",
-    boxShadowSecondary: "0 2px 6px rgba(16, 24, 40, 0.05), 0 20px 48px -18px rgba(16, 24, 40, 0.2)",
-    boxShadowTertiary: "0 1px 2px rgba(16, 24, 40, 0.06)",
+    // 浅色下先用 1px 接触阴影定住轮廓，再用大半径负扩散做柔和环境光（中性黑，不带蓝味）
+    boxShadow: "0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 20px -10px rgba(0, 0, 0, 0.12)",
+    boxShadowSecondary: "0 2px 6px rgba(0, 0, 0, 0.04), 0 20px 48px -18px rgba(0, 0, 0, 0.18)",
+    boxShadowTertiary: "0 1px 2px rgba(0, 0, 0, 0.05)",
   } as const;
 }
 

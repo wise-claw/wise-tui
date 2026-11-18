@@ -105,6 +105,8 @@ export interface ProjectRepositoryListProps {
   onPromoteFloatingRepository?: (repository: StandaloneRepo) => void;
   onJoinFloatingRepository?: (repository: StandaloneRepo, projectId: string) => void;
   onRemoveFloatingRepository: (repository: StandaloneRepo) => void;
+  onRenameRepository?: (repositoryId: number, displayName: string | null) => void | Promise<void>;
+  onRebindRepositoryPath?: (repository: Repository, newPath: string) => Promise<Repository>;
   onDetachRepositoryFromProject: (projectId: string, repositoryId: number) => void;
   onReorderRepositoriesInProject?: (projectId: string, repositoryIds: number[]) => void | Promise<void>;
   /** 扁平工作区列表拖拽排序 */
@@ -192,6 +194,8 @@ function ProjectRepositoryListInner({
   onNewPaneSessionForRepository,
   onOpenSplitSessionForRepository,
   onRemoveFloatingRepository,
+  onRenameRepository,
+  onRebindRepositoryPath,
   onReorderWorkspaceRepositories,
   onSetWorkspaceRepositoryHidden,
   onShowAllWorkspaceRepositories,
@@ -448,6 +452,8 @@ function ProjectRepositoryListInner({
               onPromoteToNewProject={undefined}
               onJoinExistingProject={undefined}
               onRemove={onRemoveFloatingRepository}
+              onRename={onRenameRepository ? (repo, displayName) => onRenameRepository(repo.id, displayName) : undefined}
+              onRebindPath={onRebindRepositoryPath}
               onHide={onSetWorkspaceRepositoryHidden ? handleHideRepository : undefined}
               trellisReady={repositoryTrellisReadyById[repository.id] === true}
               scheduledTasksTotalCount={scheduledTasksByRepoId[repository.id]?.total ?? 0}

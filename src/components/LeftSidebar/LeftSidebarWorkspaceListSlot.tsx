@@ -78,6 +78,8 @@ export type LeftSidebarWorkspaceListSlotProps = {
   onOpenSplitSessionForProject?: (project: Workspace) => void;
   onPromoteFloatingRepository?: (repository: StandaloneRepo) => void;
   onRemoveFloatingRepository: (repository: StandaloneRepo) => void;
+  onRenameRepository?: (repositoryId: number, displayName: string | null) => void | Promise<void>;
+  onRebindRepositoryPath?: (repository: Repository, newPath: string) => Promise<Repository>;
   onDetachRepositoryFromProject: (projectId: string, repositoryId: number) => void;
   onReorderRepositoriesInProject?: (projectId: string, repositoryIds: number[]) => void | Promise<void>;
   onReorderWorkspaceRepositories?: (repositoryIds: number[]) => void | Promise<void>;
@@ -229,6 +231,8 @@ function LeftSidebarWorkspaceListSlotInner(props: LeftSidebarWorkspaceListSlotPr
           onPromoteFloatingRepository={props.onPromoteFloatingRepository}
           onJoinFloatingRepository={undefined}
           onRemoveFloatingRepository={props.onRemoveFloatingRepository}
+          onRenameRepository={props.onRenameRepository}
+          onRebindRepositoryPath={props.onRebindRepositoryPath}
           onDetachRepositoryFromProject={props.onDetachRepositoryFromProject}
           onReorderRepositoriesInProject={props.onReorderRepositoriesInProject}
           onReorderWorkspaceRepositories={props.onReorderWorkspaceRepositories}

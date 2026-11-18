@@ -10,6 +10,8 @@ import {
   resolveRepositoryAcquirePath,
   updateRepositoryMainOwnerAgent,
   updateRepositoryIconBadge,
+  updateRepositoryDisplayName,
+  updateRepositoryPath,
   type RepositoryIconBadgePatch,
   updateProjectSddMode,
   updateRepositorySddMode,
@@ -779,6 +781,33 @@ export function useRepositoryList() {
     [],
   );
 
+  const handleRenameRepository = useCallback(
+    async (repositoryId: number, displayName: string | null) => {
+      const updated = await updateRepositoryDisplayName(repositoryId, displayName);
+      setRepositories((prev) => prev.map((repo) => (repo.id === repositoryId ? updated : repo)));
+    },
+    [],
+  );
+
+  const handleRebindRepositoryPath = useCallback(
+    async (repository: Repository, newPath: string) => {
+      const updated = await updateRepositoryPath(repository.id, newPath);
+      setRepositories((prev) => prev.map((repo) => (repo.id === repository.id ? updated : repo)));
+      const oldKey = normalizeRepositoryPathKey(repository.path);
+      const newKey = normalizeRepositoryPathKey(updated.path);
+      if (oldKey !== newKey) {
+        setRepositoryChildrenByParentPath((prev) => {
+          if (!(oldKey in prev)) return prev;
+          const next = { ...prev, [newKey]: prev[oldKey] };
+          delete next[oldKey];
+          return next;
+        });
+      }
+      return updated;
+    },
+    [],
+  );
+
   const handleReorderRepositoriesInProject = useCallback(async (projectId: string, repositoryIds: number[]) => {
     await reorderProjectRepositoriesInProject(projectId, repositoryIds);
     setProjects((prev) =>
@@ -944,6 +973,8 @@ export function useRepositoryList() {
     handleRemoveRepository,
     handleUpdateRepositorySddMode,
     handleUpdateRepositoryIconBadge,
+    handleRenameRepository,
+    handleRebindRepositoryPath,
     handleReorderRepositoriesInProject,
     handleReorderWorkspaceRepositories,
     handleSetWorkspaceRepositoryHidden,

@@ -176,6 +176,8 @@ export function LeftSidebar({
   onSetWorkspaceRepositoryHidden,
   onShowAllWorkspaceRepositories,
   onRemoveRepository,
+  onRenameRepository,
+  onRebindRepositoryPath,
   onDetachRepositoryFromProject,
   onUpdateRepositorySddMode,
   onUpdateRepositoryIconBadge,
@@ -1433,6 +1435,8 @@ export function LeftSidebar({
               onRemoveFloatingRepository={(repo) => {
                 onRemoveRepository?.(repo);
               }}
+              onRenameRepository={onRenameRepository}
+              onRebindRepositoryPath={onRebindRepositoryPath}
               onDetachRepositoryFromProject={onDetachRepositoryFromProject}
               onReorderRepositoriesInProject={onReorderRepositoriesInProject}
               onReorderWorkspaceRepositories={onReorderWorkspaceRepositories}

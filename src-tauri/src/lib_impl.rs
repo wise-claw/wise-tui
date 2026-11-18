@@ -496,6 +496,8 @@ pub fn run() {
             app_state_commands::reconcile_repository_children,
             app_state_commands::create_repository_from_path,
             app_state_commands::update_repository_icon_display,
+            app_state_commands::update_repository_display_name,
+            app_state_commands::update_repository_path,
             app_state_commands::update_repository_icon_badge,
             app_state_commands::update_repository_main_owner_agent,
             app_state_commands::update_repository_execution_engine,

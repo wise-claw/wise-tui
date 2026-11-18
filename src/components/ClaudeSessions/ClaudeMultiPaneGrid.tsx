@@ -60,7 +60,7 @@ import type { RefreshHistorySessionsScope } from "./ClaudeChat";
 import type { PaneAuxLayout, ResolvePaneAuxLayout } from "./paneAuxLayout";
 import { IconClosePane, Topbar, type PaneTopbarSharedProps } from "./Topbar";
 import { buildCenterSwitcherOptions, CenterViewControlContext, useCenterView } from "./claudeChatHelpers";
-import { registerPaneCenterViewSetter, syncPaneCenterView } from "../../stores/paneCenterViewControlStore";
+import { registerPaneCenterViewSetter, syncPaneCenterView, syncPaneCenterViewOptions } from "../../stores/paneCenterViewControlStore";
 import { useWorkspaceMemoPanelOpen } from "../../stores/workspaceMemoPanelStore";
 import { useWorkspaceQuickActionsPanelOpen } from "../../stores/workspaceQuickActionsPanelStore";
 import { useWorkspaceTodosPanelOpen } from "../../stores/workspaceTodosPanelStore";
@@ -467,13 +467,18 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
 
   // 把 pane 0 的 requestCenterView 注册到跨层控制通道，供打开文件时切到「文件」视图。
   useEffect(() => {
-    registerPaneCenterViewSetter(0, requestCenterView);
+    registerPaneCenterViewSetter(0, requestCenterView, handleCenterViewChange);
     return () => registerPaneCenterViewSetter(0, null);
-  }, [requestCenterView]);
+  }, [requestCenterView, handleCenterViewChange]);
 
   useEffect(() => {
     syncPaneCenterView(0, centerView);
   }, [centerView]);
+
+  // 同步顶栏切换器 tab 顺序，供 ⌃Tab / ⌥` 一键循环切换。
+  useEffect(() => {
+    syncPaneCenterViewOptions(0, centerSwitcherOptions.map((option) => option.value));
+  }, [centerSwitcherOptions]);
 
   return (
     <PaneWorkspace
@@ -805,13 +810,18 @@ const MultiPaneExtraPaneCell = memo(
     // 把本 extra pane 的 requestCenterView 注册到跨层控制通道，供打开文件时切到「文件」视图。
     // 必须用绝对 pane 索引（slot 0 → pane 1），与 PaneEditorHost / markPaneActive 对齐。
     useEffect(() => {
-      registerPaneCenterViewSetter(absolutePaneIndex, requestCenterView);
+      registerPaneCenterViewSetter(absolutePaneIndex, requestCenterView, handleCenterViewChange);
       return () => registerPaneCenterViewSetter(absolutePaneIndex, null);
-    }, [absolutePaneIndex, requestCenterView]);
+    }, [absolutePaneIndex, requestCenterView, handleCenterViewChange]);
 
     useEffect(() => {
       syncPaneCenterView(absolutePaneIndex, centerView);
     }, [absolutePaneIndex, centerView]);
+
+    // 同步顶栏切换器 tab 顺序，供 ⌃Tab / ⌥` 一键循环切换。
+    useEffect(() => {
+      syncPaneCenterViewOptions(absolutePaneIndex, centerSwitcherOptions.map((option) => option.value));
+    }, [absolutePaneIndex, centerSwitcherOptions]);
     const companionMessageListWindow = useMemo(
       () => resolveCompanionMessageListWindow(paneCount),
       [paneCount],

@@ -37,6 +37,15 @@ export function repositoryFolderBasename(
   return (repositoryOrPath.name ?? "").trim() || "未命名仓库";
 }
 
+/** 侧栏行标题：优先自定义显示名，未设置时回退目录末段名。 */
+export function repositorySidebarDisplayName(
+  repository: Pick<Repository, "path" | "name" | "displayName"> | null | undefined,
+): string {
+  const custom = repository?.displayName?.trim();
+  if (custom) return custom;
+  return repositoryFolderBasename(repository);
+}
+
 /** 新建 Claude 标签时：主 Owner 为子代理时的 `repositoryName`（与 `…/员工:姓名` 规则一致）。 */
 export function repositoryDisplayNameForMainOwnerAgent(
   repository: Pick<Repository, "path" | "name">,

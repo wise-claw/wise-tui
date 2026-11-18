@@ -87,6 +87,11 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
         description: "打开或关闭终端面板（反引号键，数字 1 左侧；须用 Control，不是 ⌘）。",
       },
       {
+        keys: "⌃Tab / ⌃⇧Tab · ⌥` / ⌥⇧`",
+        description:
+          "一键循环切换顶栏中栏 tab（消息 → 文件 → 需求 → 快捷操作 → 待办 → 终端，按当前可见项循环；加 Shift 反向）。浏览器内 ⌃Tab 被浏览器占用，请用 ⌥`。",
+      },
+      {
         keys: "⌥R · Alt+R",
         description: "打开或关闭需求中栏面板（与侧栏「工作区」标题旁需求按钮一致）。",
       },

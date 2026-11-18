@@ -63,11 +63,11 @@
   --app-workspace-active-glow: 0 0 12px 0 color-mix(in srgb, var(--ant-color-primary) 22%, transparent), inset 0 1px 1px 0 var(--wise-glass-highlight-strong);
  --app-workspace-rail-left-tint: linear-gradient(
    180deg,
-   color-mix(in srgb, var(--ant-color-primary-bg) 10%, transparent) 0%,
+   color-mix(in srgb, var(--ant-color-primary-bg) 5%, transparent) 0%,
    transparent 48%
  );
-  /* 左栏铺底：比画布白低一档的冷灰。三栏的「底色」只落在左栏，中栏/右栏保持纯白，
-     卡片与代码块才有稳定对比。 */
+  /* 左栏铺底：比画布白低一档的中性灰（macOS 侧栏质感）。三栏的「底色」只落在左栏，
+     中栏/右栏保持纯白，卡片与代码块才有稳定对比。 */
   --app-workspace-rail-left-bg: color-mix(in srgb, var(--ant-color-bg-layout) 55%, var(--ant-color-bg-container) 45%);
  --app-workspace-rail-right-tint: linear-gradient(
     180deg,
@@ -79,15 +79,15 @@
   --app-layout-rail-easing: cubic-bezier(0.33, 1, 0.68, 1);
   --app-workspace-rail-left-fallback: color-mix(
     in srgb,
-    var(--ant-color-primary-bg) 8%,
-    var(--ant-color-bg-layout) 92%
+    var(--ant-color-primary-bg) 4%,
+    var(--ant-color-bg-layout) 96%
   );
   --app-workspace-rail-right-fallback: color-mix(
     in srgb,
     var(--ant-color-fill-tertiary) 8%,
     var(--ant-color-bg-layout) 92%
   );
-  --app-workspace-chrome-left: color-mix(in srgb, var(--ant-color-primary-bg) 12%, var(--app-workspace-glass-base));
+  --app-workspace-chrome-left: color-mix(in srgb, var(--ant-color-primary-bg) 6%, var(--app-workspace-glass-base));
   --app-workspace-chrome-right: color-mix(in srgb, var(--ant-color-fill-tertiary) 10%, var(--app-workspace-glass-base));
 
   /* ═══ 间距尺度（4px 基准）═══
@@ -155,15 +155,15 @@
   --wise-row-selected-bg: color-mix(in srgb, var(--ant-color-primary) 18%, transparent);
   --wise-row-selected-border: color-mix(in srgb, var(--ant-color-primary) 42%, transparent);
 
-  /* 工作区会话与文件树共用的低饱和导航底色。 */
-  --wise-navigation-accent: #7c8fab;
+  /* 工作区会话与文件树共用的低饱和导航底色（macOS 中性灰，选中不带蓝味）。 */
+  --wise-navigation-accent: #8e8e93;
   --wise-navigation-hover-bg: color-mix(in srgb, var(--wise-navigation-accent) 9%, var(--app-workspace-rail-left-bg));
   --wise-navigation-selected-bg: color-mix(in srgb, var(--wise-navigation-accent) 22%, var(--app-workspace-rail-left-bg));
 }
 
 :root[data-wise-theme="dark"],
 :root[data-wise-theme="dark"] .ant-app {
-  --wise-navigation-accent: #9baec8;
+  --wise-navigation-accent: #98989d;
 }
 
 /* ═══════════════════════════════════════════════
@@ -2376,7 +2376,7 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
 }
 
 .app-chat-avatar.assistant {
-  background: linear-gradient(135deg, #1677ff 0%, #0958d9 100%);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ant-color-primary) 82%, #ffffff) 0%, var(--ant-color-primary) 100%);
   color: var(--ant-color-text-light-solid, #fff);
 }
 

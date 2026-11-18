@@ -44,6 +44,9 @@ pub(crate) struct StoredRepository {
     /// 角标首字来源；为空则取 `name`（目录名）首字。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     icon_display_name: Option<String>,
+    /// 侧栏自定义显示名；为空则显示 `path` 末段目录名。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display_name: Option<String>,
     /// 为 true 时左栏工作区列表不展示圆形角标（仍保留角标配置）。
     #[serde(default, alias = "icon_hidden_in_workspace_list")]
     icon_hidden_in_workspace_list: bool,
@@ -328,6 +331,16 @@ fn normalize_stored_repository_row(mut r: StoredRepository) -> (StoredRepository
             changed = true;
         }
     }
+    if let Some(ref s) = r.display_name {
+        let t = s.trim().to_string();
+        if t.is_empty() {
+            r.display_name = None;
+            changed = true;
+        } else if t != *s {
+            r.display_name = Some(t);
+            changed = true;
+        }
+    }
     let old_name_trimmed = r.name.trim().to_string();
     if r.icon_display_name.is_none() && !old_name_trimmed.is_empty() && old_name_trimmed != folder {
         r.icon_display_name = Some(old_name_trimmed.clone());
@@ -571,6 +584,7 @@ pub(crate) async fn reconcile_repository_children(
                 repository_type: "frontend".to_string(),
                 icon_color: None,
                 icon_display_name: None,
+                display_name: None,
                 icon_hidden_in_workspace_list: false,
                 main_owner_agent_name: None,
                 execution_engine: default_execution_engine(),
@@ -642,6 +656,7 @@ pub(crate) fn create_repository_from_path(
         repository_type: normalized_repository_type,
         icon_color: normalize_hex_icon_color(icon_color),
         icon_display_name: icon_disp,
+        display_name: None,
         icon_hidden_in_workspace_list: false,
         main_owner_agent_name: None,
         execution_engine: default_execution_engine(),
@@ -685,6 +700,79 @@ pub(crate) fn update_repository_icon_display(
     save_repositories(&app, &repositories)?;
     let mut out = repositories[idx].clone();
     out.branch = git_commands::get_git_branch(&out.path);
+    Ok(out)
+}
+
+#[tauri::command]
+pub(crate) fn update_repository_display_name(
+    app: tauri::AppHandle,
+    id: i64,
+    display_name: Option<String>,
+) -> Result<StoredRepository, String> {
+    let trimmed = display_name
+        .as_ref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    if let Some(ref name) = trimmed {
+        if name.chars().count() > 64 {
+            return Err("显示名不能超过 64 个字符".into());
+        }
+    }
+    let _guard = REPOSITORY_MUTATION_LOCK.lock().map_err(|e| e.to_string())?;
+    let mut repositories = load_repositories(&app);
+    let idx = repositories
+        .iter()
+        .position(|p| p.id == id)
+        .ok_or_else(|| "仓库未找到".to_string())?;
+    repositories[idx].display_name = trimmed;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis() as i64;
+    repositories[idx].updated_at = now.to_string();
+    save_repositories(&app, &repositories)?;
+    let mut out = repositories[idx].clone();
+    out.branch = git_commands::get_git_branch(&out.path);
+    Ok(out)
+}
+
+#[tauri::command]
+pub(crate) fn update_repository_path(
+    app: tauri::AppHandle,
+    id: i64,
+    path: String,
+) -> Result<StoredRepository, String> {
+    let candidate = canonicalize_existing_dir(&path)?;
+    let _guard = REPOSITORY_MUTATION_LOCK.lock().map_err(|e| e.to_string())?;
+    let db = app.state::<wise_db::WiseDb>();
+    let mut repositories = load_repositories(&app);
+    let idx = repositories
+        .iter()
+        .position(|p| p.id == id)
+        .ok_or_else(|| "仓库未找到".to_string())?;
+    for (i, p) in repositories.iter().enumerate() {
+        if i == idx {
+            continue;
+        }
+        if let Ok(ep) = canonicalize_existing_dir(&p.path) {
+            if ep == candidate {
+                return Err("该目录已绑定其它仓库".into());
+            }
+        }
+    }
+    let new_path = candidate.to_string_lossy().to_string();
+    repositories[idx].path = new_path.clone();
+    repositories[idx].name = repository_folder_label_from_path(&new_path);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis() as i64;
+    repositories[idx].updated_at = now.to_string();
+    save_repositories(&app, &repositories)?;
+    repository_discovery::set_excluded(&db, &candidate, false)?;
+    let mut out = repositories[idx].clone();
+    out.branch = git_commands::get_git_branch(&new_path);
     Ok(out)
 }
 
@@ -1332,6 +1420,7 @@ fn reconcile_project_workspace_blocking(
             repository_type: "frontend".to_string(),
             icon_color: None,
             icon_display_name: None,
+            display_name: None,
             icon_hidden_in_workspace_list: false,
             main_owner_agent_name: None,
             execution_engine: default_execution_engine(),
@@ -2459,6 +2548,7 @@ mod repository_id_tests {
             repository_type: "frontend".to_string(),
             icon_color: None,
             icon_display_name: None,
+            display_name: None,
             icon_hidden_in_workspace_list: false,
             main_owner_agent_name: None,
             execution_engine: default_execution_engine(),
@@ -2479,6 +2569,23 @@ mod repository_id_tests {
         let next2 = allocate_repository_id(&[sample_repo(seed, "/tmp/a"), sample_repo(seed + 1, "/tmp/b")]);
         assert_eq!(next2, seed + 2);
         assert!(!vec![seed, seed + 1].contains(&next2));
+    }
+
+    #[test]
+    fn normalize_trims_display_name_and_keeps_folder_name() {
+        let mut repo = sample_repo(1, "/tmp/wise-tui");
+        repo.name = "wise-tui".to_string();
+        repo.display_name = Some("  我的仓库  ".to_string());
+        let (normalized, _) = normalize_stored_repository_row(repo);
+        assert_eq!(normalized.name, "wise-tui");
+        assert_eq!(normalized.display_name.as_deref(), Some("我的仓库"));
+
+        let mut blank = sample_repo(2, "/tmp/wise-tui");
+        blank.name = "wise-tui".to_string();
+        blank.display_name = Some("   ".to_string());
+        let (normalized, changed) = normalize_stored_repository_row(blank);
+        assert!(changed);
+        assert_eq!(normalized.display_name, None);
     }
 }
 

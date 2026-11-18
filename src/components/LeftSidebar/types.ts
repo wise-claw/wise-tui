@@ -114,6 +114,10 @@ export interface LeftSidebarProps {
   onSetWorkspaceRepositoryHidden?: (repositoryId: number, hidden: boolean) => void;
   onShowAllWorkspaceRepositories?: () => void;
   onRemoveRepository?: (repository: Repository) => void | Promise<void>;
+  /** 重命名仓库侧栏显示名；null/空串恢复目录名。 */
+  onRenameRepository?: (repositoryId: number, displayName: string | null) => void | Promise<void>;
+  /** 重新绑定仓库目录（更新注册路径）。 */
+  onRebindRepositoryPath?: (repository: Repository, newPath: string) => Promise<Repository>;
   onDetachRepositoryFromProject: (projectId: string, repositoryId: number) => void;
   onUpdateRepositorySddMode?: (repositoryId: number, sddMode: SddMode) => void | Promise<void>;
   onUpdateRepositoryIconBadge?: (
