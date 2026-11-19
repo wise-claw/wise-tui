@@ -38,9 +38,9 @@
   --mission-shadow: 0 8px 22px color-mix(in srgb, var(--ant-color-text) 7%, transparent);
   --mission-shadow-soft: 0 2px 10px color-mix(in srgb, var(--ant-color-text) 5%, transparent);
   --mission-glow: 0 0 16px var(--mission-accent-glow), 0 0 2px var(--mission-accent-border);
-  --app-column-topbar-min-height: 36px;
-  --app-column-topbar-padding-y: 4px;
-  /* ── 统一排版尺度（温和上调：正文 13 / 次要 12 / 标签 11 / 徽标 10）── */
+  --app-column-topbar-min-height: 40px;
+  --app-column-topbar-padding-y: 6px;
+  /* ── 统一排版尺度（正文 13 / 次要 12 / 标签 11 / 徽标 10）── */
   --wise-font-size-2xs: 10px;   /* 徽标、计数等最小字号地板 */
   --wise-font-size-xs: 11px;    /* 小标签、类型 tag */
   --wise-font-size-sm: 12px;    /* 次要信息 */
@@ -49,46 +49,33 @@
   --wise-font-size-xl: 17px;    /* 标题 */
   --wise-line-height-base: 1.55;
   --wise-line-height-tight: 1.35;
-  /* 主内容（中栏 + 右栏）保持容器白：卡片/气泡的层级交给描边与阴影，不靠底色压深 */
-  --app-workspace-stage-bg: color-mix(in srgb, var(--ant-color-bg-container) 99%, transparent);
-  /* 卡片/浮层与画布之间的发丝描边：比 AntD 默认更清晰一点，轮廓不发虚 */
+  /* ── 三层统一表面体系：侧栏中性灰 / 主画布纯白 / 内凹微灰 / 浮起白卡 ── */
+  --wise-surface-rail: var(--ant-color-bg-layout);
+  --wise-surface-canvas: var(--ant-color-bg-container);
+  --wise-surface-recessed: color-mix(in srgb, var(--ant-color-bg-layout) 76%, var(--ant-color-bg-container));
+  --wise-surface-elevated: var(--ant-color-bg-elevated);
+  --app-workspace-stage-bg: var(--wise-surface-canvas);
+  /* 卡片/浮层与画布之间的发丝描边 */
   --wise-hairline: var(--ant-color-border-secondary);
   --wise-card-shadow: 0 1px 2px color-mix(in srgb, var(--ant-color-text) 4%, transparent),
-    0 8px 20px -12px color-mix(in srgb, var(--ant-color-text) 14%, transparent);
-  --app-workspace-glass-blur: blur(18px) saturate(120%);
-  --app-workspace-glass-base: color-mix(in srgb, var(--ant-color-bg-container) 95%, transparent);
-  --app-workspace-glass-border: color-mix(in srgb, var(--ant-color-border-secondary) 45%, transparent);
-  --app-workspace-glass-inset-glow: inset 0 1px 1px 0 var(--wise-glass-highlight-soft), inset 0 -1px 0px 0 var(--wise-glass-highlight-faint);
-  --app-workspace-glass-shadow: 0 8px 32px 0 color-mix(in srgb, var(--ant-color-text) 5%, transparent);
-  --app-workspace-active-glow: 0 0 12px 0 color-mix(in srgb, var(--ant-color-primary) 22%, transparent), inset 0 1px 1px 0 var(--wise-glass-highlight-strong);
- --app-workspace-rail-left-tint: linear-gradient(
-   180deg,
-   color-mix(in srgb, var(--ant-color-primary-bg) 5%, transparent) 0%,
-   transparent 48%
- );
-  /* 左栏铺底：比画布白低一档的中性灰（macOS 侧栏质感）。三栏的「底色」只落在左栏，
-     中栏/右栏保持纯白，卡片与代码块才有稳定对比。 */
-  --app-workspace-rail-left-bg: color-mix(in srgb, var(--ant-color-bg-layout) 55%, var(--ant-color-bg-container) 45%);
- --app-workspace-rail-right-tint: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--ant-color-fill-tertiary) 12%, transparent) 0%,
-    transparent 45%
-  );
+    0 6px 18px -10px color-mix(in srgb, var(--ant-color-text) 10%, transparent);
+  --app-workspace-glass-blur: blur(12px) saturate(110%);
+  --app-workspace-glass-base: var(--wise-surface-elevated);
+  --app-workspace-glass-border: var(--ant-color-border-secondary);
+  --app-workspace-glass-inset-glow: none;
+  --app-workspace-glass-shadow: var(--wise-elevation-2);
+  --app-workspace-active-glow: 0 0 0 1px color-mix(in srgb, var(--ant-color-primary) 24%, transparent);
+  --app-workspace-rail-left-tint: linear-gradient(transparent, transparent);
+  /* 左栏统一铺底：克制中性灰，不带蓝味，让主画布纯白与浮起卡片层次分明 */
+  --app-workspace-rail-left-bg: var(--wise-surface-rail);
+  --app-workspace-rail-right-tint: linear-gradient(transparent, transparent);
   /* 左/右栏收起展开：统一时长与缓动 */
-  --app-layout-rail-duration: 0.32s;
-  --app-layout-rail-easing: cubic-bezier(0.33, 1, 0.68, 1);
-  --app-workspace-rail-left-fallback: color-mix(
-    in srgb,
-    var(--ant-color-primary-bg) 4%,
-    var(--ant-color-bg-layout) 96%
-  );
-  --app-workspace-rail-right-fallback: color-mix(
-    in srgb,
-    var(--ant-color-fill-tertiary) 8%,
-    var(--ant-color-bg-layout) 92%
-  );
-  --app-workspace-chrome-left: color-mix(in srgb, var(--ant-color-primary-bg) 6%, var(--app-workspace-glass-base));
-  --app-workspace-chrome-right: color-mix(in srgb, var(--ant-color-fill-tertiary) 10%, var(--app-workspace-glass-base));
+  --app-layout-rail-duration: 0.28s;
+  --app-layout-rail-easing: cubic-bezier(0.22, 1, 0.36, 1);
+  --app-workspace-rail-left-fallback: var(--wise-surface-rail);
+  --app-workspace-rail-right-fallback: var(--wise-surface-canvas);
+  --app-workspace-chrome-left: var(--wise-surface-rail);
+  --app-workspace-chrome-right: var(--wise-surface-canvas);
 
   /* ═══ 间距尺度（4px 基准）═══
      组件 CSS 不要再各写 3px/5px/7px：贴到最近一档，全局节奏才能一致。 */
@@ -110,85 +97,88 @@
   --wise-radius-xl: 14px;
   --wise-radius-pill: 999px;
 
-  /* ═══ 控件胶囊（chip）：底栏 / 快捷条统一几何 ═══
-     此前 permission 20px、connection 18px、quick 20px 并存，方角与胶囊混排；
-     收敛到同一高度 / 圆角 / 字号，底栏一行才像同一个系统。 */
-  --wise-chip-height: 22px;
-  --wise-chip-radius: var(--wise-radius-pill);
+  /* ═══ 控件胶囊（chip）：底栏 / 快捷条统一几何 ═══ */
+  --wise-chip-height: 24px;
+  --wise-chip-radius: 7px;
   --wise-chip-padding-inline: 8px;
-  --wise-chip-gap: 4px;
-  --wise-chip-font-size: var(--wise-font-size-xs);
-  --wise-chip-font-weight: 600;
+  --wise-chip-gap: 5px;
+  --wise-chip-font-size: 11.5px;
+  --wise-chip-font-weight: 500;
   --wise-chip-border: var(--ant-color-border-secondary);
-  --wise-chip-bg: var(--ant-color-fill-quaternary);
+  --wise-chip-bg: var(--ant-color-bg-container);
   --wise-chip-bg-hover: var(--ant-color-fill-tertiary);
   --wise-chip-color: var(--ant-color-text-secondary);
   --wise-chip-color-hover: var(--ant-color-text);
 
   /* ═══ 层级（elevation）：1 贴地卡片 → 4 浮层 ═══ */
-  --wise-elevation-1: 0 1px 2px color-mix(in srgb, var(--ant-color-text) 5%, transparent);
-  --wise-elevation-2: 0 2px 6px color-mix(in srgb, var(--ant-color-text) 6%, transparent);
-  --wise-elevation-3: 0 6px 18px color-mix(in srgb, var(--ant-color-text) 8%, transparent);
-  --wise-elevation-4: 0 14px 40px color-mix(in srgb, var(--ant-color-text) 12%, transparent);
+  --wise-elevation-1: 0 1px 2px rgba(24, 24, 27, 0.045);
+  --wise-elevation-2: 0 1px 3px rgba(24, 24, 27, 0.05), 0 4px 12px -4px rgba(24, 24, 27, 0.07);
+  --wise-elevation-3: 0 2px 6px rgba(24, 24, 27, 0.05), 0 10px 28px -8px rgba(24, 24, 27, 0.11);
+  --wise-elevation-4: 0 4px 12px rgba(24, 24, 27, 0.06), 0 20px 48px -12px rgba(24, 24, 27, 0.18);
 
-  /* ═══ 毛玻璃高光基色：浅色用白色提亮，深色需大幅减弱否则发灰 ═══ */
+  /* ═══ 高光基色 ═══ */
   --wise-glass-highlight-faint: color-mix(in srgb, #ffffff 6%, transparent);
-  --wise-glass-highlight-soft: color-mix(in srgb, #ffffff 16%, transparent);
+  --wise-glass-highlight-soft: color-mix(in srgb, #ffffff 14%, transparent);
   --wise-glass-highlight-strong: color-mix(in srgb, #ffffff 18%, transparent);
 
   /* ═══ 动效：交互反馈统一节奏 ═══ */
   --wise-motion-fast: 0.12s;
-  --wise-motion-base: 0.18s;
-  --wise-motion-slow: 0.28s;
-  --wise-ease-out: cubic-bezier(0.33, 1, 0.68, 1);
+  --wise-motion-base: 0.16s;
+  --wise-motion-slow: 0.24s;
+  --wise-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --wise-ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
 
   /* ═══ 焦点环：键盘可达性统一表达 ═══ */
-  --wise-focus-ring: 0 0 0 2px color-mix(in srgb, var(--ant-color-primary) 32%, transparent);
+  --wise-focus-ring: 0 0 0 2px color-mix(in srgb, var(--ant-color-primary) 28%, transparent);
   --wise-focus-ring-inset: inset 0 0 0 1px var(--ant-color-primary);
 
   /* ═══ 可交互行的三态底色（侧栏、列表、Hub 卡片共用）═══ */
-  /* 6% 在浅色侧栏几乎看不见；10% 才能让光标划过立刻有选中感 */
-  --wise-row-hover-bg: color-mix(in srgb, var(--ant-color-text) 10%, transparent);
-  --wise-row-active-bg: color-mix(in srgb, var(--ant-color-text) 14%, transparent);
-  /* 11% 在浅色侧栏几乎看不见；提到 18% 才能和 hover/透明底立刻区分 */
-  --wise-row-selected-bg: color-mix(in srgb, var(--ant-color-primary) 18%, transparent);
-  --wise-row-selected-border: color-mix(in srgb, var(--ant-color-primary) 42%, transparent);
+  --wise-row-hover-bg: rgba(24, 24, 27, 0.045);
+  --wise-row-active-bg: rgba(24, 24, 27, 0.075);
+  --wise-row-selected-bg: color-mix(in srgb, var(--ant-color-primary) 9%, var(--ant-color-bg-container));
+  --wise-row-selected-border: color-mix(in srgb, var(--ant-color-primary) 26%, transparent);
 
-  /* 工作区会话与文件树共用的低饱和导航底色（macOS 中性灰，选中不带蓝味）。 */
-  --wise-navigation-accent: #8e8e93;
-  --wise-navigation-hover-bg: color-mix(in srgb, var(--wise-navigation-accent) 9%, var(--app-workspace-rail-left-bg));
-  --wise-navigation-selected-bg: color-mix(in srgb, var(--wise-navigation-accent) 22%, var(--app-workspace-rail-left-bg));
+  /* 工作区会话与文件树共用的中性导航底色（克制无蓝味）。 */
+  --wise-navigation-accent: #71717a;
+  --wise-navigation-hover-bg: rgba(24, 24, 27, 0.045);
+  --wise-navigation-selected-bg: rgba(24, 24, 27, 0.075);
 }
 
 :root[data-wise-theme="dark"],
 :root[data-wise-theme="dark"] .ant-app {
-  --wise-navigation-accent: #98989d;
+  --wise-surface-rail: #151518;
+  --wise-surface-canvas: var(--ant-color-bg-container);
+  --wise-surface-recessed: #222227;
+  --wise-surface-elevated: var(--ant-color-bg-elevated);
+  --wise-navigation-accent: #a1a1aa;
+  --wise-navigation-hover-bg: rgba(255, 255, 255, 0.055);
+  --wise-navigation-selected-bg: rgba(255, 255, 255, 0.095);
+  --wise-chip-bg: rgba(255, 255, 255, 0.03);
 }
 
 /* ═══════════════════════════════════════════════
    深色覆盖：AntD 的 --ant-color-* 由 algorithm 自动分叉，
-   这里只修正「假设了浅色底」的自定义变量（白色高光、阴影浓度、玻璃透明度）。
+   这里只修正「假设了浅色底」的自定义变量（高光、阴影浓度、行态）。
    ═══════════════════════════════════════════════ */
 :root[data-wise-theme="dark"] {
   --wise-glass-highlight-faint: color-mix(in srgb, #ffffff 3%, transparent);
   --wise-glass-highlight-soft: color-mix(in srgb, #ffffff 6%, transparent);
   --wise-glass-highlight-strong: color-mix(in srgb, #ffffff 8%, transparent);
 
-  /* 深色下需要更浓的阴影才能拉开层级 */
+  /* 深色下需要更实的阴影与发丝轮廓拉开层级 */
   --wise-elevation-1: 0 1px 2px rgba(0, 0, 0, 0.36);
-  --wise-elevation-2: 0 2px 8px rgba(0, 0, 0, 0.42);
-  --wise-elevation-3: 0 6px 20px rgba(0, 0, 0, 0.5);
-  --wise-elevation-4: 0 16px 44px rgba(0, 0, 0, 0.58);
+  --wise-elevation-2: 0 2px 8px rgba(0, 0, 0, 0.44);
+  --wise-elevation-3: 0 6px 20px rgba(0, 0, 0, 0.54);
+  --wise-elevation-4: 0 16px 44px rgba(0, 0, 0, 0.66);
 
-  --wise-row-hover-bg: color-mix(in srgb, #ffffff 10%, transparent);
-  --wise-row-active-bg: color-mix(in srgb, #ffffff 14%, transparent);
-  --wise-row-selected-bg: color-mix(in srgb, var(--ant-color-primary) 26%, transparent);
-  --wise-row-selected-border: color-mix(in srgb, var(--ant-color-primary) 52%, transparent);
+  --wise-row-hover-bg: rgba(255, 255, 255, 0.055);
+  --wise-row-active-bg: rgba(255, 255, 255, 0.09);
+  --wise-row-selected-bg: color-mix(in srgb, var(--ant-color-primary) 16%, transparent);
+  --wise-row-selected-border: color-mix(in srgb, var(--ant-color-primary) 38%, transparent);
 
-  --app-workspace-glass-base: color-mix(in srgb, var(--ant-color-bg-container) 88%, transparent);
-  --app-workspace-glass-border: color-mix(in srgb, var(--ant-color-border) 55%, transparent);
-  --app-workspace-glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.45);
+  --app-workspace-glass-base: var(--ant-color-bg-elevated);
+  --app-workspace-glass-border: var(--ant-color-border);
+  --app-workspace-glass-shadow: var(--wise-elevation-3);
   --mission-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
   --mission-shadow-soft: 0 2px 10px rgba(0, 0, 0, 0.32);
 }
@@ -540,24 +530,36 @@ body {
   max-width: 100%;
 }
 
-/* ── Ant Design：全局缩小 Tooltip（含 Popconfirm 等；仅复杂 HoverHint 回退时使用）── */
+/* ── Ant Design：全局精修浮层描边与紧凑尺寸 ── */
 .ant-tooltip-container {
   font-size: var(--wise-font-size-sm, 12px) !important;
   line-height: 1.45 !important;
-  padding: 3px 8px !important;
+  padding: 4px 9px !important;
   min-height: 0 !important;
-  max-width: 220px !important;
+  max-width: 240px !important;
 }
 
-/* 气泡卡片略紧凑（Dropdown 菜单不受影响） */
+/* 气泡卡片与下拉菜单统一 1px 清晰轮廓 */
+.ant-popover .ant-popover-inner,
+.ant-dropdown .ant-dropdown-menu,
+.ant-select-dropdown {
+  border: 1px solid var(--ant-color-border-secondary);
+  box-shadow: var(--wise-elevation-3);
+}
+
+.ant-modal .ant-modal-content {
+  border: 1px solid var(--ant-color-border-secondary);
+  box-shadow: var(--wise-elevation-4);
+}
+
 .ant-popover-title {
   font-size: 12px !important;
-  padding: 6px 10px !important;
+  padding: 7px 11px !important;
 }
 
 .ant-popover-inner-content {
   font-size: 12px !important;
-  padding: 8px 10px !important;
+  padding: 9px 11px !important;
 }
 
 /* macOS overlay titlebar: leave space for traffic lights（PWA / 支持该媒体的浏览器） */
@@ -567,19 +569,17 @@ body {
   }
 }
 
-/* ── Left Sidebar（冷色半透明毛玻璃）── */
+/* ── Left Sidebar（克制中性灰工作台导航轨）── */
 .app-left-sidebar.ant-layout-sider,
 .ant-layout-sider-light.app-left-sidebar,
 .ant-layout-sider-dark.app-left-sidebar {
   display: flex;
   flex-direction: column;
-  background:
-    var(--app-workspace-rail-left-tint),
-    var(--app-workspace-rail-left-bg) !important;
-  -webkit-backdrop-filter: var(--app-workspace-glass-blur) !important;
-  backdrop-filter: var(--app-workspace-glass-blur) !important;
-  border-right: 1px solid var(--app-workspace-glass-border) !important;
-  box-shadow: var(--app-workspace-glass-inset-glow), var(--app-workspace-glass-shadow) !important;
+  background: var(--wise-surface-rail) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border-right: 1px solid var(--ant-color-border-secondary) !important;
+  box-shadow: none !important;
   overflow: hidden;
   position: relative;
   z-index: 1;
@@ -724,13 +724,13 @@ body {
   gap: 8px;
   min-height: var(--app-column-topbar-min-height);
   height: var(--app-column-topbar-min-height);
-  padding: var(--app-column-topbar-padding-y) 8px;
+  padding: var(--app-column-topbar-padding-y) 10px;
   user-select: none;
   cursor: grab;
-  background: var(--app-workspace-chrome-left);
-  -webkit-backdrop-filter: var(--app-workspace-glass-blur);
-  backdrop-filter: var(--app-workspace-glass-blur);
-  border-bottom: 1px solid var(--app-workspace-glass-border);
+  background: var(--wise-surface-rail);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
 }
 
 .app-left-sidebar-topbar-drag-underlay {
@@ -765,17 +765,16 @@ body {
   flex: 0 0 auto;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: 7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: var(--ant-color-text-light-solid, #fff);
   font-size: 12px;
-  font-weight: 760;
-  letter-spacing: 0;
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--ant-color-primary) 88%, #111 12%), color-mix(in srgb, var(--ant-color-success) 58%, var(--ant-color-primary) 42%));
-  box-shadow: none;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  background: linear-gradient(145deg, var(--ant-color-primary), color-mix(in srgb, var(--ant-color-primary) 72%, #18181b));
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ant-color-primary) 30%, transparent);
 }
 
 .app-left-sidebar-topbar-actions {
@@ -784,7 +783,7 @@ body {
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  gap: 2px;
+  gap: 3px;
   pointer-events: none;
 }
 
@@ -793,37 +792,47 @@ body {
   -webkit-app-region: no-drag;
 }
 
-/* 左栏顶栏图标按钮：与 Claude Code 用量按钮同一套（透明底、24px、hover 浅灰） */
+/* 左栏顶栏图标按钮：与右侧主区顶栏统一 28px 尺寸与柔和交互 */
 .app-left-sidebar-topbar-btn,
 .app-left-sidebar-compact-btn,
 .app-cc-usage-header-btn {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
-  color: var(--ant-color-text-tertiary);
+  color: var(--ant-color-text-secondary);
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition:
+    background-color var(--wise-motion-fast) var(--wise-ease-out),
+    color var(--wise-motion-fast) var(--wise-ease-out),
+    transform var(--wise-motion-fast) var(--wise-ease-out);
   -webkit-app-region: no-drag;
 }
 
 .app-left-sidebar-topbar-btn:hover,
 .app-left-sidebar-compact-btn:hover,
 .app-cc-usage-header-btn:hover {
-  background: var(--ant-color-fill-content);
+  background: var(--wise-row-hover-bg);
   color: var(--ant-color-text);
+}
+
+.app-left-sidebar-topbar-btn:active:not(:disabled),
+.app-left-sidebar-compact-btn:active:not(:disabled),
+.app-cc-usage-header-btn:active:not(:disabled) {
+  background: var(--wise-row-active-bg);
+  transform: scale(0.94);
 }
 
 .app-left-sidebar-topbar-btn:disabled,
 .app-left-sidebar-compact-btn:disabled {
   color: var(--ant-color-text-quaternary);
   cursor: not-allowed;
-  opacity: 0.55;
+  opacity: 0.48;
 }
 
 .app-left-sidebar-topbar-btn:disabled:hover,
@@ -835,13 +844,14 @@ body {
 .app-left-sidebar-topbar-btn--active,
 .app-left-sidebar-compact-btn--active {
   color: var(--ant-color-primary);
+  background: var(--wise-row-selected-bg);
 }
 
 .app-left-sidebar-topbar-btn svg,
 .app-left-sidebar-compact-btn svg,
 .app-cc-usage-header-btn svg {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 
 /* 左栏：远程入口钉钉配置 Popover — 总高度 500px，标题固定，仅正文区纵向滚动 */
@@ -2561,7 +2571,7 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   color: var(--ant-color-text-secondary);
 }
 
-/* ── Right Panel（中性弱半透明毛玻璃 - 卡片化）── */
+/* ── Right Panel（清晰精密侧栏，去除过时毛玻璃悬浮）── */
 .app-right-panel.ant-layout-sider,
 .ant-layout-sider-light.app-right-panel,
 .ant-layout-sider-dark.app-right-panel {
@@ -2569,17 +2579,16 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   z-index: 1;
   display: flex;
   flex-direction: column;
-  background:
-    var(--app-workspace-rail-right-tint),
-    var(--app-workspace-glass-base) !important;
-  -webkit-backdrop-filter: var(--app-workspace-glass-blur) !important;
-  backdrop-filter: var(--app-workspace-glass-blur) !important;
-  border: 1px solid var(--app-workspace-glass-border) !important;
-  box-shadow: var(--app-workspace-glass-inset-glow), var(--app-workspace-glass-shadow) !important;
-  border-radius: 12px !important;
+  background: var(--wise-surface-canvas) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: none !important;
+  border-left: 1px solid var(--ant-color-border-secondary) !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
   overflow: hidden;
-  transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  margin: 8px 12px 12px 6px !important;
+  transition: width 0.24s var(--wise-ease-out);
+  margin: 0 !important;
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -3430,53 +3439,60 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
 }
 
 .app-left-sidebar-repo-panel-tabs {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 1px;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--ant-color-fill-tertiary);
   flex-shrink: 0;
 }
 
 .app-left-sidebar-repo-panel-tab {
   position: relative;
   width: 24px;
-  height: 24px;
+  height: 20px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   border: none;
-  border-radius: 4px;
+  border-radius: 5px;
   background: transparent;
   color: var(--ant-color-text-tertiary);
   cursor: pointer;
-  transition: color 0.15s, background 0.15s, border-color 0.15s;
+  transition:
+    color var(--wise-motion-fast) var(--wise-ease-out),
+    background-color var(--wise-motion-fast) var(--wise-ease-out),
+    box-shadow var(--wise-motion-fast) var(--wise-ease-out);
 }
 
 .app-left-sidebar-repo-panel-tab__change-dot {
   position: absolute;
-  top: 1px;
-  right: 1px;
-  width: 8px;
-  height: 8px;
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--ant-color-warning);
-  box-shadow: 0 0 0 2px var(--ant-color-bg-container);
+  box-shadow: 0 0 0 1.5px var(--ant-color-bg-container);
   pointer-events: none;
 }
 
 .app-left-sidebar-repo-panel-tab svg {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
 }
 
 .app-left-sidebar-repo-panel-tab:hover {
   color: var(--ant-color-text);
-  background: var(--ant-color-fill-quaternary);
+  background: color-mix(in srgb, var(--ant-color-text) 5%, transparent);
 }
 
 .app-left-sidebar-repo-panel-tab--active {
-  color: var(--ant-color-primary) !important;
-  background: transparent !important;
+  color: var(--ant-color-text) !important;
+  background: var(--ant-color-bg-elevated) !important;
+  box-shadow: var(--wise-elevation-1);
 }
 
 .app-left-sidebar-bottom-tab-content {

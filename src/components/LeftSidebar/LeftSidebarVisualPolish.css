@@ -1,104 +1,138 @@
-/* 左栏统一视觉层级：保留紧凑行高，靠表面、字重与轻量选中态区分功能区。 */
+/* 左栏统一视觉体系：单一中性灰工作台导航轨，靠清晰发丝分隔、留白节奏与浮起白卡建立层级。 */
 .app-left-sidebar {
   --app-sidebar-list-font-size: 13px;
-  --sidebar-text: color-mix(in srgb, var(--ant-color-text) 40%, var(--ant-color-text-secondary));
-  --sidebar-surface: color-mix(in srgb, var(--ant-color-primary, #1677ff) 1.5%, var(--ant-color-bg-layout));
-  --sidebar-header-height: 26px;
-  --sidebar-header-surface: color-mix(in srgb, var(--ant-color-bg-container) 82%, var(--sidebar-surface));
-  --sidebar-content-surface: color-mix(in srgb, var(--ant-color-bg-container) 35%, color-mix(in srgb, var(--ant-color-primary, #1677ff) 3%, var(--ant-color-bg-layout)));
+  --app-sidebar-list-row-min-height: 28px;
+  --sidebar-text: var(--ant-color-text-secondary);
+  --sidebar-surface: var(--wise-surface-rail);
+  --sidebar-header-height: 32px;
+  --sidebar-header-surface: var(--wise-surface-rail);
+  --sidebar-content-surface: var(--wise-surface-rail);
   --app-workspace-rail-left-bg: var(--sidebar-surface);
   --app-workspace-rail-left-tint: linear-gradient(transparent, transparent);
   --app-workspace-rail-left-fallback: var(--sidebar-surface);
-  --sidebar-hairline: color-mix(in srgb, var(--ant-color-border-secondary) 60%, transparent);
-  --sidebar-section-line: color-mix(in srgb, var(--ant-color-text-secondary) 9%, var(--sidebar-content-surface));
-  --sidebar-hover: color-mix(in srgb, var(--ant-color-primary) 4%, var(--sidebar-content-surface));
-  --sidebar-selected: color-mix(in srgb, var(--ant-color-primary) 8%, var(--sidebar-content-surface));
+  --sidebar-hairline: var(--ant-color-border-secondary);
+  --sidebar-section-line: var(--ant-color-border-secondary);
+  --sidebar-hover: var(--wise-row-hover-bg);
+  --sidebar-selected: var(--wise-navigation-selected-bg);
+  --sidebar-elevated-card: var(--ant-color-bg-container);
+  --sidebar-elevated-border: color-mix(in srgb, var(--ant-color-border) 72%, transparent);
 }
 
-/* Git 变更目录与文件名比工作区导航小一档，保持主次层级。 */
-.app-left-sidebar .git-tree-node-name,
-.app-left-sidebar .git-file-name {
-  font-size: 13px;
+:root[data-wise-theme="dark"] .app-left-sidebar {
+  --sidebar-elevated-card: var(--ant-color-bg-elevated);
+  --sidebar-elevated-border: var(--ant-color-border);
 }
 
-.app-left-sidebar .repo-tree-node-name,
-.app-left-sidebar .repo-tree-file-name {
-  font-size: var(--app-sidebar-list-font-size);
+/* 整体侧栏壳体：去除杂乱玻璃阴影，保持利落平面贴边 */
+.app-left-sidebar.ant-layout-sider {
+  border-right: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: var(--sidebar-surface) !important;
 }
 
-.app-left-sidebar .app-repository-item :is(.app-repository-icon-wrap) + .app-repository-name-block {
-  margin-left: 4px;
-}
-
-/* 顶部操作区与下方 Git 工具条使用同一套安静的图标反馈。 */
+/* 顶部栏与按钮：与主区顶栏同频 40px 高度 */
 .app-left-sidebar .app-left-sidebar-topbar {
-  background: var(--sidebar-header-surface);
+  background: var(--sidebar-surface);
+  padding-inline: 10px;
   border-bottom-color: var(--sidebar-hairline);
 }
 
 .app-left-sidebar .app-left-sidebar-topbar-btn,
 .app-left-sidebar .app-left-sidebar-compact-btn {
   color: var(--ant-color-text-secondary);
-  border-radius: 5px;
+  border-radius: 7px;
 }
 
 .app-left-sidebar .app-left-sidebar-topbar-btn:hover:not(:disabled),
 .app-left-sidebar .app-left-sidebar-compact-btn:hover:not(:disabled) {
-  background: var(--ant-color-fill-tertiary);
+  background: var(--sidebar-hover);
+  color: var(--ant-color-text);
 }
 
 .app-left-sidebar .app-left-sidebar-topbar-btn--active,
 .app-left-sidebar .app-left-sidebar-compact-btn--active {
   color: var(--ant-color-primary);
-  background: var(--ant-color-primary-bg);
+  background: var(--wise-row-selected-bg);
 }
 
-.app-left-sidebar .git-panel-header,
-.app-left-sidebar .git-files-explorer-bar {
-  border-bottom-color: var(--sidebar-hairline);
-}
-
-.app-left-sidebar .git-panel-header-right .ant-btn.ant-btn-text:hover:not(:disabled),
-.app-left-sidebar .git-files-explorer-actions .ant-btn:hover:not(:disabled) {
-  border-radius: 5px !important;
-  background: var(--ant-color-fill-tertiary) !important;
-}
-
-.app-left-sidebar .git-view-toggle {
-  border-color: var(--sidebar-hairline);
+.app-left-sidebar .app-repository-header-btn {
   border-radius: 6px;
-  background: var(--ant-color-fill-quaternary);
 }
 
-.app-left-sidebar .git-view-toggle .ant-btn-primary {
-  color: var(--ant-color-primary) !important;
-  background: var(--ant-color-primary-bg) !important;
-  box-shadow: none !important;
+/* ── 统一连续表面：消除白底/蓝灰底交替割裂感 ── */
+.app-left-sidebar .app-left-sidebar-project-and-files {
+  gap: 0;
+  padding: 0;
+  background: var(--sidebar-content-surface);
 }
 
-.app-left-sidebar .git-branch-switcher-trigger.ant-btn {
-  color: var(--ant-color-text-secondary);
-  border-radius: 5px;
+.app-left-sidebar .app-left-sidebar-project-and-files > .app-left-sidebar-section {
+  margin: 0;
+  border: 0;
+  border-bottom: 0;
+  border-radius: 0;
+  background: var(--sidebar-content-surface);
+  box-shadow: none;
+  overflow: hidden;
 }
 
-.app-left-sidebar .git-branch-switcher-trigger.ant-btn:hover {
-  background: var(--ant-color-fill-quaternary);
+.app-left-sidebar .app-left-sidebar-project-and-files > :is(.app-left-sidebar-section--requirements, .app-left-sidebar-section--workspace) {
+  border-top: 1px solid var(--sidebar-section-line);
 }
 
-/* 所有可拖拽分区沿用相同的表头材质与标题字重。 */
-.app-left-sidebar .app-left-sidebar-project-and-files .app-left-sidebar-section--workspace > .app-repository-header,
-.app-left-sidebar .app-left-sidebar-requirements-panel .app-repository-header,
-.app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__head,
-.app-left-sidebar .app-left-sidebar-repo-panel-header,
-.app-left-sidebar .app-left-sidebar-bottom-tab-content .git-files-explorer-bar {
-  background: var(--sidebar-header-surface) !important;
-  border-bottom-color: var(--sidebar-hairline) !important;
+.app-left-sidebar .app-left-sidebar-project-and-files > .app-left-sidebar-section--monitor,
+.app-left-sidebar .app-left-sidebar-project-and-files > .app-left-sidebar-section--requirements {
+  min-height: var(--sidebar-header-height);
+}
+
+.app-left-sidebar .app-left-sidebar-project-and-files[data-monitor-panel-hidden="true"] > .app-left-sidebar-section--monitor {
+  display: none;
 }
 
 .app-left-sidebar .app-left-sidebar-monitor-panel,
 .app-left-sidebar .app-left-sidebar-requirements-panel,
-.app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel {
-  border-top-color: var(--sidebar-hairline);
+.app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel,
+.app-left-sidebar .app-left-sidebar-section--repoPanel > .app-left-sidebar-bottom-tabs,
+.app-left-sidebar .app-left-sidebar-bottom-tab-content,
+.app-left-sidebar .app-git-panel,
+.app-left-sidebar .git-panel-body,
+.app-left-sidebar .git-diff-mode,
+.app-left-sidebar .git-diff-mode__head,
+.app-left-sidebar .git-commit-section {
+  border-top: 0;
+  background: var(--sidebar-content-surface) !important;
+  box-shadow: none;
+}
+
+/* ── 所有分区头部统一高度（32px）与沉静字重 ── */
+.app-left-sidebar .app-left-sidebar-project-and-files .app-left-sidebar-section--workspace > .app-repository-header,
+.app-left-sidebar .app-left-sidebar-requirements-panel .app-repository-header,
+.app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__head,
+.app-left-sidebar .app-left-sidebar-repo-panel-header,
+.app-left-sidebar .app-left-sidebar-bottom-tab-content .git-files-explorer-bar,
+.app-left-sidebar .git-panel-header {
+  background: var(--sidebar-header-surface) !important;
+  border-top: 0;
+  border-bottom: 1px solid var(--sidebar-hairline) !important;
+  box-shadow: none;
+}
+
+.app-left-sidebar .app-repository-header,
+.app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__head {
+  min-height: var(--sidebar-header-height);
+  padding-inline: 10px;
+}
+
+.app-left-sidebar :is(.app-left-sidebar-section--workspace > .app-repository-header, .app-left-sidebar-requirements-panel__head) {
+  height: var(--sidebar-header-height) !important;
+  min-height: var(--sidebar-header-height) !important;
+  padding: 2px 10px !important;
+}
+
+.app-left-sidebar .app-left-sidebar-requirements-panel {
+  --requirements-panel-head-height: var(--sidebar-header-height);
 }
 
 .app-left-sidebar .app-left-sidebar-project-and-files .app-left-sidebar-section--workspace > .app-repository-header .app-repository-header-title,
@@ -106,45 +140,253 @@
 .app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__title,
 .app-left-sidebar .git-files-explorer-title {
   color: var(--ant-color-text-secondary) !important;
-  font-size: 11.5px !important;
+  font-size: 12px !important;
   font-weight: 600 !important;
-  letter-spacing: 0.01em !important;
+  letter-spacing: 0.015em !important;
   text-transform: none !important;
 }
 
-/* 工作区与需求标题匹配 Git 区域的文字尺度。 */
-.app-left-sidebar .app-left-sidebar-project-and-files .app-left-sidebar-section--workspace > .app-repository-header .app-repository-header-title,
-.app-left-sidebar .app-left-sidebar-requirements-panel .app-repository-header-title {
-  font-size: 13px !important;
-  font-weight: 650 !important;
+.app-left-sidebar .app-left-sidebar-repo-panel-tabs {
+  background: var(--ant-color-fill-tertiary) !important;
+  border: none;
+  box-shadow: none;
+}
+
+/* Git 面板头部控件统一尺寸 */
+.app-left-sidebar .git-panel-header,
+.app-left-sidebar .app-repo-panel-collapsible .git-files-explorer-bar {
+  height: var(--sidebar-header-height) !important;
+  min-height: var(--sidebar-header-height) !important;
+  max-height: var(--sidebar-header-height);
+  padding: 3px 32px 3px 10px !important;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.app-left-sidebar .git-panel-header .ant-btn {
+  height: 22px !important;
+  min-height: 0 !important;
+  padding-block: 0 !important;
+}
+
+.app-left-sidebar .git-panel-header .app-left-sidebar-repo-panel-tabs {
+  height: 24px;
+  min-height: 0;
+  padding: 2px;
+}
+
+.app-left-sidebar .git-panel-header .app-left-sidebar-repo-panel-tab {
+  height: 20px !important;
+  min-height: 0 !important;
+  padding-block: 0 !important;
+}
+
+.app-left-sidebar .git-panel-header-right {
+  margin-left: auto;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.app-left-sidebar .git-panel-header-right .git-header-sync-actions.ant-space {
+  gap: 2px !important;
+  column-gap: 2px !important;
+}
+
+.app-left-sidebar .git-panel-header-right .ant-btn.ant-btn-sm {
+  width: 22px;
+  min-width: 22px;
+  max-width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--ant-color-text-secondary);
+}
+
+.app-left-sidebar .git-panel-header-right .ant-btn.ant-btn-text:hover:not(:disabled),
+.app-left-sidebar .git-files-explorer-actions .ant-btn:hover:not(:disabled) {
+  border-radius: 6px !important;
+  background: var(--sidebar-hover) !important;
   color: var(--ant-color-text) !important;
 }
 
-/* 列表项只内收 3px，让选中态像定位面，而非整栏的色块。 */
-.app-left-sidebar .app-left-sidebar-project-and-files .app-repository-list .app-repository-item {
-  width: calc(100% - 6px);
-  margin-inline: 3px;
-  border-radius: 5px;
+/* ── Git 提交卡片：在中性灰侧栏上浮起的纯白精密输入卡 ── */
+.app-left-sidebar .git-commit-section {
+  padding: 8px 10px 6px;
+  border-bottom: none;
+}
+
+.app-left-sidebar .git-commit-card {
+  border-radius: 10px;
+  border: 1px solid var(--sidebar-elevated-border);
+  background: var(--sidebar-elevated-card);
+  box-shadow: var(--wise-elevation-1);
+}
+
+.app-left-sidebar .git-commit-card:focus-within {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 55%, var(--ant-color-border));
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--ant-color-primary) 12%, transparent),
+    var(--wise-elevation-1);
+  background: var(--sidebar-elevated-card);
+}
+
+/* 树状/列表分段切换器：统一内凹轨 + 浮起白滑块（去除刺眼蓝方块） */
+.app-left-sidebar .git-view-toggle {
+  padding: 2px;
+  gap: 1px;
+  border: none;
+  border-radius: 7px;
+  background: var(--ant-color-fill-tertiary);
+}
+
+.app-left-sidebar .git-view-toggle .ant-btn {
+  border-radius: 5px !important;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-left-sidebar .git-view-toggle .ant-btn:hover {
+  color: var(--ant-color-text);
+  background: transparent !important;
+}
+
+.app-left-sidebar .git-view-toggle .ant-btn-primary {
+  color: var(--ant-color-text) !important;
+  background: var(--sidebar-elevated-card) !important;
+  box-shadow: var(--wise-elevation-1) !important;
+}
+
+.app-left-sidebar .git-branch-switcher-trigger.ant-btn {
+  height: 22px;
+  padding-inline: 6px;
+  color: var(--ant-color-text-secondary);
+  font-size: 11.5px;
+  border-radius: 6px;
+}
+
+.app-left-sidebar .git-branch-switcher-trigger.ant-btn:hover {
+  color: var(--ant-color-text);
+  background: var(--sidebar-hover);
+}
+
+/* ── Git 变更树：柔和对比与低饱和图标 ── */
+.app-left-sidebar .git-section-header {
+  min-height: 28px;
+  padding: 2px 10px;
+}
+
+.app-left-sidebar .git-section-header__title {
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.app-left-sidebar .git-file-list--tree {
+  padding-inline: 6px;
+}
+
+.app-left-sidebar .git-tree-node {
+  min-height: 24px;
+  border-radius: 6px;
+}
+
+.app-left-sidebar .git-tree-node--dir {
+  font-weight: 500;
+}
+
+.app-left-sidebar .git-tree-node--file .git-file-row {
+  min-height: 24px;
+  font-weight: 400;
+  border-radius: 6px;
+}
+
+.app-left-sidebar .git-tree-node:hover,
+.app-left-sidebar .git-file-row:hover {
+  background: var(--sidebar-hover);
+}
+
+.app-left-sidebar .git-tree-node-name,
+.app-left-sidebar .git-file-name {
+  font-size: 12.5px;
+  color: var(--ant-color-text-secondary);
+  font-weight: 400;
+}
+
+.app-left-sidebar .repo-tree-node-name,
+.app-left-sidebar .repo-tree-file-name {
+  font-size: var(--app-sidebar-list-font-size);
+  color: var(--sidebar-text);
+}
+
+.app-left-sidebar .git-tree-node-stats,
+.app-left-sidebar .git-file-counts {
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.app-left-sidebar .git-file-add {
+  color: color-mix(in srgb, var(--ant-color-success) 82%, var(--ant-color-text-secondary));
+}
+
+.app-left-sidebar .git-file-del {
+  color: color-mix(in srgb, var(--ant-color-error) 80%, var(--ant-color-text-secondary));
+}
+
+.app-left-sidebar .git-file-count--zero {
+  color: var(--ant-color-text-quaternary) !important;
+  opacity: 0.55;
+}
+
+.app-left-sidebar .explorer-tree-material-icon,
+.app-left-sidebar .git-tree-node-icon .explorer-tree-material-icon {
+  filter: saturate(0.58);
+  opacity: 0.9;
+}
+
+/* ── 工作区 / 仓库 / 会话树列表 ── */
+.app-left-sidebar .app-repository-list {
+  --app-sidebar-list-row-min-height: 28px;
+  padding-block: 6px;
+  background: var(--sidebar-content-surface);
+}
+
+.app-left-sidebar .app-repository-item :is(.app-repository-icon-wrap) + .app-repository-name-block {
+  margin-left: 4px;
+}
+
+.app-left-sidebar .app-left-sidebar-project-and-files .app-repository-list .app-repository-item,
+.app-left-sidebar .app-workspace-session-tree__row,
+.app-left-sidebar .app-left-sidebar-requirements-panel__row,
+.app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__item {
+  width: calc(100% - 14px);
+  margin-inline: 7px;
+  border-radius: 8px;
+}
+
+.app-left-sidebar .app-left-sidebar-project-and-files .app-repository-list .app-repository-item--repo,
+.app-left-sidebar .app-left-sidebar-project-and-files .app-repository-list .app-repository-item--project {
+  border: 1px solid transparent;
+  transition:
+    background-color var(--wise-motion-fast) var(--wise-ease-out),
+    border-color var(--wise-motion-fast) var(--wise-ease-out),
+    box-shadow var(--wise-motion-fast) var(--wise-ease-out),
+    color var(--wise-motion-fast) var(--wise-ease-out);
 }
 
 .app-left-sidebar .app-left-sidebar-project-and-files .app-repository-list .app-repository-item:hover {
   background: var(--sidebar-hover);
 }
 
-/* 仓库 / 项目行选中态跟随主题色渐变，避免点击时色块瞬间跳位。 */
-.app-left-sidebar .app-left-sidebar-project-and-files .app-repository-list .app-repository-item--repo,
-.app-left-sidebar .app-left-sidebar-project-and-files .app-repository-list .app-repository-item--project {
-  transition: background-color 0.14s var(--wise-ease-out, ease-out), color 0.14s var(--wise-ease-out, ease-out);
-}
-
+/* 激活仓库/项目：浮起白卡质感（如 Linear / macOS Pro），告别廉价天蓝条 */
 .app-left-sidebar .app-repository-item--project.app-repository-item--project-active,
 .app-left-sidebar .app-repository-item--repo.app-repository-item--repo-active {
-  background: var(--sidebar-selected) !important;
+  background: var(--sidebar-elevated-card) !important;
+  border-color: var(--sidebar-elevated-border);
+  box-shadow: var(--wise-elevation-1);
 }
 
 .app-left-sidebar .app-repository-item--project.app-repository-item--project-active:hover,
 .app-left-sidebar .app-repository-item--repo.app-repository-item--repo-active:hover {
-  background: var(--sidebar-selected) !important;
+  background: var(--sidebar-elevated-card) !important;
 }
 
 .app-left-sidebar .app-repository-row:has(.app-workspace-session-tree__row--active)
@@ -152,35 +394,75 @@
 .app-left-sidebar .app-repository-row:has(.app-repository-item--repo-active)
   .app-repository-item--project.app-repository-item--project-active {
   background: transparent !important;
+  border-color: transparent;
+  box-shadow: none;
 }
 
-.app-left-sidebar .app-workspace-session-tree__row {
-  width: calc(100% - 6px);
-  margin-inline: 3px;
-  border-radius: 7px;
-  transition: background-color 0.15s var(--wise-ease-out, ease-out), color 0.15s var(--wise-ease-out, ease-out);
+.app-left-sidebar .app-repository-name,
+.app-left-sidebar .app-workspace-session-tree__title {
+  color: var(--sidebar-text);
+}
+
+.app-left-sidebar .app-repository-item--repo-active .app-repository-name,
+.app-left-sidebar .app-repository-row:has(.app-workspace-session-tree__row--active) > .app-repository-item--repo .app-repository-name {
+  color: var(--ant-color-text);
+  font-weight: 600;
+}
+
+.app-left-sidebar .app-repository-item--repo-active .app-repository-icon--folder,
+.app-left-sidebar .app-repository-row:has(.app-workspace-session-tree__row--active) > .app-repository-item--repo .app-repository-icon--folder {
+  color: var(--ant-color-primary);
+}
+
+/* 会话树行 */
+.app-left-sidebar .app-workspace-session-tree {
+  border-left-color: color-mix(in srgb, var(--ant-color-border-secondary) 85%, transparent);
+}
+
+.app-left-sidebar .app-repository-list .app-workspace-session-tree__row {
+  position: relative;
+  height: var(--app-sidebar-list-row-min-height);
+  min-height: var(--app-sidebar-list-row-min-height);
+  transition:
+    background-color var(--wise-motion-fast) var(--wise-ease-out),
+    color var(--wise-motion-fast) var(--wise-ease-out);
 }
 
 .app-left-sidebar .app-workspace-session-tree__row--active,
 .app-left-sidebar .app-workspace-session-tree__row--active:hover {
-  background: var(--sidebar-selected);
+  background: var(--sidebar-elevated-card);
+  color: var(--ant-color-text);
+  box-shadow: var(--wise-elevation-1);
 }
 
-.app-left-sidebar .app-workspace-session-tree__more {
+.app-left-sidebar .app-workspace-session-tree__row--active::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 6px;
+  bottom: 6px;
+  width: 2.5px;
+  border-radius: 999px;
+  background: var(--ant-color-primary);
+}
+
+.app-left-sidebar .app-workspace-session-tree__row--active .app-workspace-session-tree__title {
+  color: var(--ant-color-text);
+  font-weight: 600;
+}
+
+.app-left-sidebar .app-repository-list .app-workspace-session-tree__more {
   width: auto;
-  margin-inline: 3px;
-  border-radius: 5px;
+  margin: 2px 7px;
+  border-radius: 6px;
+  min-height: 26px;
+  line-height: 26px;
+  color: var(--ant-color-text-tertiary);
 }
 
 .app-left-sidebar .app-workspace-session-tree__more:hover {
   background: var(--sidebar-hover);
-}
-
-.app-left-sidebar .app-left-sidebar-requirements-panel__row,
-.app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__item {
-  width: calc(100% - 6px);
-  margin-inline: 3px;
-  border-radius: 5px;
+  color: var(--ant-color-text-secondary);
 }
 
 .app-left-sidebar .app-left-sidebar-requirements-panel__row:hover,
@@ -188,13 +470,11 @@
   background: var(--sidebar-hover) !important;
 }
 
-.app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__item--active {
-  background: var(--sidebar-selected) !important;
-  border-left-color: transparent !important;
-}
-
+.app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__item--active,
 .app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__item--active:hover {
-  background: var(--sidebar-selected) !important;
+  background: var(--sidebar-elevated-card) !important;
+  box-shadow: var(--wise-elevation-1);
+  border-left-color: transparent !important;
 }
 
 .app-left-sidebar .app-repository-header-btn:focus-visible,
@@ -205,326 +485,30 @@
   outline-offset: -2px;
 }
 
-/* 整体侧栏：模块连续铺排，白色标题栏与淡蓝灰内容面区分层级。 */
-.app-left-sidebar.ant-layout-sider {
-  border-right: 0 !important;
-  box-shadow: none !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
-.app-left-sidebar .git-panel-header,
-.app-left-sidebar .git-diff-mode__head,
-.app-left-sidebar .git-commit-section,
-.app-left-sidebar .git-files-explorer-bar,
-.app-left-sidebar .app-left-sidebar-repo-panel-tabs {
-  background: var(--ant-color-bg-container) !important;
-  border-color: var(--sidebar-hairline);
-  box-shadow: none;
-}
-.app-left-sidebar .git-commit-section { padding: 8px 10px; }
-.app-left-sidebar .git-commit-card {
-  border-radius: 10px;
-  border-color: color-mix(in srgb, var(--ant-color-border) 55%, transparent);
-  background: var(--ant-color-bg-container);
-}
-.app-left-sidebar .app-repository-header,
-.app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__head {
-  min-height: var(--sidebar-header-height);
-  padding-inline: 10px;
-  border-top: 0;
-  border-bottom: 1px solid var(--sidebar-hairline) !important;
-}
-.app-left-sidebar .app-left-sidebar-topbar {
-  padding-inline: 10px;
-  border-bottom-color: var(--sidebar-hairline);
-}
-.app-left-sidebar .app-left-sidebar-topbar-btn,
-.app-left-sidebar .app-left-sidebar-compact-btn,
-.app-left-sidebar .app-repository-header-btn { border-radius: 6px; }
-.app-left-sidebar .app-left-sidebar-project-and-files .app-repository-list .app-repository-item,
-.app-left-sidebar .app-workspace-session-tree__row,
-.app-left-sidebar .app-left-sidebar-requirements-panel__row,
-.app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__item {
-  width: calc(100% - 12px);
-  margin-inline: 6px;
-  border-radius: 7px;
-}
-.app-left-sidebar .app-workspace-session-tree__row--active,
-.app-left-sidebar .app-workspace-session-tree__row--active:hover {
-  background: var(--sidebar-selected);
-  color: var(--ant-color-text);
-}
-.app-left-sidebar .app-workspace-session-tree { border-left-color: var(--sidebar-hairline); }
-.app-left-sidebar .app-workspace-session-tree__more {
-  margin-block: 2px;
-  color: var(--ant-color-text-tertiary);
-}
-.app-left-sidebar .git-tree-node:hover,
-.app-left-sidebar .git-file-row:hover {
-  background: var(--sidebar-hover);
-}
-
-.app-left-sidebar .app-left-sidebar-project-and-files {
-  gap: 0;
-  padding: 0;
-  background: var(--sidebar-content-surface);
-}
-.app-left-sidebar .app-left-sidebar-project-and-files > .app-left-sidebar-section {
-  margin: 0;
-  border: 0;
-  border-bottom: 0;
-  border-radius: 0;
-  background: var(--sidebar-content-surface);
-  box-shadow: none;
-  overflow: hidden;
-}
-.app-left-sidebar .app-left-sidebar-project-and-files > :is(.app-left-sidebar-section--requirements, .app-left-sidebar-section--workspace) {
-  border-top: 1px solid var(--sidebar-section-line);
-}
-.app-left-sidebar .app-left-sidebar-project-and-files > .app-left-sidebar-section--monitor,
-.app-left-sidebar .app-left-sidebar-project-and-files > .app-left-sidebar-section--requirements {
-  min-height: var(--sidebar-header-height);
-}
-.app-left-sidebar .app-left-sidebar-project-and-files[data-monitor-panel-hidden="true"] > .app-left-sidebar-section--monitor {
-  display: none;
-}
-.app-left-sidebar .app-left-sidebar-monitor-panel,
-.app-left-sidebar .app-left-sidebar-requirements-panel,
-.app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel {
-  border-top: 0;
-  background: var(--sidebar-content-surface);
-}
-.app-left-sidebar .app-left-sidebar-project-and-files .app-left-sidebar-section--workspace > .app-repository-header,
-.app-left-sidebar .app-left-sidebar-requirements-panel .app-repository-header,
-.app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__head,
-.app-left-sidebar .app-left-sidebar-repo-panel-header,
-.app-left-sidebar .app-left-sidebar-bottom-tab-content .git-files-explorer-bar,
-.app-left-sidebar .app-left-sidebar-repo-panel-tabs {
-  background: var(--sidebar-header-surface) !important;
-}
-.app-left-sidebar .app-left-sidebar-section--repoPanel > .app-left-sidebar-bottom-tabs,
-.app-left-sidebar .app-left-sidebar-bottom-tab-content,
-.app-left-sidebar .app-git-panel,
-.app-left-sidebar .git-panel-body,
-.app-left-sidebar .git-diff-mode {
-  background: var(--sidebar-content-surface);
-}
-.app-left-sidebar .app-repository-list { padding-block: 6px; background: var(--sidebar-content-surface); }
-
-/* 工作区导航单独放宽行高，仓库与会话采用相同的垂直节奏。 */
-.app-left-sidebar .app-repository-list {
-  --app-sidebar-list-row-min-height: 26px;
-}
-.app-left-sidebar .app-repository-list .app-workspace-session-tree__row {
-  height: var(--app-sidebar-list-row-min-height);
-  min-height: var(--app-sidebar-list-row-min-height);
-}
-.app-left-sidebar .app-repository-list .app-workspace-session-tree__more {
-  min-height: var(--app-sidebar-list-row-min-height);
-  line-height: var(--app-sidebar-list-row-min-height);
-}
-.app-left-sidebar .git-panel-header { padding-inline: 8px; }
-
-/* Git 与文件树收起后保留原工具栏；内容保活以保留输入与树展开状态。 */
-.app-left-sidebar .app-repo-panel-collapse-btn {
-  position: absolute;
-  top: 3px;
-  right: 6px;
-  z-index: 30;
-}
-.app-left-sidebar .app-repo-panel-collapsible .git-panel-header,
-.app-left-sidebar .app-repo-panel-collapsible .git-files-explorer-bar {
-  padding-right: 34px;
-  min-height: var(--sidebar-header-height);
-  cursor: pointer;
-}
-.app-repo-panel-collapsible {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 0;
-  min-height: 0;
-  overflow: hidden;
-}
-.app-repo-panel-collapsible--collapsed .git-panel-body,
-.app-repo-panel-collapsible--collapsed .git-panel-multi-body,
-.app-repo-panel-collapsible--collapsed .git-files-explorer-search,
-.app-repo-panel-collapsible--collapsed .git-files-explorer-scroll-region { display: none; }
-.app-left-sidebar .app-left-sidebar-bottom-tabs--collapsed {
-  height: var(--sidebar-header-height);
-  min-height: var(--sidebar-header-height) !important;
-  flex: 0 0 auto !important;
-}
-.app-left-sidebar .app-left-sidebar-bottom-tabs--collapsed:has(.app-left-sidebar-bottom-tab-content--split) {
-  height: calc(2 * var(--sidebar-header-height));
-  min-height: calc(2 * var(--sidebar-header-height)) !important;
-}
-.app-left-sidebar .app-left-sidebar-project-and-files > .app-left-sidebar-section--repoPanel:has(.app-left-sidebar-bottom-tabs--collapsed) {
-  flex: 0 0 auto;
-  min-height: calc(var(--sidebar-header-height) + 1px);
-}
-.app-left-sidebar .app-left-sidebar-bottom-tab-pane:has(> .app-repo-panel-collapsible--collapsed):not([hidden]) {
-  height: var(--sidebar-header-height) !important;
-  flex: 0 0 var(--sidebar-header-height) !important;
-}
-.app-left-sidebar-bottom-tab-content--split:has(.app-repo-panel-collapsible--collapsed) > .app-repo-panel-split-resize-handle { display: none; }
-.app-left-sidebar .git-panel-header-prefix,
-.app-left-sidebar .git-files-explorer-bar-prefix { display: flex; align-items: center; }
-.app-left-sidebar .app-left-sidebar-bottom-tab-content--split:has(> .app-left-sidebar-bottom-tab-pane > .app-repo-panel-collapsible--collapsed)
-  > .app-left-sidebar-bottom-tab-pane:has(> .app-repo-panel-collapsible:not(.app-repo-panel-collapsible--collapsed)) {
-  height: auto !important;
-  flex: 1 1 0 !important;
-}
-
-/* 所有模块头部采用同一高度；Git 内部控件不可反向撑高标题栏。 */
-.app-left-sidebar .git-panel-header,
-.app-left-sidebar .app-repo-panel-collapsible .git-files-explorer-bar {
-  height: var(--sidebar-header-height) !important;
-  min-height: var(--sidebar-header-height) !important;
-  max-height: var(--sidebar-header-height);
-  padding: 2px 34px 2px 8px !important;
-  box-sizing: border-box;
-  flex-shrink: 0;
-}
-.app-left-sidebar .git-panel-header .ant-btn,
-.app-left-sidebar .git-panel-header .app-left-sidebar-repo-panel-tab {
-  height: 22px !important;
-  min-height: 0 !important;
-  padding-block: 0 !important;
-}
-.app-left-sidebar .git-panel-header .app-left-sidebar-repo-panel-tabs {
-  height: 22px;
-  min-height: 0;
-  padding-block: 0;
-}
-
-/* 顶部边界专门负责调高；标题栏仍负责折叠和模块排序。 */
-.app-left-sidebar .app-left-sidebar-section__resize-top {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 5px;
-  z-index: 40;
-  cursor: row-resize;
-  touch-action: none;
-  user-select: none;
-  background: transparent;
-}
-.app-left-sidebar .app-left-sidebar-section__resize-top:hover,
-.app-left-sidebar .app-left-sidebar-section__resize-top:active,
-.app-left-sidebar .app-left-sidebar-section__resize-top:focus-visible {
-  background: color-mix(in srgb, var(--ant-color-primary) 35%, transparent);
-  outline: none;
-}
-.app-left-sidebar .app-left-sidebar-project-and-files > .app-left-sidebar-section[data-custom-height="true"] {
-  height: var(--sidebar-section-height);
-  flex: 0 1 var(--sidebar-section-height);
-  min-height: 52px;
-}
-.app-left-sidebar .app-left-sidebar-section--workspace[data-custom-height="true"] > .app-repository-list {
-  flex: 1 1 0;
-  min-height: 0;
-  max-height: none;
-}
-.app-left-sidebar .app-left-sidebar-section--requirements[data-custom-height="true"] > .app-left-sidebar-requirements-panel {
-  flex: 1 1 0;
-  min-height: 0;
-  max-height: none;
-}
-.app-left-sidebar .app-left-sidebar-section--requirements[data-custom-height="true"] .app-left-sidebar-requirements-panel__body {
-  max-height: none;
-}
-.app-left-sidebar .app-left-sidebar-project-and-files[data-workspace-list-section-collapsed="true"] > .app-left-sidebar-section--workspace[data-custom-height="true"],
-.app-left-sidebar .app-left-sidebar-project-and-files > .app-left-sidebar-section--requirements[data-custom-height="true"]:has(.app-left-sidebar-requirements-panel--section-collapsed) {
-  height: auto;
-  min-height: var(--sidebar-header-height);
-  flex: 0 0 auto;
-}
-.app-left-sidebar-project-and-files[data-workspace-list-section-collapsed="true"] > .app-left-sidebar-section--workspace .app-left-sidebar-section__resize-top,
-.app-left-sidebar-section--requirements:has(.app-left-sidebar-requirements-panel--section-collapsed) > .app-left-sidebar-section__resize-top {
-  display: none;
-}
-
-/* 当前仓库保留蓝色定位，降低饱和度，让右侧正文承担主要对比。 */
-.app-left-sidebar .app-repository-item--repo-active .app-repository-name,
-.app-left-sidebar .app-repository-row:has(.app-workspace-session-tree__row--active) > .app-repository-item--repo .app-repository-name {
-  color: color-mix(in srgb, var(--ant-color-primary, #1677ff) 70%, var(--ant-color-text-secondary));
-  font-weight: 600;
-}
-.app-left-sidebar .app-repository-item--repo-active .app-repository-icon--folder,
-.app-left-sidebar .app-repository-row:has(.app-workspace-session-tree__row--active) > .app-repository-item--repo .app-repository-icon--folder {
-  color: color-mix(in srgb, var(--ant-color-primary, #1677ff) 60%, var(--ant-color-text-secondary));
-}
-
-/* 导航保留字号和字重，以较柔和的文字与语义色退到内容画布之后。 */
-.app-left-sidebar .git-tree-node-name,
-.app-left-sidebar .git-file-name,
-.app-left-sidebar .repo-tree-node--dir .repo-tree-node-name,
-.app-left-sidebar .repo-tree-file-name,
-.app-left-sidebar .app-repository-name,
-.app-left-sidebar .app-workspace-session-tree__title {
-  color: var(--sidebar-text);
-}
-.app-left-sidebar .app-workspace-session-tree__row--active .app-workspace-session-tree__title {
-  color: var(--ant-color-text);
-}
-.app-left-sidebar .git-tree-node-stats,
-.app-left-sidebar .git-file-counts { font-weight: 400; }
-.app-left-sidebar .git-file-add {
-  color: color-mix(in srgb, var(--ant-color-success-text) 70%, var(--ant-color-text-secondary));
-}
-.app-left-sidebar .git-file-del {
-  color: color-mix(in srgb, var(--ant-color-error-text) 70%, var(--ant-color-text-secondary));
-}
-.app-left-sidebar .explorer-tree-material-icon { filter: saturate(0.65); }
-
-/* 分区工具栏统一右侧基线，紧凑排列操作入口。 */
+/* ── 分区头部操作按钮对齐基线 ── */
 .app-left-sidebar .app-repository-header-actions {
   margin-left: auto;
   justify-content: flex-end;
-  gap: 0;
+  gap: 2px;
   flex-shrink: 0;
 }
+
 .app-left-sidebar .app-repository-header-actions .app-repository-header-btn,
 .app-left-sidebar .app-repo-panel-collapse-btn {
-  width: 18px !important;
-  min-width: 18px !important;
-  height: 18px !important;
-}
-.app-left-sidebar .app-repo-panel-collapse-btn { right: 8px; top: 4px; }
-.app-left-sidebar .app-repo-panel-collapsible .git-panel-header,
-.app-left-sidebar .app-repo-panel-collapsible .git-files-explorer-bar {
-  padding-right: 28px !important;
-}
-.app-left-sidebar .git-panel-header-right {
-  margin-left: auto;
-  justify-content: flex-end;
-  gap: 0;
-}
-.app-left-sidebar .git-panel-header-right .git-header-sync-actions.ant-space {
-  gap: 0 !important;
-  column-gap: 0 !important;
-}
-.app-left-sidebar .git-panel-header-right .ant-btn.ant-btn-sm {
-  width: 18px;
-  min-width: 18px;
-  max-width: 18px;
-  height: 18px;
-  padding: 0;
+  width: 22px !important;
+  min-width: 22px !important;
+  height: 22px !important;
+  color: var(--ant-color-text-tertiary);
 }
 
-/* 工作区 / 需求与 Git 工具栏采用相同的 30px 行高和 8px 水平留白。 */
-.app-left-sidebar :is(.app-left-sidebar-section--workspace > .app-repository-header, .app-left-sidebar-requirements-panel__head) {
-  height: 30px !important;
-  min-height: 30px !important;
-  padding: 2px 8px !important;
-}
-
-.app-left-sidebar .app-left-sidebar-requirements-panel {
-  --requirements-panel-head-height: 30px;
+.app-left-sidebar .app-repository-header-actions .app-repository-header-btn:hover,
+.app-left-sidebar .app-repo-panel-collapse-btn:hover {
+  color: var(--ant-color-text);
+  background: var(--sidebar-hover);
 }
 
 .app-left-sidebar :is(.app-left-sidebar-section--workspace > .app-repository-header, .app-left-sidebar-requirements-panel__head) .app-repository-header-btn {
-  --sidebar-action-icon-size: 16px;
+  --sidebar-action-icon-size: 14px;
   width: 22px !important;
   min-width: 22px !important;
   height: 22px !important;
@@ -542,59 +526,140 @@
   font-size: var(--sidebar-action-icon-size);
 }
 
-/* 齿轮轮廓较饱满，单独缩小；保留按钮点击范围和工具栏间距。 */
 .app-left-sidebar :is(.app-left-sidebar-section--workspace > .app-repository-header, .app-left-sidebar-requirements-panel__head) .app-repository-header-btn:has(.app-sidebar-settings-icon) {
   --sidebar-action-icon-size: 12px;
 }
 
-/* Git 变更树保留适度对比，并为内容留出边距和行间距。 */
-.app-left-sidebar .git-section-header {
-  min-height: 30px;
-}
-.app-left-sidebar .git-section-header__title {
-  color: var(--ant-color-text-secondary);
-  font-weight: 500;
-}
-.app-left-sidebar .git-file-list--tree {
-  padding-inline: 6px;
-}
-.app-left-sidebar .git-tree-node {
-  min-height: 22px;
-}
-.app-left-sidebar .git-tree-node--dir {
-  font-weight: 500;
-}
-.app-left-sidebar .git-tree-node--file .git-file-row {
-  min-height: 22px;
-  font-weight: 400;
-}
-.app-left-sidebar .git-tree-node-name,
-.app-left-sidebar .git-file-name {
-  color: color-mix(in srgb, var(--ant-color-text) 70%, var(--ant-color-text-secondary));
-  font-weight: 400;
-}
-.app-left-sidebar .git-tree-node-stats,
-.app-left-sidebar .git-file-counts {
-  font-size: 11px;
-}
-.app-left-sidebar .git-file-add {
-  color: color-mix(in srgb, var(--ant-color-success-text) 70%, var(--ant-color-text-secondary));
-}
-.app-left-sidebar .git-file-del {
-  color: color-mix(in srgb, var(--ant-color-error-text) 70%, var(--ant-color-text-secondary));
-}
-.app-left-sidebar .git-tree-node-icon .explorer-tree-material-icon {
-  filter: saturate(0.7);
-  opacity: 0.95;
+/* ── Git 与文件树折叠保活 ── */
+.app-left-sidebar .app-repo-panel-collapse-btn {
+  position: absolute;
+  top: 5px;
+  right: 8px;
+  z-index: 30;
 }
 
+.app-left-sidebar .app-repo-panel-collapsible .git-panel-header,
+.app-left-sidebar .app-repo-panel-collapsible .git-files-explorer-bar {
+  padding-right: 34px !important;
+  min-height: var(--sidebar-header-height);
+  cursor: pointer;
+}
+
+.app-repo-panel-collapsible {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.app-repo-panel-collapsible--collapsed .git-panel-body,
+.app-repo-panel-collapsible--collapsed .git-panel-multi-body,
+.app-repo-panel-collapsible--collapsed .git-files-explorer-search,
+.app-repo-panel-collapsible--collapsed .git-files-explorer-scroll-region {
+  display: none;
+}
+
+.app-left-sidebar .app-left-sidebar-bottom-tabs--collapsed {
+  height: var(--sidebar-header-height);
+  min-height: var(--sidebar-header-height) !important;
+  flex: 0 0 auto !important;
+}
+
+.app-left-sidebar .app-left-sidebar-bottom-tabs--collapsed:has(.app-left-sidebar-bottom-tab-content--split) {
+  height: calc(2 * var(--sidebar-header-height));
+  min-height: calc(2 * var(--sidebar-header-height)) !important;
+}
+
+.app-left-sidebar .app-left-sidebar-project-and-files > .app-left-sidebar-section--repoPanel:has(.app-left-sidebar-bottom-tabs--collapsed) {
+  flex: 0 0 auto;
+  min-height: calc(var(--sidebar-header-height) + 1px);
+}
+
+.app-left-sidebar .app-left-sidebar-bottom-tab-pane:has(> .app-repo-panel-collapsible--collapsed):not([hidden]) {
+  height: var(--sidebar-header-height) !important;
+  flex: 0 0 var(--sidebar-header-height) !important;
+}
+
+.app-left-sidebar-bottom-tab-content--split:has(.app-repo-panel-collapsible--collapsed) > .app-repo-panel-split-resize-handle {
+  display: none;
+}
+
+.app-left-sidebar .git-panel-header-prefix,
+.app-left-sidebar .git-files-explorer-bar-prefix {
+  display: flex;
+  align-items: center;
+  border-right: none;
+  padding-right: 0;
+}
+
+.app-left-sidebar .app-left-sidebar-bottom-tab-content--split:has(> .app-left-sidebar-bottom-tab-pane > .app-repo-panel-collapsible--collapsed)
+  > .app-left-sidebar-bottom-tab-pane:has(> .app-repo-panel-collapsible:not(.app-repo-panel-collapsible--collapsed)) {
+  height: auto !important;
+  flex: 1 1 0 !important;
+}
+
+/* ── 顶部边界拖拽调高 ── */
+.app-left-sidebar .app-left-sidebar-section__resize-top {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 5px;
+  z-index: 40;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+  background: transparent;
+}
+
+.app-left-sidebar .app-left-sidebar-section__resize-top:hover,
+.app-left-sidebar .app-left-sidebar-section__resize-top:active,
+.app-left-sidebar .app-left-sidebar-section__resize-top:focus-visible {
+  background: color-mix(in srgb, var(--ant-color-primary) 35%, transparent);
+  outline: none;
+}
+
+.app-left-sidebar .app-left-sidebar-project-and-files > .app-left-sidebar-section[data-custom-height="true"] {
+  height: var(--sidebar-section-height);
+  flex: 0 1 var(--sidebar-section-height);
+  min-height: 52px;
+}
+
+.app-left-sidebar .app-left-sidebar-section--workspace[data-custom-height="true"] > .app-repository-list {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+}
+
+.app-left-sidebar .app-left-sidebar-section--requirements[data-custom-height="true"] > .app-left-sidebar-requirements-panel {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+}
+
+.app-left-sidebar .app-left-sidebar-section--requirements[data-custom-height="true"] .app-left-sidebar-requirements-panel__body {
+  max-height: none;
+}
+
+.app-left-sidebar .app-left-sidebar-project-and-files[data-workspace-list-section-collapsed="true"] > .app-left-sidebar-section--workspace[data-custom-height="true"],
+.app-left-sidebar .app-left-sidebar-project-and-files > .app-left-sidebar-section--requirements[data-custom-height="true"]:has(.app-left-sidebar-requirements-panel--section-collapsed) {
+  height: auto;
+  min-height: var(--sidebar-header-height);
+  flex: 0 0 auto;
+}
+
+.app-left-sidebar-project-and-files[data-workspace-list-section-collapsed="true"] > .app-left-sidebar-section--workspace .app-left-sidebar-section__resize-top,
+.app-left-sidebar-section--requirements:has(.app-left-sidebar-requirements-panel--section-collapsed) > .app-left-sidebar-section__resize-top {
+  display: none;
+}
+
+/* ── 侧栏全局智能体与群组行对齐 ── */
 .app-left-sidebar .app-left-sidebar-requirements-panel__row-title,
 .app-left-sidebar .global-agents-list .repository-group-row__name,
 .app-left-sidebar .app-workspace-session-tree__title {
   font-size: 13px;
 }
 
-/* 侧栏智能体/群组行「更多」与仓库行「更多」共用同一右侧基线：6px 行外边距 + 8px 行内边距 + 2px 操作间距。 */
 .app-left-sidebar .repository-group-list {
   padding-right: 16px;
 }
@@ -604,16 +669,18 @@
 }
 
 .app-left-sidebar .global-agents-list .repository-group-member-heading {
-  width: calc(100% - 12px);
-  margin-inline: 6px;
+  width: calc(100% - 14px);
+  margin-inline: 7px;
   padding-right: 10px;
+  border-radius: 8px;
 }
 
 .app-left-sidebar .repository-group-more {
-  width: 18px;
-  min-width: 18px;
-  max-width: 18px;
-  height: 18px;
+  width: 20px;
+  min-width: 20px;
+  max-width: 20px;
+  height: 20px;
+  border-radius: 5px;
   color: var(--ant-color-text-tertiary);
 }
 
@@ -625,7 +692,13 @@
 .app-left-sidebar .repository-group-more:hover,
 .app-left-sidebar .repository-group-more:focus-visible {
   color: var(--ant-color-text);
-  background: var(--ant-color-fill-content);
+  background: var(--sidebar-hover);
 }
 
-.app-repo-panel-view-title { color: var(--ant-color-text); font-size: 12px; font-weight: 600; white-space: nowrap; padding-right: 8px; }
+.app-repo-panel-view-title {
+  color: var(--ant-color-text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  padding-right: 8px;
+}

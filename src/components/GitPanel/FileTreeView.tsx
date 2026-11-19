@@ -143,9 +143,9 @@ function FileTreeNodeComponent({
               ) : null}
             </Space>
             <span className="git-tree-node-stats">
-              <span className="git-file-add">+{node.additions}</span>
+              <span className={`git-file-add${node.additions === 0 ? " git-file-count--zero" : ""}`}>+{node.additions}</span>
               <span className="git-file-sep">/</span>
-              <span className="git-file-del">-{node.deletions}</span>
+              <span className={`git-file-del${node.deletions === 0 ? " git-file-count--zero" : ""}`}>-{node.deletions}</span>
             </span>
           </span>
         </div>

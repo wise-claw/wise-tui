@@ -1,6 +1,6 @@
 .app-topbar-btn.app-claude-code-tools-topbar-btn svg {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 
 .app-left-sidebar-topbar-btn.app-claude-code-tools-topbar-btn {
@@ -9,14 +9,14 @@
 }
 
 .app-left-sidebar-topbar-btn.app-claude-code-tools-topbar-btn svg {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 
 .app-topbar-btn.app-claude-code-tools-topbar-btn svg.app-execution-engine-mascot,
 .app-left-sidebar-topbar-btn.app-claude-code-tools-topbar-btn svg.app-execution-engine-mascot {
-  width: 20px;
-  height: 20px;
+  width: 17px;
+  height: 17px;
 }
 
 .app-claude-code-tools-topbar-popover {

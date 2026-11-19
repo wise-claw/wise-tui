@@ -4,19 +4,19 @@
   justify-content: flex-end;
   flex-wrap: wrap;
   flex-shrink: 0;
-  gap: 4px 14px;
-  min-height: 24px;
-  padding: 6px 8px 0;
-  color: var(--ant-color-text-tertiary);
+  gap: 4px 12px;
+  min-height: 22px;
+  padding: 6px 4px 0;
+  color: var(--ant-color-text-quaternary);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  line-height: 1.5;
+  line-height: 1.45;
 }
-.app-engine-status b { color: var(--ant-color-text-secondary); font-weight: 500; }
-.app-engine-status b.app-engine-status__rate--stale { color: var(--ant-color-text-tertiary); font-weight: 400; }
+.app-engine-status b { color: var(--ant-color-text-tertiary); font-weight: 500; }
+.app-engine-status b.app-engine-status__rate--stale { color: var(--ant-color-text-quaternary); font-weight: 400; }
 .app-engine-status__duration { white-space: nowrap; }
-@media (max-width: 620px) { .app-engine-status { gap: 4px 9px; font-size: 10px; } }
+@media (max-width: 620px) { .app-engine-status { gap: 4px 8px; font-size: 10px; } }
 
-.app-engine-status .app-claude-context-compact-ring { width: auto; height: auto; min-width: 0; gap: 5px; border-radius: 4px; font: inherit; white-space: nowrap; }
-.app-engine-status__context-label { color: var(--ant-color-text-secondary); }
+.app-engine-status .app-claude-context-compact-ring { width: auto; height: auto; min-width: 0; gap: 5px; border-radius: 5px; font: inherit; white-space: nowrap; }
+.app-engine-status__context-label { color: var(--ant-color-text-tertiary); }
 .app-engine-status__daily { margin-right: auto; white-space: nowrap; }

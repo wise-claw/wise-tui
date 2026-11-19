@@ -174,6 +174,10 @@ export function relativePathInRepository(repositoryPath: string, filePath: strin
   const repoNorm = repo.replace(/\\/g, "/");
   const fileNorm = file.replace(/\\/g, "/");
 
+  // `~/…` 指向 home 目录的全局文件，不是仓库相对路径；交给 home 展开链路处理。
+  if (fileNorm === "~" || fileNorm.startsWith("~/")) {
+    return null;
+  }
   if (fileNorm.startsWith(`${repoNorm}/`)) {
     return fileNorm.slice(repoNorm.length + 1);
   }

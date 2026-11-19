@@ -239,9 +239,9 @@
 }
 
 .app-hub__tag--purple {
-  background: rgba(114, 46, 209, 0.1);
-  color: #722ed1;
-  border-color: rgba(114, 46, 209, 0.25);
+  background: color-mix(in srgb, var(--ant-purple-6, #722ed1) 10%, transparent);
+  color: var(--ant-purple-6, #722ed1);
+  border-color: color-mix(in srgb, var(--ant-purple-6, #722ed1) 24%, transparent);
 }
 
 .app-hub__tag--mono {

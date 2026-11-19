@@ -5,7 +5,7 @@
   min-height: 0;
   min-width: 0;
   height: 100%;
-  background: var(--ant-color-bg-container);
+  background: var(--wise-surface-rail);
   border-right: 1px solid var(--ant-color-border-secondary);
   overflow: hidden;
 }

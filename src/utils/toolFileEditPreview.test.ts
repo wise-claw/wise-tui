@@ -150,6 +150,11 @@ describe("relativePathInRepository", () => {
   test("returns null for paths outside repository", () => {
     expect(relativePathInRepository("/Users/me/wise", "/tmp/other.ts")).toBeNull();
   });
+
+  test("returns null for home-relative paths instead of treating them as repo-relative", () => {
+    expect(relativePathInRepository("/Users/me/wise", "~/.claude/settings.json")).toBeNull();
+    expect(relativePathInRepository("/Users/me/wise", "~")).toBeNull();
+  });
 });
 
 describe("extractToolFileEditPreview apply_patch", () => {

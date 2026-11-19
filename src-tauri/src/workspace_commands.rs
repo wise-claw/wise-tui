@@ -16,12 +16,15 @@ fn user_claude_agents_dir() -> Result<PathBuf, String> {
 
 #[tauri::command]
 pub(crate) fn open_in_finder(app: tauri::AppHandle, path: String) -> Result<(), String> {
-    let path_buf = std::path::PathBuf::from(&path);
+    // 消息里模型写入的「全局文件」常用 `~/.claude/...`、`~/.wise/...`。PathBuf 不会
+    // 自动展开 `~`，这里复用统一入口，与仓库目录命令保持同一口径。
+    let path_buf = crate::project_workspace_paths::expand_tilde_in_path(&path);
     if !path_buf.exists() {
         return Err(format!("Path does not exist: {}", path));
     }
+    let resolved = path_buf.to_string_lossy().to_string();
     app.opener()
-        .open_path(&path, None::<String>)
+        .open_path(&resolved, None::<String>)
         .map_err(|e| e.to_string())
 }
 

@@ -36,6 +36,7 @@ interface ThemePalette {
   border: string;
   borderSecondary: string;
   split: string;
+  text: string;
   textSecondary: string;
   textTertiary: string;
   textQuaternary: string;
@@ -45,51 +46,53 @@ interface ThemePalette {
 }
 
 const LIGHT_PALETTE: ThemePalette = {
-  // macOS 系统蓝：比 AntD 默认 #1677ff 更纯净，选中态/链接的辨识度更高
-  primary: "#007aff",
-  info: "#007aff",
-  success: "#248a3d",
-  warning: "#c96a00",
-  error: "#e0342c",
-  // macOS 窗口底：中性灰 #f5f5f7，不带蓝味，白卡片浮得干净、久看不腻
-  bgLayout: "#f5f5f7",
+  // 克制的工作台钴蓝：比默认高饱和系统蓝更沉稳耐看，仅用于焦点、链接与主操作
+  primary: "#2563eb",
+  info: "#2563eb",
+  success: "#15803d",
+  warning: "#b45309",
+  error: "#dc2626",
+  // 三层中性灰白阶梯：侧栏/铺底 #f6f6f8 → 画布纯白 #ffffff → 浮层纯白配微阴影，零蓝味
+  bgLayout: "#f6f6f8",
   bgContainer: "#ffffff",
   bgElevated: "#ffffff",
-  siderBg: "#f2f2f5",
-  // 发丝描边统一中性灰（对齐 macOS separator），冷暖一致、轮廓不发虚
-  border: "#d9d9de",
-  borderSecondary: "#e8e8ed",
-  split: "#e8e8ed",
-  // 对齐 macOS label 层级：secondary/tertiary/quaternary 逐级变浅但小字号仍可读
-  textSecondary: "#48484d",
-  textTertiary: "#6e6e73",
-  textQuaternary: "#8e8e93",
-  // macOS 系统填充基色 rgba(120,120,128,*)：hover/按压反馈是中性灰而非蓝黑
-  fillSecondary: "rgba(120, 120, 128, 0.14)",
-  fillTertiary: "rgba(120, 120, 128, 0.09)",
-  fillQuaternary: "rgba(120, 120, 128, 0.05)",
+  siderBg: "#f6f6f8",
+  // 精密发丝描边：外框与内分隔逐级退让，轮廓利落不发虚
+  border: "#dcdce2",
+  borderSecondary: "#eaeaef",
+  split: "#eaeaef",
+  // Zinc 墨色层级：正文深炭黑不刺眼，次级文字清晰可读
+  text: "#18181b",
+  textSecondary: "#52525b",
+  textTertiary: "#71717a",
+  textQuaternary: "#a1a1aa",
+  // 中性微填充：hover 与按压反馈克制自然，不染脏底色
+  fillSecondary: "rgba(24, 24, 27, 0.08)",
+  fillTertiary: "rgba(24, 24, 27, 0.048)",
+  fillQuaternary: "rgba(24, 24, 27, 0.028)",
 };
 
 const DARK_PALETTE: ThemePalette = {
-  // macOS 深色系统蓝，深色底上保证 AA 对比度
-  primary: "#0a84ff",
-  info: "#0a84ff",
-  success: "#34c759",
-  warning: "#e8a33d",
-  error: "#f0655c",
-  // macOS 深色窗口层级：#1c1c1e 容器 + 更深的铺底，中性灰长时间阅读不压眼
-  bgLayout: "#141416",
-  bgContainer: "#1c1c1e",
-  bgElevated: "#2a2a2c",
-  siderBg: "#18181a",
-  border: "#3a3a3c",
-  borderSecondary: "#2c2c2e",
-  split: "#2c2c2e",
-  textSecondary: "rgba(255, 255, 255, 0.76)",
-  textTertiary: "rgba(255, 255, 255, 0.58)",
-  textQuaternary: "rgba(255, 255, 255, 0.42)",
-  fillSecondary: "rgba(255, 255, 255, 0.08)",
-  fillTertiary: "rgba(255, 255, 255, 0.05)",
+  // 深色底上的通透钴蓝，保证 AA 对比度且不刺眼
+  primary: "#5b9bff",
+  info: "#5b9bff",
+  success: "#3fb950",
+  warning: "#d29922",
+  error: "#f85149",
+  // 精密深炭层级：铺底 #111114 → 侧栏 #151518 → 主画布 #1a1a1e → 浮层 #242429
+  bgLayout: "#111114",
+  bgContainer: "#1a1a1e",
+  bgElevated: "#242429",
+  siderBg: "#151518",
+  border: "#32323a",
+  borderSecondary: "#26262c",
+  split: "#26262c",
+  text: "rgba(244, 244, 245, 0.94)",
+  textSecondary: "rgba(228, 228, 231, 0.72)",
+  textTertiary: "rgba(161, 161, 170, 0.74)",
+  textQuaternary: "rgba(161, 161, 170, 0.48)",
+  fillSecondary: "rgba(255, 255, 255, 0.09)",
+  fillTertiary: "rgba(255, 255, 255, 0.055)",
   fillQuaternary: "rgba(255, 255, 255, 0.03)",
 };
 
@@ -108,26 +111,26 @@ function sharedShapeTokens() {
     borderRadiusSM: 6,
     borderRadiusXS: 4,
     wireframe: false,
-    motionDurationMid: "0.18s",
-    motionDurationSlow: "0.28s",
-    motionEaseInOut: "cubic-bezier(0.33, 1, 0.68, 1)",
+    motionDurationMid: "0.16s",
+    motionDurationSlow: "0.24s",
+    motionEaseInOut: "cubic-bezier(0.22, 1, 0.36, 1)",
   } as const;
 }
 
 function shadowTokens(dark: boolean) {
   if (dark) {
     return {
-      // 深色下纯黑大阴影会糊成一块；用「贴地 + 环境」两层，保留边缘可读性
-      boxShadow: "0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 20px -8px rgba(0, 0, 0, 0.6)",
-      boxShadowSecondary: "0 2px 6px rgba(0, 0, 0, 0.4), 0 20px 48px -16px rgba(0, 0, 0, 0.72)",
-      boxShadowTertiary: "0 1px 2px rgba(0, 0, 0, 0.4)",
+      // 深色下用「微描边贴地 + 柔和环境」两层，保留浮层边缘清晰度
+      boxShadow: "0 1px 2px rgba(0, 0, 0, 0.45), 0 8px 24px -8px rgba(0, 0, 0, 0.65)",
+      boxShadowSecondary: "0 2px 8px rgba(0, 0, 0, 0.48), 0 18px 44px -14px rgba(0, 0, 0, 0.78)",
+      boxShadowTertiary: "0 1px 2px rgba(0, 0, 0, 0.42)",
     } as const;
   }
   return {
-    // 浅色下先用 1px 接触阴影定住轮廓，再用大半径负扩散做柔和环境光（中性黑，不带蓝味）
-    boxShadow: "0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 20px -10px rgba(0, 0, 0, 0.12)",
-    boxShadowSecondary: "0 2px 6px rgba(0, 0, 0, 0.04), 0 20px 48px -18px rgba(0, 0, 0, 0.18)",
-    boxShadowTertiary: "0 1px 2px rgba(0, 0, 0, 0.05)",
+    // 浅色下用极轻 1px 接触阴影定形，再叠克制弥散阴影，呈现精致桌面端悬浮质感
+    boxShadow: "0 1px 2px rgba(24, 24, 27, 0.04), 0 6px 20px -8px rgba(24, 24, 27, 0.10)",
+    boxShadowSecondary: "0 2px 6px rgba(24, 24, 27, 0.05), 0 16px 40px -14px rgba(24, 24, 27, 0.14)",
+    boxShadowTertiary: "0 1px 2px rgba(24, 24, 27, 0.04)",
   } as const;
 }
 
@@ -149,6 +152,7 @@ export function buildAppThemeConfig(dark: boolean): ThemeConfig {
       colorBorder: palette.border,
       colorBorderSecondary: palette.borderSecondary,
       colorSplit: palette.split,
+      colorText: palette.text,
       colorTextSecondary: palette.textSecondary,
       colorTextTertiary: palette.textTertiary,
       colorTextQuaternary: palette.textQuaternary,
@@ -166,7 +170,7 @@ export function buildAppThemeConfig(dark: boolean): ThemeConfig {
         headerBg: palette.bgContainer,
         footerBg: palette.bgLayout,
       },
-      // 侧栏/配置导航：胶囊选中态 + 更紧的行高，贴合 13px 基准
+      // 侧栏/配置导航：克制圆角胶囊与紧凑行高
       Menu: {
         itemHeight: 32,
         itemBorderRadius: 8,
@@ -176,20 +180,25 @@ export function buildAppThemeConfig(dark: boolean): ThemeConfig {
         iconMarginInlineEnd: 8,
       },
       Tooltip: { borderRadius: 8 },
-      Segmented: { itemSelectedBg: palette.bgElevated, trackPadding: 3, borderRadius: 8 },
+      Segmented: {
+        itemSelectedBg: palette.bgElevated,
+        trackBg: palette.fillTertiary,
+        trackPadding: 2,
+        borderRadius: 8,
+      },
       Tabs: { horizontalItemGutter: 20, titleFontSize: APP_BASE_FONT_SIZE },
-      Card: { borderRadiusLG: 14 },
-      Modal: { borderRadiusLG: 16, titleFontSize: 15 },
+      Card: { borderRadiusLG: 12 },
+      Modal: { borderRadiusLG: 14, titleFontSize: 15 },
       Drawer: { footerPaddingBlock: 10 },
-      Collapse: { borderRadiusLG: 12 },
-      Table: { borderRadius: 12, headerBorderRadius: 12 },
+      Collapse: { borderRadiusLG: 10 },
+      Table: { borderRadius: 10, headerBorderRadius: 10 },
       Tag: { borderRadiusSM: 6 },
       Popover: { borderRadiusLG: 12 },
-      Dropdown: { borderRadiusLG: 12, controlPaddingHorizontal: 10 },
+      Dropdown: { borderRadiusLG: 10, controlPaddingHorizontal: 10 },
       Input: { borderRadius: 8 },
-      Button: { borderRadius: 8, paddingInline: 13, fontWeight: 500 },
-      Switch: { trackMinWidth: 38 },
-      Tree: { titleHeight: 24, nodeSelectedBg: `${palette.primary}1f` },
+      Button: { borderRadius: 8, paddingInline: 12, fontWeight: 500, defaultShadow: "none", primaryShadow: "none" },
+      Switch: { trackMinWidth: 36 },
+      Tree: { titleHeight: 26, nodeSelectedBg: palette.fillSecondary },
       Empty: { controlHeightLG: 40 },
     },
   };

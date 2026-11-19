@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 📄 会话里的文件卡片在文件被移动后仍能打开
+
+- **点击时动态找回新位置**：AI 在会话中先用 Write 生成文件、随后又 `mv`/重命名挪走时，消息里的编辑卡 / 变更汇总卡记录的还是旧路径。现在点文件名会先探测旧路径是否还在；不在了就按文件名在当前仓库搜索，挑出最可能的新位置直接打开，并提示「已打开新位置」——历史消息数据不改。
+- **挑选取胜出规则**：只认 basename 精确相同（不区分大小写）的文件，按与原路径的目录重合度打分；候选唯一直接打开，多个同名文件分数打平则放弃猜测、给出可见提示，避免打开错文件。
+- **兼容与性能**：文件没移动时只多一次轻量 stat；解析失败一律回退旧路径，仍由编辑器给出「不存在 / 过大 / 非普通文件」提示。滚动锚点采集保持在异步解析之前同步完成，打开后仍回到原消息位置。
+
 ### ⌨️ 斜杠命令目录补齐 Claude Code 官方全集，并加了同步守卫
 
 - **内置目录 100 → 123 条**：按官方命令参考逐条校对，补入 `/subtask`、`/artifacts`、`/artifact-capabilities`、`/artifact-diagramming`、`/advisor`、`/autocompact`、`/auto-mode-setup`、`/bug`、`/cd`、`/claude-in-chrome`、`/dataviz`、`/design`、`/design-consent`、`/design-login`、`/design-revoke`、`/design-sync`、`/import`、`/list-agents`、`/output-style`、`/plugin-authoring`、`/rate-limit-options`、`/restart`、`/skill-doctor`、`/slides`、`/update-config`、`/workflow-authoring` 共 26 条，描述写明所需版本与前提（如 artifacts 环境、v2.1.265+、云会话）。

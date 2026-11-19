@@ -16,6 +16,17 @@ const openInFinderMock = mock(async (_path: string) => {});
 mock.module("../../services/repository", () => ({
   openInFinder: openInFinderMock,
 }));
+mock.module("@tauri-apps/api/path", () => ({
+  homeDir: mock(async () => "/Users/test"),
+}));
+
+const resolveForOpenMock = mock(async (_repo: string, relativePath: string) => ({
+  relativePath,
+  moved: false,
+}));
+mock.module("../../services/chatMessageFileResolve", () => ({
+  resolveChatMessageFileForOpen: resolveForOpenMock,
+}));
 
 const { openChatMessageFileFromRow, resolveChatMessageFileOpenAction } = await import(
   "./chatMessageFileOpen"
@@ -46,6 +57,8 @@ beforeEach(() => {
   }
   openInFinderMock.mockClear();
   openInFinderMock.mockImplementation(async () => {});
+  resolveForOpenMock.mockClear();
+  resolveForOpenMock.mockImplementation(async (_repo, relativePath) => ({ relativePath, moved: false }));
   spies = [
     spyOn(message, "info").mockImplementation(() => undefined as never),
     spyOn(message, "warning").mockImplementation(() => undefined as never),
@@ -119,22 +132,68 @@ describe("resolveChatMessageFileOpenAction 路由", () => {
       filePath: "src/a.ts",
     });
   });
+
+  test("home 相对路径优先于仓库相对路径，不被拼成 <repo>/~/…", () => {
+    expect(resolveChatMessageFileOpenAction("/repo", "~/.claude/settings.json")).toEqual({
+      kind: "home",
+      homePath: "~/.claude/settings.json",
+    });
+    expect(resolveChatMessageFileOpenAction(null, "~/.wise/tabs.json")).toEqual({
+      kind: "home",
+      homePath: "~/.wise/tabs.json",
+    });
+    expect(resolveChatMessageFileOpenAction("/repo", "~")).toEqual({
+      kind: "home",
+      homePath: "~",
+    });
+  });
 });
 
 describe("openChatMessageFileFromRow 打开与提示", () => {
-  test("仓库内文件派发打开事件并记住滚动锚点", () => {
+  test("仓库内文件派发打开事件并记住滚动锚点", async () => {
     const received: Array<{ repositoryPath?: string | null; relativePath: string }> = [];
     const listener = (event: Event) => {
       received.push((event as CustomEvent).detail);
     };
     window.addEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
     openChatMessageFileFromRow(rowClickEvent(), "/repo", "/repo/src/a.ts");
+    await flush();
     window.removeEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
     expect(received).toEqual([{ repositoryPath: "/repo", relativePath: "src/a.ts" }]);
     expect(takeChatScrollFileOpenAnchor()).toEqual({ scrollTop: 120, messageId: "42" });
     expect(spies[0]).not.toHaveBeenCalled();
     expect(spies[1]).not.toHaveBeenCalled();
     expect(spies[2]).not.toHaveBeenCalled();
+  });
+
+  test("文件被移动时用解析出的新路径打开并提示", async () => {
+    resolveForOpenMock.mockImplementation(async () => ({ relativePath: "docs/a.ts", moved: true }));
+    const received: Array<{ repositoryPath?: string | null; relativePath: string }> = [];
+    const listener = (event: Event) => {
+      received.push((event as CustomEvent).detail);
+    };
+    window.addEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
+    openChatMessageFileFromRow(rowClickEvent(), "/repo", "/repo/old/a.ts");
+    await flush();
+    window.removeEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
+    expect(received).toEqual([{ repositoryPath: "/repo", relativePath: "docs/a.ts" }]);
+    expect(spies[0]).toHaveBeenCalledTimes(1);
+    expect(String(spies[0].mock.calls[0]?.[0])).toContain("docs/a.ts");
+  });
+
+  test("解析器抛错时回退到原路径打开", async () => {
+    resolveForOpenMock.mockImplementation(async () => {
+      throw new Error("stat failed");
+    });
+    const received: Array<{ repositoryPath?: string | null; relativePath: string }> = [];
+    const listener = (event: Event) => {
+      received.push((event as CustomEvent).detail);
+    };
+    window.addEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
+    openChatMessageFileFromRow(rowClickEvent(), "/repo", "/repo/src/a.ts");
+    await flush();
+    window.removeEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
+    expect(received).toEqual([{ repositoryPath: "/repo", relativePath: "src/a.ts" }]);
   });
 
   test("仓库外绝对路径用系统应用打开并提示", async () => {
@@ -160,6 +219,15 @@ describe("openChatMessageFileFromRow 打开与提示", () => {
     expect(spies[1]).toHaveBeenCalledTimes(1);
     expect(String(spies[1].mock.calls[0]?.[0])).toContain("src/a.ts");
     expect(openInFinderMock).not.toHaveBeenCalled();
+  });
+
+  test("home 相对路径展开后用系统应用打开，并提示真实绝对路径", async () => {
+    openChatMessageFileFromRow(rowClickEvent(), "/repo", "~/.claude/settings.json");
+    await flush();
+    await flush();
+    expect(openInFinderMock).toHaveBeenCalledWith("/Users/test/.claude/settings.json");
+    expect(String(spies[0].mock.calls[0]?.[0])).toContain("/Users/test/.claude/settings.json");
+    expect(String(spies[0].mock.calls[0]?.[0])).toContain("主目录");
   });
 });
 

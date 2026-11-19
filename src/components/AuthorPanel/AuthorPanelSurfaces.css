@@ -1,12 +1,12 @@
 /* 工作台配置的统一展示层。仅作用于配置页面，保留弹窗和独立 Hub 的原有布局。 */
 .author-panel {
   --author-surface: var(--ant-color-bg-container);
-  --author-canvas: color-mix(in srgb, var(--ant-color-bg-layout) 40%, var(--ant-color-bg-container));
-  --author-surface-muted: color-mix(in srgb, var(--ant-color-fill-quaternary) 60%, var(--ant-color-bg-container));
+  --author-canvas: var(--wise-surface-canvas);
+  --author-surface-muted: var(--wise-surface-recessed);
   --author-border: var(--ant-color-border-secondary);
   --author-accent-soft: color-mix(in srgb, var(--ant-color-primary) 7%, var(--ant-color-bg-container));
   --author-radius: 12px;
-  --author-shadow: 0 2px 8px color-mix(in srgb, var(--ant-color-text) 3%, transparent);
+  --author-shadow: var(--wise-elevation-1);
   background: var(--author-canvas);
   container: author-config / inline-size;
 }

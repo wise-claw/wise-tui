@@ -142,9 +142,9 @@ export const FileRow = memo(function FileRow({
           )}
         </Space>
         <span className="git-file-counts">
-          <span className="git-file-add">+{file.additions}</span>
+          <span className={`git-file-add${file.additions === 0 ? " git-file-count--zero" : ""}`}>+{file.additions}</span>
           <span className="git-file-sep">/</span>
-          <span className="git-file-del">-{file.deletions}</span>
+          <span className={`git-file-del${file.deletions === 0 ? " git-file-count--zero" : ""}`}>-{file.deletions}</span>
         </span>
       </div>
     </div>

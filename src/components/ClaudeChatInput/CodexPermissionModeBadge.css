@@ -60,22 +60,22 @@
   background: var(--wise-chip-bg-hover);
 }
 
-/* 危险档（完全访问）悬停保持警告色，避免被上面的通用 :hover 覆盖成近黑色文本 */
+/* 危险档（完全访问）：克制琥珀微底，清晰警示而不刺眼 */
+.app-codex-permission-mode-pill--danger {
+  color: var(--ant-color-warning);
+  border-color: color-mix(in srgb, var(--ant-color-warning) 26%, transparent);
+  background: color-mix(in srgb, var(--ant-color-warning) 8%, transparent);
+}
+
 .app-codex-permission-mode-pill--danger:hover:not(:disabled) {
-  color: var(--ant-color-warning-text);
-  border-color: color-mix(in srgb, var(--ant-color-warning) 70%, transparent);
-  background: color-mix(in srgb, var(--ant-color-warning-bg) 100%, transparent);
+  color: var(--ant-color-warning);
+  border-color: color-mix(in srgb, var(--ant-color-warning) 44%, transparent);
+  background: color-mix(in srgb, var(--ant-color-warning) 14%, transparent);
 }
 
 .app-codex-permission-mode-pill:disabled {
-  opacity: 0.6;
+  opacity: 0.55;
   cursor: not-allowed;
-}
-
-.app-codex-permission-mode-pill--danger {
-  color: var(--ant-color-warning-text);
-  border-color: color-mix(in srgb, var(--ant-color-warning) 45%, transparent);
-  background: color-mix(in srgb, var(--ant-color-warning-bg) 80%, transparent);
 }
 
 .app-codex-permission-mode-popover .ant-popover-inner {

@@ -35,28 +35,30 @@
   color: var(--ant-color-text-quaternary);
 }
 
-/* 对齐文件树子行：全出血直角、22px 行高 */
+/* 对齐工作区导航子行：简洁胶囊圆角、26px 舒适行高 */
 .app-workspace-session-tree__row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   width: 100%;
-  min-height: 22px;
-  height: 22px;
+  min-height: 26px;
+  height: 26px;
   margin: 0;
   padding: 0 8px 0 12px;
   border: none;
-  border-radius: 0;
+  border-radius: 7px;
   background: transparent;
-  color: var(--ant-color-text);
+  color: var(--ant-color-text-secondary);
   font: inherit;
   font-size: var(--app-sidebar-list-font-size, 13px);
   line-height: 1.35;
-  font-weight: 500;
+  font-weight: 400;
   text-align: left;
   cursor: pointer;
   box-sizing: border-box;
-  transition: background-color 0.08s ease;
+  transition:
+    background-color var(--wise-motion-fast) var(--wise-ease-out),
+    color var(--wise-motion-fast) var(--wise-ease-out);
 }
 
 .app-workspace-session-tree__row:hover {
@@ -69,13 +71,14 @@
 }
 
 .app-workspace-session-tree__row--active {
-  background: color-mix(in srgb, var(--ant-color-primary) 18%, var(--ant-color-bg-container));
+  background: var(--ant-color-bg-container);
   color: var(--ant-color-text);
-  font-weight: 600;
+  font-weight: 500;
+  box-shadow: var(--wise-elevation-1);
 }
 
 .app-workspace-session-tree__row--active:hover {
-  background: color-mix(in srgb, var(--ant-color-primary) 24%, var(--ant-color-bg-container));
+  background: var(--ant-color-bg-container);
   color: var(--ant-color-text);
 }
 

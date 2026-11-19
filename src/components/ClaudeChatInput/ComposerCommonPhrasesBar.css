@@ -33,8 +33,8 @@
   min-height: var(--wise-chip-height);
   border: 1px solid var(--wise-chip-border);
   border-radius: var(--wise-chip-radius);
-  background: transparent;
-  color: var(--ant-color-text);
+  background: var(--wise-chip-bg);
+  color: var(--wise-chip-color);
   font-family: inherit;
   font-size: var(--wise-chip-font-size);
   font-weight: var(--wise-chip-font-weight);
@@ -44,16 +44,16 @@
   touch-action: manipulation;
   pointer-events: auto;
   transition:
-    color 0.12s ease,
-    opacity 0.12s ease,
-    background 0.12s ease,
-    border-color 0.12s ease;
+    color var(--wise-motion-fast) var(--wise-ease-out),
+    opacity var(--wise-motion-fast) var(--wise-ease-out),
+    background-color var(--wise-motion-fast) var(--wise-ease-out),
+    border-color var(--wise-motion-fast) var(--wise-ease-out);
 }
 
 .app-composer-common-phrases-quick-label:hover:not(:disabled) {
-  color: var(--ant-color-primary);
-  border-color: var(--ant-color-primary);
-  background: transparent;
+  color: var(--wise-chip-color-hover);
+  border-color: var(--ant-color-border);
+  background: var(--wise-chip-bg-hover);
 }
 
 .app-composer-common-phrases-quick-label:active:not(:disabled) {

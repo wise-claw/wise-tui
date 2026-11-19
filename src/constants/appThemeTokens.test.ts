@@ -1,0 +1,50 @@
+import { describe, expect, it } from "bun:test";
+import {
+  APP_BASE_FONT_SIZE,
+  APP_FONT_FAMILY,
+  APP_FONT_FAMILY_CODE,
+  appThemePalette,
+  buildAppThemeConfig,
+} from "./appThemeTokens";
+
+describe("appThemeTokens", () => {
+  it("provides distinct light and dark palettes with explicit text and neutral rail tokens", () => {
+    const light = appThemePalette(false);
+    const dark = appThemePalette(true);
+
+    expect(light.text).toBeTruthy();
+    expect(dark.text).toBeTruthy();
+    expect(light.bgLayout).not.toBe(dark.bgLayout);
+    expect(light.bgContainer).not.toBe(dark.bgContainer);
+    expect(light.siderBg).toBe(light.bgLayout);
+    expect(light.primary).not.toBe(dark.primary);
+  });
+
+  it("keeps layout and shape tokens identical across light and dark modes to prevent layout shift", () => {
+    const lightConfig = buildAppThemeConfig(false);
+    const darkConfig = buildAppThemeConfig(true);
+
+    expect(lightConfig.token?.fontFamily).toBe(APP_FONT_FAMILY);
+    expect(darkConfig.token?.fontFamily).toBe(APP_FONT_FAMILY);
+    expect(lightConfig.token?.fontFamilyCode).toBe(APP_FONT_FAMILY_CODE);
+    expect(darkConfig.token?.fontFamilyCode).toBe(APP_FONT_FAMILY_CODE);
+    expect(lightConfig.token?.fontSize).toBe(APP_BASE_FONT_SIZE);
+    expect(darkConfig.token?.fontSize).toBe(APP_BASE_FONT_SIZE);
+    expect(lightConfig.token?.borderRadius).toBe(darkConfig.token?.borderRadius);
+    expect(lightConfig.token?.borderRadiusLG).toBe(darkConfig.token?.borderRadiusLG);
+    expect(lightConfig.token?.borderRadiusSM).toBe(darkConfig.token?.borderRadiusSM);
+    expect(lightConfig.token?.lineHeight).toBe(darkConfig.token?.lineHeight);
+  });
+
+  it("injects explicit colorText and keeps overlay feedback above modals/hubs", () => {
+    const lightConfig = buildAppThemeConfig(false);
+    const darkConfig = buildAppThemeConfig(true);
+
+    expect(lightConfig.token?.colorText).toBe(appThemePalette(false).text);
+    expect(darkConfig.token?.colorText).toBe(appThemePalette(true).text);
+    expect(lightConfig.components?.Message?.zIndexPopup).toBeGreaterThanOrEqual(20000);
+    expect(darkConfig.components?.Notification?.zIndexPopup).toBeGreaterThanOrEqual(20000);
+    expect(lightConfig.components?.Button?.defaultShadow).toBe("none");
+    expect(darkConfig.components?.Button?.primaryShadow).toBe("none");
+  });
+});

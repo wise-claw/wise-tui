@@ -5,9 +5,11 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding-top: 80px;
-  background: rgba(0, 0, 0, 0.25);
-  animation: app-palette-fade-in 0.12s ease;
+  padding-top: 84px;
+  background: rgba(15, 15, 20, 0.28);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  animation: app-palette-fade-in 0.14s var(--wise-ease-out);
 }
 
 @keyframes app-palette-fade-in {
@@ -18,12 +20,12 @@
 .app-command-palette {
   display: flex;
   flex-direction: column;
-  width: 600px;
-  max-height: 420px;
-  background: var(--ant-color-bg-container);
-  border-radius: 8px;
-  box-shadow: var(--ant-box-shadow-secondary);
-  border: 1px solid var(--ant-color-border-secondary);
+  width: min(620px, calc(100vw - 32px));
+  max-height: 440px;
+  background: var(--ant-color-bg-elevated);
+  border-radius: 14px;
+  box-shadow: var(--wise-elevation-4);
+  border: 1px solid var(--ant-color-border);
   overflow: hidden;
 }
 

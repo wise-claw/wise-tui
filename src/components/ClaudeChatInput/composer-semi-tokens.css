@@ -43,10 +43,10 @@
   min-width: 0;
 }
 
-/* 会话输入采用 14px 正文与 24px 行高：与消息阅读字号一致，输入区更紧凑。 */
+/* 会话输入采用 14px 清晰常规字重与 24px 行高，舒适轻盈。 */
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-editor-content .tiptap {
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: var(--app-semi-ai-chat-editor-line-px);
   min-height: calc(
     var(--app-semi-ai-chat-editor-min-lines) * var(--app-semi-ai-chat-editor-line-px)
@@ -113,32 +113,31 @@
   font-weight: 500;
 }
 
-/* 输入区与消息卡片共用轻边框，仅聚焦时突出编辑位置。 */
+/* 悬浮指令输入卡：14px 柔和圆角 + 精密发丝边框 + 轻浮投影，聚焦时呈现清透光环 */
 .app-claude-semi-chat-input-wrap .semi-aiChatInput {
-  padding: 10px 12px 8px;
-  border-radius: 12px;
-  background: var(--ant-color-bg-container);
-  /* 原先无边框无聚焦态：输入区和消息区背景同色，看不出「焦点在不在输入框」。 */
-  border: 1px solid var(--ant-color-border-secondary);
-  box-shadow: none;
+  padding: 12px 14px 9px;
+  border-radius: 14px;
+  background: var(--ant-color-bg-elevated);
+  border: 1px solid var(--ant-color-border);
+  box-shadow: var(--wise-elevation-2);
   transition:
     border-color var(--wise-motion-base) var(--wise-ease-out),
     box-shadow var(--wise-motion-base) var(--wise-ease-out);
   min-height: calc(
-    var(--app-semi-ai-chat-editor-min-lines) * var(--app-semi-ai-chat-editor-line-px) + 18px
+    var(--app-semi-ai-chat-editor-min-lines) * var(--app-semi-ai-chat-editor-line-px) + 22px
   );
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput:hover {
-  border-color: var(--ant-color-border);
-  box-shadow: none;
+  border-color: color-mix(in srgb, var(--ant-color-text) 24%, var(--ant-color-border));
+  box-shadow: var(--wise-elevation-2);
 }
 
 .app-claude-semi-chat-input-wrap:focus-within .semi-aiChatInput {
-  border-color: var(--ant-color-primary-border);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 58%, var(--ant-color-border));
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--ant-color-primary) 18%, transparent),
-    var(--wise-elevation-1);
+    0 0 0 3px color-mix(in srgb, var(--ant-color-primary) 12%, transparent),
+    var(--wise-elevation-2);
 }
 
 /* 编辑区至少 1 行、最多约 3 行（超出由 Semi 自带的 overflow:auto 滚动） */
@@ -202,57 +201,62 @@
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-button {
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  min-height: 22px;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
   border-radius: 50%;
   transition:
-    background-color var(--wise-motion-base) var(--wise-ease-out),
-    color var(--wise-motion-base) var(--wise-ease-out),
-    box-shadow var(--wise-motion-base) var(--wise-ease-out);
+    background-color var(--wise-motion-fast) var(--wise-ease-out),
+    color var(--wise-motion-fast) var(--wise-ease-out),
+    transform var(--wise-motion-fast) var(--wise-ease-out),
+    box-shadow var(--wise-motion-fast) var(--wise-ease-out);
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-button svg {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
 }
 
-/* 发送按钮：圆形主色实体按钮 + 轻投影，在底栏保持主操作识别度但不压过相邻图标 */
+/* 发送按钮：圆形主色实体按钮，悬停微亮、按下微收 */
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-send:not(.semi-aiChatInput-footer-action-send-disabled) {
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--ant-color-primary) 26%, transparent);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ant-color-primary) 28%, transparent);
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-send:hover:not(.semi-aiChatInput-footer-action-send-disabled) {
   box-shadow: 0 2px 8px color-mix(in srgb, var(--ant-color-primary) 36%, transparent);
 }
 
-/* 禁用态保留品牌色浅底，仍看得出「发送」这一主操作 */
+.app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-send:active:not(.semi-aiChatInput-footer-action-send-disabled) {
+  transform: scale(0.94);
+}
+
+/* 禁用态采用克制中性灰底与柔和箭头，比发虚浅蓝更显高级感 */
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-send-disabled {
-  background: color-mix(in srgb, var(--ant-color-primary) 30%, var(--ant-color-bg-container));
-  color: var(--ant-color-text-light-solid, #fff);
+  background: var(--ant-color-fill-secondary);
+  color: var(--ant-color-text-quaternary);
   opacity: 1;
   box-shadow: none;
   cursor: not-allowed;
 }
 
-/* 左侧「+」上传入口：浅底圆形按钮，与参考稿一致 */
+/* 左侧「+」上传入口：26px 圆角方形轻底按钮，与底栏截屏/语音图标视觉平衡 */
 .app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-attach-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
   padding: 0;
-  border-radius: 50%;
+  border-radius: 7px;
   background: var(--ant-color-fill-tertiary);
   color: var(--ant-color-text-secondary);
 }
 
 .app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-attach-btn svg {
-  width: 12px;
-  height: 12px;
+  width: 13px;
+  height: 13px;
 }
 
 .app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-attach-btn:hover,
@@ -879,21 +883,21 @@
   }
 }
 
-/* 与底栏 `.app-claude-ctx-tone--*` 色阶一致；圆环用更饱和色便于小尺寸辨认 */
+/* 与语义色阶保持一致，正常占用状态略作柔化以免抢占输入区焦点 */
 .app-claude-context-compact-ring.app-claude-ctx-tone--ok {
-  color: var(--ant-green-7, #389e0d);
+  color: color-mix(in srgb, var(--ant-color-success) 78%, var(--ant-color-text-tertiary));
 }
 
 .app-claude-context-compact-ring.app-claude-ctx-tone--caution {
-  color: var(--ant-gold-7, #d48806);
+  color: var(--ant-color-warning);
 }
 
 .app-claude-context-compact-ring.app-claude-ctx-tone--high {
-  color: var(--ant-orange-7, #d46b08);
+  color: var(--ant-color-warning);
 }
 
 .app-claude-context-compact-ring.app-claude-ctx-tone--critical {
-  color: var(--ant-red-7, #cf1322);
+  color: var(--ant-color-error);
 }
 
 .app-claude-context-compact-ring__svg {
