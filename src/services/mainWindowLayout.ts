@@ -1,4 +1,5 @@
 import { LogicalSize, PhysicalSize } from "@tauri-apps/api/dpi";
+import { invoke } from "@tauri-apps/api/core";
 import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import {
   clampMinWindowWidthToMonitor,
@@ -111,6 +112,31 @@ export async function syncMainWindowMinLogicalSize(options: {
     await getCurrentWindow().setMinSize(new LogicalSize(minWidth, 480));
   } catch {
     /* 浏览器 dev / 非 Tauri */
+  }
+}
+
+/** ⌘Enter / Ctrl+Enter：来回切换当前窗口全屏。
+ * 走 Rust 命令：macOS 退出全屏后 WKWebView 会丢 first responder 导致快捷键失效，
+ * 由后端在过渡后恢复；浏览器 dev 下回退到 DOM 全屏。 */
+export async function toggleMainWindowFullscreen(): Promise<void> {
+  try {
+    await invoke("wise_toggle_window_fullscreen");
+    // TODO(debug): 临时诊断，验证后移除。
+    void invoke("wise_fs_debug_log", { msg: "toggle invoke ok" }).catch(() => {});
+    return;
+  } catch (error) {
+    // TODO(debug): 临时诊断，验证后移除。
+    void invoke("wise_fs_debug_log", { msg: `toggle invoke failed: ${String(error)}` }).catch(() => {});
+    /* 非 Tauri 环境，走 DOM 全屏 */
+  }
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+    } else {
+      await document.documentElement.requestFullscreen();
+    }
+  } catch {
+    /* 浏览器拒绝全屏（如非用户手势）时静默 */
   }
 }
 

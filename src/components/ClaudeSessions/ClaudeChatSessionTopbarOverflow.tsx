@@ -47,6 +47,8 @@ export interface ClaudeChatSessionTopbarOverflowProps {
   paneCount?: PaneCount;
   paneChangeInFlight?: boolean;
   onChangePaneCount?: (count: PaneCount) => void;
+  /** 本 overflow 所在屏索引：打开网页等操作只作用于当前屏，不回落第一屏。 */
+  paneIndex?: number;
   terminalActive?: boolean;
   onToggleTerminal?: () => void;
 }
@@ -63,6 +65,7 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
   paneCount = 1,
   paneChangeInFlight = false,
   onChangePaneCount,
+  paneIndex = 0,
   terminalActive = false,
   onToggleTerminal,
 }: ClaudeChatSessionTopbarOverflowProps) {
@@ -183,7 +186,8 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
             }
             if (key === "webPage") {
               // 直接开新标签页：地址输入由 tab 内地址栏接管，不再弹层。
-              openWebPageFile?.(WEB_PREVIEW_NEW_TAB_URL);
+              // 显式指定目标屏，避免多屏下回落第一屏（打开网页应落在点击菜单的当前屏）。
+              openWebPageFile?.(WEB_PREVIEW_NEW_TAB_URL, { targetPaneIndex: paneIndex });
               setMenuOpen(false);
               return;
             }

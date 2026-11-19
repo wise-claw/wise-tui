@@ -208,6 +208,8 @@ export interface TopbarProps {
   /** 多屏切换进行中 */
   paneChangeInFlight?: boolean;
   onChangePaneCount?: (count: PaneCount) => void;
+  /** 本顶栏所在屏索引：overflow 内“打开网页”等操作只作用于当前屏。 */
+  paneIndex?: number;
   /** 关闭当前窗格（仅多屏额外窗格提供）。 */
   onClosePane?: () => void;
   /** 窗口级顶栏控件（HUD / 外观）；多屏时仅第一屏展示。默认 true。 */
@@ -282,6 +284,7 @@ export const Topbar = memo(function Topbar({
   paneCount = 1,
   paneChangeInFlight = false,
   onChangePaneCount,
+  paneIndex = 0,
   onClosePane,
   showWindowTopbarControls = true,
   onOpenRemoteChannels,
@@ -687,6 +690,7 @@ export const Topbar = memo(function Topbar({
             paneCount={paneCount}
             paneChangeInFlight={paneChangeInFlight}
             onChangePaneCount={onChangePaneCount}
+            paneIndex={paneIndex}
             terminalActive={terminalPanelMounted && !terminalCollapsed}
             onToggleTerminal={onToggleTerminal}
           />

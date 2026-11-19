@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
 import {
   groupFileEditDiffRows,
+  relativePathInRepository,
   type ToolFileEditPreviewLine,
 } from "../../utils/toolFileEditPreview";
 import { ExplorerTreeFileIcon } from "../GitPanel/explorerTreeChrome";

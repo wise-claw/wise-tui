@@ -176,7 +176,7 @@ function IconNewSession() {
   );
 }
 
-/** 多屏额外窗格右上角「关闭本屏」：固定悬浮入口，第一屏不提供。 */
+/** 多屏额外窗格在离屏/懒挂载态的「关闭本屏」悬浮入口；正常渲染态由顶栏内联按钮承载。 */
 function PaneCornerCloseButton({ onClose }: { onClose: () => void }) {
   return (
     <button
@@ -493,6 +493,7 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
           onToggleFileTree={undefined}
           activeRepository={activeRepository}
           activeSessionRepositoryPath={session.repositoryPath?.trim() || activeRepository.path}
+          paneIndex={0}
           repositories={shared.repositories}
           activeProject={shared.activeProject ?? null}
           activeWorkspaceFocus={shared.activeWorkspaceFocus ?? "repository"}
@@ -922,6 +923,7 @@ const MultiPaneExtraPaneCell = memo(
           onOpenRemoteChannels={undefined}
           activeRepository={resolvedRepo}
           activeSessionRepositoryPath={paneSession?.repositoryPath?.trim() || resolvedRepo.path}
+          paneIndex={absolutePaneIndex}
           repositories={shared.repositories}
           activeProject={paneProject}
           activeWorkspaceFocus="repository"
@@ -933,6 +935,7 @@ const MultiPaneExtraPaneCell = memo(
           onCenterViewChange={handleCenterViewChange}
           centerSwitcherVisible={Boolean(paneSession) && centerSwitcherVisible}
           centerSwitcherOptions={centerSwitcherOptions}
+          onClosePane={handleClosePane}
           showWindowTopbarControls={false}
         />
       ) : null;
@@ -979,7 +982,6 @@ const MultiPaneExtraPaneCell = memo(
           paneIndex={absolutePaneIndex}
           repositoryPath={paneSession.repositoryPath?.trim() || resolvedRepo.path}
           repositoryName={resolvedRepo.name}
-          cornerButton={paneCloseButton}
         >
           {({ fileTreeRailOpen, onToggleFileTree }) => <>
           {renderPaneTopbar(fileTreeRailOpen, onToggleFileTree)}
@@ -1097,7 +1099,6 @@ const MultiPaneExtraPaneCell = memo(
           paneIndex={absolutePaneIndex}
           repositoryPath={resolvedRepo.path}
           repositoryName={resolvedRepo.name}
-          cornerButton={paneCloseButton}
         >
           {({ fileTreeRailOpen, onToggleFileTree }) => <>
             {renderPaneTopbar(fileTreeRailOpen, onToggleFileTree)}
@@ -1112,7 +1113,6 @@ const MultiPaneExtraPaneCell = memo(
         paneIndex={absolutePaneIndex}
         repositoryPath={resolvedRepo.path}
         repositoryName={resolvedRepo.name}
-        cornerButton={paneCloseButton}
       >
         {({ fileTreeRailOpen, onToggleFileTree }) => <>
         {renderPaneTopbar(fileTreeRailOpen, onToggleFileTree)}

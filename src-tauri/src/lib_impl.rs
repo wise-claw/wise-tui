@@ -373,6 +373,9 @@ pub fn run() {
                     let _ = in_app_shortcuts::sync_in_app_shortcuts_for_focus(window.app_handle());
                 }
                 if is_main_workspace {
+                    if let tauri::WindowEvent::Resized(_) = event {
+                        main_window::sync_fullscreen_focus_on_resized(window);
+                    }
                     if let tauri::WindowEvent::Focused(_) = event {
                         // Overlay 样式可能在首次聚焦后才完全套上，再关一次原生标题栏拖动。
                         #[cfg(target_os = "macos")]
@@ -1054,6 +1057,8 @@ pub fn run() {
             wise_mascot::wise_main_window_focus,
             main_window::wise_open_main_window,
             main_window::wise_close_main_workspace_window,
+            main_window::wise_toggle_window_fullscreen,
+            main_window::wise_fs_debug_log,
             main_window::start_overlay_window_drag,
             main_window::set_overlay_drag_cursor,
             wise_push::wise_push_start,

@@ -130,6 +130,9 @@ import {
 import { bindWorkspaceRequirementExecutionSession } from "./services/workspaceRequirementsStore";
 import { toggleWorkspaceQuickActionsPanel } from "./stores/workspaceQuickActionsPanelStore";
 import { reloadAppWindow } from "./services/window";
+import { toggleMainWindowFullscreen } from "./services/mainWindowLayout";
+// TODO(debug): 全屏快捷键临时诊断用，验证后移除。
+import { invoke } from "@tauri-apps/api/core";
 import {
   getCurrentMainWorkspaceWindowLabel,
   isPrimaryMainWorkspaceWindowLabel,
@@ -3024,6 +3027,55 @@ export default function App() {
     window.addEventListener("keydown", handleGlobalKey, { capture: true });
     return () => window.removeEventListener("keydown", handleGlobalKey, { capture: true });
   }, [handleToggleTerminal]);
+
+  /** ⌘Enter / Ctrl+Enter：来回切换窗口全屏。
+   * 捕获阶段拦截：会话输入框是 Tiptap contentEditable，Semi 会把无 Shift 的 Enter
+   * （含 ⌘Enter）当发送并吞掉事件，必须在它之前接管。
+   * INPUT / TEXTAREA 让位给局部 ⌘Enter 语义（Git 提交框、助手输入框、Monaco 等），
+   * 由冒泡阶段兜底：局部处理器 preventDefault 后即跳过；截图编辑器独占键盘，同样让位。 */
+  useEffect(() => {
+    function isFullscreenToggleKey(e: KeyboardEvent) {
+      return (
+        e.key === "Enter" &&
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        !e.defaultPrevented &&
+        !e.isComposing &&
+        isWiseAppFocused()
+      );
+    }
+    function handleCapture(e: KeyboardEvent) {
+      // TODO(debug): 全屏快捷键临时诊断，验证后移除。
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        void invoke("wise_fs_debug_log", {
+          msg: `capture prevented=${e.defaultPrevented} hasFocus=${document.hasFocus()} target=${(e.target as Element)?.tagName ?? "?"}`,
+        }).catch(() => {});
+      }
+      if (!isFullscreenToggleKey(e)) return;
+      const target = e.target;
+      if (target instanceof Element) {
+        const tag = target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || target.closest(".screenshot-editor")) return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      void toggleMainWindowFullscreen();
+    }
+    function handleBubble(e: KeyboardEvent) {
+      if (!isFullscreenToggleKey(e)) return;
+      const target = e.target;
+      if (target instanceof Element && target.closest(".terminal-panel, .screenshot-editor")) return;
+      e.preventDefault();
+      void toggleMainWindowFullscreen();
+    }
+    window.addEventListener("keydown", handleCapture, { capture: true });
+    window.addEventListener("keydown", handleBubble);
+    return () => {
+      window.removeEventListener("keydown", handleCapture, { capture: true });
+      window.removeEventListener("keydown", handleBubble);
+    };
+  }, []);
 
   useEffect(() => {
     function handleOpenAssistantEvent(event: Event) {

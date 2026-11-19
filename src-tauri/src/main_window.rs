@@ -406,6 +406,174 @@ pub fn wise_close_main_workspace_window(app: AppHandle) -> Result<(), String> {
     close_focused_main_workspace_window(&app)
 }
 
+/// macOS：全屏过渡（尤其退出）后 WKWebView 会丢失 first responder，窗口虽 key
+/// 但键盘事件不再到达网页，⌘Enter 等快捷键随之失效（点击窗口才恢复）。
+/// 这里在过渡动画期间分几次把 WKWebView 重新设为 first responder；
+/// 仅在窗口仍是 key 且焦点确实不在 webview 内时动作，避免抢占其他 App 焦点。
+#[cfg(target_os = "macos")]
+unsafe fn find_wkwebview_subview(
+    view: *const objc2::runtime::AnyObject,
+) -> *const objc2::runtime::AnyObject {
+    use objc2::runtime::AnyObject;
+    if view.is_null() {
+        return std::ptr::null();
+    }
+    // wry 把 webview 注册为 WKWebView 的子类 WryWebView，类名不含 "WKWebView"，
+    // 必须用 isKindOfClass 沿继承链匹配，不能比类名字符串。
+    extern "C" {
+        fn NSClassFromString(name: *const objc2_foundation::NSString)
+            -> *const objc2::runtime::AnyClass;
+    }
+    let class_name = objc2_foundation::NSString::from_str("WKWebView");
+    let wk_class = NSClassFromString(&*class_name);
+    if !wk_class.is_null() {
+        let is_webview: bool = objc2::msg_send![view, isKindOfClass: wk_class];
+        if is_webview {
+            return view;
+        }
+    }
+    let subviews: *const AnyObject = objc2::msg_send![view, subviews];
+    if subviews.is_null() {
+        return std::ptr::null();
+    }
+    let count: usize = objc2::msg_send![subviews, count];
+    for index in 0..count {
+        let sub: *const AnyObject = objc2::msg_send![subviews, objectAtIndex: index];
+        let found = find_wkwebview_subview(sub);
+        if !found.is_null() {
+            return found;
+        }
+    }
+    std::ptr::null()
+}
+
+#[cfg(target_os = "macos")]
+fn restore_webview_first_responder(win: &tauri::WebviewWindow) {
+    use objc2::runtime::AnyObject;
+    let win = win.clone();
+    let _ = win.clone().run_on_main_thread(move || {
+        let Ok(ptr) = win.ns_window() else {
+            return;
+        };
+        if ptr.is_null() {
+            return;
+        }
+        unsafe {
+            let ns_window = ptr as *const AnyObject;
+            let is_key: bool = objc2::msg_send![ns_window, isKeyWindow];
+            if !is_key {
+                fs_debug_log("restore: skip, window not key");
+                return;
+            }
+            let content: *const AnyObject = objc2::msg_send![ns_window, contentView];
+            let webview = find_wkwebview_subview(content);
+            if webview.is_null() {
+                fs_debug_log("restore: WKWebView not found in hierarchy");
+                return;
+            }
+            let current: *const AnyObject = objc2::msg_send![ns_window, firstResponder];
+            let current_class = if current.is_null() {
+                "null".to_string()
+            } else {
+                let name: *const AnyObject = objc2::msg_send![current, className];
+                let utf8: *const std::os::raw::c_char = objc2::msg_send![name, UTF8String];
+                std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned()
+            };
+            if !current.is_null() {
+                let already_inside: bool = objc2::msg_send![current, isDescendantOf: webview];
+                if already_inside || current == webview {
+                    fs_debug_log(&format!("restore: focus already in webview ({current_class})"));
+                    return;
+                }
+            }
+            let ok: bool = objc2::msg_send![ns_window, makeFirstResponder: webview];
+            fs_debug_log(&format!(
+                "restore: makeFirstResponder from {current_class} -> {ok}"
+            ));
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn schedule_webview_first_responder_restore(win: &tauri::WebviewWindow) {
+    let win = win.clone();
+    std::thread::spawn(move || {
+        // 全屏过渡动画约 1s；累计到 ~3s 覆盖慢机器，每次restore自带焦点守卫。
+        for delay_ms in [120u64, 450, 900, 1500] {
+            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            restore_webview_first_responder(&win);
+        }
+    });
+}
+
+/// ⌘Enter / Ctrl+Enter 全屏往返切换（前端调用）。
+#[tauri::command]
+pub fn wise_toggle_window_fullscreen(window: tauri::WebviewWindow) -> Result<(), String> {
+    let fullscreen = window.is_fullscreen().map_err(|e| e.to_string())?;
+    fs_debug_log(&format!(
+        "toggle: label={} before={} -> set({})",
+        window.label(),
+        fullscreen,
+        !fullscreen
+    ));
+    let result = window.set_fullscreen(!fullscreen);
+    fs_debug_log(&format!("toggle: set_fullscreen result={:?}", result));
+    result.map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    schedule_webview_first_responder_restore(&window);
+    Ok(())
+}
+
+// TODO(debug): 全屏快捷键问题定位用临时诊断，验证后移除。
+pub fn fs_debug_log(msg: &str) {
+    use std::io::Write;
+    let Ok(home) = std::env::var("HOME") else {
+        return;
+    };
+    let path = format!("{home}/.wise/fs-debug.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let _ = writeln!(file, "[{ts}] {msg}");
+    }
+}
+
+// TODO(debug): 临时诊断命令，验证后移除。
+#[tauri::command]
+pub fn wise_fs_debug_log(msg: String) {
+    fs_debug_log(&format!("FE: {msg}"));
+}
+
+/// 系统绿点 / ⌃⌘F 触发的全屏不经过上面的命令：借 Resized 事件对比全屏状态翻转，
+/// 同样补一次 first responder 恢复。普通拖拽缩放状态不变，直接跳过。
+pub fn sync_fullscreen_focus_on_resized(window: &tauri::Window) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::collections::HashMap;
+        use std::sync::{Mutex, OnceLock};
+        static FULLSCREEN_BY_LABEL: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+
+        let Some(win) = window.app_handle().get_webview_window(window.label()) else {
+            return;
+        };
+        let Ok(fullscreen) = win.is_fullscreen() else {
+            return;
+        };
+        let map = FULLSCREEN_BY_LABEL.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+        let previous = guard.insert(window.label().to_string(), fullscreen);
+        drop(guard);
+        if previous == Some(fullscreen) {
+            return;
+        }
+        schedule_webview_first_responder_restore(&win);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
