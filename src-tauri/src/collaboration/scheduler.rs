@@ -12,7 +12,7 @@ use super::error::{codes, CResult, CollabError};
 use super::events::{append_event, send_message, NewMessage};
 use super::model::{self, AttemptRow, DependencyRow, RequirementRow, TaskRow};
 use super::runtime::{self, CapabilityMatrix, EffectiveConfigManifest, ResolveInput, SpawnConfig};
-use super::util::{new_id, new_secret, next_counter, now_ms, to_json, tx};
+use super::util::{new_id, new_secret, next_counter, now_ms, to_json, truncate_chars, tx};
 use super::{RepoDirectory, RepoInfo};
 
 pub const LEASE_MS: i64 = 120_000;
@@ -648,7 +648,7 @@ pub fn confirm_launch(conn: &Connection, attempt_id: &str, fencing_token: i64) -
             reason = Some("任务已被新计划取代".into());
         }
         if let Some(r) = reason.as_deref() {
-            finish_locked(conn, &att, "stopped", Some(r), None, None)?;
+            finish_locked(conn, &att, "stopped", Some(r), None, None, None)?;
             return Ok(LaunchCheck { proceed: false, reason, attempt: model::load_attempt(conn, attempt_id)? });
         }
         Ok(LaunchCheck { proceed: true, reason: None, attempt: att })
@@ -1003,7 +1003,7 @@ pub fn finish_attempt(conn: &Connection, input: &FinishInput) -> CResult<Attempt
                 super::groups::share_result(conn, &task, &att.id, reply)?;
             }
         }
-        finish_locked(conn, &att, &input.outcome, input.message.as_deref(), input.duration_ms, input.tokens)?;
+        finish_locked(conn, &att, &input.outcome, input.message.as_deref(), input.reply.as_deref(), input.duration_ms, input.tokens)?;
         if let Some(reply) = input.reply.as_deref().filter(|text| !text.trim().is_empty()) {
             conn.execute("UPDATE collab_attempts SET result_json = json_set(COALESCE(result_json, '{}'), '$.reply', ?2) WHERE id = ?1", params![att.id, reply])?;
         }
@@ -1058,6 +1058,7 @@ pub(crate) fn finish_locked(
     att: &AttemptRow,
     outcome: &str,
     message: Option<&str>,
+    reply: Option<&str>,
     duration_ms: Option<i64>,
     tokens: Option<i64>,
 ) -> CResult<()> {
@@ -1085,6 +1086,10 @@ pub(crate) fn finish_locked(
         .and_then(|r| r.get("status"))
         .and_then(Value::as_str)
         .map(str::to_string);
+    let is_global = task.spec["globalAgent"] == true;
+    let non_empty_reply = reply.map(str::trim).filter(|s| !s.is_empty());
+    let implicit_global_success =
+        outcome == "completed" && reported_status.is_none() && is_global && task.output_artifacts().is_empty() && non_empty_reply.is_some();
     let mut failure_reason: Option<String> = None;
     let mut next_state: &str;
     let mut next_action = task.next_action.clone();
@@ -1103,14 +1108,14 @@ pub(crate) fn finish_locked(
             next_action = "resume".into();
             "ready"
         };
-    } else if outcome == "completed" && reported_status.as_deref() == Some("succeeded") {
+    } else if (outcome == "completed" && reported_status.as_deref() == Some("succeeded")) || implicit_global_success {
         let (state, reason) = settle_success(conn, &task, att)?;
         next_state = state;
         failure_reason = reason;
         result = if state == "failed" { "failed" } else { "succeeded" };
     } else if outcome == "completed" && reported_status.as_deref() == Some("blocked") {
         result = "blocked";
-        if task.spec["groupId"].is_string() || task.spec["globalAgent"] == true {
+        if task.spec["groupId"].is_string() || is_global {
             next_state = "failed";
             failure_reason = Some(format!("等待补充或人工重试：{}", att.reported.as_ref().and_then(|r|r["summary"].as_str()).unwrap_or("智能体需要外部条件")));
         } else { next_state = "ready"; }
@@ -1134,7 +1139,7 @@ pub(crate) fn finish_locked(
 
     let mut failure_count = task.failure_count;
     if next_state == "failed" {
-        failure_count = if result == "blocked" && (task.spec["groupId"].is_string() || task.spec["globalAgent"] == true) {task.attempt_budget} else {failure_count + 1};
+        failure_count = if result == "blocked" && (task.spec["groupId"].is_string() || is_global) {task.attempt_budget} else {failure_count + 1};
         if failure_count < task.attempt_budget {
             next_state = "ready";
             next_action = "retry".into();
@@ -1149,10 +1154,17 @@ pub(crate) fn finish_locked(
             now
         ],
     )?;
+    let effective_reported = if let Some(reported) = att.reported.clone() {
+        Some(reported)
+    } else if implicit_global_success {
+        non_empty_reply.map(|text| json!({ "status": "succeeded", "summary": truncate_chars(text, 200), "implicit": true }))
+    } else {
+        None
+    };
     let task_result = json!({
         "attemptId": att.id,
         "result": result,
-        "reported": att.reported,
+        "reported": effective_reported,
         "failureReason": failure_reason,
         "finishedAt": now,
     });
@@ -1199,6 +1211,22 @@ pub(crate) fn finish_locked(
             },
         )?;
     } else if next_state == "succeeded" {
+        if is_global {
+            if let Some(agent_id) = task.executor_agent_id.as_deref() {
+                let auto_save = if let Some(rev) = task.profile_revision.filter(|r| *r > 0) {
+                    super::agents::get_revision(conn, agent_id, rev)
+                        .map(|r| r.config.memory_policy.enabled && r.config.memory_policy.auto_save_verified)
+                        .unwrap_or(false)
+                } else {
+                    super::agents::get_agent(conn, agent_id)
+                        .map(|p| p.draft.memory_policy.enabled && p.draft.memory_policy.auto_save_verified)
+                        .unwrap_or(false)
+                };
+                if auto_save {
+                    super::memory::promote_global_attempt_candidates(conn, agent_id, &att.id, &req.id)?;
+                }
+            }
+        }
         super::changes::on_task_succeeded(conn, &model::load_task(conn, &task.id)?)?;
         send_message(
             conn,
@@ -1260,7 +1288,7 @@ pub fn reconcile(conn: &Connection, input: &ReconcileInput) -> CResult<Option<At
                 } else {
                     "session_lost"
                 };
-                finish_locked(conn, &att, outcome, Some("重启核对"), None, None)?;
+                finish_locked(conn, &att, outcome, Some("重启核对"), None, None, None)?;
             }
         }
         Ok(Some(model::load_attempt(conn, &att.id)?))

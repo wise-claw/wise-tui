@@ -1,7 +1,7 @@
 //! 上下文包：按任务身份汇总需求、任务规格、上游交付、待复验修正、收件箱、检查点、授权资源与已验证记忆，
 //! 并保存 input_manifest（资源版本 / hash / 授权版本），用于事后解释 Agent 当时看到了什么。
 
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 use super::error::CResult;
@@ -10,10 +10,98 @@ use super::memory::{self, MemoryScope};
 use super::model::{self, RequirementRow, TaskRow};
 use super::resources::{self, Principal};
 use super::runtime::EffectiveConfigManifest;
-use super::util::truncate_chars;
+use super::util::{parse_json_or, truncate_chars};
 use super::{RepoDirectory, RepoInfo};
 
 const BODY_LIMIT: usize = 12_000;
+const GLOBAL_HISTORY_LIMIT: usize = 10;
+const GLOBAL_HISTORY_USER_LIMIT: usize = 1_200;
+const GLOBAL_HISTORY_ASSISTANT_LIMIT: usize = 1_800;
+const GLOBAL_HISTORY_TOTAL_LIMIT: usize = 8_000;
+
+/// Loads recent non-automation interactive conversation turns for the same global agent.
+/// Returns chronological turns and their requirement IDs for `inputManifest` traceability.
+fn recent_global_conversation(
+    conn: &Connection,
+    req: &RequirementRow,
+    task: &TaskRow,
+) -> CResult<(Vec<Value>, Vec<String>)> {
+    if task.spec["globalAgent"] != true || !task.spec["automation"].is_null() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let Some(agent_id) = task.executor_agent_id.as_deref() else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let since_ms = task.spec.get("conversationSinceMs").and_then(Value::as_i64);
+    let mut stmt = conn.prepare(
+        "SELECT r.id, r.body, r.created_at,
+                (SELECT a.result_json FROM collab_attempts a
+                 WHERE a.task_id = t.id AND a.state = 'finished'
+                 ORDER BY a.finished_at DESC, a.created_at DESC LIMIT 1) AS result_json,
+                (SELECT a.reported_json FROM collab_attempts a
+                 WHERE a.task_id = t.id AND a.state = 'finished'
+                 ORDER BY a.finished_at DESC, a.created_at DESC LIMIT 1) AS reported_json
+         FROM collab_requirements r
+         JOIN collab_tasks t ON t.requirement_id = r.id
+         WHERE r.owner_agent_id = ?1
+           AND r.id <> ?2
+           AND r.created_at <= ?3
+           AND (?4 IS NULL OR r.created_at >= ?4)
+           AND r.control_status <> 'cancelled'
+           AND t.active = 1
+           AND json_extract(t.spec_json, '$.globalAgent') = 1
+           AND json_extract(t.spec_json, '$.automation') IS NULL
+         ORDER BY r.created_at DESC, r.rowid DESC
+         LIMIT ?5",
+    )?;
+    let rows: Vec<(String, String, i64, Option<String>, Option<String>)> = stmt
+        .query_map(
+            params![agent_id, req.id, req.created_at, since_ms, (GLOBAL_HISTORY_LIMIT * 2) as i64],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?
+        .collect::<Result<_, _>>()?;
+
+    let mut selected = Vec::new();
+    let mut total_chars = 0usize;
+    for (rid, body, created_at, result_json, reported_json) in rows {
+        let user_text = truncate_chars(body.trim(), GLOBAL_HISTORY_USER_LIMIT);
+        if user_text.is_empty() {
+            continue;
+        }
+        let reply = result_json
+            .as_deref()
+            .and_then(|s| parse_json_or::<Value>(s, Value::Null).get("reply").and_then(Value::as_str).map(str::to_string))
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                reported_json
+                    .as_deref()
+                    .and_then(|s| parse_json_or::<Value>(s, Value::Null).get("summary").and_then(Value::as_str).map(str::to_string))
+                    .filter(|s| !s.trim().is_empty())
+            });
+        let Some(assistant_raw) = reply else {
+            continue;
+        };
+        let assistant_text = truncate_chars(assistant_raw.trim(), GLOBAL_HISTORY_ASSISTANT_LIMIT);
+        let turn_chars = user_text.chars().count() + assistant_text.chars().count();
+        if !selected.is_empty() && (selected.len() >= GLOBAL_HISTORY_LIMIT || total_chars + turn_chars > GLOBAL_HISTORY_TOTAL_LIMIT) {
+            break;
+        }
+        total_chars += turn_chars;
+        selected.push((
+            rid.clone(),
+            json!({
+                "requirementId": rid,
+                "createdAt": created_at,
+                "user": user_text,
+                "assistant": assistant_text,
+            }),
+        ));
+    }
+    selected.reverse();
+    let ids = selected.iter().map(|(id, _)| id.clone()).collect();
+    let turns = selected.into_iter().map(|(_, v)| v).collect();
+    Ok((turns, ids))
+}
 
 fn action_hint(action: &str) -> &'static str {
     match action {
@@ -238,6 +326,7 @@ pub fn build_package(
         }
     }
 
+    let (recent_conversation, recent_conversation_ids) = recent_global_conversation(conn, req, task)?;
     let planning = if task.kind == "plan" { Some(planning_scope(conn, req, repos)?) } else { None };
     let cli = super::bridge::cli_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "wise-collab".into());
 
@@ -266,6 +355,7 @@ pub fn build_package(
         "checkpoint": checkpoint,
         "knowledge": knowledge,
         "memories": memories,
+        "recentConversation": recent_conversation,
         "planning": planning,
         "group": super::groups::for_task(conn, task)?,
         "cli": cli,
@@ -279,6 +369,7 @@ pub fn build_package(
             "artifacts": artifact_refs,
             "resources": resource_refs,
             "memories": memories.iter().map(|m| json!({ "id": m["id"], "revision": m["revision"] })).collect::<Vec<_>>(),
+            "recentConversation": recent_conversation_ids,
             "messages": inbox.iter().map(|m| m.id.clone()).collect::<Vec<_>>(),
             "checkpointId": task.checkpoint_id,
             "coveredChanges": covered,
@@ -306,24 +397,43 @@ pub fn build_prompt(pkg: &Value) -> String {
     let kind = task["kind"].as_str().unwrap_or("implement");
     let attempt_id = pkg["attempt"]["id"].as_str().unwrap_or("");
     let cli = format!("{} --attempt {}", pkg["cli"].as_str().unwrap_or("wise-collab"), attempt_id);
+    let is_global = task["spec"]["globalAgent"] == true;
     let mut out = String::new();
-    out.push_str(&format!(
-        "# 协作任务：{}\n\n你正在 Wise 多仓库需求协作中执行任务 `{}`（类型 {kind}），工作目录是仓库「{}」（{}）。\n只修改该仓库；跨仓库问题通过协作工具提交，不要直接改其他仓库。\n\n",
-        task["title"].as_str().unwrap_or(""),
-        task["key"].as_str().unwrap_or(""),
-        task["repository"]["name"].as_str().unwrap_or(""),
-        task["repository"]["path"].as_str().unwrap_or(""),
-    ));
-    if task["spec"]["globalAgent"] == true {
-        out = format!("# 全局智能体任务：{}\n\n在智能体独立工作目录中执行本任务，无需仓库或协作计划。使用已配置的技能、MCP、知识与记忆。产物保存到当前目录，在结果 summary 中说明产物路径及验证结果。\n对于问候或简单问题，直接给出最终回答，无需先发送“会完成任务”之类的执行前提示。复杂任务可在有实际进展时简要更新，避免重复最终答复。结构化 result 用于内部状态，仍需按结束要求提交。\n\n", task["title"].as_str().unwrap_or(""));
+    if is_global {
+        out.push_str(&format!(
+            "# 全局智能体任务：{}\n\n在智能体独立工作目录中执行本任务，无需仓库或协作计划。使用已配置的技能、MCP、知识与记忆。产物保存到当前目录，并在回复中说明产物路径及验证结果。\n对于问候或简单问题，直接给出最终回答，无需先发送“会完成任务”之类的执行前提示，也无需调用额外工具。复杂任务可在有实际进展时简要更新，避免重复最终答复。\n\n",
+            task["title"].as_str().unwrap_or("")
+        ));
+    } else {
+        out.push_str(&format!(
+            "# 协作任务：{}\n\n你正在 Wise 多仓库需求协作中执行任务 `{}`（类型 {kind}），工作目录是仓库「{}」（{}）。\n只修改该仓库；跨仓库问题通过协作工具提交，不要直接改其他仓库。\n\n",
+            task["title"].as_str().unwrap_or(""),
+            task["key"].as_str().unwrap_or(""),
+            task["repository"]["name"].as_str().unwrap_or(""),
+            task["repository"]["path"].as_str().unwrap_or(""),
+        ));
     }
-    section(&mut out, &format!("当前动作：{}", task["nextAction"].as_str().unwrap_or("start")), task["actionHint"].as_str().unwrap_or(""));
+    let next_action = task["nextAction"].as_str().unwrap_or("start");
+    if !is_global || next_action != "start" {
+        section(&mut out, &format!("当前动作：{next_action}"), task["actionHint"].as_str().unwrap_or(""));
+    }
+    if let Some(turns) = pkg["recentConversation"].as_array().filter(|a| !a.is_empty()) {
+        let mut history = String::from("以下为当前会话中的近期历史对话，请衔接上下文自然回应：\n");
+        for (idx, turn) in turns.iter().enumerate() {
+            let user_msg = turn["user"].as_str().unwrap_or("");
+            let assistant_msg = turn["assistant"].as_str().unwrap_or("");
+            history.push_str(&format!("\n### 第 {} 轮\n用户：{}\n助手：{}\n", idx + 1, user_msg, assistant_msg));
+        }
+        section(&mut out, "近期对话上下文", &history);
+    }
     section(
         &mut out,
         &format!("需求：{}", req["title"].as_str().unwrap_or("")),
         req["body"].as_str().unwrap_or(""),
     );
-    section(&mut out, "任务规格", &pretty(&task["spec"]));
+    if !is_global {
+        section(&mut out, "任务规格", &pretty(&task["spec"]));
+    }
     if let Some(f) = task["lastFailure"].as_str() {
         section(&mut out, "上一次失败原因", f);
     }
@@ -350,7 +460,12 @@ pub fn build_prompt(pkg: &Value) -> String {
         section(&mut out, "已授权共享知识", &pretty(&pkg["knowledge"]));
     }
     if pkg["memories"].as_array().is_some_and(|a| !a.is_empty()) {
-        section(&mut out, "已验证记忆（仅供参考，与仓库现状冲突时以仓库为准）", &pretty(&pkg["memories"]));
+        let mem_title = if is_global {
+            "已验证记忆（长期偏好与沉淀经验，与用户当前明确要求冲突时以当前要求为准）"
+        } else {
+            "已验证记忆（仅供参考，与仓库现状冲突时以仓库为准）"
+        };
+        section(&mut out, mem_title, &pretty(&pkg["memories"]));
     }
     if let Some(planning) = pkg.get("planning").filter(|p| !p.is_null()) {
         section(
@@ -375,6 +490,29 @@ pub fn build_prompt(pkg: &Value) -> String {
              不需要发布协作计划；完成本轮后提交 result，summary 自动同步到群内；空闲后系统等待下一条消息并自动唤醒。"
         ));
     }
+    if is_global {
+        let tools = format!(
+            "需要协作或记录长期状态时，可通过 `{cli} <命令> '<JSON>'` 调用 Wise 服务（输出为 JSON）：\n\
+- `{cli} context`：重新获取本任务上下文\n\
+- `{cli} directory`：实时查询 Wise 智能体与仓库目录\n\
+- `{cli} agent-send '{{\"requestId\":\"唯一ID\",\"agentId\":\"目标ID\",\"content\":\"消息\"}}'`：联系目录中的其他智能体\n\
+- `{cli} agent-replies '{{\"requestId\":\"原消息ID\"}}'`：查询所发消息的处理状态与结果\n\
+- `{cli} agent-incoming`：读取当前消息及经服务认证的发送者身份\n\
+- `{cli} resources '{{\"query\":\"…\"}}'` / `{cli} resource '{{\"id\":\"…\"}}'`：检索 / 读取已授权共享知识\n\
+- `{cli} memory '{{\"content\":\"…\",\"scope\":\"agent\"}}'`：保存长期记忆（如用户偏好、常用规范、关键事实；任务成功后自动转为已验证并在后续会话中生效）\n\
+- `{cli} checkpoint '{{\"completed\":[…],\"todo\":[…],\"resumeNotes\":\"…\"}}'`：长任务中途保存检查点\n"
+        );
+        section(&mut out, "协作工具", &tools);
+        section(
+            &mut out,
+            "结束要求",
+            &format!(
+                "直接输出完整清晰的最终回答即可，系统会自动记录并完成本次任务。\n\
+如任务失败（failed）、等待外部条件（blocked），或需要附带结构化产出摘要，可调用 `{cli} result '{{\"status\":\"succeeded\",\"summary\":\"…\"}}'`。"
+            ),
+        );
+        return out;
+    }
     let mut tools = format!(
         "所有协作状态都通过 `{cli} <命令> '<JSON>'` 写入（本机 Wise 协调服务，输出为 JSON）：\n\
 - `{cli} context`：重新获取本任务上下文\n\
@@ -388,10 +526,7 @@ pub fn build_prompt(pkg: &Value) -> String {
 - `{cli} memory '{{\"content\":\"…\",\"scope\":\"repository\",\"evidence\":[…]}}'`：提交记忆候选（验收后才转为已验证）\n\
 - `{cli} runtime-use '{{\"resourceId\":\"…\"}}'` / `{cli} runtime-release '{{\"resourceId\":\"…\"}}'`：复用 / 释放已登记的本地服务（最后一个使用者释放后才会停止）\n"
     );
-    if task["spec"]["globalAgent"] == true {
-        tools = tools.replace("\"scope\":\"repository\"", "\"scope\":\"agent\"");
-    }
-    if matches!(kind, "implement" | "repair" | "env") && task["spec"]["globalAgent"] != true {
+    if matches!(kind, "implement" | "repair" | "env") {
         tools.push_str(&format!(
             "- `{cli} artifact '{{\"name\":\"<声明的输出>\",\"commitSha\":\"…\",\"contract\":{{\"operations\":[…]}},\"endpoint\":\"…\",\"healthUrl\":\"…\",\"deployedCommit\":\"…\",\"testEvidenceRunIds\":[\"…\"]}}'`：发布交付包（先提交代码、部署并 verify；commit 与部署指纹必须一致）\n\
 - `{cli} runtime-resource '{{\"name\":\"…\",\"stopMethod\":\"…\",\"endpoint\":\"…\",\"port\":0}}'`：登记你启动的本地服务，便于共享与清理\n"

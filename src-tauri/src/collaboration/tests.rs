@@ -2241,9 +2241,11 @@ fn global_agent_runs_and_settles_without_a_repository_or_project() {
     assert!(std::path::Path::new(&claim.working_directory).is_dir());
     assert!(claim.prompt.contains("全局智能体任务"));
     assert!(claim.prompt.contains("对于问候或简单问题，直接给出最终回答"));
-    assert!(claim.prompt.contains("完成前必须提交结构化结果"));
+    assert!(claim.prompt.contains("直接输出完整清晰的最终回答即可"));
     assert!(claim.prompt.contains("\"scope\":\"agent\""));
     assert!(!claim.prompt.contains("发布计划："));
+    assert!(!claim.prompt.contains("wise-collab change"));
+    assert!(!claim.prompt.contains("## 任务规格"));
     scheduler::record_result(&c,&claim.attempt.id,claim.attempt.fencing_token,&json!({"status":"succeeded","summary":"已生成 report.md"})).unwrap();
     let finished = scheduler::finish_attempt(&c,&FinishInput {attempt_id:claim.attempt.id,fencing_token:claim.attempt.fencing_token,outcome:"completed".into(),reply:Some("报告已完成".into()),..Default::default()}).unwrap();
     assert_eq!(finished.result_json.unwrap()["reply"], "报告已完成");
@@ -2535,4 +2537,191 @@ fn discussion_identity_is_invalidated_when_agent_authorization_changes() {
     let (id,secret)=super::discussion_identity::issue(&env.conn,&env.owner).unwrap();
     env.conn.execute("UPDATE repository_agent_profiles SET auth_version=auth_version+1 WHERE id=?1",params![env.owner]).unwrap();
     assert_eq!(super::discussion_identity::authorize(&env.conn,&id,&secret).unwrap_err().code,codes::FORBIDDEN);
+}
+
+#[test]
+fn global_agent_settles_without_explicit_result_when_reply_is_present() {
+    let (c, repos, matrix, id) = global_env();
+    let out = dispatch_global(&c, &repos, &matrix, &id, "global-direct-reply");
+    let req_id = out.requirement_id.unwrap();
+    let claim = scheduler::claim_next(&c, &ClaimInput::default(), &repos, &matrix).unwrap().claimed.unwrap();
+    // Complete with a normal reply and NO wise-collab result call.
+    let finished = scheduler::finish_attempt(&c, &FinishInput {
+        attempt_id: claim.attempt.id.clone(),
+        fencing_token: claim.attempt.fencing_token,
+        outcome: "completed".into(),
+        reply: Some("你好！我可以帮你整理日报。".into()),
+        ..Default::default()
+    }).unwrap();
+    assert_eq!(finished.result.as_deref(), Some("succeeded"));
+    assert_eq!(finished.result_json.unwrap()["reply"], "你好！我可以帮你整理日报。");
+    let task = model::load_task(&c, &claim.task.id).unwrap();
+    assert_eq!(task.state, "succeeded");
+    assert_eq!(task.failure_count, 0);
+    assert_eq!(model::load_requirement(&c, &req_id).unwrap().business_status, "done");
+
+    // Empty reply without wise-collab result should still fail so broken sessions are caught.
+    let out_empty = dispatch_global(&c, &repos, &matrix, &id, "global-empty-reply");
+    let _req_empty = out_empty.requirement_id.unwrap();
+    let claim2 = scheduler::claim_next(&c, &ClaimInput::default(), &repos, &matrix).unwrap().claimed.unwrap();
+    let finished2 = scheduler::finish_attempt(&c, &FinishInput {
+        attempt_id: claim2.attempt.id.clone(),
+        fencing_token: claim2.attempt.fencing_token,
+        outcome: "completed".into(),
+        reply: Some("   ".into()),
+        ..Default::default()
+    }).unwrap();
+    assert_eq!(finished2.result.as_deref(), Some("failed"));
+}
+
+#[test]
+fn global_agent_carries_multi_turn_conversation_and_respects_new_session_boundary() {
+    let (c, repos, matrix, id) = global_env();
+    // Turn 1
+    let r1 = requirements::dispatch_to_agent(&c, &DispatchIntentInput {
+        request_id: "turn-1".into(),
+        agent_id: id.clone(),
+        mode: "execute".into(),
+        body: "帮我记住今天完成了登录重构".into(),
+        ..Default::default()
+    }, &repos, &matrix).unwrap().requirement_id.unwrap();
+    let c1 = scheduler::claim_next(&c, &ClaimInput::default(), &repos, &matrix).unwrap().claimed.unwrap();
+    scheduler::finish_attempt(&c, &FinishInput {
+        attempt_id: c1.attempt.id,
+        fencing_token: c1.attempt.fencing_token,
+        outcome: "completed".into(),
+        reply: Some("好的，已记录今天完成了登录重构。".into()),
+        ..Default::default()
+    }).unwrap();
+
+    // Automation run in between should NOT pollute interactive conversation history.
+    let rule = super::automations::save(&c, &global_rule(&id, "interval")).unwrap();
+    let _auto_req = super::automations::run_now(&c, &rule.id, "auto-between", &repos).unwrap().unwrap();
+    let c_auto = scheduler::claim_next(&c, &ClaimInput::default(), &repos, &matrix).unwrap().claimed.unwrap();
+    assert!(!c_auto.prompt.contains("帮我记住今天完成了登录重构"));
+    scheduler::finish_attempt(&c, &FinishInput {
+        attempt_id: c_auto.attempt.id,
+        fencing_token: c_auto.attempt.fencing_token,
+        outcome: "completed".into(),
+        reply: Some("自动化输出内容".into()),
+        ..Default::default()
+    }).unwrap();
+
+    // Turn 2 in same conversation should see Turn 1, NOT automation output.
+    requirements::dispatch_to_agent(&c, &DispatchIntentInput {
+        request_id: "turn-2".into(),
+        agent_id: id.clone(),
+        mode: "execute".into(),
+        body: "把它整理成英文周报".into(),
+        ..Default::default()
+    }, &repos, &matrix).unwrap();
+    let c2 = scheduler::claim_next(&c, &ClaimInput::default(), &repos, &matrix).unwrap().claimed.unwrap();
+    assert!(c2.prompt.contains("## 近期对话上下文"));
+    assert!(c2.prompt.contains("帮我记住今天完成了登录重构"));
+    assert!(c2.prompt.contains("好的，已记录今天完成了登录重构。"));
+    assert!(!c2.prompt.contains("自动化输出内容"));
+    assert_eq!(c2.attempt.input_manifest["recentConversation"].as_array().unwrap().len(), 1);
+    assert_eq!(c2.attempt.input_manifest["recentConversation"][0], r1);
+    scheduler::finish_attempt(&c, &FinishInput {
+        attempt_id: c2.attempt.id,
+        fencing_token: c2.attempt.fencing_token,
+        outcome: "completed".into(),
+        reply: Some("Completed login refactor today.".into()),
+        ..Default::default()
+    }).unwrap();
+
+    // Turn 3 after "New Conversation" sets conversation_since_ms in the future of prior turns.
+    let future_boundary = super::util::now_ms() + 10_000;
+    requirements::dispatch_to_agent(&c, &DispatchIntentInput {
+        request_id: "turn-3".into(),
+        agent_id: id.clone(),
+        mode: "execute".into(),
+        body: "开始全新话题".into(),
+        conversation_since_ms: Some(future_boundary),
+        ..Default::default()
+    }, &repos, &matrix).unwrap();
+    let c3 = scheduler::claim_next(&c, &ClaimInput::default(), &repos, &matrix).unwrap().claimed.unwrap();
+    assert!(!c3.prompt.contains("## 近期对话上下文"));
+    assert!(!c3.prompt.contains("帮我记住今天完成了登录重构"));
+    assert!(c3.attempt.input_manifest["recentConversation"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn global_agent_memory_defaults_to_agent_scope_and_auto_promotes_on_success() {
+    let (c, repos, matrix, id) = global_env();
+    dispatch_global(&c, &repos, &matrix, &id, "global-mem-1");
+    let claim = scheduler::claim_next(&c, &ClaimInput::default(), &repos, &matrix).unwrap().claimed.unwrap();
+    // Call bridge memory command WITHOUT specifying scope — should default to "agent" for global agents!
+    let att = model::load_attempt(&c, &claim.attempt.id).unwrap();
+    let saved = match agent_command(
+        &c,
+        &repos,
+        &att,
+        "memory",
+        &json!({ "content": "用户偏好：日报固定按「已完成 / 进行中 / 风险」三段式输出" }),
+    ).unwrap() {
+        Step::Done(v) => v,
+        _ => panic!("memory command should complete synchronously"),
+    };
+    assert_eq!(saved["scope"], "agent");
+    assert_eq!(saved["trust"], "candidate");
+
+    // Finish global task cleanly -> candidate memory auto-promotes to verified.
+    scheduler::finish_attempt(&c, &FinishInput {
+        attempt_id: claim.attempt.id,
+        fencing_token: claim.attempt.fencing_token,
+        outcome: "completed".into(),
+        reply: Some("已记住你的日报格式偏好。".into()),
+        ..Default::default()
+    }).unwrap();
+    let mems = super::memory::list_memories(&c, &id, false).unwrap();
+    assert_eq!(mems.len(), 1);
+    assert_eq!(mems[0].trust, "verified");
+
+    // New conversation still retrieves verified long-term memory!
+    requirements::dispatch_to_agent(&c, &DispatchIntentInput {
+        request_id: "global-mem-2".into(),
+        agent_id: id.clone(),
+        mode: "execute".into(),
+        body: "帮我写今天日报".into(),
+        conversation_since_ms: Some(super::util::now_ms() + 10_000),
+        ..Default::default()
+    }, &repos, &matrix).unwrap();
+    let claim2 = scheduler::claim_next(&c, &ClaimInput::default(), &repos, &matrix).unwrap().claimed.unwrap();
+    assert!(claim2.prompt.contains("三段式输出"));
+}
+
+#[test]
+fn global_agent_workspace_markdown_syncs_for_editor_and_rollback() {
+    let (c, _repos, _matrix, id) = global_env();
+    let dir = std::path::PathBuf::from(runtime::global_workspace(&id).unwrap());
+    let profile = agents::get_agent(&c, &id).unwrap();
+    let mut cfg = profile.draft.clone();
+    cfg.agents_md = "V1_RULES".into();
+    let updated = agents::update_agent(&c, agents::UpdateAgentInput {
+        agent_id: id.clone(),
+        expected_row_version: profile.row_version,
+        draft: Some(cfg),
+        ..Default::default()
+    }).unwrap();
+    let v1_rev = updated.active_revision;
+
+    // Simulate agent self-evolving AGENTS.md in conversation.
+    std::fs::write(dir.join("AGENTS.md"), "SELF_EVOLVED_RULES").unwrap();
+    let mut loaded = agents::get_agent(&c, &id).unwrap();
+    agents::sync_global_workspace_markdown(&id, &mut loaded);
+    assert_eq!(loaded.draft.agents_md, "SELF_EVOLVED_RULES");
+
+    // Renaming metadata without draft must NOT overwrite disk AGENTS.md.
+    let renamed = agents::update_agent(&c, agents::UpdateAgentInput {
+        agent_id: id.clone(),
+        expected_row_version: loaded.row_version,
+        name: Some("日报助手 Pro".into()),
+        ..Default::default()
+    }).unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("AGENTS.md")).unwrap(), "SELF_EVOLVED_RULES");
+
+    // Rolling back to v1 restores V1_RULES on disk.
+    agents::rollback_agent(&c, &id, v1_rev, renamed.row_version).unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("AGENTS.md")).unwrap(), "V1_RULES");
 }

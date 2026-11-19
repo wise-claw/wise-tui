@@ -83,7 +83,8 @@ pub(crate) async fn collab_list_agents(app: AppHandle, include_archived: Option<
 #[tauri::command]
 pub(crate) async fn collab_get_agent(app: AppHandle, agent_id: String) -> CResult<Value> {
     db(&app, move |c| {
-        let profile = agents::get_agent(c, &agent_id)?;
+        let mut profile = agents::get_agent(c, &agent_id)?;
+        agents::sync_global_workspace_markdown(&agent_id, &mut profile);
         let bindings = agents::list_bindings(c, &agent_id, true)?;
         let active = if profile.active_revision > 0 { Some(agents::get_revision(c, &agent_id, profile.active_revision)?) } else { None };
         let workspace_path = if profile.draft.scope == "global" { Some(runtime::global_workspace(&agent_id)?) } else { None };

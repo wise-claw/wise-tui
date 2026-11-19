@@ -77,12 +77,26 @@ fn create_planner_task(
     Ok(id)
 }
 
-fn create_global_task(conn: &Connection, req: &RequirementRow, agent_id: &str, revision: i64, model_override: Option<&str>, engine_override: Option<&str>) -> CResult<()> {
+fn create_global_task(
+    conn: &Connection,
+    req: &RequirementRow,
+    agent_id: &str,
+    revision: i64,
+    input: &DispatchIntentInput,
+) -> CResult<()> {
     let id = new_id("task");
     let now = now_ms();
     let mut spec = json!({"globalAgent": true, "goal": req.body, "outputs": [], "verification": {"commands": []}});
-    if let Some(model) = model_override { spec["modelOverride"] = json!(model); }
-    if let Some(engine) = engine_override { spec["engineOverride"] = json!(engine); }
+    if let Some(model) = input.model_override.as_deref() { spec["modelOverride"] = json!(model); }
+    if let Some(engine) = input.engine_override.as_deref() { spec["engineOverride"] = json!(engine); }
+    if let Some(since_ms) = input.conversation_since_ms { spec["conversationSinceMs"] = json!(since_ms); }
+    if let Some(automation_id) = input.automation_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        spec["automation"] = json!({
+            "id": automation_id,
+            "name": input.automation_name.as_deref().unwrap_or(""),
+            "triggerKind": input.trigger_kind.as_deref().unwrap_or("interval"),
+        });
+    }
     conn.execute("INSERT INTO collab_tasks(id,requirement_id,plan_revision,task_key,title,kind,state,spec_json,spec_hash,executor_agent_id,profile_revision,attempt_budget,queued_at,created_at,updated_at)
         VALUES(?1,?2,1,'RUN',?3,'implement','ready',?4,?5,?6,?7,?8,?9,?9,?9)",
         params![id,req.id,req.title,spec.to_string(),hash_json(&spec),agent_id,revision,req.execution_attempt_budget,now])?;
@@ -108,6 +122,12 @@ pub struct DispatchIntentInput {
     pub attachments: Vec<String>,
     pub model_override: Option<String>,
     pub engine_override: Option<String>,
+    /// Optional timestamp floor (ms) for multi-turn conversation history of a global agent.
+    pub conversation_since_ms: Option<i64>,
+    /// Optional automation rule metadata when dispatched by `automations::fire`.
+    pub automation_id: Option<String>,
+    pub automation_name: Option<String>,
+    pub trigger_kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -156,6 +176,7 @@ pub fn dispatch_to_agent(
         });
         if let Some(model) = &input.model_override { payload["modelOverride"] = json!(model); }
         if let Some(engine) = &input.engine_override { payload["engineOverride"] = json!(engine); }
+        if let Some(since_ms) = input.conversation_since_ms { payload["conversationSinceMs"] = json!(since_ms); }
         let payload_hash = hash_json(&payload);
         let existing: Option<(String, String)> = conn
             .query_row(
@@ -315,7 +336,7 @@ pub fn dispatch_to_agent(
                 Some(request_id),
             )?;
             if global {
-                create_global_task(conn, &req, agent_id, profile.active_revision, input.model_override.as_deref(), input.engine_override.as_deref())?;
+                create_global_task(conn, &req, agent_id, profile.active_revision, input)?;
             } else if let Some(binding) = binding.as_ref() {
                 create_planner_task(conn, &req, agent_id, binding, profile.active_revision, "plan")?;
             }

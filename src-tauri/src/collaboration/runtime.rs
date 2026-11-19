@@ -692,8 +692,13 @@ pub fn spawn_config(conn: &Connection, manifest: &EffectiveConfigManifest, read_
         prompt.push_str(config.soul_md.trim());
         prompt.push_str("\n\n");
     }
+    let is_global_only = config.scope == "global" && manifest.repository_id.is_none();
     if !config.agents_md.trim().is_empty() {
-        prompt.push_str("## 智能体工作规则（AGENTS.md）\n\n以下规则补充目标仓库原生规则；与仓库强制工程约束冲突时以仓库规则为准，并提交决策。\n\n");
+        if is_global_only {
+            prompt.push_str("## 智能体工作规则（AGENTS.md）\n\n以下规则是你持续遵循的工作规范。\n\n");
+        } else {
+            prompt.push_str("## 智能体工作规则（AGENTS.md）\n\n以下规则补充目标仓库原生规则；与仓库强制工程约束冲突时以仓库规则为准，并提交决策。\n\n");
+        }
         prompt.push_str(config.agents_md.trim());
         prompt.push_str("\n\n");
     }
@@ -702,8 +707,8 @@ pub fn spawn_config(conn: &Connection, manifest: &EffectiveConfigManifest, read_
         prompt.push_str(override_md.trim());
         prompt.push_str("\n\n");
     }
-    if config.scope == "global" && manifest.repository_id.is_none() {
-        prompt.push_str("## 全局执行约定\n\n在独立工作目录完成任务，无需仓库或协作计划。用户要求创建或安装技能时，直接使用文件工具写入当前目录的 skills/<技能名>/SKILL.md，并将配套脚本与资料放在同一技能目录；后续任务会自动发现。用户要求调整自身规则时可编辑当前目录 AGENTS.md、SOUL.md，后续任务会读取。不要只描述操作步骤，应实际创建文件并报告路径。未声明交付包时，通过 wise-collab result 提交结构化结果，在 summary 中写明产物路径和验证结果。\n\n");
+    if is_global_only {
+        prompt.push_str("## 全局执行约定\n\n在独立工作目录完成任务，无需仓库或协作计划。用户要求创建或安装技能时，直接使用文件工具写入当前目录的 skills/<技能名>/SKILL.md，并将配套脚本与资料放在同一技能目录；后续任务会自动发现。用户要求调整自身规则时可编辑当前目录 AGENTS.md、SOUL.md，后续任务会读取。当用户表达长期偏好、固定格式或值得跨会话记住的事实时，可通过 wise-collab memory '{\"content\":\"…\",\"scope\":\"agent\"}' 记录为长期记忆（任务成功后自动生效）。不要只描述操作步骤，应实际创建文件并报告路径。普通对话直接给出最终回答即可自动完成；若需要上报失败、阻塞或结构化产出摘要，再调用 wise-collab result。\n\n");
     }
     if manifest.group_id.is_some() {
         prompt.push_str("## 群组任务的交付约定\n\n本轮由共享工作范围中的群消息唤醒。若任务未声明交付包（outputs 为空），通过 wise-collab result 提交本轮结果即可，在 summary 中写明实际产物路径、变更和验证结果。模板中“任务结束前必须发布交付包”的约定仅适用于声明了输出的需求任务；不要在群消息任务中发布计划或空交付包。需要其他成员继续时先发群消息交接，再结束本轮。\n\n");

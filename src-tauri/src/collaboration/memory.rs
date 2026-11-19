@@ -390,3 +390,36 @@ pub fn promote_verified_candidates(conn: &Connection, agent_id: &str, requiremen
     }
     Ok(ids.len() as i64)
 }
+
+/// Promotes agent-scoped candidate memories recorded during a succeeded global-agent attempt.
+pub fn promote_global_attempt_candidates(
+    conn: &Connection,
+    agent_id: &str,
+    attempt_id: &str,
+    requirement_id: &str,
+) -> CResult<i64> {
+    let now = now_ms();
+    let ids: Vec<(String, i64, String)> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, revision, content FROM repository_agent_memories
+             WHERE agent_id = ?1 AND scope = 'agent' AND trust = 'candidate' AND deleted_at IS NULL
+               AND (source_attempt_id = ?2 OR requirement_id = ?3)",
+        )?;
+        let rows = stmt
+            .query_map(params![agent_id, attempt_id, requirement_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        rows
+    };
+    for (id, revision, content) in &ids {
+        conn.execute(
+            "UPDATE repository_agent_memories SET trust = 'verified', revision = revision + 1, updated_at = ?2 WHERE id = ?1",
+            params![id, now],
+        )?;
+        conn.execute(
+            "INSERT INTO repository_agent_memory_revisions (memory_id, revision, content, trust, change_kind, created_at)
+             VALUES (?1, ?2, ?3, 'verified', 'verify', ?4)",
+            params![id, revision + 1, content, now],
+        )?;
+    }
+    Ok(ids.len() as i64)
+}

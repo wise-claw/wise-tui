@@ -2,14 +2,15 @@ import "./AgentAutomationCards.css";
 import { AgentAutomationEditor } from "./AgentAutomationEditor";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useState } from "react";
-import { App, Alert, Button, Form, Input, Modal, Space, Switch, Dropdown, Empty, Typography } from "antd";
-import { PlusOutlined, MoreOutlined, ClockCircleOutlined, ThunderboltOutlined } from "@ant-design/icons";
+import { App, Alert, Button, Form, Input, Modal, Space, Switch, Dropdown, Empty, Tooltip, Typography } from "antd";
+import { PlusOutlined, MoreOutlined, ClockCircleOutlined, ThunderboltOutlined, PlayCircleOutlined } from "@ant-design/icons";
 import type { CollabAgentSummary } from "../../../types/collaboration";
 import { formatCollabError, listCollabAgents, newCollabRequestId, onCollabChanged } from "../../../services/collaboration";
 import { deleteAgentAutomation, emitAgentEvent, listAgentAutomations, runAgentAutomation, saveAgentAutomation, type AgentAutomation } from "../../../services/collaboration/agentAutomations";
 import { openCollabRequirementDetail } from "../../../stores/collabUiStore";
 import { CollabAgentCreateModal } from "../agents/CollabAgentCreateModal";
 import { CollabAgentEditorDrawer } from "../agents/CollabAgentEditorDrawer";
+import { formatAutomationIntervalLabel } from "../agents/globalAgentWorkspaceState";
 
 const emptyRule = (): AgentAutomation => ({ id: "", name: "", agentId: "", prompt: "", triggerKind: "interval", intervalMinutes: 60, eventName: "", enabled: true, nextRunAt: 0, revision: 0, lastRun: null });
 export function GlobalAgentAutomations({ agentId, actionsTargetId }: { agentId?: string; actionsTargetId?: string } = {}) {
@@ -58,14 +59,45 @@ export function GlobalAgentAutomations({ agentId, actionsTargetId }: { agentId?:
     {!agentId && <p>按时间或事件执行智能体，可添加多条独立规则。应用运行时自动触发，执行过程和产物可在任务记录中查看。</p>}
     {error && <Alert type="error" showIcon message={error} action={<Button onClick={() => void reload()}>重试</Button>} />}
     {rules.length > 0 ? <div className="agent-automation-cards">{rules.map(r => <article key={r.id} className={`agent-automation-card${r.enabled ? "" : " agent-automation-card--paused"}`}>
-      <header><span className="agent-automation-card__icon">{r.triggerKind === "event" ? <ThunderboltOutlined /> : <ClockCircleOutlined />}</span><button className="agent-automation-card__title" onClick={() => setEditor(r)} title={r.name}>{r.name}</button><Switch size="small" aria-label={`${r.name}自动化启用状态`} checked={r.enabled} disabled={busy} onChange={enabled => void mutate(() => saveAgentAutomation({ ...r, enabled }))} /><Dropdown trigger={["click"]} menu={{ items: [{ key: "edit", label: "编辑任务" }, { key: "run", label: "立即执行", disabled: busy }, ...(r.lastRun?.requirementId ? [{ key: "history", label: "查看最近执行" }] : []), { key: "delete", label: "删除任务", danger: true, disabled: busy }], onClick: ({ key }) => {
-        if (key === "edit") setEditor(r);
-        if (key === "history" && r.lastRun?.requirementId) openCollabRequirementDetail(r.lastRun.requirementId);
-        if (key === "run") void mutate(async () => { const id = await runAgentAutomation(r.id, newCollabRequestId("manual")); if (id) openCollabRequirementDetail(id); else message.error("未能派发，请查看最近执行中的错误"); });
-        if (key === "delete") modal.confirm({ title: `删除自动化「${r.name}」？`, content: "已产生的执行记录保留。", okText: "删除", cancelText: "取消", onOk: () => mutate(() => deleteAgentAutomation(r.id)) });
-      } }}><Button type="text" size="small" icon={<MoreOutlined />} aria-label={`${r.name}更多操作`} /></Dropdown></header>
+      <header>
+        <span className="agent-automation-card__icon">{r.triggerKind === "event" ? <ThunderboltOutlined /> : <ClockCircleOutlined />}</span>
+        <button className="agent-automation-card__title" onClick={() => setEditor(r)} title={r.name}>{r.name}</button>
+        <Tooltip title="立即执行一次">
+          <Button
+            type="text"
+            size="small"
+            icon={<PlayCircleOutlined />}
+            aria-label={`立即执行${r.name}`}
+            disabled={busy}
+            onClick={() => void mutate(async () => {
+              const id = await runAgentAutomation(r.id, newCollabRequestId("manual"));
+              if (id) {
+                if (agentId) message.success(`已触发「${r.name}」，正在执行`);
+                else openCollabRequirementDetail(id);
+              } else {
+                message.error("未能派发，请查看最近执行中的错误");
+              }
+            })}
+          />
+        </Tooltip>
+        <Switch size="small" aria-label={`${r.name}自动化启用状态`} checked={r.enabled} disabled={busy} onChange={enabled => void mutate(() => saveAgentAutomation({ ...r, enabled }))} />
+        <Dropdown trigger={["click"]} menu={{ items: [{ key: "edit", label: "编辑任务" }, { key: "run", label: "立即执行", disabled: busy }, ...(r.lastRun?.requirementId ? [{ key: "history", label: "查看最近执行" }] : []), { key: "delete", label: "删除任务", danger: true, disabled: busy }], onClick: ({ key }) => {
+          if (key === "edit") setEditor(r);
+          if (key === "history" && r.lastRun?.requirementId) openCollabRequirementDetail(r.lastRun.requirementId);
+          if (key === "run") void mutate(async () => {
+            const id = await runAgentAutomation(r.id, newCollabRequestId("manual"));
+            if (id) {
+              if (agentId) message.success(`已触发「${r.name}」，正在执行`);
+              else openCollabRequirementDetail(id);
+            } else {
+              message.error("未能派发，请查看最近执行中的错误");
+            }
+          });
+          if (key === "delete") modal.confirm({ title: `删除自动化「${r.name}」？`, content: "已产生的执行记录保留。", okText: "删除", cancelText: "取消", onOk: () => mutate(() => deleteAgentAutomation(r.id)) });
+        } }}><Button type="text" size="small" icon={<MoreOutlined />} aria-label={`${r.name}更多操作`} /></Dropdown>
+      </header>
       {!agentId && <div className="agent-automation-card__agent">{agents.find(a => a.id === r.agentId)?.name ?? r.agentId}</div>}
-      <dl><div><dt>触发规则</dt><dd>{r.triggerKind === "event" ? `事件 · ${r.eventName}` : r.intervalMinutes % 1440 === 0 ? `每 ${r.intervalMinutes / 1440} 天` : r.intervalMinutes % 60 === 0 ? `每 ${r.intervalMinutes / 60} 小时` : `每 ${r.intervalMinutes} 分钟`}</dd></div><div><dt>下次触发</dt><dd>{!r.enabled ? "已暂停" : r.triggerKind === "event" ? "等待匹配事件" : new Date(r.nextRunAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</dd></div></dl>
+      <dl><div><dt>触发规则</dt><dd>{r.triggerKind === "event" ? `事件 · ${r.eventName}` : formatAutomationIntervalLabel(r.intervalMinutes)}</dd></div><div><dt>下次触发</dt><dd>{!r.enabled ? "已暂停" : r.triggerKind === "event" ? "等待匹配事件" : new Date(r.nextRunAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</dd></div></dl>
       {r.lastRun?.error && <div className="agent-automation-card__error" role="status">最近执行失败：{r.lastRun.error}</div>}
     </article>)}</div> : !agentId && <Empty description="还没有智能体自动化任务" />}
     <AgentAutomationEditor rule={editor} agents={globalAgents} scoped={!!agentId} busy={busy} onCancel={() => setEditor(null)} onSave={async rule => { await mutate(async () => { await saveAgentAutomation(rule); setEditor(null); }); }} />

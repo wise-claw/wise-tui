@@ -294,7 +294,12 @@ pub fn agent_command(
             super::scheduler::live_attempt(conn, &att.id, fencing, true)?;
             let task = model::load_task(conn, &att.task_id)?;
             let agent = task.executor_agent_id.clone().ok_or_else(|| CollabError::state("该任务没有执行智能体，无法记录记忆"))?;
-            let scope = str_arg(body, "scope").unwrap_or("repository").to_string();
+            let default_scope = if task.spec["globalAgent"] == true || task.repository_id.is_none() {
+                "agent"
+            } else {
+                "repository"
+            };
+            let scope = str_arg(body, "scope").unwrap_or(default_scope).to_string();
             let item = super::memory::add_memory(
                 conn,
                 super::memory::AddMemoryInput {

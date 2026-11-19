@@ -176,6 +176,9 @@ fn fire(
                 mode: "execute".into(),
                 title: Some(rule.name.clone()),
                 body: prompt,
+                automation_id: Some(rule.id.clone()),
+                automation_name: Some(rule.name.clone()),
+                trigger_kind: Some(rule.trigger_kind.clone()),
                 ..Default::default()
             },
             repos,

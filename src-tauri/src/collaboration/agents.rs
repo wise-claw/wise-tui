@@ -527,18 +527,41 @@ pub(crate) fn config_directory(agent_id: &str, scope: &str) -> CResult<std::path
     })
 }
 
-fn write_current_config(conn: &Connection, agent_id: &str) -> CResult<()> {
+fn write_current_config(conn: &Connection, agent_id: &str, sync_markdown: bool) -> CResult<()> {
     let profile = get_agent(conn, agent_id)?;
     let dir = config_directory(agent_id, &profile.draft.scope)?;
     std::fs::create_dir_all(&dir).map_err(|e| CollabError::state(e.to_string()))?;
-    for (name, content) in [
-        ("agent.json", serde_json::to_string_pretty(&serde_json::json!({"id": profile.id, "name": profile.name, "description": profile.description, "config": profile.draft}))?),
-        ("SOUL.md", profile.draft.soul_md.clone()),
-        ("AGENTS.md", profile.draft.agents_md.clone()),
-    ] {
-        crate::wise_paths::write_file_atomic(&dir.join(name), &content).map_err(CollabError::state)?;
+    let agent_json = serde_json::to_string_pretty(&serde_json::json!({
+        "id": profile.id, "name": profile.name, "description": profile.description, "config": profile.draft
+    }))?;
+    crate::wise_paths::write_file_atomic(&dir.join("agent.json"), &agent_json).map_err(CollabError::state)?;
+    if sync_markdown {
+        for (name, content) in [
+            ("SOUL.md", profile.draft.soul_md.as_str()),
+            ("AGENTS.md", profile.draft.agents_md.as_str()),
+        ] {
+            crate::wise_paths::write_file_atomic(&dir.join(name), content).map_err(CollabError::state)?;
+        }
     }
     Ok(())
+}
+
+/// Mirrors live workspace `SOUL.md` and `AGENTS.md` onto a global agent profile when loaded for inspection/editing,
+/// so self-evolved rules edited by the agent during conversation are visible and preserved across UI edits.
+pub(crate) fn sync_global_workspace_markdown(agent_id: &str, profile: &mut AgentProfile) {
+    if profile.draft.scope != "global" {
+        return;
+    }
+    let Ok(dir) = super::runtime::global_workspace(agent_id) else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    if let Ok(soul) = std::fs::read_to_string(dir.join("SOUL.md")) {
+        profile.draft.soul_md = soul;
+    }
+    if let Ok(agents) = std::fs::read_to_string(dir.join("AGENTS.md")) {
+        profile.draft.agents_md = agents;
+    }
 }
 
 pub fn create_agent(conn: &Connection, input: CreateAgentInput) -> CResult<AgentProfile> {
@@ -567,7 +590,7 @@ pub fn create_agent(conn: &Connection, input: CreateAgentInput) -> CResult<Agent
         ],
     )?;
     insert_revision(conn, &id, &config, "import", None, "")?;
-    write_current_config(conn, &id)?;
+    write_current_config(conn, &id, true)?;
     get_agent(conn, &id)
     })
 }
@@ -610,12 +633,13 @@ pub fn update_agent(conn: &Connection, input: UpdateAgentInput) -> CResult<Agent
                 params![input.agent_id, to_json(&draft.normalized()), now],
             )?;
         }
+        let has_draft = input.draft.is_some();
         if let Some(draft) = input.draft {
             insert_revision(conn, &input.agent_id, &draft.normalized(), "import", None, "")?;
         } else {
             bump(conn, &input.agent_id)?;
         }
-        write_current_config(conn, &input.agent_id)?;
+        write_current_config(conn, &input.agent_id, has_draft)?;
         get_agent(conn, &input.agent_id)
     })
 }
@@ -688,7 +712,9 @@ pub fn publish_agent(conn: &Connection, agent_id: &str, expected_row_version: i6
         if profile.status == "archived" {
             return Err(CollabError::state("已归档的智能体不能发布新版本"));
         }
-        insert_revision(conn, agent_id, &profile.draft, "publish", None, note)
+        let rev = insert_revision(conn, agent_id, &profile.draft, "publish", None, note)?;
+        write_current_config(conn, agent_id, true)?;
+        Ok(rev)
     })
 }
 
@@ -701,14 +727,16 @@ pub fn rollback_agent(conn: &Connection, agent_id: &str, to_revision: i64, expec
             "UPDATE repository_agent_profiles SET draft_json = ?2, draft_updated_at = ?3 WHERE id = ?1",
             params![agent_id, to_json(&target.config), now_ms()],
         )?;
-        insert_revision(
+        let rev = insert_revision(
             conn,
             agent_id,
             &target.config,
             "rollback",
             Some(to_revision),
             &format!("回退到版本 {to_revision}"),
-        )
+        )?;
+        write_current_config(conn, agent_id, true)?;
+        Ok(rev)
     })
 }
 
