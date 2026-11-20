@@ -71,6 +71,8 @@ const TerminalPanelLazy = lazyWithRetry(() =>
 export interface ClaudeSessionsProps {
   sessions: ClaudeSession[];
   activeSessionId: string | null;
+  /** tabs.json 水合是否完成；未完成前禁止 auto-ensure 提前新建空白「新会话」。 */
+  tabsHydrated?: boolean;
   hideTopbar?: boolean;
   activeRepository?: Repository;
   repositories?: Repository[];
@@ -295,6 +297,7 @@ export interface ClaudeSessionsProps {
 function ClaudeSessionsShell({
   sessions: _sessionsPropIgnored,
   activeSessionId,
+  tabsHydrated = true,
   hideTopbar = false,
   activeRepository,
   repositories,
@@ -619,7 +622,7 @@ function ClaudeSessionsShell({
 
   /** 打开仓库/项目时恢复已有主会话；无可用会话时自动新建。 */
   useEffect(() => {
-    if (activeSession) {
+    if (!tabsHydrated || activeSession) {
       return;
     }
     // 侧栏刚点选：短窗口内禁止 auto-ensure 抢焦（与「要点两次」同源）。
@@ -712,6 +715,7 @@ function ClaudeSessionsShell({
     repositories,
     repositoryMainBindings,
     sessions,
+    tabsHydrated,
   ]);
 
   const terminalCenter = useTerminalCenterPanelState();

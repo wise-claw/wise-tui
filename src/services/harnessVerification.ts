@@ -44,10 +44,18 @@ export interface VerificationCheckResult {
   outputTail: string | null;
 }
 
+export type VerificationTriggerKind =
+  | "manual"
+  | "session_settled"
+  | "eval"
+  | "arena"
+  | "worktree_inbox"
+  | "incident_pipeline";
+
 export interface RunVerificationGateInput {
   repositoryPath: string;
   sessionId?: string | null;
-  triggerKind?: "manual" | "session_settled" | "eval" | "arena";
+  triggerKind?: VerificationTriggerKind;
   cwdOverride?: string | null;
   checkIds?: string[] | null;
   resolveAttribution?: boolean;
@@ -57,7 +65,7 @@ export interface HarnessVerificationRun {
   id: string;
   repositoryPath: string;
   sessionId: string | null;
-  triggerKind: "manual" | "session_settled" | "eval" | "arena";
+  triggerKind: VerificationTriggerKind;
   cwd: string;
   headCommit: string | null;
   dirty: boolean;

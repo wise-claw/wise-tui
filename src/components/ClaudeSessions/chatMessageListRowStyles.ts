@@ -28,5 +28,13 @@ export function chatMessageListRowClassName(
   if (row.kind === "files-changed-summary") {
     parts.push("app-claude-messages-virtual-row--files-changed");
   }
+  if (
+    row.kind === "message" &&
+    row.msg.role === "system" &&
+    typeof row.msg.content === "string" &&
+    /^用时 \d/.test(row.msg.content)
+  ) {
+    parts.push("app-claude-messages-virtual-row--turn-duration");
+  }
   return parts.join(" ");
 }

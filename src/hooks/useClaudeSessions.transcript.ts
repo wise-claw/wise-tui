@@ -546,11 +546,13 @@ export async function reloadFullDiskTranscriptByKey(params: {
   params.sync?.cache.delete(session);
   if (candidates.length === 0) return false;
 
-  // 若原生 CLI 来源（如 native_codex rollout）仅落盘了助手行而缺少用户消息（且非清空历史后），
-  // 继续探测 Wise 侧回退来源（如 codex_rpc / cursor），优先采用包含用户消息的完整转录；
+  // 若原生 CLI 来源（如 native_codex rollout）仅落盘了助手行而缺少用户消息，
+  // 或内存当前轮已有助手/错误回复而原生 rollout 仅落盘了用户提问（如 403 额度不足等未写入 rollout 的失败回合），
+  // 继续探测 Wise 侧回退来源（如 codex_rpc / cursor），优先采用包含用户消息与当前轮回复的完整转录；
   // 普通单源命中（含不可解析行或已被 historyClearedAt 过滤）保持首命中即止，不额外探测其它目录。
   const isNativeSource = (source: DiskTranscriptSource): boolean =>
     source === "native_codex" || source === "native_deepseek" || source === "native_cursor";
+  const memoryHasLatestReply = latestTurnHasVisibleAssistantContent(session.messages);
   let selected: {
     lines: string[];
     messages: ClaudeMessage[];
@@ -592,8 +594,21 @@ export async function reloadFullDiskTranscriptByKey(params: {
       diskKey: candidate.key,
       diskSource: candidate.source,
     };
-    if (transcriptHasDisplayUser(parsed.messages)) {
-      selected = result;
+    const hasUser = transcriptHasDisplayUser(parsed.messages);
+    const hasReply = latestTurnHasVisibleAssistantContent(parsed.messages);
+    if (hasUser) {
+      if (
+        isNativeSource(candidate.source) &&
+        !session.historyClearedAt &&
+        memoryHasLatestReply &&
+        !hasReply
+      ) {
+        if (!selected) selected = result;
+        continue;
+      }
+      if (!selected || !transcriptHasDisplayUser(selected.messages) || hasReply) {
+        selected = result;
+      }
       break;
     }
     if (!selected) {
@@ -631,6 +646,20 @@ export async function reloadFullDiskTranscriptByKey(params: {
       ) {
         return row;
       }
+      // 原生 rollout（或失败回合）可能只记录了用户提问而未落盘 Wise 侧错误/助手回复；
+      // 当磁盘没有比内存更新的用户轮次且缺少当前轮助手内容时，保留内存回复避免轮询后消息消失。
+      if (
+        !isTerminalWorker &&
+        (isNativeSource(diskSource) || row.status === "error") &&
+        latestTurnHasVisibleAssistantContent(row.messages) &&
+        !latestTurnHasVisibleAssistantContent(sanitizedDisk)
+      ) {
+        const memoryUserCount = row.messages.filter((m) => m.role === "user").length;
+        const diskUserCount = sanitizedDisk.filter((m) => m.role === "user").length;
+        if (diskUserCount <= memoryUserCount) {
+          return row;
+        }
+      }
       let recoveredMessages: ClaudeMessage[];
       if (isTerminalWorker) {
         // 必须用最新 row 合并：await 期间流式增量可能已写入内存；用启动快照 merge 会抹掉助手气泡。
@@ -658,7 +687,18 @@ export async function reloadFullDiskTranscriptByKey(params: {
         };
         return appliedSession;
       }
-      recoveredMessages = sanitizedDisk;
+      // 同一轮磁盘重载时保留内存中尚未落盘的末尾「用时」提示，避免轮询后用时行闪烁消失。
+      const trailingDuration = row.messages.at(-1);
+      const shouldKeepTrailingDuration =
+        trailingDuration?.role === "system" &&
+        typeof trailingDuration.content === "string" &&
+        /^用时 \d/.test(trailingDuration.content) &&
+        !(sanitizedDisk.at(-1)?.role === "system" && /^用时 \d/.test(String(sanitizedDisk.at(-1)?.content ?? ""))) &&
+        lastNonSystemMessage(row.messages)?.role === lastNonSystemMessage(sanitizedDisk)?.role &&
+        row.messages.filter((m) => m.role === "user").length === sanitizedDisk.filter((m) => m.role === "user").length;
+      recoveredMessages = shouldKeepTrailingDuration
+        ? [...sanitizedDisk, trailingDuration]
+        : sanitizedDisk;
       const previewFromMessages = deriveSessionListPreviewFromMessages(recoveredMessages);
       appliedSession = {
         ...row,

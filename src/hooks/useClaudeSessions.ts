@@ -324,6 +324,7 @@ import {
   mergeRepositoryDiskSessions,
   collectDiskMergeTabIdMigrations,
   mergePersistedTabsWithLocalBackup,
+  dedupeEmptyHydratedSessions,
   modelsForRepositoryPaths,
   persistWorkflowBindings,
   pruneClaudeRegistryBootstrapWarmup,
@@ -512,6 +513,8 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
   }, [activeSessionId, companionSessionIds, companionSessionIdsJoinKey]);
 
   const [tabsHydrated, setTabsHydrated] = useState(false);
+  const tabsHydratedRef = useRef(tabsHydrated);
+  tabsHydratedRef.current = tabsHydrated;
   const workflowRunBySessionRef = useRef<Map<string, string>>(new Map());
   const sessionIdMapRef = useRef<Map<string, string>>(new Map());
   const dispatchAbortByTabRef = useRef<Map<string, AbortController>>(new Map());
@@ -2169,7 +2172,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
 
           const stripLegacyOverrides = !(await stripSettingPromise)?.trim();
 
-          const normalized = dedupeNativeCliSessionTabs(data.sessions).map((s) => {
+          const normalizedRaw = dedupeNativeCliSessionTabs(data.sessions).map((s) => {
             const base = {
               ...s,
               repositoryPath: normalizeSessionRepositoryPath(s.repositoryPath),
@@ -2186,6 +2189,8 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
             }
             return base;
           });
+          const deduped = dedupeEmptyHydratedSessions(normalizedRaw, data.activeSessionId);
+          const normalized = deduped.sessions;
 
           if (stripLegacyOverrides) {
             await setAppSetting("wise.defaultConfig.stripTabConnectionOverrides.v1", "1");
@@ -2205,9 +2210,10 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
                 withModel.messages.length > PERSIST_SESSION_MESSAGES_MAX,
             };
           });
+          const preferredActiveId = deduped.activeSessionId ?? data.activeSessionId;
           const active =
-            data.activeSessionId && normalizedWithModels.some((x) => x.id === data.activeSessionId)
-              ? data.activeSessionId
+            preferredActiveId && normalizedWithModels.some((x) => x.id === preferredActiveId)
+              ? preferredActiveId
               : normalizedWithModels[0]!.id;
           memoryKeepSessionIdsRef.current = new Set<string>([active]);
 
@@ -3538,14 +3544,17 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
 
       // 新创建会话同步落盘 localStorage，弥补 debounce 取消 + beforeunload 不可靠的双重缺口。
       // skipActivate（伴生窗格）不得改写备份里的 activeSessionId，否则刷新会落到空壳新标签。
-      writeLocalTabsBackupRaw(
-        JSON.stringify(
-          buildPersistedTabsState(
-            opts?.skipActivate ? (activeSessionIdRef.current ?? id) : id,
-            sessionsRef.current,
+      // 水合完成前禁止写备份，避免把不完整的空壳快照带入水合合并并不断累积「新会话」。
+      if (tabsHydratedRef.current) {
+        writeLocalTabsBackupRaw(
+          JSON.stringify(
+            buildPersistedTabsState(
+              opts?.skipActivate ? (activeSessionIdRef.current ?? id) : id,
+              sessionsRef.current,
+            ),
           ),
-        ),
-      );
+        );
+      }
 
       return id;
     },

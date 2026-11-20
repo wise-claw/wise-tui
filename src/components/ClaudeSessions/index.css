@@ -4283,14 +4283,27 @@
 
 /* 组间距：wrapper 不命中 .app-claude-message 相邻选择器 */
 .app-claude-messages-virtual-row--group-start {
-  padding-top: 18px;
+  padding-top: 12px;
   padding-left: 0;
   padding-right: 0;
 }
 
-/* 文件变更卡片属于上一轮回复，沿用左右对齐，但不叠加新消息组的顶部留白。 */
-.app-claude-messages-virtual-row--files-changed.app-claude-messages-virtual-row--group-start {
+/* 用户提问与其紧随的助手回复属于同一轮对话，收紧两者间距（user-sticky 已有 6px 底边距，总间距 10px）。 */
+.app-claude-messages-virtual-row--user-sticky + .app-claude-messages-virtual-row--group-start {
+  padding-top: 4px;
+}
+
+/* 文件变更卡片与回合用时属于上一轮回复的附属信息，不叠加新消息组的顶部留白。 */
+.app-claude-messages-virtual-row--files-changed.app-claude-messages-virtual-row--group-start,
+.app-claude-messages-virtual-row--turn-duration.app-claude-messages-virtual-row--group-start {
   padding-top: 0;
+}
+
+.app-claude-turn-duration {
+  padding: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ant-color-text-tertiary);
 }
 
 .app-claude-messages-end-thinking {

@@ -3753,6 +3753,7 @@ export default function App() {
       claudeSessionsProps={{
         sessions,
         activeSessionId,
+        tabsHydrated,
         onReloadFullDiskTranscript: reloadFullDiskTranscript,
         onLoadMoreTranscriptFromDisk: loadMoreTranscriptFromDisk,
         onCompactSessionHistory: compactSessionHistory,

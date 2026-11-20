@@ -82,6 +82,7 @@ const MIGRATION_065: &str = include_str!("../migrations/065_harness_eval_gate.sq
 const MIGRATION_066: &str = include_str!("../migrations/066_harness_multi_engine_arena.sql");
 const MIGRATION_067: &str = include_str!("../migrations/067_worktree_review_inbox.sql");
 const MIGRATION_068: &str = include_str!("../migrations/068_incident_pipeline.sql");
+const MIGRATION_069: &str = include_str!("../migrations/069_worktree_inbox_autonomy.sql");
 const PLATFORM_SPLIT_PROMPT_SEED_JSON: &str =
     include_str!("../migrations/005_platform_split_prompt_seed.json");
 
@@ -334,6 +335,7 @@ const MIGRATIONS: &[Migration] = &[
     Migration { name: "066_harness_multi_engine_arena", action: MigrationAction::Sql(MIGRATION_066) },
     Migration { name: "067_worktree_review_inbox", action: MigrationAction::Sql(MIGRATION_067) },
     Migration { name: "068_incident_pipeline", action: MigrationAction::Sql(MIGRATION_068) },
+    Migration { name: "069_worktree_inbox_autonomy", action: MigrationAction::Sql(MIGRATION_069) },
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -2138,6 +2140,7 @@ mod tests {
                 "066_harness_multi_engine_arena",
                 "067_worktree_review_inbox",
                 "068_incident_pipeline",
+                "069_worktree_inbox_autonomy",
             ]
         );
     }

@@ -1,7 +1,7 @@
-//! Worktree 并行编排 + 异步验收收件箱主工作流：
+//! Worktree 并行编排 + 异步验收收件箱主工作流（含本地全自动闭环）：
 //! - 支持单仓或多仓并发派发隔离 Git Worktree 任务，绝不污染主工作区
-//! - 自动接入 M1 硬验证门闸证据、实时采集工作区 Diff 预览与变更统计
-//! - 异步验收收件箱支持：一键 Merge / Cherry-pick 合入主仓库并清理、带批注打回修改（复用同 Worktree 续跑）、一键丢弃并回收 Worktree
+//! - 自动接入 M1 硬验证门闸证据、支持验证失败有界自愈循环与 M4 跨引擎回退追踪
+//! - 支持串行 Merge Queue：自动 Rebase 到主分支最新 HEAD、检测并暴露冲突文件供 AI 解冲突、复验后无冲突合入并清理 Worktree
 
 use std::fs;
 use std::path::Path;
@@ -16,6 +16,7 @@ use crate::wise_db::{in_write_tx, unix_now_ms, WiseDb};
 
 pub const WORKTREE_INBOX_CHANGED_EVENT: &str = "wise-worktree-inbox-changed";
 const MAX_DIFF_PATCH_BYTES: usize = 64 * 1024;
+const MAX_CONFLICT_PREVIEW_BYTES: usize = 12 * 1024;
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -25,6 +26,7 @@ pub struct CreateWorktreeInboxTaskInput {
     pub prompt: String,
     pub engine: String,
     pub model: Option<String>,
+    pub max_heal_attempts: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -41,6 +43,16 @@ pub struct UpdateWorktreeInboxTaskInput {
     pub summary: Option<String>,
     pub duration_ms: Option<i64>,
     pub error_message: Option<String>,
+    pub active_engine: Option<String>,
+    pub heal_attempts: Option<i64>,
+    pub max_heal_attempts: Option<i64>,
+    pub fallback_history_json: Option<String>,
+    pub merge_queue_status: Option<String>,
+    pub merge_strategy: Option<String>,
+    pub conflict_files_json: Option<String>,
+    pub rebase_attempts: Option<i64>,
+    pub merge_queue_error: Option<String>,
+    pub clear_merge_queue_error: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,6 +83,15 @@ pub struct WorktreeInboxTask {
     pub updated_at: i64,
     pub finished_at: Option<i64>,
     pub resolved_at: Option<i64>,
+    pub heal_attempts: i64,
+    pub max_heal_attempts: i64,
+    pub active_engine: Option<String>,
+    pub fallback_history_json: Option<String>,
+    pub merge_queue_status: String,
+    pub merge_strategy: Option<String>,
+    pub conflict_files_json: Option<String>,
+    pub rebase_attempts: i64,
+    pub merge_queue_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -78,6 +99,8 @@ pub struct WorktreeInboxTask {
 pub struct WorktreeInboxSummary {
     pub total: i64,
     pub running: i64,
+    pub healing: i64,
+    pub merge_queued: i64,
     pub ready_for_review: i64,
     pub changes_requested: i64,
     pub merged: i64,
@@ -104,6 +127,16 @@ pub struct AcceptWorktreeInboxResult {
     pub cleaned_worktree: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeRebaseResult {
+    /// "clean" | "conflicts"
+    pub status: String,
+    pub target_head: String,
+    pub conflict_files: Vec<String>,
+    pub conflict_preview: String,
+}
+
 fn normalize_repo_path(path: &str) -> String {
     path.trim().trim_end_matches(['/', '\\']).to_string()
 }
@@ -117,11 +150,26 @@ fn normalize_status(raw: &str) -> &'static str {
         "queued" => "queued",
         "running" => "running",
         "verifying" => "verifying",
+        "healing" => "healing",
+        "merge_queued" => "merge_queued",
         "ready_for_review" => "ready_for_review",
         "changes_requested" => "changes_requested",
         "merged" => "merged",
         "discarded" => "discarded",
         _ => "failed",
+    }
+}
+
+fn normalize_merge_queue_status(raw: &str) -> &'static str {
+    match raw.trim() {
+        "none" => "none",
+        "queued" => "queued",
+        "rebasing" => "rebasing",
+        "resolving_conflicts" => "resolving_conflicts",
+        "re_verifying" => "re_verifying",
+        "merged" => "merged",
+        "conflict_failed" => "conflict_failed",
+        _ => "none",
     }
 }
 
@@ -172,13 +220,24 @@ fn map_task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WorktreeInboxTask> {
         updated_at: r.get(22)?,
         finished_at: r.get(23)?,
         resolved_at: r.get(24)?,
+        heal_attempts: r.get(25)?,
+        max_heal_attempts: r.get(26)?,
+        active_engine: r.get(27)?,
+        fallback_history_json: r.get(28)?,
+        merge_queue_status: r.get(29)?,
+        merge_strategy: r.get(30)?,
+        conflict_files_json: r.get(31)?,
+        rebase_attempts: r.get(32)?,
+        merge_queue_error: r.get(33)?,
     })
 }
 
 const SELECT_TASK_COLS: &str = "id, repository_path, title, prompt, engine, model,
     base_commit, branch_name, worktree_path, status, session_id, verification_run_id,
     gate_passed, diff_files_count, diff_insertions, diff_deletions, summary, review_notes,
-    revision_count, duration_ms, error_message, created_at, updated_at, finished_at, resolved_at";
+    revision_count, duration_ms, error_message, created_at, updated_at, finished_at, resolved_at,
+    heal_attempts, max_heal_attempts, active_engine, fallback_history_json,
+    merge_queue_status, merge_strategy, conflict_files_json, rebase_attempts, merge_queue_error";
 
 pub(crate) fn get_inbox_task(conn: &Connection, task_id: &str) -> Result<WorktreeInboxTask, String> {
     let sql = format!("SELECT {SELECT_TASK_COLS} FROM worktree_inbox_tasks WHERE id = ?1");
@@ -216,6 +275,7 @@ pub(crate) fn create_inbox_task(
             e.to_string()
         }
     };
+    let max_heal_attempts = input.max_heal_attempts.unwrap_or(2).clamp(0, 5);
 
     let (repo_root, wt_parent) = resolve_worktree_base_dir(&repo)?;
     let base_commit =
@@ -240,8 +300,9 @@ pub(crate) fn create_inbox_task(
         "INSERT INTO worktree_inbox_tasks (
             id, repository_path, title, prompt, engine, model,
             base_commit, branch_name, worktree_path, status,
+            max_heal_attempts, active_engine, merge_queue_status,
             created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queued', ?10, ?10)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queued', ?10, ?5, 'none', ?11, ?11)",
         params![
             task_id,
             repo,
@@ -252,6 +313,7 @@ pub(crate) fn create_inbox_task(
             base_commit,
             branch_name,
             worktree_path,
+            max_heal_attempts,
             now
         ],
     )
@@ -265,6 +327,11 @@ pub(crate) fn update_inbox_task_state(
     input: UpdateWorktreeInboxTaskInput,
 ) -> Result<WorktreeInboxTask, String> {
     let status = normalize_status(&input.status);
+    let merge_q = input
+        .merge_queue_status
+        .as_deref()
+        .map(normalize_merge_queue_status);
+    let clear_mq_err = input.clear_merge_queue_error.unwrap_or(false);
     let now = unix_now_ms();
     let finished_at = if matches!(status, "ready_for_review" | "failed") {
         Some(now)
@@ -284,9 +351,18 @@ pub(crate) fn update_inbox_task_state(
              summary = COALESCE(?8, summary),
              duration_ms = COALESCE(?9, duration_ms),
              error_message = ?10,
-             updated_at = ?11,
-             finished_at = COALESCE(?12, finished_at)
-         WHERE id = ?13",
+             active_engine = COALESCE(?11, active_engine),
+             heal_attempts = COALESCE(?12, heal_attempts),
+             max_heal_attempts = COALESCE(?13, max_heal_attempts),
+             fallback_history_json = COALESCE(?14, fallback_history_json),
+             merge_queue_status = COALESCE(?15, merge_queue_status),
+             merge_strategy = COALESCE(?16, merge_strategy),
+             conflict_files_json = CASE WHEN ?20 = 1 THEN NULL ELSE COALESCE(?17, conflict_files_json) END,
+             rebase_attempts = COALESCE(?18, rebase_attempts),
+             merge_queue_error = CASE WHEN ?20 = 1 THEN NULL ELSE COALESCE(?19, merge_queue_error) END,
+             updated_at = ?21,
+             finished_at = COALESCE(?22, finished_at)
+         WHERE id = ?23",
         params![
             status,
             input.session_id,
@@ -298,6 +374,16 @@ pub(crate) fn update_inbox_task_state(
             input.summary,
             input.duration_ms,
             input.error_message,
+            input.active_engine,
+            input.heal_attempts,
+            input.max_heal_attempts.map(|v| v.clamp(0, 5)),
+            input.fallback_history_json,
+            merge_q,
+            input.merge_strategy,
+            input.conflict_files_json,
+            input.rebase_attempts,
+            input.merge_queue_error,
+            i64::from(clear_mq_err),
             now,
             finished_at,
             input.task_id
@@ -330,6 +416,9 @@ pub(crate) fn request_inbox_task_changes(
              review_notes = ?1,
              revision_count = ?2,
              error_message = NULL,
+             merge_queue_status = 'none',
+             conflict_files_json = NULL,
+             merge_queue_error = NULL,
              updated_at = ?3
          WHERE id = ?4",
         params![combined_notes, next_rev, now, task_id],
@@ -344,18 +433,23 @@ pub(crate) fn mark_inbox_task_resolved(
     task_id: &str,
     status: &str,
 ) -> Result<WorktreeInboxTask, String> {
-    let normalized = if status == "merged" {
-        "merged"
+    let (normalized, mq_status) = if status == "merged" {
+        ("merged", "merged")
     } else {
-        "discarded"
+        ("discarded", "none")
     };
     let now = unix_now_ms();
     in_write_tx(conn, |conn| {
         conn.execute(
             "UPDATE worktree_inbox_tasks
-             SET status = ?1, updated_at = ?2, resolved_at = ?2
-             WHERE id = ?3",
-            params![normalized, now, task_id],
+             SET status = ?1,
+                 merge_queue_status = ?2,
+                 conflict_files_json = NULL,
+                 merge_queue_error = NULL,
+                 updated_at = ?3,
+                 resolved_at = ?3
+             WHERE id = ?4",
+            params![normalized, mq_status, now, task_id],
         )
         .map_err(|e| format!("更新任务终态失败: {e}"))?;
         Ok(())
@@ -476,6 +570,14 @@ pub(crate) fn get_inbox_summary(
         summary.total += count;
         match status.as_str() {
             "queued" | "running" | "verifying" => summary.running += count,
+            "healing" => {
+                summary.running += count;
+                summary.healing += count;
+            }
+            "merge_queued" => {
+                summary.running += count;
+                summary.merge_queued += count;
+            }
             "ready_for_review" => summary.ready_for_review += count,
             "changes_requested" => summary.changes_requested += count,
             "merged" => summary.merged += count,
@@ -500,7 +602,7 @@ pub(crate) fn prepare_inbox_worktree_blocking(
     if wt_path.starts_with(&repo_canon) {
         return Err("安全拦截：隔离 Worktree 不能落在主仓库目录内".to_string());
     }
-    // 复跑/打回修改场景：若 Worktree 已存在且是有效目录，直接复用保留上下文改动
+    // 复跑/自愈/打回修改场景：若 Worktree 已存在且是有效目录，直接复用保留上下文改动
     if wt_path.is_dir() && wt_path.join(".git").exists() {
         return Ok(());
     }
@@ -663,18 +765,10 @@ pub(crate) fn cleanup_inbox_worktree_blocking(
     removed
 }
 
-pub(crate) fn accept_inbox_task_blocking(
-    repository_path: &str,
+fn commit_worktree_changes_if_dirty_blocking(
     worktree_path: &str,
-    branch_name: &str,
     title: &str,
-    strategy: &str,
-) -> Result<bool, String> {
-    let (repo_root, _) = resolve_worktree_base_dir(repository_path)?;
-    if !Path::new(worktree_path).is_dir() {
-        return Err(format!("任务 Worktree 目录不存在: {worktree_path}"));
-    }
-
+) -> Result<(), String> {
     let status_out = Command::new("git")
         .arg("-C")
         .arg(worktree_path)
@@ -711,6 +805,311 @@ pub(crate) fn accept_inbox_task_blocking(
             return Err(format!("提交临时分支失败: {err}"));
         }
     }
+    Ok(())
+}
+
+fn collect_unmerged_files_blocking(worktree_path: &str) -> Vec<String> {
+    let Ok(out) = Command::new("git")
+        .arg("-C")
+        .arg(worktree_path)
+        .args(["diff", "--name-only", "--diff-filter=U"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+fn collect_conflict_preview_blocking(worktree_path: &str, conflict_files: &[String]) -> String {
+    let mut preview = String::new();
+    for rel in conflict_files.iter().take(6) {
+        let abs = Path::new(worktree_path).join(rel);
+        let Ok(content) = fs::read_to_string(&abs) else {
+            continue;
+        };
+        preview.push_str(&format!("=== 冲突文件: {rel} ===\n"));
+        for line in content.lines().take(120) {
+            preview.push_str(line);
+            preview.push('\n');
+        }
+        preview.push('\n');
+        if preview.len() >= MAX_CONFLICT_PREVIEW_BYTES {
+            let mut end = MAX_CONFLICT_PREVIEW_BYTES;
+            while !preview.is_char_boundary(end) && end > 0 {
+                end -= 1;
+            }
+            preview.truncate(end);
+            preview.push_str("\n... (冲突片段已截断) ...\n");
+            break;
+        }
+    }
+    preview
+}
+
+fn is_rebase_in_progress(worktree_path: &str) -> bool {
+    let Ok(out) = Command::new("git")
+        .arg("-C")
+        .arg(worktree_path)
+        .args(["rev-parse", "--git-path", "rebase-merge"])
+        .output()
+    else {
+        return false;
+    };
+    if out.status.success() {
+        let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !p.is_empty() {
+            let path = Path::new(&p);
+            let resolved = if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                Path::new(worktree_path).join(path)
+            };
+            if resolved.exists() {
+                return true;
+            }
+        }
+    }
+    let Ok(out2) = Command::new("git")
+        .arg("-C")
+        .arg(worktree_path)
+        .args(["rev-parse", "--git-path", "rebase-apply"])
+        .output()
+    else {
+        return false;
+    };
+    if out2.status.success() {
+        let p = String::from_utf8_lossy(&out2.stdout).trim().to_string();
+        if !p.is_empty() {
+            let path = Path::new(&p);
+            let resolved = if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                Path::new(worktree_path).join(path)
+            };
+            if resolved.exists() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 将隔离 Worktree 分支 Rebase 到主仓库当前最新 HEAD：
+/// - 若无冲突（或已包含主仓库最新 HEAD），返回 `status = "clean"`
+/// - 若存在冲突，保留暂停中的 Rebase 状态并返回冲突文件列表及冲突标记片段，供 AI Agent 自动解冲突
+pub(crate) fn rebase_inbox_worktree_onto_head_blocking(
+    repository_path: &str,
+    worktree_path: &str,
+    title: &str,
+) -> Result<WorktreeRebaseResult, String> {
+    let (repo_root, _) = resolve_worktree_base_dir(repository_path)?;
+    if !Path::new(worktree_path).is_dir() {
+        return Err(format!("任务 Worktree 目录不存在: {worktree_path}"));
+    }
+
+    let target_head = crate::verification_runner::git_head(&repo_root)
+        .ok_or_else(|| "无法读取主仓库最新 HEAD".to_string())?;
+
+    // 如果上次意外残留了未完成的 rebase，先安全 abort 再基于最新改动重来
+    if is_rebase_in_progress(worktree_path) {
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(worktree_path)
+            .args(["rebase", "--abort"])
+            .output();
+    }
+
+    commit_worktree_changes_if_dirty_blocking(worktree_path, title)?;
+
+    // 若主仓库最新 HEAD 已经是当前 Worktree 分支祖先，无需 rebase
+    let is_ancestor = Command::new("git")
+        .arg("-C")
+        .arg(worktree_path)
+        .args(["merge-base", "--is-ancestor", &target_head, "HEAD"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if is_ancestor {
+        return Ok(WorktreeRebaseResult {
+            status: "clean".to_string(),
+            target_head,
+            conflict_files: Vec::new(),
+            conflict_preview: String::new(),
+        });
+    }
+
+    let rebase_out = Command::new("git")
+        .arg("-C")
+        .arg(worktree_path)
+        .args([
+            "-c",
+            "user.name=Wise Inbox",
+            "-c",
+            "user.email=inbox@wise.local",
+            "rebase",
+            &target_head,
+        ])
+        .output()
+        .map_err(|e| format!("执行 git rebase 失败: {e}"))?;
+
+    if rebase_out.status.success() {
+        return Ok(WorktreeRebaseResult {
+            status: "clean".to_string(),
+            target_head,
+            conflict_files: Vec::new(),
+            conflict_preview: String::new(),
+        });
+    }
+
+    let conflict_files = collect_unmerged_files_blocking(worktree_path);
+    if conflict_files.is_empty() {
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(worktree_path)
+            .args(["rebase", "--abort"])
+            .output();
+        let stderr = String::from_utf8_lossy(&rebase_out.stderr).trim().to_string();
+        return Err(format!("git rebase 失败（未检测到可解冲突文件）: {stderr}"));
+    }
+
+    let conflict_preview = collect_conflict_preview_blocking(worktree_path, &conflict_files);
+    Ok(WorktreeRebaseResult {
+        status: "conflicts".to_string(),
+        target_head,
+        conflict_files,
+        conflict_preview,
+    })
+}
+
+/// 在 AI Agent 解决冲突文件后继续推进 Rebase。
+pub(crate) fn continue_inbox_worktree_rebase_blocking(
+    repository_path: &str,
+    worktree_path: &str,
+) -> Result<WorktreeRebaseResult, String> {
+    let (repo_root, _) = resolve_worktree_base_dir(repository_path)?;
+    let target_head = crate::verification_runner::git_head(&repo_root).unwrap_or_default();
+
+    if !Path::new(worktree_path).is_dir() {
+        return Err(format!("任务 Worktree 目录不存在: {worktree_path}"));
+    }
+
+    if !is_rebase_in_progress(worktree_path) {
+        return Ok(WorktreeRebaseResult {
+            status: "clean".to_string(),
+            target_head,
+            conflict_files: Vec::new(),
+            conflict_preview: String::new(),
+        });
+    }
+
+    // 检查是否仍残留未清理的冲突标记
+    let unmerged_before = collect_unmerged_files_blocking(worktree_path);
+    let mut still_marked = Vec::new();
+    for rel in &unmerged_before {
+        let abs = Path::new(worktree_path).join(rel);
+        if let Ok(text) = fs::read_to_string(&abs) {
+            if text.contains("<<<<<<<") && text.contains("=======") && text.contains(">>>>>>>") {
+                still_marked.push(rel.clone());
+            }
+        }
+    }
+    if !still_marked.is_empty() {
+        let preview = collect_conflict_preview_blocking(worktree_path, &still_marked);
+        return Ok(WorktreeRebaseResult {
+            status: "conflicts".to_string(),
+            target_head,
+            conflict_files: still_marked,
+            conflict_preview: preview,
+        });
+    }
+
+    let add_ok = Command::new("git")
+        .arg("-C")
+        .arg(worktree_path)
+        .args(["add", "-A"])
+        .status()
+        .map_err(|e| format!("暂存已解决冲突文件失败: {e}"))?;
+    if !add_ok.success() {
+        return Err("暂存已解决冲突文件失败".to_string());
+    }
+
+    let cont_out = Command::new("git")
+        .arg("-C")
+        .arg(worktree_path)
+        .env("GIT_EDITOR", "true")
+        .args([
+            "-c",
+            "core.editor=true",
+            "-c",
+            "user.name=Wise Inbox",
+            "-c",
+            "user.email=inbox@wise.local",
+            "rebase",
+            "--continue",
+        ])
+        .output()
+        .map_err(|e| format!("执行 git rebase --continue 失败: {e}"))?;
+
+    if cont_out.status.success() || !is_rebase_in_progress(worktree_path) {
+        return Ok(WorktreeRebaseResult {
+            status: "clean".to_string(),
+            target_head,
+            conflict_files: Vec::new(),
+            conflict_preview: String::new(),
+        });
+    }
+
+    let next_conflicts = collect_unmerged_files_blocking(worktree_path);
+    if !next_conflicts.is_empty() {
+        let preview = collect_conflict_preview_blocking(worktree_path, &next_conflicts);
+        return Ok(WorktreeRebaseResult {
+            status: "conflicts".to_string(),
+            target_head,
+            conflict_files: next_conflicts,
+            conflict_preview: preview,
+        });
+    }
+
+    let stderr = String::from_utf8_lossy(&cont_out.stderr).trim().to_string();
+    Err(format!("git rebase --continue 失败: {stderr}"))
+}
+
+/// 中止进行中的 Rebase，保证原 Worktree 分支回退到安全状态。
+pub(crate) fn abort_inbox_worktree_rebase_blocking(worktree_path: &str) -> Result<(), String> {
+    if !Path::new(worktree_path).is_dir() {
+        return Ok(());
+    }
+    if is_rebase_in_progress(worktree_path) {
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(worktree_path)
+            .args(["rebase", "--abort"])
+            .output();
+    }
+    Ok(())
+}
+
+pub(crate) fn accept_inbox_task_blocking(
+    repository_path: &str,
+    worktree_path: &str,
+    branch_name: &str,
+    title: &str,
+    strategy: &str,
+) -> Result<bool, String> {
+    let (repo_root, _) = resolve_worktree_base_dir(repository_path)?;
+    if !Path::new(worktree_path).is_dir() {
+        return Err(format!("任务 Worktree 目录不存在: {worktree_path}"));
+    }
+
+    commit_worktree_changes_if_dirty_blocking(worktree_path, title)?;
 
     let head_sha = crate::verification_runner::git_head(worktree_path)
         .ok_or_else(|| "无法读取临时分支 HEAD".to_string())?;
@@ -863,6 +1262,48 @@ pub(crate) async fn worktree_inbox_accept_task(
 }
 
 #[tauri::command]
+pub(crate) async fn worktree_inbox_rebase_onto_head(
+    app: AppHandle,
+    task_id: String,
+) -> Result<WorktreeRebaseResult, String> {
+    let task = run_db(&app, move |conn| get_inbox_task(conn, &task_id)).await?;
+    let repo_git = task.repository_path.clone();
+    let wt_git = task.worktree_path.clone();
+    let title_git = task.title.clone();
+    crate::blocking_ipc::run_blocking("worktree_inbox_rebase_onto_head", move || {
+        rebase_inbox_worktree_onto_head_blocking(&repo_git, &wt_git, &title_git)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn worktree_inbox_continue_rebase(
+    app: AppHandle,
+    task_id: String,
+) -> Result<WorktreeRebaseResult, String> {
+    let task = run_db(&app, move |conn| get_inbox_task(conn, &task_id)).await?;
+    let repo_git = task.repository_path.clone();
+    let wt_git = task.worktree_path.clone();
+    crate::blocking_ipc::run_blocking("worktree_inbox_continue_rebase", move || {
+        continue_inbox_worktree_rebase_blocking(&repo_git, &wt_git)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn worktree_inbox_abort_rebase(
+    app: AppHandle,
+    task_id: String,
+) -> Result<(), String> {
+    let task = run_db(&app, move |conn| get_inbox_task(conn, &task_id)).await?;
+    let wt_git = task.worktree_path.clone();
+    crate::blocking_ipc::run_blocking("worktree_inbox_abort_rebase", move || {
+        abort_inbox_worktree_rebase_blocking(&wt_git)
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn worktree_inbox_request_changes(
     app: AppHandle,
     task_id: String,
@@ -950,9 +1391,14 @@ mod tests {
                 prompt: "创建一个 feature_a.txt 文件".to_string(),
                 engine: "claude".to_string(),
                 model: None,
+                max_heal_attempts: Some(3),
             },
         )
         .unwrap();
+        assert_eq!(t1.max_heal_attempts, 3);
+        assert_eq!(t1.active_engine.as_deref(), Some("claude"));
+        assert_eq!(t1.merge_queue_status, "none");
+
         let t2 = create_inbox_task(
             &conn,
             CreateWorktreeInboxTaskInput {
@@ -961,6 +1407,7 @@ mod tests {
                 prompt: "创建一个 experiment_b.txt 文件".to_string(),
                 engine: "codex-rpc".to_string(),
                 model: None,
+                max_heal_attempts: None,
             },
         )
         .unwrap();
@@ -980,7 +1427,28 @@ mod tests {
         assert!(diff.changed_files.contains(&"feature_a.txt".to_string()));
         assert!(diff.diff_patch.contains("hello inbox"));
 
-        // 4. 更新为待验收并打回一次，验证复用同 Worktree 与 revision_count 递增
+        // 4. 模拟 M1 失败自愈 + 跨引擎回退状态持久化
+        let healed = update_inbox_task_state(
+            &conn,
+            UpdateWorktreeInboxTaskInput {
+                task_id: t1.id.clone(),
+                status: "healing".to_string(),
+                active_engine: Some("codex-rpc".to_string()),
+                heal_attempts: Some(1),
+                fallback_history_json: Some(r#"[{"round":1,"engine":"codex-rpc"}]"#.to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(healed.status, "healing");
+        assert_eq!(healed.heal_attempts, 1);
+        assert_eq!(healed.active_engine.as_deref(), Some("codex-rpc"));
+
+        let mid_summary = get_inbox_summary(&conn, Some(&repo)).unwrap();
+        assert_eq!(mid_summary.healing, 1);
+        assert_eq!(mid_summary.running, 2); // t1(healing) + t2(queued)
+
+        // 5. 更新为待验收并打回一次，验证复用同 Worktree 与 revision_count 递增
         update_inbox_task_state(
             &conn,
             UpdateWorktreeInboxTaskInput {
@@ -1003,7 +1471,7 @@ mod tests {
             .unwrap();
         assert!(Path::new(&t1.worktree_path).join("feature_a.txt").is_file());
 
-        // 5. 采纳 t1（Merge）并丢弃 t2
+        // 6. 采纳 t1（Merge）并丢弃 t2
         let cleaned_t1 = accept_inbox_task_blocking(
             &repo,
             &t1.worktree_path,
@@ -1013,7 +1481,8 @@ mod tests {
         )
         .unwrap();
         assert!(cleaned_t1);
-        mark_inbox_task_resolved(&conn, &t1.id, "merged").unwrap();
+        let merged_t1 = mark_inbox_task_resolved(&conn, &t1.id, "merged").unwrap();
+        assert_eq!(merged_t1.merge_queue_status, "merged");
         assert!(repo_dir.join("feature_a.txt").is_file());
         assert!(!Path::new(&t1.worktree_path).exists());
 
@@ -1025,6 +1494,89 @@ mod tests {
         assert_eq!(summary.total, 2);
         assert_eq!(summary.merged, 1);
         assert_eq!(summary.discarded, 1);
+
+        let _ = fs::remove_dir_all(&repo_dir);
+    }
+
+    #[test]
+    fn worktree_inbox_rebase_detects_conflict_and_continues_after_resolution() {
+        let conn = open_migrated_test_connection();
+        let repo_dir = init_temp_git_repo("rebase_conflict");
+        let repo = repo_dir.to_string_lossy().to_string();
+
+        // 1. 创建两个基于同一初始提交的并发 Worktree 任务，二者都会修改 README.md
+        let t1 = create_inbox_task(
+            &conn,
+            CreateWorktreeInboxTaskInput {
+                repository_path: repo.clone(),
+                title: "任务一修改 README".to_string(),
+                prompt: "更新 README 第一行".to_string(),
+                engine: "claude".to_string(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let t2 = create_inbox_task(
+            &conn,
+            CreateWorktreeInboxTaskInput {
+                repository_path: repo.clone(),
+                title: "任务二修改 README".to_string(),
+                prompt: "更新 README 第一行为 B".to_string(),
+                engine: "codex-rpc".to_string(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        prepare_inbox_worktree_blocking(&repo, &t1.base_commit, &t1.branch_name, &t1.worktree_path)
+            .unwrap();
+        prepare_inbox_worktree_blocking(&repo, &t2.base_commit, &t2.branch_name, &t2.worktree_path)
+            .unwrap();
+
+        fs::write(Path::new(&t1.worktree_path).join("README.md"), "line from task 1\n").unwrap();
+        fs::write(Path::new(&t2.worktree_path).join("README.md"), "line from task 2\n").unwrap();
+
+        // 2. 任务一先合入主分支
+        let r1 = rebase_inbox_worktree_onto_head_blocking(&repo, &t1.worktree_path, &t1.title)
+            .unwrap();
+        assert_eq!(r1.status, "clean");
+        accept_inbox_task_blocking(&repo, &t1.worktree_path, &t1.branch_name, &t1.title, "merge")
+            .unwrap();
+        mark_inbox_task_resolved(&conn, &t1.id, "merged").unwrap();
+
+        // 3. 任务二进入 Merge Queue，rebase 到最新 HEAD 应精确检出 README.md 冲突
+        let r2 = rebase_inbox_worktree_onto_head_blocking(&repo, &t2.worktree_path, &t2.title)
+            .unwrap();
+        assert_eq!(r2.status, "conflicts");
+        assert!(r2.conflict_files.contains(&"README.md".to_string()));
+        assert!(r2.conflict_preview.contains("<<<<<<<"));
+
+        // 4. 模拟 AI Agent 解决冲突并清理冲突标记
+        fs::write(
+            Path::new(&t2.worktree_path).join("README.md"),
+            "line from task 1\nline from task 2\n",
+        )
+        .unwrap();
+
+        // 5. 继续推进 rebase，返回 clean 后即可无冲突合入主分支
+        let r2_cont = continue_inbox_worktree_rebase_blocking(&repo, &t2.worktree_path).unwrap();
+        assert_eq!(r2_cont.status, "clean");
+        assert!(r2_cont.conflict_files.is_empty());
+
+        let cleaned = accept_inbox_task_blocking(
+            &repo,
+            &t2.worktree_path,
+            &t2.branch_name,
+            &t2.title,
+            "merge",
+        )
+        .unwrap();
+        assert!(cleaned);
+        mark_inbox_task_resolved(&conn, &t2.id, "merged").unwrap();
+
+        let final_readme = fs::read_to_string(repo_dir.join("README.md")).unwrap();
+        assert!(final_readme.contains("line from task 1"));
+        assert!(final_readme.contains("line from task 2"));
 
         let _ = fs::remove_dir_all(&repo_dir);
     }

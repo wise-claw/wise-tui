@@ -705,3 +705,71 @@ export function mergePersistedTabsWithLocalBackup(
 
   return { sessions: merged, activeSessionId: undefined };
 }
+
+function isDisposableEmptyWiseMainShell(session: ClaudeSession): boolean {
+  if (!/^session_\d+_/i.test(session.id)) return false;
+  if (session.isSide || session.groupExecution) return false;
+  if (session.status === "running" || session.status === "connecting") return false;
+  if ((session.messages?.length ?? 0) > 0) return false;
+  if (session.claudeSessionId?.trim()) return false;
+  if (session.pendingPrompt?.trim()) return false;
+  if (session.diskPreview?.trim()) return false;
+  if (session.requirementId?.trim()) return false;
+  return true;
+}
+
+/**
+ * 水合时清理同一仓库下重复积累的空白临时「新会话」壳标签：
+ * 每组 (repositoryPath, repositoryName) 最多保留 1 条（优先保留 activeSessionId，其次最新 createdAt）。
+ */
+export function dedupeEmptyHydratedSessions(
+  sessions: readonly ClaudeSession[],
+  activeSessionId?: string | null,
+): { sessions: ClaudeSession[]; activeSessionId: string | null | undefined } {
+  const activeId = activeSessionId?.trim() || null;
+  const bestByKey = new Map<string, ClaudeSession>();
+  for (const session of sessions) {
+    if (!isDisposableEmptyWiseMainShell(session)) continue;
+    const key = `${normalizeRepositoryPathKey(session.repositoryPath)}\0${(session.repositoryName ?? "").trim()}`;
+    const prev = bestByKey.get(key);
+    if (!prev) {
+      bestByKey.set(key, session);
+      continue;
+    }
+    if (activeId && session.id === activeId) {
+      bestByKey.set(key, session);
+      continue;
+    }
+    if (activeId && prev.id === activeId) {
+      continue;
+    }
+    if (session.createdAt > prev.createdAt) {
+      bestByKey.set(key, session);
+    }
+  }
+  if (bestByKey.size === 0) {
+    return { sessions: sessions as ClaudeSession[], activeSessionId };
+  }
+  let droppedAny = false;
+  let nextActiveId = activeSessionId;
+  const kept: ClaudeSession[] = [];
+  for (const session of sessions) {
+    if (!isDisposableEmptyWiseMainShell(session)) {
+      kept.push(session);
+      continue;
+    }
+    const key = `${normalizeRepositoryPathKey(session.repositoryPath)}\0${(session.repositoryName ?? "").trim()}`;
+    const winner = bestByKey.get(key);
+    if (!winner || winner.id === session.id) {
+      kept.push(session);
+    } else {
+      droppedAny = true;
+      if (activeId && session.id === activeId) {
+        nextActiveId = winner.id;
+      }
+    }
+  }
+  return droppedAny
+    ? { sessions: kept, activeSessionId: nextActiveId }
+    : { sessions: sessions as ClaudeSession[], activeSessionId };
+}

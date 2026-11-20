@@ -211,6 +211,11 @@ export function useAppSidebarSelection({
   onRestoreHistorySessionAsMainComplete,
 }: UseAppSidebarSelectionOptions) {
   const sessionOwnerHintsRef = useRef(loadSessionOwnerHints());
+  const tabsHydratedRef = useRef(tabsHydrated);
+  tabsHydratedRef.current = tabsHydrated;
+  const pendingEnsureAfterHydrationRef = useRef<
+    { kind: "repository"; repositoryId: number } | { kind: "project"; projectId: string } | null
+  >(null);
 
   useEffect(() => {
     const onHintsUpdated = () => {
@@ -466,6 +471,11 @@ export function useAppSidebarSelection({
     if (existing) {
       return existing;
     }
+    // 刷新窗口后 tabs.json 尚未完成水合时，sessions 仍为空；禁止在此空窗内新建空白「新会话」，
+    // 等待水合完成后再复用已有会话或按需创建。
+    if (!tabsHydratedRef.current) {
+      return null;
+    }
     ensureSessionInFlightRef.current = flightKey;
     try {
       return await createAndBindRepositoryMainSession(
@@ -492,6 +502,9 @@ export function useAppSidebarSelection({
     const existing = bindProjectMainSessionTarget(project);
     if (existing) {
       return existing;
+    }
+    if (!tabsHydratedRef.current) {
+      return null;
     }
     ensureSessionInFlightRef.current = flightKey;
     try {
@@ -730,6 +743,9 @@ export function useAppSidebarSelection({
           switchRepositoryDisplaySession(repository);
           return;
         }
+        if (!tabsHydratedRef.current) {
+          pendingEnsureAfterHydrationRef.current = { kind: "repository", repositoryId: repository.id };
+        }
         void ensureRepositoryMainSession(repository);
         return;
       }
@@ -743,6 +759,9 @@ export function useAppSidebarSelection({
       if (shouldSidebarRepositorySelectOnlyUpdateFocus(repository, projects)) {
         switchRepositoryDisplaySession(repository);
         return;
+      }
+      if (!tabsHydratedRef.current) {
+        pendingEnsureAfterHydrationRef.current = { kind: "repository", repositoryId: repository.id };
       }
       // 已有会话与仓库选中在同一次点击中更新，避免 transition 继续展示上一仓库。
       void ensureRepositoryMainSession(repository);
@@ -760,6 +779,27 @@ export function useAppSidebarSelection({
 
   useEffect(() => {
     if (repositoryListLoading || !tabsHydrated) return;
+
+    // 若用户在 tabs 水合完成前已显式点选了侧栏仓库/工作区，水合后立即按真实会话列表补齐绑定，
+    // 既响应点击又不提前新建空白「新会话」。
+    const pending = pendingEnsureAfterHydrationRef.current;
+    if (pending) {
+      pendingEnsureAfterHydrationRef.current = null;
+      startupFirstProjectRepoSessionAppliedRef.current = true;
+      if (pending.kind === "repository") {
+        const pendingRepo = repositories.find((r) => r.id === pending.repositoryId) ?? null;
+        if (pendingRepo) {
+          void ensureRepositoryMainSession(pendingRepo);
+        }
+      } else {
+        const pendingProject = projects.find((p) => p.id === pending.projectId) ?? null;
+        if (pendingProject) {
+          void ensureProjectMainSession(pendingProject);
+        }
+      }
+      return;
+    }
+
     if (startupFirstProjectRepoSessionAppliedRef.current) return;
 
     // tabs.json 已恢复有效活跃会话时保留；ensure* 会按侧栏「第一项」重选，覆盖关闭前选中。
@@ -847,6 +887,9 @@ export function useAppSidebarSelection({
       }
       if (sidebarSelectionEpochRef.current !== selectionEpoch) {
         return;
+      }
+      if (!tabsHydratedRef.current) {
+        pendingEnsureAfterHydrationRef.current = { kind: "project", projectId: project.id };
       }
       void ensureProjectMainSession(project);
     },

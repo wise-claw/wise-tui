@@ -10,7 +10,9 @@ import {
   PlusOutlined,
   ReloadOutlined,
   SendOutlined,
+  SwapOutlined,
   SyncOutlined,
+  ThunderboltOutlined,
 } from "@ant-design/icons";
 import {
   Alert,
@@ -21,7 +23,9 @@ import {
   Select,
   Space,
   Spin,
+  Switch,
   Tag,
+  Tooltip,
   Typography,
   message,
 } from "antd";
@@ -31,17 +35,23 @@ import type { Repository } from "../../types";
 import {
   acceptWorktreeInboxTask,
   discardWorktreeInboxTask,
+  enqueueBatchWorktreeInboxMerge,
+  enqueueWorktreeInboxMerge,
   executeWorktreeInboxTask,
   getWorktreeInboxSummary,
   inspectWorktreeInboxDiff,
   launchParallelWorktreeTasks,
   listWorktreeInboxTasks,
+  parseWorktreeAutoHistory,
+  parseWorktreeConflictFiles,
   requestChangesAndRerunWorktreeTask,
   subscribeWorktreeInboxChanged,
+  type WorktreeAutoEvent,
   type WorktreeInboxDiffPreview,
   type WorktreeInboxSummary,
   type WorktreeInboxTask,
   type WorktreeInboxTaskStatus,
+  type WorktreeMergeQueueStatus,
 } from "../../services/worktreeInbox";
 import {
   AuthorPanelEmptyShell,
@@ -82,15 +92,46 @@ const ENGINE_OPTIONS: { label: string; value: SessionExecutionEngine }[] = [
   { label: "OpenCode", value: "opencode" },
 ];
 
+const HEAL_ATTEMPT_OPTIONS = [
+  { label: "自愈关闭（0 轮）", value: 0 },
+  { label: "最多自愈 1 轮", value: 1 },
+  { label: "最多自愈 2 轮（推荐）", value: 2 },
+  { label: "最多自愈 3 轮", value: 3 },
+];
+
 const STATUS_META: Record<WorktreeInboxTaskStatus, { label: string; color: string }> = {
   queued: { label: "排队中", color: "default" },
   running: { label: "执行中", color: "processing" },
   verifying: { label: "硬验证中", color: "cyan" },
+  healing: { label: "自动自愈中", color: "purple" },
+  merge_queued: { label: "合入队列中", color: "geekblue" },
   ready_for_review: { label: "待验收", color: "gold" },
   changes_requested: { label: "待修改", color: "orange" },
   merged: { label: "已合入", color: "green" },
   failed: { label: "失败", color: "red" },
   discarded: { label: "已丢弃", color: "default" },
+};
+
+const MERGE_QUEUE_META: Record<
+  WorktreeMergeQueueStatus,
+  { label: string; color: string } | null
+> = {
+  none: null,
+  queued: { label: "队列等待中", color: "default" },
+  rebasing: { label: "Rebase 到最新 HEAD", color: "processing" },
+  resolving_conflicts: { label: "AI 自动解冲突中", color: "purple" },
+  re_verifying: { label: "解冲突后 M1 复验中", color: "cyan" },
+  merged: { label: "队列合入成功", color: "green" },
+  conflict_failed: { label: "合入受阻", color: "red" },
+};
+
+const EVENT_PHASE_LABEL: Record<WorktreeAutoEvent["phase"], { label: string; color: string }> = {
+  initial: { label: "首轮校验", color: "default" },
+  self_heal: { label: "M1 自动自愈", color: "purple" },
+  engine_fallback: { label: "M4 换引擎回退", color: "magenta" },
+  rebase_conflict: { label: "Rebase 解冲突", color: "geekblue" },
+  post_rebase_verify: { label: "合入前 M1 复验", color: "cyan" },
+  merged: { label: "队列合入完成", color: "green" },
 };
 
 function repoBasename(path: string): string {
@@ -169,6 +210,8 @@ export function WorktreeInboxPanel({
   const [summary, setSummary] = useState<WorktreeInboxSummary>({
     total: 0,
     running: 0,
+    healing: 0,
+    mergeQueued: 0,
     readyForReview: 0,
     changesRequested: 0,
     merged: 0,
@@ -180,8 +223,11 @@ export function WorktreeInboxPanel({
   const [diffLoading, setDiffLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [batchQueueing, setBatchQueueing] = useState(false);
 
   const [launcherOpen, setLauncherOpen] = useState(false);
+  const [maxHealAttempts, setMaxHealAttempts] = useState<number>(2);
+  const [enableEngineFallback, setEnableEngineFallback] = useState<boolean>(true);
   const [drafts, setDrafts] = useState<ParallelTaskDraft[]>(() => [
     createDraftRow(activeRepoPath),
     createDraftRow(activeRepoPath),
@@ -211,7 +257,9 @@ export function WorktreeInboxPanel({
       ]);
       const filtered =
         lane === "running"
-          ? list.filter((t) => ["queued", "running", "verifying"].includes(t.status))
+          ? list.filter((t) =>
+              ["queued", "running", "verifying", "healing", "merge_queued"].includes(t.status),
+            )
           : list;
       setSummary(sum);
       setTasks(filtered);
@@ -247,6 +295,24 @@ export function WorktreeInboxPanel({
     [tasks, selectedTaskId],
   );
 
+  const selectedAutoHistory = useMemo(
+    () => parseWorktreeAutoHistory(selectedTask?.fallbackHistoryJson),
+    [selectedTask?.fallbackHistoryJson],
+  );
+
+  const selectedConflictFiles = useMemo(
+    () => parseWorktreeConflictFiles(selectedTask?.conflictFilesJson),
+    [selectedTask?.conflictFilesJson],
+  );
+
+  const batchEligibleTasks = useMemo(
+    () =>
+      tasks.filter(
+        (t) => t.status === "ready_for_review" && t.gatePassed !== false,
+      ),
+    [tasks],
+  );
+
   const loadDiff = useCallback(async (task: WorktreeInboxTask | null) => {
     if (!task || task.status === "merged" || task.status === "discarded") {
       setDiffPreview(null);
@@ -274,6 +340,7 @@ export function WorktreeInboxPanel({
         engine: d.engine,
         title: d.title.trim(),
         prompt: d.prompt.trim(),
+        maxHealAttempts,
       }))
       .filter((d) => d.repositoryPath && d.prompt);
 
@@ -283,8 +350,10 @@ export function WorktreeInboxPanel({
     }
     setLaunching(true);
     try {
-      await launchParallelWorktreeTasks(valid);
-      message.success(`已并行派发 ${valid.length} 路隔离 Worktree 任务，完成后将自动落入「待验收」收件箱`);
+      await launchParallelWorktreeTasks(valid, { enableEngineFallback });
+      message.success(
+        `已并行派发 ${valid.length} 路隔离 Worktree 任务（自动自愈上限 ${maxHealAttempts} 轮${enableEngineFallback ? "，已开启 M4 换引擎回退" : ""}）`,
+      );
       setLauncherOpen(false);
       setDrafts([createDraftRow(activeRepoPath), createDraftRow(activeRepoPath)]);
       setLane("running");
@@ -294,15 +363,55 @@ export function WorktreeInboxPanel({
     } finally {
       setLaunching(false);
     }
-  }, [drafts, activeRepoPath, refresh]);
+  }, [drafts, activeRepoPath, maxHealAttempts, enableEngineFallback, refresh]);
 
-  const handleAccept = useCallback(
+  const handleEnqueueMerge = useCallback(
+    async (task: WorktreeInboxTask, strategy: "merge" | "cherry_pick") => {
+      setBusyAction(`${task.id}_mq_${strategy}`);
+      try {
+        const res = await enqueueWorktreeInboxMerge({ task, strategy });
+        message.success(
+          `已通过 Merge Queue（${res.strategy === "cherry_pick" ? "Cherry-pick" : "Merge"}）无冲突合入「${task.title}」并清理临时 Worktree`,
+        );
+        await refresh();
+      } catch (err) {
+        message.error(`Merge Queue 合入受阻：${err instanceof Error ? err.message : String(err)}`);
+        await refresh();
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [refresh],
+  );
+
+  const handleBatchEnqueueMerge = useCallback(async () => {
+    if (batchEligibleTasks.length === 0) {
+      message.info("当前视图下暂无可入队的通过项");
+      return;
+    }
+    setBatchQueueing(true);
+    try {
+      const res = await enqueueBatchWorktreeInboxMerge(batchEligibleTasks, "merge");
+      if (res.failed.length === 0) {
+        message.success(`全部 ${res.succeeded} 个任务已按序完成 Rebase 与无冲突合入`);
+      } else {
+        message.warning(
+          `批量合入完成：成功 ${res.succeeded} 个，受阻 ${res.failed.length} 个（已保留原分支等待处理）`,
+        );
+      }
+      await refresh();
+    } finally {
+      setBatchQueueing(false);
+    }
+  }, [batchEligibleTasks, refresh]);
+
+  const handleAcceptDirect = useCallback(
     async (task: WorktreeInboxTask, strategy: "merge" | "cherry_pick") => {
       setBusyAction(`${task.id}_${strategy}`);
       try {
         const res = await acceptWorktreeInboxTask({ taskId: task.id, strategy });
         message.success(
-          `已通过 ${res.strategy === "cherry_pick" ? "Cherry-pick" : "Merge"} 合入「${task.title}」并清理临时 Worktree`,
+          `已直接通过 ${res.strategy === "cherry_pick" ? "Cherry-pick" : "Merge"} 合入「${task.title}」并清理临时 Worktree`,
         );
         await refresh();
       } catch (err) {
@@ -340,14 +449,14 @@ export function WorktreeInboxPanel({
     async (task: WorktreeInboxTask) => {
       setBusyAction(`${task.id}_retry`);
       try {
-        void executeWorktreeInboxTask(task);
-        message.info("已在原 Worktree 重新启动执行");
+        void executeWorktreeInboxTask(task, { enableEngineFallback });
+        message.info("已在原 Worktree 重新启动执行（含自动自愈闭环）");
         await refresh();
       } finally {
         setBusyAction(null);
       }
     },
-    [refresh],
+    [enableEngineFallback, refresh],
   );
 
   const handleDiscard = useCallback(
@@ -390,7 +499,7 @@ export function WorktreeInboxPanel({
     <AuthorPanelPageShell
       icon={<InboxOutlined />}
       title="并行编排与验收收件箱"
-      subtitle="并发派发多路隔离 Git Worktree 任务，自动过 M1 硬验证门闸后在此异步审阅、打回续跑或一键合入主分支"
+      subtitle="并发派发隔离 Git Worktree 任务，M1 失败自动自愈与 M4 换引擎回退，合入时自动排队 Rebase、AI 解冲突并复验"
       toolbarLayout="stacked"
       actions={
         <Space size={8} wrap>
@@ -401,6 +510,21 @@ export function WorktreeInboxPanel({
             options={repoSelectOptions}
             onChange={(v) => setRepoScope(v)}
           />
+          {lane === "ready_for_review" && batchEligibleTasks.length > 0 ? (
+            <Popconfirm
+              title={`确认将当前 ${batchEligibleTasks.length} 个通过项全部加入串行 Merge Queue？`}
+              description="同仓库任务将严格串行执行 Rebase → 冲突自动消解 → M1 复验 → 合入并清理。"
+              onConfirm={() => void handleBatchEnqueueMerge()}
+            >
+              <Button
+                size="small"
+                icon={<MergeCellsOutlined />}
+                loading={batchQueueing}
+              >
+                全部入队合入 ({batchEligibleTasks.length})
+              </Button>
+            </Popconfirm>
+          ) : null}
           <Button
             size="small"
             type="primary"
@@ -429,7 +553,7 @@ export function WorktreeInboxPanel({
           />
           <AuthorPanelHubTab
             active={lane === "running"}
-            label="运行中"
+            label="运行 / 自愈 / 合入中"
             count={summary.running}
             onClick={() => setLane("running")}
           />
@@ -471,9 +595,28 @@ export function WorktreeInboxPanel({
           <div className="worktree-inbox-panel__launcher">
             <div className="worktree-inbox-panel__detail-head">
               <Typography.Text strong>
-                <BranchesOutlined /> 多路隔离 Worktree 并行派发（每条任务独立分支，互不干扰主工作区）
+                <BranchesOutlined /> 多路隔离 Worktree 并行派发（支持 M1 失败自动自愈与 M4 换引擎回退）
               </Typography.Text>
-              <Space size={8}>
+              <Space size={8} wrap>
+                <Select
+                  size="small"
+                  style={{ width: 155 }}
+                  value={maxHealAttempts}
+                  options={HEAL_ATTEMPT_OPTIONS}
+                  onChange={(v) => setMaxHealAttempts(v)}
+                />
+                <Tooltip title="当主引擎异常或连续两轮未通过 M1 硬验证时，按 M4 仓库画像自动切换备选引擎接力">
+                  <Space size={4}>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      M4 换引擎回退
+                    </Typography.Text>
+                    <Switch
+                      size="small"
+                      checked={enableEngineFallback}
+                      onChange={setEnableEngineFallback}
+                    />
+                  </Space>
+                </Tooltip>
                 <Button
                   size="small"
                   icon={<PlusOutlined />}
@@ -581,7 +724,12 @@ export function WorktreeInboxPanel({
             <div className="worktree-inbox-panel__list">
               {tasks.map((task) => {
                 const st = STATUS_META[task.status] ?? STATUS_META.failed;
+                const mqMeta = MERGE_QUEUE_META[task.mergeQueueStatus] ?? null;
                 const active = task.id === selectedTask?.id;
+                const switchedEngine =
+                  task.activeEngine && task.activeEngine !== task.engine
+                    ? `${task.engine} → ${task.activeEngine}`
+                    : task.engine;
                 return (
                   <button
                     key={task.id}
@@ -592,8 +740,24 @@ export function WorktreeInboxPanel({
                     <div className="worktree-inbox-panel__item-head">
                       <Space size={4} wrap>
                         <Tag color={st.color}>{st.label}</Tag>
-                        <Tag>{task.engine}</Tag>
-                        {task.revisionCount > 1 ? <Tag color="purple">R{task.revisionCount}</Tag> : null}
+                        <Tag
+                          icon={
+                            task.activeEngine && task.activeEngine !== task.engine ? (
+                              <SwapOutlined />
+                            ) : undefined
+                          }
+                        >
+                          {switchedEngine}
+                        </Tag>
+                        {task.healAttempts > 0 ? (
+                          <Tag color="purple" icon={<ThunderboltOutlined />}>
+                            自愈 ×{task.healAttempts}
+                          </Tag>
+                        ) : null}
+                        {mqMeta && task.mergeQueueStatus !== "merged" ? (
+                          <Tag color={mqMeta.color}>{mqMeta.label}</Tag>
+                        ) : null}
+                        {task.revisionCount > 1 ? <Tag color="orange">R{task.revisionCount}</Tag> : null}
                       </Space>
                       {task.gatePassed === true ? (
                         <Tag color="green" icon={<CheckCircleOutlined />}>
@@ -619,7 +783,7 @@ export function WorktreeInboxPanel({
               })}
             </div>
 
-            {/* 右侧：验收工作台（Diff + 门闸证据 + 决策操作） */}
+            {/* 右侧：验收工作台（Diff + 门闸证据 + 自愈/合入队列轨迹 + 决策操作） */}
             {selectedTask ? (
               <div className="worktree-inbox-panel__detail">
                 <div className="worktree-inbox-panel__detail-head">
@@ -630,7 +794,18 @@ export function WorktreeInboxPanel({
                     <div className="worktree-inbox-panel__item-meta" style={{ marginTop: 4 }}>
                       <span>仓库：{repoBasename(selectedTask.repositoryPath)}</span>
                       <span>分支：{selectedTask.branchName}</span>
-                      <span>引擎：{selectedTask.engine}</span>
+                      <span>
+                        引擎：
+                        {selectedTask.activeEngine && selectedTask.activeEngine !== selectedTask.engine
+                          ? `${selectedTask.engine} → ${selectedTask.activeEngine}`
+                          : selectedTask.engine}
+                      </span>
+                      <span>
+                        自愈：{selectedTask.healAttempts}/{selectedTask.maxHealAttempts}
+                      </span>
+                      {selectedTask.rebaseAttempts > 0 ? (
+                        <span>解冲突：{selectedTask.rebaseAttempts} 轮</span>
+                      ) : null}
                       <span>耗时：{formatDuration(selectedTask.durationMs)}</span>
                     </div>
                   </div>
@@ -640,31 +815,45 @@ export function WorktreeInboxPanel({
                     selectedTask.status === "changes_requested" ? (
                       <>
                         <Popconfirm
-                          title="确认将此 Worktree 分支 Merge 到主仓库？"
-                          description="合入后会自动清理临时 Worktree 与临时分支。"
-                          onConfirm={() => void handleAccept(selectedTask, "merge")}
+                          title="加入串行 Merge Queue 合入主仓库？"
+                          description="自动 Rebase 到主分支最新 HEAD；若遇冲突将由 AI 解冲突并复跑 M1 硬验证，通过后无冲突合入并清理 Worktree。"
+                          onConfirm={() => void handleEnqueueMerge(selectedTask, "merge")}
                         >
                           <Button
                             size="small"
                             type="primary"
                             icon={<MergeCellsOutlined />}
-                            loading={busyAction === `${selectedTask.id}_merge`}
+                            loading={busyAction === `${selectedTask.id}_mq_merge`}
                           >
-                            Merge 合入
+                            队列合入（自动 Rebase）
                           </Button>
                         </Popconfirm>
                         <Popconfirm
-                          title="确认 Cherry-pick 此提交到主仓库？"
-                          description="应用后会自动清理临时 Worktree 与临时分支。"
-                          onConfirm={() => void handleAccept(selectedTask, "cherry_pick")}
+                          title="通过 Merge Queue 以 Cherry-pick 方式合入？"
+                          description="先自动 Rebase 并复验，再 Cherry-pick 到主分支并清理临时 Worktree。"
+                          onConfirm={() => void handleEnqueueMerge(selectedTask, "cherry_pick")}
                         >
                           <Button
                             size="small"
-                            loading={busyAction === `${selectedTask.id}_cherry_pick`}
+                            loading={busyAction === `${selectedTask.id}_mq_cherry_pick`}
                           >
-                            Cherry-pick
+                            队列 Cherry-pick
                           </Button>
                         </Popconfirm>
+                        <Tooltip title="跳过自动 Rebase 与复验，直接执行本地 git merge">
+                          <Popconfirm
+                            title="确认跳过 Rebase 直接 Merge 到主仓库？"
+                            onConfirm={() => void handleAcceptDirect(selectedTask, "merge")}
+                          >
+                            <Button
+                              size="small"
+                              type="text"
+                              loading={busyAction === `${selectedTask.id}_merge`}
+                            >
+                              直连 Merge
+                            </Button>
+                          </Popconfirm>
+                        </Tooltip>
                       </>
                     ) : null}
 
@@ -680,7 +869,9 @@ export function WorktreeInboxPanel({
                       </Button>
                     ) : null}
 
-                    {selectedTask.status !== "merged" && selectedTask.status !== "discarded" ? (
+                    {selectedTask.status !== "merged" &&
+                    selectedTask.status !== "discarded" &&
+                    selectedTask.status !== "merge_queued" ? (
                       <Popconfirm
                         title="确认丢弃该任务并删除临时 Worktree？"
                         description="此操作不可恢复，不会影响主仓库。"
@@ -699,8 +890,69 @@ export function WorktreeInboxPanel({
                   </div>
                 </div>
 
+                {selectedTask.mergeQueueStatus === "conflict_failed" &&
+                selectedTask.mergeQueueError ? (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    message={`Merge Queue 合入受阻：${selectedTask.mergeQueueError}`}
+                    description={
+                      selectedConflictFiles.length > 0 ? (
+                        <Space size={[4, 4]} wrap>
+                          <span>涉及冲突文件：</span>
+                          {selectedConflictFiles.map((f) => (
+                            <Tag key={f} color="red">
+                              {f}
+                            </Tag>
+                          ))}
+                        </Space>
+                      ) : undefined
+                    }
+                  />
+                ) : null}
+
                 {selectedTask.errorMessage ? (
                   <Alert type="error" showIcon message={`执行异常：${selectedTask.errorMessage}`} />
+                ) : null}
+
+                {selectedAutoHistory.length > 0 ? (
+                  <div>
+                    <div className="worktree-inbox-panel__section-title">
+                      <ThunderboltOutlined /> 自愈、换引擎与 Merge Queue 闭环轨迹（
+                      {selectedAutoHistory.length} 步）
+                    </div>
+                    <div className="worktree-inbox-panel__timeline">
+                      {selectedAutoHistory.map((ev, idx) => {
+                        const meta = EVENT_PHASE_LABEL[ev.phase] ?? {
+                          label: ev.phase,
+                          color: "default",
+                        };
+                        return (
+                          <div key={`${ev.timestamp}_${idx}`} className="worktree-inbox-panel__timeline-row">
+                            <Space size={6} wrap>
+                              <Tag color={meta.color}>{meta.label}</Tag>
+                              <Tag>
+                                {ev.previousEngine
+                                  ? `${ev.previousEngine} → ${ev.engine}`
+                                  : ev.engine}
+                              </Tag>
+                              {ev.passed === true ? (
+                                <Tag color="green">通过</Tag>
+                              ) : ev.passed === false ? (
+                                <Tag color="red">未通过</Tag>
+                              ) : null}
+                              <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                                {formatTime(ev.timestamp)}
+                              </Typography.Text>
+                            </Space>
+                            <div className="worktree-inbox-panel__timeline-reason">
+                              {ev.reason}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 ) : null}
 
                 <div>

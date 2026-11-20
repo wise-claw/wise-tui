@@ -144,7 +144,10 @@ function ClaudeChatMessageRowInner({
 
   if (msg.role === "system" && /^用时 \d/.test(msg.content)) {
     return (
-      <div data-message-id={String(msg.id)} style={{ color: "var(--ant-color-text-tertiary)", fontSize: 13, padding: "8px 0" }}>
+      <div
+        data-message-id={String(msg.id)}
+        className="app-claude-turn-duration"
+      >
         {msg.content}
       </div>
     );
