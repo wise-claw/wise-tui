@@ -709,6 +709,37 @@ pub fn spawn_config(conn: &Connection, manifest: &EffectiveConfigManifest, read_
     }
     if is_global_only {
         prompt.push_str("## 全局执行约定\n\n在独立工作目录完成任务，无需仓库或协作计划。用户要求创建或安装技能时，直接使用文件工具写入当前目录的 skills/<技能名>/SKILL.md，并将配套脚本与资料放在同一技能目录；后续任务会自动发现。用户要求调整自身规则时可编辑当前目录 AGENTS.md、SOUL.md，后续任务会读取。当用户表达长期偏好、固定格式或值得跨会话记住的事实时，可通过 wise-collab memory '{\"content\":\"…\",\"scope\":\"agent\"}' 记录为长期记忆（任务成功后自动生效）。不要只描述操作步骤，应实际创建文件并报告路径。普通对话直接给出最终回答即可自动完成；若需要上报失败、阻塞或结构化产出摘要，再调用 wise-collab result。\n\n");
+        let ap = &config.approval_policy;
+        if ap.mode != "autonomous" || !ap.require_approval_categories.is_empty() || !ap.custom_guardrails.is_empty() {
+            let mode_label = match ap.mode.as_str() {
+                "strict" => "严格审批模式",
+                "autonomous" => "自主执行模式（仅遵守自定义红线）",
+                _ => "平衡审批模式",
+            };
+            prompt.push_str(&format!("## 安全边界与人工审批策略（{mode_label}）\n\n"));
+            if !ap.require_approval_categories.is_empty() {
+                let labels: Vec<&str> = ap
+                    .require_approval_categories
+                    .iter()
+                    .map(|c| match c.as_str() {
+                        "external_message" => "对外发送消息/邮件/通知",
+                        "file_destructive" => "删除或覆盖重要文件",
+                        "payment_or_sensitive" => "资金/支付/账号权限变更",
+                        "browser_submit" => "网页表单提交/对外发布",
+                        "shell_system" => "系统级终端命令",
+                        "code_deploy" => "生产发布/部署操作",
+                        other => other,
+                    })
+                    .collect();
+                prompt.push_str(&format!(
+                    "执行以下敏感动作前，**必须先**调用 `wise-collab --attempt <尝试ID> approval-request` 提交人工审批单并暂停执行该动作，等待用户批准后再继续：{}\n\n",
+                    labels.join("、")
+                ));
+            }
+            if !ap.custom_guardrails.is_empty() {
+                prompt.push_str(&format!("附加安全红线：\n{}\n\n", ap.custom_guardrails));
+            }
+        }
     }
     if manifest.group_id.is_some() {
         prompt.push_str("## 群组任务的交付约定\n\n本轮由共享工作范围中的群消息唤醒。若任务未声明交付包（outputs 为空），通过 wise-collab result 提交本轮结果即可，在 summary 中写明实际产物路径、变更和验证结果。模板中“任务结束前必须发布交付包”的约定仅适用于声明了输出的需求任务；不要在群消息任务中发布计划或空交付包。需要其他成员继续时先发群消息交接，再结束本轮。\n\n");

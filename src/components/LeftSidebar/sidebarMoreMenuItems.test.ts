@@ -187,6 +187,32 @@ describe("buildProjectRepositoryMoreMenuItems", () => {
     );
     expect(onLabels).toContain("✓ 仓库行显示运行按钮");
   });
+
+  test("includes Harness evolution entry, enabled state, and pending review count", () => {
+    const baseLabels = menuLabels(
+      buildProjectRepositoryMoreMenuItems({
+        onOpenHarnessEvolution: true,
+      }),
+    );
+    expect(baseLabels).toContain("仓库 Harness 进化");
+
+    const enabledLabels = menuLabels(
+      buildProjectRepositoryMoreMenuItems({
+        onOpenHarnessEvolution: true,
+        harnessEvolutionEnabled: true,
+      }),
+    );
+    expect(enabledLabels).toContain("✓ 仓库 Harness 进化 · 已开启");
+
+    const badgeLabels = menuLabels(
+      buildProjectRepositoryMoreMenuItems({
+        onOpenHarnessEvolution: true,
+        harnessEvolutionEnabled: true,
+        harnessPendingReviewCount: 3,
+      }),
+    );
+    expect(badgeLabels).toContain("✓ 仓库 Harness 进化 · 已开启（+3 待审）");
+  });
 });
 
 describe("buildFloatingRepositoryMoreMenuItems", () => {
@@ -258,5 +284,17 @@ describe("buildFloatingRepositoryMoreMenuItems", () => {
     );
     expect(labels).not.toContain("重命名");
     expect(labels).not.toContain("重新绑定目录…");
+  });
+
+  test("includes Harness evolution entry for standalone repositories when enabled", () => {
+    const labels = menuLabels(
+      buildFloatingRepositoryMoreMenuItems({
+        joinableProjects: [],
+        onOpenHarnessEvolution: true,
+        harnessEvolutionEnabled: true,
+        harnessPendingReviewCount: 2,
+      }),
+    );
+    expect(labels).toContain("✓ 仓库 Harness 进化 · 已开启（+2 待审）");
   });
 });

@@ -94,7 +94,7 @@ pub fn help() -> Value {
         "configuration":"config.set 使用 patch 对 draft 或群 scope 深度合并。skills/mcp set 使用 bindings 数组，add 使用 binding，remove 使用 id/serverId。可传 expectedRowVersion 防止覆盖旧版本。",
         "publication":"智能体配置先保存草稿，再 publish、check、enable。群共享配置直接更新 scopeVersion，既有运行按原有机制停止并重新调度。",
         "taskUsage":"wise-collab --attempt <尝试ID> <任务命令> '<JSON>'",
-        "taskCommands":["agent-incoming","directory","agent-send","agent-replies","context","messages","plan","checkpoint","verify","artifact","change","retest","change-rejection","result","memory","resources","resource","runtime-resource","runtime-use","runtime-release","group-context","group-messages","group-send"],
+        "taskCommands":["agent-incoming","directory","agent-send","agent-replies","approval-request","approval-status","context","messages","plan","checkpoint","verify","artifact","change","retest","change-rejection","result","memory","resources","resource","runtime-resource","runtime-use","runtime-release","group-context","group-messages","group-send"],
         "commands": COMMANDS})
 }
 /// `agent.create`：显式 `scope` 覆盖配置范围，`activate` 一步发布、检查并启用。

@@ -90,6 +90,10 @@ fn create_global_task(
     if let Some(model) = input.model_override.as_deref() { spec["modelOverride"] = json!(model); }
     if let Some(engine) = input.engine_override.as_deref() { spec["engineOverride"] = json!(engine); }
     if let Some(since_ms) = input.conversation_since_ms { spec["conversationSinceMs"] = json!(since_ms); }
+    if let Some(thread_id) = input.thread_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        spec["threadId"] = json!(thread_id);
+        super::bot_workbench::attach_run_to_thread(conn, thread_id, &req.id, &req.body)?;
+    }
     if let Some(automation_id) = input.automation_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         spec["automation"] = json!({
             "id": automation_id,
@@ -124,6 +128,8 @@ pub struct DispatchIntentInput {
     pub engine_override: Option<String>,
     /// Optional timestamp floor (ms) for multi-turn conversation history of a global agent.
     pub conversation_since_ms: Option<i64>,
+    /// Optional persistent thread ID for a global bot conversation or isolated routine run.
+    pub thread_id: Option<String>,
     /// Optional automation rule metadata when dispatched by `automations::fire`.
     pub automation_id: Option<String>,
     pub automation_name: Option<String>,
@@ -177,6 +183,9 @@ pub fn dispatch_to_agent(
         if let Some(model) = &input.model_override { payload["modelOverride"] = json!(model); }
         if let Some(engine) = &input.engine_override { payload["engineOverride"] = json!(engine); }
         if let Some(since_ms) = input.conversation_since_ms { payload["conversationSinceMs"] = json!(since_ms); }
+        if let Some(thread_id) = input.thread_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            payload["threadId"] = json!(thread_id);
+        }
         let payload_hash = hash_json(&payload);
         let existing: Option<(String, String)> = conn
             .query_row(

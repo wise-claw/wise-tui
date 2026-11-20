@@ -1,6 +1,9 @@
 import type { MenuProps } from "antd";
 import { Dropdown, type DropdownProps } from "antd";
-import { useCallback, useMemo, type ReactElement, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import { isKeyboardMenuClick, withPointerActivateMenuItems, type SidebarMenuKey } from "./menuPointerActivate";
+
+type MenuInfo = Parameters<NonNullable<MenuProps["onClick"]>>[0];
 
 type SidebarMoreMenuDropdownProps = Omit<DropdownProps, "menu" | "rootClassName" | "getPopupContainer"> & {
   items: MenuProps["items"];
@@ -15,13 +18,27 @@ export function SidebarMoreMenuDropdown({
   children,
   ...dropdownProps
 }: SidebarMoreMenuDropdownProps) {
+  const [open, setOpen] = useState(false);
+  const activate = useCallback((key: SidebarMenuKey) => {
+    onMenuClick({ key } as MenuInfo);
+    setOpen(false);
+  }, [onMenuClick]);
+  const pointerItems = useMemo(
+    () => withPointerActivateMenuItems(items, activate),
+    [items, activate],
+  );
   const menu = useMemo(
     (): MenuProps => ({
       className: "app-sidebar-more-menu-inner",
-      items,
-      onClick: onMenuClick,
+      items: pointerItems,
+      onClick: (info) => {
+        info.domEvent.stopPropagation();
+        if (!isKeyboardMenuClick(info.domEvent)) return;
+        onMenuClick(info);
+        setOpen(false);
+      },
     }),
-    [items, onMenuClick],
+    [pointerItems, onMenuClick],
   );
 
   const dropdownRender = useCallback((originNode: ReactNode) => {
@@ -44,6 +61,8 @@ export function SidebarMoreMenuDropdown({
       getPopupContainer={() => document.body}
       popupRender={dropdownRender}
       menu={menu}
+      open={open}
+      onOpenChange={(nextOpen) => setOpen(nextOpen)}
     >
       {children}
     </Dropdown>

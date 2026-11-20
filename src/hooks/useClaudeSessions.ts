@@ -88,6 +88,8 @@ import {
   type ClaudeSessionConnectionKind,
 } from "../constants/claudeConnection";
 import type { ClaudeSpawnCliExtras } from "../services/claudeSpawnExtras";
+import { mergeEvolvingHarnessIntoClaudeExtras } from "../services/evolvingContextExtras";
+import { useHarnessEvolutionSessionObserver } from "./useHarnessEvolutionSessionObserver";
 import { claudeSpawnExtrasForNativeSlashCommand } from "../services/claudeSpawnExtras";
 import { deleteClaudeDiskSession, loadClaudeSessionJsonl, loadCodexRpcSessionJsonl } from "../services/claudeDisk";
 import { getDiskTranscriptRevisions, loadNativeCliSessionTranscript } from "../services/nativeCliSessions";
@@ -897,8 +899,12 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     async (tabSessionId: string, prompt: string): Promise<ClaudeSpawnCliExtras | null> => {
       const nativeSlashCommand = isClaudeNativeSlashCommandText(prompt);
       const extras = await resolveSpawnExtrasForTab(tabSessionId, nativeSlashCommand);
-      if (!nativeSlashCommand) return extras;
-      return claudeSpawnExtrasForNativeSlashCommand(extras);
+      if (nativeSlashCommand) {
+        return claudeSpawnExtrasForNativeSlashCommand(extras);
+      }
+      const session = sessionsRef.current.find((s) => s.id === tabSessionId);
+      if (!session) return extras;
+      return mergeEvolvingHarnessIntoClaudeExtras(extras, session, prompt).catch(() => extras);
     },
     [resolveSpawnExtrasForTab],
   );
@@ -5039,6 +5045,8 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       if (host.__wiseSessionPerformance === api) delete host.__wiseSessionPerformance;
     };
   }, [createSession, executeSession, switchSession, cancelSession]);
+
+  useHarnessEvolutionSessionObserver(sessions);
 
   return {
     sessions,

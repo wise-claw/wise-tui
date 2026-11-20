@@ -165,6 +165,9 @@ function repositoryConfigureMenuItems(input: {
   onMainSessionRun?: boolean;
   runCommandRunning?: boolean;
   runRowPinned?: boolean;
+  onOpenHarnessEvolution?: boolean;
+  harnessEvolutionEnabled?: boolean;
+  harnessPendingReviewCount?: number;
   trellisRootActionEnabled?: boolean;
   trellisReady?: boolean;
 }): MenuItem[] {
@@ -179,7 +182,18 @@ function repositoryConfigureMenuItems(input: {
     onMainSessionRun,
     runCommandRunning = false,
     runRowPinned = false,
+    onOpenHarnessEvolution,
+    harnessEvolutionEnabled = false,
+    harnessPendingReviewCount = 0,
   } = input;
+
+  const harnessLabelBase = harnessEvolutionEnabled
+    ? "✓ 仓库 Harness 进化 · 已开启"
+    : "仓库 Harness 进化";
+  const harnessLabel =
+    harnessPendingReviewCount > 0
+      ? `${harnessLabelBase}（+${harnessPendingReviewCount} 待审）`
+      : harnessLabelBase;
 
   return compactItems([
     REPOSITORY_ICON_BADGE_MENU_ENABLED && onConfigureRepositoryIconBadge
@@ -192,6 +206,13 @@ function repositoryConfigureMenuItems(input: {
     onOpenCollabAgents ? { key: "collab-sharing", label: "项目协作与共享…" } : null,
     onConfigureOpenApp ? openAppConfigureMenuItem(scopeOpenAppId) : null,
     onConfigureSddMode ? { key: "sdd-mode", label: "配置 Claude 插件" } : null,
+    onOpenHarnessEvolution
+      ? {
+          key: "harness-evolution",
+          label: harnessLabel,
+          className: harnessEvolutionEnabled ? "app-sidebar-more-menu-item--harness-active" : undefined,
+        }
+      : null,
     repositoryMainSessionRunMenuItem({ onMainSessionRun, runCommandRunning, runRowPinned }),
   ]);
 }
@@ -302,6 +323,9 @@ export interface BuildProjectRepositoryMoreMenuItemsInput {
   onOpenExecutableTasks?: boolean;
   onOpenRepositoryInTerminal?: boolean;
   repositoryOpenAppId?: string | null;
+  onOpenHarnessEvolution?: boolean;
+  harnessEvolutionEnabled?: boolean;
+  harnessPendingReviewCount?: number;
 }
 
 /** 项目内仓库行「更多」菜单，按功能分组。 */
@@ -326,6 +350,9 @@ export function buildProjectRepositoryMoreMenuItems(
     onOpenExecutableTasks,
     onOpenRepositoryInTerminal,
     repositoryOpenAppId,
+    onOpenHarnessEvolution,
+    harnessEvolutionEnabled = false,
+    harnessPendingReviewCount = 0,
   } = input;
 
   const openItems = repositoryOpenMenuItems({
@@ -363,6 +390,9 @@ export function buildProjectRepositoryMoreMenuItems(
           onMainSessionRun,
           runCommandRunning,
           runRowPinned,
+          onOpenHarnessEvolution,
+          harnessEvolutionEnabled,
+          harnessPendingReviewCount,
           trellisRootActionEnabled,
           trellisReady,
         }),
@@ -406,6 +436,9 @@ export interface BuildFloatingRepositoryMoreMenuItemsInput {
   repositoryOpenAppId?: string | null;
   /** 打开当前仓库的协作智能体弹窗，支持独立仓库。 */
   onOpenCollabAgents?: boolean;
+  onOpenHarnessEvolution?: boolean;
+  harnessEvolutionEnabled?: boolean;
+  harnessPendingReviewCount?: number;
 }
 
 /** 游离仓库行「更多」菜单，按功能分组。 */
@@ -430,6 +463,9 @@ export function buildFloatingRepositoryMoreMenuItems(
     runRowPinned = false,
     repositoryOpenAppId,
     onOpenCollabAgents,
+    onOpenHarnessEvolution,
+    harnessEvolutionEnabled = false,
+    harnessPendingReviewCount = 0,
   } = input;
 
   const openItems = repositoryOpenMenuItems({
@@ -474,6 +510,9 @@ export function buildFloatingRepositoryMoreMenuItems(
           onMainSessionRun,
           runCommandRunning,
           runRowPinned,
+          onOpenHarnessEvolution,
+          harnessEvolutionEnabled,
+          harnessPendingReviewCount,
           trellisRootActionEnabled: trellisEnabled,
           trellisReady,
         }),

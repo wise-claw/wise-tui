@@ -190,6 +190,7 @@ export const dispatchCollabIntent = (input: {
   modelOverride?: string;
   engineOverride?: string;
   conversationSinceMs?: number | null;
+  threadId?: string | null;
 }) => invoke<CollabDispatchResult>("collab_dispatch_intent", { input });
 
 export const createCollabRequirement = (input: {

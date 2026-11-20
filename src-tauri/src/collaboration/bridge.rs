@@ -342,6 +342,47 @@ pub fn agent_command(
             let r = super::runtime_resources::register(conn, &att.requirement_id, &att.task_id, &att.id, &input)?;
             v(Ok(serde_json::to_value(r)?))
         }
+        "approval-request" => {
+            super::scheduler::live_attempt(conn, &att.id, fencing, true)?;
+            let task = model::load_task(conn, &att.task_id)?;
+            let agent = task
+                .executor_agent_id
+                .clone()
+                .ok_or_else(|| CollabError::state("该任务没有执行智能体，无法发起审批"))?;
+            let approval = super::bot_workbench::create_approval(
+                conn,
+                &super::bot_workbench::CreateApprovalInput {
+                    agent_id: agent,
+                    thread_id: task
+                        .spec
+                        .get("threadId")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    requirement_id: Some(att.requirement_id.clone()),
+                    attempt_id: Some(att.id.clone()),
+                    category: str_arg(body, "category").map(str::to_string),
+                    risk_level: str_arg(body, "riskLevel").map(str::to_string),
+                    title: str_arg(body, "title").unwrap_or("").to_string(),
+                    action_summary: str_arg(body, "actionSummary")
+                        .or_else(|| str_arg(body, "summary"))
+                        .unwrap_or("")
+                        .to_string(),
+                    payload: body.get("payload").cloned(),
+                },
+            )?;
+            v(Ok(serde_json::to_value(approval)?))
+        }
+        "approval-status" => {
+            super::scheduler::live_attempt(conn, &att.id, fencing, true)?;
+            if let Some(id) = str_arg(body, "approvalId") {
+                v(Ok(serde_json::to_value(super::bot_workbench::get_approval(conn, id)?)?))
+            } else {
+                let task = model::load_task(conn, &att.task_id)?;
+                let agent = task.executor_agent_id.as_deref();
+                let list = super::bot_workbench::list_approvals(conn, agent, None, None)?;
+                v(Ok(serde_json::to_value(list)?))
+            }
+        }
         "runtime-use" | "runtime-release" => {
             super::scheduler::live_attempt(conn, &att.id, fencing, true)?;
             let id = str_arg(body, "resourceId").ok_or_else(|| CollabError::invalid("缺少 resourceId"))?;
@@ -563,6 +604,40 @@ async fn handle_management(AxumState(inner): AxumState<Inner>, AxumPath(cmd): Ax
     reply(run_management(inner.app,cmd,body).await)
 }
 
+async fn handle_webhook(
+    AxumState(inner): AxumState<Inner>,
+    AxumPath(token): AxumPath<String>,
+    headers: HeaderMap,
+    body: Option<Json<Value>>,
+) -> Response {
+    let payload = body.map(|Json(v)| v).unwrap_or_else(|| json!({}));
+    let event_id = headers
+        .get("x-webhook-event-id")
+        .or_else(|| headers.get("idempotency-key"))
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let app = inner.app.clone();
+    reply(
+        blocking(move || {
+            let repos = super::commands::repos_of(&app);
+            let db = app.state::<crate::wise_db::WiseDb>();
+            let conn = db.conn();
+            let outcome = super::automations::trigger_webhook(
+                &conn,
+                &token,
+                event_id.as_deref(),
+                &payload,
+                &repos,
+            )?;
+            notify(&app, outcome.requirement_id.as_deref());
+            Ok(serde_json::to_value(outcome)?)
+        })
+        .await,
+    )
+}
+
 async fn health() -> Json<Value> {
     Json(json!({ "ok": true, "service": "wise-collab" }))
 }
@@ -586,6 +661,7 @@ pub async fn ensure_started(app: AppHandle) -> Result<u16, String> {
         .route("/v1/collab/{cmd}", post(handle))
         .route("/v1/discussion/{cmd}", post(handle_discussion))
         .route("/v1/manage/{cmd}", post(handle_management))
+        .route("/v1/webhooks/{token}", post(handle_webhook))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(Inner { app: app.clone(), management_secret });
     tauri::async_runtime::spawn(async move {

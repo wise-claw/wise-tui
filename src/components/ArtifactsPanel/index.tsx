@@ -1,6 +1,7 @@
 import {
   ApartmentOutlined,
   AudioOutlined,
+  BulbOutlined,
   VideoCameraOutlined,
   CodeOutlined,
   DiffOutlined,
@@ -49,6 +50,8 @@ import {
 } from "../AuthorPanel/AuthorPanelPageShell";
 import { HubItem, HubItems, HubTag } from "../HubCard";
 import { CollabDeliverablesLane } from "../Collaboration/artifacts/CollabDeliverablesLane";
+import { HarnessEvolutionReviewPanel } from "../HarnessEvolution/HarnessEvolutionReviewPanel";
+import { useRepoPendingReviewCount } from "../../stores/harnessEvolutionStore";
 import "./index.css";
 
 interface ArtifactsPanelProps {
@@ -63,7 +66,7 @@ interface PreviewLane {
   icon: ReactNode;
 }
 
-type PreviewLaneKey = "all" | "markdown" | "diff" | "image" | "pdf" | "office" | "html" | "code" | "runs" | "collab" | "media";
+type PreviewLaneKey = "all" | "markdown" | "diff" | "image" | "pdf" | "office" | "html" | "code" | "runs" | "collab" | "harness" | "media";
 
 interface ArtifactFile {
   path: string;
@@ -85,6 +88,7 @@ const PREVIEW_LANES: PreviewLane[] = [
   { key: "code", title: "代码文本", icon: <CodeOutlined /> },
   { key: "runs", title: "运行", icon: <HistoryOutlined /> },
   { key: "collab", title: "跨仓库交付", icon: <ApartmentOutlined /> },
+  { key: "harness", title: "Harness 进化", icon: <BulbOutlined /> },
 ];
 
 function isPreviewablePath(path: string): boolean {
@@ -219,6 +223,8 @@ export function ArtifactsPanel({ repositories, activeRepositoryId, onOpenReposit
     [conversations.records, selectedRepository?.path],
   );
 
+  const harnessPendingCount = useRepoPendingReviewCount(selectedRepository?.path);
+
   const laneCounts = useMemo(() => {
     const counts = new Map<PreviewLaneKey, number>(PREVIEW_LANES.map((lane) => [lane.key, 0]));
     counts.set("all", repositoryArtifacts.length);
@@ -227,8 +233,9 @@ export function ArtifactsPanel({ repositories, activeRepositoryId, onOpenReposit
       if (artifact.lane === "markdown") counts.set("html", (counts.get("html") ?? 0) + 1);
     }
     counts.set("runs", repositoryRuns.length);
+    counts.set("harness", harnessPendingCount);
     return counts;
-  }, [repositoryArtifacts, repositoryRuns.length]);
+  }, [repositoryArtifacts, repositoryRuns.length, harnessPendingCount]);
 
   const visibleArtifacts = useMemo(() => {
     if (selectedLane === "runs") return [];
@@ -249,6 +256,8 @@ export function ArtifactsPanel({ repositories, activeRepositoryId, onOpenReposit
   const activeLane = PREVIEW_LANES.find((lane) => lane.key === selectedLane) ?? PREVIEW_LANES[0];
   const showingRuns = selectedLane === "runs";
   const showingCollab = selectedLane === "collab";
+  const showingHarness = selectedLane === "harness";
+  const showingCustomLane = showingCollab || showingHarness;
 
   const emptyDescription = !selectedRepository
     ? "请先在右上角选择仓库"
@@ -319,7 +328,16 @@ export function ArtifactsPanel({ repositories, activeRepositoryId, onOpenReposit
         </AuthorPanelListShell>
       ) : null}
 
-      {showingCollab ? null : selectedRepository && (showingRuns ? repositoryRuns.length > 0 : repositoryArtifacts.length > 0) ? (
+      {showingHarness ? (
+        <AuthorPanelListShell>
+          <HarnessEvolutionReviewPanel
+            repositoryPath={selectedRepository?.path ?? ""}
+            searchQuery={query}
+          />
+        </AuthorPanelListShell>
+      ) : null}
+
+      {showingCustomLane ? null : selectedRepository && (showingRuns ? repositoryRuns.length > 0 : repositoryArtifacts.length > 0) ? (
         <div className="app-artifacts-panel__status" aria-live="polite">
           <span className="app-artifacts-panel__status-repo">{selectedRepository.name || selectedRepository.path}</span>
           <span>
@@ -333,7 +351,7 @@ export function ArtifactsPanel({ repositories, activeRepositoryId, onOpenReposit
         </div>
       ) : null}
 
-      {showingCollab ? null : loading && visibleArtifacts.length === 0 && selectedRepository && !showingRuns ? (
+      {showingCustomLane ? null : loading && visibleArtifacts.length === 0 && selectedRepository && !showingRuns ? (
         <div className="author-panel-page__loading">
           <Spin size="small" />
         </div>

@@ -140,7 +140,7 @@ fn skill_description_format_block(lines: &[String], fold: bool) -> String {
 
 /// `SKILL.md` 首段 YAML frontmatter 中的 `description:`（与 Claude Code 技能约定一致）。
 /// 支持：单行标量、引号包裹、`|` / `|-` / `>` / `>-` 块标量、以及 `description:` 后仅缩进续行（隐式块）。
-fn parse_skill_md_frontmatter_description(text: &str) -> Option<String> {
+pub(crate) fn parse_skill_md_frontmatter_description(text: &str) -> Option<String> {
     let normalized = text.replace("\r\n", "\n");
     let lines: Vec<&str> = normalized.lines().collect();
     if lines.is_empty() || lines[0].trim() != "---" {

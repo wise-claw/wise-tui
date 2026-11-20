@@ -20,6 +20,7 @@ import {
 } from "../../utils/repositoryWorkspaceTree";
 import { WorkspaceSessionRowStatusSlot } from "./WorkspaceSessionRowStatus";
 import { CodexResidentSessionStatus } from "./CodexResidentSessionStatus";
+import { isKeyboardMenuClick, withPointerActivateMenuItems, type SidebarMenuKey } from "./menuPointerActivate";
 import "./RepositoryWorkspaceSessionTree.css";
 
 export type RepositoryWorkspaceSessionTreeProps = {
@@ -123,6 +124,22 @@ const WorkspaceSessionHistoryRow = memo(function WorkspaceSessionHistoryRow({
   const updatedAt = workspaceSidebarSessionUpdatedAt(session);
   const running = session.status === "running" || session.status === "connecting";
   const openSession = () => activateSession(session.id, props);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const runMenuAction = (key: SidebarMenuKey) => {
+    if (key === "pin") {
+      void updateSidebarSessionPreference(preferenceKey, { pinned: !preference?.pinned })
+        .catch(() => message.error("保存置顶状态失败"));
+    } else if (key === "rename") {
+      onRename({ key: preferenceKey, title });
+    } else if (key === "copy") {
+      void (async () => {
+        try {
+          await navigator.clipboard.writeText(session.claudeSessionId?.trim() || session.id);
+          message.success("已复制会话 ID");
+        } catch { message.error("复制会话 ID 失败"); }
+      })();
+    } else if (key === "archive") props.onArchiveSession?.(session.id);
+  };
   return (
     <button
       title={title}
@@ -142,30 +159,22 @@ const WorkspaceSessionHistoryRow = memo(function WorkspaceSessionHistoryRow({
         <span className="app-workspace-session-tree__time">
           {formatWorkspaceSidebarRelativeTime(updatedAt)}
         </span>
-        <Dropdown classNames={{ root: "app-workspace-session-actions-dropdown" }} trigger={["click"]} menu={{
-          items: [
-            { key: "pin", icon: preference?.pinned ? <PushpinFilled /> : <PushpinOutlined />, label: preference?.pinned ? "取消置顶" : "置顶" },
-            { key: "rename", icon: <EditOutlined />, label: "重命名" },
-            { key: "copy", icon: <CopyOutlined />, label: "复制会话 ID" },
-            ...(props.onArchiveSession ? [{ type: "divider" as const }, { key: "archive", icon: <InboxOutlined />, label: "归档会话" }] : []),
-          ],
-          onClick: ({ key, domEvent }) => {
-            domEvent.stopPropagation();
-            if (key === "pin") {
-              void updateSidebarSessionPreference(preferenceKey, { pinned: !preference?.pinned })
-                .catch(() => message.error("保存置顶状态失败"));
-            } else if (key === "rename") {
-              onRename({ key: preferenceKey, title });
-            } else if (key === "copy") {
-              void (async () => {
-                try {
-                  await navigator.clipboard.writeText(session.claudeSessionId?.trim() || session.id);
-                  message.success("已复制会话 ID");
-                } catch { message.error("复制会话 ID 失败"); }
-              })();
-            } else if (key === "archive") props.onArchiveSession?.(session.id);
-          },
-        }}>
+        <Dropdown classNames={{ root: "app-workspace-session-actions-dropdown" }} trigger={["click"]}
+          open={menuOpen} onOpenChange={(nextOpen) => setMenuOpen(nextOpen)}
+          menu={{
+            items: withPointerActivateMenuItems([
+              { key: "pin", icon: preference?.pinned ? <PushpinFilled /> : <PushpinOutlined />, label: preference?.pinned ? "取消置顶" : "置顶" },
+              { key: "rename", icon: <EditOutlined />, label: "重命名" },
+              { key: "copy", icon: <CopyOutlined />, label: "复制会话 ID" },
+              ...(props.onArchiveSession ? [{ type: "divider" as const }, { key: "archive", icon: <InboxOutlined />, label: "归档会话" }] : []),
+            ], (key) => { runMenuAction(key); setMenuOpen(false); }),
+            onClick: ({ key, domEvent }) => {
+              domEvent.stopPropagation();
+              if (!isKeyboardMenuClick(domEvent)) return;
+              runMenuAction(key);
+              setMenuOpen(false);
+            },
+          }}>
           <span className="app-workspace-session-tree__archive" role="button" tabIndex={0}
             aria-label="更多会话操作" title="更多"
             onPointerDown={(event) => event.stopPropagation()}

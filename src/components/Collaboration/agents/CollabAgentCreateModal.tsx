@@ -2,29 +2,39 @@ import { canonicalExecutionEngineId, executionEngineSelectOptions } from "../../
 import { useEffect, useMemo, useState } from "react";
 import {
   App as AntApp,
+  Button,
+  Checkbox,
   Form,
   Input,
   InputNumber,
   Modal,
   Segmented,
   Select,
+  Space,
   Switch,
   Tabs,
+  Tag,
   Typography,
 } from "antd";
+import { UploadOutlined } from "@ant-design/icons";
 import { listAssistants } from "../../../services/assistants";
 import {
   bindCollabAgent,
   buildCollabAgentInitialConfig,
   createCollabAgent,
+  DEFAULT_APPROVAL_POLICY,
   ensureRepositoryProject,
   formatCollabError,
   getCollabCapabilityMatrix,
+  GLOBAL_BOT_TEMPLATES,
   listCollabResources,
   listCollabAgents,
   repositorySelectOptions,
   repositoryWorkspaceLabel,
+  type GlobalBotTemplate,
 } from "../../../services/collaboration";
+import { saveAgentAutomation } from "../../../services/collaboration/agentAutomations";
+import { BotBlueprintImportModal } from "./BotBlueprintModal";
 import { listProjects } from "../../../services/projectState";
 import { loadRepositories } from "../../../services/repository";
 import type { ProjectItem, Repository } from "../../../types";
@@ -61,6 +71,7 @@ interface Props {
 interface FormState {
   name: string;
   description: string;
+  avatarColor: string | null;
   assistantId: string | null;
   engineId: string;
   repositoryIds: number[];
@@ -88,6 +99,7 @@ function emptyAgentConfig(): CollabAgentConfig {
       isolation: "strict",
       acceptancePolicy: "manual",
     },
+    approvalPolicy: { ...DEFAULT_APPROVAL_POLICY },
     templateId: null,
     templateHash: null,
   };
@@ -108,8 +120,11 @@ export function CollabAgentCreateModal({
   const [engines, setEngines] = useState<string[]>([]);
   const [config, setConfig] = useState<CollabAgentConfig>(emptyAgentConfig);
   const [tab, setTab] = useState("identity");
-  /** 表单逐项配置 / 对话生成草稿：两者共用同一份状态，随时可切换。 */
-  const [mode, setMode] = useState<"form" | "chat">("form");
+  /** 表单逐项配置 / 角色模板 / 对话生成草稿：共用同一份状态，随时可切换。 */
+  const [mode, setMode] = useState<"form" | "templates" | "chat">("form");
+  const [selectedGlobalTemplate, setSelectedGlobalTemplate] = useState<GlobalBotTemplate | null>(null);
+  const [createSuggestedRoutine, setCreateSuggestedRoutine] = useState(true);
+  const [importingBlueprint, setImportingBlueprint] = useState(false);
   const [workdir, setWorkdir] = useState<string | null>(null);
   const { candidates, loading: candidatesLoading } = useAgentDraftCandidates(open && mode === "chat");
   const [resources, setResources] = useState<CollabResource[]>([]);
@@ -122,6 +137,7 @@ export function CollabAgentCreateModal({
   const [form, setForm] = useState<FormState>({
     name: "",
     description: "",
+    avatarColor: null,
     assistantId: null,
     engineId: "claude",
     repositoryIds: [],
@@ -129,9 +145,12 @@ export function CollabAgentCreateModal({
 
   useEffect(() => {
     if (!open) return;
-    setConfig({ ...emptyAgentConfig(), scope: presetRepositoryIds?.length || presetProjectId ? "repository" : defaultScope ?? "global" });
+    const initialScope = presetRepositoryIds?.length || presetProjectId ? "repository" : defaultScope ?? "global";
+    setConfig({ ...emptyAgentConfig(), scope: initialScope });
     setTab("identity");
-    setMode("form");
+    setMode(initialScope === "global" && requiredRepositoryId == null ? "templates" : "form");
+    setSelectedGlobalTemplate(null);
+    setCreateSuggestedRoutine(true);
     void listCollabResources(null)
       .then(setResources)
       .catch(() => setResources([]));
@@ -141,6 +160,7 @@ export function CollabAgentCreateModal({
     setForm({
       name: "",
       description: "",
+      avatarColor: null,
       assistantId: null,
       engineId: "claude",
       repositoryIds: presetRepositoryIds ?? [],
@@ -214,7 +234,8 @@ export function CollabAgentCreateModal({
     if (busy) return;
     const name = form.name.trim();
     if (!name) {
-      if (mode === "chat") message.warning("先在对话里给它起个名字，或切到「表单配置」填写名称");
+      if (mode === "templates") message.warning("请先选择一张角色模板，或切到「表单配置」自定义填写");
+      else if (mode === "chat") message.warning("先在对话里给它起个名字，或切到「表单配置」填写名称");
       else {
         setTab("identity");
         message.warning("请填写智能体名称");
@@ -246,7 +267,7 @@ export function CollabAgentCreateModal({
       const profile = await createCollabAgent({
         name,
         description: form.description.trim(),
-        avatarColor: assistant?.avatarColor ?? null,
+        avatarColor: form.avatarColor ?? assistant?.avatarColor ?? null,
         assistantId: assistant?.id ?? null,
         defaultOwnerProjectId: config.scope === "global" ? null : bound[0]?.projectId ?? presetProjectId ?? null,
         config: {
@@ -255,6 +276,35 @@ export function CollabAgentCreateModal({
           model: config.model?.trim() || null,
         },
       });
+      if (
+        config.scope === "global" &&
+        selectedGlobalTemplate?.suggestedRoutine &&
+        createSuggestedRoutine
+      ) {
+        const sr = selectedGlobalTemplate.suggestedRoutine;
+        try {
+          await saveAgentAutomation({
+            id: "",
+            name: sr.name,
+            agentId: profile.id,
+            prompt: sr.prompt,
+            triggerKind: sr.triggerKind,
+            intervalMinutes: sr.intervalMinutes ?? 60,
+            scheduleExpr: sr.scheduleExpr ?? "0 9 * * *",
+            eventName: sr.eventName ?? "",
+            webhookToken: null,
+            skillId: null,
+            isolateThread: true,
+            // Start paused until user reviews & enables it
+            enabled: false,
+            nextRunAt: 0,
+            revision: 0,
+            lastRun: null,
+          });
+        } catch {
+          // Non-fatal: bot is created, user can still add routines in workbench.
+        }
+      }
       const failed: string[] = [];
       for (const [idx, item] of bound.entries()) {
         try {
@@ -303,18 +353,173 @@ export function CollabAgentCreateModal({
       destroyOnClose
     >
       <div className="agent-create-intro">
-        赋予智能体独立的身份、知识与工具，让它按你的规则持续工作。可以直接对话生成，也可以逐项填写。
+        赋予智能体独立的身份、工作区、技能、记忆与安全审批边界，让它按你的规则持续工作。可从角色模板一键起步、导入蓝图、对话生成或逐项配置。
       </div>
-      <Segmented
-        className="agent-create-mode"
-        value={mode}
-        onChange={(value) => setMode(value === "chat" ? "chat" : "form")}
-        options={[
-          { value: "form", label: "表单配置" },
-          { value: "chat", label: "对话创建" },
-        ]}
-      />
-      {mode === "chat" ? (
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
+        <Segmented
+          className="agent-create-mode"
+          style={{ marginBottom: 0 }}
+          value={mode}
+          onChange={(value) => setMode(value as "form" | "templates" | "chat")}
+          options={[
+            ...(requiredRepositoryId == null ? [{ value: "templates", label: "角色模板" }] : []),
+            { value: "form", label: "表单配置" },
+            { value: "chat", label: "对话创建" },
+          ]}
+        />
+        {requiredRepositoryId == null && (
+          <Button size="small" icon={<UploadOutlined />} onClick={() => setImportingBlueprint(true)}>
+            从蓝图导入 (.json)
+          </Button>
+        )}
+      </div>
+      {mode === "templates" ? (
+        <div>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))",
+              gap: 10,
+              marginBottom: 14,
+            }}
+          >
+            {GLOBAL_BOT_TEMPLATES.map((tpl) => {
+              const active = selectedGlobalTemplate?.id === tpl.id;
+              return (
+                <div
+                  key={tpl.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    setSelectedGlobalTemplate(tpl);
+                    setForm((f) => ({
+                      ...f,
+                      name: tpl.label,
+                      description: tpl.description,
+                      avatarColor: tpl.avatarColor,
+                    }));
+                    patch({
+                      scope: "global",
+                      soulMd: tpl.soulMd,
+                      agentsMd: tpl.agentsMd,
+                      approvalPolicy: { ...tpl.approvalPolicy },
+                    });
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelectedGlobalTemplate(tpl);
+                      setForm((f) => ({
+                        ...f,
+                        name: tpl.label,
+                        description: tpl.description,
+                        avatarColor: tpl.avatarColor,
+                      }));
+                      patch({
+                        scope: "global",
+                        soulMd: tpl.soulMd,
+                        agentsMd: tpl.agentsMd,
+                        approvalPolicy: { ...tpl.approvalPolicy },
+                      });
+                    }
+                  }}
+                  style={{
+                    border: `1px solid ${active ? "var(--ant-color-primary)" : "var(--ant-color-border-secondary)"}`,
+                    borderRadius: 10,
+                    padding: 12,
+                    cursor: "pointer",
+                    background: active ? "var(--ant-color-primary-bg)" : "var(--ant-color-bg-container)",
+                    transition: "all 120ms ease",
+                  }}
+                >
+                  <Space size={6} style={{ marginBottom: 6 }}>
+                    <span
+                      style={{
+                        width: 10,
+                        height: 10,
+                        borderRadius: "50%",
+                        background: tpl.avatarColor,
+                        display: "inline-block",
+                      }}
+                    />
+                    <strong>{tpl.label}</strong>
+                    <Tag color={active ? "blue" : undefined}>{tpl.badge}</Tag>
+                  </Space>
+                  <div style={{ fontSize: 12, color: "var(--ant-color-text-secondary)", lineHeight: 1.5 }}>
+                    {tpl.description}
+                  </div>
+                  {tpl.suggestedRoutine && (
+                    <div style={{ marginTop: 8, fontSize: 11, color: "var(--ant-color-text-tertiary)" }}>
+                      推荐 Routine：{tpl.suggestedRoutine.name}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {selectedGlobalTemplate && (
+            <div
+              style={{
+                border: "1px solid var(--ant-color-border-secondary)",
+                borderRadius: 10,
+                padding: 12,
+                background: "var(--wise-surface-recessed, rgba(0,0,0,0.015))",
+              }}
+            >
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                <div>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    智能体名称（可修改）
+                  </Typography.Text>
+                  <Input
+                    style={{ marginTop: 4 }}
+                    maxLength={60}
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    执行环境
+                  </Typography.Text>
+                  <Select
+                    style={{ width: "100%", marginTop: 4 }}
+                    value={form.engineId}
+                    options={executionEngineSelectOptions([...engines, form.engineId])}
+                    onChange={(engineId: string) => {
+                      setForm({ ...form, engineId });
+                      patch({ model: null });
+                    }}
+                  />
+                </div>
+              </div>
+              {selectedGlobalTemplate.suggestedRoutine && (
+                <div style={{ marginTop: 10 }}>
+                  <Checkbox
+                    checked={createSuggestedRoutine}
+                    onChange={(e) => setCreateSuggestedRoutine(e.target.checked)}
+                  >
+                    同步创建推荐 Routine「{selectedGlobalTemplate.suggestedRoutine.name}」（默认暂停，可在工作台试运行后启用）
+                  </Checkbox>
+                </div>
+              )}
+              <div style={{ marginTop: 8 }}>
+                <Button size="small" type="link" style={{ paddingInline: 0 }} onClick={() => setMode("form")}>
+                  需要微调灵魂设定 / 技能 / 安全策略？切到「表单配置」 →
+                </Button>
+              </div>
+            </div>
+          )}
+          <BotBlueprintImportModal
+            open={importingBlueprint}
+            onClose={() => setImportingBlueprint(false)}
+            onImported={(id) => {
+              setImportingBlueprint(false);
+              onCreated(id);
+            }}
+          />
+        </div>
+      ) : mode === "chat" ? (
         <div className="agent-create-chat">
           <AgentDraftChatPanel
             draft={chatDraft}
@@ -709,6 +914,16 @@ export function CollabAgentCreateModal({
           创建后即可接收任务。
         </Typography.Text>
       </div>
+      {mode !== "templates" && (
+        <BotBlueprintImportModal
+          open={importingBlueprint}
+          onClose={() => setImportingBlueprint(false)}
+          onImported={(id) => {
+            setImportingBlueprint(false);
+            onCreated(id);
+          }}
+        />
+      )}
     </Modal>
   );
 }

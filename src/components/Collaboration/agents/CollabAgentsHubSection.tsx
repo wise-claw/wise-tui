@@ -2,11 +2,12 @@ import { openGlobalAgent } from "../../../stores/collabGroupNavigationStore";
 import { executionEngineDisplayName } from "../../../constants/sessionExecutionEngine";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Tag } from "antd";
-import { PlusOutlined } from "@ant-design/icons";
+import { PlusOutlined, UploadOutlined } from "@ant-design/icons";
 import { agentStatusLabel, DISPATCH_MODE_LABELS, listCollabAgents, onCollabChanged } from "../../../services/collaboration";
 import type { CollabAgentSummary } from "../../../types/collaboration";
 import { CollabAgentCreateModal } from "./CollabAgentCreateModal";
 import { CollabAgentEditorDrawer } from "./CollabAgentEditorDrawer";
+import { BotBlueprintImportModal } from "./BotBlueprintModal";
 import "../collaboration.css";
 import { CollabGroupsHubSection } from "../groups/CollabGroupsHubSection";
 
@@ -15,6 +16,7 @@ export function CollabAgentsHubSection({ presentation = "hub" }: { presentation?
   const [agents, setAgents] = useState<CollabAgentSummary[]>([]);
   const [showArchived, setShowArchived] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -49,6 +51,9 @@ export function CollabAgentsHubSection({ presentation = "hub" }: { presentation?
         <span>
           <Button size="small" type="link" onClick={() => setShowArchived((v) => !v)}>
             {showArchived ? "隐藏已归档" : "显示已归档"}
+          </Button>
+          <Button title="从蓝图导入" size="small" icon={<UploadOutlined />} onClick={() => setImporting(true)} style={{ marginRight: 6 }}>
+            导入
           </Button>
           <Button title="创建智能体" size="small" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
             创建
@@ -94,6 +99,15 @@ export function CollabAgentsHubSection({ presentation = "hub" }: { presentation?
           setCreating(false);
           load();
           setEditingId(id);
+        }}
+      />
+      <BotBlueprintImportModal
+        open={importing}
+        onClose={() => setImporting(false)}
+        onImported={(id) => {
+          setImporting(false);
+          load();
+          openGlobalAgent(id);
         }}
       />
       <CollabAgentEditorDrawer

@@ -73,6 +73,8 @@ const MIGRATION_058: &str = include_str!("../migrations/058_agent_immediate_use.
 const MIGRATION_057: &str = include_str!("../migrations/057_global_agent_automation.sql");
 const MIGRATION_056: &str = include_str!("../migrations/056_agent_groups_runtime.sql");
 const MIGRATION_059: &str = include_str!("../migrations/059_workspace_todos_quadrant.sql");
+const MIGRATION_060: &str = include_str!("../migrations/060_harness_evolution.sql");
+const MIGRATION_061: &str = include_str!("../migrations/061_bot_workbench.sql");
 const PLATFORM_SPLIT_PROMPT_SEED_JSON: &str =
     include_str!("../migrations/005_platform_split_prompt_seed.json");
 
@@ -316,6 +318,8 @@ const MIGRATIONS: &[Migration] = &[
     Migration { name: "057_global_agent_automation", action: MigrationAction::Sql(MIGRATION_057) },
     Migration { name: "058_agent_immediate_use", action: MigrationAction::Sql(MIGRATION_058) },
     Migration { name: "059_workspace_todos_quadrant", action: MigrationAction::Sql(MIGRATION_059) },
+    Migration { name: "060_harness_evolution", action: MigrationAction::Sql(MIGRATION_060) },
+    Migration { name: "061_bot_workbench", action: MigrationAction::Sql(MIGRATION_061) },
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -2026,6 +2030,8 @@ mod tests {
                 "057_global_agent_automation",
                 "058_agent_immediate_use",
                 "059_workspace_todos_quadrant",
+                "060_harness_evolution",
+                "061_bot_workbench",
             ]
         );
     }

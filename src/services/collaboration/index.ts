@@ -12,3 +12,8 @@ export * from "./automationSettings";
 export * from "./channelInbox";
 export * from "./workspaceDirectory";
 export * from "./groups";
+export * from "./botWorkbench";
+export * from "./botTemplates";
+export * from "./botTaskBrief";
+export * from "./botTeachSkill";
+export * from "./cronPresets";

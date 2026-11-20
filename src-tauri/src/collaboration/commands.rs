@@ -909,3 +909,275 @@ pub(crate) async fn collab_emit_agent_event(app: AppHandle, event_id: String, na
         Ok(())
     })).await
 }
+
+#[tauri::command]
+pub(crate) async fn collab_list_agent_automation_runs(
+    app: AppHandle,
+    automation_id: String,
+    limit: Option<usize>,
+) -> CResult<Vec<super::automations::AutomationRunRecord>> {
+    db(&app, move |c| {
+        super::automations::list_runs(c, &automation_id, limit.unwrap_or(20))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_rotate_agent_automation_webhook(
+    app: AppHandle,
+    automation_id: String,
+) -> CResult<super::automations::Automation> {
+    mutate(&app, None, move |c, _| {
+        super::automations::rotate_webhook_token(c, &automation_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_webhook_bridge_info(app: AppHandle) -> CResult<Value> {
+    let port = match bridge::port() {
+        Some(p) => Some(p),
+        None => bridge::ensure_started(app).await.ok(),
+    };
+    Ok(json!({
+        "port": port,
+        "baseUrl": port.map(|p| format!("http://127.0.0.1:{p}/v1/webhooks")),
+    }))
+}
+
+// ── Bot Workbench：多会话线程 / 工作区文件 / 技能教学 / 人工审批 / 蓝图导入导出 / 跨 Bot 交接 ──
+
+#[tauri::command]
+pub(crate) async fn collab_list_bot_threads(
+    app: AppHandle,
+    agent_id: String,
+    include_archived: Option<bool>,
+) -> CResult<Vec<super::bot_workbench::BotThread>> {
+    db(&app, move |c| {
+        super::bot_workbench::list_threads(c, &agent_id, include_archived.unwrap_or(false))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_create_bot_thread(
+    app: AppHandle,
+    agent_id: String,
+    title: Option<String>,
+    kind: Option<String>,
+) -> CResult<super::bot_workbench::BotThread> {
+    mutate(&app, None, move |c, _| {
+        super::bot_workbench::create_thread(
+            c,
+            &agent_id,
+            title.as_deref().unwrap_or("新对话"),
+            kind.as_deref().unwrap_or("chat"),
+            None,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_update_bot_thread(
+    app: AppHandle,
+    input: super::bot_workbench::UpdateThreadInput,
+) -> CResult<super::bot_workbench::BotThread> {
+    mutate(&app, None, move |c, _| {
+        super::bot_workbench::update_thread(c, &input)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_delete_bot_thread(app: AppHandle, thread_id: String) -> CResult<()> {
+    mutate(&app, None, move |c, _| {
+        super::bot_workbench::delete_thread(c, &thread_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_list_bot_workspace_files(
+    agent_id: String,
+    relative_dir: Option<String>,
+) -> CResult<Vec<super::bot_workbench::BotWorkspaceFileEntry>> {
+    blocking(move || {
+        super::bot_workbench::list_workspace_files(&agent_id, relative_dir.as_deref().unwrap_or(""))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_read_bot_workspace_file(
+    agent_id: String,
+    relative_path: String,
+) -> CResult<super::bot_workbench::BotWorkspaceFileContent> {
+    blocking(move || super::bot_workbench::read_workspace_file(&agent_id, &relative_path)).await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_write_bot_workspace_file(
+    app: AppHandle,
+    agent_id: String,
+    relative_path: String,
+    content: String,
+) -> CResult<super::bot_workbench::BotWorkspaceFileContent> {
+    let out = blocking(move || {
+        super::bot_workbench::write_workspace_file(&agent_id, &relative_path, &content)
+    })
+    .await?;
+    notify(&app, None);
+    Ok(out)
+}
+
+#[tauri::command]
+pub(crate) async fn collab_delete_bot_workspace_file(
+    app: AppHandle,
+    agent_id: String,
+    relative_path: String,
+) -> CResult<()> {
+    blocking(move || super::bot_workbench::delete_workspace_file(&agent_id, &relative_path)).await?;
+    notify(&app, None);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn collab_import_bot_workspace_file(
+    app: AppHandle,
+    agent_id: String,
+    source_path: String,
+    target_relative_dir: Option<String>,
+) -> CResult<super::bot_workbench::BotWorkspaceFileEntry> {
+    let out = blocking(move || {
+        super::bot_workbench::import_file_to_workspace(
+            &agent_id,
+            &source_path,
+            target_relative_dir.as_deref().unwrap_or(""),
+        )
+    })
+    .await?;
+    notify(&app, None);
+    Ok(out)
+}
+
+#[tauri::command]
+pub(crate) async fn collab_list_bot_local_skills(
+    agent_id: String,
+) -> CResult<Vec<super::bot_workbench::BotLocalSkill>> {
+    blocking(move || super::bot_workbench::list_bot_local_skills(&agent_id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_save_bot_local_skill(
+    app: AppHandle,
+    input: super::bot_workbench::SaveBotLocalSkillInput,
+) -> CResult<super::bot_workbench::BotLocalSkill> {
+    let out = blocking(move || super::bot_workbench::save_bot_local_skill(&input)).await?;
+    notify(&app, None);
+    Ok(out)
+}
+
+#[tauri::command]
+pub(crate) async fn collab_delete_bot_local_skill(
+    app: AppHandle,
+    agent_id: String,
+    slug: String,
+) -> CResult<()> {
+    blocking(move || super::bot_workbench::delete_bot_local_skill(&agent_id, &slug)).await?;
+    notify(&app, None);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn collab_export_bot_skill_to_library(
+    agent_id: String,
+    slug: String,
+) -> CResult<String> {
+    blocking(move || super::bot_workbench::export_bot_skill_to_wise_library(&agent_id, &slug)).await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_list_bot_approvals(
+    app: AppHandle,
+    agent_id: Option<String>,
+    status: Option<String>,
+    thread_id: Option<String>,
+) -> CResult<Vec<super::bot_workbench::BotApproval>> {
+    db(&app, move |c| {
+        super::bot_workbench::list_approvals(
+            c,
+            agent_id.as_deref(),
+            status.as_deref(),
+            thread_id.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_create_bot_approval(
+    app: AppHandle,
+    input: super::bot_workbench::CreateApprovalInput,
+) -> CResult<super::bot_workbench::BotApproval> {
+    mutate(&app, None, move |c, _| {
+        super::bot_workbench::create_approval(c, &input)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_decide_bot_approval(
+    app: AppHandle,
+    input: super::bot_workbench::DecideApprovalInput,
+) -> CResult<super::bot_workbench::DecideApprovalResult> {
+    mutate(&app, None, move |c, repos| {
+        super::bot_workbench::decide_approval(c, &input, repos)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_export_bot_blueprint(
+    app: AppHandle,
+    agent_id: String,
+    include_memories: Option<bool>,
+) -> CResult<super::bot_workbench::BotBlueprint> {
+    db(&app, move |c| {
+        super::bot_workbench::export_bot_blueprint(c, &agent_id, include_memories.unwrap_or(false))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_import_bot_blueprint(
+    app: AppHandle,
+    input: super::bot_workbench::ImportBotBlueprintInput,
+) -> CResult<super::bot_workbench::ImportBotBlueprintResult> {
+    mutate(&app, None, move |c, _| {
+        super::bot_workbench::import_bot_blueprint(c, &input)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_list_bot_handoffs(
+    app: AppHandle,
+    agent_id: String,
+    limit: Option<usize>,
+) -> CResult<Vec<super::bot_workbench::BotHandoffEntry>> {
+    db(&app, move |c| {
+        super::bot_workbench::list_bot_handoffs(c, &agent_id, limit.unwrap_or(30))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_open_bot_browser(app: AppHandle, url: Option<String>) -> CResult<Value> {
+    let target = url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("about:blank");
+    super::open_web::dispatch(&app, &json!({ "url": target, "focus": true }))
+}

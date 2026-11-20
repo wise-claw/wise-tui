@@ -2234,7 +2234,8 @@
 
 .app-claude-chat-bottom > .app-session-quick-actions--composer,
 .app-claude-chat-bottom > .app-session-quick-actions--dingtalk,
-.app-claude-chat-bottom > .app-claude-composer-tray {
+.app-claude-chat-bottom > .app-claude-composer-tray,
+.app-claude-chat-bottom > .app-engine-status {
   width: 100%;
   max-width: 820px;
   margin-inline: auto;
@@ -4137,10 +4138,10 @@
   min-width: 0;
   /* 与 .app-claude-chat 一致：flex 子项默认可收缩为 0，否则内部 overflow 无法获得稳定滚动视口 */
   min-height: 0;
+  /* 滚动容器自身作为 sticky/offsetParent 基准；勿对滚动容器加 contain: paint，
+     否则 WKWebView 下子项 position: sticky 吸顶会失效，且 overflow-x/y 已独立裁剪绘制。 */
+  position: relative;
   overflow-x: hidden;
-  /* 勿用 contain:layout/content：与子项 width/max-width:100% 叠加时，WKWebView
-     可能把百分比算成循环依赖 → 可用宽度塌成中文 min-content（一字一行）。 */
-  contain: paint;
   overflow-y: auto;
   /* 顶部留白用 margin-top 而非 padding-top，保证首行 offsetTop = 0，与 sticky top: 0 严丝合缝 */
   padding: 0 clamp(20px, 3vw, 44px) 24px;
@@ -4409,6 +4410,7 @@
 }
 
 .app-claude-messages-virtual-row--user-sticky-active {
+  position: -webkit-sticky;
   position: sticky;
   top: 0;
   background: var(--ant-color-bg-container);

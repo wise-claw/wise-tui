@@ -57,6 +57,11 @@ import {
 } from "../../services/repositoryRunCommandRowActionPreference";
 import { RunningMainSessionDot } from "./RunningMainSessionDot";
 import { openCollabAgentScope, openCollabProjectSharing } from "../../stores/collabUiStore";
+import {
+  openHarnessEvolutionDrawer,
+  useRepoHarnessEvolutionEnabled,
+  useRepoPendingReviewCount,
+} from "../../stores/harnessEvolutionStore";
 import { RepositorySddStackBadge } from "./RepositorySddStackBadge";
 
 function repositoryTrellisEntrypointsEnabled(repository: Repository, trellisReady: boolean): boolean {
@@ -467,6 +472,8 @@ function RepositoryRowInner({
     if (await copy(repository.path)) message.success("仓库路径已复制");
   };
   const runCommandRunning = useIsRepositoryRunCommandRunning(repository.id);
+  const harnessEvolutionEnabled = useRepoHarnessEvolutionEnabled(repository.path);
+  const harnessPendingReviewCount = useRepoPendingReviewCount(repository.path);
   const workspaceTrellisEnabled = project.sddMode !== "project_owned" || trellisReady;
   const moreItems = buildProjectRepositoryMoreMenuItems({
     trellisEnabled: workspaceTrellisEnabled,
@@ -486,6 +493,9 @@ function RepositoryRowInner({
     onOpenRequirements: Boolean(onOpenRequirements),
     onOpenExecutableTasks: Boolean(onOpenExecutableTasks),
     repositoryOpenAppId: repository.openAppId,
+    onOpenHarnessEvolution: true,
+    harnessEvolutionEnabled,
+    harnessPendingReviewCount,
   });
 
   const dropRowClass =
@@ -659,6 +669,9 @@ function RepositoryRowInner({
               if (key === "detach") onDetachFromProject(project.id, repository.id);
               if (key === "icon-badge") onConfigureRepositoryIconBadge?.(repository);
               if (key === "sdd-mode") onConfigureSddMode?.(repository);
+              if (key === "harness-evolution") {
+                openHarnessEvolutionDrawer(repository.path, repositorySidebarDisplayName(repository));
+              }
               if (key === "run-configure") onConfigureRepositoryMainSessionRun?.(repository);
               if (key === "run-start") onStartRepositoryRunCommand?.(repository);
               if (key === "run-stop") onStopRepositoryRunCommand?.(repository);
@@ -861,6 +874,8 @@ function FloatingRepositoryRowInner({
       message.error(err instanceof Error ? err.message : String(err));
     }
   };
+  const harnessEvolutionEnabled = useRepoHarnessEvolutionEnabled(repository.path);
+  const harnessPendingReviewCount = useRepoPendingReviewCount(repository.path);
   const moreItems = buildFloatingRepositoryMoreMenuItems({
     joinableProjects,
     trellisEnabled,
@@ -884,6 +899,9 @@ function FloatingRepositoryRowInner({
     onRenameRepository: Boolean(onRename),
     onRebindRepositoryPath: Boolean(onRebindPath),
     repositoryOpenAppId: repository.openAppId,
+    onOpenHarnessEvolution: true,
+    harnessEvolutionEnabled,
+    harnessPendingReviewCount,
   });
   // 「移除仓库」菜单项点击后由行内受控 Popconfirm 承接确认（锚点独立于下拉菜单，避免随菜单销毁）。
   const moreItemsWithRemoveConfirm = moreItems;
@@ -1111,6 +1129,9 @@ function FloatingRepositoryRowInner({
               }
               if (key === "icon-badge") onConfigureRepositoryIconBadge?.(repository);
               if (key === "sdd-mode") onConfigureSddMode?.(repository);
+              if (key === "harness-evolution") {
+                openHarnessEvolutionDrawer(repository.path, repositorySidebarDisplayName(repository));
+              }
               if (key === "run-configure") onConfigureRepositoryMainSessionRun?.(repository);
               if (key === "run-start") onStartRepositoryRunCommand?.(repository);
               if (key === "run-stop") onStopRepositoryRunCommand?.(repository);

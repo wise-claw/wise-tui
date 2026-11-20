@@ -12,6 +12,7 @@ mod child_slot_wait;
 mod cli_probe;
 mod cli_stderr_log;
 mod collaboration;
+mod harness_evolution;
 #[cfg(test)]
 mod ipc_thread_guard_tests;
 #[cfg(unix)]

@@ -46,6 +46,7 @@ import {
   type ClaudeSessionConnectionKind,
 } from "../constants/claudeConnection";
 import type { ClaudeSpawnCliExtras } from "../services/claudeSpawnExtras";
+import { resolveEvolvingHarnessContextForTurn } from "../services/evolvingContextExtras";
 import { getCollabSessionBinding } from "../stores/collabSessionSpawnStore";
 import { notificationHub } from "../notifications";
 import { appendSystemMessageBySessionId } from "../services/claudeSessionState";
@@ -1041,7 +1042,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       throw new Error("Gemini CLI 尚未支持主会话执行，请切换其他执行引擎。");
     }
     if (engine !== "claude") await params.beforeSpawn?.();
-    // Claude 走 `--append-system-prompt` 注入回复语言；其余引擎把语言要求并入本轮消息。
+    // Claude 走 `--append-system-prompt` 注入回复语言与仓库 Harness 经验；其余引擎按原生 systemContext 或运行时前缀注入。
     const collabBinding = getCollabSessionBinding(params.tabSessionId);
     const groupContext = collabBinding?.extras.appendSystemPrompt ?? null;
     const collabIsolation = collabBinding ? {
@@ -1050,10 +1051,27 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       allowedTools: collabBinding.extras.allowedTools,
       readOnly: !!collabBinding.extras.disallowedTools,
     } : undefined;
-    // 非 Claude 引擎在调用层携带群运行上下文，会话中保留用户原文。
-    const runtimePrompt = groupContext ? `${groupContext}\n\n${params.prompt}` : params.prompt;
+    const evolvingBlock =
+      engine !== "claude" && !collabBinding && !session?.isSide && !session?.groupExecution
+        ? (
+            await resolveEvolvingHarnessContextForTurn({
+              repositoryPath: params.repositoryPath,
+              sessionId: params.tabSessionId,
+              turnKey: String(params.turnNonce),
+              userPrompt: params.prompt,
+              engine,
+            }).catch(() => ({ promptBlock: null, injectedAssets: [] }))
+          ).promptBlock
+        : null;
+    const effectiveSystemContext = [groupContext, evolvingBlock]
+      .filter((part): part is string => Boolean(part && part.trim()))
+      .join("\n\n") || null;
+    // 非 Claude 引擎在调用层携带运行上下文，会话中保留用户原文。
+    const runtimePrompt = effectiveSystemContext
+      ? `${effectiveSystemContext}\n\n${params.prompt}`
+      : params.prompt;
     const enginePrompt =
-      engine === "claude" || (groupContext && (engine === "codex" || engine === "codex-rpc"))
+      engine === "claude" || (effectiveSystemContext && (engine === "codex" || engine === "codex-rpc"))
         ? params.prompt
         : applySessionDisplayLanguageToPrompt(
             await ensureSessionDisplayLanguageLoaded().catch(() => null),
@@ -1075,7 +1093,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
         turnNonce: params.turnNonce,
         repositoryPath: params.repositoryPath,
         prompt: enginePrompt,
-        systemContext: groupContext || undefined,
+        systemContext: effectiveSystemContext || undefined,
         collabIsolation,
         modelArg: params.modelArg,
         contextExecutionEngine,

@@ -83,6 +83,12 @@ export interface CollabRunPolicy {
   acceptancePolicy: "manual" | "machine";
 }
 
+export interface CollabApprovalPolicy {
+  mode: "balanced" | "strict" | "autonomous";
+  requireApprovalCategories: string[];
+  customGuardrails: string;
+}
+
 export interface CollabAgentConfig {
   scope?: "global" | "repository";
   soulMd: string;
@@ -95,6 +101,7 @@ export interface CollabAgentConfig {
   model: string | null;
   delegationPolicy: { allowedExecutorAgentIds: string[] };
   runPolicy: CollabRunPolicy;
+  approvalPolicy?: CollabApprovalPolicy;
   templateId: string | null;
   templateHash: string | null;
 }
@@ -843,3 +850,112 @@ export interface CollabGroupHistoryPage {
 }
 
 export interface CollabAgentGroupScope { groupId: string; name: string; status: "active" | "paused"; binding: CollabAgentBinding; }
+
+// ── Bot Workbench（多会话线程 / 工作区文件 / 技能教学 / 人工审批 / 蓝图 / 交接） ──
+
+export type BotThreadKind = "chat" | "routine" | "event" | "webhook" | "handoff";
+
+export interface BotThread {
+  id: string;
+  agentId: string;
+  title: string;
+  kind: BotThreadKind;
+  automationId: string | null;
+  pinned: boolean;
+  archived: boolean;
+  lastMessagePreview: string;
+  runCount: number;
+  createdAt: number;
+  updatedAt: number;
+  requirementIds: string[];
+  pendingApprovals: number;
+}
+
+export interface BotWorkspaceFileEntry {
+  name: string;
+  relativePath: string;
+  isDir: boolean;
+  sizeBytes: number;
+  modifiedAt: number;
+  extension: string;
+}
+
+export interface BotWorkspaceFileContent {
+  relativePath: string;
+  fullPath: string;
+  content: string;
+  sizeBytes: number;
+  isBinary: boolean;
+  truncated: boolean;
+  modifiedAt: number;
+}
+
+export interface BotLocalSkill {
+  slug: string;
+  name: string;
+  description: string;
+  skillMdPath: string;
+  relativePath: string;
+  content: string;
+  updatedAt: number;
+  fileCount: number;
+}
+
+export type BotApprovalRiskLevel = "low" | "medium" | "high" | "critical";
+export type BotApprovalStatus = "pending" | "approved" | "rejected" | "expired";
+
+export interface BotApproval {
+  id: string;
+  agentId: string;
+  threadId: string | null;
+  requirementId: string | null;
+  attemptId: string | null;
+  category: string;
+  riskLevel: BotApprovalRiskLevel;
+  title: string;
+  actionSummary: string;
+  payload: unknown;
+  status: BotApprovalStatus;
+  decisionNote: string;
+  decidedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BotBlueprint {
+  schemaVersion: number;
+  kind: string;
+  exportedAt: number;
+  name: string;
+  description: string;
+  avatarColor: string | null;
+  config: CollabAgentConfig;
+  localSkills: { slug: string; name: string; description: string; content: string }[];
+  routines: {
+    name: string;
+    prompt: string;
+    triggerKind: string;
+    intervalMinutes: number;
+    scheduleExpr: string;
+    eventName: string;
+    skillId: string | null;
+    isolateThread: boolean;
+  }[];
+  starterMemories: string[];
+}
+
+export interface BotHandoffEntry {
+  requestId: string;
+  direction: "outgoing" | "incoming";
+  peerAgentId: string | null;
+  peerAgentName: string;
+  requirementId: string | null;
+  content: string;
+  status: string;
+  createdAt: number;
+}
+
+export interface WebhookBridgeInfo {
+  port: number | null;
+  baseUrl: string | null;
+}

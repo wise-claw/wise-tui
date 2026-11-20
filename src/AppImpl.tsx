@@ -292,6 +292,7 @@ import { useCodeReviewFixDispatch } from "./hooks/useCodeReviewFixDispatch";
 import { CodeReviewHost } from "./components/CodeReviewPanel/CodeReviewHost";
 import { CodexApprovalOverlay } from "./components/CodexApprovalOverlay";
 import { CollabUiHost } from "./components/Collaboration/CollabUiHost";
+import { HarnessEvolutionDrawerHost } from "./components/HarnessEvolution/HarnessEvolutionDrawerHost";
 import { useOmcPluginInstalled } from "./hooks/useOmcPluginInstalled";
 import { useOmcRuntime } from "./hooks/useOmcRuntime";
 import { useWorkflowTeamAutomation } from "./hooks/useWorkflowTeamAutomation";
@@ -3986,6 +3987,7 @@ export default function App() {
     />
     <CodexApprovalOverlay />
     <CollabUiHost />
+    <HarnessEvolutionDrawerHost sessions={sessions} activeSessionId={activeSessionId} />
     </>
   );
 }

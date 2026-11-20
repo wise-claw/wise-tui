@@ -5,12 +5,15 @@ import {
   Alert,
   App as AntApp,
   Button,
+  Checkbox,
+  Divider,
   Drawer,
   Empty,
   Form,
   Input,
   InputNumber,
   Popconfirm,
+  Segmented,
   Select,
   Space,
   Switch,
@@ -21,6 +24,8 @@ import {
 import { useCollabAgent } from "../../../hooks/useCollabAgent";
 import {
   agentStatusLabel,
+  APPROVAL_CATEGORY_OPTIONS,
+  DEFAULT_APPROVAL_POLICY,
   getCollabAgent,
   duplicateCollabAgent,
   findCollabAgentTemplate,
@@ -33,6 +38,7 @@ import {
   setCollabAgentStatus,
   updateCollabAgent,
 } from "../../../services/collaboration";
+import { BotBlueprintExportModal } from "./BotBlueprintModal";
 import { listMcpServers } from "../../../services/mcp";
 import { listProjects } from "../../../services/projectState";
 import { loadRepositories, openInFinder } from "../../../services/repository";
@@ -85,6 +91,7 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
   const [agents, setAgents] = useState<CollabAgentSummary[]>([]);
   const [mcpIds, setMcpIds] = useState<string[]>([]);
   const [tab, setTab] = useState("overview");
+  const [exportOpen, setExportOpen] = useState(false);
   const [workdir, setWorkdir] = useState<string | null>(null);
   const { candidates: draftCandidates, loading: draftCandidatesLoading } = useAgentDraftCandidates(
     open && tab === "chat",
@@ -274,6 +281,9 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
               }
             >
               复制
+            </Button>
+            <Button size="small" onClick={() => setExportOpen(true)}>
+              导出蓝图
             </Button>
             {profile.status !== "enabled" && profile.status !== "archived" ? (
               <Popconfirm
@@ -592,6 +602,63 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
                       onChange={(ids: string[]) => patchDraft({ delegationPolicy: { allowedExecutorAgentIds: ids } })}
                     />
                   </Form.Item>
+                  <Divider style={{ margin: "14px 0" }} />
+                  <Form.Item label="安全边界与人工审批模式" extra="遇到高风险动作时暂停并提交审批单，经你确认后继续执行。">
+                    <Segmented
+                      size="small"
+                      value={draft.approvalPolicy?.mode ?? DEFAULT_APPROVAL_POLICY.mode}
+                      options={[
+                        { value: "balanced", label: "平衡（推荐）" },
+                        { value: "strict", label: "严格审批" },
+                        { value: "autonomous", label: "自主模式" },
+                      ]}
+                      onChange={(mode) => {
+                        const m = mode as "balanced" | "strict" | "autonomous";
+                        const categories =
+                          m === "strict"
+                            ? APPROVAL_CATEGORY_OPTIONS.map((c) => c.value)
+                            : m === "autonomous"
+                              ? []
+                              : DEFAULT_APPROVAL_POLICY.requireApprovalCategories;
+                        patchDraft({
+                          approvalPolicy: {
+                            ...(draft.approvalPolicy ?? DEFAULT_APPROVAL_POLICY),
+                            mode: m,
+                            requireApprovalCategories: categories,
+                          },
+                        });
+                      }}
+                    />
+                  </Form.Item>
+                  <Form.Item label="需要人工审批的敏感动作">
+                    <Checkbox.Group
+                      value={draft.approvalPolicy?.requireApprovalCategories ?? DEFAULT_APPROVAL_POLICY.requireApprovalCategories}
+                      options={APPROVAL_CATEGORY_OPTIONS.map((c) => ({ label: c.label, value: c.value }))}
+                      onChange={(vals) =>
+                        patchDraft({
+                          approvalPolicy: {
+                            ...(draft.approvalPolicy ?? DEFAULT_APPROVAL_POLICY),
+                            requireApprovalCategories: vals as string[],
+                          },
+                        })
+                      }
+                    />
+                  </Form.Item>
+                  <Form.Item label="自定义安全红线">
+                    <Input.TextArea
+                      rows={2}
+                      placeholder="例如：绝不向外部发送未审阅的邮件或消息"
+                      value={draft.approvalPolicy?.customGuardrails ?? ""}
+                      onChange={(e) =>
+                        patchDraft({
+                          approvalPolicy: {
+                            ...(draft.approvalPolicy ?? DEFAULT_APPROVAL_POLICY),
+                            customGuardrails: e.target.value,
+                          },
+                        })
+                      }
+                    />
+                  </Form.Item>
                 </Form>
               ),
             },
@@ -612,6 +679,14 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
               ),
             },
           ]}
+        />
+      )}
+      {profile && (
+        <BotBlueprintExportModal
+          open={exportOpen}
+          agentId={profile.id}
+          agentName={profile.name}
+          onClose={() => setExportOpen(false)}
         />
       )}
     </Drawer>

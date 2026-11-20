@@ -98,6 +98,36 @@ fn repository_scope(scope: &String) -> bool { scope == "repository" }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
+pub struct ApprovalPolicy {
+    /// `balanced` (default): pause on high-risk external/destructive actions;
+    /// `strict`: pause on external/destructive/shell/deploy actions;
+    /// `autonomous`: only pause on custom guardrails.
+    pub mode: String,
+    pub require_approval_categories: Vec<String>,
+    pub custom_guardrails: String,
+}
+
+impl Default for ApprovalPolicy {
+    fn default() -> Self {
+        Self {
+            mode: "balanced".into(),
+            require_approval_categories: vec![
+                "external_message".into(),
+                "file_destructive".into(),
+                "payment_or_sensitive".into(),
+                "browser_submit".into(),
+            ],
+            custom_guardrails: String::new(),
+        }
+    }
+}
+
+fn default_approval_policy(policy: &ApprovalPolicy) -> bool {
+    *policy == ApprovalPolicy::default()
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
 pub struct AgentConfig {
     /// Global agents execute in their own workspace; absent on legacy revisions.
     #[serde(skip_serializing_if = "repository_scope")]
@@ -112,6 +142,8 @@ pub struct AgentConfig {
     pub model: Option<String>,
     pub delegation_policy: DelegationPolicy,
     pub run_policy: RunPolicy,
+    #[serde(skip_serializing_if = "default_approval_policy")]
+    pub approval_policy: ApprovalPolicy,
     pub template_id: Option<String>,
     pub template_hash: Option<String>,
 }
@@ -130,6 +162,7 @@ impl Default for AgentConfig {
             model: None,
             delegation_policy: DelegationPolicy::default(),
             run_policy: RunPolicy::default(),
+            approval_policy: ApprovalPolicy::default(),
             template_id: None,
             template_hash: None,
         }
@@ -163,6 +196,14 @@ impl AgentConfig {
         if !matches!(rp.acceptance_policy.as_str(), "manual" | "machine") {
             rp.acceptance_policy = "manual".into();
         }
+        let ap = &mut self.approval_policy;
+        if !matches!(ap.mode.as_str(), "balanced" | "strict" | "autonomous") {
+            ap.mode = "balanced".into();
+        }
+        ap.require_approval_categories.retain(|c| !c.trim().is_empty());
+        ap.require_approval_categories.sort();
+        ap.require_approval_categories.dedup();
+        ap.custom_guardrails = ap.custom_guardrails.trim().to_string();
         self
     }
 

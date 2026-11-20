@@ -26,40 +26,83 @@ fn recent_global_conversation(
     req: &RequirementRow,
     task: &TaskRow,
 ) -> CResult<(Vec<Value>, Vec<String>)> {
-    if task.spec["globalAgent"] != true || !task.spec["automation"].is_null() {
+    if task.spec["globalAgent"] != true {
         return Ok((Vec::new(), Vec::new()));
     }
     let Some(agent_id) = task.executor_agent_id.as_deref() else {
         return Ok((Vec::new(), Vec::new()));
     };
-    let since_ms = task.spec.get("conversationSinceMs").and_then(Value::as_i64);
-    let mut stmt = conn.prepare(
-        "SELECT r.id, r.body, r.created_at,
-                (SELECT a.result_json FROM collab_attempts a
-                 WHERE a.task_id = t.id AND a.state = 'finished'
-                 ORDER BY a.finished_at DESC, a.created_at DESC LIMIT 1) AS result_json,
-                (SELECT a.reported_json FROM collab_attempts a
-                 WHERE a.task_id = t.id AND a.state = 'finished'
-                 ORDER BY a.finished_at DESC, a.created_at DESC LIMIT 1) AS reported_json
-         FROM collab_requirements r
-         JOIN collab_tasks t ON t.requirement_id = r.id
-         WHERE r.owner_agent_id = ?1
-           AND r.id <> ?2
-           AND r.created_at <= ?3
-           AND (?4 IS NULL OR r.created_at >= ?4)
-           AND r.control_status <> 'cancelled'
-           AND t.active = 1
-           AND json_extract(t.spec_json, '$.globalAgent') = 1
-           AND json_extract(t.spec_json, '$.automation') IS NULL
-         ORDER BY r.created_at DESC, r.rowid DESC
-         LIMIT ?5",
-    )?;
-    let rows: Vec<(String, String, i64, Option<String>, Option<String>)> = stmt
-        .query_map(
-            params![agent_id, req.id, req.created_at, since_ms, (GLOBAL_HISTORY_LIMIT * 2) as i64],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )?
-        .collect::<Result<_, _>>()?;
+    let thread_id = task
+        .spec
+        .get("threadId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    // Without a threadId, keep legacy behavior: automation runs stay isolated from interactive history.
+    if thread_id.is_none() && !task.spec["automation"].is_null() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+
+    let rows: Vec<(String, String, i64, Option<String>, Option<String>)> = if let Some(tid) = thread_id {
+        let mut stmt = conn.prepare(
+            "SELECT r.id, r.body, r.created_at,
+                    (SELECT a.result_json FROM collab_attempts a
+                     WHERE a.task_id = t.id AND a.state = 'finished'
+                     ORDER BY a.finished_at DESC, a.created_at DESC LIMIT 1) AS result_json,
+                    (SELECT a.reported_json FROM collab_attempts a
+                     WHERE a.task_id = t.id AND a.state = 'finished'
+                     ORDER BY a.finished_at DESC, a.created_at DESC LIMIT 1) AS reported_json
+             FROM agent_thread_runs tr
+             JOIN collab_requirements r ON r.id = tr.requirement_id
+             JOIN collab_tasks t ON t.requirement_id = r.id
+             WHERE tr.thread_id = ?1
+               AND r.owner_agent_id = ?2
+               AND r.id <> ?3
+               AND r.created_at <= ?4
+               AND r.control_status <> 'cancelled'
+               AND t.active = 1
+             ORDER BY r.created_at DESC, r.rowid DESC
+             LIMIT ?5",
+        )?;
+        let out = stmt
+            .query_map(
+                params![tid, agent_id, req.id, req.created_at, (GLOBAL_HISTORY_LIMIT * 2) as i64],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        out
+    } else {
+        let since_ms = task.spec.get("conversationSinceMs").and_then(Value::as_i64);
+        let mut stmt = conn.prepare(
+            "SELECT r.id, r.body, r.created_at,
+                    (SELECT a.result_json FROM collab_attempts a
+                     WHERE a.task_id = t.id AND a.state = 'finished'
+                     ORDER BY a.finished_at DESC, a.created_at DESC LIMIT 1) AS result_json,
+                    (SELECT a.reported_json FROM collab_attempts a
+                     WHERE a.task_id = t.id AND a.state = 'finished'
+                     ORDER BY a.finished_at DESC, a.created_at DESC LIMIT 1) AS reported_json
+             FROM collab_requirements r
+             JOIN collab_tasks t ON t.requirement_id = r.id
+             WHERE r.owner_agent_id = ?1
+               AND r.id <> ?2
+               AND r.created_at <= ?3
+               AND (?4 IS NULL OR r.created_at >= ?4)
+               AND r.control_status <> 'cancelled'
+               AND t.active = 1
+               AND json_extract(t.spec_json, '$.globalAgent') = 1
+               AND json_extract(t.spec_json, '$.automation') IS NULL
+             ORDER BY r.created_at DESC, r.rowid DESC
+             LIMIT ?5",
+        )?;
+        let out = stmt
+            .query_map(
+                params![agent_id, req.id, req.created_at, since_ms, (GLOBAL_HISTORY_LIMIT * 2) as i64],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        out
+    };
 
     let mut selected = Vec::new();
     let mut total_chars = 0usize;
@@ -500,6 +543,8 @@ pub fn build_prompt(pkg: &Value) -> String {
 - `{cli} agent-incoming`：读取当前消息及经服务认证的发送者身份\n\
 - `{cli} resources '{{\"query\":\"…\"}}'` / `{cli} resource '{{\"id\":\"…\"}}'`：检索 / 读取已授权共享知识\n\
 - `{cli} memory '{{\"content\":\"…\",\"scope\":\"agent\"}}'`：保存长期记忆（如用户偏好、常用规范、关键事实；任务成功后自动转为已验证并在后续会话中生效）\n\
+- `{cli} approval-request '{{\"category\":\"external_message\",\"riskLevel\":\"high\",\"title\":\"操作标题\",\"actionSummary\":\"具体影响与内容\",\"payload\":{{}}}}'`：遇到需人工确认的高风险动作时发起审批单，随后停止执行该敏感动作并在回复中告知用户等待审批\n\
+- `{cli} approval-status '{{\"approvalId\":\"appr-...\"}}'`：查询审批单的最新状态与人工备注\n\
 - `{cli} checkpoint '{{\"completed\":[…],\"todo\":[…],\"resumeNotes\":\"…\"}}'`：长任务中途保存检查点\n"
         );
         section(&mut out, "协作工具", &tools);

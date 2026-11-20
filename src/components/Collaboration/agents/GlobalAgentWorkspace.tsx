@@ -1,7 +1,6 @@
 import { lazyWithRetry } from "../../../utils/lazyWithRetry";
 import { WindowChromeDragUnderlay } from "../../shared/WindowChromeDragUnderlay";
 import { resetOverlayDragCursorOnInteractiveHover } from "../../../services/windowChromeDrag";
-import { AgentAutomationHeader } from "../automation/GlobalAgentAutomations";
 import { useAgentRegistryCodexAvailable } from "../../../hooks/useAgentRegistryCodexAvailable";
 import { useAgentRegistryCursorAvailable } from "../../../hooks/useAgentRegistryCursorAvailable";
 import { useAgentRegistryGeminiAvailable } from "../../../hooks/useAgentRegistryGeminiAvailable";
@@ -9,36 +8,56 @@ import { useAgentRegistryOpencodeAvailable } from "../../../hooks/useAgentRegist
 import { useAgentRegistryQoderAvailable } from "../../../hooks/useAgentRegistryQoderAvailable";
 import { useAgentRegistryDeepseekAvailable } from "../../../hooks/useAgentRegistryDeepseekAvailable";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { App, Alert, Button, Drawer, Empty, Space, Tag, Tooltip, Typography } from "antd";
+import { App, Alert, Badge, Button, Space, Tooltip } from "antd";
 import {
+  BookOutlined,
   CloseOutlined,
-  FolderOpenOutlined,
-  HistoryOutlined,
+  DatabaseOutlined,
+  FolderOutlined,
+  FormOutlined,
+  GlobalOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
   ReloadOutlined,
+  SafetyOutlined,
+  ScheduleOutlined,
   SettingOutlined,
-  ClockCircleOutlined,
-  ThunderboltOutlined,
-  MessageOutlined,
+  ShareAltOutlined,
+  TeamOutlined,
 } from "@ant-design/icons";
 import {
   controlCollabRequirement,
+  createBotThread,
   dispatchCollabIntent,
   formatCollabError,
   getCollabAgent,
   getCollabAgentRevision,
   getCollabRequirementSnapshot,
+  listBotApprovals,
+  listBotLocalSkills,
+  listBotThreads,
   listCollabAgents,
   listCollabRequirements,
   newCollabRequestId,
   onCollabChanged,
+  openBotBrowser,
   requestCollabStop,
   setCollabAgentStatus,
+  type buildRoutinePresetFromSkill,
 } from "../../../services/collaboration";
+import { listAgentAutomations, type AgentAutomation } from "../../../services/collaboration/agentAutomations";
 import { cancelClaudeExecution } from "../../../services/claude";
-import { openInFinder } from "../../../services/repository";
 import { decideCollabComposerIntent, DEFAULT_COLLAB_COMPOSER_SELECTION } from "../../../services/collaboration/composerIntent";
 import type { ClaudeSession } from "../../../types";
-import type { CollabAgentProfile, CollabRequirementSnapshot, CollabRequirementSummary } from "../../../types/collaboration";
+import type {
+  BotApproval,
+  BotLocalSkill,
+  BotThread,
+  CollabAgentProfile,
+  CollabAgentSummary,
+  CollabRequirementSnapshot,
+  CollabRequirementSummary,
+} from "../../../types/collaboration";
 import { closeRepositoryGroup, useGroupNavigation } from "../../../stores/collabGroupNavigationStore";
 import { openCollabRequirementDetail } from "../../../stores/collabUiStore";
 import { useClaudeSessionsLiveSnapshot } from "../../../stores/claudeSessionsLiveStore";
@@ -54,34 +73,20 @@ import { normalizeSessionExecutionEngine } from "../../../constants/sessionExecu
 import {
   buildGlobalAgentStarterPrompts,
   buildGlobalAgentTimeline,
-  conversationStorageKey,
-  extractAutomationMeta,
-  legacyHiddenRunsStorageKey,
-  parseGlobalAgentConversationState,
+  isRunActive,
 } from "./globalAgentWorkspaceState";
+import { BotThreadsSidebar, type BotThreadSelection } from "./BotThreadsSidebar";
+import { BotInspectorPanel, type BotInspectorTab } from "./BotInspectorPanel";
+import { BotApprovalCard } from "./BotApprovalCard";
+import { BotTaskBriefModal } from "./BotTaskBriefModal";
+import { BotTeachSkillModal } from "./BotTeachSkillModal";
+import { BotBlueprintExportModal } from "./BotBlueprintModal";
 import "./GlobalAgentWorkspace.css";
 
 const Editor = lazyWithRetry(() => import("./CollabAgentEditorDrawer").then((m) => ({ default: m.CollabAgentEditorDrawer })));
 const noop = () => {};
-const RECENT_SNAPSHOT_WINDOW = 30;
+const RECENT_SNAPSHOT_WINDOW = 36;
 const RELOAD_DEBOUNCE_MS = 150;
-
-function formatRunStatusTag(summary: CollabRequirementSummary): { label: string; color?: string } {
-  if (summary.controlStatus === "cancelled") return { label: "已停止" };
-  if (summary.counts.activeAttempts > 0 || (summary.counts.byState.running ?? 0) > 0) {
-    return { label: "运行中", color: "processing" };
-  }
-  if ((summary.counts.byState.ready ?? 0) > 0) {
-    return { label: "排队中", color: "processing" };
-  }
-  if ((summary.counts.byState.failed ?? 0) > 0) {
-    return { label: "未完成", color: "error" };
-  }
-  if (summary.businessStatus === "done" || summary.stage === "done") {
-    return { label: "已完成", color: "success" };
-  }
-  return { label: summary.businessStatus };
-}
 
 function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectContext?: string | null }) {
   const { message } = App.useApp();
@@ -96,66 +101,102 @@ function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectC
   const [workspacePath, setWorkspacePath] = useState<string | null>(null);
   const [allSummaries, setAllSummaries] = useState<CollabRequirementSummary[]>([]);
   const [allRuns, setRuns] = useState<CollabRequirementSnapshot[]>([]);
-  const [conversationState, setConversationState] = useState(() =>
-    parseGlobalAgentConversationState(
-      localStorage.getItem(conversationStorageKey(agentId)),
-      localStorage.getItem(legacyHiddenRunsStorageKey(agentId)),
-    ),
-  );
-  const [conversationIndex, setConversationIndex] = useState(0);
+  const [threads, setThreads] = useState<BotThread[]>([]);
+  const [approvals, setApprovals] = useState<BotApproval[]>([]);
+  const [localSkillsCount, setLocalSkillsCount] = useState(0);
+  const [routineCount, setRoutineCount] = useState(0);
+  const [inspectorRefreshKey, setInspectorRefreshKey] = useState(0);
+
+  const [activeSelection, setActiveSelection] = useState<BotThreadSelection>("__new__");
+  const initializedThreadRef = useRef(false);
+  const [threadsOpen, setThreadsOpen] = useState(true);
+  const [inspectorTab, setInspectorTab] = useState<BotInspectorTab | null>(null);
+
   const [dismissedFailureId, setDismissedFailureId] = useState<string | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [enabling, setEnabling] = useState(false);
   const [stopping, setStopping] = useState(false);
-
-  const hiddenRunIds = useMemo(() => new Set(conversationState.hiddenRunIds), [conversationState.hiddenRunIds]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(conversationStorageKey(agentId), JSON.stringify(conversationState));
-    } catch {
-      // ignore quota errors
-    }
-  }, [agentId, conversationState]);
-
-  const runs = useMemo(() => allRuns.filter((run) => !hiddenRunIds.has(run.requirement.id)), [allRuns, hiddenRunIds]);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [runtimeConfig, setRuntimeConfig] = useState<{ engine: string; model: string | null } | null>(null);
   const [engineOverride, setEngineOverride] = useState<SessionExecutionEngine>();
   const [modelOverride, setModelOverride] = useState<string | undefined>();
-  const liveSessions = useClaudeSessionsLiveSnapshot();
 
+  // Workbench modal states
+  const [taskBriefOpen, setTaskBriefOpen] = useState(false);
+  const [teachModalState, setTeachModalState] = useState<{
+    open: boolean;
+    editingSkill: BotLocalSkill | null;
+    useThreadMessages: boolean;
+  }>({ open: false, editingSkill: null, useThreadMessages: true });
+  const [exportOpen, setExportOpen] = useState(false);
+  const [routinePresetDraft, setRoutinePresetDraft] = useState<Partial<AgentAutomation> | null>(null);
+  const [insertRequest, setInsertRequest] = useState<{ id: number; text: string } | null>(null);
+  const insertSeqRef = useRef(0);
+
+  const liveSessions = useClaudeSessionsLiveSnapshot();
   const reloadSeqRef = useRef(0);
-  const hiddenRunIdsRef = useRef(hiddenRunIds);
-  hiddenRunIdsRef.current = hiddenRunIds;
+  const activeSelectionRef = useRef<BotThreadSelection>(activeSelection);
+  activeSelectionRef.current = activeSelection;
+
+  const queueInsertText = useCallback((text: string) => {
+    setInsertRequest({ id: ++insertSeqRef.current, text });
+  }, []);
 
   const reload = useCallback(async () => {
     const seq = ++reloadSeqRef.current;
     try {
-      const [data, requirements] = await Promise.all([getCollabAgent(agentId), listCollabRequirements(null, true)]);
+      const [data, requirements, threadRows, approvalRows, localSkills, allAutos] = await Promise.all([
+        getCollabAgent(agentId),
+        listCollabRequirements(null, true),
+        listBotThreads(agentId, false).catch(() => [] as BotThread[]),
+        listBotApprovals({ agentId }).catch(() => [] as BotApproval[]),
+        listBotLocalSkills(agentId).catch(() => [] as BotLocalSkill[]),
+        listAgentAutomations().catch(() => [] as AgentAutomation[]),
+      ]);
       if (seq !== reloadSeqRef.current) return;
+
       const relevant = requirements
         .filter((r) => r.ownerAgentId === agentId)
         .sort((a, b) => a.createdAt - b.createdAt);
-      // Fetch snapshots only for the recent window plus any currently visible older runs to avoid N+1 IPC storms.
-      const hidden = hiddenRunIdsRef.current;
+
+      // Select initial thread once when entering the Bot workspace.
+      let sel = activeSelectionRef.current;
+      if (!initializedThreadRef.current) {
+        initializedThreadRef.current = true;
+        if (threadRows.length > 0) {
+          sel = threadRows[0].id;
+          setActiveSelection(sel);
+        } else if (relevant.length > 0) {
+          sel = "__legacy__";
+          setActiveSelection(sel);
+        }
+      }
+
+      // Fetch snapshots for recent window + all runs belonging to the currently selected thread.
+      const selectedThread = threadRows.find((t) => t.id === sel);
+      const selectedIds = new Set(selectedThread?.requirementIds ?? []);
       const recentSlice = relevant.slice(-RECENT_SNAPSHOT_WINDOW);
       const recentIds = new Set(recentSlice.map((r) => r.id));
-      const extraVisible = relevant.filter((r) => !recentIds.has(r.id) && !hidden.has(r.id));
-      const toFetch = [...extraVisible, ...recentSlice];
+      const extraSelected = relevant.filter((r) => selectedIds.has(r.id) && !recentIds.has(r.id));
+      const toFetch = [...extraSelected, ...recentSlice];
       const snapshots = await Promise.all(toFetch.map((r) => getCollabRequirementSnapshot(r.id)));
       const config =
         data.profile.activeRevision > 0
           ? (await getCollabAgentRevision(agentId, data.profile.activeRevision)).config
           : data.profile.draft;
+
       if (seq !== reloadSeqRef.current) return;
       setRuntimeConfig({ engine: config.engineId, model: config.model });
       setAgent(data.profile);
       setWorkspacePath(data.workspacePath ?? data.configPath ?? null);
       setAllSummaries(relevant);
       setRuns(snapshots);
+      setThreads(threadRows);
+      setApprovals(approvalRows);
+      setLocalSkillsCount(localSkills.length);
+      setRoutineCount(allAutos.filter((a) => a.agentId === agentId).length);
+      setInspectorRefreshKey((k) => k + 1);
       setError(null);
     } catch (e) {
       if (seq === reloadSeqRef.current) {
@@ -187,11 +228,66 @@ function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectC
     };
   }, [reload]);
 
-  const timeline = useMemo(() => buildGlobalAgentTimeline(runs, liveSessions), [runs, liveSessions]);
+  const assignedRequirementIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const t of threads) {
+      for (const rid of t.requirementIds) ids.add(rid);
+    }
+    return ids;
+  }, [threads]);
+
+  const legacyRunCount = useMemo(
+    () => allSummaries.filter((r) => !assignedRequirementIds.has(r.id)).length,
+    [allSummaries, assignedRequirementIds],
+  );
+
+  const activeThread = useMemo(
+    () =>
+      activeSelection !== "__new__" && activeSelection !== "__legacy__"
+        ? threads.find((t) => t.id === activeSelection) ?? null
+        : null,
+    [activeSelection, threads],
+  );
+
+  const visibleRuns = useMemo(() => {
+    if (activeSelection === "__new__") return [];
+    if (activeSelection === "__legacy__") {
+      return allRuns.filter((run) => !assignedRequirementIds.has(run.requirement.id));
+    }
+    const ids = new Set(activeThread?.requirementIds ?? []);
+    return allRuns.filter((run) => ids.has(run.requirement.id));
+  }, [activeSelection, activeThread, allRuns, assignedRequirementIds]);
+
+  const activeThreadIds = useMemo(() => {
+    const activeReqIds = new Set(
+      allRuns.filter((run) => isRunActive(run, liveSessions)).map((run) => run.requirement.id),
+    );
+    const out = new Set<string>();
+    for (const t of threads) {
+      if (t.requirementIds.some((rid) => activeReqIds.has(rid))) {
+        out.add(t.id);
+      }
+    }
+    return out;
+  }, [allRuns, liveSessions, threads]);
+
+  const timeline = useMemo(() => buildGlobalAgentTimeline(visibleRuns, liveSessions), [visibleRuns, liveSessions]);
+
+  const pendingApprovalsAll = useMemo(
+    () => approvals.filter((a) => a.status === "pending"),
+    [approvals],
+  );
+  const pendingApprovalsForThread = useMemo(() => {
+    if (activeSelection === "__new__") return [];
+    if (activeSelection === "__legacy__") {
+      return pendingApprovalsAll.filter((a) => !a.threadId);
+    }
+    return pendingApprovalsAll.filter((a) => a.threadId === activeSelection);
+  }, [activeSelection, pendingApprovalsAll]);
 
   const session = useMemo<ClaudeSession>(
     () => ({
-      id: `global-agent:${agentId}:${conversationIndex}`,
+      id: `global-agent:${agentId}:${activeSelection}`,
       claudeSessionId: null,
       repositoryPath: workspacePath ?? "",
       repositoryName: agent?.name ?? "智能体",
@@ -202,18 +298,18 @@ function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectC
       createdAt: 0,
       pendingPrompt: "",
     }),
-    [agentId, conversationIndex, workspacePath, agent?.name, modelOverride, runtimeConfig, engineOverride, timeline.isActive, timeline.messages, busy],
+    [agentId, activeSelection, workspacePath, agent?.name, modelOverride, runtimeConfig, engineOverride, timeline.isActive, timeline.messages, busy],
   );
 
   const latestAttempt = useMemo(
     () =>
-      runs
+      visibleRuns
         .flatMap((run) => run.attempts)
-        .reduce<(typeof runs)[number]["attempts"][number] | undefined>(
+        .reduce<(typeof visibleRuns)[number]["attempts"][number] | undefined>(
           (latest, attempt) => (!latest || attempt.createdAt > latest.createdAt ? attempt : latest),
           undefined,
         ),
-    [runs],
+    [visibleRuns],
   );
   const executionSession = latestAttempt?.sessionId
     ? liveSessions.find((s) => s.id === latestAttempt.sessionId || s.claudeSessionId === latestAttempt.sessionId)
@@ -240,6 +336,19 @@ function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectC
         });
         if (decision.kind === "error") throw new Error(decision.message);
         const targetId = decision.kind === "dispatch" ? decision.agentId : agentId;
+
+        let targetThreadId: string | undefined;
+        if (targetId === agentId) {
+          if (activeSelectionRef.current === "__new__" || activeSelectionRef.current === "__legacy__") {
+            const created = await createBotThread(agentId, "新对话", "chat");
+            targetThreadId = created.id;
+            activeSelectionRef.current = created.id;
+            setActiveSelection(created.id);
+          } else {
+            targetThreadId = activeSelectionRef.current;
+          }
+        }
+
         await dispatchCollabIntent({
           requestId: newCollabRequestId("global"),
           agentId: targetId,
@@ -248,7 +357,7 @@ function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectC
           body: decision.kind === "dispatch" ? decision.body : body.trim(),
           modelOverride: targetId === agentId ? modelOverride : undefined,
           engineOverride: targetId === agentId ? engineOverride : undefined,
-          conversationSinceMs: targetId === agentId ? conversationState.conversationSinceMs : undefined,
+          threadId: targetThreadId,
         });
         if (targetId !== agentId) message.success("已发送给所选智能体");
         await reload();
@@ -259,7 +368,7 @@ function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectC
         setBusy(false);
       }
     },
-    [agentId, busy, conversationState.conversationSinceMs, engineOverride, message, modelOverride, projectContext, reload],
+    [agentId, busy, engineOverride, message, modelOverride, projectContext, reload],
   );
 
   const handleCancel = useCallback(async () => {
@@ -291,24 +400,9 @@ function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectC
   }, [message, reload, stopping, timeline.activeAttempt, timeline.activeRun]);
 
   const handleNewConversation = useCallback(() => {
-    const now = Date.now();
-    const allIds = Array.from(new Set([...conversationState.hiddenRunIds, ...allSummaries.map((r) => r.id), ...allRuns.map((r) => r.requirement.id)]));
-    setConversationState({ hiddenRunIds: allIds, conversationSinceMs: now });
-    setConversationIndex((index) => index + 1);
+    setActiveSelection("__new__");
     setDismissedFailureId(null);
-  }, [allRuns, allSummaries, conversationState.hiddenRunIds]);
-
-  const handleRestoreRun = useCallback(
-    (requirementId: string) => {
-      setConversationState((prev) => ({
-        ...prev,
-        hiddenRunIds: prev.hiddenRunIds.filter((id) => id !== requirementId),
-      }));
-      setHistoryOpen(false);
-      void reload();
-    },
-    [reload],
-  );
+  }, []);
 
   const handleEnableAgent = useCallback(async () => {
     if (!agent || enabling) return;
@@ -324,11 +418,31 @@ function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectC
     }
   }, [agent, enabling, message, reload]);
 
+  const toggleInspector = (tab: BotInspectorTab) => {
+    setInspectorTab((prev) => (prev === tab ? null : tab));
+  };
+
+  const handleConvertSkillToRoutine = (preset: ReturnType<typeof buildRoutinePresetFromSkill>) => {
+    setRoutinePresetDraft({
+      name: preset.name,
+      skillId: preset.skillId,
+      prompt: preset.prompt,
+      triggerKind: preset.triggerKind,
+      scheduleExpr: preset.scheduleExpr,
+      isolateThread: true,
+      enabled: true,
+    });
+    setInspectorTab("routines");
+  };
+
+  const handleDelegateToPeer = (peer: CollabAgentSummary) => {
+    queueInsertText(`@${peer.name} `);
+    message.info(`已插入 @${peer.name}，输入具体任务即可直接交接`);
+  };
+
   const starterPrompts = useMemo(() => buildGlobalAgentStarterPrompts(agent), [agent]);
-  const skillCount = agent?.draft.skillBindings?.length ?? 0;
-  const mcpCount = agent?.draft.mcpBindings?.length ?? 0;
+  const totalSkillCount = (agent?.draft.skillBindings?.length ?? 0) + localSkillsCount;
   const memoryEnabled = Boolean(agent?.draft.memoryPolicy?.enabled);
-  const snapshotById = useMemo(() => new Map(allRuns.map((r) => [r.requirement.id, r])), [allRuns]);
 
   const visibleFailure =
     !timeline.isActive &&
@@ -345,280 +459,449 @@ function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectC
       >
         <WindowChromeDragUnderlay className="global-agent-workspace__drag" />
         <div className="global-agent-workspace__title-group">
+          <Tooltip title={threadsOpen ? "收起会话线程列表" : "展开会话线程列表"}>
+            <Button
+              type="text"
+              size="small"
+              style={{ pointerEvents: "auto" }}
+              icon={threadsOpen ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
+              aria-label="切换线程列表"
+              onClick={() => setThreadsOpen((v) => !v)}
+            />
+          </Tooltip>
+          <span
+            className="bot-avatar-dot"
+            style={{ background: agent?.avatarColor ?? "var(--ant-color-primary, #1677ff)" }}
+          />
           <strong>{agent?.name ?? "全局智能体"}</strong>
+          {activeThread && (
+            <span className="global-agent-workspace__thread-crumb" title={activeThread.title}>
+              / {activeThread.title}
+            </span>
+          )}
           {timeline.isActive && (
             <span className="global-agent-workspace__live-badge">
               <span className="global-agent-workspace__live-dot" aria-hidden />
               执行中
             </span>
           )}
-          {agent && (skillCount > 0 || mcpCount > 0 || memoryEnabled) && (
+          {pendingApprovalsAll.length > 0 && (
+            <button
+              type="button"
+              className="global-agent-workspace__approval-pill"
+              onClick={() => setInspectorTab("approvals")}
+            >
+              <SafetyOutlined />
+              待审批 {pendingApprovalsAll.length}
+            </button>
+          )}
+          {agent && (totalSkillCount > 0 || routineCount > 0 || memoryEnabled) && (
             <span className="global-agent-workspace__meta-caps">
               {memoryEnabled ? "记忆" : null}
-              {memoryEnabled && (skillCount > 0 || mcpCount > 0) ? " · " : null}
-              {skillCount > 0 ? `${skillCount} 技能` : null}
-              {skillCount > 0 && mcpCount > 0 ? " · " : null}
-              {mcpCount > 0 ? `${mcpCount} MCP` : null}
+              {memoryEnabled && (totalSkillCount > 0 || routineCount > 0) ? " · " : null}
+              {totalSkillCount > 0 ? `${totalSkillCount} 技能` : null}
+              {totalSkillCount > 0 && routineCount > 0 ? " · " : null}
+              {routineCount > 0 ? `${routineCount} Routine` : null}
             </span>
           )}
         </div>
+
         <div className="global-agent-workspace__heading-actions">
-          <span id={`agent-automation-actions-${agentId}`} />
-          {workspacePath && (
-            <Tooltip title={`打开工作目录：${workspacePath}`}>
+          <Tooltip title="工作区文件（查看/编辑/上传）">
+            <Button
+              type={inspectorTab === "files" ? "primary" : "text"}
+              ghost={inspectorTab === "files"}
+              size="small"
+              icon={<FolderOutlined />}
+              onClick={() => toggleInspector("files")}
+            >
+              文件
+            </Button>
+          </Tooltip>
+          <Tooltip title="自动化 Routines（定时 / Cron / 事件 / Webhook）">
+            <Button
+              type={inspectorTab === "routines" ? "primary" : "text"}
+              ghost={inspectorTab === "routines"}
+              size="small"
+              icon={<ScheduleOutlined />}
+              onClick={() => toggleInspector("routines")}
+            >
+              自动化
+            </Button>
+          </Tooltip>
+          <Tooltip title="技能与教学（Teach / Save as Skill）">
+            <Button
+              type={inspectorTab === "skills" ? "primary" : "text"}
+              ghost={inspectorTab === "skills"}
+              size="small"
+              icon={<BookOutlined />}
+              onClick={() => toggleInspector("skills")}
+            >
+              技能
+            </Button>
+          </Tooltip>
+          <Tooltip title="长期记忆管理">
+            <Button
+              type={inspectorTab === "memory" ? "primary" : "text"}
+              ghost={inspectorTab === "memory"}
+              size="small"
+              icon={<DatabaseOutlined />}
+              onClick={() => toggleInspector("memory")}
+            />
+          </Tooltip>
+          <Tooltip title="审批队列与安全边界">
+            <Badge count={pendingApprovalsAll.length} size="small" offset={[-2, 2]}>
               <Button
-                type="text"
+                type={inspectorTab === "approvals" ? "primary" : "text"}
+                ghost={inspectorTab === "approvals"}
                 size="small"
-                icon={<FolderOpenOutlined />}
-                aria-label="打开智能体工作目录"
-                onClick={() => {
-                  void openInFinder(workspacePath).catch((e) => message.error(formatCollabError(e)));
-                }}
+                icon={<SafetyOutlined />}
+                onClick={() => toggleInspector("approvals")}
               />
-            </Tooltip>
-          )}
+            </Badge>
+          </Tooltip>
+          <Tooltip title="团队智能体与跨 Bot 交接">
+            <Button
+              type={inspectorTab === "team" ? "primary" : "text"}
+              ghost={inspectorTab === "team"}
+              size="small"
+              icon={<TeamOutlined />}
+              onClick={() => toggleInspector("team")}
+            />
+          </Tooltip>
+          <Tooltip title="打开 Wise 内置浏览器">
+            <Button
+              type="text"
+              size="small"
+              icon={<GlobalOutlined />}
+              aria-label="打开内置浏览器"
+              onClick={() => {
+                void openBotBrowser("about:blank").catch((e) => message.error(formatCollabError(e)));
+              }}
+            />
+          </Tooltip>
+          <Tooltip title="分享 / 导出智能体蓝图（脱敏）">
+            <Button
+              type="text"
+              size="small"
+              icon={<ShareAltOutlined />}
+              aria-label="导出蓝图"
+              onClick={() => setExportOpen(true)}
+            />
+          </Tooltip>
           <Tooltip title="配置智能体">
-            <Button type="text" size="small" icon={<SettingOutlined />} onClick={() => setEditing(true)} aria-label="配置智能体" />
+            <Button
+              type="text"
+              size="small"
+              icon={<SettingOutlined />}
+              onClick={() => setEditing(true)}
+              aria-label="配置智能体"
+            />
           </Tooltip>
           <Tooltip title="关闭">
-            <Button type="text" size="small" aria-label="关闭智能体" icon={<CloseOutlined />} onClick={closeRepositoryGroup} />
+            <Button
+              type="text"
+              size="small"
+              aria-label="关闭智能体"
+              icon={<CloseOutlined />}
+              onClick={closeRepositoryGroup}
+            />
           </Tooltip>
         </div>
       </div>
 
-      <AgentAutomationHeader agentId={agentId} actionsTargetId={`agent-automation-actions-${agentId}`} />
-
-      {error && (
-        <Alert
-          type="error"
-          message={error}
-          className="global-agent-workspace__banner"
-          action={<Button size="small" onClick={() => void reload()}>重试</Button>}
-        />
-      )}
-      {agent && agent.status !== "enabled" && (
-        <Alert
-          type="info"
-          showIcon
-          className="global-agent-workspace__banner"
-          message="启用智能体后，即可直接交给它执行任务。"
-          action={
-            agent.status !== "archived" ? (
-              <Button size="small" type="primary" loading={enabling} onClick={() => void handleEnableAgent()}>
-                立即启用
-              </Button>
-            ) : undefined
-          }
-        />
-      )}
-
-      {runs.length === 0 && !error ? (
-        <div className="global-agent-workspace__empty">
-          <div className="global-agent-workspace__empty-icon" aria-hidden>✦</div>
-          <h2>你好，我是{agent?.name ?? "智能体"}</h2>
-          <p>{agent?.description || "告诉我你想完成的任务，我会结合已配置的技能、知识与记忆帮你处理。"}</p>
-          <div className="global-agent-workspace__suggestions">
-            {starterPrompts.map((prompt) => (
-              <Button
-                key={prompt}
-                disabled={agent?.status !== "enabled" || busy}
-                onClick={() => void send(prompt).catch(() => {})}
-              >
-                {prompt}
-              </Button>
-            ))}
-          </div>
-          <p className="global-agent-workspace__empty-hint">
-            支持多轮上下文衔接{memoryEnabled ? "与跨会话长期记忆" : ""}，也可直接让我创建技能或更新工作规则
-          </p>
-        </div>
-      ) : (
-        <ClaudeSessionMessagesColumn session={session} listVariant="chat" />
-      )}
-
-      <div className="app-claude-chat-bottom">
-        {visibleFailure && (
-          <div className="global-agent-workspace__failure-bar" role="status">
-            <span className="global-agent-workspace__failure-text">
-              上次执行未完成：{visibleFailure.reason}
-            </span>
-            <Space size={6}>
-              <Button
-                size="small"
-                type="primary"
-                icon={<ReloadOutlined />}
-                disabled={busy || agent?.status !== "enabled"}
-                onClick={() => void send(visibleFailure.body).catch(() => {})}
-              >
-                重试
-              </Button>
-              <Button
-                size="small"
-                onClick={() => openCollabRequirementDetail(visibleFailure.requirementId)}
-              >
-                详情
-              </Button>
-              <Button
-                size="small"
-                type="text"
-                icon={<CloseOutlined />}
-                aria-label="关闭错误提示"
-                onClick={() => setDismissedFailureId(visibleFailure.requirementId)}
-              />
-            </Space>
-          </div>
+      <div className="global-agent-workspace__body">
+        {threadsOpen && (
+          <BotThreadsSidebar
+            threads={threads}
+            activeSelection={activeSelection}
+            legacyRunCount={legacyRunCount}
+            activeThreadIds={activeThreadIds}
+            onSelect={(sel) => {
+              setActiveSelection(sel);
+              setDismissedFailureId(null);
+            }}
+            onCreateNew={handleNewConversation}
+            onChanged={() => void reload()}
+            onTeachThread={() =>
+              setTeachModalState({ open: true, editingSkill: null, useThreadMessages: true })
+            }
+          />
         )}
-        <ClaudeChatQuickActionsChrome
-          extraTrailingSlot={
-            allSummaries.length > 0 ? (
-              <button
-                type="button"
-                className="app-session-quick-pill"
-                onClick={() => setHistoryOpen(true)}
-                title="查看该智能体的历史对话与自动化执行记录"
+
+        <div className="global-agent-workspace__main">
+          {error && (
+            <Alert
+              type="error"
+              message={error}
+              className="global-agent-workspace__banner"
+              action={
+                <Button size="small" onClick={() => void reload()}>
+                  重试
+                </Button>
+              }
+            />
+          )}
+          {agent && agent.status !== "enabled" && (
+            <Alert
+              type="info"
+              showIcon
+              className="global-agent-workspace__banner"
+              message="启用智能体后，即可直接交给它执行任务或开启自动化 Routine。"
+              action={
+                agent.status !== "archived" ? (
+                  <Button
+                    size="small"
+                    type="primary"
+                    loading={enabling}
+                    onClick={() => void handleEnableAgent()}
+                  >
+                    立即启用
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
+
+          {pendingApprovalsForThread.length > 0 && (
+            <div className="global-agent-workspace__inline-approvals">
+              {pendingApprovalsForThread.map((item) => (
+                <BotApprovalCard key={item.id} approval={item} onDecided={() => void reload()} />
+              ))}
+            </div>
+          )}
+
+          {visibleRuns.length === 0 && !error ? (
+            <div className="global-agent-workspace__empty">
+              <div
+                className="global-agent-workspace__empty-icon"
+                style={{ color: agent?.avatarColor ?? "var(--ant-color-primary)" }}
+                aria-hidden
               >
-                <HistoryOutlined />
-                <span>历史记录 ({allSummaries.length})</span>
-              </button>
-            ) : null
-          }
-          sessionId={session.id}
-          composerSessionBusyWithoutEnqueue={busy || timeline.isActive || agent?.status !== "enabled"}
-          onCreateNewSession={handleNewConversation}
-        />
-        <ComposerRegion
-          key={session.id}
-          session={session}
-          draftBucketKey={session.id}
-          onExecute={noop}
-          onSessionModelChange={noop}
-          onCancel={() => {
-            void handleCancel();
-          }}
-          todos={[]}
-          questionRequest={null}
-          permissionRequest={null}
-          followupItems={[]}
-          revertItems={[]}
-          respondQuestionAt={noop}
-          dismissQuestionAt={noop}
-          onRespondToPermission={noop}
-          onSendFollowup={noop}
-          onRestoreRevert={noop}
-          conversationTarget={{
-            onSend: send,
-            disabled: agent?.status !== "enabled" || busy || timeline.isActive,
-            insertRequest: null,
-            placeholder: timeline.isActive
-              ? "智能体正在执行，可点击右侧停止按钮中止…"
-              : "输入消息，支持连续多轮对话，Enter 发送，Shift+Enter 换行",
-            footer: runtimeConfig && (
-              <>
-                <ComposerRuntimeSettingsTrigger
-                  codexAvailable={codexAvailable}
-                  cursorAvailable={cursorAvailable}
-                  geminiAvailable={geminiAvailable}
-                  opencodeAvailable={opencodeAvailable}
-                  qoderAvailable={qoderAvailable}
-                  deepseekAvailable={deepseekAvailable}
-                  engine={session.executionEngine!}
-                  onEngineChange={(engine) => {
-                    setModelOverride(resolveEngineSwitchComposerModel(engine, session.model, session.executionEngine!));
-                    setEngineOverride(engine);
-                  }}
-                  disabled={busy || session.status === "running"}
-                />
-                <ComposerModelPicker
-                  session={session}
-                  sessionExecutionEngine={session.executionEngine!}
-                  model={session.model}
-                  onModelChange={(model) => setModelOverride(model === "default" ? "" : model)}
-                  disabled={busy || session.status === "running"}
-                />
-              </>
-            ),
-          }}
-        />
-        <ExecutionEngineStatusBar
-          engine={session.executionEngine!}
-          turnTiming={turnTiming}
-          session={executionSession}
-          showUnavailableContext
-        />
+                ✦
+              </div>
+              <h2>你好，我是{agent?.name ?? "智能体"}</h2>
+              <p>
+                {agent?.description ||
+                  "告诉我你想完成的任务，我会结合工作区文件、专属技能、长期记忆与安全策略帮你持续推进。"}
+              </p>
+              <div className="global-agent-workspace__suggestions">
+                {starterPrompts.map((prompt) => (
+                  <Button
+                    key={prompt}
+                    disabled={agent?.status !== "enabled" || busy}
+                    onClick={() => void send(prompt).catch(() => {})}
+                  >
+                    {prompt}
+                  </Button>
+                ))}
+                <Button
+                  type="dashed"
+                  icon={<FormOutlined />}
+                  disabled={agent?.status !== "enabled" || busy}
+                  onClick={() => setTaskBriefOpen(true)}
+                >
+                  五要素结构化派单
+                </Button>
+              </div>
+              <p className="global-agent-workspace__empty-hint">
+                支持独立多会话线程 · 完成后可一键沉淀为技能并设为 Cron / Webhook 自动化 Routine
+              </p>
+            </div>
+          ) : (
+            <ClaudeSessionMessagesColumn session={session} listVariant="chat" />
+          )}
+
+          <div className="app-claude-chat-bottom">
+            {visibleFailure && (
+              <div className="global-agent-workspace__failure-bar" role="status">
+                <span className="global-agent-workspace__failure-text">
+                  上次执行未完成：{visibleFailure.reason}
+                </span>
+                <Space size={6}>
+                  <Button
+                    size="small"
+                    type="primary"
+                    icon={<ReloadOutlined />}
+                    disabled={busy || agent?.status !== "enabled"}
+                    onClick={() => void send(visibleFailure.body).catch(() => {})}
+                  >
+                    重试
+                  </Button>
+                  <Button
+                    size="small"
+                    onClick={() => openCollabRequirementDetail(visibleFailure.requirementId)}
+                  >
+                    详情
+                  </Button>
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<CloseOutlined />}
+                    aria-label="关闭错误提示"
+                    onClick={() => setDismissedFailureId(visibleFailure.requirementId)}
+                  />
+                </Space>
+              </div>
+            )}
+
+            <ClaudeChatQuickActionsChrome
+              extraTrailingSlot={
+                <>
+                  <button
+                    type="button"
+                    className="app-session-quick-pill"
+                    onClick={() => setTaskBriefOpen(true)}
+                    disabled={agent?.status !== "enabled" || busy}
+                    title="按「目标 / 来源 / 约束 / 交付 / 确认点」五要素派单"
+                  >
+                    <FormOutlined />
+                    <span>五要素派单</span>
+                  </button>
+                  {timeline.messages.length > 0 && (
+                    <button
+                      type="button"
+                      className="app-session-quick-pill"
+                      onClick={() =>
+                        setTeachModalState({ open: true, editingSkill: null, useThreadMessages: true })
+                      }
+                      title="把当前线程的工作流提炼并保存为可复用技能（SKILL.md）"
+                    >
+                      <BookOutlined />
+                      <span>沉淀为技能</span>
+                    </button>
+                  )}
+                </>
+              }
+              sessionId={session.id}
+              composerSessionBusyWithoutEnqueue={busy || timeline.isActive || agent?.status !== "enabled"}
+              onCreateNewSession={handleNewConversation}
+            />
+
+            <ComposerRegion
+              key={session.id}
+              session={session}
+              draftBucketKey={session.id}
+              onExecute={noop}
+              onSessionModelChange={noop}
+              onCancel={() => {
+                void handleCancel();
+              }}
+              todos={[]}
+              questionRequest={null}
+              permissionRequest={null}
+              followupItems={[]}
+              revertItems={[]}
+              respondQuestionAt={noop}
+              dismissQuestionAt={noop}
+              onRespondToPermission={noop}
+              onSendFollowup={noop}
+              onRestoreRevert={noop}
+              conversationTarget={{
+                onSend: send,
+                disabled: agent?.status !== "enabled" || busy || timeline.isActive,
+                insertRequest,
+                placeholder: timeline.isActive
+                  ? "智能体正在执行，可点击右侧停止按钮中止…"
+                  : "输入任务或 @其他智能体 协同，支持语音输入，Enter 发送，Shift+Enter 换行",
+                footer: runtimeConfig && (
+                  <>
+                    <ComposerRuntimeSettingsTrigger
+                      codexAvailable={codexAvailable}
+                      cursorAvailable={cursorAvailable}
+                      geminiAvailable={geminiAvailable}
+                      opencodeAvailable={opencodeAvailable}
+                      qoderAvailable={qoderAvailable}
+                      deepseekAvailable={deepseekAvailable}
+                      engine={session.executionEngine!}
+                      onEngineChange={(engine) => {
+                        setModelOverride(resolveEngineSwitchComposerModel(engine, session.model, session.executionEngine!));
+                        setEngineOverride(engine);
+                      }}
+                      disabled={busy || session.status === "running"}
+                    />
+                    <ComposerModelPicker
+                      session={session}
+                      sessionExecutionEngine={session.executionEngine!}
+                      model={session.model}
+                      onModelChange={(model) => setModelOverride(model === "default" ? "" : model)}
+                      disabled={busy || session.status === "running"}
+                    />
+                  </>
+                ),
+              }}
+            />
+            <ExecutionEngineStatusBar
+              engine={session.executionEngine!}
+              turnTiming={turnTiming}
+              session={executionSession}
+              showUnavailableContext
+            />
+          </div>
+        </div>
+
+        {inspectorTab && (
+          <BotInspectorPanel
+            activeTab={inspectorTab}
+            onTabChange={setInspectorTab}
+            onClose={() => setInspectorTab(null)}
+            agent={agent}
+            agentId={agentId}
+            workspacePath={workspacePath}
+            refreshKey={inspectorRefreshKey}
+            approvals={approvals}
+            canTeachFromThread={timeline.messages.length > 0}
+            routinePresetDraft={routinePresetDraft}
+            onRoutinePresetConsumed={() => setRoutinePresetDraft(null)}
+            onOpenThread={(tid) => {
+              setActiveSelection(tid);
+              setDismissedFailureId(null);
+            }}
+            onCiteWorkspacePath={(rel) => {
+              queueInsertText(`请参考工作区文件 \`${rel}\`：`);
+              message.info(`已插入文件引用：${rel}`);
+            }}
+            onTeachFromThread={() =>
+              setTeachModalState({ open: true, editingSkill: null, useThreadMessages: true })
+            }
+            onCreateBlankSkill={() =>
+              setTeachModalState({ open: true, editingSkill: null, useThreadMessages: false })
+            }
+            onEditSkill={(skill) =>
+              setTeachModalState({ open: true, editingSkill: skill, useThreadMessages: false })
+            }
+            onConvertSkillToRoutine={handleConvertSkillToRoutine}
+            onDelegateToPeer={handleDelegateToPeer}
+            onChanged={() => void reload()}
+          />
+        )}
       </div>
 
-      <Drawer
-        title={`${agent?.name ?? "智能体"} · 历史记录（${allSummaries.length}）`}
-        open={historyOpen}
-        onClose={() => setHistoryOpen(false)}
-        width={440}
-      >
-        {allSummaries.length === 0 ? (
-          <Empty description="暂无历史执行记录" />
-        ) : (
-          <div className="global-agent-workspace__history-list">
-            {[...allSummaries].reverse().map((summary) => {
-              const snap = snapshotById.get(summary.id);
-              const autoMeta = snap ? extractAutomationMeta(snap) : null;
-              const statusTag = formatRunStatusTag(summary);
-              const isHidden = hiddenRunIds.has(summary.id);
-              return (
-                <article key={summary.id} className="global-agent-workspace__history-item">
-                  <div className="global-agent-workspace__history-head">
-                    <Space size={6} wrap>
-                      {autoMeta ? (
-                        <Tag icon={autoMeta.triggerKind === "event" ? <ThunderboltOutlined /> : <ClockCircleOutlined />} color="blue">
-                          {autoMeta.triggerKind === "event" ? "事件" : "定时"}
-                        </Tag>
-                      ) : (
-                        <Tag icon={<MessageOutlined />}>对话</Tag>
-                      )}
-                      <Tag color={statusTag.color}>{statusTag.label}</Tag>
-                    </Space>
-                    <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                      {new Date(summary.createdAt).toLocaleString("zh-CN", {
-                        month: "2-digit",
-                        day: "2-digit",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </Typography.Text>
-                  </div>
-                  <div className="global-agent-workspace__history-body">{summary.body}</div>
-                  <div className="global-agent-workspace__history-actions">
-                    {isHidden && (
-                      <Button size="small" type="link" onClick={() => handleRestoreRun(summary.id)}>
-                        恢复到当前对话
-                      </Button>
-                    )}
-                    <Button
-                      size="small"
-                      type="link"
-                      disabled={busy || timeline.isActive || agent?.status !== "enabled"}
-                      onClick={() => {
-                        setHistoryOpen(false);
-                        void send(summary.body).catch(() => {});
-                      }}
-                    >
-                      再次发送
-                    </Button>
-                    <Button
-                      size="small"
-                      type="link"
-                      onClick={() => {
-                        setHistoryOpen(false);
-                        openCollabRequirementDetail(summary.id);
-                      }}
-                    >
-                      查看详情
-                    </Button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </Drawer>
+      <BotTaskBriefModal
+        open={taskBriefOpen}
+        busy={busy}
+        onClose={() => setTaskBriefOpen(false)}
+        onSend={send}
+      />
+
+      <BotTeachSkillModal
+        open={teachModalState.open}
+        agentId={agentId}
+        agentName={agent?.name}
+        threadTitle={activeThread?.title}
+        messages={teachModalState.useThreadMessages ? timeline.messages : []}
+        editingSkill={teachModalState.editingSkill}
+        onClose={() => setTeachModalState((s) => ({ ...s, open: false }))}
+        onSaved={() => void reload()}
+        onCreateRoutineFromSkill={handleConvertSkillToRoutine}
+      />
+
+      <BotBlueprintExportModal
+        open={exportOpen}
+        agentId={agentId}
+        agentName={agent?.name}
+        onClose={() => setExportOpen(false)}
+      />
 
       {editing && (
         <Suspense fallback={null}>
@@ -641,7 +924,11 @@ export function GlobalAgentWorkspace({ parked = false }: { parked?: boolean }) {
   if (!state.globalAgentId) return null;
   return (
     <div className={`global-agent-workspace-layer${parked ? " app-workspace-layer--parked" : ""}`}>
-      <AgentWorkspace key={state.globalAgentId} agentId={state.globalAgentId} projectContext={state.agentProjectContext} />
+      <AgentWorkspace
+        key={state.globalAgentId}
+        agentId={state.globalAgentId}
+        projectContext={state.agentProjectContext}
+      />
     </div>
   );
 }

@@ -293,6 +293,7 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
     // 迁移式缓存：每轮新建 nextCache，命中条目迁移，未命中 createElement 写入；
     // 循环后替换 ref，旧 Map 中未迁移条目（已移出窗口的行）随旧 Map GC。
     const nextElementCache = new Map<string, CachedRowElement>();
+    let rebuiltStickyRow = false;
     const renderedRows = visibleRows.map((row, offset) => {
       const index = visibleStartIndex + offset;
       if (row.kind === "message" && !hasRenderableChatMessageBody(row.msg)) {
@@ -303,8 +304,12 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
         nextElementCache.set(row.key, cached);
         return cached.element;
       }
+      const rowClassName = chatMessageListRowClassName(row, index, { pinUserMessages });
+      if (rowClassName.includes("app-claude-messages-virtual-row--user-sticky")) {
+        rebuiltStickyRow = true;
+      }
       const element = (
-        <div key={row.key} className={chatMessageListRowClassName(row, index, { pinUserMessages })}>
+        <div key={row.key} className={rowClassName}>
           {renderRow ? (
             renderRow(row, index)
           ) : (
@@ -329,6 +334,7 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
 
     const stickyShiftRef = useRef<StickyUserMessageShift | null>(null);
     const scheduleStickySyncRef = useRef<() => void>(() => {});
+    const syncStickyNowRef = useRef<() => void>(() => {});
     // 流式 tick 只改末条正文、row.key 不变：签名稳定 → 不重查 DOM、不重挂 scroll 监听。
     const stickyRowsSignature = visibleRows.map((row) => row.key).join("|");
 
@@ -348,21 +354,27 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
       const scheduleSync = () => {
         if (frame === 0) frame = window.requestAnimationFrame(syncActiveUserMessage);
       };
+      syncStickyNowRef.current = syncActiveUserMessage;
       scheduleStickySyncRef.current = scheduleSync;
 
       sc.addEventListener("scroll", scheduleSync, { passive: true });
       syncActiveUserMessage();
       return () => {
+        syncStickyNowRef.current = () => {};
         scheduleStickySyncRef.current = () => {};
         sc.removeEventListener("scroll", scheduleSync);
         if (frame !== 0) window.cancelAnimationFrame(frame);
       };
     }, [pinUserMessages, stickyRowsSignature, scrollContainerRef, visibleStartIndex, scrollGeneration]);
 
-    // 正文增高仍逐帧同步吸顶位移，但经 rAF 合帧，不在 paint 前强制回流。
+    // 正文增高仍逐帧同步吸顶位移；若本次渲染重建了 sticky 行元素，React 会覆写 className，需同步补回 active 类。
     useLayoutEffect(() => {
-      scheduleStickySyncRef.current();
-    }, [rows]);
+      if (rebuiltStickyRow) {
+        syncStickyNowRef.current();
+      } else {
+        scheduleStickySyncRef.current();
+      }
+    }, [rows, rebuiltStickyRow]);
 
     return (
       <>

@@ -2268,7 +2268,7 @@ fn global_workspace_lock_serializes_same_agent_and_isolates_other_agents() {
     assert_ne!(runtime::global_workspace("other-agent").unwrap(),one.working_directory);
 }
 fn global_rule(id:&str,kind:&str) -> super::automations::Automation {
-    super::automations::Automation {id:String::new(),name:"自动报告".into(),agent_id:id.into(),prompt:"整理报告".into(),trigger_kind:kind.into(),interval_minutes:1,event_name:"report.ready".into(),enabled:true,next_run_at:0,revision:0,last_run:None}
+    super::automations::Automation {id:String::new(),name:"自动报告".into(),agent_id:id.into(),prompt:"整理报告".into(),trigger_kind:kind.into(),interval_minutes:1,event_name:"report.ready".into(),enabled:true,next_run_at:0,revision:0,last_run:None,..Default::default()}
 }
 #[test]
 fn global_automation_schedule_is_durable_coalesced_and_obeys_pause() {
@@ -2724,4 +2724,396 @@ fn global_agent_workspace_markdown_syncs_for_editor_and_rollback() {
     // Rolling back to v1 restores V1_RULES on disk.
     agents::rollback_agent(&c, &id, v1_rev, renamed.row_version).unwrap();
     assert_eq!(std::fs::read_to_string(dir.join("AGENTS.md")).unwrap(), "V1_RULES");
+}
+
+#[test]
+fn bot_threads_isolate_multi_turn_context_and_auto_title() {
+    let (c, repos, matrix, id) = global_env();
+    let t1 = super::bot_workbench::create_thread(&c, &id, "新对话", "chat", None).unwrap();
+    let t2 = super::bot_workbench::create_thread(&c, &id, "竞品跟踪", "chat", None).unwrap();
+
+    // Turn 1 in thread 1
+    let d1 = requirements::dispatch_to_agent(
+        &c,
+        &DispatchIntentInput {
+            request_id: "thr-1-turn-1".into(),
+            agent_id: id.clone(),
+            mode: "execute".into(),
+            body: "请帮我调研 A 公司定价".into(),
+            thread_id: Some(t1.id.clone()),
+            ..Default::default()
+        },
+        &repos,
+        &matrix,
+    )
+    .unwrap();
+    let claim1 = scheduler::claim_next(&c, &ClaimInput::default(), &repos, &matrix)
+        .unwrap()
+        .claimed
+        .unwrap();
+    scheduler::finish_attempt(
+        &c,
+        &FinishInput {
+            attempt_id: claim1.attempt.id.clone(),
+            fencing_token: claim1.attempt.fencing_token,
+            outcome: "completed".into(),
+            reply: Some("A 公司定价为 $20/月".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // Thread 1 auto-titled from first prompt
+    let refreshed_t1 = super::bot_workbench::get_thread(&c, &t1.id).unwrap();
+    assert!(refreshed_t1.title.contains("A 公司定价"));
+    assert_eq!(refreshed_t1.requirement_ids, vec![d1.requirement_id.unwrap()]);
+
+    // Turn 1 in thread 2 must NOT see thread 1's conversation
+    requirements::dispatch_to_agent(
+        &c,
+        &DispatchIntentInput {
+            request_id: "thr-2-turn-1".into(),
+            agent_id: id.clone(),
+            mode: "execute".into(),
+            body: "分析 B 公司产品".into(),
+            thread_id: Some(t2.id.clone()),
+            ..Default::default()
+        },
+        &repos,
+        &matrix,
+    )
+    .unwrap();
+    let claim2 = scheduler::claim_next(&c, &ClaimInput::default(), &repos, &matrix)
+        .unwrap()
+        .claimed
+        .unwrap();
+    assert!(!claim2.prompt.contains("A 公司定价为 $20/月"));
+    scheduler::finish_attempt(
+        &c,
+        &FinishInput {
+            attempt_id: claim2.attempt.id.clone(),
+            fencing_token: claim2.attempt.fencing_token,
+            outcome: "completed".into(),
+            reply: Some("B 公司主打免费增值".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // Turn 2 in thread 1 MUST see thread 1's prior turn, and NOT thread 2's
+    requirements::dispatch_to_agent(
+        &c,
+        &DispatchIntentInput {
+            request_id: "thr-1-turn-2".into(),
+            agent_id: id.clone(),
+            mode: "execute".into(),
+            body: "再对比它的企业版".into(),
+            thread_id: Some(t1.id.clone()),
+            ..Default::default()
+        },
+        &repos,
+        &matrix,
+    )
+    .unwrap();
+    let claim3 = scheduler::claim_next(&c, &ClaimInput::default(), &repos, &matrix)
+        .unwrap()
+        .claimed
+        .unwrap();
+    assert!(claim3.prompt.contains("A 公司定价为 $20/月"));
+    assert!(!claim3.prompt.contains("B 公司主打免费增值"));
+
+    // Pin & archive work cleanly
+    let pinned = super::bot_workbench::update_thread(
+        &c,
+        &super::bot_workbench::UpdateThreadInput {
+            thread_id: t2.id.clone(),
+            pinned: Some(true),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(pinned.pinned);
+    let listed = super::bot_workbench::list_threads(&c, &id, false).unwrap();
+    assert_eq!(listed[0].id, t2.id);
+}
+
+#[test]
+fn bot_routines_support_cron_webhook_isolated_threads_and_token_rotation() {
+    let (c, repos, _matrix, id) = global_env();
+
+    // Cron routine
+    let cron_rule = super::automations::save(
+        &c,
+        &super::automations::Automation {
+            name: "每日早报".into(),
+            agent_id: id.clone(),
+            prompt: "输出今日简报".into(),
+            trigger_kind: "cron".into(),
+            schedule_expr: "0 9 * * *".into(),
+            isolate_thread: true,
+            enabled: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(cron_rule.next_run_at > super::util::now_ms());
+    c.execute("UPDATE agent_automations SET next_run_at=1 WHERE id=?1", params![cron_rule.id]).unwrap();
+    assert_eq!(super::automations::tick(&c, &repos).unwrap(), 1);
+    let cron_runs = super::automations::list_runs(&c, &cron_rule.id, 10).unwrap();
+    assert_eq!(cron_runs.len(), 1);
+    let routine_thread_id = cron_runs[0].thread_id.clone().expect("isolated routine thread created");
+    let routine_thread = super::bot_workbench::get_thread(&c, &routine_thread_id).unwrap();
+    assert_eq!(routine_thread.kind, "routine");
+    assert_eq!(routine_thread.automation_id.as_deref(), Some(cron_rule.id.as_str()));
+
+    // Webhook routine
+    let wh_rule = super::automations::save(
+        &c,
+        &super::automations::Automation {
+            name: "GitHub Issue 告警".into(),
+            agent_id: id.clone(),
+            prompt: "分析告警载荷并总结".into(),
+            trigger_kind: "webhook".into(),
+            isolate_thread: true,
+            enabled: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let token = wh_rule.webhook_token.clone().expect("webhook token generated");
+    assert!(token.starts_with("whk_"));
+
+    let out1 = super::automations::trigger_webhook(
+        &c,
+        &token,
+        Some("gh-evt-42"),
+        &json!({ "issue": 42, "severity": "high" }),
+        &repos,
+    )
+    .unwrap();
+    assert!(!out1.replayed);
+    assert!(out1.requirement_id.is_some());
+    assert!(out1.thread_id.is_some());
+
+    // Idempotent replay with same event_id
+    let out2 = super::automations::trigger_webhook(
+        &c,
+        &token,
+        Some("gh-evt-42"),
+        &json!({ "issue": 42, "severity": "high" }),
+        &repos,
+    )
+    .unwrap();
+    assert!(out2.replayed);
+    assert_eq!(out1.requirement_id, out2.requirement_id);
+
+    // Token rotation invalidates old token
+    let rotated = super::automations::rotate_webhook_token(&c, &wh_rule.id).unwrap();
+    let new_token = rotated.webhook_token.unwrap();
+    assert_ne!(new_token, token);
+    assert!(super::automations::trigger_webhook(&c, &token, None, &json!({}), &repos).is_err());
+    assert!(super::automations::trigger_webhook(&c, &new_token, None, &json!({}), &repos).is_ok());
+}
+
+#[test]
+fn bot_workspace_files_and_local_skills_enforce_containment() {
+    let (_c, _repos, _matrix, id) = global_env();
+
+    // Write & read normal file
+    let written = super::bot_workbench::write_workspace_file(&id, "notes/brief.md", "# 日报\n一切正常").unwrap();
+    assert_eq!(written.relative_path, "notes/brief.md");
+    assert_eq!(written.content, "# 日报\n一切正常");
+
+    let entries = super::bot_workbench::list_workspace_files(&id, "notes").unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "brief.md");
+
+    // Path traversal & protected agent.json must be rejected
+    assert!(super::bot_workbench::read_workspace_file(&id, "../escape.txt").is_err());
+    assert!(super::bot_workbench::write_workspace_file(&id, "../../pwn.txt", "x").is_err());
+    assert!(super::bot_workbench::delete_workspace_file(&id, "agent.json").is_err());
+
+    // Save, list, and delete Bot-local skill
+    let skill = super::bot_workbench::save_bot_local_skill(&super::bot_workbench::SaveBotLocalSkillInput {
+        agent_id: id.clone(),
+        slug: "daily-briefing".into(),
+        name: "每日简报流程".into(),
+        description: "每日 9 点汇总进展并发送摘要".into(),
+        content: "# 步骤\n1. 读取今日更新\n2. 输出中文要点".into(),
+    })
+    .unwrap();
+    assert_eq!(skill.slug, "daily-briefing");
+    assert_eq!(skill.name, "每日简报流程");
+    assert!(skill.content.contains("description:"));
+    assert_eq!(super::bot_workbench::list_bot_local_skills(&id).unwrap().len(), 1);
+
+    super::bot_workbench::delete_bot_local_skill(&id, "daily-briefing").unwrap();
+    assert!(super::bot_workbench::list_bot_local_skills(&id).unwrap().is_empty());
+}
+
+#[test]
+fn bot_approvals_pause_high_risk_actions_and_auto_continue_in_thread() {
+    let (c, repos, matrix, id) = global_env();
+    let thread = super::bot_workbench::create_thread(&c, &id, "客户邮件跟进", "chat", None).unwrap();
+
+    // Configure strict approval policy with custom guardrail
+    let profile = agents::get_agent(&c, &id).unwrap();
+    let mut cfg = profile.draft.clone();
+    cfg.approval_policy.mode = "strict".into();
+    cfg.approval_policy.custom_guardrails = "绝不自动发送对外邮件".into();
+    agents::update_agent(
+        &c,
+        agents::UpdateAgentInput {
+            agent_id: id.clone(),
+            expected_row_version: profile.row_version,
+            draft: Some(cfg),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    requirements::dispatch_to_agent(
+        &c,
+        &DispatchIntentInput {
+            request_id: "appr-test-1".into(),
+            agent_id: id.clone(),
+            mode: "execute".into(),
+            body: "准备给客户发送报价单".into(),
+            thread_id: Some(thread.id.clone()),
+            ..Default::default()
+        },
+        &repos,
+        &matrix,
+    )
+    .unwrap();
+    let claim = scheduler::claim_next(&c, &ClaimInput::default(), &repos, &matrix)
+        .unwrap()
+        .claimed
+        .unwrap();
+    // Guardrail policy is injected into system prompt
+    assert!(claim.spawn.append_system_prompt.contains("绝不自动发送对外邮件"));
+    assert!(claim.spawn.append_system_prompt.contains("approval-request"));
+
+    // Running Bot calls approval-request via bridge
+    let Step::Done(created_val) = agent_command(
+        &c,
+        &repos,
+        &claim.attempt,
+        "approval-request",
+        &json!({
+            "category": "external_message",
+            "riskLevel": "high",
+            "title": "向客户发送报价邮件",
+            "actionSummary": "收件人 alice@example.com，金额 ¥50,000",
+            "payload": { "to": "alice@example.com" }
+        }),
+    )
+    .unwrap() else {
+        panic!("expected Done");
+    };
+    let approval_id = created_val["id"].as_str().unwrap().to_string();
+    assert_eq!(created_val["status"], "pending");
+    assert_eq!(created_val["threadId"], thread.id);
+
+    // User approves with auto_continue=true → dispatches follow-up in the exact same thread!
+    let decided = super::bot_workbench::decide_approval(
+        &c,
+        &super::bot_workbench::DecideApprovalInput {
+            approval_id: approval_id.clone(),
+            decision: "approved".into(),
+            note: "确认无误，可以发出".into(),
+            auto_continue: true,
+        },
+        &repos,
+    )
+    .unwrap();
+    assert_eq!(decided.approval.status, "approved");
+    let follow_req_id = decided.continued_requirement_id.expect("auto-continued requirement");
+    let refreshed_thread = super::bot_workbench::get_thread(&c, &thread.id).unwrap();
+    assert!(refreshed_thread.requirement_ids.contains(&follow_req_id));
+    assert_eq!(refreshed_thread.pending_approvals, 0);
+}
+
+#[test]
+fn bot_blueprint_export_strips_secrets_and_import_restores_skills_and_paused_routines() {
+    let (c, _repos, _matrix, id) = global_env();
+
+    // Add MCP with secret ref, local skill, and webhook routine
+    let profile = agents::get_agent(&c, &id).unwrap();
+    let mut cfg = profile.draft.clone();
+    cfg.mcp_bindings.push(agents::McpBinding {
+        server_id: "slack".into(),
+        label: "Slack".into(),
+        tools: vec!["post_message".into()],
+        credential_ref: Some("secret-token-xyz".into()),
+        required: false,
+        source_path: Some("/Users/private/.mcp.json".into()),
+    });
+    agents::update_agent(
+        &c,
+        agents::UpdateAgentInput {
+            agent_id: id.clone(),
+            expected_row_version: profile.row_version,
+            draft: Some(cfg),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    super::bot_workbench::save_bot_local_skill(&super::bot_workbench::SaveBotLocalSkillInput {
+        agent_id: id.clone(),
+        slug: "triage-sop".into(),
+        name: "分拣 SOP".into(),
+        description: "按紧急度分拣".into(),
+        content: "# 分拣步骤\n先看 P0".into(),
+    })
+    .unwrap();
+    super::automations::save(
+        &c,
+        &super::automations::Automation {
+            name: "告警钩子".into(),
+            agent_id: id.clone(),
+            prompt: "处理告警".into(),
+            trigger_kind: "webhook".into(),
+            enabled: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let bp = super::bot_workbench::export_bot_blueprint(&c, &id, false).unwrap();
+    let bp_json = serde_json::to_string_pretty(&bp).unwrap();
+    assert!(!bp_json.contains("secret-token-xyz"));
+    assert!(!bp_json.contains("/Users/private/.mcp.json"));
+    assert!(!bp_json.contains("whk_"));
+    assert_eq!(bp.local_skills.len(), 1);
+    assert_eq!(bp.routines.len(), 1);
+
+    let imported = super::bot_workbench::import_bot_blueprint(
+        &c,
+        &super::bot_workbench::ImportBotBlueprintInput {
+            blueprint_json: bp_json,
+            name_override: Some("导入的分拣机器人".into()),
+            import_routines: true,
+            import_memories: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(imported.profile.name, "导入的分拣机器人");
+    assert_eq!(imported.imported_skills, 1);
+    assert_eq!(imported.imported_routines, 1);
+
+    let imported_skills = super::bot_workbench::list_bot_local_skills(&imported.profile.id).unwrap();
+    assert_eq!(imported_skills.len(), 1);
+    assert_eq!(imported_skills[0].slug, "triage-sop");
+
+    // Imported routines start paused for safety and get fresh webhook tokens
+    let imported_rules: Vec<_> = super::automations::list(&c)
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.agent_id == imported.profile.id)
+        .collect();
+    assert_eq!(imported_rules.len(), 1);
+    assert!(!imported_rules[0].enabled);
+    assert!(imported_rules[0].webhook_token.as_deref().unwrap().starts_with("whk_"));
 }

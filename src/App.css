@@ -4885,6 +4885,17 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   box-shadow: var(--ant-box-shadow-secondary);
 }
 
+/* 侧栏「更多」菜单项：透明覆盖层在 pointerdown 阶段接住点击，避免 Composer 失焦重渲吞掉首次 click。 */
+.app-sidebar-menu-pointer-item {
+  position: relative;
+}
+
+.app-sidebar-menu-pointer-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
 /* 侧栏「更多」：项目行与仓库行共用（略低于 Ant 默认 32px，但比极简模式更易读、易点） */
 .app-sidebar-more-menu-dropdown,
 .app-sidebar-more-menu-scroll-shell {
@@ -4952,6 +4963,11 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
 .app-sidebar-more-menu-dropdown .app-sidebar-more-menu-inner .ant-dropdown-menu-item > .ant-dropdown-menu-title-content {
   flex: 1 1 auto;
   min-height: 0;
+}
+
+.app-sidebar-more-menu-dropdown .app-sidebar-more-menu-inner .ant-dropdown-menu-item.app-sidebar-more-menu-item--harness-active {
+  color: var(--ant-color-success, #16a34a);
+  font-weight: 500;
 }
 
 .app-sidebar-more-menu-dropdown .app-sidebar-more-menu-inner .ant-dropdown-menu-item-icon {
