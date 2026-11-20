@@ -2194,8 +2194,8 @@ button.git-section-header__title:focus-visible {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 4px 6px 6px;
+  gap: 4px;
+  padding: 6px 10px;
   border-bottom: 1px solid var(--ant-color-border-secondary);
 }
 
@@ -2212,6 +2212,9 @@ button.git-section-header__title:focus-visible {
 .git-files-explorer-search .git-files-explorer-search-field.ant-input-affix-wrapper,
 .git-files-explorer-search .ant-input-affix-wrapper {
   font-size: 12px;
+  border-radius: 7px;
+  background: var(--wise-surface-elevated);
+  border-color: var(--ant-color-border-secondary);
 }
 
 .git-files-explorer-expand {

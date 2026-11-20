@@ -4,7 +4,7 @@
   --app-sidebar-list-row-min-height: 28px;
   --sidebar-text: var(--ant-color-text-secondary);
   --sidebar-surface: var(--wise-surface-rail);
-  --sidebar-header-height: 32px;
+  --sidebar-header-height: var(--wise-subbar-height, 32px);
   --sidebar-header-surface: var(--wise-surface-rail);
   --sidebar-content-surface: var(--wise-surface-rail);
   --app-workspace-rail-left-bg: var(--sidebar-surface);
@@ -14,7 +14,7 @@
   --sidebar-section-line: var(--ant-color-border-secondary);
   --sidebar-hover: var(--wise-row-hover-bg);
   --sidebar-selected: var(--wise-navigation-selected-bg);
-  --sidebar-elevated-card: var(--ant-color-bg-container);
+  --sidebar-elevated-card: var(--ant-color-bg-elevated);
   --sidebar-elevated-border: color-mix(in srgb, var(--ant-color-border) 72%, transparent);
 }
 
@@ -308,13 +308,14 @@
 .app-left-sidebar .git-file-name {
   font-size: 12.5px;
   color: var(--ant-color-text-secondary);
-  font-weight: 400;
+  font-weight: 500;
 }
 
 .app-left-sidebar .repo-tree-node-name,
 .app-left-sidebar .repo-tree-file-name {
   font-size: var(--app-sidebar-list-font-size);
   color: var(--sidebar-text);
+  font-weight: 500;
 }
 
 .app-left-sidebar .git-tree-node-stats,

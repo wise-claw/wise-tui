@@ -46,54 +46,55 @@ interface ThemePalette {
 }
 
 const LIGHT_PALETTE: ThemePalette = {
-  // 克制的工作台钴蓝：比默认高饱和系统蓝更沉稳耐看，仅用于焦点、链接与主操作
-  primary: "#2563eb",
-  info: "#2563eb",
-  success: "#15803d",
-  warning: "#b45309",
-  error: "#dc2626",
-  // 三层中性灰白阶梯：侧栏/铺底 #f6f6f8 → 画布纯白 #ffffff → 浮层纯白配微阴影，零蓝味
-  bgLayout: "#f6f6f8",
+  // 护眼克制钴蓝：略降饱和度，焦点清晰且长时间看不刺眼
+  primary: "#2b64c9",
+  info: "#2b64c9",
+  success: "#1f7a4c",
+  warning: "#b35c0e",
+  error: "#c93b3b",
+  // 清透中性白灰阶梯：侧栏淡灰 #f5f6f7 → 右侧主阅读区洁净白 #ffffff → 浮层白 #ffffff，干净利落不发黄发脏
+  bgLayout: "#f5f6f7",
   bgContainer: "#ffffff",
   bgElevated: "#ffffff",
-  siderBg: "#f6f6f8",
-  // 精密发丝描边：外框与内分隔逐级退让，轮廓利落不发虚
-  border: "#dcdce2",
-  borderSecondary: "#eaeaef",
-  split: "#eaeaef",
-  // Zinc 墨色层级：正文深炭黑不刺眼，次级文字清晰可读
-  text: "#18181b",
-  textSecondary: "#52525b",
-  textTertiary: "#71717a",
-  textQuaternary: "#a1a1aa",
-  // 中性微填充：hover 与按压反馈克制自然，不染脏底色
-  fillSecondary: "rgba(24, 24, 27, 0.08)",
-  fillTertiary: "rgba(24, 24, 27, 0.048)",
-  fillQuaternary: "rgba(24, 24, 27, 0.028)",
+  siderBg: "#f5f6f7",
+  // 干净发丝描边：边界规整清晰，无杂色干扰
+  border: "#dfe2e6",
+  borderSecondary: "#eceef1",
+  split: "#eceef1",
+  // 扎实清晰的墨色层级：正文深墨不发灰，次级与辅助文字同样利落易读
+  text: "#0f1115",
+  textSecondary: "#383d45",
+  textTertiary: "#5a616c",
+  textQuaternary: "#828994",
+  // 清透中性微填充：hover 与按压反馈克制干净
+  fillSecondary: "rgba(15, 17, 21, 0.075)",
+  fillTertiary: "rgba(15, 17, 21, 0.045)",
+  fillQuaternary: "rgba(15, 17, 21, 0.025)",
 };
 
 const DARK_PALETTE: ThemePalette = {
-  // 深色底上的通透钴蓝，保证 AA 对比度且不刺眼
-  primary: "#5b9bff",
-  info: "#5b9bff",
-  success: "#3fb950",
-  warning: "#d29922",
-  error: "#f85149",
-  // 精密深炭层级：铺底 #111114 → 侧栏 #151518 → 主画布 #1a1a1e → 浮层 #242429
-  bgLayout: "#111114",
-  bgContainer: "#1a1a1e",
-  bgElevated: "#242429",
-  siderBg: "#151518",
-  border: "#32323a",
-  borderSecondary: "#26262c",
-  split: "#26262c",
-  text: "rgba(244, 244, 245, 0.94)",
-  textSecondary: "rgba(228, 228, 231, 0.72)",
-  textTertiary: "rgba(161, 161, 170, 0.74)",
-  textQuaternary: "rgba(161, 161, 170, 0.48)",
-  fillSecondary: "rgba(255, 255, 255, 0.09)",
-  fillTertiary: "rgba(255, 255, 255, 0.055)",
-  fillQuaternary: "rgba(255, 255, 255, 0.03)",
+  // 深炭底上的柔和钴蓝，保证可读性且避免荧光刺眼
+  primary: "#6c9ef0",
+  info: "#6c9ef0",
+  success: "#4cad68",
+  warning: "#d49b3b",
+  error: "#e06c65",
+  // 洁净深炭层级：铺底 #121315 → 侧栏 #16171a → 主画布 #1b1c20 → 浮层 #23252a
+  bgLayout: "#121315",
+  bgContainer: "#1b1c20",
+  bgElevated: "#23252a",
+  siderBg: "#16171a",
+  border: "#32353d",
+  borderSecondary: "#262930",
+  split: "#262930",
+  // 清晰浅白文字：高辨识度且不刺眼
+  text: "rgba(244, 245, 247, 0.95)",
+  textSecondary: "rgba(222, 226, 232, 0.78)",
+  textTertiary: "rgba(176, 182, 192, 0.76)",
+  textQuaternary: "rgba(148, 155, 166, 0.52)",
+  fillSecondary: "rgba(255, 255, 255, 0.085)",
+  fillTertiary: "rgba(255, 255, 255, 0.052)",
+  fillQuaternary: "rgba(255, 255, 255, 0.028)",
 };
 
 export function appThemePalette(dark: boolean): ThemePalette {
@@ -127,10 +128,10 @@ function shadowTokens(dark: boolean) {
     } as const;
   }
   return {
-    // 浅色下用极轻 1px 接触阴影定形，再叠克制弥散阴影，呈现精致桌面端悬浮质感
-    boxShadow: "0 1px 2px rgba(24, 24, 27, 0.04), 0 6px 20px -8px rgba(24, 24, 27, 0.10)",
-    boxShadowSecondary: "0 2px 6px rgba(24, 24, 27, 0.05), 0 16px 40px -14px rgba(24, 24, 27, 0.14)",
-    boxShadowTertiary: "0 1px 2px rgba(24, 24, 27, 0.04)",
+    // 浅色下用极轻 1px 接触阴影定形，再叠克制弥散阴影，呈现清透悬浮层次
+    boxShadow: "0 1px 2px rgba(31, 35, 40, 0.04), 0 6px 20px -8px rgba(31, 35, 40, 0.09)",
+    boxShadowSecondary: "0 2px 6px rgba(31, 35, 40, 0.05), 0 16px 40px -14px rgba(31, 35, 40, 0.13)",
+    boxShadowTertiary: "0 1px 2px rgba(31, 35, 40, 0.035)",
   } as const;
 }
 

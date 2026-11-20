@@ -47,4 +47,16 @@ describe("appThemeTokens", () => {
     expect(lightConfig.components?.Button?.defaultShadow).toBe("none");
     expect(darkConfig.components?.Button?.primaryShadow).toBe("none");
   });
+
+  it("keeps clean white canvas with soft non-black ink in light mode and stepped surfaces in dark mode", () => {
+    const light = appThemePalette(false);
+    const dark = appThemePalette(true);
+
+    expect(light.bgContainer.toLowerCase()).toBe("#ffffff");
+    expect(light.text.toLowerCase()).not.toBe("#000000");
+    // 浅色区分淡灰侧栏与洁净白阅读主区；深色区分三层深炭表面
+    expect(light.bgLayout).not.toBe(light.bgContainer);
+    expect(dark.bgLayout).not.toBe(dark.bgContainer);
+    expect(dark.bgContainer).not.toBe(dark.bgElevated);
+  });
 });

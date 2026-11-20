@@ -5,6 +5,7 @@ import type * as Monaco from "monaco-editor";
 import type { editor as MonacoEditorNamespace } from "monaco-editor";
 import { configureWiseMonacoTypeScript } from "../services/monacoTypeScriptEnvironment";
 import { installMonacoTrackpadSelectionGuard } from "../utils/monacoTrackpadSelectionGuard";
+import { ensureWiseMonacoThemes, wiseMonacoThemeName } from "../utils/monacoTheme";
 import {
   maxMonacoContentLength,
   resolveDiffEditorMountContent,
@@ -300,13 +301,14 @@ export function GitDiffMonacoPane({
             key={`${relativePath}:${readOnly ? "ro" : "rw"}`}
             height="100%"
             className="app-file-editor-monaco app-file-editor-monaco--diff"
-            theme={dark ? "vs-dark" : "vs"}
+            theme={wiseMonacoThemeName(dark)}
             original={editorOriginal}
             modified={editorModified}
             language={language}
             originalModelPath={`wise-diff-left:${relativePath}`}
             modifiedModelPath={`wise-diff-right:${relativePath}`}
             beforeMount={(monaco) => {
+              ensureWiseMonacoThemes(monaco);
               setMonacoApi(monaco);
               configureWiseMonacoTypeScript(monaco);
             }}

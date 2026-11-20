@@ -17,6 +17,8 @@ export function RepositoryCanvasPreview({
   children,
   toolbarStart,
   viewStateKey,
+  chromeMode = "toolbar",
+  showExpand = true,
 }: {
   content: string;
   path: string;
@@ -25,6 +27,14 @@ export function RepositoryCanvasPreview({
   toolbarStart?: ReactNode;
   /** 文件编辑器标签页的持久化键；传入时在切离/重挂后恢复滚动位置与缩放倍率。 */
   viewStateKey?: string;
+  /**
+   * 视图控件形态：
+   * - `toolbar`：独立顶栏（弹窗画布等无文件标签栏场景）
+   * - `floating`：右下角极简悬浮微胶囊（文件编辑器内与标签栏融合，避免三层工具栏堆叠）
+   */
+  chromeMode?: "toolbar" | "floating";
+  /** 是否显示画布内「展开画布」按钮；文件标签栏已有全局全屏时可关闭去重。 */
+  showExpand?: boolean;
 }) {
   const isDocument = children != null;
   // 整页 HTML 的用户语境是「预览页面」，Markdown / SVG 仍是「画布」。
@@ -123,18 +133,32 @@ export function RepositoryCanvasPreview({
     sectionRef.current?.focus({ preventScroll: true });
   };
   const document = useMemo(() => buildRepositoryCanvasDocument(prepared?.content ?? content), [prepared, content]);
+  const zoomOptions = useMemo(
+    () => [50, 75, 100, 125, 150, 200].map((value) => ({ value, label: `${value}%` })),
+    [],
+  );
+  const isFloatingChrome = chromeMode === "floating";
   return (
-    <section ref={sectionRef} tabIndex={-1} onMouseDown={handleMouseDown} className={`app-canvas${expanded ? " app-canvas--expanded" : ""}`} aria-label={`${path} ${surfaceLabel}`}>
-      <div className="app-canvas__toolbar">
-        {toolbarStart}
-        <div className="app-canvas__actions">
-          <Select size="small" aria-label="画布缩放" value={zoom} onChange={handleZoomChange}
-            options={[50, 75, 100, 125, 150, 200].map((value) => ({ value, label: `${value}%` }))} />
-          <Button title={`刷新${surfaceLabel}`} size="small" icon={<ReloadOutlined />} onClick={() => setRevision((value) => value + 1)}>刷新{surfaceLabel}</Button>
-          <Button title={expanded ? "收起画布（Esc）" : "展开画布"} size="small" icon={expanded ? <CompressOutlined /> : <ExpandOutlined />}
-            onClick={() => setExpanded((value) => !value)}>{expanded ? "收起画布" : "展开画布"}</Button>
+    <section
+      ref={sectionRef}
+      tabIndex={-1}
+      onMouseDown={handleMouseDown}
+      className={`app-canvas${isFloatingChrome ? " app-canvas--floating-chrome" : ""}${expanded ? " app-canvas--expanded" : ""}`}
+      aria-label={`${path} ${surfaceLabel}`}
+    >
+      {!isFloatingChrome ? (
+        <div className="app-canvas__toolbar">
+          {toolbarStart}
+          <div className="app-canvas__actions">
+            <Select size="small" aria-label="画布缩放" value={zoom} onChange={handleZoomChange} options={zoomOptions} />
+            <Button title={`刷新${surfaceLabel}`} size="small" icon={<ReloadOutlined />} onClick={() => setRevision((value) => value + 1)}>刷新{surfaceLabel}</Button>
+            {showExpand ? (
+              <Button title={expanded ? "收起画布（Esc）" : "展开画布"} size="small" icon={expanded ? <CompressOutlined /> : <ExpandOutlined />}
+                onClick={() => setExpanded((value) => !value)}>{expanded ? "收起画布" : "展开画布"}</Button>
+            ) : null}
+          </div>
         </div>
-      </div>
+      ) : null}
       <div ref={viewportRef} className="app-canvas__viewport" aria-busy={loading}>
         {isDocument ? <div key={revision} className="app-canvas__document" style={{ width: `${10000 / zoom}%`, zoom: zoom / 100 }}>{children}</div> : loading ? <div className="app-canvas__loading"><Spin size="small" /> 正在加载{surfaceLabel}资源…</div> : (
           <iframe key={revision} ref={iframeRef} title={`${path} ${surfaceLabel}`} sandbox="allow-scripts" referrerPolicy="no-referrer"
@@ -142,6 +166,40 @@ export function RepositoryCanvasPreview({
             style={{ width: `${10000 / zoom}%`, height: `${10000 / zoom}%`, zoom: zoom / 100 }} />
         )}
       </div>
+      {isFloatingChrome ? (
+        <div className="app-canvas__floating-controls" role="toolbar" aria-label={`${surfaceLabel}视图控制`}>
+          <Select
+            size="small"
+            variant="borderless"
+            popupMatchSelectWidth={false}
+            aria-label="画布缩放"
+            value={zoom}
+            onChange={handleZoomChange}
+            options={zoomOptions}
+          />
+          <span className="app-canvas__floating-divider" aria-hidden />
+          <Button
+            type="text"
+            size="small"
+            className="app-canvas__floating-btn"
+            title={`刷新${surfaceLabel}`}
+            aria-label={`刷新${surfaceLabel}`}
+            icon={<ReloadOutlined />}
+            onClick={() => setRevision((value) => value + 1)}
+          />
+          {showExpand ? (
+            <Button
+              type="text"
+              size="small"
+              className="app-canvas__floating-btn"
+              title={expanded ? "收起画布（Esc）" : "展开画布"}
+              aria-label={expanded ? "收起画布" : "展开画布"}
+              icon={expanded ? <CompressOutlined /> : <ExpandOutlined />}
+              onClick={() => setExpanded((value) => !value)}
+            />
+          ) : null}
+        </div>
+      ) : null}
       {prepared?.warnings.length ? (
         <details className="app-canvas__warnings">
           <summary>有 {prepared.warnings.length} 项资源未完整加载</summary>

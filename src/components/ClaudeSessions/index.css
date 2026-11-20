@@ -569,31 +569,29 @@
 .app-chat-topbar-git-stats__del { color: var(--ant-color-error, #ff4d4f); }
 .app-chat-topbar-git-stats__separator { color: var(--ant-color-text-tertiary); }
 
-/* 顶栏「消息/文件」切换器：紧凑纯文字胶囊，融入玻璃顶栏。
-   外层 fill-content 淡灰胶囊提供分组感；thumb 用 bg-container 白底 + 微阴影浮起；
-   item 18px 高、4px 圆角、窄横向内边距，未选中 secondary、选中 text + 500。 */
+/* 顶栏「消息/文件」切换器：与侧栏及画布分段器统一内凹轨 + 浮起象牙白滑块 */
 .app-topbar-center-switcher.ant-segmented {
   flex-shrink: 0;
   margin-left: 4px;
-  padding: 1px;
-  background: var(--ant-color-fill-content);
-  border-radius: 6px;
+  padding: 2px;
+  background: var(--ant-color-fill-tertiary);
+  border-radius: 7px;
 }
 .app-topbar-center-switcher.ant-segmented .ant-segmented-item {
-  min-height: 18px;
-  height: 18px;
+  min-height: 22px;
+  height: 22px;
   min-width: 0;
   padding: 0;
-  border-radius: 4px;
+  border-radius: 5px;
   font-size: 12px;
-  line-height: 18px;
+  line-height: 22px;
   color: var(--ant-color-text-secondary);
-  transition: color 0.15s ease;
+  transition: color var(--wise-motion-fast) var(--wise-ease-out);
 }
 .app-topbar-center-switcher.ant-segmented .ant-segmented-item-label {
-  min-height: 18px;
-  padding: 0 6px;
-  line-height: 18px;
+  min-height: 22px;
+  padding: 0 8px;
+  line-height: 22px;
 }
 .app-topbar-center-switcher.ant-segmented
   .ant-segmented-item:not(.ant-segmented-item-selected):hover {
@@ -605,8 +603,8 @@
   font-weight: 500;
 }
 .app-topbar-center-switcher.ant-segmented .ant-segmented-thumb {
-  background: var(--ant-color-bg-container);
-  border-radius: 4px;
+  background: var(--wise-surface-elevated);
+  border-radius: 5px;
   box-shadow: var(--wise-elevation-1);
 }
 
@@ -2211,19 +2209,20 @@
   width: auto;
 }
 
-/* 消息区与底部（快捷条 + 悬浮输入卡 + 状态栏）：与正文 820px 中轴像素对齐。
+/* 消息区与底部（快捷条 + 悬浮输入卡 + 状态栏）：随窗口扩充宽度，仅两侧保留简洁页边距。
    勿用负 top 伪元素覆盖上方滚动层：在 WKWebView 下会打断滚动合成导致正文滚动抖动。 */
 .app-claude-chat-bottom {
   flex-shrink: 0;
   margin-top: auto;
   display: flex;
   flex-direction: column;
+  gap: 4px;
   min-width: 0;
   position: relative;
-  padding: 6px clamp(20px, 3vw, 44px) 10px;
+  padding: 8px var(--wise-reading-gutter-x, clamp(16px, 2vw, 28px)) 10px;
   box-sizing: border-box;
   background: var(--ant-color-bg-container);
-  border-top: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 65%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 75%, transparent);
   box-shadow: none;
   contain: layout style;
 }
@@ -2237,7 +2236,7 @@
 .app-claude-chat-bottom > .app-claude-composer-tray,
 .app-claude-chat-bottom > .app-engine-status {
   width: 100%;
-  max-width: 820px;
+  max-width: var(--wise-reading-max-width, none);
   margin-inline: auto;
   box-sizing: border-box;
 }
@@ -4127,11 +4126,11 @@
 /* ── Messages ── */
 
 .app-claude-messages {
-  /* 会话正文的统一排版基准：14px / 24px 整数行盒，避免 WKWebView 滚动期小数像素累积抖动 */
+  /* 会话正文的清晰阅读基准：14px / 25px 整数行盒 + 500 字重，笔画扎实不发虚，同时避免 WKWebView 滚动抖动 */
   --app-chat-font-size: 14px;
-  --app-chat-line-height: 1.7142857;
-  --app-chat-body-weight: 400;
-  --app-chat-answer-weight: 400;
+  --app-chat-line-height: 1.7857143;
+  --app-chat-body-weight: 500;
+  --app-chat-answer-weight: 500;
   --app-chat-emphasis-weight: 600;
   font-size: var(--app-chat-font-size);
   flex: 1 1 0;
@@ -4144,11 +4143,11 @@
   overflow-x: hidden;
   overflow-y: auto;
   /* 顶部留白用 margin-top 而非 padding-top，保证首行 offsetTop = 0，与 sticky top: 0 严丝合缝 */
-  padding: 0 clamp(20px, 3vw, 44px) 24px;
-  margin-top: 12px;
+  padding: 0 var(--wise-reading-gutter-x, clamp(16px, 2vw, 28px)) 28px;
+  margin-top: 14px;
   /* 滚动容器用块级流式布局：避免 column flex 把视口剩余高度算进 scrollHeight，贴底时顶栏被顶出、底部留白 */
   display: block;
-  /* 消息画布保持容器白：与左栏的中性灰底色差自然界定功能区 */
+  /* 消息画布保持洁净白底，与左栏淡灰底色差自然界定功能区 */
   background: var(--ant-color-bg-container);
   /* 多屏窗格父级可能设 content-visibility:auto，消息区必须始终绘制 */
   content-visibility: visible;
@@ -4169,8 +4168,7 @@
    整列塌成中文 min-content（一字一行）。 */
 .app-claude-messages-virtual-row {
   width: 100%;
-  max-width: 820px;
-  /* 内容列在可用宽度内水平居中；窄 pane 下 width 占满，margin 自动为 0。 */
+  max-width: var(--wise-reading-max-width, none);
   margin-left: auto;
   margin-right: auto;
   box-sizing: border-box;
@@ -4419,7 +4417,7 @@
 .app-claude-message--user-sticky {
   padding: 10px 14px;
   border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--wise-surface-recessed);
   box-shadow: none;
 }
@@ -4884,15 +4882,15 @@
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown {
   font-size: var(--app-chat-font-size);
-  line-height: var(--app-chat-line-height, 1.72);
-  letter-spacing: 0.008em;
+  line-height: var(--app-chat-line-height, 1.7857143);
+  letter-spacing: 0.01em;
   font-weight: var(--app-chat-answer-weight, 500);
 }
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose p,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown p,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown p {
-  margin: 0 0 0.65em;
+  margin: 0 0 0.72em;
 }
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose p:last-child,
@@ -5806,16 +5804,16 @@
   border-color: var(--ant-color-border-secondary, rgba(0, 0, 0, 0.08));
 }
 
-/* 执行工具组：收拢为克制的内凹轨迹卡片，与正文形成清晰视觉分层 */
+/* 执行工具组：收拢为克制的内凹轨迹卡片，与用户卡/变更卡统一 10px 圆角与边框节奏 */
 .app-message-parts__tool-group--compact {
   display: flex;
   flex-direction: column;
   gap: 0;
   margin: 10px 0 12px;
-  padding: 4px 6px;
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 82%, transparent);
+  padding: 5px 8px;
+  border: 1px solid var(--ant-color-border-secondary);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--wise-surface-recessed) 62%, var(--ant-color-bg-container));
+  background: color-mix(in srgb, var(--wise-surface-recessed) 70%, var(--ant-color-bg-container));
   box-sizing: border-box;
 }
 
@@ -7636,14 +7634,14 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-markdown code {
-  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+  font-family: var(--ant-font-family-code, 'SF Mono', 'Fira Code', 'Consolas', monospace);
   font-size: 12px;
   background: var(--ant-color-fill-tertiary);
-  /* 行内代码要能辨认成「胶囊」：仅靠 2% 底色 + 无描边，在白底上几乎不可见；
+  /* 行内代码采用温和微描边胶囊，融入阅读流而不突兀；
      clone 让折行后的每一段都保留圆角与描边，长路径不会被切成一截截裸文本。 */
-  border: 1px solid var(--ant-color-border-secondary);
-  padding: 1px 4px;
-  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 85%, transparent);
+  padding: 1px 5px;
+  border-radius: 5px;
   color: var(--ant-color-text);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
@@ -7808,12 +7806,12 @@ button.app-message-part-header:disabled:hover {
 
 .app-markdown-code pre {
   margin: 0;
-  padding: 8px 12px;
+  padding: 10px 14px;
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: 12.5px;
+  line-height: 1.55;
 }
 
 .app-markdown-code pre::-webkit-scrollbar {
@@ -9214,8 +9212,8 @@ button.app-message-part-header:disabled:hover {
 .app-session-quick-pill--new-session {
   position: relative;
   z-index: 1;
-  border-color: color-mix(in srgb, var(--ant-color-primary) 28%, var(--ant-color-border-secondary));
-  background: color-mix(in srgb, var(--ant-color-primary) 7%, var(--ant-color-bg-container));
+  border-color: color-mix(in srgb, var(--ant-color-primary) 24%, var(--ant-color-border-secondary));
+  background: color-mix(in srgb, var(--ant-color-primary) 6%, var(--wise-surface-elevated));
   color: var(--ant-color-primary);
 }
 
@@ -10785,12 +10783,12 @@ button.app-message-part-header:disabled:hover {
   font-variant-numeric: tabular-nums;
 }
 
-/* Cursor-style turn files-changed summary card */
+/* Cursor-style turn files-changed summary card：与用户卡/工具组统一 10px 圆角 */
 .app-turn-files-changed {
-  margin: 8px 0 2px;
+  margin: 8px 0 4px;
   border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 8px;
-  background: var(--ant-color-bg-container);
+  border-radius: 10px;
+  background: var(--wise-surface-elevated);
   overflow: hidden;
   box-shadow: none;
 }
@@ -10800,9 +10798,9 @@ button.app-message-part-header:disabled:hover {
   align-items: center;
   justify-content: flex-start;
   gap: 6px;
-  padding: 7px 10px;
+  padding: 7px 12px;
   min-height: 32px;
-  background: color-mix(in srgb, var(--ant-color-bg-layout) 52%, var(--ant-color-bg-container));
+  background: var(--wise-surface-recessed);
   border-bottom: 1px solid var(--ant-color-border-secondary);
 }
 
@@ -10874,7 +10872,7 @@ button.app-message-part-header:disabled:hover {
 .app-turn-files-changed__list {
   list-style: none;
   margin: 0;
-  padding: 4px 4px 6px;
+  padding: 4px 6px 6px;
   border-top: none;
 }
 
@@ -10887,9 +10885,9 @@ button.app-message-part-header:disabled:hover {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 6px;
-  min-height: 32px;
-  border-radius: 5px;
+  padding: 5px 8px;
+  min-height: 30px;
+  border-radius: 6px;
   transition: background var(--wise-motion-fast) var(--wise-ease-out);
 }
 

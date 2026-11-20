@@ -184,3 +184,27 @@ test("Markdown Canvas preserves viewport scrollTop and zoom across unmount/remou
   act(() => renderer!.unmount());
   clearAllFileEditorViewStates();
 });
+
+test("floating chrome omits top toolbar, renders bottom-right zoom/refresh pill, and respects showExpand=false", () => {
+  let renderer: ReturnType<typeof create>;
+  act(() => {
+    renderer = create(
+      <RepositoryCanvasPreview path="guide.md" content="# Doc" chromeMode="floating" showExpand={false}>
+        <article>doc</article>
+      </RepositoryCanvasPreview>,
+    );
+  });
+  const root = renderer!.root;
+  expect(root.findByType("section").props.className).toContain("app-canvas--floating-chrome");
+  expect(root.findAllByProps({ className: "app-canvas__toolbar" })).toHaveLength(0);
+  expect(root.findAllByProps({ className: "app-canvas__floating-controls" })).toHaveLength(1);
+  // 只有刷新按钮，不重复渲染展开画布按钮
+  const buttons = root.findAllByType(Button);
+  expect(buttons).toHaveLength(1);
+  expect(buttons[0].props["aria-label"]).toBe("刷新画布");
+
+  act(() => root.findByType(Select).props.onChange(150));
+  expect(root.findByType(Select).props.value).toBe(150);
+
+  act(() => renderer!.unmount());
+});

@@ -2,8 +2,10 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExt
 import { createPortal } from "react-dom";
 import {
   AimOutlined,
+  CloseCircleOutlined,
   CloseOutlined,
   CompressOutlined,
+  EditOutlined,
   ExpandOutlined,
   EyeInvisibleOutlined,
   EyeOutlined,
@@ -15,6 +17,7 @@ import {
   GlobalOutlined,
   HistoryOutlined,
   LoadingOutlined,
+  SaveOutlined,
 } from "@ant-design/icons";
 import { Button, Dropdown, message, Spin, type MenuProps } from "antd";
 import { MemoRepositoryFileEditorTabSurface } from "./RepositoryFileEditorTabSurface";
@@ -25,8 +28,19 @@ import {
 } from "../hooks/useRepositoryFileEditor";
 import {
   estimateFileEditorTabContentLength,
+  MONACO_LARGE_FILE_CHAR_THRESHOLD,
   resolveFileEditorKeepAliveLimit,
 } from "../utils/monacoLargeFile";
+import {
+  HTML_CANVAS_PREVIEW_MAX_CHARS,
+  isHtmlCanvasPath,
+  isRepositoryCanvasPath,
+} from "../utils/repositoryCanvas";
+import {
+  fileEditorViewStateKey,
+  getFileEditorTabViewState,
+  updateFileEditorTabViewState,
+} from "../stores/fileEditorViewStateStore";
 import type { RepositoryDocumentKind } from "../utils/repositoryDocumentPreview";
 import {
   isWebPreviewBlankUrl,
@@ -171,6 +185,111 @@ export function RepositoryFileEditorPanel({
     () => false,
   );
   const activeTab = tabs.find((tab) => tab.relativePath === activePath) ?? null;
+  const [canvasRequestedByKey, setCanvasRequestedByKey] = useState<Record<string, boolean>>({});
+  const canvasViewStateKeyFor = useCallback(
+    (tab: FileEditorTab) =>
+      fileEditorViewStateKey({
+        paneIndex,
+        rootPath: tab.rootPath,
+        relativePath: tab.relativePath,
+      }),
+    [paneIndex],
+  );
+  const resolveTabCanvasRequested = useCallback(
+    (tab: FileEditorTab) => {
+      const key = canvasViewStateKeyFor(tab);
+      if (key in canvasRequestedByKey) return canvasRequestedByKey[key];
+      return getFileEditorTabViewState(key)?.canvasRequested ?? true;
+    },
+    [canvasRequestedByKey, canvasViewStateKeyFor],
+  );
+  const setTabCanvasRequested = useCallback(
+    (tab: FileEditorTab, value: boolean) => {
+      const key = canvasViewStateKeyFor(tab);
+      updateFileEditorTabViewState(key, { canvasRequested: value });
+      setCanvasRequestedByKey((prev) => (prev[key] === value ? prev : { ...prev, [key]: value }));
+    },
+    [canvasViewStateKeyFor],
+  );
+  const activeTabViewModeToggle = useMemo(() => {
+    if (
+      !activeTab
+      || activeTab.loading
+      || activeTab.diffOriginal !== undefined
+      || activeTab.documentPreview
+      || activeTab.webPreview
+    ) {
+      return null;
+    }
+    const contentLength = activeTab.content.length;
+    if (isRepositoryCanvasPath(activeTab.relativePath)) {
+      const isHtml = isHtmlCanvasPath(activeTab.relativePath);
+      const canvasBlocked =
+        contentLength >= (isHtml ? HTML_CANVAS_PREVIEW_MAX_CHARS : MONACO_LARGE_FILE_CHAR_THRESHOLD);
+      const canvasActive = resolveTabCanvasRequested(activeTab) && !canvasBlocked;
+      return (
+        <div className="app-file-editor-md-toggle app-file-editor-md-toggle--tabbar">
+          <Button
+            size="small"
+            type={canvasActive ? "primary" : "default"}
+            icon={<EyeOutlined />}
+            disabled={canvasBlocked}
+            title={
+              canvasBlocked
+                ? "文件过大，请查看源码"
+                : isHtml
+                  ? "预览渲染后的页面（沙箱内运行，隔离于应用）"
+                  : "画布阅读模式"
+            }
+            onClick={() => setTabCanvasRequested(activeTab, true)}
+          >
+            {isHtml ? "预览" : "画布"}
+          </Button>
+          <Button
+            size="small"
+            type={canvasActive ? "default" : "primary"}
+            icon={<EditOutlined />}
+            title="源码编辑模式"
+            onClick={() => setTabCanvasRequested(activeTab, false)}
+          >
+            源码
+          </Button>
+        </div>
+      );
+    }
+    if (activeTab.relativePath.endsWith(".md") || activeTab.relativePath.endsWith(".mdx")) {
+      const mdPreviewBlocked = contentLength >= MONACO_LARGE_FILE_CHAR_THRESHOLD;
+      const mdPreviewRequested = mdPreviewByPath[`${activeTab.rootPath}::${activeTab.relativePath}`] ?? false;
+      const mdActive = mdPreviewRequested && !mdPreviewBlocked;
+      return (
+        <div className="app-file-editor-md-toggle app-file-editor-md-toggle--tabbar">
+          <Button
+            size="small"
+            type={mdActive ? "primary" : "default"}
+            icon={<EyeOutlined />}
+            disabled={mdPreviewBlocked}
+            title={mdPreviewBlocked ? "文件较大，预览已禁用" : "Markdown 预览"}
+            onClick={() => {
+              if (mdPreviewBlocked) return;
+              onMdPreviewTabChange(activeTab.rootPath, activeTab.relativePath, true);
+            }}
+          >
+            预览
+          </Button>
+          <Button
+            size="small"
+            type={mdActive ? "default" : "primary"}
+            icon={<EditOutlined />}
+            title="源码编辑"
+            onClick={() => onMdPreviewTabChange(activeTab.rootPath, activeTab.relativePath, false)}
+          >
+            编辑
+          </Button>
+        </div>
+      );
+    }
+    return null;
+  }, [activeTab, mdPreviewByPath, onMdPreviewTabChange, resolveTabCanvasRequested, setTabCanvasRequested]);
   /**
    * Git 追溯相关叠层：
    * - `blameFileTarget` 整文件 Blame（改动人 / 时间 / 逐行提交）
@@ -532,6 +651,12 @@ export function RepositoryFileEditorPanel({
             })}
           </div>
           <div className="app-file-editor-tab-bar-actions">
+            {activeTabViewModeToggle ? (
+              <>
+                {activeTabViewModeToggle}
+                <span className="app-file-editor-tab-bar-sep" aria-hidden />
+              </>
+            ) : null}
             {onOpenWebPage ? (
               <HoverHint title="打开网页（新标签页）">
                 <Button
@@ -609,19 +734,27 @@ export function RepositoryFileEditorPanel({
                 }
               />
             </Dropdown>
-            <Button
-              type="primary"
-              size="small"
-              onClick={onSave}
-              title="保存当前文件（⌘S / Ctrl+S）"
-              loading={saving}
-              disabled={!canSaveActiveTab}
-            >
-              保存
-            </Button>
-            <Button title="关闭全部文件标签" type="text" size="small" onClick={onClosePanel}>
-              全部关闭
-            </Button>
+            <HoverHint title="保存当前文件（⌘S / Ctrl+S）">
+              <Button
+                type="text"
+                size="small"
+                icon={<SaveOutlined />}
+                aria-label="保存当前文件（⌘S / Ctrl+S）"
+                className={canSaveActiveTab ? "app-file-editor-save-btn--dirty" : undefined}
+                onClick={onSave}
+                loading={saving}
+                disabled={!canSaveActiveTab}
+              />
+            </HoverHint>
+            <HoverHint title="关闭全部文件标签">
+              <Button
+                type="text"
+                size="small"
+                icon={<CloseCircleOutlined />}
+                aria-label="关闭全部文件标签"
+                onClick={onClosePanel}
+              />
+            </HoverHint>
             <HoverHint title={fullscreen ? "退出全屏（Esc）" : "全屏铺满整窗（Esc 退出）"}>
               <Button
                 type="text"
@@ -656,6 +789,7 @@ export function RepositoryFileEditorPanel({
               onMdPreviewRequestedChange={(value) =>
                 onMdPreviewTabChange(tab.rootPath, tab.relativePath, value)
               }
+              canvasRequested={resolveTabCanvasRequested(tab)}
               onTabContentChange={handleTabContentChange}
               onCloseTab={onCloseTab}
               onReloadTab={onReloadTab}

@@ -18,6 +18,7 @@ import {
   syncMonacoRepositoryTypeScriptModels,
 } from "../services/monacoTypeScriptEnvironment";
 import { installMonacoTrackpadSelectionGuard } from "../utils/monacoTrackpadSelectionGuard";
+import { ensureWiseMonacoThemes, wiseMonacoThemeName } from "../utils/monacoTheme";
 import {
   monacoEditorOptionsBucket,
   MONACO_LARGE_FILE_CHAR_THRESHOLD,
@@ -87,6 +88,12 @@ export interface RepositoryFileEditorTabSurfaceProps {
   keepAlive: boolean;
   mdPreviewRequested: boolean;
   onMdPreviewRequestedChange: (value: boolean) => void;
+  /**
+   * 由父面板（文件标签栏）托管的画布/源码切换态。传入时：
+   * - 模式切换收敛到文件标签栏右侧，不再占正文顶部独立一行；
+   * - 画布缩放与刷新使用右下角悬浮微胶囊（`chromeMode="floating"`），全屏复用标签栏按钮。
+   */
+  canvasRequested?: boolean;
   /** Ctrl/Cmd+Click import/export 路径时导航打开目标文件。 */
   onNavigateToFile?: (relativePath: string) => void;
   /** 网页预览：页面内 target=_blank 交回前端开新 web tab。 */
@@ -113,6 +120,7 @@ export function repositoryFileEditorTabSurfacePropsEqual(
     prev.activeSessionId !== next.activeSessionId ||
     prev.keepAlive !== next.keepAlive ||
     prev.mdPreviewRequested !== next.mdPreviewRequested ||
+    prev.canvasRequested !== next.canvasRequested ||
     prev.onTabContentChange !== next.onTabContentChange ||
     prev.onCloseTab !== next.onCloseTab ||
     prev.onReloadTab !== next.onReloadTab ||
@@ -239,6 +247,7 @@ function RepositoryFileEditorTabSurface({
   keepAlive,
   mdPreviewRequested,
   onMdPreviewRequestedChange,
+  canvasRequested: controlledCanvasRequested,
   onNavigateToFile,
   onOpenWebPage,
   onWebPreviewChange,
@@ -292,16 +301,19 @@ function RepositoryFileEditorTabSurface({
   const isCanvasFile = isRepositoryCanvasPath(tab.relativePath);
   // HTML 是渲染整页，按钮文案用「预览」；Markdown / SVG 仍叫「画布」。
   const isHtmlCanvasFile = isHtmlCanvasPath(tab.relativePath);
-  const [canvasRequested, setCanvasRequestedState] = useState<boolean>(
+  const modeToggleInTabBar = controlledCanvasRequested !== undefined;
+  const [localCanvasRequested, setLocalCanvasRequestedState] = useState<boolean>(
     () => getFileEditorTabViewState(viewStateKey)?.canvasRequested ?? true,
   );
   useEffect(() => {
-    setCanvasRequestedState(getFileEditorTabViewState(viewStateKey)?.canvasRequested ?? true);
-  }, [viewStateKey]);
+    if (modeToggleInTabBar) return;
+    setLocalCanvasRequestedState(getFileEditorTabViewState(viewStateKey)?.canvasRequested ?? true);
+  }, [viewStateKey, modeToggleInTabBar]);
   const setCanvasRequested = useCallback((value: boolean) => {
-    setCanvasRequestedState(value);
+    setLocalCanvasRequestedState(value);
     updateFileEditorTabViewState(viewStateKeyRef.current, { canvasRequested: value });
   }, []);
+  const canvasRequested = controlledCanvasRequested ?? localCanvasRequested;
   const canvasBlocked =
     contentLength >= (isHtmlCanvasFile ? HTML_CANVAS_PREVIEW_MAX_CHARS : MONACO_LARGE_FILE_CHAR_THRESHOLD);
   const canvasPreview = isCanvasFile && canvasRequested && !canvasBlocked;
@@ -976,8 +988,8 @@ function RepositoryFileEditorTabSurface({
             sessionId={activeSessionId}
           />
         ) : null}
-        {isCanvasFile && isActive && !canvasPreview ? canvasModeToggle : null}
-        {isMdFile && !isCanvasFile && isActive ? (
+        {!modeToggleInTabBar && isCanvasFile && isActive && !canvasPreview ? canvasModeToggle : null}
+        {!modeToggleInTabBar && isMdFile && !isCanvasFile && isActive ? (
           <div className="app-file-editor-md-toggle">
             <Button
               title="编辑"
@@ -1013,8 +1025,29 @@ function RepositoryFileEditorTabSurface({
         ) : null}
         {canvasPreview ? (
           isActive ? (isCanvasDocumentPath(tab.relativePath)
-            ? <DocumentCanvasPreview toolbarStart={canvasModeToggle} content={tab.content} path={tab.relativePath} root={tab.rootPath || repositoryPath || undefined} onNavigateToFile={onNavigateToFile} viewStateKey={viewStateKey} />
-            : <RepositoryCanvasPreview toolbarStart={canvasModeToggle} content={tab.content} path={tab.relativePath} root={tab.rootPath || repositoryPath || undefined} viewStateKey={viewStateKey} />) : null
+            ? (
+              <DocumentCanvasPreview
+                toolbarStart={modeToggleInTabBar ? undefined : canvasModeToggle}
+                chromeMode={modeToggleInTabBar ? "floating" : "toolbar"}
+                showExpand={!modeToggleInTabBar}
+                content={tab.content}
+                path={tab.relativePath}
+                root={tab.rootPath || repositoryPath || undefined}
+                onNavigateToFile={onNavigateToFile}
+                viewStateKey={viewStateKey}
+              />
+            )
+            : (
+              <RepositoryCanvasPreview
+                toolbarStart={modeToggleInTabBar ? undefined : canvasModeToggle}
+                chromeMode={modeToggleInTabBar ? "floating" : "toolbar"}
+                showExpand={!modeToggleInTabBar}
+                content={tab.content}
+                path={tab.relativePath}
+                root={tab.rootPath || repositoryPath || undefined}
+                viewStateKey={viewStateKey}
+              />
+            )) : null
         ) : mdPreview && isActive ? (
           <div
             title={`${tab.relativePath} 预览`}
@@ -1058,6 +1091,7 @@ function RepositoryFileEditorTabSurface({
                     ? { defaultValue: tab.content }
                     : { value: tab.content })}
                 beforeMount={(monaco) => {
+                  ensureWiseMonacoThemes(monaco);
                   configureWiseMonacoTypeScript(monaco);
                   // large/huge：跳过 tsconfig/types 扫描，显著缩短首开。
                   if (
@@ -1072,7 +1106,7 @@ function RepositoryFileEditorTabSurface({
                   handleMonacoMount(editor, monaco);
                 }}
                 onChange={(value) => onTabContentChange(tab.relativePath, value ?? "")}
-                theme={dark ? "vs-dark" : "vs"}
+                theme={wiseMonacoThemeName(dark)}
                 options={editorOptions}
                 loading={
                   <div className="app-file-editor-loading">

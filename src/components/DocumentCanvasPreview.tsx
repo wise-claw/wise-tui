@@ -9,6 +9,8 @@ export function DocumentCanvasPreview({
   onNavigateToFile,
   toolbarStart,
   viewStateKey,
+  chromeMode,
+  showExpand,
 }: {
   toolbarStart?: ReactNode;
   content: string;
@@ -19,9 +21,18 @@ export function DocumentCanvasPreview({
   onNavigateToFile?: (relativePath: string) => void;
   /** 文件编辑器标签页的持久化键；传入时在切离/重挂后恢复滚动位置与缩放倍率。 */
   viewStateKey?: string;
+  chromeMode?: "toolbar" | "floating";
+  showExpand?: boolean;
 }) {
   return (
-    <RepositoryCanvasPreview content={content} path={path} toolbarStart={toolbarStart} viewStateKey={viewStateKey}>
+    <RepositoryCanvasPreview
+      content={content}
+      path={path}
+      toolbarStart={toolbarStart}
+      viewStateKey={viewStateKey}
+      chromeMode={chromeMode}
+      showExpand={showExpand}
+    >
       <RepositoryMarkdownDocument
         source={content}
         path={path}

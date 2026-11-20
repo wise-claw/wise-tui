@@ -40,6 +40,11 @@
   --mission-glow: 0 0 16px var(--mission-accent-glow), 0 0 2px var(--mission-accent-border);
   --app-column-topbar-min-height: 40px;
   --app-column-topbar-padding-y: 6px;
+  /* 二级工具/分区栏统一高度（左栏 Git/文件头、工作区头、中栏文件标签栏共用，横向分隔线对齐成一条直线） */
+  --wise-subbar-height: 32px;
+  /* 内容宽度随窗口自适应扩充，仅保留两侧舒适页边距（不硬锁死 820px 留下大片空白） */
+  --wise-reading-max-width: none;
+  --wise-reading-gutter-x: clamp(16px, 2vw, 28px);
   /* ── 统一排版尺度（正文 13 / 次要 12 / 标签 11 / 徽标 10）── */
   --wise-font-size-2xs: 10px;   /* 徽标、计数等最小字号地板 */
   --wise-font-size-xs: 11px;    /* 小标签、类型 tag */
@@ -49,10 +54,10 @@
   --wise-font-size-xl: 17px;    /* 标题 */
   --wise-line-height-base: 1.55;
   --wise-line-height-tight: 1.35;
-  /* ── 三层统一表面体系：侧栏中性灰 / 主画布纯白 / 内凹微灰 / 浮起白卡 ── */
+  /* ── 清透中性白灰表面体系：侧栏淡灰 / 主阅读区洁净白 / 内凹微灰 / 浮起白卡 ── */
   --wise-surface-rail: var(--ant-color-bg-layout);
   --wise-surface-canvas: var(--ant-color-bg-container);
-  --wise-surface-recessed: color-mix(in srgb, var(--ant-color-bg-layout) 76%, var(--ant-color-bg-container));
+  --wise-surface-recessed: color-mix(in srgb, var(--ant-color-bg-layout) 68%, var(--ant-color-bg-container));
   --wise-surface-elevated: var(--ant-color-bg-elevated);
   --app-workspace-stage-bg: var(--wise-surface-canvas);
   /* 卡片/浮层与画布之间的发丝描边 */
@@ -110,11 +115,11 @@
   --wise-chip-color: var(--ant-color-text-secondary);
   --wise-chip-color-hover: var(--ant-color-text);
 
-  /* ═══ 层级（elevation）：1 贴地卡片 → 4 浮层 ═══ */
-  --wise-elevation-1: 0 1px 2px rgba(24, 24, 27, 0.045);
-  --wise-elevation-2: 0 1px 3px rgba(24, 24, 27, 0.05), 0 4px 12px -4px rgba(24, 24, 27, 0.07);
-  --wise-elevation-3: 0 2px 6px rgba(24, 24, 27, 0.05), 0 10px 28px -8px rgba(24, 24, 27, 0.11);
-  --wise-elevation-4: 0 4px 12px rgba(24, 24, 27, 0.06), 0 20px 48px -12px rgba(24, 24, 27, 0.18);
+  /* ═══ 层级（elevation）：1 贴地卡片 → 4 浮层（清透中性阴影） ═══ */
+  --wise-elevation-1: 0 1px 2px rgba(31, 35, 40, 0.045);
+  --wise-elevation-2: 0 1px 3px rgba(31, 35, 40, 0.05), 0 4px 12px -4px rgba(31, 35, 40, 0.065);
+  --wise-elevation-3: 0 2px 6px rgba(31, 35, 40, 0.05), 0 10px 28px -8px rgba(31, 35, 40, 0.10);
+  --wise-elevation-4: 0 4px 12px rgba(31, 35, 40, 0.06), 0 20px 48px -12px rgba(31, 35, 40, 0.16);
 
   /* ═══ 高光基色 ═══ */
   --wise-glass-highlight-faint: color-mix(in srgb, #ffffff 6%, transparent);
@@ -129,31 +134,31 @@
   --wise-ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
 
   /* ═══ 焦点环：键盘可达性统一表达 ═══ */
-  --wise-focus-ring: 0 0 0 2px color-mix(in srgb, var(--ant-color-primary) 28%, transparent);
+  --wise-focus-ring: 0 0 0 2px color-mix(in srgb, var(--ant-color-primary) 26%, transparent);
   --wise-focus-ring-inset: inset 0 0 0 1px var(--ant-color-primary);
 
   /* ═══ 可交互行的三态底色（侧栏、列表、Hub 卡片共用）═══ */
-  --wise-row-hover-bg: rgba(24, 24, 27, 0.045);
-  --wise-row-active-bg: rgba(24, 24, 27, 0.075);
-  --wise-row-selected-bg: color-mix(in srgb, var(--ant-color-primary) 9%, var(--ant-color-bg-container));
-  --wise-row-selected-border: color-mix(in srgb, var(--ant-color-primary) 26%, transparent);
+  --wise-row-hover-bg: rgba(31, 35, 40, 0.045);
+  --wise-row-active-bg: rgba(31, 35, 40, 0.075);
+  --wise-row-selected-bg: color-mix(in srgb, var(--ant-color-primary) 8.5%, var(--ant-color-bg-container));
+  --wise-row-selected-border: color-mix(in srgb, var(--ant-color-primary) 24%, transparent);
 
-  /* 工作区会话与文件树共用的中性导航底色（克制无蓝味）。 */
-  --wise-navigation-accent: #71717a;
-  --wise-navigation-hover-bg: rgba(24, 24, 27, 0.045);
-  --wise-navigation-selected-bg: rgba(24, 24, 27, 0.075);
+  /* 工作区会话与文件树共用的清透中性导航底色。 */
+  --wise-navigation-accent: #76808b;
+  --wise-navigation-hover-bg: rgba(31, 35, 40, 0.045);
+  --wise-navigation-selected-bg: rgba(31, 35, 40, 0.075);
 }
 
 :root[data-wise-theme="dark"],
 :root[data-wise-theme="dark"] .ant-app {
-  --wise-surface-rail: #151518;
+  --wise-surface-rail: #16171a;
   --wise-surface-canvas: var(--ant-color-bg-container);
-  --wise-surface-recessed: #222227;
+  --wise-surface-recessed: #222429;
   --wise-surface-elevated: var(--ant-color-bg-elevated);
-  --wise-navigation-accent: #a1a1aa;
+  --wise-navigation-accent: #9ea5b0;
   --wise-navigation-hover-bg: rgba(255, 255, 255, 0.055);
   --wise-navigation-selected-bg: rgba(255, 255, 255, 0.095);
-  --wise-chip-bg: rgba(255, 255, 255, 0.03);
+  --wise-chip-bg: rgba(255, 255, 255, 0.032);
 }
 
 /* ═══════════════════════════════════════════════
@@ -197,7 +202,7 @@ body {
 
 /* 壳外区域（窗口圆角、过渡帧）也要跟随主题，否则深色下露白边 */
 body {
-  background: var(--ant-color-bg-layout, #f4f6f8);
+  background: var(--ant-color-bg-layout, #f5f6f7);
   color: var(--ant-color-text, inherit);
   /* 使用系统默认渲染，避免强制灰度平滑让小字号笔画偏细。 */
   -webkit-font-smoothing: auto;
@@ -336,11 +341,11 @@ body {
   z-index: 2;
 }
 
-/* 浅灰细线仅用于分隔左右面板。 */
+/* 与全窗横向发丝分隔线同级权重，避免竖向分割线偏黑割裂左右区。 */
 .app-main-layout.ant-layout > .app-main-layout-resize-handle::after {
   background-image: linear-gradient(
-    color-mix(in srgb, var(--ant-color-text, #202329) 16%, var(--ant-color-bg-container, #fff)),
-    color-mix(in srgb, var(--ant-color-text, #202329) 16%, var(--ant-color-bg-container, #fff))
+    var(--ant-color-border-secondary),
+    var(--ant-color-border-secondary)
   );
   background-size: 1px 100%;
   opacity: 1;
@@ -1279,16 +1284,19 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   align-items: stretch;
   gap: 0;
   padding: 0;
-  border-bottom: 1px solid var(--ant-color-border-secondary);
+  border-bottom: none;
   flex-shrink: 0;
 }
 
+/* 与左栏 Git / 文件头同频 32px，横向发丝线跨栏严丝合缝对齐 */
 .app-file-editor-tab-bar {
   display: flex;
   align-items: stretch;
   flex-wrap: nowrap;
-  min-height: 28px;
-  background: var(--ant-color-fill-quaternary);
+  height: var(--wise-subbar-height, 32px);
+  min-height: var(--wise-subbar-height, 32px);
+  box-sizing: border-box;
+  background: var(--wise-surface-rail);
   border-bottom: 1px solid var(--ant-color-border-secondary);
 }
 
@@ -1297,11 +1305,15 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   align-items: flex-end;
   flex: 1 1 0;
   min-width: 0;
-  gap: 0;
-  padding: 0 0 0 4px;
+  gap: 2px;
+  padding: 0 6px;
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+
+.app-file-editor-tabs-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 .app-file-editor-tab-bar-actions {
@@ -1309,56 +1321,112 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 0 4px 0 6px;
+  gap: 2px;
+  padding: 0 8px;
   border-left: 1px solid var(--ant-color-border-secondary);
-  background: var(--ant-color-fill-quaternary);
-  box-shadow: -6px 0 8px -2px var(--ant-color-fill-quaternary);
+  background: var(--wise-surface-rail);
 }
 
 .app-file-editor-tab-bar-actions .ant-btn.ant-btn-text {
-  padding: 0 6px;
-  height: 22px;
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  height: 24px;
+  min-width: 24px;
+  border-radius: 6px;
+  font-size: 12px;
   color: var(--ant-color-text-secondary);
 }
 
-.app-file-editor-tab-bar-actions .ant-btn.ant-btn-text:hover {
+.app-file-editor-tab-bar-actions .ant-btn.ant-btn-text.ant-btn-icon-only {
+  width: 24px;
+  padding: 0;
+}
+
+.app-file-editor-tab-bar-actions .ant-btn.ant-btn-text:hover:not(:disabled) {
   color: var(--ant-color-text);
-  background: var(--ant-color-fill-secondary);
+  background: var(--wise-row-hover-bg);
+}
+
+.app-file-editor-tab-bar-actions .ant-btn.ant-btn-text:disabled {
+  color: var(--ant-color-text-quaternary);
+  opacity: 0.55;
+}
+
+.app-file-editor-tab-bar-actions .ant-btn.app-file-editor-save-btn--dirty {
+  color: var(--ant-color-primary);
+  background: var(--wise-row-selected-bg);
+}
+
+.app-file-editor-tab-bar-actions .ant-btn.app-file-editor-save-btn--dirty:hover:not(:disabled) {
+  color: var(--ant-color-primary);
+  background: color-mix(in srgb, var(--ant-color-primary) 15%, var(--ant-color-bg-container));
 }
 
 .app-file-editor-tab-bar-actions .ant-btn.ant-btn-primary {
-  height: 22px;
+  height: 24px;
   padding: 0 8px;
-  font-size: 11px;
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+
+.app-file-editor-tab-bar-sep {
+  display: inline-block;
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--ant-color-border);
+  flex-shrink: 0;
+}
+
+.app-file-editor-tab-bar-actions .app-file-editor-md-toggle--tabbar {
+  height: 24px;
+  padding: 2px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  background: var(--ant-color-fill-tertiary);
+}
+
+.app-file-editor-tab-bar-actions .app-file-editor-md-toggle--tabbar .ant-btn,
+.app-file-editor-tab-bar-actions .app-file-editor-md-toggle--tabbar .ant-btn.ant-btn-primary {
+  height: 20px;
+  min-width: 0;
+  padding: 0 7px;
+  border-radius: 5px !important;
+  font-size: 11.5px;
+  gap: 3px;
 }
 
 .app-file-editor-tab {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  max-width: 160px;
+  gap: 4px;
+  height: 26px;
+  max-width: 180px;
   min-width: 0;
-  padding: 3px 2px 3px 6px;
-  margin: 2px 1px 0 0;
+  padding: 0 4px 0 10px;
+  margin: 0;
   border: 1px solid transparent;
   border-bottom: none;
-  border-radius: 4px 4px 0 0;
-  font-size: 11px;
-  line-height: 1.2;
-  font-family: var(--ant-font-family-code, "SF Mono", "Fira Code", "Consolas", monospace);
+  border-radius: 6px 6px 0 0;
+  font-size: 11.5px;
+  line-height: 1;
+  font-family: var(--ant-font-family);
   color: var(--ant-color-text-secondary);
   background: transparent;
   cursor: pointer;
   flex-shrink: 0;
   outline: none;
   box-sizing: border-box;
+  transition:
+    color var(--wise-motion-fast) var(--wise-ease-out),
+    background-color var(--wise-motion-fast) var(--wise-ease-out);
 }
 
 .app-file-editor-tab:hover {
   color: var(--ant-color-text);
-  background: var(--ant-color-fill-secondary);
+  background: var(--wise-row-hover-bg);
 }
 
 .app-file-editor-tab:focus-visible {
@@ -1367,11 +1435,12 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
 
 .app-file-editor-tab--active {
   color: var(--ant-color-text);
-  background: var(--ant-color-bg-container);
+  font-weight: 500;
+  background: var(--wise-surface-canvas);
   border-color: var(--ant-color-border-secondary);
-  border-bottom-color: var(--ant-color-bg-container);
+  border-bottom-color: var(--wise-surface-canvas);
   margin-bottom: -1px;
-  padding-bottom: 4px;
+  height: 27px;
   z-index: 1;
 }
 
@@ -1835,32 +1904,66 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   margin-top: 4px;
 }
 
-/* 「打开网页」弹层（标签条地球按钮 / Topbar 入口共用）。 */
+/* 文档/源码模式切换器：与顶栏「消息/文件」及侧栏分段器统一内凹轨 + 浮起白滑块（消除刺眼蓝块） */
 .app-file-editor-md-toggle {
-  display: flex;
-  gap: 0;
-  padding: 2px 8px;
-  border-bottom: 1px solid var(--wise-border-color, #e8e8e8);
-  background: var(--wise-bg-secondary, #fafafa);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  border: none;
+  background: var(--ant-color-fill-tertiary);
   flex-shrink: 0;
 }
+
+.app-file-editor-monaco-wrap > .app-file-editor-md-toggle {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 0;
+  padding: 5px 12px;
+  gap: 2px;
+  background: var(--wise-surface-canvas);
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+}
+
 .app-file-editor-md-toggle .ant-btn {
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 9px;
+  border: 0 !important;
+  border-radius: 5px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--ant-color-text-secondary) !important;
+  font-size: 12px;
+  font-weight: 400;
   line-height: 1;
-  height: 20px;
-  padding: 0 6px;
 }
-.app-file-editor-md-toggle .ant-btn:not(:last-child) {
-  border-right: 0;
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
+
+.app-file-editor-md-toggle .ant-btn:hover:not(:disabled) {
+  color: var(--ant-color-text) !important;
+  background: var(--wise-row-hover-bg) !important;
 }
-.app-file-editor-md-toggle .ant-btn + .ant-btn {
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
+
+.app-file-editor-md-toggle .ant-btn.ant-btn-primary,
+.app-file-editor-md-toggle .ant-btn.ant-btn-primary:hover {
+  background: var(--wise-surface-elevated) !important;
+  color: var(--ant-color-text) !important;
+  font-weight: 500;
+  box-shadow: var(--wise-elevation-1) !important;
 }
+
+.app-file-editor-monaco-wrap > .app-file-editor-md-toggle .ant-btn.ant-btn-primary,
+.app-file-editor-monaco-wrap > .app-file-editor-md-toggle .ant-btn.ant-btn-primary:hover {
+  background: var(--ant-color-fill-tertiary) !important;
+  box-shadow: none !important;
+}
+
 .app-file-editor-md-toggle .anticon {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 .app-file-editor-md-preview {
@@ -1868,7 +1971,7 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   min-height: 0;
   overflow: auto;
   padding: 0;
-  background: color-mix(in srgb, var(--ant-color-bg-layout, #f5f5f5) 88%, var(--ant-color-bg-container, #fff));
+  background: var(--wise-surface-canvas);
 }
 
 /* 程序化聚焦以承接 ⌘W；不显示焦点环（预览本身已是阅读面） */
@@ -1876,38 +1979,45 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   outline: none;
 }
 
-/* 仓库 .md 文件预览：文档阅读排版（与聊天气泡内 Markdown 解耦）。
-   正文 15px / 1.8 行距，与画布里的 md 文档保持一致，与聊天气泡正文齐平。 */
+/* 仓库 .md 文件预览：随窗口扩充宽度，两侧保留舒适留白，15px / 500 字重 + 舒朗行距。 */
 .app-file-editor-md-preview .app-markdown--file-doc {
-  max-width: 68rem;
+  width: 100%;
+  max-width: var(--wise-reading-max-width, none);
   margin: 0 auto;
-  padding: 28px 36px 56px;
+  padding: 24px var(--wise-reading-gutter-x, clamp(16px, 2vw, 28px)) 52px;
   font-size: 15px;
   font-weight: 500;
-  line-height: 1.8;
+  line-height: 1.82;
+  letter-spacing: 0.01em;
   color: var(--ant-color-text);
-  background: var(--ant-color-bg-container, #fff);
-  border-inline: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 70%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ant-color-border-secondary) 35%, transparent);
+  background: var(--wise-surface-canvas);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
   min-height: 100%;
   box-sizing: border-box;
 }
 
 .app-file-editor-md-preview .app-markdown--file-doc p {
-  margin: 0 0 0.85em;
+  margin: 0 0 0.95em;
+}
+
+.app-file-editor-md-preview .app-markdown--file-doc strong,
+.app-file-editor-md-preview .app-markdown--file-doc b {
+  font-weight: 600;
 }
 
 .app-file-editor-md-preview .app-markdown--file-doc code {
-  font-weight: 400;
+  font-weight: 500;
 }
 
 .app-file-editor-md-preview .app-markdown--file-doc h1 {
-  font-size: 1.7em;
+  font-size: 1.65em;
   font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.25;
-  margin: 0 0 0.55em;
-  padding-bottom: 0.35em;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+  margin: 0 0 0.65em;
+  padding-bottom: 0.4em;
   border-bottom: 1px solid var(--ant-color-border-secondary);
   color: var(--ant-color-text-heading, var(--ant-color-text));
 }
@@ -1915,18 +2025,18 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
 .app-file-editor-md-preview .app-markdown--file-doc h2 {
   font-size: 1.28em;
   font-weight: 600;
-  letter-spacing: -0.015em;
-  line-height: 1.3;
-  margin: 1.55em 0 0.55em;
-  padding-bottom: 0.28em;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  margin: 1.65em 0 0.6em;
+  padding-bottom: 0.3em;
   border-bottom: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 85%, transparent);
 }
 
 .app-file-editor-md-preview .app-markdown--file-doc h3 {
   font-size: 1.12em;
   font-weight: 600;
-  line-height: 1.35;
-  margin: 1.25em 0 0.45em;
+  line-height: 1.4;
+  margin: 1.35em 0 0.48em;
 }
 
 .app-file-editor-md-preview .app-markdown--file-doc h4,

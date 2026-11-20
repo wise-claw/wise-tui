@@ -1,34 +1,194 @@
 .app-canvas { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.app-canvas--floating-chrome { position: relative; }
 /* 程序化聚焦以承接 ⌘W/⌘S/⌥L；不显示焦点环（画布本身已是阅读面） */
 .app-canvas:focus { outline: none; }
-.app-canvas__toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 8px; flex-shrink: 0; border-bottom: 1px solid var(--wise-border-color, #e8e8e8); }
-.app-canvas__viewport { flex: 1; min-height: 0; overflow: auto; background: var(--wise-bg-secondary, #f3f4f6); }
-.app-canvas__viewport iframe { display: block; height: 100%; min-height: 240px; margin: 0 auto; border: 0; background: white; }
+.app-canvas__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 5px 12px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  background: var(--wise-surface-canvas);
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+}
+.app-canvas__viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--wise-surface-canvas);
+}
+.app-canvas__viewport iframe { display: block; height: 100%; min-height: 240px; margin: 0 auto; border: 0; background: var(--wise-surface-canvas); }
 
-.app-canvas--expanded { position: fixed; inset: 32px 12px 12px; z-index: 3200; border: 1px solid var(--wise-border-color, #e8e8e8); border-radius: 10px; overflow: hidden; background: var(--ant-color-bg-container, white); box-shadow: 0 12px 48px #0004; }
-.app-canvas__toolbar .app-file-editor-md-toggle { padding: 0; border: 0; background: transparent; }
-.app-canvas__actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-.app-canvas__actions .ant-select { width: 84px; }
+.app-canvas--expanded {
+  position: fixed;
+  inset: 32px 12px 12px;
+  z-index: 3200;
+  border: 1px solid var(--ant-color-border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--wise-surface-canvas);
+  box-shadow: var(--wise-elevation-4);
+}
+.app-canvas__toolbar .app-file-editor-md-toggle {
+  padding: 2px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--ant-color-fill-tertiary);
+}
+.app-canvas__actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.app-canvas__actions .ant-select { width: 78px; }
+.app-canvas__actions .ant-select-single.ant-select-sm { height: 24px; font-size: 12px; }
+.app-canvas__actions .ant-select-single.ant-select-sm .ant-select-selector {
+  height: 24px;
+  padding-inline: 8px;
+  border-radius: 6px;
+  border-color: var(--ant-color-border-secondary);
+  background: var(--wise-surface-elevated);
+  color: var(--ant-color-text-secondary);
+}
+.app-canvas__actions .ant-btn.ant-btn-sm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border-color: var(--ant-color-border-secondary);
+  background: var(--wise-surface-elevated);
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+.app-canvas__actions .ant-btn.ant-btn-sm:hover:not(:disabled) {
+  border-color: var(--ant-color-border);
+  background: var(--wise-row-hover-bg);
+  color: var(--ant-color-text);
+}
 .app-canvas__loading { display: flex; justify-content: center; align-items: center; gap: 8px; height: 100%; }
+
+/* 文件编辑器内画布的右下角悬浮微胶囊：不占用顶部阅读空间，平时克制半隐、悬停清晰 */
+.app-canvas__floating-controls {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 2px 4px;
+  box-sizing: border-box;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wise-surface-elevated) 90%, transparent);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--wise-elevation-2);
+  opacity: 0.78;
+  transition:
+    opacity var(--wise-motion-fast) var(--wise-ease-out),
+    border-color var(--wise-motion-fast) var(--wise-ease-out),
+    box-shadow var(--wise-motion-fast) var(--wise-ease-out);
+}
+.app-canvas__floating-controls:hover,
+.app-canvas__floating-controls:focus-within {
+  opacity: 1;
+  border-color: var(--ant-color-border);
+  box-shadow: var(--wise-elevation-3);
+}
+.app-canvas__floating-controls .ant-select { width: auto; min-width: 66px; }
+.app-canvas__floating-controls .ant-select-single.ant-select-sm { height: 22px; font-size: 11.5px; }
+.app-canvas__floating-controls .ant-select-single.ant-select-sm .ant-select-selector {
+  height: 22px;
+  padding-inline: 8px 6px;
+  color: var(--ant-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.app-canvas__floating-controls .ant-select:hover .ant-select-selector {
+  color: var(--ant-color-text);
+}
+.app-canvas__floating-divider {
+  width: 1px;
+  height: 12px;
+  margin: 0 2px;
+  background: var(--ant-color-border-secondary);
+  flex-shrink: 0;
+}
+.app-canvas__floating-btn.ant-btn.ant-btn-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  color: var(--ant-color-text-secondary);
+}
+.app-canvas__floating-btn.ant-btn.ant-btn-sm:hover:not(:disabled) {
+  background: var(--wise-row-hover-bg);
+  color: var(--ant-color-text);
+}
+/* 滚到文档末行时留足底部余量，避免末行文字被右下角微胶囊轻压 */
+.app-canvas--floating-chrome .app-canvas__paper { padding-bottom: 64px; }
+
 .app-canvas__warnings { flex-shrink: 0; max-height: 130px; overflow: auto; padding: 6px 12px; font-size: 12px; color: var(--ant-color-warning-text, #9e6b00); }
 .app-canvas__warnings summary { cursor: pointer; }
 .app-canvas__warnings li { overflow-wrap: anywhere; }
 
-.app-canvas__document { box-sizing: border-box; min-height: 100%; margin: 0 auto; padding: 8px; }
-.app-canvas__paper { box-sizing: border-box; width: 100%; min-height: 100%; margin: 0 auto; padding: 20px 24px 28px; background: var(--ant-color-bg-container, white); color: var(--ant-color-text, #222); border-radius: 8px; box-shadow: 0 2px 12px #0001; overflow-wrap: anywhere; }
+/* 长文阅读区：随窗口扩充宽度，两侧保留简洁留白，保持洁净白底 */
+.app-canvas__document {
+  box-sizing: border-box;
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 0;
+}
+.app-canvas__paper {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--wise-reading-max-width, none);
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 24px var(--wise-reading-gutter-x, clamp(16px, 2vw, 28px)) 52px;
+  background: var(--wise-surface-canvas);
+  color: var(--ant-color-text);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  overflow-wrap: anywhere;
+}
 /* 宽表由 .app-markdown-table-wrap 横向滚动；不可把 table 设成 display:block，
    否则表格布局塌陷、16 列这种宽表会把单元格文字压成竖排。 */
 .app-canvas__paper table { border-collapse: collapse; }
 .app-canvas__source { flex: 1; min-height: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; }
-@media (max-width: 600px) { .app-canvas__document { padding: 4px; } .app-canvas__paper { padding: 12px; } }
+@media (max-width: 600px) { .app-canvas__document { padding: 0; } .app-canvas__paper { padding: 16px 16px 28px; } }
 
-/* 文档画布是长文阅读面：与聊天气泡正文（15px）齐平，靠 1.8 行距拉开阅读节奏。
-   用 .app-canvas__paper.app-markdown 提高一层权重，避免被全局 .app-markdown 的 13px 顶掉；
+/* 文档画布是长文阅读面：15px / 500 字重配合 1.82 舒朗行距，白底上中文笔画扎实清晰；
    工具栏的 100%/125% 缩放仍可在此之上临时放大整页。 */
-.app-canvas__paper.app-markdown { font-size: 15px; font-weight: 500; line-height: 1.8; }
+.app-canvas__paper.app-markdown {
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.82;
+  letter-spacing: 0.01em;
+}
 .app-canvas__paper > :first-child { margin-top: 0; }
 .app-canvas__paper > :last-child { margin-bottom: 0; }
-.app-canvas__paper.app-markdown code { font-weight: 400; }
+.app-canvas__paper.app-markdown p { margin: 0 0 0.95em; }
+.app-canvas__paper.app-markdown p:last-child { margin-bottom: 0; }
+.app-canvas__paper.app-markdown strong,
+.app-canvas__paper.app-markdown b { font-weight: 600; }
+.app-canvas__paper.app-markdown code { font-weight: 500; }
+.app-canvas__paper.app-markdown code:not(pre code) {
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--ant-color-fill-tertiary) 92%, var(--wise-surface-canvas));
+  border-color: color-mix(in srgb, var(--ant-color-border-secondary) 85%, transparent);
+}
 .app-canvas__paper.app-markdown h1,
 .app-canvas__paper.app-markdown h2,
 .app-canvas__paper.app-markdown h3,
@@ -36,25 +196,51 @@
 .app-canvas__paper.app-markdown h5,
 .app-canvas__paper.app-markdown h6 {
   color: var(--ant-color-text-heading, var(--ant-color-text));
+  font-weight: 600;
 }
-.app-canvas__paper.app-markdown h1 { font-size: 1.48em; }
-.app-canvas__paper.app-markdown h2 { font-size: 1.28em; }
-.app-canvas__paper.app-markdown h3 { font-size: 1.1em; }
+.app-canvas__paper.app-markdown h1 {
+  font-size: 1.62em;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  margin: 0 0 0.7em;
+  padding-bottom: 0.4em;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+}
+.app-canvas__paper.app-markdown h2 {
+  font-size: 1.28em;
+  line-height: 1.36;
+  letter-spacing: -0.01em;
+  margin: 1.65em 0 0.6em;
+}
+.app-canvas__paper.app-markdown h3 {
+  font-size: 1.12em;
+  line-height: 1.4;
+  margin: 1.35em 0 0.48em;
+}
 .app-canvas__paper.app-markdown h4,
 .app-canvas__paper.app-markdown h5,
-.app-canvas__paper.app-markdown h6 { font-size: 1em; }
+.app-canvas__paper.app-markdown h6 { font-size: 1em; margin: 1.15em 0 0.4em; }
+.app-canvas__paper.app-markdown ul,
+.app-canvas__paper.app-markdown ol {
+  margin: 0.45em 0 1em;
+  padding-left: 1.6em;
+}
+.app-canvas__paper.app-markdown li { margin: 0.3em 0; }
 .app-canvas__paper.app-markdown li::marker {
-  color: var(--ant-color-text-secondary);
+  color: var(--ant-color-text-tertiary);
 }
 .app-canvas__paper .app-markdown-code__lang {
   color: var(--ant-color-text-secondary);
 }
-.app-canvas__paper th, .app-canvas__paper td { padding: 8px 14px; border: 1px solid var(--ant-color-border-secondary, #e5e7eb); text-align: left; }
-.app-canvas__paper th { background: var(--ant-color-fill-quaternary, #f8fafc); }
-.app-canvas__toolbar select { margin-left: 8px; padding: 4px 8px; border: 1px solid var(--ant-color-border, #d9d9d9); border-radius: 6px; color: inherit; background: var(--ant-color-bg-container, white); }
+.app-canvas__paper th, .app-canvas__paper td { padding: 8px 14px; border: 1px solid var(--ant-color-border-secondary); text-align: left; }
+.app-canvas__paper th { background: var(--wise-surface-recessed); font-weight: 600; }
+.app-canvas__toolbar select { margin-left: 8px; padding: 4px 8px; border: 1px solid var(--ant-color-border-secondary); border-radius: 6px; color: inherit; background: var(--wise-surface-elevated); }
 .app-canvas__paper.app-markdown blockquote {
-  margin-left: 0;
-  padding-left: 16px;
-  border-left: 0;
-  color: color-mix(in srgb, var(--ant-color-text) 75%, var(--ant-color-text-secondary));
+  margin: 1em 0;
+  padding: 0.6em 1em;
+  border-left: 3px solid color-mix(in srgb, var(--ant-color-primary) 55%, var(--ant-color-border));
+  border-radius: 0 8px 8px 0;
+  background: var(--wise-surface-recessed);
+  color: var(--ant-color-text-secondary);
 }
