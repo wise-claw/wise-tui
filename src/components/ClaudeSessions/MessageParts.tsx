@@ -12,6 +12,7 @@ import {
   joinAssistantTextPartBodies,
 } from "../../utils/assistantTextParts";
 import { isSkillToolPart, skillToolDisplayName } from "../../utils/skillToolPart";
+import { looksLikeMermaidSource } from "../../utils/mermaidBlock";
 import { LinkifiedPre } from "./LinkifiedPre";
 import { Markdown, StreamingReplyHint, ThinkingDots, ThinkingHintIcon } from "./Markdown";
 import { TurnFilesChangedSummaryCard } from "./TurnFilesChangedSummaryCard";
@@ -670,7 +671,10 @@ export function shouldRenderOutputAsMarkdown(part: ToolUsePart): boolean {
     /^(?:#+\s|[-*+]\s|\d+\.\s)/m.test(text) ||  // headings, bullets, numbered lists at the start of any line
     /^(?:---|___|\*\*\*)$/m.test(text) ||       // horizontal lines
     /^```/m.test(text) ||                       // 围栏代码块（整段为 ``` 代码时仍按 Markdown 渲染）
-    /!\[[^\]\n]*\]\((?:<[^>\n]+>|[^)\n]+)\)/.test(text) || // 图片或音频产物
+    /!\[[^\]\n]*\]\((?:<[^>\n]+>|[^)\n]+)\)/.test(text) || // 图片、视频或音频产物
+    /\[[^\]\n]*\]\((?:<[^>\n]+>|[^)\n]+)\.(?:mp4|webm|mov|m4v|mp3|wav|ogg|m4a|aac|flac|opus|weba|mmd|mermaid)(?:[?#][^)\n]*)?>?\)/i.test(text) || // 音视频或流程图链接
+    /<(?:video|audio)\b[^>]*>/i.test(text) ||   // HTML 音视频标签
+    looksLikeMermaidSource(text) ||              // 裸 Mermaid 流程图
     /\*\*[^*\n]+\*\*/.test(text) ||             // **bold**
     /`[^`\n]+`/.test(text) ||                   // `inline code`
     /(?:^|[^A-Za-z0-9_])__[^_\n]+__(?:[^A-Za-z0-9_]|$)/m.test(text) ||     // __bold__（两侧非单词字符）

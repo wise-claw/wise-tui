@@ -1,0 +1,66 @@
+.app-markdown-mermaid--inline-host {
+  display: block;
+}
+
+.app-markdown-mermaid--source-view .app-markdown-mermaid__viewport,
+.app-markdown-mermaid--source-view .app-markdown-mermaid__hint {
+  display: none;
+}
+
+.app-markdown-mermaid--source-view .app-markdown-mermaid__source {
+  display: block;
+  padding: 44px 14px 14px;
+  border-radius: 0;
+}
+
+.app-markdown-mermaid-file {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 8px 0;
+}
+
+.app-markdown-mermaid-file__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.app-markdown-mermaid-file__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+}
+
+.app-markdown-mermaid-file__title .anticon {
+  color: var(--ant-color-primary);
+  flex: none;
+}
+
+.app-markdown-mermaid-file__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-markdown-mermaid-file .app-markdown-mermaid {
+  margin: 0;
+}
+
+.app-markdown-mermaid-file__status {
+  display: block;
+  padding: 16px 12px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 12px;
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+  text-align: center;
+}

@@ -28,6 +28,12 @@
 }
 .app-markdown-video__title .anticon { color: var(--ant-color-primary); flex: none; }
 .app-markdown-video__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-markdown-video__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
 .app-markdown-video__download {
   display: inline-flex;
   align-items: center;
@@ -58,8 +64,25 @@
   background: #000;
 }
 .app-markdown-video__status {
-  padding: 24px 12px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 20px 12px;
   color: var(--ant-color-text-secondary);
   font-size: 12px;
   text-align: center;
+}
+.app-markdown-video__open-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--ant-color-border);
+  border-radius: 6px;
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.app-markdown-video__open-btn:hover {
+  border-color: var(--ant-color-primary);
+  color: var(--ant-color-primary);
 }

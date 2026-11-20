@@ -124,4 +124,25 @@ describe("UserMessageDisplayBody 附件展示", () => {
     expect(host.querySelectorAll(".app-claude-user-message-image-attachment").length).toBe(1);
     expect(host.querySelector(".app-claude-user-message-attachments")?.textContent).toBe("1 个附件");
   });
+
+  test("视频、音频与流程图附件渲染为可展开预览的标签", () => {
+    const host = renderMessage(
+      "[附图 /tmp/demo.mp4]\n[附图 /tmp/voice.mp3]\n[附图 /tmp/arch.mmd]",
+    );
+    const chips = host.querySelectorAll<HTMLButtonElement>(".app-claude-user-message-media-chip");
+    expect(chips.length).toBe(3);
+    expect(host.querySelector(".app-claude-user-message-attachments")).toBeNull();
+
+    act(() => { chips[0]!.click(); });
+    expect(host.querySelector(".app-markdown-video")).not.toBeNull();
+
+    act(() => { chips[1]!.click(); });
+    expect(host.querySelector(".app-markdown-audio")).not.toBeNull();
+
+    act(() => { chips[2]!.click(); });
+    expect(host.querySelector(".app-markdown-mermaid-file")).not.toBeNull();
+
+    act(() => { chips[2]!.click(); });
+    expect(host.querySelector(".app-claude-user-message-media-preview")).toBeNull();
+  });
 });

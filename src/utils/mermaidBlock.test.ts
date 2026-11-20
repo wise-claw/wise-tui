@@ -125,3 +125,22 @@ describe("splitMermaidSourceAndTrailingMarkdown", () => {
     expect(trailingMarkdown).toContain("正文");
   });
 });
+
+describe("mermaid directives, frontmatter, and modern diagram types", () => {
+  test("recognizes mermaid blocks starting with init directive, comments, or YAML frontmatter", () => {
+    const withInit = "%%{init: {'theme': 'neutral'}}%%\nflowchart TD\n  A --> B";
+    const withFrontmatter = "---\ntitle: 审批流\n---\nflowchart LR\n  A --> B";
+    const withComment = "%% 主流程\nsequenceDiagram\n  A->>B: ping";
+    expect(looksLikeMermaidSource(withInit)).toBe(true);
+    expect(looksLikeMermaidSource(withFrontmatter)).toBe(true);
+    expect(looksLikeMermaidSource(withComment)).toBe(true);
+    expect(shouldRenderFencedBlockAsMermaid(withInit, "mermaid")).toBe(true);
+    expect(shouldRenderFencedBlockAsMermaid(withFrontmatter, "mmd")).toBe(true);
+    expect(shouldRenderFencedBlockAsMermaid(withComment, "mermaidjs")).toBe(true);
+  });
+
+  test("recognizes modern Mermaid v11 diagram keywords", () => {
+    expect(looksLikeMermaidSource("kanban\n  Todo\n    id1[Design]")).toBe(true);
+    expect(looksLikeMermaidSource("packet-beta\n  0-15: Source Port")).toBe(true);
+  });
+});

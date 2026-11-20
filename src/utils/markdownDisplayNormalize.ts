@@ -1046,6 +1046,130 @@ function stripUnconvertedHtmlMarkup(text: string): string {
     .trim();
 }
 
+const FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+
+/** 仅对围栏代码块之外的正文应用转换，避免破坏 Mermaid（`<br/>`、`<<interface>>`、`-->|label|`）及源码示例。 */
+function transformOutsideFencedCodeBlocks(
+  text: string,
+  transform: (segment: string) => string,
+): string {
+  if (!text.includes("```") && !text.includes("~~~")) {
+    return transform(text);
+  }
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let buffer: string[] = [];
+  let inFence = false;
+  let fenceChar = "";
+  let fenceLen = 0;
+
+  const flushProse = () => {
+    if (buffer.length === 0) return;
+    const raw = buffer.join("\n");
+    const leadingNewlines = raw.match(/^\n+/)?.[0] ?? "";
+    const trailingNewlines = raw.length > leadingNewlines.length ? (raw.match(/\n+$/)?.[0] ?? "") : "";
+    const core = raw.slice(leadingNewlines.length, raw.length - trailingNewlines.length);
+    if (!core) {
+      out.push(raw);
+    } else {
+      out.push(`${leadingNewlines}${transform(core)}${trailingNewlines}`);
+    }
+    buffer = [];
+  };
+
+  for (const line of lines) {
+    if (!inFence) {
+      const open = FENCE_OPEN_RE.exec(line);
+      if (open) {
+        flushProse();
+        inFence = true;
+        fenceChar = open[1]![0]!;
+        fenceLen = open[1]!.length;
+        out.push(line);
+        continue;
+      }
+      buffer.push(line);
+      continue;
+    }
+
+    out.push(line);
+    const trimmed = line.trim();
+    if (
+      trimmed.length >= fenceLen
+      && trimmed[0] === fenceChar
+      && [...trimmed].every((ch) => ch === fenceChar)
+    ) {
+      inFence = false;
+      fenceChar = "";
+      fenceLen = 0;
+    }
+  }
+
+  flushProse();
+  return out.join("\n");
+}
+
+function readHtmlAttr(attrs: string, name: string): string {
+  const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>` + "`" + `]+))`, "i");
+  const match = re.exec(attrs);
+  return (match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim();
+}
+
+function extractHtmlMediaSrc(attrs: string, innerHtml: string): string {
+  const direct = readHtmlAttr(attrs, "src");
+  if (direct) return decodeBasicHtmlEntities(direct).trim();
+  const sourceMatch = /<source\b([^>]*)>/i.exec(innerHtml);
+  if (sourceMatch?.[1]) {
+    const nested = readHtmlAttr(sourceMatch[1], "src");
+    if (nested) return decodeBasicHtmlEntities(nested).trim();
+  }
+  return "";
+}
+
+function isUnsafeHtmlMediaSrc(src: string): boolean {
+  return /^(?:javascript|vbscript):/i.test(src.trim());
+}
+
+/**
+ * 将正文中裸写的 HTML `<video>` / `<audio>` 标签转换为 Markdown 媒体语法 `![标题](<src>)`，
+ * 以便会话消息列表统一渲染为内联视频 / 音频播放器；跳过行内反引号代码与围栏代码块。
+ */
+export function convertHtmlMediaTagsToMarkdown(text: string): string {
+  if (!/<(?:video|audio)\b/i.test(text)) return text;
+
+  return transformOutsideFencedCodeBlocks(text, (segment) => {
+    const mask = buildInlineCodeOrEscapeMask(segment);
+    const mediaRe =
+      /<(video|audio)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/gi;
+    let out = "";
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = mediaRe.exec(segment)) !== null) {
+      if (mask[match.index]) continue;
+      const tag = (match[1] ?? "").toLowerCase();
+      const attrs = match[2] ?? "";
+      const inner = match[3] ?? "";
+      const src = extractHtmlMediaSrc(attrs, inner);
+      if (!src || isUnsafeHtmlMediaSrc(src)) continue;
+
+      const fallbackLabel = tag === "video" ? "视频" : "音频";
+      const explicitLabel =
+        readHtmlAttr(attrs, "title")
+        || readHtmlAttr(attrs, "aria-label")
+        || stripInlineHtml(inner.replace(/<(?:source|track)\b[^>]*>/gi, ""));
+      const rawLabel = (explicitLabel && explicitLabel.length <= 80 ? explicitLabel : fallbackLabel)
+        .replace(/[\r\n]+/g, " ")
+        .replace(/[\[\]]/g, "")
+        .trim() || fallbackLabel;
+
+      out += `${segment.slice(lastIndex, match.index)}\n\n![${rawLabel}](<${src}>)\n\n`;
+      lastIndex = match.index + match[0].length;
+    }
+    if (lastIndex === 0) return segment;
+    return (out + segment.slice(lastIndex)).replace(/\n{3,}/g, "\n\n");
+  });
+}
+
 /** 完整 HTML 文档（Codex 等）转为 Markdown 文本，供 marked 解析。 */
 export function htmlDocumentToMarkdown(
   text: string,
@@ -1055,7 +1179,7 @@ export function htmlDocumentToMarkdown(
   if (!/<!doctype\s+html\b|<html[\s>/]/i.test(trimmed)) return text;
   const body = extractHtmlBodyContent(trimmed, opts);
   if (!body.trim()) return "";
-  return llmHtmlFragmentToMarkdown(body, opts);
+  return llmHtmlFragmentToMarkdown(convertHtmlMediaTagsToMarkdown(body), opts);
 }
 
 /** 渲染前统一规范化助手 Markdown（HTML 文档/片段、表格、全角符号等）。 */
@@ -1071,9 +1195,14 @@ export function normalizeMarkdownForDisplay(
     const htmlAsMd = htmlDocumentToMarkdown(htmlDoc, opts);
     source = preamble ? `${preamble}\n\n${htmlAsMd}` : htmlAsMd;
   }
-  let markdown = llmHtmlFragmentToMarkdown(source, opts);
+  source = convertHtmlMediaTagsToMarkdown(source);
+  let markdown = transformOutsideFencedCodeBlocks(source, (segment) =>
+    llmHtmlFragmentToMarkdown(segment, opts),
+  );
   if (opts?.streaming && /<[a-z!/]/i.test(markdown)) {
-    markdown = stripUnconvertedHtmlMarkup(markdown);
+    markdown = transformOutsideFencedCodeBlocks(markdown, (segment) =>
+      /<[a-z!/]/i.test(segment) ? stripUnconvertedHtmlMarkup(segment) : segment,
+    );
   }
   markdown = normalizeMarkdownLineBreaks(markdown);
   markdown = normalizeInlineMarkdownStructures(markdown);
@@ -1082,11 +1211,11 @@ export function normalizeMarkdownForDisplay(
   // 先补全缺前导 `|` 的数据行 / 裸分隔行，再插入表前空行——否则
   // ensureBlankLineBeforePipeTables 会把 `**chat** | 说明 |` 拆成段落 + 裸 `|`。
   markdown = repairLoosePipeTableSyntax(markdown);
-  markdown = ensureBlankLineBeforePipeTables(markdown);
+  markdown = transformOutsideFencedCodeBlocks(markdown, ensureBlankLineBeforePipeTables);
   markdown = removeOrphanPipeLines(markdown);
   markdown = recoverSplitPipeTableBlocks(markdown);
   markdown = normalizeTableSeparatorRows(markdown);
   markdown = alignPipeTableDataRowsToHeader(markdown);
   markdown = normalizePipeTables(markdown);
-  return normalizeInlineHtmlBreakTags(markdown);
+  return transformOutsideFencedCodeBlocks(markdown, normalizeInlineHtmlBreakTags);
 }

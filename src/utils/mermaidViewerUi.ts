@@ -12,6 +12,10 @@ const ZOOM_FIT_ICON =
   '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3"/></svg>';
 const EXPAND_ICON =
   '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 9V2h7M9 2h5v5M14 7v7H7"/></svg>';
+const CODE_ICON =
+  '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5M9 3l-2 10"/></svg>';
+const DOWNLOAD_ICON =
+  '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7.5M5 7.5 8 10.5l3-3M3 13h10"/></svg>';
 const COPY_ICON =
   '<svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M6.25 6.25V2.92h10.83v10.83h-3.33M13.75 6.25v10.83H2.92V6.25h10.83z"/></svg>';
 const CLOSE_ICON =
@@ -51,11 +55,19 @@ function createMermaidZoomControls(doc: Document): HTMLDivElement {
   return group;
 }
 
-export function createMermaidToolbar(doc: Document, opts?: { includeExpand?: boolean }): HTMLDivElement {
+export function createMermaidToolbar(doc: Document, opts?: { includeExpand?: boolean; includeSourceToggle?: boolean }): HTMLDivElement {
   const toolbar = doc.createElement("div");
   toolbar.className = "app-markdown-mermaid__toolbar";
 
   toolbar.appendChild(createMermaidZoomControls(doc));
+
+  if (opts?.includeSourceToggle !== false) {
+    const sourceBtn = createZoomButton(doc, "toggle-source", "查看源码", CODE_ICON);
+    toolbar.appendChild(sourceBtn);
+  }
+
+  const downloadBtn = createZoomButton(doc, "download-svg", "下载 SVG", DOWNLOAD_ICON);
+  toolbar.appendChild(downloadBtn);
 
   if (opts?.includeExpand !== false) {
     const expandBtn = createZoomButton(doc, "expand", "全屏查看", EXPAND_ICON);
@@ -119,11 +131,18 @@ export function mountRenderedMermaidDiagram(
     block.appendChild(sourceEl);
   }
 
+  block.classList.remove("app-markdown-mermaid--source-view");
   block.classList.add("app-markdown-mermaid--rendered");
   block.setAttribute("data-mermaid-rendered", "true");
   block.setAttribute("aria-label", "流程图");
   bindMermaidToolbarActions(block, toolbar);
-  bindMermaidDiagramViewport(block, { mode: "inline", initialScale: 1 });
+  bindMermaidDiagramViewport(block, { mode: "inline", initialScale: "fit-auto" });
+}
+
+export function unmountMermaidDiagramUi(block: HTMLElement): void {
+  destroyMermaidDiagramViewport(block);
+  toolbarListeners.get(block)?.();
+  toolbarListeners.delete(block);
 }
 
 function readMermaidSource(block: Element): string {
@@ -151,8 +170,45 @@ function closeMermaidLightbox(overlay: HTMLElement): void {
   }
 }
 
+function toggleMermaidSourceView(block: HTMLElement, button: HTMLButtonElement): void {
+  const sourceEl = block.querySelector<HTMLElement>(".app-markdown-mermaid__source");
+  if (!sourceEl) return;
+  const showingSource = block.classList.toggle("app-markdown-mermaid--source-view");
+  sourceEl.hidden = !showingSource;
+  const label = showingSource ? "查看图表" : "查看源码";
+  button.setAttribute("aria-pressed", showingSource ? "true" : "false");
+  button.setAttribute("aria-label", label);
+  button.setAttribute("data-tooltip", label);
+}
+
+function downloadMermaidSvg(block: Element): void {
+  const svgHtml = readMermaidCanvasHtml(block);
+  if (!svgHtml) return;
+  try {
+    const blob = new Blob([svgHtml], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "flowchart.svg";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch {
+    /* ignore */
+  }
+}
+
 function handleMermaidAction(block: HTMLElement, action: string, button: HTMLButtonElement): void {
   if (handleMermaidZoomAction(block, action)) return;
+  if (action === "toggle-source") {
+    toggleMermaidSourceView(block, button);
+    return;
+  }
+  if (action === "download-svg") {
+    downloadMermaidSvg(block);
+    return;
+  }
   if (action === "expand") {
     openMermaidLightbox(block);
     return;
@@ -184,9 +240,10 @@ export function openMermaidLightbox(block: Element): void {
   const actions = overlay.querySelector<HTMLElement>(".app-markdown-mermaid-lightbox__actions");
   if (panel && actions) {
     actions.appendChild(createMermaidZoomControls(document));
+    const downloadBtn = createZoomButton(document, "download-svg", "下载 SVG", DOWNLOAD_ICON);
     const copyBtn = createZoomButton(document, "copy", "复制 Mermaid 源码", COPY_ICON);
     const closeBtn = createZoomButton(document, "close", "关闭", CLOSE_ICON);
-    actions.append(copyBtn, closeBtn);
+    actions.append(downloadBtn, copyBtn, closeBtn);
   }
 
   const source = readMermaidSource(block);

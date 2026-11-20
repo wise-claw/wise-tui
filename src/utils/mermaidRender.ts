@@ -1,4 +1,4 @@
-import { mountRenderedMermaidDiagram } from "./mermaidViewerUi";
+import { mountRenderedMermaidDiagram, unmountMermaidDiagramUi } from "./mermaidViewerUi";
 import {
   buildMermaidRenderAttempts,
   normalizeMermaidSourceForRender,
@@ -264,6 +264,12 @@ function collectPendingMermaidBlocks(container: HTMLElement): HTMLElement[] {
     if (el !== container) blocks.push(el);
   }
   return blocks;
+}
+
+/** 卸载或重渲染前清理 Mermaid 块的视口监听与 IntersectionObserver。 */
+export function cleanupMermaidBlock(block: HTMLElement): void {
+  disconnectMermaidBlockObserver(block);
+  unmountMermaidDiagramUi(block);
 }
 
 /** 将容器内待渲染的 Mermaid 占位块调度为「进视口再渲染」。 */

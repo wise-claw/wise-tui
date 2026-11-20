@@ -859,6 +859,7 @@ pub fn run() {
             project_relative_files::read_chat_audio_base64,
             project_relative_files::read_chat_image_base64,
             project_relative_files::read_chat_video_base64,
+            project_relative_files::read_chat_mermaid_text,
             project_relative_files::list_project_relative_directory,
             project_relative_files::write_project_relative_file,
             project_relative_files::append_project_relative_file,

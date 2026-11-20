@@ -6,7 +6,7 @@ export type MermaidViewportMode = "inline" | "lightbox";
 
 export type MermaidViewportOptions = {
   mode?: MermaidViewportMode;
-  initialScale?: number | "fit" | "fit-width";
+  initialScale?: number | "fit" | "fit-width" | "fit-auto";
 };
 
 function readSvgDimensions(svg: SVGSVGElement): { w: number; h: number } {
@@ -104,6 +104,12 @@ export function initMermaidDiagramViewport(
     const initial = opts?.initialScale;
     if (initial === "fit") return fitAllScale();
     if (initial === "fit-width") return fitWidthScale();
+    if (initial === "fit-auto") {
+      // 未布局（测试或隐藏容器）保持 100%；仅当图表宽于视口时等比缩放到容器宽度，小图维持清晰 100%。
+      if (viewport.clientWidth <= 0) return 1;
+      const { availW } = readViewportMetrics(viewport, padX, padY);
+      return baseW > availW ? clampZoom(availW / baseW) : 1;
+    }
     if (typeof initial === "number") return clampZoom(initial);
     if (mode === "lightbox") return clampZoom(Math.max(fitWidthScale(), 0.75));
     return 1;

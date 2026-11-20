@@ -66,8 +66,9 @@ const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "i
 
 const VIDEO_EXTENSIONS = new Set(["mp4", "mov", "webm", "avi", "mkv", "m4v", "wmv", "flv", "mpeg", "mpg"]);
 
-const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "ogg", "m4a", "aac", "flac"]);
+const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "ogg", "m4a", "aac", "flac", "opus", "weba"]);
 const INLINE_VIDEO_EXTENSIONS = new Set(["mp4", "webm", "mov", "m4v"]);
+const MERMAID_EXTENSIONS = new Set(["mmd", "mermaid"]);
 
 const EXCEL_EXTENSIONS = new Set(["xlsx", "xls", "xlsm", "xlsb", "csv"]);
 
@@ -81,7 +82,7 @@ export type RepositoryBinaryPreviewState =
   | { kind: "doc"; relativePath: string; absolutePath: string };
 
 function getPathName(path: string): string {
-  return path.split("/").pop()?.toLowerCase() ?? "";
+  return path.split(/[\\/]/).pop()?.toLowerCase() ?? "";
 }
 
 function getPathExt(path: string): string {
@@ -144,8 +145,25 @@ export function isInlineVideoFilePath(path: string): boolean {
   return INLINE_VIDEO_EXTENSIONS.has(getPathExt(path));
 }
 
+export function isMermaidFilePath(path: string): boolean {
+  return MERMAID_EXTENSIONS.has(getPathExt(path));
+}
+
 export function mediaMimeType(path: string): string {
-  const types: Record<string, string> = { mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", m4a: "audio/mp4", aac: "audio/aac", flac: "audio/flac", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm" };
+  const types: Record<string, string> = {
+    mp3: "audio/mpeg",
+    wav: "audio/wav",
+    ogg: "audio/ogg",
+    opus: "audio/ogg",
+    weba: "audio/webm",
+    m4a: "audio/mp4",
+    aac: "audio/aac",
+    flac: "audio/flac",
+    mp4: "video/mp4",
+    m4v: "video/mp4",
+    mov: "video/quicktime",
+    webm: "video/webm",
+  };
   return types[getPathExt(path)] ?? "application/octet-stream";
 }
 

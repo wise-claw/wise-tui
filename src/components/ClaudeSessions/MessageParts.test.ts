@@ -64,6 +64,9 @@ describe("shouldRenderOutputAsMarkdown", () => {
   test("renders MCP video artifact output as markdown", () => {
     expect(shouldRenderOutputAsMarkdown(buildPart("mcp__wise-video-gen__generate_video", "视频已生成：/repo/clip.mp4\n\n![一段视频](</repo/clip.mp4>)"))).toBe(true);
     expect(shouldRenderOutputAsMarkdown(buildPart("mcp__MiniMax__generate_video", "![生成视频](/repo/wise-video.mp4)"))).toBe(true);
+    expect(shouldRenderOutputAsMarkdown(buildPart("custom_workflow", "[观看视频](https://cdn.example.com/demo.mp4?sig=1)"))).toBe(true);
+    expect(shouldRenderOutputAsMarkdown(buildPart("custom_workflow", '<audio controls src="voice.mp3"></audio>'))).toBe(true);
+    expect(shouldRenderOutputAsMarkdown(buildPart("custom_workflow", "flowchart TD\n  A[开始] --> B[结束]"))).toBe(true);
   });
 
   test("detects headings and bullet lists correctly as markdown", () => {

@@ -1,12 +1,35 @@
-const MERMAID_FENCE_LANGS = new Set(["mermaid", "flowchart", "graph", "diagram"]);
+const MERMAID_FENCE_LANGS = new Set(["mermaid", "mermaidjs", "mmd", "flowchart", "graph", "diagram"]);
 
 const MERMAID_DIAGRAM_START_RE =
-  /^(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|journey|gantt|pie(?:Title)?|gitGraph|mindmap|timeline|sankey(?:-beta)?|block(?:-beta)?|quadrantChart|xychart-(?:beta|v2)|C4Context|C4Container|C4Component|C4Dynamic|C4Deployment|requirementDiagram|architecture-(?:beta|v2))\b/i;
+  /^(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|journey|gantt|pie(?:Title)?|gitGraph|mindmap|timeline|sankey(?:-beta)?|block(?:-beta)?|quadrantChart|xychart-(?:beta|v2)|C4Context|C4Container|C4Component|C4Dynamic|C4Deployment|requirementDiagram|architecture-(?:beta|v2)|packet(?:-beta)?|kanban|zenuml|radar(?:-beta)?|treemap(?:-beta)?)\b/i;
 
 const FLOWCHART_DIRECTION_RE = /^(?:flowchart|graph)\s+(?:TB|TD|BT|RL|LR)\b/i;
 
 const PROGRAMMING_FENCE_LANG_RE =
   /^(?:python|py|javascript|js|typescript|ts|tsx|jsx|ruby|rb|go|golang|rust|rs|java|kotlin|kt|swift|php|c\+\+|cpp|c#|cs|sql|bash|sh|zsh|fish|powershell|ps1|json|yaml|yml|html|css|scss|less|dockerfile|makefile|lua|r|scala|perl|vue|svelte)\b/i;
+
+/** 跳过前导空行、YAML frontmatter（`--- ... ---`）、`%%` 注释/指令与无障碍标题，定位图表声明首行。 */
+function stripMermaidLeadingMetadata(text: string): string {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  let i = 0;
+  while (i < lines.length && !lines[i]!.trim()) i += 1;
+  if (i < lines.length && lines[i]!.trim() === "---") {
+    let end = i + 1;
+    while (end < lines.length && lines[end]!.trim() !== "---") end += 1;
+    if (end < lines.length) {
+      i = end + 1;
+    }
+  }
+  while (i < lines.length) {
+    const trimmed = lines[i]!.trim();
+    if (!trimmed || trimmed.startsWith("%%") || /^acc(?:Title|Descr)\s*:/i.test(trimmed)) {
+      i += 1;
+      continue;
+    }
+    break;
+  }
+  return lines.slice(i).join("\n").trim();
+}
 
 /** 围栏 info 字符串是否应视为 Mermaid 图表语言。 */
 export function isMermaidFenceLanguage(lang: string): boolean {
@@ -25,14 +48,15 @@ function isProgrammingFenceLanguage(lang: string): boolean {
   return PROGRAMMING_FENCE_LANG_RE.test(trimmed);
 }
 
-/** 文本首行是否像 Mermaid 图表声明。 */
+/** 文本（跳过前导指令 / frontmatter 后）首行是否像 Mermaid 图表声明。 */
 export function looksLikeMermaidSource(text: string): boolean {
-  const firstLine = text.trim().split("\n")[0]?.trim() ?? "";
+  const effective = stripMermaidLeadingMetadata(text);
+  const firstLine = effective.split("\n")[0]?.trim() ?? "";
   return MERMAID_DIAGRAM_START_RE.test(firstLine);
 }
 
 function hasMermaidDiagramBody(text: string): boolean {
-  const body = text.trim();
+  const body = stripMermaidLeadingMetadata(text);
   if (!body) return false;
   const firstLine = body.split("\n")[0]?.trim() ?? "";
   if (FLOWCHART_DIRECTION_RE.test(firstLine)) return true;

@@ -11,6 +11,8 @@ const MAX_FIRST_FILE_CANDIDATES: usize = 32;
 const MAX_BINARY_PREVIEW_BYTES: u64 = 45 * 1024 * 1024;
 /// 会话内联视频产物上限（生成短片通常远小于此）；超过则提示用系统应用打开。
 const MAX_CHAT_VIDEO_BYTES: u64 = 100 * 1024 * 1024;
+/// 会话内联 Mermaid 流程图文件上限（纯文本源码）。
+const MAX_CHAT_MERMAID_BYTES: u64 = 2 * 1024 * 1024;
 /// 仓库文件编辑器可读/可写的 UTF-8 正文上限（与前端 Monaco 大文件路径对齐）。
 const MAX_EDITOR_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -660,6 +662,45 @@ mod tests {
     }
 }
 
+fn expand_chat_home_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
+        if let Some(home) = dirs::home_dir() {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(trimmed)
+}
+
+fn resolve_chat_scoped_file(
+    project_path: Option<&str>,
+    raw_path: &str,
+    wise_root: &Path,
+    kind_label: &str,
+) -> Result<(PathBuf, Metadata), String> {
+    let path = expand_chat_home_path(raw_path);
+    let (canonical, metadata) = if path.is_absolute() {
+        let canonical = path.canonicalize().map_err(|e| format!("无法访问{kind_label}：{e}"))?;
+        let in_wise = wise_root.canonicalize().ok().is_some_and(|root| canonical.starts_with(root));
+        let in_project = project_path.filter(|s| !s.trim().is_empty())
+            .and_then(|root| canonicalize_project_dir(root).ok())
+            .is_some_and(|root| canonical.starts_with(root));
+        if !in_wise && !in_project {
+            return Err(format!("{kind_label}不在当前仓库或 Wise 数据目录中"));
+        }
+        let metadata = fs::metadata(&canonical).map_err(|e| format!("无法读取{kind_label}：{e}"))?;
+        (canonical, metadata)
+    } else {
+        let root = project_path.filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| format!("未选择{kind_label}所属仓库"))?;
+        resolve_project_relative_regular_file(root, raw_path.trim())?
+    };
+    if !metadata.is_file() {
+        return Err(format!("{kind_label}不是普通文件"));
+    }
+    Ok((canonical, metadata))
+}
+
 /// Read audio referenced by a chat message, limited to its repository or Wise data.
 #[tauri::command]
 pub(crate) async fn read_chat_audio_base64(
@@ -674,23 +715,10 @@ pub(crate) async fn read_chat_audio_base64(
 fn read_chat_audio_base64_blocking(project_path: Option<&str>, audio_path: &str, wise_root: &Path) -> Result<String, String> {
     let path = Path::new(audio_path.trim());
     let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
-    if !["wav", "mp3", "m4a", "aac", "ogg", "flac"].contains(&ext.as_str()) {
+    if !["wav", "mp3", "m4a", "aac", "ogg", "flac", "opus", "weba"].contains(&ext.as_str()) {
         return Err("不支持的音频格式".into());
     }
-    let (canonical, metadata) = if path.is_absolute() {
-        let canonical = path.canonicalize().map_err(|e| format!("无法访问音频：{e}"))?;
-        let in_wise = wise_root.canonicalize().ok().is_some_and(|root| canonical.starts_with(root));
-        let in_project = project_path.filter(|s| !s.trim().is_empty())
-            .and_then(|root| canonicalize_project_dir(root).ok())
-            .is_some_and(|root| canonical.starts_with(root));
-        if !in_wise && !in_project { return Err("音频不在当前仓库或 Wise 数据目录中".into()); }
-        let metadata = fs::metadata(&canonical).map_err(|e| format!("无法读取音频：{e}"))?;
-        (canonical, metadata)
-    } else {
-        let root = project_path.filter(|s| !s.trim().is_empty()).ok_or("未选择音频所属仓库")?;
-        resolve_project_relative_regular_file(root, audio_path.trim())?
-    };
-    if !metadata.is_file() { return Err("音频不是普通文件".into()); }
+    let (canonical, metadata) = resolve_chat_scoped_file(project_path, audio_path, wise_root, "音频")?;
     if metadata.len() > MAX_BINARY_PREVIEW_BYTES { return Err("音频超过 45MB，无法在会话内播放".into()); }
     let bytes = fs::read(canonical).map_err(|e| format!("无法读取音频：{e}"))?;
     Ok(STANDARD.encode(bytes))
@@ -713,20 +741,7 @@ fn read_chat_image_base64_blocking(project_path: Option<&str>, image_path: &str,
     if !["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif"].contains(&ext.as_str()) {
         return Err("不支持的图片格式".into());
     }
-    let (canonical, metadata) = if path.is_absolute() {
-        let canonical = path.canonicalize().map_err(|e| format!("无法访问图片：{e}"))?;
-        let in_wise = wise_root.canonicalize().ok().is_some_and(|root| canonical.starts_with(root));
-        let in_project = project_path.filter(|s| !s.trim().is_empty())
-            .and_then(|root| canonicalize_project_dir(root).ok())
-            .is_some_and(|root| canonical.starts_with(root));
-        if !in_wise && !in_project { return Err("图片不在当前仓库或 Wise 数据目录中".into()); }
-        let metadata = fs::metadata(&canonical).map_err(|e| format!("无法读取图片：{e}"))?;
-        (canonical, metadata)
-    } else {
-        let root = project_path.filter(|s| !s.trim().is_empty()).ok_or("未选择图片所属仓库")?;
-        resolve_project_relative_regular_file(root, image_path.trim())?
-    };
-    if !metadata.is_file() { return Err("图片不是普通文件".into()); }
+    let (canonical, metadata) = resolve_chat_scoped_file(project_path, image_path, wise_root, "图片")?;
     if metadata.len() > MAX_BINARY_PREVIEW_BYTES { return Err("图片超过 45MB，无法在会话内展示".into()); }
     let bytes = fs::read(canonical).map_err(|e| format!("无法读取图片：{e}"))?;
     Ok(STANDARD.encode(bytes))
@@ -749,23 +764,32 @@ fn read_chat_video_base64_blocking(project_path: Option<&str>, video_path: &str,
     if !["mp4", "webm", "mov", "m4v"].contains(&ext.as_str()) {
         return Err("不支持的会话内视频格式".into());
     }
-    let (canonical, metadata) = if path.is_absolute() {
-        let canonical = path.canonicalize().map_err(|e| format!("无法访问视频：{e}"))?;
-        let in_wise = wise_root.canonicalize().ok().is_some_and(|root| canonical.starts_with(root));
-        let in_project = project_path.filter(|s| !s.trim().is_empty())
-            .and_then(|root| canonicalize_project_dir(root).ok())
-            .is_some_and(|root| canonical.starts_with(root));
-        if !in_wise && !in_project { return Err("视频不在当前仓库或 Wise 数据目录中".into()); }
-        let metadata = fs::metadata(&canonical).map_err(|e| format!("无法读取视频：{e}"))?;
-        (canonical, metadata)
-    } else {
-        let root = project_path.filter(|s| !s.trim().is_empty()).ok_or("未选择视频所属仓库")?;
-        resolve_project_relative_regular_file(root, video_path.trim())?
-    };
-    if !metadata.is_file() { return Err("视频不是普通文件".into()); }
+    let (canonical, metadata) = resolve_chat_scoped_file(project_path, video_path, wise_root, "视频")?;
     if metadata.len() > MAX_CHAT_VIDEO_BYTES { return Err("视频超过 100MB，请用系统默认应用打开".into()); }
     let bytes = fs::read(canonical).map_err(|e| format!("无法读取视频：{e}"))?;
     Ok(STANDARD.encode(bytes))
+}
+
+/// Read a Mermaid flowchart file (.mmd / .mermaid) referenced by a chat message, limited to its repository or Wise data.
+#[tauri::command]
+pub(crate) async fn read_chat_mermaid_text(
+    project_path: Option<String>,
+    mermaid_path: String,
+) -> Result<String, String> {
+    crate::blocking_ipc::run_blocking("read_chat_mermaid_text", move || {
+        read_chat_mermaid_text_blocking(project_path.as_deref(), &mermaid_path, &crate::wise_paths::wise_dir()?)
+    }).await
+}
+
+fn read_chat_mermaid_text_blocking(project_path: Option<&str>, mermaid_path: &str, wise_root: &Path) -> Result<String, String> {
+    let path = Path::new(mermaid_path.trim());
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !["mmd", "mermaid"].contains(&ext.as_str()) {
+        return Err("不支持的流程图文件格式".into());
+    }
+    let (canonical, metadata) = resolve_chat_scoped_file(project_path, mermaid_path, wise_root, "流程图")?;
+    if metadata.len() > MAX_CHAT_MERMAID_BYTES { return Err("流程图文件超过 2MB，无法在会话内渲染".into()); }
+    fs::read_to_string(canonical).map_err(|e| format!("无法读取流程图：{e}"))
 }
 
 #[cfg(test)]
@@ -845,6 +869,36 @@ mod chat_video_tests {
         #[cfg(unix)] {
             std::os::unix::fs::symlink(temp.path().join("outside.mp4"), repo.join("escape.mp4")).unwrap();
             assert!(read_chat_video_base64_blocking(Some(root), "escape.mp4", &wise).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod chat_mermaid_tests {
+    use super::*;
+    #[test]
+    fn reads_only_mermaid_files_within_repository_or_wise_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        let wise = temp.path().join("wise");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&wise).unwrap();
+        fs::write(repo.join("flow.mmd"), "flowchart TD\n  A --> B\n").unwrap();
+        fs::write(wise.join("arch.mermaid"), "graph LR\n  X --> Y\n").unwrap();
+        fs::write(temp.path().join("outside.mmd"), "flowchart TD\n  A --> B\n").unwrap();
+        fs::write(repo.join("notes.txt"), "not mermaid").unwrap();
+        let root = repo.to_str().unwrap();
+        assert_eq!(
+            read_chat_mermaid_text_blocking(Some(root), "flow.mmd", &wise).unwrap(),
+            "flowchart TD\n  A --> B\n"
+        );
+        assert!(read_chat_mermaid_text_blocking(Some(root), wise.join("arch.mermaid").to_str().unwrap(), &wise).is_ok());
+        assert!(read_chat_mermaid_text_blocking(Some(root), "../outside.mmd", &wise).is_err());
+        assert!(read_chat_mermaid_text_blocking(Some(root), temp.path().join("outside.mmd").to_str().unwrap(), &wise).is_err());
+        assert!(read_chat_mermaid_text_blocking(Some(root), "notes.txt", &wise).is_err());
+        #[cfg(unix)] {
+            std::os::unix::fs::symlink(temp.path().join("outside.mmd"), repo.join("escape.mmd")).unwrap();
+            assert!(read_chat_mermaid_text_blocking(Some(root), "escape.mmd", &wise).is_err());
         }
     }
 }

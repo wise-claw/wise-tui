@@ -5295,6 +5295,63 @@
   line-height: 1;
 }
 
+.app-claude-user-message-media-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-claude-user-message-media-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-claude-user-message-media-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 6px;
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text-secondary);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.app-claude-user-message-media-chip:hover,
+.app-claude-user-message-media-chip--active {
+  border-color: var(--ant-color-primary);
+  color: var(--ant-color-primary);
+  background: color-mix(in srgb, var(--ant-color-primary) 6%, var(--ant-color-bg-container));
+}
+
+.app-claude-user-message-media-chip .anticon {
+  flex: none;
+  font-size: 11px;
+}
+
+.app-claude-user-message-media-chip__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-claude-user-message-media-preview {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .app-claude-user-message-collapsible {
   min-width: 0;
   max-width: 100%;

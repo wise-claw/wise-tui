@@ -656,3 +656,34 @@ describe("wrapBareShellCommandLines", () => {
     );
   });
 });
+
+describe("HTML media tags & fenced mermaid preservation", () => {
+  test("converts raw HTML video and audio tags into Markdown media syntax outside code", () => {
+    const input = [
+      '请看示例 `<video src="ignored.mp4"></video>`：',
+      '<video controls title="演示视频"><source src="clips/demo.mp4" type="video/mp4"></video>',
+      '<audio controls src="https://cdn.example.com/voice.mp3?token=1"></audio>',
+      "```html",
+      '<video src="inside-code.mp4"></video>',
+      "```",
+    ].join("\n");
+    const out = normalizeMarkdownForDisplay(input);
+    expect(out).toContain("`<video src=\"ignored.mp4\"></video>`");
+    expect(out).toContain("![演示视频](<clips/demo.mp4>)");
+    expect(out).toContain("![音频](<https://cdn.example.com/voice.mp3?token=1>)");
+    expect(out).toContain('<video src="inside-code.mp4"></video>');
+  });
+
+  test("preserves <br/> and angle brackets inside fenced mermaid diagrams", () => {
+    const input = [
+      "下面是流程图：",
+      "",
+      "```mermaid",
+      "flowchart TD",
+      '  A["第一行<br/>第二行"] -->|x < y| B["<<Service>>"]',
+      "```",
+    ].join("\n");
+    const out = normalizeMarkdownForDisplay(input);
+    expect(out).toContain('A["第一行<br/>第二行"] -->|x < y| B["<<Service>>"]');
+  });
+});

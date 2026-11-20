@@ -1,13 +1,21 @@
-import { PictureOutlined } from "@ant-design/icons";
+import { ApartmentOutlined, AudioOutlined, PictureOutlined, VideoCameraOutlined } from "@ant-design/icons";
 import { Image } from "antd";
 import { memo, useMemo, useState } from "react";
 import type { ClaudeMessage } from "../../types";
 import { userMessagePlainTextForDisplay } from "../../utils/claudeChatMessageDisplay";
 import { stripAppliedDefaultInstructionFromDisplayText } from "../../utils/composerDefaultInstruction";
-import { isImageFilePath } from "../../utils/repositoryFilePreview";
+import {
+  isAudioFilePath,
+  isImageFilePath,
+  isMermaidFilePath,
+  isVideoFilePath,
+} from "../../utils/repositoryFilePreview";
 import { extractImportantUserInputForDisplay } from "../../utils/userMessageImportantInput";
 import { splitUserMessageAtRefs } from "../../utils/userMessageAtRefs";
+import { MarkdownAudio } from "./MarkdownAudio";
 import { useChatImageUrl } from "./MarkdownImage";
+import { MarkdownMermaidFileCard } from "./MarkdownMermaid";
+import { MarkdownVideoCard } from "./MarkdownVideo";
 import { UserMessageCollapsibleBody } from "./UserMessageCollapsibleBody";
 
 interface Props {
@@ -106,9 +114,80 @@ const UserMessageImageAttachment = memo(function UserMessageImageAttachment({ pa
   );
 });
 
+type UserMediaAttachmentItem =
+  | { kind: "video"; path: string }
+  | { kind: "audio"; path: string }
+  | { kind: "mermaid"; path: string };
+
+function UserMessageMediaAttachments({ items }: { items: UserMediaAttachmentItem[] }) {
+  const [expandedPath, setExpandedPath] = useState<string | null>(null);
+  const activeItem = items.find((item) => item.path === expandedPath) ?? null;
+
+  return (
+    <div className="app-claude-user-message-media-group">
+      <div className="app-claude-user-message-media-chips" role="group" aria-label="媒体与流程图附件">
+        {items.map((item) => {
+          const filename = attachmentFileName(item.path);
+          const expanded = expandedPath === item.path;
+          const kindLabel = item.kind === "video" ? "视频" : item.kind === "audio" ? "音频" : "流程图";
+          const icon =
+            item.kind === "video" ? (
+              <VideoCameraOutlined aria-hidden />
+            ) : item.kind === "audio" ? (
+              <AudioOutlined aria-hidden />
+            ) : (
+              <ApartmentOutlined aria-hidden />
+            );
+          return (
+            <button
+              key={item.path}
+              type="button"
+              className={`app-claude-user-message-media-chip${expanded ? " app-claude-user-message-media-chip--active" : ""}`}
+              aria-expanded={expanded}
+              aria-label={`${expanded ? "收起" : "预览"}${kindLabel} ${filename}`}
+              title={`${expanded ? "收起" : "点击预览"}${kindLabel}：${filename}`}
+              onClick={() => setExpandedPath((prev) => (prev === item.path ? null : item.path))}
+            >
+              {icon}
+              <span className="app-claude-user-message-media-chip__name">{filename}</span>
+            </button>
+          );
+        })}
+      </div>
+      {activeItem ? (
+        <div className="app-claude-user-message-media-preview">
+          {activeItem.kind === "video" ? (
+            <MarkdownVideoCard path={activeItem.path} />
+          ) : activeItem.kind === "audio" ? (
+            <MarkdownAudio path={activeItem.path} />
+          ) : (
+            <MarkdownMermaidFileCard path={activeItem.path} />
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function UserMessageAttachments({ paths }: { paths: string[] }) {
-  const imagePaths = paths.filter(isImageFilePath);
-  const filePaths = paths.filter((path) => !isImageFilePath(path));
+  const imagePaths: string[] = [];
+  const mediaItems: UserMediaAttachmentItem[] = [];
+  const filePaths: string[] = [];
+
+  for (const path of paths) {
+    if (isImageFilePath(path)) {
+      imagePaths.push(path);
+    } else if (isVideoFilePath(path)) {
+      mediaItems.push({ kind: "video", path });
+    } else if (isAudioFilePath(path)) {
+      mediaItems.push({ kind: "audio", path });
+    } else if (isMermaidFilePath(path)) {
+      mediaItems.push({ kind: "mermaid", path });
+    } else {
+      filePaths.push(path);
+    }
+  }
+
   return (
     <>
       {imagePaths.length > 0 ? (
@@ -124,6 +203,7 @@ function UserMessageAttachments({ paths }: { paths: string[] }) {
           </div>
         </Image.PreviewGroup>
       ) : null}
+      {mediaItems.length > 0 ? <UserMessageMediaAttachments items={mediaItems} /> : null}
       {filePaths.length > 0 ? (
         <div className="app-claude-user-message-attachments" title={filePaths.join("\n")}>
           {filePaths.length} 个附件

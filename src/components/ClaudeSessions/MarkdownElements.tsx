@@ -1,15 +1,15 @@
-import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { message } from "antd";
 import ReactMarkdown, { defaultUrlTransform, type Components, type UrlTransform } from "react-markdown";
-import { ChatAudioRepositoryContext, MarkdownAudio, localAudioPath } from "./MarkdownAudio";
+import { ChatAudioRepositoryContext, MarkdownAudio, localAudioPath, remoteAudioUrl } from "./MarkdownAudio";
 import { MarkdownImageCard, localImagePath } from "./MarkdownImage";
-import { MarkdownVideoCard, localVideoPath } from "./MarkdownVideo";
+import { MarkdownMermaidBlock, MarkdownMermaidFileCard, localMermaidPath } from "./MarkdownMermaid";
+import { MarkdownVideoCard, localNonInlineVideoPath, localVideoPath, remoteVideoUrl } from "./MarkdownVideo";
 import remarkGfm from "remark-gfm";
 import { attachExternalLinkDelegation, isSafeExternalHref, openExternalUrl } from "../../services/openExternal";
 import { plainTextToLinkedHtml } from "../../utils/autolinkUrl";
 import { highlightMarkdownCode, formatMarkdownCodeLanguageLabel } from "../../utils/markdownCodeHighlight";
 import { isProseFenceLanguage, planFencedBlockDisplay, prepareMarkdownForDisplay } from "../../utils/markdownRenderPipeline";
-import { renderMermaidInContainer } from "../../utils/mermaidRender";
 import { splitMarkdownIntoStableBlocks } from "../../utils/markdownStableBlocks";
 import "./markdownCodeHighlight.css";
 
@@ -111,13 +111,21 @@ export const MarkdownImage = memo(function MarkdownImage({
 
 const MarkdownChatImage: NonNullable<Components["img"]> = (props) => {
   const repository = useContext(ChatAudioRepositoryContext);
+  const remoteVideo = remoteVideoUrl(props.src);
+  if (remoteVideo) return <MarkdownVideoCard remoteUrl={remoteVideo} label={props.alt} />;
+  const remoteAudio = remoteAudioUrl(props.src);
+  if (remoteAudio) return <MarkdownAudio remoteUrl={remoteAudio} label={props.alt} />;
   if (repository !== null) {
     const imagePath = localImagePath(props.src);
     if (imagePath) return <MarkdownImageCard path={imagePath} label={props.alt} />;
     const videoPath = localVideoPath(props.src);
     if (videoPath) return <MarkdownVideoCard path={videoPath} label={props.alt} />;
+    const nonInlineVideo = localNonInlineVideoPath(props.src);
+    if (nonInlineVideo) return <MarkdownVideoCard path={nonInlineVideo} label={props.alt} nonInline />;
     const audioPath = localAudioPath(props.src);
     if (audioPath) return <MarkdownAudio path={audioPath} label={props.alt} />;
+    const mermaidPath = localMermaidPath(props.src);
+    if (mermaidPath) return <MarkdownMermaidFileCard path={mermaidPath} label={props.alt} />;
   }
   return <MarkdownImage {...props} />;
 };
@@ -125,10 +133,19 @@ const MarkdownChatImage: NonNullable<Components["img"]> = (props) => {
 const MarkdownChatLink: NonNullable<Components["a"]> = ({ href, children, node: _node, ...props }) => {
   const repository = useContext(ChatAudioRepositoryContext);
   if (repository !== null) {
+    const label = flattenCodeChildren(children).trim() || undefined;
     const videoPath = localVideoPath(href);
-    if (videoPath) return <MarkdownVideoCard path={videoPath} />;
+    if (videoPath) return <MarkdownVideoCard path={videoPath} label={label} />;
+    const nonInlineVideo = localNonInlineVideoPath(href);
+    if (nonInlineVideo) return <MarkdownVideoCard path={nonInlineVideo} label={label} nonInline />;
     const audioPath = localAudioPath(href);
-    if (audioPath) return <MarkdownAudio path={audioPath} />;
+    if (audioPath) return <MarkdownAudio path={audioPath} label={label} />;
+    const mermaidPath = localMermaidPath(href);
+    if (mermaidPath) return <MarkdownMermaidFileCard path={mermaidPath} label={label} />;
+    const remoteVideo = remoteVideoUrl(href);
+    if (remoteVideo) return <MarkdownVideoCard remoteUrl={remoteVideo} label={label} />;
+    const remoteAudio = remoteAudioUrl(href);
+    if (remoteAudio) return <MarkdownAudio remoteUrl={remoteAudio} label={label} />;
   }
   return (
     <a {...props} href={href} className="app-markdown-link" target="_blank" rel="noopener noreferrer"
@@ -243,44 +260,6 @@ const MarkdownFencedCodeBlock = memo(function MarkdownFencedCodeBlock({
   shallowPrePropsEqual(prev.preProps, next.preProps),
 );
 
-const MarkdownMermaidBlock = memo(function MarkdownMermaidBlock({
-  source,
-  streaming,
-}: {
-  source: string;
-  streaming: boolean;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-
-  useLayoutEffect(() => {
-    const block = ref.current;
-    if (!block || streaming) return;
-    void renderMermaidInContainer(block);
-  }, [source, streaming]);
-
-  if (streaming) {
-    return (
-      <div className="app-markdown-code app-markdown-code--mermaid-pending">
-        <pre>
-          <code className="language-mermaid">{source}</code>
-        </pre>
-        <MarkdownCopyButton text={source} />
-      </div>
-    );
-  }
-
-  return (
-    <div ref={ref} className="app-markdown-mermaid" role="figure" aria-label="流程图">
-      <div className="app-markdown-mermaid__status" role="status">
-        流程图将在可见时渲染…
-      </div>
-      <pre className="app-markdown-mermaid__source" hidden>
-        {source}
-      </pre>
-    </div>
-  );
-});
-
 /**
  * 「**标签：** 正文」式的行内加粗标签（如 `**最新旗舰：**`、`**注意：**`）。
  *
@@ -340,7 +319,17 @@ function MarkdownStrong({ children, node: _node }: ComponentPropsWithoutRef<"str
 const REMARK_PLUGINS = [remarkGfm];
 /** Markdown 默认 URL 过滤；需要放行额外协议的预览器可在此基础上包装。 */
 export const defaultMarkdownUrlTransform: UrlTransform = (url) =>
-  (localAudioPath(url) || localImagePath(url) || localVideoPath(url)) ? url : defaultUrlTransform(url);
+  (
+    localAudioPath(url)
+    || localImagePath(url)
+    || localVideoPath(url)
+    || localNonInlineVideoPath(url)
+    || localMermaidPath(url)
+    || remoteAudioUrl(url)
+    || remoteVideoUrl(url)
+  )
+    ? url
+    : defaultUrlTransform(url);
 
 /** 稳定块单独 memo：流式重建时前缀块源码不变 → 跳过重解析，只有尾块重渲。 */
 const MarkdownStableChunk = memo(function MarkdownStableChunk({
@@ -468,13 +457,23 @@ export function createMarkdownComponents(opts: {
       const plan = planFencedBlockDisplay(text, lang);
 
       if (plan.kind === "mermaid") {
-        return <MarkdownMermaidBlock source={plan.text} streaming={streaming} />;
+        return (
+          <MarkdownMermaidBlock
+            source={plan.text}
+            streaming={streaming}
+            copyButton={<MarkdownCopyButton text={plan.text} />}
+          />
+        );
       }
 
       if (plan.kind === "mermaid-plus-markdown" && depth < MAX_NESTED_MARKDOWN_DEPTH) {
         return (
           <div className="app-markdown-mermaid-with-prose">
-            <MarkdownMermaidBlock source={plan.mermaid} streaming={streaming} />
+            <MarkdownMermaidBlock
+              source={plan.mermaid}
+              streaming={streaming}
+              copyButton={<MarkdownCopyButton text={plan.mermaid} />}
+            />
             <div className="app-markdown-prose-from-fence">
               <MarkdownBody source={plan.markdown} streaming={false} depth={depth + 1} />
             </div>
