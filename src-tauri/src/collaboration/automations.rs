@@ -582,12 +582,16 @@ pub fn tick(c: &Connection, repos: &RepoDirectory) -> CResult<usize> {
                             ))
                         })?
                         .collect::<Result<Vec<_>, _>>()?;
+                    let mut last_cursor: Option<i64> = None;
                     for (cursor, id, name, body, automated) in events {
                         if !automated && name == rule.event_name {
                             let payload = serde_json::from_str(&body)?;
                             fire(c, &rule, &format!("event:{id}"), Some(&payload), repos)?;
                             fired += 1;
                         }
+                        last_cursor = Some(cursor);
+                    }
+                    if let Some(cursor) = last_cursor {
                         c.execute(
                             "UPDATE agent_automations SET event_cursor=?2 WHERE id=?1",
                             params![rule.id, cursor],

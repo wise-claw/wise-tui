@@ -267,6 +267,15 @@ fn parse_process_snapshot(text: &str, app_pid: u32) -> (u64, Vec<RawClaudePsRow>
             app_memory_bytes = memory_bytes;
         }
 
+        // >99% 的系统进程与 claude 无关；先做零分配 ASCII 大小写无关预筛，跳过 args 拼接与 to_lowercase()。
+        if !trimmed
+            .as_bytes()
+            .windows(6)
+            .any(|w| w.eq_ignore_ascii_case(b"claude"))
+        {
+            continue;
+        }
+
         let args = cols.collect::<Vec<_>>().join(" ");
         let args_lower = args.to_lowercase();
         if !is_claude_process_line(comm, &args_lower) {
@@ -361,6 +370,7 @@ fn collect_system_memory_bytes() -> (u64, u64) {
         .unwrap_or_default();
 
     let mut page_size: u64 = 4096;
+    let mut used_pages: u64 = 0;
     for line in vm_text.lines() {
         if let Some(start) = line.find("page size of ") {
             let rest = &line[start + "page size of ".len()..];
@@ -369,27 +379,26 @@ fn collect_system_memory_bytes() -> (u64, u64) {
                     page_size = parsed;
                 }
             }
-            break;
+            continue;
         }
-    }
-
-    let mut used_pages: u64 = 0;
-    for key in [
-        "Pages active",
-        "Pages inactive",
-        "Pages speculative",
-        "Pages wired down",
-        "Pages occupied by compressor",
-    ] {
-        if let Some(line) = vm_text.lines().find(|l| l.starts_with(key)) {
-            let num = line
-                .split(':')
-                .nth(1)
-                .unwrap_or("")
-                .trim()
-                .trim_end_matches('.');
-            if let Ok(v) = num.replace('.', "").parse::<u64>() {
-                used_pages = used_pages.saturating_add(v);
+        if line.starts_with("Pages active")
+            || line.starts_with("Pages inactive")
+            || line.starts_with("Pages speculative")
+            || line.starts_with("Pages wired down")
+            || line.starts_with("Pages occupied by compressor")
+        {
+            if let Some(raw_num) = line.split(':').nth(1) {
+                let mut val: u64 = 0;
+                let mut any_digit = false;
+                for b in raw_num.bytes() {
+                    if b.is_ascii_digit() {
+                        val = val.saturating_mul(10).saturating_add((b - b'0') as u64);
+                        any_digit = true;
+                    }
+                }
+                if any_digit {
+                    used_pages = used_pages.saturating_add(val);
+                }
             }
         }
     }

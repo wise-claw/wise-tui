@@ -368,23 +368,24 @@ fn read_log_tail(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let start = len.saturating_sub(MAX_LOG_TAIL_BYTES as u64);
     file.seek(SeekFrom::Start(start)).ok()?;
-    let mut buf = String::new();
-    file.read_to_string(&mut buf).ok()?;
-    if start > 0 {
-        if let Some(idx) = buf.find('\n') {
-            buf = buf[idx + 1..].to_string();
+    let mut raw = Vec::new();
+    file.take(MAX_LOG_TAIL_BYTES as u64 + 64)
+        .read_to_end(&mut raw)
+        .ok()?;
+    let slice = if start > 0 {
+        match raw.iter().position(|&b| b == b'\n') {
+            Some(idx) => &raw[idx + 1..],
+            None => &raw[..],
         }
-    }
-    Some(buf)
+    } else {
+        &raw[..]
+    };
+    Some(String::from_utf8_lossy(slice).into_owned())
 }
 
 fn collect_from_server_log(path: &Path, out: &mut Vec<FccTraceEntry>) {
-    let text = match read_log_tail(path) {
-        Some(t) if !t.is_empty() => t,
-        _ => match fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(_) => return,
-        },
+    let Some(text) = read_log_tail(path).filter(|t| !t.is_empty()) else {
+        return;
     };
     let mut pending: HashMap<String, PendingServerLogTrace> = HashMap::new();
     let mut last_by_path: HashMap<String, String> = HashMap::new();

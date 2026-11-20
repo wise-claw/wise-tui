@@ -259,20 +259,27 @@ fn scan_one_jsonl(fp: &Path, min_day: NaiveDate) -> FileScanAcc {
         Ok(x) => x,
         Err(_) => return out,
     };
-    let reader = BufReader::with_capacity(READ_BUF_CAP, f);
-    for line in reader.lines() {
-        let line = match line {
-            Ok(l) => l,
+    let mut reader = BufReader::with_capacity(READ_BUF_CAP, f);
+    let mut by_day: HashMap<NaiveDate, Acc> = HashMap::new();
+    let mut line = String::with_capacity(4096);
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
             Err(_) => break,
-        };
-        if line.len() > MAX_LINE_BYTES {
+        }
+        let trimmed = line.trim_end_matches(&['\n', '\r'][..]);
+        if trimmed.len() > MAX_LINE_BYTES {
             continue;
         }
-        if let Some((day, acc)) = parse_usage_event(&line, min_day) {
-            let k = day.format("%Y-%m-%d").to_string();
-            out.daily.entry(k).or_default().merge(&acc);
+        if let Some((day, acc)) = parse_usage_event(trimmed, min_day) {
+            by_day.entry(day).or_default().merge(&acc);
             out.lines_ok += 1;
         }
+    }
+    for (day, acc) in by_day {
+        out.daily.insert(day.format("%Y-%m-%d").to_string(), acc);
     }
     out
 }

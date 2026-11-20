@@ -14,6 +14,7 @@ const WISE_BINDING_NAME = "__wiseMonitorReport";
 const SLOW_REQUEST_REPORT_MS = 3000;
 const LONG_TASK_REPORT_MS = 500;
 const TRAIL_MAX = 10;
+const MAX_TRACKED_REQUESTS = 2000;
 
 /** @type {Map<number, { sessionId: string, url: string }>} */
 const attachedTabs = new Map();
@@ -227,25 +228,29 @@ async function cropVisibleTabScreenshot(dataUrl, rect) {
     const blob = await res.blob();
     if (!blob || blob.size <= 0) return null;
     const bitmap = await createImageBitmap(blob);
-    const crop = rect
-      ? computeCropPixels(rect, rect.dpr || 1, bitmap.width, bitmap.height)
-      : { sx: 0, sy: 0, sw: bitmap.width, sh: bitmap.height };
-    const fitted = fitCropSize(crop.sw, crop.sh);
-    const canvas = new OffscreenCanvas(fitted.width, fitted.height);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    ctx.drawImage(bitmap, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, fitted.width, fitted.height);
-    let out = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.82 });
-    if (out.size > 4 * 1024 * 1024) {
-      out = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.62 });
+    try {
+      const crop = rect
+        ? computeCropPixels(rect, rect.dpr || 1, bitmap.width, bitmap.height)
+        : { sx: 0, sy: 0, sw: bitmap.width, sh: bitmap.height };
+      const fitted = fitCropSize(crop.sw, crop.sh);
+      const canvas = new OffscreenCanvas(fitted.width, fitted.height);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.drawImage(bitmap, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, fitted.width, fitted.height);
+      let out = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.82 });
+      if (out.size > 4 * 1024 * 1024) {
+        out = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.62 });
+      }
+      if (!out || out.size <= 0 || out.size > 4 * 1024 * 1024) return null;
+      return {
+        alt: rect ? "选区截图" : "可见区域截图",
+        mime: "image/jpeg",
+        dataBase64: await blobToBase64(out),
+        url: "",
+      };
+    } finally {
+      bitmap.close();
     }
-    if (!out || out.size <= 0 || out.size > 4 * 1024 * 1024) return null;
-    return {
-      alt: rect ? "选区截图" : "可见区域截图",
-      mime: "image/jpeg",
-      dataBase64: await blobToBase64(out),
-      url: "",
-    };
   } catch (err) {
     console.warn("[wise-page-monitor] crop screenshot failed", err);
     return null;
@@ -406,6 +411,7 @@ async function detachTab(tabId) {
   attachedTabs.delete(tabId);
   trailByTab.delete(tabId);
   alertedVitalsByTab.delete(tabId);
+  clearRequestsForTab(tabId);
   try {
     await chrome.debugger.detach({ tabId });
   } catch {
@@ -506,6 +512,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   attachedTabs.delete(tabId);
   trailByTab.delete(tabId);
   alertedVitalsByTab.delete(tabId);
+  clearRequestsForTab(tabId);
 });
 
 chrome.debugger.onDetach.addListener((source) => {
@@ -513,11 +520,20 @@ chrome.debugger.onDetach.addListener((source) => {
     attachedTabs.delete(source.tabId);
     trailByTab.delete(source.tabId);
     alertedVitalsByTab.delete(source.tabId);
+    clearRequestsForTab(source.tabId);
   }
 });
 
-/** @type {Map<string, { method: string, url: string, timestamp: number }>} */
+/** @type {Map<string, { tabId: number, method: string, url: string, timestamp: number }>} */
 const requestMetaById = new Map();
+
+function clearRequestsForTab(tabId) {
+  for (const [requestId, entry] of requestMetaById) {
+    if (entry.tabId === tabId) {
+      requestMetaById.delete(requestId);
+    }
+  }
+}
 
 function pushTrail(tabId, metric, message) {
   const m = String(metric || "").trim();
@@ -683,11 +699,25 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   if (method === "Network.requestWillBeSent") {
     const requestId = params?.requestId;
     if (!requestId) return;
-    requestMetaById.set(String(requestId), {
+    const key = String(requestId);
+    requestMetaById.delete(key);
+    requestMetaById.set(key, {
+      tabId,
       method: String(params?.request?.method || "GET"),
       url: String(params?.request?.url || ""),
       timestamp: Number(params?.timestamp || 0),
     });
+    while (requestMetaById.size > MAX_TRACKED_REQUESTS) {
+      const oldestKey = requestMetaById.keys().next().value;
+      if (oldestKey === undefined) break;
+      requestMetaById.delete(oldestKey);
+    }
+    return;
+  }
+
+  if (method === "Network.loadingFinished") {
+    const requestId = params?.requestId;
+    if (requestId) requestMetaById.delete(String(requestId));
     return;
   }
 
@@ -837,12 +867,12 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   }
 
   if (method === "Network.loadingFailed") {
-    const errorText = String(params?.errorText || "failed");
-    const lower = errorText.toLowerCase();
-    if (lower.includes("abort") || lower.includes("cancel")) return;
     const requestId = String(params?.requestId || "");
     const cached = requestMetaById.get(requestId);
     requestMetaById.delete(requestId);
+    const errorText = String(params?.errorText || "failed");
+    const lower = errorText.toLowerCase();
+    if (lower.includes("abort") || lower.includes("cancel")) return;
     const url = cached?.url || "";
     const resourceType = String(params?.type || "");
     void postIssue({

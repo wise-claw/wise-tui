@@ -211,33 +211,40 @@ fn map_history_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FeedbackLoopHist
 }
 
 fn insert_patch_batch(conn: &Connection, records: &[PatchEffectivenessRecordDto]) -> Result<u32, String> {
-    let mut count = 0u32;
-    for record in records {
-        let id = record.id.trim();
-        if id.is_empty() {
-            continue;
-        }
-        let overhead_json = record
-            .overhead_delta
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()
-            .map_err(|e| e.to_string())?;
-        conn.execute(
-            "INSERT INTO session_feedback_patch_effectiveness (
-                id, repository_path, kind, action, path, source, applied_at_ms,
-                overhead_delta_json, session_final_score
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-             ON CONFLICT(id) DO UPDATE SET
-                repository_path = excluded.repository_path,
-                kind = excluded.kind,
-                action = excluded.action,
-                path = excluded.path,
-                source = excluded.source,
-                applied_at_ms = excluded.applied_at_ms,
-                overhead_delta_json = excluded.overhead_delta_json,
-                session_final_score = excluded.session_final_score",
-            params![
+    if records.is_empty() {
+        return Ok(0);
+    }
+    crate::wise_db::in_write_tx(conn, |conn| {
+        let mut stmt = conn
+            .prepare_cached(
+                "INSERT INTO session_feedback_patch_effectiveness (
+                    id, repository_path, kind, action, path, source, applied_at_ms,
+                    overhead_delta_json, session_final_score
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(id) DO UPDATE SET
+                    repository_path = excluded.repository_path,
+                    kind = excluded.kind,
+                    action = excluded.action,
+                    path = excluded.path,
+                    source = excluded.source,
+                    applied_at_ms = excluded.applied_at_ms,
+                    overhead_delta_json = excluded.overhead_delta_json,
+                    session_final_score = excluded.session_final_score",
+            )
+            .map_err(|e| format!("prepare session_feedback_patch_effectiveness: {e}"))?;
+        let mut count = 0u32;
+        for record in records {
+            let id = record.id.trim();
+            if id.is_empty() {
+                continue;
+            }
+            let overhead_json = record
+                .overhead_delta
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|e| e.to_string())?;
+            stmt.execute(params![
                 id,
                 normalize_path(&record.repository_path),
                 record.kind.trim(),
@@ -247,12 +254,12 @@ fn insert_patch_batch(conn: &Connection, records: &[PatchEffectivenessRecordDto]
                 record.applied_at.max(0),
                 overhead_json,
                 record.session_final_score,
-            ],
-        )
-        .map_err(|e| format!("insert session_feedback_patch_effectiveness: {e}"))?;
-        count += 1;
-    }
-    Ok(count)
+            ])
+            .map_err(|e| format!("insert session_feedback_patch_effectiveness: {e}"))?;
+            count += 1;
+        }
+        Ok(count)
+    })
 }
 
 fn list_patch_records(

@@ -362,6 +362,25 @@ export const OpenInTerminalAction = memo(function OpenInTerminalAction({
   );
 });
 
+/** 仅比较与当前行渲染相关的拖拽排序字段，避免每次父级重渲染新建对象破坏 React.memo。 */
+function repositoryReorderEqualForRow(
+  prev: RepositoryReorderUi | undefined,
+  next: RepositoryReorderUi | undefined,
+  repoId: number,
+): boolean {
+  if (prev === next) return true;
+  if (!prev || !next) return false;
+  if (prev.dragHandleEnabled !== next.dragHandleEnabled) return false;
+  if (prev.rowReorderEnabled !== next.rowReorderEnabled) return false;
+  const prevDropHere =
+    prev.dropHint?.anchorRepositoryId === repoId ? prev.dropHint.placement : null;
+  const nextDropHere =
+    next.dropHint?.anchorRepositoryId === repoId ? next.dropHint.placement : null;
+  if (prevDropHere !== nextDropHere) return false;
+  if ((prev.foreignDropRowId === repoId) !== (next.foreignDropRowId === repoId)) return false;
+  return true;
+}
+
 function repositoryRowPropsEqual(
   prev: Parameters<typeof RepositoryRowInner>[0],
   next: Parameters<typeof RepositoryRowInner>[0],
@@ -397,7 +416,9 @@ function repositoryRowPropsEqual(
   if (prev.executableTaskCount !== next.executableTaskCount) return false;
   if (prev.mainSessionRunning !== next.mainSessionRunning) return false;
   if (prev.pinnedRunCommandRowActions !== next.pinnedRunCommandRowActions) return false;
-  if (prev.repositoryReorder !== next.repositoryReorder) return false;
+  if (!repositoryReorderEqualForRow(prev.repositoryReorder, next.repositoryReorder, next.repository.id)) {
+    return false;
+  }
   return true;
 }
 
@@ -743,8 +764,10 @@ function floatingRepositoryRowPropsEqual(
   if (prev.mainSessionRunning !== next.mainSessionRunning) return false;
   if (prev.pinnedRunCommandRowActions !== next.pinnedRunCommandRowActions) return false;
   if (prev.expanded !== next.expanded) return false;
-  if (prev.children !== next.children) return false;
-  if (prev.repositoryReorder !== next.repositoryReorder) return false;
+  if (next.expanded && prev.children !== next.children) return false;
+  if (!repositoryReorderEqualForRow(prev.repositoryReorder, next.repositoryReorder, next.repository.id)) {
+    return false;
+  }
   return true;
 }
 

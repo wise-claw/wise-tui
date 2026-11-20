@@ -100,39 +100,51 @@ async fn run_shell(
     spawn_with_timeout(cmd, kind, dur).await
 }
 
+const MAX_HOOK_OUTPUT_BYTES: u64 = 1024 * 1024;
+
 async fn spawn_with_timeout(
     mut cmd: Command,
     kind: HookKind,
     dur: Duration,
 ) -> ActivationOutcome {
+    cmd.kill_on_drop(true);
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
+    #[cfg(unix)]
+    cmd.process_group(0);
+
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return error_outcome(kind, format!("spawn: {e}")),
     };
+    #[cfg(unix)]
+    let pgid = child.id().map(|pid| pid as i32);
 
     let mut stdout_h = child.stdout.take();
     let mut stderr_h = child.stderr.take();
-    let mut stdout_buf = String::new();
-    let mut stderr_buf = String::new();
+    let mut stdout_bytes = Vec::new();
+    let mut stderr_bytes = Vec::new();
 
-    let collect = async {
+    let wait_result = tokio::time::timeout(dur, async {
         let stdout_fut = async {
             if let Some(h) = stdout_h.as_mut() {
-                let _ = h.read_to_string(&mut stdout_buf).await;
+                let _ = h.take(MAX_HOOK_OUTPUT_BYTES).read_to_end(&mut stdout_bytes).await;
             }
         };
         let stderr_fut = async {
             if let Some(h) = stderr_h.as_mut() {
-                let _ = h.read_to_string(&mut stderr_buf).await;
+                let _ = h.take(MAX_HOOK_OUTPUT_BYTES).read_to_end(&mut stderr_bytes).await;
             }
         };
         tokio::join!(stdout_fut, stderr_fut);
         child.wait().await
-    };
+    })
+    .await;
 
-    match tokio::time::timeout(dur, collect).await {
+    let stdout_buf = String::from_utf8_lossy(&stdout_bytes).into_owned();
+    let stderr_buf = String::from_utf8_lossy(&stderr_bytes).into_owned();
+
+    match wait_result {
         Ok(Ok(status)) => ActivationOutcome {
             kind: kind.label().to_string(),
             ok: status.success(),
@@ -144,7 +156,14 @@ async fn spawn_with_timeout(
         },
         Ok(Err(e)) => error_outcome(kind, format!("wait: {e}")),
         Err(_) => {
-            // Best-effort kill — child handle already moved into `collect`.
+            #[cfg(unix)]
+            if let Some(pgid) = pgid {
+                unsafe {
+                    libc::killpg(pgid, libc::SIGKILL);
+                }
+            }
+            let _ = child.kill().await;
+            let _ = tokio::time::timeout(Duration::from_millis(300), child.wait()).await;
             ActivationOutcome {
                 kind: kind.label().to_string(),
                 ok: false,

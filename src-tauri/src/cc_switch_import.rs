@@ -144,7 +144,10 @@ fn profile_from_settings(
 }
 
 fn load_from_cc_switch_db(path: &Path) -> Result<Vec<ImportedProfile>, String> {
-    let conn = Connection::open(path).map_err(|e| format!("无法打开 CC Switch 数据库：{e}"))?;
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(path, flags)
+        .map_err(|e| format!("无法打开 CC Switch 数据库：{e}"))?;
+    let _ = conn.busy_timeout(std::time::Duration::from_secs(2));
     let mut stmt = conn
         .prepare(
             "SELECT name, settings_config, app_type FROM providers \

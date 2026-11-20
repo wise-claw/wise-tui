@@ -73,6 +73,64 @@ pub fn build_cursor_user_turn_line(
     .to_string()
 }
 
+/// 单回合持久追加写入器（对齐 `CodexRpcTranscriptWriter`）：整个 ACP 流式回合复用同一文件句柄，
+/// 消除每个增量 token 的 `canonicalize + create_dir_all + open + 2×write + close` 系统调用风暴。
+pub struct CursorTranscriptWriter {
+    file: fs::File,
+}
+
+impl CursorTranscriptWriter {
+    pub fn open(project_path: &str, tab_session_id: &str) -> Result<Self, String> {
+        let path = cursor_session_jsonl_path(project_path, tab_session_id)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建 cursor-runs 目录失败: {e}"))?;
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|e| format!("打开 cursor 会话落盘失败: {e}"))?;
+        Ok(Self { file })
+    }
+
+    pub fn append_line(&mut self, line: &str) -> Result<(), String> {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        let mut buf = Vec::with_capacity(trimmed.len() + 1);
+        buf.extend_from_slice(trimmed.as_bytes());
+        buf.push(b'\n');
+        self.file
+            .write_all(&buf)
+            .map_err(|e| format!("写入 cursor 会话落盘失败: {e}"))
+    }
+
+    pub fn append_lines(&mut self, lines: &[String]) -> Result<(), String> {
+        let mut total = 0usize;
+        for line in lines {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                total += trimmed.len() + 1;
+            }
+        }
+        if total == 0 {
+            return Ok(());
+        }
+        let mut buf = Vec::with_capacity(total);
+        for line in lines {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                buf.extend_from_slice(trimmed.as_bytes());
+                buf.push(b'\n');
+            }
+        }
+        self.file
+            .write_all(&buf)
+            .map_err(|e| format!("写入 cursor 会话落盘失败: {e}"))
+    }
+}
+
 pub fn append_cursor_session_line(
     project_path: &str,
     tab_session_id: &str,
@@ -82,19 +140,8 @@ pub fn append_cursor_session_line(
     if trimmed.is_empty() {
         return Ok(());
     }
-    let path = cursor_session_jsonl_path(project_path, tab_session_id)?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建 cursor-runs 目录失败: {e}"))?;
-    }
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .map_err(|e| format!("写入 cursor 会话落盘失败: {e}"))?;
-    file.write_all(trimmed.as_bytes())
-        .and_then(|_| file.write_all(b"\n"))
-        .map_err(|e| format!("写入 cursor 会话落盘失败: {e}"))?;
-    Ok(())
+    let mut writer = CursorTranscriptWriter::open(project_path, tab_session_id)?;
+    writer.append_line(trimmed)
 }
 
 pub fn load_cursor_session_jsonl(

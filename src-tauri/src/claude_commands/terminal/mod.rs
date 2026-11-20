@@ -98,17 +98,16 @@ enum PtyReaderEvent {
     Eof,
 }
 
-/// Split PTY byte stream on UTF-8 boundaries so text consumers never receive torn
-/// multibyte sequences.
-fn drain_valid_utf8_chunks(carry: &mut Vec<u8>) -> Vec<String> {
-    let mut chunks = Vec::new();
+/// Split PTY byte stream on UTF-8 boundaries directly into `out`, avoiding per-read
+/// intermediate `Vec<String>` + `String` allocations on the hot PTY reader thread.
+fn drain_valid_utf8_into(carry: &mut Vec<u8>, out: &mut String) {
     loop {
         if carry.is_empty() {
             break;
         }
         match std::str::from_utf8(carry.as_slice()) {
             Ok(text) => {
-                chunks.push(text.to_string());
+                out.push_str(text);
                 carry.clear();
                 break;
             }
@@ -116,7 +115,7 @@ fn drain_valid_utf8_chunks(carry: &mut Vec<u8>) -> Vec<String> {
                 let valid_up_to = error.valid_up_to();
                 if valid_up_to > 0 {
                     if let Ok(text) = std::str::from_utf8(&carry[..valid_up_to]) {
-                        chunks.push(text.to_string());
+                        out.push_str(text);
                     }
                     carry.drain(0..valid_up_to);
                     continue;
@@ -130,7 +129,17 @@ fn drain_valid_utf8_chunks(carry: &mut Vec<u8>) -> Vec<String> {
             }
         }
     }
-    chunks
+}
+
+#[cfg(test)]
+fn drain_valid_utf8_chunks(carry: &mut Vec<u8>) -> Vec<String> {
+    let mut out = String::new();
+    drain_valid_utf8_into(carry, &mut out);
+    if out.is_empty() {
+        Vec::new()
+    } else {
+        vec![out]
+    }
 }
 
 /// PTY shells spawned from the GUI often inherit a weak or missing `TERM` and trigger
@@ -313,10 +322,16 @@ impl TerminalSession {
         }
         self.info.cursor += text.len();
         self.output_buffer.push_str(text);
-        while self.output_buffer.len() > TERMINAL_BUFFER_MAX {
-            let trim = (self.output_buffer.len() - TERMINAL_BUFFER_MAX)
-                .min(TERMINAL_BUFFER_TRIM_CHUNK)
-                .max(1);
+        if self.output_buffer.len() > TERMINAL_BUFFER_MAX {
+            // 超过上限时至少一次性裁剪 TERMINAL_BUFFER_TRIM_CHUNK（64KB）做均摊，
+            // 避免每 16ms 4~16KB 小写入都对 1MB 缓冲执行一次全量 memmove。
+            let mut trim = (self.output_buffer.len() - TERMINAL_BUFFER_MAX)
+                .max(TERMINAL_BUFFER_TRIM_CHUNK)
+                .min(self.output_buffer.len());
+            // 必须对齐 UTF-8 字符边界，否则 drain 会 panic 并毒化 TerminalManager 锁。
+            while trim < self.output_buffer.len() && !self.output_buffer.is_char_boundary(trim) {
+                trim += 1;
+            }
             self.output_buffer.drain(0..trim);
             self.buffer_start_cursor += trim;
         }
@@ -480,9 +495,7 @@ impl TerminalManager {
                             }
                         }
                         carry.extend_from_slice(&bytes);
-                        for text in drain_valid_utf8_chunks(&mut carry) {
-                            pending.push_str(&text);
-                        }
+                        drain_valid_utf8_into(&mut carry, &mut pending);
                         if should_flush_terminal_output(pending.len(), last_flush.elapsed(), false)
                         {
                             flush_pending(&mut pending, &mut last_flush);

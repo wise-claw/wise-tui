@@ -193,13 +193,9 @@ fn search_repository_files_blocking(
             let Some((rel, is_dir)) = searchable_walk_entry(&entry, &root_path) else {
                 continue;
             };
-            let base = Path::new(&rel)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("");
             let rel_l = rel.to_lowercase();
-            let base_l = base.to_lowercase();
-            let Some(score) = score_repository_search_match(&base_l, &rel_l, &q) else {
+            let base_l = rel_l.rsplit('/').next().unwrap_or(&rel_l);
+            let Some(score) = score_repository_search_match(base_l, &rel_l, &q) else {
                 continue;
             };
             scored.push((score, rel, is_dir));
@@ -270,29 +266,43 @@ fn should_skip_content_search_file(path: &Path) -> bool {
     )
 }
 
-fn is_probably_binary_file(path: &Path) -> bool {
-    const SAMPLE: usize = 8192;
-    let Ok(meta) = fs::metadata(path) else {
+fn contains_case_insensitive_prelower(
+    haystack: &str,
+    needle_lower: &str,
+    needle_is_ascii: bool,
+) -> bool {
+    if needle_lower.is_empty() {
         return true;
-    };
-    if meta.len() == 0 {
-        return false;
     }
-    let Ok(mut file) = fs::File::open(path) else {
-        return true;
-    };
-    let mut buf = vec![0u8; SAMPLE.min(meta.len() as usize)];
-    let Ok(n) = std::io::Read::read(&mut file, &mut buf) else {
-        return true;
-    };
-    buf.truncate(n);
-    buf.contains(&0)
-}
-
-fn contains_case_insensitive(haystack: &str, needle: &str) -> bool {
-    haystack
-        .to_lowercase()
-        .contains(&needle.to_lowercase())
+    if needle_is_ascii {
+        let nb = needle_lower.as_bytes();
+        let hb = haystack.as_bytes();
+        if nb.len() > hb.len() {
+            return false;
+        }
+        let first_lo = nb[0];
+        let first_hi = first_lo.to_ascii_uppercase();
+        let mut idx = 0usize;
+        let last_start = hb.len() - nb.len();
+        while idx <= last_start {
+            let found = if first_lo == first_hi {
+                memchr::memchr(first_lo, &hb[idx..=last_start])
+            } else {
+                memchr::memchr2(first_lo, first_hi, &hb[idx..=last_start])
+            };
+            let Some(offset) = found else {
+                return false;
+            };
+            let pos = idx + offset;
+            if hb[pos..pos + nb.len()].eq_ignore_ascii_case(nb) {
+                return true;
+            }
+            idx = pos + 1;
+        }
+        false
+    } else {
+        haystack.to_lowercase().contains(needle_lower)
+    }
 }
 
 /// 构造行预览，并返回匹配区间在最终 preview 中的 char 偏移 `(start, end)`。
@@ -400,6 +410,9 @@ fn search_repository_file_contents_blocking(
 
     let mut scanned: usize = 0;
     let mut out: Vec<RepositoryFileContentMatch> = Vec::new();
+    let q_lower = q.to_lowercase();
+    let q_is_ascii = q_lower.is_ascii();
+    let mut line_buf = String::with_capacity(512);
 
     for entry in walker.filter_map(|e| e.ok()) {
         scanned += 1;
@@ -413,40 +426,50 @@ fn search_repository_file_contents_blocking(
         if should_skip_content_search_file(path) {
             continue;
         }
-        let Ok(meta) = fs::metadata(path) else {
+        let Ok(meta) = entry.metadata() else {
             continue;
         };
-        if meta.len() > MAX_FILE_BYTES {
+        if meta.len() == 0 || meta.len() > MAX_FILE_BYTES {
             continue;
         }
-        if is_probably_binary_file(path) {
+        let Ok(file) = fs::File::open(path) else {
+            continue;
+        };
+        // 单次打开：用 BufReader 首个 8KB 缓冲区做 NUL 二进制嗅探，省去二次 open + 二次 stat + 8KB Vec 分配。
+        let mut reader = BufReader::with_capacity(8192, file);
+        let Ok(peek) = reader.fill_buf() else {
+            continue;
+        };
+        if memchr::memchr(0, peek).is_some() {
             continue;
         }
         let Some(rel) = project_file_rel_path(&root_path, path) else {
             continue;
         };
 
-        let Ok(file) = fs::File::open(path) else {
-            continue;
-        };
-        let reader = BufReader::new(file);
-        for (line_no, line_result) in reader.lines().enumerate() {
+        let mut line_no: u32 = 0;
+        loop {
             if out.len() >= MAX_RESULTS {
                 break;
             }
-            let Ok(line) = line_result else {
-                break;
-            };
+            line_buf.clear();
+            match reader.read_line(&mut line_buf) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+            line_no = line_no.saturating_add(1);
+            let line = line_buf.trim_end_matches(&['\n', '\r'][..]);
             if line.len() > MAX_LINE_BYTES {
                 continue;
             }
-            if !contains_case_insensitive(&line, q) {
+            if !contains_case_insensitive_prelower(line, &q_lower, q_is_ascii) {
                 continue;
             }
-            let (preview, match_range) = build_content_preview(&line, q, 160);
+            let (preview, match_range) = build_content_preview(line, q, 160);
             out.push(RepositoryFileContentMatch {
                 path: rel.clone(),
-                line: (line_no as u32).saturating_add(1),
+                line: line_no,
                 preview,
                 match_start: match_range.map(|(s, _)| s as u32),
                 match_end: match_range.map(|(_, e)| e as u32),
@@ -667,14 +690,11 @@ fn list_repository_explorer_entries_blocking(
         }
     }
 
-    let mut out: Vec<RepositoryExplorerEntry> = seen
+    // BTreeMap 已按唯一 path 严格升序排列，直接收集即可，省去冗余二次排序。
+    let out: Vec<RepositoryExplorerEntry> = seen
         .into_iter()
         .map(|(path, is_dir)| RepositoryExplorerEntry { path, is_dir })
         .collect();
-    out.sort_by(|a, b| match a.path.cmp(&b.path) {
-        std::cmp::Ordering::Equal => a.is_dir.cmp(&b.is_dir),
-        o => o,
-    });
     Ok(out)
 }
 

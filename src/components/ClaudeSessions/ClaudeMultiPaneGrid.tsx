@@ -864,6 +864,27 @@ const MultiPaneExtraPaneCell = memo(
       };
     }, [onPaneProjectNewSession, onPaneRepositorySelect, paneIdx, paneSession, projects, resolvedRepo, shared.repositories]);
 
+    const filteredSessionOptions = useMemo(
+      () =>
+        filterPaneSessionOptions(
+          sessionOptions,
+          paneSession?.repositoryPath?.trim() || resolvedRepo.path,
+        ).map((option) => ({ ...option, disabled: option.disabled && option.value !== paneSession?.id })),
+      [paneSession?.id, paneSession?.repositoryPath, resolvedRepo.path, sessionOptions],
+    );
+
+    const dualPaneRepositoryMenuItems = useMemo(
+      () =>
+        dualPaneRepositoryPicker
+          ? buildWorkspaceRepositoryFlatSelectOptions(
+              dualPaneRepositoryPicker.projects ?? [],
+              dualPaneRepositoryPicker.repositories,
+              { includeProjects: Boolean(dualPaneRepositoryPicker.onSelectProjectId) },
+            ).map((item) => ({ key: item.value, label: item.label }))
+          : [],
+      [dualPaneRepositoryPicker],
+    );
+
     const sessionPicker = onPaneSessionSelect ? (
       <div className="app-claude-pane-session-picker">
         <Select
@@ -872,7 +893,7 @@ const MultiPaneExtraPaneCell = memo(
           aria-label="选择会话继续"
           placeholder="选择会话继续"
           value={paneSession?.id}
-          options={filterPaneSessionOptions(sessionOptions, paneSession?.repositoryPath?.trim() || resolvedRepo.path).map((option) => ({ ...option, disabled: option.disabled && option.value !== paneSession?.id }))}
+          options={filteredSessionOptions}
           onChange={(id: string) => { markPaneActive(absolutePaneIndex); onPaneSessionSelect(paneIdx, id); }}
           style={{ width: "100%" }}
           popupMatchSelectWidth={320}
@@ -891,11 +912,7 @@ const MultiPaneExtraPaneCell = memo(
               menu={{
                 selectable: true,
                 selectedKeys: [dualPaneRepositoryPicker.valueKey],
-                items: buildWorkspaceRepositoryFlatSelectOptions(
-                  dualPaneRepositoryPicker.projects ?? [],
-                  dualPaneRepositoryPicker.repositories,
-                  { includeProjects: Boolean(dualPaneRepositoryPicker.onSelectProjectId) },
-                ).map((item) => ({ key: item.value, label: item.label })),
+                items: dualPaneRepositoryMenuItems,
                 onClick: ({ key }) => {
                   markPaneActive(absolutePaneIndex);
                   if (key.startsWith("repo:")) dualPaneRepositoryPicker.onSelectRepositoryId(Number(key.slice(5)));

@@ -1,8 +1,12 @@
 import { useSyncExternalStore } from "react";
-import {
-  loadShowThinkingMessagesFromStore,
-  WISE_SHOW_THINKING_MESSAGES_CHANGED,
-} from "../services/wiseDefaultConfigStore";
+
+// 与 wiseDefaultConfigStore 中派发的事件名保持一致，避免 main.tsx 冷启动静态拖入 147KB 的 wiseDefaultConfigStore。
+const WISE_SHOW_THINKING_MESSAGES_CHANGED = "wise:show-thinking-messages-changed";
+
+async function loadShowThinkingMessagesLazy(): Promise<boolean> {
+  const mod = await import("../services/wiseDefaultConfigStore");
+  return mod.loadShowThinkingMessagesFromStore();
+}
 
 /**
  * 会话消息里「思考」卡片（reasoning 过程）的可见性。
@@ -54,7 +58,7 @@ function ensureWatchStarted(): void {
       setShowThinkingMessages(detail.showThinkingMessages);
       return;
     }
-    void loadShowThinkingMessagesFromStore().then(setShowThinkingMessages).catch(() => {
+    void loadShowThinkingMessagesLazy().then(setShowThinkingMessages).catch(() => {
       /* 读失败保持当前值 */
     });
   };
@@ -70,7 +74,7 @@ export function ensureShowThinkingMessagesReady(): void {
   ensureWatchStarted();
   if (hydrated) return;
   hydrated = true;
-  void loadShowThinkingMessagesFromStore()
+  void loadShowThinkingMessagesLazy()
     .then(setShowThinkingMessages)
     .catch(() => {
       /* 读失败按默认（不显示）处理 */

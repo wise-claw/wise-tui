@@ -39,7 +39,22 @@ export function useClaudeChatMessageScroll({ session, hideMessages = false }: Us
   const followFingerprintAtBlurRef = useRef("");
   const scrollFollowLoopRafRef = useRef<number | null>(null);
   const lastScrollFollowLayoutAtRef = useRef(0);
+  const lastScrollFollowMovedAtRef = useRef(0);
+  const programmaticScrollClearRaf1Ref = useRef<number | null>(null);
+  const programmaticScrollClearRaf2Ref = useRef<number | null>(null);
+  const reduceMotionRef = useRef(false);
   const scrollNavTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const media = typeof window !== "undefined" ? window.matchMedia?.("(prefers-reduced-motion: reduce)") : undefined;
+    if (!media) return;
+    const sync = () => {
+      reduceMotionRef.current = Boolean(media.matches);
+    };
+    sync();
+    media.addEventListener?.("change", sync);
+    return () => media.removeEventListener?.("change", sync);
+  }, []);
   /** 会话切换后的延迟贴底定时器：见 [session.id] reset effect。 */
   const switchResetTimerRef = useRef<number | null>(null);
   const sessionStatusRef = useRef(session.status);
@@ -83,24 +98,35 @@ export function useClaudeChatMessageScroll({ session, hideMessages = false }: Us
   }, []);
 
   const applyScrollTowardBottom = useCallback(
-    (sc: HTMLDivElement, opts?: { smooth?: boolean }) => {
+    (sc: HTMLDivElement, opts?: { smooth?: boolean }): boolean => {
       const target = getMessagesScrollTarget(sc);
       const current = sc.scrollTop;
       const gap = target - current;
-      if (gap <= 0.5) return;
+      if (gap <= 0.5) return false;
 
       programmaticScrollRef.current = true;
-      if (!opts?.smooth || gap <= 2) {
-        sc.scrollTop = target;
-      } else {
-        sc.scrollTop = current + Math.min(SCROLL_FOLLOW_MAX_STEP_PX, Math.max(2, gap * 0.3));
+      const nextTop =
+        !opts?.smooth || gap <= 2
+          ? target
+          : current + Math.min(SCROLL_FOLLOW_MAX_STEP_PX, Math.max(2, gap * 0.3));
+      sc.scrollTop = nextTop;
+      lastScrollTopRef.current = nextTop;
+      if (programmaticScrollClearRaf1Ref.current !== null) {
+        window.cancelAnimationFrame(programmaticScrollClearRaf1Ref.current);
+        programmaticScrollClearRaf1Ref.current = null;
       }
-      lastScrollTopRef.current = sc.scrollTop;
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
+      if (programmaticScrollClearRaf2Ref.current !== null) {
+        window.cancelAnimationFrame(programmaticScrollClearRaf2Ref.current);
+        programmaticScrollClearRaf2Ref.current = null;
+      }
+      programmaticScrollClearRaf1Ref.current = window.requestAnimationFrame(() => {
+        programmaticScrollClearRaf1Ref.current = null;
+        programmaticScrollClearRaf2Ref.current = window.requestAnimationFrame(() => {
+          programmaticScrollClearRaf2Ref.current = null;
           programmaticScrollRef.current = false;
         });
       });
+      return true;
     },
     [getMessagesScrollTarget],
   );
@@ -122,6 +148,7 @@ export function useClaudeChatMessageScroll({ session, hideMessages = false }: Us
 
   const ensureScrollFollowLoop = useCallback(() => {
     if (!shouldAutoFollow() || !isSessionStreaming()) return;
+    lastScrollFollowMovedAtRef.current = performance.now();
     if (scrollFollowLoopRafRef.current != null) return;
     scrollFollowLoopRafRef.current = window.requestAnimationFrame(() => tickScrollFollowLoopRef.current());
   }, [shouldAutoFollow, isSessionStreaming]);
@@ -189,10 +216,14 @@ export function useClaudeChatMessageScroll({ session, hideMessages = false }: Us
     }
     lastScrollFollowLayoutAtRef.current = now;
     // 流式内容增长时分帧跟随；主动上翻仍由 wheel 立即暂停。
-    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
-    applyScrollTowardBottom(sc, { smooth: streaming && !reduceMotion });
+    const moved = applyScrollTowardBottom(sc, { smooth: streaming && !reduceMotionRef.current });
+    if (moved) {
+      lastScrollFollowMovedAtRef.current = now;
+    }
 
-    if (streaming && shouldAutoFollow()) {
+    // 已经在底部且连续 >450ms 无增高（例如工具调用等待/思考停顿期）时自动停转 rAF，
+    // 收到新流式消息时会由 session.messages effect 立即重新唤醒，避免空转 60Hz 强制 layout。
+    if (streaming && shouldAutoFollow() && (moved || now - lastScrollFollowMovedAtRef.current < 450)) {
       scrollFollowLoopRafRef.current = window.requestAnimationFrame(() => tickScrollFollowLoopRef.current());
     }
   }, [shouldAutoFollow, canScrollForNewContent, isSessionStreaming, applyScrollTowardBottom]);
@@ -206,8 +237,7 @@ export function useClaudeChatMessageScroll({ session, hideMessages = false }: Us
     if (!sc) return;
 
     if (isSessionStreaming()) {
-      const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
-      applyScrollTowardBottom(sc, { smooth: !reduceMotion });
+      applyScrollTowardBottom(sc, { smooth: !reduceMotionRef.current });
       ensureScrollFollowLoop();
       return;
     }
@@ -461,24 +491,27 @@ export function useClaudeChatMessageScroll({ session, hideMessages = false }: Us
     scheduleScrollToBottom();
   }, [session.messages, session.status, hideMessages, scheduleScrollToBottom, isSessionStreaming]);
 
+  const isStreamingStatus = session.status === "running" || session.status === "connecting";
+
   useEffect(() => {
     if (hideMessages) return;
-    if (shouldAutoFollow() && isSessionStreaming()) {
+    if (shouldAutoFollow() && isStreamingStatus) {
       ensureScrollFollowLoop();
       return;
     }
     cancelScrollFollowLoop();
   }, [
-    session.status,
+    session.messages,
+    isStreamingStatus,
     hideMessages,
     shouldAutoFollow,
-    isSessionStreaming,
     ensureScrollFollowLoop,
     cancelScrollFollowLoop,
   ]);
 
   useLayoutEffect(() => {
-    if (hideMessages) return;
+    // 流式期间不挂载 subtree MutationObserver，避免 WebKit 对每次流式 DOM 变动分配 MutationRecord[]。
+    if (hideMessages || isStreamingStatus) return;
     const sc = messagesScrollRef.current;
     if (!sc) return;
 
@@ -504,11 +537,19 @@ export function useClaudeChatMessageScroll({ session, hideMessages = false }: Us
       mo.disconnect();
       if (debounceTimer != null) window.clearTimeout(debounceTimer);
     };
-  }, [session.id, hideMessages, scheduleScrollToBottom, shouldAutoFollow, isSessionStreaming]);
+  }, [session.id, hideMessages, isStreamingStatus, scheduleScrollToBottom, shouldAutoFollow, isSessionStreaming]);
 
   useEffect(
     () => () => {
       cancelScrollFollowLoop();
+      if (programmaticScrollClearRaf1Ref.current !== null) {
+        window.cancelAnimationFrame(programmaticScrollClearRaf1Ref.current);
+        programmaticScrollClearRaf1Ref.current = null;
+      }
+      if (programmaticScrollClearRaf2Ref.current !== null) {
+        window.cancelAnimationFrame(programmaticScrollClearRaf2Ref.current);
+        programmaticScrollClearRaf2Ref.current = null;
+      }
       if (scrollNavTimeoutRef.current != null) {
         window.clearTimeout(scrollNavTimeoutRef.current);
         scrollNavTimeoutRef.current = null;

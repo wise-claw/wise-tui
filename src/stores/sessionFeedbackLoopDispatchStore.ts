@@ -64,12 +64,16 @@ function listRecordsUncached(anchorSessionId: string): SessionFeedbackLoopDispat
 
 function publishAnchorSnapshot(anchorSessionId: string): void {
   const records = listRecordsUncached(anchorSessionId);
+  if (records.length === 0) {
+    anchorSnapshotById.delete(anchorSessionId);
+    return;
+  }
   const digest = digestRecords(records);
   const cached = anchorSnapshotById.get(anchorSessionId);
   if (cached?.digest === digest) return;
   anchorSnapshotById.set(anchorSessionId, {
     digest,
-    snapshot: records.length > 0 ? [...records] : EMPTY_SNAPSHOT,
+    snapshot: [...records],
   });
 }
 
@@ -82,9 +86,32 @@ export function getSessionFeedbackLoopDispatchesSnapshotForAnchor(
   anchorSessionId: string | null | undefined,
 ): readonly SessionFeedbackLoopDispatchRecord[] {
   const key = anchorSessionId?.trim() ?? "";
-  if (!key) return EMPTY_SNAPSHOT;
+  if (!key || !recordsByAnchor.has(key)) return EMPTY_SNAPSHOT;
   publishAnchorSnapshot(key);
   return anchorSnapshotById.get(key)?.snapshot ?? EMPTY_SNAPSHOT;
+}
+
+export function pruneSessionFeedbackLoopDispatches(
+  liveSessionIds: ReadonlySet<string>,
+): boolean {
+  let changed = false;
+  for (const [anchorId, records] of [...recordsByAnchor.entries()]) {
+    if (liveSessionIds.has(anchorId)) continue;
+    const hasLiveRunningWorker = records.some(
+      (record) => record.status === "running" && liveSessionIds.has(record.workerSessionId),
+    );
+    if (hasLiveRunningWorker) continue;
+    recordsByAnchor.delete(anchorId);
+    anchorSnapshotById.delete(anchorId);
+    changed = true;
+  }
+  for (const anchorId of [...anchorSnapshotById.keys()]) {
+    if (!recordsByAnchor.has(anchorId)) {
+      anchorSnapshotById.delete(anchorId);
+    }
+  }
+  if (changed) notify();
+  return changed;
 }
 
 export function registerSessionFeedbackLoopDispatch(

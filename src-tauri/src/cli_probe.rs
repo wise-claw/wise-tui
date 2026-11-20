@@ -16,6 +16,8 @@ pub(crate) enum CaptureError {
 
 type SharedBuf = Arc<std::sync::Mutex<Vec<u8>>>;
 
+const MAX_PROBE_PIPE_BYTES: usize = 4 * 1024 * 1024;
+
 fn drain_pipe<R: Read + Send + 'static>(pipe: Option<R>, done: mpsc::Sender<()>) -> SharedBuf {
     let buf = SharedBuf::default();
     let Some(mut pipe) = pipe else {
@@ -28,10 +30,13 @@ fn drain_pipe<R: Read + Send + 'static>(pipe: Option<R>, done: mpsc::Sender<()>)
         loop {
             match pipe.read(&mut chunk) {
                 Ok(0) => break,
-                Ok(n) => sink
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .extend_from_slice(&chunk[..n]),
+                Ok(n) => {
+                    let mut guard = sink.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard.len() < MAX_PROBE_PIPE_BYTES {
+                        let remain = MAX_PROBE_PIPE_BYTES - guard.len();
+                        guard.extend_from_slice(&chunk[..n.min(remain)]);
+                    }
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
@@ -49,12 +54,17 @@ pub(crate) fn blocking_output_with_timeout(
     cmd: &mut std::process::Command,
     timeout: Duration,
 ) -> Result<Output, CaptureError> {
-    let mut child = cmd
-        .stdin(Stdio::null())
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(CaptureError::Io)?;
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn().map_err(CaptureError::Io)?;
+    #[cfg(unix)]
+    let pgid = child.id() as i32;
     let (done_tx, done_rx) = mpsc::channel();
     let stdout = drain_pipe(child.stdout.take(), done_tx.clone());
     let stderr = drain_pipe(child.stderr.take(), done_tx);
@@ -64,6 +74,10 @@ pub(crate) fn blocking_output_with_timeout(
             break status;
         }
         if Instant::now() >= deadline {
+            #[cfg(unix)]
+            unsafe {
+                libc::killpg(pgid, libc::SIGKILL);
+            }
             let _ = child.kill();
             let _ = child.wait();
             return Err(CaptureError::TimedOut);

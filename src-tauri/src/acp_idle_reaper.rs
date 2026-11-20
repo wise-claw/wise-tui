@@ -149,6 +149,12 @@ async fn reap_generic_acp(
     if detached.is_empty() {
         return;
     }
+    {
+        let reaped_ids: std::collections::HashSet<&str> =
+            detached.iter().map(|(id, _)| id.as_str()).collect();
+        let mut perms = store.permission_options.lock().await;
+        perms.retain(|_, (sid, _)| !reaped_ids.contains(sid.as_str()));
+    }
     eprintln!("[acp-idle] {label}: reclaiming {} idle session(s)", detached.len());
     for (_, session) in detached {
         let _ = session.lock().await.shutdown().await;

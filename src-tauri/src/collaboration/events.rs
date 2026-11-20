@@ -224,7 +224,7 @@ pub fn advance_delivery(
 
 /// Pending task-inbox messages (persist until the target task's next attempt picks them up).
 pub fn task_inbox(conn: &Connection, task_id: &str) -> CResult<Vec<MessageRow>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT m.id FROM collab_messages m
          JOIN collab_deliveries d ON d.message_id = m.id AND d.target_kind = 'task' AND d.target_id = ?1
          WHERE d.state IN ('queued', 'failed', 'delivered', 'received')
@@ -233,7 +233,7 @@ pub fn task_inbox(conn: &Connection, task_id: &str) -> CResult<Vec<MessageRow>> 
     let ids: Vec<String> = stmt
         .query_map(params![task_id], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
-    ids.iter().map(|id| load_message(conn, id)).collect()
+    load_messages_by_ids(conn, &ids)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -320,6 +320,93 @@ pub fn load_message(conn: &Connection, id: &str) -> CResult<MessageRow> {
     Ok(row)
 }
 
+/// 批量加载消息及其投递记录，保持输入 `ids` 顺序；消除 `task_inbox` / `list_messages` / `channel_inbox` 的 2N+1 查询。
+fn load_messages_by_ids(conn: &Connection, ids: &[String]) -> CResult<Vec<MessageRow>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut msg_map: std::collections::HashMap<String, MessageRow> =
+        std::collections::HashMap::with_capacity(ids.len());
+    let mut deliveries_map: std::collections::HashMap<String, Vec<DeliveryRow>> =
+        std::collections::HashMap::with_capacity(ids.len());
+
+    for chunk in ids.chunks(200) {
+        let placeholders = (1..=chunk.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let msg_sql = format!(
+            "SELECT id, requirement_id, type, source_task_id, target_task_id, correlation_id, causation_id,
+                    aggregate_seq, plan_revision, change_revision, round, artifact_refs_json, checkpoint_id,
+                    action, body_json, created_at
+             FROM collab_messages WHERE id IN ({placeholders})"
+        );
+        let mut msg_stmt = conn.prepare(&msg_sql)?;
+        let rows = msg_stmt.query_map(rusqlite::params_from_iter(chunk.iter().map(String::as_str)), |r| {
+            Ok(MessageRow {
+                id: r.get(0)?,
+                requirement_id: r.get(1)?,
+                kind: r.get(2)?,
+                source_task_id: r.get(3)?,
+                target_task_id: r.get(4)?,
+                correlation_id: r.get(5)?,
+                causation_id: r.get(6)?,
+                aggregate_sequence: r.get(7)?,
+                plan_revision: r.get(8)?,
+                change_revision: r.get(9)?,
+                round: r.get(10)?,
+                artifact_refs: parse_value(&r.get::<_, String>(11)?),
+                checkpoint_id: r.get(12)?,
+                action: r.get(13)?,
+                body: parse_value(&r.get::<_, String>(14)?),
+                created_at: r.get(15)?,
+                deliveries: Vec::new(),
+            })
+        })?;
+        for row in rows {
+            let m = row?;
+            msg_map.insert(m.id.clone(), m);
+        }
+
+        let del_sql = format!(
+            "SELECT message_id, target_kind, target_id, state, attempts, next_retry_at, last_error, updated_at
+             FROM collab_deliveries WHERE message_id IN ({placeholders}) ORDER BY message_id, target_kind"
+        );
+        let mut del_stmt = conn.prepare(&del_sql)?;
+        let del_rows = del_stmt.query_map(rusqlite::params_from_iter(chunk.iter().map(String::as_str)), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                DeliveryRow {
+                    target_kind: r.get(1)?,
+                    target_id: r.get(2)?,
+                    state: r.get(3)?,
+                    attempts: r.get(4)?,
+                    next_retry_at: r.get(5)?,
+                    last_error: r.get(6)?,
+                    updated_at: r.get(7)?,
+                },
+            ))
+        })?;
+        for d in del_rows {
+            let (mid, row) = d?;
+            deliveries_map.entry(mid).or_default().push(row);
+        }
+    }
+
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(mut msg) = msg_map.remove(id) {
+            if let Some(dels) = deliveries_map.remove(id) {
+                msg.deliveries = dels;
+            }
+            out.push(msg);
+        } else {
+            out.push(load_message(conn, id)?);
+        }
+    }
+    Ok(out)
+}
+
 pub fn list_messages(
     conn: &Connection,
     requirement_id: &str,
@@ -329,7 +416,7 @@ pub fn list_messages(
 ) -> CResult<Vec<MessageRow>> {
     let limit = limit.clamp(1, 500);
     let before = before.unwrap_or(i64::MAX);
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT id FROM collab_messages
          WHERE requirement_id = ?1 AND created_at < ?2
            AND (?3 IS NULL OR target_task_id = ?3 OR source_task_id = ?3)
@@ -338,7 +425,7 @@ pub fn list_messages(
     let ids: Vec<String> = stmt
         .query_map(params![requirement_id, before, task_id, limit], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
-    ids.iter().map(|id| load_message(conn, id)).collect()
+    load_messages_by_ids(conn, &ids)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -531,36 +618,63 @@ pub fn channel_inbox(conn: &Connection, before: Option<i64>, limit: i64, unread_
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
         })?
         .collect::<Result<_, _>>()?;
-    let mut out = Vec::new();
+    let mut filtered = Vec::new();
     for (mid, requirement_id, title, ui_state, outbox_state, attempts, outbox_error) in rows {
         let read = delivery_rank(&ui_state) >= delivery_rank("processed");
         if unread_only && read {
             continue;
         }
+        filtered.push((mid, requirement_id, title, read, outbox_state, attempts, outbox_error));
+        if filtered.len() as i64 >= limit {
+            break;
+        }
+    }
+    let mids: Vec<String> = filtered.iter().map(|r| r.0.clone()).collect();
+    let messages = load_messages_by_ids(conn, &mids)?;
+    let mut out = Vec::with_capacity(filtered.len());
+    for ((_, requirement_id, title, read, outbox_state, attempts, outbox_error), message) in
+        filtered.into_iter().zip(messages.into_iter())
+    {
         out.push(InboxEntry {
             requirement_id,
             requirement_title: title,
-            message: load_message(conn, &mid)?,
+            message,
             read,
             outbox_state,
             outbox_attempts: attempts,
             outbox_error,
         });
-        if out.len() as i64 >= limit {
-            break;
-        }
     }
     Ok(out)
 }
 
 /// 用户在收件箱中处理（已读）消息：UI 投递前进到 processed。
 pub fn mark_inbox_read(conn: &Connection, message_ids: &[String]) -> CResult<usize> {
-    let mut n = 0;
-    for mid in message_ids {
-        advance_delivery(conn, mid, "ui", "main", "delivered", None)?;
-        if advance_delivery(conn, mid, "ui", "main", "processed", None)? {
-            n += 1;
-        }
+    if message_ids.is_empty() {
+        return Ok(0);
     }
-    Ok(n)
+    let now = now_ms();
+    super::util::tx(conn, |conn| {
+        let mut updated = 0usize;
+        for chunk in message_ids.chunks(200) {
+            let placeholders = (2..=chunk.len() + 1)
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "UPDATE collab_deliveries
+                 SET state = 'processed', updated_at = ?1, last_error = NULL
+                 WHERE target_kind = 'ui' AND target_id = 'main'
+                   AND state IN ('queued', 'failed', 'delivered', 'received')
+                   AND message_id IN ({placeholders})"
+            );
+            let mut bound: Vec<rusqlite::types::Value> = Vec::with_capacity(chunk.len() + 1);
+            bound.push(rusqlite::types::Value::Integer(now));
+            for mid in chunk {
+                bound.push(rusqlite::types::Value::Text(mid.clone()));
+            }
+            updated += conn.execute(&sql, rusqlite::params_from_iter(bound))?;
+        }
+        Ok(updated)
+    })
 }

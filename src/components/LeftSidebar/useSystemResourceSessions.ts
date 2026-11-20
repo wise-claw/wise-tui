@@ -4,8 +4,8 @@ import { listRunningClaudeSessions } from "../../services/claude";
 import { isClaudeSessionRunningInHostOrUi } from "../../services/claudeSessionState";
 import { startAdaptiveInterval } from "../../utils/adaptivePoll";
 import {
-  getSystemResourceSnapshotStoreState,
-  subscribeSystemResourceSnapshot,
+  getSystemResourceClaudeProcessesState,
+  subscribeSystemResourceClaudeProcesses,
 } from "../../stores/systemResourceSnapshotStore";
 import {
   matchSessionByKeyword,
@@ -34,9 +34,9 @@ export function useSystemResourceSessions({
   onReloadFullDiskTranscript,
 }: UseSystemResourceSessionsInput) {
   const storeState = useSyncExternalStore(
-    subscribeSystemResourceSnapshot,
-    getSystemResourceSnapshotStoreState,
-    getSystemResourceSnapshotStoreState,
+    subscribeSystemResourceClaudeProcesses,
+    getSystemResourceClaudeProcessesState,
+    getSystemResourceClaudeProcessesState,
   );
   const systemSummary = storeState.snapshot;
   const systemSummaryError = storeState.error;

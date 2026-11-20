@@ -176,6 +176,15 @@ import {
 import { pruneBackgroundContextCompactSessions } from "../stores/backgroundContextCompactStore";
 import { pruneCodexRpcReasoningEffortSessions } from "../stores/codexRpcReasoningEffortStore";
 import { pruneCodexThreadGoalSessions } from "../stores/codexThreadGoalStore";
+import { pruneSessionFeedbackLoopDispatches } from "../stores/sessionFeedbackLoopDispatchStore";
+import { pruneExecutionEnvironmentDispatches } from "../stores/executionEnvironmentDispatchStore";
+import { pruneCollabComposerSessions } from "../stores/collabComposerStore";
+import { pruneCollabSessionSpawnStore } from "../stores/collabSessionSpawnStore";
+import { pruneCodexApprovalSessions } from "../stores/codexApprovalStore";
+import { pruneCodexPersistentSessions } from "../stores/codexPersistentSessionStore";
+import { pruneExecutionEngineMetricsSessions } from "../stores/executionEngineMetricsStore";
+import { pruneRuntimeAutoFixDispatchSessions } from "../services/runtimeAutoFixDispatch";
+import { pruneHarnessEvolutionSchedulerSessions } from "../services/harnessEvolutionScheduler";
 import {
   resolveCompanionSessionMessagesMax,
   resolveGlobalMessagesBudget,
@@ -429,7 +438,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     const next = typeof action === "function" ? action(prev) : action;
     if (next === prev) return;
     let capped = applySessionsMemoryCap(next, {
-      keepSessionIds: buildMemoryKeepSessionIds(next),
+      getKeepSessionIds: () => buildMemoryKeepSessionIds(next),
       globalMessagesBudget: companionMemoryLimits.globalBudget,
     });
     if (capped === prev) return;
@@ -1006,6 +1015,15 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     pruneComposerImageDrafts(liveTabIds);
     pruneStagehandBrowseRuntimeSessions(liveTabIds);
     prunePageMonitorRuntimeSessions(liveTabIds);
+    if (pruneSessionFeedbackLoopDispatches(liveKeys)) sidecarChanged = true;
+    if (pruneExecutionEnvironmentDispatches(liveKeys)) sidecarChanged = true;
+    if (pruneCollabComposerSessions(liveKeys)) sidecarChanged = true;
+    if (pruneCollabSessionSpawnStore(liveKeys)) sidecarChanged = true;
+    if (pruneCodexApprovalSessions(liveKeys)) sidecarChanged = true;
+    if (pruneCodexPersistentSessions(liveKeys)) sidecarChanged = true;
+    if (pruneExecutionEngineMetricsSessions(liveKeys)) sidecarChanged = true;
+    if (pruneRuntimeAutoFixDispatchSessions(liveKeys)) sidecarChanged = true;
+    if (pruneHarnessEvolutionSchedulerSessions(liveKeys)) sidecarChanged = true;
     notificationHub.pruneOrphanSessions(liveTabIds);
     pruneInvocationSnapshotMemory(collectInvocationSnapshotMemoryKeys(liveSessions));
     for (const key of [...streamingProcessActivityByTabRef.current.keys()]) {

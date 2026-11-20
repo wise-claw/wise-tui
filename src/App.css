@@ -239,37 +239,37 @@ body {
   flex-direction: column;
 }
 
-/* ── Global scrollbars（细轨道、圆角滑块、随主题色）── */
-.ant-app * {
+/* ── Global scrollbars（细轨道、圆角滑块、随主题色；scrollbar-width/color 为继承属性，无需 universal * 匹配）── */
+.ant-app {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--ant-color-text) 22%, transparent) transparent;
 }
 
-.ant-app *::-webkit-scrollbar {
+::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
-.ant-app *::-webkit-scrollbar-corner {
+::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-.ant-app *::-webkit-scrollbar-track {
+::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.ant-app *::-webkit-scrollbar-thumb {
+::-webkit-scrollbar-thumb {
   border-radius: 100px;
   border: 1px solid transparent;
   background-clip: padding-box;
   background-color: color-mix(in srgb, var(--ant-color-text) 20%, transparent);
 }
 
-.ant-app *::-webkit-scrollbar-thumb:hover {
+::-webkit-scrollbar-thumb:hover {
   background-color: color-mix(in srgb, var(--ant-color-text) 40%, transparent);
 }
 
-.ant-app *::-webkit-scrollbar-thumb:active {
+::-webkit-scrollbar-thumb:active {
   background-color: color-mix(in srgb, var(--ant-color-text) 52%, transparent);
 }
 
@@ -3774,7 +3774,7 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   line-height: 1.35;
   font-weight: 500;
   box-shadow: none !important;
-  transition: all 0.2s cubic-bezier(0.165, 0.84, 0.44, 1);
+  transition: background-color 0.2s cubic-bezier(0.165, 0.84, 0.44, 1), color 0.2s cubic-bezier(0.165, 0.84, 0.44, 1), border-color 0.2s cubic-bezier(0.165, 0.84, 0.44, 1), transform 0.2s cubic-bezier(0.165, 0.84, 0.44, 1);
 }
 
 .app-left-sidebar-hub-quick__tooltip-wrap .app-left-sidebar-hub-quick__btn {
@@ -3816,7 +3816,7 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   justify-content: center;
   flex: 0 0 auto;
   background: color-mix(in srgb, currentColor 8%, transparent);
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 .app-left-sidebar-hub-quick__btn:hover:not(:disabled) .app-left-sidebar-hub-quick__icon {

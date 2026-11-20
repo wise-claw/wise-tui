@@ -16,7 +16,7 @@ import {
 import { setWiseHudModeActive } from "./stores/wiseHudModeStore";
 import { bootstrapAppTheme, startSystemThemeWatch, useAppTheme } from "./stores/appThemeStore";
 import { buildAppThemeConfig } from "./constants/appThemeTokens";
-import { ensureTauriEventUnlistenPatched, safeUnlisten } from "./utils/safeTauriUnlisten";
+import { collectTauriListeners, ensureTauriEventUnlistenPatched, safeUnlisten } from "./utils/safeTauriUnlisten";
 import { overlayHeightFor } from "./utils/hudOverlayHeight";
 import { clampHudDetailsHeight, HUD_DETAILS_HEIGHT_DEFAULT } from "./utils/hudDetailsHeight";
 import { loadHudDetailsDefaultsFromStore, saveHudDetailsDefaultsToStore } from "./services/wiseDefaultConfigStore";
@@ -126,30 +126,6 @@ function HudApp() {
       void wiseHudIsActive()
         .then((active) => setWiseHudModeActive(active))
         .catch(() => setWiseHudModeActive(false));
-      const u1 = await listen<unknown>(WISE_HUD_STATE_EVENT, (event) => {
-        const next = parseWiseHudSessionSnapshot(event.payload);
-        if (next) setSnapshot(next);
-      });
-      const uActive = await listen<unknown>(WISE_HUD_ACTIVE_EVENT, (event) => {
-        const active = parseWiseHudActiveChanged(event.payload);
-        if (active == null) return;
-        setWiseHudModeActive(active);
-        if (active) {
-          void loadHudDetailsDefaultsFromStore()
-            .then((defaults) => {
-              setPersistentDetailsEnabled(defaults.showHudPersistentDetails);
-              setDetailsPreferenceRevision((revision) => revision + 1);
-            })
-            .catch(() => undefined);
-        }
-      });
-      if (cancelled) {
-        safeUnlisten(u1);
-        safeUnlisten(uActive);
-        return;
-      }
-      unsubs.push(u1, uActive);
-
       const win = getCurrentWindow();
       const persist = () => {
         if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -168,18 +144,36 @@ function HudApp() {
           })();
         }, 280);
       };
-      const u2 = await win.onMoved(persist);
-      if (cancelled) {
-        safeUnlisten(u2);
-        return;
+      try {
+        const registered = await collectTauriListeners([
+          listen<unknown>(WISE_HUD_STATE_EVENT, (event) => {
+            const next = parseWiseHudSessionSnapshot(event.payload);
+            if (next) setSnapshot(next);
+          }),
+          listen<unknown>(WISE_HUD_ACTIVE_EVENT, (event) => {
+            const active = parseWiseHudActiveChanged(event.payload);
+            if (active == null) return;
+            setWiseHudModeActive(active);
+            if (active) {
+              void loadHudDetailsDefaultsFromStore()
+                .then((defaults) => {
+                  setPersistentDetailsEnabled(defaults.showHudPersistentDetails);
+                  setDetailsPreferenceRevision((revision) => revision + 1);
+                })
+                .catch(() => undefined);
+            }
+          }),
+          win.onMoved(persist),
+          win.onResized(persist),
+        ]);
+        if (cancelled) {
+          registered.forEach(safeUnlisten);
+          return;
+        }
+        unsubs.push(...registered);
+      } catch {
+        /* 非 Tauri 预览或窗口已关闭 */
       }
-      unsubs.push(u2);
-      const u3 = await win.onResized(persist);
-      if (cancelled) {
-        safeUnlisten(u3);
-        return;
-      }
-      unsubs.push(u3);
     })();
     return () => {
       cancelled = true;

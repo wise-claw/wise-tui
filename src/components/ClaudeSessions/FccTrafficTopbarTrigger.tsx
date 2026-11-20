@@ -1,7 +1,7 @@
 import { Popover } from "antd";
 import { HoverHint } from "../shared/HoverHint";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { FccTrafficPanel } from "../ProgressMonitorPanel/FccTrafficPanel";
+import { Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import {
   getFccTracesStoreSnapshot,
   refreshFccTracesStoreNow,
@@ -9,7 +9,12 @@ import {
   stopFccTracesPolling,
   subscribeFccTracesStore,
 } from "../../stores/fccTracesStore";
+import { runWhenIdle } from "../../utils/deferIdle";
 import "./FccTrafficTopbarTrigger.css";
+
+const LazyFccTrafficPanel = lazyWithRetry(() =>
+  import("../ProgressMonitorPanel/FccTrafficPanel").then((m) => ({ default: m.FccTrafficPanel })),
+);
 
 function IconFccTraffic() {
   return (
@@ -47,8 +52,18 @@ export function FccTrafficTopbarTrigger({
   );
 
   useEffect(() => {
-    startFccTracesPolling();
-    return () => stopFccTracesPolling();
+    let started = false;
+    const cancelIdle = runWhenIdle(
+      () => {
+        started = true;
+        startFccTracesPolling();
+      },
+      { timeoutMs: 2500 },
+    );
+    return () => {
+      cancelIdle();
+      if (started) stopFccTracesPolling();
+    };
   }, []);
 
   const handleOpenChange = useCallback(
@@ -80,7 +95,13 @@ export function FccTrafficTopbarTrigger({
         container: { padding: 0 },
         content: { padding: 0 },
       }}
-      content={<FccTrafficPanel active={open} variant="popover" />}
+      content={
+        open ? (
+          <Suspense fallback={null}>
+            <LazyFccTrafficPanel active={open} variant="popover" />
+          </Suspense>
+        ) : null
+      }
     >
       {triggerHidden ? (
         <span className="app-topbar-overflow-anchor" tabIndex={-1} aria-hidden />

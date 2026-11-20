@@ -95,9 +95,30 @@ function publishMetrics() {
 export function resetEngineMetricsForTests() { turns.clear(); streamMessageIds.clear(); snapshot = {}; liveSnapshot = {}; liveSamples.clear(); }
 
 /** 最近 3 秒可见流式文本的估算速率；各会话独立，避免并发会话互相覆盖。 */
-type LiveRate = { tokensPerSecond: number; updatedAt: number };
+export type LiveRate = { tokensPerSecond: number; updatedAt: number };
 let liveSnapshot: Record<string, LiveRate> = {};
 const liveSamples = new Map<string, Array<{ at: number; bytes: number }>>();
+const liveRateSessionListeners = new Map<string, Set<() => void>>();
+
+/** 按 sessionId 订阅单会话实时速率，避免多屏场景下任一会话流式每 250ms 重渲染所有状态栏。 */
+export function subscribeLiveEngineRate(sessionId: string, listener: () => void): () => void {
+  let set = liveRateSessionListeners.get(sessionId);
+  if (!set) {
+    set = new Set();
+    liveRateSessionListeners.set(sessionId, set);
+  }
+  set.add(listener);
+  return () => {
+    set!.delete(listener);
+    if (set!.size === 0) {
+      liveRateSessionListeners.delete(sessionId);
+    }
+  };
+}
+
+export function getLiveEngineRate(sessionId: string): LiveRate | undefined {
+  return liveSnapshot[sessionId];
+}
 /** 与 TextEncoder.encode().length 一致但不分配字节缓冲：流式每 token 都会调用。 */
 export function utf8ByteLength(text: string): number {
   let bytes = 0;
@@ -129,6 +150,9 @@ export function recordLiveEngineOutput(sessionId: string, raw: unknown, now = Da
   samples.push({ at: now, bytes: utf8ByteLength(text) });
   while (samples.length > 1 && samples[0]!.at < now - 3000) samples.shift();
   liveSamples.set(sessionId, samples);
+  if (liveSamples.size > 200) {
+    liveSamples.delete(liveSamples.keys().next().value!);
+  }
   const previous = liveSnapshot[sessionId];
   if (previous && now - previous.updatedAt < 250) return;
   const elapsed = Math.max(1000, now - samples[0]!.at);
@@ -143,10 +167,25 @@ export function recordLiveEngineOutput(sessionId: string, raw: unknown, now = Da
     delete next[oldest];
     liveSnapshot = next;
   }
+  const sessionListeners = liveRateSessionListeners.get(sessionId);
+  if (sessionListeners) {
+    sessionListeners.forEach((listener) => listener());
+  }
   listeners.forEach(listener => listener());
 }
 
 /** 回合结束只清空采样窗口，保留最近一次实测速率供状态栏回显（过期后标记为旧）。 */
 export function clearLiveEngineRate(sessionId: string): void {
   liveSamples.delete(sessionId);
+}
+
+export function pruneExecutionEngineMetricsSessions(liveSessionIds: ReadonlySet<string>): boolean {
+  let changed = false;
+  for (const sessionId of [...liveSamples.keys()]) {
+    if (!liveSessionIds.has(sessionId)) {
+      liveSamples.delete(sessionId);
+      changed = true;
+    }
+  }
+  return changed;
 }

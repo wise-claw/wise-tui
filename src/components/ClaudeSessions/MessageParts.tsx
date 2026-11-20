@@ -99,6 +99,42 @@ function CheckIcon() {
 
 // ── Text Part ──
 
+/** 零分配检测是否包含至少 3 条列表项（`- ` / `* ` / `+ ` / `1. `），命中即提前返回。 */
+function hasAtLeastThreeListItems(text: string): boolean {
+  let count = 0;
+  let pos = 0;
+  const len = text.length;
+  while (pos < len) {
+    let i = pos;
+    while (i < len && (text.charCodeAt(i) === 32 || text.charCodeAt(i) === 9)) i += 1;
+    if (i < len) {
+      const ch = text.charCodeAt(i);
+      // -, *, +
+      if ((ch === 45 || ch === 42 || ch === 43) && i + 1 < len) {
+        const next = text.charCodeAt(i + 1);
+        if (next === 32 || next === 9) {
+          count += 1;
+          if (count >= 3) return true;
+        }
+      } else if (ch >= 48 && ch <= 57) {
+        let d = i + 1;
+        while (d < len && text.charCodeAt(d) >= 48 && text.charCodeAt(d) <= 57) d += 1;
+        if (d + 1 < len && text.charCodeAt(d) === 46) {
+          const afterDot = text.charCodeAt(d + 1);
+          if (afterDot === 32 || afterDot === 9) {
+            count += 1;
+            if (count >= 3) return true;
+          }
+        }
+      }
+    }
+    const nl = text.indexOf("\n", pos);
+    if (nl === -1) break;
+    pos = nl + 1;
+  }
+  return false;
+}
+
 const TextPartDisplay = memo(function TextPartDisplay({
   part,
   streaming,
@@ -113,11 +149,10 @@ const TextPartDisplay = memo(function TextPartDisplay({
   const text = part.text;
   // 流式期 text 每 token 变化，但 class 仅在结构边界（summary / 长文 / 新段落）变化。
   // 桶 = 长度分档 + 段数：第二段一出现就重算 chat-prose，避免末段仍用 0.45em 紧凑间距。
-  const paragraphCount = countAssistantTextParagraphs(text);
-  const listItemCount = (text.match(/^[\s]*[-*+]\s+/gm) ?? []).length
-    + (text.match(/^\s*\d+\.\s+/gm) ?? []).length;
+  const paragraphCount = streaming ? countAssistantTextParagraphs(text) : 0;
+  const hasList = streaming ? hasAtLeastThreeListItems(text) : false;
   const classBucket = streaming
-    ? `${Math.floor(text.length / 256)}:${paragraphCount}:${listItemCount >= 3 ? "list" : ""}`
+    ? `${Math.floor(text.length / 256)}:${paragraphCount}:${hasList ? "list" : ""}`
     : text.length;
   const { partClassName, markdownClassName } = useMemo(
     () => chatAssistantTextPartClassNames(text, streaming),
@@ -1278,9 +1313,11 @@ function SubagentIcon({ kind }: { kind: "explorer" | "subagent" }) {
   );
 }
 
+const EMPTY_TOOL_USE_PARTS: ToolUsePart[] = [];
+
 const SubagentToolCard = memo(function SubagentToolCard({
   part,
-  childParts = [],
+  childParts = EMPTY_TOOL_USE_PARTS,
   shimmerActive = false,
 }: {
   part: ToolUsePart;
@@ -1454,6 +1491,8 @@ export type PartRenderGroup =
       part: ToolUsePart;
       originalIndex: number;
       childParts: { part: ToolUsePart; originalIndex: number }[];
+      /** 预提取的子工具 part 数组，避免渲染期 .map() 破坏 memo(SubagentToolCard)。 */
+      childToolParts: ToolUsePart[];
     };
 
 /** 多段 thinking 合成一张思考卡：全量重放走 containment，独立 block 以段落拼接。 */
@@ -1472,6 +1511,7 @@ export function buildMergedTextGroups(visibleParts: readonly MessagePart[]): Par
     if (part.type === "tool_use") {
       if (isSubagentToolPart(part)) {
         const childParts: { part: ToolUsePart; originalIndex: number }[] = [];
+        const childToolParts: ToolUsePart[] = [];
         let j = i + 1;
         if (isExplorerSubagentPart(part)) {
           while (j < visibleParts.length) {
@@ -1480,6 +1520,7 @@ export function buildMergedTextGroups(visibleParts: readonly MessagePart[]): Par
             if (isSubagentToolPart(next)) break;
             if (!isExplorerNestableToolPart(next)) break;
             childParts.push({ part: next, originalIndex: j });
+            childToolParts.push(next);
             j += 1;
           }
         }
@@ -1488,6 +1529,7 @@ export function buildMergedTextGroups(visibleParts: readonly MessagePart[]): Par
           part,
           originalIndex: i,
           childParts,
+          childToolParts: childToolParts.length > 0 ? childToolParts : EMPTY_TOOL_USE_PARTS,
         });
         i = j - 1;
         continue;
@@ -1645,22 +1687,21 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
   return (
     <div className="app-message-parts">
       {groups.map((group, groupIdx) => {
+        const isTrailingGroup = groupIdx === groups.length - 1;
         if (group.type === "subagent") {
-          const isPendingTail =
-            subagentPending && groupIdx === groups.length - 1;
+          const isPendingTail = subagentPending && isTrailingGroup;
           return (
             <SubagentToolCard
               key={`subagent-${group.originalIndex}`}
               part={group.part}
-              childParts={group.childParts.map(({ part }) => part)}
+              childParts={group.childToolParts}
               shimmerActive={isPendingTail}
             />
           );
         }
         if (group.type === "tool_group") {
           // 流式末段工具组：光波落在摘要行，不再叠底部「思考中」提示。
-          const isPendingTail =
-            toolGroupPending && groupIdx === groups.length - 1;
+          const isPendingTail = toolGroupPending && isTrailingGroup;
           return (
             <ToolGroupDisplay
               key={`tool-group-${groupIdx}`}
@@ -1671,15 +1712,15 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
         }
         if (group.type === "merged_text") {
           // 多 text part 合并为单段：复用 TextPartDisplay，content 用 joinedText（已带段间 \n\n）。
-          // hintHere 判定改为「该段是否覆盖到 parts 末条」——对合并段同样成立（视觉上的最后一段文字块）。
+          // 使用以首索引为锚的稳定 key（text-run-*），避免相邻 text 流式追加时卸载重建 <Markdown>。
           const hintHere =
             streaming && inlinePendingHint && group.lastOriginalIndex === lastOriginalIdx;
           const mergedPart: TextPart = { type: "text", text: group.joinedText };
           return (
             <TextPartDisplay
-              key={`merged-text-${group.firstOriginalIndex}-${group.lastOriginalIndex}`}
+              key={`text-run-${group.firstOriginalIndex}`}
               part={mergedPart}
-              streaming={streaming}
+              streaming={streaming && isTrailingGroup}
               showPendingHint={hintHere}
               streamKey={streamId ? `${streamId}:t${group.firstOriginalIndex}` : undefined}
             />
@@ -1687,7 +1728,7 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
         }
         // type === "single"
         const { part, originalIndex } = group;
-        const key = `${part.type}-${originalIndex}`;
+        const key = part.type === "text" ? `text-run-${originalIndex}` : `${part.type}-${originalIndex}`;
         const hintHere =
           streaming && inlinePendingHint && originalIndex === lastOriginalIdx;
         switch (part.type) {
@@ -1696,7 +1737,7 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
               <TextPartDisplay
                 key={key}
                 part={part}
-                streaming={streaming}
+                streaming={streaming && isTrailingGroup}
                 showPendingHint={hintHere}
                 streamKey={streamId ? `${streamId}:t${originalIndex}` : undefined}
               />
@@ -1706,7 +1747,7 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
               <ReasoningPartDisplay
                 key={key}
                 part={part}
-                streaming={streaming}
+                streaming={streaming && (isTrailingGroup || lastVisibleIsReasoning)}
                 showPendingHint={
                   hintHere || Boolean(streaming && inlinePendingHint && lastVisibleIsReasoning)
                 }

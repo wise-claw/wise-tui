@@ -247,10 +247,31 @@ export function useTerminalSession({
 
       // replay 与实时流必须按后端 cursor 去重，否则重放段会显示两遍。后端每个 chunk
       // 在 manager 锁内整体追加后才发事件，因此不存在部分重叠，比较 cursor 即可。
+      // 高频 PTY 输出按帧合批写入 xterm，避免单帧内多次同步解析与重绘。
+      const liveWriteQueue: string[] = [];
+      let liveWriteRaf: number | null = null;
+      const flushLiveWrites = () => {
+        liveWriteRaf = null;
+        if (disposed || cancelled || liveWriteQueue.length === 0) {
+          liveWriteQueue.length = 0;
+          return;
+        }
+        const batch = liveWriteQueue.length === 1 ? liveWriteQueue[0]! : liveWriteQueue.join("");
+        liveWriteQueue.length = 0;
+        term.write(batch);
+      };
+
       const writeLive = (data: string, cursor: number | null) => {
         if (sessionEnded) return;
         if (cursor !== null && cursor <= replayCursor) return;
-        term.write(data);
+        if (typeof requestAnimationFrame !== "function") {
+          term.write(data);
+          return;
+        }
+        liveWriteQueue.push(data);
+        if (liveWriteRaf === null) {
+          liveWriteRaf = requestAnimationFrame(flushLiveWrites);
+        }
       };
 
       const outputUnsub = subscribeTerminalOutput((event) => {
@@ -275,6 +296,11 @@ export function useTerminalSession({
         ) {
           return;
         }
+        if (liveWriteRaf !== null) {
+          cancelAnimationFrame(liveWriteRaf);
+          liveWriteRaf = null;
+        }
+        flushLiveWrites();
         sessionEnded = true;
         onSessionExitRef.current?.(workspaceId, terminalId);
       });
@@ -393,6 +419,11 @@ export function useTerminalSession({
           cancelAnimationFrame(themeFrame);
           themeFrame = null;
         }
+        if (liveWriteRaf !== null) {
+          cancelAnimationFrame(liveWriteRaf);
+          liveWriteRaf = null;
+        }
+        liveWriteQueue.length = 0;
         resizeObserver.disconnect();
         themeUnsub();
         container.removeEventListener("copy", onCopy);

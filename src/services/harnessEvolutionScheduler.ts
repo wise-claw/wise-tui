@@ -102,6 +102,20 @@ export function cancelPendingAutoDistillation(sessionId: string): void {
   }
 }
 
+export function pruneHarnessEvolutionSchedulerSessions(
+  liveSessionIds: ReadonlySet<string>,
+): boolean {
+  let changed = false;
+  for (const [sessionId, timer] of [...debounceTimers.entries()]) {
+    if (!liveSessionIds.has(sessionId)) {
+      clearTimeout(timer);
+      debounceTimers.delete(sessionId);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 /** 结算会话注入归因（会话从 running 离开终态时立即执行，低开销纯 SQLite 写操作）。 */
 export async function resolveAttributionOnSessionSettled(
   session: Pick<ClaudeSession, "id" | "repositoryPath" | "messages" | "executionEngine" | "status">,

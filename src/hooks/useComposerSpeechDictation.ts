@@ -106,6 +106,7 @@ export function useComposerSpeechDictation({
   const audioLevelRef = useRef<number>(0);
   const webLevelStreamRef = useRef<MediaStream | null>(null);
   const webLevelContextRef = useRef<AudioContext | null>(null);
+  const webLevelSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const webLevelAnalyserRef = useRef<AnalyserNode | null>(null);
   const webLevelRafRef = useRef<number | null>(null);
 
@@ -145,6 +146,14 @@ export function useComposerSpeechDictation({
       cancelAnimationFrame(webLevelRafRef.current);
       webLevelRafRef.current = null;
     }
+    if (webLevelSourceRef.current) {
+      try {
+        webLevelSourceRef.current.disconnect();
+      } catch {
+        /* ignore */
+      }
+      webLevelSourceRef.current = null;
+    }
     if (webLevelAnalyserRef.current) {
       try {
         webLevelAnalyserRef.current.disconnect();
@@ -183,8 +192,7 @@ export function useComposerSpeechDictation({
           noiseSuppression: true,
         },
       });
-      // hook 在 openWebSegment 期间可能要 teardownAll，竞态防护：若此时已不再需要，关闭流。
-      if (!wantListeningRef.current || engineRef.current !== "web") {
+      const stopStream = () => {
         for (const track of stream.getTracks()) {
           try {
             track.stop();
@@ -192,14 +200,22 @@ export function useComposerSpeechDictation({
             /* ignore */
           }
         }
+      };
+      // hook 在 openWebSegment 期间可能要 teardownAll 或已并发建立另一路流，竞态防护：关闭多余流。
+      if (!wantListeningRef.current || engineRef.current !== "web" || webLevelStreamRef.current) {
+        stopStream();
         return;
       }
       const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!Ctx) return;
+      if (!Ctx) {
+        stopStream();
+        return;
+      }
       webLevelStreamRef.current = stream;
       const ctx = new Ctx();
       webLevelContextRef.current = ctx;
       const source = ctx.createMediaStreamSource(stream);
+      webLevelSourceRef.current = source;
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 1024;
       analyser.smoothingTimeConstant = 0.6;

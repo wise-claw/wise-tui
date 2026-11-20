@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { claudeInvocationStreamEvent } from "../constants/claudeStreamEvents";
-import { safeUnlisten } from "../utils/safeTauriUnlisten";
+import { collectTauriListeners, safeUnlisten } from "../utils/safeTauriUnlisten";
 import {
   DIRECT_BATCH_INVOCATION_STDERR_RETENTION_LINES,
   DIRECT_BATCH_INVOCATION_STDOUT_RETENTION_LINES,
@@ -86,7 +86,7 @@ export function useClaudeInvocationLiveOutput(
 
     void (async () => {
       try {
-        const [uo, ue, uc] = await Promise.all([
+        const [uo, ue, uc] = await collectTauriListeners([
           listen<string>(claudeInvocationStreamEvent("output", key), (ev) => {
             const raw = String(ev.payload ?? "");
             const line =

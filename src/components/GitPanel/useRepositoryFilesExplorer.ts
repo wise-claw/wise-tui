@@ -547,6 +547,17 @@ export function useRepositoryFilesExplorer({
             if (!canApplyRootLoad()) return;
             setCachedRepositoryExplorerRootChildren(path, children);
             commitLoadedChildrenByDir((prev) => {
+              const existing = prev.get("");
+              if (
+                existing &&
+                existing.length === children.length &&
+                existing.every(
+                  (item, index) =>
+                    item.path === children[index]!.path && item.isDir === children[index]!.isDir,
+                )
+              ) {
+                return prev;
+              }
               const next = new Map(prev);
               next.set("", children);
               return next;

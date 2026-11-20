@@ -142,6 +142,21 @@ const MarkdownChatLink: NonNullable<Components["a"]> = ({ href, children, node: 
   );
 };
 
+function shallowPrePropsEqual(
+  a: ComponentPropsWithoutRef<"pre">,
+  b: ComponentPropsWithoutRef<"pre">,
+): boolean {
+  if (a === b) return true;
+  const aKeys = Object.keys(a) as Array<keyof ComponentPropsWithoutRef<"pre">>;
+  const bKeys = Object.keys(b) as Array<keyof ComponentPropsWithoutRef<"pre">>;
+  if (aKeys.length !== bKeys.length) return false;
+  for (let i = 0; i < aKeys.length; i += 1) {
+    const key = aKeys[i]!;
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
 const MarkdownFencedCodeBlock = memo(function MarkdownFencedCodeBlock({
   text,
   lang,
@@ -218,7 +233,15 @@ const MarkdownFencedCodeBlock = memo(function MarkdownFencedCodeBlock({
       </pre>
     </div>
   );
-});
+}, (prev, next) =>
+  prev.text === next.text &&
+  prev.lang === next.lang &&
+  prev.className === next.className &&
+  prev.streaming === next.streaming &&
+  prev.wrapperClassName === next.wrapperClassName &&
+  (!prev.streaming || prev.codeChildren === next.codeChildren) &&
+  shallowPrePropsEqual(prev.preProps, next.preProps),
+);
 
 const MarkdownMermaidBlock = memo(function MarkdownMermaidBlock({
   source,

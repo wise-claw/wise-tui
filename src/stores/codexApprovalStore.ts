@@ -117,6 +117,10 @@ async function startListening(): Promise<void> {
       clearPending(payload.session_id, payload.request_id);
     });
   } catch (err) {
+    unlistenRequest?.();
+    unlistenRequest = undefined;
+    unlistenResolved?.();
+    unlistenResolved = undefined;
     listening = false;
     console.warn("[wise:codex-approval] failed to attach listeners", err);
   }
@@ -151,6 +155,18 @@ export function getCodexApprovalPending(sessionId: string): CodexApprovalRequest
  */
 export function dismissCodexApprovalPending(sessionId: string, requestId: number): void {
   clearPending(sessionId, requestId);
+}
+
+export function pruneCodexApprovalSessions(liveSessionIds: ReadonlySet<string>): boolean {
+  let changed = false;
+  for (const sessionId of [...pendingBySession.keys()]) {
+    if (!liveSessionIds.has(sessionId)) {
+      pendingBySession.delete(sessionId);
+      changed = true;
+    }
+  }
+  if (changed) notify();
+  return changed;
 }
 
 /** 测试用：直接写入 pending（不经过 Tauri 事件）。 */

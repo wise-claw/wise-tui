@@ -927,6 +927,7 @@ function ComposerModelPickerImpl({
   ]);
 
   const selectOnlyMenuItems: MenuProps["items"] = useMemo(() => {
+    if (!selectOnlyMenuOpen) return [];
     const filterFn = isQoderEngine
       ? matchesQoderModelPickerFilter
       : isCodexEngine
@@ -934,11 +935,15 @@ function ComposerModelPickerImpl({
         : isClaudeEngine
           ? matchesClaudeModelPickerFilter
           : matchesOpencodeModelPickerFilter;
-    const filtered = selectOnlyModelOptions.filter((option) =>
-      filterFn(selectOnlyFilter, option),
-    );
+    const matched: Array<{ option: (typeof selectOnlyModelOptions)[number]; optionIndex: number }> = [];
+    for (let i = 0; i < selectOnlyModelOptions.length; i += 1) {
+      const option = selectOnlyModelOptions[i]!;
+      if (filterFn(selectOnlyFilter, option)) {
+        matched.push({ option, optionIndex: i });
+      }
+    }
     const items: MenuProps["items"] =
-      filtered.length === 0
+      matched.length === 0
         ? [
             {
               key: "__no_match__",
@@ -952,34 +957,34 @@ function ComposerModelPickerImpl({
               ),
             },
           ]
-        : filtered.map((option, filteredIndex) => {
-            const optionIndex = selectOnlyModelOptions.indexOf(option);
+        : matched.map(({ option, optionIndex }) => {
             const encodedKey = toComposerModelMenuKey(option.value);
             return {
-            key: encodedKey || `opt-${optionIndex >= 0 ? optionIndex : filteredIndex}`,
-            label: (
-              <ComposerModelPickerMenuLabel
-                company={
-                  isOpencodeEngine || isCodexEngine
-                    ? opencodeOptionProviderLabel(option)
-                    : isClaudeEngine
-                      ? (option as { company?: string }).company?.trim() ?? ""
-                      : ""
-                }
-                modelName={option.label}
-                title={
-                  isOpencodeEngine || isCodexEngine || isClaudeEngine
-                    ? option.value
-                    : option.value === option.label
-                      ? option.label
-                      : `${option.label}（${option.value}）`
-                }
-              />
-            ),
+              key: encodedKey || `opt-${optionIndex}`,
+              label: (
+                <ComposerModelPickerMenuLabel
+                  company={
+                    isOpencodeEngine || isCodexEngine
+                      ? opencodeOptionProviderLabel(option)
+                      : isClaudeEngine
+                        ? (option as { company?: string }).company?.trim() ?? ""
+                        : ""
+                  }
+                  modelName={option.label}
+                  title={
+                    isOpencodeEngine || isCodexEngine || isClaudeEngine
+                      ? option.value
+                      : option.value === option.label
+                        ? option.label
+                        : `${option.label}（${option.value}）`
+                  }
+                />
+              ),
             };
           });
     return items;
   }, [
+    selectOnlyMenuOpen,
     selectOnlyModelOptions,
     selectOnlyFilter,
     isQoderEngine,

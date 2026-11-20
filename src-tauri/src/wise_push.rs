@@ -63,9 +63,14 @@ fn build_ws_request(url: &str, bearer_token: Option<&str>) -> Result<Request<()>
     b.body(()).map_err(|e| e.to_string())
 }
 
+const PUSH_WS_HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
 async fn one_ws_session(app: &AppHandle, url: &str, token: Option<&str>) -> Result<(), String> {
     let req = build_ws_request(url, token)?;
-    let (ws, _) = connect_async(req).await.map_err(|e| e.to_string())?;
+    let (ws, _) = tokio::time::timeout(PUSH_WS_HANDSHAKE_TIMEOUT, connect_async(req))
+        .await
+        .map_err(|_| "WebSocket 握手超时".to_string())?
+        .map_err(|e| e.to_string())?;
     let (mut _write, mut read) = ws.split();
     while let Some(msg) = read.next().await {
         let msg = msg.map_err(|e| e.to_string())?;
@@ -103,15 +108,19 @@ async fn push_runner(
     mut cancel: oneshot::Receiver<()>,
 ) {
     loop {
-        tokio::select! {
+        let backoff = tokio::select! {
             _ = &mut cancel => break,
             r = one_ws_session(&app, &url, token.as_deref()) => {
                 if r.is_err() {
-                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    std::time::Duration::from_secs(3)
                 } else {
-                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    std::time::Duration::from_secs(2)
                 }
             }
+        };
+        tokio::select! {
+            _ = &mut cancel => break,
+            _ = tokio::time::sleep(backoff) => {}
         }
     }
 }
@@ -126,9 +135,13 @@ pub async fn wise_push_start(
     if url.trim().is_empty() {
         return Err("url 不能为空".to_string());
     }
-    control.stop_locked();
     let (tx, rx) = oneshot::channel();
-    *control.cancel_tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    {
+        let mut g = control.cancel_tx.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(prev) = g.replace(tx) {
+            let _ = prev.send(());
+        }
+    }
     let app2 = app.clone();
     let u = url.trim().to_string();
     tauri::async_runtime::spawn(async move {

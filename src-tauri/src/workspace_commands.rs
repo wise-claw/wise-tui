@@ -164,11 +164,31 @@ fn first_source_like_file_under(
             continue;
         };
         for entry in rd.flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                subdirs.push(p);
-            } else if p.is_file() {
-                files.push(p);
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_dir() {
+                let name = entry.file_name();
+                if matches!(
+                    name.to_str(),
+                    Some(
+                        ".git"
+                            | "node_modules"
+                            | "target"
+                            | "dist"
+                            | "build"
+                            | ".next"
+                            | ".turbo"
+                            | ".codegraph"
+                            | ".venv"
+                            | "__pycache__"
+                    )
+                ) {
+                    continue;
+                }
+                subdirs.push(entry.path());
+            } else if ft.is_file() {
+                files.push(entry.path());
             }
         }
         files.sort();
@@ -731,11 +751,16 @@ pub(crate) fn start_git_watcher(
     for repo_path in &normalized {
         let project_path = PathBuf::from(repo_path);
         let git_path = project_path.join(".git");
-        if project_path.exists() {
+        let project_exists = project_path.exists();
+        if project_exists {
             watch_targets.push((project_path.clone(), repo_path.clone()));
         }
-        if git_path.exists() {
-            watch_targets.push((git_path, repo_path.clone()));
+        // 标准仓库里 `.git` 是 project_path 内的普通子目录，Recursive 监听 project_path 已完整覆盖，
+        // 无需重复注册 OS watcher；仅当 `.git` 是符号链接/worktree 指针文件或 project_path 未注册时才单独监听。
+        if let Ok(meta) = fs::symlink_metadata(&git_path) {
+            if !project_exists || meta.file_type().is_symlink() || meta.is_file() {
+                watch_targets.push((git_path, repo_path.clone()));
+            }
         }
     }
 
@@ -759,9 +784,8 @@ pub(crate) fn start_git_watcher(
                     return;
                 }
                 for watch_path in &event.paths {
-                    let watch_str = watch_path.to_string_lossy();
                     for (target_path, repo_path) in &watch_targets_for_emit {
-                        if watch_str.starts_with(target_path.to_string_lossy().as_ref()) {
+                        if watch_path.starts_with(target_path) {
                             // 累积命中的仓库到脏集合
                             if let Ok(mut dirty) = dirty_repos.lock() {
                                 dirty.insert(repo_path.clone());

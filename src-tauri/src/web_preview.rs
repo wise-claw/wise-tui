@@ -218,9 +218,10 @@ pub fn web_preview_create(
             }
             let (can_go_back, can_go_forward) = histories()
                 .lock()
-                .map(|mut map| {
-                    let history = map.entry(nav_label.clone()).or_default();
-                    record_navigation(history, url.as_str(), true)
+                .ok()
+                .and_then(|mut map| {
+                    map.get_mut(&nav_label)
+                        .map(|history| record_navigation(history, url.as_str(), true))
                 })
                 .unwrap_or((false, false));
             let _ = nav_app.emit_to(
@@ -243,9 +244,10 @@ pub fn web_preview_create(
             let url = payload.url().as_str().to_string();
             let (can_go_back, can_go_forward) = histories()
                 .lock()
-                .map(|mut map| {
-                    let history = map.entry(load_label.clone()).or_default();
-                    record_navigation(history, &url, false)
+                .ok()
+                .and_then(|mut map| {
+                    map.get_mut(&load_label)
+                        .map(|history| record_navigation(history, &url, false))
                 })
                 .unwrap_or((false, false));
             let _ = load_app.emit_to(
@@ -450,6 +452,15 @@ pub fn web_preview_close(app: AppHandle, label: String) -> Result<(), String> {
 /// 关闭指定窗口内的全部网页预览子 webview。前端运行时初始化时调用：
 /// Vite HMR / 前端重载会丢失内存 registry，残留的子 webview 必须清掉再重建。
 /// 按窗口过滤，避免多主窗（main / main-dock-*）互相清理对方的预览。
+/// 清理已不存在子 webview 的历史栈条目（供窗口销毁时调用，避免辅助窗关闭后 HISTORIES 残留）。
+pub(crate) fn prune_orphaned_histories(app: &AppHandle) {
+    if let Ok(mut map) = histories().lock() {
+        map.retain(|label, _| {
+            !label.starts_with(WEB_PREVIEW_LABEL_PREFIX) || app.get_webview(label).is_some()
+        });
+    }
+}
+
 #[tauri::command]
 pub fn web_preview_close_all(app: AppHandle, window_label: String) -> Result<(), String> {
     for (webview_label, webview) in app.webviews() {
@@ -459,12 +470,7 @@ pub fn web_preview_close_all(app: AppHandle, window_label: String) -> Result<(),
             let _ = webview.close();
         }
     }
-    if let Ok(mut map) = histories().lock() {
-        // 只清掉已销毁 webview 的历史栈：其它主窗仍活着的预览保留其前进/后退状态。
-        map.retain(|label, _| {
-            !label.starts_with(WEB_PREVIEW_LABEL_PREFIX) || app.get_webview(label).is_some()
-        });
-    }
+    prune_orphaned_histories(&app);
     Ok(())
 }
 

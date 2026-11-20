@@ -133,6 +133,8 @@ export function WebPageTabSurface({
     });
   }, [state.id]);
 
+  const syncBoundsRef = useRef<(() => void) | null>(null);
+
   // 创建 / 复用子 webview，并把宿主几何持续同步到原生层。
   useEffect(() => {
     const host = hostRef.current;
@@ -145,7 +147,6 @@ export function WebPageTabSurface({
       return;
     }
     let cancelled = false;
-    let raf = 0;
     let lastSent: WebPreviewBounds | null = null;
     const readBounds = (): WebPreviewBounds => {
       const rect = host.getBoundingClientRect();
@@ -165,12 +166,7 @@ export function WebPageTabSurface({
       lastSent = next;
       setWebPreviewBounds(state.id, next);
     };
-    // 活跃时每帧比对几何：祖先布局变化（输入区增高、横幅出现）可能只改位置不改尺寸，
-    // ResizeObserver 捕捉不到；非活跃时由 RO 在 display 切换时同步一次零尺寸即可。
-    const loop = () => {
-      if (isActiveRef.current) syncBounds();
-      raf = requestAnimationFrame(loop);
-    };
+    syncBoundsRef.current = syncBounds;
     const init = async () => {
       const bounds = readBounds();
       try {
@@ -214,15 +210,29 @@ export function WebPageTabSurface({
     void init();
     const observer = new ResizeObserver(syncBounds);
     observer.observe(host);
-    raf = requestAnimationFrame(loop);
     return () => {
       cancelled = true;
-      cancelAnimationFrame(raf);
+      if (syncBoundsRef.current === syncBounds) {
+        syncBoundsRef.current = null;
+      }
       observer.disconnect();
       // keep-alive：卸载只隐藏，子 webview 留给重挂载复用。
       setWebPreviewVisible(state.id, false);
     };
   }, [state.id, state.initialUrl, ensureToken]);
+
+  // 活跃时每帧比对几何：祖先布局变化（输入区增高、横幅出现）可能只改位置不改尺寸，
+  // ResizeObserver 捕捉不到；非活跃时暂停 rAF，避免后台 keep-alive 标签空转。
+  useEffect(() => {
+    if (!isActive || !ready) return;
+    let raf = 0;
+    const loop = () => {
+      if (isActiveRef.current) syncBoundsRef.current?.();
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [state.id, isActive, ready]);
 
   // 可见性 = tab 激活 × 子 webview 就绪 × 无错误回退（浮层遮挡由运行时守卫另行压制）。
   // 错误回退盖在宿主上，但原生层永远压在 DOM 之上，出错时必须把子 webview 藏起来。
@@ -234,10 +244,11 @@ export function WebPageTabSurface({
   // 活跃时低频轮询页面状态，兜底事件漏报（SPA 标题、历史可用性）。
   useEffect(() => {
     if (!isActive || !ready) return;
+    let cancelled = false;
     const timer = window.setInterval(() => {
       if (document.hidden) return;
       void readWebPreviewState(state.id).then((remote) => {
-        if (!remote) return;
+        if (cancelled || !remote) return;
         patchRef.current({
           url: remote.url,
           title: remote.title,
@@ -247,7 +258,10 @@ export function WebPageTabSurface({
         });
       });
     }, WEB_PREVIEW_STATE_POLL_MS);
-    return () => window.clearInterval(timer);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [state.id, isActive, ready]);
 
   const navigateTo = useCallback(

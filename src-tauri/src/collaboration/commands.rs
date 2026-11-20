@@ -82,16 +82,41 @@ pub(crate) async fn collab_list_agents(app: AppHandle, include_archived: Option<
 
 #[tauri::command]
 pub(crate) async fn collab_get_agent(app: AppHandle, agent_id: String) -> CResult<Value> {
-    db(&app, move |c| {
-        let mut profile = agents::get_agent(c, &agent_id)?;
+    let agent_id_db = agent_id.clone();
+    let (mut profile, bindings, active, group_scopes) = db(&app, move |c| {
+        let profile = agents::get_agent(c, &agent_id_db)?;
+        let bindings = agents::list_bindings(c, &agent_id_db, true)?;
+        let active = if profile.active_revision > 0 {
+            Some(agents::get_revision(c, &agent_id_db, profile.active_revision)?)
+        } else {
+            None
+        };
+        let group_scopes = super::groups::scopes_for_agent(c, &agent_id_db)?;
+        Ok((profile, bindings, active, group_scopes))
+    })
+    .await?;
+    // 在 DB 锁外读取 SOUL.md / AGENTS.md 与路径解析，避免持有 WiseDb Mutex 做磁盘 I/O。
+    tokio::task::spawn_blocking(move || {
         agents::sync_global_workspace_markdown(&agent_id, &mut profile);
-        let bindings = agents::list_bindings(c, &agent_id, true)?;
-        let active = if profile.active_revision > 0 { Some(agents::get_revision(c, &agent_id, profile.active_revision)?) } else { None };
-        let workspace_path = if profile.draft.scope == "global" { Some(runtime::global_workspace(&agent_id)?) } else { None };
-        let config_path = agents::config_directory(&agent_id, &profile.draft.scope)?.to_string_lossy().into_owned();
-        Ok(json!({ "workspacePath": workspace_path, "configPath": config_path, "profile": profile, "bindings": bindings, "activeRevision": active, "groupScopes":super::groups::scopes_for_agent(c,&agent_id)? }))
+        let workspace_path = if profile.draft.scope == "global" {
+            Some(runtime::global_workspace(&agent_id)?)
+        } else {
+            None
+        };
+        let config_path = agents::config_directory(&agent_id, &profile.draft.scope)?
+            .to_string_lossy()
+            .into_owned();
+        Ok(json!({
+            "workspacePath": workspace_path,
+            "configPath": config_path,
+            "profile": profile,
+            "bindings": bindings,
+            "activeRevision": active,
+            "groupScopes": group_scopes,
+        }))
     })
     .await
+    .map_err(|e| CollabError::new("INTERNAL", format!("后台任务异常：{e}")))?
 }
 
 #[tauri::command]

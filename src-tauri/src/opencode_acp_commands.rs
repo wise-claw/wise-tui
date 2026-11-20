@@ -400,6 +400,9 @@ async fn execute_acp_turn(
         Ok(s) => s,
         Err(e) => {
             store.busy.lock().await.remove(&session_id);
+            if !store.sessions.lock().await.contains_key(&session_id) {
+                store.turn_epoch.lock().await.remove(&session_id);
+            }
             emit_and_persist(
                 &app,
                 &params.project_path,
@@ -515,6 +518,9 @@ async fn execute_acp_turn(
     tokio::spawn(async move {
         let mut success = true;
         let mut prompt_rx = prompt_rx;
+        let mut transcript_writer =
+            crate::cursor_disk::CursorTranscriptWriter::open(&project_path_loop, &session_id_loop)
+                .ok();
 
         loop {
             // Drain every queued agent message first. Agents that publish only
@@ -537,14 +543,24 @@ async fn execute_acp_turn(
                             params.as_ref(),
                             &session_id_loop,
                         );
-                        for line in &lines {
-                            emit_and_persist(
-                                &app_loop,
-                                &project_path_loop,
-                                &session_id_loop,
-                                line,
-                                invocation_key_loop.as_deref(),
-                            );
+                        if !lines.is_empty() {
+                            if let Some(writer) = transcript_writer.as_mut() {
+                                if let Err(e) = writer.append_lines(&lines) {
+                                    eprintln!("[acp] transcript append failed (tab={session_id_loop}): {e}");
+                                }
+                            } else {
+                                for line in &lines {
+                                    persist_line(&project_path_loop, &session_id_loop, line);
+                                }
+                            }
+                            for line in &lines {
+                                emit_opencode_acp_output_line(
+                                    &app_loop,
+                                    &session_id_loop,
+                                    line,
+                                    invocation_key_loop.as_deref(),
+                                );
+                            }
                         }
                     }
                     AcpPump::Request(req) => {
@@ -571,15 +587,22 @@ async fn execute_acp_turn(
                         JsonRpcMessage::Response { error: Some(err), .. } => {
                             success = false;
                             let text = format!("{} ACP 错误: {}", engine.display_name(), err.message);
-                            emit_and_persist(
+                            let line = json!({
+                                "type": "assistant",
+                                "message": { "role": "assistant", "content": [{ "type": "text", "text": text }] }
+                            })
+                            .to_string();
+                            if let Some(writer) = transcript_writer.as_mut() {
+                                if let Err(e) = writer.append_line(&line) {
+                                    eprintln!("[acp] transcript append failed (tab={session_id_loop}): {e}");
+                                }
+                            } else {
+                                persist_line(&project_path_loop, &session_id_loop, &line);
+                            }
+                            emit_opencode_acp_output_line(
                                 &app_loop,
-                                &project_path_loop,
                                 &session_id_loop,
-                                &json!({
-                                    "type": "assistant",
-                                    "message": { "role": "assistant", "content": [{ "type": "text", "text": text }] }
-                                })
-                                .to_string(),
+                                &line,
                                 invocation_key_loop.as_deref(),
                             );
                         }
@@ -618,7 +641,23 @@ async fn execute_acp_turn(
             };
             if !still_current {
                 // Interrupt or a newer execute owns this tab; do not touch busy /
-                // prompt_in_flight / completion events belonging to the new turn.
+                // prompt_in_flight / completion events belonging to the new turn,
+                // but still release our invocation_key entry and tear down oneshot sessions.
+                if let Some(inv) = invocation_key_loop.as_deref() {
+                    let process_state = app_loop.state::<ClaudeProcessState>();
+                    process_state
+                        .invocation_tab_session_by_key
+                        .lock()
+                        .await
+                        .remove(inv);
+                }
+                if !persistent_tab {
+                    forget_permission_requests(&store_loop, &session_id_loop).await;
+                    store_loop.sessions.lock().await.remove(&session_id_loop);
+                    store_loop.turn_epoch.lock().await.remove(&session_id_loop);
+                    let mut guard = session_arc_loop.lock().await;
+                    let _ = guard.shutdown().await;
+                }
                 return;
             }
             let mut guard = session_arc_loop.lock().await;
@@ -640,6 +679,7 @@ async fn execute_acp_turn(
         if !persistent_tab {
             forget_permission_requests(&store_loop, &session_id_loop).await;
             store_loop.sessions.lock().await.remove(&session_id_loop);
+            store_loop.turn_epoch.lock().await.remove(&session_id_loop);
             let mut guard = session_arc_loop.lock().await;
             let _ = guard.shutdown().await;
         }

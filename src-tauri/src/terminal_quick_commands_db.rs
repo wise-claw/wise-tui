@@ -84,35 +84,39 @@ fn list_conn(conn: &Connection) -> Result<Vec<TerminalQuickCommandDto>, String> 
 
 fn replace_conn(conn: &Connection, items: &[TerminalQuickCommandDto]) -> Result<(), String> {
     let now = unix_now_ms();
-    conn.execute("DELETE FROM terminal_quick_commands", [])
-        .map_err(|e| e.to_string())?;
-    for item in items {
-        let created_at = if item.created_at > 0 {
-            item.created_at
-        } else {
-            now
-        };
-        let updated_at = if item.updated_at > 0 {
-            item.updated_at
-        } else {
-            now
-        };
-        conn.execute(
-            "INSERT INTO terminal_quick_commands (
-                id, title, command, sort_order, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
+    crate::wise_db::in_write_tx(conn, |conn| {
+        conn.execute("DELETE FROM terminal_quick_commands", [])
+            .map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare_cached(
+                "INSERT INTO terminal_quick_commands (
+                    id, title, command, sort_order, created_at, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )
+            .map_err(|e| e.to_string())?;
+        for item in items {
+            let created_at = if item.created_at > 0 {
+                item.created_at
+            } else {
+                now
+            };
+            let updated_at = if item.updated_at > 0 {
+                item.updated_at
+            } else {
+                now
+            };
+            stmt.execute(params![
                 item.id,
                 item.title,
                 item.command,
                 item.sort_order,
                 created_at,
                 updated_at,
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+            ])
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
 }
 
 /// 将早期 `app_settings` JSON blob 迁入独立表后删除旧 key。

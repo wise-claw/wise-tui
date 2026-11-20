@@ -261,7 +261,7 @@ import {
 } from "./utils/omcEmployeeBatchHistory";
 import { isOmcMonitorEmployeeRecord } from "./utils/omcMonitorEmployeeSession";
 import {
-  repositoryPathsMatch,
+  normalizeRepositoryPathKey,
   isProjectRootSessionDisplayName,
 } from "./utils/repositoryMainSessionBinding";
 import type { WorkflowGraphRuntimeState } from "./services/workflowGraphRuntime";
@@ -2016,37 +2016,52 @@ export default function App() {
     if (missingIds.length === 0) {
       return;
     }
-    void (async () => {
-      const entries = await Promise.all(
-        missingIds.map(async (workflowId) => {
-          try {
-            const item = await getWorkflowGraph({ workflowId });
-            return [workflowId, item] as const;
-          } catch {
-            return [workflowId, null] as const;
-          }
-        }),
-      );
-      setWorkflowGraphsByWorkflowId((prev) => {
-        const next = { ...prev };
-        for (const [workflowId, graphItem] of entries) {
-          if (graphItem?.graph) {
-            next[workflowId] = graphItem.graph;
-          }
-        }
-        return next;
-      });
-      setWorkflowGraphStatusByWorkflowId((prev) => {
-        const next = { ...prev };
-        for (const [workflowId, graphItem] of entries) {
-          if (typeof graphItem?.status === "string") {
-            next[workflowId] = graphItem.status;
-          }
-        }
-        return next;
-      });
-    })();
-  }, [workflowTemplates, workflowTasks, workflowGraphsByWorkflowId]);
+    let cancelled = false;
+    const cancelIdle = runWhenIdle(
+      () => {
+        void (async () => {
+          const entries = await Promise.all(
+            missingIds.map(async (workflowId) => {
+              try {
+                const item = await getWorkflowGraph({ workflowId });
+                return [workflowId, item] as const;
+              } catch {
+                return [workflowId, null] as const;
+              }
+            }),
+          );
+          if (cancelled) return;
+          setWorkflowGraphsByWorkflowId((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const [workflowId, graphItem] of entries) {
+              if (graphItem?.graph && next[workflowId] !== graphItem.graph) {
+                next[workflowId] = graphItem.graph;
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+          setWorkflowGraphStatusByWorkflowId((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const [workflowId, graphItem] of entries) {
+              if (typeof graphItem?.status === "string" && next[workflowId] !== graphItem.status) {
+                next[workflowId] = graphItem.status;
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+        })();
+      },
+      { timeoutMs: 2500 },
+    );
+    return () => {
+      cancelled = true;
+      cancelIdle();
+    };
+  }, [workflowTemplates, workflowGraphsByWorkflowId]);
 
   const openSessionRepositoryPathsKey = useMemo(() => {
     const paths = new Set<string>();
@@ -2062,22 +2077,30 @@ export default function App() {
     let cancelled = false;
     const cleanups: Array<() => void> = [];
     const paths = openSessionRepositoryPathsKey.split("|").filter(Boolean);
-    const activePath =
-      (activeRepositoryId != null
-        ? repositories.find((item) => item.id === activeRepositoryId)?.path?.trim()
-        : "") ?? "";
+    const repoByPathKey = new Map<string, Repository>();
+    let activePath = "";
+    for (const item of repositories) {
+      const key = normalizeRepositoryPathKey(item.path);
+      if (key && !repoByPathKey.has(key)) repoByPathKey.set(key, item);
+      if (activeRepositoryId != null && item.id === activeRepositoryId) {
+        activePath = item.path?.trim() ?? "";
+      }
+    }
+    const activePathKey = activePath ? normalizeRepositoryPathKey(activePath) : "";
+    const projectRootPathKeys = new Set<string>();
+    for (const session of sessionsLatestRef.current) {
+      if (isProjectRootSessionDisplayName(session.repositoryName ?? "")) {
+        const key = normalizeRepositoryPathKey(session.repositoryPath);
+        if (key) projectRootPathKeys.add(key);
+      }
+    }
     for (let index = 0; index < paths.length; index += 1) {
       const path = paths[index]!;
+      const pathKey = normalizeRepositoryPathKey(path);
       // 当前仓由下面的切仓延迟 effect 负责，避免 idle 时立刻扫盘堵住首屏 IPC。
-      if (activePath && repositoryPathsMatch(path, activePath)) continue;
-      const repo = repositories.find((item) => repositoryPathsMatch(item.path, path));
-      const keepPath =
-        Boolean(repo) ||
-        sessionsLatestRef.current.some(
-          (session) =>
-            repositoryPathsMatch(session.repositoryPath, path) &&
-            isProjectRootSessionDisplayName(session.repositoryName ?? ""),
-        );
+      if (activePathKey && pathKey === activePathKey) continue;
+      const repo = pathKey ? repoByPathKey.get(pathKey) : undefined;
+      const keepPath = Boolean(repo) || (Boolean(pathKey) && projectRootPathKeys.has(pathKey));
       if (!keepPath) continue;
       const name = repo?.name?.trim() || repositoryFolderBasename(path);
       cleanups.push(

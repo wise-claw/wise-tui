@@ -31,8 +31,17 @@ export function RepositoryPdfPreview({ bytes, onOpenExternal }: Props) {
   useEffect(() => {
     let cancelled = false;
     let destroyDocument: (() => void) | null = null;
+    let activeRenderTask: { cancel: () => void } | null = null;
+    const releaseHostCanvases = (container: HTMLDivElement | null) => {
+      if (!container) return;
+      for (const canvas of container.querySelectorAll("canvas")) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      container.replaceChildren();
+    };
     const host = hostRef.current;
-    host?.replaceChildren();
+    releaseHostCanvases(host);
     setState({ status: "loading" });
 
     void (async () => {
@@ -49,11 +58,12 @@ export function RepositoryPdfPreview({ bytes, onOpenExternal }: Props) {
         const data = new Uint8Array(bytes.byteLength);
         data.set(bytes);
         const documentTask = pdfjs.getDocument({ data });
-        const pdfDocument = await documentTask.promise;
-        // v6 起销毁入口在 loadingTask 上（PDFDocumentProxy 只有 cleanup）。
+        // v6 起销毁入口在 loadingTask 上（PDFDocumentProxy 只有 cleanup）；
+        // 在 await 之前绑定，确保加载途中卸载也能中止 worker 解析并释放内存。
         destroyDocument = () => {
           void documentTask.destroy().catch(() => undefined);
         };
+        const pdfDocument = await documentTask.promise;
         if (cancelled) return;
 
         const totalPages = pdfDocument.numPages;
@@ -63,28 +73,46 @@ export function RepositoryPdfPreview({ bytes, onOpenExternal }: Props) {
         for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
           if (cancelled) return;
           const page = await pdfDocument.getPage(pageNumber);
-          const baseViewport = page.getViewport({ scale: 1 });
-          const hostWidth = hostRef.current?.clientWidth ?? 720;
-          // 留出左右呼吸空间；窗口很窄时不低于 320 宽，允许横向滚动。
-          const targetWidth = Math.max(320, hostWidth - 24);
-          const viewport = page.getViewport({ scale: targetWidth / baseViewport.width });
-          const canvas = document.createElement("canvas");
-          canvas.className = "app-document-preview__pdf-page";
-          canvas.width = Math.floor(viewport.width * ratio);
-          canvas.height = Math.floor(viewport.height * ratio);
-          canvas.style.width = `${Math.floor(viewport.width)}px`;
-          canvas.style.height = `${Math.floor(viewport.height)}px`;
-          const context = canvas.getContext("2d");
-          if (!context) throw new Error("无法创建画布上下文");
-          // v6：canvas 为必填参数（canvasContext 仅作兼容），DPR 靠 transform 承担。
-          await page.render({
-            canvas,
-            canvasContext: context,
-            viewport,
-            transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0],
-          }).promise;
-          if (cancelled) return;
-          hostRef.current?.appendChild(canvas);
+          let canvas: HTMLCanvasElement | null = null;
+          let appended = false;
+          try {
+            if (cancelled) return;
+            const baseViewport = page.getViewport({ scale: 1 });
+            const hostWidth = hostRef.current?.clientWidth ?? 720;
+            // 留出左右呼吸空间；窗口很窄时不低于 320 宽，允许横向滚动。
+            const targetWidth = Math.max(320, hostWidth - 24);
+            const viewport = page.getViewport({ scale: targetWidth / baseViewport.width });
+            canvas = document.createElement("canvas");
+            canvas.className = "app-document-preview__pdf-page";
+            canvas.width = Math.floor(viewport.width * ratio);
+            canvas.height = Math.floor(viewport.height * ratio);
+            canvas.style.width = `${Math.floor(viewport.width)}px`;
+            canvas.style.height = `${Math.floor(viewport.height)}px`;
+            const context = canvas.getContext("2d");
+            if (!context) throw new Error("无法创建画布上下文");
+            // v6：canvas 为必填参数（canvasContext 仅作兼容），DPR 靠 transform 承担。
+            const renderTask = page.render({
+              canvas,
+              canvasContext: context,
+              viewport,
+              transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0],
+            });
+            activeRenderTask = renderTask;
+            await renderTask.promise;
+            activeRenderTask = null;
+            if (cancelled) return;
+            if (hostRef.current) {
+              hostRef.current.appendChild(canvas);
+              appended = true;
+            }
+          } finally {
+            activeRenderTask = null;
+            if (!appended && canvas) {
+              canvas.width = 0;
+              canvas.height = 0;
+            }
+            page.cleanup();
+          }
         }
       } catch (error) {
         if (cancelled) return;
@@ -98,7 +126,15 @@ export function RepositoryPdfPreview({ bytes, onOpenExternal }: Props) {
 
     return () => {
       cancelled = true;
+      try {
+        activeRenderTask?.cancel();
+      } catch {
+        /* ignore */
+      }
+      activeRenderTask = null;
       destroyDocument?.();
+      destroyDocument = null;
+      releaseHostCanvases(host);
     };
   }, [bytes]);
 

@@ -147,6 +147,7 @@ export class ComposerAudioRecorder {
   private onAudioLevel: ((level: number) => void) | null = null;
   private lastLevelEmitAt = 0;
   private startedAt = 0;
+  private startSeq = 0;
 
   get recording(): boolean {
     return this.stream != null;
@@ -167,16 +168,33 @@ export class ComposerAudioRecorder {
     if (this.recording) return;
     const mediaDevices = navigator.mediaDevices;
     if (!mediaDevices?.getUserMedia) {
+      this.cleanup();
       throw new Error("当前环境不支持麦克风访问。");
     }
 
-    this.stream = await mediaDevices.getUserMedia({
+    const seq = ++this.startSeq;
+    const stopStreamTracks = (stream: MediaStream) => {
+      for (const track of stream.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+
+    const stream = await mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
         echoCancellation: true,
         noiseSuppression: true,
       },
     });
+    if (seq !== this.startSeq) {
+      stopStreamTracks(stream);
+      return;
+    }
+    this.stream = stream;
 
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) {
@@ -186,29 +204,43 @@ export class ComposerAudioRecorder {
 
     // 不在此强制 sampleRate：WebView 常忽略构造参数（仍用 44.1/48kHz），由调用方重采样到 Speech 原生格式。
     void preferredSampleRate;
-    this.context = new Ctx();
-    if (this.context.state === "suspended") {
-      await this.context.resume();
+    const context = new Ctx();
+    this.context = context;
+    try {
+      if (context.state === "suspended") {
+        await context.resume();
+      }
+      if (seq !== this.startSeq) {
+        this.cleanup();
+        return;
+      }
+      this.source = context.createMediaStreamSource(stream);
+      const processor = context.createScriptProcessor(4096, 1, 1) as ScriptProcessorNodeLike;
+      this.processor = processor;
+      processor.onaudioprocess = (event) => {
+        const input = event.inputBuffer.getChannelData(0);
+        const chunk = new Float32Array(input);
+        // 流式听写不走 stop() 导出 WAV，避免 chunks 无上限累积占用内存。
+        if (this.onPcmChunk) {
+          this.onPcmChunk(chunk, this.context?.sampleRate ?? TARGET_SAMPLE_RATE);
+        } else {
+          this.chunks.push(chunk);
+        }
+        this.emitAudioLevel(input);
+      };
+
+      this.silentGain = context.createGain();
+      this.silentGain.gain.value = 0;
+      this.source.connect(processor);
+      processor.connect(this.silentGain);
+      this.silentGain.connect(context.destination);
+
+      this.chunks = [];
+      this.startedAt = Date.now();
+    } catch (error) {
+      this.cleanup();
+      throw error;
     }
-    this.source = this.context.createMediaStreamSource(this.stream);
-    const processor = this.context.createScriptProcessor(4096, 1, 1) as ScriptProcessorNodeLike;
-    this.processor = processor;
-    processor.onaudioprocess = (event) => {
-      const input = event.inputBuffer.getChannelData(0);
-      const chunk = new Float32Array(input);
-      this.chunks.push(chunk);
-      this.onPcmChunk?.(chunk, this.context?.sampleRate ?? TARGET_SAMPLE_RATE);
-      this.emitAudioLevel(input);
-    };
-
-    this.silentGain = this.context.createGain();
-    this.silentGain.gain.value = 0;
-    this.source.connect(processor);
-    processor.connect(this.silentGain);
-    this.silentGain.connect(this.context.destination);
-
-    this.chunks = [];
-    this.startedAt = Date.now();
   }
 
   stopStreaming(): void {
@@ -256,6 +288,7 @@ export class ComposerAudioRecorder {
   }
 
   private cleanup(): void {
+    this.startSeq += 1;
     if (this.processor) {
       this.processor.onaudioprocess = null;
       try {

@@ -1,6 +1,5 @@
 import { attachGroupExecutionOwner } from "./groupExecutionSessionsStore";
-import { startTransition } from "react";
-import { useSyncExternalStore } from "react";
+import { startTransition, useCallback, useSyncExternalStore } from "react";
 import type { ClaudeSession } from "../types";
 import { sessionsReactiveStructureKey } from "../utils/sessionConversationTasks";
 import {
@@ -236,11 +235,22 @@ export function clearCompletedSessionRecords(ids: readonly string[]): void {
   }
 }
 
+function subscribeExecutedSessions(listener: () => void): () => void {
+  executedSessionListeners.add(listener);
+  return () => {
+    executedSessionListeners.delete(listener);
+  };
+}
+
+function getExecutedSessionRevision(): number {
+  return executedSessionRevision;
+}
+
 export function useExecutedSessionIds(): ReadonlySet<string> {
   useSyncExternalStore(
-    (listener) => { executedSessionListeners.add(listener); return () => { executedSessionListeners.delete(listener); }; },
-    () => executedSessionRevision,
-    () => executedSessionRevision,
+    subscribeExecutedSessions,
+    getExecutedSessionRevision,
+    getExecutedSessionRevision,
   );
   return executedSessionIds;
 }
@@ -255,25 +265,40 @@ export function subscribeClaudeSessionStatusChanges(listener: SessionStatusListe
 }
 
 export function publishClaudeSessions(next: ClaudeSession[]): void {
-  next = next.map(attachGroupExecutionOwner);
-  sessionsSnapshot = next;
+  let attached: ClaudeSession[] | null = null;
+  for (let i = 0; i < next.length; i += 1) {
+    const raw = next[i]!;
+    const withOwner = attachGroupExecutionOwner(raw);
+    if (withOwner !== raw) {
+      if (!attached) attached = next.slice();
+      attached[i] = withOwner;
+    }
+  }
+  const committed = attached ?? next;
+  sessionsSnapshot = committed;
 
   // 复用上一轮 id 索引做 diff，避免每帧再扫一遍 prev 建 Map（多会话流式时 O(n) 翻倍）。
   const prevById = sessionById;
   const nextById = new Map<string, ClaudeSession>();
-  for (const session of next) {
+  const checkStatusListeners = statusListeners.size > 0;
+  let statusChanged = false;
+  for (const session of committed) {
     if (session.status === "running" || session.status === "connecting") {
       executedSessionIds.add(session.id);
     }
     nextById.set(session.id, session);
-    if (prevById.get(session.id) !== session) {
+    const prevSession = prevById.get(session.id);
+    if (prevSession !== session) {
       queueSessionLiveNotification(session.id);
+      if (checkStatusListeners && prevSession?.status !== session.status) {
+        statusChanged = true;
+      }
     }
   }
   sessionById = nextById;
-  if (next.some((session) => prevById.get(session.id)?.status !== session.status)) {
+  if (statusChanged) {
     for (const listener of statusListeners) {
-      try { listener(prevById, next); }
+      try { listener(prevById, committed); }
       catch (error) { console.error("[Sessions] 状态监听失败", error); }
     }
   }
@@ -281,7 +306,7 @@ export function publishClaudeSessions(next: ClaudeSession[]): void {
   if (liveListeners.size > 0 || sessionLiveListeners.size > 0 || pendingSessionLiveIds.size > 0) {
     scheduleLiveListenerFlush();
   }
-  const nextStructureKey = sessionsReactiveStructureKey(next);
+  const nextStructureKey = sessionsReactiveStructureKey(committed);
   if (nextStructureKey === structureKey) return;
   structureKey = nextStructureKey;
   scheduleStructureListenerFlush();
@@ -327,12 +352,14 @@ export function subscribeClaudeSessionsStructure(onStoreChange: () => void): () 
   };
 }
 
-const noopSubscribe = (): (() => void) => () => {};
+const noopUnsubscribe = (): void => {};
+const noopSubscribe = (): (() => void) => noopUnsubscribe;
+const getNullSessionSnapshot = (): ClaudeSession | null => null;
 
 /** 聊天区 / 监控 transcript：`enabled` 为 false 时不订阅流式更新（只读当前快照）。 */
 export function useClaudeSessionsLiveSnapshot(enabled = true): ClaudeSession[] {
   return useSyncExternalStore(
-    (onStoreChange) => (enabled ? subscribeClaudeSessionsLive(onStoreChange) : noopSubscribe),
+    enabled ? subscribeClaudeSessionsLive : noopSubscribe,
     getClaudeSessionsSnapshot,
     getClaudeSessionsSnapshot,
   );
@@ -344,7 +371,7 @@ export function useClaudeSessionsLiveSnapshot(enabled = true): ClaudeSession[] {
  */
 export function useClaudeSessionsStructureSnapshot(enabled = true): ClaudeSession[] {
   return useSyncExternalStore(
-    (onStoreChange) => (enabled ? subscribeClaudeSessionsStructure(onStoreChange) : noopSubscribe),
+    enabled ? subscribeClaudeSessionsStructure : noopSubscribe,
     getClaudeSessionsSnapshot,
     getClaudeSessionsSnapshot,
   );
@@ -363,21 +390,25 @@ export function useClaudeSessionLiveSnapshot(
   // 已知 tab id / 已解析别名时不订，避免任意会话结构变化打穿消息列表宿主。
   const awaitAppearance = Boolean(enabled && trimmed && !resolved);
   const structureKey = useSyncExternalStore(
-    (onStoreChange) =>
-      awaitAppearance ? subscribeClaudeSessionsStructure(onStoreChange) : noopSubscribe,
+    awaitAppearance ? subscribeClaudeSessionsStructure : noopSubscribe,
     getClaudeSessionsStructureKey,
     getClaudeSessionsStructureKey,
   );
   void structureKey;
 
-  return useSyncExternalStore(
-    (onStoreChange) => {
-      if (!enabled || !canonicalId) return noopSubscribe;
+  const subscribeSession = useCallback(
+    (onStoreChange: () => void) => {
+      if (!enabled || !canonicalId) return noopUnsubscribe;
       return subscribeClaudeSessionLive(canonicalId, onStoreChange);
     },
-    () => (canonicalId ? getClaudeSessionSnapshot(canonicalId) : null),
-    () => null,
+    [enabled, canonicalId],
   );
+  const getSession = useCallback(
+    () => (canonicalId ? getClaudeSessionSnapshot(canonicalId) : null),
+    [canonicalId],
+  );
+
+  return useSyncExternalStore(subscribeSession, getSession, getNullSessionSnapshot);
 }
 
 /** App 壳层：仅会话结构变化时更新。 */

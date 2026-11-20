@@ -81,21 +81,73 @@ export function collectDisplayedWorkspaceSessionIds(
 ): Set<string> {
   const limit = Math.max(1, perRepositoryLimit);
   const pinnedIds = getPinnedSidebarSessionIds();
-  const paths = new Set<string>();
-  for (const session of sessions) {
-    const path = session.repositoryPath?.trim();
-    if (path) paths.add(path);
-  }
   const ids = new Set<string>();
-  for (const path of paths) {
-    const shown = listWorkspaceSidebarHistorySessions(sessions, path)
-      .filter((session) => !pinnedIds.has(session.id))
-      .slice(0, limit);
-    for (const session of shown) ids.add(session.id);
-  }
+  const pathKeys = new Set<string>();
+  const byPathKey = new Map<string, ClaudeSession[]>();
+  const projectRootSessions: Array<{ pathKey: string; session: ClaudeSession }> = [];
+
+  // 单趟按标准化仓库路径分桶，避免 R 个仓库 × N 条会话的 O(R × N log N) 重复全表扫描。
   for (const session of sessions) {
-    if (pinnedIds.has(session.id)) ids.add(session.id);
+    if (pinnedIds.has(session.id)) {
+      ids.add(session.id);
+    }
+    const rawPath = session.repositoryPath?.trim();
+    if (!rawPath) continue;
+    const pathKey = normalizeRepositoryPathKey(rawPath);
+    if (!pathKey) continue;
+    pathKeys.add(pathKey);
+
+    if (
+      groupExecutionOwner(session) ||
+      isConventionalCommitPromptHistorySession(session) ||
+      isCodeReviewPromptHistorySession(session) ||
+      isSessionFeedbackLoopHistorySession(session)
+    ) {
+      continue;
+    }
+
+    let bucket = byPathKey.get(pathKey);
+    if (!bucket) {
+      bucket = [];
+      byPathKey.set(pathKey, bucket);
+    }
+    bucket.push(session);
+
+    if (isProjectRootSessionDisplayName(session.repositoryName ?? "")) {
+      projectRootSessions.push({ pathKey, session });
+    }
   }
+
+  for (const pathKey of pathKeys) {
+    const direct = byPathKey.get(pathKey);
+    let scoped: ClaudeSession[];
+    if (projectRootSessions.length === 0) {
+      if (!direct || direct.length === 0) continue;
+      scoped = direct;
+    } else {
+      scoped = direct ? direct.slice() : [];
+      for (const rootEntry of projectRootSessions) {
+        if (
+          pathKey.length > rootEntry.pathKey.length &&
+          pathKey.startsWith(`${rootEntry.pathKey}/`)
+        ) {
+          scoped.push(rootEntry.session);
+        }
+      }
+      if (scoped.length === 0) continue;
+    }
+
+    const deduped = dedupeClaudeSessionsByIdentity(scoped);
+    deduped.sort((a, b) => sessionUpdatedAtMs(b) - sessionUpdatedAtMs(a));
+    let taken = 0;
+    for (const session of deduped) {
+      if (pinnedIds.has(session.id)) continue;
+      ids.add(session.id);
+      taken += 1;
+      if (taken >= limit) break;
+    }
+  }
+
   return ids;
 }
 

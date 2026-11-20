@@ -30,44 +30,53 @@ export function formatExecutionEnvironmentDispatchSavedTime(timestamp: number): 
   return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+const sessionStructureSegmentCache = new WeakMap<ClaudeSession, string>();
+
+function sessionReactiveStructureSegment(session: ClaudeSession): string {
+  const cached = sessionStructureSegmentCache.get(session);
+  if (cached !== undefined) return cached;
+  const streaming = session.status === "running" || session.status === "connecting";
+  const last = streaming ? undefined : session.messages[session.messages.length - 1];
+  const segment = [
+    session.id,
+    session.status,
+    session.repositoryPath ?? "",
+    session.repositoryName ?? "",
+    // 标签级执行引擎：Composer 切换后须击穿 ChatHost / ClaudeChat memo，
+    // 否则 UI 仍显示旧引擎（且多屏路径不改仓库时 repositories 也不会变）。
+    session.executionEngine ?? "",
+    session.isSide ? "embedded" : "main",
+    session.groupExecution?.groupId ?? "",
+    session.groupExecution?.agentId ?? "",
+    // Composer 模型：App 壳 subscribeLive:false，漏记会导致选 Grok 后 UI 仍读到 Auto。
+    session.model ?? "",
+    // 推理强度：App 壳 subscribeLive:false，仅靠 structure 订阅推进；漏记会导致
+    // Composer 选档后 UI（live）已变、tabs.json 仍写旧快照，刷新回默认。
+    session.claudeReasoningEffort ?? "",
+    session.codexReasoningEffort ?? "",
+    // createdAt 参与侧栏「最近活跃」排序；running 时冻结，避免 bump 排序时间
+    // 与多路流式叠在一起打穿 App / 侧栏。收尾转 idle 后写入真实 createdAt。
+    streaming ? "run" : String(session.createdAt),
+    // 多会话并行时，running 态每来一条工具/助手消息都会改 length/last.id，
+    // 若写入结构指纹会拖垮 App 壳与侧栏（正文已由 per-session live 投递）。
+    streaming ? "run" : String(session.messages.length),
+    streaming ? "" : (last?.id ?? ""),
+    streaming ? "" : (last?.role ?? ""),
+  ].join("|");
+  sessionStructureSegmentCache.set(session, segment);
+  return segment;
+}
+
 /**
  * App 壳层 useMemo / effect 依赖：跟踪会话结构。
  * 忽略同一条消息内的流式正文增长；running/connecting 时也忽略消息条数与末条 id，
  * 避免多会话并行工具流把 structure 订阅（App / 侧栏）打满。
  */
 export function sessionsReactiveStructureKey(sessions: readonly ClaudeSession[]): string {
-  const parts: string[] = [`n:${sessions.length}`];
-  for (const session of sessions) {
-    const streaming = session.status === "running" || session.status === "connecting";
-    const last = session.messages[session.messages.length - 1];
-    parts.push(
-      [
-        session.id,
-        session.status,
-        session.repositoryPath ?? "",
-        session.repositoryName ?? "",
-        // 标签级执行引擎：Composer 切换后须击穿 ChatHost / ClaudeChat memo，
-        // 否则 UI 仍显示旧引擎（且多屏路径不改仓库时 repositories 也不会变）。
-        session.executionEngine ?? "",
-        session.isSide ? "embedded" : "main",
-        session.groupExecution?.groupId ?? "",
-        session.groupExecution?.agentId ?? "",
-        // Composer 模型：App 壳 subscribeLive:false，漏记会导致选 Grok 后 UI 仍读到 Auto。
-        session.model ?? "",
-        // 推理强度：App 壳 subscribeLive:false，仅靠 structure 订阅推进；漏记会导致
-        // Composer 选档后 UI（live）已变、tabs.json 仍写旧快照，刷新回默认。
-        session.claudeReasoningEffort ?? "",
-        session.codexReasoningEffort ?? "",
-        // createdAt 参与侧栏「最近活跃」排序；running 时冻结，避免 bump 排序时间
-        // 与多路流式叠在一起打穿 App / 侧栏。收尾转 idle 后写入真实 createdAt。
-        streaming ? "run" : String(session.createdAt),
-        // 多会话并行时，running 态每来一条工具/助手消息都会改 length/last.id，
-        // 若写入结构指纹会拖垮 App 壳与侧栏（正文已由 per-session live 投递）。
-        streaming ? "run" : String(session.messages.length),
-        streaming ? "" : (last?.id ?? ""),
-        streaming ? "" : (last?.role ?? ""),
-      ].join("|"),
-    );
+  const parts: string[] = new Array(sessions.length + 1);
+  parts[0] = `n:${sessions.length}`;
+  for (let i = 0; i < sessions.length; i += 1) {
+    parts[i + 1] = sessionReactiveStructureSegment(sessions[i]!);
   }
   return parts.join("\n");
 }

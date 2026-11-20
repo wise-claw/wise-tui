@@ -200,11 +200,13 @@ fn is_file_edit_tool(name: &str) -> bool {
     )
 }
 
-fn split_lines(text: &str) -> Vec<String> {
+fn split_lines(text: &str) -> Vec<&str> {
     if text.is_empty() {
         return Vec::new();
     }
-    text.replace("\r\n", "\n").split('\n').map(String::from).collect()
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect()
 }
 
 /// 旧 API：返回新增+删除合计。仅在单元测试与未来"合计"导出场景使用，
@@ -216,6 +218,8 @@ fn count_edit_lines(old_str: &str, new_str: &str) -> u64 {
 }
 
 /// 返回 (新增行数, 删除行数)；空 old + 非空 new 时仅 new 全数计入 added。
+/// 数学等价于 2D LCS 回溯：先裁去公共前后缀，再用 O(min(n, m)) 滚动一维 DP 求 LCS 长度 L，
+/// 则 removed = n - L、added = m - L，无需分配 O(n*m) 二维表。
 fn count_edit_lines_split(old_str: &str, new_str: &str) -> (u64, u64) {
     if old_str.is_empty() && !new_str.is_empty() {
         return (split_lines(new_str).len() as u64, 0);
@@ -227,35 +231,55 @@ fn count_edit_lines_split(old_str: &str, new_str: &str) -> (u64, u64) {
     if n == 0 && m == 0 {
         return (0, 0);
     }
-    let mut dp = vec![vec![0u32; m + 1]; n + 1];
-    for i in (0..n).rev() {
-        for j in (0..m).rev() {
-            dp[i][j] = if a[i] == b[j] {
-                dp[i + 1][j + 1] + 1
+
+    // 剥离公共前缀与公共后缀，常见单处编辑直接收敛到极小窗口。
+    let mut prefix = 0usize;
+    let min_len = n.min(m);
+    while prefix < min_len && a[prefix] == b[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0usize;
+    while suffix < (min_len - prefix) && a[n - 1 - suffix] == b[m - 1 - suffix] {
+        suffix += 1;
+    }
+
+    let a_mid = &a[prefix..n - suffix];
+    let b_mid = &b[prefix..m - suffix];
+    if a_mid.is_empty() || b_mid.is_empty() {
+        return (b_mid.len() as u64, a_mid.len() as u64);
+    }
+
+    // 超大改动片段（>2000 行中间差异）降级，避免 O(nm) 阻塞统计面板。
+    if a_mid.len() > 2000 || b_mid.len() > 2000 {
+        let an = a_mid.len();
+        let bm = b_mid.len();
+        let added = bm.saturating_sub(an) as u64;
+        let removed = an.saturating_sub(bm) as u64;
+        let changed = an.min(bm) as u64;
+        return (added + changed, removed + changed);
+    }
+
+    let (short, long) = if a_mid.len() <= b_mid.len() {
+        (a_mid, b_mid)
+    } else {
+        (b_mid, a_mid)
+    };
+    let s_len = short.len();
+    let mut prev = vec![0u32; s_len + 1];
+    let mut curr = vec![0u32; s_len + 1];
+    for &l_line in long {
+        curr[0] = 0;
+        for (j, &s_line) in short.iter().enumerate() {
+            curr[j + 1] = if l_line == s_line {
+                prev[j] + 1
             } else {
-                dp[i + 1][j].max(dp[i][j + 1])
+                prev[j + 1].max(curr[j])
             };
         }
+        std::mem::swap(&mut prev, &mut curr);
     }
-    let mut added = 0u64;
-    let mut removed = 0u64;
-    let mut i = 0usize;
-    let mut j = 0usize;
-    while i < n && j < m {
-        if a[i] == b[j] {
-            i += 1;
-            j += 1;
-        } else if dp[i + 1][j] >= dp[i][j + 1] {
-            removed += 1;
-            i += 1;
-        } else {
-            added += 1;
-            j += 1;
-        }
-    }
-    removed += (n - i) as u64;
-    added += (m - j) as u64;
-    (added, removed)
+    let lcs = prev[s_len] as usize;
+    ((b_mid.len() - lcs) as u64, (a_mid.len() - lcs) as u64)
 }
 
 /// 旧 API：返回新增+删除合计。生产路径统一走 `count_lines_from_tool_split`。
@@ -294,16 +318,17 @@ fn count_lines_from_tool_split(name: &str, input: &Value) -> Option<(u64, u64)> 
             let mut added = 0u64;
             let mut removed = 0u64;
             for edit in edits {
-                let Some(row) = edit.as_object() else { continue };
-                let row_val = Value::Object(row.clone());
-                let old = pick_str(&row_val, &[
+                if !edit.is_object() {
+                    continue;
+                }
+                let old = pick_str(edit, &[
                     "old_string",
                     "oldString",
                     "old_text",
                     "oldText",
                 ])
                 .unwrap_or("");
-                let new = pick_str(&row_val, &[
+                let new = pick_str(edit, &[
                     "new_string",
                     "newString",
                     "new_text",
@@ -420,20 +445,27 @@ fn scan_one_jsonl(fp: &Path, min_day: NaiveDate) -> FileScanAcc {
         Ok(x) => x,
         Err(_) => return out,
     };
-    let reader = BufReader::with_capacity(READ_BUF_CAP, f);
-    for line in reader.lines() {
-        let line = match line {
-            Ok(l) => l,
+    let mut reader = BufReader::with_capacity(READ_BUF_CAP, f);
+    let mut by_day: HashMap<NaiveDate, DayAcc> = HashMap::new();
+    let mut line = String::with_capacity(4096);
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
             Err(_) => break,
-        };
-        if line.len() > MAX_LINE_BYTES {
+        }
+        let trimmed = line.trim_end_matches(&['\n', '\r'][..]);
+        if trimmed.len() > MAX_LINE_BYTES {
             continue;
         }
-        if let Some((day, acc)) = parse_edit_event(&line, min_day) {
-            let k = day.format("%Y-%m-%d").to_string();
-            out.daily.entry(k).or_default().merge(&acc);
+        if let Some((day, acc)) = parse_edit_event(trimmed, min_day) {
+            by_day.entry(day).or_default().merge(&acc);
             out.events += 1;
         }
+    }
+    for (day, acc) in by_day {
+        out.daily.insert(day.format("%Y-%m-%d").to_string(), acc);
     }
     out
 }
@@ -852,5 +884,29 @@ mod tests {
         let (longest, current) = compute_streaks(&daily, anchor, 10);
         assert_eq!(longest, 3);
         assert_eq!(current, 3);
+    }
+
+    #[test]
+    fn count_edit_lines_split_rolling_lcs_handles_large_hunks_and_crlf() {
+        let mut old_lines: Vec<String> = (0..600).map(|i| format!("line-{i}")).collect();
+        let mut new_lines = old_lines.clone();
+        // 删除 2 行，替换 3 行，新增 4 行（带 \r\n）
+        new_lines.remove(10);
+        new_lines.remove(10);
+        new_lines[200] = "changed-200".to_string();
+        new_lines[201] = "changed-201".to_string();
+        new_lines[202] = "changed-202".to_string();
+        new_lines.insert(400, "extra-1".to_string());
+        new_lines.insert(401, "extra-2".to_string());
+        new_lines.insert(402, "extra-3".to_string());
+        new_lines.insert(403, "extra-4".to_string());
+        let old_str = old_lines.join("\r\n");
+        let new_str = new_lines.join("\n");
+        let (added, removed) = count_edit_lines_split(&old_str, &new_str);
+        assert_eq!((added, removed), (7, 5));
+        // 确认全相等时不计任何增删
+        old_lines.push("tail".to_string());
+        let same = old_lines.join("\n");
+        assert_eq!(count_edit_lines_split(&same, &same), (0, 0));
     }
 }

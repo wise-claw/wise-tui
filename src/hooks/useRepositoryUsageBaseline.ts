@@ -11,12 +11,13 @@ import {
 
 export function useRepositoryUsageBaseline(
   repositoryPath?: string | null,
+  enabled = true,
 ): SessionRepositoryUsageBaseline | null {
   const [baseline, setBaseline] = useState<SessionRepositoryUsageBaseline | null>(null);
 
   useEffect(() => {
     const path = repositoryPath?.trim() ?? "";
-    if (!path || !isTauri()) {
+    if (!enabled || !path || !isTauri()) {
       setBaseline(null);
       return;
     }
@@ -34,7 +35,7 @@ export function useRepositoryUsageBaseline(
     return () => {
       cancelled = true;
     };
-  }, [repositoryPath]);
+  }, [repositoryPath, enabled]);
 
   return baseline;
 }

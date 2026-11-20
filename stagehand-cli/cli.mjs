@@ -934,6 +934,7 @@ async function runDaemonServer() {
     // A CLI can time out or exit while its command is still in the serial queue.
     socket.on("error", () => {});
     const rl = createInterface({ input: socket, crlfDelay: Infinity });
+    socket.once("close", () => rl.close());
     rl.on("line", (line) => {
       if (closing) { socket.end(); return; }
       handleStdinLine(line, (payload) => {

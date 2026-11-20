@@ -102,18 +102,54 @@ export function findComposerHighlightRanges(plain: string): ComposerHighlightRan
 
 type PlainTextDoc = ComposerProseMirrorEditor["state"]["doc"];
 
-function highlightPlainOffsetToDocPos(doc: PlainTextDoc, plainOffset: number): number {
-  const target = Math.max(0, Math.floor(plainOffset));
+interface HighlightDocPlan {
+  plain: string;
+  /** offsetToDocPos[plainOffset] = max docPos with normalizedPlain(textBetween(0, docPos)).length <= plainOffset */
+  offsetToDocPos: number[];
+}
+
+/**
+ * 单趟 O(N) 构建与 `normalizeComposerPlain(doc.textBetween(0, pos, "\n"))` 完全等价的
+ * plain 串与 offset→docPos 映射表，替代原先每 token 二分调 `doc.textBetween` 的 O(K·N·log N) 扫描。
+ */
+function buildHighlightDocPlan(doc: PlainTextDoc): HighlightDocPlan {
   const size = doc.content.size;
-  let lo = 0;
-  let hi = size;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    const normalizedLen = normalizeComposerPlain(doc.textBetween(0, mid, "\n")).length;
-    if (normalizedLen > target) hi = mid - 1;
-    else lo = mid;
-  }
-  return lo;
+  const fullDoc = doc as unknown as Node;
+  let plain = "";
+  const offsetToDocPos: number[] = [];
+  let firstBlock = true;
+
+  fullDoc.nodesBetween(0, size, (node, pos) => {
+    if (node.isBlock && node.isTextblock) {
+      if (firstBlock) {
+        firstBlock = false;
+      } else {
+        offsetToDocPos.push(pos);
+        plain += "\n";
+      }
+      return true;
+    }
+    if (node.isText && node.text) {
+      const text = node.text;
+      for (let i = 0; i < text.length; i += 1) {
+        const ch = text[i]!;
+        if (ch === "\u200B" || ch === "\uFEFF") continue;
+        offsetToDocPos.push(pos + i);
+        plain += ch;
+      }
+      return false;
+    }
+    return true;
+  });
+  offsetToDocPos.push(size);
+  return { plain, offsetToDocPos };
+}
+
+function resolvePlainOffsetToDocPos(plan: HighlightDocPlan, plainOffset: number): number {
+  const target = Math.max(0, Math.floor(plainOffset));
+  const map = plan.offsetToDocPos;
+  if (target >= map.length) return map[map.length - 1] ?? 0;
+  return map[target] ?? 0;
 }
 
 function decorationAttrsForKind(kind: ComposerHighlightKind): DecorationAttrs {
@@ -130,14 +166,14 @@ function decorationAttrsForKind(kind: ComposerHighlightKind): DecorationAttrs {
 }
 
 export function buildComposerTokenDecorationSet(doc: PlainTextDoc): DecorationSet {
-  const plain = docToHighlightPlain(doc);
-  if (!plain) return DecorationSet.empty;
+  const plan = buildHighlightDocPlan(doc);
+  if (!plan.plain) return DecorationSet.empty;
 
   const decos: Decoration[] = [];
 
-  for (const range of findComposerHighlightRanges(plain)) {
-    const from = highlightPlainOffsetToDocPos(doc, range.start);
-    const to = highlightPlainOffsetToDocPos(doc, range.end);
+  for (const range of findComposerHighlightRanges(plan.plain)) {
+    const from = resolvePlainOffsetToDocPos(plan, range.start);
+    const to = resolvePlainOffsetToDocPos(plan, range.end);
     if (to <= from) continue;
     decos.push(Decoration.inline(from, to, decorationAttrsForKind(range.kind)));
   }
@@ -178,13 +214,10 @@ function docHasAnyHighlightMark(
 
 function rangeHasExpectedMark(
   doc: Node,
-  range: ComposerHighlightRange,
-  atType: MarkType,
-  slashType: MarkType,
+  from: number,
+  to: number,
+  expected: MarkType,
 ): boolean {
-  const expected = range.kind === "at" ? atType : slashType;
-  const from = highlightPlainOffsetToDocPos(doc, range.start);
-  const to = highlightPlainOffsetToDocPos(doc, range.end);
   if (to <= from) return false;
 
   let ok = true;
@@ -199,54 +232,69 @@ function rangeHasExpectedMark(
   return ok;
 }
 
-function composerHighlightMarksInSync(
-  doc: Node,
-  schema: Schema,
-): boolean {
-  const { at: atType, slash: slashType } = readHighlightMarkTypes(schema);
-  if (!atType || !slashType) return true;
+interface HighlightMarkAnalysis {
+  inSync: boolean;
+  desired: ComposerHighlightRange[];
+  markOps: Array<{ from: number; to: number; mark: ReturnType<MarkType["create"]> }>;
+  hasAnyMark: boolean | null;
+}
 
-  const plain = docToHighlightPlain(doc);
+function analyzeHighlightMarks(
+  doc: Node,
+  atType: MarkType,
+  slashType: MarkType,
+): HighlightMarkAnalysis {
+  const plan = buildHighlightDocPlan(doc as unknown as PlainTextDoc);
+  const { plain } = plan;
   if (!plain.includes("@") && !plain.includes("＠") && !plain.includes("/")) {
-    return !docHasAnyHighlightMark(doc, atType, slashType);
+    const hasAnyMark = docHasAnyHighlightMark(doc, atType, slashType);
+    return { inSync: !hasAnyMark, desired: [], markOps: [], hasAnyMark };
   }
 
   const desired = findComposerHighlightRanges(plain);
   if (desired.length === 0) {
-    return !docHasAnyHighlightMark(doc, atType, slashType);
+    const hasAnyMark = docHasAnyHighlightMark(doc, atType, slashType);
+    return { inSync: !hasAnyMark, desired, markOps: [], hasAnyMark };
   }
 
-  return desired.every((range) => rangeHasExpectedMark(doc, range, atType, slashType));
+  const markOps: Array<{ from: number; to: number; mark: ReturnType<MarkType["create"]> }> = [];
+  let inSync = true;
+  for (const range of desired) {
+    const from = resolvePlainOffsetToDocPos(plan, range.start);
+    const to = resolvePlainOffsetToDocPos(plan, range.end);
+    const expected = range.kind === "at" ? atType : slashType;
+    if (to <= from) {
+      inSync = false;
+      continue;
+    }
+    if (inSync && !rangeHasExpectedMark(doc, from, to, expected)) {
+      inSync = false;
+    }
+    markOps.push({
+      from,
+      to,
+      mark: expected.create(),
+    });
+  }
+
+  return { inSync, desired, markOps, hasAnyMark: null };
 }
 
 function buildComposerHighlightMarkSyncTransaction(
   state: EditorState,
-  /** 调用方已确认 mark 不同步（appendTransaction 路径复用同一次 inSync 判定），跳过内部重复检查。 */
-  knownOutOfSync = false,
 ): import("@tiptap/pm/state").Transaction | null {
   const { doc, schema } = state;
   const { at: atType, slash: slashType } = readHighlightMarkTypes(schema);
   if (!atType || !slashType) return null;
-  if (!knownOutOfSync && composerHighlightMarksInSync(doc, schema)) return null;
 
-  const plain = docToHighlightPlain(doc);
-  const desired = findComposerHighlightRanges(plain);
+  const analysis = analyzeHighlightMarks(doc, atType, slashType);
+  if (analysis.inSync) return null;
 
-  const markOps: Array<{ from: number; to: number; mark: ReturnType<MarkType["create"]> }> = [];
-  for (const range of desired) {
-    const from = highlightPlainOffsetToDocPos(doc, range.start);
-    const to = highlightPlainOffsetToDocPos(doc, range.end);
-    if (to <= from) continue;
-    markOps.push({
-      from,
-      to,
-      mark: range.kind === "at" ? atType.create() : slashType.create(),
-    });
-  }
-
-  if (markOps.length === 0) {
-    if (desired.length === 0 && docHasAnyHighlightMark(doc, atType, slashType)) {
-      let tr = state.tr;
+  if (analysis.markOps.length === 0) {
+    const hasAny =
+      analysis.hasAnyMark ?? docHasAnyHighlightMark(doc, atType, slashType);
+    if (analysis.desired.length === 0 && hasAny) {
+      const tr = state.tr;
       tr.removeMark(0, doc.content.size, atType);
       tr.removeMark(0, doc.content.size, slashType);
       if (!tr.steps.length) return null;
@@ -257,11 +305,11 @@ function buildComposerHighlightMarkSyncTransaction(
     return null;
   }
 
-  let tr = state.tr;
+  const tr = state.tr;
   tr.removeMark(0, doc.content.size, atType);
   tr.removeMark(0, doc.content.size, slashType);
 
-  for (const op of markOps) {
+  for (const op of analysis.markOps) {
     tr.addMark(op.from, op.to, op.mark);
   }
 
@@ -301,17 +349,10 @@ export function createComposerHighlightMarkSyncPlugin(): Plugin {
       if (transactions.some((tr) => tr.getMeta(COMPOSER_HIGHLIGHT_SYNC_META))) return null;
 
       // mark 只附着 doc 内容、与 selection 无关：仅光标移动/选区变化的 transaction 无需同步。
-      // 必须放在 inSync 全量计算之前，否则每键（含方向键/点击）都白付一次 O(n) 扫描。
+      // 必须放在分析之前，否则每键（含方向键/点击）都白付一次 O(n) 扫描。
       if (!transactions.some((tr) => tr.docChanged)) return null;
 
-      const { at: atType, slash: slashType } = readHighlightMarkTypes(newState.schema);
-      if (!atType || !slashType) return null;
-
-      // 单次 inSync 判定兼作 build 前置，避免 appendTransaction 路径双重 O(n)；
-      // build 传 knownOutOfSync 复用本次判定（外部 syncComposerHighlightMarksOnEditor 仍走内部检查）。
-      if (composerHighlightMarksInSync(newState.doc, newState.schema)) return null;
-
-      return buildComposerHighlightMarkSyncTransaction(newState, true);
+      return buildComposerHighlightMarkSyncTransaction(newState);
     },
   });
 }

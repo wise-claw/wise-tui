@@ -155,13 +155,48 @@ pub struct StagehandStartOptions {
 }
 
 struct SidecarSession {
+    run_id: u64,
     child: Child,
     stdin: ChildStdin,
     pending: HashMap<u64, oneshot::Sender<Value>>,
+    stdout_task: Option<tokio::task::JoinHandle<()>>,
+    stderr_task: Option<tokio::task::JoinHandle<()>>,
+    #[cfg(unix)]
+    pgid: Option<i32>,
+}
+
+impl SidecarSession {
+    fn kill_process_tree(&mut self) {
+        #[cfg(unix)]
+        if let Some(pgid) = self.pgid.take() {
+            unsafe {
+                libc::killpg(pgid, libc::SIGKILL);
+            }
+        }
+        let _ = self.child.start_kill();
+    }
+
+    fn abort_tasks(&mut self) {
+        if let Some(task) = self.stdout_task.take() {
+            task.abort();
+        }
+        if let Some(task) = self.stderr_task.take() {
+            task.abort();
+        }
+    }
+}
+
+impl Drop for SidecarSession {
+    fn drop(&mut self) {
+        self.pending.clear();
+        self.abort_tasks();
+        self.kill_process_tree();
+    }
 }
 
 pub struct StagehandBrowseState {
     next_id: AtomicU64,
+    next_run_id: AtomicU64,
     sessions: Arc<Mutex<HashMap<String, SidecarSession>>>,
 }
 
@@ -172,7 +207,10 @@ impl StagehandBrowseState {
             self.sessions.lock().await.drain().map(|(_, s)| s).collect();
         let count = sessions.len();
         for mut session in sessions {
-            let _ = session.child.kill().await;
+            session.pending.clear();
+            session.abort_tasks();
+            session.kill_process_tree();
+            let _ = tokio::time::timeout(Duration::from_millis(400), session.child.wait()).await;
         }
         count
     }
@@ -182,6 +220,7 @@ impl Default for StagehandBrowseState {
     fn default() -> Self {
         Self {
             next_id: AtomicU64::new(0),
+            next_run_id: AtomicU64::new(1),
             sessions: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -614,10 +653,30 @@ fn apply_common_env(cmd: &mut Command, extra: Option<&HashMap<String, String>>) 
 }
 
 async fn run_output(mut cmd: Command, max_wait: Duration) -> Result<StagehandBrowseExecResult, String> {
-    let output = timeout(max_wait, cmd.output())
-        .await
-        .map_err(|_| "命令执行超时".to_string())?
+    cmd.kill_on_drop(true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    cmd.process_group(0);
+
+    let child = cmd
+        .spawn()
         .map_err(|e| format!("启动进程失败：{e}"))?;
+    #[cfg(unix)]
+    let pgid = child.id().map(|pid| pid as i32);
+
+    let output = match timeout(max_wait, child.wait_with_output()).await {
+        Ok(res) => res.map_err(|e| format!("等待进程失败：{e}"))?,
+        Err(_) => {
+            #[cfg(unix)]
+            if let Some(pgid) = pgid {
+                unsafe {
+                    libc::killpg(pgid, libc::SIGKILL);
+                }
+            }
+            return Err("命令执行超时".to_string());
+        }
+    };
     Ok(StagehandBrowseExecResult {
         ok: output.status.success(),
         stdout: String::from_utf8_lossy(&output.stdout).to_string(),
@@ -629,8 +688,9 @@ async fn run_output(mut cmd: Command, max_wait: Duration) -> Result<StagehandBro
 fn spawn_stdout_reader(
     mut reader: BufReader<tokio::process::ChildStdout>,
     session_id: String,
+    run_id: u64,
     sessions: Arc<Mutex<HashMap<String, SidecarSession>>>,
-) {
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut line = String::new();
         loop {
@@ -649,18 +709,38 @@ fn spawn_stdout_reader(
                     let id = parsed.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
                     let mut guard = sessions.lock().await;
                     if let Some(session) = guard.get_mut(&session_id) {
-                        if let Some(tx) = session.pending.remove(&id) {
-                            let _ = tx.send(parsed);
+                        if session.run_id == run_id {
+                            if let Some(tx) = session.pending.remove(&id) {
+                                let _ = tx.send(parsed);
+                            }
                         }
                     }
                 }
                 Err(_) => break,
             }
         }
-    });
+        // sidecar 意外退出或 stdout EOF：移除死会话并释放所有 pending waiters，
+        // 避免在途 RPC 干等 180s 超时且后续 spawn 命中僵尸条目。
+        let mut removed = {
+            let mut guard = sessions.lock().await;
+            let matches = guard
+                .get(&session_id)
+                .map(|s| s.run_id == run_id)
+                .unwrap_or(false);
+            if matches {
+                guard.remove(&session_id)
+            } else {
+                None
+            }
+        };
+        if let Some(ref mut session) = removed {
+            session.stdout_task = None;
+            session.pending.clear();
+        }
+    })
 }
 
-fn drain_stderr(stderr: tokio::process::ChildStderr) {
+fn drain_stderr(stderr: tokio::process::ChildStderr) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut reader = BufReader::new(stderr);
         let mut line = String::new();
@@ -671,7 +751,7 @@ fn drain_stderr(stderr: tokio::process::ChildStderr) {
                 Ok(_) => {}
             }
         }
-    });
+    })
 }
 
 async fn spawn_sidecar(
@@ -700,11 +780,15 @@ async fn spawn_sidecar(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
     apply_common_env(&mut cmd, env_vars);
     cmd.env("STAGEHAND_SCREENSHOT_DIR", shots);
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("启动 Stagehand sidecar 失败：{e}"))?;
+    #[cfg(unix)]
+    let pgid = child.id().map(|pid| pid as i32);
     let stdin = child
         .stdin
         .take()
@@ -713,23 +797,82 @@ async fn spawn_sidecar(
         .stdout
         .take()
         .ok_or_else(|| "sidecar stdout 不可用".to_string())?;
-    if let Some(stderr) = child.stderr.take() {
-        drain_stderr(stderr);
-    }
+    let stderr_task = child.stderr.take().map(drain_stderr);
     let reader = BufReader::new(stdout);
+    let run_id = state.next_run_id.fetch_add(1, Ordering::Relaxed);
     {
         let mut guard = state.sessions.lock().await;
+        if guard.contains_key(session_id) {
+            // 并发 spawn 竞态：丢弃后启动的重复子进程。
+            if let Some(task) = stderr_task {
+                task.abort();
+            }
+            #[cfg(unix)]
+            if let Some(pgid) = pgid {
+                unsafe {
+                    libc::killpg(pgid, libc::SIGKILL);
+                }
+            }
+            let _ = child.start_kill();
+            return Ok(());
+        }
+        let stdout_task = spawn_stdout_reader(
+            reader,
+            session_id.to_string(),
+            run_id,
+            Arc::clone(&state.sessions),
+        );
         guard.insert(
             session_id.to_string(),
             SidecarSession {
+                run_id,
                 child,
                 stdin,
                 pending: HashMap::new(),
+                stdout_task: Some(stdout_task),
+                stderr_task,
+                #[cfg(unix)]
+                pgid,
             },
         );
     }
-    spawn_stdout_reader(reader, session_id.to_string(), Arc::clone(&state.sessions));
     Ok(())
+}
+
+struct PendingRpcGuard {
+    sessions: Arc<Mutex<HashMap<String, SidecarSession>>>,
+    session_id: String,
+    request_id: u64,
+    armed: bool,
+}
+
+impl PendingRpcGuard {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PendingRpcGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if let Ok(mut guard) = self.sessions.try_lock() {
+            if let Some(session) = guard.get_mut(&self.session_id) {
+                session.pending.remove(&self.request_id);
+            }
+            return;
+        }
+        let sessions = Arc::clone(&self.sessions);
+        let session_id = std::mem::take(&mut self.session_id);
+        let request_id = self.request_id;
+        tokio::spawn(async move {
+            let mut guard = sessions.lock().await;
+            if let Some(session) = guard.get_mut(&session_id) {
+                session.pending.remove(&request_id);
+            }
+        });
+    }
 }
 
 async fn sidecar_rpc(
@@ -740,33 +883,53 @@ async fn sidecar_rpc(
 ) -> Result<Value, String> {
     let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     let (tx, rx) = oneshot::channel::<Value>();
+    let mut pending_guard = PendingRpcGuard {
+        sessions: Arc::clone(&state.sessions),
+        session_id: session_id.to_string(),
+        request_id: id,
+        armed: false,
+    };
     {
         let mut guard = state.sessions.lock().await;
         let session = guard
             .get_mut(session_id)
             .ok_or_else(|| "浏览器自动化会话未启动".to_string())?;
         session.pending.insert(id, tx);
+        pending_guard.armed = true;
         let payload = json!({ "id": id, "method": method, "params": params });
         let mut line = payload.to_string();
         line.push('\n');
         if let Err(e) = session.stdin.write_all(line.as_bytes()).await {
+            pending_guard.disarm();
             drop(guard);
             kill_sidecar(state, session_id).await;
             return Err(format!("写入浏览器进程失败：{e}"));
         }
         if let Err(e) = session.stdin.flush().await {
+            pending_guard.disarm();
             drop(guard);
             kill_sidecar(state, session_id).await;
             return Err(format!("刷新浏览器进程失败：{e}"));
         }
     }
     let response = match timeout(RPC_TIMEOUT, rx).await {
-        Ok(Ok(value)) => value,
+        Ok(Ok(value)) => {
+            pending_guard.disarm();
+            value
+        }
         Ok(Err(_)) => {
+            pending_guard.disarm();
             kill_sidecar(state, session_id).await;
             return Err("浏览器进程已退出，请重新启动".into());
         }
-        Err(_) => return Err("Stagehand 调用超时".into()),
+        Err(_) => {
+            pending_guard.disarm();
+            let mut guard = state.sessions.lock().await;
+            if let Some(session) = guard.get_mut(session_id) {
+                session.pending.remove(&id);
+            }
+            return Err("Stagehand 调用超时".into());
+        }
     };
     if response.get("ok").and_then(|v| v.as_bool()) == Some(true) {
         return Ok(response.get("result").cloned().unwrap_or(Value::Null));
@@ -779,11 +942,19 @@ async fn sidecar_rpc(
 }
 
 async fn kill_sidecar(state: &State<'_, StagehandBrowseState>, session_id: &str) {
-    let mut guard = state.sessions.lock().await;
-    if let Some(mut session) = guard.remove(session_id) {
-        let _ = session.stdin.write_all(b"{\"id\":0,\"method\":\"stop\",\"params\":{}}\n").await;
-        let _ = session.child.kill().await;
-        let _ = session.child.wait().await;
+    let removed = {
+        let mut guard = state.sessions.lock().await;
+        guard.remove(session_id)
+    };
+    if let Some(mut session) = removed {
+        let _ = session
+            .stdin
+            .write_all(b"{\"id\":0,\"method\":\"stop\",\"params\":{}}\n")
+            .await;
+        session.pending.clear();
+        session.abort_tasks();
+        session.kill_process_tree();
+        let _ = tokio::time::timeout(Duration::from_millis(400), session.child.wait()).await;
     }
 }
 

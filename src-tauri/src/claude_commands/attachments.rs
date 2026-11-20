@@ -354,39 +354,42 @@ pub(crate) fn copy_screenshot_png(base64_data: String) -> Result<(), String> {
 /// Writes base64 image bytes under `~/.wise/composer-images/<repository-key>/`.
 /// Returns absolute POSIX path for Claude Code `@` mentions.
 #[tauri::command]
-pub(crate) fn save_composer_image(
+pub(crate) async fn save_composer_image(
     project_path: String,
     filename: String,
     base64_data: String,
 ) -> Result<String, String> {
-    let project = PathBuf::from(&project_path);
-    if !project.is_dir() {
-        return Err("project_path is not a directory".into());
-    }
-    let safe_name: String = filename
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
-        .collect();
-    if safe_name.is_empty() {
-        return Err("invalid filename".into());
-    }
+    crate::blocking_ipc::run_blocking("save_composer_image", move || {
+        let project = PathBuf::from(&project_path);
+        if !project.is_dir() {
+            return Err("project_path is not a directory".into());
+        }
+        let safe_name: String = filename
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            .collect();
+        if safe_name.is_empty() {
+            return Err("invalid filename".into());
+        }
 
-    let bucket = repository_bucket_key(&project_path);
-    let base_dir = wise_dir()?.join("composer-images").join(bucket);
-    fs::create_dir_all(&base_dir).map_err(|e| e.to_string())?;
+        let bucket = repository_bucket_key(&project_path);
+        let base_dir = wise_dir()?.join("composer-images").join(bucket);
+        fs::create_dir_all(&base_dir).map_err(|e| e.to_string())?;
 
-    let id = Uuid::new_v4();
-    let final_name = format!("{id}-{safe_name}");
-    let dest = base_dir.join(final_name);
+        let id = Uuid::new_v4();
+        let final_name = format!("{id}-{safe_name}");
+        let dest = base_dir.join(final_name);
 
-    let cleaned = base64_data
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>();
-    let bytes = B64.decode(cleaned).map_err(|e| format!("base64: {e}"))?;
-    fs::write(&dest, bytes).map_err(|e| e.to_string())?;
+        let cleaned = base64_data
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>();
+        let bytes = B64.decode(cleaned).map_err(|e| format!("base64: {e}"))?;
+        fs::write(&dest, bytes).map_err(|e| e.to_string())?;
 
-    Ok(dest.to_string_lossy().to_string())
+        Ok(dest.to_string_lossy().to_string())
+    })
+    .await
 }
 
 /// 保存系统拖入的普通附件；与图片分目录，避免图片清理误删文件。

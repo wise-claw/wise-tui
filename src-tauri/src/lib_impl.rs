@@ -394,10 +394,12 @@ pub fn run() {
                     }
                     if let tauri::WindowEvent::Destroyed = event {
                         let label = window.label().to_string();
+                        main_window::forget_window_fullscreen_state(&label);
                         main_window::cleanup_aux_main_workspace_window_assets(
                             window.app_handle(),
                             &label,
                         );
+                        web_preview::prune_orphaned_histories(window.app_handle());
                     }
                 }
             })

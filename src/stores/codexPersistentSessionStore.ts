@@ -20,3 +20,14 @@ export function publishCodexPersistentSession(id: string, persistent: boolean, s
   }
   listeners.forEach((listener) => listener());
 }
+
+export function pruneCodexPersistentSessions(liveSessionIds: ReadonlySet<string>): boolean {
+  let changed = false;
+  for (const id of [...preferences.keys()]) {
+    if (!liveSessionIds.has(id)) {
+      preferences.delete(id);
+      changed = true;
+    }
+  }
+  return changed;
+}

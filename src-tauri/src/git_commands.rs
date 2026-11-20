@@ -374,17 +374,19 @@ fn omc_batch_worktree_slug_hex(task_id: &str, attempt: i64) -> String {
     format!("{:010x}", h & 0xffff_ffffff)
 }
 
+fn get_git_branch_from_repo(repo: &Repository) -> Option<String> {
+    let head = repo.head().ok()?;
+    if head.is_branch() {
+        head.shorthand().map(|s| s.to_string())
+    } else {
+        head.target()
+            .map(|oid| format!("({})", &oid.to_string()[..7]))
+    }
+}
+
 pub(crate) fn get_git_branch(path: &str) -> Option<String> {
     match Repository::discover(path) {
-        Ok(repo) => {
-            let head = repo.head().ok()?;
-            if head.is_branch() {
-                head.shorthand().map(|s| s.to_string())
-            } else {
-                head.target()
-                    .map(|oid| format!("({})", &oid.to_string()[..7]))
-            }
-        }
+        Ok(repo) => get_git_branch_from_repo(&repo),
         Err(_) => None,
     }
 }
@@ -465,8 +467,11 @@ fn compute_ahead_behind(repo: &Repository) -> Result<(usize, usize, Option<Strin
 pub(crate) async fn git_status(path: String) -> Result<GitStatusResponse, String> {
     run_git_blocking("git_status", move || {
         let repo = open_repo(&path)?;
-        let root = resolve_repository_root(&path).to_string_lossy().into_owned();
-        let branch = get_git_branch(&path);
+        let root = repo
+            .workdir()
+            .map(|w| w.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.clone());
+        let branch = get_git_branch_from_repo(&repo);
 
         let mut opts = StatusOptions::new();
         opts.include_untracked(true);
@@ -477,26 +482,58 @@ pub(crate) async fn git_status(path: String) -> Result<GitStatusResponse, String
             .statuses(Some(&mut opts))
             .map_err(|e| format!("Failed to get status: {}", e))?;
 
-        let staged_line_stats = collect_staged_line_stats(&root);
-        let unstaged_line_stats = collect_unstaged_line_stats(&root);
-
-        // 先收集需要按文件读盘计行的 untracked path，再并行扫描，避免几百个文件串行 fs::read。
-        let mut untracked_need_count: Vec<String> = Vec::new();
+        let mut has_index_changes = false;
+        let mut has_tracked_wt_changes = false;
+        let mut untracked_candidates: Vec<String> = Vec::new();
         for entry in statuses.iter() {
             let status = entry.status();
             let file_path = entry.path().unwrap_or("");
             if file_path.is_empty() {
                 continue;
             }
-            let is_wt_new = status.is_wt_new();
-            if !is_wt_new {
-                continue;
+            if status.is_index_new()
+                || status.is_index_modified()
+                || status.is_index_deleted()
+                || status.is_index_renamed()
+                || status.is_index_typechange()
+            {
+                has_index_changes = true;
             }
-            if unstaged_line_stats.contains_key(file_path) {
-                continue;
+            if status.is_wt_modified()
+                || status.is_wt_deleted()
+                || status.is_wt_renamed()
+                || status.is_wt_typechange()
+                || status.is_conflicted()
+            {
+                has_tracked_wt_changes = true;
             }
-            untracked_need_count.push(file_path.to_string());
+            if status.is_wt_new() {
+                untracked_candidates.push(file_path.to_string());
+            }
         }
+
+        // 仅在确实存在已暂存/已跟踪工作区改动时才派生 git diff --numstat，且双路并行执行。
+        let (staged_line_stats, unstaged_line_stats) = rayon::join(
+            || {
+                if has_index_changes {
+                    collect_staged_line_stats(&root)
+                } else {
+                    HashMap::new()
+                }
+            },
+            || {
+                if has_tracked_wt_changes {
+                    collect_unstaged_line_stats(&root)
+                } else {
+                    HashMap::new()
+                }
+            },
+        );
+
+        let untracked_need_count: Vec<String> = untracked_candidates
+            .into_iter()
+            .filter(|file_path| !unstaged_line_stats.contains_key(file_path))
+            .collect();
         let untracked_line_stats = count_untracked_line_stats_parallel(&root, &untracked_need_count);
 
         let mut staged: Vec<GitFileStatus> = Vec::new();
@@ -598,8 +635,11 @@ pub(crate) async fn git_status(path: String) -> Result<GitStatusResponse, String
 pub(crate) async fn git_status_summary(path: String) -> Result<GitStatusSummaryResponse, String> {
     run_git_blocking("git_status_summary", move || {
         let repo = open_repo(&path)?;
-        let root = resolve_repository_root(&path).to_string_lossy().into_owned();
-        let branch = get_git_branch(&path);
+        let root = repo
+            .workdir()
+            .map(|w| w.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.clone());
+        let branch = get_git_branch_from_repo(&repo);
 
         let mut opts = StatusOptions::new();
         opts.include_untracked(true);
@@ -612,10 +652,13 @@ pub(crate) async fn git_status_summary(path: String) -> Result<GitStatusSummaryR
 
         let mut staged_count = 0usize;
         let mut unstaged_count = 0usize;
+        let mut has_tracked_wt_changes = false;
+        let mut untracked_paths: Vec<String> = Vec::new();
 
         for entry in statuses.iter() {
             let status = entry.status();
-            if entry.path().unwrap_or("").is_empty() {
+            let file_path = entry.path().unwrap_or("");
+            if file_path.is_empty() {
                 continue;
             }
 
@@ -624,12 +667,12 @@ pub(crate) async fn git_status_summary(path: String) -> Result<GitStatusSummaryR
                 || status.is_index_deleted()
                 || status.is_index_renamed()
                 || status.is_index_typechange();
-            let is_wt = status.is_wt_new()
-                || status.is_wt_modified()
+            let is_tracked_wt = status.is_wt_modified()
                 || status.is_wt_deleted()
                 || status.is_wt_renamed()
                 || status.is_wt_typechange()
                 || status.is_conflicted();
+            let is_wt = status.is_wt_new() || is_tracked_wt;
 
             if is_index {
                 staged_count += 1;
@@ -637,9 +680,56 @@ pub(crate) async fn git_status_summary(path: String) -> Result<GitStatusSummaryR
             if is_wt {
                 unstaged_count += 1;
             }
+            if is_tracked_wt {
+                has_tracked_wt_changes = true;
+            }
+            if status.is_wt_new() && !status.is_index_new() {
+                untracked_paths.push(file_path.to_string());
+            }
         }
 
-        let (additions, deletions) = collect_aggregate_line_totals(&root);
+        // 复用首趟 statuses 结果：不再二次调用 repo.statuses()，且按需并行派生 git diff --numstat。
+        let ((staged_stats, unstaged_stats), untracked_stats) = rayon::join(
+            || {
+                rayon::join(
+                    || {
+                        if staged_count > 0 {
+                            collect_staged_line_stats(&root)
+                        } else {
+                            HashMap::new()
+                        }
+                    },
+                    || {
+                        if has_tracked_wt_changes {
+                            collect_unstaged_line_stats(&root)
+                        } else {
+                            HashMap::new()
+                        }
+                    },
+                )
+            },
+            || {
+                if untracked_paths.is_empty() {
+                    HashMap::new()
+                } else {
+                    count_untracked_line_stats_parallel(&root, &untracked_paths)
+                }
+            },
+        );
+        let mut additions = 0usize;
+        let mut deletions = 0usize;
+        for (_, (a, d)) in staged_stats {
+            additions += a;
+            deletions += d;
+        }
+        for (_, (a, d)) in unstaged_stats {
+            additions += a;
+            deletions += d;
+        }
+        for (_, (a, d)) in untracked_stats {
+            additions += a;
+            deletions += d;
+        }
         let (ahead, behind, upstream) = compute_ahead_behind(&repo).unwrap_or((0, 0, None));
 
         Ok(GitStatusSummaryResponse {
@@ -751,59 +841,6 @@ fn collect_staged_line_stats(repo_path: &str) -> HashMap<String, (usize, usize)>
 
 fn collect_unstaged_line_stats(repo_path: &str) -> HashMap<String, (usize, usize)> {
     parse_numstat(repo_path, &["diff", "--numstat"])
-}
-
-fn collect_aggregate_line_totals(repo_path: &str) -> (usize, usize) {
-    let staged = parse_numstat(repo_path, &["diff", "--numstat", "--cached", "HEAD"]);
-    let unstaged = parse_numstat(repo_path, &["diff", "--numstat"]);
-    let untracked = collect_all_untracked_line_totals(repo_path);
-    let mut adds = 0usize;
-    let mut dels = 0usize;
-    for (_, (a, d)) in &staged {
-        adds += a;
-        dels += d;
-    }
-    for (_, (a, d)) in &unstaged {
-        adds += a;
-        dels += d;
-    }
-    adds += untracked.0;
-    dels += untracked.1;
-    (adds, dels)
-}
-
-fn collect_all_untracked_line_totals(repo_path: &str) -> (usize, usize) {
-    let root = resolve_repository_root(repo_path);
-    let repo = match Repository::open(&root) {
-        Ok(r) => r,
-        Err(_) => return (0, 0),
-    };
-    let mut paths: Vec<String> = Vec::new();
-    let mut opts = StatusOptions::new();
-    opts.include_untracked(true);
-    opts.include_ignored(false);
-    opts.recurse_untracked_dirs(true);
-    let Ok(statuses) = repo.statuses(Some(&mut opts)) else {
-        return (0, 0);
-    };
-    for entry in statuses.iter() {
-        let status = entry.status();
-        let file_path = entry.path().unwrap_or("");
-        if file_path.is_empty() {
-            continue;
-        }
-        if status.is_wt_new() && !status.is_index_new() {
-            paths.push(file_path.to_string());
-        }
-    }
-    let stats = count_untracked_line_stats_parallel(root.to_string_lossy().as_ref(), &paths);
-    let mut adds = 0usize;
-    let mut dels = 0usize;
-    for (_, (a, d)) in stats {
-        adds += a;
-        dels += d;
-    }
-    (adds, dels)
 }
 
 /// 超过该大小的 untracked 文件跳过精确行数（常见于 `.next` / 构建产物），避免整文件读盘拖垮 status。
@@ -1391,6 +1428,7 @@ fn push_git_graph_roots(
     revwalk: &mut git2::Revwalk,
     repo: &Repository,
     branch_filter: Option<&str>,
+    ref_labels: &HashMap<Oid, Vec<GitGraphRefLabel>>,
 ) -> Result<(), String> {
     if let Some(filter) = branch_filter.map(str::trim).filter(|value| !value.is_empty()) {
         let oid = resolve_graph_root_oid(repo, filter)?;
@@ -1404,29 +1442,10 @@ fn push_git_graph_roots(
         }
     }
 
-    for branch_type in [BranchType::Local, BranchType::Remote] {
-        let branches = repo
-            .branches(Some(branch_type))
-            .map_err(|e| e.to_string())?;
-        for item in branches {
-            let (branch, _) = item.map_err(|e| e.to_string())?;
-            if let Some(oid) = branch.get().target() {
-                let _ = revwalk.push(oid);
-            }
-        }
-    }
-
-    if let Ok(names) = repo.tag_names(None) {
-        for name in names.iter().flatten() {
-            let refname = format!("refs/tags/{name}");
-            let Ok(reference) = repo.find_reference(&refname) else {
-                continue;
-            };
-            let Ok(commit) = reference.peel_to_commit() else {
-                continue;
-            };
-            let _ = revwalk.push(commit.id());
-        }
+    // 复用 collect_commit_ref_labels 已解析好的所有本地/远端分支与 tag 目标 OID，
+    // 消除全部分支遍历与每个 annotated tag 的二次 peel_to_commit 开销。
+    for &oid in ref_labels.keys() {
+        let _ = revwalk.push(oid);
     }
 
     Ok(())
@@ -1446,10 +1465,11 @@ fn git_graph_blocking(
     let limit = limit.clamp(1, 200);
     let skip = skip.min(usize::MAX / 2);
     let ref_labels = collect_commit_ref_labels(&repo);
-    let search = search_query
+    let search_lower = search_query
         .as_deref()
         .map(str::trim)
-        .filter(|value| !value.is_empty());
+        .filter(|value| !value.is_empty())
+        .map(str::to_lowercase);
     let author = author_filter
         .as_deref()
         .map(str::trim)
@@ -1463,6 +1483,7 @@ fn git_graph_blocking(
         &mut revwalk,
         &repo,
         branch_filter.as_deref(),
+        &ref_labels,
     )?;
 
     let mut commits = Vec::new();
@@ -1472,7 +1493,7 @@ fn git_graph_blocking(
     for oid in revwalk {
         let oid = oid.map_err(|e| e.to_string())?;
         let commit = repo.find_commit(oid).map_err(|e| e.to_string())?;
-        if !commit_matches_graph_filters(&commit, oid, &ref_labels, search, author) {
+        if !commit_matches_graph_filters(&commit, oid, &ref_labels, search_lower.as_deref(), author) {
             continue;
         }
         if skipped < skip {
@@ -1525,7 +1546,7 @@ fn commit_matches_graph_filters(
     commit: &git2::Commit<'_>,
     oid: Oid,
     ref_labels: &HashMap<Oid, Vec<GitGraphRefLabel>>,
-    search: Option<&str>,
+    search_lower: Option<&str>,
     author: Option<&str>,
 ) -> bool {
     if let Some(author_name) = author {
@@ -1533,19 +1554,21 @@ fn commit_matches_graph_filters(
             return false;
         }
     }
-    let Some(query) = search else {
+    let Some(query) = search_lower else {
         return true;
     };
-    let query = query.to_lowercase();
-    let summary = commit.summary().unwrap_or("").to_lowercase();
-    let author_name = commit.author().name().unwrap_or("").to_lowercase();
-    let sha = oid.to_string().to_lowercase();
-    if summary.contains(&query) || author_name.contains(&query) || sha.contains(&query) {
+    if commit.summary().unwrap_or("").to_lowercase().contains(query) {
+        return true;
+    }
+    if commit.author().name().unwrap_or("").to_lowercase().contains(query) {
+        return true;
+    }
+    if oid.to_string().contains(query) {
         return true;
     }
     ref_labels
         .get(&oid)
-        .is_some_and(|labels| labels.iter().any(|label| label.name.to_lowercase().contains(&query)))
+        .is_some_and(|labels| labels.iter().any(|label| label.name.to_lowercase().contains(query)))
 }
 
 fn delta_status_label(status: git2::Delta) -> &'static str {
@@ -1566,6 +1589,13 @@ fn collect_diff_file_changes(
     diff: &git2::Diff<'_>,
     line_stats: &HashMap<String, (usize, usize)>,
 ) -> Result<Vec<GitCommitFileChange>, String> {
+    // 预建重命名目标路径索引（"{old} => {new}" -> (add, del)），把 O(R*N) 线性扫描降为 O(1)。
+    let mut rename_stats: HashMap<&str, (usize, usize)> = HashMap::new();
+    for (k, &v) in line_stats {
+        if let Some((_, dst)) = k.rsplit_once(" => ") {
+            rename_stats.entry(dst).or_insert(v);
+        }
+    }
     let mut files = Vec::new();
     diff.foreach(
         &mut |delta, _| {
@@ -1579,16 +1609,11 @@ fn collect_diff_file_changes(
                 return true;
             }
             // numstat 对重命名使用 "{old} => {new}" 形式；优先按 new path 查，
-            // 命中失败再按 old path 反查一次，避免重命名后行数完全归零。
+            // 命中失败再按预建索引 O(1) 反查重命名目标路径。
             let (additions, deletions) = line_stats
                 .get(&path)
                 .copied()
-                .or_else(|| {
-                    line_stats
-                        .iter()
-                        .find(|(k, _)| k.contains(" => ") && k.ends_with(&format!(" => {path}")))
-                        .map(|(_, v)| *v)
-                })
+                .or_else(|| rename_stats.get(path.as_str()).copied())
                 .unwrap_or((0, 0));
             files.push(GitCommitFileChange {
                 path,
@@ -1837,17 +1862,24 @@ fn git_blame_file_blocking(
 
     let file_lines = read_commit_file_lines(&repo, &commit, rel_path).unwrap_or_default();
 
+    let mut commit_meta_cache: HashMap<Oid, (String, String, String, i64)> = HashMap::new();
     let mut lines = Vec::new();
     for hunk in blame.iter() {
         if lines.len() as u32 >= GIT_BLAME_MAX_LINES {
             break;
         }
         let commit_id = hunk.final_commit_id();
-        let blamed = repo.find_commit(commit_id).map_err(|e| e.to_string())?;
-        let sha = commit_id.to_string();
-        let author = blamed.author().name().unwrap_or("Unknown").to_string();
-        let summary = blamed.summary().unwrap_or("").to_string();
-        let timestamp = blamed.time().seconds();
+        let (sha, author, summary, timestamp) = match commit_meta_cache.entry(commit_id) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                let blamed = repo.find_commit(commit_id).map_err(|e| e.to_string())?;
+                let sha = commit_id.to_string();
+                let author = blamed.author().name().unwrap_or("Unknown").to_string();
+                let summary = blamed.summary().unwrap_or("").to_string();
+                let timestamp = blamed.time().seconds();
+                slot.insert((sha, author, summary, timestamp))
+            }
+        };
         let start = hunk.final_start_line();
         for offset in 0..hunk.lines_in_hunk() {
             if lines.len() as u32 >= GIT_BLAME_MAX_LINES {
@@ -1863,7 +1895,7 @@ fn git_blame_file_blocking(
                 sha: sha.clone(),
                 author: author.clone(),
                 summary: summary.clone(),
-                timestamp,
+                timestamp: *timestamp,
                 content,
             });
         }

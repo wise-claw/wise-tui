@@ -227,6 +227,11 @@ pub(crate) async fn execute_cursor_acp(
         return Err("Cursor ACP 执行需要 projectPath".to_string());
     }
 
+    let persistent_tab = params
+        .tab_session_id
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
     let session_id = params
         .tab_session_id
         .as_deref()
@@ -285,6 +290,9 @@ pub(crate) async fn execute_cursor_acp(
         Ok(s) => s,
         Err(e) => {
             store.busy.lock().await.remove(&session_id);
+            if !store.sessions.lock().await.contains_key(&session_id) {
+                store.turn_epoch.lock().await.remove(&session_id);
+            }
             emit_and_persist(
                 &app,
                 &params.project_path,
@@ -408,6 +416,23 @@ pub(crate) async fn execute_cursor_acp(
     tokio::spawn(async move {
         let mut success = true;
         let mut prompt_rx = prompt_rx;
+        let mut transcript_writer =
+            crate::cursor_disk::CursorTranscriptWriter::open(&project_path_loop, &session_id_loop)
+                .ok();
+        fn persist_with_writer(
+            transcript_writer: &mut Option<crate::cursor_disk::CursorTranscriptWriter>,
+            project_path: &str,
+            session_id: &str,
+            line: &str,
+        ) {
+            if let Some(writer) = transcript_writer.as_mut() {
+                if let Err(e) = writer.append_line(line) {
+                    eprintln!("[cursor_acp] transcript append failed (tab={session_id}): {e}");
+                }
+            } else {
+                persist_line(project_path, session_id, line);
+            }
+        }
 
         loop {
             // Check prompt completion without holding the session lock.
@@ -417,15 +442,21 @@ pub(crate) async fn execute_cursor_acp(
                         JsonRpcMessage::Response { error: Some(err), .. } => {
                             success = false;
                             let text = format!("Cursor ACP 错误: {}", err.message);
-                            emit_and_persist(
-                                &app_loop,
+                            let line = json!({
+                                "type": "assistant",
+                                "message": { "role": "assistant", "content": [{ "type": "text", "text": text }] }
+                            })
+                            .to_string();
+                            persist_with_writer(
+                                &mut transcript_writer,
                                 &project_path_loop,
                                 &session_id_loop,
-                                &json!({
-                                    "type": "assistant",
-                                    "message": { "role": "assistant", "content": [{ "type": "text", "text": text }] }
-                                })
-                                .to_string(),
+                                &line,
+                            );
+                            emit_acp_output_line(
+                                &app_loop,
+                                &session_id_loop,
+                                &line,
                                 invocation_key_loop.as_deref(),
                             );
                         }
@@ -479,14 +510,24 @@ pub(crate) async fn execute_cursor_acp(
                         params.as_ref(),
                         &session_id_loop,
                     );
-                    for line in &lines {
-                        emit_and_persist(
-                            &app_loop,
-                            &project_path_loop,
-                            &session_id_loop,
-                            line,
-                            invocation_key_loop.as_deref(),
-                        );
+                    if !lines.is_empty() {
+                        if let Some(writer) = transcript_writer.as_mut() {
+                            if let Err(e) = writer.append_lines(&lines) {
+                                eprintln!("[cursor_acp] transcript append failed (tab={session_id_loop}): {e}");
+                            }
+                        } else {
+                            for line in &lines {
+                                persist_line(&project_path_loop, &session_id_loop, line);
+                            }
+                        }
+                        for line in &lines {
+                            emit_acp_output_line(
+                                &app_loop,
+                                &session_id_loop,
+                                line,
+                                invocation_key_loop.as_deref(),
+                            );
+                        }
                     }
                     // Best-effort todos from cursor/update_todos arrive as notifications
                     // with method name; also handle sessionUpdate variants already covered.
@@ -498,9 +539,14 @@ pub(crate) async fn execute_cursor_acp(
                                 "todos": p.get("todos").cloned().unwrap_or(Value::Array(vec![])),
                             })
                             .to_string();
-                            emit_and_persist(
-                                &app_loop,
+                            persist_with_writer(
+                                &mut transcript_writer,
                                 &project_path_loop,
+                                &session_id_loop,
+                                &line,
+                            );
+                            emit_acp_output_line(
+                                &app_loop,
                                 &session_id_loop,
                                 &line,
                                 invocation_key_loop.as_deref(),
@@ -530,7 +576,22 @@ pub(crate) async fn execute_cursor_acp(
             };
             if !still_current {
                 // Interrupt or a newer execute owns this tab; do not touch busy /
-                // prompt_in_flight / completion events belonging to the new turn.
+                // prompt_in_flight / completion events belonging to the new turn,
+                // but still release our invocation_key entry and tear down oneshot sessions.
+                if let Some(inv) = invocation_key_loop.as_deref() {
+                    let process_state = app_loop.state::<ClaudeProcessState>();
+                    process_state
+                        .invocation_tab_session_by_key
+                        .lock()
+                        .await
+                        .remove(inv);
+                }
+                if !persistent_tab {
+                    store_loop.sessions.lock().await.remove(&session_id_loop);
+                    store_loop.turn_epoch.lock().await.remove(&session_id_loop);
+                    let mut guard = session_arc_loop.lock().await;
+                    let _ = guard.shutdown().await;
+                }
                 return;
             }
             let mut guard = session_arc_loop.lock().await;
@@ -547,6 +608,13 @@ pub(crate) async fn execute_cursor_acp(
             success,
             Some(&acp_sid_loop),
         );
+
+        if !persistent_tab {
+            store_loop.sessions.lock().await.remove(&session_id_loop);
+            store_loop.turn_epoch.lock().await.remove(&session_id_loop);
+            let mut guard = session_arc_loop.lock().await;
+            let _ = guard.shutdown().await;
+        }
     });
 
     Ok(())

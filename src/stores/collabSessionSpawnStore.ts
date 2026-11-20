@@ -78,3 +78,23 @@ export function migrateCollabSessionBindings(fromId: string, toId: string): void
   const binding = bindings.get(from);
   if (binding) { bindings.delete(from); bindings.set(to, binding); emit(); }
 }
+
+export function pruneCollabSessionSpawnStore(liveSessionIds: ReadonlySet<string>): boolean {
+  let bindingsChanged = false;
+  for (const sessionId of [...bindings.keys()]) {
+    if (!liveSessionIds.has(sessionId)) {
+      bindings.delete(sessionId);
+      bindingsChanged = true;
+    }
+  }
+  let aliasesChanged = false;
+  for (const aliasId of [...sessionAliases.keys()]) {
+    const resolved = resolveCollabSessionId(aliasId);
+    if (!liveSessionIds.has(aliasId) && !liveSessionIds.has(resolved) && !bindings.has(resolved)) {
+      sessionAliases.delete(aliasId);
+      aliasesChanged = true;
+    }
+  }
+  if (bindingsChanged) emit();
+  return bindingsChanged || aliasesChanged;
+}

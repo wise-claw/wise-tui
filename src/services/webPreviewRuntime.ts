@@ -8,6 +8,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getAppThemeState } from "../stores/appThemeStore";
+import { collectTauriListeners } from "../utils/safeTauriUnlisten";
 import { clampWebPreviewZoom } from "../utils/webPreviewUrl";
 import { getCurrentMainWorkspaceWindowLabel } from "./mainWindow";
 
@@ -49,8 +50,8 @@ const entries = new Map<string, RuntimeEntry>();
 let initPromise: Promise<void> | null = null;
 /** 应用级浮层（Modal / Drawer / Dropdown …）打开时临时隐藏所有预览，避免原生层遮挡。 */
 let overlayOpen = false;
-let overlayGuardStarted = false;
-let overlayCheckScheduled = false;
+let overlayObserver: MutationObserver | null = null;
+let overlayCheckRaf: number | null = null;
 
 export function isWebPreviewRuntimeAvailable(): boolean {
   return (
@@ -111,7 +112,7 @@ function dispatch(label: string, event: WebPreviewRuntimeEvent): void {
 }
 
 async function startGlobalListeners(): Promise<void> {
-  await Promise.all([
+  await collectTauriListeners([
     listen<{ label?: string; url?: string; canGoBack?: boolean; canGoForward?: boolean }>(
       "web-preview://navigation",
       (e) => {
@@ -178,10 +179,10 @@ function hasOpenOverlay(): boolean {
 }
 
 function scheduleOverlayCheck(): void {
-  if (overlayCheckScheduled) return;
-  overlayCheckScheduled = true;
-  requestAnimationFrame(() => {
-    overlayCheckScheduled = false;
+  if (overlayCheckRaf !== null || entries.size === 0) return;
+  overlayCheckRaf = requestAnimationFrame(() => {
+    overlayCheckRaf = null;
+    if (entries.size === 0) return;
     const open = hasOpenOverlay();
     if (open === overlayOpen) return;
     overlayOpen = open;
@@ -189,11 +190,23 @@ function scheduleOverlayCheck(): void {
   });
 }
 
-function startOverlayGuard(): void {
-  if (overlayGuardStarted || typeof document === "undefined") return;
-  overlayGuardStarted = true;
-  const observer = new MutationObserver(scheduleOverlayCheck);
-  observer.observe(document.body, {
+function syncOverlayGuard(): void {
+  if (typeof document === "undefined") return;
+  if (entries.size === 0) {
+    if (overlayObserver) {
+      overlayObserver.disconnect();
+      overlayObserver = null;
+    }
+    if (overlayCheckRaf !== null) {
+      cancelAnimationFrame(overlayCheckRaf);
+      overlayCheckRaf = null;
+    }
+    overlayOpen = false;
+    return;
+  }
+  if (overlayObserver) return;
+  overlayObserver = new MutationObserver(scheduleOverlayCheck);
+  overlayObserver.observe(document.body, {
     childList: true,
     subtree: true,
     attributes: true,
@@ -212,8 +225,10 @@ function ensureRuntimeInitialized(): Promise<void> {
       const windowLabel = getCurrentMainWorkspaceWindowLabel() ?? "main";
       await invoke("web_preview_close_all", { windowLabel }).catch(() => {});
       await startGlobalListeners();
-      startOverlayGuard();
-    })();
+    })().catch((error) => {
+      initPromise = null;
+      throw error;
+    });
   }
   return initPromise;
 }
@@ -232,6 +247,7 @@ export async function ensureWebPreview(
   }
   await ensureRuntimeInitialized();
   const entry = getOrCreateEntry(tabId);
+  syncOverlayGuard();
   entry.bounds = bounds;
   if (entry.created) {
     await invoke("web_preview_set_bounds", {
@@ -255,6 +271,11 @@ export async function ensureWebPreview(
     height: Math.max(bounds.height, 1),
     dark: getAppThemeState().dark,
   });
+  // 若创建期间 tab 已被销毁，立刻关闭刚建出的原生子 webview，避免孤儿 webview 常驻。
+  if (entries.get(tabId) !== entry) {
+    void invoke("web_preview_close", { label: entry.label }).catch(() => {});
+    return;
+  }
   entry.created = true;
   entry.lastSentVisible = null;
   applyVisibility(entry);
@@ -284,6 +305,8 @@ export function setWebPreviewBounds(tabId: string, bounds: WebPreviewBounds): vo
 }
 
 export function setWebPreviewVisible(tabId: string, visible: boolean): void {
+  // tab 销毁后 surface 卸载会调用 setWebPreviewVisible(id, false)：勿重建已销毁条目。
+  if (!visible && !entries.has(tabId)) return;
   const entry = getOrCreateEntry(tabId);
   entry.wantVisible = visible;
   applyVisibility(entry);
@@ -297,6 +320,15 @@ export function subscribeWebPreview(
   entry.listeners.add(listener);
   return () => {
     entry.listeners.delete(listener);
+    if (
+      entries.get(tabId) === entry &&
+      !entry.created &&
+      !entry.wantVisible &&
+      entry.listeners.size === 0
+    ) {
+      entries.delete(tabId);
+      syncOverlayGuard();
+    }
   };
 }
 
@@ -365,6 +397,7 @@ export function destroyWebPreview(tabId: string): void {
   if (!entry) return;
   entries.delete(tabId);
   entry.listeners.clear();
+  syncOverlayGuard();
   if (!entry.created) return;
   void invoke("web_preview_close", { label: entry.label }).catch(() => {});
 }

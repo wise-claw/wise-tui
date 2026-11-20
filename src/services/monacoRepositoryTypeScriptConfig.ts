@@ -23,6 +23,9 @@ const ACTIVE_REPOSITORY_TYPE_LIBS = new WeakMap<
   object,
   { repositoryPath: string; disposables: Array<{ dispose: () => void }> }
 >();
+const ACTIVE_OWNER_REGISTRATION_SEQ = new WeakMap<object, number>();
+const ACTIVE_REPO_REGISTRATION_SEQ = new Map<string, number>();
+let nextTypeLibRegistrationSeq = 0;
 
 export function stripJsonLikeComments(source: string): string {
   let out = "";
@@ -204,7 +207,10 @@ export async function registerRepositoryTypeScriptLibs(
   addExtraLib: (content: string, filePath: string) => { dispose: () => void },
   owner?: object,
 ): Promise<void> {
+  const seq = ++nextTypeLibRegistrationSeq;
+  ACTIVE_REPO_REGISTRATION_SEQ.set(repositoryPath, seq);
   if (owner) {
+    ACTIVE_OWNER_REGISTRATION_SEQ.set(owner, seq);
     const active = ACTIVE_REPOSITORY_TYPE_LIBS.get(owner);
     if (active && active.repositoryPath !== repositoryPath) {
       for (const disposable of active.disposables) {
@@ -217,28 +223,54 @@ export async function registerRepositoryTypeScriptLibs(
     }
   }
 
-  const previous = REGISTERED_REPOSITORY_TYPE_LIBS.get(repositoryPath);
-  if (previous) {
-    for (const disposable of previous.disposables) {
-      disposable.dispose();
-    }
-  }
+  const isSuperseded = () =>
+    ACTIVE_REPO_REGISTRATION_SEQ.get(repositoryPath) !== seq ||
+    (owner != null && ACTIVE_OWNER_REGISTRATION_SEQ.get(owner) !== seq);
 
-  const disposables: Array<{ dispose: () => void }> = [];
   const packages = typePackages.length > 0 ? typePackages : ["node"];
+  const loaded: Array<{ packageName: string; relativePath: string; content: string }> = [];
 
-  for (const packageName of packages) {
-    const files = await loadTypePackageDeclarationFiles(repositoryPath, packageName);
-    for (const file of files) {
-      disposables.push(
-        addExtraLib(file.content, `file:///node_modules/@types/${packageName}/${file.relativePath}`),
-      );
+  try {
+    for (const packageName of packages) {
+      const files = await loadTypePackageDeclarationFiles(repositoryPath, packageName);
+      if (isSuperseded()) return;
+      for (const file of files) {
+        loaded.push({ packageName, relativePath: file.relativePath, content: file.content });
+      }
     }
-  }
 
-  REGISTERED_REPOSITORY_TYPE_LIBS.set(repositoryPath, { disposables });
-  if (owner) {
-    ACTIVE_REPOSITORY_TYPE_LIBS.set(owner, { repositoryPath, disposables });
+    if (isSuperseded()) return;
+
+    const previous = REGISTERED_REPOSITORY_TYPE_LIBS.get(repositoryPath);
+    if (previous) {
+      for (const disposable of previous.disposables) {
+        disposable.dispose();
+      }
+      REGISTERED_REPOSITORY_TYPE_LIBS.delete(repositoryPath);
+    }
+
+    const disposables: Array<{ dispose: () => void }> = [];
+    try {
+      for (const file of loaded) {
+        disposables.push(
+          addExtraLib(file.content, `file:///node_modules/@types/${file.packageName}/${file.relativePath}`),
+        );
+      }
+    } catch (error) {
+      for (const disposable of disposables) {
+        disposable.dispose();
+      }
+      throw error;
+    }
+
+    REGISTERED_REPOSITORY_TYPE_LIBS.set(repositoryPath, { disposables });
+    if (owner) {
+      ACTIVE_REPOSITORY_TYPE_LIBS.set(owner, { repositoryPath, disposables });
+    }
+  } finally {
+    if (ACTIVE_REPO_REGISTRATION_SEQ.get(repositoryPath) === seq) {
+      ACTIVE_REPO_REGISTRATION_SEQ.delete(repositoryPath);
+    }
   }
 }
 

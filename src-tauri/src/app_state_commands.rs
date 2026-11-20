@@ -353,14 +353,61 @@ fn normalize_stored_repository_row(mut r: StoredRepository) -> (StoredRepository
     (r, changed)
 }
 
+struct CachedRepositories {
+    path: PathBuf,
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    repos: Vec<StoredRepository>,
+}
+
+static REPOSITORIES_CACHE: std::sync::LazyLock<std::sync::RwLock<Option<CachedRepositories>>> =
+    std::sync::LazyLock::new(|| std::sync::RwLock::new(None));
+static REPOSITORY_MIGRATION_ONCE: std::sync::Once = std::sync::Once::new();
+
+#[derive(Clone)]
+struct CachedTabsMeta {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    content_sha256: [u8; 32],
+    session_count: usize,
+}
+
+static TABS_FILE_CACHE: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, CachedTabsMeta>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+fn sha256_bytes(data: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hasher.finalize().into()
+}
+
+fn file_meta_key(path: &std::path::Path) -> Option<(Option<std::time::SystemTime>, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.modified().ok(), meta.len()))
+}
+
 pub(crate) fn load_repositories(app: &tauri::AppHandle) -> Vec<StoredRepository> {
-    let _ = migrate_repository_storage(app);
+    REPOSITORY_MIGRATION_ONCE.call_once(|| {
+        let _ = migrate_repository_storage(app);
+    });
     let path = match wise_repositories_json() {
         Ok(p) => p,
         Err(_) => return Vec::new(),
     };
-    if !path.exists() {
+    let Some((modified, len)) = file_meta_key(&path) else {
+        if let Ok(mut guard) = REPOSITORIES_CACHE.write() {
+            *guard = None;
+        }
         return Vec::new();
+    };
+    if let Ok(guard) = REPOSITORIES_CACHE.read() {
+        if let Some(cached) = guard.as_ref() {
+            if cached.path == path && cached.modified == modified && cached.len == len {
+                return cached.repos.clone();
+            }
+        }
     }
     let contents = match fs::read_to_string(&path) {
         Ok(c) => c,
@@ -376,6 +423,13 @@ pub(crate) fn load_repositories(app: &tauri::AppHandle) -> Vec<StoredRepository>
     }
     if any_changed {
         let _ = save_repositories(app, &next);
+    } else if let Ok(mut guard) = REPOSITORIES_CACHE.write() {
+        *guard = Some(CachedRepositories {
+            path,
+            modified,
+            len,
+            repos: next.clone(),
+        });
     }
     next
 }
@@ -386,14 +440,58 @@ fn save_repositories(
 ) -> Result<(), String> {
     let path = wise_repositories_json()?;
     let json = serde_json::to_string_pretty(repositories).map_err(|e| e.to_string())?;
-    write_file_atomic(&path, &json)
+    write_file_atomic(&path, &json)?;
+    if let Ok(mut guard) = REPOSITORIES_CACHE.write() {
+        if let Some((modified, len)) = file_meta_key(&path) {
+            *guard = Some(CachedRepositories {
+                path,
+                modified,
+                len,
+                repos: repositories.to_vec(),
+            });
+        } else {
+            *guard = None;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
-pub(crate) fn load_session_tabs(window_label: Option<String>) -> Option<serde_json::Value> {
+pub(crate) async fn load_session_tabs(window_label: Option<String>) -> Option<serde_json::Value> {
+    crate::blocking_ipc::run_blocking("load_session_tabs", move || {
+        Ok(load_session_tabs_blocking(window_label))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+fn load_session_tabs_blocking(window_label: Option<String>) -> Option<serde_json::Value> {
     let path = crate::wise_paths::wise_tabs_json_for_window(window_label.as_deref()).ok()?;
     match read_session_tabs_file(&path) {
-        Ok(Some(value)) => return Some(value),
+        Ok(Some(value)) => {
+            if let Some((modified, len)) = file_meta_key(&path) {
+                let session_count = value
+                    .get("sessions")
+                    .and_then(|v| v.as_array())
+                    .map_or(0, |s| s.len());
+                if let Ok(raw) = fs::read_to_string(&path) {
+                    let content_sha256 = sha256_bytes(raw.trim().as_bytes());
+                    if let Ok(mut cache) = TABS_FILE_CACHE.lock() {
+                        cache.insert(
+                            path.clone(),
+                            CachedTabsMeta {
+                                modified,
+                                len,
+                                content_sha256,
+                                session_count,
+                            },
+                        );
+                    }
+                }
+            }
+            return Some(value);
+        }
         // 首次启动或用户清空后确实没有存档：交给前端走 localStorage 备份。
         Ok(None) => return None,
         Err(err) => eprintln!("[wise] 会话标签读取失败：{err}"),
@@ -431,25 +529,135 @@ fn read_session_tabs_file(path: &std::path::Path) -> Result<Option<serde_json::V
 }
 
 #[tauri::command]
-pub(crate) fn save_session_tabs(
+pub(crate) async fn save_session_tabs(
+    window_label: Option<String>,
+    state: serde_json::Value,
+) -> Result<(), String> {
+    crate::blocking_ipc::run_blocking("save_session_tabs", move || {
+        save_session_tabs_blocking(window_label, state)
+    })
+    .await
+}
+
+fn save_session_tabs_blocking(
     window_label: Option<String>,
     state: serde_json::Value,
 ) -> Result<(), String> {
     let path = crate::wise_paths::wise_tabs_json_for_window(window_label.as_deref())?;
     let json = serde_json::to_string(&state).map_err(|e| e.to_string())?;
-    if path.exists() {
-        if let Ok(existing) = fs::read_to_string(&path) {
-            if existing.trim() == json {
+    let next_hash = sha256_bytes(json.as_bytes());
+    let next_session_count = state
+        .get("sessions")
+        .and_then(|value| value.as_array())
+        .map_or(0, |sessions| sessions.len());
+
+    if let Some((modified, len)) = file_meta_key(&path) {
+        let cached = TABS_FILE_CACHE
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&path).cloned());
+        if let Some(meta) = cached {
+            if meta.modified == modified && meta.len == len {
+                if meta.content_sha256 == next_hash {
+                    return Ok(());
+                }
+                if next_session_count < meta.session_count {
+                    backup_session_tabs_with_count(&path, meta.session_count);
+                }
+            } else {
+                // 外部或并发修改了文件：单次读取同时完成去重与备份校验，避免双读双解析。
+                if let Some(unchanged) =
+                    check_and_backup_tabs_from_disk(&path, &json, next_session_count)
+                {
+                    if unchanged {
+                        return Ok(());
+                    }
+                }
+            }
+        } else if let Some(unchanged) =
+            check_and_backup_tabs_from_disk(&path, &json, next_session_count)
+        {
+            if unchanged {
+                if let Ok(mut map) = TABS_FILE_CACHE.lock() {
+                    map.insert(
+                        path.clone(),
+                        CachedTabsMeta {
+                            modified,
+                            len,
+                            content_sha256: next_hash,
+                            session_count: next_session_count,
+                        },
+                    );
+                }
                 return Ok(());
             }
         }
-        let next_session_count = state
-            .get("sessions")
-            .and_then(|value| value.as_array())
-            .map_or(0, |sessions| sessions.len());
-        backup_session_tabs_before_overwrite(&path, next_session_count);
     }
-    write_file_atomic(&path, &json)
+
+    write_file_atomic(&path, &json)?;
+    if let Some((modified, len)) = file_meta_key(&path) {
+        if let Ok(mut map) = TABS_FILE_CACHE.lock() {
+            map.insert(
+                path,
+                CachedTabsMeta {
+                    modified,
+                    len,
+                    content_sha256: next_hash,
+                    session_count: next_session_count,
+                },
+            );
+        }
+    }
+    Ok(())
+}
+
+/// 单次读取磁盘上的 `tabs.json`：内容未变返回 `Some(true)`；否则按会话数决定是否保留备份。
+fn check_and_backup_tabs_from_disk(
+    path: &std::path::Path,
+    next_json: &str,
+    next_session_count: usize,
+) -> Option<bool> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(_) => return None,
+    };
+    if raw.trim() == next_json {
+        return Some(true);
+    }
+    match serde_json::from_str::<serde_json::Value>(&raw) {
+        Ok(existing) => {
+            let existing_session_count = existing
+                .get("sessions")
+                .and_then(|value| value.as_array())
+                .map_or(0, |sessions| sessions.len());
+            if next_session_count < existing_session_count {
+                backup_session_tabs_with_count(path, existing_session_count);
+            }
+        }
+        Err(err) => {
+            let corrupt = path.with_extension(format!("json.corrupt-{}", unix_now_ms()));
+            let _ = fs::copy(path, &corrupt);
+            eprintln!(
+                "[wise] 会话标签损坏（{err}），已另存现场：{}",
+                corrupt.display()
+            );
+        }
+    }
+    Some(false)
+}
+
+fn backup_session_tabs_with_count(path: &std::path::Path, existing_session_count: usize) {
+    let backup = session_tabs_backup_path(path);
+    // 备份只增不减：连续几次缩小写入不要把更完整的旧快照覆盖成同样退化的状态。
+    let backup_session_count = read_session_tabs_file(&backup)
+        .ok()
+        .flatten()
+        .and_then(|value| value.get("sessions").and_then(|s| s.as_array()).map(|s| s.len()))
+        .unwrap_or(0);
+    if existing_session_count <= backup_session_count {
+        return;
+    }
+    let _ = fs::copy(path, backup);
 }
 
 /// 覆盖 `tabs.json` 前留一份上次快照（最佳努力，失败不影响写入）。
@@ -457,6 +665,7 @@ pub(crate) fn save_session_tabs(
 /// 另一个实例带着退化状态（例如启动时没读到存档，只剩空的新会话）覆盖写入后，
 /// 会话列表不会就此永久丢失，可从 `.bak` 恢复。
 /// 若主文件本身已经损坏，则另存 `.corrupt-<时间戳>` 保留现场，而不是把坏文件当备份。
+#[cfg(test)]
 fn backup_session_tabs_before_overwrite(path: &std::path::Path, next_session_count: usize) {
     if !path.exists() {
         return;
@@ -471,8 +680,6 @@ fn backup_session_tabs_before_overwrite(path: &std::path::Path, next_session_cou
             return;
         }
     };
-    // tabs.json 可达 MB 级、流式期间每几秒落一次盘：只在这次写入会丢会话
-    // （会话数变少）时才多留一份快照，其余情况不整份复制。
     let existing_session_count = existing
         .get("sessions")
         .and_then(|value| value.as_array())
@@ -480,17 +687,7 @@ fn backup_session_tabs_before_overwrite(path: &std::path::Path, next_session_cou
     if next_session_count >= existing_session_count {
         return;
     }
-    let backup = session_tabs_backup_path(path);
-    // 备份只增不减：连续几次缩小写入不要把更完整的旧快照覆盖成同样退化的状态。
-    let backup_session_count = read_session_tabs_file(&backup)
-        .ok()
-        .flatten()
-        .and_then(|value| value.get("sessions").and_then(|s| s.as_array()).map(|s| s.len()))
-        .unwrap_or(0);
-    if existing_session_count <= backup_session_count {
-        return;
-    }
-    let _ = fs::copy(path, backup);
+    backup_session_tabs_with_count(path, existing_session_count);
 }
 
 /// 为每个仓库补齐当前 git 分支。
@@ -516,9 +713,12 @@ pub(crate) fn greet(name: &str) -> String {
 }
 
 #[tauri::command]
-pub(crate) fn list_repositories(app: tauri::AppHandle) -> Vec<StoredRepository> {
-    let repositories = load_repositories(&app);
-    enrich_repositories_with_branch(repositories)
+pub(crate) async fn list_repositories(app: tauri::AppHandle) -> Result<Vec<StoredRepository>, String> {
+    crate::blocking_ipc::run_blocking("list_repositories", move || {
+        let repositories = load_repositories(&app);
+        Ok(enrich_repositories_with_branch(repositories))
+    })
+    .await
 }
 
 /// Scan the immediate children of a standalone directory used as a workspace.
@@ -1033,6 +1233,12 @@ fn backfill_project_trellis_fields(
     db: &wise_db::WiseDb,
     rows: &[wise_db::WiseProjectRow],
 ) -> Result<bool, String> {
+    if !rows
+        .iter()
+        .any(|r| r.main_agent.is_none() && !r.repository_ids.is_empty())
+    {
+        return Ok(false);
+    }
     let repositories = load_repositories(app);
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1375,6 +1581,18 @@ fn reconcile_project_workspace_blocking(
     let mut current_member_ids: std::collections::HashSet<i64> =
         project_row.repository_ids.iter().copied().collect();
 
+    // 在循环外一次性加载 repositories 并建立 canonical path -> id 索引，
+    // 消除 O(D * R) 的重复磁盘读写与 realpath 系统调用。
+    let mut repositories = load_repositories(&app);
+    let mut canon_to_repo_id: std::collections::HashMap<PathBuf, i64> =
+        std::collections::HashMap::with_capacity(repositories.len());
+    for r in &repositories {
+        if let Ok(canon) = canonicalize_existing_dir(&r.path) {
+            canon_to_repo_id.entry(canon).or_insert(r.id);
+        }
+    }
+    let mut repositories_dirty = false;
+
     for repo_dir in discovered {
         let repo_canon = match canonicalize_existing_dir(&repo_dir.to_string_lossy()) {
             Ok(p) => p,
@@ -1388,15 +1606,7 @@ fn reconcile_project_workspace_blocking(
         }
         let repo_path_str = repo_canon.to_string_lossy().to_string();
 
-        let mut repositories = load_repositories(&app);
-        let existing_id = repositories.iter().find_map(|r| {
-            canonicalize_existing_dir(&r.path)
-                .ok()
-                .filter(|p| *p == repo_canon)
-                .map(|_| r.id)
-        });
-
-        if let Some(rid) = existing_id {
+        if let Some(&rid) = canon_to_repo_id.get(&repo_canon) {
             if current_member_ids.contains(&rid) {
                 continue;
             }
@@ -1431,10 +1641,15 @@ fn reconcile_project_workspace_blocking(
             open_app_id: None,
         };
         repositories.push(new_repo);
-        save_repositories(&app, &repositories)?;
+        canon_to_repo_id.insert(repo_canon, repository_id);
+        repositories_dirty = true;
         db.add_repository_to_project(&project_id, repository_id, now_ms)?;
         current_member_ids.insert(repository_id);
         added_paths.push(repo_path_str);
+    }
+
+    if repositories_dirty {
+        save_repositories(&app, &repositories)?;
     }
 
     let rows = db.list_projects()?;

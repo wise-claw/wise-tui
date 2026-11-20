@@ -9,7 +9,14 @@ mock.module("antd", () => ({
   },
 }));
 
-import { dispatchRuntimeAutoFix, resetRuntimeAutoFixDispatchForTests, consumeCompletedPageMonitorReloads, resetPendingPageMonitorReloadsForTests } from "./runtimeAutoFixDispatch";
+import {
+  dispatchRuntimeAutoFix,
+  pruneRuntimeAutoFixDispatchSessions,
+  registerPageMonitorReloadOnWorkerComplete,
+  resetRuntimeAutoFixDispatchForTests,
+  consumeCompletedPageMonitorReloads,
+  resetPendingPageMonitorReloadsForTests,
+} from "./runtimeAutoFixDispatch";
 import type { ClaudeSession } from "../types";
 
 function session(partial: Partial<ClaudeSession> & Pick<ClaudeSession, "id">): ClaudeSession {
@@ -142,5 +149,19 @@ describe("dispatchRuntimeAutoFix", () => {
       },
     );
     expect(ok).toBe(false);
+  });
+
+  test("pruneRuntimeAutoFixDispatchSessions removes orphaned entries after grace window", () => {
+    resetPendingPageMonitorReloadsForTests();
+    registerPageMonitorReloadOnWorkerComplete({
+      workerSessionId: "ghost-worker",
+      pageMonitorSessionId: "77",
+    });
+    const now = Date.now();
+    // Within 3s grace window: retained
+    expect(pruneRuntimeAutoFixDispatchSessions(new Set(), now + 1000)).toBe(false);
+    // Past 3s grace window: pruned
+    expect(pruneRuntimeAutoFixDispatchSessions(new Set(), now + 4000)).toBe(true);
+    expect(pruneRuntimeAutoFixDispatchSessions(new Set(), now + 5000)).toBe(false);
   });
 });

@@ -298,22 +298,26 @@ pub(crate) fn record_injection_snapshot(
         return Ok(0);
     }
     let now = now_ms();
-    let mut inserted: u32 = 0;
-    for asset in input.assets {
-        let kind = match asset.asset_kind.trim() {
-            "skill" => "skill",
-            _ => "experience",
-        };
-        if asset.asset_id.trim().is_empty() {
-            continue;
-        }
-        let id = new_id("hattr");
-        conn.execute(
-            "INSERT INTO harness_injection_attributions (
-                id, repository_path, session_id, turn_key, asset_kind, asset_id, asset_revision,
-                outcome, created_at, resolved_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, NULL)",
-            params![
+    crate::wise_db::in_write_tx(conn, |conn| {
+        let mut stmt = conn
+            .prepare_cached(
+                "INSERT INTO harness_injection_attributions (
+                    id, repository_path, session_id, turn_key, asset_kind, asset_id, asset_revision,
+                    outcome, created_at, resolved_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, NULL)",
+            )
+            .map_err(|e| format!("预编译 Harness 注入快照语句失败: {e}"))?;
+        let mut inserted: u32 = 0;
+        for asset in &input.assets {
+            let kind = match asset.asset_kind.trim() {
+                "skill" => "skill",
+                _ => "experience",
+            };
+            if asset.asset_id.trim().is_empty() {
+                continue;
+            }
+            let id = new_id("hattr");
+            stmt.execute(params![
                 id,
                 repo,
                 input.session_id,
@@ -322,12 +326,12 @@ pub(crate) fn record_injection_snapshot(
                 asset.asset_id,
                 asset.asset_revision,
                 now
-            ],
-        )
-        .map_err(|e| format!("记录 Harness 注入快照失败: {e}"))?;
-        inserted += 1;
-    }
-    Ok(inserted)
+            ])
+            .map_err(|e| format!("记录 Harness 注入快照失败: {e}"))?;
+            inserted += 1;
+        }
+        Ok(inserted)
+    })
 }
 
 /// 会话终态归因：结算该会话未结算的注入快照，更新对应经验的 hit / helpful / harmful 并触发晋升或衰减。
@@ -342,42 +346,51 @@ pub(crate) fn resolve_session_attribution(
         _ => "neutral",
     };
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, asset_kind, asset_id
-             FROM harness_injection_attributions
-             WHERE session_id = ?1 AND resolved_at IS NULL",
-        )
-        .map_err(|e| format!("查询未结算注入快照失败: {e}"))?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map(params![session_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .map_err(|e| format!("读取未结算注入快照失败: {e}"))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("映射未结算注入快照失败: {e}"))?;
+    let rows: Vec<(String, String, String)> = {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT id, asset_kind, asset_id
+                 FROM harness_injection_attributions
+                 WHERE session_id = ?1 AND resolved_at IS NULL",
+            )
+            .map_err(|e| format!("查询未结算注入快照失败: {e}"))?;
+        let mapped = stmt
+            .query_map(params![session_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(|e| format!("读取未结算注入快照失败: {e}"))?;
+        mapped
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("映射未结算注入快照失败: {e}"))?
+    };
 
     if rows.is_empty() {
         return Ok(0);
     }
 
     let now = now_ms();
-    let mut updated_assets = std::collections::HashSet::new();
-    let mut resolved_count: u32 = 0;
+    crate::wise_db::in_write_tx(conn, |conn| {
+        let mut updated_assets = std::collections::HashSet::new();
+        let mut resolved_count: u32 = 0;
 
-    for (attr_id, asset_kind, asset_id) in rows {
-        conn.execute(
-            "UPDATE harness_injection_attributions SET outcome = ?1, resolved_at = ?2 WHERE id = ?3",
-            params![normalized_outcome, now, attr_id],
-        )
-        .map_err(|e| format!("更新归因状态失败: {e}"))?;
-        resolved_count += 1;
+        for (attr_id, asset_kind, asset_id) in rows {
+            {
+                let mut upd = conn
+                    .prepare_cached(
+                        "UPDATE harness_injection_attributions SET outcome = ?1, resolved_at = ?2 WHERE id = ?3",
+                    )
+                    .map_err(|e| format!("预编译更新归因状态失败: {e}"))?;
+                upd.execute(params![normalized_outcome, now, attr_id])
+                    .map_err(|e| format!("更新归因状态失败: {e}"))?;
+            }
+            resolved_count += 1;
 
-        // 同一次会话结算里对同一资产去重计次，避免多轮重复放大
-        if asset_kind == "experience" && updated_assets.insert(asset_id.clone()) {
-            let _ = apply_attribution_outcome_for_experience(conn, &asset_id, normalized_outcome)?;
+            // 同一次会话结算里对同一资产去重计次，避免多轮重复放大
+            if asset_kind == "experience" && updated_assets.insert(asset_id.clone()) {
+                let _ = apply_attribution_outcome_for_experience(conn, &asset_id, normalized_outcome)?;
+            }
         }
-    }
 
-    Ok(resolved_count)
+        Ok(resolved_count)
+    })
 }
 
 pub(crate) fn list_audit_logs(
@@ -414,34 +427,44 @@ pub(crate) fn list_audit_logs(
     Ok(rows)
 }
 
-pub(crate) fn get_repo_harness_health(
+/// 仅从 SQLite 聚合仓库级 Harness 健康度指标（单趟条件聚合替代 5 次独立扫描），
+/// 将磁盘扫描（技能目录、静态规则预算）留给锁外步骤，避免持有 WiseDb Mutex 做文件 I/O。
+pub(crate) fn get_repo_harness_health_db_only(
     conn: &Connection,
     repository_path: &str,
 ) -> Result<RepoHarnessHealthSummary, String> {
     let repo = normalize_repo_path(repository_path);
-    let count_exp = |trust: &str| -> i64 {
-        conn.query_row(
-            "SELECT COUNT(*) FROM experience_memories
-             WHERE scope = 'repository' AND scope_key = ?1 AND trust = ?2 AND deleted_at IS NULL",
-            params![repo, trust],
-            |r| r.get(0),
-        )
-        .unwrap_or(0)
-    };
-    let experience_candidate_count = count_exp("candidate");
-    let experience_approved_count = count_exp("approved");
-    let experience_verified_count = count_exp("verified");
-    let experience_archived_count = count_exp("archived");
-
-    let (total_helpful_hits, total_harmful_hits): (i64, i64) = conn
+    let (
+        experience_candidate_count,
+        experience_approved_count,
+        experience_verified_count,
+        experience_archived_count,
+        total_helpful_hits,
+        total_harmful_hits,
+    ): (i64, i64, i64, i64, i64, i64) = conn
         .query_row(
-            "SELECT COALESCE(SUM(helpful_count), 0), COALESCE(SUM(harmful_count), 0)
+            "SELECT
+                COALESCE(SUM(CASE WHEN trust = 'candidate' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN trust = 'approved' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN trust = 'verified' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN trust = 'archived' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(helpful_count), 0),
+                COALESCE(SUM(harmful_count), 0)
              FROM experience_memories
              WHERE scope = 'repository' AND scope_key = ?1 AND deleted_at IS NULL",
             params![repo],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )
-        .unwrap_or((0, 0));
+        .unwrap_or((0, 0, 0, 0, 0, 0));
 
     let skill_draft_pending_count: i64 = conn
         .query_row(
@@ -450,26 +473,19 @@ pub(crate) fn get_repo_harness_health(
             |r| r.get(0),
         )
         .unwrap_or(0);
-    let skill_installed_count = list_repo_skills_catalog(&repo)
-        .map(|v| v.len() as i64)
-        .unwrap_or(0);
 
-    let rule_proposal_pending_count: i64 = conn
+    let (rule_proposal_pending_count, rule_proposal_applied_count): (i64, i64) = conn
         .query_row(
-            "SELECT COUNT(*) FROM harness_rule_proposals WHERE repository_path = ?1 AND status = 'pending'",
+            "SELECT
+                COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN status = 'applied' THEN 1 ELSE 0 END), 0)
+             FROM harness_rule_proposals
+             WHERE repository_path = ?1",
             params![repo],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .unwrap_or(0);
-    let rule_proposal_applied_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM harness_rule_proposals WHERE repository_path = ?1 AND status = 'applied'",
-            params![repo],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
+        .unwrap_or((0, 0));
 
-    let static_rule_budgets = inspect_repo_static_rule_budget(&repo);
     let total_pending_review_count =
         experience_candidate_count + skill_draft_pending_count + rule_proposal_pending_count;
 
@@ -480,12 +496,29 @@ pub(crate) fn get_repo_harness_health(
         experience_verified_count,
         experience_archived_count,
         skill_draft_pending_count,
-        skill_installed_count,
+        skill_installed_count: 0,
         rule_proposal_pending_count,
         rule_proposal_applied_count,
         total_pending_review_count,
         total_helpful_hits,
         total_harmful_hits,
-        static_rule_budgets,
+        static_rule_budgets: Vec::new(),
     })
+}
+
+pub(crate) fn populate_repo_harness_health_fs(mut summary: RepoHarnessHealthSummary) -> RepoHarnessHealthSummary {
+    summary.skill_installed_count = list_repo_skills_catalog(&summary.repository_path)
+        .map(|v| v.len() as i64)
+        .unwrap_or(0);
+    summary.static_rule_budgets = inspect_repo_static_rule_budget(&summary.repository_path);
+    summary
+}
+
+#[cfg(test)]
+pub(crate) fn get_repo_harness_health(
+    conn: &Connection,
+    repository_path: &str,
+) -> Result<RepoHarnessHealthSummary, String> {
+    let summary = get_repo_harness_health_db_only(conn, repository_path)?;
+    Ok(populate_repo_harness_health_fs(summary))
 }

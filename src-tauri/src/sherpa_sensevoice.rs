@@ -69,6 +69,9 @@ struct CachedRecognizer {
     inner: OfflineRecognizer,
 }
 
+const MAX_SPEECH_BUFFER_SAMPLES: usize = (SAMPLE_RATE as usize) * 60;
+const MAX_ACTIVE_SHERPA_SESSIONS: usize = 4;
+
 struct SherpaSpeechSession {
     lang: String,
     vad: VoiceActivityDetector,
@@ -76,6 +79,7 @@ struct SherpaSpeechSession {
     offset: usize,
     speech_started: bool,
     last_interim_at: Instant,
+    last_activity_at: Instant,
     committed_text: String,
 }
 
@@ -431,7 +435,13 @@ fn process_session_audio(
         .get_mut(session_id)
         .ok_or_else(|| "SenseVoice 会话已结束".to_string())?;
 
+    session.last_activity_at = Instant::now();
     session.buffer.extend_from_slice(samples);
+    if session.buffer.len() > MAX_SPEECH_BUFFER_SAMPLES {
+        let trim_amount = session.buffer.len() - MAX_SPEECH_BUFFER_SAMPLES;
+        session.offset = session.offset.saturating_sub(trim_amount);
+        session.buffer.drain(0..trim_amount);
+    }
 
     while session.offset + VAD_WINDOW_SIZE <= session.buffer.len() {
         session
@@ -847,22 +857,34 @@ pub fn composer_sherpa_speech_start(
     let vad = create_vad(&silero_vad_path(&model_dir))?;
     let session_id = uuid::Uuid::new_v4().to_string();
 
-    state
+    let mut sessions = state
         .sessions
         .lock()
-        .map_err(|_| "SenseVoice 会话锁失败".to_string())?
-        .insert(
-            session_id.clone(),
-            SherpaSpeechSession {
-                lang,
-                vad,
-                buffer: Vec::new(),
-                offset: 0,
-                speech_started: false,
-                last_interim_at: Instant::now(),
-                committed_text: String::new(),
-            },
-        );
+        .map_err(|_| "SenseVoice 会话锁失败".to_string())?;
+    let now = Instant::now();
+    // 清理异常中断/未显式 finish 的陈旧听写会话，防止 VAD 与音频缓冲常驻内存。
+    sessions.retain(|_, s| now.duration_since(s.last_activity_at) < std::time::Duration::from_secs(600));
+    while sessions.len() >= MAX_ACTIVE_SHERPA_SESSIONS {
+        let oldest = sessions
+            .iter()
+            .min_by_key(|(_, s)| s.last_activity_at)
+            .map(|(k, _)| k.clone());
+        let Some(k) = oldest else { break };
+        sessions.remove(&k);
+    }
+    sessions.insert(
+        session_id.clone(),
+        SherpaSpeechSession {
+            lang,
+            vad,
+            buffer: Vec::new(),
+            offset: 0,
+            speech_started: false,
+            last_interim_at: now,
+            last_activity_at: now,
+            committed_text: String::new(),
+        },
+    );
 
     let _ = app;
     Ok(StreamingSpeechStartResponse {

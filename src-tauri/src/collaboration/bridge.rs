@@ -503,10 +503,13 @@ async fn handle_discussion(AxumState(inner): AxumState<Inner>, AxumPath(cmd): Ax
     let id = headers.get("x-wise-discussion").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let secret = headers.get("x-wise-secret").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     reply(blocking(move || {
+        // 先在锁外读取仓库目录，避免持有 WiseDb Mutex 期间执行磁盘 I/O。
+        let repos = super::commands::repos_of(&inner.app);
         let db = inner.app.state::<crate::wise_db::WiseDb>();
         let conn = db.conn();
         let agent = super::discussion_identity::authorize(&conn, &id, &secret)?;
-        let result = super::discussion_identity::command(&conn, &super::commands::repos_of(&inner.app), &agent, &cmd, &body)?;
+        let result = super::discussion_identity::command(&conn, &repos, &agent, &cmd, &body)?;
+        drop(conn);
         if cmd == "agent-send" { notify(&inner.app, None); }
         Ok(result)
     }).await)

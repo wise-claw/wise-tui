@@ -2,7 +2,10 @@ import { sessionAnalysisTraceSinceMs } from "../services/sessionAnalysisTranscri
 import { message } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ClaudeSession } from "../types";
-import { getClaudeSessionsSnapshot } from "../stores/claudeSessionsLiveStore";
+import {
+  getClaudeSessionsSnapshot,
+  useClaudeSessionLiveSnapshot,
+} from "../stores/claudeSessionsLiveStore";
 import { useSessionAnalysisTranscript } from "./useSessionAnalysisTranscript";
 import { useFccSessionTraces } from "./useFccSessionTraces";
 import { useOpencodeGoSessionTraces } from "./useOpencodeGoSessionTraces";
@@ -52,27 +55,46 @@ export interface UseSessionFeedbackLoopWorkspaceResult {
   refreshLinkData: () => void;
 }
 
+const EMPTY_MESSAGES: ClaudeSession["messages"] = [];
+const EMPTY_PROXY_RECORDS: ReturnType<typeof filterLlmProxyRecordsForDisplay> = [];
+const EMPTY_PIPELINE: ReturnType<typeof buildSessionLinkPipeline> = {
+  records: [],
+  trajectory: {
+    turns: [],
+    nodes: [],
+    edges: [],
+    totalTurns: 0,
+    totalToolCalls: 0,
+    totalThinkingBlocks: 0,
+    totalTextBlocks: 0,
+    totalErrorResults: 0,
+  },
+} as unknown as ReturnType<typeof buildSessionLinkPipeline>;
+const EMPTY_TURN_METRICS: ReturnType<typeof aggregateSessionLinkRecords> = {
+  turnMetrics: [],
+  stageCounts: {},
+  levelCounts: {},
+  totalCount: 0,
+} as unknown as ReturnType<typeof aggregateSessionLinkRecords>;
+const EMPTY_JSONL_USAGE_LINES: ReturnType<typeof filterJsonlLinesForUsageScan> = [];
+
 export function useSessionFeedbackLoopWorkspace(
   input: UseSessionFeedbackLoopWorkspaceInput,
 ): UseSessionFeedbackLoopWorkspaceResult {
-  const { session, drawerOpen, onDispatchSessionFeedbackLoop, getClaudeSessions } = input;
+  const { session: baseSession, drawerOpen, onDispatchSessionFeedbackLoop, getClaudeSessions } = input;
   const feedbackLoopSetting = useSessionFeedbackLoopSetting();
 
-  const messages = session?.messages ?? [];
-  const repositoryPath = session?.repositoryPath?.trim() ?? "";
-  const claudeSessionId = session?.claudeSessionId?.trim() ?? "";
-
-  const sessionId = session?.id?.trim() ?? "";
+  const baseSessionId = baseSession?.id?.trim() ?? "";
 
   const storedLoopPhase = useMemo((): FeedbackLoopPhase => {
-    if (!sessionId) return "idle";
-    return loadSessionFeedbackLoopState(sessionId)?.phase ?? "idle";
-  }, [sessionId]);
+    if (!baseSessionId) return "idle";
+    return loadSessionFeedbackLoopState(baseSessionId)?.phase ?? "idle";
+  }, [baseSessionId]);
   const [trackedLoopPhase, setTrackedLoopPhase] = useState<FeedbackLoopPhase>(storedLoopPhase);
 
   useEffect(() => {
     setTrackedLoopPhase(storedLoopPhase);
-  }, [sessionId, storedLoopPhase]);
+  }, [baseSessionId, storedLoopPhase]);
 
   const linkDataActive = shouldTrackSessionLinkForFeedbackLoop({
     drawerOpen,
@@ -80,6 +102,14 @@ export function useSessionFeedbackLoopWorkspace(
     autoStart: feedbackLoopSetting.autoStart,
     loopPhase: trackedLoopPhase,
   });
+
+  // 仅在链路数据激活（抽屉打开、自动开启或闭环运行中）时订阅实时流式快照，
+  // 避免流式输出期间每帧在空闲/关闭状态下触发整段会话历史重算。
+  const session = useClaudeSessionLiveSnapshot(baseSession?.id, linkDataActive) ?? baseSession;
+  const messages = session?.messages ?? EMPTY_MESSAGES;
+  const repositoryPath = session?.repositoryPath?.trim() ?? "";
+  const claudeSessionId = session?.claudeSessionId?.trim() ?? "";
+  const sessionId = session?.id?.trim() ?? "";
 
   const transcript = useSessionAnalysisTranscript(session, linkDataActive);
   const { lines: jsonlLines, loading: jsonlLoading } = transcript;
@@ -109,36 +139,40 @@ export function useSessionFeedbackLoopWorkspace(
 
   const llmProxyRecords = useMemo(
     () =>
-      filterLlmProxyRecordsForDisplay(proxySnap.records, {
-        hideStreamJsonWhenProxyActive:
-          proxySnap.status?.listening === true && proxySnap.status?.running === true,
-      }),
-    [proxySnap.records, proxySnap.status?.listening, proxySnap.status?.running],
+      linkDataActive
+        ? filterLlmProxyRecordsForDisplay(proxySnap.records, {
+            hideStreamJsonWhenProxyActive:
+              proxySnap.status?.listening === true && proxySnap.status?.running === true,
+          })
+        : EMPTY_PROXY_RECORDS,
+    [linkDataActive, proxySnap.records, proxySnap.status?.listening, proxySnap.status?.running],
   );
 
   const linkPipeline = useMemo(
     () =>
-      buildSessionLinkPipeline({
-        messages,
-        jsonlLines: jsonlLines ?? undefined,
-        llmProxyRecords,
-        fccTraces: fccAligned ? fccTraces : undefined,
-        opencodeGoProxyTraces: opencodeAligned ? opencodeGoTraces : undefined,
-      }),
-    [messages, jsonlLines, llmProxyRecords, fccAligned, fccTraces, opencodeAligned, opencodeGoTraces],
+      linkDataActive
+        ? buildSessionLinkPipeline({
+            messages,
+            jsonlLines: jsonlLines ?? undefined,
+            llmProxyRecords,
+            fccTraces: fccAligned ? fccTraces : undefined,
+            opencodeGoProxyTraces: opencodeAligned ? opencodeGoTraces : undefined,
+          })
+        : EMPTY_PIPELINE,
+    [linkDataActive, messages, jsonlLines, llmProxyRecords, fccAligned, fccTraces, opencodeAligned, opencodeGoTraces],
   );
 
   const { turnMetrics } = useMemo(
-    () => aggregateSessionLinkRecords(linkPipeline.records),
-    [linkPipeline.records],
+    () => (linkDataActive ? aggregateSessionLinkRecords(linkPipeline.records) : EMPTY_TURN_METRICS),
+    [linkDataActive, linkPipeline.records],
   );
 
   const jsonlUsageLines = useMemo(
-    () => filterJsonlLinesForUsageScan(jsonlLines),
-    [jsonlLines],
+    () => (linkDataActive ? filterJsonlLinesForUsageScan(jsonlLines) : EMPTY_JSONL_USAGE_LINES),
+    [linkDataActive, jsonlLines],
   );
 
-  const repositoryBaseline = useRepositoryUsageBaseline(session?.repositoryPath);
+  const repositoryBaseline = useRepositoryUsageBaseline(session?.repositoryPath, linkDataActive);
 
   const loopInsights = useMemo(() => {
     if (!linkDataActive) return null;

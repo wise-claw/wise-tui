@@ -530,10 +530,19 @@ async fn http_get_bytes_limited(
 }
 
 fn dingtalk_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(timeout)
-        .build()
-        .map_err(|e| format!("创建钉钉 HTTP 客户端失败: {e}"))
+    static SHARED_CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
+        std::sync::OnceLock::new();
+    let _ = timeout;
+    SHARED_CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .map_err(|e| format!("创建钉钉 HTTP 客户端失败: {e}"))
+        })
+        .as_ref()
+        .cloned()
+        .map_err(Clone::clone)
 }
 
 async fn dingtalk_fetch_image_data_url_for_code(
@@ -911,11 +920,13 @@ async fn one_stream_session(app: &tauri::AppHandle) -> Result<(), String> {
         control.mark_connected();
     }
 
+    const DINGTALK_WS_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
     loop {
-        let incoming = match ws.next().await {
-            None => return Err("WebSocket 已结束".to_string()),
-            Some(Err(e)) => return Err(format!("WebSocket 错误: {}", e)),
-            Some(Ok(m)) => m,
+        let incoming = match tokio::time::timeout(DINGTALK_WS_IDLE_TIMEOUT, ws.next()).await {
+            Err(_) => return Err("WebSocket 空闲超时，准备重连".to_string()),
+            Ok(None) => return Err("WebSocket 已结束".to_string()),
+            Ok(Some(Err(e))) => return Err(format!("WebSocket 错误: {}", e)),
+            Ok(Some(Ok(m))) => m,
         };
         match incoming {
             Message::Text(t) => {
@@ -957,21 +968,20 @@ pub async fn dingtalk_stream_gateway_start(
     app: tauri::AppHandle,
     control: State<'_, DingTalkStreamGatewayControl>,
 ) -> Result<(), String> {
-    {
-        let mut jg = control.join.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(ref h) = *jg {
-            if !h.is_finished() {
-                return Err("钉钉 Stream 网关已在运行；请先停止".to_string());
-            }
+    let mut jg = control.join.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(ref h) = *jg {
+        if !h.is_finished() {
+            return Err("钉钉 Stream 网关已在运行；请先停止".to_string());
         }
-        *jg = None;
     }
     control.mark_started();
     let app2 = app.clone();
     let h = tokio::spawn(async move {
         gateway_loops(app2).await;
     });
-    *control.join.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
+    if let Some(prev) = jg.replace(h) {
+        prev.abort();
+    }
     Ok(())
 }
 

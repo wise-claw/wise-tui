@@ -12,11 +12,17 @@ use serde_json::json;
 /// 出向钉钉 API 超时：不设超时时网络挂起会让调用方永久等待。
 const DINGTALK_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
-fn dingtalk_http_client() -> Result<Client, String> {
-    Client::builder()
-        .timeout(DINGTALK_HTTP_TIMEOUT)
-        .build()
-        .map_err(|e| format!("创建钉钉 HTTP 客户端失败: {e}"))
+fn dingtalk_http_client() -> Result<&'static Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<Client, String>> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .timeout(DINGTALK_HTTP_TIMEOUT)
+                .build()
+                .map_err(|e| format!("创建钉钉 HTTP 客户端失败: {e}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 #[derive(Debug, Deserialize)]
@@ -195,7 +201,7 @@ async fn upload_oapi_robot_image_media(
         "https://oapi.dingtalk.com/media/upload?access_token={}&type=image",
         urlencoding::encode(access_token)
     );
-    let client = Client::new();
+    let client = dingtalk_http_client()?;
     let resp = client
         .post(url)
         .multipart(form)

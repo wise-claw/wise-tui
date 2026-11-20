@@ -168,12 +168,16 @@ fn transcribe_wav_on_main_thread(wav_path: &std::path::Path, lang: &str) -> Resu
     );
 
     let req_ref: &SFSpeechRecognitionRequest = request.as_ref();
-    let _task = unsafe { recognizer.recognitionTaskWithRequest_resultHandler(req_ref, &block) };
+    let task = unsafe { recognizer.recognitionTaskWithRequest_resultHandler(req_ref, &block) };
 
     match rx.recv_timeout(Duration::from_secs(120)) {
         Ok(Ok(text)) if text.is_empty() => Err("未识别到语音内容，请靠近麦克风后重试。".to_string()),
         Ok(inner) => inner,
-        Err(_) => Err("语音识别超时，请缩短录音后重试。".to_string()),
+        Err(_) => {
+            // 超时后显式取消系统识别任务，释放 Speech 持有的任务与 completion block。
+            unsafe { task.cancel() };
+            Err("语音识别超时，请缩短录音后重试。".to_string())
+        }
     }
 }
 

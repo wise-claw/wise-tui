@@ -9,7 +9,7 @@ import {
 } from "react";
 import { Button, Drawer, message, Space, Tabs, Typography } from "antd";
 import { listen } from "@tauri-apps/api/event";
-import { safeUnlisten } from "../../utils/safeTauriUnlisten";
+import { collectTauriListeners, safeUnlisten } from "../../utils/safeTauriUnlisten";
 import type { ClaudeSession } from "../../types";
 import {
   assemblePartsFromStdoutLines,
@@ -294,38 +294,48 @@ function BackgroundInvocationDockInner({ session }: { session: ClaudeSession }) 
     }, intervalMs);
   }, [flushKeyFromBuffers, stopFlushTimer]);
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const attachTauriBuffersForKey = useCallback(
     (invocationKey: string) => {
       void (async () => {
         try {
-          const uo = await listen<string>(claudeInvocationStreamEvent("output", invocationKey), (ev) => {
-            const buf = buffersRef.current[invocationKey];
-            if (!buf) return;
-            const line = String(ev.payload ?? "");
-            buf.stdout.push(line);
-            if (buf.stdout.length > MAX_LINES_CAPTURE * 2) {
-              buf.stdout.splice(0, buf.stdout.length - MAX_LINES_CAPTURE);
-            }
-          });
-          const ue = await listen<string>(claudeInvocationStreamEvent("error", invocationKey), (ev) => {
-            const buf = buffersRef.current[invocationKey];
-            if (!buf) return;
-            const line = String(ev.payload ?? "");
-            buf.stderr.push(line);
-            if (buf.stderr.length > MAX_LINES_CAPTURE) {
-              buf.stderr.splice(0, buf.stderr.length - Math.floor(MAX_LINES_CAPTURE / 2));
-            }
-          });
-          if (!buffersRef.current[invocationKey]) {
+          const [uo, ue] = await collectTauriListeners([
+            listen<string>(claudeInvocationStreamEvent("output", invocationKey), (ev) => {
+              const buf = buffersRef.current[invocationKey];
+              if (!buf) return;
+              const line = String(ev.payload ?? "");
+              buf.stdout.push(line);
+              if (buf.stdout.length > MAX_LINES_CAPTURE * 2) {
+                buf.stdout.splice(0, buf.stdout.length - MAX_LINES_CAPTURE);
+              }
+            }),
+            listen<string>(claudeInvocationStreamEvent("error", invocationKey), (ev) => {
+              const buf = buffersRef.current[invocationKey];
+              if (!buf) return;
+              const line = String(ev.payload ?? "");
+              buf.stderr.push(line);
+              if (buf.stderr.length > MAX_LINES_CAPTURE) {
+                buf.stderr.splice(0, buf.stderr.length - Math.floor(MAX_LINES_CAPTURE / 2));
+              }
+            }),
+          ]);
+          if (!mountedRef.current || !buffersRef.current[invocationKey]) {
             safeUnlisten(uo);
             safeUnlisten(ue);
             return;
           }
           unsubsByKeyRef.current[invocationKey] = [...(unsubsByKeyRef.current[invocationKey] ?? []), uo, ue];
+          ensureFlushTimer();
         } catch {
           /* 浏览器 / 无 Tauri */
         }
-        ensureFlushTimer();
       })();
     },
     [ensureFlushTimer],
@@ -449,6 +459,8 @@ function BackgroundInvocationDockInner({ session }: { session: ClaudeSession }) 
         }
       }
       detachAllListeners();
+      buffersRef.current = {};
+      metaByKeyRef.current = {};
     };
     // 仅随会话切换或 bundle 外部更新重载；勿依赖 attachTauriBuffersForKey 引用以免并行 invocation 监听被反复卸载。
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 有意仅在这些 deps 时全量重载

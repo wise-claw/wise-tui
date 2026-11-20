@@ -928,13 +928,127 @@ pub fn requirement_counts(conn: &Connection, requirement_id: &str) -> CResult<Va
 
 pub fn list_summaries(conn: &Connection, project_id: Option<&str>, include_done: bool) -> CResult<Vec<Value>> {
     let rows = model::list_requirements(conn, project_id, include_done)?;
-    let mut out = Vec::new();
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let req_ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+    let mut by_state_map: std::collections::HashMap<String, (i64, serde_json::Map<String, Value>)> =
+        std::collections::HashMap::with_capacity(rows.len());
+    let mut decisions_map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut changes_map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut running_map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut repos_map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut projects_map: std::collections::HashMap<String, Vec<Value>> =
+        std::collections::HashMap::new();
+
+    // 按批聚合替代 6N+1 逐需求查询，语义与 requirement_counts + requirement_projects 完全等价。
+    for chunk in req_ids.chunks(200) {
+        let ph = (1..=chunk.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let p = rusqlite::params_from_iter(chunk.iter().copied());
+
+        {
+            let sql = format!(
+                "SELECT requirement_id, state, COUNT(*) FROM collab_tasks
+                 WHERE requirement_id IN ({ph}) AND active = 1
+                 GROUP BY requirement_id, state"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            for row in stmt.query_map(p.clone(), |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+            })? {
+                let (rid, state, count) = row?;
+                let entry = by_state_map
+                    .entry(rid)
+                    .or_insert_with(|| (0, serde_json::Map::new()));
+                entry.0 += count;
+                entry.1.insert(state, json!(count));
+            }
+        }
+        {
+            let sql = format!(
+                "SELECT requirement_id, COUNT(*) FROM collab_decisions
+                 WHERE requirement_id IN ({ph}) AND state = 'open'
+                 GROUP BY requirement_id"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            for row in stmt.query_map(p.clone(), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+                let (rid, n) = row?;
+                decisions_map.insert(rid, n);
+            }
+        }
+        {
+            let sql = format!(
+                "SELECT requirement_id, COUNT(*) FROM collab_change_requests
+                 WHERE requirement_id IN ({ph}) AND merged_into IS NULL
+                   AND state NOT IN ('closed', 'rejected', 'verified')
+                 GROUP BY requirement_id"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            for row in stmt.query_map(p.clone(), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+                let (rid, n) = row?;
+                changes_map.insert(rid, n);
+            }
+        }
+        {
+            let sql = format!(
+                "SELECT requirement_id, COUNT(*) FROM collab_attempts
+                 WHERE requirement_id IN ({ph}) AND state <> 'finished'
+                 GROUP BY requirement_id"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            for row in stmt.query_map(p.clone(), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+                let (rid, n) = row?;
+                running_map.insert(rid, n);
+            }
+        }
+        {
+            let sql = format!(
+                "SELECT requirement_id, COUNT(DISTINCT repository_id) FROM collab_tasks
+                 WHERE requirement_id IN ({ph}) AND active = 1 AND kind <> 'plan'
+                 GROUP BY requirement_id"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            for row in stmt.query_map(p.clone(), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+                let (rid, n) = row?;
+                repos_map.insert(rid, n);
+            }
+        }
+        {
+            let sql = format!(
+                "SELECT requirement_id, project_id, responsibility FROM collab_requirement_projects
+                 WHERE requirement_id IN ({ph})
+                 ORDER BY requirement_id ASC, created_at ASC"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            for row in stmt.query_map(p, |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            })? {
+                let (rid, pid, resp) = row?;
+                projects_map
+                    .entry(rid)
+                    .or_default()
+                    .push(json!({ "projectId": pid, "responsibility": resp }));
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity(rows.len());
     for r in rows {
-        let counts = requirement_counts(conn, &r.id)?;
-        let projects: Vec<Value> = model::requirement_projects(conn, &r.id)?
-            .into_iter()
-            .map(|(p, resp)| json!({ "projectId": p, "responsibility": resp }))
-            .collect();
+        let (total, by_state) = by_state_map
+            .remove(&r.id)
+            .unwrap_or_else(|| (0, serde_json::Map::new()));
+        let counts = json!({
+            "tasks": total,
+            "byState": by_state,
+            "openDecisions": decisions_map.get(&r.id).copied().unwrap_or(0),
+            "openChanges": changes_map.get(&r.id).copied().unwrap_or(0),
+            "activeAttempts": running_map.get(&r.id).copied().unwrap_or(0),
+            "repositories": repos_map.get(&r.id).copied().unwrap_or(0),
+        });
+        let projects = projects_map.remove(&r.id).unwrap_or_default();
         let mut v = serde_json::to_value(&r)?;
         v["counts"] = counts;
         v["projects"] = json!(projects);

@@ -1,13 +1,16 @@
 import { Alert, Button, Drawer, Empty, Spin, Typography } from "antd";
-import { useCallback, useState } from "react";
+import { Suspense, useCallback, useRef, useState } from "react";
 import { HoverHint } from "../shared/HoverHint";
 import type { ClaudeSession } from "../../types";
 import { useSessionFeedbackLoopWorkspace } from "../../hooks/useSessionFeedbackLoopWorkspace";
-import { SessionFeedbackLoopPanel } from "./SessionFeedbackLoopPanel";
 import type { FeedbackLoopDispatchKind } from "../../utils/sessionFeedbackLoopDispatch";
 import { isFeedbackLoopPhaseActive } from "../../utils/sessionFeedbackLoop";
-import { useClaudeSessionLiveSnapshot } from "../../stores/claudeSessionsLiveStore";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import "./SessionFeedbackLoopTopbarTrigger.css";
+
+const LazySessionFeedbackLoopPanel = lazyWithRetry(() =>
+  import("./SessionFeedbackLoopPanel").then((m) => ({ default: m.SessionFeedbackLoopPanel })),
+);
 
 const { Text } = Typography;
 
@@ -65,7 +68,10 @@ export function SessionFeedbackLoopTopbarTrigger({
 }: SessionFeedbackLoopTopbarTriggerProps) {
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
-  const liveSession = useClaudeSessionLiveSnapshot(mainSession?.id) ?? mainSession;
+  const hasOpenedRef = useRef(false);
+  if (open) {
+    hasOpenedRef.current = true;
+  }
 
   const setOpen = useCallback(
     (next: boolean) => {
@@ -79,7 +85,7 @@ export function SessionFeedbackLoopTopbarTrigger({
   );
 
   const workspace = useSessionFeedbackLoopWorkspace({
-    session: liveSession,
+    session: mainSession,
     drawerOpen: open,
     onDispatchSessionFeedbackLoop,
     getClaudeSessions,
@@ -160,17 +166,26 @@ export function SessionFeedbackLoopTopbarTrigger({
             <Spin size="small" />
             <Text type="secondary">正在加载会话链路数据…</Text>
           </div>
-        ) : (
-          <SessionFeedbackLoopPanel
-            loop={workspace.loop}
-            insights={workspace.insights}
-            anchorSessionId={mainSession.id}
-            featureEnabled={workspace.setting.enabled}
-            injectHabitsToSystemPrompt={workspace.setting.injectHabitsToSystemPrompt}
-            optimizeConfigArtifacts={workspace.setting.optimizeConfigArtifacts}
-            onDispatchSessionFeedbackLoop={onDispatchSessionFeedbackLoop ? dispatchPrompt : undefined}
-          />
-        )}
+        ) : hasOpenedRef.current ? (
+          <Suspense
+            fallback={
+              <div className="app-session-feedback-loop-drawer__loading">
+                <Spin size="small" />
+                <Text type="secondary">正在加载反馈神经网…</Text>
+              </div>
+            }
+          >
+            <LazySessionFeedbackLoopPanel
+              loop={workspace.loop}
+              insights={workspace.insights}
+              anchorSessionId={mainSession.id}
+              featureEnabled={workspace.setting.enabled}
+              injectHabitsToSystemPrompt={workspace.setting.injectHabitsToSystemPrompt}
+              optimizeConfigArtifacts={workspace.setting.optimizeConfigArtifacts}
+              onDispatchSessionFeedbackLoop={onDispatchSessionFeedbackLoop ? dispatchPrompt : undefined}
+            />
+          </Suspense>
+        ) : null}
       </Drawer>
     </>
   );

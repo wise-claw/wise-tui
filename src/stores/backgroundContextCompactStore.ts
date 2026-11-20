@@ -100,15 +100,21 @@ export function pruneBackgroundContextCompactSessions(liveSessionIds: ReadonlySe
   return changed;
 }
 
+function subscribeBackgroundCompact(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+const getFalseSnapshot = (): boolean => false;
+
 export function useBackgroundContextCompactInFlight(sessionId: string): boolean {
   const key = sessionId.trim();
   return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    subscribeBackgroundCompact,
     () => (key.length > 0 ? inFlightSessionIds.has(key) : false),
-    () => false,
+    getFalseSnapshot,
   );
 }
 

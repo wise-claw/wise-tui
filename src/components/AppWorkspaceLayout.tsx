@@ -1,5 +1,5 @@
 import { lazyWithRetry } from "../utils/lazyWithRetry";
-import { GlobalAgentWorkspace } from "./Collaboration/agents/GlobalAgentWorkspace";
+import { useGroupNavigation } from "../stores/collabGroupNavigationStore";
 import { RepositoryGroupWorkspace } from "./Collaboration/groups/RepositoryGroupWorkspace";
 import "./Collaboration/groups/repositoryGroups.css";
 import { getClaudeSessionSnapshot } from "../stores/claudeSessionsLiveStore";
@@ -72,12 +72,6 @@ import { resolveExplorerRevealTargetForOpen } from "../utils/explorerRevealTarge
 import type { WebPreviewTabState } from "../utils/webPreviewUrl";
 import { useRepositoryFileEditor } from "../hooks/useRepositoryFileEditor";
 import { useWorkspaceFileTreeRail } from "../hooks/useWorkspaceFileTreeRail";
-import { useAgentRegistryCodexAvailable } from "../hooks/useAgentRegistryCodexAvailable";
-import { useAgentRegistryCursorAvailable } from "../hooks/useAgentRegistryCursorAvailable";
-import { useAgentRegistryGeminiAvailable } from "../hooks/useAgentRegistryGeminiAvailable";
-import { useAgentRegistryOpencodeAvailable } from "../hooks/useAgentRegistryOpencodeAvailable";
-import { useAgentRegistryDeepseekAvailable } from "../hooks/useAgentRegistryDeepseekAvailable";
-import { useAgentRegistryQoderAvailable } from "../hooks/useAgentRegistryQoderAvailable";
 import { hydrateOpenAppPreference } from "../services/openAppPreference";
 import { ErrorBoundary } from "./ErrorBoundary";
 import {
@@ -272,7 +266,27 @@ interface PaneEditorHostProps {
   bumpLayoutBinaryPreviewVersion: () => void;
 }
 
-function PaneEditorHost({
+const LazyGlobalAgentWorkspace = lazyWithRetry(() =>
+  import("./Collaboration/agents/GlobalAgentWorkspace").then((m) => ({
+    default: m.GlobalAgentWorkspace,
+  })),
+);
+
+const DeferredGlobalAgentWorkspace = memo(function DeferredGlobalAgentWorkspace({
+  parked,
+}: {
+  parked: boolean;
+}) {
+  const { globalAgentId } = useGroupNavigation();
+  if (!globalAgentId) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyGlobalAgentWorkspace parked={parked} />
+    </Suspense>
+  );
+});
+
+const PaneEditorHost = memo(function PaneEditorHost({
   paneIndex,
   repositoryPath,
   activeSessionId,
@@ -417,22 +431,25 @@ function PaneEditorHost({
   // layout 内的 `ConnectedRepositoryFilePreviewModal` 读这个 ref 渲染单例 modal。
   useEffect(() => {
     if (repositoryBinaryPreview == null) {
-      layoutBinaryPreviewRef.current.delete(paneIndex);
-    } else {
-      layoutBinaryPreviewRef.current.set(paneIndex, {
-        preview: repositoryBinaryPreview,
-        onClose: closeRepositoryBinaryPreview,
-      });
+      if (layoutBinaryPreviewRef.current.delete(paneIndex)) {
+        bumpLayoutBinaryPreviewVersion();
+      }
+      return;
     }
+    layoutBinaryPreviewRef.current.set(paneIndex, {
+      preview: repositoryBinaryPreview,
+      onClose: closeRepositoryBinaryPreview,
+    });
     bumpLayoutBinaryPreviewVersion();
     return () => {
-      layoutBinaryPreviewRef.current.delete(paneIndex);
-      bumpLayoutBinaryPreviewVersion();
+      if (layoutBinaryPreviewRef.current.delete(paneIndex)) {
+        bumpLayoutBinaryPreviewVersion();
+      }
     };
-  }, [repositoryBinaryPreview, closeRepositoryBinaryPreview, paneIndex]);
+  }, [repositoryBinaryPreview, closeRepositoryBinaryPreview, paneIndex, layoutBinaryPreviewRef, bumpLayoutBinaryPreviewVersion]);
 
   return null;
-}
+});
 
 interface ConnectedLeftSidebarProps {
   collapsed: boolean;
@@ -881,13 +898,24 @@ export function AppWorkspaceLayout({
     claudeSessionsProps.activeRepository,
   ]);
 
-  /** 需求编辑器 `@` 终端选项：与会话输入框一致，按 Agent Registry 探测可用引擎。 */
-  const codexAvailable = useAgentRegistryCodexAvailable();
-  const cursorAvailable = useAgentRegistryCursorAvailable();
-  const geminiAvailable = useAgentRegistryGeminiAvailable();
-  const opencodeAvailable = useAgentRegistryOpencodeAvailable();
-  const qoderAvailable = useAgentRegistryQoderAvailable();
-  const deepseekAvailable = useAgentRegistryDeepseekAvailable();
+  const handleCloseWorkspaceFileTreeRail = useCallback(() => {
+    setFileTreeRailOpen(false);
+  }, []);
+
+  const commandPaletteHasOpenedRef = useRef(false);
+  if (commandPaletteProps.open) commandPaletteHasOpenedRef.current = true;
+  const progressMonitorHasOpenedRef = useRef(false);
+  if (progressMonitorDrawerProps.open) progressMonitorHasOpenedRef.current = true;
+  const historyTranscriptHasOpenedRef = useRef(false);
+  if (historyTranscriptDrawerProps.open) historyTranscriptHasOpenedRef.current = true;
+
+  /** 需求编辑器 `@` 终端选项：复用 AppImpl 已探测的结果，避免在 Layout 重复订阅 6 个 registry hook。 */
+  const codexAvailable = claudeSessionsProps.codexAvailable ?? false;
+  const cursorAvailable = claudeSessionsProps.cursorAvailable ?? false;
+  const geminiAvailable = claudeSessionsProps.geminiAvailable ?? false;
+  const opencodeAvailable = claudeSessionsProps.opencodeAvailable ?? false;
+  const qoderAvailable = claudeSessionsProps.qoderAvailable ?? false;
+  const deepseekAvailable = claudeSessionsProps.deepseekAvailable ?? false;
 
   /**
    * 旧布尔派生：本组件保留按 ViewMode 内部派生的旧布尔语义（与 P0 阶段
@@ -919,6 +947,13 @@ export function AppWorkspaceLayout({
     useState<WorkspaceFileTreeRailContext | null>(null  );
 
   const [repositoryCardDirectory, setRepositoryCardDirectory] = useState<RepositoryCardActionDetail["entry"] | null>(null);
+  const effectiveWorkspaceFileTreeContext = useMemo(
+    () =>
+      workspaceFileTreeRailContext
+        ? repositoryCardFileTreeContext(workspaceFileTreeRailContext, repositoryCardDirectory)
+        : null,
+    [workspaceFileTreeRailContext, repositoryCardDirectory],
+  );
   useEffect(() => {
     const handleCardDirectory = (event: Event) => {
       const detail = (event as CustomEvent<RepositoryCardActionDetail>).detail;
@@ -1812,14 +1847,14 @@ export function AppWorkspaceLayout({
                   />
                 ) : null}
 
-                {showWorkspaceFileTreeRail && workspaceFileTreeRailContext ? (
+                {showWorkspaceFileTreeRail && effectiveWorkspaceFileTreeContext ? (
                   <>
                     <ConnectedWorkspaceFileTreeRail
                       widthPx={fileTreeRailWidthPx}
                       macTitlebarInset={collapsed}
                       key={repositoryCardDirectory?.path ?? "workspace"}
-                      context={repositoryCardFileTreeContext(workspaceFileTreeRailContext, repositoryCardDirectory)}
-                      onClose={() => setFileTreeRailOpen(false)}
+                      context={effectiveWorkspaceFileTreeContext}
+                      onClose={handleCloseWorkspaceFileTreeRail}
                     />
                     <MainLayoutResizeHandle
                       variant="left"
@@ -1876,9 +1911,11 @@ export function AppWorkspaceLayout({
                       </ErrorBoundary>
                     </div>
 
-                    <Suspense fallback={null}>
-                      <LazyCommandPalette {...commandPaletteProps} />
-                    </Suspense>
+                    {commandPaletteHasOpenedRef.current ? (
+                      <Suspense fallback={null}>
+                        <LazyCommandPalette {...commandPaletteProps} />
+                      </Suspense>
+                    ) : null}
                     {mcpHubMode ? (
                       <div className="app-mcp-hub-overlay" role="region" aria-label="MCP 管理">
                         <ErrorBoundary type="local" fallbackTitle="MCP 管理面板出错">
@@ -1975,7 +2012,7 @@ export function AppWorkspaceLayout({
                       </ErrorBoundary>
                     </div>
                   ) : null}
-                  <GlobalAgentWorkspace parked={authorMode || missionControlMode} />
+                  <DeferredGlobalAgentWorkspace parked={authorMode || missionControlMode} />
                   <RepositoryGroupWorkspace parked={authorMode || missionControlMode} onReloadExecutionTranscript={claudeSessionsProps.onReloadFullDiskTranscript} />
                 </div>
               </Layout>
@@ -2017,17 +2054,21 @@ export function AppWorkspaceLayout({
                 deepseekAvailable={deepseekAvailable}
               />
 
-              <ErrorBoundary type="local" fallbackTitle="进度监控面板出错">
-                <Suspense fallback={null}>
-                  <LazyProgressMonitorDrawer {...progressMonitorDrawerProps} />
-                </Suspense>
-              </ErrorBoundary>
+              {progressMonitorHasOpenedRef.current ? (
+                <ErrorBoundary type="local" fallbackTitle="进度监控面板出错">
+                  <Suspense fallback={null}>
+                    <LazyProgressMonitorDrawer {...progressMonitorDrawerProps} />
+                  </Suspense>
+                </ErrorBoundary>
+              ) : null}
 
-              <ErrorBoundary type="local" fallbackTitle="历史会话记录面板出错">
-                <Suspense fallback={null}>
-                  <LazyMonitorHistorySessionTranscriptDrawer {...historyTranscriptDrawerProps} />
-                </Suspense>
-              </ErrorBoundary>
+              {historyTranscriptHasOpenedRef.current ? (
+                <ErrorBoundary type="local" fallbackTitle="历史会话记录面板出错">
+                  <Suspense fallback={null}>
+                    <LazyMonitorHistorySessionTranscriptDrawer {...historyTranscriptDrawerProps} />
+                  </Suspense>
+                </ErrorBoundary>
+              ) : null}
 
             </AntdApp>
           </ConfigProvider>

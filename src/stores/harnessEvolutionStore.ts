@@ -61,10 +61,6 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-function getSnapshot(): HarnessEvolutionRuntimeSnapshot {
-  return state;
-}
-
 export function setSessionHarvestBadge(badge: SessionHarvestBadge): void {
   const repoKey = normalizeHarnessRepoKey(badge.repositoryPath);
   const nextRunning = { ...state.runningRepoPaths };
@@ -112,23 +108,30 @@ export function isRepoDistillationRunning(repositoryPath: string): boolean {
 }
 
 export function useSessionHarvestBadge(sessionId: string | null | undefined): SessionHarvestBadge | null {
-  const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (!sessionId) return null;
-  return snap.bySessionId[sessionId] ?? null;
+  const key = sessionId ?? "";
+  return useSyncExternalStore(
+    subscribe,
+    () => (key ? state.bySessionId[key] ?? null : null),
+    () => null,
+  );
 }
 
 export function useRepoPendingReviewCount(repositoryPath: string | null | undefined): number {
-  const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (!repositoryPath) return 0;
-  const key = normalizeHarnessRepoKey(repositoryPath);
-  return key ? snap.pendingReviewByRepo[key] ?? 0 : 0;
+  const key = repositoryPath ? normalizeHarnessRepoKey(repositoryPath) : "";
+  return useSyncExternalStore(
+    subscribe,
+    () => (key ? state.pendingReviewByRepo[key] ?? 0 : 0),
+    () => 0,
+  );
 }
 
 export function useIsRepoDistillationRunning(repositoryPath: string | null | undefined): boolean {
-  const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (!repositoryPath) return false;
-  const key = normalizeHarnessRepoKey(repositoryPath);
-  return Boolean(key && snap.runningRepoPaths[key]);
+  const key = repositoryPath ? normalizeHarnessRepoKey(repositoryPath) : "";
+  return useSyncExternalStore(
+    subscribe,
+    () => Boolean(key && state.runningRepoPaths[key]),
+    () => false,
+  );
 }
 
 export function openHarnessEvolutionDrawer(repositoryPath: string, repositoryName?: string | null): void {
@@ -157,8 +160,10 @@ export function closeHarnessEvolutionDrawer(): void {
   emit();
 }
 
+const getDrawerSnapshot = (): HarnessEvolutionDrawerState => state.drawer;
+
 export function useHarnessEvolutionDrawer(): HarnessEvolutionDrawerState {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot).drawer;
+  return useSyncExternalStore(subscribe, getDrawerSnapshot, getDrawerSnapshot);
 }
 
 let settingsHydrationRequested = false;

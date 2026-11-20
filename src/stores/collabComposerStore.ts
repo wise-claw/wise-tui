@@ -144,10 +144,12 @@ export function useCollabSessionRequirements(sessionId: string): CollabSessionRe
     void onCollabChanged(() => {
       if (timer != null) window.clearTimeout(timer);
       timer = window.setTimeout(() => void refreshCollabSessionRequirements(sessionId), 500);
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlisten = fn;
-    });
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => undefined);
     return () => {
       disposed = true;
       if (timer != null) window.clearTimeout(timer);
@@ -179,4 +181,24 @@ export function useCollabComposerAgents(): CollabRecipientAgent[] {
     () => agents,
     () => EMPTY_AGENTS,
   );
+}
+
+export function pruneCollabComposerSessions(liveSessionIds: ReadonlySet<string>): boolean {
+  let selectionChanged = false;
+  for (const sessionId of [...selections.keys()]) {
+    if (!liveSessionIds.has(sessionId)) {
+      selections.delete(sessionId);
+      selectionChanged = true;
+    }
+  }
+  let reqChanged = false;
+  for (const sessionId of [...sessionRequirements.keys()]) {
+    if (!liveSessionIds.has(sessionId) && !sessionReqInflight.has(sessionId)) {
+      sessionRequirements.delete(sessionId);
+      reqChanged = true;
+    }
+  }
+  if (selectionChanged) emit(selectionListeners);
+  if (reqChanged) emit(sessionReqListeners);
+  return selectionChanged || reqChanged;
 }

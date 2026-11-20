@@ -395,6 +395,15 @@ pub async fn stop_free_claude_code_server() -> Result<FreeClaudeCodeStatus, Stri
     Ok(build_status().await)
 }
 
+pub(crate) async fn shutdown_managed_server() -> usize {
+    if let Some(mut child) = take_managed_child() {
+        let _ = child.start_kill();
+        let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+        return 1;
+    }
+    0
+}
+
 #[tauri::command]
 pub async fn start_free_claude_code_server() -> Result<FreeClaudeCodeStatus, String> {
     let binary = resolve_fcc_server_binary()
@@ -412,7 +421,10 @@ pub async fn start_free_claude_code_server() -> Result<FreeClaudeCodeStatus, Str
     }
 
     let mut cmd = tokio::process::Command::new(&binary);
-    cmd.stdout(Stdio::null()).stderr(Stdio::null()).stdin(Stdio::null());
+    cmd.kill_on_drop(true)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .stdin(Stdio::null());
     if let Ok(home) = std::env::var("HOME") {
         cmd.env("HOME", home);
     }
@@ -433,6 +445,8 @@ pub async fn start_free_claude_code_server() -> Result<FreeClaudeCodeStatus, Str
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
+    // 端口未就绪时回收已拉起的托管进程，避免成为孤儿进程。
+    let _ = shutdown_managed_server().await;
     Err(format!(
         "fcc-server 已启动，但 {port} 端口在 10 秒内未就绪，请查看终端日志或 Admin UI。"
     ))

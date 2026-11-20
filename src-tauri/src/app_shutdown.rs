@@ -9,9 +9,11 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager};
 
+use crate::chrome_devtools_monitor::ChromeDevtoolsMonitorState;
 use crate::claude_commands::{ClaudeProcessState, TerminalManager};
 use crate::codex_rpc_commands::CodexRpcSessionStore;
 use crate::cursor_acp_commands::CursorAcpSessionStore;
+use crate::free_claude_code;
 use crate::opencode_acp_commands::{DeepseekAcpSessionStore, OpencodeAcpSessionStore};
 use crate::stagehand_browse::StagehandBrowseState;
 
@@ -28,6 +30,8 @@ pub(crate) struct ShutdownReport {
     pub opencode: usize,
     pub deepseek: usize,
     pub stagehand: usize,
+    pub chrome_monitors: usize,
+    pub fcc_server: usize,
     pub terminals: usize,
 }
 
@@ -39,27 +43,34 @@ impl ShutdownReport {
             + self.opencode
             + self.deepseek
             + self.stagehand
+            + self.chrome_monitors
+            + self.fcc_server
             + self.terminals
     }
 }
 
 pub(crate) fn shutdown_managed_processes(app: &AppHandle) -> ShutdownReport {
     let terminals = terminate_terminals(app);
-    let app = app.clone();
+    let chrome_monitors = app
+        .try_state::<ChromeDevtoolsMonitorState>()
+        .map(|s| s.shutdown_all())
+        .unwrap_or(0);
+    let app_for_async = app.clone();
     let mut report = tauri::async_runtime::block_on(async move {
-        let claude = app.try_state::<ClaudeProcessState>();
-        let codex = app.try_state::<CodexRpcSessionStore>();
-        let cursor = app.try_state::<CursorAcpSessionStore>();
-        let opencode = app.try_state::<OpencodeAcpSessionStore>();
-        let deepseek = app.try_state::<DeepseekAcpSessionStore>();
-        let stagehand = app.try_state::<StagehandBrowseState>();
-        let (claude, codex, cursor, opencode, deepseek, stagehand) = tokio::join!(
+        let claude = app_for_async.try_state::<ClaudeProcessState>();
+        let codex = app_for_async.try_state::<CodexRpcSessionStore>();
+        let cursor = app_for_async.try_state::<CursorAcpSessionStore>();
+        let opencode = app_for_async.try_state::<OpencodeAcpSessionStore>();
+        let deepseek = app_for_async.try_state::<DeepseekAcpSessionStore>();
+        let stagehand = app_for_async.try_state::<StagehandBrowseState>();
+        let (claude, codex, cursor, opencode, deepseek, stagehand, fcc_server) = tokio::join!(
             bounded(claude.as_ref().map(|s| s.kill_all_children())),
             bounded(codex.as_ref().map(|s| s.shutdown_all())),
             bounded(cursor.as_ref().map(|s| s.shutdown_all())),
             bounded(opencode.as_ref().map(|s| s.0.shutdown_all())),
             bounded(deepseek.as_ref().map(|s| s.0.shutdown_all())),
             bounded(stagehand.as_ref().map(|s| s.shutdown_all())),
+            bounded(Some(free_claude_code::shutdown_managed_server())),
         );
         ShutdownReport {
             claude,
@@ -68,10 +79,16 @@ pub(crate) fn shutdown_managed_processes(app: &AppHandle) -> ShutdownReport {
             opencode,
             deepseek,
             stagehand,
+            chrome_monitors,
+            fcc_server,
             terminals: 0,
         }
     });
     report.terminals = terminals;
+    if let Some(db) = app.try_state::<crate::wise_db::WiseDb>() {
+        let conn = db.conn();
+        let _ = conn.execute_batch("PRAGMA optimize;");
+    }
     if report.total() > 0 {
         eprintln!("[wise] exit: terminated managed processes {report:?}");
     }

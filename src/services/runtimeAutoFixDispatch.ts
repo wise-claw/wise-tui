@@ -98,7 +98,12 @@ export function consumeCompletedPageMonitorReloads(
   const seenMonitor = new Set<string>();
   for (const [workerId, pending] of [...pendingPageMonitorReloads.entries()]) {
     const worker = byId.get(workerId);
-    if (!worker) continue;
+    if (!worker) {
+      if (Date.now() - pending.registeredAt >= 3000) {
+        pendingPageMonitorReloads.delete(workerId);
+      }
+      continue;
+    }
     if (isActiveStatus(worker.status)) {
       pending.seenActive = true;
       continue;
@@ -120,6 +125,26 @@ export function consumeCompletedPageMonitorReloads(
 /** @internal */
 export function resetPendingPageMonitorReloadsForTests(): void {
   pendingPageMonitorReloads.clear();
+}
+
+export function pruneRuntimeAutoFixDispatchSessions(
+  liveSessionIds: ReadonlySet<string>,
+  now = Date.now(),
+): boolean {
+  let changed = false;
+  for (const [workerId, pending] of [...pendingPageMonitorReloads.entries()]) {
+    if (!liveSessionIds.has(workerId) && now - pending.registeredAt >= 3000) {
+      pendingPageMonitorReloads.delete(workerId);
+      changed = true;
+    }
+  }
+  for (const [repoKey, fix] of [...repositoryFixes.entries()]) {
+    if (fix.workerId && !liveSessionIds.has(fix.workerId) && now - fix.registeredAt >= 3000) {
+      repositoryFixes.delete(repoKey);
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 /**

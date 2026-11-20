@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from "bun:test";
-import { getEngineMetrics, recordEngineUsage, finalizeEngineUsage, resetEngineMetricsForTests, recordLiveEngineOutput, getLiveEngineRates, clearLiveEngineRate, utf8ByteLength } from "./executionEngineMetricsStore";
+import { getEngineMetrics, recordEngineUsage, finalizeEngineUsage, resetEngineMetricsForTests, recordLiveEngineOutput, getLiveEngineRates, getLiveEngineRate, subscribeLiveEngineRate, clearLiveEngineRate, utf8ByteLength } from "./executionEngineMetricsStore";
 import type { ClaudeSession } from "../types";
 beforeEach(resetEngineMetricsForTests);
 
@@ -93,4 +93,26 @@ test("实时速率按会话统计流式增量，完成后保留上次速率供�
   expect(getLiveEngineRates()["live-b"]?.tokensPerSecond).toBe(2);
   recordLiveEngineOutput("live-a", delta("ab"), 9000);
   expect(getLiveEngineRates()["live-a"]?.tokensPerSecond).toBe(0.5);
+});
+
+test("subscribeLiveEngineRate 仅通知目标会话订阅者，不打扰其他窗格", () => {
+  const delta = (text: string) => ({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+  let hitsA = 0;
+  let hitsB = 0;
+  const unsubA = subscribeLiveEngineRate("pane-a", () => { hitsA += 1; });
+  const unsubB = subscribeLiveEngineRate("pane-b", () => { hitsB += 1; });
+  try {
+    recordLiveEngineOutput("pane-a", delta("abcdefgh"), 1000);
+    expect(hitsA).toBe(1);
+    expect(hitsB).toBe(0);
+    expect(getLiveEngineRate("pane-a")?.tokensPerSecond).toBe(2);
+    expect(getLiveEngineRate("pane-b")).toBeUndefined();
+
+    recordLiveEngineOutput("pane-b", delta("abcd"), 1500);
+    expect(hitsA).toBe(1);
+    expect(hitsB).toBe(1);
+  } finally {
+    unsubA();
+    unsubB();
+  }
 });

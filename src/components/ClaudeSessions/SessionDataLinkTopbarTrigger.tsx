@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { HoverHint } from "../shared/HoverHint";
 import type { ClaudeSession } from "../../types";
 import {
@@ -6,9 +6,13 @@ import {
   subscribeClaudeUsageUiStore,
   type SessionDataLinkOpenView,
 } from "../../stores/claudeUsageUiStore";
-import { SessionDataLinkDrawer } from "./SessionDataLinkDrawer";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { useClaudeSessionLiveSnapshot } from "../../stores/claudeSessionsLiveStore";
 import "./SessionDataLinkTopbarTrigger.css";
+
+const LazySessionDataLinkDrawer = lazyWithRetry(() =>
+  import("./SessionDataLinkDrawer").then((m) => ({ default: m.SessionDataLinkDrawer })),
+);
 
 /** 全链路分析：三节点拓扑（用户 → Claude Code → 模型/FCC）。 */
 export function IconSessionDataLink() {
@@ -99,13 +103,17 @@ export function SessionDataLinkTopbarTrigger({
           </button>
         </HoverHint>
       )}
-      <SessionDataLinkDrawer
-        open={open}
-        onClose={() => setOpen(false)}
-        session={liveSession}
-        initialViewMode={initialViewMode}
-        onRequestAiAnalysis={onRequestAiAnalysis}
-      />
+      {open ? (
+        <Suspense fallback={null}>
+          <LazySessionDataLinkDrawer
+            open={open}
+            onClose={() => setOpen(false)}
+            session={liveSession}
+            initialViewMode={initialViewMode}
+            onRequestAiAnalysis={onRequestAiAnalysis}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 }

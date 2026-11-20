@@ -495,7 +495,9 @@ fn list_cursor_editor_sessions_in_root(root: &Path) -> Vec<NativeCliDiskSessionI
     let Ok(entries) = fs::read_dir(root) else {
         return Vec::new();
     };
-    let mut out = Vec::new();
+    // 先按 mtime 排序去重，再逐个读盘抽 preview，满 NATIVE_MAX_RESULTS 立即停止，
+    // 避免目录里有数百个历史会话文件时全部打开解析。
+    let mut candidates: Vec<(String, PathBuf, i64)> = Vec::new();
     for entry in entries.filter_map(Result::ok) {
         let path = entry.path();
         let id = if path.is_dir() {
@@ -508,24 +510,36 @@ fn list_cursor_editor_sessions_in_root(root: &Path) -> Vec<NativeCliDiskSessionI
         let Some(id) = id.and_then(|v| v.to_str()) else {
             continue;
         };
-        let Some(path) = cursor_project_transcript_path(root, id) else {
+        let Some(transcript_path) = cursor_project_transcript_path(root, id) else {
             continue;
         };
+        let mtime = file_mtime_ms(&transcript_path);
+        candidates.push((id.to_string(), transcript_path, mtime));
+    }
+    candidates.sort_by(|a, b| b.2.cmp(&a.2));
+    let mut seen_ids = std::collections::HashSet::with_capacity(candidates.len());
+    let mut out = Vec::with_capacity(NATIVE_MAX_RESULTS.min(candidates.len()));
+    for (id, path, updated_at_ms) in candidates {
+        if !seen_ids.insert(id.clone()) {
+            continue;
+        }
         let preview = cursor_editor_preview(&path);
         // Failed startup exports can contain only turn_ended; they have no conversation to show.
-        if preview.is_empty() { continue; }
+        if preview.is_empty() {
+            continue;
+        }
         out.push(NativeCliDiskSessionItem {
             engine: "cursor".to_string(),
-            session_id: id.to_string(),
-            updated_at_ms: file_mtime_ms(&path),
+            session_id: id,
+            updated_at_ms,
             preview,
             model_hint: None,
             title: None,
         });
+        if out.len() >= NATIVE_MAX_RESULTS {
+            break;
+        }
     }
-    out.sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
-    out.dedup_by(|a, b| a.session_id == b.session_id);
-    out.truncate(NATIVE_MAX_RESULTS);
     out
 }
 

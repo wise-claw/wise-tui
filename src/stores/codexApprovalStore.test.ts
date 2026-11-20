@@ -4,6 +4,7 @@ import {
   __setCodexApprovalPendingForTests,
   dismissCodexApprovalPending,
   getCodexApprovalPending,
+  pruneCodexApprovalSessions,
   shouldAutoApproveFullAccessCodexRequest,
   subscribeCodexApproval,
 } from "./codexApprovalStore";
@@ -69,5 +70,14 @@ describe("codexApprovalStore", () => {
     expect(shouldAutoApproveFullAccessCodexRequest(ask, "commandExecution")).toBe(false);
     expect(shouldAutoApproveFullAccessCodexRequest("", "commandExecution")).toBe(false);
     expect(shouldAutoApproveFullAccessCodexRequest("not-json", "commandExecution")).toBe(false);
+  });
+
+  test("pruneCodexApprovalSessions clears closed sessions and keeps live ones", () => {
+    __setCodexApprovalPendingForTests(makePayload({ session_id: "live-s", request_id: 1 }), "live-s");
+    __setCodexApprovalPendingForTests(makePayload({ session_id: "dead-s", request_id: 2 }), "dead-s");
+    expect(pruneCodexApprovalSessions(new Set(["live-s"]))).toBe(true);
+    expect(getCodexApprovalPending("live-s")?.request_id).toBe(1);
+    expect(getCodexApprovalPending("dead-s")).toBeNull();
+    expect(pruneCodexApprovalSessions(new Set(["live-s"]))).toBe(false);
   });
 });

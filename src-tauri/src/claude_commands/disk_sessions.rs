@@ -105,19 +105,26 @@ fn scan_jsonl_preview(path: &Path) -> (String, Option<String>) {
         Ok(f) => f,
         Err(_) => return (String::new(), None),
     };
-    let reader = std::io::BufReader::new(file);
+    let mut reader = std::io::BufReader::new(file);
     let mut model_hint: Option<String> = None;
     let mut preview = String::new();
+    let mut line = String::with_capacity(4096);
 
-    for (i, line) in reader.lines().enumerate() {
-        if i > 600 {
-            break;
-        }
-        let line = match line {
-            Ok(l) => l,
+    for _ in 0..=600 {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
             Err(_) => break,
-        };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+        }
+        let trimmed = line.trim_end_matches(&['\n', '\r'][..]);
+        // 跳过不含 "user"（且不需要再查 "model"）的超大 tool_result / 图片行，避免无意义 JSON DOM 解析。
+        let maybe_user = trimmed.contains("\"user\"");
+        let maybe_model = model_hint.is_none() && trimmed.contains("\"model\"");
+        if !maybe_user && !maybe_model {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) else {
             continue;
         };
         if model_hint.is_none() {

@@ -4,6 +4,7 @@ import {
   getExecutionEnvironmentDispatchesSnapshotForAnchor,
   markExecutionEnvironmentDispatchItemExited,
   mergeExecutionEnvironmentDispatchesForAnchor,
+  pruneExecutionEnvironmentDispatches,
   registerExecutionEnvironmentBatch,
   removeExecutionEnvironmentDispatchItem,
   resetExecutionEnvironmentDispatchStore,
@@ -32,6 +33,45 @@ describe("executionEnvironmentDispatchStore memory bounds", () => {
     expect(anchorSnapshot[39]?.batchId).toBe("batch-1");
     expect(getExecutionEnvironmentDispatchesSnapshot()).toHaveLength(40);
     expect(getExecutionEnvironmentDispatchesSnapshot().some((row) => row.batchId === "batch-0")).toBe(false);
+  });
+
+  test("prunes closed anchors while retaining live anchors and running background scripts", () => {
+    resetExecutionEnvironmentDispatchStore();
+    upsertExecutionEnvironmentDispatchItem({
+      batchId: "batch-closed",
+      anchorSessionId: "closed-anchor",
+      workerSessionId: "closed-worker",
+      label: "任务",
+      previewText: "done",
+      batchIndex: 1,
+      sessionCount: 1,
+    });
+    upsertExecutionEnvironmentDispatchItem({
+      batchId: "batch-live",
+      anchorSessionId: "live-anchor",
+      workerSessionId: "live-worker",
+      label: "任务",
+      previewText: "running",
+      batchIndex: 1,
+      sessionCount: 1,
+    });
+    upsertExecutionEnvironmentDispatchItem({
+      batchId: "batch-bg-live",
+      anchorSessionId: "closed-anchor-with-bg",
+      workerSessionId: "assistant-script:bg:1",
+      label: "脚本",
+      previewText: "running",
+      batchIndex: 1,
+      sessionCount: 1,
+      workspaceId: "/repo/a",
+      terminalId: "assistant-script:bg:1",
+    });
+
+    expect(pruneExecutionEnvironmentDispatches(new Set(["live-anchor"]))).toBe(true);
+    expect(getExecutionEnvironmentDispatchesSnapshotForAnchor("closed-anchor")).toHaveLength(0);
+    expect(getExecutionEnvironmentDispatchesSnapshotForAnchor("live-anchor")).toHaveLength(1);
+    expect(getExecutionEnvironmentDispatchesSnapshotForAnchor("closed-anchor-with-bg")).toHaveLength(1);
+    expect(pruneExecutionEnvironmentDispatches(new Set(["live-anchor"]))).toBe(false);
   });
 });
 

@@ -223,20 +223,28 @@ export function applySessionMemoryCap(
 export interface SessionsMemoryCapOptions {
   /** 活动/多屏伴生/运行中标签：全局预算紧张时仍尽量保留正文 */
   keepSessionIds?: ReadonlySet<string>;
+  /** 延迟构建保留集合：仅当全局消息总数超过 budget 时才调用，避免每次流式提交无条件遍历排序。 */
+  getKeepSessionIds?: () => ReadonlySet<string>;
   globalMessagesBudget?: number;
   perSessionMax?: number;
 }
 
 function enforceGlobalMessagesBudget(
   sessions: ClaudeSession[],
-  keepSessionIds: ReadonlySet<string>,
+  keepSessionIdsSource: ReadonlySet<string> | (() => ReadonlySet<string>),
   budget: number,
 ): { sessions: ClaudeSession[]; changed: boolean } {
-  // 仅在 keepSessionIds 非空时由 applySessionsMemoryCap 调用；reduce 只对 session 数求和（O(n)，n=标签数），
-  // 成本远低于逐 part 的 trimMessagePartsForMemory（已由 applySessionMemoryCap 的 WeakMap 缓存跳过）。
-  // 故这里维持原样，不做增量维护，避免引入跨帧 total 状态与裁剪时序风险。
-  let total = sessions.reduce((sum, session) => sum + session.messages.length, 0);
+  let total = 0;
+  for (let i = 0; i < sessions.length; i += 1) {
+    total += sessions[i]!.messages.length;
+  }
   if (total <= budget) {
+    return { sessions, changed: false };
+  }
+
+  const keepSessionIds =
+    typeof keepSessionIdsSource === "function" ? keepSessionIdsSource() : keepSessionIdsSource;
+  if (keepSessionIds.size === 0) {
     return { sessions, changed: false };
   }
 
@@ -331,21 +339,32 @@ export function applySessionsMemoryCap(
   const budget = options?.globalMessagesBudget ?? IN_MEMORY_GLOBAL_MESSAGES_BUDGET;
 
   let changed = false;
-  let next = sessions.map((session) => {
+  let next: ClaudeSession[] | null = null;
+  for (let i = 0; i < sessions.length; i += 1) {
+    const session = sessions[i]!;
     const capped = applySessionMemoryCap(session, perSessionMax);
-    if (capped !== session) changed = true;
-    return capped;
-  });
+    if (capped !== session) {
+      if (!next) {
+        next = sessions.slice();
+      }
+      next[i] = capped;
+      changed = true;
+    }
+  }
+  let working = next ?? (sessions as ClaudeSession[]);
 
-  if (options?.keepSessionIds && options.keepSessionIds.size > 0) {
-    const enforced = enforceGlobalMessagesBudget(next, options.keepSessionIds, budget);
+  const keepSource =
+    options?.getKeepSessionIds ??
+    (options?.keepSessionIds && options.keepSessionIds.size > 0 ? options.keepSessionIds : undefined);
+  if (keepSource) {
+    const enforced = enforceGlobalMessagesBudget(working, keepSource, budget);
     if (enforced.changed) {
       changed = true;
-      next = enforced.sessions;
+      working = enforced.sessions;
     }
   }
 
-  return changed ? next : (sessions as ClaudeSession[]);
+  return changed ? working : (sessions as ClaudeSession[]);
 }
 
 /** 将 jsonl 行解析为 UI 消息，并按内存上限截断；调用方传入 tail 请求行数用于判断是否 partial。 */

@@ -546,23 +546,41 @@ pub fn wise_fs_debug_log(msg: String) {
     fs_debug_log(&format!("FE: {msg}"));
 }
 
+#[cfg(target_os = "macos")]
+fn fullscreen_by_label() -> &'static std::sync::Mutex<std::collections::HashMap<String, bool>> {
+    static FULLSCREEN_BY_LABEL: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, bool>>,
+    > = std::sync::OnceLock::new();
+    FULLSCREEN_BY_LABEL.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// 窗口销毁时清理全屏状态缓存，避免多开/关闭辅助窗口长期累积。
+pub fn forget_window_fullscreen_state(window_label: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let mut guard = fullscreen_by_label()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.remove(window_label);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window_label;
+}
+
 /// 系统绿点 / ⌃⌘F 触发的全屏不经过上面的命令：借 Resized 事件对比全屏状态翻转，
 /// 同样补一次 first responder 恢复。普通拖拽缩放状态不变，直接跳过。
 pub fn sync_fullscreen_focus_on_resized(window: &tauri::Window) {
     #[cfg(target_os = "macos")]
     {
-        use std::collections::HashMap;
-        use std::sync::{Mutex, OnceLock};
-        static FULLSCREEN_BY_LABEL: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
-
         let Some(win) = window.app_handle().get_webview_window(window.label()) else {
             return;
         };
         let Ok(fullscreen) = win.is_fullscreen() else {
             return;
         };
-        let map = FULLSCREEN_BY_LABEL.get_or_init(|| Mutex::new(HashMap::new()));
-        let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = fullscreen_by_label()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let previous = guard.insert(window.label().to_string(), fullscreen);
         drop(guard);
         if previous == Some(fullscreen) {

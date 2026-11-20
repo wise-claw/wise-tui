@@ -1,9 +1,13 @@
 import { Popover } from "antd";
 import { HoverHint } from "../shared/HoverHint";
-import { useCallback, useState } from "react";
+import { Suspense, useCallback, useState } from "react";
 import { useOpencodeGoProxySetting } from "../DefaultConfigPanel/useOpencodeGoProxySetting";
-import { OpencodeGoProxyPanel } from "./OpencodeGoProxyPanel";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import "./OpencodeGoProxyTopbarTrigger.css";
+
+const LazyOpencodeGoProxyPanel = lazyWithRetry(() =>
+  import("./OpencodeGoProxyPanel").then((m) => ({ default: m.OpencodeGoProxyPanel })),
+);
 
 function IconOpencodeProxy() {
   return (
@@ -73,7 +77,13 @@ export function OpencodeGoProxyTopbarTrigger({
         container: { padding: 0 },
         content: { padding: 0 },
       }}
-      content={<OpencodeGoProxyPanel proxy={proxy} onClose={() => handleOpenChange(false)} />}
+      content={
+        open ? (
+          <Suspense fallback={null}>
+            <LazyOpencodeGoProxyPanel proxy={proxy} onClose={() => handleOpenChange(false)} />
+          </Suspense>
+        ) : null
+      }
     >
       {triggerHidden ? (
         <span className="app-topbar-overflow-anchor" tabIndex={-1} aria-hidden />

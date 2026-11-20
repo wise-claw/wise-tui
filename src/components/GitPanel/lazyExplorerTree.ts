@@ -7,12 +7,14 @@ function entryBaseName(path: string): string {
   return slash >= 0 ? path.slice(slash + 1) : path;
 }
 
+const EXPLORER_NAME_COLLATOR = new Intl.Collator(undefined);
+
 function sortExplorerNodesShallow(nodes: RepositoryFileTreeNode[]): void {
   nodes.sort((left, right) => {
     if (left.isDir !== right.isDir) {
       return left.isDir ? -1 : 1;
     }
-    return left.name.localeCompare(right.name);
+    return EXPLORER_NAME_COLLATOR.compare(left.name, right.name);
   });
 }
 

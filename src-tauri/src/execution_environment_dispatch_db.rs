@@ -167,22 +167,82 @@ fn upsert_item(conn: &Connection, input: &UpsertExecutionEnvironmentItemInput) -
     Ok(())
 }
 
+fn load_items_for_batches(
+    conn: &Connection,
+    batch_ids: &[String],
+) -> Result<std::collections::HashMap<String, Vec<ExecutionEnvironmentDispatchItemDto>>, String> {
+    let mut by_batch: std::collections::HashMap<String, Vec<ExecutionEnvironmentDispatchItemDto>> =
+        std::collections::HashMap::with_capacity(batch_ids.len());
+    if batch_ids.is_empty() {
+        return Ok(by_batch);
+    }
+    for chunk in batch_ids.chunks(200) {
+        let placeholders = (1..=chunk.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT item_key, batch_id, anchor_session_id, worker_session_id,
+                    label, preview_text, batch_index, session_count, updated_at_ms
+             FROM execution_environment_dispatch_item
+             WHERE batch_id IN ({placeholders})
+             ORDER BY batch_id ASC, batch_index ASC, updated_at_ms ASC"
+        );
+        let mut stmt = conn
+            .prepare(&sql)
+            .map_err(|e| format!("list execution_environment_dispatch_item bulk prepare: {e}"))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter().map(String::as_str)), |row| {
+                let batch_id: String = row.get(1)?;
+                Ok((
+                    batch_id.clone(),
+                    ExecutionEnvironmentDispatchItemDto {
+                        key: row.get(0)?,
+                        batch_id,
+                        anchor_session_id: row.get(2)?,
+                        worker_session_id: row.get(3)?,
+                        label: row.get(4)?,
+                        preview_text: row.get(5)?,
+                        batch_index: row.get(6)?,
+                        session_count: row.get(7)?,
+                        updated_at: row.get(8)?,
+                    },
+                ))
+            })
+            .map_err(|e| format!("list execution_environment_dispatch_item bulk query: {e}"))?;
+        for row in rows {
+            let (bid, item) =
+                row.map_err(|e| format!("list execution_environment_dispatch_item bulk row: {e}"))?;
+            by_batch.entry(bid).or_default().push(item);
+        }
+    }
+    Ok(by_batch)
+}
+
 fn map_batch_rows(
     conn: &Connection,
     batch_rows: impl Iterator<Item = Result<(String, String, String, String, i64, String, i64), rusqlite::Error>>,
 ) -> Result<Vec<ExecutionEnvironmentDispatchRecordDto>, String> {
-    let mut out: Vec<ExecutionEnvironmentDispatchRecordDto> = Vec::new();
+    let mut rows = Vec::new();
+    let mut batch_ids = Vec::new();
     for row in batch_rows {
-        let (
-            batch_id,
-            anchor_session_id,
-            repository_path,
-            execution_engine,
-            session_count,
-            preview_text,
-            created_at_ms,
-        ) = row.map_err(|e| format!("list execution_environment_dispatch_batch row: {e}"))?;
-        let items = load_items_for_batch(conn, &batch_id)?;
+        let tuple = row.map_err(|e| format!("list execution_environment_dispatch_batch row: {e}"))?;
+        batch_ids.push(tuple.0.clone());
+        rows.push(tuple);
+    }
+    let mut items_by_batch = load_items_for_batches(conn, &batch_ids)?;
+    let mut out: Vec<ExecutionEnvironmentDispatchRecordDto> = Vec::with_capacity(rows.len());
+    for (
+        batch_id,
+        anchor_session_id,
+        repository_path,
+        execution_engine,
+        session_count,
+        preview_text,
+        created_at_ms,
+    ) in rows
+    {
+        let items = items_by_batch.remove(&batch_id).unwrap_or_default();
         out.push(ExecutionEnvironmentDispatchRecordDto {
             batch_id,
             anchor_session_id,
@@ -273,40 +333,6 @@ fn list_for_repository(
         .map_err(|e| format!("list execution_environment_dispatch_batch by repo query: {e}"))?;
 
     map_batch_rows(conn, batch_rows)
-}
-
-fn load_items_for_batch(
-    conn: &Connection,
-    batch_id: &str,
-) -> Result<Vec<ExecutionEnvironmentDispatchItemDto>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT item_key, batch_id, anchor_session_id, worker_session_id,
-                    label, preview_text, batch_index, session_count, updated_at_ms
-             FROM execution_environment_dispatch_item
-             WHERE batch_id = ?1
-             ORDER BY batch_index ASC, updated_at_ms ASC",
-        )
-        .map_err(|e| format!("list execution_environment_dispatch_item prepare: {e}"))?;
-
-    let rows = stmt
-        .query_map(params![batch_id], |row| {
-            Ok(ExecutionEnvironmentDispatchItemDto {
-                key: row.get(0)?,
-                batch_id: row.get(1)?,
-                anchor_session_id: row.get(2)?,
-                worker_session_id: row.get(3)?,
-                label: row.get(4)?,
-                preview_text: row.get(5)?,
-                batch_index: row.get(6)?,
-                session_count: row.get(7)?,
-                updated_at: row.get(8)?,
-            })
-        })
-        .map_err(|e| format!("list execution_environment_dispatch_item query: {e}"))?;
-
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("list execution_environment_dispatch_item row: {e}"))
 }
 
 #[cfg(test)]

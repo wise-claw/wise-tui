@@ -346,6 +346,12 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
       const stickyRows = Array.from(
         sc.querySelectorAll<HTMLElement>(".app-claude-messages-virtual-row--user-sticky"),
       );
+      if (stickyRows.length === 0) {
+        stickyShiftRef.current = syncStickyUserMessageRows(sc, stickyRows, stickyShiftRef.current);
+        syncStickyNowRef.current = () => {};
+        scheduleStickySyncRef.current = () => {};
+        return;
+      }
 
       const syncActiveUserMessage = () => {
         frame = 0;
@@ -355,14 +361,19 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
         if (frame === 0) frame = window.requestAnimationFrame(syncActiveUserMessage);
       };
       syncStickyNowRef.current = syncActiveUserMessage;
-      scheduleStickySyncRef.current = scheduleSync;
+      // 只有单条吸顶用户消息时不存在相邻吸顶交叠，流式增高无需每帧读布局。
+      scheduleStickySyncRef.current = stickyRows.length > 1 ? scheduleSync : () => {};
 
-      sc.addEventListener("scroll", scheduleSync, { passive: true });
+      if (stickyRows.length > 1) {
+        sc.addEventListener("scroll", scheduleSync, { passive: true });
+      }
       syncActiveUserMessage();
       return () => {
         syncStickyNowRef.current = () => {};
         scheduleStickySyncRef.current = () => {};
-        sc.removeEventListener("scroll", scheduleSync);
+        if (stickyRows.length > 1) {
+          sc.removeEventListener("scroll", scheduleSync);
+        }
         if (frame !== 0) window.cancelAnimationFrame(frame);
       };
     }, [pinUserMessages, stickyRowsSignature, scrollContainerRef, visibleStartIndex, scrollGeneration]);

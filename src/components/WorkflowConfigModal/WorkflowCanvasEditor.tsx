@@ -398,7 +398,11 @@ export function WorkflowCanvasEditor({ value, onChange, employees, selectableEmp
 
     loadSnapshot(value);
 
+    let disposed = false;
+    let resizeRaf1 = 0;
+    let resizeRaf2 = 0;
     const resizeGraph = () => {
+      if (disposed) return;
       const el = graphContainerRef.current;
       if (!el) return;
       const width = el.clientWidth;
@@ -409,9 +413,14 @@ export function WorkflowCanvasEditor({ value, onChange, employees, selectableEmp
     };
     const scheduleResizeGraph = () => {
       resizeGraph();
-      window.requestAnimationFrame(() => {
+      resizeRaf1 = window.requestAnimationFrame(() => {
+        resizeRaf1 = 0;
         resizeGraph();
-        window.requestAnimationFrame(resizeGraph);
+        if (disposed) return;
+        resizeRaf2 = window.requestAnimationFrame(() => {
+          resizeRaf2 = 0;
+          resizeGraph();
+        });
       });
     };
     scheduleResizeGraph();
@@ -564,6 +573,9 @@ export function WorkflowCanvasEditor({ value, onChange, employees, selectableEmp
     });
 
     return () => {
+      disposed = true;
+      if (resizeRaf1) window.cancelAnimationFrame(resizeRaf1);
+      if (resizeRaf2) window.cancelAnimationFrame(resizeRaf2);
       window.clearTimeout(resizeAfterLayoutId);
       resizeObserver?.disconnect();
       graph.dispose();

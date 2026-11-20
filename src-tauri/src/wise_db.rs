@@ -75,6 +75,7 @@ const MIGRATION_056: &str = include_str!("../migrations/056_agent_groups_runtime
 const MIGRATION_059: &str = include_str!("../migrations/059_workspace_todos_quadrant.sql");
 const MIGRATION_060: &str = include_str!("../migrations/060_harness_evolution.sql");
 const MIGRATION_061: &str = include_str!("../migrations/061_bot_workbench.sql");
+const MIGRATION_062: &str = include_str!("../migrations/062_performance_indexes.sql");
 const PLATFORM_SPLIT_PROMPT_SEED_JSON: &str =
     include_str!("../migrations/005_platform_split_prompt_seed.json");
 
@@ -320,6 +321,7 @@ const MIGRATIONS: &[Migration] = &[
     Migration { name: "059_workspace_todos_quadrant", action: MigrationAction::Sql(MIGRATION_059) },
     Migration { name: "060_harness_evolution", action: MigrationAction::Sql(MIGRATION_060) },
     Migration { name: "061_bot_workbench", action: MigrationAction::Sql(MIGRATION_061) },
+    Migration { name: "062_performance_indexes", action: MigrationAction::Sql(MIGRATION_062) },
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -445,26 +447,24 @@ impl WiseDb {
              PRAGMA temp_store = MEMORY;",
         )
         .map_err(|e| e.to_string())?;
+        conn.set_prepared_statement_cache_capacity(128);
         run_migrations(&conn)?;
         Ok(Self(Mutex::new(conn)))
     }
 
     pub fn unread_total(&self) -> Result<i64, String> {
         let g = self.conn();
-        let n: i64 = g
-            .query_row(
-                "SELECT COUNT(*) FROM messages WHERE read_at IS NULL",
-                [],
-                |row| row.get(0),
-            )
+        let mut stmt = g
+            .prepare_cached("SELECT COUNT(*) FROM messages WHERE read_at IS NULL")
             .map_err(|e| e.to_string())?;
+        let n: i64 = stmt.query_row([], |row| row.get(0)).map_err(|e| e.to_string())?;
         Ok(n)
     }
 
     pub fn mascot_position_opt(&self) -> Result<Option<(i32, i32)>, String> {
         let g = self.conn();
         let mut stmt = g
-            .prepare("SELECT window_x, window_y FROM mascot_prefs WHERE id = 1")
+            .prepare_cached("SELECT window_x, window_y FROM mascot_prefs WHERE id = 1")
             .map_err(|e| e.to_string())?;
         let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
         if let Some(row) = rows.next().map_err(|e| e.to_string())? {
@@ -631,11 +631,11 @@ impl WiseDb {
         let lim = limit.clamp(1, 200);
         let g = self.conn();
         let mut stmt = g
-            .prepare(
+            .prepare_cached(
                 "SELECT id, conversation_id, body, created_at, read_at
                  FROM messages
                  WHERE direction = 'inbound'
-                 ORDER BY datetime(created_at) DESC
+                 ORDER BY created_at DESC
                  LIMIT ?1",
             )
             .map_err(|e| e.to_string())?;
@@ -660,14 +660,14 @@ impl WiseDb {
     pub fn list_projects(&self) -> Result<Vec<WiseProjectRow>, String> {
         let g = self.conn();
         let mut stmt = g
-            .prepare(
+            .prepare_cached(
                 "SELECT id, name, created_at, updated_at, icon_display_name, icon_color,
                         root_path, sdd_mode, main_agent, open_app_id
                  FROM projects
                  ORDER BY updated_at DESC",
             )
             .map_err(|e| e.to_string())?;
-        let rows = stmt
+        let rows: Vec<_> = stmt
             .query_map([], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -682,37 +682,48 @@ impl WiseDb {
                     row.get::<_, Option<String>>(9)?,
                 ))
             })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
+        drop(stmt);
 
-        let mut out = Vec::new();
-        for r in rows {
-            let (
-                id,
-                name,
-                created_at,
-                updated_at,
-                icon_display_name,
-                icon_color,
-                root_path,
-                sdd_mode,
-                main_agent,
-                open_app_id,
-            ) = r.map_err(|e| e.to_string())?;
+        // 单次批量读取全部项目-仓库关联并按 project_id 分组，消除 list_projects 的 N+1 查询。
+        let mut repos_by_project: std::collections::HashMap<String, Vec<i64>> =
+            std::collections::HashMap::with_capacity(rows.len());
+        if !rows.is_empty() {
             let mut links_stmt = g
-                .prepare(
-                    "SELECT repository_id
+                .prepare_cached(
+                    "SELECT project_id, repository_id
                      FROM project_repositories
-                     WHERE project_id = ?1
-                     ORDER BY display_order ASC, created_at ASC, repository_id ASC",
+                     ORDER BY project_id ASC, display_order ASC, created_at ASC, repository_id ASC",
                 )
                 .map_err(|e| e.to_string())?;
             let links = links_stmt
-                .query_map(params![&id], |row| row.get::<_, i64>(0))
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                })
                 .map_err(|e| e.to_string())?;
-            let mut repository_ids = Vec::new();
             for link in links {
-                repository_ids.push(link.map_err(|e| e.to_string())?);
+                let (pid, rid) = link.map_err(|e| e.to_string())?;
+                repos_by_project.entry(pid).or_default().push(rid);
             }
+        }
+
+        let mut out = Vec::with_capacity(rows.len());
+        for (
+            id,
+            name,
+            created_at,
+            updated_at,
+            icon_display_name,
+            icon_color,
+            root_path,
+            sdd_mode,
+            main_agent,
+            open_app_id,
+        ) in rows
+        {
+            let repository_ids = repos_by_project.remove(&id).unwrap_or_default();
             out.push(WiseProjectRow {
                 id,
                 name,
@@ -1379,24 +1390,26 @@ impl WiseDb {
     /// 全局 `repositories.json` 条目由 `remove_repository_global_impl` 负责。
     pub fn purge_repository_database_refs(&self, repository_id: i64) -> Result<(), String> {
         let g = self.conn();
-        purge_repository_database_refs_conn(&g, repository_id)
+        in_write_tx(&g, |conn| purge_repository_database_refs_conn(conn, repository_id))
     }
 
     pub fn delete_project(&self, id: &str) -> Result<(), String> {
         let g = self.conn();
-        delete_project_scoped_rows_conn(&g, id)?;
-        g.execute(
-            "DELETE FROM project_repositories WHERE project_id = ?1",
-            params![id],
-        )
-        .map_err(|e| e.to_string())?;
-        let n = g
-            .execute("DELETE FROM projects WHERE id = ?1", params![id])
+        in_write_tx(&g, |conn| {
+            delete_project_scoped_rows_conn(conn, id)?;
+            conn.execute(
+                "DELETE FROM project_repositories WHERE project_id = ?1",
+                params![id],
+            )
             .map_err(|e| e.to_string())?;
-        if n == 0 {
-            return Err("项目未找到".to_string());
-        }
-        Ok(())
+            let n = conn
+                .execute("DELETE FROM projects WHERE id = ?1", params![id])
+                .map_err(|e| e.to_string())?;
+            if n == 0 {
+                return Err("项目未找到".to_string());
+            }
+            Ok(())
+        })
     }
 
     pub fn add_repository_to_project(
@@ -1406,19 +1419,21 @@ impl WiseDb {
         now_ms: i64,
     ) -> Result<(), String> {
         let g = self.conn();
-        g.execute(
-            "INSERT OR IGNORE INTO project_repositories (project_id, repository_id, created_at, display_order)
-             SELECT ?1, ?2, ?3,
-                    COALESCE((SELECT MAX(pr.display_order) FROM project_repositories pr WHERE pr.project_id = ?1), -1) + 1",
-            params![project_id, repository_id, now_ms],
-        )
-        .map_err(|e| e.to_string())?;
-        g.execute(
-            "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
-            params![now_ms, project_id],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(())
+        in_write_tx(&g, |conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO project_repositories (project_id, repository_id, created_at, display_order)
+                 SELECT ?1, ?2, ?3,
+                        COALESCE((SELECT MAX(pr.display_order) FROM project_repositories pr WHERE pr.project_id = ?1), -1) + 1",
+                params![project_id, repository_id, now_ms],
+            )
+            .map_err(|e| e.to_string())?;
+            conn.execute(
+                "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
+                params![now_ms, project_id],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
     }
 
     pub fn reorder_project_repositories(
@@ -1484,17 +1499,19 @@ impl WiseDb {
         now_ms: i64,
     ) -> Result<(), String> {
         let g = self.conn();
-        g.execute(
-            "DELETE FROM project_repositories WHERE project_id = ?1 AND repository_id = ?2",
-            params![project_id, repository_id],
-        )
-        .map_err(|e| e.to_string())?;
-        g.execute(
-            "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
-            params![now_ms, project_id],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(())
+        in_write_tx(&g, |conn| {
+            conn.execute(
+                "DELETE FROM project_repositories WHERE project_id = ?1 AND repository_id = ?2",
+                params![project_id, repository_id],
+            )
+            .map_err(|e| e.to_string())?;
+            conn.execute(
+                "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
+                params![now_ms, project_id],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
     }
 
     pub fn remove_repository_from_all_projects(&self, repository_id: i64) -> Result<(), String> {
@@ -1523,7 +1540,7 @@ impl WiseDb {
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, String> {
         let g = self.conn();
         let mut stmt = g
-            .prepare("SELECT value FROM app_settings WHERE key = ?1")
+            .prepare_cached("SELECT value FROM app_settings WHERE key = ?1")
             .map_err(|e| e.to_string())?;
         let mut rows = stmt.query(params![key]).map_err(|e| e.to_string())?;
         if let Some(row) = rows.next().map_err(|e| e.to_string())? {
@@ -1534,21 +1551,64 @@ impl WiseDb {
         }
     }
 
+    pub fn get_settings_batch(
+        &self,
+        keys: &[String],
+    ) -> Result<std::collections::HashMap<String, Option<String>>, String> {
+        let mut out = std::collections::HashMap::with_capacity(keys.len());
+        let mut unique: Vec<&str> = Vec::with_capacity(keys.len());
+        for key in keys {
+            let normalized = key.trim();
+            if normalized.is_empty() || out.contains_key(normalized) {
+                continue;
+            }
+            out.insert(normalized.to_string(), None);
+            unique.push(normalized);
+        }
+        if unique.is_empty() {
+            return Ok(out);
+        }
+        let g = self.conn();
+        // 单次加锁 + IN (...) 批量查询，避免 N 次锁竞争与 N 次独立查询。
+        for chunk in unique.chunks(200) {
+            let placeholders = (1..=chunk.len())
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!("SELECT key, value FROM app_settings WHERE key IN ({placeholders})");
+            let mut stmt = g.prepare(&sql).map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(chunk.iter().copied()), |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                let (k, v) = row.map_err(|e| e.to_string())?;
+                out.insert(k, Some(v));
+            }
+        }
+        Ok(out)
+    }
+
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), String> {
         let g = self.conn();
-        g.execute(
-            "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![key, value],
-        )
-        .map_err(|e| e.to_string())?;
+        let mut stmt = g
+            .prepare_cached(
+                "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            )
+            .map_err(|e| e.to_string())?;
+        stmt.execute(params![key, value])
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
     pub fn delete_setting(&self, key: &str) -> Result<(), String> {
         let g = self.conn();
-        g.execute("DELETE FROM app_settings WHERE key = ?1", params![key])
+        let mut stmt = g
+            .prepare_cached("DELETE FROM app_settings WHERE key = ?1")
             .map_err(|e| e.to_string())?;
+        stmt.execute(params![key]).map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -1602,33 +1662,56 @@ impl WiseDb {
     ) -> Result<Vec<(String, String, String, i64, Option<String>, Option<String>)>, String> {
         let g = self.conn();
         let cap = limit.clamp(1, 2000);
-        // status 过滤在 LIMIT 之前执行，避免匹配 run 落在最新 N 条之外被静默裁掉。
-        // 老数据可能缺 status 字段（json_extract 为 NULL），以 COALESCE 回退 'running'，
-        // 与 list_workflow_runs 投影层的默认值一致，避免老数据在 status 过滤下被排除。
-        let sql = "SELECT workflow_run_id, session_id, repository_path, updated_at,
-                          json_extract(payload, '$.currentStage') AS current_stage,
-                          json_extract(payload, '$.status') AS status
-                   FROM workflow_runs
-                   WHERE (?2 IS NULL OR repository_path = ?2)
-                     AND (?3 IS NULL OR COALESCE(json_extract(payload, '$.status'), 'running') = ?3)
-                   ORDER BY updated_at DESC
-                   LIMIT ?1";
-        let mut stmt = g.prepare(sql).map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(params![cap, repository_path, status], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                ))
-            })
-            .map_err(|e| e.to_string())?;
+        // 按是否指定 repository_path 拆开 SQL，避免 `(?2 IS NULL OR repository_path = ?2)`
+        // 阻止 SQLite 走 idx_workflow_runs_repo_updated / idx_workflow_runs_updated 索引。
         let mut out = Vec::new();
-        for item in rows {
-            out.push(item.map_err(|e| e.to_string())?);
+        let map_row = |row: &rusqlite::Row<'_>| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+            ))
+        };
+        if let Some(repo) = repository_path {
+            let mut stmt = g
+                .prepare_cached(
+                    "SELECT workflow_run_id, session_id, repository_path, updated_at,
+                            json_extract(payload, '$.currentStage') AS current_stage,
+                            json_extract(payload, '$.status') AS status
+                     FROM workflow_runs
+                     WHERE repository_path = ?2
+                       AND (?3 IS NULL OR COALESCE(json_extract(payload, '$.status'), 'running') = ?3)
+                     ORDER BY updated_at DESC
+                     LIMIT ?1",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![cap, repo, status], map_row)
+                .map_err(|e| e.to_string())?;
+            for item in rows {
+                out.push(item.map_err(|e| e.to_string())?);
+            }
+        } else {
+            let mut stmt = g
+                .prepare_cached(
+                    "SELECT workflow_run_id, session_id, repository_path, updated_at,
+                            json_extract(payload, '$.currentStage') AS current_stage,
+                            json_extract(payload, '$.status') AS status
+                     FROM workflow_runs
+                     WHERE (?2 IS NULL OR COALESCE(json_extract(payload, '$.status'), 'running') = ?2)
+                     ORDER BY updated_at DESC
+                     LIMIT ?1",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![cap, status], map_row)
+                .map_err(|e| e.to_string())?;
+            for item in rows {
+                out.push(item.map_err(|e| e.to_string())?);
+            }
         }
         Ok(out)
     }
@@ -1811,10 +1894,25 @@ fn run_migrations(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
 
+    let mut applied: std::collections::HashSet<String> = {
+        let mut stmt = conn
+            .prepare("SELECT name FROM _migrations")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        let mut set = std::collections::HashSet::new();
+        for row in rows {
+            set.insert(row.map_err(|e| e.to_string())?);
+        }
+        set
+    };
+
     for migration in MIGRATIONS {
-        if !migration_applied(conn, migration.name)? {
+        if !applied.contains(migration.name) {
             apply_and_record_migration(conn, migration)
                 .map_err(|e| format!("migration {} failed: {e}", migration.name))?;
+            applied.insert(migration.name.to_string());
         }
     }
 
@@ -1866,17 +1964,6 @@ pub(crate) fn in_write_tx<T>(
         return Err(result.err().unwrap_or_else(|| e.to_string()));
     }
     result
-}
-
-fn migration_applied(conn: &Connection, name: &str) -> Result<bool, String> {
-    let count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM _migrations WHERE name = ?1",
-            params![name],
-            |row| row.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(count > 0)
 }
 
 fn apply_migration(conn: &Connection, migration: &Migration) -> Result<(), String> {
@@ -2032,6 +2119,7 @@ mod tests {
                 "059_workspace_todos_quadrant",
                 "060_harness_evolution",
                 "061_bot_workbench",
+                "062_performance_indexes",
             ]
         );
     }

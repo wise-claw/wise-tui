@@ -112,8 +112,9 @@ export function areLeftSidebarContentPropsEqual(
   if (prev.showLeftSidebarWorkspaceList !== next.showLeftSidebarWorkspaceList) return false;
   if (prev.showLeftSidebarRequirementsPanel !== next.showLeftSidebarRequirementsPanel) return false;
   if (
+    prev.leftSidebarSectionOrder !== next.leftSidebarSectionOrder &&
     JSON.stringify(prev.leftSidebarSectionOrder ?? null) !==
-    JSON.stringify(next.leftSidebarSectionOrder ?? null)
+      JSON.stringify(next.leftSidebarSectionOrder ?? null)
   ) {
     return false;
   }

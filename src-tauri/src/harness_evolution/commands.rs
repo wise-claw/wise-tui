@@ -365,5 +365,12 @@ pub(crate) async fn harness_get_repo_health(
     app: AppHandle,
     repository_path: String,
 ) -> Result<RepoHarnessHealthSummary, String> {
-    run_db(&app, move |conn| attribution::get_repo_harness_health(conn, &repository_path)).await
+    let summary = run_db(&app, move |conn| {
+        attribution::get_repo_harness_health_db_only(conn, &repository_path)
+    })
+    .await?;
+    crate::blocking_ipc::run_blocking("harness_get_repo_health_fs", move || {
+        Ok(attribution::populate_repo_harness_health_fs(summary))
+    })
+    .await
 }

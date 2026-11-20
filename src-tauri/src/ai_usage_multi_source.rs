@@ -102,16 +102,24 @@ fn normalize_path_key(raw: &str) -> String {
 }
 
 /// `project_path` 为空时全部计入；否则要求 `candidate` 等于或位于该仓库路径之下。
+fn path_matches_project_normalized(candidate: &str, normalized_project: Option<&str>) -> bool {
+    let Some(p) = normalized_project.filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    let c = normalize_path_key(candidate);
+    if c.is_empty() {
+        return false;
+    }
+    c == p || (c.len() > p.len() && c.starts_with(p) && c.as_bytes()[p.len()] == b'/')
+}
+
+/// `project_path` 为空时全部计入；否则要求 `candidate` 等于或位于该仓库路径之下。
 fn path_matches_project(candidate: &str, project_path: Option<&str>) -> bool {
     let Some(proj) = project_path.map(str::trim).filter(|s| !s.is_empty()) else {
         return true;
     };
-    let c = normalize_path_key(candidate);
     let p = normalize_path_key(proj);
-    if c.is_empty() || p.is_empty() {
-        return false;
-    }
-    c == p || c.starts_with(&(p.clone() + "/"))
+    path_matches_project_normalized(candidate, Some(&p))
 }
 
 fn json_u64(v: &Value, key: &str) -> Option<u64> {
@@ -129,13 +137,12 @@ fn json_u64(v: &Value, key: &str) -> Option<u64> {
     None
 }
 
-fn split_lines(text: &str) -> Vec<String> {
+fn split_lines(text: &str) -> Vec<&str> {
     if text.is_empty() {
         return Vec::new();
     }
-    text.replace("\r\n", "\n")
-        .split('\n')
-        .map(String::from)
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
         .collect()
 }
 
@@ -150,42 +157,50 @@ fn count_edit_lines_split(old_str: &str, new_str: &str) -> (u64, u64) {
     if n == 0 && m == 0 {
         return (0, 0);
     }
+    let mut prefix = 0usize;
+    let min_len = n.min(m);
+    while prefix < min_len && a[prefix] == b[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0usize;
+    while suffix < (min_len - prefix) && a[n - 1 - suffix] == b[m - 1 - suffix] {
+        suffix += 1;
+    }
+    let a_mid = &a[prefix..n - suffix];
+    let b_mid = &b[prefix..m - suffix];
+    if a_mid.is_empty() || b_mid.is_empty() {
+        return (b_mid.len() as u64, a_mid.len() as u64);
+    }
     // 大片段降级为粗估，避免 O(nm) 拖垮扫描。
-    if n > 400 || m > 400 {
-        let added = m.saturating_sub(n) as u64;
-        let removed = n.saturating_sub(m) as u64;
-        let changed = n.min(m) as u64;
+    if a_mid.len() > 400 || b_mid.len() > 400 {
+        let an = a_mid.len();
+        let bm = b_mid.len();
+        let added = bm.saturating_sub(an) as u64;
+        let removed = an.saturating_sub(bm) as u64;
+        let changed = an.min(bm) as u64;
         return (added + changed, removed + changed);
     }
-    let mut dp = vec![vec![0u32; m + 1]; n + 1];
-    for i in (0..n).rev() {
-        for j in (0..m).rev() {
-            dp[i][j] = if a[i] == b[j] {
-                dp[i + 1][j + 1] + 1
+    let (short, long) = if a_mid.len() <= b_mid.len() {
+        (a_mid, b_mid)
+    } else {
+        (b_mid, a_mid)
+    };
+    let s_len = short.len();
+    let mut prev = vec![0u32; s_len + 1];
+    let mut curr = vec![0u32; s_len + 1];
+    for &l_line in long {
+        curr[0] = 0;
+        for (j, &s_line) in short.iter().enumerate() {
+            curr[j + 1] = if l_line == s_line {
+                prev[j] + 1
             } else {
-                dp[i + 1][j].max(dp[i][j + 1])
+                prev[j + 1].max(curr[j])
             };
         }
+        std::mem::swap(&mut prev, &mut curr);
     }
-    let mut added = 0u64;
-    let mut removed = 0u64;
-    let mut i = 0usize;
-    let mut j = 0usize;
-    while i < n && j < m {
-        if a[i] == b[j] {
-            i += 1;
-            j += 1;
-        } else if dp[i + 1][j] >= dp[i][j + 1] {
-            removed += 1;
-            i += 1;
-        } else {
-            added += 1;
-            j += 1;
-        }
-    }
-    removed += (n - i) as u64;
-    added += (m - j) as u64;
-    (added, removed)
+    let lcs = prev[s_len] as usize;
+    ((b_mid.len() - lcs) as u64, (a_mid.len() - lcs) as u64)
 }
 
 fn count_apply_patch_lines(patch: &str) -> (u64, u64) {
@@ -357,33 +372,43 @@ fn extract_codex_apply_patch(v: &Value) -> Option<(u64, u64)> {
 fn scan_one_codex_jsonl(
     fp: &Path,
     min_day: NaiveDate,
-    project_path: Option<&str>,
-) -> (HashMap<String, TokenDayAcc>, HashMap<String, EditDayAcc>, u64, u64) {
-    let mut tokens: HashMap<String, TokenDayAcc> = HashMap::new();
-    let mut edits: HashMap<String, EditDayAcc> = HashMap::new();
+    normalized_project: Option<&str>,
+    scan_tokens: bool,
+    scan_edits: bool,
+) -> (HashMap<NaiveDate, TokenDayAcc>, HashMap<NaiveDate, EditDayAcc>, u64, u64) {
+    let mut tokens: HashMap<NaiveDate, TokenDayAcc> = HashMap::new();
+    let mut edits: HashMap<NaiveDate, EditDayAcc> = HashMap::new();
     let mut token_events = 0u64;
     let mut edit_events = 0u64;
     let f = match File::open(fp) {
         Ok(x) => x,
         Err(_) => return (tokens, edits, 0, 0),
     };
-    let reader = BufReader::with_capacity(READ_BUF_CAP, f);
+    let mut reader = BufReader::with_capacity(READ_BUF_CAP, f);
     let mut cwd_checked = false;
-    let mut include = project_path.is_none();
+    let mut include = normalized_project.is_none();
+    let mut line = String::with_capacity(4096);
 
-    for line in reader.lines() {
-        let line = match line {
-            Ok(l) => l,
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
             Err(_) => break,
-        };
-        if line.len() > MAX_LINE_BYTES {
+        }
+        let trimmed = line.trim_end_matches(&['\n', '\r'][..]);
+        if trimmed.len() > MAX_LINE_BYTES {
             continue;
         }
-        if line.contains("session_meta") && line.contains("cwd") {
-            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+        if normalized_project.is_some()
+            && !cwd_checked
+            && trimmed.contains("session_meta")
+            && trimmed.contains("cwd")
+        {
+            if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
                 if v.get("type").and_then(|t| t.as_str()) == Some("session_meta") {
                     if let Some(c) = extract_codex_cwd(&v) {
-                        include = path_matches_project(&c, project_path);
+                        include = path_matches_project_normalized(&c, normalized_project);
                         cwd_checked = true;
                         if !include {
                             return (HashMap::new(), HashMap::new(), 0, 0);
@@ -392,7 +417,7 @@ fn scan_one_codex_jsonl(
                 }
             }
         }
-        if project_path.is_some() && !cwd_checked {
+        if normalized_project.is_some() && !cwd_checked {
             // 尚无 cwd 时暂缓过滤：多数 rollout 首行即为 session_meta。
             continue;
         }
@@ -400,41 +425,44 @@ fn scan_one_codex_jsonl(
             break;
         }
 
-        let ts_day = {
-            let look = if line.len() > 80 { &line[..80] } else { &line };
-            if !look.contains("timestamp") {
-                None
-            } else {
-                serde_json::from_str::<Value>(&line).ok().and_then(|v| {
-                    v.get("timestamp")
-                        .and_then(|t| t.as_str())
-                        .and_then(parse_rfc3339_day)
-                })
-            }
+        // 先按目标字段做零分配子串过滤，命中后再单次解析 JSON（消除原先全量行解析 + 2~3 次重复解析
+        // 以及 `&line[..80]` 可能切碎多字节 UTF-8 字符的 panic 风险）。
+        let want_token = scan_tokens && trimmed.contains("token_count");
+        let want_edit = scan_edits && trimmed.contains("apply_patch");
+        if !want_token && !want_edit {
+            continue;
+        }
+        if !trimmed.contains("timestamp") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
         };
-        let Some(day) = ts_day else { continue };
+        let Some(day) = v
+            .get("timestamp")
+            .and_then(|t| t.as_str())
+            .and_then(parse_rfc3339_day)
+        else {
+            continue;
+        };
         if day < min_day {
             continue;
         }
 
-        if line.contains("token_count") {
-            if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                if let Some(acc) = extract_codex_last_token_usage(&v) {
-                    tokens.entry(day_key(day)).or_default().merge(&acc);
-                    token_events += 1;
-                }
+        if want_token {
+            if let Some(acc) = extract_codex_last_token_usage(&v) {
+                tokens.entry(day).or_default().merge(&acc);
+                token_events += 1;
             }
         }
-        if line.contains("apply_patch") {
-            if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                if let Some((added, removed)) = extract_codex_apply_patch(&v) {
-                    edits.entry(day_key(day)).or_default().merge(&EditDayAcc {
-                        lines_added: added,
-                        lines_removed: removed,
-                        diffs: 1,
-                    });
-                    edit_events += 1;
-                }
+        if want_edit {
+            if let Some((added, removed)) = extract_codex_apply_patch(&v) {
+                edits.entry(day).or_default().merge(&EditDayAcc {
+                    lines_added: added,
+                    lines_removed: removed,
+                    diffs: 1,
+                });
+                edit_events += 1;
             }
         }
     }
@@ -456,27 +484,63 @@ fn merge_edit_maps(dst: &mut HashMap<String, EditDayAcc>, src: HashMap<String, E
 fn scan_codex_sources(
     min_day: NaiveDate,
     project_path: Option<&str>,
+    scan_tokens: bool,
+    scan_edits: bool,
 ) -> (
     HashMap<String, TokenDayAcc>,
     HashMap<String, EditDayAcc>,
     SourceScanMeta,
 ) {
-    let mut tokens = HashMap::new();
-    let mut edits = HashMap::new();
+    use rayon::prelude::*;
+
     let mut meta = SourceScanMeta::default();
     let Some(root) = codex_sessions_root() else {
-        return (tokens, edits, meta);
+        return (HashMap::new(), HashMap::new(), meta);
     };
     meta.push_root(&root);
     let mut files = Vec::new();
     collect_jsonl_under(&root, MAX_JSONL_FILES, &mut files);
     meta.scanned_files = files.len() as u32;
-    for fp in files {
-        let (t, e, te, ee) = scan_one_codex_jsonl(&fp, min_day, project_path);
-        merge_token_maps(&mut tokens, t);
-        merge_edit_maps(&mut edits, e);
-        meta.events += te + ee;
-    }
+
+    let normalized_proj = project_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(normalize_path_key);
+
+    let (tokens_by_day, edits_by_day, total_events) = files
+        .par_iter()
+        .map(|fp| {
+            let (t, e, te, ee) = scan_one_codex_jsonl(
+                fp,
+                min_day,
+                normalized_proj.as_deref(),
+                scan_tokens,
+                scan_edits,
+            );
+            (t, e, te + ee)
+        })
+        .reduce(
+            || (HashMap::new(), HashMap::new(), 0u64),
+            |(mut t_dst, mut e_dst, ev_dst), (t_src, e_src, ev_src)| {
+                for (k, v) in t_src {
+                    t_dst.entry(k).or_default().merge(&v);
+                }
+                for (k, v) in e_src {
+                    e_dst.entry(k).or_default().merge(&v);
+                }
+                (t_dst, e_dst, ev_dst + ev_src)
+            },
+        );
+
+    meta.events += total_events;
+    let tokens = tokens_by_day
+        .into_iter()
+        .map(|(day, acc)| (day_key(day), acc))
+        .collect();
+    let edits = edits_by_day
+        .into_iter()
+        .map(|(day, acc)| (day_key(day), acc))
+        .collect();
     (tokens, edits, meta)
 }
 
@@ -805,7 +869,8 @@ pub fn scan_extra_token_sources(
     let mut tokens = HashMap::new();
     let mut meta = SourceScanMeta::default();
 
-    let (codex_tokens, _codex_edits, mut codex_meta) = scan_codex_sources(min_day, project_path);
+    let (codex_tokens, _codex_edits, mut codex_meta) =
+        scan_codex_sources(min_day, project_path, true, false);
     merge_token_maps(&mut tokens, codex_tokens);
     meta.scanned_files += codex_meta.scanned_files;
     meta.events += codex_meta.events;
@@ -825,7 +890,8 @@ pub fn scan_extra_edit_sources(
     let mut edits = HashMap::new();
     let mut meta = SourceScanMeta::default();
 
-    let (_codex_tokens, codex_edits, mut codex_meta) = scan_codex_sources(min_day, project_path);
+    let (_codex_tokens, codex_edits, mut codex_meta) =
+        scan_codex_sources(min_day, project_path, false, true);
     merge_edit_maps(&mut edits, codex_edits);
     meta.scanned_files += codex_meta.scanned_files;
     meta.events += codex_meta.events;

@@ -26,6 +26,8 @@ pub struct StreamingSpeechStartResponse {
     pub sample_rate: f64,
 }
 
+const MAX_ACTIVE_SPEECH_STREAM_SESSIONS: usize = 4;
+
 struct StreamingSpeechSession {
     #[allow(dead_code)]
     recognizer: Retained<SFSpeechRecognizer>,
@@ -34,6 +36,7 @@ struct StreamingSpeechSession {
     format: Retained<AVAudioFormat>,
     /// 用户点击停止并 `endAudio` 后为 true；仅此时句段 final 才销毁会话。
     end_audio_requested: bool,
+    created_at: std::time::Instant,
 }
 
 // SAFETY: Speech / AVFoundation 对象仅在主线程通过 `run_on_main_thread` 访问。
@@ -395,19 +398,42 @@ fn start_streaming_on_main_thread(
     let task =
         unsafe { recognizer.recognitionTaskWithRequest_resultHandler(req_ref, &block) };
 
+    let now = std::time::Instant::now();
     let session = StreamingSpeechSession {
         recognizer,
         request,
         task,
         format,
         end_audio_requested: false,
+        created_at: now,
     };
 
-    state
+    let mut sessions = state
         .sessions
         .lock()
-        .map_err(|_| "流式语音识别状态锁失败".to_string())?
-        .insert(session_id.clone(), session);
+        .map_err(|_| "流式语音识别状态锁失败".to_string())?;
+    // 清理未收到 final 或前端异常退出的陈旧会话，并显式 cancel 释放系统 Speech 任务。
+    let stale_ids: Vec<String> = sessions
+        .iter()
+        .filter(|(_, s)| now.duration_since(s.created_at) > std::time::Duration::from_secs(600))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in stale_ids {
+        if let Some(old) = sessions.remove(&id) {
+            unsafe { old.task.cancel() };
+        }
+    }
+    while sessions.len() >= MAX_ACTIVE_SPEECH_STREAM_SESSIONS {
+        let oldest = sessions
+            .iter()
+            .min_by_key(|(_, s)| s.created_at)
+            .map(|(id, _)| id.clone());
+        let Some(id) = oldest else { break };
+        if let Some(old) = sessions.remove(&id) {
+            unsafe { old.task.cancel() };
+        }
+    }
+    sessions.insert(session_id.clone(), session);
 
     Ok(StreamingSpeechStartResponse {
         session_id,

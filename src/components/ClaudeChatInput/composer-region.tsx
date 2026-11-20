@@ -744,16 +744,36 @@ function ComposerInner({
   useLayoutEffect(() => {
     const root = composerEscapeRootRef.current;
     if (!root || paneCount <= 1) return;
-    const measure = () => {
+    let measureRaf: number | null = null;
+    const measureNow = () => {
+      measureRaf = null;
       updateComposerFooterLayout(root);
     };
-    measure();
-    const resizeObserver = new ResizeObserver(measure);
+    const scheduleMeasure = () => {
+      if (measureRaf !== null) return;
+      measureRaf = window.requestAnimationFrame(measureNow);
+    };
+    measureNow();
+    const resizeObserver = new ResizeObserver(scheduleMeasure);
     resizeObserver.observe(root);
-    // 编辑器延迟挂载、模型/环境名称和工具按钮变化时也重新测量。
-    const mutationObserver = new MutationObserver(measure);
+    // 编辑器延迟挂载、模型/环境名称和工具按钮变化时也重新测量；
+    // 跳过编辑器正文（.ProseMirror / .semi-aiChatInput-editor）内的打字变更，避免每次击键同步回流。
+    const mutationObserver = new MutationObserver((records) => {
+      for (let i = 0; i < records.length; i += 1) {
+        const target = records[i]!.target;
+        const el = target instanceof Element ? target : target.parentElement;
+        if (el?.closest(".ProseMirror, .semi-aiChatInput-editor")) {
+          continue;
+        }
+        scheduleMeasure();
+        return;
+      }
+    });
     mutationObserver.observe(root, { childList: true, subtree: true, characterData: true });
     return () => {
+      if (measureRaf !== null) {
+        window.cancelAnimationFrame(measureRaf);
+      }
       resizeObserver.disconnect();
       mutationObserver.disconnect();
       root.removeAttribute("data-footer-labels-compact");
@@ -1304,6 +1324,7 @@ function ComposerInner({
 
   /** 在实际渲染的输入区域捕获，避免依赖 WebView 的 activeElement 或旧 DOM 监听器。 */
   const handleComposerTabCapture = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Tab") return;
     const livePlain = readSemiEditorPlain(aiChatRef.current?.getEditor?.());
     handleComposerTabKeyDown(event.nativeEvent, {
       root: event.currentTarget,
@@ -1685,7 +1706,7 @@ function ComposerInner({
           message.info("该代码选区已在输入框中");
           return;
         }
-        syncCanSendComposer(lastEditorPlainRef.current || promptToDisplayPlain(prompt));
+        syncCanSendComposer(lastEditorPlainRef.current || promptToDisplayPlain(promptRef.current));
         queueMicrotask(() => {
           aiChatRef.current?.focusEditor?.("end");
           composerEscapeRootRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -1702,7 +1723,7 @@ function ComposerInner({
         handleAppendMonacoSelection as EventListener,
       );
     };
-  }, [prompt, session.id, syncCanSendComposer]);
+  }, [session.id, syncCanSendComposer]);
 
   const lastUserMessageAttachmentPaths = useCallback((): string[] => {
     const messages = sessionRef.current.messages;
@@ -3663,6 +3684,55 @@ function ComposerInner({
     paneCount,
     repositoryPickerSelect,
   ]);
+  const codexPersistentControl = useMemo(
+    () => (
+      <Checkbox
+        checked={codexPersistent}
+        disabled={codexPersistentPending}
+        onChange={(event) => {
+          void setCodexPersistent(event.target.checked).catch(() =>
+            message.error("切换常驻模式失败，请重试"),
+          );
+        }}
+      >
+        常驻
+      </Checkbox>
+    ),
+    [codexPersistent, codexPersistentPending, setCodexPersistent],
+  );
+
+  const reasoningControl = useMemo(() => {
+    if (sessionExecutionEngine === "codex-rpc") {
+      return (
+        <ComposerCodexReasoningEffortBadge
+          sessionId={session.id}
+          effort={session.codexReasoningEffort}
+          onEffortChange={onUpdateSessionCodexReasoningEffort}
+          disabled={isSessionBusy}
+        />
+      );
+    }
+    if (isClaudeEngine) {
+      return (
+        <ComposerClaudeReasoningEffortBadge
+          effort={session.claudeReasoningEffort}
+          onEffortChange={onUpdateSessionClaudeReasoningEffort}
+          disabled={isSessionBusy}
+        />
+      );
+    }
+    return undefined;
+  }, [
+    isClaudeEngine,
+    isSessionBusy,
+    onUpdateSessionClaudeReasoningEffort,
+    onUpdateSessionCodexReasoningEffort,
+    session.claudeReasoningEffort,
+    session.codexReasoningEffort,
+    session.id,
+    sessionExecutionEngine,
+  ]);
+
   const renderSemiComposerActionArea = useCallback(
     ({ menuItem, className }: { menuItem: React.ReactNode[]; className: string }) => (
       <div
@@ -3685,14 +3755,7 @@ function ComposerInner({
         {!conversationTarget && composerFooterChrome.showComposerFooterRuntimeSettings ? (
           <ComposerRuntimeSettingsTrigger
             engine={sessionExecutionEngine}
-            codexPersistentControl={
-              <Checkbox checked={codexPersistent} disabled={codexPersistentPending}
-                onChange={(event) => {
-                  void setCodexPersistent(event.target.checked).catch(() => message.error("切换常驻模式失败，请重试"));
-                }}>
-                常驻
-              </Checkbox>
-            }
+            codexPersistentControl={codexPersistentControl}
             codexAvailable={codexAvailable}
             cursorAvailable={cursorAvailable}
             geminiAvailable={geminiAvailable}
@@ -3724,20 +3787,7 @@ function ComposerInner({
             // 选择器内部按会话/引擎清理显式选择；保留组件和已加载目录，避免切换时重挂载。
             model={model}
             onModelChange={handleComposerModelChange}
-            reasoningControl={sessionExecutionEngine === "codex-rpc" ? (
-              <ComposerCodexReasoningEffortBadge
-                sessionId={session.id}
-                effort={session.codexReasoningEffort}
-                onEffortChange={onUpdateSessionCodexReasoningEffort}
-                disabled={isSessionBusy}
-              />
-            ) : isClaudeEngine ? (
-              <ComposerClaudeReasoningEffortBadge
-                effort={session.claudeReasoningEffort}
-                onEffortChange={onUpdateSessionClaudeReasoningEffort}
-                disabled={isSessionBusy}
-              />
-            ) : undefined}
+            reasoningControl={reasoningControl}
             disabled={isSessionBusy}
             iconOnly={
               compactFooterChrome ||
@@ -3758,9 +3808,8 @@ function ComposerInner({
     [
       isSessionBusy,
       canSteerSession,
-      codexPersistent,
-      codexPersistentPending,
-      setCodexPersistent,
+      codexPersistentControl,
+      reasoningControl,
       session.connectionKind,
       defaultConnectionKind,
       onSessionConnectionKindChange,
@@ -3774,13 +3823,8 @@ function ComposerInner({
       onSessionExecutionEngineChange,
       onOpenExecutionEnvironment,
       handleComposerModelChange,
-      onUpdateSessionCodexReasoningEffort,
-      onUpdateSessionClaudeReasoningEffort,
-      isClaudeEngine,
       session,
-      sessionExecutionEngine,
       model,
-      composerDefaultInstruction,
       composerFooterChrome,
       paneCount,
       paneIndex,

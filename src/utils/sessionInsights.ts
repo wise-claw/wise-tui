@@ -300,7 +300,7 @@ export function parseUsageFromHttpBody(text: string): TokenUsageBreakdown | null
     }
   };
 
-  const direct = tryObject(trimmed);
+  const direct = trimmed.startsWith("{") ? tryObject(trimmed) : null;
   if (direct) return direct;
 
   // SSE: 取含 usage 的最后一条 data 行
@@ -309,7 +309,7 @@ export function parseUsageFromHttpBody(text: string): TokenUsageBreakdown | null
     const line = lines[i]!.trim();
     if (!line.startsWith("data:")) continue;
     const payload = line.slice(5).trim();
-    if (payload === "[DONE]") continue;
+    if (payload === "[DONE]" || !payload.startsWith("{")) continue;
     const parsed = tryObject(payload);
     if (parsed) return parsed;
   }

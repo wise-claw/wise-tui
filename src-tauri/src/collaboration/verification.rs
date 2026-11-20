@@ -190,6 +190,41 @@ pub fn git_dirty(cwd: &str) -> bool {
     git_output(cwd, &["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty())
 }
 
+const MAX_PIPE_CAPTURE_BYTES: usize = 256 * 1024;
+const PIPE_JOIN_GRACE: Duration = Duration::from_millis(500);
+
+fn drain_pipe_tail(pipe: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut ring = std::collections::VecDeque::new();
+        if let Some(mut s) = pipe {
+            let mut chunk = [0u8; 8192];
+            loop {
+                match s.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let slice = &chunk[..n];
+                        if slice.len() >= MAX_PIPE_CAPTURE_BYTES {
+                            ring.clear();
+                            ring.extend(&slice[slice.len() - MAX_PIPE_CAPTURE_BYTES..]);
+                        } else {
+                            let overflow = (ring.len() + slice.len()).saturating_sub(MAX_PIPE_CAPTURE_BYTES);
+                            if overflow > 0 {
+                                ring.drain(..overflow);
+                            }
+                            ring.extend(slice);
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+        }
+        let _ = tx.send(ring.into_iter().collect());
+    });
+    rx
+}
+
 /// Blocking: run the command through the login shell with a hard timeout.
 pub fn execute_blocking(run: &PreparedRun) -> Result<RunOutcome, String> {
     if !Path::new(&run.cwd).is_dir() {
@@ -198,32 +233,26 @@ pub fn execute_blocking(run: &PreparedRun) -> Result<RunOutcome, String> {
     let started_at = now_ms();
     let head_before = git_head(&run.cwd);
     let shell = std::env::var("SHELL").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "/bin/zsh".into());
-    let mut child = Command::new(shell)
-        .arg("-lc")
+    let mut cmd = Command::new(shell);
+    cmd.arg("-lc")
         .arg(&run.command)
         .current_dir(&run.cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .env("CI", "1")
+        .env("CI", "1");
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("无法启动验证命令：{e}"))?;
-    let mut stdout = child.stdout.take();
-    let mut stderr = child.stderr.take();
-    let out_thread = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(s) = stdout.as_mut() {
-            let _ = s.read_to_end(&mut buf);
-        }
-        buf
-    });
-    let err_thread = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(s) = stderr.as_mut() {
-            let _ = s.read_to_end(&mut buf);
-        }
-        buf
-    });
+    #[cfg(unix)]
+    let pgid = child.id() as i32;
+    let out_rx = drain_pipe_tail(child.stdout.take());
+    let err_rx = drain_pipe_tail(child.stderr.take());
     let deadline = Instant::now() + Duration::from_millis(run.timeout_ms);
     let mut timed_out = false;
     let status = loop {
@@ -232,6 +261,10 @@ pub fn execute_blocking(run: &PreparedRun) -> Result<RunOutcome, String> {
             Ok(None) => {
                 if Instant::now() >= deadline {
                     timed_out = true;
+                    #[cfg(unix)]
+                    unsafe {
+                        libc::killpg(pgid, libc::SIGKILL);
+                    }
                     let _ = child.kill();
                     break child.wait().ok();
                 }
@@ -240,8 +273,8 @@ pub fn execute_blocking(run: &PreparedRun) -> Result<RunOutcome, String> {
             Err(_) => break None,
         }
     };
-    let out = out_thread.join().unwrap_or_default();
-    let err = err_thread.join().unwrap_or_default();
+    let out = out_rx.recv_timeout(PIPE_JOIN_GRACE).unwrap_or_default();
+    let err = err_rx.recv_timeout(PIPE_JOIN_GRACE).unwrap_or_default();
     let mut text = String::from_utf8_lossy(&out).into_owned();
     if !err.is_empty() {
         text.push_str("\n--- stderr ---\n");
@@ -350,16 +383,24 @@ pub fn is_http_url(url: &str) -> bool {
     !host.is_empty()
 }
 
+fn shared_health_http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| reqwest::Client::builder().build().map_err(|e| e.to_string()))
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
 pub async fn http_health(url: &str, timeout: Duration) -> HealthOutcome {
     let checked_at = now_ms();
     if !is_http_url(url) {
         return HealthOutcome { url: url.into(), error: Some("健康检查地址必须是 http(s) URL".into()), checked_at, ..Default::default() };
     }
-    let client = match reqwest::Client::builder().timeout(timeout).build() {
+    let client = match shared_health_http_client() {
         Ok(c) => c,
-        Err(e) => return HealthOutcome { url: url.into(), error: Some(e.to_string()), checked_at, ..Default::default() },
+        Err(e) => return HealthOutcome { url: url.into(), error: Some(e), checked_at, ..Default::default() },
     };
-    match client.get(url).send().await {
+    match client.get(url).timeout(timeout).send().await {
         Err(e) => HealthOutcome { url: url.into(), error: Some(e.to_string()), checked_at, ..Default::default() },
         Ok(resp) => {
             let status = resp.status();

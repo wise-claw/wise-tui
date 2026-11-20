@@ -1486,12 +1486,15 @@ fn npm_registry_url(package: &str) -> String {
     format!("https://registry.npmjs.org/{package}/latest")
 }
 
-fn npm_http_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .user_agent("wise-tui")
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+fn npm_http_client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .user_agent("wise-tui")
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    });
+    &CLIENT
 }
 
 /// 查 npm dist-tags.latest;返回 `Some(version)` 或 `None`(网络失败 / 解析失败)。
@@ -1608,12 +1611,13 @@ pub async fn agent_registry_check_updates(
             }
         }
     }
-    let mut out = Vec::with_capacity(kinds.len());
-    for kind in kinds {
+    // 并发检查所有内置/自定义 Agent 的 npm 最新版本，共用 LazyLock HTTP 客户端复用连接池，
+    // 将原本 6 路串行网络等待收敛到单次最长请求耗时。
+    let futures = kinds.into_iter().map(|kind| {
         let installed = installed_version_from_snapshot(&snapshot, &kind);
-        out.push(check_latest_inner(&kind, installed, force).await);
-    }
-    Ok(out)
+        async move { check_latest_inner(&kind, installed, force).await }
+    });
+    Ok(futures_util::future::join_all(futures).await)
 }
 
 #[cfg(test)]

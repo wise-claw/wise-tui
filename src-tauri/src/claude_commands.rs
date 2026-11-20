@@ -2064,25 +2064,29 @@ async fn spawn_claude_process(
             loop {
                 match lines.next_line().await {
                     Ok(Some(line)) => {
-                        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&line) {
-                            maybe_ack_control_initialize(
-                                &json,
-                                &pending_stdin_by_spawn_clone,
-                                spawn_id,
-                            )
-                            .await;
-                            if let Some(turn_ok) = streaming_turn_success_from_result(&json) {
-                                let sid_for_turn = real_session_id.as_deref().unwrap_or("unknown");
-                                let turn_verdict = extract_structured_verdict_candidate(&json);
-                                let _ = emit_streaming_turn_complete_events(
-                                    &app_clone,
-                                    &registry_clone,
-                                    sid_for_turn,
-                                    turn_ok,
-                                    turn_verdict,
-                                    active_invocation_key.as_deref(),
-                                    active_suppress_shared,
-                                );
+                        // 常驻流式后续轮次仅关心 control_request 与 result 行；
+                        // 其余高频 token delta / tool_result 跳过全量 serde_json::Value DOM 解析。
+                        if line.contains("control_request") || line.contains("\"result\"") {
+                            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&line) {
+                                maybe_ack_control_initialize(
+                                    &json,
+                                    &pending_stdin_by_spawn_clone,
+                                    spawn_id,
+                                )
+                                .await;
+                                if let Some(turn_ok) = streaming_turn_success_from_result(&json) {
+                                    let sid_for_turn = real_session_id.as_deref().unwrap_or("unknown");
+                                    let turn_verdict = extract_structured_verdict_candidate(&json);
+                                    let _ = emit_streaming_turn_complete_events(
+                                        &app_clone,
+                                        &registry_clone,
+                                        sid_for_turn,
+                                        turn_ok,
+                                        turn_verdict,
+                                        active_invocation_key.as_deref(),
+                                        active_suppress_shared,
+                                    );
+                                }
                             }
                         }
                         let sid = real_session_id.as_deref().unwrap_or("unknown");

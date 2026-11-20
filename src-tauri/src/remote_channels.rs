@@ -37,10 +37,15 @@ fn trim_to_string(value: &str, max_chars: usize) -> String {
 }
 
 fn http_client() -> Client {
-    Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .unwrap_or_else(|_| Client::new())
+    static CLIENT: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .timeout(Duration::from_secs(15))
+                .build()
+                .unwrap_or_else(|_| Client::new())
+        })
+        .clone()
 }
 
 fn fail<S: Into<String>>(msg: S) -> String {
@@ -437,9 +442,12 @@ pub struct GenericWsControl {
     inner: std::sync::Arc<Mutex<GenericWsInner>>,
 }
 
+const GENERIC_WS_OUTBOUND_CAPACITY: usize = 256;
+const GENERIC_WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+
 struct GenericWsInner {
     status: GenericWsStatus,
-    outbound_tx: Option<mpsc::UnboundedSender<Message>>,
+    outbound_tx: Option<mpsc::Sender<Message>>,
     cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
     join: Option<tauri::async_runtime::JoinHandle<()>>,
 }
@@ -537,7 +545,7 @@ async fn generic_ws_session(
     app: AppHandle,
     inner: std::sync::Arc<Mutex<GenericWsInner>>,
     args: GenericWsStartArgs,
-    mut outbound_rx: mpsc::UnboundedReceiver<Message>,
+    mut outbound_rx: mpsc::Receiver<Message>,
     mut cancel: tokio::sync::oneshot::Receiver<()>,
 ) {
     let url = args.url.trim().to_string();
@@ -551,9 +559,16 @@ async fn generic_ws_session(
     });
     let _ = app.emit("wise:generic-ws:status", ws_snapshot(&inner));
 
+    let clear_session_handles = |inner: &std::sync::Arc<Mutex<GenericWsInner>>| {
+        let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.outbound_tx = None;
+        guard.cancel_tx = None;
+    };
+
     let request = match build_ws_request(&args) {
         Ok(r) => r,
         Err(e) => {
+            clear_session_handles(&inner);
             ws_update_status(&inner, |s| {
                 s.running = false;
                 s.phase = "stopped".to_string();
@@ -566,13 +581,40 @@ async fn generic_ws_session(
         }
     };
 
-    let (ws, _) = match connect_async(request).await {
-        Ok(v) => v,
-        Err(err) => {
+    let connect_res = tokio::select! {
+        biased;
+        _ = &mut cancel => {
+            clear_session_handles(&inner);
+            ws_update_status(&inner, |s| {
+                s.running = false;
+                s.phase = "stopped".to_string();
+                s.last_stopped_at = Some(now_iso());
+            });
+            let _ = app.emit("wise:generic-ws:status", ws_snapshot(&inner));
+            return;
+        }
+        res = tokio::time::timeout(GENERIC_WS_CONNECT_TIMEOUT, connect_async(request)) => res,
+    };
+    let (ws, _) = match connect_res {
+        Ok(Ok(v)) => v,
+        Ok(Err(err)) => {
+            clear_session_handles(&inner);
             ws_update_status(&inner, |s| {
                 s.running = false;
                 s.phase = "stopped".to_string();
                 s.last_error = Some(err.to_string());
+                s.last_error_at = Some(now_iso());
+                s.last_stopped_at = Some(now_iso());
+            });
+            let _ = app.emit("wise:generic-ws:status", ws_snapshot(&inner));
+            return;
+        }
+        Err(_) => {
+            clear_session_handles(&inner);
+            ws_update_status(&inner, |s| {
+                s.running = false;
+                s.phase = "stopped".to_string();
+                s.last_error = Some("WebSocket 握手超时".to_string());
                 s.last_error_at = Some(now_iso());
                 s.last_stopped_at = Some(now_iso());
             });
@@ -663,6 +705,7 @@ async fn generic_ws_session(
         }
     }
 
+    clear_session_handles(&inner);
     ws_update_status(&inner, |s| {
         s.running = false;
         s.phase = "stopped".to_string();
@@ -686,7 +729,7 @@ pub async fn generic_ws_start(
     control.stop_locked();
 
     let inner = std::sync::Arc::clone(&control.inner);
-    let (outbound_tx, outbound_rx) = mpsc::unbounded_channel();
+    let (outbound_tx, outbound_rx) = mpsc::channel(GENERIC_WS_OUTBOUND_CAPACITY);
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
     {
         let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -710,7 +753,9 @@ pub async fn generic_ws_start(
     let join = tauri::async_runtime::spawn(async move {
         generic_ws_session(app_clone, inner_for_task, args_clone, outbound_rx, cancel_rx).await;
     });
-    inner.lock().unwrap_or_else(|e| e.into_inner()).join = Some(join);
+    if let Some(prev) = inner.lock().unwrap_or_else(|e| e.into_inner()).join.replace(join) {
+        prev.abort();
+    }
 
     Ok(control.snapshot())
 }
@@ -739,8 +784,8 @@ pub fn generic_ws_send_text(
         return Err(fail("发送通道不可用，请重新启动"));
     };
     drop(guard);
-    tx.send(Message::Text(text))
-        .map_err(|e| fail(format!("发送通道已关闭: {}", e)))
+    tx.try_send(Message::Text(text))
+        .map_err(|e| fail(format!("发送队列已满或通道已关闭: {}", e)))
 }
 
 // ──────────────────── HMAC-SHA256（飞书签名用）────────────────────

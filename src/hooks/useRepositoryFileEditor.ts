@@ -405,9 +405,9 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     (relativePath?: string) => {
       const allKeys = Array.from(pendingTabContentRef.current.keys());
       const paths = relativePath
-        ? [relativePath]
-        : Array.from(new Set(allKeys.map((k) => k.split("::", 2)[1] ?? k)));
-      if (paths.length === 0) return;
+        ? new Set([relativePath])
+        : new Set(allKeys.map((k) => k.split("::", 2)[1] ?? k));
+      if (paths.size === 0) return;
       // 多 pane 下需要按 pane 分别 flush：同一个 relativePath 可能存在于多 pane 的 tab 列表中。
       const paneIndices = new Set<number>();
       for (const key of allKeys) {
@@ -420,7 +420,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         updatePaneTabs(paneIdx, (prev) => {
           let changed = false;
           const next = prev.map((tab) => {
-            if (!paths.includes(tab.relativePath)) return tab;
+            if (!paths.has(tab.relativePath)) return tab;
             const fullKey = pendingKey(paneIdx, tab.relativePath);
             const timer = tabContentDebounceRef.current.get(fullKey);
             if (timer != null) {
@@ -457,8 +457,21 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         return;
       }
 
+      const prevPending = pendingTabContentRef.current.get(fullKey);
+      const currentTab = fileEditorTabsRef.current
+        .get(paneIndex)
+        ?.find((tab) => tab.relativePath === relativePath);
+      const wasDirty = currentTab
+        ? isFileEditorTabDirty(currentTab, prevPending)
+        : false;
+      const isNowDirty = currentTab
+        ? isFileEditorTabDirty(currentTab, content)
+        : true;
       pendingTabContentRef.current.set(fullKey, content);
-      setContentSyncVersion((version) => version + 1);
+      // 仅在 dirty 布尔态真正翻转时触发重渲染，避免大文件防抖期间每次击键仍驱动宿主重渲染。
+      if (wasDirty !== isNowDirty) {
+        setContentSyncVersion((version) => version + 1);
+      }
       const existingTimer = tabContentDebounceRef.current.get(fullKey);
       if (existingTimer != null) {
         window.clearTimeout(existingTimer);
@@ -1816,6 +1829,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
 
   // 监听后端文件系统变更事件（notify watcher 发出 git-changed），刷新所属仓库的已打开 tab。
   useEffect(() => {
+    if (!editorVisible) return;
     let unlisten: (() => void) | null = null;
     let cancelled = false;
     if (!isEditorTauriIpcAlive()) return;
@@ -1837,10 +1851,11 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
       cancelled = true;
       safeUnlisten(unlisten);
     };
-  }, [refreshOpenEditorTabsFromDisk]);
+  }, [editorVisible, refreshOpenEditorTabsFromDisk]);
 
   // 窗口聚焦兜底：watcher 仅由 Git 面板启动，未挂载时无事件；回焦时直接重读磁盘刷新所有 tab。
   useEffect(() => {
+    if (!editorVisible) return;
     let unlisten: (() => void) | null = null;
     let cancelled = false;
     // getCurrentWindow() 会同步读取 window.__TAURI_INTERNALS__.metadata；非 Tauri / CDP 监控
@@ -1871,7 +1886,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
       cancelled = true;
       safeUnlisten(unlisten);
     };
-  }, [refreshOpenEditorTabsFromDisk]);
+  }, [editorVisible, refreshOpenEditorTabsFromDisk]);
 
   // 前台轮询兜底：watcher 仅由 Git 面板启动，面板未挂载时无 git-changed 事件；
   // 窗口持续聚焦在前台也不会触发 focus 兜底。故在编辑器可见且页面可见时低频轮询，

@@ -58,7 +58,7 @@ function materialIconsStaticPlugin(): Plugin {
 
 /** 仅按需打开的功能块，不应出现在 index 入口的 modulepreload 里。 */
 const DEFERRED_MODULE_PRELOAD_CHUNK =
-  /(?:^|\/)assets\/(?:composer-region|markdown-vendor|tiptap-vendor|codemirror-vendor|monaco-vendor|terminal-vendor|graph-vendor|mermaid-vendor|antd-vendor|AuthorPanel|x6-vendor)/;
+  /(?:^|\/)assets\/(?:composer-region|markdown-vendor|highlight-vendor|tiptap-vendor|codemirror-vendor|monaco-vendor|terminal-vendor|graph-vendor|mermaid-vendor|antd-vendor|AuthorPanel|x6-vendor)/;
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -164,6 +164,9 @@ export default defineConfig(async () => ({
           }
           if (id.includes("remark-") || id.includes("rehype-")) {
             return "markdown-vendor";
+          }
+          if (id.includes("node_modules/highlight.js/")) {
+            return "highlight-vendor";
           }
           if (
             id.includes("@tiptap/") ||

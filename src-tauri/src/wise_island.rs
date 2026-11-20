@@ -92,8 +92,13 @@ pub fn wise_island_notify_completion(
         CompletionSurface::Hidden => return Ok(()),
         CompletionSurface::Island => {}
     }
+    const MAX_PENDING_COMPLETIONS: usize = 64;
     let mut delivery = state.lock().map_err(|e| e.to_string())?;
     delivery.pending.extend(items);
+    if delivery.pending.len() > MAX_PENDING_COMPLETIONS {
+        let drop_count = delivery.pending.len() - MAX_PENDING_COMPLETIONS;
+        delivery.pending.drain(..drop_count);
+    }
     delivery.revision += 1;
     if !delivery.ready { return Ok(()); }
     show_completion_window(&app)?;

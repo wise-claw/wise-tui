@@ -71,14 +71,24 @@ export function useSmoothStreamingText(text: string, streaming: boolean, streamK
     if (text === shownRef.current || rafRef.current !== null) return;
     const tick = (now: number) => {
       rafRef.current = null;
+      let changed = false;
       if (motionRef.current) {
-        shownRef.current = targetRef.current;
+        if (shownRef.current !== targetRef.current) {
+          shownRef.current = targetRef.current;
+          changed = true;
+        }
       } else if (now - lastFrameRef.current >= 30) {
-        shownRef.current = nextStreamingText(shownRef.current, targetRef.current);
+        const nextText = nextStreamingText(shownRef.current, targetRef.current);
         lastFrameRef.current = now;
+        if (nextText !== shownRef.current) {
+          shownRef.current = nextText;
+          changed = true;
+        }
       }
-      rememberReveal(streamKey, shownRef.current);
-      setShown(shownRef.current);
+      if (changed) {
+        rememberReveal(streamKey, shownRef.current);
+        setShown(shownRef.current);
+      }
       if (shownRef.current !== targetRef.current) rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);

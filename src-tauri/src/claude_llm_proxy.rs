@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_LENGTH, HOST};
@@ -434,6 +434,8 @@ fn start_proxy_listener(
 
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(600))
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -484,9 +486,10 @@ fn decode_preview_bytes(raw: &[u8]) -> Vec<u8> {
         return raw.to_vec();
     }
     use std::io::Read;
-    let mut dec = flate2::read::GzDecoder::new(raw);
+    let dec = flate2::read::GzDecoder::new(raw);
+    let mut limited = dec.take((MAX_BODY_CAPTURE + 1) as u64);
     let mut out = Vec::new();
-    if dec.read_to_end(&mut out).is_ok() && !out.is_empty() {
+    if limited.read_to_end(&mut out).is_ok() && !out.is_empty() {
         return out;
     }
     raw.to_vec()
@@ -600,6 +603,9 @@ fn header_block_to_map(headers: &str) -> HeaderMap {
     map
 }
 
+const PROXY_SOCKET_READ_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_PROXY_REQUEST_BODY_BYTES: usize = 32 * 1024 * 1024;
+
 async fn read_http_message(
     socket: &mut tokio::net::TcpStream,
     initial: &[u8],
@@ -616,9 +622,12 @@ async fn read_http_message(
             if body.ends_with(b"\r\n0\r\n\r\n") || body.ends_with(b"\r\n0\r\n") {
                 break;
             }
-            let n = socket
-                .read(&mut buf)
+            if body.len() > MAX_PROXY_REQUEST_BODY_BYTES {
+                return Err("chunked 请求体超过上限".to_string());
+            }
+            let n = tokio::time::timeout(PROXY_SOCKET_READ_TIMEOUT, socket.read(&mut buf))
                 .await
+                .map_err(|_| "读取 chunked body 超时".to_string())?
                 .map_err(|e| format!("读取 chunked body 失败: {e}"))?;
             if n == 0 {
                 break;
@@ -629,10 +638,13 @@ async fn read_http_message(
     }
 
     let cl = parse_content_length(&headers).unwrap_or(0);
+    if cl > MAX_PROXY_REQUEST_BODY_BYTES {
+        return Err("请求体超过上限".to_string());
+    }
     while all.len() < body_start + cl {
-        let n = socket
-            .read(&mut buf)
+        let n = tokio::time::timeout(PROXY_SOCKET_READ_TIMEOUT, socket.read(&mut buf))
             .await
+            .map_err(|_| "读取 body 超时".to_string())?
             .map_err(|e| format!("读取 body 失败: {e}"))?;
         if n == 0 {
             break;
@@ -753,9 +765,9 @@ async fn handle_proxy_connection(
     app: AppHandle,
 ) {
     let mut buf = vec![0u8; READ_BUF];
-    let n = match socket.read(&mut buf).await {
-        Ok(0) | Err(_) => return,
-        Ok(n) => n,
+    let n = match tokio::time::timeout(PROXY_SOCKET_READ_TIMEOUT, socket.read(&mut buf)).await {
+        Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return,
+        Ok(Ok(n)) => n,
     };
     let (headers, body) = match read_http_message(&mut socket, &buf[..n]).await {
         Ok(v) => v,
@@ -1185,14 +1197,17 @@ async fn run_proxy_listener(app: AppHandle, inner: Arc<ProxyInner>) {
             return;
         }
     };
+    // JoinSet 托管所有活跃连接：stop_proxy_listener abort listener 时 drop JoinSet 自动终止滞留连接并释放 Arc<ProxyInner>。
+    let mut connections = tokio::task::JoinSet::new();
     loop {
+        while connections.try_join_next().is_some() {}
         let accept = listener.accept().await;
         let Ok((socket, _)) = accept else {
             continue;
         };
         let inner_c = inner.clone();
         let app_c = app.clone();
-        tauri::async_runtime::spawn(async move {
+        connections.spawn(async move {
             handle_proxy_connection(socket, inner_c, app_c).await;
         });
     }

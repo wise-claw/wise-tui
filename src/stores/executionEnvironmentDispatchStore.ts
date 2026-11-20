@@ -140,13 +140,16 @@ function refreshAnchorSnapshot(anchorSessionId: string): boolean {
   const id = anchorSessionId.trim();
   if (!id) return false;
   const next = listRecordsForAnchorUncached(id);
-  const digest = digestAnchorRecords(next);
   const prev = anchorSnapshotById.get(id);
+  if (next.length === 0) {
+    anchorSnapshotById.delete(id);
+    return prev != null;
+  }
+  const digest = digestAnchorRecords(next);
   if (prev?.digest === digest) {
     return false;
   }
-  const snapshot = next.length === 0 ? EMPTY_ANCHOR_SNAPSHOT : next;
-  anchorSnapshotById.set(id, { digest, snapshot });
+  anchorSnapshotById.set(id, { digest, snapshot: next });
   return true;
 }
 
@@ -193,11 +196,46 @@ export function getExecutionEnvironmentDispatchesSnapshotForAnchor(
   anchorSessionId: string | null | undefined,
 ): ExecutionEnvironmentDispatchRecord[] {
   const id = anchorSessionId?.trim() ?? "";
-  if (!id) return EMPTY_ANCHOR_SNAPSHOT;
+  if (!id || !batchIdsByAnchor.has(id)) return EMPTY_ANCHOR_SNAPSHOT;
   const cached = anchorSnapshotById.get(id);
   if (cached) return cached.snapshot;
   refreshAnchorSnapshot(id);
   return anchorSnapshotById.get(id)?.snapshot ?? EMPTY_ANCHOR_SNAPSHOT;
+}
+
+export function pruneExecutionEnvironmentDispatches(
+  liveSessionIds: ReadonlySet<string>,
+): boolean {
+  let changed = false;
+  for (const [anchorId, batchIds] of [...batchIdsByAnchor.entries()]) {
+    if (liveSessionIds.has(anchorId)) continue;
+    const hasLiveItem = batchIds.some((batchId) => {
+      const record = recordsByBatch.get(batchId);
+      return Boolean(
+        record?.items.some(
+          (item) =>
+            liveSessionIds.has(item.workerSessionId) ||
+            (isBackgroundScriptDispatchItem(item) &&
+              item.exitCode == null &&
+              !item.killedByUser),
+        ),
+      );
+    });
+    if (hasLiveItem) continue;
+    for (const batchId of batchIds) {
+      recordsByBatch.delete(batchId);
+    }
+    batchIdsByAnchor.delete(anchorId);
+    anchorSnapshotById.delete(anchorId);
+    changed = true;
+  }
+  for (const anchorId of [...anchorSnapshotById.keys()]) {
+    if (!batchIdsByAnchor.has(anchorId)) {
+      anchorSnapshotById.delete(anchorId);
+    }
+  }
+  if (changed) notify();
+  return changed;
 }
 
 export function getExecutionEnvironmentDispatchesSnapshot(): ExecutionEnvironmentDispatchRecord[] {

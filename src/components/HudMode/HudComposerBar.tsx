@@ -16,7 +16,7 @@ import { HudQuickActionsPicker } from "./HudQuickActionsPicker";
 import { HudSessionPicker } from "./HudSessionPicker";
 import { HudCompletionToasts } from "./HudCompletionToasts";
 import { ClaudeSessionMessagesColumn } from "../ClaudeSessions/ClaudeSessionMessagesColumn";
-import { safeUnlisten } from "../../utils/safeTauriUnlisten";
+import { collectTauriListeners, safeUnlisten } from "../../utils/safeTauriUnlisten";
 import {
   HUD_CHROME_FOCUS_SUPPRESS_MS,
   isHudChromeControl,
@@ -614,25 +614,27 @@ export function HudComposerBar({
     void (async () => {
       try {
         const win = getCurrentWindow();
-        const u1 = await win.onFocusChanged(({ payload: focused }) => {
-          if (!focused) return;
-          const active = document.activeElement;
-          if (
-            active instanceof Element &&
-            active !== document.body &&
-            active !== document.documentElement
-          ) {
-            return;
-          }
-          focusEditor();
-        });
-        const u2 = await listen<unknown>(WISE_HUD_ACTIVE_EVENT, (event) => {
-          const active = parseWiseHudActiveChanged(event.payload);
-          if (active === true) {
-            if (!contextOverlayRef.current) focusEditor();
-          }
-          else if (active === false) setDetailsOpen(false);
-        });
+        const [u1, u2] = await collectTauriListeners([
+          win.onFocusChanged(({ payload: focused }) => {
+            if (!focused) return;
+            const active = document.activeElement;
+            if (
+              active instanceof Element &&
+              active !== document.body &&
+              active !== document.documentElement
+            ) {
+              return;
+            }
+            focusEditor();
+          }),
+          listen<unknown>(WISE_HUD_ACTIVE_EVENT, (event) => {
+            const active = parseWiseHudActiveChanged(event.payload);
+            if (active === true) {
+              if (!contextOverlayRef.current) focusEditor();
+            }
+            else if (active === false) setDetailsOpen(false);
+          }),
+        ]);
         if (cancelled) {
           safeUnlisten(u1);
           safeUnlisten(u2);

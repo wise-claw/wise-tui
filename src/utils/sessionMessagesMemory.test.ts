@@ -395,6 +395,48 @@ describe("sessionMessagesMemory", () => {
     expect(next[0]?.messages.some((m) => m.content === "首条用户标题应被保留")).toBe(false);
     expect(next[0]?.diskPreview).toBe("首条用户标题应被保留");
   });
+
+  test("applySessionsMemoryCap skips lazy getKeepSessionIds when under global budget", () => {
+    const mk = (id: string, count: number): ClaudeSession => ({
+      id,
+      claudeSessionId: id,
+      repositoryPath: "/r",
+      repositoryName: "r",
+      model: "sonnet",
+      status: "completed",
+      messages: Array.from({ length: count }, (_, i) => ({
+        id: i,
+        role: "user",
+        content: `m${i}`,
+        parts: [],
+        timestamp: i,
+      })),
+      createdAt: 1,
+      pendingPrompt: "",
+    });
+    const sessions = [mk("a", 5), mk("b", 5)];
+    let getterCalls = 0;
+    const under = applySessionsMemoryCap(sessions, {
+      globalMessagesBudget: 50,
+      getKeepSessionIds: () => {
+        getterCalls += 1;
+        return new Set(["a"]);
+      },
+    });
+    expect(getterCalls).toBe(0);
+    expect(under).toBe(sessions);
+
+    const over = applySessionsMemoryCap(sessions, {
+      globalMessagesBudget: 6,
+      getKeepSessionIds: () => {
+        getterCalls += 1;
+        return new Set(["a"]);
+      },
+    });
+    expect(getterCalls).toBe(1);
+    expect(over[0]?.messages).toHaveLength(5);
+    expect(over[1]?.messages).toHaveLength(0);
+  });
 });
 
 

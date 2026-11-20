@@ -15,12 +15,6 @@
 
 .app-left-sidebar .app-repository-row {
   content-visibility: visible;
-  contain-intrinsic-size: auto 28px;
-}
-
-/* 展开的工作区行含子仓库列表，避免 content-visibility 延迟子项绘制 */
-.app-left-sidebar .app-repository-row:has(.app-repository-sessions) {
-  content-visibility: visible;
   contain-intrinsic-size: auto;
 }
 
@@ -113,12 +107,6 @@
 .app-repository-list--scrolling .app-repository-row {
   content-visibility: visible;
   contain: layout style;
-}
-
-.app-left-sidebar-scroll-region--scrolling .app-repository-row:has(.app-repository-sessions),
-.app-repository-list--scrolling .app-repository-row:has(.app-repository-sessions) {
-  content-visibility: visible;
-  contain-intrinsic-size: auto;
 }
 
 .app-left-sidebar-scroll-region--scrolling .app-repository-sessions,

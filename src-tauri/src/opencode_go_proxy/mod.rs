@@ -1255,6 +1255,19 @@ pub struct ListOpencodeGoProxyModelsInput {
     pub api_key: Option<String>,
 }
 
+fn shared_opencode_meta_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
 /// 从 OpenCode 上游拉取可用模型 ID（对齐 oc-go-cc models）。
 #[tauri::command]
 pub async fn list_opencode_go_proxy_models(
@@ -1277,11 +1290,8 @@ pub async fn list_opencode_go_proxy_models(
         .map(routing::parse_provider)
         .unwrap_or_else(|| cfg.effective_provider());
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| e.to_string())?;
-    models::fetch_model_ids(&client, provider, api_key).await
+    let client = shared_opencode_meta_client()?;
+    models::fetch_model_ids(client, provider, api_key).await
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1312,12 +1322,9 @@ pub async fn validate_opencode_go_proxy_config(
     }
 
     let provider = cfg.effective_provider();
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = shared_opencode_meta_client()?;
 
-    let models = match models::fetch_model_ids(&client, provider, &cfg.api_key).await {
+    let models = match models::fetch_model_ids(client, provider, &cfg.api_key).await {
         Ok(ids) => {
             messages.push(format!("API Key 有效，拉取到 {} 个模型", ids.len()));
             ids

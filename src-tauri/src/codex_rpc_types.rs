@@ -220,28 +220,51 @@ fn trim_composer_attachment_path(raw: &str) -> String {
     trimmed[..cut].to_string()
 }
 
+static COMPOSER_IMAGE_BLOCK_RE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"附图[：:]([^\n]*)").expect("附图 block regex"));
+static COMPOSER_IMAGE_PATH_RE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"@(/[^\s]+)").expect("@path regex"));
+static COMPOSER_IMAGE_DATA_URL_RE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)").expect("data url")
+    });
+static COMPOSER_IMAGE_ONLY_RE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^[ \t\n\r\u{2028}\u{2029}]*附图[：:][\s\S]*$").expect("only 附图")
+    });
+static COMPOSER_IMAGE_SUFFIX_RE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?:[ \t\n\r\u{2028}\u{2029}])+附图[：:][\s\S]*$")
+            .expect("附图 suffix regex")
+    });
+
 /// 从 Wise Composer outbound（`附图：@/abs/path …`）解析本地图片绝对路径。
 pub fn extract_composer_image_paths(text: &str) -> Vec<String> {
+    let has_attachment_tag = text.contains("附图");
+    let has_data_url = text.contains("data:image/");
+    if !has_attachment_tag && !has_data_url {
+        return Vec::new();
+    }
     let mut paths = Vec::new();
     // 每个 `附图：` 行段内可有多个 `@/path`
-    let block_re = regex::Regex::new(r"附图[：:]([^\n]*)").expect("附图 block regex");
-    let path_re = regex::Regex::new(r"@(/[^\s]+)").expect("@path regex");
-    for block in block_re.captures_iter(text) {
-        let segment = block.get(1).map(|m| m.as_str()).unwrap_or("");
-        for cap in path_re.captures_iter(segment) {
-            let p = trim_composer_attachment_path(cap.get(1).map(|m| m.as_str()).unwrap_or(""));
-            if !p.is_empty() && !paths.iter().any(|x| x == &p) {
-                paths.push(p);
+    if has_attachment_tag {
+        for block in COMPOSER_IMAGE_BLOCK_RE.captures_iter(text) {
+            let segment = block.get(1).map(|m| m.as_str()).unwrap_or("");
+            for cap in COMPOSER_IMAGE_PATH_RE.captures_iter(segment) {
+                let p = trim_composer_attachment_path(cap.get(1).map(|m| m.as_str()).unwrap_or(""));
+                if !p.is_empty() && !paths.iter().any(|x| x == &p) {
+                    paths.push(p);
+                }
             }
         }
     }
     // 兼容正文里直接写 `data:image/...;base64,...`（无落盘路径时）
-    let data_re =
-        regex::Regex::new(r"(data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)").expect("data url");
-    for cap in data_re.captures_iter(text) {
-        let url = cap.get(1).map(|m| m.as_str()).unwrap_or("").to_string();
-        if !url.is_empty() && !paths.iter().any(|x| x == &url) {
-            paths.push(url);
+    if has_data_url {
+        for cap in COMPOSER_IMAGE_DATA_URL_RE.captures_iter(text) {
+            let url = cap.get(1).map(|m| m.as_str()).unwrap_or("").to_string();
+            if !url.is_empty() && !paths.iter().any(|x| x == &url) {
+                paths.push(url);
+            }
         }
     }
     paths
@@ -252,14 +275,16 @@ pub fn extract_composer_image_paths(text: &str) -> Vec<String> {
 /// 纯附图（整段只有 `附图：@…`、无正文）会得到空字符串，避免再塞进 text item。
 pub fn strip_composer_attached_image_suffix(text: &str) -> String {
     let trimmed = text.trim_end();
-    let only_attachment =
-        regex::Regex::new(r"^[ \t\n\r\u{2028}\u{2029}]*附图[：:][\s\S]*$").expect("only 附图");
-    if only_attachment.is_match(trimmed) {
+    if !trimmed.contains("附图") {
+        return trimmed.to_string();
+    }
+    if COMPOSER_IMAGE_ONLY_RE.is_match(trimmed) {
         return String::new();
     }
-    let re = regex::Regex::new(r"(?:[ \t\n\r\u{2028}\u{2029}])+附图[：:][\s\S]*$")
-        .expect("附图 suffix regex");
-    re.replace(trimmed, "").trim_end().to_string()
+    COMPOSER_IMAGE_SUFFIX_RE
+        .replace(trimmed, "")
+        .trim_end()
+        .to_string()
 }
 
 /// app-server `image` 单张上限（与 Codex 高水位 sanity guard 同量级，避免撑爆 stdio JSON-RPC）。

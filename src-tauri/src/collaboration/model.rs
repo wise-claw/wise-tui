@@ -690,12 +690,46 @@ pub fn load_change(conn: &Connection, id: &str) -> CResult<ChangeRequestRow> {
 }
 
 pub fn list_changes(conn: &Connection, requirement_id: &str) -> CResult<Vec<ChangeRequestRow>> {
-    let mut stmt = conn.prepare(&format!(
+    let mut stmt = conn.prepare_cached(&format!(
         "SELECT {CR_COLS} FROM collab_change_requests WHERE requirement_id = ?1 ORDER BY created_at ASC"
     ))?;
     let mut rows: Vec<ChangeRequestRow> = stmt.query_map(params![requirement_id], map_cr)?.collect::<Result<_, _>>()?;
+    if rows.is_empty() {
+        return Ok(rows);
+    }
+    // 单次 JOIN 批量拉取该需求下所有修正单的 consumers，消除 N+1 查询。
+    let mut consumers_by_cr: std::collections::HashMap<String, Vec<ChangeConsumerRow>> =
+        std::collections::HashMap::with_capacity(rows.len());
+    let mut cstmt = conn.prepare_cached(
+        "SELECT c.change_request_id, c.consumer_task_id, c.round, c.expected_version,
+                c.retest_attempt_id, c.ack_status, c.evidence_json, c.updated_at
+         FROM collab_change_consumers c
+         JOIN collab_change_requests r ON r.id = c.change_request_id
+         WHERE r.requirement_id = ?1
+         ORDER BY c.change_request_id ASC, c.round ASC, c.consumer_task_id ASC",
+    )?;
+    let crows = cstmt.query_map(params![requirement_id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            ChangeConsumerRow {
+                consumer_task_id: r.get(1)?,
+                round: r.get(2)?,
+                expected_version: r.get(3)?,
+                retest_attempt_id: r.get(4)?,
+                ack_status: r.get(5)?,
+                evidence: parse_value(&r.get::<_, String>(6)?),
+                updated_at: r.get(7)?,
+            },
+        ))
+    })?;
+    for row in crows {
+        let (cr_id, consumer) = row?;
+        consumers_by_cr.entry(cr_id).or_default().push(consumer);
+    }
     for row in rows.iter_mut() {
-        row.consumers = load_consumers(conn, &row.id)?;
+        if let Some(consumers) = consumers_by_cr.remove(&row.id) {
+            row.consumers = consumers;
+        }
     }
     Ok(rows)
 }

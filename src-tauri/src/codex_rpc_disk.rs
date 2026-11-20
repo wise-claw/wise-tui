@@ -363,19 +363,27 @@ fn scan_codex_rpc_head(path: &Path) -> (String, Option<String>, Option<String>) 
         Ok(f) => f,
         Err(_) => return (String::new(), None, None),
     };
-    let reader = std::io::BufReader::new(file);
+    let mut reader = std::io::BufReader::new(file);
     let mut preview = String::new();
     let mut resume_session_id: Option<String> = None;
     let mut model_hint: Option<String> = None;
+    let mut line = String::with_capacity(4096);
 
-    for (index, line) in reader.lines().enumerate() {
-        if index >= PREVIEW_MAX_LINES {
-            break;
+    for _ in 0..PREVIEW_MAX_LINES {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(_) => break,
         }
-        let Ok(line) = line else {
-            break;
-        };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+        let trimmed = line.trim_end_matches(&['\n', '\r'][..]);
+        let need_sid = resume_session_id.is_none() && trimmed.contains("codex_session");
+        let need_model = model_hint.is_none() && trimmed.contains("\"model\"");
+        let need_user = preview.is_empty() && trimmed.contains("\"user\"");
+        if !need_sid && !need_model && !need_user {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) else {
             continue;
         };
         let row_type = v.get("type").and_then(|t| t.as_str()).unwrap_or("");

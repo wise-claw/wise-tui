@@ -27,19 +27,43 @@ let state: SystemResourceSnapshotStoreState = {
   error: false,
   generation: 0,
 };
+/** 仅在 claudeProcesses 列表结构变化（pid/sessionId/projectPath/sessionSource）或 error 变化时更新，
+ *  避免每 15s 内存字节数波动触发整棵 LeftSidebar 重渲染。 */
+let claudeProcessesState: SystemResourceSnapshotStoreState = state;
 let consumers = 0;
 let disposePoll: (() => void) | null = null;
 let refreshInFlight: Promise<void> | null = null;
 const listeners = new Set<Listener>();
+const claudeProcessListeners = new Set<Listener>();
 
-function publish(): void {
-  for (const listener of listeners) {
+function publish(targetListeners: ReadonlySet<Listener>): void {
+  for (const listener of targetListeners) {
     try {
       listener();
     } catch {
       /* ignore subscriber errors */
     }
   }
+}
+
+function claudeProcessesStructurallyEqual(
+  a: readonly ClaudeHostProcess[],
+  b: readonly ClaudeHostProcess[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (
+      left.pid !== right.pid ||
+      left.sessionId !== right.sessionId ||
+      left.projectPath !== right.projectPath ||
+      left.sessionSource !== right.sessionSource
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function snapshotsEqual(a: SystemResourceSnapshot, b: SystemResourceSnapshot): boolean {
@@ -79,12 +103,22 @@ async function refreshOnce(): Promise<void> {
         claudeProcesses: next.claudeProcesses ?? [],
       };
       if (snapshotsEqual(state.snapshot, normalized) && !state.error) return;
+      const processesChanged =
+        state.error ||
+        !claudeProcessesStructurallyEqual(
+          claudeProcessesState.snapshot.claudeProcesses,
+          normalized.claudeProcesses,
+        );
       state = {
         snapshot: normalized,
         error: false,
         generation: state.generation + 1,
       };
-      publish();
+      publish(listeners);
+      if (processesChanged) {
+        claudeProcessesState = state;
+        publish(claudeProcessListeners);
+      }
     } catch {
       if (!state.error) {
         state = {
@@ -92,7 +126,9 @@ async function refreshOnce(): Promise<void> {
           error: true,
           generation: state.generation + 1,
         };
-        publish();
+        claudeProcessesState = state;
+        publish(listeners);
+        publish(claudeProcessListeners);
       }
     } finally {
       refreshInFlight = null;
@@ -140,6 +176,20 @@ export function subscribeSystemResourceSnapshot(listener: Listener): () => void 
   };
 }
 
+/** 仅监听宿主机 Claude 进程拓扑变化，忽略内存字节数周期性波动。 */
+export function subscribeSystemResourceClaudeProcesses(listener: Listener): () => void {
+  acquireConsumer();
+  claudeProcessListeners.add(listener);
+  return () => {
+    claudeProcessListeners.delete(listener);
+    releaseConsumer();
+  };
+}
+
+export function getSystemResourceClaudeProcessesState(): SystemResourceSnapshotStoreState {
+  return claudeProcessesState;
+}
+
 export function getSystemResourceSnapshotStoreState(): SystemResourceSnapshotStoreState {
   return state;
 }
@@ -168,7 +218,9 @@ export function resetSystemResourceSnapshotStoreForTests(): void {
     error: false,
     generation: 0,
   };
+  claudeProcessesState = state;
   consumers = 0;
   refreshInFlight = null;
   listeners.clear();
+  claudeProcessListeners.clear();
 }

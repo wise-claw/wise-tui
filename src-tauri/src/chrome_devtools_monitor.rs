@@ -15,7 +15,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::connect_async;
@@ -381,6 +381,33 @@ fn lookup_orig_in_map_bytes(bytes: &[u8], line: u32, column: u32) -> Option<Stri
     Some(format!("{src}:{src_line}:{src_col}"))
 }
 
+fn shared_sourcemap_http_client() -> Option<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(SOURCEMAP_FETCH_TIMEOUT)
+                .redirect(reqwest::redirect::Policy::limited(3))
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
+
+fn shared_synthetic_http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(8))
+                .redirect(reqwest::redirect::Policy::limited(5))
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
 async fn fetch_map_bytes(map_url: &str) -> Option<Vec<u8>> {
     {
         let cache = sourcemap_bytes_cache().lock().ok()?;
@@ -388,11 +415,7 @@ async fn fetch_map_bytes(map_url: &str) -> Option<Vec<u8>> {
             return hit.clone();
         }
     }
-    let client = reqwest::Client::builder()
-        .timeout(SOURCEMAP_FETCH_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::limited(3))
-        .build()
-        .ok()?;
+    let client = shared_sourcemap_http_client()?;
     let bytes = match client.get(map_url).send().await {
         Ok(resp) if resp.status().is_success() => resp.bytes().await.ok().map(|b| b.to_vec()),
         _ => None,
@@ -431,11 +454,7 @@ async fn append_orig_location(mut message: String, script_url: &str, line: u32, 
 }
 
 pub async fn probe_synthetic_url(url: &str) -> Result<u16, String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = shared_synthetic_http_client()?;
     let resp = client
         .get(url)
         .header("User-Agent", "Wise-PageMonitor/1.0")
@@ -519,7 +538,12 @@ enum MonitorCmd {
     Reload,
 }
 
+const MAX_TRACKED_CDP_REQUEST_URLS: usize = 2_048;
+
+static NEXT_MONITOR_RUN_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 struct MonitorSession {
+    run_id: u64,
     child: Option<Child>,
     cancel_tx: watch::Sender<bool>,
     cmd_tx: Option<mpsc::UnboundedSender<MonitorCmd>>,
@@ -528,9 +552,68 @@ struct MonitorSession {
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
+/// 启动阶段 RAII 守卫：在插入 `sessions` 前若探测端口或解析 WS 失败，自动结束已启动的 Chrome 进程。
+struct LaunchChildGuard(Option<Child>);
+
+impl LaunchChildGuard {
+    fn take(mut self) -> Option<Child> {
+        self.0.take()
+    }
+}
+
+impl Drop for LaunchChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct ChromeDevtoolsMonitorState {
     sessions: Mutex<HashMap<String, MonitorSession>>,
+}
+
+impl ChromeDevtoolsMonitorState {
+    pub(crate) fn shutdown_all(&self) -> usize {
+        let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let drained: Vec<MonitorSession> = guard.drain().map(|(_, s)| s).collect();
+        drop(guard);
+        let count = drained.len();
+        for mut session in drained {
+            stop_session_locked(&mut session);
+        }
+        count
+    }
+
+    fn cleanup_finished_run(&self, session_id: &str, run_id: u64) {
+        let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let matches = guard
+            .get(session_id)
+            .map(|s| s.run_id == run_id)
+            .unwrap_or(false);
+        if !matches {
+            return;
+        }
+        if let Some(mut session) = guard.remove(session_id) {
+            drop(guard);
+            // 任务本身已退出，不再 abort 自身；仅回收已启动的子进程句柄避免僵尸进程。
+            session.task = None;
+            if let Some(mut child) = session.child.take() {
+                if matches!(child.try_wait(), Ok(None)) {
+                    let _ = child.kill();
+                }
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
+impl Drop for ChromeDevtoolsMonitorState {
+    fn drop(&mut self) {
+        let _ = self.shutdown_all();
+    }
 }
 
 fn wise_chrome_profile_dir(session_id: &str) -> Result<PathBuf, String> {
@@ -710,11 +793,17 @@ fn pick_best_page_ws(pages: &[Value], preferred_url: &str) -> Option<(String, i3
     best
 }
 
-async fn http_json_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(3))
-        .build()
-        .map_err(|e| e.to_string())
+async fn http_json_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(3))
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 async fn probe_debug_port(port: u16) -> Result<(), String> {
@@ -1505,10 +1594,29 @@ async fn run_cdp_loop(
                         let method_name = params.pointer("/request/method").and_then(|v| v.as_str()).unwrap_or("GET");
                         let url = params.pointer("/request/url").and_then(|v| v.as_str()).unwrap_or("");
                         let timestamp = params.get("timestamp").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        if request_urls.len() >= MAX_TRACKED_CDP_REQUEST_URLS
+                            && !request_urls.contains_key(request_id)
+                        {
+                            // 淘汰最老的半数记录，避免缺省 loadingFinished/Failed 导致无界增长。
+                            let mut by_ts: Vec<(String, f64)> = request_urls
+                                .iter()
+                                .map(|(k, (_, _, ts))| (k.clone(), *ts))
+                                .collect();
+                            by_ts.sort_by(|a, b| a.1.total_cmp(&b.1));
+                            let drop_count = by_ts.len() / 2;
+                            for (old_key, _) in by_ts.into_iter().take(drop_count.max(1)) {
+                                request_urls.remove(&old_key);
+                            }
+                        }
                         request_urls.insert(
                             request_id.to_string(),
                             (method_name.to_string(), url.to_string(), timestamp),
                         );
+                    }
+                    "Network.loadingFinished" => {
+                        if let Some(request_id) = params.get("requestId").and_then(|v| v.as_str()) {
+                            request_urls.remove(request_id);
+                        }
                     }
                     "Network.responseReceived" => {
                         let Some(request_id) = params.get("requestId").and_then(|v| v.as_str()) else { continue; };
@@ -1562,14 +1670,14 @@ async fn run_cdp_loop(
                     }
                     "Network.loadingFailed" => {
                         let Some(request_id) = params.get("requestId").and_then(|v| v.as_str()) else { continue; };
+                        let removed = request_urls.remove(request_id);
                         let error_text = params.get("errorText").and_then(|v| v.as_str()).unwrap_or("failed");
                         let lower = error_text.to_ascii_lowercase();
                         if lower.contains("abort") || lower.contains("cancel") {
                             continue;
                         }
-                        let (method_name, url, _) = request_urls
-                            .remove(request_id)
-                            .unwrap_or_else(|| ("GET".into(), String::new(), 0.0));
+                        let (method_name, url, _) =
+                            removed.unwrap_or_else(|| ("GET".into(), String::new(), 0.0));
                         let resource_type = params
                             .get("type")
                             .and_then(|v| v.as_str())
@@ -1666,12 +1774,13 @@ pub async fn chrome_devtools_monitor_start(
             synthetic_interval_secs,
         )?;
         let (cancel_tx, cancel_rx) = watch::channel(false);
+        let run_id = NEXT_MONITOR_RUN_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let session_clone = session_id.clone();
         let url_clone = url.clone();
         let app_clone = app.clone();
         let task = tokio::spawn(async move {
             run_synthetic_loop(
-                app_clone,
+                app_clone.clone(),
                 session_clone.clone(),
                 url_clone,
                 synthetic_interval_secs,
@@ -1679,21 +1788,28 @@ pub async fn chrome_devtools_monitor_start(
             )
             .await;
             crate::chrome_page_monitor_bridge::clear_active_monitor(&session_clone);
+            if let Some(st) = app_clone.try_state::<ChromeDevtoolsMonitorState>() {
+                st.cleanup_finished_run(&session_clone, run_id);
+            }
         });
         let mut guard = state
             .sessions
             .lock()
             .map_err(|_| "Chrome 监控状态锁失败".to_string())?;
-        guard.insert(
+        if let Some(mut overwritten) = guard.insert(
             session_id.clone(),
             MonitorSession {
+                run_id,
                 child: None,
                 cancel_tx,
                 cmd_tx: None,
                 extension_mode: true,
                 task: Some(task),
             },
-        );
+        ) {
+            drop(guard);
+            stop_session_locked(&mut overwritten);
+        }
         let _ = port;
         return Ok(());
     } else if mode == "attach" {
@@ -1714,22 +1830,23 @@ pub async fn chrome_devtools_monitor_start(
         )
     } else {
         let profile = wise_chrome_profile_dir(&session_id)?;
-        let child = launch_chrome(&profile, &url)?;
+        let child_guard = LaunchChildGuard(Some(launch_chrome(&profile, &url)?));
         let (port, _path) = wait_for_devtools_port(&profile).await?;
         tokio::time::sleep(Duration::from_millis(400)).await;
         let (ws, _) = resolve_page_ws_url(port, &url).await?;
-        (Some(child), ws, Some(url.clone()))
+        (child_guard.take(), ws, Some(url.clone()))
     };
 
     let (cancel_tx, cancel_rx) = watch::channel(false);
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let run_id = NEXT_MONITOR_RUN_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let app_clone = app.clone();
     let session_clone = session_id.clone();
     let monitor_url = url.clone();
     let task = tokio::spawn(async move {
         run_cdp_loop(
-            app_clone,
-            session_clone,
+            app_clone.clone(),
+            session_clone.clone(),
             ws_url,
             navigate_url,
             monitor_url,
@@ -1739,22 +1856,29 @@ pub async fn chrome_devtools_monitor_start(
             cmd_rx,
         )
         .await;
+        if let Some(st) = app_clone.try_state::<ChromeDevtoolsMonitorState>() {
+            st.cleanup_finished_run(&session_clone, run_id);
+        }
     });
 
     let mut guard = state
         .sessions
         .lock()
         .map_err(|_| "Chrome 监控状态锁失败".to_string())?;
-    guard.insert(
+    if let Some(mut overwritten) = guard.insert(
         session_id,
         MonitorSession {
+            run_id,
             child,
             cancel_tx,
             cmd_tx: Some(cmd_tx),
             extension_mode: false,
             task: Some(task),
         },
-    );
+    ) {
+        drop(guard);
+        stop_session_locked(&mut overwritten);
+    }
     Ok(())
 }
 

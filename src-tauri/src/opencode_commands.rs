@@ -482,6 +482,28 @@ fn attach_opencode_child_io(
             }
         }
 
+        // 清理活跃子进程索引（与 codex_commands / qoder_commands 对齐，避免每次执行永久泄漏条目）。
+        if let Some(inv_key) = invocation_key_wait.as_deref() {
+            let mut inv_map = runtime_wait.active_child_by_invocation_key.lock().await;
+            if inv_map
+                .get(inv_key)
+                .map(|slot| Arc::ptr_eq(slot, &wait_child_wait))
+                .unwrap_or(false)
+            {
+                inv_map.remove(inv_key);
+            }
+        }
+        {
+            let mut sess_map = runtime_wait.active_child_by_claude_session.lock().await;
+            if sess_map
+                .get(&session_id_wait)
+                .map(|slot| Arc::ptr_eq(slot, &wait_child_wait))
+                .unwrap_or(false)
+            {
+                sess_map.remove(&session_id_wait);
+            }
+        }
+
         registry_wait.mark_completed(&session_id_wait, success);
         emit_opencode_complete(
             &app_wait,

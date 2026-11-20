@@ -11,6 +11,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot, Mutex};
 
 use crate::pending_rpc_request::{PendingRequestMap, PendingResponse};
+use crate::rpc_background_tasks::RpcBackgroundTasks;
 
 use crate::acp_engine::AcpEngine;
 use crate::opencode_acp_types::{JsonRpcId, JsonRpcMessage};
@@ -18,16 +19,35 @@ use crate::opencode_acp_types::{JsonRpcId, JsonRpcMessage};
 /// Manages an ACP agent subprocess over stdio (NDJSON JSON-RPC 2.0).
 pub struct OpencodeAcpTransport {
     child: Child,
+    #[cfg(unix)]
+    pgid: Option<i32>,
     stdin: Mutex<tokio::process::ChildStdin>,
     notification_rx: mpsc::Receiver<(String, Option<Value>)>,
     server_request_rx: mpsc::Receiver<(JsonRpcId, String, Option<Value>)>,
     pending_requests: PendingRequestMap<JsonRpcId, JsonRpcMessage>,
     next_id: AtomicU64,
+    tasks: RpcBackgroundTasks,
+}
+
+impl OpencodeAcpTransport {
+    fn kill_process_tree(&mut self) {
+        #[cfg(unix)]
+        if let Some(pgid) = self.pgid.take() {
+            unsafe {
+                libc::killpg(pgid, libc::SIGKILL);
+            }
+        }
+        let _ = self.child.start_kill();
+    }
 }
 
 impl Drop for OpencodeAcpTransport {
     fn drop(&mut self) {
-        let _ = self.child.start_kill();
+        self.pending_requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.kill_process_tree();
     }
 }
 
@@ -40,6 +60,9 @@ impl OpencodeAcpTransport {
         cmd.stdin(Stdio::piped());
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
+        cmd.kill_on_drop(true);
+        #[cfg(unix)]
+        cmd.process_group(0);
         if let Some(dir) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
             cmd.current_dir(dir);
         }
@@ -47,6 +70,8 @@ impl OpencodeAcpTransport {
         let mut child = cmd.spawn().with_context(|| {
             format!("Failed to spawn {} acp: {binary_path}", engine.display_name())
         })?;
+        #[cfg(unix)]
+        let pgid = child.id().map(|pid| pid as i32);
 
         let stdin = child
             .stdin
@@ -61,11 +86,12 @@ impl OpencodeAcpTransport {
         let (notification_tx, notification_rx) = mpsc::channel::<(String, Option<Value>)>(512);
         let (server_request_tx, server_request_rx) =
             mpsc::channel::<(JsonRpcId, String, Option<Value>)>(128);
+        let mut tasks = RpcBackgroundTasks::default();
 
         if let Some(stderr) = child.stderr.take() {
             let debug_env = engine.debug_env();
             let debug_prefix = format!("[{}_acp:stderr]", engine.kind());
-            tokio::spawn(async move {
+            tasks.spawn(async move {
                 let reader = BufReader::new(stderr);
                 let mut lines = reader.lines();
                 while let Ok(Some(line)) = lines.next_line().await {
@@ -78,7 +104,7 @@ impl OpencodeAcpTransport {
 
         let pending_for_reader = Arc::clone(&pending_requests);
         let reader_engine = engine;
-        tokio::spawn(async move {
+        tasks.spawn(async move {
             let reader = BufReader::new(stdout);
             let mut lines = reader.lines();
             loop {
@@ -106,11 +132,14 @@ impl OpencodeAcpTransport {
 
         Ok(Self {
             child,
+            #[cfg(unix)]
+            pgid,
             stdin: Mutex::new(stdin),
             notification_rx,
             server_request_rx,
             pending_requests,
             next_id: AtomicU64::new(1),
+            tasks,
         })
     }
 
@@ -162,12 +191,11 @@ impl OpencodeAcpTransport {
                 id, method, params, ..
             } => {
                 if server_request_tx
-                    .send((id.clone(), method.clone(), params))
-                    .await
+                    .try_send((id.clone(), method.clone(), params))
                     .is_err()
                 {
                     eprintln!(
-                        "[{}_acp] Server-request channel closed: {method} id={id:?}",
+                        "[{}_acp] Server-request channel full/closed, dropping: {method} id={id:?}",
                         engine.kind()
                     );
                 }
@@ -279,8 +307,13 @@ impl OpencodeAcpTransport {
     }
 
     pub async fn shutdown(&mut self) -> Result<()> {
-        let _ = self.child.kill().await;
-        let _ = self.child.wait().await;
+        self.pending_requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.kill_process_tree();
+        self.tasks.shutdown().await;
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(500), self.child.wait()).await;
         Ok(())
     }
 
@@ -349,11 +382,14 @@ mod request_lifecycle_tests {
         let stdin = child.stdin.take().unwrap();
         let mut transport = OpencodeAcpTransport {
             child,
+            #[cfg(unix)]
+            pgid: None,
             stdin: Mutex::new(stdin),
             notification_rx: mpsc::channel(1).1,
             server_request_rx: mpsc::channel(1).1,
             pending_requests: Arc::default(),
             next_id: AtomicU64::new(1),
+            tasks: RpcBackgroundTasks::default(),
         };
         let timeout = std::time::Duration::from_millis(5);
         // Cancellation while waiting to acquire stdin must release registration too.
