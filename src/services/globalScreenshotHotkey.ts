@@ -1,4 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
+import { isKeyShortcutCaptureListening } from "../utils/keyShortcutCaptureLock";
 import { getWiseHudModeActive } from "../stores/wiseHudModeStore";
 import type { ImageAttachmentPart } from "../types";
 import { shouldHandleComposerGlobalShortcut } from "../utils/composerShortcutSurface";
@@ -135,6 +136,7 @@ export function initGlobalAtMentionShortcutRouting(): void {
 
 /** 全局 @ 快捷键：投递到最近触摸的会话输入框（双栏时避免重复插入） */
 export function routeGlobalAtMentionShortcut(targetKey: string): void {
+  if (isKeyShortcutCaptureListening()) return;
   const key = targetKey.trim();
   if (!key) return;
   const now = Date.now();

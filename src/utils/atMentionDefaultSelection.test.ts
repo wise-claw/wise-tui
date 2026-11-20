@@ -6,6 +6,8 @@ describe("resolveAtMentionSelectedIndex", () => {
   const options = [
     { type: "execution_engine" as const, executionEngine: "claude" as const, name: "Claude Code" },
     { type: "execution_engine" as const, executionEngine: "codex" as const, name: "Codex CLI" },
+    { type: "repository" as const, name: "ai-agent-book" },
+    { type: "repository" as const, name: "wise-tui" },
     { type: "agent" as const, name: "终端01" },
     { type: "agent" as const, name: "终端02" },
   ];
@@ -16,9 +18,15 @@ describe("resolveAtMentionSelectedIndex", () => {
     ).toBe(1);
   });
 
+  test("selects configured repository by name", () => {
+    expect(
+      resolveAtMentionSelectedIndex(options, { kind: "repository", repositoryName: "wise-tui" }),
+    ).toBe(3);
+  });
+
   test("selects configured terminal by name", () => {
     expect(resolveAtMentionSelectedIndex(options, { kind: "terminal", employeeName: "终端02" })).toBe(
-      3,
+      5,
     );
   });
 

@@ -14,6 +14,8 @@ import {
   isSlashOptionAtMentionDefault,
 } from "../../constants/atMentionDefault";
 import { resolveAtMentionSelectedIndex } from "../../utils/atMentionDefaultSelection";
+import { keyboardEventToChord } from "../../utils/atMentionShortcutChord";
+import { beginKeyShortcutCapture, endKeyShortcutCapture } from "../../utils/keyShortcutCaptureLock";
 import type { TriggerInfo } from "./slash-trigger";
 import { listBuiltinSlashCommandsForEngine } from "../../constants/engineSlashCommands";
 import {
@@ -78,7 +80,9 @@ interface SlashPopoverProps {
   /** @ 空查询打开时默认高亮项（配置中心可改）。 */
   atMentionDefaultTarget?: AtMentionDefaultTarget;
   shortcutHints?: Readonly<Record<string, string>>;
-  /** 在菜单内将执行环境 / 终端设为 @ 默认。 */
+  /** 在菜单内直接录制 / 清除 @ 提及快捷键。 */
+  onAtMentionShortcutChange?: (target: AtMentionDefaultTarget, chord: string) => void | Promise<void>;
+  /** 在菜单内将执行环境 / 终端 / 仓库设为 @ 默认。 */
   onAtMentionDefaultTargetChange?: (target: AtMentionDefaultTarget) => void | Promise<void>;
   /** 当前会话执行引擎：决定 `/` 补全展示哪套内置命令。 */
   sessionExecutionEngine?: SessionExecutionEngine;
@@ -176,12 +180,14 @@ export function SlashPopover({
   deepseekAvailable = false,
   atMentionDefaultTarget = DEFAULT_AT_MENTION_DEFAULT_TARGET,
   shortcutHints,
+  onAtMentionShortcutChange,
   onAtMentionDefaultTargetChange,
   sessionExecutionEngine = "claude",
   zIndex = 1200,
   layout = "anchored",
 }: SlashPopoverProps) {
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [recordingTarget, setRecordingTarget] = useState<AtMentionDefaultTarget | null>(null);
   const popoverListRef = React.useRef<HTMLDivElement | null>(null);
   const [fileResults, setFileResults] = useState<SlashOption[]>([]);
   const [fileLoading, setFileLoading] = useState(false);
@@ -468,9 +474,51 @@ export function SlashPopover({
   );
 
   useEffect(() => {
+    if (mode !== "at") {
+      setRecordingTarget(null);
+    }
+  }, [mode]);
+
+  useEffect(() => {
+    if (!recordingTarget || !onAtMentionShortcutChange) return;
+    beginKeyShortcutCapture();
+    const onCaptureKeyDown = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      if (event.key === "Escape") {
+        setRecordingTarget(null);
+        return;
+      }
+      if (
+        (event.key === "Backspace" || event.key === "Delete") &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
+        void onAtMentionShortcutChange(recordingTarget, "");
+        setRecordingTarget(null);
+        return;
+      }
+      const chord = keyboardEventToChord(event);
+      if (chord) {
+        void onAtMentionShortcutChange(recordingTarget, chord);
+        setRecordingTarget(null);
+      }
+    };
+    window.addEventListener("keydown", onCaptureKeyDown, { capture: true });
+    return () => {
+      endKeyShortcutCapture();
+      window.removeEventListener("keydown", onCaptureKeyDown, { capture: true });
+    };
+  }, [recordingTarget, onAtMentionShortcutChange]);
+
+  useEffect(() => {
     if (!mode) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (recordingTarget) return;
       const root = surfaceRef.current?.anchorEl?.();
       const target = e.target as Node | null;
       const active = document.activeElement;
@@ -511,7 +559,7 @@ export function SlashPopover({
     // 必须在 window 捕获阶段先于 Semi/Tiptap 处理方向键，否则编辑器可能移动光标并截断事件。
     window.addEventListener("keydown", handleKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", handleKeyDown, { capture: true });
-  }, [mode, options, optionsFingerprint, selectedIndex, handleSelect, onDismiss, surfaceRef]);
+  }, [mode, options, optionsFingerprint, selectedIndex, handleSelect, onDismiss, surfaceRef, recordingTarget]);
 
   useEffect(() => {
     if (!mode) return;
@@ -657,7 +705,15 @@ export function SlashPopover({
       ) : (
         options.map((opt, i) => {
           const shortcutTarget = atMentionDefaultTargetFromSlashOption(opt);
-          const shortcut = shortcutTarget ? shortcutHints?.[encodeAtMentionDefaultSelectValue(shortcutTarget)] : undefined;
+          const shortcutTargetKey = shortcutTarget
+            ? encodeAtMentionDefaultSelectValue(shortcutTarget)
+            : undefined;
+          const shortcut = shortcutTargetKey ? shortcutHints?.[shortcutTargetKey] : undefined;
+          const isRecordingShortcut = Boolean(
+            recordingTarget &&
+              shortcutTargetKey &&
+              encodeAtMentionDefaultSelectValue(recordingTarget) === shortcutTargetKey,
+          );
           const showExecutionEngineTitle =
             opt.type === "execution_engine" &&
             (i === 0 || options[i - 1]?.type !== "execution_engine");
@@ -708,7 +764,64 @@ export function SlashPopover({
                     conversationMode,
                   )}
                 </div>
-                {!conversationMode && atMentionDefaultTargetFromSlashOption(opt) && onAtMentionDefaultTargetChange ? (
+                {!conversationMode && shortcutTarget && onAtMentionShortcutChange ? (
+                  <span className="app-claude-slash-popover-item__shortcut-group">
+                    <button
+                      type="button"
+                      className={`app-claude-slash-popover-item__shortcut-btn${
+                        isRecordingShortcut
+                          ? " app-claude-slash-popover-item__shortcut-btn--recording"
+                          : shortcut
+                            ? " app-claude-slash-popover-item__shortcut-btn--bound"
+                            : ""
+                      }`}
+                      title={
+                        isRecordingShortcut
+                          ? "按下含修饰键的组合键（Esc 取消，Backspace 清除）"
+                          : shortcut
+                            ? `快捷键 ${shortcut}（点击修改）`
+                            : "设置快捷键（需含修饰键，如 ⌥⇧1）"
+                      }
+                      aria-label={
+                        isRecordingShortcut
+                          ? "正在录制快捷键"
+                          : shortcut
+                            ? `更改快捷键 ${shortcut}`
+                            : "设置快捷键"
+                      }
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setRecordingTarget(isRecordingShortcut ? null : shortcutTarget);
+                      }}
+                    >
+                      {isRecordingShortcut ? "请按键…" : shortcut ?? "快捷键"}
+                    </button>
+                    {!isRecordingShortcut && shortcut ? (
+                      <button
+                        type="button"
+                        className="app-claude-slash-popover-item__shortcut-clear"
+                        title="清除快捷键"
+                        aria-label="清除快捷键"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void onAtMentionShortcutChange(shortcutTarget, "");
+                        }}
+                      >
+                        ×
+                      </button>
+                    ) : null}
+                  </span>
+                ) : shortcut ? (
+                  <kbd
+                    className="app-claude-slash-popover-item__shortcut"
+                    title={`快捷键 ${shortcut}`}
+                  >
+                    {shortcut}
+                  </kbd>
+                ) : null}
+                {!conversationMode && shortcutTarget && onAtMentionDefaultTargetChange ? (
                   <button
                     type="button"
                     className={`app-claude-slash-popover-item__default-btn${

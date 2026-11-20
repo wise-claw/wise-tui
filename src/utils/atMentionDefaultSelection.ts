@@ -19,6 +19,13 @@ function optionMatchesTarget(opt: AtMentionPopoverOption, target: AtMentionDefau
       normalizeTerminalDispatchName(name) === normalizeTerminalDispatchName(target.employeeName)
     );
   }
+  if (target.kind === "repository") {
+    const name = opt.name?.trim() ?? "";
+    return (
+      opt.type === "repository" &&
+      name.toLowerCase() === target.repositoryName.trim().toLowerCase()
+    );
+  }
   return false;
 }
 

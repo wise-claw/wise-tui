@@ -68,7 +68,9 @@ import {
   setFeedbackGlobalRuleEnabled,
 } from "../../services/sessionFeedbackGlobalRulesStore";
 import { listEmployees } from "../../services/employees";
-import type { EmployeeItem } from "../../types";
+import { loadRepositories } from "../../services/repository";
+import type { EmployeeItem, Repository } from "../../types";
+import { buildRepositoryMentionOptions } from "../../utils/projectRoleTagOptions";
 import { isOmcMonitorEmployeeRecord } from "../../utils/omcMonitorEmployeeSession";
 import { AppUpdateSection } from "./AppUpdateSection";
 import { DefaultConfigBrowser } from "./DefaultConfigBrowser";
@@ -109,6 +111,7 @@ export function DefaultConfigPanel() {
   const openInTerminalShortcut = useOpenInTerminalShortcutSetting();
   const openInEditorShortcut = useOpenInEditorShortcutSetting();
   const [terminalEmployees, setTerminalEmployees] = useState<EmployeeItem[]>([]);
+  const [repositories, setRepositories] = useState<Repository[]>([]);
   /** null = 随内容：含开关以外字段时展开 JSON。 */
   const [claudeJsonPref, setClaudeJsonPref] = useState<boolean | null>(null);
   /** 从预设进入沙箱/审批细调；与「当前不是四档预设」一起决定是否展开。 */
@@ -127,6 +130,29 @@ export function DefaultConfigPanel() {
     };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    void loadRepositories()
+      .then((rows) => {
+        if (cancelled) return;
+        setRepositories(rows);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const repositoryMentionOptions = useMemo(() => {
+    const seen = new Set<string>();
+    return buildRepositoryMentionOptions(repositories).filter((repo) => {
+      const key = repo.mention.trim();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [repositories]);
+
   const atMentionDefaultSelectOptions = useMemo(() => {
     const engines = SESSION_EXECUTION_ENGINES_OFFERED.map((engine) => ({
       value: encodeAtMentionDefaultSelectValue({ kind: "execution_engine", engine }),
@@ -136,8 +162,12 @@ export function DefaultConfigPanel() {
       value: encodeAtMentionDefaultSelectValue({ kind: "terminal", employeeName: employee.name }),
       label: `终端 · ${employee.name}`,
     }));
-    return [...engines, ...terminals];
-  }, [terminalEmployees]);
+    const repos = repositoryMentionOptions.map((repo) => ({
+      value: encodeAtMentionDefaultSelectValue({ kind: "repository", repositoryName: repo.mention }),
+      label: `仓库 · ${repo.label}`,
+    }));
+    return [...engines, ...terminals, ...repos];
+  }, [terminalEmployees, repositoryMentionOptions]);
 
   const atMentionDefaultSelectValue = encodeAtMentionDefaultSelectValue(atMentionDefault.target);
 
@@ -157,8 +187,15 @@ export function DefaultConfigPanel() {
         group: "终端",
       });
     }
+    for (const repo of repositoryMentionOptions) {
+      rows.push({
+        target: { kind: "repository", repositoryName: repo.mention },
+        label: repo.label,
+        group: "仓库",
+      });
+    }
     return rows;
-  }, [terminalEmployees]);
+  }, [terminalEmployees, repositoryMentionOptions]);
 
   const topbarToolOptions = useMemo(
     () => [
@@ -1112,7 +1149,7 @@ export function DefaultConfigPanel() {
           <DefaultConfigRow
             title="@ 快捷键"
             hint="聚焦输入框时"
-            detail="聚焦输入框时按键插入 @ 提及（Esc 取消录制）"
+            detail="聚焦输入框时按键插入 @ 提及（执行环境、终端、仓库；Esc 取消录制）"
             layout="stack"
             control={
               <ul className="app-default-config-at-mention-shortcuts">

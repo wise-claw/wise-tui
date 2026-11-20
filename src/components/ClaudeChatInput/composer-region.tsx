@@ -824,7 +824,8 @@ function ComposerInner({
   const isClaudeEngine = sessionExecutionEngine === "claude";
   const { target: atMentionDefaultTarget, save: saveAtMentionDefaultTarget } =
     useAtMentionDefaultTarget();
-  const { bindings: atMentionShortcutBindings } = useAtMentionShortcuts();
+  const { bindings: atMentionShortcutBindings, saveForTarget: saveAtMentionShortcutForTarget } =
+    useAtMentionShortcuts();
   const atMentionShortcutHints = useMemo(() => Object.fromEntries(
     atMentionShortcutBindings.map(binding => [binding.targetKey, binding.displayKeys]),
   ), [atMentionShortcutBindings]);
@@ -4082,6 +4083,9 @@ function ComposerInner({
                 deepseekAvailable={deepseekAvailable}
                 atMentionDefaultTarget={atMentionDefaultTarget}
                 shortcutHints={atMentionShortcutHints}
+                onAtMentionShortcutChange={(target, chord) =>
+                  void saveAtMentionShortcutForTarget(target, chord)
+                }
                 onAtMentionDefaultTargetChange={(next) => void saveAtMentionDefaultTarget(next)}
                 sessionExecutionEngine={sessionExecutionEngine}
                 layout={hudChrome ? "inline" : "anchored"}

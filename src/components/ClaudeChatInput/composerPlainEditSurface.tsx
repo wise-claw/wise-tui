@@ -2,10 +2,11 @@ import { trimComposerPaste } from "./composerPaste";
 import { AIChatInput, ConfigProvider as SemiConfigProvider } from "@douyinfe/semi-ui";
 import semiLocaleZhCN from "@douyinfe/semi-ui/lib/es/locale/source/zh_CN";
 import type { Content } from "@douyinfe/semi-ui/lib/es/aiChatInput/interface";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AIChatInput as AIChatInputType } from "@douyinfe/semi-ui";
 import { loadSlashCatalog } from "../../services/slashCatalogCache";
 import { useAtMentionDefaultTarget } from "../../hooks/useAtMentionDefaultTarget";
+import { useAtMentionShortcuts } from "../../hooks/useAtMentionShortcuts";
 import { SlashPopover } from "./slash-popover";
 import type { ComposerPlainSurface } from "./slash-popover";
 import type { TriggerInfo } from "./slash-trigger";
@@ -175,6 +176,15 @@ export function ComposerPlainEditSurface({
   triggerRef.current = trigger;
   const { target: atMentionDefaultTarget, save: saveAtMentionDefaultTarget } =
     useAtMentionDefaultTarget();
+  const { bindings: atMentionShortcutBindings, saveForTarget: saveAtMentionShortcutForTarget } =
+    useAtMentionShortcuts();
+  const atMentionShortcutHints = useMemo(
+    () =>
+      Object.fromEntries(
+        atMentionShortcutBindings.map((binding) => [binding.targetKey, binding.displayKeys]),
+      ),
+    [atMentionShortcutBindings],
+  );
 
   useEffect(() => {
     setSemiEditorReady(true);
@@ -376,6 +386,10 @@ export function ComposerPlainEditSurface({
           qoderAvailable={qoderAvailable}
           deepseekAvailable={deepseekAvailable}
           atMentionDefaultTarget={atMentionDefaultTarget}
+          shortcutHints={atMentionShortcutHints}
+          onAtMentionShortcutChange={(target, chord) =>
+            void saveAtMentionShortcutForTarget(target, chord)
+          }
           onAtMentionDefaultTargetChange={(next) => void saveAtMentionDefaultTarget(next)}
           sessionExecutionEngine={sessionExecutionEngine}
         />

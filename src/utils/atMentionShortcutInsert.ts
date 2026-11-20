@@ -6,5 +6,8 @@ export function atMentionInsertionText(target: AtMentionDefaultTarget): string {
   if (target.kind === "terminal") {
     return `@${target.employeeName.trim()}`;
   }
+  if (target.kind === "repository") {
+    return `@${target.repositoryName.trim()}`;
+  }
   return `@${EXECUTION_ENVIRONMENT_ENGINE_MENTION_NAMES[target.engine]}`;
 }

@@ -6,7 +6,8 @@ import {
 
 export type AtMentionDefaultTarget =
   | { kind: "execution_engine"; engine: SessionExecutionEngine }
-  | { kind: "terminal"; employeeName: string };
+  | { kind: "terminal"; employeeName: string }
+  | { kind: "repository"; repositoryName: string };
 
 export const DEFAULT_AT_MENTION_DEFAULT_TARGET: AtMentionDefaultTarget = {
   kind: "execution_engine",
@@ -15,10 +16,20 @@ export const DEFAULT_AT_MENTION_DEFAULT_TARGET: AtMentionDefaultTarget = {
 
 export function normalizeAtMentionDefaultTarget(raw: unknown): AtMentionDefaultTarget {
   if (!raw || typeof raw !== "object") return DEFAULT_AT_MENTION_DEFAULT_TARGET;
-  const record = raw as { kind?: unknown; engine?: unknown; employeeName?: unknown };
+  const record = raw as {
+    kind?: unknown;
+    engine?: unknown;
+    employeeName?: unknown;
+    repositoryName?: unknown;
+  };
   if (record.kind === "terminal") {
     const employeeName = typeof record.employeeName === "string" ? record.employeeName.trim() : "";
     if (employeeName) return { kind: "terminal", employeeName };
+  }
+  if (record.kind === "repository") {
+    const repositoryName =
+      typeof record.repositoryName === "string" ? record.repositoryName.trim() : "";
+    if (repositoryName) return { kind: "repository", repositoryName };
   }
   if (record.kind === "execution_engine" || record.engine != null) {
     return {
@@ -36,6 +47,9 @@ export function encodeAtMentionDefaultSelectValue(target: AtMentionDefaultTarget
   if (target.kind === "terminal") {
     return `terminal:${target.employeeName}`;
   }
+  if (target.kind === "repository") {
+    return `repository:${target.repositoryName.trim()}`;
+  }
   return `execution_engine:${target.engine}`;
 }
 
@@ -45,6 +59,10 @@ export function decodeAtMentionDefaultSelectValue(raw: string): AtMentionDefault
   if (trimmed.startsWith("terminal:")) {
     const employeeName = trimmed.slice("terminal:".length).trim();
     return employeeName ? { kind: "terminal", employeeName } : null;
+  }
+  if (trimmed.startsWith("repository:")) {
+    const repositoryName = trimmed.slice("repository:".length).trim();
+    return repositoryName ? { kind: "repository", repositoryName } : null;
   }
   if (trimmed.startsWith("execution_engine:")) {
     const engine = trimmed.slice("execution_engine:".length).trim();
@@ -57,6 +75,7 @@ export function decodeAtMentionDefaultSelectValue(raw: string): AtMentionDefault
 
 export function atMentionDefaultTargetLabel(target: AtMentionDefaultTarget): string {
   if (target.kind === "terminal") return target.employeeName;
+  if (target.kind === "repository") return target.repositoryName;
   return SESSION_EXECUTION_ENGINE_LABELS[target.engine].title;
 }
 
@@ -69,6 +88,12 @@ export function atMentionDefaultTargetsEqual(
     return (
       right.kind === "terminal" &&
       left.employeeName.trim() === right.employeeName.trim()
+    );
+  }
+  if (left.kind === "repository") {
+    return (
+      right.kind === "repository" &&
+      left.repositoryName.trim() === right.repositoryName.trim()
     );
   }
   return right.kind === "execution_engine" && left.engine === right.engine;
@@ -85,6 +110,9 @@ export function atMentionDefaultTargetFromSlashOption(input: {
   const terminalName = input.name?.trim() ?? "";
   if (input.type === "agent" && terminalName) {
     return { kind: "terminal", employeeName: terminalName };
+  }
+  if (input.type === "repository" && terminalName) {
+    return { kind: "repository", repositoryName: terminalName };
   }
   return null;
 }
