@@ -76,6 +76,10 @@ const MIGRATION_059: &str = include_str!("../migrations/059_workspace_todos_quad
 const MIGRATION_060: &str = include_str!("../migrations/060_harness_evolution.sql");
 const MIGRATION_061: &str = include_str!("../migrations/061_bot_workbench.sql");
 const MIGRATION_062: &str = include_str!("../migrations/062_performance_indexes.sql");
+const MIGRATION_063: &str = include_str!("../migrations/063_harness_verification_gate.sql");
+const MIGRATION_064: &str = include_str!("../migrations/064_harness_skill_telemetry_and_compiler.sql");
+const MIGRATION_065: &str = include_str!("../migrations/065_harness_eval_gate.sql");
+const MIGRATION_066: &str = include_str!("../migrations/066_harness_multi_engine_arena.sql");
 const PLATFORM_SPLIT_PROMPT_SEED_JSON: &str =
     include_str!("../migrations/005_platform_split_prompt_seed.json");
 
@@ -322,6 +326,10 @@ const MIGRATIONS: &[Migration] = &[
     Migration { name: "060_harness_evolution", action: MigrationAction::Sql(MIGRATION_060) },
     Migration { name: "061_bot_workbench", action: MigrationAction::Sql(MIGRATION_061) },
     Migration { name: "062_performance_indexes", action: MigrationAction::Sql(MIGRATION_062) },
+    Migration { name: "063_harness_verification_gate", action: MigrationAction::Sql(MIGRATION_063) },
+    Migration { name: "064_harness_skill_telemetry_and_compiler", action: MigrationAction::Sql(MIGRATION_064) },
+    Migration { name: "065_harness_eval_gate", action: MigrationAction::Sql(MIGRATION_065) },
+    Migration { name: "066_harness_multi_engine_arena", action: MigrationAction::Sql(MIGRATION_066) },
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -2120,6 +2128,10 @@ mod tests {
                 "060_harness_evolution",
                 "061_bot_workbench",
                 "062_performance_indexes",
+                "063_harness_verification_gate",
+                "064_harness_skill_telemetry_and_compiler",
+                "065_harness_eval_gate",
+                "066_harness_multi_engine_arena",
             ]
         );
     }

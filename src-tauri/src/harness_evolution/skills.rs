@@ -481,3 +481,306 @@ pub(crate) fn list_repo_skills_catalog(repository_path: &str) -> Result<Vec<Repo
     entries.sort_by(|a, b| a.skill_id.cmp(&b.skill_id));
     Ok(entries)
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessSkillMetric {
+    pub repository_path: String,
+    pub skill_id: String,
+    pub description: Option<String>,
+    pub relative_path: Option<String>,
+    pub installed: bool,
+    pub catalog_injected_count: i64,
+    pub actual_loaded_count: i64,
+    pub hard_pass_count: i64,
+    pub hard_fail_count: i64,
+    pub selection_rate: f64,
+    pub hard_pass_rate: Option<f64>,
+    pub last_loaded_at: Option<i64>,
+    pub lifecycle_status: String,
+    pub updated_at: i64,
+}
+
+fn compute_skill_lifecycle_status(
+    current_status: &str,
+    injected: i64,
+    loaded: i64,
+    hard_pass: i64,
+    hard_fail: i64,
+) -> String {
+    if current_status == "retired" {
+        return "retired".to_string();
+    }
+    let hard_total = hard_pass + hard_fail;
+    if loaded >= 3 && hard_total >= 3 && (hard_fail as f64) / (hard_total as f64) >= 0.5 {
+        return "retire_suggested".to_string();
+    }
+    if injected >= 10 && (loaded as f64) / (injected as f64) < 0.05 {
+        return "refine_suggested".to_string();
+    }
+    "active".to_string()
+}
+
+/// 结算单个技能在本次会话中的注入、实际加载与硬验证通过/失败指标。
+pub(crate) fn record_skill_attribution_outcome(
+    conn: &Connection,
+    repository_path: &str,
+    skill_id: &str,
+    was_injected: bool,
+    was_loaded: bool,
+    outcome: &str,
+    evidence_source: &str,
+) -> Result<(), String> {
+    let repo = normalize_repo_path(repository_path);
+    let sid = skill_id.trim();
+    if repo.is_empty() || sid.is_empty() {
+        return Ok(());
+    }
+    let now = now_ms();
+    let existing: Option<(i64, i64, i64, i64, Option<i64>, String)> = conn
+        .query_row(
+            "SELECT catalog_injected_count, actual_loaded_count, hard_pass_count, hard_fail_count,
+                    last_loaded_at, lifecycle_status
+             FROM harness_skill_metrics
+             WHERE repository_path = ?1 AND skill_id = ?2",
+            params![repo, sid],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        )
+        .optional()
+        .map_err(|e| format!("查询技能指标失败: {e}"))?;
+
+    let (cur_inj, cur_load, cur_pass, cur_fail, cur_last_load, cur_status) = existing
+        .unwrap_or((0, 0, 0, 0, None, "active".to_string()));
+
+    let next_inj = cur_inj + i64::from(was_injected);
+    let next_load = cur_load + i64::from(was_loaded);
+    let is_hard = evidence_source == "hard_gate";
+    let next_pass = cur_pass + i64::from(is_hard && was_loaded && outcome == "helpful");
+    let next_fail = cur_fail + i64::from(is_hard && was_loaded && outcome == "harmful");
+    let next_last_load = if was_loaded { Some(now) } else { cur_last_load };
+    let next_status =
+        compute_skill_lifecycle_status(&cur_status, next_inj, next_load, next_pass, next_fail);
+
+    conn.execute(
+        "INSERT INTO harness_skill_metrics (
+            repository_path, skill_id, catalog_injected_count, actual_loaded_count,
+            hard_pass_count, hard_fail_count, last_loaded_at, lifecycle_status, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT(repository_path, skill_id) DO UPDATE SET
+            catalog_injected_count = excluded.catalog_injected_count,
+            actual_loaded_count = excluded.actual_loaded_count,
+            hard_pass_count = excluded.hard_pass_count,
+            hard_fail_count = excluded.hard_fail_count,
+            last_loaded_at = excluded.last_loaded_at,
+            lifecycle_status = excluded.lifecycle_status,
+            updated_at = excluded.updated_at",
+        params![
+            repo,
+            sid,
+            next_inj,
+            next_load,
+            next_pass,
+            next_fail,
+            next_last_load,
+            next_status,
+            now
+        ],
+    )
+    .map_err(|e| format!("更新技能指标失败: {e}"))?;
+    Ok(())
+}
+
+/// 合并 SQLite 技能指标与磁盘已安装技能目录，返回完整的仓库技能遥测列表。
+pub(crate) fn list_skill_metrics(
+    conn: &Connection,
+    repository_path: &str,
+) -> Result<Vec<HarnessSkillMetric>, String> {
+    let repo = normalize_repo_path(repository_path);
+    if repo.is_empty() {
+        return Ok(Vec::new());
+    }
+    let catalog = list_repo_skills_catalog(&repo).unwrap_or_default();
+    let mut catalog_map: std::collections::HashMap<String, RepoSkillCatalogEntry> =
+        catalog.into_iter().map(|e| (e.skill_id.clone(), e)).collect();
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT skill_id, catalog_injected_count, actual_loaded_count,
+                    hard_pass_count, hard_fail_count, last_loaded_at, lifecycle_status, updated_at
+             FROM harness_skill_metrics
+             WHERE repository_path = ?1
+             ORDER BY updated_at DESC",
+        )
+        .map_err(|e| format!("查询技能指标列表失败: {e}"))?;
+
+    let mut out: Vec<HarnessSkillMetric> = Vec::new();
+    let rows = stmt
+        .query_map(params![repo], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, Option<i64>>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, i64>(7)?,
+            ))
+        })
+        .map_err(|e| format!("读取技能指标列表失败: {e}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("映射技能指标列表失败: {e}"))?;
+
+    for (skill_id, inj, load, pass, fail, last_loaded_at, status, updated_at) in rows {
+        let cat = catalog_map.remove(&skill_id);
+        let selection_rate = if inj > 0 {
+            (load as f64) / (inj as f64)
+        } else {
+            0.0
+        };
+        let hard_total = pass + fail;
+        let hard_pass_rate = if hard_total > 0 {
+            Some((pass as f64) / (hard_total as f64))
+        } else {
+            None
+        };
+        out.push(HarnessSkillMetric {
+            repository_path: repo.clone(),
+            skill_id,
+            description: cat.as_ref().map(|c| c.description.clone()),
+            relative_path: cat.as_ref().map(|c| c.relative_path.clone()),
+            installed: cat.is_some(),
+            catalog_injected_count: inj,
+            actual_loaded_count: load,
+            hard_pass_count: pass,
+            hard_fail_count: fail,
+            selection_rate,
+            hard_pass_rate,
+            last_loaded_at,
+            lifecycle_status: status,
+            updated_at,
+        });
+    }
+
+    for (_, cat) in catalog_map {
+        out.push(HarnessSkillMetric {
+            repository_path: repo.clone(),
+            skill_id: cat.skill_id,
+            description: Some(cat.description),
+            relative_path: Some(cat.relative_path),
+            installed: true,
+            catalog_injected_count: 0,
+            actual_loaded_count: 0,
+            hard_pass_count: 0,
+            hard_fail_count: 0,
+            selection_rate: 0.0,
+            hard_pass_rate: None,
+            last_loaded_at: None,
+            lifecycle_status: "active".to_string(),
+            updated_at: 0,
+        });
+    }
+
+    out.sort_by(|a, b| {
+        let rank = |s: &str| match s {
+            "retire_suggested" => 0,
+            "refine_suggested" => 1,
+            "active" => 2,
+            _ => 3,
+        };
+        rank(&a.lifecycle_status)
+            .cmp(&rank(&b.lifecycle_status))
+            .then_with(|| a.skill_id.cmp(&b.skill_id))
+    });
+    Ok(out)
+}
+
+/// 将已安装仓库技能安全退役：保存快照 + 归档草稿副本 + 移除生效 SKILL.md + 标记 retired。
+pub(crate) fn retire_installed_skill(
+    conn: &Connection,
+    repository_path: &str,
+    skill_id: &str,
+) -> Result<HarnessSkillDraft, String> {
+    let repo = normalize_repo_path(repository_path);
+    if repo.is_empty() {
+        return Err("仓库路径不能为空".to_string());
+    }
+    let sid = skill_id.trim().to_string();
+    validate_claude_skill_name(&sid)?;
+
+    let mut found_rel: Option<String> = None;
+    for root_rel in [".claude/skills", ".agents/skills"] {
+        let candidate_rel = format!("{root_rel}/{sid}/SKILL.md");
+        if Path::new(&repo).join(&candidate_rel).is_file() {
+            found_rel = Some(candidate_rel);
+            break;
+        }
+    }
+    let target_rel_path = found_rel.ok_or_else(|| format!("仓库中未找到已安装技能: {sid}"))?;
+    let live_path = Path::new(&repo).join(&target_rel_path);
+    let content = fs::read_to_string(&live_path)
+        .map_err(|e| format!("读取待退役技能文件失败: {e}"))?;
+    let description = parse_skill_md_frontmatter_description(&content)
+        .unwrap_or_else(|| format!("已退役技能 {sid}"));
+
+    let sha = sha256_hex(&content).chars().take(12).collect::<String>();
+    let snap_file = wise_skills_snapshots_dir(&repo)?
+        .join(&sid)
+        .join(format!("retire_{sha}.SKILL.md"));
+    write_file_atomic(&snap_file, &content)?;
+
+    let draft_file = wise_skills_drafts_dir(&repo)?
+        .join(&sid)
+        .join("SKILL.md");
+    write_file_atomic(&draft_file, &content)?;
+
+    fs::remove_file(&live_path).map_err(|e| format!("移除已退役技能文件失败: {e}"))?;
+
+    let now = now_ms();
+    let draft_id = new_id("hskill");
+    let draft_path_str = draft_file.to_string_lossy().to_string();
+    let snap_path_str = snap_file.to_string_lossy().to_string();
+
+    conn.execute(
+        "INSERT INTO harness_skill_drafts (
+            id, repository_path, skill_id, name, description, action, draft_path,
+            target_rel_path, rationale, source_session_id, source_engine, status,
+            snapshot_path, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, 'retire', ?6, ?7, '人工或遥测触发技能退役归档', NULL, NULL, 'archived', ?8, ?9, ?9)",
+        params![
+            draft_id,
+            repo,
+            sid,
+            sid,
+            description,
+            draft_path_str,
+            target_rel_path,
+            snap_path_str,
+            now
+        ],
+    )
+    .map_err(|e| format!("写入技能退役草稿记录失败: {e}"))?;
+
+    conn.execute(
+        "INSERT INTO harness_skill_metrics (
+            repository_path, skill_id, lifecycle_status, updated_at
+         ) VALUES (?1, ?2, 'retired', ?3)
+         ON CONFLICT(repository_path, skill_id) DO UPDATE SET
+            lifecycle_status = 'retired',
+            updated_at = excluded.updated_at",
+        params![repo, sid, now],
+    )
+    .map_err(|e| format!("更新技能退役状态失败: {e}"))?;
+
+    append_audit_log(
+        conn,
+        &repo,
+        "skill_retired",
+        Some("skill"),
+        Some(&draft_id),
+        &format!("已退役技能「{sid}」并归档快照"),
+        &json!({ "skillId": sid, "snapshotPath": snap_path_str }),
+    )?;
+
+    get_skill_draft(conn, &draft_id)
+}

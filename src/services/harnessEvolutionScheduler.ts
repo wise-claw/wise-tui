@@ -12,6 +12,8 @@ import {
   type DistillSessionResult,
 } from "./harnessDistiller";
 import { buildTrajectoryDigestFromSession } from "./trajectoryDigest";
+import { getVerificationProfile, runVerificationGate } from "./harnessVerification";
+import { resolveSessionAttributionV2 } from "./harnessCompiler";
 
 export const AUTO_DISTILL_DEBOUNCE_MS = 15_000;
 
@@ -116,26 +118,61 @@ export function pruneHarnessEvolutionSchedulerSessions(
   return changed;
 }
 
-/** 结算会话注入归因（会话从 running 离开终态时立即执行，低开销纯 SQLite 写操作）。 */
+/** 结算会话注入归因（M1+M2：软结算仅记 neutral/harmful，并同步回写技能注入与实际加载遥测）。 */
 export async function resolveAttributionOnSessionSettled(
   session: Pick<ClaudeSession, "id" | "repositoryPath" | "messages" | "executionEngine" | "status">,
 ): Promise<number> {
   const repoPath = session.repositoryPath.trim();
   if (!repoPath || !session.id.trim()) return 0;
   const digest = buildTrajectoryDigestFromSession({ session });
-  const outcome: "helpful" | "harmful" | "neutral" =
+  const outcome: "harmful" | "neutral" =
     session.status === "error" || digest.verdict === "failure"
       ? "harmful"
-      : digest.verdict === "success" || (session.status === "completed" && digest.assistantResolution.length > 0)
-        ? "helpful"
-        : "neutral";
-  return resolveSessionAttribution(repoPath, session.id, outcome).catch(() => 0);
+      : "neutral";
+  const summary = await resolveSessionAttributionV2({
+    repositoryPath: repoPath,
+    sessionId: session.id,
+    outcome,
+    evidenceSource: "soft",
+    loadedSkillIds: digest.skillLoads,
+  }).catch(() => null);
+  if (summary) {
+    return summary.resolvedExperiences + summary.resolvedSkills;
+  }
+  return resolveSessionAttribution(repoPath, session.id, outcome, {
+    evidenceSource: "soft",
+  }).catch(() => 0);
+}
+
+/** 若仓库开启了「会话结束后自动运行硬验证门闸」，则后台运行门闸并将该会话升级为硬归因。 */
+async function maybeAutoRunVerificationGate(
+  session: Pick<ClaudeSession, "id" | "repositoryPath" | "status">,
+): Promise<void> {
+  if (session.status === "error") return;
+  const repoPath = session.repositoryPath.trim();
+  if (!repoPath || !session.id.trim()) return;
+  const profile = await getVerificationProfile(repoPath).catch(() => null);
+  if (
+    !profile ||
+    !profile.enabled ||
+    !profile.autoRunOnSessionSettled ||
+    !profile.checks.some((c) => c.enabled)
+  ) {
+    return;
+  }
+  await runVerificationGate({
+    repositoryPath: repoPath,
+    sessionId: session.id,
+    triggerKind: "session_settled",
+    resolveAttribution: true,
+  }).catch(() => {});
 }
 
 /**
  * 会话轮次结束后调用：
- * 1. 立即结算本次会话已注入资产的归因；
- * 2. 若仓库开启了「自动静默沉淀」，防抖 15 秒后排入后台只读蒸馏队列。
+ * 1. 立即按软证据结算本次会话注入快照（错误→harmful，正常结束→neutral）；
+ * 2. 若仓库开启了自动硬验证门闸，后台运行门闸并将快照升级为 hard_gate 归因；
+ * 3. 若仓库开启了「自动静默沉淀」，防抖 15 秒后排入后台只读蒸馏队列。
  */
 export function onRepositorySessionTurnSettled(
   session: ClaudeSession,
@@ -144,7 +181,9 @@ export function onRepositorySessionTurnSettled(
   if (!session.repositoryPath.trim() || session.isSide || session.groupExecution) {
     return;
   }
-  void resolveAttributionOnSessionSettled(session);
+  void resolveAttributionOnSessionSettled(session).then(() =>
+    maybeAutoRunVerificationGate(session),
+  );
 
   cancelPendingAutoDistillation(session.id);
   const debounceMs = options?.debounceMs ?? AUTO_DISTILL_DEBOUNCE_MS;

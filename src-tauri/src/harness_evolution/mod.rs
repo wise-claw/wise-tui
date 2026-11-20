@@ -4,11 +4,15 @@
 //! - 仓库静态 Harness 规则受控提案（`AGENTS.md` / `CLAUDE.md` / `.claude/rules/*.md` 白名单 + SHA256 冲突检测 + 备份回滚）
 //! - 蒸馏运行游标、注入归因与审计日志
 
+pub(crate) mod arena;
 pub(crate) mod attribution;
 pub(crate) mod commands;
+pub(crate) mod compiler;
+pub(crate) mod eval_gate;
 pub(crate) mod memory;
 pub(crate) mod rules;
 pub(crate) mod skills;
+pub(crate) mod verifier;
 
 #[cfg(test)]
 mod tests;

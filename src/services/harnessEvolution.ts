@@ -234,6 +234,9 @@ export interface RepoHarnessHealthSummary {
   totalPendingReviewCount: number;
   totalHelpfulHits: number;
   totalHarmfulHits: number;
+  hardVerifiedAttributionCount: number;
+  softAttributionCount: number;
+  hardVerifiedAttributionRatio: number;
   staticRuleBudgets: StaticRuleFileBudget[];
 }
 
@@ -598,12 +601,15 @@ export async function resolveSessionAttribution(
   repositoryPath: string,
   sessionId: string,
   outcome: "helpful" | "harmful" | "neutral",
+  options?: { evidenceSource?: "soft" | "hard_gate"; verificationRunId?: string | null },
 ): Promise<number> {
   if (!isTauriIpcAlive()) return 0;
   return invoke<number>("harness_resolve_session_attribution", {
     repositoryPath,
     sessionId,
     outcome,
+    evidenceSource: options?.evidenceSource ?? "soft",
+    verificationRunId: options?.verificationRunId ?? null,
   });
 }
 

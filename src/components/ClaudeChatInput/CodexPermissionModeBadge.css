@@ -170,7 +170,122 @@
   color: var(--ant-color-warning);
 }
 
-/* The reasoning picker is opened from within the model dropdown. */
+/* 外置紧凑「推理强度」Tag：直接在底栏展示当前档位并一键切换 */
+.app-composer-reasoning-tag {
+  margin-left: 0;
+  height: 22px;
+  padding: 0 7px;
+  gap: 3px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: var(--ant-color-fill-quaternary);
+  border: 1px solid var(--ant-color-border-secondary);
+  color: var(--ant-color-text-secondary);
+  transition:
+    background-color var(--wise-motion-fast, 0.12s) ease,
+    border-color var(--wise-motion-fast, 0.12s) ease,
+    color var(--wise-motion-fast, 0.12s) ease;
+}
+
+.app-composer-reasoning-tag .anticon {
+  font-size: 10.5px;
+}
+
+.app-composer-reasoning-tag:hover:not(:disabled) {
+  background: var(--ant-color-fill-tertiary);
+  border-color: var(--ant-color-border);
+  color: var(--ant-color-text);
+}
+
+.app-composer-reasoning-tag--active {
+  background: color-mix(in srgb, var(--ant-color-primary) 8%, var(--ant-color-bg-container));
+  border-color: color-mix(in srgb, var(--ant-color-primary) 26%, transparent);
+  color: var(--ant-color-primary);
+}
+
+.app-composer-reasoning-tag--active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ant-color-primary) 13%, var(--ant-color-bg-container));
+  border-color: color-mix(in srgb, var(--ant-color-primary) 40%, transparent);
+  color: var(--ant-color-primary);
+}
+
+.app-composer-reasoning-tag--high {
+  background: color-mix(in srgb, var(--ant-color-primary) 12%, var(--ant-color-bg-container));
+  border-color: color-mix(in srgb, var(--ant-color-primary) 34%, transparent);
+}
+
+.app-composer-reasoning-tag--icon-only {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  gap: 0;
+}
+
+/* 推理强度紧凑下拉菜单：单行列表、精致密度 */
 .app-composer-reasoning-popover.ant-popover {
   z-index: 1201;
+}
+
+.app-composer-reasoning-menu.app-codex-permission-mode-menu {
+  min-width: 176px;
+  max-width: 236px;
+  padding: 3px;
+}
+
+.app-composer-reasoning-menu .app-codex-permission-mode-menu__header {
+  padding: 2px 6px 4px;
+  font-size: 10.5px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-composer-reasoning-menu .app-codex-permission-mode-menu__item {
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: 5px;
+}
+
+.app-composer-reasoning-menu .app-codex-permission-mode-menu__icon {
+  margin-top: 0;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.app-composer-reasoning-menu .app-codex-permission-mode-menu__item.is-selected .app-codex-permission-mode-menu__icon,
+.app-composer-reasoning-menu .app-codex-permission-mode-menu__item.is-selected .app-codex-permission-mode-menu__label {
+  color: var(--ant-color-primary);
+}
+
+.app-composer-reasoning-menu__row {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.app-composer-reasoning-menu__row .app-codex-permission-mode-menu__label {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  line-height: 1.2;
+}
+
+.app-composer-reasoning-menu__row .app-codex-permission-mode-menu__hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-composer-reasoning-menu .app-codex-permission-mode-menu__check {
+  margin-top: 0;
+  flex-shrink: 0;
 }

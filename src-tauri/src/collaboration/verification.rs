@@ -3,10 +3,7 @@
 //!
 //! 进程与网络 IO 均在命令层的阻塞线程 / async 中执行，不持有数据库锁。
 
-use std::io::Read;
-use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -17,8 +14,7 @@ use super::events::append_event;
 use super::model::{self, TaskRow};
 use super::util::{new_id, now_ms, truncate_chars};
 
-pub const DEFAULT_TIMEOUT_MS: u64 = 10 * 60 * 1000;
-const OUTPUT_TAIL_CHARS: usize = 8_000;
+pub const DEFAULT_TIMEOUT_MS: u64 = crate::verification_runner::DEFAULT_TIMEOUT_MS;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -174,132 +170,29 @@ pub struct RunOutcome {
     pub finished_at: i64,
 }
 
-fn git_output(cwd: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new("git").args(args).current_dir(cwd).stdin(Stdio::null()).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
 pub fn git_head(cwd: &str) -> Option<String> {
-    git_output(cwd, &["rev-parse", "HEAD"]).filter(|s| !s.is_empty())
+    crate::verification_runner::git_head(cwd)
 }
 
 pub fn git_dirty(cwd: &str) -> bool {
-    git_output(cwd, &["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty())
-}
-
-const MAX_PIPE_CAPTURE_BYTES: usize = 256 * 1024;
-const PIPE_JOIN_GRACE: Duration = Duration::from_millis(500);
-
-fn drain_pipe_tail(pipe: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<Vec<u8>> {
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    std::thread::spawn(move || {
-        let mut ring = std::collections::VecDeque::new();
-        if let Some(mut s) = pipe {
-            let mut chunk = [0u8; 8192];
-            loop {
-                match s.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        let slice = &chunk[..n];
-                        if slice.len() >= MAX_PIPE_CAPTURE_BYTES {
-                            ring.clear();
-                            ring.extend(&slice[slice.len() - MAX_PIPE_CAPTURE_BYTES..]);
-                        } else {
-                            let overflow = (ring.len() + slice.len()).saturating_sub(MAX_PIPE_CAPTURE_BYTES);
-                            if overflow > 0 {
-                                ring.drain(..overflow);
-                            }
-                            ring.extend(slice);
-                        }
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => break,
-                }
-            }
-        }
-        let _ = tx.send(ring.into_iter().collect());
-    });
-    rx
+    crate::verification_runner::git_dirty(cwd)
 }
 
 /// Blocking: run the command through the login shell with a hard timeout.
 pub fn execute_blocking(run: &PreparedRun) -> Result<RunOutcome, String> {
-    if !Path::new(&run.cwd).is_dir() {
-        return Err(format!("验证目录不存在：{}", run.cwd));
-    }
-    let started_at = now_ms();
-    let head_before = git_head(&run.cwd);
-    let shell = std::env::var("SHELL").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "/bin/zsh".into());
-    let mut cmd = Command::new(shell);
-    cmd.arg("-lc")
-        .arg(&run.command)
-        .current_dir(&run.cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env("CI", "1");
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("无法启动验证命令：{e}"))?;
-    #[cfg(unix)]
-    let pgid = child.id() as i32;
-    let out_rx = drain_pipe_tail(child.stdout.take());
-    let err_rx = drain_pipe_tail(child.stderr.take());
-    let deadline = Instant::now() + Duration::from_millis(run.timeout_ms);
-    let mut timed_out = false;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    timed_out = true;
-                    #[cfg(unix)]
-                    unsafe {
-                        libc::killpg(pgid, libc::SIGKILL);
-                    }
-                    let _ = child.kill();
-                    break child.wait().ok();
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            Err(_) => break None,
-        }
-    };
-    let out = out_rx.recv_timeout(PIPE_JOIN_GRACE).unwrap_or_default();
-    let err = err_rx.recv_timeout(PIPE_JOIN_GRACE).unwrap_or_default();
-    let mut text = String::from_utf8_lossy(&out).into_owned();
-    if !err.is_empty() {
-        text.push_str("\n--- stderr ---\n");
-        text.push_str(&String::from_utf8_lossy(&err));
-    }
-    if timed_out {
-        text.push_str(&format!("\n[Wise] 验证超时（{} ms）已终止", run.timeout_ms));
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let tail: String = if chars.len() > OUTPUT_TAIL_CHARS {
-        chars[chars.len() - OUTPUT_TAIL_CHARS..].iter().collect()
-    } else {
-        text
-    };
-    let head_after = git_head(&run.cwd);
-    let dirty = git_dirty(&run.cwd);
+    let out = crate::verification_runner::execute_command_blocking(
+        &run.cwd,
+        &run.command,
+        run.timeout_ms,
+    )?;
     Ok(RunOutcome {
-        exit_code: if timed_out { None } else { status.and_then(|s| s.code()).map(i64::from) },
-        output_tail: tail,
-        // A command that moves HEAD invalidates the fingerprint; record the post-run HEAD only if stable.
-        head_commit: if head_before == head_after { head_after } else { None },
-        dirty,
-        timed_out,
-        started_at,
-        finished_at: now_ms(),
+        exit_code: out.exit_code,
+        output_tail: out.output_tail,
+        head_commit: out.head_commit,
+        dirty: out.dirty,
+        timed_out: out.timed_out,
+        started_at: out.started_at,
+        finished_at: out.finished_at,
     })
 }
 

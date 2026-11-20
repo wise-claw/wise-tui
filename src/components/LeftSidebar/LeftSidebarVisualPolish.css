@@ -1,42 +1,67 @@
-/* 左栏统一视觉体系：单一中性灰工作台导航轨，靠清晰发丝分隔、留白节奏与浮起白卡建立层级。 */
+/* 左栏统一视觉体系：延续清透中性淡灰底色 + 洁净白模块表头 + 浮起白卡，靠微对比与纵深拉开左右层次。 */
 .app-left-sidebar {
   --app-sidebar-list-font-size: 13px;
   --app-sidebar-list-row-min-height: 28px;
   --sidebar-text: var(--ant-color-text-secondary);
   --sidebar-surface: var(--wise-surface-rail);
+  --sidebar-topbar-surface: var(--wise-surface-rail);
   --sidebar-header-height: var(--wise-subbar-height, 32px);
-  --sidebar-header-surface: var(--wise-surface-rail);
+  --sidebar-header-surface: #ffffff;
+  --sidebar-header-title-color: #1f2329;
+  --sidebar-header-bottom-line: #e5e8ee;
+  --sidebar-header-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
   --sidebar-content-surface: var(--wise-surface-rail);
   --app-workspace-rail-left-bg: var(--sidebar-surface);
   --app-workspace-rail-left-tint: linear-gradient(transparent, transparent);
   --app-workspace-rail-left-fallback: var(--sidebar-surface);
-  --sidebar-hairline: var(--ant-color-border-secondary);
-  --sidebar-section-line: var(--ant-color-border-secondary);
-  --sidebar-hover: var(--wise-row-hover-bg);
-  --sidebar-selected: var(--wise-navigation-selected-bg);
-  --sidebar-elevated-card: var(--ant-color-bg-elevated);
-  --sidebar-elevated-border: color-mix(in srgb, var(--ant-color-border) 72%, transparent);
+  --sidebar-hairline: #e5e8ee;
+  --sidebar-section-line: #e1e4eb;
+  --sidebar-rail-edge-shadow: inset -6px 0 10px -10px rgba(15, 23, 42, 0.085);
+  --sidebar-hover: rgba(15, 23, 42, 0.045);
+  --sidebar-selected: rgba(15, 23, 42, 0.075);
+  --sidebar-elevated-card: #ffffff;
+  --sidebar-elevated-border: rgba(15, 23, 42, 0.085);
+  --sidebar-elevated-shadow: 0 1px 2px rgba(15, 23, 42, 0.045), 0 2px 6px -3px rgba(15, 23, 42, 0.05);
+  --sidebar-segment-track: #f1f3f6;
+  --sidebar-segment-track-border: rgba(15, 23, 42, 0.055);
+  --sidebar-collapsed-pill-bg: rgba(255, 255, 255, 0.85);
 }
 
 :root[data-wise-theme="dark"] .app-left-sidebar {
+  --sidebar-surface: #16171a;
+  --sidebar-topbar-surface: #16171a;
+  --sidebar-header-surface: #1f2127;
+  --sidebar-header-title-color: rgba(244, 246, 250, 0.92);
+  --sidebar-header-bottom-line: rgba(255, 255, 255, 0.075);
+  --sidebar-header-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 1px 3px rgba(0, 0, 0, 0.28);
+  --sidebar-content-surface: #16171a;
+  --sidebar-hairline: rgba(255, 255, 255, 0.075);
+  --sidebar-section-line: rgba(255, 255, 255, 0.09);
+  --sidebar-rail-edge-shadow: inset -8px 0 14px -12px rgba(0, 0, 0, 0.42);
+  --sidebar-hover: rgba(255, 255, 255, 0.055);
+  --sidebar-selected: rgba(255, 255, 255, 0.095);
   --sidebar-elevated-card: var(--ant-color-bg-elevated);
   --sidebar-elevated-border: var(--ant-color-border);
+  --sidebar-elevated-shadow: 0 1px 3px rgba(0, 0, 0, 0.36);
+  --sidebar-segment-track: rgba(0, 0, 0, 0.28);
+  --sidebar-segment-track-border: rgba(255, 255, 255, 0.06);
+  --sidebar-collapsed-pill-bg: rgba(255, 255, 255, 0.05);
 }
 
-/* 整体侧栏壳体：去除杂乱玻璃阴影，保持利落平面贴边 */
+/* 整体侧栏壳体：清透淡灰表面 + 右缘极轻纵深，让右侧纯白主画布自然浮出 */
 .app-left-sidebar.ant-layout-sider {
   border-right: 0 !important;
-  box-shadow: none !important;
+  box-shadow: var(--sidebar-rail-edge-shadow) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   background: var(--sidebar-surface) !important;
 }
 
-/* 顶部栏与按钮：与主区顶栏同频 40px 高度 */
+/* 顶部栏与按钮：与左栏同系清透淡灰，保持顶部轻盈统一 */
 .app-left-sidebar .app-left-sidebar-topbar {
-  background: var(--sidebar-surface);
+  background: var(--sidebar-topbar-surface);
   padding-inline: 10px;
-  border-bottom-color: var(--sidebar-hairline);
+  border-bottom: 1px solid var(--sidebar-hairline);
 }
 
 .app-left-sidebar .app-left-sidebar-topbar-btn,
@@ -54,7 +79,8 @@
 .app-left-sidebar .app-left-sidebar-topbar-btn--active,
 .app-left-sidebar .app-left-sidebar-compact-btn--active {
   color: var(--ant-color-primary);
-  background: var(--wise-row-selected-bg);
+  background: var(--sidebar-elevated-card);
+  box-shadow: var(--sidebar-elevated-shadow);
 }
 
 .app-left-sidebar .app-repository-header-btn {
@@ -96,6 +122,8 @@
 .app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel,
 .app-left-sidebar .app-left-sidebar-section--repoPanel > .app-left-sidebar-bottom-tabs,
 .app-left-sidebar .app-left-sidebar-bottom-tab-content,
+.app-left-sidebar .app-left-sidebar-bottom-tab-content > .app-left-sidebar-files-explorer,
+.app-left-sidebar .app-left-sidebar-bottom-tab-content > .app-left-sidebar-files-explorer .app-left-sidebar-files-explorer-body,
 .app-left-sidebar .app-git-panel,
 .app-left-sidebar .git-panel-body,
 .app-left-sidebar .git-diff-mode,
@@ -106,17 +134,28 @@
   box-shadow: none;
 }
 
-/* ── 所有分区头部统一高度（32px）与沉静字重 ── */
+.app-left-sidebar .git-diff-mode__head {
+  border-bottom-color: var(--sidebar-hairline);
+}
+
+.app-left-sidebar .app-left-sidebar-footer {
+  background: var(--sidebar-topbar-surface);
+  border-top-color: var(--sidebar-hairline);
+}
+
+/* ── 所有模块表头：洁净白底 + 精致下描边与微投影，在雾灰轨道上形成利落标尺 ── */
 .app-left-sidebar .app-left-sidebar-project-and-files .app-left-sidebar-section--workspace > .app-repository-header,
 .app-left-sidebar .app-left-sidebar-requirements-panel .app-repository-header,
 .app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__head,
 .app-left-sidebar .app-left-sidebar-repo-panel-header,
 .app-left-sidebar .app-left-sidebar-bottom-tab-content .git-files-explorer-bar,
 .app-left-sidebar .git-panel-header {
+  position: relative;
+  z-index: 2;
   background: var(--sidebar-header-surface) !important;
   border-top: 0;
-  border-bottom: 1px solid var(--sidebar-hairline) !important;
-  box-shadow: none;
+  border-bottom: 1px solid var(--sidebar-header-bottom-line) !important;
+  box-shadow: var(--sidebar-header-shadow) !important;
 }
 
 .app-left-sidebar .app-repository-header,
@@ -139,17 +178,23 @@
 .app-left-sidebar .app-left-sidebar-requirements-panel .app-repository-header-title,
 .app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__title,
 .app-left-sidebar .git-files-explorer-title {
-  color: var(--ant-color-text-secondary) !important;
+  color: var(--sidebar-header-title-color) !important;
   font-size: 12px !important;
   font-weight: 600 !important;
   letter-spacing: 0.015em !important;
   text-transform: none !important;
 }
 
+/* 白底表头内的分段切换轨：微灰内凹槽 + 浮起白滑块 */
 .app-left-sidebar .app-left-sidebar-repo-panel-tabs {
-  background: var(--ant-color-fill-tertiary) !important;
+  background: var(--sidebar-segment-track) !important;
   border: none;
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--sidebar-segment-track-border);
+}
+
+.app-left-sidebar .app-left-sidebar-repo-panel-tab--active {
+  background: var(--sidebar-elevated-card) !important;
+  box-shadow: var(--sidebar-elevated-shadow);
 }
 
 /* Git 面板头部控件统一尺寸 */
@@ -209,9 +254,9 @@
   color: var(--ant-color-text) !important;
 }
 
-/* ── Git 提交卡片：在中性灰侧栏上浮起的纯白精密输入卡 ── */
+/* ── Git 提交卡片：在雾灰侧栏上浮起的纯白精密输入卡 ── */
 .app-left-sidebar .git-commit-section {
-  padding: 8px 10px 6px;
+  padding: 9px 10px 6px;
   border-bottom: none;
 }
 
@@ -219,14 +264,14 @@
   border-radius: 10px;
   border: 1px solid var(--sidebar-elevated-border);
   background: var(--sidebar-elevated-card);
-  box-shadow: var(--wise-elevation-1);
+  box-shadow: var(--sidebar-elevated-shadow);
 }
 
 .app-left-sidebar .git-commit-card:focus-within {
-  border-color: color-mix(in srgb, var(--ant-color-primary) 55%, var(--ant-color-border));
+  border-color: color-mix(in srgb, var(--ant-color-primary) 58%, var(--ant-color-border));
   box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--ant-color-primary) 12%, transparent),
-    var(--wise-elevation-1);
+    0 0 0 2.5px color-mix(in srgb, var(--ant-color-primary) 14%, transparent),
+    var(--sidebar-elevated-shadow);
   background: var(--sidebar-elevated-card);
 }
 
@@ -377,12 +422,12 @@
   background: var(--sidebar-hover);
 }
 
-/* 激活仓库/项目：浮起白卡质感（如 Linear / macOS Pro），告别廉价天蓝条 */
+/* 激活仓库/项目：浮起白卡质感（如 Linear / macOS Pro），在雾灰侧栏上清晰利落 */
 .app-left-sidebar .app-repository-item--project.app-repository-item--project-active,
 .app-left-sidebar .app-repository-item--repo.app-repository-item--repo-active {
   background: var(--sidebar-elevated-card) !important;
   border-color: var(--sidebar-elevated-border);
-  box-shadow: var(--wise-elevation-1);
+  box-shadow: var(--sidebar-elevated-shadow);
 }
 
 .app-left-sidebar .app-repository-item--project.app-repository-item--project-active:hover,
@@ -433,18 +478,13 @@
 .app-left-sidebar .app-workspace-session-tree__row--active:hover {
   background: var(--sidebar-elevated-card);
   color: var(--ant-color-text);
-  box-shadow: var(--wise-elevation-1);
+  box-shadow:
+    inset 0 0 0 1px var(--sidebar-elevated-border),
+    var(--sidebar-elevated-shadow);
 }
 
 .app-left-sidebar .app-workspace-session-tree__row--active::before {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 6px;
-  bottom: 6px;
-  width: 2.5px;
-  border-radius: 999px;
-  background: var(--ant-color-primary);
+  display: none;
 }
 
 .app-left-sidebar .app-workspace-session-tree__row--active .app-workspace-session-tree__title {
@@ -474,8 +514,18 @@
 .app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__item--active,
 .app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__item--active:hover {
   background: var(--sidebar-elevated-card) !important;
-  box-shadow: var(--wise-elevation-1);
+  box-shadow:
+    inset 0 0 0 1px var(--sidebar-elevated-border),
+    var(--sidebar-elevated-shadow);
   border-left-color: transparent !important;
+}
+
+/* 收起态模块行：在雾灰轨道上保持轻盈白底胶囊感 */
+.app-left-sidebar .app-repository-item--workspace-list-collapsed,
+.app-left-sidebar .app-repository-item--monitor-panel-collapsed,
+.app-left-sidebar .app-repository-item--files-root-collapsed {
+  background: var(--sidebar-collapsed-pill-bg) !important;
+  border: 1px solid var(--sidebar-elevated-border) !important;
 }
 
 .app-left-sidebar .app-repository-header-btn:focus-visible,

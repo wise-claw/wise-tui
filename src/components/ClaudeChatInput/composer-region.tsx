@@ -3600,33 +3600,8 @@ function ComposerInner({
             }
           />
         ) : null}
-        {!conversationTarget && !composerFooterChrome.showComposerFooterModelPicker && sessionExecutionEngine === "codex-rpc" ? (
-          <ComposerCodexReasoningEffortBadge
-            sessionId={session.id}
-            effort={session.codexReasoningEffort}
-            onEffortChange={onUpdateSessionCodexReasoningEffort}
-            disabled={isSessionBusy}
-            iconOnly={
-              compactFooterChrome ||
-              paneCount > 1 ||
-              composerFooterChrome.composerFooterTriggerDisplayMode === "icon"
-            }
-          />
-        ) : null}
         {!conversationTarget && isClaudeEngine ? (
           <ClaudePermissionModeBadge
-            iconOnly={
-              compactFooterChrome ||
-              paneCount > 1 ||
-              composerFooterChrome.composerFooterTriggerDisplayMode === "icon"
-            }
-          />
-        ) : null}
-        {!conversationTarget && !composerFooterChrome.showComposerFooterModelPicker && isClaudeEngine ? (
-          <ComposerClaudeReasoningEffortBadge
-            effort={session.claudeReasoningEffort}
-            onEffortChange={onUpdateSessionClaudeReasoningEffort}
-            disabled={isSessionBusy}
             iconOnly={
               compactFooterChrome ||
               paneCount > 1 ||
@@ -3702,6 +3677,8 @@ function ComposerInner({
     [codexPersistent, codexPersistentPending, setCodexPersistent],
   );
 
+  const reasoningIconOnly =
+    compactFooterChrome || composerFooterChrome.composerFooterTriggerDisplayMode === "icon";
   const reasoningControl = useMemo(() => {
     if (sessionExecutionEngine === "codex-rpc") {
       return (
@@ -3710,6 +3687,7 @@ function ComposerInner({
           effort={session.codexReasoningEffort}
           onEffortChange={onUpdateSessionCodexReasoningEffort}
           disabled={isSessionBusy}
+          iconOnly={reasoningIconOnly}
         />
       );
     }
@@ -3719,6 +3697,7 @@ function ComposerInner({
           effort={session.claudeReasoningEffort}
           onEffortChange={onUpdateSessionClaudeReasoningEffort}
           disabled={isSessionBusy}
+          iconOnly={reasoningIconOnly}
         />
       );
     }
@@ -3728,6 +3707,7 @@ function ComposerInner({
     isSessionBusy,
     onUpdateSessionClaudeReasoningEffort,
     onUpdateSessionCodexReasoningEffort,
+    reasoningIconOnly,
     session.claudeReasoningEffort,
     session.codexReasoningEffort,
     session.id,
@@ -3788,7 +3768,6 @@ function ComposerInner({
             // 选择器内部按会话/引擎清理显式选择；保留组件和已加载目录，避免切换时重挂载。
             model={model}
             onModelChange={handleComposerModelChange}
-            reasoningControl={reasoningControl}
             disabled={isSessionBusy}
             iconOnly={
               compactFooterChrome ||
@@ -3796,6 +3775,7 @@ function ComposerInner({
             }
           />
         ) : null}
+        {!conversationTarget ? reasoningControl : null}
         {menuItem.map(node => isValidElement<{ title?: string; "aria-label"?: string }>(node) && node.key === "send"
           ? cloneElement(node, { title: canSteerSession && isSessionBusy
             ? "排队发送（Enter）；立即发送（Tab）；Shift+Enter 换行"

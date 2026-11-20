@@ -19,7 +19,7 @@ import {
   OPEN_WORKSPACE_ERROR,
   openWorkspaceWithStoredPreference,
 } from "../../services/openWorkspaceWithPreference";
-import { tryOpenWorkspaceInDefaultTerminal } from "../../services/openWorkspaceWithTerminalPreference";
+import { tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand } from "../../services/openWorkspaceWithTerminalPreference";
 import {
   repositoryEditorOpenMenuLabel,
   resolveEffectiveOpenAppId,
@@ -185,7 +185,7 @@ export function GitPanelWorkspaceSelector({
 
   const handleOpenTerminalPath = useCallback(
     (path: string) => {
-      void tryOpenWorkspaceInDefaultTerminal(path).then((result) => {
+      void tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand(path).then((result) => {
         if (!result.ok) {
           message.warning(result.message);
         }

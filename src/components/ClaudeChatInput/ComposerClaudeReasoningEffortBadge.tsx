@@ -50,22 +50,29 @@ export function ComposerClaudeReasoningEffortBadge({
     [onEffortChange],
   );
 
+  const isHighTier = effort === "high" || effort === "xhigh" || effort === "max" || effort === "ultracode";
+
   return (
     <Popover
       trigger="click"
-      placement="topLeft"
+      placement="topRight"
       open={open}
       onOpenChange={setOpen}
       arrow={false}
       overlayClassName="app-codex-permission-mode-popover app-composer-reasoning-popover"
       content={
-        <div className="app-codex-permission-mode-menu" role="menu" aria-label="推理强度">
+        <div
+          className="app-codex-permission-mode-menu app-composer-reasoning-menu"
+          role="menu"
+          aria-label="推理强度"
+          onMouseDown={(e) => e.stopPropagation()}
+        >
           <div className="app-codex-permission-mode-menu__header">推理强度</div>
           {OPTIONS.map((opt) => {
             const selected = opt.value === effort;
             return (
               <button
-                title="·"
+                title={`${opt.label}（${opt.value}）：${opt.hint}`}
                 key={opt.value}
                 type="button"
                 role="menuitemradio"
@@ -77,10 +84,8 @@ export function ComposerClaudeReasoningEffortBadge({
                 <span className="app-codex-permission-mode-menu__icon">
                   <ThunderboltOutlined />
                 </span>
-                <span className="app-codex-permission-mode-menu__text">
-                  <span className="app-codex-permission-mode-menu__label">
-                    {opt.label} · {opt.value}
-                  </span>
+                <span className="app-composer-reasoning-menu__row">
+                  <span className="app-codex-permission-mode-menu__label">{opt.label}</span>
                   <span className="app-codex-permission-mode-menu__hint">{opt.hint}</span>
                 </span>
                 {selected ? <CheckOutlined className="app-codex-permission-mode-menu__check" /> : null}
@@ -92,13 +97,16 @@ export function ComposerClaudeReasoningEffortBadge({
     >
       <button
         type="button"
-        className={`app-codex-permission-mode-pill${
-          iconOnly ? " app-codex-permission-mode-pill--icon-only" : ""
+        className={`app-codex-permission-mode-pill app-composer-reasoning-tag app-composer-reasoning-tag--active${
+          isHighTier ? " app-composer-reasoning-tag--high" : ""
+        }${
+          iconOnly ? " app-codex-permission-mode-pill--icon-only app-composer-reasoning-tag--icon-only" : ""
         }`}
         data-claude-reasoning-effort={effort}
         aria-label={`推理强度：${label}`}
         title={`推理强度：${label}`}
         disabled={disabled}
+        onMouseDown={(e) => e.stopPropagation()}
       >
         <ThunderboltOutlined />
         {iconOnly ? null : (

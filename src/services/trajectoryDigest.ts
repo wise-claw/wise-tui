@@ -276,11 +276,12 @@ export function buildTrajectoryDigestFromSession(input: {
   const lastAssistantText = assistantMessages.length > 0
     ? redactSensitiveText(extractMessagePlainText(assistantMessages[assistantMessages.length - 1]))
     : "";
-  const inlinePathMatches = lastAssistantText.match(
-    /\b(?:src|src-tauri|scripts|design|docs)\/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+\b/g,
-  );
+  const inlinePathMatches = lastAssistantText
+    .replace(/https?:\/\/\S+/gi, " ")
+    .match(/(?:^|[\s`"'([@])((?:\.?\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,12})(?=[\s`"'),.:;!?]|$)/g);
   if (inlinePathMatches) {
-    for (const m of inlinePathMatches) {
+    for (const raw of inlinePathMatches) {
+      const m = raw.replace(/^[\s`"'([@]+/, "");
       const rel = normalizeRelativeRepoPath(m, session.repositoryPath);
       if (rel) touchedPathSet.add(rel);
     }

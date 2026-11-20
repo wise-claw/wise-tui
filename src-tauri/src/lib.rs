@@ -13,6 +13,7 @@ mod cli_probe;
 mod cli_stderr_log;
 mod collaboration;
 mod harness_evolution;
+mod verification_runner;
 #[cfg(test)]
 mod ipc_thread_guard_tests;
 #[cfg(unix)]

@@ -5,8 +5,11 @@ import {
   ExperimentOutlined,
   HistoryOutlined,
   ReloadOutlined,
+  RocketOutlined,
   RollbackOutlined,
   RiseOutlined,
+  SafetyCertificateOutlined,
+  SyncOutlined,
   ThunderboltOutlined,
 } from "@ant-design/icons";
 import {
@@ -68,6 +71,10 @@ import {
   useIsRepoDistillationRunning,
   useSessionHarvestBadge,
 } from "../../stores/harnessEvolutionStore";
+import { HarnessArenaTab } from "./HarnessArenaTab";
+import { HarnessCompilerAndSkillsTab } from "./HarnessCompilerAndSkillsTab";
+import { HarnessEvalGateTab } from "./HarnessEvalGateTab";
+import { HarnessVerificationGateTab } from "./HarnessVerificationGateTab";
 import "./HarnessEvolutionReviewPanel.css";
 
 export interface HarnessEvolutionReviewPanelProps {
@@ -535,6 +542,11 @@ export function HarnessEvolutionReviewPanel({
               {" / "}
               <Typography.Text type="danger">-{health.totalHarmfulHits}</Typography.Text>
             </span>
+            <Tooltip title={`硬验证结算 ${health.hardVerifiedAttributionCount} 次 / 软结算 ${health.softAttributionCount} 次`}>
+              <span className="harness-evo-panel__metric-chip">
+                硬验证覆盖 <strong>{Math.round((health.hardVerifiedAttributionRatio || 0) * 100)}%</strong>
+              </span>
+            </Tooltip>
           </div>
 
           {health.staticRuleBudgets.some((b) => b.exists) ? (
@@ -940,6 +952,64 @@ export function HarnessEvolutionReviewPanel({
                     })}
                   </div>
                 ),
+            },
+            {
+              key: "verification",
+              label: (
+                <span>
+                  <SafetyCertificateOutlined /> 硬验证门闸
+                </span>
+              ),
+              children: (
+                <HarnessVerificationGateTab
+                  repositoryPath={repositoryPath}
+                  activeSessionId={activeSession?.id ?? null}
+                  onGateCompleted={() => void refresh()}
+                />
+              ),
+            },
+            {
+              key: "compiler",
+              label: (
+                <span>
+                  <SyncOutlined /> 跨引擎同步与技能遥测
+                </span>
+              ),
+              children: (
+                <HarnessCompilerAndSkillsTab
+                  repositoryPath={repositoryPath}
+                  onChanged={() => void refresh()}
+                />
+              ),
+            },
+            {
+              key: "eval",
+              label: (
+                <span>
+                  <ExperimentOutlined /> 留出集回归门禁
+                </span>
+              ),
+              children: (
+                <HarnessEvalGateTab
+                  repositoryPath={repositoryPath}
+                  activeSession={activeSession}
+                  onChanged={() => void refresh()}
+                />
+              ),
+            },
+            {
+              key: "arena",
+              label: (
+                <span>
+                  <RocketOutlined /> 多引擎 Arena
+                </span>
+              ),
+              children: (
+                <HarnessArenaTab
+                  repositoryPath={repositoryPath}
+                  onChanged={() => void refresh()}
+                />
+              ),
             },
             {
               key: "audit",

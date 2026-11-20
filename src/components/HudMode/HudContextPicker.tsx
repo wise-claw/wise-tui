@@ -66,7 +66,7 @@ import {
   OPEN_WORKSPACE_ERROR,
   openWorkspaceWithStoredPreference,
 } from "../../services/openWorkspaceWithPreference";
-import { tryOpenWorkspaceInDefaultTerminal } from "../../services/openWorkspaceWithTerminalPreference";
+import { tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand } from "../../services/openWorkspaceWithTerminalPreference";
 import { getKnownOpenAppIcon } from "../OpenAppMenu/openAppIcons";
 import { repositoryEditorOpenMenuLabel, resolveEffectiveOpenAppId } from "../../utils/openAppScope";
 import {
@@ -653,7 +653,7 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
         message.warning("仓库路径为空");
         return;
       }
-      void tryOpenWorkspaceInDefaultTerminal(trimmed).then((result) => {
+      void tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand(trimmed).then((result) => {
         if (!result.ok) message.warning(result.message);
       });
     },

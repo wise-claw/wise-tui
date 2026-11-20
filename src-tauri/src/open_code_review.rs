@@ -230,7 +230,26 @@ impl Drop for ProcessGroupGuard {
 
 #[tauri::command]
 pub(crate) async fn open_code_review_run(args: OcrReviewArgs) -> Result<Value, String> {
-    let key = args.invocation_key.trim().to_string();
+    run_review_internal(
+        args.repository_path,
+        args.scope,
+        args.base_ref,
+        args.expected_tree,
+        args.invocation_key,
+        args.timeout_ms,
+    )
+    .await
+}
+
+pub(crate) async fn run_review_internal(
+    repository_path: String,
+    scope: String,
+    base_ref: Option<String>,
+    expected_tree: Option<String>,
+    invocation_key: String,
+    timeout_ms: Option<u64>,
+) -> Result<Value, String> {
+    let key = invocation_key.trim().to_string();
     if key.is_empty() {
         return Err("缺少审查执行标识".into());
     }
@@ -243,18 +262,18 @@ pub(crate) async fn open_code_review_run(args: OcrReviewArgs) -> Result<Value, S
         active.insert(key.clone(), tx);
     }
     let _active = ActiveGuard(key);
-    let repository_path = args.repository_path.clone();
-    let scope = args.scope.clone();
-    let base_ref = args.base_ref.clone();
-    let expected_tree = args.expected_tree.clone();
+    let repo_for_snap = repository_path.clone();
+    let scope_for_snap = scope.clone();
+    let base_ref_for_snap = base_ref.clone();
+    let expected_tree_for_snap = expected_tree.clone();
     let (binary, (base, target)) = tokio::task::spawn_blocking(move || {
         Ok::<_, String>((
             find_binary()?,
             snapshot_range(
-                &repository_path,
-                &scope,
-                base_ref.as_deref(),
-                expected_tree.as_deref(),
+                &repo_for_snap,
+                &scope_for_snap,
+                base_ref_for_snap.as_deref(),
+                expected_tree_for_snap.as_deref(),
             )?,
         ))
     })
@@ -264,7 +283,7 @@ pub(crate) async fn open_code_review_run(args: OcrReviewArgs) -> Result<Value, S
         return Err("代码审查已取消".into());
     }
     let mut cmd = command(&binary);
-    cmd.current_dir(&args.repository_path)
+    cmd.current_dir(&repository_path)
         .args([
             "review",
             "--format",
@@ -279,7 +298,7 @@ pub(crate) async fn open_code_review_run(args: OcrReviewArgs) -> Result<Value, S
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some((provider, model)) =
-        crate::open_code_review_setup::configured_provider(&args.repository_path)?
+        crate::open_code_review_setup::configured_provider(&repository_path)?
     {
         cmd.args(["--provider", &provider, "--model", &model]);
     }
@@ -289,7 +308,7 @@ pub(crate) async fn open_code_review_run(args: OcrReviewArgs) -> Result<Value, S
         .spawn()
         .map_err(|e| format!("启动 Open Code Review 失败：{e}"))?;
     let _group = child.id().map(ProcessGroupGuard);
-    let timeout = Duration::from_millis(args.timeout_ms.unwrap_or(180_000).clamp(1_000, 900_000));
+    let timeout = Duration::from_millis(timeout_ms.unwrap_or(180_000).clamp(1_000, 900_000));
     let output = tokio::select! {
         result = tokio::time::timeout(timeout, child.wait_with_output()) => result.map_err(|_| "Open Code Review 执行超时".to_string())?.map_err(|e| e.to_string())?,
         _ = &mut rx => return Err("代码审查已取消".into()),

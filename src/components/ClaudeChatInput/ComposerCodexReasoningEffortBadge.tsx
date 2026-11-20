@@ -58,16 +58,25 @@ export function ComposerCodexReasoningEffortBadge({
     [sessionId, onEffortChange],
   );
 
+  const tagLabel = effort === "default" ? "默认" : label;
+  const isExplicit = effort !== "default";
+  const isHighTier = effort === "high" || effort === "xhigh" || effort === "ultra";
+
   return (
     <Popover
       trigger="click"
-      placement="topLeft"
+      placement="topRight"
       open={open}
       onOpenChange={setOpen}
       arrow={false}
       overlayClassName="app-codex-permission-mode-popover app-composer-reasoning-popover"
       content={
-        <div className="app-codex-permission-mode-menu" role="menu" aria-label="推理强度">
+        <div
+          className="app-codex-permission-mode-menu app-composer-reasoning-menu"
+          role="menu"
+          aria-label="推理强度"
+          onMouseDown={(e) => e.stopPropagation()}
+        >
           <div className="app-codex-permission-mode-menu__header">推理强度</div>
           {OPTIONS.map((opt) => {
             const selected = opt.value === effort;
@@ -85,7 +94,7 @@ export function ComposerCodexReasoningEffortBadge({
                 <span className="app-codex-permission-mode-menu__icon">
                   <ThunderboltOutlined />
                 </span>
-                <span className="app-codex-permission-mode-menu__text">
+                <span className="app-composer-reasoning-menu__row">
                   <span className="app-codex-permission-mode-menu__label">{opt.label}</span>
                   <span className="app-codex-permission-mode-menu__hint">{opt.hint}</span>
                 </span>
@@ -98,17 +107,20 @@ export function ComposerCodexReasoningEffortBadge({
     >
       <button
         type="button"
-        className={`app-codex-permission-mode-pill${
-          iconOnly ? " app-codex-permission-mode-pill--icon-only" : ""
+        className={`app-codex-permission-mode-pill app-composer-reasoning-tag${
+          isExplicit ? " app-composer-reasoning-tag--active" : ""
+        }${isHighTier ? " app-composer-reasoning-tag--high" : ""}${
+          iconOnly ? " app-codex-permission-mode-pill--icon-only app-composer-reasoning-tag--icon-only" : ""
         }`}
         data-codex-reasoning-effort={effort}
         aria-label={`推理强度：${label}`}
         title={`推理强度：${label}`}
         disabled={disabled}
+        onMouseDown={(e) => e.stopPropagation()}
       >
         <ThunderboltOutlined />
         {iconOnly ? null : (
-          <span className="app-codex-permission-mode-pill__label">{label}</span>
+          <span className="app-codex-permission-mode-pill__label">{tagLabel}</span>
         )}
       </button>
     </Popover>

@@ -4,6 +4,19 @@ import type { OpenAppTarget } from "../types";
 import { ensureMacTerminalsDetected, detectedMacTerminalToOpenTarget } from "./macosTerminal";
 import { OPEN_WORKSPACE_ERROR, openWorkspaceWithOpenAppTarget } from "./openWorkspaceWithPreference";
 import { hydrateTerminalAppPreference, resolveStoredTerminalOpenTarget } from "./terminalAppPreference";
+import { repositoryRunCommandStorageKeys } from "../utils/repositoryRunCommand";
+
+/** 读取指定工作区目录已保存的外部终端运行指令（与顶栏外部终端设置共用存储键）。 */
+export function readStoredExternalTerminalRunCommand(workspacePath: string): string {
+  if (typeof window === "undefined") return "";
+  const { terminalRunKey } = repositoryRunCommandStorageKeys(workspacePath);
+  if (!terminalRunKey) return "";
+  try {
+    return (window.localStorage.getItem(terminalRunKey) ?? "").trim();
+  } catch {
+    return "";
+  }
+}
 
 /** 使用已保存的默认 macOS 终端打开目录（需先完成检测与偏好设置）。 */
 export async function openWorkspaceWithDefaultTerminal(workspacePath: string): Promise<void> {
@@ -98,4 +111,17 @@ export async function tryOpenWorkspaceInDefaultTerminalWithCommand(
     });
     return { ok: false, message: msg };
   }
+}
+
+/**
+ * 在默认终端中打开工作目录；若该目录已在外部终端设置中配置了运行指令，
+ * 则自动执行该指令（与顶栏外部终端按钮行为保持一致）。
+ */
+export async function tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand(
+  workspacePath: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const command = readStoredExternalTerminalRunCommand(workspacePath);
+  return command
+    ? tryOpenWorkspaceInDefaultTerminalWithCommand(workspacePath, command)
+    : tryOpenWorkspaceInDefaultTerminal(workspacePath);
 }

@@ -684,6 +684,20 @@ pub(crate) fn soft_delete_experience(
     Ok(updated)
 }
 
+fn common_dir_prefix_depth(a: &str, b: &str) -> usize {
+    let a_dirs: Vec<&str> = a.rsplit_once('/').map(|(d, _)| d.split('/').collect()).unwrap_or_default();
+    let b_dirs: Vec<&str> = b.rsplit_once('/').map(|(d, _)| d.split('/').collect()).unwrap_or_default();
+    let mut depth = 0usize;
+    for (x, y) in a_dirs.iter().zip(b_dirs.iter()) {
+        if !x.is_empty() && x == y {
+            depth += 1;
+        } else {
+            break;
+        }
+    }
+    depth
+}
+
 fn path_match_score(mem_paths: &[String], query_paths: &[String], query_lower: &str) -> (f64, Vec<String>) {
     let mut matched = Vec::new();
     let mut best = 0.0_f64;
@@ -702,10 +716,11 @@ fn path_match_score(mem_paths: &[String], query_paths: &[String], query_lower: &
                 matched.push(mp.clone());
                 break;
             }
-            let mp_dir = mp_low.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-            let qp_dir = qp_low.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-            if !mp_dir.is_empty() && (qp_low.starts_with(mp_dir) || (!qp_dir.is_empty() && mp_low.starts_with(qp_dir))) {
-                best = best.max(2.5);
+            let prefix_depth = common_dir_prefix_depth(&mp_low, &qp_low);
+            if prefix_depth > 0 {
+                // 路径树公共目录前缀越深分越高（1 层 1.6、2 层 2.4、3+ 层 3.2）
+                let depth_score = (1.6 + ((prefix_depth.min(3) - 1) as f64) * 0.8).min(3.4);
+                best = best.max(depth_score);
                 matched.push(mp.clone());
                 break;
             }
@@ -831,6 +846,15 @@ pub(crate) fn apply_attribution_outcome_for_experience(
     memory_id: &str,
     outcome: &str,
 ) -> Result<Option<ExperienceMemory>, String> {
+    apply_attribution_outcome_for_experience_with_hit_delta(conn, memory_id, outcome, true)
+}
+
+pub(crate) fn apply_attribution_outcome_for_experience_with_hit_delta(
+    conn: &Connection,
+    memory_id: &str,
+    outcome: &str,
+    increment_hit: bool,
+) -> Result<Option<ExperienceMemory>, String> {
     let Some(current) = conn
         .query_row(
             &format!("SELECT {COLS} FROM experience_memories WHERE id = ?1 AND deleted_at IS NULL"),
@@ -844,7 +868,7 @@ pub(crate) fn apply_attribution_outcome_for_experience(
     };
 
     let now = now_ms();
-    let next_hit = current.hit_count + 1;
+    let next_hit = current.hit_count + i64::from(increment_hit);
     let next_helpful = current.helpful_count + i64::from(outcome == "helpful");
     let next_harmful = current.harmful_count + i64::from(outcome == "harmful");
 

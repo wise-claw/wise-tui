@@ -30,10 +30,7 @@ import {
   wiseHudToggleRepositoryRun,
 } from "../../services/wiseHud";
 import { openInFinder } from "../../services/repository";
-import {
-  tryOpenWorkspaceInDefaultTerminal,
-  tryOpenWorkspaceInDefaultTerminalWithCommand,
-} from "../../services/openWorkspaceWithTerminalPreference";
+import { tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand } from "../../services/openWorkspaceWithTerminalPreference";
 import { openWorkspaceWithOpenAppTarget } from "../../services/openWorkspaceWithPreference";
 import { getOpenAppPreferenceSync, hydrateOpenAppPreference } from "../../services/openAppPreference";
 import { isTerminalOpenAppId } from "../../services/macosTerminal";
@@ -50,10 +47,7 @@ import {
   resolveSessionQuickActionMeta,
 } from "../../utils/sessionQuickAssistantCatalog";
 import type { WiseHudSessionSnapshot } from "../../utils/wiseHudSnapshot";
-import {
-  REPOSITORY_RUNNER_TERMINAL_ID,
-  repositoryRunCommandStorageKeys,
-} from "../../utils/repositoryRunCommand";
+import { REPOSITORY_RUNNER_TERMINAL_ID } from "../../utils/repositoryRunCommand";
 import { shouldIgnoreTerminalError } from "../../utils/terminalErrors";
 import "../ClaudeChatInput/ComposerCommonPhrasesBar.css";
 
@@ -270,13 +264,7 @@ export function HudQuickActionsPicker({ snapshot, onOverlayWantedChange }: HudQu
         }
         if (action === "terminal") {
           close();
-          const terminalRunKey = repositoryRunCommandStorageKeys(path).terminalRunKey;
-          const command = terminalRunKey
-            ? (window.localStorage.getItem(terminalRunKey) ?? "").trim()
-            : "";
-          const result = command
-            ? await tryOpenWorkspaceInDefaultTerminalWithCommand(path, command)
-            : await tryOpenWorkspaceInDefaultTerminal(path);
+          const result = await tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand(path);
           if (!result.ok) message.warning(result.message);
           return;
         }

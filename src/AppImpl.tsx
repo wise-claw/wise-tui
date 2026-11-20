@@ -80,7 +80,7 @@ import { useWiseHudBridge } from "./hooks/useWiseHudBridge";
 import { useRepositoryList } from "./hooks/useRepositoryList";
 import { openRepositoryRemoteInBrowser } from "./services/openRepositoryRemote";
 import { openInFinder } from "./services/repository";
-import { tryOpenWorkspaceInDefaultTerminal } from "./services/openWorkspaceWithTerminalPreference";
+import { tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand } from "./services/openWorkspaceWithTerminalPreference";
 import type { CommandPaletteSearchMode } from "./components/CommandPalette";
 import { LazyAppWorkspaceLayout } from "./components/AppWorkspaceLayout.lazy";
 import { AppWorkspaceLayoutShell } from "./components/AppWorkspaceLayoutShell";
@@ -2798,7 +2798,7 @@ export default function App() {
         message.warning(emptyMessage);
         return;
       }
-      const result = await tryOpenWorkspaceInDefaultTerminal(trimmed);
+      const result = await tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand(trimmed);
       if (!result.ok) {
         message.warning(result.message);
         return;

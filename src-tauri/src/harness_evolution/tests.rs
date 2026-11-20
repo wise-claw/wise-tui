@@ -384,3 +384,510 @@ fn rule_proposal_whitelist_conflict_apply_and_rollback() {
     let _ = fs::remove_dir_all(&wise_tmp);
     let _ = fs::remove_dir_all(&repo_tmp);
 }
+
+#[test]
+fn soft_attribution_never_promotes_verified_and_hard_gate_upgrades_without_double_hit() {
+    let conn = open_migrated_test_connection();
+    let repo = "/tmp/demo-repo-hard-attr";
+
+    let created = create_or_consolidate_experience(
+        &conn,
+        CreateExperienceCandidateInput {
+            repository_path: repo.to_string(),
+            kind: "strategy".to_string(),
+            title: "硬验证驱动晋升测试".to_string(),
+            description: "仅硬验证通过可累加 helpful".to_string(),
+            content: "运行硬验证门闸通过后再推进 verified。".to_string(),
+            trust: Some("approved".to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    record_injection_snapshot(
+        &conn,
+        RecordInjectionSnapshotInput {
+            repository_path: repo.to_string(),
+            session_id: "sess_m1_1".to_string(),
+            turn_key: "turn_1".to_string(),
+            assets: vec![InjectionAssetRef {
+                asset_kind: "experience".to_string(),
+                asset_id: created.memory.id.clone(),
+                asset_revision: 1,
+            }],
+        },
+    )
+    .unwrap();
+
+    // 软归因即使传 helpful 也会被强制降级为 neutral：hit + 1，helpful 保持 0
+    let soft_n = super::attribution::resolve_session_attribution_with_evidence(
+        &conn,
+        "sess_m1_1",
+        "helpful",
+        "soft",
+        None,
+    )
+    .unwrap();
+    assert_eq!(soft_n, 1);
+
+    let after_soft = list_experiences(&conn, repo, None, false, 10).unwrap();
+    assert_eq!(after_soft[0].hit_count, 1);
+    assert_eq!(after_soft[0].helpful_count, 0);
+    assert_eq!(after_soft[0].trust, "approved");
+
+    // 随后同会话执行硬验证门闸通过 -> 升级为 hard_gate + helpful，且不重复累加 hit_count
+    let run = super::verifier::record_verification_run(
+        &conn,
+        repo,
+        Some("sess_m1_1"),
+        "manual",
+        super::verifier::ExecutedGatePayload {
+            cwd: repo.to_string(),
+            head_commit: Some("deadbeef".to_string()),
+            dirty: false,
+            passed: true,
+            required_failed_count: 0,
+            duration_ms: 420,
+            checks_result: vec![],
+        },
+    )
+    .unwrap();
+
+    let hard_n = super::attribution::resolve_session_attribution_with_evidence(
+        &conn,
+        "sess_m1_1",
+        "helpful",
+        "hard_gate",
+        Some(&run.id),
+    )
+    .unwrap();
+    assert_eq!(hard_n, 1);
+
+    let after_hard = list_experiences(&conn, repo, None, false, 10).unwrap();
+    assert_eq!(after_hard[0].hit_count, 1);
+    assert_eq!(after_hard[0].helpful_count, 1);
+
+    let health = get_repo_harness_health(&conn, repo).unwrap();
+    assert_eq!(health.hard_verified_attribution_count, 1);
+    assert_eq!(health.soft_attribution_count, 0);
+    assert!((health.hard_verified_attribution_ratio - 1.0).abs() < 1e-6);
+}
+
+#[test]
+fn verification_profile_detect_save_and_history() {
+    let repo_tmp = make_temp_dir("repo_verify_detect");
+    fs::write(
+        repo_tmp.join("package.json"),
+        r#"{"name":"demo","scripts":{"test":"bun test","typecheck":"tsc --noEmit"}}"#,
+    )
+    .unwrap();
+    fs::write(repo_tmp.join("bun.lock"), "").unwrap();
+
+    let repo = repo_tmp.to_string_lossy().to_string();
+    let detected = super::verifier::detect_default_verification_checks(&repo);
+    assert!(detected.iter().any(|c| c.command.as_deref() == Some("bun test")));
+    assert!(detected
+        .iter()
+        .any(|c| c.command.as_deref() == Some("bun run typecheck")));
+    assert!(detected.iter().any(|c| c.kind == "ocr"));
+
+    let conn = open_migrated_test_connection();
+    let saved = super::verifier::save_verification_profile(
+        &conn,
+        super::verifier::SaveVerificationProfileInput {
+            repository_path: repo.clone(),
+            enabled: true,
+            auto_run_on_session_settled: true,
+            checks: detected,
+        },
+    )
+    .unwrap();
+    assert!(saved.enabled);
+    assert!(saved.auto_run_on_session_settled);
+
+    let loaded = super::verifier::get_verification_profile(&conn, &repo).unwrap();
+    assert_eq!(loaded.checks.len(), saved.checks.len());
+
+    let run = super::verifier::record_verification_run(
+        &conn,
+        &repo,
+        Some("sess_v1"),
+        "session_settled",
+        super::verifier::ExecutedGatePayload {
+            cwd: repo.clone(),
+            head_commit: None,
+            dirty: true,
+            passed: false,
+            required_failed_count: 1,
+            duration_ms: 1200,
+            checks_result: vec![],
+        },
+    )
+    .unwrap();
+    assert!(!run.passed);
+
+    let runs = super::verifier::list_verification_runs(&conn, &repo, Some("sess_v1"), 10).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].id, run.id);
+
+    let _ = fs::remove_dir_all(&repo_tmp);
+}
+
+#[test]
+fn compiler_sync_preserves_handwritten_content_detects_conflict_and_rolls_back() {
+    let _guard = TEST_ENV_LOCK.lock().unwrap();
+    let wise_tmp = make_temp_dir("wise_data_compiler");
+    let repo_tmp = make_temp_dir("repo_compiler");
+    std::env::set_var("WISE_TEST_DATA_DIR", &wise_tmp);
+
+    let agents_path = repo_tmp.join("AGENTS.md");
+    fs::write(&agents_path, "# My Custom Rules\n\nKeep this handwritten section.\n").unwrap();
+
+    let conn = open_migrated_test_connection();
+    let repo = repo_tmp.to_string_lossy().to_string();
+
+    create_or_consolidate_experience(
+        &conn,
+        CreateExperienceCandidateInput {
+            repository_path: repo.clone(),
+            kind: "pitfall".to_string(),
+            title: "禁止在持有 DB 锁时做文件 IO".to_string(),
+            description: "避免阻塞 IPC".to_string(),
+            content: "SQLite 聚合查询与磁盘扫描分离执行。".to_string(),
+            related_paths: vec!["packages/core/db/lock.rs".to_string()],
+            trust: Some("verified".to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let previews = super::compiler::preview_compiler_sync(&conn, &repo, None).unwrap();
+    assert_eq!(previews.len(), 3);
+    let cursor_prev = previews
+        .iter()
+        .find(|p| p.target_engine == "cursor")
+        .unwrap();
+    assert!(cursor_prev.proposed_content.contains("alwaysApply: false"));
+    assert!(cursor_prev.proposed_content.contains("<!-- wise-harness:begin -->"));
+
+    let applied = super::compiler::apply_compiler_sync(&conn, &repo, None, false).unwrap();
+    assert_eq!(applied.applied_targets.len(), 3);
+
+    // 验证手写段落被保留且 Cursor .mdc 已生成
+    let agents_after = fs::read_to_string(&agents_path).unwrap();
+    assert!(agents_after.contains("Keep this handwritten section."));
+    assert!(agents_after.contains("禁止在持有 DB 锁时做文件 IO"));
+    assert!(repo_tmp.join(".cursor/rules/wise-harness.mdc").is_file());
+
+    // 二次同步应幂等跳过
+    let second = super::compiler::apply_compiler_sync(&conn, &repo, None, false).unwrap();
+    assert!(second.applied_targets.is_empty());
+
+    // 外部修改触发冲突拦截
+    fs::write(&agents_path, "# Modified Externally\n").unwrap();
+    let conflict_err = super::compiler::apply_compiler_sync(&conn, &repo, None, false);
+    assert!(conflict_err.is_err());
+
+    // 一键回滚首批同步：恢复原 AGENTS.md 并删除新建的 .cursor/rules/wise-harness.mdc
+    let restored = super::compiler::rollback_compiler_sync(&conn, &repo, &applied.batch_id).unwrap();
+    assert_eq!(restored, 3);
+    assert_eq!(
+        fs::read_to_string(&agents_path).unwrap(),
+        "# My Custom Rules\n\nKeep this handwritten section.\n"
+    );
+    assert!(!repo_tmp.join(".cursor/rules/wise-harness.mdc").exists());
+
+    std::env::remove_var("WISE_TEST_DATA_DIR");
+    let _ = fs::remove_dir_all(&wise_tmp);
+    let _ = fs::remove_dir_all(&repo_tmp);
+}
+
+#[test]
+fn skill_telemetry_v2_and_retire_installed_skill() {
+    let _guard = TEST_ENV_LOCK.lock().unwrap();
+    let wise_tmp = make_temp_dir("wise_data_skill_metrics");
+    let repo_tmp = make_temp_dir("repo_skill_metrics");
+    std::env::set_var("WISE_TEST_DATA_DIR", &wise_tmp);
+
+    let conn = open_migrated_test_connection();
+    let repo = repo_tmp.to_string_lossy().to_string();
+
+    let draft = create_skill_draft(
+        &conn,
+        CreateSkillDraftInput {
+            repository_path: repo.clone(),
+            skill_id: "go-test-suite".to_string(),
+            description: "修改 cmd/ 或 internal/ 下 Go 代码时运行 go test".to_string(),
+            body_markdown: "## 步骤\n1. 执行 `go test ./...`".to_string(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    install_skill_draft(&conn, &draft.id, None).unwrap();
+
+    record_injection_snapshot(
+        &conn,
+        RecordInjectionSnapshotInput {
+            repository_path: repo.clone(),
+            session_id: "sess_sk_1".to_string(),
+            turn_key: "t1".to_string(),
+            assets: vec![InjectionAssetRef {
+                asset_kind: "skill".to_string(),
+                asset_id: "go-test-suite".to_string(),
+                asset_revision: 1,
+            }],
+        },
+    )
+    .unwrap();
+
+    let res = super::attribution::resolve_session_attribution_v2(
+        &conn,
+        super::attribution::ResolveAttributionV2Input {
+            repository_path: repo.clone(),
+            session_id: "sess_sk_1".to_string(),
+            outcome: "helpful".to_string(),
+            evidence_source: Some("hard_gate".to_string()),
+            verification_run_id: Some("hvr_test".to_string()),
+            loaded_skill_ids: vec!["go-test-suite".to_string()],
+        },
+    )
+    .unwrap();
+    assert_eq!(res.resolved_skills, 1);
+
+    let metrics = super::skills::list_skill_metrics(&conn, &repo).unwrap();
+    assert_eq!(metrics.len(), 1);
+    assert_eq!(metrics[0].catalog_injected_count, 1);
+    assert_eq!(metrics[0].actual_loaded_count, 1);
+    assert_eq!(metrics[0].hard_pass_count, 1);
+
+    let retired = super::skills::retire_installed_skill(&conn, &repo, "go-test-suite").unwrap();
+    assert_eq!(retired.action, "retire");
+    assert!(!repo_tmp.join(".claude/skills/go-test-suite/SKILL.md").exists());
+
+    let metrics_after = super::skills::list_skill_metrics(&conn, &repo).unwrap();
+    assert_eq!(metrics_after[0].lifecycle_status, "retired");
+    assert!(!metrics_after[0].installed);
+
+    std::env::remove_var("WISE_TEST_DATA_DIR");
+    let _ = fs::remove_dir_all(&wise_tmp);
+    let _ = fs::remove_dir_all(&repo_tmp);
+}
+
+#[test]
+fn eval_gate_case_crud_regression_verdict_and_worktree_lifecycle() {
+    let conn = open_migrated_test_connection();
+    let repo_tmp = make_temp_dir("repo_eval_gate");
+    let repo = repo_tmp.to_string_lossy().to_string();
+
+    // 初始化临时 Git 仓库验证 detached worktree 创建与回收
+    let git_repo = git2::Repository::init(&repo_tmp).unwrap();
+    fs::write(repo_tmp.join("README.md"), "init\n").unwrap();
+    let mut index = git_repo.index().unwrap();
+    index.add_path(std::path::Path::new("README.md")).unwrap();
+    index.write().unwrap();
+    let tree_id = index.write_tree().unwrap();
+    let tree = git_repo.find_tree(tree_id).unwrap();
+    let sig = git2::Signature::now("wise", "wise@local").unwrap();
+    git_repo
+        .commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+        .unwrap();
+    drop(tree);
+    drop(git_repo);
+
+    let wt = super::eval_gate::create_temp_eval_worktree_blocking(&repo, None, "unit1").unwrap();
+    assert!(std::path::Path::new(&wt.worktree_path).is_dir());
+    super::eval_gate::cleanup_temp_eval_worktree_blocking(&wt.repo_root, &wt.worktree_path)
+        .unwrap();
+    assert!(!std::path::Path::new(&wt.worktree_path).exists());
+
+    // 用例 CRUD
+    let c1 = super::eval_gate::upsert_eval_case(
+        &conn,
+        super::eval_gate::UpsertEvalCaseInput {
+            repository_path: repo.clone(),
+            title: "回归用例 A".to_string(),
+            prompt: "修复 A 问题".to_string(),
+            enabled: Some(true),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let c2 = super::eval_gate::upsert_eval_case(
+        &conn,
+        super::eval_gate::UpsertEvalCaseInput {
+            repository_path: repo.clone(),
+            title: "回归用例 B".to_string(),
+            prompt: "修复 B 问题".to_string(),
+            enabled: Some(true),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(super::eval_gate::list_eval_cases(&conn, &repo).unwrap().len(), 2);
+
+    // 模拟一次出现退化的评测：c1 Pass -> Fail，c2 Fail -> Pass => 必须判 regressed
+    let run = super::eval_gate::create_eval_run(
+        &conn,
+        super::eval_gate::CreateEvalRunInput {
+            repository_path: repo.clone(),
+            target_kind: Some("rule_proposal".to_string()),
+            target_id: Some("hrule_1".to_string()),
+            engine: "claude".to_string(),
+            model: None,
+        },
+    )
+    .unwrap();
+
+    for (cid, arm, passed, out_tok) in [
+        (&c1.id, "baseline", true, 400),
+        (&c1.id, "candidate", false, 450),
+        (&c2.id, "baseline", false, 500),
+        (&c2.id, "candidate", true, 520),
+    ] {
+        super::eval_gate::record_eval_case_result(
+            &conn,
+            super::eval_gate::RecordEvalCaseResultInput {
+                eval_run_id: run.id.clone(),
+                case_id: cid.clone(),
+                arm: arm.to_string(),
+                passed,
+                verification_run_id: None,
+                duration_ms: 1000,
+                input_tokens: 100,
+                output_tokens: out_tok,
+                diff_stat: None,
+                error_message: None,
+            },
+        )
+        .unwrap();
+    }
+
+    let finalized = super::eval_gate::finalize_eval_run(&conn, &run.id, "completed").unwrap();
+    assert_eq!(finalized.verdict, "regressed");
+    assert_eq!(finalized.regressed_case_count, 1);
+    assert_eq!(finalized.improved_case_count, 1);
+    assert_eq!(finalized.avg_token_delta, 35);
+
+    assert!(super::eval_gate::delete_eval_case(&conn, &c2.id).unwrap());
+    assert_eq!(super::eval_gate::list_eval_cases(&conn, &repo).unwrap().len(), 1);
+
+    let _ = fs::remove_dir_all(&repo_tmp);
+}
+
+#[test]
+fn arena_run_lifecycle_winner_adoption_and_engine_recommendation() {
+    let conn = open_migrated_test_connection();
+    let repo_tmp = make_temp_dir("repo_arena_m4");
+    let repo = repo_tmp.to_string_lossy().to_string();
+
+    let git_repo = git2::Repository::init(&repo_tmp).unwrap();
+    fs::write(repo_tmp.join("README.md"), "arena init\n").unwrap();
+    let mut index = git_repo.index().unwrap();
+    index.add_path(std::path::Path::new("README.md")).unwrap();
+    index.write().unwrap();
+    let tree_id = index.write_tree().unwrap();
+    let tree = git_repo.find_tree(tree_id).unwrap();
+    let sig = git2::Signature::now("wise", "wise@local").unwrap();
+    git_repo
+        .commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+        .unwrap();
+    drop(tree);
+    drop(git_repo);
+
+    let created = super::arena::create_arena_run(
+        &conn,
+        super::arena::CreateArenaRunInput {
+            repository_path: repo.clone(),
+            prompt: "新增 arena_winner.txt".to_string(),
+            task_category: Some("feature".to_string()),
+            engines: vec![
+                super::arena::ArenaEngineSpec {
+                    engine: "claude".to_string(),
+                    model: None,
+                },
+                super::arena::ArenaEngineSpec {
+                    engine: "codex-rpc".to_string(),
+                    model: None,
+                },
+            ],
+        },
+    )
+    .unwrap();
+    assert_eq!(created.entries.len(), 2);
+
+    for entry in &created.entries {
+        super::arena::prepare_arena_worktree_blocking(
+            &repo,
+            &created.run.base_commit,
+            &entry.branch_name,
+            &entry.worktree_path,
+        )
+        .unwrap();
+        assert!(std::path::Path::new(&entry.worktree_path).is_dir());
+    }
+
+    // 模拟 claude 产出新文件且硬验证通过，codex-rpc 未通过
+    fs::write(
+        std::path::Path::new(&created.entries[0].worktree_path).join("arena_winner.txt"),
+        "hello from claude\n",
+    )
+    .unwrap();
+    let diff = super::arena::collect_worktree_diff_stat_blocking(&created.entries[0].worktree_path);
+    assert_eq!(diff.diff_files_count, 1);
+
+    super::arena::update_arena_entry(
+        &conn,
+        super::arena::UpdateArenaEntryInput {
+            entry_id: created.entries[0].id.clone(),
+            status: "completed".to_string(),
+            gate_passed: Some(true),
+            duration_ms: Some(12_000),
+            diff_files_count: Some(diff.diff_files_count),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    super::arena::update_arena_entry(
+        &conn,
+        super::arena::UpdateArenaEntryInput {
+            entry_id: created.entries[1].id.clone(),
+            status: "completed".to_string(),
+            gate_passed: Some(false),
+            duration_ms: Some(18_000),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let finalized = super::arena::finalize_arena_run(&conn, &created.run.id, "completed").unwrap();
+    let cleaned = super::arena::adopt_arena_winner_blocking(
+        &repo,
+        &finalized.entries[0],
+        &finalized.entries,
+        "merge",
+    )
+    .unwrap();
+    assert_eq!(cleaned, 2);
+    super::arena::record_arena_winner_in_db(
+        &conn,
+        &created.run.id,
+        &finalized.entries[0],
+        "merge",
+    )
+    .unwrap();
+
+    // 主仓库已合入胜出文件，且全部临时 Worktree 已清理
+    assert!(repo_tmp.join("arena_winner.txt").is_file());
+    for entry in &finalized.entries {
+        assert!(!std::path::Path::new(&entry.worktree_path).exists());
+    }
+
+    // 推荐引擎画像将 claude 排在首位
+    let recs = super::arena::recommend_engines(&conn, &repo, Some("feature")).unwrap();
+    assert_eq!(recs.len(), 2);
+    assert_eq!(recs[0].engine, "claude");
+    assert!(recs[0].score > recs[1].score);
+    assert!((recs[0].win_rate - 1.0).abs() < 1e-6);
+
+    let _ = fs::remove_dir_all(&repo_tmp);
+}

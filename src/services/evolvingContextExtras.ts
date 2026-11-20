@@ -19,12 +19,28 @@ export interface ResolvedEvolvingHarnessContext {
 
 const RETRIEVE_TIMEOUT_MS = 1800;
 
-function extractMentionedPathsFromPrompt(prompt: string): string[] {
-  const matches = prompt.match(
-    /\b(?:src|src-tauri|scripts|design|docs|tests?)\/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+\b/g,
+/** 通用相对路径提取：兼容任意技术栈仓库目录（如 packages/、cmd/、internal/、app/ 等），过滤 URL 与越界路径。 */
+export function extractMentionedPathsFromPrompt(prompt: string): string[] {
+  const sanitized = prompt.replace(/https?:\/\/\S+/gi, " ");
+  const matches = sanitized.match(
+    /(?:^|[\s`"'([@])((?:\.?\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,12})(?=[\s`"'),.:;!?]|$)/g,
   );
   if (!matches) return [];
-  return [...new Set(matches)].slice(0, 10);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of matches) {
+    const cleaned = raw
+      .replace(/^[\s`"'([@]+/, "")
+      .replace(/^\.\//, "")
+      .trim();
+    if (!cleaned || cleaned.startsWith("/") || cleaned.includes("..")) continue;
+    if (!seen.has(cleaned)) {
+      seen.add(cleaned);
+      out.push(cleaned);
+      if (out.length >= 16) break;
+    }
+  }
+  return out;
 }
 
 async function withTimeout<T>(promise: Promise<T>, fallback: T, ms: number): Promise<T> {
@@ -107,11 +123,20 @@ export async function resolveEvolvingHarnessContextForTurn(input: {
     includeSkillCatalog,
   });
 
-  const injectedAssets: InjectionAssetRef[] = experiences.map((e) => ({
-    assetKind: "experience",
-    assetId: e.memory.id,
-    assetRevision: e.memory.revision,
-  }));
+  const injectedAssets: InjectionAssetRef[] = [
+    ...experiences.map((e) => ({
+      assetKind: "experience" as const,
+      assetId: e.memory.id,
+      assetRevision: e.memory.revision,
+    })),
+    ...(includeSkillCatalog
+      ? skills.map((s) => ({
+          assetKind: "skill" as const,
+          assetId: s.skillId,
+          assetRevision: 1,
+        }))
+      : []),
+  ];
 
   if (injectedAssets.length > 0 && input.sessionId.trim()) {
     void recordInjectionSnapshot({
