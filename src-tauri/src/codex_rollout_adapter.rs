@@ -178,7 +178,7 @@ pub(crate) fn map_codex_rollout_line(raw_line: &str) -> Vec<String> {
             None => Vec::new(),
         },
         // 旧版 Codex 直接把文本放在 event_msg 上；有 item_completed 时不会触发。
-        Some("user_message") => payload_text(payload)
+        Some("user_message") => user_message_text_from_event_payload(payload)
             .map(|text| vec![user_turn_line(&text, ts_ms)])
             .unwrap_or_default(),
         Some("agent_message") => payload_text(payload)
@@ -247,7 +247,7 @@ fn map_rollout_item(item: &Value) -> Vec<String> {
     let id = item.get("id").and_then(Value::as_str).unwrap_or("");
     let (rpc_type, raw) = match item_type {
         "UserMessage" => {
-            return item_text_from_content(item)
+            return user_message_text_from_item(item)
                 .map(|text| vec![user_turn_line(&text, None)])
                 .unwrap_or_default()
         }
@@ -310,6 +310,83 @@ fn item_text_from_content(item: &Value) -> Option<String> {
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n"))
+    }
+}
+
+fn format_rollout_image_ref(raw: &str) -> String {
+    let path = strip_file_url(raw);
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed.starts_with("data:") {
+        "[图片]".to_string()
+    } else {
+        format!("[附图 {trimmed}]")
+    }
+}
+
+/// 还原 `UserMessage` item 正文：除文本块外，保留 `local_image` / `image` 附件引用，
+/// 避免纯图片或图文用户消息在 rollout 重载后消失。
+fn user_message_text_from_item(item: &Value) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(text) = item_text_from_content(item) {
+        parts.push(text);
+    }
+    if let Some(blocks) = item.get("content").and_then(Value::as_array) {
+        for block in blocks {
+            let block_type = block
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let is_image_block = matches!(
+                block_type.as_str(),
+                "local_image" | "localimage" | "image" | "input_image" | "image_url"
+            );
+            if !is_image_block {
+                continue;
+            }
+            let path = block
+                .get("path")
+                .or_else(|| block.get("url"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let formatted = format_rollout_image_ref(path);
+            if !parts.contains(&formatted) {
+                parts.push(formatted);
+            }
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n"))
+    }
+}
+
+/// 还原 `event_msg.user_message` 正文：兼容 `message`/`text`/`content[]` 与 `local_images`/`images`。
+fn user_message_text_from_event_payload(payload: &Value) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(text) = payload_text(payload).or_else(|| item_text_from_content(payload)) {
+        parts.push(text);
+    }
+    for key in ["local_images", "images"] {
+        if let Some(images) = payload.get(key).and_then(Value::as_array) {
+            for entry in images {
+                let raw = entry
+                    .as_str()
+                    .or_else(|| entry.get("path").and_then(Value::as_str))
+                    .or_else(|| entry.get("url").and_then(Value::as_str))
+                    .unwrap_or("");
+                let formatted = format_rollout_image_ref(raw);
+                if !parts.contains(&formatted) {
+                    parts.push(formatted);
+                }
+            }
+        }
+    }
     if parts.is_empty() {
         None
     } else {
@@ -649,5 +726,20 @@ mod tests {
     fn reads_turn_context_model_hint() {
         let line = r#"{"type":"turn_context","payload":{"turn_id":"t1","cwd":"/repo","model":"gpt-6-astra"}}"#;
         assert_eq!(parse_codex_rollout_model(line).as_deref(), Some("gpt-6-astra"));
+    }
+
+    #[test]
+    fn maps_image_only_user_message_item_and_event_payload() {
+        let item_line = r#"{"timestamp":"2026-09-25T23:41:23.520Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u-img","content":[{"type":"local_image","path":"file:///tmp/shot.png"}]}}}"#;
+        let out_item = lines_of(map_codex_rollout_line(item_line));
+        assert_eq!(out_item.len(), 1);
+        assert_eq!(out_item[0]["type"], "user");
+        assert_eq!(out_item[0]["message"]["content"][0]["text"], "[附图 /tmp/shot.png]");
+
+        let event_line = r#"{"timestamp":"2026-09-25T23:41:25.000Z","type":"event_msg","payload":{"type":"user_message","message":"","local_images":["/tmp/a.png"]}}"#;
+        let out_event = lines_of(map_codex_rollout_line(event_line));
+        assert_eq!(out_event.len(), 1);
+        assert_eq!(out_event[0]["type"], "user");
+        assert_eq!(out_event[0]["message"]["content"][0]["text"], "[附图 /tmp/a.png]");
     }
 }

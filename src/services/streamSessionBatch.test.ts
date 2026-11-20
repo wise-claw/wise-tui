@@ -66,3 +66,11 @@ test("不同数组交替传入时索引缓存不串扰", () => {
   expect(applyStreamSessionBatch(b, [append("b", "2")])[0]!.pendingPrompt).toBe("2");
   expect(applyStreamSessionBatch(a, [append("a", "1")])[0]!.pendingPrompt).toBe("1");
 });
+
+test("精确 session.id 命中时不串写把该 id 记在 claudeSessionId 上的其它会话", () => {
+  const sessions = [session("tab-A", "tab-B"), session("tab-B", "uuid-B")];
+  const actual = applyStreamSessionBatch(sessions, [append("tab-B", "only-B")]);
+  expect(actual[0]!.pendingPrompt).toBe("");
+  expect(actual[1]!.pendingPrompt).toBe("only-B");
+  expect(actual[0]).toBe(sessions[0]);
+});

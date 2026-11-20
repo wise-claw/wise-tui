@@ -269,13 +269,15 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
       ],
     );
 
-    // 行 element 引用缓存：按 row.key 复用前缀行 element，token tick 时命中 → React bailout 跳过整子树。
+    // 行 element 引用缓存：按 sessionScope::row.key 复用前缀行 element，token tick 时命中 → React bailout 跳过整子树。
+    // 切会话（listResetKey / sessionId 变化）时清空缓存并切换 React key 命名空间，
+    // 避免两个磁盘恢复会话共享相同 `1:0`/`2:1` key 时复用旧 DOM 节点、吸顶 transform 或子组件局部状态。
+    const sessionScope = listResetKey ?? sessionId ?? "";
     const elementCacheRef = useRef<Map<string, CachedRowElement>>(new Map());
-    const prevListResetKeyRef = useRef(listResetKey);
-    // 切会话（listResetKey = session.id 变化）时清空缓存，渲染期生效（effect 前），无跨会话污染。
-    if (prevListResetKeyRef.current !== listResetKey) {
+    const prevSessionScopeRef = useRef(sessionScope);
+    if (prevSessionScopeRef.current !== sessionScope) {
       elementCacheRef.current = new Map();
-      prevListResetKeyRef.current = listResetKey;
+      prevSessionScopeRef.current = sessionScope;
     }
 
     const rowRenderCtx: RowElementCacheContext = {
@@ -299,9 +301,10 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
       if (row.kind === "message" && !hasRenderableChatMessageBody(row.msg)) {
         return null;
       }
-      const cached = elementCacheRef.current.get(row.key);
+      const rowRenderKey = sessionScope ? `${sessionScope}::${row.key}` : row.key;
+      const cached = elementCacheRef.current.get(rowRenderKey);
       if (cached && rowElementCacheHit(cached, row, index, rowRenderCtx)) {
-        nextElementCache.set(row.key, cached);
+        nextElementCache.set(rowRenderKey, cached);
         return cached.element;
       }
       const rowClassName = chatMessageListRowClassName(row, index, { pinUserMessages });
@@ -309,7 +312,7 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
         rebuiltStickyRow = true;
       }
       const element = (
-        <div key={row.key} className={rowClassName}>
+        <div key={rowRenderKey} className={rowClassName}>
           {renderRow ? (
             renderRow(row, index)
           ) : (
@@ -327,7 +330,7 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
           )}
         </div>
       );
-      nextElementCache.set(row.key, { element, row, index, ...rowRenderCtx });
+      nextElementCache.set(rowRenderKey, { element, row, index, ...rowRenderCtx });
       return element;
     });
     elementCacheRef.current = nextElementCache;
@@ -336,10 +339,27 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
     const scheduleStickySyncRef = useRef<() => void>(() => {});
     const syncStickyNowRef = useRef<() => void>(() => {});
     // 流式 tick 只改末条正文、row.key 不变：签名稳定 → 不重查 DOM、不重挂 scroll 监听。
-    const stickyRowsSignature = visibleRows.map((row) => row.key).join("|");
+    // 纳入 sessionScope 与每行是否吸顶，确保切到同样 key 序列（如 1:0|2:1）的新会话时必重查 DOM。
+    const stickyRowsSignature = `${sessionScope}::${visibleRows
+      .map((row) => {
+        const isSticky =
+          pinUserMessages &&
+          row.kind === "message" &&
+          row.msg.role === "user" &&
+          !row.toolUser &&
+          !row.mergedWithPrevious;
+        return `${row.key}:${isSticky ? "1" : "0"}`;
+      })
+      .join("|")}`;
 
     useLayoutEffect(() => {
-      if (!pinUserMessages) return;
+      if (!pinUserMessages) {
+        if (stickyShiftRef.current) {
+          stickyShiftRef.current.row.style.transform = "";
+          stickyShiftRef.current = null;
+        }
+        return;
+      }
       const sc = scrollContainerRef.current;
       if (!sc) return;
       let frame = 0;
@@ -375,8 +395,15 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
           sc.removeEventListener("scroll", scheduleSync);
         }
         if (frame !== 0) window.cancelAnimationFrame(frame);
+        if (stickyShiftRef.current) {
+          stickyShiftRef.current.row.style.transform = "";
+          stickyShiftRef.current = null;
+        }
+        for (const row of stickyRows) {
+          row.classList.remove("app-claude-messages-virtual-row--user-sticky-active");
+        }
       };
-    }, [pinUserMessages, stickyRowsSignature, scrollContainerRef, visibleStartIndex, scrollGeneration]);
+    }, [pinUserMessages, sessionScope, stickyRowsSignature, scrollContainerRef, visibleStartIndex, scrollGeneration]);
 
     // 正文增高仍逐帧同步吸顶位移；若本次渲染重建了 sticky 行元素，React 会覆写 className，需同步补回 active 类。
     useLayoutEffect(() => {

@@ -1,5 +1,5 @@
 import { lazyWithRetry } from "../utils/lazyWithRetry";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Spin } from "antd";
 import type * as Monaco from "monaco-editor";
 import type { editor as MonacoEditorNamespace } from "monaco-editor";
@@ -20,10 +20,27 @@ import { resolveMonacoIdleDeferTimeoutMs } from "../utils/uiWorkDefer";
 import { useMonacoCodeReviewFindingDecorations } from "../hooks/useMonacoCodeReviewFindingDecorations";
 import { MonacoSelectionChatToolbar } from "./MonacoSelectionChatToolbar";
 import { loadMonacoEditorReact } from "../utils/preloadMonacoEditor";
+import {
+  getFileEditorTabViewState,
+  updateFileEditorDiffViewState,
+  type DiffViewSnapshot,
+} from "../stores/fileEditorViewStateStore";
 
 const DiffEditor = lazyWithRetry(() =>
   loadMonacoEditorReact().then((m) => ({ default: m.DiffEditor })),
 );
+
+function restoreDiffScroll(
+  diffEditor: MonacoEditorNamespace.IStandaloneDiffEditor,
+  saved: DiffViewSnapshot,
+): void {
+  const originalEditor = diffEditor.getOriginalEditor();
+  const modifiedEditor = diffEditor.getModifiedEditor();
+  originalEditor.setScrollTop(saved.originalScrollTop);
+  originalEditor.setScrollLeft(saved.originalScrollLeft);
+  modifiedEditor.setScrollTop(saved.modifiedScrollTop);
+  modifiedEditor.setScrollLeft(saved.modifiedScrollLeft);
+}
 
 interface Props {
   relativePath: string;
@@ -38,6 +55,8 @@ interface Props {
   isActive: boolean;
   activeSessionId?: string | null;
   onModifiedChange: (value: string) => void;
+  /** 文件编辑器标签页的持久化键；传入时在切离/重挂后恢复滚动位置。 */
+  viewStateKey?: string;
 }
 
 export function GitDiffMonacoPane({
@@ -51,12 +70,19 @@ export function GitDiffMonacoPane({
   isActive,
   activeSessionId = null,
   onModifiedChange,
+  viewStateKey,
 }: Props) {
   const modifiedListenerRef = useRef<{ dispose: () => void } | null>(null);
   const trackpadGuardRef = useRef<{ dispose: () => void } | null>(null);
   const contentInjectionCancelRef = useRef<(() => void) | null>(null);
+  const scrollRestoreCancelRef = useRef<(() => void) | null>(null);
   const diffEditorRef = useRef<MonacoEditorNamespace.IStandaloneDiffEditor | null>(null);
   const modifiedChangeTimerRef = useRef<number | null>(null);
+  const canRecordScrollRef = useRef(false);
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const viewStateKeyRef = useRef(viewStateKey);
+  viewStateKeyRef.current = viewStateKey;
   const onModifiedChangeRef = useRef(onModifiedChange);
   onModifiedChangeRef.current = onModifiedChange;
   const originalRef = useRef(original);
@@ -130,9 +156,48 @@ export function GitDiffMonacoPane({
     });
   }, [diffContentLength, relativePath]);
 
+  const persistDiffScroll = () => {
+    const key = viewStateKeyRef.current;
+    const diffEditor = diffEditorRef.current;
+    if (!key || !diffEditor || !canRecordScrollRef.current) return;
+    const container = diffEditor.getContainerDomNode();
+    const originalEditor = diffEditor.getOriginalEditor();
+    const modifiedEditor = diffEditor.getModifiedEditor();
+    const originalScrollTop = originalEditor.getScrollTop();
+    const originalScrollLeft = originalEditor.getScrollLeft();
+    const modifiedScrollTop = modifiedEditor.getScrollTop();
+    const modifiedScrollLeft = modifiedEditor.getScrollLeft();
+    if (
+      (!container || container.clientHeight === 0) &&
+      originalScrollTop === 0 &&
+      originalScrollLeft === 0 &&
+      modifiedScrollTop === 0 &&
+      modifiedScrollLeft === 0
+    ) {
+      return;
+    }
+    updateFileEditorDiffViewState(key, {
+      originalScrollTop,
+      originalScrollLeft,
+      modifiedScrollTop,
+      modifiedScrollLeft,
+    });
+  };
+
+  useLayoutEffect(
+    () => () => {
+      persistDiffScroll();
+    },
+    [relativePath, isActive],
+  );
+
   useEffect(() => {
     setDiffEditors(null);
     return () => {
+      persistDiffScroll();
+      canRecordScrollRef.current = false;
+      scrollRestoreCancelRef.current?.();
+      scrollRestoreCancelRef.current = null;
       if (modifiedChangeTimerRef.current != null) {
         window.clearTimeout(modifiedChangeTimerRef.current);
         modifiedChangeTimerRef.current = null;
@@ -193,6 +258,11 @@ export function GitDiffMonacoPane({
     if (!diffEditor) return;
     const frame = window.requestAnimationFrame(() => {
       diffEditor.layout();
+      const key = viewStateKeyRef.current;
+      const saved = key ? getFileEditorTabViewState(key)?.diff : undefined;
+      if (saved && canRecordScrollRef.current) {
+        restoreDiffScroll(diffEditor, saved);
+      }
     });
     return () => window.cancelAnimationFrame(frame);
   }, [isActive]);
@@ -246,13 +316,31 @@ export function GitDiffMonacoPane({
               trackpadGuardRef.current?.dispose();
               contentInjectionCancelRef.current?.();
               contentInjectionCancelRef.current = null;
+              scrollRestoreCancelRef.current?.();
+              scrollRestoreCancelRef.current = null;
+              canRecordScrollRef.current = false;
               diffEditorRef.current = diffEditor;
               const originalEditor = diffEditor.getOriginalEditor();
               const modifiedEditor = diffEditor.getModifiedEditor();
               setDiffEditors({ original: originalEditor, modified: modifiedEditor });
+              const recordDiffScroll = () => {
+                if (!canRecordScrollRef.current || !isActiveRef.current) return;
+                const key = viewStateKeyRef.current;
+                if (!key) return;
+                const container = diffEditor.getContainerDomNode();
+                if (!container || container.clientHeight === 0) return;
+                updateFileEditorDiffViewState(key, {
+                  originalScrollTop: originalEditor.getScrollTop(),
+                  originalScrollLeft: originalEditor.getScrollLeft(),
+                  modifiedScrollTop: modifiedEditor.getScrollTop(),
+                  modifiedScrollLeft: modifiedEditor.getScrollLeft(),
+                });
+              };
               const guards = [
                 installMonacoTrackpadSelectionGuard(originalEditor),
                 installMonacoTrackpadSelectionGuard(modifiedEditor),
+                originalEditor.onDidScrollChange(recordDiffScroll),
+                modifiedEditor.onDidScrollChange(recordDiffScroll),
               ];
               trackpadGuardRef.current = {
                 dispose: () => {
@@ -260,6 +348,27 @@ export function GitDiffMonacoPane({
                     guard.dispose();
                   }
                 },
+              };
+
+              const savedDiff = viewStateKeyRef.current
+                ? getFileEditorTabViewState(viewStateKeyRef.current)?.diff
+                : undefined;
+              const finalizeRestore = () => {
+                if (diffEditorRef.current !== diffEditor) return;
+                diffEditor.layout();
+                if (savedDiff) {
+                  restoreDiffScroll(diffEditor, savedDiff);
+                }
+                const frame = window.requestAnimationFrame(() => {
+                  scrollRestoreCancelRef.current = null;
+                  if (diffEditorRef.current !== diffEditor) return;
+                  diffEditor.layout();
+                  if (savedDiff) {
+                    restoreDiffScroll(diffEditor, savedDiff);
+                  }
+                  canRecordScrollRef.current = true;
+                });
+                scrollRestoreCancelRef.current = () => window.cancelAnimationFrame(frame);
               };
 
               if (mountContent.injectAfterMount) {
@@ -275,7 +384,7 @@ export function GitDiffMonacoPane({
                   modifiedEditor,
                   right,
                   () => {
-                    diffEditor.layout();
+                    finalizeRestore();
                   },
                   resolveMonacoIdleDeferTimeoutMs(96),
                 );
@@ -288,7 +397,7 @@ export function GitDiffMonacoPane({
                 // 后续由 ResizeObserver 接管。inject（huge）路径内容为空串挂载，立即 layout
                 // 无意义，统一由右侧注入 onReady（两侧都 setValue 完）单次 layout，避免两次
                 // 全量 diff 计算。
-                diffEditor.layout();
+                finalizeRestore();
               }
 
               if (!readOnly) {

@@ -104,6 +104,7 @@ function isEscapeOwnedByNestedLayer(target: EventTarget | null): boolean {
 }
 
 interface Props {
+  paneIndex?: number;
   activePath: string | null;
   activeSessionId: string | null;
   dark: boolean;
@@ -136,6 +137,7 @@ interface Props {
 }
 
 export function RepositoryFileEditorPanel({
+  paneIndex = 0,
   activePath,
   activeSessionId,
   dark,
@@ -644,6 +646,7 @@ export function RepositoryFileEditorPanel({
           .map((tab) => (
             <MemoRepositoryFileEditorTabSurface
               key={tab.relativePath}
+              paneIndex={paneIndex}
               tab={tab}
               isActive={tab.relativePath === activePath}
               dark={dark}

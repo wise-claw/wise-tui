@@ -2,6 +2,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, mock, setSystemTime, 
 import { Window } from "happy-dom";
 import { createClaudeStreamRuntime } from "./claudeStreamRuntime";
 import { ONESHOT_DEFERRED_COMPLETE_FORCE_MS } from "../hooks/useClaudeSessions.transcript";
+import {
+  resolveTabIdForClaudeStream,
+  resolveTabIdFromCompletePayload,
+} from "../hooks/useClaudeSessions.helpers";
 import type { ClaudeSession } from "../types";
 import { getEngineMetrics, resetEngineMetricsForTests } from "../stores/executionEngineMetricsStore";
 
@@ -287,6 +291,97 @@ describe("stream completion lifecycle", () => {
     } finally {
       runtime.dispose();
       window.setTimeout = originalSetTimeout;
+    }
+  });
+
+  test("定向通道 handleOutputForSendTab 锁定目标标签，不被共享 claudeSessionId 的前序标签劫持", () => {
+    Object.defineProperty(dom.document, "visibilityState", { configurable: true, value: "visible" });
+    const originalRaf = window.requestAnimationFrame;
+    const originalCancel = window.cancelAnimationFrame;
+    let frame: FrameRequestCallback | undefined;
+    window.requestAnimationFrame = ((callback: FrameRequestCallback) => {
+      frame = callback;
+      return 1;
+    }) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = () => { frame = undefined; };
+    const { deps, runtime } = harness();
+    runtime.dispose();
+    deps.sessionsRef.current = [
+      { ...deps.sessionsRef.current[0]!, id: "disk-row", claudeSessionId: "shared-uuid", messages: [] },
+      { ...deps.sessionsRef.current[0]!, id: "tab-B", claudeSessionId: "shared-uuid", messages: [] },
+    ];
+    const bound = createClaudeStreamRuntime({
+      ...deps,
+      resolveTabIdForClaudeStream: (list, lineSid, refTid) =>
+        resolveTabIdForClaudeStream(list, lineSid, refTid, deps.sessionIdMapRef.current),
+      resolveTabIdFromCompletePayload: (payload, list, refTid) =>
+        resolveTabIdFromCompletePayload(payload, list, refTid, deps.sessionIdMapRef.current),
+    });
+    try {
+      bound.handleOutputForSendTab("tab-B", {
+        type: "assistant",
+        session_id: "shared-uuid",
+        message: { content: [{ type: "text", text: "只属于 tab-B 的回复" }] },
+      });
+      frame?.(0);
+      expect(deps.sessionsRef.current[0]!.messages).toHaveLength(0);
+      expect(deps.sessionsRef.current[1]!.messages.at(-1)?.content).toBe("只属于 tab-B 的回复");
+    } finally {
+      bound.dispose();
+      window.requestAnimationFrame = originalRaf;
+      window.cancelAnimationFrame = originalCancel;
+    }
+  });
+
+  test("单屏全局通道丢弃不属于当前 refTid 的外来 session_id，且完结事件按真实会话 nonce 结算", () => {
+    Object.defineProperty(dom.document, "visibilityState", { configurable: true, value: "visible" });
+    const originalRaf = window.requestAnimationFrame;
+    const originalCancel = window.cancelAnimationFrame;
+    let frame: FrameRequestCallback | undefined;
+    window.requestAnimationFrame = ((callback: FrameRequestCallback) => {
+      frame = callback;
+      return 1;
+    }) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = () => { frame = undefined; };
+    const { deps, runtime } = harness();
+    runtime.dispose();
+    deps.sessionsRef.current = [
+      { ...deps.sessionsRef.current[0]!, id: "tab-A", claudeSessionId: "uuid-A", status: "running", messages: [{ id: "uA", role: "user", content: "问A", timestamp: 1 }] },
+      { ...deps.sessionsRef.current[0]!, id: "tab-B", claudeSessionId: "uuid-B", status: "running", messages: [{ id: "uB", role: "user", content: "问B", timestamp: 2 }] },
+    ];
+    deps.streamingTargetIdRef.current = "tab-B";
+    deps.expectedTurnNonceByTabIdRef!.current = new Map([["tab-A", 1], ["tab-B", 2]]);
+    const bound = createClaudeStreamRuntime({
+      ...deps,
+      resolveTabIdForClaudeStream: (list, lineSid, refTid) =>
+        resolveTabIdForClaudeStream(list, lineSid, refTid, deps.sessionIdMapRef.current),
+      resolveTabIdFromCompletePayload: (payload, list, refTid) =>
+        resolveTabIdFromCompletePayload(payload, list, refTid, deps.sessionIdMapRef.current),
+    });
+    try {
+      // 外来 session_id 绝不能落进 tab-B
+      bound.handleOutput({
+        type: "assistant",
+        session_id: "uuid-foreign",
+        message: { content: [{ type: "text", text: "外来串流内容" }] },
+      });
+      // 属于 tab-A 的流式行应正确进入 tab-A 而不是 tab-B
+      bound.handleOutput({
+        type: "assistant",
+        session_id: "uuid-A",
+        message: { content: [{ type: "text", text: "A 的回复" }] },
+      });
+      frame?.(0);
+      expect(deps.sessionsRef.current[0]!.messages.at(-1)?.content).toBe("A 的回复");
+      expect(deps.sessionsRef.current[1]!.messages).toHaveLength(1);
+      // tab-A 的 complete 应使用 tab-A 的 nonce 完成 tab-A，不影响正在运行的 tab-B
+      bound.handleComplete({ session_id: "uuid-A", success: true });
+      expect(deps.sessionsRef.current[0]!.status).toBe("completed");
+      expect(deps.sessionsRef.current[1]!.status).toBe("running");
+    } finally {
+      bound.dispose();
+      window.requestAnimationFrame = originalRaf;
+      window.cancelAnimationFrame = originalCancel;
     }
   });
 });

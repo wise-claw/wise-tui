@@ -2,6 +2,7 @@ import { EditOutlined, MessageOutlined, PlayCircleOutlined } from "@ant-design/i
 import { Button, Empty, Popover } from "antd";
 import { memo, useMemo, useState } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useClaudeSessionLiveSnapshot } from "../../stores/claudeSessionsLiveStore";
 import type { ClaudeMessage, ClaudeSession } from "../../types";
 import {
   isDisplayNoiseUserMessageText,
@@ -57,9 +58,12 @@ export const SessionUserMessagesEntry = memo(function SessionUserMessagesEntry({
   onReplayMessage,
 }: SessionUserMessagesEntryProps) {
   const [open, setOpen] = useState(false);
+  // 壳层传入的是 structural session，running 期消息条数冻结；仅在弹窗打开时订阅 live 快照以展示最新已发消息。
+  const liveSession = useClaudeSessionLiveSnapshot(session.id, open);
+  const effectiveSession = liveSession ?? session;
   const rows = useMemo(
-    () => (open ? collectUserMessageRows(session.messages) : []),
-    [open, session.messages],
+    () => (open ? collectUserMessageRows(effectiveSession.messages) : []),
+    [open, effectiveSession.messages],
   );
 
   const locate = (messageId: number) => {

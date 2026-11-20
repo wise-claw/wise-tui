@@ -144,4 +144,16 @@ describe("repositoryFileEditorTabSurfacePropsEqual", () => {
       expect(repositoryFileEditorTabSurfacePropsEqual(prev, next)).toBe(false);
     }
   });
+
+  test("paneIndex 变化触发更新（保证多屏滚动视图键隔离）", () => {
+    const prev = makeProps({ paneIndex: 0 });
+    const next = makeProps({
+      paneIndex: 1,
+      onTabContentChange: prev.onTabContentChange,
+      onCloseTab: prev.onCloseTab,
+      onReloadTab: prev.onReloadTab,
+      onMdPreviewRequestedChange: prev.onMdPreviewRequestedChange,
+    });
+    expect(repositoryFileEditorTabSurfacePropsEqual(prev, next)).toBe(false);
+  });
 });

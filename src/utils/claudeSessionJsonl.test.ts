@@ -609,3 +609,75 @@ describe("parseClaudeSessionJsonlLines — user attachment preservation", () => 
     expect(message?.content).toBe("看一下这个\n\n附图：@/tmp/demo.png");
   });
 });
+
+describe("parseClaudeSessionJsonlLines — user message preservation regressions", () => {
+  test("preserves slash-command-only user messages with empty command-args", () => {
+    const line = JSON.stringify({
+      type: "user",
+      message: {
+        role: "user",
+        content:
+          "<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args></command-args>",
+      },
+      timestamp: 1,
+    });
+    const messages = parseClaudeSessionJsonlLines([line]);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.role).toBe("user");
+    expect(messages[0]?.content).toBe("/review");
+    expect(messages[0]?.defaultInstructionApplied).toBeUndefined();
+  });
+
+  test("preserves user text blocks when sibling tool_result has empty output", () => {
+    const line = JSON.stringify({
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "toolu_empty", content: "" },
+          { type: "text", text: "顺便检查一下这里" },
+        ],
+      },
+      timestamp: 2,
+    });
+    const messages = parseClaudeSessionJsonlLines([line]);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.role).toBe("user");
+    expect(messages[0]?.content).toBe("顺便检查一下这里");
+  });
+
+  test("parses typeless {text} and input_text user content blocks", () => {
+    const lines = [
+      JSON.stringify({
+        type: "user",
+        message: { role: "user", content: [{ text: "来自 Codex 落盘的用户消息" }] },
+        timestamp: 1,
+      }),
+      JSON.stringify({
+        type: "user",
+        message: { role: "user", content: [{ type: "input_text", text: "来自 input_text 的用户消息" }] },
+        timestamp: 2,
+      }),
+    ];
+    const messages = parseClaudeSessionJsonlLines(lines);
+    expect(messages.map((m) => m.content)).toEqual([
+      "来自 Codex 落盘的用户消息",
+      "来自 input_text 的用户消息",
+    ]);
+  });
+
+  test("preserves image-only Claude JSONL user message", () => {
+    const line = JSON.stringify({
+      type: "user",
+      message: {
+        role: "user",
+        content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }],
+      },
+      timestamp: 3,
+    });
+    const messages = parseClaudeSessionJsonlLines([line]);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.role).toBe("user");
+    expect(messages[0]?.content).toBe("[图片]");
+  });
+});

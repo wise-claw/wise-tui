@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import { act, create } from "react-test-renderer";
 import { Button, Select } from "antd";
 import { RepositoryCanvasPreview } from "./RepositoryCanvasPreview";
+import { clearAllFileEditorViewStates, fileEditorViewStateKey } from "../stores/fileEditorViewStateStore";
 
 const dom = new Window();
 const saved = new Map<string, PropertyDescriptor | undefined>();
@@ -97,4 +98,89 @@ test("Canvas holds focus for panel shortcuts and replays forwarded iframe keys",
   expect(seen.length).toBe(1);
   window.removeEventListener("keydown", onKey);
   act(() => renderer!.unmount());
+});
+
+test("Markdown Canvas preserves viewport scrollTop and zoom across unmount/remount", () => {
+  clearAllFileEditorViewStates();
+  const viewStateKey = fileEditorViewStateKey({
+    paneIndex: 0,
+    rootPath: "/repo",
+    relativePath: "AGENTS.md",
+  });
+  const makeViewportMock = () => {
+    const listeners = new Map<string, Set<EventListener>>();
+    return {
+      clientHeight: 500,
+      scrollHeight: 2400,
+      scrollTop: 0,
+      scrollLeft: 0,
+      firstElementChild: null,
+      addEventListener(type: string, fn: EventListener) {
+        let set = listeners.get(type);
+        if (!set) {
+          set = new Set();
+          listeners.set(type, set);
+        }
+        set.add(fn);
+      },
+      removeEventListener(type: string, fn: EventListener) {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatch(type: string) {
+        for (const fn of listeners.get(type) ?? []) {
+          fn(new Event(type));
+        }
+      },
+    };
+  };
+
+  const firstViewport = makeViewportMock();
+  let renderer: ReturnType<typeof create>;
+  act(() => {
+    renderer = create(
+      <RepositoryCanvasPreview path="AGENTS.md" content="# Title" viewStateKey={viewStateKey}>
+        <article>body</article>
+      </RepositoryCanvasPreview>,
+      {
+        createNodeMock: (element: { type: unknown; props?: { className?: string } }) => {
+          if (element.type === "div" && element.props?.className === "app-canvas__viewport") {
+            return firstViewport;
+          }
+          return null;
+        },
+      },
+    );
+  });
+
+  // 调整缩放并向下滚动
+  act(() => renderer!.root.findByType(Select).props.onChange(125));
+  firstViewport.scrollTop = 680;
+  firstViewport.dispatch("scroll");
+
+  // 切换到消息（卸载）
+  act(() => renderer!.unmount());
+
+  // 切回文件（重新挂载）
+  const secondViewport = makeViewportMock();
+  act(() => {
+    renderer = create(
+      <RepositoryCanvasPreview path="AGENTS.md" content="# Title" viewStateKey={viewStateKey}>
+        <article>body</article>
+      </RepositoryCanvasPreview>,
+      {
+        createNodeMock: (element: { type: unknown; props?: { className?: string } }) => {
+          if (element.type === "div" && element.props?.className === "app-canvas__viewport") {
+            return secondViewport;
+          }
+          return null;
+        },
+      },
+    );
+  });
+
+  expect(secondViewport.scrollTop).toBe(680);
+  expect(renderer!.root.findByType(Select).props.value).toBe(125);
+
+  act(() => renderer!.unmount());
+  clearAllFileEditorViewStates();
 });

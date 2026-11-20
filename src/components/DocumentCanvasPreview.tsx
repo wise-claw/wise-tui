@@ -8,6 +8,7 @@ export function DocumentCanvasPreview({
   root,
   onNavigateToFile,
   toolbarStart,
+  viewStateKey,
 }: {
   toolbarStart?: ReactNode;
   content: string;
@@ -16,9 +17,11 @@ export function DocumentCanvasPreview({
   root?: string;
   /** 提供后，文档内相对链接按仓库路径解析并交给文件编辑器打开。 */
   onNavigateToFile?: (relativePath: string) => void;
+  /** 文件编辑器标签页的持久化键；传入时在切离/重挂后恢复滚动位置与缩放倍率。 */
+  viewStateKey?: string;
 }) {
   return (
-    <RepositoryCanvasPreview content={content} path={path} toolbarStart={toolbarStart}>
+    <RepositoryCanvasPreview content={content} path={path} toolbarStart={toolbarStart} viewStateKey={viewStateKey}>
       <RepositoryMarkdownDocument
         source={content}
         path={path}

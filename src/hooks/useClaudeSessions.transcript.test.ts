@@ -1732,3 +1732,97 @@ describe("progressive history loading", () => {
     expect(sessions[0]!.transcriptMemoryUnlimited).toBe(true);
   });
 });
+
+describe("reloadFullDiskTranscriptByKey user message preservation", () => {
+  test("does not wipe in-memory user messages when idle disk reload returns assistant-only transcript", async () => {
+    const sessions: ClaudeSession[] = [
+      {
+        id: "wise-tab-idle",
+        claudeSessionId: "019fb8a4-4a38-77c0-a390-cfd7f1b9edfc",
+        repositoryPath: "/repo",
+        repositoryName: "demo",
+        model: "gpt-5",
+        executionEngine: "codex-rpc",
+        status: "idle",
+        createdAt: 1,
+        pendingPrompt: "",
+        messages: [
+          { id: 1, role: "user", content: "我的问题", timestamp: 1000, parts: [{ type: "text", text: "我的问题" }] },
+          { id: 2, role: "assistant", content: "助手回复", timestamp: 2000, parts: [{ type: "text", text: "助手回复" }] },
+        ],
+      },
+    ];
+    let nextSessions = sessions;
+    const result = await reloadFullDiskTranscriptByKey({
+      sessionKey: "wise-tab-idle",
+      sessions,
+      setSessions: (updater) => {
+        nextSessions = updater(nextSessions);
+      },
+      diskTailLinesBySession: new Map(),
+      resolveSessionExecutionEngine: () => "codex-rpc",
+      loadSessionTranscriptLines: async () => [
+        JSON.stringify({
+          type: "assistant",
+          message: { role: "assistant", content: [{ type: "text", text: "仅助手回复" }] },
+        }),
+      ],
+    });
+    expect(result).toBe(false);
+    expect(nextSessions[0]!.messages).toHaveLength(2);
+    expect(nextSessions[0]!.messages[0]!.content).toBe("我的问题");
+  });
+
+  test("falls back from assistant-only native_codex rollout to codex_rpc transcript that contains user messages", async () => {
+    const sessions: ClaudeSession[] = [
+      {
+        id: "wise-tab-codex",
+        claudeSessionId: "019fb8a4-4a38-77c0-a390-cfd7f1b9edfc",
+        nativeCliSource: "codex",
+        repositoryPath: "/repo",
+        repositoryName: "demo",
+        model: "gpt-5",
+        executionEngine: "codex-rpc",
+        status: "completed",
+        createdAt: 1,
+        pendingPrompt: "",
+        messages: [],
+      },
+    ];
+    let nextSessions = sessions;
+    const calledSources: string[] = [];
+    const result = await reloadFullDiskTranscriptByKey({
+      sessionKey: "wise-tab-codex",
+      sessions,
+      setSessions: (updater) => {
+        nextSessions = updater(nextSessions);
+      },
+      diskTailLinesBySession: new Map(),
+      resolveSessionExecutionEngine: () => "codex-rpc",
+      loadSessionTranscriptLines: async (_session, _key, _tail, source) => {
+        calledSources.push(source ?? "unknown");
+        if (source === "native_codex") {
+          return [
+            JSON.stringify({
+              type: "assistant",
+              message: { role: "assistant", content: [{ type: "text", text: "仅有助手输出" }] },
+            }),
+          ];
+        }
+        if (source === "codex_rpc") {
+          return [
+            JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: "我的原始提问" }] } }),
+            JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "完整回复" }] } }),
+          ];
+        }
+        return [];
+      },
+    });
+    expect(result).toBe(true);
+    expect(calledSources).toEqual(["native_codex", "codex_rpc"]);
+    expect(nextSessions[0]!.messages.map((m) => `${m.role}:${m.content}`)).toEqual([
+      "user:我的原始提问",
+      "assistant:完整回复",
+    ]);
+  });
+});

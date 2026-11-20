@@ -633,6 +633,7 @@ const ConnectedRepositoryFileEditorPanel = memo(function ConnectedRepositoryFile
   const openFile = useRepositoryFileEditorOpenFile();
   const revealInExplorer = useRepositoryFileEditorRevealInExplorer();
   const {
+    paneIndex,
     activePath,
     activeSessionId,
     dirty,
@@ -658,6 +659,7 @@ const ConnectedRepositoryFileEditorPanel = memo(function ConnectedRepositoryFile
     <ErrorBoundary type="local" fallbackTitle="文件编辑器出错">
       <Suspense fallback={<PanelLoadingFallback />}>
         <LazyRepositoryFileEditorPanel
+          paneIndex={paneIndex}
           activePath={activePath}
           activeSessionId={activeSessionId}
           dark={dark}

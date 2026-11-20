@@ -1239,8 +1239,11 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       const tab = input.tabId.trim();
       const cc = input.claudeSessionId.trim();
       if (!rp || !tab) return;
-      const s = sessionsRef.current.find((x) => x.id === tab || x.claudeSessionId === cc);
+      const s =
+        findSessionByTabOrClaudeId(sessionsRef.current, tab) ??
+        (cc ? findSessionByTabOrClaudeId(sessionsRef.current, cc) : undefined);
       if (!s) return;
+      const targetTabId = s.id;
       const engine = resolveSessionExecutionEngine(s);
       const diskKey = resolveDiskTranscriptSessionKey(s, engine);
       if (!diskKey) return;
@@ -1270,9 +1273,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         if (messages.length === 0) return;
         setSessions((prev) =>
           prev.map((sess) => {
-            const match =
-              sess.id === tab || sess.claudeSessionId === cc || sess.id === cc || sess.claudeSessionId === tab;
-            if (!match || sess.historyClearedAt !== s.historyClearedAt) return sess;
+            if (sess.id !== targetTabId || sess.historyClearedAt !== s.historyClearedAt) return sess;
             const isTerminalWorker = isTerminalWorkerWiseTab(sess);
             const sanitizedDisk = isTerminalWorker
               ? sanitizeTerminalWorkerTranscriptMessages(messages)

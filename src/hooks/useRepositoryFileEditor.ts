@@ -38,6 +38,10 @@ import {
 } from "../utils/repositoryFilePreview";
 import { toUiErrorMessage } from "../utils/appErrorMessage";
 import {
+  clearFileEditorTabViewState,
+  fileEditorViewStateKey,
+} from "../stores/fileEditorViewStateStore";
+import {
   isEditorFileContentTooLarge,
   isMonacoHugeFileContent,
   isMonacoLargeFileContent,
@@ -692,6 +696,9 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
       if (tab?.webPreview) {
         destroyWebPreview(tab.webPreview.id);
       }
+      clearFileEditorTabViewState(
+        fileEditorViewStateKey({ paneIndex, rootPath: tabRootPath, relativePath }),
+      );
       setMdPreviewByPath((prev) => {
         const key = previewKey(tabRootPath, relativePath);
         if (prev[key] === undefined) return prev;
@@ -1336,6 +1343,9 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     const clearAll = () => {
       for (const t of ownTabs) {
         if (t.webPreview) destroyWebPreview(t.webPreview.id);
+        clearFileEditorTabViewState(
+          fileEditorViewStateKey({ paneIndex, rootPath: t.rootPath, relativePath: t.relativePath }),
+        );
       }
       updatePaneTabs(paneIndex, () => []);
       updatePaneActivePath(paneIndex, () => null);

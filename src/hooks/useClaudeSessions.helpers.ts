@@ -332,6 +332,36 @@ export function pruneClaudeRegistryBootstrapWarmup(
   }
 }
 
+function findSessionExactOrClaudeId(
+  sessions: ClaudeSession[],
+  key: string,
+): ClaudeSession | undefined {
+  return (
+    sessions.find((s) => s.id === key) ??
+    sessions.find((s) => s.claudeSessionId === key)
+  );
+}
+
+function findSessionForRefTid(
+  sessions: ClaudeSession[],
+  refTid: string,
+  sessionIdMap?: Map<string, string>,
+): ClaudeSession | undefined {
+  const direct = findSessionExactOrClaudeId(sessions, refTid);
+  if (direct) return direct;
+  if (sessionIdMap) {
+    const mapped = sessionIdMap.get(refTid);
+    if (mapped) {
+      const byMapped = findSessionExactOrClaudeId(sessions, mapped);
+      if (byMapped) return byMapped;
+    }
+    for (const s of sessions) {
+      if (sessionIdMap.get(s.id) === refTid) return s;
+    }
+  }
+  return undefined;
+}
+
 export function resolveTabIdForClaudeStream(
   sessions: ClaudeSession[],
   lineSid: string | null,
@@ -339,27 +369,30 @@ export function resolveTabIdForClaudeStream(
   sessionIdMap?: Map<string, string>,
 ): string | null {
   if (lineSid) {
-    const bySid = sessions.find((s) => s.claudeSessionId === lineSid || s.id === lineSid);
+    const bySid = findSessionExactOrClaudeId(sessions, lineSid);
     if (bySid) return bySid.id;
     if (sessionIdMap) {
       for (const s of sessions) {
         if (sessionIdMap.get(s.id) === lineSid) return s.id;
       }
     }
+    // lineSid 明确携带但未命中任何会话：仅当 refTid 指向「尚未绑定 claudeSessionId 的新会话」
+    // （首次 init 绑定窗口）时才允许回落；若 refTid 已绑定其它 claudeSessionId，则属于外来会话流，
+    // 必须丢弃，防止跨会话串消息或覆盖目标会话的 claudeSessionId。
+    if (refTid) {
+      const byRef = findSessionForRefTid(sessions, refTid, sessionIdMap);
+      if (!byRef) return null;
+      const boundSid = byRef.claudeSessionId?.trim() || sessionIdMap?.get(byRef.id)?.trim() || "";
+      if (boundSid && boundSid !== lineSid) {
+        return null;
+      }
+      return byRef.id;
+    }
+    return null;
   }
   if (refTid) {
-    const byRef = sessions.find((s) => s.id === refTid || s.claudeSessionId === refTid);
+    const byRef = findSessionForRefTid(sessions, refTid, sessionIdMap);
     if (byRef) return byRef.id;
-    if (sessionIdMap) {
-      const mapped = sessionIdMap.get(refTid);
-      if (mapped) {
-        const byMapped = sessions.find((s) => s.id === mapped || s.claudeSessionId === mapped);
-        if (byMapped) return byMapped.id;
-      }
-      for (const s of sessions) {
-        if (sessionIdMap.get(s.id) === refTid) return s.id;
-      }
-    }
     return refTid;
   }
   return null;
@@ -376,7 +409,7 @@ export function resolveTabIdFromCompletePayload(
     const raw = o.sessionId ?? o.session_id;
     const sid = typeof raw === "string" ? raw.trim() : "";
     if (sid && sid !== "unknown") {
-      const match = sessions.find((s) => s.claudeSessionId === sid || s.id === sid);
+      const match = findSessionExactOrClaudeId(sessions, sid);
       if (match) return match.id;
       if (sessionIdMap) {
         for (const s of sessions) {

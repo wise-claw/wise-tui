@@ -145,4 +145,9 @@ describe("UserMessageDisplayBody 附件展示", () => {
     act(() => { chips[2]!.click(); });
     expect(host.querySelector(".app-claude-user-message-media-preview")).toBeNull();
   });
+
+  test("compactText 意外为空且无附件时回退展示原文，不出现空白用户气泡", () => {
+    const host = renderMessage("<command-name>/review</command-name>");
+    expect(host.querySelector(".app-claude-user-message-plain")?.textContent).toContain("/review");
+  });
 });

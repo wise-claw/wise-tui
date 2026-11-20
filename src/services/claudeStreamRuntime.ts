@@ -364,9 +364,41 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
       },
     };
   }
+  /** 优先精确匹配 tab `id`，仅无精确命中时才回退 `claudeSessionId`，避免同 claudeSessionId 串台。 */
+  function findTargetSession(
+    sessions: readonly ClaudeSession[],
+    targetId: string,
+  ): ClaudeSession | undefined {
+    const trimmed = targetId.trim();
+    if (!trimmed) return undefined;
+    return (
+      sessions.find((s) => s.id === trimmed) ??
+      sessions.find((s) => s.claudeSessionId === trimmed)
+    );
+  }
+
+  function mapTargetSession(
+    sessions: ClaudeSession[],
+    targetId: string,
+    updater: (session: ClaudeSession) => ClaudeSession,
+  ): ClaudeSession[] {
+    const trimmed = targetId.trim();
+    if (!trimmed) return sessions;
+    const hasExactId = sessions.some((s) => s.id === trimmed);
+    let changed = false;
+    const next = sessions.map((s) => {
+      const matched = hasExactId ? s.id === trimmed : s.claudeSessionId === trimmed;
+      if (!matched) return s;
+      const updated = updater(s);
+      if (updated !== s) changed = true;
+      return updated;
+    });
+    return changed ? next : sessions;
+  }
+
   /** 末条 assistant 是否已有可见 text part（用于 result 全文跳过注入判定）。 */
   function lastAssistantHasVisibleTextPart(tid: string): boolean {
-    const s = sessionsRef.current.find((it) => it.id === tid || it.claudeSessionId === tid);
+    const s = findTargetSession(sessionsRef.current, tid);
     if (!s) return false;
     const last = s.messages[s.messages.length - 1];
     if (!last || last.role !== "assistant") return false;
@@ -374,7 +406,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
   }
   /** 末条 assistant 的当前 parts（用于 result 全文与现有 text 前缀对齐）。 */
   function lastAssistantParts(tid: string): MessagePart[] {
-    const s = sessionsRef.current.find((it) => it.id === tid || it.claudeSessionId === tid);
+    const s = findTargetSession(sessionsRef.current, tid);
     if (!s) return [];
     const last = s.messages[s.messages.length - 1];
     if (!last || last.role !== "assistant") return [];
@@ -397,7 +429,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
 
   function reloadTranscriptForTab(tid: string): void {
     if (!reloadTranscriptFromDisk) return;
-    const session = sessionsRef.current.find((s) => s.id === tid || s.claudeSessionId === tid);
+    const session = findTargetSession(sessionsRef.current, tid);
     if (!session) return;
     const stableTabId = session.id;
     const repo = session.repositoryPath?.trim() ?? "";
@@ -433,7 +465,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
   hiddenUiFlushHandler = flushHiddenUiIfNeeded;
   ensureHiddenUiVisibilityListener();
 
-  /** 多标签并行时：用 invocation 通道回退到发送时的 tab id，且勿写全局 `streamingTargetIdRef`（否则后发送会话会抢走先发送会话的流式路由）。 */
+  /** 多标签并行时：定向通道优先锁定发送时的 `stableTabId`，防止 `lineSid` 在共享 `claudeSessionId` 时把输出劫持到其它标签。 */
   function handleOutputForSendTab(
     stableTabId: string,
     payload: unknown,
@@ -441,10 +473,14 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     const line = typeof payload === "string" ? payload : JSON.stringify(payload);
     const parsed = safeJsonParse(line);
     const lineSid = parseStreamLineSessionIdFromParsed(parsed);
-    const mapped = sessionIdMapRef.current.get(stableTabId) ?? stableTabId;
-    let tid = resolveTabIdForClaudeStream(sessionsRef.current, lineSid, mapped);
+    const exactTab = sessionsRef.current.find((s) => s.id === stableTabId);
+    let tid: string | null = exactTab?.id ?? null;
     if (!tid) {
-      tid = resolveTabIdForClaudeStream(sessionsRef.current, null, stableTabId);
+      const mapped = sessionIdMapRef.current.get(stableTabId) ?? stableTabId;
+      tid = resolveTabIdForClaudeStream(sessionsRef.current, lineSid, mapped);
+      if (!tid) {
+        tid = resolveTabIdForClaudeStream(sessionsRef.current, null, stableTabId);
+      }
     }
     if (!tid) return;
     onStreamActivity?.(tid);
@@ -460,7 +496,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     const metricType = parsed && typeof parsed === "object" ? (parsed as { type?: string }).type : undefined;
     const eventType = metricType === "stream_event" ? (parsed as { event?: { type?: string } }).event?.type : undefined;
     if (metricType === "result" || metricType === "assistant" || metricType === "wise_engine_metrics" || eventType === "message_start" || eventType === "message_delta") {
-      const metricSession = sessionsRef.current.find(row => row.id === tid || row.claudeSessionId === tid);
+      const metricSession = findTargetSession(sessionsRef.current, tid);
       if (metricSession) recordEngineUsage(metricSession, resolveSessionExecutionEngine?.(metricSession) ?? metricSession.executionEngine ?? "claude", parsed);
     }
     if (metricType === "wise_engine_metrics") return;
@@ -514,48 +550,25 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     }
     if (shouldClearCodexResumeSessionFromParsed(parsed)) {
       onStreamActivity?.(tid);
-      setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== tid && s.claudeSessionId !== tid) return s;
-          return { ...s, claudeSessionId: null };
-        }),
-      );
+      setSessions((prev) => mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: null })));
     }
     if (shouldClearOpencodeResumeSessionFromParsed(parsed)) {
       onStreamActivity?.(tid);
-      setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== tid && s.claudeSessionId !== tid) return s;
-          return { ...s, claudeSessionId: null };
-        }),
-      );
+      setSessions((prev) => mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: null })));
     }
     if (shouldClearQoderResumeSessionFromParsed(parsed)) {
       onStreamActivity?.(tid);
-      setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== tid && s.claudeSessionId !== tid) return s;
-          return { ...s, claudeSessionId: null };
-        }),
-      );
+      setSessions((prev) => mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: null })));
     }
     if (shouldClearDeepseekResumeSessionFromParsed(parsed)) {
       onStreamActivity?.(tid);
-      setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== tid && s.claudeSessionId !== tid) return s;
-          return { ...s, claudeSessionId: null };
-        }),
-      );
+      setSessions((prev) => mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: null })));
     }
     const codexResumeSessionId = extractCodexResumeSessionIdFromParsed(parsed);
     if (codexResumeSessionId) {
       onStreamActivity?.(tid);
       setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== tid && s.claudeSessionId !== tid) return s;
-          return { ...s, claudeSessionId: codexResumeSessionId };
-        }),
+        mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: codexResumeSessionId })),
       );
       onClaudeSessionIdAssigned?.(tid, codexResumeSessionId);
     }
@@ -563,10 +576,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     if (opencodeResumeSessionId) {
       onStreamActivity?.(tid);
       setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== tid && s.claudeSessionId !== tid) return s;
-          return { ...s, claudeSessionId: opencodeResumeSessionId };
-        }),
+        mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: opencodeResumeSessionId })),
       );
       onClaudeSessionIdAssigned?.(tid, opencodeResumeSessionId);
     }
@@ -574,10 +584,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     if (qoderResumeSessionId) {
       onStreamActivity?.(tid);
       setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== tid && s.claudeSessionId !== tid) return s;
-          return { ...s, claudeSessionId: qoderResumeSessionId };
-        }),
+        mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: qoderResumeSessionId })),
       );
       onClaudeSessionIdAssigned?.(tid, qoderResumeSessionId);
     }
@@ -585,10 +592,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     if (deepseekResumeSessionId) {
       onStreamActivity?.(tid);
       setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== tid && s.claudeSessionId !== tid) return s;
-          return { ...s, claudeSessionId: deepseekResumeSessionId };
-        }),
+        mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: deepseekResumeSessionId })),
       );
       onClaudeSessionIdAssigned?.(tid, deepseekResumeSessionId);
     }
@@ -596,10 +600,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     if (cursorAgentId) {
       onStreamActivity?.(tid);
       setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== tid && s.claudeSessionId !== tid) return s;
-          return { ...s, claudeSessionId: cursorAgentId };
-        }),
+        mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: cursorAgentId })),
       );
       onClaudeSessionIdAssigned?.(tid, cursorAgentId);
     }
@@ -609,11 +610,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
       onStreamActivity?.(tid);
       const nextStatus = threadStatusChanged.status as ClaudeSession["status"];
       setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== tid && s.claudeSessionId !== tid) return s;
-          if (s.status === nextStatus) return s;
-          return { ...s, status: nextStatus };
-        }),
+        mapTargetSession(prev, tid, (s) => (s.status === nextStatus ? s : { ...s, status: nextStatus })),
       );
     }
     // Codex `thread/name/updated`：更新线程名（落盘随 tabs 持久化，侧栏标题优先使用）。
@@ -621,11 +618,9 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     if (threadNameUpdated) {
       onStreamActivity?.(tid);
       setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== tid && s.claudeSessionId !== tid) return s;
-          if (s.threadName === threadNameUpdated.name) return s;
-          return { ...s, threadName: threadNameUpdated.name };
-        }),
+        mapTargetSession(prev, tid, (s) =>
+          s.threadName === threadNameUpdated.name ? s : { ...s, threadName: threadNameUpdated.name },
+        ),
       );
     }
     // Codex `thread/goal/*`：目标快照投影到 per-tab store，供 /goal status 使用。
@@ -762,12 +757,12 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
   function handleOutput(payload: unknown) {
     const refTid = streamingTargetIdRef.current;
     if (!refTid) return;
+    const line = typeof payload === "string" ? payload : JSON.stringify(payload);
+    const parsed = safeJsonParse(line);
+    const lineSid = parseStreamLineSessionIdFromParsed(parsed);
     if (isMultiPaneRef?.current) {
       // 多屏并行：禁用 streamingTargetIdRef 单值兜底（后发送窗格会覆盖 ref 导致串屏），
       // 仅按行内 session_id 匹配真实会话，匹配不到则丢弃。定向 invocation/session 通道不受影响。
-      const line = typeof payload === "string" ? payload : JSON.stringify(payload);
-      const parsed = safeJsonParse(line);
-      const lineSid = parseStreamLineSessionIdFromParsed(parsed);
       if (!lineSid) return;
       const tid = resolveTabIdForClaudeStream(sessionsRef.current, lineSid, null);
       if (!tid) return;
@@ -775,11 +770,16 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
       applyOutputLine(tid, line, parsed);
       return;
     }
-    // 单屏：与 invocation 路径共用 tab 映射，`system.init` 后 tab id 会变为 Claude session_id，旧 ref 须经 sessionIdMap 解析。
-    // 全局 claude-output 通道被所有主窗口共享监听（仅 attach 失败时后端才发全局通道），
+    // 单屏兜底：全局 claude-output 通道被所有主窗口共享监听（仅 attach 失败时后端才发全局通道），
     // 非聚焦窗口消费会把本窗口输出灌入活动会话造成跨窗口串流，故加焦点守卫。
+    // 不直接委托给 handleOutputForSendTab（定向通道会锁死 stableTabId），而是交由
+    // resolveTabIdForClaudeStream 按 lineSid 优先路由真实会话、并拦截不属于 refTid 的外来 lineSid。
     if (!shouldAcceptBackgroundClaudeStream()) return;
-    handleOutputForSendTab(refTid, payload);
+    const mapped = sessionIdMapRef.current.get(refTid) ?? refTid;
+    const tid = resolveTabIdForClaudeStream(sessionsRef.current, lineSid, mapped);
+    if (!tid) return;
+    onStreamActivity?.(tid);
+    applyOutputLine(tid, line, parsed);
   }
 
   function clearAssistBufferKeysForTab(session: ClaudeSession | undefined, tid: string) {
@@ -837,14 +837,13 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
       clearPendingOneshotComplete(tid);
       return;
     }
-    const session = sessionsRef.current.find((s) => s.id === tid || s.claudeSessionId === tid);
+    const session = findTargetSession(sessionsRef.current, tid);
     if (sessionUsesStreamingConnection(session)) {
       clearPendingOneshotComplete(tid);
       return;
     }
     flushPendingStreamSessionUpdatesSync();
-    const live =
-      sessionsRef.current.find((s) => s.id === tid || s.claudeSessionId === tid) ?? session;
+    const live = findTargetSession(sessionsRef.current, tid) ?? session;
     const messages = live?.messages ?? [];
     const deferredForMs = Date.now() - pending.storedAt;
     const shouldFinalize =
@@ -867,7 +866,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
   function turnNonceStillExpectedForTab(tabId: string, turnNonce: number): boolean {
     const map = expectedTurnNonceByTabIdRef?.current;
     if (!map) return false;
-    const session = sessionsRef.current.find((s) => s.id === tabId || s.claudeSessionId === tabId);
+    const session = findTargetSession(sessionsRef.current, tabId);
     const keys = new Set<string>([tabId]);
     if (session?.id) keys.add(session.id);
     const cc = session?.claudeSessionId?.trim();
@@ -884,7 +883,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
   function consumeExpectedTurnNonceForTab(tabId: string, turnNonce: number): void {
     const map = expectedTurnNonceByTabIdRef?.current;
     if (!map) return;
-    const session = sessionsRef.current.find((s) => s.id === tabId || s.claudeSessionId === tabId);
+    const session = findTargetSession(sessionsRef.current, tabId);
     const keys = new Set<string>([tabId]);
     if (session?.id) keys.add(session.id);
     const cc = session?.claudeSessionId?.trim();
@@ -900,7 +899,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     turnNonce: number,
     opts?: { force?: boolean },
   ): boolean {
-    const session = sessionsRef.current.find((s) => s.id === tid || s.claudeSessionId === tid);
+    const session = findTargetSession(sessionsRef.current, tid);
     const executionEngine = session
       ? (resolveSessionExecutionEngine?.(session) ?? "claude")
       : "claude";
@@ -924,8 +923,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     const fromMessages = extractLastAssistantPlainText(session).trim();
     const structuredVerdict = extractStructuredVerdictFromCompletePayload(payload);
     flushPendingStreamSessionUpdatesSync();
-    const sessionAfterFlush =
-      sessionsRef.current.find((s) => s.id === tid || s.claudeSessionId === tid) ?? session;
+    const sessionAfterFlush = findTargetSession(sessionsRef.current, tid) ?? session;
     const fromAfterFlush = extractLastAssistantPlainText(sessionAfterFlush).trim();
     // 流式缓冲与 messages 偶发不同步时，取最长正文兜底，避免验收解析拿不到回复。
     const previewRaw = [fromRef, fromMessages, fromAfterFlush].reduce(
@@ -957,16 +955,12 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     // 终态必须在后台也同步提交；先消费 nonce，防止完成回调重入导致重复收尾。
     consumeExpectedTurnNonceForTab(tid, turnNonce);
     setSessions((prev) => {
-      const sessions = prev.map((s) => {
-        if (s.id !== tid && s.claudeSessionId !== tid) return s;
-        const boundCursorAgentId = extractCursorAgentIdFromCompletePayload(payload);
-        if (!boundCursorAgentId) return s;
-        return { ...s, claudeSessionId: boundCursorAgentId };
-      });
+      const boundCursorAgentId = extractCursorAgentIdFromCompletePayload(payload);
+      const sessions = boundCursorAgentId
+        ? mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: boundCursorAgentId }))
+        : prev;
       const effectiveNoAssistantReply =
-        extractLastAssistantPlainText(
-          sessions.find((s) => s.id === tid || s.claudeSessionId === tid),
-        ).trim().length === 0;
+        extractLastAssistantPlainText(findTargetSession(sessions, tid)).trim().length === 0;
       const finalized = finalizeSessionAfterComplete({
         sessions,
         targetId: tid,
@@ -981,11 +975,10 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
       const withReply = uiSuccess && previewRaw
         ? appendAssistantPreviewTextMessage(finalized, tid, previewRaw)
         : finalized;
-      return withReply.map((row) =>
-        row.id === tid || row.claudeSessionId === tid
-          ? { ...row, messages: appendTurnDuration(row.messages, Date.now()) }
-          : row,
-      );
+      return mapTargetSession(withReply, tid, (row) => ({
+        ...row,
+        messages: appendTurnDuration(row.messages, Date.now()),
+      }));
     });
     if (uiSuccess && session) {
       finalizeTodosAfterSuccessfulTurn(session.id, session.messages);
@@ -1044,7 +1037,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
           isTerminal && !latestTurnHasAssistant ? [400, 1200, 2800] : [120];
         for (const delay of delays) {
           window.setTimeout(() => {
-            const live = sessionsRef.current.find((s) => s.id === tid || s.claudeSessionId === tid);
+            const live = findTargetSession(sessionsRef.current, tid);
             if (
               live &&
               latestTurnHasVisibleAssistantContent(live.messages) &&
@@ -1068,9 +1061,7 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
       // 多屏并行：complete payload 的 session_id 必须匹配到真实会话才路由，禁用 refTid 兜底，防串屏。
       const payloadTid = resolveTabIdFromCompletePayload(payload, sessionsRef.current, null);
       if (!payloadTid) return;
-      const session = sessionsRef.current.find(
-        (s) => s.id === payloadTid || s.claudeSessionId === payloadTid,
-      );
+      const session = findTargetSession(sessionsRef.current, payloadTid);
       // resolveTabIdFromCompletePayload 在 payload 带 sid 时可能返回裸 sid（无会话匹配），需校验为真实会话。
       if (!session) return;
       const mapRef = expectedTurnNonceByTabIdRef?.current;
@@ -1085,19 +1076,24 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
       applySessionComplete(session.id, payload, nonceForTurn);
       return;
     }
+    // 单屏兜底：全局 claude-complete 通道被所有主窗口共享监听（attach 失败降级时后端才发全局通道），
+    // 非聚焦窗口消费会跨窗口误完结会话（stale complete 二次 finalize），故加焦点守卫。
+    if (!shouldAcceptBackgroundClaudeStream()) return;
+    const mapped = sessionIdMapRef.current.get(refTid) ?? refTid;
+    const resolvedTid = resolveTabIdFromCompletePayload(payload, sessionsRef.current, mapped);
+    if (!resolvedTid) return;
+    const targetSession = findTargetSession(sessionsRef.current, resolvedTid);
+    if (!targetSession) return;
     const mapRef = expectedTurnNonceByTabIdRef?.current;
     const nonceForTurn = resolveExpectedTurnNonceForTab({
-      tabId: refTid,
+      tabId: targetSession.id,
       sessionIdMap: sessionIdMapRef.current,
       nonceByTabId: mapRef ?? new Map(),
       sessions: sessionsRef.current,
       boundNonce: lastUserSendNonceRef.current,
     });
     if (nonceForTurn === undefined) return;
-    // 单屏兜底：全局 claude-complete 通道被所有主窗口共享监听（attach 失败降级时后端才发全局通道），
-    // 非聚焦窗口消费会跨窗口误完结会话（stale complete 二次 finalize），故加焦点守卫。
-    if (!shouldAcceptBackgroundClaudeStream()) return;
-    handleCompleteForSendTab(refTid, payload, nonceForTurn);
+    applySessionComplete(targetSession.id, payload, nonceForTurn);
   }
 
   function handleCompleteForSendTab(
@@ -1105,12 +1101,16 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     payload: unknown,
     turnNonce: number,
   ): boolean {
-    const mapped = sessionIdMapRef.current.get(stableTabId) ?? stableTabId;
-    let tid = resolveTabIdFromCompletePayload(payload, sessionsRef.current, mapped);
-    if (!tid) tid = resolveTabIdFromCompletePayload(payload, sessionsRef.current, stableTabId);
+    const exactTab = sessionsRef.current.find((s) => s.id === stableTabId);
+    let tid: string | null = exactTab?.id ?? null;
     if (!tid) {
-      const session = sessionsRef.current.find((s) => s.id === mapped || s.claudeSessionId === mapped);
-      tid = session?.id ?? null;
+      const mapped = sessionIdMapRef.current.get(stableTabId) ?? stableTabId;
+      tid = resolveTabIdFromCompletePayload(payload, sessionsRef.current, mapped);
+      if (!tid) tid = resolveTabIdFromCompletePayload(payload, sessionsRef.current, stableTabId);
+      if (!tid) {
+        const session = findTargetSession(sessionsRef.current, mapped);
+        tid = session?.id ?? null;
+      }
     }
     if (!tid) return false;
     return applySessionComplete(tid, payload, turnNonce);
@@ -1131,8 +1131,9 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
   }
 
   function handleErrorForSendTab(stableTabId: string, payload: unknown) {
+    const exactTab = sessionsRef.current.find((s) => s.id === stableTabId);
     const mapped = sessionIdMapRef.current.get(stableTabId) ?? stableTabId;
-    const session = sessionsRef.current.find((s) => s.id === mapped || s.claudeSessionId === mapped);
+    const session = exactTab ?? findTargetSession(sessionsRef.current, mapped);
     const tid = session?.id ?? mapped;
     const errorMsg = typeof payload === "string" ? payload : JSON.stringify(payload);
     const fullMsg = `Claude stderr: ${errorMsg}`;

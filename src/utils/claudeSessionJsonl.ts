@@ -117,6 +117,35 @@ function toolResultToText(block: Record<string, unknown>): string {
     .join("");
 }
 
+function isUserTextContentBlock(block: Record<string, unknown>): boolean {
+  if (typeof block.text !== "string") return false;
+  const t = block.type;
+  return t === undefined || t === null || t === "text" || t === "input_text" || t === "Text";
+}
+
+function resolveUserDisplayContent(rawText: string): {
+  displayText: string;
+  defaultInstructionApplied?: string;
+} | null {
+  if (!rawText.trim()) return null;
+  if (rawText.includes("<local-command-caveat>")) return null;
+  const displayText = normalizeClaudeUserMessageForDisplay(rawText);
+  if (displayText.trim()) {
+    const defaultInstructionApplied = extractCommandNameBlock(rawText) ?? undefined;
+    return {
+      displayText,
+      ...(defaultInstructionApplied ? { defaultInstructionApplied } : {}),
+    };
+  }
+  // 无参数斜杠命令（如 /review、/init、/plan）：<command-args> 为空时保留命令名作为用户消息正文，
+  // 避免整条「我的消息」在刷新后消失。
+  const commandName = extractCommandNameBlock(rawText);
+  if (commandName?.trim()) {
+    return { displayText: commandName.trim() };
+  }
+  return null;
+}
+
 /**
  * Parses Claude Code session `*.jsonl` lines (SDK-shaped records) into UI messages.
  */
@@ -194,6 +223,7 @@ export function parseClaudeSessionJsonlLines(lines: string[]): ClaudeMessage[] {
             };
             toolParts.push(part);
           }
+          const textBlocks = blocks.filter(isUserTextContentBlock);
           if (toolParts.length > 0) {
             idCounter += 1;
             // user 消息里若混有 text 块，则把 text 作为正文填进 `content` 并保留 text part；
@@ -201,7 +231,6 @@ export function parseClaudeSessionJsonlLines(lines: string[]): ClaudeMessage[] {
             // `userMessagePlainTextForDisplay` 与 `MessagePartsDisplay` 走「纯工具结果」分支，
             // 避免 stdout 表格被当成用户输入正文渲染（参见 claudeSessionJsonl.test.ts
             // 的孤儿 tool_result 用例）。
-            const textBlocks = blocks.filter((c) => c.type === "text");
             const textJoin = textBlocks
               .map((c) => (typeof c.text === "string" ? c.text : ""))
               .join("")
@@ -222,11 +251,14 @@ export function parseClaudeSessionJsonlLines(lines: string[]): ClaudeMessage[] {
               parts: allParts,
               timestamp: nextTimestamp(row.timestamp),
             });
+            continue;
           }
-          continue;
+          if (textBlocks.length === 0) {
+            continue;
+          }
         }
         const text = blocks
-          .filter((c) => c.type === "text" || c.type === "cursor_attachment")
+          .filter((c) => isUserTextContentBlock(c) || c.type === "cursor_attachment")
           .map((c) => {
             if (c.type === "cursor_attachment") {
               const path = typeof c.path === "string" ? c.path.trim() : "";
@@ -235,38 +267,47 @@ export function parseClaudeSessionJsonlLines(lines: string[]): ClaudeMessage[] {
             return typeof c.text === "string" ? c.text : "";
           })
           .join("");
-        if (!text.trim()) continue;
-        if (text.includes("<local-command-caveat>")) continue;
-        const displayText = normalizeClaudeUserMessageForDisplay(text);
-        if (!displayText.trim()) continue;
-        const defaultInstructionApplied = extractCommandNameBlock(text) ?? undefined;
-        idCounter += 1;
-        messages.push({
-          id: idCounter,
-          role: "user",
-          content: displayText,
-          parts: [{ type: "text", text: displayText }],
-          timestamp: nextTimestamp(row.timestamp),
-          ...(defaultInstructionApplied ? { defaultInstructionApplied } : {}),
-        });
+        const resolved = resolveUserDisplayContent(text);
+        if (resolved) {
+          idCounter += 1;
+          messages.push({
+            id: idCounter,
+            role: "user",
+            content: resolved.displayText,
+            parts: [{ type: "text", text: resolved.displayText }],
+            timestamp: nextTimestamp(row.timestamp),
+            ...(resolved.defaultInstructionApplied
+              ? { defaultInstructionApplied: resolved.defaultInstructionApplied }
+              : {}),
+          });
+          continue;
+        }
+        if (blocks.some((c) => c.type === "image" || c.type === "input_image")) {
+          idCounter += 1;
+          messages.push({
+            id: idCounter,
+            role: "user",
+            content: "[图片]",
+            parts: [{ type: "text", text: "[图片]" }],
+            timestamp: nextTimestamp(row.timestamp),
+          });
+        }
         continue;
       }
 
       if (typeof rawContent !== "string") continue;
-      const text = rawContent;
-      if (!text.trim()) continue;
-      if (text.includes("<local-command-caveat>")) continue;
-      const displayText = normalizeClaudeUserMessageForDisplay(text);
-      if (!displayText.trim()) continue;
-      const defaultInstructionApplied = extractCommandNameBlock(text) ?? undefined;
+      const resolved = resolveUserDisplayContent(rawContent);
+      if (!resolved) continue;
       idCounter += 1;
       messages.push({
         id: idCounter,
         role: "user",
-        content: displayText,
-        parts: [{ type: "text", text: displayText }],
+        content: resolved.displayText,
+        parts: [{ type: "text", text: resolved.displayText }],
         timestamp: nextTimestamp(row.timestamp),
-        ...(defaultInstructionApplied ? { defaultInstructionApplied } : {}),
+        ...(resolved.defaultInstructionApplied
+          ? { defaultInstructionApplied: resolved.defaultInstructionApplied }
+          : {}),
       });
     } else if (rowType === "assistant") {
       const msg = row.message as Record<string, unknown> | undefined;

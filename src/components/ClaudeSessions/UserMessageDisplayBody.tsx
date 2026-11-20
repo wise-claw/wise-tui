@@ -219,8 +219,11 @@ export const UserMessageDisplayBody = memo(function UserMessageDisplayBody({ msg
   const fullText = useMemo(() => userMessagePlainTextForDisplay(msg), [sourceKey]);
   const display = useMemo(() => extractImportantUserInputForDisplay(fullText), [fullText]);
   const [showFullInput, setShowFullInput] = useState(false);
-  const visibleText = showFullInput ? fullText : display.compactText;
   const defaultInstructionApplied = msg.defaultInstructionApplied?.trim() || "";
+  const visibleText = showFullInput
+    ? fullText
+    : display.compactText ||
+      (!defaultInstructionApplied && display.attachmentPaths.length === 0 ? fullText : "");
   const bodyText =
     defaultInstructionApplied && !showFullInput
       ? stripAppliedDefaultInstructionFromDisplayText(visibleText, defaultInstructionApplied)

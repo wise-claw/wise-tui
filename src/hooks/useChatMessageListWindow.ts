@@ -84,6 +84,9 @@ export function useChatMessageListWindow({
     transcriptMemoryUnlimited,
   );
   const [visibleCount, setVisibleCount] = useState(initialVisible);
+  const prevListResetKeyRef = useRef(listResetKey);
+  const resetChangedDuringRender = prevListResetKeyRef.current !== listResetKey;
+  const effectiveVisibleCount = resetChangedDuringRender ? initialVisible : visibleCount;
   const loadLockedRef = useRef(false);
   // loadMoreOlder 视口保持的 rAF handle + 锁复位兜底定时器。rAF 在窗口不可见时会被浏览器暂停，
   // 此时 loadLockedRef 卡在 true，后续点击（按钮或滚到顶）全被守卫静默拦截--表现「点击加载更早
@@ -96,6 +99,7 @@ export function useChatMessageListWindow({
   const prevRowsLengthRef = useRef(rows.length);
 
   useEffect(() => {
+    prevListResetKeyRef.current = listResetKey;
     setVisibleCount(initialVisible);
     loadLockedRef.current = false;
     if (loadMoreRafRef.current !== 0) {
@@ -122,13 +126,13 @@ export function useChatMessageListWindow({
     };
   }, []);
 
-  const slice = sliceChatMessageListRows(rows, visibleCount);
+  const slice = sliceChatMessageListRows(rows, effectiveVisibleCount);
   const rowsLengthRef = useRef(rows.length);
   rowsLengthRef.current = rows.length;
   // onScroll effect 依赖 slice.hiddenRowCount；当 visibleCount 与 rows.length 同步等量变化时
   // hiddenRowCount 不变 → effect 不重订阅 → 闭包里 visibleCount 陈旧。故回收判断读 ref。
-  const visibleCountRef = useRef(visibleCount);
-  visibleCountRef.current = visibleCount;
+  const visibleCountRef = useRef(effectiveVisibleCount);
+  visibleCountRef.current = effectiveVisibleCount;
   // initialVisible 仅由 profile 决定，但 onScroll effect 不把它列入依赖（避免重订阅），
   // 用 ref 读取以反映 profile/companion 配置变化。
   const initialVisibleRef = useRef(initialVisible);

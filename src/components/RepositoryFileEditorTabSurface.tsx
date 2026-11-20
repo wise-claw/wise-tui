@@ -1,5 +1,5 @@
 import { lazyWithRetry } from "../utils/lazyWithRetry";
-import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { IDisposable } from "monaco-editor";
 import { Button, Spin } from "antd";
@@ -53,6 +53,14 @@ import { RepositoryCanvasPreview } from "./RepositoryCanvasPreview";
 import { RepositoryDocumentPreview } from "./RepositoryDocumentPreview";
 import { WebPageTabSurface } from "./WebPageTabSurface";
 import type { WebPreviewTabState } from "../utils/webPreviewUrl";
+import { usePersistentDomScroll } from "../hooks/usePersistentDomScroll";
+import {
+  fileEditorViewStateKey,
+  getFileEditorTabViewState,
+  updateFileEditorMonacoViewState,
+  updateFileEditorTabViewState,
+  type MonacoViewSnapshot,
+} from "../stores/fileEditorViewStateStore";
 
 const MonacoEditor = lazyWithRetry(() =>
   import("../utils/preloadMonacoEditor").then((m) => m.loadMonacoEditorReact()),
@@ -63,6 +71,7 @@ const LazyGitBlameCommitModal = lazyWithRetry(() =>
 );
 
 export interface RepositoryFileEditorTabSurfaceProps {
+  paneIndex?: number;
   tab: FileEditorTab;
   isActive: boolean;
   dark: boolean;
@@ -97,6 +106,7 @@ export function repositoryFileEditorTabSurfacePropsEqual(
   next: RepositoryFileEditorTabSurfaceProps,
 ): boolean {
   if (
+    (prev.paneIndex ?? 0) !== (next.paneIndex ?? 0) ||
     prev.isActive !== next.isActive ||
     prev.dark !== next.dark ||
     prev.repositoryPath !== next.repositoryPath ||
@@ -160,16 +170,44 @@ function normalizeEditorLine(value: number | null | undefined): number | null {
   return line > 0 ? line : null;
 }
 
+function editorLineFocusKey(tab: FileEditorTab): string | null {
+  const line = normalizeEditorLine(tab.focusLine);
+  return line == null ? null : `${tab.relativePath}:${line}`;
+}
+
+function hasPendingEditorLineFocus(
+  tab: FileEditorTab,
+  lastAppliedFocusKey: string | null,
+): boolean {
+  const focusKey = editorLineFocusKey(tab);
+  return focusKey !== null && focusKey !== lastAppliedFocusKey;
+}
+
+function restoreMonacoSnapshot(
+  editor: MonacoEditorNamespace.IStandaloneCodeEditor,
+  saved: MonacoViewSnapshot,
+  isHuge: boolean,
+): void {
+  if (isHuge) {
+    if (saved.position) editor.setPosition(saved.position);
+    if (saved.selection) editor.setSelection(saved.selection);
+  } else if (saved.viewState) {
+    editor.restoreViewState(saved.viewState);
+  }
+  editor.setScrollTop(saved.scrollTop);
+  editor.setScrollLeft(saved.scrollLeft);
+}
+
 function revealEditorLineFocus(
   editor: MonacoEditorNamespace.IStandaloneCodeEditor,
   tab: FileEditorTab,
   lastAppliedFocusRef: { current: string | null },
   shouldFocus: boolean,
-): void {
+): boolean {
   const line = normalizeEditorLine(tab.focusLine);
-  if (line == null) return;
+  if (line == null) return false;
   const focusKey = `${tab.relativePath}:${line}`;
-  if (lastAppliedFocusRef.current === focusKey) return;
+  if (lastAppliedFocusRef.current === focusKey) return false;
   const lineCount = Math.max(1, editor.getModel()?.getLineCount() ?? 1);
   const targetLine = Math.min(Math.max(1, line), lineCount);
   editor.setPosition({ lineNumber: targetLine, column: 1 });
@@ -185,9 +223,11 @@ function revealEditorLineFocus(
     editor.focus();
   }
   lastAppliedFocusRef.current = focusKey;
+  return true;
 }
 
 function RepositoryFileEditorTabSurface({
+  paneIndex = 0,
   tab,
   isActive,
   dark,
@@ -204,10 +244,22 @@ function RepositoryFileEditorTabSurface({
   onWebPreviewChange,
   onOpenRepositoryFile,
 }: RepositoryFileEditorTabSurfaceProps) {
+  const viewStateKey = fileEditorViewStateKey({
+    paneIndex,
+    rootPath: tab.rootPath,
+    relativePath: tab.relativePath,
+  });
+  const viewStateKeyRef = useRef(viewStateKey);
+  viewStateKeyRef.current = viewStateKey;
+
   const monacoRef = useRef<typeof Monaco | null>(null);
   const editorRef = useRef<MonacoEditorNamespace.IStandaloneCodeEditor | null>(null);
   const mdPreviewRef = useRef<HTMLDivElement | null>(null);
-  const lastAppliedFocusRef = useRef<string | null>(null);
+  const lastAppliedFocusRef = useRef<string | null>(
+    getFileEditorTabViewState(viewStateKey)?.monaco?.lastAppliedFocusKey ?? null,
+  );
+  const canRecordMonacoScrollRef = useRef(false);
+  const monacoRestoreCancelRef = useRef<(() => void) | null>(null);
   const monacoMountGuardRef = useRef<IDisposable | null>(null);
   const contentInjectionCancelRef = useRef<(() => void) | null>(null);
   const lastInjectedContentVersionRef = useRef<number | null>(null);
@@ -218,6 +270,8 @@ function RepositoryFileEditorTabSurface({
   const defaultValuePath = shouldUseMonacoDefaultValuePath(contentLength);
   const largeFile = optionsBucket === "large" || optionsBucket === "huge";
   const hugeFile = optionsBucket === "huge";
+  const hugeFileRef = useRef(hugeFile);
+  hugeFileRef.current = hugeFile;
   const baseLanguage = monacoLanguageFromRepositoryPath(tab.relativePath);
   // huge：plaintext 避免拉起 TS/JSON worker；large 保留语法着色。
   const language = resolveMonacoEditorLanguage(baseLanguage, contentLength);
@@ -238,13 +292,31 @@ function RepositoryFileEditorTabSurface({
   const isCanvasFile = isRepositoryCanvasPath(tab.relativePath);
   // HTML 是渲染整页，按钮文案用「预览」；Markdown / SVG 仍叫「画布」。
   const isHtmlCanvasFile = isHtmlCanvasPath(tab.relativePath);
-  const [canvasRequested, setCanvasRequested] = useState(true);
+  const [canvasRequested, setCanvasRequestedState] = useState<boolean>(
+    () => getFileEditorTabViewState(viewStateKey)?.canvasRequested ?? true,
+  );
+  useEffect(() => {
+    setCanvasRequestedState(getFileEditorTabViewState(viewStateKey)?.canvasRequested ?? true);
+  }, [viewStateKey]);
+  const setCanvasRequested = useCallback((value: boolean) => {
+    setCanvasRequestedState(value);
+    updateFileEditorTabViewState(viewStateKeyRef.current, { canvasRequested: value });
+  }, []);
   const canvasBlocked =
     contentLength >= (isHtmlCanvasFile ? HTML_CANVAS_PREVIEW_MAX_CHARS : MONACO_LARGE_FILE_CHAR_THRESHOLD);
   const canvasPreview = isCanvasFile && canvasRequested && !canvasBlocked;
   // 大文件全量 Markdown + rehypeRaw 会卡死主线程，禁止预览。
   const mdPreviewBlocked = isMdFile && contentLength >= MONACO_LARGE_FILE_CHAR_THRESHOLD;
   const mdPreview = !isCanvasFile && isMdFile && mdPreviewRequested && !mdPreviewBlocked;
+  usePersistentDomScroll({
+    elementRef: mdPreviewRef,
+    enabled: mdPreview && isActive,
+    read: () => getFileEditorTabViewState(viewStateKeyRef.current)?.mdPreview,
+    write: (snapshot) => {
+      updateFileEditorTabViewState(viewStateKeyRef.current, { mdPreview: snapshot });
+    },
+    deps: [viewStateKey, mdPreview, isActive],
+  });
   // 预览态无 Monaco textarea：把焦点留在预览容器内，否则 ⌘W 的 panel.contains(target) 会失败。
   useEffect(() => {
     if (!mdPreview || !isActive) return;
@@ -474,8 +546,78 @@ function RepositoryFileEditorTabSurface({
     monacoEditorSurface,
   ]);
 
+  const persistMonacoSnapshot = useCallback((captureViewState: boolean) => {
+    const editor = editorRef.current;
+    if (!editor || !canRecordMonacoScrollRef.current) return;
+    const dom = editor.getDomNode();
+    let scrollTop = 0;
+    let scrollLeft = 0;
+    try {
+      scrollTop = editor.getScrollTop();
+      scrollLeft = editor.getScrollLeft();
+    } catch {
+      return;
+    }
+    // 隐藏态（display:none）且滚动为 0 时，不覆盖此前记录的有效位置。
+    if ((!dom || dom.clientHeight === 0) && scrollTop === 0 && scrollLeft === 0) {
+      return;
+    }
+    const isHuge = hugeFileRef.current;
+    let viewState: MonacoEditorNamespace.ICodeEditorViewState | null | undefined;
+    let position: Monaco.IPosition | null | undefined;
+    let selection: Monaco.ISelection | null | undefined;
+    if (captureViewState) {
+      try {
+        if (isHuge) {
+          position = editor.getPosition();
+          selection = editor.getSelection();
+        } else {
+          viewState = editor.saveViewState();
+        }
+      } catch {
+        /* editor 可能已 dispose，仍保留 scrollTop/scrollLeft */
+      }
+    }
+    updateFileEditorMonacoViewState(viewStateKeyRef.current, {
+      scrollTop,
+      scrollLeft,
+      ...(captureViewState
+        ? isHuge
+          ? { position, selection }
+          : { viewState }
+        : {}),
+      lastAppliedFocusKey: lastAppliedFocusRef.current,
+    });
+  }, []);
+
+  // 在组件卸载、切走 tab、或切入画布/md 预览之前（Monaco dispose 前）采样完整视图快照。
+  useLayoutEffect(
+    () => () => {
+      persistMonacoSnapshot(true);
+    },
+    [persistMonacoSnapshot, isActive, canvasPreview, mdPreview, viewStateKey],
+  );
+
+  // 切到画布或 md 预览时 Monaco 会被条件渲染卸载，重置 refs 防止持有已 dispose 的实例。
+  useEffect(() => {
+    if (!canvasPreview && !mdPreview) return;
+    monacoRestoreCancelRef.current?.();
+    monacoRestoreCancelRef.current = null;
+    contentInjectionCancelRef.current?.();
+    contentInjectionCancelRef.current = null;
+    monacoMountGuardRef.current?.dispose();
+    monacoMountGuardRef.current = null;
+    canRecordMonacoScrollRef.current = false;
+    editorRef.current = null;
+    monacoRef.current = null;
+    setMonacoEditorSurface(null);
+  }, [canvasPreview, mdPreview]);
+
   useEffect(
     () => () => {
+      monacoRestoreCancelRef.current?.();
+      monacoRestoreCancelRef.current = null;
+      canRecordMonacoScrollRef.current = false;
       contentInjectionCancelRef.current?.();
       contentInjectionCancelRef.current = null;
       monacoMountGuardRef.current?.dispose();
@@ -490,6 +632,10 @@ function RepositoryFileEditorTabSurface({
   // 「keepAlive 翻 false」——切 tab 不再卸载编辑器，故切走时不清理 refs。
   useEffect(() => {
     if (keepAlive || !everActivated) return;
+    persistMonacoSnapshot(true);
+    monacoRestoreCancelRef.current?.();
+    monacoRestoreCancelRef.current = null;
+    canRecordMonacoScrollRef.current = false;
     contentInjectionCancelRef.current?.();
     contentInjectionCancelRef.current = null;
     monacoMountGuardRef.current?.dispose();
@@ -516,7 +662,7 @@ function RepositoryFileEditorTabSurface({
     lastInjectedContentVersionRef.current = null;
     setMonacoEditorSurface(null);
     setEverActivated(false);
-  }, [keepAlive, everActivated]);
+  }, [keepAlive, everActivated, persistMonacoSnapshot]);
 
   // 用 ResizeObserver 替代 automaticLayout：仅在活跃 tab 且容器尺寸真正变化时
   // 调用 editor.layout()，避免每个实例持续轮询容器尺寸。
@@ -544,9 +690,27 @@ function RepositoryFileEditorTabSurface({
   const handleMonacoMount = useCallback(
     (editor: MonacoEditorNamespace.IStandaloneCodeEditor, monaco: typeof Monaco) => {
       monacoMountGuardRef.current?.dispose();
+      monacoRestoreCancelRef.current?.();
+      monacoRestoreCancelRef.current = null;
+      canRecordMonacoScrollRef.current = false;
+
+      const savedSnapshot = getFileEditorTabViewState(viewStateKeyRef.current)?.monaco;
+      lastAppliedFocusRef.current = savedSnapshot?.lastAppliedFocusKey ?? null;
+
       const trackpadGuard = installMonacoTrackpadSelectionGuard(editor);
+      const scrollSub = editor.onDidScrollChange(() => {
+        if (!canRecordMonacoScrollRef.current || !isActiveRef.current) return;
+        const dom = editor.getDomNode();
+        if (!dom || dom.clientHeight === 0) return;
+        updateFileEditorMonacoViewState(viewStateKeyRef.current, {
+          scrollTop: editor.getScrollTop(),
+          scrollLeft: editor.getScrollLeft(),
+          lastAppliedFocusKey: lastAppliedFocusRef.current,
+        });
+      });
       monacoMountGuardRef.current = {
         dispose: () => {
+          scrollSub.dispose();
           trackpadGuard.dispose();
         },
       };
@@ -558,28 +722,72 @@ function RepositoryFileEditorTabSurface({
       // 用 tabRef.current 而非闭包 tab：本回调为 useCallback([]) 固定闭包，
       // 非活跃→活跃会重新挂载，需读取最新 tab（content 可能已被外部刷新更新）。
       const currentTab = tabRef.current;
-      const reveal = () => {
-        revealEditorLineFocus(editor, currentTab, lastAppliedFocusRef, isActiveRef.current);
+      const isHuge = hugeFileRef.current;
+      const applySavedOrReveal = () => {
+        if (editorRef.current !== editor) return;
+        editor.layout();
+        const latestTab = tabRef.current;
+        if (hasPendingEditorLineFocus(latestTab, lastAppliedFocusRef.current)) {
+          if (revealEditorLineFocus(editor, latestTab, lastAppliedFocusRef, isActiveRef.current)) {
+            updateFileEditorMonacoViewState(viewStateKeyRef.current, {
+              scrollTop: editor.getScrollTop(),
+              scrollLeft: editor.getScrollLeft(),
+              lastAppliedFocusKey: lastAppliedFocusRef.current,
+            });
+          }
+        } else if (savedSnapshot) {
+          restoreMonacoSnapshot(editor, savedSnapshot, isHuge);
+        }
+        canRecordMonacoScrollRef.current = true;
       };
       if (shouldInjectMonacoContentAfterMount(currentTab.content.length)) {
         contentInjectionCancelRef.current?.();
         contentInjectionCancelRef.current = scheduleMonacoLargeFileContentInjection(
           editor,
           currentTab.content,
-          reveal,
+          () => {
+            applySavedOrReveal();
+            if (savedSnapshot && !hasPendingEditorLineFocus(tabRef.current, lastAppliedFocusRef.current)) {
+              const frame = window.requestAnimationFrame(() => {
+                monacoRestoreCancelRef.current = null;
+                if (editorRef.current !== editor) return;
+                editor.layout();
+                editor.setScrollTop(savedSnapshot.scrollTop);
+                editor.setScrollLeft(savedSnapshot.scrollLeft);
+              });
+              monacoRestoreCancelRef.current = () => window.cancelAnimationFrame(frame);
+            }
+          },
         );
         // huge 文件挂载已注入当前内容，标记 version 已同步，避免后续 effect 冗余注入。
         lastInjectedContentVersionRef.current = currentTab.contentVersion ?? 0;
         return;
       }
+      const pendingFocus = hasPendingEditorLineFocus(currentTab, lastAppliedFocusRef.current);
+      if (savedSnapshot && !pendingFocus) {
+        // 内容已就绪：挂载首帧立即恢复，消除切回文件时先闪顶再跳回的闪烁。
+        restoreMonacoSnapshot(editor, savedSnapshot, isHuge);
+      }
       if (shouldUseMonacoDefaultValuePath(currentTab.content.length)) {
         // medium/large 挂载由 defaultValue 提供当前内容，标记 version 已同步，
         // 后续外部刷新（contentVersion 自增）再由注入 effect 接管。
         lastInjectedContentVersionRef.current = currentTab.contentVersion ?? 0;
-        runWhenIdle(reveal, { timeoutMs: 400 });
-      } else {
-        window.requestAnimationFrame(reveal);
+        if (pendingFocus) {
+          monacoRestoreCancelRef.current = runWhenIdle(
+            () => {
+              monacoRestoreCancelRef.current = null;
+              applySavedOrReveal();
+            },
+            { timeoutMs: 400 },
+          );
+          return;
+        }
       }
+      const frame = window.requestAnimationFrame(() => {
+        monacoRestoreCancelRef.current = null;
+        applySavedOrReveal();
+      });
+      monacoRestoreCancelRef.current = () => window.cancelAnimationFrame(frame);
     },
     [],
   );
@@ -588,16 +796,36 @@ function RepositoryFileEditorTabSurface({
     if (!isActive || tabRef.current.diffOriginal !== undefined) return;
     const editor = editorRef.current;
     if (!editor) return;
+    const syncFocusOrScroll = () => {
+      if (editorRef.current !== editor) return;
+      if (revealEditorLineFocus(editor, tabRef.current, lastAppliedFocusRef, true)) {
+        updateFileEditorMonacoViewState(viewStateKeyRef.current, {
+          scrollTop: editor.getScrollTop(),
+          scrollLeft: editor.getScrollLeft(),
+          lastAppliedFocusKey: lastAppliedFocusRef.current,
+        });
+        return;
+      }
+      // keep-alive 场景（切 tab 后切回）：WKWebView 在 display:none→flex 时可能归零滚动，
+      // 此处用已记录位置复核兜底。
+      if (!canRecordMonacoScrollRef.current) return;
+      const saved = getFileEditorTabViewState(viewStateKeyRef.current)?.monaco;
+      if (!saved) return;
+      if (
+        Math.abs(editor.getScrollTop() - saved.scrollTop) > 1 ||
+        Math.abs(editor.getScrollLeft() - saved.scrollLeft) > 1
+      ) {
+        editor.setScrollTop(saved.scrollTop);
+        editor.setScrollLeft(saved.scrollLeft);
+      }
+    };
     if (hugeFile) {
       // huge 文件 layout 与 reveal 拆两帧：首帧仅 layout，reveal 推到 idle 时窗，
       // 让主线程先消化 layout + 渲染首屏再滚到目标行（避免同帧 50-100ms 同步阻塞）。
       let revealCancel: (() => void) | undefined;
       const frame = window.requestAnimationFrame(() => {
         editor.layout();
-        revealCancel = runWhenIdle(
-          () => revealEditorLineFocus(editor, tabRef.current, lastAppliedFocusRef, true),
-          { timeoutMs: 32 },
-        );
+        revealCancel = runWhenIdle(syncFocusOrScroll, { timeoutMs: 32 });
       });
       return () => {
         window.cancelAnimationFrame(frame);
@@ -606,7 +834,7 @@ function RepositoryFileEditorTabSurface({
     }
     const frame = window.requestAnimationFrame(() => {
       editor.layout();
-      revealEditorLineFocus(editor, tabRef.current, lastAppliedFocusRef, true);
+      syncFocusOrScroll();
     });
     return () => window.cancelAnimationFrame(frame);
     // 依赖不含 tab.content：仅在激活态切换、文件切换、聚焦行、diff 模式变化时
@@ -648,6 +876,7 @@ function RepositoryFileEditorTabSurface({
             dark={dark}
             activeSessionId={activeSessionId}
             onModifiedChange={(next) => onTabContentChange(tab.relativePath, next)}
+            viewStateKey={viewStateKey}
           />
         ) : null}
       </div>
@@ -668,6 +897,7 @@ function RepositoryFileEditorTabSurface({
               relativePath={tab.relativePath}
               rootPath={tab.rootPath}
               onReload={() => onReloadTab(tab.relativePath)}
+              viewStateKey={viewStateKey}
             />
           ) : null}
         </div>
@@ -783,8 +1013,8 @@ function RepositoryFileEditorTabSurface({
         ) : null}
         {canvasPreview ? (
           isActive ? (isCanvasDocumentPath(tab.relativePath)
-            ? <DocumentCanvasPreview toolbarStart={canvasModeToggle} content={tab.content} path={tab.relativePath} root={tab.rootPath || repositoryPath || undefined} onNavigateToFile={onNavigateToFile} />
-            : <RepositoryCanvasPreview toolbarStart={canvasModeToggle} content={tab.content} path={tab.relativePath} root={tab.rootPath || repositoryPath || undefined} />) : null
+            ? <DocumentCanvasPreview toolbarStart={canvasModeToggle} content={tab.content} path={tab.relativePath} root={tab.rootPath || repositoryPath || undefined} onNavigateToFile={onNavigateToFile} viewStateKey={viewStateKey} />
+            : <RepositoryCanvasPreview toolbarStart={canvasModeToggle} content={tab.content} path={tab.relativePath} root={tab.rootPath || repositoryPath || undefined} viewStateKey={viewStateKey} />) : null
         ) : mdPreview && isActive ? (
           <div
             title={`${tab.relativePath} 预览`}

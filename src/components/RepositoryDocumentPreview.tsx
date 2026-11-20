@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Segmented, message } from "antd";
 import { FolderOpenOutlined, ReloadOutlined, WarningOutlined } from "@ant-design/icons";
 import { RepositoryPdfPreview } from "./RepositoryPdfPreview";
@@ -11,12 +11,18 @@ import {
   type RepositoryDocumentPayload,
   type RepositorySheet,
 } from "../utils/repositoryDocumentPreview";
+import { usePersistentDomScroll } from "../hooks/usePersistentDomScroll";
+import {
+  getFileEditorTabViewState,
+  updateFileEditorTabViewState,
+} from "../stores/fileEditorViewStateStore";
 
 interface Props {
   payload: RepositoryDocumentPayload;
   relativePath: string;
   rootPath: string;
   onReload: () => void;
+  viewStateKey?: string;
 }
 
 /** 截断提示：说清「显示了多少」与「还剩多少」，不做静默截断。 */
@@ -77,11 +83,24 @@ function DocumentSheetTable({ sheet }: { sheet: RepositorySheet }) {
  * 与 Monaco、Markdown 预览并列：同一个标签页体系（⌘W 关闭、分屏各自独立），
  * 但只读——文档不进编辑缓冲，也不参与磁盘轮询/保存。
  */
-export function RepositoryDocumentPreview({ payload, relativePath, rootPath, onReload }: Props) {
+export function RepositoryDocumentPreview({ payload, relativePath, rootPath, onReload, viewStateKey }: Props) {
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const [activeSheetIndex, setActiveSheetIndex] = useState(0);
   useEffect(() => {
     setActiveSheetIndex(0);
   }, [payload]);
+
+  usePersistentDomScroll({
+    elementRef: bodyRef,
+    enabled: Boolean(viewStateKey),
+    read: () => (viewStateKey ? getFileEditorTabViewState(viewStateKey)?.documentBody : undefined),
+    write: (snapshot) => {
+      if (viewStateKey) {
+        updateFileEditorTabViewState(viewStateKey, { documentBody: snapshot });
+      }
+    },
+    deps: [viewStateKey, payload],
+  });
 
   const sheets = payload.kind === "sheet" ? payload.sheets : [];
   const currentSheet = sheets[Math.min(activeSheetIndex, Math.max(sheets.length - 1, 0))] ?? null;
@@ -127,7 +146,7 @@ export function RepositoryDocumentPreview({ payload, relativePath, rootPath, onR
         </div>
       </div>
 
-      <div className="app-document-preview__body">
+      <div ref={bodyRef} className="app-document-preview__body">
         {payload.kind === "pdf" ? (
           <RepositoryPdfPreview bytes={payload.bytes} onOpenExternal={openExternal} />
         ) : null}

@@ -1,72 +1,51 @@
 import { describe, expect, test } from "bun:test";
+import type { ClaudeSession } from "../types";
+import {
+  resolveTabIdForClaudeStream,
+  resolveTabIdFromCompletePayload,
+} from "./useClaudeSessions.helpers";
 
-// 与 useClaudeSessions.ts 内逻辑保持一致（会话 id 迁移窗口）
-function resolveTabIdForClaudeStream(
-  sessions: { id: string; claudeSessionId: string | null }[],
-  lineSid: string | null,
-  refTid: string | null,
-  sessionIdMap?: Map<string, string>,
-): string | null {
-  if (lineSid) {
-    const bySid = sessions.find((s) => s.claudeSessionId === lineSid || s.id === lineSid);
-    if (bySid) return bySid.id;
-    if (sessionIdMap) {
-      for (const s of sessions) {
-        if (sessionIdMap.get(s.id) === lineSid) return s.id;
-      }
-    }
-  }
-  if (refTid) {
-    const byRef = sessions.find((s) => s.id === refTid || s.claudeSessionId === refTid);
-    if (byRef) return byRef.id;
-    if (sessionIdMap) {
-      const mapped = sessionIdMap.get(refTid);
-      if (mapped) {
-        const byMapped = sessions.find((s) => s.id === mapped || s.claudeSessionId === mapped);
-        if (byMapped) return byMapped.id;
-      }
-      for (const s of sessions) {
-        if (sessionIdMap.get(s.id) === refTid) return s.id;
-      }
-    }
-    return refTid;
-  }
-  return null;
-}
-
-// 与 useClaudeSessions.helpers.ts 内逻辑保持一致（complete payload 路由）
-function resolveTabIdFromCompletePayload(
-  payload: unknown,
-  sessions: { id: string; claudeSessionId: string | null }[],
-  refTid: string | null,
-  sessionIdMap?: Map<string, string>,
-): string | null {
-  if (payload !== null && typeof payload === "object" && !Array.isArray(payload)) {
-    const o = payload as Record<string, unknown>;
-    const raw = o.sessionId ?? o.session_id;
-    const sid = typeof raw === "string" ? raw.trim() : "";
-    if (sid && sid !== "unknown") {
-      const match = sessions.find((s) => s.claudeSessionId === sid || s.id === sid);
-      if (match) return match.id;
-      if (sessionIdMap) {
-        for (const s of sessions) {
-          if (sessionIdMap.get(s.id) === sid) return s.id;
-        }
-      }
-      return sid;
-    }
-  }
-  if (typeof payload === "boolean") {
-    return refTid ? resolveTabIdForClaudeStream(sessions, null, refTid, sessionIdMap) : null;
-  }
-  return refTid ? resolveTabIdForClaudeStream(sessions, null, refTid, sessionIdMap) : null;
+function makeSession(id: string, claudeSessionId: string | null): ClaudeSession {
+  return {
+    id,
+    claudeSessionId,
+    repositoryPath: "/repo",
+    repositoryName: "repo",
+    model: "",
+    status: "running",
+    createdAt: 0,
+    pendingPrompt: "",
+    messages: [],
+  };
 }
 
 describe("resolveTabIdForClaudeStream", () => {
   test("maps stdout session_id to tab before claudeSessionId is committed on session row", () => {
     const map = new Map([["tab_temp", "uuid-real"]]);
-    const sessions = [{ id: "tab_temp", claudeSessionId: null }];
+    const sessions = [makeSession("tab_temp", null)];
     expect(resolveTabIdForClaudeStream(sessions, "uuid-real", "tab_temp", map)).toBe("tab_temp");
+  });
+
+  test("allows first-turn init lineSid to bind a brand new tab without claudeSessionId", () => {
+    const sessions = [makeSession("tab-new", null)];
+    expect(resolveTabIdForClaudeStream(sessions, "uuid-first", "tab-new")).toBe("tab-new");
+  });
+
+  test("drops foreign lineSid instead of leaking into refTid that already belongs to another session", () => {
+    const sessions = [
+      makeSession("tab-A", "uuid-A"),
+      makeSession("tab-B", "uuid-B"),
+    ];
+    // uuid-foreign 不属于任何已知标签；tab-B 已绑定 uuid-B，绝不能回落污染 tab-B。
+    expect(resolveTabIdForClaudeStream(sessions, "uuid-foreign", "tab-B")).toBeNull();
+  });
+
+  test("prefers exact session.id match over another tab's claudeSessionId", () => {
+    const sessions = [
+      makeSession("tab-A", "tab-B"),
+      makeSession("tab-B", "uuid-B"),
+    ];
+    expect(resolveTabIdForClaudeStream(sessions, "tab-B", null)).toBe("tab-B");
   });
 });
 
@@ -75,8 +54,8 @@ describe("resolveTabIdForClaudeStream", () => {
 // 防止多屏并行时 streamingTargetIdRef 单值兜底把别屏的流式行串到当前屏。
 describe("resolveTabIdForClaudeStream multi-pane guard (refTid=null)", () => {
   const sessions = [
-    { id: "tab-A", claudeSessionId: "uuid-A" },
-    { id: "tab-B", claudeSessionId: "uuid-B" },
+    makeSession("tab-A", "uuid-A"),
+    makeSession("tab-B", "uuid-B"),
   ];
 
   test("lineSid 匹配到会话时返回该会话 id（正常路由）", () => {
@@ -95,8 +74,8 @@ describe("resolveTabIdForClaudeStream multi-pane guard (refTid=null)", () => {
 
 describe("resolveTabIdFromCompletePayload multi-pane guard (refTid=null)", () => {
   const sessions = [
-    { id: "tab-A", claudeSessionId: "uuid-A" },
-    { id: "tab-B", claudeSessionId: "uuid-B" },
+    makeSession("tab-A", "uuid-A"),
+    makeSession("tab-B", "uuid-B"),
   ];
 
   test("payload 带 session_id 且匹配到会话时返回该会话 id", () => {

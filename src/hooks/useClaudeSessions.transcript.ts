@@ -528,8 +528,8 @@ export async function reloadFullDiskTranscriptByKey(params: {
   const repositoryPath = session.repositoryPath?.trim();
   const engine = params.resolveSessionExecutionEngine(session);
   if (!repositoryPath) return false;
-  const candidates = params.sync ? resolveDiskTranscriptCandidates(session, engine) : [];
-  const candidateKeys = JSON.stringify(candidates);
+  const candidates = resolveDiskTranscriptCandidates(session, engine);
+  const candidateKeys = params.sync ? JSON.stringify(candidates) : "";
   const revisions = params.sync
     ? await params.sync.getRevisions(repositoryPath, candidates).catch(() => [])
     : [];
@@ -544,28 +544,78 @@ export async function reloadFullDiskTranscriptByKey(params: {
     return true;
   }
   params.sync?.cache.delete(session);
-  const { lines, diskKey, diskSource, hadReadError } = await loadSessionTranscriptLinesWithKeyFallback(
-    session,
-    engine,
-    null,
-    params.loadSessionTranscriptLines,
-  );
-  if (!diskKey) return false;
-  const { messages, diskTranscriptPartial } = sessionMessagesFromJsonlLines(lines, {
-    afterTimestamp: session.historyClearedAt,
-    tailRequestLines: Math.max(lines.length, 1),
-    fullTranscript: true,
-    unlimitedMessageCount: true,
-  });
-  if (messages.length === 0) return false;
+  if (candidates.length === 0) return false;
+
+  // 若原生 CLI 来源（如 native_codex rollout）仅落盘了助手行而缺少用户消息（且非清空历史后），
+  // 继续探测 Wise 侧回退来源（如 codex_rpc / cursor），优先采用包含用户消息的完整转录；
+  // 普通单源命中（含不可解析行或已被 historyClearedAt 过滤）保持首命中即止，不额外探测其它目录。
+  const isNativeSource = (source: DiskTranscriptSource): boolean =>
+    source === "native_codex" || source === "native_deepseek" || source === "native_cursor";
+  let selected: {
+    lines: string[];
+    messages: ClaudeMessage[];
+    diskTranscriptPartial: boolean;
+    diskKey: string;
+    diskSource: DiskTranscriptSource;
+  } | null = null;
+  let hadReadError = false;
+  for (const candidate of candidates) {
+    let candidateLines: string[] = [];
+    try {
+      candidateLines = await params.loadSessionTranscriptLines(
+        session,
+        candidate.key,
+        null,
+        candidate.source,
+      );
+    } catch {
+      hadReadError = true;
+      continue;
+    }
+    if (candidateLines.length === 0) continue;
+    const parsed = sessionMessagesFromJsonlLines(candidateLines, {
+      afterTimestamp: session.historyClearedAt,
+      tailRequestLines: Math.max(candidateLines.length, 1),
+      fullTranscript: true,
+      unlimitedMessageCount: true,
+    });
+    if (parsed.messages.length === 0) {
+      if (!selected && !isNativeSource(candidate.source)) {
+        return false;
+      }
+      continue;
+    }
+    const result = {
+      lines: candidateLines,
+      messages: parsed.messages,
+      diskTranscriptPartial: parsed.diskTranscriptPartial,
+      diskKey: candidate.key,
+      diskSource: candidate.source,
+    };
+    if (transcriptHasDisplayUser(parsed.messages)) {
+      selected = result;
+      break;
+    }
+    if (!selected) {
+      selected = result;
+    }
+    if (!isNativeSource(candidate.source) || session.historyClearedAt) {
+      break;
+    }
+  }
+  if (!selected) return false;
+  const { lines, messages, diskTranscriptPartial, diskKey, diskSource } = selected;
   const isTerminalWorker = isTerminalWorkerWiseTab(session);
   const sanitizedDisk = isTerminalWorker
     ? sanitizeTerminalWorkerTranscriptMessages(messages)
     : messages;
-  // 非 terminal：启动快照上先做一次运行态保护；terminal 必须在 setSessions 里对最新 row 再合并。
+  // 非 terminal：启动快照上先做一次运行态/用户消息保护；terminal 必须在 setSessions 里对最新 row 再合并。
   if (!isTerminalWorker) {
     if (sanitizedDisk.length === 0) return false;
-    if (shouldSkipFullDiskReloadForRunningSession(session, sanitizedDisk)) {
+    if (
+      shouldSkipFullDiskReloadForRunningSession(session, sanitizedDisk) ||
+      shouldPreserveMemoryTranscriptOverDisk(session, sanitizedDisk)
+    ) {
       return false;
     }
   }
@@ -573,9 +623,12 @@ export async function reloadFullDiskTranscriptByKey(params: {
   params.setSessions((prev) =>
     prev.map((row) => {
       if (row.id !== tabId || row.historyClearedAt !== session.historyClearedAt) return row;
-      // 读取磁盘期间会话可能已开始新一轮（刚发送的用户气泡 / 流式增量领先磁盘）：
-      // 对最新 row 复判运行态保护，避免用略旧的磁盘快照覆盖进行中的回合。
-      if (shouldSkipFullDiskReloadForRunningSession(row, sanitizedDisk)) {
+      // 读取磁盘期间会话可能已开始新一轮（刚发送的用户气泡 / 流式增量领先磁盘），
+      // 或内存已有用户气泡而磁盘快照缺少用户消息：对最新 row 复判，避免抹掉「我的消息」。
+      if (
+        shouldSkipFullDiskReloadForRunningSession(row, sanitizedDisk) ||
+        shouldPreserveMemoryTranscriptOverDisk(row, sanitizedDisk)
+      ) {
         return row;
       }
       let recoveredMessages: ClaudeMessage[];
