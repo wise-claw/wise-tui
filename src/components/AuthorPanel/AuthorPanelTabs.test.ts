@@ -17,7 +17,7 @@ describe("AuthorPanelTabs", () => {
     for (const [key, label] of [
       ["mcp", "MCP 工具"], ["skills", "技能"], ["my-extensions", "我的扩展"],
       ["extensions", "扩展市场"], ["hooks", "钩子"], ["claude-plugins", "插件"],
-      ["workflows", "工作流"],
+      ["worktree-inbox", "并行与验收"], ["incident-pipeline", "感知修复闭环"], ["workflows", "工作流"],
     ]) {
       expect(labels).toContain(`${key}:${label}`);
       expect(isAuthorPane(key)).toBe(true);

@@ -14,25 +14,29 @@
 .app-composer-model-picker__select {
   display: inline-flex;
   align-items: center;
-  gap: var(--wise-chip-gap);
+  gap: 4px;
   max-width: min(200px, 36vw);
   height: var(--wise-chip-height);
   padding: 0 var(--wise-chip-padding-inline);
   margin: 0;
-  /* 与底栏「常用语 / 引擎」触发器同一套安静胶囊几何 */
-  border: 1px solid transparent;
-  background: transparent;
+  /* 与底栏权限 / 本地 / 引擎 / 推理强度同一套统一胶囊几何与浅底质感 */
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 92%, transparent);
+  background: var(--ant-color-fill-quaternary);
   cursor: pointer;
   font-family: inherit;
-  line-height: 1.15;
+  line-height: 1;
   color: var(--wise-chip-color);
   border-radius: var(--wise-chip-radius);
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .app-composer-model-picker__select:hover:not(:disabled) {
   color: var(--wise-chip-color-hover);
-  border-color: var(--wise-chip-border);
-  background: var(--wise-chip-bg);
+  border-color: var(--ant-color-border);
+  background: var(--ant-color-fill-tertiary);
 }
 
 .app-composer-model-picker__select:hover:not(:disabled) .app-composer-model-picker-bar-label__model {
@@ -54,9 +58,13 @@
 }
 
 .app-composer-model-picker__select--icon-only {
+  width: 24px;
   max-width: 24px;
   gap: 0;
   padding: 0;
+  justify-content: center;
+  border-color: transparent;
+  background: transparent;
 }
 
 /* Composer 底栏：Dropdown 承载完整「模型切换」面板（与执行引擎下拉同一套触发） */

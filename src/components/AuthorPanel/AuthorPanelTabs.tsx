@@ -6,10 +6,12 @@ import {
   AppstoreOutlined,
   AuditOutlined,
   BranchesOutlined,
+  BugOutlined,
   FieldTimeOutlined,
   FileSearchOutlined,
   FolderOpenOutlined,
   GatewayOutlined,
+  InboxOutlined,
   SlidersOutlined,
   SafetyCertificateOutlined,
   DeleteOutlined,
@@ -55,6 +57,8 @@ export const AUTHOR_TAB_GROUPS: Array<{ title: string; items: AuthorTabDefinitio
   {
     title: "自动化",
     items: [
+      { key: "worktree-inbox", label: "并行与验收", description: "多路隔离 Worktree 并行派发与异步验收收件箱", icon: <InboxOutlined /> },
+      { key: "incident-pipeline", label: "感知修复闭环", description: "串联异常感知、Worktree 修复与硬验证回归全链路", icon: <BugOutlined /> },
       { key: "automation", label: "定时自动化", description: "Cron、Mission 和会话续跑", icon: <FieldTimeOutlined /> },
       { key: "workflows", label: "工作流", description: "阶段派发、验收和工作流画布", icon: <BranchesOutlined /> },
       { key: "hooks", label: "钩子", description: "管理工具链事件触发与自动化", icon: <ApartmentOutlined /> },

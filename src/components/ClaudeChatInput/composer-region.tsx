@@ -241,6 +241,8 @@ import { scheduleInsertComposerCodeSelectionRef } from "./scheduleInsertComposer
 import { AutoApproveBadge } from "./AutoApproveBadge";
 import { ClaudePermissionModeBadge } from "./ClaudePermissionModeBadge";
 import { CodexPermissionModeBadge } from "./CodexPermissionModeBadge";
+import { ComposerWorktreeModeToggle } from "./ComposerWorktreeModeToggle";
+import { launchParallelWorktreeTasks } from "../../services/worktreeInbox";
 import { ComposerCodexReasoningEffortBadge } from "./ComposerCodexReasoningEffortBadge";
 import {
   clearCodexGoalIntent,
@@ -844,6 +846,7 @@ function ComposerInner({
   const hudRepoSelect = useHudOverlaySelectOpen(hudChrome);
   const [dragOverNativeFiles, setDragOverNativeFiles] = useState(false);
   const [historyIndex, setHistoryIndex] = useState(-1);
+  const [worktreeMode, setWorktreeMode] = useState(false);
   const isCursorEngine = sessionExecutionEngine === "cursor";
   const isOpencodeEngine = sessionExecutionEngine === "opencode";
   const isSelectOnlyEngine = isCursorEngine || isOpencodeEngine;
@@ -2215,6 +2218,52 @@ function ComposerInner({
         return;
       }
 
+      if (worktreeMode && !hudChrome) {
+        const repoPath = gitRepositoryPath?.trim() || session.repositoryPath?.trim() || "";
+        if (!repoPath) {
+          message.warning("当前会话未关联 Git 仓库，无法使用隔离 Worktree 模式");
+          return;
+        }
+        clearComposerSurfaceSync(logicalSnap.trim());
+        let outbound = logicalSnap.trim();
+        if (imagesSnap.length > 0 || contextSnap.length > 0) {
+          const payload = await awaitForComposer(buildClaudeComposerSendPayload({
+            prompt: promptSnap,
+            contextItems: contextSnap,
+            images: imagesSnap,
+            repositoryPath: repoPath,
+            userBubbleMain: logicalSnap,
+          }));
+          outbound = payload.outbound.replace(/\u200B/g, "").trim() || outbound;
+          rollbackDraft.images = attachDiskPathsToComposerImages(
+            imagesSnap,
+            payload.imageDiskPaths,
+          ).map((img) => ({ ...img }));
+        }
+        const title = logicalSnap.trim().slice(0, 48) || "隔离 Worktree 任务";
+        const [created] = await launchParallelWorktreeTasks([
+          {
+            repositoryPath: repoPath,
+            title,
+            prompt: outbound,
+            engine: sessionExecutionEngine,
+            model: model || null,
+          },
+        ]);
+        addToHistory(historyPrompt, "normal", undefined, rollbackDraft.images);
+        lastSentDraftRef.current = null;
+        if (isCurrentComposer()) {
+          setHistoryIndex(-1);
+          finalizeTranscriptBaselineAfterSend();
+        }
+        onAppendSystemMessage?.(
+          session.id,
+          `[Worktree 并行派发] 已在隔离分支 ${created?.branchName ?? ""} 后台启动「${title}」（引擎：${sessionExecutionEngine}），完成后将自动进入异步验收收件箱。`,
+        );
+        message.success("已派发到隔离 Worktree 后台执行，可继续输入下一条并行任务");
+        return;
+      }
+
       if (isSessionBusy && !onEnqueueAsPendingTask && !allowSendWhileBusy) {
         return;
       }
@@ -2911,6 +2960,9 @@ function ComposerInner({
       onClearSessionHistory,
       onCreateNewSession,
       composerDefaultInstruction,
+      worktreeMode,
+      gitRepositoryPath,
+      model,
     ],
   );
 
@@ -3453,6 +3505,10 @@ function ComposerInner({
     if (hudChrome) {
       return <div className="app-claude-semi-footer-toolbar-left" />;
     }
+    const hasLeftIcons =
+      composerFooterChrome.showComposerFooterAttachButton ||
+      composerFooterChrome.showComposerFooterScreenshotButton ||
+      (composerFooterChrome.showComposerFooterVoiceButton && speechDictation.supported);
     return (
       <div
         className="app-claude-semi-footer-toolbar-left"
@@ -3460,137 +3516,144 @@ function ComposerInner({
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >
-        {composerFooterChrome.showComposerFooterAttachButton ? (
-          <Button
-            type="text"
-            size="small"
-            className="app-claude-composer-attach-btn"
-            onClick={handleFileAttach}
-            aria-label="添加文件"
-            title="添加图片或文件（⌘I / Ctrl+I）"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="12" y1="5" x2="12" y2="19" />
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-          </Button>
-        ) : null}
-        {composerFooterChrome.showComposerFooterScreenshotButton ? (
-          <Button
-            type="text"
-            size="small"
-            onClick={handleScreenshot}
-            style={{ color: "var(--ant-color-text-secondary)" }}
-            title="截屏并标注（F3）：智能框选、画框、箭头、滚动截屏"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="2" y="3" width="20" height="14" rx="2" />
-              <circle cx="12" cy="10" r="3" />
-              <path d="M7 21h10" />
-              <path d="M12 17v4" />
-            </svg>
-          </Button>
-        ) : null}
-        {composerFooterChrome.showComposerFooterVoiceButton && speechDictation.supported ? (
-          <Popover
-            content={voiceSettingsPanel}
-            trigger="contextMenu"
-            placement="topLeft"
-            open={speechMenuOpen}
-            onOpenChange={setSpeechMenuOpen}
-            arrow={false}
-            overlayClassName="app-composer-voice-panel-popover"
-          >
-            <span className="app-claude-composer-voice-trigger-wrap">
-            {voiceBubblePhase !== "idle" ? (
-              <ComposerVoiceDictationBubble
-                phase={voiceBubblePhase}
-                levelRef={voiceLevelRef}
-                previewText={speechPreviewText}
-                onCancel={() => speechDictation.cancel()}
-                onFinalizeNow={() => {
-                  // manual 模式：直接停 + finalize 当前段（保留 listening=false）。
-                  // silenceAutoSend 模式：等价于 toggle 的"按一下停"，不影响后续自动发送节奏。
-                  if (speechPrefs.sendMode === "manual") {
-                    speechDictation.finalizeSegment({ continueListening: false });
-                  } else {
-                    speechDictation.stop();
-                  }
-                }}
-              />
-            ) : null}
-            <HoverHint
-              title={
-                speechDictation.transcribing
-                  ? speechDictation.engine === "sensevoice"
-                    ? "正在 SenseVoice 转写…"
-                    : "正在本地转写…"
-                  : speechPolishing
-                    ? "正在整理转写…"
-                    : speechDictation.listening
-                      ? speechPrefs.sendMode === "silenceAutoSend"
-                        ? `听写中：停顿 ${silenceIdleSecondsLabel} 秒自动发送`
-                        : "听写中：点击停止，或松开 ⌥V / Alt+V 结束并整理入框"
-                      : "点击开始听写；⌥V / Alt+V 按住说话（全局），松开自动整理入框"
-              }
-              placement="top"
-            >
+        {hasLeftIcons ? (
+          <span className="app-claude-composer-icon-group">
+            {composerFooterChrome.showComposerFooterAttachButton ? (
               <Button
                 type="text"
                 size="small"
-                className={
-                  speechDictation.listening
-                    ? "app-claude-composer-voice-btn app-claude-composer-voice-btn--active"
-                    : "app-claude-composer-voice-btn"
-                }
-                disabled={
-                  (isSessionBusy && !speechKeepAliveDuringBusy) ||
-                  ((speechDictation.transcribing || speechPolishing) &&
-                    !speechDictation.listening)
-                }
-                loading={
-                  (speechDictation.transcribing || speechPolishing) &&
-                  !speechDictation.listening
-                }
-                aria-pressed={speechDictation.listening}
-                aria-label={
-                  speechDictation.transcribing
-                    ? "正在转写"
-                    : speechPolishing
-                      ? "正在整理转写"
-                      : speechDictation.listening
-                      ? composerSpeechStopHint(speechDictation.engine)
-                      : `开始${composerSpeechEngineHint(speechDictation.engine)}`
-                }
-                onClick={() => speechDictation.toggle()}
-                style={{
-                  color: speechDictation.listening
-                    ? "var(--ant-color-error)"
-                    : "var(--ant-color-text-secondary)",
-                }}
+                className="app-claude-composer-attach-btn"
+                onClick={handleFileAttach}
+                aria-label="添加文件"
+                title="添加图片或文件（⌘I / Ctrl+I）"
               >
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden
-                >
-                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
-                  <path d="M19 10v1a7 7 0 0 1-14 0v-1" />
-                  <line x1="12" y1="19" x2="12" y2="22" />
-                  <line x1="8" y1="22" x2="16" y2="22" />
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
                 </svg>
               </Button>
-            </HoverHint>
-            </span>
-          </Popover>
+            ) : null}
+            {composerFooterChrome.showComposerFooterScreenshotButton ? (
+              <Button
+                type="text"
+                size="small"
+                className="app-claude-composer-screenshot-btn"
+                onClick={handleScreenshot}
+                title="截屏并标注（F3）：智能框选、画框、箭头、滚动截屏"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="2" y="3" width="20" height="14" rx="2" />
+                  <circle cx="12" cy="10" r="3" />
+                  <path d="M7 21h10" />
+                  <path d="M12 17v4" />
+                </svg>
+              </Button>
+            ) : null}
+            {composerFooterChrome.showComposerFooterVoiceButton && speechDictation.supported ? (
+              <Popover
+                content={voiceSettingsPanel}
+                trigger="contextMenu"
+                placement="topLeft"
+                open={speechMenuOpen}
+                onOpenChange={setSpeechMenuOpen}
+                arrow={false}
+                overlayClassName="app-composer-voice-panel-popover"
+              >
+                <span className="app-claude-composer-voice-trigger-wrap">
+                {voiceBubblePhase !== "idle" ? (
+                  <ComposerVoiceDictationBubble
+                    phase={voiceBubblePhase}
+                    levelRef={voiceLevelRef}
+                    previewText={speechPreviewText}
+                    onCancel={() => speechDictation.cancel()}
+                    onFinalizeNow={() => {
+                      // manual 模式：直接停 + finalize 当前段（保留 listening=false）。
+                      // silenceAutoSend 模式：等价于 toggle 的"按一下停"，不影响后续自动发送节奏。
+                      if (speechPrefs.sendMode === "manual") {
+                        speechDictation.finalizeSegment({ continueListening: false });
+                      } else {
+                        speechDictation.stop();
+                      }
+                    }}
+                  />
+                ) : null}
+                <HoverHint
+                  title={
+                    speechDictation.transcribing
+                      ? speechDictation.engine === "sensevoice"
+                        ? "正在 SenseVoice 转写…"
+                        : "正在本地转写…"
+                      : speechPolishing
+                        ? "正在整理转写…"
+                        : speechDictation.listening
+                          ? speechPrefs.sendMode === "silenceAutoSend"
+                            ? `听写中：停顿 ${silenceIdleSecondsLabel} 秒自动发送`
+                            : "听写中：点击停止，或松开 ⌥V / Alt+V 结束并整理入框"
+                          : "点击开始听写；⌥V / Alt+V 按住说话（全局），松开自动整理入框"
+                  }
+                  placement="top"
+                >
+                  <Button
+                    type="text"
+                    size="small"
+                    className={
+                      speechDictation.listening
+                        ? "app-claude-composer-voice-btn app-claude-composer-voice-btn--active"
+                        : "app-claude-composer-voice-btn"
+                    }
+                    disabled={
+                      (isSessionBusy && !speechKeepAliveDuringBusy) ||
+                      ((speechDictation.transcribing || speechPolishing) &&
+                        !speechDictation.listening)
+                    }
+                    loading={
+                      (speechDictation.transcribing || speechPolishing) &&
+                      !speechDictation.listening
+                    }
+                    aria-pressed={speechDictation.listening}
+                    aria-label={
+                      speechDictation.transcribing
+                        ? "正在转写"
+                        : speechPolishing
+                          ? "正在整理转写"
+                          : speechDictation.listening
+                          ? composerSpeechStopHint(speechDictation.engine)
+                          : `开始${composerSpeechEngineHint(speechDictation.engine)}`
+                    }
+                    onClick={() => speechDictation.toggle()}
+                    style={
+                      speechDictation.listening
+                        ? { color: "var(--ant-color-error)" }
+                        : undefined
+                    }
+                  >
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden
+                    >
+                      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
+                      <path d="M19 10v1a7 7 0 0 1-14 0v-1" />
+                      <line x1="12" y1="19" x2="12" y2="22" />
+                      <line x1="8" y1="22" x2="16" y2="22" />
+                    </svg>
+                  </Button>
+                </HoverHint>
+                </span>
+              </Popover>
+            ) : null}
+          </span>
         ) : null}
-        {/* 引擎权限预设：紧挨语音按钮右侧（Semi 输入底栏可见工具区） */}
+        {hasLeftIcons && !conversationTarget ? (
+          <span className="app-claude-composer-toolbar-divider" aria-hidden="true" />
+        ) : null}
+        {/* 引擎权限预设：紧挨分隔线右侧（Semi 输入底栏可见工具区） */}
         {!conversationTarget && isCodexEngineFamily ? (
           <CodexPermissionModeBadge
             iconOnly={
@@ -3602,6 +3665,19 @@ function ComposerInner({
         ) : null}
         {!conversationTarget && isClaudeEngine ? (
           <ClaudePermissionModeBadge
+            iconOnly={
+              compactFooterChrome ||
+              paneCount > 1 ||
+              composerFooterChrome.composerFooterTriggerDisplayMode === "icon"
+            }
+          />
+        ) : null}
+        {!conversationTarget ? (
+          <ComposerWorktreeModeToggle
+            enabled={worktreeMode}
+            onToggle={setWorktreeMode}
+            repositoryPath={gitRepositoryPath?.trim() || session.repositoryPath}
+            repositoryName={session.repositoryName}
             iconOnly={
               compactFooterChrome ||
               paneCount > 1 ||
@@ -3659,6 +3735,10 @@ function ComposerInner({
     compactFooterChrome,
     paneCount,
     repositoryPickerSelect,
+    worktreeMode,
+    gitRepositoryPath,
+    session.repositoryPath,
+    session.repositoryName,
   ]);
   const codexPersistentControl = useMemo(
     () => (
@@ -4075,7 +4155,7 @@ function ComposerInner({
                   ref={aiChatRef}
                   extensions={SEMI_COMPOSER_TOKEN_HIGHLIGHT_EXTENSIONS}
                   placeholder={
-                    conversationTarget ? conversationTarget.placeholder ?? "输入消息，@ 成员或引用文件；Enter 发送，Shift+Enter 换行" : canSteerSession && isSessionBusy
+                    conversationTarget ? conversationTarget.placeholder ?? "输入消息，@ 成员或引用文件；Enter 发送，Shift+Enter 换行" : worktreeMode ? "Worktree 隔离模式：Enter 立即后台并行派发，可连续输入下一条任务，完成后进入验收收件箱" : canSteerSession && isSessionBusy
                       ? "Enter 排队发送，Tab 立即发送，Shift+Enter 换行"
                       : isSessionBusy
                         ? "Enter 排队发送，Shift+Enter 换行，@ 文件，/ 命令"

@@ -40,6 +40,16 @@ import "./AuthorPanelSurfaces.css";
 const ArtifactsPanel = lazyWithRetry(() =>
   import("../ArtifactsPanel").then((m) => ({ default: m.ArtifactsPanel })),
 );
+const WorktreeInboxPanel = lazyWithRetry(() =>
+  import("../WorktreeInboxPanel/WorktreeInboxPanel").then((m) => ({
+    default: m.WorktreeInboxPanel,
+  })),
+);
+const IncidentPipelinePanel = lazyWithRetry(() =>
+  import("../IncidentPipelinePanel/IncidentPipelinePanel").then((m) => ({
+    default: m.IncidentPipelinePanel,
+  })),
+);
 const AssistantsPanel = lazyWithRetry(() =>
   import("../AssistantsPanel").then((m) => ({ default: m.AssistantsPanel })),
 );
@@ -105,6 +115,8 @@ const PANELS_WITH_OWN_SHELL = new Set<AuthorPane>([
   "workflows",
   "channels",
   "automation",
+  "worktree-inbox",
+  "incident-pipeline",
   "artifacts",
   "engine-registry",
   "sandbox",
@@ -306,6 +318,20 @@ const AuthorPaneContent = memo(function AuthorPaneContent({
           <AutomationPanel {...automationPanelProps} onClose={onBack} />
         ) : (
           <AuthorUnavailable label="定时自动化" />
+        );
+      case "worktree-inbox":
+        return (
+          <WorktreeInboxPanel
+            repositories={artifactsPanelProps?.repositories ?? []}
+            activeRepositoryId={artifactsPanelProps?.activeRepositoryId ?? null}
+          />
+        );
+      case "incident-pipeline":
+        return (
+          <IncidentPipelinePanel
+            repositories={artifactsPanelProps?.repositories ?? []}
+            activeRepositoryId={artifactsPanelProps?.activeRepositoryId ?? null}
+          />
         );
       case "artifacts":
         return artifactsPanelProps ? (

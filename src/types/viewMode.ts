@@ -45,6 +45,8 @@ export type AuthorPane =
   | "engine-registry"
   | "channels"
   | "automation"
+  | "worktree-inbox"
+  | "incident-pipeline"
   | "artifacts"
   | "shortcuts"
   | "sandbox"

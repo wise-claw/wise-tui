@@ -178,7 +178,7 @@
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action {
   flex-shrink: 0;
-  column-gap: 8px;
+  column-gap: 5px;
 }
 
 /* 隐藏 Semi 自带纸夹：Upload 仍挂载以承接粘贴，入口改用左侧自定义 + */
@@ -205,6 +205,7 @@
   height: 28px;
   min-width: 28px;
   min-height: 28px;
+  margin-left: 3px;
   border-radius: 50%;
   transition:
     background-color var(--wise-motion-fast) var(--wise-ease-out),
@@ -240,8 +241,25 @@
   cursor: not-allowed;
 }
 
-/* 左侧「+」上传入口：26px 圆角方形轻底按钮，与底栏截屏/语音图标视觉平衡 */
-.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-attach-btn {
+/* 左侧输入工具图标组（+ / 截屏 / 语音）：统一 26×26 无边框透明图标按钮，悬停轻底反馈 */
+.app-claude-composer-icon-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.app-claude-composer-toolbar-divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--ant-color-border-secondary);
+  flex-shrink: 0;
+}
+
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-attach-btn,
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-screenshot-btn,
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-voice-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -249,26 +267,36 @@
   height: 26px;
   min-width: 26px;
   padding: 0;
-  border-radius: 7px;
-  background: var(--ant-color-fill-tertiary);
+  border: 1px solid transparent;
+  border-radius: var(--wise-chip-radius, 7px);
+  background: transparent;
   color: var(--ant-color-text-secondary);
+  transition:
+    background-color var(--wise-motion-fast, 0.14s) ease,
+    color var(--wise-motion-fast, 0.14s) ease;
 }
 
-.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-attach-btn svg {
-  width: 13px;
-  height: 13px;
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-attach-btn svg,
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-screenshot-btn svg,
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-voice-btn svg {
+  width: 14px;
+  height: 14px;
 }
 
 .app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-attach-btn:hover,
-.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-attach-btn:focus-visible {
-  background: var(--ant-color-fill-secondary);
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-attach-btn:focus-visible,
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-screenshot-btn:hover,
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-screenshot-btn:focus-visible,
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-voice-btn:hover,
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-voice-btn:focus-visible {
+  background: var(--ant-color-fill-tertiary);
   color: var(--ant-color-text);
 }
 
 .app-claude-semi-footer-toolbar-left {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: nowrap;
   min-width: 0;
 }
@@ -1084,7 +1112,7 @@
 
 .app-claude-semi-footer-toolbar-right {
   align-items: center;
-  gap: 8px;
+  gap: 5px;
 }
 
 .app-claude-semi-footer-stop-btn {
@@ -1110,21 +1138,22 @@
   height: 24px;
   margin: 0;
   padding: 0;
-  border: none;
+  border: 1px solid transparent;
   border-radius: var(--wise-chip-radius);
   background: transparent;
   color: var(--ant-color-text-tertiary);
   cursor: pointer;
-  transition: color 0.15s ease, background 0.15s ease;
+  transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
 }
 
 .app-composer-runtime-settings-btn--with-engine {
   width: auto;
   max-width: 160px;
   height: var(--wise-chip-height);
-  gap: var(--wise-chip-gap);
+  gap: 4px;
   padding: 0 var(--wise-chip-padding-inline);
-  border: 1px solid transparent;
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 92%, transparent);
+  background: var(--ant-color-fill-quaternary);
   font-family: inherit;
   color: var(--wise-chip-color);
 }
@@ -1177,8 +1206,12 @@
 
 .app-composer-runtime-settings-btn:hover:not(:disabled) {
   color: var(--wise-chip-color-hover);
-  border-color: var(--wise-chip-border);
-  background: var(--ant-color-fill-quaternary);
+  background: var(--ant-color-fill-tertiary);
+}
+
+.app-composer-runtime-settings-btn--with-engine:hover:not(:disabled) {
+  border-color: var(--ant-color-border);
+  background: var(--ant-color-fill-tertiary);
 }
 
 .app-composer-runtime-settings-btn:focus-visible {
@@ -1239,14 +1272,19 @@
 .app-claude-composer[data-footer-labels-compact] .app-composer-runtime-settings-btn__engine-label,
 .app-claude-composer[data-footer-labels-compact] .app-composer-runtime-settings-btn__proxy-badge,
 .app-claude-composer[data-footer-labels-compact] .app-composer-model-picker-bar-label,
-.app-claude-composer[data-footer-labels-compact] .app-composer-model-picker__chevron {
+.app-claude-composer[data-footer-labels-compact] .app-composer-model-picker__chevron,
+.app-claude-composer[data-footer-labels-compact] .app-composer-reasoning-tag .app-codex-permission-mode-pill__label {
   display: none;
 }
 
 .app-claude-composer[data-footer-labels-compact] .app-composer-runtime-settings-btn--with-engine,
-.app-claude-composer[data-footer-labels-compact] .app-composer-model-picker__select {
+.app-claude-composer[data-footer-labels-compact] .app-composer-model-picker__select,
+.app-claude-composer[data-footer-labels-compact] .app-composer-reasoning-tag {
   width: 24px;
   max-width: 24px;
   gap: 0;
   padding: 0;
+  justify-content: center;
+  border-color: transparent;
+  background: transparent;
 }
