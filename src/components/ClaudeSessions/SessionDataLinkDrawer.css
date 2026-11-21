@@ -505,9 +505,9 @@
   opacity: 0.65;
 }
 
-/* ── Drawer 弹窗头部全局与局部样式覆盖（开发者控制台风格） ── */
+/* ── Drawer 弹窗头部全局与局部样式覆盖（开发者控制台风格，左侧避让 macOS 交通灯） ── */
 .app-session-link-drawer-root .ant-drawer-header {
-  padding: 10px 16px !important;
+  padding: 10px 16px 10px 56px !important;
   border-bottom: 1px solid var(--ant-color-border-secondary) !important;
   background: var(--ant-color-bg-container) !important;
   align-items: center !important;

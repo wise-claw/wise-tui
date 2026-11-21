@@ -102,3 +102,43 @@
 .trace-overview__label { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .trace-overview__label > span { color: var(--trace-muted); font-size: 10px; white-space: nowrap; }
 .trace-stage-count { font-size: 10px; opacity: .7; margin-left: 5px; font-variant-numeric: tabular-nums; }
+
+/* ── 新增细节优化样式：交互指标、当前轮次指示条、6 环节链路流、步骤间隔 +Δt、详情上下步导航 ── */
+.trace-overview__metrics > div.is-clickable { cursor: pointer; border-radius: 5px; transition: background 0.15s ease; }
+.trace-overview__metrics > div.is-clickable:hover { background: var(--trace-canvas); }
+
+.trace-turn { position: relative; }
+.trace-turn.is-active { border-color: color-mix(in srgb, var(--trace-accent) 40%, transparent); background: color-mix(in srgb, var(--trace-accent) 9%, var(--trace-bg)); box-shadow: inset 3px 0 0 var(--trace-accent); }
+.trace-turn__error-pill { display: inline-flex; align-items: center; gap: 3px; color: #d95863; background: color-mix(in srgb, #d95863 10%, transparent); padding: 0 5px; border-radius: 99px; font-size: 9.5px; font-weight: 600; }
+
+.trace-execution__title-group { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.trace-execution__turn-duration { font-size: 10.5px; color: var(--trace-muted); font-variant-numeric: tabular-nums; }
+
+.trace-chain-flow { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 2px 14px 6px; }
+.trace-chain-flow__group { display: inline-flex; align-items: center; gap: 4px; }
+.trace-chain-flow__arrow { font-size: 10px; color: var(--trace-muted); opacity: 0.6; user-select: none; }
+.trace-chain-flow__pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--trace-border); background: var(--trace-bg); font-size: 10.5px; color: var(--trace-text); transition: border-color 0.15s ease, background 0.15s ease; }
+.trace-chain-flow__pill:hover { border-color: var(--trace-accent); }
+.trace-chain-flow__pill b { font-size: 10px; font-variant-numeric: tabular-nums; color: var(--trace-muted); font-weight: 600; }
+.trace-chain-flow__dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: #cbd5e1; }
+.trace-chain-flow__pill--ok .trace-chain-flow__dot { background: #159777; }
+.trace-chain-flow__pill--warn .trace-chain-flow__dot { background: #d48806; }
+.trace-chain-flow__pill--warn { border-color: color-mix(in srgb, #d48806 30%, var(--trace-border)); }
+.trace-chain-flow__pill--error .trace-chain-flow__dot { background: #e25b61; }
+.trace-chain-flow__pill--error { border-color: color-mix(in srgb, #e25b61 35%, var(--trace-border)); color: #d95863; }
+.trace-chain-flow__pill--idle { opacity: 0.55; }
+
+.trace-step__delta { font-size: 9.5px; font-variant-numeric: tabular-nums; color: var(--trace-muted); background: var(--trace-canvas); padding: 1px 5px; border-radius: 4px; }
+.trace-step__delta.is-slow, .trace-delta--slow { color: #b6731a; background: color-mix(in srgb, #faad14 14%, var(--trace-bg)); padding: 1px 5px; border-radius: 4px; font-weight: 600; }
+
+.trace-inspector__nav { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.trace-inspector__step-counter { font-size: 10px; color: var(--trace-muted); font-variant-numeric: tabular-nums; margin-right: 2px; }
+.trace-icon-button:disabled { opacity: 0.35; cursor: not-allowed; }
+.trace-notice__action { margin-top: 6px; padding: 0; border: 0; background: transparent; color: var(--trace-accent) !important; font-size: 10.5px; font-weight: 600; }
+.trace-notice__action:hover { text-decoration: underline; }
+
+.trace-raw-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.trace-raw-toolbar__title { font-size: 11px; font-weight: 600; color: var(--trace-text); }
+.trace-raw-toolbar__modes { display: inline-flex; gap: 2px; padding: 2px; border-radius: 6px; background: var(--trace-canvas); border: 1px solid var(--trace-border); }
+.trace-raw-toolbar__modes button { border: 0; background: transparent; color: var(--trace-muted); font-size: 10.5px; padding: 2px 7px; border-radius: 4px; transition: background 0.15s ease, color 0.15s ease; }
+.trace-raw-toolbar__modes button[aria-pressed=true] { background: var(--trace-bg); color: var(--trace-accent); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); }

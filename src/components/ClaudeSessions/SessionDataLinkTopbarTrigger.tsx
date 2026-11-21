@@ -58,7 +58,7 @@ export function SessionDataLinkTopbarTrigger({
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
   const liveSession = useClaudeSessionLiveSnapshot(mainSession?.id, open) ?? mainSession;
-  const [initialViewMode, setInitialViewMode] = useState<SessionDataLinkOpenView>("list");
+  const [initialViewMode, setInitialViewMode] = useState<SessionDataLinkOpenView>("trace");
 
   const setOpen = useCallback(
     (next: boolean) => {
@@ -80,11 +80,11 @@ export function SessionDataLinkTopbarTrigger({
   }, [uiSnap.sessionDataLinkOpenNonce, uiSnap.sessionDataLinkInitialView, mainSession, setOpen]);
 
   const handleClick = useCallback(() => {
-    setInitialViewMode("list");
+    setInitialViewMode("trace");
     setOpen(true);
   }, [setOpen]);
 
-  const tooltipTitle = `全链路分析${mainSession ? ` · 当前会话：${mainSession.repositoryName.trim() || "未命名"}` : "（尚未选择会话）"}`;
+  const tooltipTitle = `执行轨迹与全链路分析${mainSession ? ` · 当前会话：${mainSession.repositoryName.trim() || "未命名"}` : "（尚未选择会话）"}`;
 
   return (
     <>

@@ -1,6 +1,6 @@
 /** 顶栏用量 Popover ↔ 全链路洞察 互跳请求（轻量 external store）。 */
 
-export type SessionDataLinkOpenView = "list" | "diagram" | "insights";
+export type SessionDataLinkOpenView = "trace" | "list" | "diagram" | "insights";
 
 type Snapshot = {
   usagePopoverOpenNonce: number;

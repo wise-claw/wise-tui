@@ -31,3 +31,12 @@
 .trace-content-more { display: block; width: 100%; padding: 7px; color: var(--trace-accent, #3b6ff5); background: transparent; border: 1px solid var(--content-border); border-radius: 5px; font-size: 11px; cursor: pointer; margin-top: 8px; }
 .trace-json-fields > div:has(> dd > .trace-content) { display: block; }
 .trace-json-fields > div:has(> dd > .trace-content) > dt { border-bottom: 1px solid var(--content-border); padding-top: 4px; padding-bottom: 4px; }
+
+/* ── 格式化代码块工具栏与不换行滚动支持 ── */
+.trace-code__actions { display: inline-flex; align-items: center; gap: 8px; }
+.trace-code__meta { font-size: 10px; color: var(--content-muted); font-variant-numeric: tabular-nums; }
+.trace-code__btn { border: 0; background: transparent; color: var(--content-muted); font-size: 10px; padding: 1px 5px; border-radius: 4px; cursor: pointer; transition: color 0.15s ease, background 0.15s ease; }
+.trace-code__btn:hover, .trace-code__btn.is-active { color: var(--trace-accent, #3b6ff5); background: color-mix(in srgb, var(--trace-accent, #3b6ff5) 10%, transparent); }
+.trace-content pre.is-nowrap, .trace-content .app-markdown-code pre.is-nowrap code { white-space: pre !important; overflow-wrap: normal !important; word-break: normal !important; }
+.trace-content .hljs-attr { color: #2b6cb0; }
+.trace-json__toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; font-size: 10.5px; color: var(--content-muted); }

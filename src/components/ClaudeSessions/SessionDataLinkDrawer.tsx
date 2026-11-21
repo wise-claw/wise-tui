@@ -1,4 +1,5 @@
 import { TraceContent } from "./TraceContent";
+import { ExecutionTracePanel } from "./ExecutionTracePanel";
 import { SessionTraceExplorer } from "./SessionTraceExplorer";
 import { MODEL_INPUT_SCOPE_LABELS, modelInputSections } from "../../utils/sessionModelInputs";
 import { sessionAnalysisTraceSinceMs } from "../../services/sessionAnalysisTranscript";
@@ -288,10 +289,10 @@ export function SessionDataLinkDrawer({
   open,
   onClose,
   session,
-  initialViewMode = "list",
+  initialViewMode = "trace",
   onRequestAiAnalysis,
 }: Props) {
-  const [viewMode, setViewMode] = useState<"list" | "model_input" | "raw" | "diagram" | "insights">("list");
+  const [viewMode, setViewMode] = useState<"trace" | "list" | "model_input" | "raw" | "diagram" | "insights">("trace");
   const [searchText, setSearchText] = useState("");
   const [filterPreset, setFilterPreset] = useState<SessionLinkFilterPreset>("all");
   const [headerCopied, setHeaderCopied] = useState(false);
@@ -327,7 +328,7 @@ export function SessionDataLinkDrawer({
       setViewMode(initialViewMode);
       return;
     }
-    setViewMode("list");
+    setViewMode("trace");
     setFilterPreset("all");
     setActiveTurnKeys(null);
     setTurnRange(null);
@@ -719,7 +720,7 @@ export function SessionDataLinkDrawer({
       destroyOnHidden
       open={open}
       onClose={onClose}
-      extra={proxyReady && section === "analysis" ? (
+      extra={section === "analysis" ? (
         <Space size={8} wrap>
           <Button
             title={headerCopied ? "已复制" : "复制 JSON"}
@@ -754,15 +755,17 @@ export function SessionDataLinkDrawer({
           <>
             <div className="app-session-link-proxy-nav">
               <Segmented
-                aria-label="全链路分析与代理设置"
-                value={proxyReady ? section : "proxy"}
-                options={[{ label: "全链路分析", value: "analysis", disabled: !proxyReady }, { label: "LLM 代理", value: "proxy" }]}
+                aria-label="开发者工具与代理设置"
+                value={section}
+                options={[
+                  { label: "开发者工具 · 执行轨迹", value: "analysis" },
+                  { label: proxyReady ? "LLM 代理（运行中）" : "LLM 代理", value: "proxy" },
+                ]}
                 onChange={(value) => setSection(value as "analysis" | "proxy")}
               />
             </div>
-            {!proxyReady || section === "proxy" ? (
+            {section === "proxy" ? (
               <div className="app-session-link-proxy-panel">
-                {!proxyReady ? <Alert type="info" showIcon title="开启 LLM 代理后可使用全链路分析" /> : null}
                 <LlmProxyTrafficPanel executionEngine={executionEngine} repositoryPath={repositoryPath} />
               </div>
             ) : <>
@@ -772,8 +775,9 @@ export function SessionDataLinkDrawer({
                 <Segmented
                   size="small"
                   value={viewMode}
-                  onChange={(v) => setViewMode(v as "list" | "model_input" | "raw" | "diagram" | "insights")}
+                  onChange={(v) => setViewMode(v as "trace" | "list" | "model_input" | "raw" | "diagram" | "insights")}
                   options={[
+                    { label: "执行轨迹", value: "trace" },
                     { label: "执行链路", value: "list" },
                     { label: "模型输入", value: "model_input" },
                     { label: "原始记录", value: "raw" },
@@ -790,7 +794,7 @@ export function SessionDataLinkDrawer({
                     options={SESSION_LINK_FILTER_OPTIONS}
                     aria-label="链路过滤"
                   />
-                ) : viewMode === "model_input" ? null : (
+                ) : viewMode === "trace" || viewMode === "model_input" ? null : (
                   <TurnRangeFilter
                     turnMetrics={turnMetrics}
                     value={turnRange}
@@ -800,7 +804,7 @@ export function SessionDataLinkDrawer({
               </div>
 
               {viewMode === "list" || viewMode === "model_input" || viewMode === "raw" ? <Input.Search size="small" allowClear placeholder="搜索内容、Skill、MCP、调用 ID 或原始载荷" aria-label="搜索链路" value={searchText} onChange={e => setSearchText(e.target.value)} style={{ flex: "1 1 240px", maxWidth: 420, minWidth: 200, marginLeft: "auto" }} /> : null}
-              <div className="app-session-data-link__stats-bar" style={viewMode === "list" || viewMode === "model_input" ? { display: "none" } : undefined}>
+              <div className="app-session-data-link__stats-bar" style={viewMode === "trace" || viewMode === "list" || viewMode === "model_input" ? { display: "none" } : undefined}>
               <div className="app-session-data-link__stat-item">
                 <ClockCircleOutlined className="stat-icon stat-icon--turns" />
                 <span className="stat-label">轮次</span>
@@ -866,7 +870,7 @@ export function SessionDataLinkDrawer({
               </div>
             </div>
 
-            <div className="app-session-data-link__coverage" hidden={viewMode === "list" || viewMode === "model_input"}>
+            <div className="app-session-data-link__coverage" hidden={viewMode === "trace" || viewMode === "list" || viewMode === "model_input"}>
               已采集 {linkRecords.length} 条记录 · Skill {linkRecords.filter(r => r.layer === "skill").length} · MCP {linkRecords.filter(r => r.layer === "mcp").length} · 模型输入 {linkRecords.filter(r => r.layer === "model_input").length} · 模型输出 {linkRecords.filter(r => r.kind === "assistant_text").length}
               <br />
               {jsonlLoading ? "正在读取会话原始日志…" : jsonlLines?.length ? "已读取可用的完整日志文件；详情包含完整载荷及原始 JSONL。" : "当前仅有内存记录，尚无磁盘日志。"}
@@ -935,11 +939,24 @@ export function SessionDataLinkDrawer({
                 ) : (
                   <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="正在计算洞察…" />
                 )
+              ) : viewMode === "trace" ? (
+                <ExecutionTracePanel
+                  key={session.id}
+                  records={linkRecords}
+                  externalSearchText={searchText}
+                  onOpenProxySettings={() => setSection("proxy")}
+                />
               ) : viewMode === "list" || viewMode === "model_input" ? (
-                <SessionTraceExplorer key={session.id} records={linkRecords} searchText={searchText} filterPreset={filterPreset}
+                <SessionTraceExplorer
+                  key={session.id}
+                  records={linkRecords}
+                  searchText={searchText}
+                  filterPreset={filterPreset}
                   modelInputOnly={viewMode === "model_input"}
                   preferredTurn={activeTurnKeys?.length === 1 ? Number(activeTurnKeys[0]) : undefined}
-                  onOpenTurnDiagram={turn => setTurnDiagramTurn(turn)} />
+                  onOpenTurnDiagram={turn => setTurnDiagramTurn(turn)}
+                  onOpenProxySettings={() => setSection("proxy")}
+                />
               ) : viewMode === "raw" ? (
                 filteredRecords.length === 0 ? (
                   <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无链路记录" />

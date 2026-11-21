@@ -102,5 +102,7 @@ test("renders encoded prompt markdown and lazily expands schemas while retaining
   await act(async () => { summary.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
   expect(host.querySelector(".trace-json-array__item")?.textContent).toContain("搜索文档");
   click(".trace-detail-tabs button", "原始数据");
+  expect(host.querySelector(".trace-inspector pre")?.textContent).toBe(JSON.stringify(JSON.parse(raw), null, 2));
+  click(".trace-raw-toolbar__modes button", "原文");
   expect(host.querySelector(".trace-inspector pre")?.textContent).toBe(raw);
 });
