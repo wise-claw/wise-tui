@@ -149,25 +149,28 @@ pub struct WorkspaceSddSignals {
 }
 
 #[tauri::command]
-pub(crate) fn detect_workspace_sdd_signals(
+pub(crate) async fn detect_workspace_sdd_signals(
     repo_path: String,
 ) -> Result<WorkspaceSddSignals, String> {
-    if repo_path.trim().is_empty() {
-        return Err("repoPath 不能为空".into());
-    }
-    let raw = PathBuf::from(&repo_path);
-    if !raw.is_absolute() {
-        return Err("repoPath 必须是绝对路径".into());
-    }
-    let repo_canon = raw
-        .canonicalize()
-        .map_err(|e| format!("仓库路径无效: {e}"))?;
-    Ok(WorkspaceSddSignals {
-        has_trellis_tasks: repo_canon.join(".trellis").join("tasks").is_dir(),
-        has_trellis_spec: repo_canon.join(".trellis").join("spec").is_dir(),
-        has_open_spec: repo_canon.join(".openspec").is_dir(),
-        has_generic_spec: repo_canon.join(".spec").is_dir(),
+    crate::blocking_ipc::run_blocking("detect_workspace_sdd_signals", move || {
+        if repo_path.trim().is_empty() {
+            return Err("repoPath 不能为空".into());
+        }
+        let raw = PathBuf::from(&repo_path);
+        if !raw.is_absolute() {
+            return Err("repoPath 必须是绝对路径".into());
+        }
+        let repo_canon = raw
+            .canonicalize()
+            .map_err(|e| format!("仓库路径无效: {e}"))?;
+        Ok(WorkspaceSddSignals {
+            has_trellis_tasks: repo_canon.join(".trellis").join("tasks").is_dir(),
+            has_trellis_spec: repo_canon.join(".trellis").join("spec").is_dir(),
+            has_open_spec: repo_canon.join(".openspec").is_dir(),
+            has_generic_spec: repo_canon.join(".spec").is_dir(),
+        })
     })
+    .await
 }
 
 #[derive(Debug, Serialize)]
@@ -305,15 +308,18 @@ pub(crate) fn read_project_relative_file_for_editor_blocking(
 
 /// 轻量 stat：仅返回 byteLen/mtime，供编辑器前台轮询跳过未变更文件的全文重读。
 #[tauri::command]
-pub(crate) fn stat_project_relative_file(
+pub(crate) async fn stat_project_relative_file(
     project_path: String,
     relative_path: String,
 ) -> Result<ProjectRelativeFileStat, String> {
-    let (_, meta) = resolve_project_relative_regular_file(&project_path, &relative_path)?;
-    Ok(ProjectRelativeFileStat {
-        byte_len: meta.len(),
-        mtime_ms: metadata_mtime_ms(&meta),
+    crate::blocking_ipc::run_blocking("stat_project_relative_file", move || {
+        let (_, meta) = resolve_project_relative_regular_file(&project_path, &relative_path)?;
+        Ok(ProjectRelativeFileStat {
+            byte_len: meta.len(),
+            mtime_ms: metadata_mtime_ms(&meta),
+        })
     })
+    .await
 }
 
 #[tauri::command]
@@ -344,28 +350,31 @@ pub(crate) fn read_project_relative_file_base64_blocking(
 }
 
 #[tauri::command]
-pub(crate) fn list_project_relative_directory(
+pub(crate) async fn list_project_relative_directory(
     project_path: String,
     relative_path: String,
 ) -> Result<Vec<String>, String> {
-    let canon_dir = resolve_project_relative_directory(&project_path, &relative_path)?;
+    crate::blocking_ipc::run_blocking("list_project_relative_directory", move || {
+        let canon_dir = resolve_project_relative_directory(&project_path, &relative_path)?;
 
-    let mut entries: Vec<String> = Vec::new();
-    for entry in fs::read_dir(&canon_dir).map_err(|e| format!("读取目录失败: {e}"))? {
-        let entry = entry.map_err(|e| format!("读取目录项失败: {e}"))?;
-        let file_type = entry
-            .file_type()
-            .map_err(|e| format!("读取文件类型失败: {e}"))?;
-        if !file_type.is_file() {
-            continue;
+        let mut entries: Vec<String> = Vec::new();
+        for entry in fs::read_dir(&canon_dir).map_err(|e| format!("读取目录失败: {e}"))? {
+            let entry = entry.map_err(|e| format!("读取目录项失败: {e}"))?;
+            let file_type = entry
+                .file_type()
+                .map_err(|e| format!("读取文件类型失败: {e}"))?;
+            if !file_type.is_file() {
+                continue;
+            }
+            entries.push(entry.file_name().to_string_lossy().to_string());
+            if entries.len() >= MAX_LIST_DIR_ENTRIES {
+                break;
+            }
         }
-        entries.push(entry.file_name().to_string_lossy().to_string());
-        if entries.len() >= MAX_LIST_DIR_ENTRIES {
-            break;
-        }
-    }
-    entries.sort();
-    Ok(entries)
+        entries.sort();
+        Ok(entries)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -483,73 +492,79 @@ pub(crate) fn append_project_relative_file_blocking(
 }
 
 #[tauri::command]
-pub(crate) fn read_wise_relative_file(relative_path: String) -> Result<String, String> {
-    let candidate = safe_join_under_wise(relative_path.trim())?;
-    let base = crate::wise_dir()?
-        .canonicalize()
-        .map_err(|e| format!("解析 ~/.wise 目录失败: {e}"))?;
-    let meta = fs::metadata(&candidate).map_err(|e| format!("文件不存在或无法访问: {e}"))?;
-    if !meta.is_file() {
-        return Err("目标不是普通文件".into());
-    }
-    let canon = candidate
-        .canonicalize()
-        .map_err(|e| format!("解析文件路径失败: {e}"))?;
-    if !canon.starts_with(&base) {
-        return Err("路径越界".into());
-    }
-    fs::read_to_string(&canon).map_err(|e| format!("读取文件失败: {e}"))
+pub(crate) async fn read_wise_relative_file(relative_path: String) -> Result<String, String> {
+    crate::blocking_ipc::run_blocking("read_wise_relative_file", move || {
+        let candidate = safe_join_under_wise(relative_path.trim())?;
+        let base = crate::wise_dir()?
+            .canonicalize()
+            .map_err(|e| format!("解析 ~/.wise 目录失败: {e}"))?;
+        let meta = fs::metadata(&candidate).map_err(|e| format!("文件不存在或无法访问: {e}"))?;
+        if !meta.is_file() {
+            return Err("目标不是普通文件".into());
+        }
+        let canon = candidate
+            .canonicalize()
+            .map_err(|e| format!("解析文件路径失败: {e}"))?;
+        if !canon.starts_with(&base) {
+            return Err("路径越界".into());
+        }
+        fs::read_to_string(&canon).map_err(|e| format!("读取文件失败: {e}"))
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn append_wise_relative_file(
+pub(crate) async fn append_wise_relative_file(
     relative_path: String,
     payload: String,
 ) -> Result<(), String> {
-    let rel = relative_path.trim();
-    if rel.is_empty() {
-        return Err("相对路径不能为空".into());
-    }
-    let full_path = safe_join_under_wise(rel)?;
-    let base = crate::wise_dir()?
-        .canonicalize()
-        .map_err(|e| format!("解析 ~/.wise 目录失败: {e}"))?;
-    let parent = full_path
-        .parent()
-        .ok_or_else(|| "无效文件路径".to_string())?;
-    fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
-
-    let canon_parent = parent
-        .canonicalize()
-        .map_err(|e| format!("解析父目录失败: {e}"))?;
-    if !canon_parent.starts_with(&base) {
-        return Err("路径越界".into());
-    }
-
-    if full_path.is_file() {
-        let len = fs::metadata(&full_path)
-            .map_err(|e| format!("读取文件信息失败: {e}"))?
-            .len();
-        if len > 2 * 1024 * 1024 {
-            return Err("目标文件已超过 2MB，请手动归档后重试".into());
+    crate::blocking_ipc::run_blocking("append_wise_relative_file", move || {
+        let rel = relative_path.trim();
+        if rel.is_empty() {
+            return Err("相对路径不能为空".into());
         }
-    }
+        let full_path = safe_join_under_wise(rel)?;
+        let base = crate::wise_dir()?
+            .canonicalize()
+            .map_err(|e| format!("解析 ~/.wise 目录失败: {e}"))?;
+        let parent = full_path
+            .parent()
+            .ok_or_else(|| "无效文件路径".to_string())?;
+        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
 
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&full_path)
-        .map_err(|e| format!("打开文件失败: {e}"))?;
-    file.write_all(payload.as_bytes())
-        .map_err(|e| format!("追加写入失败: {e}"))?;
+        let canon_parent = parent
+            .canonicalize()
+            .map_err(|e| format!("解析父目录失败: {e}"))?;
+        if !canon_parent.starts_with(&base) {
+            return Err("路径越界".into());
+        }
 
-    let canon_file = full_path
-        .canonicalize()
-        .map_err(|e| format!("解析文件路径失败: {e}"))?;
-    if !canon_file.starts_with(&base) {
-        return Err("路径越界".into());
-    }
-    Ok(())
+        if full_path.is_file() {
+            let len = fs::metadata(&full_path)
+                .map_err(|e| format!("读取文件信息失败: {e}"))?
+                .len();
+            if len > 2 * 1024 * 1024 {
+                return Err("目标文件已超过 2MB，请手动归档后重试".into());
+            }
+        }
+
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&full_path)
+            .map_err(|e| format!("打开文件失败: {e}"))?;
+        file.write_all(payload.as_bytes())
+            .map_err(|e| format!("追加写入失败: {e}"))?;
+
+        let canon_file = full_path
+            .canonicalize()
+            .map_err(|e| format!("解析文件路径失败: {e}"))?;
+        if !canon_file.starts_with(&base) {
+            return Err("路径越界".into());
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]

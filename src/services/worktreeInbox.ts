@@ -929,7 +929,12 @@ export async function enqueueWorktreeInboxMerge(params: {
       }
     });
 
-  repoMergeQueues.set(repoKey, nextChain);
+  const trackedChain = nextChain.finally(() => {
+    if (repoMergeQueues.get(repoKey) === trackedChain) {
+      repoMergeQueues.delete(repoKey);
+    }
+  });
+  repoMergeQueues.set(repoKey, trackedChain);
   return resultPromise;
 }
 

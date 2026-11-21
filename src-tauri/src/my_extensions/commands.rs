@@ -104,8 +104,8 @@ fn parse_scope_and_repo(args: &ScopedArgs) -> Result<(InstallScope, Option<PathB
 }
 
 #[tauri::command]
-pub fn my_extensions_library_list() -> Result<Vec<LibraryItem>, String> {
-    list_items()
+pub async fn my_extensions_library_list() -> Result<Vec<LibraryItem>, String> {
+    crate::blocking_ipc::run_blocking("my_extensions_library_list", list_items).await
 }
 
 #[tauri::command]
@@ -126,69 +126,98 @@ pub fn my_extensions_library_home() -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn my_extensions_library_update_name(args: UpdateLibraryNameArgs) -> Result<LibraryItem, String> {
-    update_item_name(&args.library_item_id, args.name)
+pub async fn my_extensions_library_update_name(
+    args: UpdateLibraryNameArgs,
+) -> Result<LibraryItem, String> {
+    crate::blocking_ipc::run_blocking("my_extensions_library_update_name", move || {
+        update_item_name(&args.library_item_id, args.name)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn my_extensions_library_list_snapshot_tree(
+pub async fn my_extensions_library_list_snapshot_tree(
     args: LibraryItemIdArgs,
 ) -> Result<Vec<SnapshotTreeNode>, String> {
-    let item = get_item(&args.library_item_id)?;
-    list_snapshot_tree(&item)
-}
-
-#[tauri::command]
-pub fn my_extensions_library_get_content(args: LibraryContentArgs) -> Result<LibraryContentPayload, String> {
-    let item = get_item(&args.library_item_id)?;
-    let relative = match args
-        .relative_path
-        .as_ref()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-    {
-        Some(r) => r.to_string(),
-        None => default_relative_file(&item)?,
-    };
-    let path = match resolve_snapshot_file(&item, &relative) {
-        Ok(path) => path,
-        Err(err) => {
-            let fallback = default_relative_file(&item)?;
-            if fallback == relative {
-                return Err(err);
-            }
-            resolve_snapshot_file(&item, &fallback)?
-        }
-    };
-    let content = read_snapshot_file_text(&path)?;
-    Ok(LibraryContentPayload {
-        library_item_id: item.id,
-        relative_path: relative,
-        path: path.display().to_string(),
-        language: language_from_path(&path).to_string(),
-        content,
+    crate::blocking_ipc::run_blocking("my_extensions_library_list_snapshot_tree", move || {
+        let item = get_item(&args.library_item_id)?;
+        list_snapshot_tree(&item)
     })
+    .await
 }
 
 #[tauri::command]
-pub fn my_extensions_library_save_content(args: SaveLibraryContentArgs) -> Result<(), String> {
-    let item = get_item(&args.library_item_id)?;
-    let path = resolve_snapshot_file(&item, &args.relative_path)?;
-    std::fs::write(&path, args.content).map_err(|e| format!("保存内容失败: {e}"))
+pub async fn my_extensions_library_get_content(
+    args: LibraryContentArgs,
+) -> Result<LibraryContentPayload, String> {
+    crate::blocking_ipc::run_blocking("my_extensions_library_get_content", move || {
+        let item = get_item(&args.library_item_id)?;
+        let relative = match args
+            .relative_path
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
+            Some(r) => r.to_string(),
+            None => default_relative_file(&item)?,
+        };
+        let path = match resolve_snapshot_file(&item, &relative) {
+            Ok(path) => path,
+            Err(err) => {
+                let fallback = default_relative_file(&item)?;
+                if fallback == relative {
+                    return Err(err);
+                }
+                resolve_snapshot_file(&item, &fallback)?
+            }
+        };
+        let content = read_snapshot_file_text(&path)?;
+        Ok(LibraryContentPayload {
+            library_item_id: item.id,
+            relative_path: relative,
+            path: path.display().to_string(),
+            language: language_from_path(&path).to_string(),
+            content,
+        })
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn my_extensions_library_create_snapshot_file(args: SnapshotPathArgs) -> Result<(), String> {
-    let item = get_item(&args.library_item_id)?;
-    create_snapshot_file(&item, &args.relative_path)
+pub async fn my_extensions_library_save_content(
+    args: SaveLibraryContentArgs,
+) -> Result<(), String> {
+    crate::blocking_ipc::run_blocking("my_extensions_library_save_content", move || {
+        let item = get_item(&args.library_item_id)?;
+        let path = resolve_snapshot_file(&item, &args.relative_path)?;
+        std::fs::write(&path, args.content).map_err(|e| format!("保存内容失败: {e}"))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn my_extensions_library_create_snapshot_directory(
+pub async fn my_extensions_library_create_snapshot_file(
     args: SnapshotPathArgs,
 ) -> Result<(), String> {
-    let item = get_item(&args.library_item_id)?;
-    create_snapshot_directory(&item, &args.relative_path)
+    crate::blocking_ipc::run_blocking("my_extensions_library_create_snapshot_file", move || {
+        let item = get_item(&args.library_item_id)?;
+        create_snapshot_file(&item, &args.relative_path)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn my_extensions_library_create_snapshot_directory(
+    args: SnapshotPathArgs,
+) -> Result<(), String> {
+    crate::blocking_ipc::run_blocking(
+        "my_extensions_library_create_snapshot_directory",
+        move || {
+            let item = get_item(&args.library_item_id)?;
+            create_snapshot_directory(&item, &args.relative_path)
+        },
+    )
+    .await
 }
 
 #[tauri::command]
@@ -203,8 +232,13 @@ pub async fn my_extensions_library_delete_snapshot_entry(
 }
 
 #[tauri::command]
-pub fn my_extensions_discover(args: RepositoryPathArgs) -> Result<Vec<DiscoverCandidate>, String> {
-    discover_in_repository(&args.repository_path)
+pub async fn my_extensions_discover(
+    args: RepositoryPathArgs,
+) -> Result<Vec<DiscoverCandidate>, String> {
+    crate::blocking_ipc::run_blocking("my_extensions_discover", move || {
+        discover_in_repository(&args.repository_path)
+    })
+    .await
 }
 
 #[tauri::command]

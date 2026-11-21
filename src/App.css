@@ -5513,15 +5513,15 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   background: var(--ant-color-bg-container);
   box-shadow: none;
 }
-/* 底部栈（快捷条 + 输入框）的竖向节奏要一致：胶囊行上方的留白只由快捷条自身的
-   4px 提供，与胶囊行下方到输入框的 4px 同高；此前这里额外加了 10px 顶部内边距，
-   分隔线到「新建会话」之间就比下面那段高出一截，看着像一段孤立留白。 */
+/* 底部栈（快捷条 + 输入框）竖向对称居中：
+   胶囊行上方 = .app-claude-chat-bottom padding-top(6px) + quick-actions padding-top(2px) = 8px；
+   胶囊行下方 = quick-actions padding-bottom(2px) + bottom gap(4px) + input-area padding-top(2px) = 8px。 */
 .app-claude-chat .app-claude-chat-bottom {
-  padding: 0 16px 16px;
+  padding: 6px 16px 16px;
   box-shadow: 0 -1px 0 color-mix(in srgb, var(--ant-color-border-secondary) 65%, transparent);
 }
 .app-claude-chat .app-claude-input-area {
-  padding: 4px 0 0;
+  padding: 2px 0 0;
 }
 .app-claude-chat .app-claude-semi-chat-input-wrap {
   --app-semi-ai-chat-editor-min-lines: 2;
@@ -5532,7 +5532,7 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   padding: 24px 12px;
 }
 @media (max-width: 760px), (max-height: 620px) {
-  .app-claude-chat .app-claude-chat-bottom { padding: 0 10px 10px; }
+  .app-claude-chat .app-claude-chat-bottom { padding: 6px 10px 10px; }
   .app-claude-chat .app-claude-semi-chat-input-wrap { --app-semi-ai-chat-editor-min-lines: 1; }
   .app-claude-chat .app-claude-messages-empty { padding: 12px; }
 }

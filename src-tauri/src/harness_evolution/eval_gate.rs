@@ -515,8 +515,8 @@ pub(crate) fn finalize_eval_run(
 
 pub(crate) fn cancel_eval_run(conn: &Connection, eval_run_id: &str) -> Result<bool, String> {
     let mut signalled = false;
-    if let Ok(map) = ACTIVE_EVAL_CANCELS.lock() {
-        if let Some(flag) = map.get(eval_run_id) {
+    if let Ok(mut map) = ACTIVE_EVAL_CANCELS.lock() {
+        if let Some(flag) = map.remove(eval_run_id) {
             flag.store(true, Ordering::SeqCst);
             signalled = true;
         }

@@ -1798,6 +1798,19 @@ export function AppWorkspaceLayout({
     ],
   );
 
+  const mergedLeftSidebarProps = useMemo(
+    () => ({
+      ...leftSidebarProps,
+      repoPanelRightRailAvailable: chatRightRailMode,
+      fileTreeRailOpen,
+      onToggleFileTreeRail: chatRightRailMode ? toggleFileTreeRail : undefined,
+      onWorkspaceFileTreeRailContextChange: chatRightRailMode
+        ? setWorkspaceFileTreeRailContext
+        : undefined,
+    }),
+    [leftSidebarProps, chatRightRailMode, fileTreeRailOpen, toggleFileTreeRail],
+  );
+
   return (
     <RepositoryFileEditorRevealInExplorerContext.Provider value={revealFileInExplorer}>
     <RepositoryFileEditorOpenFileContext.Provider value={openRepositoryFileWithPreference}>
@@ -1836,15 +1849,7 @@ export function AppWorkspaceLayout({
                     collapsed={collapsed}
                     parked={authorMode || writingMode || leftSidebarParked}
                     siderWidth={mainLayoutLeftWidthPx}
-                    leftSidebarProps={{
-                      ...leftSidebarProps,
-                      repoPanelRightRailAvailable: chatRightRailMode,
-                      fileTreeRailOpen,
-                      onToggleFileTreeRail: chatRightRailMode ? toggleFileTreeRail : undefined,
-                      onWorkspaceFileTreeRailContextChange: chatRightRailMode
-                        ? setWorkspaceFileTreeRailContext
-                        : undefined,
-                    }}
+                    leftSidebarProps={mergedLeftSidebarProps}
                   />
                 </Suspense>
                 {authorMode && authorShellMounted ? (

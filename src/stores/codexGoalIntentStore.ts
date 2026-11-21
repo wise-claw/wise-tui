@@ -39,6 +39,17 @@ export function clearCodexGoalIntent(tabSessionId: string): void {
   if (tab) intentByTab.delete(tab);
 }
 
+/** 会话关闭/裁剪时丢弃未消费的目标意图，避免历史 tab id 常驻。 */
+export function pruneCodexGoalIntentSessions(liveSessionIds: ReadonlySet<string>): boolean {
+  let changed = false;
+  for (const key of intentByTab.keys()) {
+    if (liveSessionIds.has(key)) continue;
+    intentByTab.delete(key);
+    changed = true;
+  }
+  return changed;
+}
+
 export function clearCodexGoalIntentForTests(): void {
   intentByTab.clear();
 }

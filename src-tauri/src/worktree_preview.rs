@@ -44,6 +44,23 @@ pub struct SaveWorktreeUiVerifyInput {
 struct RunningPreviewServer {
     info: WorktreePreviewInfo,
     child: Child,
+    #[cfg(unix)]
+    pgid: Option<i32>,
+}
+
+impl RunningPreviewServer {
+    fn terminate(&mut self) {
+        #[cfg(unix)]
+        if let Some(pgid) = self.pgid.take() {
+            if pgid > 1 && pgid != unsafe { libc::getpgrp() } {
+                unsafe {
+                    libc::killpg(pgid, libc::SIGKILL);
+                }
+            }
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 #[derive(Default)]
@@ -51,14 +68,24 @@ pub struct WorktreePreviewServerState {
     servers: Mutex<HashMap<String, RunningPreviewServer>>,
 }
 
+impl WorktreePreviewServerState {
+    /// 应用退出时结束全部隔离 Worktree 预览服务进程树；返回结束的服务数。
+    pub(crate) fn shutdown_all(&self) -> usize {
+        let servers: Vec<RunningPreviewServer> = match self.servers.lock() {
+            Ok(mut guard) => guard.drain().map(|(_, srv)| srv).collect(),
+            Err(poisoned) => poisoned.into_inner().drain().map(|(_, srv)| srv).collect(),
+        };
+        let count = servers.len();
+        for mut srv in servers {
+            srv.terminate();
+        }
+        count
+    }
+}
+
 impl Drop for WorktreePreviewServerState {
     fn drop(&mut self) {
-        if let Ok(mut guard) = self.servers.lock() {
-            for (_, mut srv) in guard.drain() {
-                let _ = srv.child.kill();
-                let _ = srv.child.wait();
-            }
-        }
+        let _ = self.shutdown_all();
     }
 }
 
@@ -221,8 +248,7 @@ pub(crate) async fn worktree_preview_stop(
     };
     if let Some(mut srv) = removed {
         crate::blocking_ipc::run_blocking("worktree_preview_stop", move || {
-            let _ = srv.child.kill();
-            let _ = srv.child.wait();
+            srv.terminate();
             Ok(())
         })
         .await?;
@@ -278,7 +304,13 @@ fn spawn_preview_process(
         .env("BROWSER", "none")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    command
         .spawn()
         .map_err(|e| format!("启动隔离 Worktree 预览服务失败（{}）：{e}", cmd.display))
 }
@@ -314,8 +346,7 @@ pub(crate) async fn worktree_preview_start(
         let state = app.state::<WorktreePreviewServerState>();
         if let Ok(mut guard) = state.servers.lock() {
             if let Some(mut old) = guard.remove(&task.id) {
-                let _ = old.child.kill();
-                let _ = old.child.wait();
+                old.terminate();
             }
         };
     }
@@ -353,11 +384,15 @@ pub(crate) async fn worktree_preview_start(
             .servers
             .lock()
             .map_err(|_| "预览服务状态锁异常".to_string())?;
+        #[cfg(unix)]
+        let pgid = i32::try_from(pid).ok();
         guard.insert(
             task.id.clone(),
             RunningPreviewServer {
                 info: initial_info.clone(),
                 child,
+                #[cfg(unix)]
+                pgid,
             },
         );
     }

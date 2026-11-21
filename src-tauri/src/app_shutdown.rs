@@ -16,6 +16,7 @@ use crate::cursor_acp_commands::CursorAcpSessionStore;
 use crate::free_claude_code;
 use crate::opencode_acp_commands::{DeepseekAcpSessionStore, OpencodeAcpSessionStore};
 use crate::stagehand_browse::StagehandBrowseState;
+use crate::worktree_preview::WorktreePreviewServerState;
 
 /// 每类存储的收尾上限：某个会话锁被长期占用时放弃该类，不拖住退出。
 const STORE_SHUTDOWN_BUDGET: Duration = Duration::from_millis(1500);
@@ -31,6 +32,7 @@ pub(crate) struct ShutdownReport {
     pub deepseek: usize,
     pub stagehand: usize,
     pub chrome_monitors: usize,
+    pub worktree_previews: usize,
     pub fcc_server: usize,
     pub terminals: usize,
 }
@@ -44,6 +46,7 @@ impl ShutdownReport {
             + self.deepseek
             + self.stagehand
             + self.chrome_monitors
+            + self.worktree_previews
             + self.fcc_server
             + self.terminals
     }
@@ -53,6 +56,10 @@ pub(crate) fn shutdown_managed_processes(app: &AppHandle) -> ShutdownReport {
     let terminals = terminate_terminals(app);
     let chrome_monitors = app
         .try_state::<ChromeDevtoolsMonitorState>()
+        .map(|s| s.shutdown_all())
+        .unwrap_or(0);
+    let worktree_previews = app
+        .try_state::<WorktreePreviewServerState>()
         .map(|s| s.shutdown_all())
         .unwrap_or(0);
     let app_for_async = app.clone();
@@ -80,6 +87,7 @@ pub(crate) fn shutdown_managed_processes(app: &AppHandle) -> ShutdownReport {
             deepseek,
             stagehand,
             chrome_monitors,
+            worktree_previews,
             fcc_server,
             terminals: 0,
         }

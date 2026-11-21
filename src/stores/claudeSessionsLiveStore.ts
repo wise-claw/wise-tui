@@ -235,6 +235,22 @@ export function clearCompletedSessionRecords(ids: readonly string[]): void {
   }
 }
 
+/** 会话关闭/裁剪时从运行期执行记录集合移除已不存在的会话，避免长期运行后无限增长。 */
+export function pruneExecutedSessionIds(liveSessionIds: ReadonlySet<string>): boolean {
+  let changed = false;
+  for (const id of [...executedSessionIds]) {
+    if (!liveSessionIds.has(id)) {
+      executedSessionIds.delete(id);
+      changed = true;
+    }
+  }
+  if (changed) {
+    executedSessionRevision++;
+    for (const listener of executedSessionListeners) listener();
+  }
+  return changed;
+}
+
 function subscribeExecutedSessions(listener: () => void): () => void {
   executedSessionListeners.add(listener);
   return () => {

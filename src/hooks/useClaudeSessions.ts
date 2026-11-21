@@ -174,6 +174,7 @@ import {
   pruneOrphanClaudeSessionSidecarMaps,
 } from "../utils/claudeSessionSidecarMaps";
 import { pruneBackgroundContextCompactSessions } from "../stores/backgroundContextCompactStore";
+import { pruneCodexGoalIntentSessions } from "../stores/codexGoalIntentStore";
 import { pruneCodexRpcReasoningEffortSessions } from "../stores/codexRpcReasoningEffortStore";
 import { pruneCodexThreadGoalSessions } from "../stores/codexThreadGoalStore";
 import { pruneSessionFeedbackLoopDispatches } from "../stores/sessionFeedbackLoopDispatchStore";
@@ -340,6 +341,7 @@ import {
 } from "./useClaudeSessions.helpers";
 import {
   publishClaudeSessions,
+  pruneExecutedSessionIds,
   subscribeClaudeSessionsLive,
   subscribeClaudeSessionsStructure,
   getClaudeSessionsSnapshot,
@@ -1005,6 +1007,22 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     if (pruneCodexThreadGoalSessions(liveTabIds)) {
       sidecarChanged = true;
     }
+    if (pruneCodexGoalIntentSessions(liveTabIds)) {
+      sidecarChanged = true;
+    }
+    if (pruneExecutedSessionIds(liveTabIds)) {
+      sidecarChanged = true;
+    }
+    for (const key of [...deferredBackgroundCompactRef.current.keys()]) {
+      if (liveKeys.has(key)) continue;
+      deferredBackgroundCompactRef.current.delete(key);
+      sidecarChanged = true;
+    }
+    for (const key of [...contextOverflowCompactRetriedNonceRef.current.keys()]) {
+      if (liveKeys.has(key)) continue;
+      contextOverflowCompactRetriedNonceRef.current.delete(key);
+      sidecarChanged = true;
+    }
     for (const key of [...backgroundCompactStateRef.current.keys()]) {
       if (liveKeys.has(key) || backgroundCompactStateRef.current.get(key)?.inFlight) continue;
       backgroundCompactStateRef.current.delete(key);
@@ -1177,6 +1195,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     let unlistenHub: (() => void) | undefined;
     let unlistenFocus: (() => void) | undefined;
 
@@ -1201,13 +1220,20 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     void (async () => {
       try {
         const win = getCurrentWindow();
-        mainWinFocusedRef.current = await win.isFocused();
-        unlistenFocus = await win.onFocusChanged(({ payload: focused }) => {
-          mainWinFocusedRef.current = focused;
-          if (typeof document !== "undefined" && (document.hidden || !focused)) {
+        const focused = await win.isFocused();
+        if (cancelled) return;
+        mainWinFocusedRef.current = focused;
+        const unlisten = await win.onFocusChanged(({ payload: nextFocused }) => {
+          mainWinFocusedRef.current = nextFocused;
+          if (typeof document !== "undefined" && (document.hidden || !nextFocused)) {
             flushBlockingDesktopIfHidden();
           }
         });
+        if (cancelled) {
+          safeUnlisten(unlisten);
+          return;
+        }
+        unlistenFocus = unlisten;
         if (typeof document !== "undefined" && (document.hidden || !mainWinFocusedRef.current)) {
           flushBlockingDesktopIfHidden();
         }
@@ -1217,6 +1243,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     })();
 
     return () => {
+      cancelled = true;
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibility);
       }
@@ -2601,60 +2628,53 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     return runSharedDiskSessionIndexRefresh(trimmedPath, async () => {
       markDiskSessionIndexListed(trimmedPath);
       if (!(await pathIsAccessibleDirectoryCached(trimmedPath))) return;
-      const { disk, listingPath: mergePath } = await listClaudeDiskSessionsForRepositoryScope(
-        trimmedPath,
-        sessionsRef.current,
+      const currentSessionsSnapshot = sessionsRef.current;
+      // 6 路磁盘会话索引互不依赖，并行拉取以缩短冷启动与切仓水合耗时；
+      // 合并阶段仍在 setSessions 回调内按原有顺序基于最新内存列表执行，避免冲掉并发新建的会话。
+      const [claudeScope, nativeDiskResults, wiseCodexDisk, wiseCursorDisk] = await Promise.all([
+        listClaudeDiskSessionsForRepositoryScope(trimmedPath, currentSessionsSnapshot),
+        Promise.all(
+          NATIVE_CLI_ENGINES.map(async (nativeEngine) => {
+            try {
+              const scope = await listNativeCliDiskSessionsForRepositoryScope(
+                nativeEngine,
+                trimmedPath,
+                currentSessionsSnapshot,
+              );
+              return {
+                engine: nativeEngine,
+                disk: scope.disk,
+                listingPath: scope.listingPath,
+              };
+            } catch {
+              /* 单个引擎失败不影响其它引擎 */
+              return null;
+            }
+          }),
+        ),
+        listCodexRpcDiskSessionsForRepositoryScope(trimmedPath, currentSessionsSnapshot).catch(
+          (): Awaited<ReturnType<typeof listCodexRpcDiskSessionsForRepositoryScope>> => ({
+            disk: [],
+            listingPath: "",
+          }),
+        ),
+        listCursorDiskSessionsForRepositoryScope(trimmedPath, currentSessionsSnapshot).catch(
+          (): Awaited<ReturnType<typeof listCursorDiskSessionsForRepositoryScope>> => ({
+            disk: [],
+            listingPath: "",
+          }),
+        ),
+      ]);
+      const { disk, listingPath: mergePath } = claudeScope;
+      const nativeDiskByEngine = nativeDiskResults.filter(
+        (
+          item,
+        ): item is {
+          engine: (typeof NATIVE_CLI_ENGINES)[number];
+          disk: NativeCliDiskSessionItem[];
+          listingPath: string;
+        } => item !== null,
       );
-
-      // 异步只拉索引；合并必须基于 setSessions 收到的最新列表，否则 await 期间
-      // 新建/执行的 Wise 会话会被旧快照一次性冲掉（侧栏只剩「新会话」或原生索引行）。
-      const nativeDiskByEngine: Array<{
-        engine: (typeof NATIVE_CLI_ENGINES)[number];
-        disk: NativeCliDiskSessionItem[];
-        listingPath: string;
-      }> = [];
-      for (const nativeEngine of NATIVE_CLI_ENGINES) {
-        try {
-          const scope = await listNativeCliDiskSessionsForRepositoryScope(
-            nativeEngine,
-            trimmedPath,
-            sessionsRef.current,
-          );
-          nativeDiskByEngine.push({
-            engine: nativeEngine,
-            disk: scope.disk,
-            listingPath: scope.listingPath,
-          });
-        } catch {
-          /* 单个引擎失败不影响其它引擎 */
-        }
-      }
-
-      let wiseCodexDisk: Awaited<ReturnType<typeof listCodexRpcDiskSessionsForRepositoryScope>> = {
-        disk: [],
-        listingPath: mergePath,
-      };
-      try {
-        wiseCodexDisk = await listCodexRpcDiskSessionsForRepositoryScope(
-          trimmedPath,
-          sessionsRef.current,
-        );
-      } catch {
-        /* Wise Codex 落盘索引失败不阻断 Claude / 原生索引 */
-      }
-
-      let wiseCursorDisk: Awaited<ReturnType<typeof listCursorDiskSessionsForRepositoryScope>> = {
-        disk: [],
-        listingPath: mergePath,
-      };
-      try {
-        wiseCursorDisk = await listCursorDiskSessionsForRepositoryScope(
-          trimmedPath,
-          sessionsRef.current,
-        );
-      } catch {
-        /* Wise Cursor 落盘索引失败不阻断其余索引 */
-      }
 
       let migrations: Array<{ fromTabId: string; toClaudeSessionId: string }> = [];
       let applied = false;

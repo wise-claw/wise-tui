@@ -1257,7 +1257,13 @@ pub(crate) async fn shutdown_codex_rpc(
 ) -> Result<(), String> {
     let session_store = app.state::<CodexRpcSessionStore>();
 
-    session_store.cancelled.lock().await.insert(params.session_id.clone());
+    {
+        let mut cancelled = session_store.cancelled.lock().await;
+        if cancelled.len() >= 256 {
+            cancelled.clear();
+        }
+        cancelled.insert(params.session_id.clone());
+    }
     let had_idle = session_store.shutdown_idle(&params.session_id).await;
 
     let session_arc = {
@@ -1265,14 +1271,21 @@ pub(crate) async fn shutdown_codex_rpc(
         store.remove(&params.session_id)
     };
     let Some(session_arc) = session_arc else {
-        return if had_idle { Ok(()) } else { Err(format!("No active RPC session: {}", params.session_id)) };
+        if had_idle {
+            session_store.cancelled.lock().await.remove(&params.session_id);
+            return Ok(());
+        }
+        return Err(format!("No active RPC session: {}", params.session_id));
     };
 
     let mut session = session_arc.lock().await;
-    session
+    let res = session
         .shutdown()
         .await
-        .map_err(|e| format!("shutdown failed: {e}"))
+        .map_err(|e| format!("shutdown failed: {e}"));
+    // 已从 sessions 摘除并完成关闭：回收取消标记，避免 notification loop 因 owned=false 跳过清理而永久泄漏。
+    session_store.cancelled.lock().await.remove(&params.session_id);
+    res
 }
 
 /// Independent read-only connection, so usage reads never wait on or interrupt an active turn.

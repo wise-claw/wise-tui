@@ -22,9 +22,40 @@ function SessionTurnTimer({ timing }: { timing: ClaudeSession["turnTiming"] }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!timing || timing.completedAt !== null) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
+    let timer: number | null = null;
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const start = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        stop();
+        return;
+      }
+      setNow(Date.now());
+      if (timer === null) {
+        timer = window.setInterval(() => setNow(Date.now()), 1000);
+      }
+    };
+    start();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        stop();
+      } else {
+        start();
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    return () => {
+      stop();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
   }, [timing?.startedAt, timing?.completedAt]);
   return <span className="app-engine-status__duration" title="发送消息后开始计时，停止或本轮问答结束时冻结">
     本次用时 <b>{timing ? formatSessionTurnElapsed((timing.completedAt ?? now) - timing.startedAt) : "—"}</b>

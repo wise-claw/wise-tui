@@ -3370,6 +3370,23 @@ export default function App() {
     [activeRepository, closeSession, createSession, executeSession, repositories],
   );
 
+  const handleActivityBarSelectSettings = useCallback(() => {
+    enterAuthorPane(lastAuthorPane);
+  }, [enterAuthorPane, lastAuthorPane]);
+
+  const activityBarProps = useMemo(
+    () => ({
+      onSelectChat: handleActivityBarSelectChat,
+      onSelectWriting: handleActivityBarSelectWriting,
+      onSelectSettings: handleActivityBarSelectSettings,
+    }),
+    [
+      handleActivityBarSelectChat,
+      handleActivityBarSelectWriting,
+      handleActivityBarSelectSettings,
+    ],
+  );
+
   return (
     <>
     <Suspense
@@ -3381,11 +3398,7 @@ export default function App() {
       viewMode={viewMode.view}
       onCloseCockpitAutomationHub={viewMode.back}
       onCloseCockpit={exitCockpit}
-      activityBarProps={{
-        onSelectChat: handleActivityBarSelectChat,
-        onSelectWriting: handleActivityBarSelectWriting,
-        onSelectSettings: () => enterAuthorPane(lastAuthorPane),
-      }}
+      activityBarProps={activityBarProps}
       writingStudioProps={{
         canDispatchToAi: Boolean(activeRepository ?? repositories[0]),
         availableEngines: writingAvailableEngines,

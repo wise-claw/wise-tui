@@ -1099,12 +1099,14 @@ pub(crate) fn get_claude_hooks_status_blocking(
 
 /// Whether oh-my-claudecode (OMC) is installed under `~/.claude/plugins/cache/omc/`.
 #[tauri::command]
-pub(crate) fn is_omc_plugin_installed() -> bool {
-    resolve_omc_plugin_root().is_some()
+pub(crate) async fn is_omc_plugin_installed() -> bool {
+    tokio::task::spawn_blocking(|| resolve_omc_plugin_root().is_some())
+        .await
+        .unwrap_or(false)
 }
 
 #[tauri::command]
-pub(crate) fn upsert_claude_hook(
+pub(crate) async fn upsert_claude_hook(
     scope: String,
     project_path: Option<String>,
     event_name: String,
@@ -1113,187 +1115,202 @@ pub(crate) fn upsert_claude_hook(
     target_group_id: Option<String>,
     target_handler_id: Option<String>,
 ) -> Result<(), String> {
-    let home = dirs::home_dir().ok_or_else(|| "Could not resolve home directory".to_string())?;
-    let scope = scope.trim().to_string();
-    let event_name = event_name.trim().to_string();
-    if event_name.is_empty() {
-        return Err("eventName 不能为空".to_string());
-    }
-    let path = hooks_settings_path_for_scope(&scope, project_path.as_deref(), &home)?;
-    let mut root = ensure_json_object(&path)?;
-    if root.get("hooks").and_then(|v| v.as_object()).is_none() {
-        root["hooks"] = serde_json::json!({});
-    }
-    let normalized_handler = normalize_hook_handler_input(handler)?;
-    let matcher = matcher
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    crate::blocking_ipc::run_blocking("upsert_claude_hook", move || {
+        let home = dirs::home_dir().ok_or_else(|| "Could not resolve home directory".to_string())?;
+        let scope = scope.trim().to_string();
+        let event_name = event_name.trim().to_string();
+        if event_name.is_empty() {
+            return Err("eventName 不能为空".to_string());
+        }
+        let path = hooks_settings_path_for_scope(&scope, project_path.as_deref(), &home)?;
+        let mut root = ensure_json_object(&path)?;
+        if root.get("hooks").and_then(|v| v.as_object()).is_none() {
+            root["hooks"] = serde_json::json!({});
+        }
+        let normalized_handler = normalize_hook_handler_input(handler)?;
+        let matcher = matcher
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
 
-    let hooks_obj = root
-        .get_mut("hooks")
-        .and_then(|v| v.as_object_mut())
-        .ok_or_else(|| "hooks 字段必须是对象".to_string())?;
-    let groups = hooks_obj
-        .entry(event_name.clone())
-        .or_insert_with(|| serde_json::Value::Array(Vec::new()))
-        .as_array_mut()
-        .ok_or_else(|| "event hooks 必须是数组".to_string())?;
-
-    if let (Some(group_id), Some(handler_id)) =
-        (target_group_id.as_ref(), target_handler_id.as_ref())
-    {
-        let parts: Vec<&str> = group_id.split(':').collect();
-        if parts.len() < 2 {
-            return Err("targetGroupId 无效".to_string());
-        }
-        let g_idx: usize = parts[parts.len() - 1]
-            .parse()
-            .map_err(|_| "targetGroupId 无效".to_string())?;
-        let h_parts: Vec<&str> = handler_id.split(':').collect();
-        if h_parts.len() < 3 {
-            return Err("targetHandlerId 无效".to_string());
-        }
-        let h_idx: usize = h_parts[h_parts.len() - 1]
-            .parse()
-            .map_err(|_| "targetHandlerId 无效".to_string())?;
-        let group = groups
-            .get_mut(g_idx)
-            .and_then(|v| v.as_object_mut())
-            .ok_or_else(|| "未找到目标 matcher group".to_string())?;
-        if let Some(m) = matcher {
-            group.insert("matcher".into(), serde_json::Value::String(m));
-        } else {
-            group.remove("matcher");
-        }
-        let hooks = group
+        let hooks_obj = root
             .get_mut("hooks")
-            .and_then(|v| v.as_array_mut())
-            .ok_or_else(|| "目标 matcher group 中 hooks 无效".to_string())?;
-        if h_idx >= hooks.len() {
-            return Err("未找到目标 hook".to_string());
-        }
-        hooks[h_idx] = normalized_handler;
-    } else if let Some(group_id) = target_group_id.as_ref() {
-        let parts: Vec<&str> = group_id.split(':').collect();
-        if parts.len() < 2 {
-            return Err("targetGroupId 无效".to_string());
-        }
-        let g_idx: usize = parts[parts.len() - 1]
-            .parse()
-            .map_err(|_| "targetGroupId 无效".to_string())?;
-        let group = groups
-            .get_mut(g_idx)
             .and_then(|v| v.as_object_mut())
-            .ok_or_else(|| "未找到目标 matcher group".to_string())?;
-        if let Some(m) = matcher {
-            group.insert("matcher".into(), serde_json::Value::String(m));
-        } else {
-            group.remove("matcher");
-        }
-        let hooks = group
-            .get_mut("hooks")
-            .and_then(|v| v.as_array_mut())
-            .ok_or_else(|| "目标 matcher group 中 hooks 无效".to_string())?;
-        hooks.push(normalized_handler);
-    } else {
-        groups.push(serde_json::json!({
-            "matcher": matcher,
-            "hooks": [normalized_handler]
-        }));
-    }
+            .ok_or_else(|| "hooks 字段必须是对象".to_string())?;
+        let groups = hooks_obj
+            .entry(event_name.clone())
+            .or_insert_with(|| serde_json::Value::Array(Vec::new()))
+            .as_array_mut()
+            .ok_or_else(|| "event hooks 必须是数组".to_string())?;
 
-    write_json_pretty(&path, &root)
+        if let (Some(group_id), Some(handler_id)) =
+            (target_group_id.as_ref(), target_handler_id.as_ref())
+        {
+            let parts: Vec<&str> = group_id.split(':').collect();
+            if parts.len() < 2 {
+                return Err("targetGroupId 无效".to_string());
+            }
+            let g_idx: usize = parts[parts.len() - 1]
+                .parse()
+                .map_err(|_| "targetGroupId 无效".to_string())?;
+            let h_parts: Vec<&str> = handler_id.split(':').collect();
+            if h_parts.len() < 3 {
+                return Err("targetHandlerId 无效".to_string());
+            }
+            let h_idx: usize = h_parts[h_parts.len() - 1]
+                .parse()
+                .map_err(|_| "targetHandlerId 无效".to_string())?;
+            let group = groups
+                .get_mut(g_idx)
+                .and_then(|v| v.as_object_mut())
+                .ok_or_else(|| "未找到目标 matcher group".to_string())?;
+            if let Some(m) = matcher {
+                group.insert("matcher".into(), serde_json::Value::String(m));
+            } else {
+                group.remove("matcher");
+            }
+            let hooks = group
+                .get_mut("hooks")
+                .and_then(|v| v.as_array_mut())
+                .ok_or_else(|| "目标 matcher group 中 hooks 无效".to_string())?;
+            if h_idx >= hooks.len() {
+                return Err("未找到目标 hook".to_string());
+            }
+            hooks[h_idx] = normalized_handler;
+        } else if let Some(group_id) = target_group_id.as_ref() {
+            let parts: Vec<&str> = group_id.split(':').collect();
+            if parts.len() < 2 {
+                return Err("targetGroupId 无效".to_string());
+            }
+            let g_idx: usize = parts[parts.len() - 1]
+                .parse()
+                .map_err(|_| "targetGroupId 无效".to_string())?;
+            let group = groups
+                .get_mut(g_idx)
+                .and_then(|v| v.as_object_mut())
+                .ok_or_else(|| "未找到目标 matcher group".to_string())?;
+            if let Some(m) = matcher {
+                group.insert("matcher".into(), serde_json::Value::String(m));
+            } else {
+                group.remove("matcher");
+            }
+            let hooks = group
+                .get_mut("hooks")
+                .and_then(|v| v.as_array_mut())
+                .ok_or_else(|| "目标 matcher group 中 hooks 无效".to_string())?;
+            hooks.push(normalized_handler);
+        } else {
+            groups.push(serde_json::json!({
+                "matcher": matcher,
+                "hooks": [normalized_handler]
+            }));
+        }
+
+        write_json_pretty(&path, &root)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn remove_claude_hook(
+pub(crate) async fn remove_claude_hook(
     scope: String,
     event_name: String,
     group_id: String,
     handler_id: String,
     project_path: Option<String>,
 ) -> Result<(), String> {
-    let home = dirs::home_dir().ok_or_else(|| "Could not resolve home directory".to_string())?;
-    let path = hooks_settings_path_for_scope(scope.trim(), project_path.as_deref(), &home)?;
-    let mut root = ensure_json_object(&path)?;
-    let hooks_obj = root
-        .get_mut("hooks")
-        .and_then(|v| v.as_object_mut())
-        .ok_or_else(|| "未找到 hooks 配置".to_string())?;
-    let groups = hooks_obj
-        .get_mut(event_name.trim())
-        .and_then(|v| v.as_array_mut())
-        .ok_or_else(|| "未找到目标事件".to_string())?;
-    let g_idx: usize = group_id
-        .split(':')
-        .last()
-        .ok_or_else(|| "groupId 无效".to_string())?
-        .parse()
-        .map_err(|_| "groupId 无效".to_string())?;
-    let h_idx: usize = handler_id
-        .split(':')
-        .last()
-        .ok_or_else(|| "handlerId 无效".to_string())?
-        .parse()
-        .map_err(|_| "handlerId 无效".to_string())?;
-    let group = groups
-        .get_mut(g_idx)
-        .and_then(|v| v.as_object_mut())
-        .ok_or_else(|| "未找到 matcher group".to_string())?;
-    let handlers = group
-        .get_mut("hooks")
-        .and_then(|v| v.as_array_mut())
-        .ok_or_else(|| "matcher group hooks 无效".to_string())?;
-    if h_idx >= handlers.len() {
-        return Err("未找到目标 hook".to_string());
-    }
-    handlers.remove(h_idx);
-    if handlers.is_empty() && g_idx < groups.len() {
-        groups.remove(g_idx);
-    }
-    if groups.is_empty() {
-        hooks_obj.remove(event_name.trim());
-    }
-    write_json_pretty(&path, &root)
+    crate::blocking_ipc::run_blocking("remove_claude_hook", move || {
+        let home = dirs::home_dir().ok_or_else(|| "Could not resolve home directory".to_string())?;
+        let path = hooks_settings_path_for_scope(scope.trim(), project_path.as_deref(), &home)?;
+        let mut root = ensure_json_object(&path)?;
+        let hooks_obj = root
+            .get_mut("hooks")
+            .and_then(|v| v.as_object_mut())
+            .ok_or_else(|| "未找到 hooks 配置".to_string())?;
+        let groups = hooks_obj
+            .get_mut(event_name.trim())
+            .and_then(|v| v.as_array_mut())
+            .ok_or_else(|| "未找到目标事件".to_string())?;
+        let g_idx: usize = group_id
+            .split(':')
+            .last()
+            .ok_or_else(|| "groupId 无效".to_string())?
+            .parse()
+            .map_err(|_| "groupId 无效".to_string())?;
+        let h_idx: usize = handler_id
+            .split(':')
+            .last()
+            .ok_or_else(|| "handlerId 无效".to_string())?
+            .parse()
+            .map_err(|_| "handlerId 无效".to_string())?;
+        let group = groups
+            .get_mut(g_idx)
+            .and_then(|v| v.as_object_mut())
+            .ok_or_else(|| "未找到 matcher group".to_string())?;
+        let handlers = group
+            .get_mut("hooks")
+            .and_then(|v| v.as_array_mut())
+            .ok_or_else(|| "matcher group hooks 无效".to_string())?;
+        if h_idx >= handlers.len() {
+            return Err("未找到目标 hook".to_string());
+        }
+        handlers.remove(h_idx);
+        if handlers.is_empty() && g_idx < groups.len() {
+            groups.remove(g_idx);
+        }
+        if groups.is_empty() {
+            hooks_obj.remove(event_name.trim());
+        }
+        write_json_pretty(&path, &root)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn set_claude_disable_all_hooks(
+pub(crate) async fn set_claude_disable_all_hooks(
     scope: String,
     disable_all_hooks: bool,
     project_path: Option<String>,
 ) -> Result<(), String> {
-    let home = dirs::home_dir().ok_or_else(|| "Could not resolve home directory".to_string())?;
-    let path = hooks_settings_path_for_scope(scope.trim(), project_path.as_deref(), &home)?;
-    let mut root = ensure_json_object(&path)?;
-    root["disableAllHooks"] = serde_json::Value::Bool(disable_all_hooks);
-    write_json_pretty(&path, &root)
+    crate::blocking_ipc::run_blocking("set_claude_disable_all_hooks", move || {
+        let home = dirs::home_dir().ok_or_else(|| "Could not resolve home directory".to_string())?;
+        let path = hooks_settings_path_for_scope(scope.trim(), project_path.as_deref(), &home)?;
+        let mut root = ensure_json_object(&path)?;
+        root["disableAllHooks"] = serde_json::Value::Bool(disable_all_hooks);
+        write_json_pretty(&path, &root)
+    })
+    .await
 }
 
 /// User `~/.claude/settings.json`（或自定义目录下的 settings.json）, optionally overridden by `{project}/.claude/settings.json`.
 #[tauri::command]
-pub(crate) fn get_claude_config_model(
+pub(crate) async fn get_claude_config_model(
     project_path: Option<String>,
 ) -> Result<Option<String>, String> {
-    let user_settings = crate::claude_config_dir::user_claude_dir().join("settings.json");
-    let user_model = read_claude_settings_model(&user_settings);
+    crate::blocking_ipc::run_blocking("get_claude_config_model", move || {
+        let user_settings = crate::claude_config_dir::user_claude_dir().join("settings.json");
+        let user_model = read_claude_settings_model(&user_settings);
 
-    let project_model = project_path
-        .as_ref()
-        .map(|p| p.trim())
-        .filter(|p| !p.is_empty())
-        .map(|p| PathBuf::from(p).join(".claude").join("settings.json"))
-        .and_then(|p| read_claude_settings_model(&p));
+        let project_model = project_path
+            .as_ref()
+            .map(|p| p.trim())
+            .filter(|p| !p.is_empty())
+            .map(|p| PathBuf::from(p).join(".claude").join("settings.json"))
+            .and_then(|p| read_claude_settings_model(&p));
 
-    Ok(project_model.or(user_model))
+        Ok(project_model.or(user_model))
+    })
+    .await
 }
 
 /// User + project `settings.json`: merged `availableModels` and effective default (`env.ANTHROPIC_MODEL` or `model`).
 #[tauri::command]
-pub(crate) fn get_claude_model_picker_options(
+pub(crate) async fn get_claude_model_picker_options(
     project_path: Option<String>,
 ) -> Result<ClaudeModelPickerOptions, String> {
-    collect_claude_model_picker_options(project_path)
+    crate::blocking_ipc::run_blocking("get_claude_model_picker_options", move || {
+        collect_claude_model_picker_options(project_path)
+    })
+    .await
 }
 
 fn trim_model_cli_arg(model: &str) -> Option<&str> {

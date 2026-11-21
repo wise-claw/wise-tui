@@ -60,6 +60,8 @@ const statusOnlyRuntimeCache = new Map<
   }
 >();
 
+const MAX_STATUS_ONLY_RUNTIME_CACHE = 256;
+
 function getStatusOnlyRuntimeSlice(repositoryId: number) {
   const state = getRepositoryRunCommandState(repositoryId);
   const cached = statusOnlyRuntimeCache.get(repositoryId);
@@ -77,7 +79,13 @@ function getStatusOnlyRuntimeSlice(repositoryId: number) {
     outputPreview: EMPTY_OUTPUT_PREVIEW,
     detectedUrl: null as string | null,
   };
+  statusOnlyRuntimeCache.delete(repositoryId);
   statusOnlyRuntimeCache.set(repositoryId, next);
+  while (statusOnlyRuntimeCache.size > MAX_STATUS_ONLY_RUNTIME_CACHE) {
+    const oldest = statusOnlyRuntimeCache.keys().next().value;
+    if (oldest === undefined) break;
+    statusOnlyRuntimeCache.delete(oldest);
+  }
   return next;
 }
 

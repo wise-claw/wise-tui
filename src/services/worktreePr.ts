@@ -417,6 +417,13 @@ export function stopWorktreePrWatcher(taskId: string): void {
   }
 }
 
+export function stopAllWorktreePrWatchers(): void {
+  for (const timer of watcherTimers.values()) {
+    clearInterval(timer);
+  }
+  watcherTimers.clear();
+}
+
 export function isWorktreePrWatching(taskId: string): boolean {
   return watcherTimers.has(taskId);
 }

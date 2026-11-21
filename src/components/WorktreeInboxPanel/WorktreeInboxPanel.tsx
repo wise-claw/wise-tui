@@ -68,6 +68,7 @@ import {
   parsePrCiChecks,
   setWorktreePrAutoFixEnabled,
   startWorktreePrWatcher,
+  stopAllWorktreePrWatchers,
   stopWorktreePrWatcher,
   syncAndAutoFixWorktreePr,
 } from "../../services/worktreePr";
@@ -413,13 +414,19 @@ export function WorktreeInboxPanel({
   }, [autonomyPolicy?.autoRecoverOnLaunch, refresh]);
 
   useEffect(() => {
+    let cancelled = false;
     let unlisten: (() => void) | null = null;
     void subscribeWorktreeInboxChanged(() => {
-      void refresh();
+      if (!cancelled) void refresh();
     }).then((fn) => {
-      unlisten = fn;
+      if (cancelled) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
     return () => {
+      cancelled = true;
       unlisten?.();
     };
   }, [refresh]);
@@ -451,7 +458,7 @@ export function WorktreeInboxPanel({
 
   const selectedActivePreview = selectedTask ? runningPreviews[selectedTask.id] ?? null : null;
 
-  // 自动为开启 CI/Review 监听的活跃 PR 启动后台轮询
+  // 自动为开启 CI/Review 监听的活跃 PR 启动后台轮询，面板卸载时释放定时器与闭包引用
   useEffect(() => {
     for (const t of tasks) {
       if (
@@ -467,6 +474,12 @@ export function WorktreeInboxPanel({
       }
     }
   }, [tasks, refresh]);
+
+  useEffect(() => {
+    return () => {
+      stopAllWorktreePrWatchers();
+    };
+  }, []);
 
   const batchEligibleTasks = useMemo(
     () =>
@@ -754,6 +767,7 @@ export function WorktreeInboxPanel({
     async (task: WorktreeInboxTask) => {
       setBusyAction(`${task.id}_discard`);
       try {
+        stopWorktreePrWatcher(task.id);
         await discardWorktreeInboxTask(task.id);
         message.success("已丢弃该任务并清理临时 Worktree 与分支");
         await refresh();
