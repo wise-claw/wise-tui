@@ -43,7 +43,7 @@ function mount(overrides: Partial<Options> = {}) {
     createSession: mock(async () => { throw new Error("Selection should reuse existing sessions"); }),
     switchSession, cancelSession: () => {}, reloadFullDiskTranscript: async () => {},
     setActiveRepositoryId: setRepository, setActiveProjectId: setProject, setActiveRepositoryWithOwner: setOwner,
-    viewMode: { view: { kind: "chat" }, isChat: true, isAuthor: false, isInspect: false, isCockpit: false,
+    viewMode: { view: { kind: "chat" }, isChat: true, isWriting: false, isAuthor: false, isInspect: false, isCockpit: false,
       enter: mock(() => {}), back: mock(() => {}), patch: () => {},
       legacy: { mcpHubMode: false, skillsHubMode: false, missionControlMode: false } },
     paneCountRef: { current: 4 },

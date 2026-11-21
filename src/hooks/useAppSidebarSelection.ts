@@ -717,7 +717,7 @@ export function useAppSidebarSelection({
     (repositoryId: number | null) => {
       if (repositoryId == null) {
         startTransition(() => {
-          if (viewMode.isCockpit || viewMode.isAuthor || viewMode.isInspect) {
+          if (viewMode.isCockpit || viewMode.isAuthor || viewMode.isInspect || viewMode.isWriting) {
             viewMode.back();
           }
         });
@@ -731,7 +731,7 @@ export function useAppSidebarSelection({
       // 左侧工作区只驱动第一屏，各分屏自己的仓库选择器仍按当前屏处理。
       markPaneActive(0);
       requestPaneCenterView(0, "messages");
-      const leavingOverlay = viewMode.isCockpit || viewMode.isAuthor || viewMode.isInspect;
+      const leavingOverlay = viewMode.isCockpit || viewMode.isAuthor || viewMode.isInspect || viewMode.isWriting;
       prefetchRepositoryWorkspace(repository.path);
       if (
         !leavingOverlay &&
@@ -863,7 +863,7 @@ export function useAppSidebarSelection({
       }
       markPaneActive(0);
       requestPaneCenterView(0, "messages");
-      const leavingOverlay = viewMode.isAuthor || viewMode.isInspect || viewMode.isCockpit;
+      const leavingOverlay = viewMode.isAuthor || viewMode.isInspect || viewMode.isCockpit || viewMode.isWriting;
       const anchor = resolveProjectMainSessionAnchor(project, repositories);
       if (anchor.path) {
         prefetchRepositoryWorkspace(anchor.path);

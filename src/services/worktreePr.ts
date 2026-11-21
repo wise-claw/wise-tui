@@ -4,10 +4,16 @@ import {
   executeWorktreeInboxTask,
   inspectWorktreeInboxDiff,
   parseWorktreeAutoHistory,
+  triggerReadyDagDependents,
   type WorktreeAutoEvent,
   type WorktreeInboxDiffPreview,
   type WorktreeInboxTask,
 } from "./worktreeInbox";
+import {
+  commentGithubIssueForWorktree,
+  getWorktreeTriggerRule,
+  parseGithubIssueSourceRef,
+} from "./worktreeTriggers";
 
 export interface GhCliStatus {
   available: boolean;
@@ -153,7 +159,7 @@ export async function createPrForWorktreeTask(params: {
 }): Promise<WorktreePrCreateResult> {
   const diff = await inspectWorktreeInboxDiff(params.task.worktreePath).catch(() => null);
   const body = buildWorktreePrBody(params.task, diff);
-  return invoke<WorktreePrCreateResult>("worktree_inbox_push_and_create_pr", {
+  const created = await invoke<WorktreePrCreateResult>("worktree_inbox_push_and_create_pr", {
     input: {
       taskId: params.task.id,
       baseBranch: params.baseBranch ?? null,
@@ -163,6 +169,29 @@ export async function createPrForWorktreeTask(params: {
       autoFixEnabled: params.autoFixEnabled ?? true,
     },
   });
+
+  // 若该任务来源于 GitHub Issue 自动触发且开启了回写，则在原 Issue 下自动评论 PR 链接
+  const issueRef = parseGithubIssueSourceRef(params.task.sourceRef);
+  if (issueRef) {
+    void getWorktreeTriggerRule(params.task.repositoryPath)
+      .then((rule) => {
+        if (!rule.commentBackOnPr) return;
+        const gateText =
+          params.task.gatePassed === true
+            ? "M1 硬验证门闸已通过"
+            : params.task.gatePassed === false
+              ? "M1 硬验证未通过（待关注）"
+              : "未配置 M1 门闸";
+        return commentGithubIssueForWorktree({
+          repositoryPath: params.task.repositoryPath,
+          issueNumber: issueRef.issueNumber,
+          body: `Wise Worktree 自治闭环已为本 Issue 创建 PR #${created.prNumber}：${created.prUrl}\n\n- 分支：\`${created.pushedBranch}\`\n- 本地验证：${gateText}`,
+        });
+      })
+      .catch(() => {});
+  }
+
+  return created;
 }
 
 export async function syncWorktreePrStatus(taskId: string): Promise<WorktreePrSyncResult> {
@@ -250,6 +279,7 @@ export async function syncAndAutoFixWorktreePr(params: {
 
   if (snapshot.prState === "merged") {
     stopWorktreePrWatcher(syncedTask.id);
+    void triggerReadyDagDependents(syncedTask.id);
     return {
       sync,
       triggeredFix: false,

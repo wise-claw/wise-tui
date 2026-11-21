@@ -666,6 +666,14 @@ body {
   z-index: 2;
 }
 
+.app-writing-workspace-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  background: var(--wise-surface-canvas);
+  overflow: hidden;
+}
+
 /* 需求拆分：fixed 盖住整窗（含左栏），而非仅 app-workspace-main */
 .app-cockpit-workspace-layer--prd-split-fullscreen {
   position: fixed;
@@ -1018,12 +1026,12 @@ body {
 }
 
 html.app-host-macos-chrome .app-left-sidebar-topbar {
-  padding-left: max(84px, calc(env(titlebar-area-x, 0px) + env(titlebar-area-width, 0px) + 8px));
+  padding-left: max(40px, calc(env(titlebar-area-x, 0px) + env(titlebar-area-width, 0px) - 36px));
   cursor: default;
 }
 
 html.app-host-macos-chrome .app-left-sidebar-topbar-drag-underlay {
-  left: max(84px, calc(env(titlebar-area-x, 0px) + env(titlebar-area-width, 0px) + 8px));
+  left: max(40px, calc(env(titlebar-area-x, 0px) + env(titlebar-area-width, 0px) - 36px));
 }
 
 html.app-host-macos-chrome .app-left-sidebar-topbar-mark {

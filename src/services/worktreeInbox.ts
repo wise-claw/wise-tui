@@ -12,6 +12,12 @@ import {
   executeSessionEngineAndWait,
   type SessionEngineInvocationResult,
 } from "./sessionEngineInvocation";
+import {
+  checkWorktreeBudget,
+  evaluateWorktreeTaskRisk,
+  getWorktreeAutonomyPolicy,
+} from "./worktreeAutonomy";
+import { unlockReadyDagDependents } from "./worktreeTriggers";
 
 export const WORKTREE_INBOX_CHANGED_EVENT = "wise-worktree-inbox-changed";
 
@@ -45,6 +51,7 @@ export interface WorktreeAutoEvent {
     | "rebase_conflict"
     | "post_rebase_verify"
     | "pr_auto_fix"
+    | "autonomy_gate"
     | "merged";
   engine: string;
   previousEngine?: string | null;
@@ -103,6 +110,9 @@ export interface WorktreeInboxTask {
   uiVerifyStatus: "none" | "running" | "passed" | "failed" | "skipped";
   uiVerifySummary: string | null;
   uiVerifyEvidenceJson: string | null;
+  dependsOnTaskId: string | null;
+  sourceKind: string;
+  sourceRef: string | null;
 }
 
 export interface WorktreeInboxSummary {
@@ -146,6 +156,11 @@ export interface CreateWorktreeInboxTaskInput {
   engine: SessionExecutionEngine;
   model?: string | null;
   maxHealAttempts?: number;
+  dependsOnTaskId?: string | null;
+  /** 仅用于批量派发内部 DAG 依赖：指向同批次中前序草稿的 0-based 索引。 */
+  dependsOnIndex?: number | null;
+  sourceKind?: string | null;
+  sourceRef?: string | null;
 }
 
 const DEFAULT_FALLBACK_ENGINES: SessionExecutionEngine[] = [
@@ -192,6 +207,9 @@ export async function createWorktreeInboxTask(
       engine: input.engine,
       model: input.model ?? null,
       maxHealAttempts: input.maxHealAttempts ?? 2,
+      dependsOnTaskId: input.dependsOnTaskId ?? null,
+      sourceKind: input.sourceKind ?? null,
+      sourceRef: input.sourceRef ?? null,
     },
   });
 }
@@ -238,14 +256,35 @@ export async function inspectWorktreeInboxDiff(
   });
 }
 
+/** 当前置任务合入后，自动解锁并拉起所有依赖它的 DAG 下游任务（刷新到主分支最新 HEAD）。 */
+export async function triggerReadyDagDependents(
+  parentTaskId: string,
+  options?: { enableEngineFallback?: boolean },
+): Promise<WorktreeInboxTask[]> {
+  const unlocked = await unlockReadyDagDependents(parentTaskId).catch(() => ({
+    unlockedTasks: [] as WorktreeInboxTask[],
+    refreshedHead: null,
+  }));
+  for (const child of unlocked.unlockedTasks) {
+    const budget = await checkWorktreeBudget(child.repositoryPath).catch(() => null);
+    if (budget && !budget.canDispatch) continue;
+    void executeWorktreeInboxTask(child, {
+      enableEngineFallback: options?.enableEngineFallback ?? true,
+    });
+  }
+  return unlocked.unlockedTasks;
+}
+
 export async function acceptWorktreeInboxTask(params: {
   taskId: string;
   strategy?: "merge" | "cherry_pick";
 }): Promise<AcceptWorktreeInboxResult> {
-  return invoke<AcceptWorktreeInboxResult>("worktree_inbox_accept_task", {
+  const res = await invoke<AcceptWorktreeInboxResult>("worktree_inbox_accept_task", {
     taskId: params.taskId,
     strategy: params.strategy ?? "merge",
   });
+  void triggerReadyDagDependents(res.task.id);
+  return res;
 }
 
 export async function rebaseWorktreeInboxTask(taskId: string): Promise<WorktreeRebaseResult> {
@@ -365,10 +404,14 @@ export async function executeWorktreeInboxTask(
     autoHeal?: boolean;
     maxHealAttempts?: number;
     enableEngineFallback?: boolean;
+    skipAutoAction?: boolean;
   },
 ): Promise<WorktreeInboxTask> {
   const startedAt = Date.now();
-  const timeoutMs = options?.timeoutMs ?? 420_000;
+  const autonomyPolicy = options?.timeoutMs
+    ? null
+    : await getWorktreeAutonomyPolicy(task.repositoryPath).catch(() => null);
+  const timeoutMs = options?.timeoutMs ?? autonomyPolicy?.maxTaskDurationMs ?? 420_000;
   const autoHeal = options?.autoHeal ?? true;
   const maxHealAttempts = Math.max(
     0,
@@ -560,7 +603,7 @@ export async function executeWorktreeInboxTask(
         ? `自动自愈 ${healAttempt} 轮后 M1 硬验证仍未通过，请查看诊断并决定打回或人工介入`
         : null;
 
-    return await invoke<WorktreeInboxTask>("worktree_inbox_update_task", {
+    const updated = await invoke<WorktreeInboxTask>("worktree_inbox_update_task", {
       input: {
         taskId: task.id,
         status: finalSuccess ? "ready_for_review" : "failed",
@@ -579,6 +622,55 @@ export async function executeWorktreeInboxTask(
         fallbackHistoryJson: history.length > 0 ? JSON.stringify(history) : null,
       },
     });
+
+    // 分级自治策略：低风险全绿产出按仓库/全局策略自动入队合入或自动提 PR
+    if (
+      finalSuccess &&
+      finalGatePassed !== false &&
+      options?.skipAutoAction !== true &&
+      updated.status === "ready_for_review"
+    ) {
+      const risk = await evaluateWorktreeTaskRisk(updated.id).catch(() => null);
+      if (risk && risk.recommendedAction === "auto_merge") {
+        history.push({
+          round: healAttempt,
+          phase: "autonomy_gate",
+          engine: currentEngine,
+          passed: true,
+          reason: `低风险自治放行（${risk.reasons.join("；") || "满足全绿低风险阈值"}），自动加入 Merge Queue`,
+          timestamp: Date.now(),
+        });
+        await invoke("worktree_inbox_update_task", {
+          input: {
+            taskId: updated.id,
+            fallbackHistoryJson: JSON.stringify(history),
+          },
+        }).catch(() => {});
+        void enqueueWorktreeInboxMerge({ task: updated, strategy: "merge" }).catch(() => {});
+      } else if (risk && risk.recommendedAction === "auto_pr" && updated.prNumber === null) {
+        history.push({
+          round: healAttempt,
+          phase: "autonomy_gate",
+          engine: currentEngine,
+          passed: true,
+          reason: `低风险自治放行（${risk.reasons.join("；") || "满足全绿低风险阈值"}），自动推送并创建 PR`,
+          timestamp: Date.now(),
+        });
+        await invoke("worktree_inbox_update_task", {
+          input: {
+            taskId: updated.id,
+            fallbackHistoryJson: JSON.stringify(history),
+          },
+        }).catch(() => {});
+        void import("./worktreePr")
+          .then(({ createPrForWorktreeTask }) =>
+            createPrForWorktreeTask({ task: updated, autoFixEnabled: true }),
+          )
+          .catch(() => {});
+      }
+    }
+
+    return updated;
   } catch (err) {
     return invoke<WorktreeInboxTask>("worktree_inbox_update_task", {
       input: {
@@ -867,16 +959,70 @@ export async function enqueueBatchWorktreeInboxMerge(
   return { succeeded, failed };
 }
 
-/** 批量并行派发多个隔离 Worktree 任务（互不阻塞，各自完成后自动落入异步验收收件箱）。 */
+/** 批量并行派发多个隔离 Worktree 任务（支持跨任务 DAG 依赖链；派发前校验并发与 24h 日预算熔断，无前置依赖的任务立即并行启动，有前置依赖的保持 queued 等待解锁）。 */
 export async function launchParallelWorktreeTasks(
   specs: CreateWorktreeInboxTaskInput[],
-  options?: { enableEngineFallback?: boolean },
+  options?: { enableEngineFallback?: boolean; bypassBudgetCheck?: boolean },
 ): Promise<WorktreeInboxTask[]> {
-  const created = await Promise.all(specs.map((spec) => createWorktreeInboxTask(spec)));
-  for (const task of created) {
-    void executeWorktreeInboxTask(task, {
-      enableEngineFallback: options?.enableEngineFallback ?? true,
+  if (specs.length === 0) return [];
+
+  if (!options?.bypassBudgetCheck) {
+    const totalByRepo = new Map<string, number>();
+    const immediateByRepo = new Map<string, number>();
+    for (const spec of specs) {
+      const key = spec.repositoryPath.trim();
+      totalByRepo.set(key, (totalByRepo.get(key) ?? 0) + 1);
+      const hasDep =
+        Boolean(spec.dependsOnTaskId) ||
+        (typeof spec.dependsOnIndex === "number" && spec.dependsOnIndex >= 0);
+      if (!hasDep) {
+        immediateByRepo.set(key, (immediateByRepo.get(key) ?? 0) + 1);
+      }
+    }
+    for (const [repoPath, totalCount] of totalByRepo.entries()) {
+      const immediateCount = immediateByRepo.get(repoPath) ?? 0;
+      const budget = await checkWorktreeBudget(repoPath);
+      if (!budget.canDispatch) {
+        throw new Error(
+          budget.blockedReason || "已触发并发或 24h 日预算熔断，暂不允许继续派发",
+        );
+      }
+      if (budget.activeRunningCount + immediateCount > budget.maxConcurrentWorktrees) {
+        throw new Error(
+          `本次立即启动 ${immediateCount} 路任务将超出并发上限（当前活跃 ${budget.activeRunningCount}/${budget.maxConcurrentWorktrees}），请减少并发路数或使用前置依赖排队`,
+        );
+      }
+      if (budget.todayTaskCount + totalCount > budget.dailyTaskBudget) {
+        throw new Error(
+          `本次派发 ${totalCount} 路任务将超出 24h 日预算上限（近 24h 已执行 ${budget.todayTaskCount}/${budget.dailyTaskBudget}）`,
+        );
+      }
+    }
+  }
+
+  const created: WorktreeInboxTask[] = [];
+  for (let i = 0; i < specs.length; i += 1) {
+    const spec = specs[i];
+    const depId =
+      spec.dependsOnTaskId ??
+      (typeof spec.dependsOnIndex === "number" &&
+      spec.dependsOnIndex >= 0 &&
+      spec.dependsOnIndex < created.length
+        ? created[spec.dependsOnIndex].id
+        : null);
+    const task = await createWorktreeInboxTask({
+      ...spec,
+      dependsOnTaskId: depId,
     });
+    created.push(task);
+  }
+
+  for (const task of created) {
+    if (!task.dependsOnTaskId) {
+      void executeWorktreeInboxTask(task, {
+        enableEngineFallback: options?.enableEngineFallback ?? true,
+      });
+    }
   }
   return created;
 }

@@ -96,6 +96,8 @@ import { TERMINAL_CENTER_SLOT_SENTINEL } from "./TerminalPanel/terminalCenterSlo
 import { WorkspaceFileTreeRail } from "./WorkspaceFileTreeRail";
 import type { WorkspaceFileTreeRailContext } from "./WorkspaceFileTreeRail/types";
 import { WorkspaceViewportLoading } from "./WorkspaceViewportLoading";
+import { ActivityBar, type ActivityBarProps } from "./ActivityBar/ActivityBar";
+import type { WritingStudioProps } from "./WritingStudio/WritingStudio";
 /** 与 AppWorkspaceLayout 求值并行预拉取首屏关键子 chunk。 */
 const leftSidebarChunk = import("./LeftSidebar");
 const claudeSessionsChunk = import("./ClaudeSessions");
@@ -154,6 +156,9 @@ const LazyRepositoryFilePreviewModal = lazyWithRetry(() =>
 
 const CockpitSurface = lazyWithRetry(() =>
   import("./CockpitSurface").then((module) => ({ default: module.CockpitSurface })),
+);
+const LazyWritingStudio = lazyWithRetry(() =>
+  import("./WritingStudio/WritingStudio").then((module) => ({ default: module.WritingStudio })),
 );
 const MemoLeftSidebar = memo(LazyLeftSidebar, areLeftSidebarPropsEqual);
 const MemoClaudeSessions = memo(LazyClaudeSessions, claudeSessionsShellPropsEqual) as unknown as React.MemoExoticComponent<
@@ -747,6 +752,8 @@ export interface AppWorkspaceLayoutProps {
   mainLayoutContentRef: RefObject<HTMLElement | null>;
   mainLayoutLeftWidthPx: number;
   mainLayoutRightWidthPx: number;
+  activityBarProps: Omit<ActivityBarProps, "viewMode" | "sidebarCollapsed">;
+  writingStudioProps: WritingStudioProps;
   leftSidebarProps: LeftSidebarProps;
   authorPanelProps: AuthorPanelProps;
   claudeSessionsProps: ClaudeSessionsProps;
@@ -818,6 +825,8 @@ export function AppWorkspaceLayout({
   mainLayoutContentRef,
   mainLayoutLeftWidthPx,
   mainLayoutRightWidthPx,
+  activityBarProps,
+  writingStudioProps,
   leftSidebarProps,
   authorPanelProps,
   claudeSessionsProps,
@@ -925,6 +934,7 @@ export function AppWorkspaceLayout({
    * 单独传 6 个布尔——这些纯粹是 ViewMode 上的语义投影。
    */
   const authorMode = viewMode.kind === "author";
+  const writingMode = viewMode.kind === "writing";
   const missionControlMode = viewMode.kind === "cockpit";
   const cockpitHubPane =
     viewMode.kind === "cockpit" ? resolveCockpitHubPane(viewMode) : null;
@@ -934,7 +944,7 @@ export function AppWorkspaceLayout({
   const skillsHubMode =
     (viewMode.kind === "author" && viewMode.pane === "skills") ||
     (viewMode.kind === "inspect" && viewMode.tool.kind === "skills-hub");
-  const chatRightRailMode = !authorMode && !missionControlMode;
+  const chatRightRailMode = !authorMode && !missionControlMode && !writingMode;
   const leftSidebarParked = false;
   const {
     fileTreeRailOpen,
@@ -1140,12 +1150,17 @@ export function AppWorkspaceLayout({
   );
 
   const [authorShellMounted, setAuthorShellMounted] = useState(authorMode);
+  const [writingShellMounted, setWritingShellMounted] = useState(writingMode);
   const [cockpitShellMounted, setCockpitShellMounted] = useState(missionControlMode);
   const showCockpitShell = missionControlMode || cockpitShellMounted;
 
   useEffect(() => {
     if (authorMode) setAuthorShellMounted(true);
   }, [authorMode]);
+
+  useEffect(() => {
+    if (writingMode) setWritingShellMounted(true);
+  }, [writingMode]);
 
   useEffect(() => {
     if (!authorMode) return;
@@ -1810,11 +1825,16 @@ export function AppWorkspaceLayout({
                 }`}
                 style={{ minWidth: 0, flex: 1, minHeight: 0, height: "100%" }}
               >
+                <ActivityBar
+                  viewMode={viewMode}
+                  sidebarCollapsed={collapsed}
+                  {...activityBarProps}
+                />
                 <Suspense fallback={null}>
                   <ConnectedLeftSidebar
                     dark={dark}
                     collapsed={collapsed}
-                    parked={authorMode || leftSidebarParked}
+                    parked={authorMode || writingMode || leftSidebarParked}
                     siderWidth={mainLayoutLeftWidthPx}
                     leftSidebarProps={{
                       ...leftSidebarProps,
@@ -1841,7 +1861,7 @@ export function AppWorkspaceLayout({
                   </Suspense>
                 ) : null}
 
-                {!leftSidebarParked && !collapsed ? (
+                {!leftSidebarParked && !writingMode && !collapsed ? (
                   <MainLayoutResizeHandle
                     variant="left"
                     startWidthPx={mainLayoutLeftWidthPx}
@@ -1869,7 +1889,7 @@ export function AppWorkspaceLayout({
                 <div className="app-workspace-main">
                   <div
                     className={`app-main-chat-with-right-pane${
-                      authorMode || missionControlMode ? " app-workspace-layer--parked" : ""
+                      authorMode || missionControlMode || writingMode ? " app-workspace-layer--parked" : ""
                     }`}
                   >
                     {chatRightRailMode && (claudeSessionsProps.paneCount ?? 1) === 1 ? (
@@ -2003,6 +2023,18 @@ export function AppWorkspaceLayout({
                     </div>
                   ) : null}
 
+                  {writingShellMounted ? (
+                    <div
+                      className={`app-full-width-main app-writing-workspace-layer${!writingMode ? " app-workspace-layer--parked" : ""}`}
+                    >
+                      <ErrorBoundary type="local" fallbackTitle="写作工坊出错">
+                        <Suspense fallback={<PanelLoadingFallback />}>
+                          <LazyWritingStudio {...writingStudioProps} />
+                        </Suspense>
+                      </ErrorBoundary>
+                    </div>
+                  ) : null}
+
                   {authorShellMounted ? (
                     <div
                       className={`app-full-width-main app-author-workspace-layer${!authorMode ? " app-workspace-layer--parked" : ""}`}
@@ -2014,8 +2046,8 @@ export function AppWorkspaceLayout({
                       </ErrorBoundary>
                     </div>
                   ) : null}
-                  <DeferredGlobalAgentWorkspace parked={authorMode || missionControlMode} />
-                  <RepositoryGroupWorkspace parked={authorMode || missionControlMode} onReloadExecutionTranscript={claudeSessionsProps.onReloadFullDiskTranscript} />
+                  <DeferredGlobalAgentWorkspace parked={authorMode || missionControlMode || writingMode} />
+                  <RepositoryGroupWorkspace parked={authorMode || missionControlMode || writingMode} onReloadExecutionTranscript={claudeSessionsProps.onReloadFullDiskTranscript} />
                 </div>
               </Layout>
 

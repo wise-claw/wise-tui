@@ -86,6 +86,7 @@ const MIGRATION_069: &str = include_str!("../migrations/069_worktree_inbox_auton
 const MIGRATION_070: &str = include_str!("../migrations/070_worktree_inbox_pr_loop.sql");
 const MIGRATION_071: &str = include_str!("../migrations/071_worktree_preview_e2e.sql");
 const MIGRATION_072: &str = include_str!("../migrations/072_worktree_autonomy_policy.sql");
+const MIGRATION_073: &str = include_str!("../migrations/073_worktree_triggers_and_dag.sql");
 const PLATFORM_SPLIT_PROMPT_SEED_JSON: &str =
     include_str!("../migrations/005_platform_split_prompt_seed.json");
 
@@ -342,6 +343,7 @@ const MIGRATIONS: &[Migration] = &[
     Migration { name: "070_worktree_inbox_pr_loop", action: MigrationAction::Sql(MIGRATION_070) },
     Migration { name: "071_worktree_preview_e2e", action: MigrationAction::Sql(MIGRATION_071) },
     Migration { name: "072_worktree_autonomy_policy", action: MigrationAction::Sql(MIGRATION_072) },
+    Migration { name: "073_worktree_triggers_and_dag", action: MigrationAction::Sql(MIGRATION_073) },
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -2150,6 +2152,7 @@ mod tests {
                 "070_worktree_inbox_pr_loop",
                 "071_worktree_preview_e2e",
                 "072_worktree_autonomy_policy",
+                "073_worktree_triggers_and_dag",
             ]
         );
     }

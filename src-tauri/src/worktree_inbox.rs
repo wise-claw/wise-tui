@@ -27,6 +27,9 @@ pub struct CreateWorktreeInboxTaskInput {
     pub engine: String,
     pub model: Option<String>,
     pub max_heal_attempts: Option<i64>,
+    pub depends_on_task_id: Option<String>,
+    pub source_kind: Option<String>,
+    pub source_ref: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -110,6 +113,9 @@ pub struct WorktreeInboxTask {
     pub ui_verify_status: String,
     pub ui_verify_summary: Option<String>,
     pub ui_verify_evidence_json: Option<String>,
+    pub depends_on_task_id: Option<String>,
+    pub source_kind: String,
+    pub source_ref: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -155,7 +161,7 @@ pub struct WorktreeRebaseResult {
     pub conflict_preview: String,
 }
 
-fn normalize_repo_path(path: &str) -> String {
+pub(crate) fn normalize_repo_path(path: &str) -> String {
     path.trim().trim_end_matches(['/', '\\']).to_string()
 }
 
@@ -264,6 +270,9 @@ fn map_task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WorktreeInboxTask> {
         ui_verify_status: r.get(46)?,
         ui_verify_summary: r.get(47)?,
         ui_verify_evidence_json: r.get(48)?,
+        depends_on_task_id: r.get(49)?,
+        source_kind: r.get(50)?,
+        source_ref: r.get(51)?,
     })
 }
 
@@ -275,7 +284,8 @@ const SELECT_TASK_COLS: &str = "id, repository_path, title, prompt, engine, mode
     merge_queue_status, merge_strategy, conflict_files_json, rebase_attempts, merge_queue_error,
     pr_number, pr_url, pr_state, pr_base_branch, pr_ci_status, pr_ci_summary_json,
     pr_review_status, pr_last_feedback_digest, pr_auto_fix_enabled, pr_auto_fix_attempts, pr_last_synced_at,
-    preview_url, ui_verify_status, ui_verify_summary, ui_verify_evidence_json";
+    preview_url, ui_verify_status, ui_verify_summary, ui_verify_evidence_json,
+    depends_on_task_id, source_kind, source_ref";
 
 pub(crate) fn get_inbox_task(conn: &Connection, task_id: &str) -> Result<WorktreeInboxTask, String> {
     let sql = format!("SELECT {SELECT_TASK_COLS} FROM worktree_inbox_tasks WHERE id = ?1");
@@ -333,14 +343,34 @@ pub(crate) fn create_inbox_task(
         .to_string_lossy()
         .to_string();
     let now = unix_now_ms();
+    let depends_on = input
+        .depends_on_task_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let source_kind = input
+        .source_kind
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(if depends_on.is_some() { "dag_chain" } else { "manual" })
+        .to_string();
+    let source_ref = input
+        .source_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
 
     conn.execute(
         "INSERT INTO worktree_inbox_tasks (
             id, repository_path, title, prompt, engine, model,
             base_commit, branch_name, worktree_path, status,
             max_heal_attempts, active_engine, merge_queue_status,
+            depends_on_task_id, source_kind, source_ref,
             created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queued', ?10, ?5, 'none', ?11, ?11)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queued', ?10, ?5, 'none', ?11, ?12, ?13, ?14, ?14)",
         params![
             task_id,
             repo,
@@ -352,6 +382,9 @@ pub(crate) fn create_inbox_task(
             branch_name,
             worktree_path,
             max_heal_attempts,
+            depends_on,
+            source_kind,
+            source_ref,
             now
         ],
     )
@@ -1436,6 +1469,7 @@ mod tests {
                 engine: "claude".to_string(),
                 model: None,
                 max_heal_attempts: Some(3),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1452,6 +1486,7 @@ mod tests {
                 engine: "codex-rpc".to_string(),
                 model: None,
                 max_heal_attempts: None,
+                ..Default::default()
             },
         )
         .unwrap();

@@ -18,6 +18,7 @@ mod worktree_inbox;
 mod worktree_pr;
 mod worktree_preview;
 mod worktree_autonomy;
+mod worktree_triggers;
 mod incident_pipeline;
 #[cfg(test)]
 mod ipc_thread_guard_tests;

@@ -70,6 +70,7 @@ import {
   mcpHubInspectTool,
   skillsHubInspectTool,
   inspectView,
+  writingView,
   useViewMode,
 } from "./hooks/useViewMode";
 import type { AuthorPane } from "./types/viewMode";
@@ -3310,6 +3311,69 @@ export default function App() {
     enterAuthorPane("channels");
   }, [enterAuthorPane]);
 
+  const handleActivityBarSelectChat = useCallback(() => {
+    if (viewMode.isChat) {
+      setCollapsed((prev) => !prev);
+      return;
+    }
+    viewMode.enter({ kind: "chat" });
+  }, [viewMode]);
+
+  const handleActivityBarSelectWriting = useCallback(() => {
+    setSearchOpen(false);
+    viewMode.enter(writingView());
+  }, [viewMode]);
+
+  const handleActivityBarSelectCockpit = useCallback(() => {
+    setSearchOpen(false);
+    enterCockpit();
+  }, [enterCockpit]);
+
+  const writingAvailableEngines = useMemo<SessionExecutionEngine[]>(() => {
+    const engines: SessionExecutionEngine[] = ["claude"];
+    if (codexAvailable) engines.push("codex-rpc");
+    if (geminiAvailable) engines.push("gemini");
+    if (cursorAvailable) engines.push("cursor");
+    if (deepseekAvailable) engines.push("deepseek");
+    if (opencodeAvailable) engines.push("opencode");
+    if (qoderAvailable) engines.push("qoder");
+    return engines;
+  }, [
+    codexAvailable,
+    cursorAvailable,
+    deepseekAvailable,
+    geminiAvailable,
+    opencodeAvailable,
+    qoderAvailable,
+  ]);
+
+  const handleRunWritingTask = useCallback(
+    async (input: {
+      prompt: string;
+      title: string;
+      stepTitle: string;
+      engine?: SessionExecutionEngine;
+    }): Promise<string | null> => {
+      const repo = activeRepository ?? repositories[0] ?? null;
+      if (!repo) {
+        message.warning("请先在工作台关联一个仓库，或使用「复制提示词」");
+        return null;
+      }
+      const displayName = `${repositorySessionTabDisplayName(repo)} · 写作:${input.stepTitle}`;
+      const sessionId = await createSession(repo.path, displayName, {
+        skipActivate: true,
+        initialExecutionEngine: input.engine,
+      });
+      const started = executeSession(sessionId, input.prompt);
+      if (started === false) {
+        closeSession(sessionId);
+        return null;
+      }
+      return sessionId;
+    },
+    [activeRepository, closeSession, createSession, executeSession, repositories],
+  );
+
   return (
     <>
     <Suspense
@@ -3321,6 +3385,22 @@ export default function App() {
       viewMode={viewMode.view}
       onCloseCockpitAutomationHub={viewMode.back}
       onCloseCockpit={exitCockpit}
+      activityBarProps={{
+        onSelectChat: handleActivityBarSelectChat,
+        onSelectWriting: handleActivityBarSelectWriting,
+        onSelectCockpit: handleActivityBarSelectCockpit,
+        onSelectMcpHub: openMcpHubFromSidebar,
+        onSelectSkillsHub: openSkillsHubFromSidebar,
+        onSelectSettings: () => enterAuthorPane(lastAuthorPane),
+      }}
+      writingStudioProps={{
+        canDispatchToAi: Boolean(activeRepository ?? repositories[0]),
+        availableEngines: writingAvailableEngines,
+        defaultEngine: defaultToolsEngine,
+        onRunWritingTask: handleRunWritingTask,
+        onCancelWritingTask: cancelSession,
+        onOpenSessionInChat: jumpToSessionLeavingMcpHub,
+      }}
       effectiveRightCollapsed={effectiveRightCollapsed}
       mainLayoutContentRef={mainLayoutContentRef}
       mainLayoutLeftWidthPx={mainLayoutLeftWidthPx}

@@ -88,6 +88,7 @@ export interface UseViewModeApi {
   back: () => void;
   patch: (partial: ViewModePatch) => void;
   isChat: boolean;
+  isWriting: boolean;
   isCockpit: boolean;
   isAuthor: boolean;
   isInspect: boolean;
@@ -115,6 +116,7 @@ export function useViewMode(initial: ViewMode = DEFAULT_VIEW_MODE): UseViewModeA
   }, []);
 
   const isChat = view.kind === "chat";
+  const isWriting = view.kind === "writing";
   const isCockpit = view.kind === "cockpit";
   const isAuthor = view.kind === "author";
   const isInspect = view.kind === "inspect";
@@ -138,11 +140,16 @@ export function useViewMode(initial: ViewMode = DEFAULT_VIEW_MODE): UseViewModeA
     back,
     patch,
     isChat,
+    isWriting,
     isCockpit,
     isAuthor,
     isInspect,
     legacy,
   };
+}
+
+export function writingView(): ViewMode {
+  return { kind: "writing" };
 }
 
 export function authorView(pane: AuthorPane): ViewMode {

@@ -7,14 +7,18 @@ import {
   DesktopOutlined,
   DiffOutlined,
   EyeOutlined,
+  GithubOutlined,
   InboxOutlined,
   LinkOutlined,
   MergeCellsOutlined,
+  PartitionOutlined,
   PlayCircleOutlined,
   PlusOutlined,
   PullRequestOutlined,
   ReloadOutlined,
+  SafetyCertificateOutlined,
   SendOutlined,
+  SettingOutlined,
   SwapOutlined,
   SyncOutlined,
   ThunderboltOutlined,
@@ -24,6 +28,7 @@ import {
   Button,
   Empty,
   Input,
+  InputNumber,
   Popconfirm,
   Select,
   Space,
@@ -34,7 +39,7 @@ import {
   Typography,
   message,
 } from "antd";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import type { Repository } from "../../types";
 import {
@@ -75,6 +80,24 @@ import {
   type WorktreePreviewInfo,
 } from "../../services/worktreePreview";
 import {
+  checkWorktreeBudget,
+  getWorktreeAutonomyPolicy,
+  reconcileInterruptedWorktreeTasks,
+  saveWorktreeAutonomyPolicy,
+  type WorktreeAutoActionMode,
+  type WorktreeAutonomyPolicy,
+  type WorktreeBudgetSnapshot,
+} from "../../services/worktreeAutonomy";
+import {
+  getWorktreeTriggerRule,
+  listWorktreeTriggerEvents,
+  parseGithubIssueSourceRef,
+  pollGithubIssuesForWorktree,
+  saveWorktreeTriggerRule,
+  type WorktreeTriggerEvent,
+  type WorktreeTriggerRule,
+} from "../../services/worktreeTriggers";
+import {
   AuthorPanelEmptyShell,
   AuthorPanelHubTab,
   AuthorPanelHubTabs,
@@ -103,6 +126,7 @@ interface ParallelTaskDraft {
   engine: SessionExecutionEngine;
   title: string;
   prompt: string;
+  dependsOnIndex: number | null;
 }
 
 const ENGINE_OPTIONS: { label: string; value: SessionExecutionEngine }[] = [
@@ -118,6 +142,12 @@ const HEAL_ATTEMPT_OPTIONS = [
   { label: "最多自愈 1 轮", value: 1 },
   { label: "最多自愈 2 轮（推荐）", value: 2 },
   { label: "最多自愈 3 轮", value: 3 },
+];
+
+const AUTO_ACTION_MODE_OPTIONS: { label: string; value: WorktreeAutoActionMode }[] = [
+  { label: "仅人工验收（最保守）", value: "review_only" },
+  { label: "低风险全绿自动入队合入", value: "auto_merge_low_risk" },
+  { label: "低风险全绿自动提 PR", value: "auto_pr_low_risk" },
 ];
 
 const STATUS_META: Record<WorktreeInboxTaskStatus, { label: string; color: string }> = {
@@ -153,6 +183,7 @@ const EVENT_PHASE_LABEL: Record<WorktreeAutoEvent["phase"], { label: string; col
   rebase_conflict: { label: "Rebase 解冲突", color: "geekblue" },
   post_rebase_verify: { label: "合入前 M1 复验", color: "cyan" },
   pr_auto_fix: { label: "PR 反馈自动修复", color: "volcano" },
+  autonomy_gate: { label: "分级自治放行", color: "lime" },
   merged: { label: "队列合入完成", color: "green" },
 };
 
@@ -218,6 +249,7 @@ function createDraftRow(defaultRepoPath: string): ParallelTaskDraft {
     engine: "claude",
     title: "",
     prompt: "",
+    dependsOnIndex: null,
   };
 }
 
@@ -286,6 +318,19 @@ export function WorktreeInboxPanel({
   ]);
   const [launching, setLaunching] = useState(false);
   const [feedbackText, setFeedbackText] = useState("");
+  const [policyOpen, setPolicyOpen] = useState(false);
+  const [autonomyPolicy, setAutonomyPolicy] = useState<WorktreeAutonomyPolicy | null>(null);
+  const [policyDraft, setPolicyDraft] = useState<WorktreeAutonomyPolicy | null>(null);
+  const [budgetSnapshot, setBudgetSnapshot] = useState<WorktreeBudgetSnapshot | null>(null);
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
+  const [triggerOpen, setTriggerOpen] = useState(false);
+  const [triggerRule, setTriggerRule] = useState<WorktreeTriggerRule | null>(null);
+  const [triggerDraft, setTriggerDraft] = useState<WorktreeTriggerRule | null>(null);
+  const [triggerEvents, setTriggerEvents] = useState<WorktreeTriggerEvent[]>([]);
+  const [savingTrigger, setSavingTrigger] = useState(false);
+  const [pollingIssues, setPollingIssues] = useState(false);
+  const reconciledOnMountRef = useRef(false);
 
   useEffect(() => {
     if (!activeRepoPath) return;
@@ -295,11 +340,12 @@ export function WorktreeInboxPanel({
   }, [activeRepoPath]);
 
   const effectiveRepoFilter = repoScope === "__ALL__" ? null : repoScope;
+  const triggerRepoPath = effectiveRepoFilter || activeRepoPath;
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [sum, list, previews] = await Promise.all([
+      const [sum, list, previews, policy, budget, trigRule, trigEvents] = await Promise.all([
         getWorktreeInboxSummary(effectiveRepoFilter),
         listWorktreeInboxTasks({
           repositoryPath: effectiveRepoFilter,
@@ -307,7 +353,25 @@ export function WorktreeInboxPanel({
           limit: 120,
         }),
         listWorktreePreviews().catch(() => [] as WorktreePreviewInfo[]),
+        getWorktreeAutonomyPolicy(effectiveRepoFilter).catch(() => null),
+        checkWorktreeBudget(effectiveRepoFilter).catch(() => null),
+        triggerRepoPath ? getWorktreeTriggerRule(triggerRepoPath).catch(() => null) : Promise.resolve(null),
+        listWorktreeTriggerEvents({ repositoryPath: effectiveRepoFilter, limit: 20 }).catch(
+          () => [] as WorktreeTriggerEvent[],
+        ),
       ]);
+      if (policy) {
+        setAutonomyPolicy(policy);
+        setPolicyDraft((prev) => (prev && prev.repositoryPath === policy.repositoryPath ? prev : policy));
+      }
+      if (budget) setBudgetSnapshot(budget);
+      if (trigRule) {
+        setTriggerRule(trigRule);
+        setTriggerDraft((prev) =>
+          prev && prev.repositoryPath === trigRule.repositoryPath ? prev : trigRule,
+        );
+      }
+      setTriggerEvents(trigEvents);
       const previewMap: Record<string, WorktreePreviewInfo> = {};
       for (const p of previews) previewMap[p.taskId] = p;
       setRunningPreviews(previewMap);
@@ -328,11 +392,25 @@ export function WorktreeInboxPanel({
     } finally {
       setLoading(false);
     }
-  }, [effectiveRepoFilter, lane]);
+  }, [effectiveRepoFilter, triggerRepoPath, lane]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // 应用启动/首次打开收件箱时自动对账恢复因重启中断的孤儿任务
+  useEffect(() => {
+    if (reconciledOnMountRef.current || !autonomyPolicy?.autoRecoverOnLaunch) return;
+    reconciledOnMountRef.current = true;
+    void reconcileInterruptedWorktreeTasks(null)
+      .then((report) => {
+        if (report.recoveredCount > 0) {
+          message.info(report.summary);
+          void refresh();
+        }
+      })
+      .catch(() => {});
+  }, [autonomyPolicy?.autoRecoverOnLaunch, refresh]);
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
@@ -419,15 +497,33 @@ export function WorktreeInboxPanel({
   }, [selectedTask, loadDiff]);
 
   const handleLaunchBatch = useCallback(async () => {
-    const valid = drafts
-      .map((d) => ({
-        repositoryPath: d.repositoryPath.trim(),
+    const indexMap = new Map<number, number>();
+    const valid: {
+      repositoryPath: string;
+      engine: SessionExecutionEngine;
+      title: string;
+      prompt: string;
+      maxHealAttempts: number;
+      dependsOnIndex: number | null;
+    }[] = [];
+    drafts.forEach((d, rawIdx) => {
+      const repo = d.repositoryPath.trim();
+      const prompt = d.prompt.trim();
+      if (!repo || !prompt) return;
+      const mappedDep =
+        d.dependsOnIndex !== null && indexMap.has(d.dependsOnIndex)
+          ? (indexMap.get(d.dependsOnIndex) ?? null)
+          : null;
+      indexMap.set(rawIdx, valid.length);
+      valid.push({
+        repositoryPath: repo,
         engine: d.engine,
         title: d.title.trim(),
-        prompt: d.prompt.trim(),
+        prompt,
         maxHealAttempts,
-      }))
-      .filter((d) => d.repositoryPath && d.prompt);
+        dependsOnIndex: mappedDep,
+      });
+    });
 
     if (valid.length === 0) {
       message.warning("请至少填写一条包含目标仓库和任务描述的并行任务");
@@ -435,9 +531,10 @@ export function WorktreeInboxPanel({
     }
     setLaunching(true);
     try {
-      await launchParallelWorktreeTasks(valid, { enableEngineFallback });
+      const created = await launchParallelWorktreeTasks(valid, { enableEngineFallback });
+      const dagCount = created.filter((t) => Boolean(t.dependsOnTaskId)).length;
       message.success(
-        `已并行派发 ${valid.length} 路隔离 Worktree 任务（自动自愈上限 ${maxHealAttempts} 轮${enableEngineFallback ? "，已开启 M4 换引擎回退" : ""}）`,
+        `已派发 ${valid.length} 路隔离 Worktree 任务${dagCount > 0 ? `（含 ${dagCount} 路 DAG 依赖排队）` : ""}（自动自愈上限 ${maxHealAttempts} 轮${enableEngineFallback ? "，已开启 M4 换引擎回退" : ""}）`,
       );
       setLauncherOpen(false);
       setDrafts([createDraftRow(activeRepoPath), createDraftRow(activeRepoPath)]);
@@ -669,6 +766,114 @@ export function WorktreeInboxPanel({
     [refresh],
   );
 
+  const handleSavePolicy = useCallback(async () => {
+    if (!policyDraft) return;
+    setSavingPolicy(true);
+    try {
+      const saved = await saveWorktreeAutonomyPolicy({
+        repositoryPath: effectiveRepoFilter,
+        maxConcurrentWorktrees: policyDraft.maxConcurrentWorktrees,
+        dailyTaskBudget: policyDraft.dailyTaskBudget,
+        maxTaskDurationMs: policyDraft.maxTaskDurationMs,
+        autoActionMode: policyDraft.autoActionMode,
+        lowRiskMaxFiles: policyDraft.lowRiskMaxFiles,
+        lowRiskMaxChangedLines: policyDraft.lowRiskMaxChangedLines,
+        protectedPathPatterns: policyDraft.protectedPathPatterns,
+        requireGatePass: policyDraft.requireGatePass,
+        autoRecoverOnLaunch: policyDraft.autoRecoverOnLaunch,
+      });
+      setAutonomyPolicy(saved);
+      setPolicyDraft(saved);
+      message.success(
+        `已保存${effectiveRepoFilter ? `「${repoBasename(effectiveRepoFilter)}」` : "全局"}分级自治与熔断策略`,
+      );
+      await refresh();
+    } catch (err) {
+      message.error(`保存自治策略失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setSavingPolicy(false);
+    }
+  }, [policyDraft, effectiveRepoFilter, refresh]);
+
+  const handleManualReconcile = useCallback(async () => {
+    setReconciling(true);
+    try {
+      const report = await reconcileInterruptedWorktreeTasks(effectiveRepoFilter);
+      if (report.recoveredCount > 0) {
+        message.success(report.summary);
+      } else {
+        message.info(report.summary);
+      }
+      await refresh();
+    } catch (err) {
+      message.error(`对账恢复失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setReconciling(false);
+    }
+  }, [effectiveRepoFilter, refresh]);
+
+  const handleSaveTriggerRule = useCallback(async () => {
+    if (!triggerDraft || !triggerRepoPath) return;
+    setSavingTrigger(true);
+    try {
+      const saved = await saveWorktreeTriggerRule({
+        repositoryPath: triggerRepoPath,
+        enabled: triggerDraft.enabled,
+        sourceType: triggerDraft.sourceType,
+        labelFilter: triggerDraft.labelFilter,
+        defaultEngine: triggerDraft.defaultEngine,
+        maxHealAttempts: triggerDraft.maxHealAttempts,
+        pollIntervalSec: triggerDraft.pollIntervalSec,
+        commentBackOnPr: triggerDraft.commentBackOnPr,
+      });
+      setTriggerRule(saved);
+      setTriggerDraft(saved);
+      message.success(`已保存「${repoBasename(triggerRepoPath)}」GitHub Issues 自动触发规则`);
+      await refresh();
+    } catch (err) {
+      message.error(`保存触发器规则失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setSavingTrigger(false);
+    }
+  }, [triggerDraft, triggerRepoPath, refresh]);
+
+  const handlePollGithubIssues = useCallback(
+    async (silent = false) => {
+      if (!triggerRepoPath) {
+        if (!silent) message.warning("请先选择目标仓库");
+        return;
+      }
+      setPollingIssues(true);
+      try {
+        const res = await pollGithubIssuesForWorktree(triggerRepoPath);
+        for (const task of res.dispatchedTasks) {
+          void executeWorktreeInboxTask(task, { enableEngineFallback });
+        }
+        if (!silent || res.dispatchedTasks.length > 0) {
+          message.success(res.summary);
+        }
+        await refresh();
+      } catch (err) {
+        if (!silent) {
+          message.error(`拉取 GitHub Issues 失败：${err instanceof Error ? err.message : String(err)}`);
+        }
+      } finally {
+        setPollingIssues(false);
+      }
+    },
+    [triggerRepoPath, enableEngineFallback, refresh],
+  );
+
+  // 开启外部触发器自动轮询时，按配置周期自动拉取新 Issue 并派发隔离 Worktree
+  useEffect(() => {
+    if (!triggerRule?.enabled || !triggerRepoPath) return;
+    const ms = Math.max(30, triggerRule.pollIntervalSec) * 1000;
+    const timer = setInterval(() => {
+      void handlePollGithubIssues(true);
+    }, ms);
+    return () => clearInterval(timer);
+  }, [triggerRule?.enabled, triggerRule?.pollIntervalSec, triggerRepoPath, handlePollGithubIssues]);
+
   const repoSelectOptions = useMemo(
     () => [
       { value: "__ALL__", label: "全部仓库（全局收件箱）" },
@@ -702,8 +907,28 @@ export function WorktreeInboxPanel({
             style={{ width: 200 }}
             value={repoScope}
             options={repoSelectOptions}
-            onChange={(v) => setRepoScope(v)}
+            onChange={(v) => {
+              setRepoScope(v);
+              setPolicyDraft(null);
+            }}
           />
+          {budgetSnapshot ? (
+            <Tooltip
+              title={
+                budgetSnapshot.blockedReason ||
+                `并发上限 ${budgetSnapshot.maxConcurrentWorktrees} 路，24h 日预算 ${budgetSnapshot.dailyTaskBudget} 次`
+              }
+            >
+              <Tag
+                color={budgetSnapshot.canDispatch ? "blue" : "red"}
+                icon={<SafetyCertificateOutlined />}
+                style={{ marginInlineEnd: 0 }}
+              >
+                并发 {budgetSnapshot.activeRunningCount}/{budgetSnapshot.maxConcurrentWorktrees} · 今日{" "}
+                {budgetSnapshot.todayTaskCount}/{budgetSnapshot.dailyTaskBudget}
+              </Tag>
+            </Tooltip>
+          ) : null}
           {lane === "ready_for_review" && batchEligibleTasks.length > 0 ? (
             <Popconfirm
               title={`确认将当前 ${batchEligibleTasks.length} 个通过项全部加入串行 Merge Queue？`}
@@ -719,6 +944,28 @@ export function WorktreeInboxPanel({
               </Button>
             </Popconfirm>
           ) : null}
+          <Button
+            size="small"
+            icon={<GithubOutlined />}
+            type={triggerOpen ? "default" : "text"}
+            onClick={() => {
+              if (!triggerOpen && triggerRule) setTriggerDraft(triggerRule);
+              setTriggerOpen((v) => !v);
+            }}
+          >
+            外部触发器{triggerRule?.enabled ? " (运行中)" : ""}
+          </Button>
+          <Button
+            size="small"
+            icon={<SettingOutlined />}
+            type={policyOpen ? "default" : "text"}
+            onClick={() => {
+              if (!policyOpen && autonomyPolicy) setPolicyDraft(autonomyPolicy);
+              setPolicyOpen((v) => !v);
+            }}
+          >
+            自治策略
+          </Button>
           <Button
             size="small"
             type="primary"
@@ -785,6 +1032,297 @@ export function WorktreeInboxPanel({
       }
     >
       <AuthorPanelListShell>
+        {policyOpen && policyDraft ? (
+          <div className="worktree-inbox-panel__launcher">
+            <div className="worktree-inbox-panel__detail-head">
+              <Typography.Text strong>
+                <SafetyCertificateOutlined /> 分级自治策略与熔断（作用范围：
+                {effectiveRepoFilter ? repoBasename(effectiveRepoFilter) : "全局默认"}）
+              </Typography.Text>
+              <Space size={8} wrap>
+                <Button
+                  size="small"
+                  icon={<SyncOutlined />}
+                  loading={reconciling}
+                  onClick={() => void handleManualReconcile()}
+                >
+                  对账恢复中断任务
+                </Button>
+                <Button
+                  size="small"
+                  type="primary"
+                  loading={savingPolicy}
+                  onClick={() => void handleSavePolicy()}
+                >
+                  保存策略
+                </Button>
+              </Space>
+            </div>
+            <Space size={[12, 8]} wrap style={{ alignItems: "center" }}>
+              <Space size={4}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  自治模式
+                </Typography.Text>
+                <Select
+                  size="small"
+                  style={{ width: 195 }}
+                  value={policyDraft.autoActionMode}
+                  options={AUTO_ACTION_MODE_OPTIONS}
+                  onChange={(v) =>
+                    setPolicyDraft((prev) => (prev ? { ...prev, autoActionMode: v } : prev))
+                  }
+                />
+              </Space>
+              <Space size={4}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  并发上限
+                </Typography.Text>
+                <InputNumber
+                  size="small"
+                  min={1}
+                  max={16}
+                  style={{ width: 64 }}
+                  value={policyDraft.maxConcurrentWorktrees}
+                  onChange={(v) =>
+                    setPolicyDraft((prev) =>
+                      prev && typeof v === "number" ? { ...prev, maxConcurrentWorktrees: v } : prev,
+                    )
+                  }
+                />
+              </Space>
+              <Space size={4}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  24h 日预算
+                </Typography.Text>
+                <InputNumber
+                  size="small"
+                  min={1}
+                  max={500}
+                  style={{ width: 72 }}
+                  value={policyDraft.dailyTaskBudget}
+                  onChange={(v) =>
+                    setPolicyDraft((prev) =>
+                      prev && typeof v === "number" ? { ...prev, dailyTaskBudget: v } : prev,
+                    )
+                  }
+                />
+              </Space>
+              <Space size={4}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  超时(分)
+                </Typography.Text>
+                <InputNumber
+                  size="small"
+                  min={1}
+                  max={60}
+                  style={{ width: 64 }}
+                  value={Math.max(1, Math.round(policyDraft.maxTaskDurationMs / 60_000))}
+                  onChange={(v) =>
+                    setPolicyDraft((prev) =>
+                      prev && typeof v === "number"
+                        ? { ...prev, maxTaskDurationMs: v * 60_000 }
+                        : prev,
+                    )
+                  }
+                />
+              </Space>
+              <Space size={4}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  低风险≤文件数
+                </Typography.Text>
+                <InputNumber
+                  size="small"
+                  min={1}
+                  max={100}
+                  style={{ width: 64 }}
+                  value={policyDraft.lowRiskMaxFiles}
+                  onChange={(v) =>
+                    setPolicyDraft((prev) =>
+                      prev && typeof v === "number" ? { ...prev, lowRiskMaxFiles: v } : prev,
+                    )
+                  }
+                />
+              </Space>
+              <Space size={4}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  低风险≤改动行
+                </Typography.Text>
+                <InputNumber
+                  size="small"
+                  min={10}
+                  max={5000}
+                  style={{ width: 76 }}
+                  value={policyDraft.lowRiskMaxChangedLines}
+                  onChange={(v) =>
+                    setPolicyDraft((prev) =>
+                      prev && typeof v === "number" ? { ...prev, lowRiskMaxChangedLines: v } : prev,
+                    )
+                  }
+                />
+              </Space>
+              <Space size={4}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  强制 M1 通过
+                </Typography.Text>
+                <Switch
+                  size="small"
+                  checked={policyDraft.requireGatePass}
+                  onChange={(v) =>
+                    setPolicyDraft((prev) => (prev ? { ...prev, requireGatePass: v } : prev))
+                  }
+                />
+              </Space>
+              <Space size={4}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  启动自动恢复
+                </Typography.Text>
+                <Switch
+                  size="small"
+                  checked={policyDraft.autoRecoverOnLaunch}
+                  onChange={(v) =>
+                    setPolicyDraft((prev) => (prev ? { ...prev, autoRecoverOnLaunch: v } : prev))
+                  }
+                />
+              </Space>
+            </Space>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+                受保护敏感路径（命中强制人工审批）
+              </Typography.Text>
+              <Input
+                size="small"
+                value={policyDraft.protectedPathPatterns}
+                placeholder="例如：migrations/,auth,security,.env,package.json,Cargo.toml"
+                onChange={(e) =>
+                  setPolicyDraft((prev) =>
+                    prev ? { ...prev, protectedPathPatterns: e.target.value } : prev,
+                  )
+                }
+              />
+            </div>
+          </div>
+        ) : null}
+        {triggerOpen && triggerDraft && triggerRepoPath ? (
+          <div className="worktree-inbox-panel__launcher">
+            <div className="worktree-inbox-panel__detail-head">
+              <Typography.Text strong>
+                <GithubOutlined /> GitHub Issues 自动接入触发器（{repoBasename(triggerRepoPath)}）
+              </Typography.Text>
+              <Space size={8} wrap>
+                <Button
+                  size="small"
+                  icon={<ReloadOutlined />}
+                  loading={pollingIssues}
+                  onClick={() => void handlePollGithubIssues(false)}
+                >
+                  立即拉取并派发
+                </Button>
+                <Button
+                  size="small"
+                  type="primary"
+                  loading={savingTrigger}
+                  onClick={() => void handleSaveTriggerRule()}
+                >
+                  保存规则
+                </Button>
+              </Space>
+            </div>
+            <Space size={[12, 8]} wrap style={{ alignItems: "center" }}>
+              <Space size={4}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  自动轮询
+                </Typography.Text>
+                <Switch
+                  size="small"
+                  checked={triggerDraft.enabled}
+                  onChange={(v) =>
+                    setTriggerDraft((prev) => (prev ? { ...prev, enabled: v } : prev))
+                  }
+                />
+              </Space>
+              <Space size={4}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  标签过滤
+                </Typography.Text>
+                <Input
+                  size="small"
+                  style={{ width: 150 }}
+                  placeholder="例如：ai-auto"
+                  value={triggerDraft.labelFilter}
+                  onChange={(e) =>
+                    setTriggerDraft((prev) =>
+                      prev ? { ...prev, labelFilter: e.target.value } : prev,
+                    )
+                  }
+                />
+              </Space>
+              <Space size={4}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  默认引擎
+                </Typography.Text>
+                <Select
+                  size="small"
+                  style={{ width: 130 }}
+                  value={triggerDraft.defaultEngine as SessionExecutionEngine}
+                  options={ENGINE_OPTIONS}
+                  onChange={(v) =>
+                    setTriggerDraft((prev) => (prev ? { ...prev, defaultEngine: v } : prev))
+                  }
+                />
+              </Space>
+              <Space size={4}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  轮询间隔(秒)
+                </Typography.Text>
+                <InputNumber
+                  size="small"
+                  min={30}
+                  max={3600}
+                  style={{ width: 76 }}
+                  value={triggerDraft.pollIntervalSec}
+                  onChange={(v) =>
+                    setTriggerDraft((prev) =>
+                      prev && typeof v === "number" ? { ...prev, pollIntervalSec: v } : prev,
+                    )
+                  }
+                />
+              </Space>
+              <Space size={4}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  创建 PR 回写 Issue
+                </Typography.Text>
+                <Switch
+                  size="small"
+                  checked={triggerDraft.commentBackOnPr}
+                  onChange={(v) =>
+                    setTriggerDraft((prev) => (prev ? { ...prev, commentBackOnPr: v } : prev))
+                  }
+                />
+              </Space>
+            </Space>
+            {triggerRule?.lastError ? (
+              <Alert type="warning" showIcon message={`最近轮询异常：${triggerRule.lastError}`} />
+            ) : null}
+            {triggerEvents.length > 0 ? (
+              <Space size={[4, 4]} wrap>
+                <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
+                  最近已去重接入：
+                </Typography.Text>
+                {triggerEvents.slice(0, 6).map((ev) => (
+                  <Tag key={ev.id} color="blue">
+                    {ev.externalUrl ? (
+                      <a href={ev.externalUrl} target="_blank" rel="noreferrer">
+                        {ev.title}
+                      </a>
+                    ) : (
+                      ev.title
+                    )}
+                  </Tag>
+                ))}
+              </Space>
+            ) : null}
+          </div>
+        ) : null}
         {launcherOpen ? (
           <div className="worktree-inbox-panel__launcher">
             <div className="worktree-inbox-panel__detail-head">
@@ -859,6 +1397,29 @@ export function WorktreeInboxPanel({
                       )
                     }
                   />
+                  {idx > 0 ? (
+                    <Select
+                      size="small"
+                      style={{ width: 175 }}
+                      value={draft.dependsOnIndex === null ? "__NONE__" : String(draft.dependsOnIndex)}
+                      options={[
+                        { value: "__NONE__", label: "无前置依赖（并行）" },
+                        ...drafts.slice(0, idx).map((prevDraft, prevIdx) => ({
+                          value: String(prevIdx),
+                          label: `依赖 任务 #${prevIdx + 1}${prevDraft.title.trim() ? ` (${prevDraft.title.trim().slice(0, 10)})` : ""}`,
+                        })),
+                      ]}
+                      onChange={(v) =>
+                        setDrafts((prev) =>
+                          prev.map((d) =>
+                            d.key === draft.key
+                              ? { ...d, dependsOnIndex: v === "__NONE__" ? null : Number(v) }
+                              : d,
+                          ),
+                        )
+                      }
+                    />
+                  ) : null}
                   <Input
                     size="small"
                     style={{ flex: 1, minWidth: 180 }}
@@ -962,6 +1523,16 @@ export function WorktreeInboxPanel({
                         {UI_VERIFY_META[task.uiVerifyStatus] ? (
                           <Tag color={UI_VERIFY_META[task.uiVerifyStatus]?.color}>
                             {UI_VERIFY_META[task.uiVerifyStatus]?.label}
+                          </Tag>
+                        ) : null}
+                        {task.sourceKind === "github_issue" ? (
+                          <Tag color="geekblue" icon={<GithubOutlined />}>
+                            Issue #{parseGithubIssueSourceRef(task.sourceRef)?.issueNumber ?? ""}
+                          </Tag>
+                        ) : null}
+                        {task.dependsOnTaskId ? (
+                          <Tag color="purple" icon={<PartitionOutlined />}>
+                            {task.status === "queued" ? "DAG 等待前置" : "DAG 接力"}
                           </Tag>
                         ) : null}
                         {task.revisionCount > 1 ? <Tag color="orange">R{task.revisionCount}</Tag> : null}
