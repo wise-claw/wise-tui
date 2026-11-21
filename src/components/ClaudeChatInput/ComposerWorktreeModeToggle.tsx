@@ -80,8 +80,10 @@ export function ComposerWorktreeModeToggle({
         id: 0,
         name: repositoryName?.trim() || repoBasename(normalizedRepo),
         path: normalizedRepo,
-        repositoryType: "git",
-      } as Repository,
+        repositoryType: "frontend",
+        createdAt: "",
+        updatedAt: "",
+      },
     ];
   }, [normalizedRepo, repositoryName]);
 

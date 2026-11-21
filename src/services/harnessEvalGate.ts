@@ -124,10 +124,10 @@ export async function cancelEvalRun(evalRunId: string): Promise<boolean> {
 
 /** 将历史/当前会话一键提取为留出集回归用例草稿。 */
 export function buildEvalCaseDraftFromSession(
-  session: Pick<ClaudeSession, "id" | "repositoryPath" | "messages" | "executionEngine" | "status" | "title">,
+  session: Pick<ClaudeSession, "id" | "repositoryPath" | "messages" | "executionEngine" | "status" | "threadName" | "diskPreview">,
 ): UpsertEvalCaseInput {
   const digest = buildTrajectoryDigestFromSession({ session });
-  const title = (session.title?.trim() || digest.userGoal.slice(0, 48) || "会话回归用例").trim();
+  const title = (session.threadName?.trim() || session.diskPreview?.trim() || digest.userGoal.slice(0, 48) || "会话回归用例").trim();
   return {
     repositoryPath: session.repositoryPath,
     title,

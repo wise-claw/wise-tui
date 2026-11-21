@@ -11,6 +11,8 @@ import {
   executeClaudeCode,
   type ClaudeInvocationResult,
 } from "./claude";
+
+export type { ClaudeInvocationResult as SessionEngineInvocationResult } from "./claude";
 import { executeCodexCode, executeCodexRpcCode } from "./codex";
 import { shutdownCodexRpc } from "./codexRpc";
 import { executeCursorCode } from "./cursorAgentExecution";
