@@ -841,14 +841,6 @@ pub(crate) fn retrieve_relevant_experiences(
 }
 
 /// 归因更新后自动执行晋升（verified）与降权归档（archived）。
-pub(crate) fn apply_attribution_outcome_for_experience(
-    conn: &Connection,
-    memory_id: &str,
-    outcome: &str,
-) -> Result<Option<ExperienceMemory>, String> {
-    apply_attribution_outcome_for_experience_with_hit_delta(conn, memory_id, outcome, true)
-}
-
 pub(crate) fn apply_attribution_outcome_for_experience_with_hit_delta(
     conn: &Connection,
     memory_id: &str,

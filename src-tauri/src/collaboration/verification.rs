@@ -170,14 +170,6 @@ pub struct RunOutcome {
     pub finished_at: i64,
 }
 
-pub fn git_head(cwd: &str) -> Option<String> {
-    crate::verification_runner::git_head(cwd)
-}
-
-pub fn git_dirty(cwd: &str) -> bool {
-    crate::verification_runner::git_dirty(cwd)
-}
-
 /// Blocking: run the command through the login shell with a hard timeout.
 pub fn execute_blocking(run: &PreparedRun) -> Result<RunOutcome, String> {
     let out = crate::verification_runner::execute_command_blocking(

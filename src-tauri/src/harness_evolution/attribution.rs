@@ -337,7 +337,8 @@ pub(crate) fn record_injection_snapshot(
     })
 }
 
-/// 会话终态归因（向后兼容入口，默认按硬证据结算）。
+/// 会话终态归因（测试用向后兼容入口，默认按硬证据结算）。
+#[cfg(test)]
 pub(crate) fn resolve_session_attribution(
     conn: &Connection,
     session_id: &str,
