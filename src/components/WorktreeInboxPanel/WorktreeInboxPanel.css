@@ -188,3 +188,13 @@
   line-height: 1.45;
   word-break: break-word;
 }
+
+.worktree-inbox-panel__pr-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ant-color-info-border, rgba(22, 119, 255, 0.25));
+  background: var(--ant-color-info-bg, rgba(22, 119, 255, 0.04));
+}

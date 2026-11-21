@@ -15,6 +15,9 @@ mod collaboration;
 mod harness_evolution;
 mod verification_runner;
 mod worktree_inbox;
+mod worktree_pr;
+mod worktree_preview;
+mod worktree_autonomy;
 mod incident_pipeline;
 #[cfg(test)]
 mod ipc_thread_guard_tests;

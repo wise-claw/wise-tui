@@ -13,6 +13,7 @@ import {
   type WorktreeInboxDiffPreview,
   type WorktreeInboxTask,
 } from "./worktreeInbox";
+import { runWorktreeUiRegression } from "./worktreePreview";
 
 export const INCIDENT_PIPELINE_CHANGED_EVENT = "wise-incident-pipeline-changed";
 const CHROME_DEVTOOLS_ISSUE_EVENT = "chrome-devtools-issue";
@@ -317,7 +318,28 @@ export async function runIncidentSenseToRegressLoop(params: {
       regressionParts.push("M1 硬验证门闸：未配置/跳过");
     }
 
-    if (incident.pageUrl && /^https?:\/\//i.test(incident.pageUrl)) {
+    // 优先在隔离 Worktree 随机端口拉起真实预览 + Stagehand UI 回归；若非前端项目则回退 URL 探活
+    let uiRegressed = false;
+    if (executedTask.status === "ready_for_review" && incident.pageUrl && /^https?:\/\//i.test(incident.pageUrl)) {
+      let targetPath = "/";
+      try {
+        const parsed = new URL(incident.pageUrl);
+        targetPath = `${parsed.pathname}${parsed.search}` || "/";
+      } catch {
+        targetPath = "/";
+      }
+      const uiRes = await runWorktreeUiRegression({
+        task: executedTask,
+        targetPath,
+        readyTimeoutMs: 18_000,
+      }).catch(() => null);
+      if (uiRes && uiRes.evidence.httpStatus !== null) {
+        uiRegressed = true;
+        urlOk = uiRes.passed;
+        regressionParts.push(uiRes.summary);
+      }
+    }
+    if (!uiRegressed && incident.pageUrl && /^https?:\/\//i.test(incident.pageUrl)) {
       const postProbe = await probeIncidentUrl(incident.pageUrl).catch(() => null);
       if (postProbe) {
         urlOk = postProbe.ok;

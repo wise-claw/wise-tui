@@ -2,12 +2,17 @@ import {
   BranchesOutlined,
   CheckCircleOutlined,
   CloseCircleOutlined,
+  CloudUploadOutlined,
   DeleteOutlined,
+  DesktopOutlined,
   DiffOutlined,
+  EyeOutlined,
   InboxOutlined,
+  LinkOutlined,
   MergeCellsOutlined,
   PlayCircleOutlined,
   PlusOutlined,
+  PullRequestOutlined,
   ReloadOutlined,
   SendOutlined,
   SwapOutlined,
@@ -53,6 +58,22 @@ import {
   type WorktreeInboxTaskStatus,
   type WorktreeMergeQueueStatus,
 } from "../../services/worktreeInbox";
+import {
+  createPrForWorktreeTask,
+  parsePrCiChecks,
+  setWorktreePrAutoFixEnabled,
+  startWorktreePrWatcher,
+  stopWorktreePrWatcher,
+  syncAndAutoFixWorktreePr,
+} from "../../services/worktreePr";
+import {
+  listWorktreePreviews,
+  parseWorktreeUiVerifyEvidence,
+  runWorktreeUiRegression,
+  startWorktreePreview,
+  stopWorktreePreview,
+  type WorktreePreviewInfo,
+} from "../../services/worktreePreview";
 import {
   AuthorPanelEmptyShell,
   AuthorPanelHubTab,
@@ -131,7 +152,37 @@ const EVENT_PHASE_LABEL: Record<WorktreeAutoEvent["phase"], { label: string; col
   engine_fallback: { label: "M4 换引擎回退", color: "magenta" },
   rebase_conflict: { label: "Rebase 解冲突", color: "geekblue" },
   post_rebase_verify: { label: "合入前 M1 复验", color: "cyan" },
+  pr_auto_fix: { label: "PR 反馈自动修复", color: "volcano" },
   merged: { label: "队列合入完成", color: "green" },
+};
+
+const CI_STATUS_META: Record<WorktreeInboxTask["prCiStatus"], { label: string; color: string }> = {
+  unknown: { label: "CI 待检测", color: "default" },
+  pending: { label: "CI 运行中", color: "processing" },
+  passing: { label: "CI 通过", color: "green" },
+  failing: { label: "CI 失败", color: "red" },
+};
+
+const REVIEW_STATUS_META: Record<
+  WorktreeInboxTask["prReviewStatus"],
+  { label: string; color: string }
+> = {
+  none: { label: "待评审", color: "default" },
+  pending: { label: "评审中", color: "gold" },
+  approved: { label: "已批准", color: "green" },
+  changes_requested: { label: "要求修改", color: "red" },
+  commented: { label: "有评审意见", color: "orange" },
+};
+
+const UI_VERIFY_META: Record<
+  WorktreeInboxTask["uiVerifyStatus"],
+  { label: string; color: string } | null
+> = {
+  none: null,
+  running: { label: "UI 回归中", color: "processing" },
+  passed: { label: "UI 回归通过", color: "green" },
+  failed: { label: "UI 回归失败", color: "red" },
+  skipped: { label: "UI 已跳过", color: "default" },
 };
 
 function repoBasename(path: string): string {
@@ -224,6 +275,7 @@ export function WorktreeInboxPanel({
   const [loading, setLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [batchQueueing, setBatchQueueing] = useState(false);
+  const [runningPreviews, setRunningPreviews] = useState<Record<string, WorktreePreviewInfo>>({});
 
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [maxHealAttempts, setMaxHealAttempts] = useState<number>(2);
@@ -247,14 +299,18 @@ export function WorktreeInboxPanel({
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [sum, list] = await Promise.all([
+      const [sum, list, previews] = await Promise.all([
         getWorktreeInboxSummary(effectiveRepoFilter),
         listWorktreeInboxTasks({
           repositoryPath: effectiveRepoFilter,
           statusFilter: lane === "all" || lane === "running" ? null : lane,
           limit: 120,
         }),
+        listWorktreePreviews().catch(() => [] as WorktreePreviewInfo[]),
       ]);
+      const previewMap: Record<string, WorktreePreviewInfo> = {};
+      for (const p of previews) previewMap[p.taskId] = p;
+      setRunningPreviews(previewMap);
       const filtered =
         lane === "running"
           ? list.filter((t) =>
@@ -304,6 +360,35 @@ export function WorktreeInboxPanel({
     () => parseWorktreeConflictFiles(selectedTask?.conflictFilesJson),
     [selectedTask?.conflictFilesJson],
   );
+
+  const selectedPrChecks = useMemo(
+    () => parsePrCiChecks(selectedTask?.prCiSummaryJson),
+    [selectedTask?.prCiSummaryJson],
+  );
+
+  const selectedUiEvidence = useMemo(
+    () => parseWorktreeUiVerifyEvidence(selectedTask?.uiVerifyEvidenceJson),
+    [selectedTask?.uiVerifyEvidenceJson],
+  );
+
+  const selectedActivePreview = selectedTask ? runningPreviews[selectedTask.id] ?? null : null;
+
+  // 自动为开启 CI/Review 监听的活跃 PR 启动后台轮询
+  useEffect(() => {
+    for (const t of tasks) {
+      if (
+        t.prNumber !== null &&
+        (t.prState === "open" || t.prState === "draft") &&
+        t.prAutoFixEnabled
+      ) {
+        startWorktreePrWatcher(t, () => {
+          void refresh();
+        });
+      } else if (t.prNumber !== null && (!t.prAutoFixEnabled || t.prState === "merged" || t.prState === "closed")) {
+        stopWorktreePrWatcher(t.id);
+      }
+    }
+  }, [tasks, refresh]);
 
   const batchEligibleTasks = useMemo(
     () =>
@@ -457,6 +542,115 @@ export function WorktreeInboxPanel({
       }
     },
     [enableEngineFallback, refresh],
+  );
+
+  const handleCreatePr = useCallback(
+    async (task: WorktreeInboxTask, draft: boolean) => {
+      setBusyAction(`${task.id}_pr_${draft ? "draft" : "open"}`);
+      try {
+        const res = await createPrForWorktreeTask({
+          task,
+          draft,
+          autoFixEnabled: true,
+        });
+        message.success(
+          `已推送分支 ${res.pushedBranch} 并创建 PR #${res.prNumber}（已开启 CI / Review 自动修复监听）`,
+        );
+        await refresh();
+      } catch (err) {
+        message.error(`创建 PR 失败：${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [refresh],
+  );
+
+  const handleSyncPr = useCallback(
+    async (task: WorktreeInboxTask, forceFix: boolean) => {
+      setBusyAction(`${task.id}_pr_sync_${forceFix ? "fix" : "check"}`);
+      try {
+        const res = await syncAndAutoFixWorktreePr({ task, forceFix });
+        if (res.pushedFix) {
+          message.success(res.message);
+        } else {
+          message.info(res.message);
+        }
+        await refresh();
+      } catch (err) {
+        message.error(`同步 PR 状态失败：${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [refresh],
+  );
+
+  const handleTogglePrAutoFix = useCallback(
+    async (task: WorktreeInboxTask, enabled: boolean) => {
+      try {
+        const updated = await setWorktreePrAutoFixEnabled(task, enabled);
+        if (enabled) {
+          startWorktreePrWatcher(updated, () => {
+            void refresh();
+          });
+          message.success(`已为 PR #${task.prNumber} 开启 CI / Review 自动修复监听`);
+        } else {
+          stopWorktreePrWatcher(task.id);
+          message.info(`已暂停 PR #${task.prNumber} 自动修复监听`);
+        }
+        await refresh();
+      } catch (err) {
+        message.error(`更新 PR 监听开关失败：${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [refresh],
+  );
+
+  const handleRunUiRegression = useCallback(
+    async (task: WorktreeInboxTask) => {
+      setBusyAction(`${task.id}_ui_verify`);
+      try {
+        const res = await runWorktreeUiRegression({ task });
+        if (res.passed) {
+          message.success(res.summary);
+        } else {
+          message.warning(res.summary);
+        }
+        await refresh();
+      } catch (err) {
+        message.error(`UI 预览回归失败：${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [refresh],
+  );
+
+  const handleTogglePreviewServer = useCallback(
+    async (task: WorktreeInboxTask) => {
+      const isRunning = Boolean(runningPreviews[task.id]);
+      setBusyAction(`${task.id}_preview_toggle`);
+      try {
+        if (isRunning) {
+          await stopWorktreePreview(task.id);
+          message.info(`已停止「${task.title}」的隔离预览服务`);
+        } else {
+          const info = await startWorktreePreview({ taskId: task.id });
+          if (info.ready) {
+            message.success(`隔离预览服务已就绪：${info.url}`);
+          } else {
+            message.warning(`预览服务已启动但暂未响应：${info.url}`);
+          }
+        }
+        await refresh();
+      } catch (err) {
+        message.error(`预览服务操作失败：${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [runningPreviews, refresh],
   );
 
   const handleDiscard = useCallback(
@@ -757,6 +951,19 @@ export function WorktreeInboxPanel({
                         {mqMeta && task.mergeQueueStatus !== "merged" ? (
                           <Tag color={mqMeta.color}>{mqMeta.label}</Tag>
                         ) : null}
+                        {task.prNumber !== null ? (
+                          <Tag
+                            color={CI_STATUS_META[task.prCiStatus]?.color ?? "blue"}
+                            icon={<PullRequestOutlined />}
+                          >
+                            PR #{task.prNumber}
+                          </Tag>
+                        ) : null}
+                        {UI_VERIFY_META[task.uiVerifyStatus] ? (
+                          <Tag color={UI_VERIFY_META[task.uiVerifyStatus]?.color}>
+                            {UI_VERIFY_META[task.uiVerifyStatus]?.label}
+                          </Tag>
+                        ) : null}
                         {task.revisionCount > 1 ? <Tag color="orange">R{task.revisionCount}</Tag> : null}
                       </Space>
                       {task.gatePassed === true ? (
@@ -840,6 +1047,38 @@ export function WorktreeInboxPanel({
                             队列 Cherry-pick
                           </Button>
                         </Popconfirm>
+                        <Button
+                          size="small"
+                          icon={<EyeOutlined />}
+                          loading={busyAction === `${selectedTask.id}_ui_verify`}
+                          onClick={() => void handleRunUiRegression(selectedTask)}
+                        >
+                          UI 预览回归
+                        </Button>
+                        <Button
+                          size="small"
+                          icon={<DesktopOutlined />}
+                          danger={Boolean(selectedActivePreview)}
+                          loading={busyAction === `${selectedTask.id}_preview_toggle`}
+                          onClick={() => void handleTogglePreviewServer(selectedTask)}
+                        >
+                          {selectedActivePreview ? "停止预览" : "启动实时预览"}
+                        </Button>
+                        {selectedTask.prNumber === null ? (
+                          <Popconfirm
+                            title="推送当前 Worktree 分支并创建 GitHub PR？"
+                            description="会自动填入任务目标、Diff 统计与 M1 门闸证据，并开启 CI / Review 自动修复监听。"
+                            onConfirm={() => void handleCreatePr(selectedTask, false)}
+                          >
+                            <Button
+                              size="small"
+                              icon={<CloudUploadOutlined />}
+                              loading={busyAction === `${selectedTask.id}_pr_open`}
+                            >
+                              推送并创建 PR
+                            </Button>
+                          </Popconfirm>
+                        ) : null}
                         <Tooltip title="跳过自动 Rebase 与复验，直接执行本地 git merge">
                           <Popconfirm
                             title="确认跳过 Rebase 直接 Merge 到主仓库？"
@@ -889,6 +1128,136 @@ export function WorktreeInboxPanel({
                     ) : null}
                   </div>
                 </div>
+
+                {selectedActivePreview || selectedTask.uiVerifyStatus !== "none" ? (
+                  <div className="worktree-inbox-panel__pr-card">
+                    <div className="worktree-inbox-panel__detail-head">
+                      <Space size={6} wrap>
+                        <Tag color="cyan" icon={<DesktopOutlined />}>
+                          隔离 Worktree 预览与 UI 回归
+                        </Tag>
+                        {UI_VERIFY_META[selectedTask.uiVerifyStatus] ? (
+                          <Tag color={UI_VERIFY_META[selectedTask.uiVerifyStatus]?.color}>
+                            {UI_VERIFY_META[selectedTask.uiVerifyStatus]?.label}
+                          </Tag>
+                        ) : null}
+                        {selectedActivePreview ? (
+                          <a
+                            href={selectedActivePreview.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ fontSize: 12 }}
+                          >
+                            <LinkOutlined /> 实时预览 {selectedActivePreview.url}
+                          </a>
+                        ) : selectedTask.previewUrl ? (
+                          <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
+                            最近预览地址：{selectedTask.previewUrl}
+                          </Typography.Text>
+                        ) : null}
+                      </Space>
+                    </div>
+                    {selectedTask.uiVerifySummary ? (
+                      <Typography.Text style={{ fontSize: 12 }}>
+                        {selectedTask.uiVerifySummary}
+                      </Typography.Text>
+                    ) : null}
+                    {selectedUiEvidence?.checks?.length ? (
+                      <Space size={[4, 4]} wrap>
+                        {selectedUiEvidence.checks.map((c, idx) => (
+                          <Tag key={`${c.name}_${idx}`} color={c.passed ? "green" : "red"}>
+                            {c.name}：{c.detail}
+                          </Tag>
+                        ))}
+                      </Space>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {selectedTask.prNumber !== null ? (
+                  <div className="worktree-inbox-panel__pr-card">
+                    <div className="worktree-inbox-panel__detail-head">
+                      <Space size={6} wrap>
+                        <Tag color="blue" icon={<PullRequestOutlined />}>
+                          PR #{selectedTask.prNumber}（{selectedTask.prState}）
+                        </Tag>
+                        <Tag color={CI_STATUS_META[selectedTask.prCiStatus]?.color ?? "default"}>
+                          {CI_STATUS_META[selectedTask.prCiStatus]?.label ?? selectedTask.prCiStatus}
+                        </Tag>
+                        <Tag color={REVIEW_STATUS_META[selectedTask.prReviewStatus]?.color ?? "default"}>
+                          {REVIEW_STATUS_META[selectedTask.prReviewStatus]?.label ??
+                            selectedTask.prReviewStatus}
+                        </Tag>
+                        {selectedTask.prAutoFixAttempts > 0 ? (
+                          <Tag color="volcano">自动修 PR ×{selectedTask.prAutoFixAttempts}</Tag>
+                        ) : null}
+                        {selectedTask.prUrl ? (
+                          <a
+                            href={selectedTask.prUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ fontSize: 12 }}
+                          >
+                            <LinkOutlined /> 打开远端 PR
+                          </a>
+                        ) : null}
+                      </Space>
+                      <Space size={8} wrap>
+                        {selectedTask.prState === "open" || selectedTask.prState === "draft" ? (
+                          <Tooltip title="每 45 秒轮询 CI 与 Review 评论，发现新失败或修改意见时自动拉回 Worktree 修复并 Push">
+                            <Space size={4}>
+                              <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
+                                CI/Review 自动修复
+                              </Typography.Text>
+                              <Switch
+                                size="small"
+                                checked={selectedTask.prAutoFixEnabled}
+                                onChange={(v) => void handleTogglePrAutoFix(selectedTask, v)}
+                              />
+                            </Space>
+                          </Tooltip>
+                        ) : null}
+                        <Button
+                          size="small"
+                          icon={<ReloadOutlined />}
+                          loading={busyAction === `${selectedTask.id}_pr_sync_check`}
+                          onClick={() => void handleSyncPr(selectedTask, false)}
+                        >
+                          同步 PR
+                        </Button>
+                        {selectedTask.prState === "open" || selectedTask.prState === "draft" ? (
+                          <Button
+                            size="small"
+                            type="primary"
+                            ghost
+                            icon={<ThunderboltOutlined />}
+                            loading={busyAction === `${selectedTask.id}_pr_sync_fix`}
+                            onClick={() => void handleSyncPr(selectedTask, true)}
+                          >
+                            拉回修复并 Push
+                          </Button>
+                        ) : null}
+                      </Space>
+                    </div>
+                    {selectedPrChecks.length > 0 ? (
+                      <Space size={[4, 4]} wrap>
+                        {selectedPrChecks.map((chk, idx) => {
+                          const concl = (chk.conclusion ?? chk.state).toUpperCase();
+                          const color = concl === "SUCCESS"
+                            ? "green"
+                            : ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED"].includes(concl)
+                              ? "red"
+                              : "processing";
+                          return (
+                            <Tag key={`${chk.name}_${idx}`} color={color}>
+                              {chk.name}: {chk.conclusion || chk.state}
+                            </Tag>
+                          );
+                        })}
+                      </Space>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 {selectedTask.mergeQueueStatus === "conflict_failed" &&
                 selectedTask.mergeQueueError ? (

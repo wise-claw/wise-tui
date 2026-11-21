@@ -53,6 +53,9 @@ pub struct UpdateWorktreeInboxTaskInput {
     pub rebase_attempts: Option<i64>,
     pub merge_queue_error: Option<String>,
     pub clear_merge_queue_error: Option<bool>,
+    pub pr_auto_fix_enabled: Option<bool>,
+    pub pr_auto_fix_attempts: Option<i64>,
+    pub pr_last_feedback_digest: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +95,21 @@ pub struct WorktreeInboxTask {
     pub conflict_files_json: Option<String>,
     pub rebase_attempts: i64,
     pub merge_queue_error: Option<String>,
+    pub pr_number: Option<i64>,
+    pub pr_url: Option<String>,
+    pub pr_state: String,
+    pub pr_base_branch: Option<String>,
+    pub pr_ci_status: String,
+    pub pr_ci_summary_json: Option<String>,
+    pub pr_review_status: String,
+    pub pr_last_feedback_digest: Option<String>,
+    pub pr_auto_fix_enabled: bool,
+    pub pr_auto_fix_attempts: i64,
+    pub pr_last_synced_at: Option<i64>,
+    pub preview_url: Option<String>,
+    pub ui_verify_status: String,
+    pub ui_verify_summary: Option<String>,
+    pub ui_verify_evidence_json: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -173,7 +191,9 @@ fn normalize_merge_queue_status(raw: &str) -> &'static str {
     }
 }
 
-fn resolve_worktree_base_dir(repository_path: &str) -> Result<(String, std::path::PathBuf), String> {
+pub(crate) fn resolve_worktree_base_dir(
+    repository_path: &str,
+) -> Result<(String, std::path::PathBuf), String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(repository_path)
@@ -229,6 +249,21 @@ fn map_task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WorktreeInboxTask> {
         conflict_files_json: r.get(31)?,
         rebase_attempts: r.get(32)?,
         merge_queue_error: r.get(33)?,
+        pr_number: r.get(34)?,
+        pr_url: r.get(35)?,
+        pr_state: r.get(36)?,
+        pr_base_branch: r.get(37)?,
+        pr_ci_status: r.get(38)?,
+        pr_ci_summary_json: r.get(39)?,
+        pr_review_status: r.get(40)?,
+        pr_last_feedback_digest: r.get(41)?,
+        pr_auto_fix_enabled: r.get::<_, i64>(42)? != 0,
+        pr_auto_fix_attempts: r.get(43)?,
+        pr_last_synced_at: r.get(44)?,
+        preview_url: r.get(45)?,
+        ui_verify_status: r.get(46)?,
+        ui_verify_summary: r.get(47)?,
+        ui_verify_evidence_json: r.get(48)?,
     })
 }
 
@@ -237,7 +272,10 @@ const SELECT_TASK_COLS: &str = "id, repository_path, title, prompt, engine, mode
     gate_passed, diff_files_count, diff_insertions, diff_deletions, summary, review_notes,
     revision_count, duration_ms, error_message, created_at, updated_at, finished_at, resolved_at,
     heal_attempts, max_heal_attempts, active_engine, fallback_history_json,
-    merge_queue_status, merge_strategy, conflict_files_json, rebase_attempts, merge_queue_error";
+    merge_queue_status, merge_strategy, conflict_files_json, rebase_attempts, merge_queue_error,
+    pr_number, pr_url, pr_state, pr_base_branch, pr_ci_status, pr_ci_summary_json,
+    pr_review_status, pr_last_feedback_digest, pr_auto_fix_enabled, pr_auto_fix_attempts, pr_last_synced_at,
+    preview_url, ui_verify_status, ui_verify_summary, ui_verify_evidence_json";
 
 pub(crate) fn get_inbox_task(conn: &Connection, task_id: &str) -> Result<WorktreeInboxTask, String> {
     let sql = format!("SELECT {SELECT_TASK_COLS} FROM worktree_inbox_tasks WHERE id = ?1");
@@ -360,9 +398,12 @@ pub(crate) fn update_inbox_task_state(
              conflict_files_json = CASE WHEN ?20 = 1 THEN NULL ELSE COALESCE(?17, conflict_files_json) END,
              rebase_attempts = COALESCE(?18, rebase_attempts),
              merge_queue_error = CASE WHEN ?20 = 1 THEN NULL ELSE COALESCE(?19, merge_queue_error) END,
-             updated_at = ?21,
-             finished_at = COALESCE(?22, finished_at)
-         WHERE id = ?23",
+             pr_auto_fix_enabled = COALESCE(?21, pr_auto_fix_enabled),
+             pr_auto_fix_attempts = COALESCE(?22, pr_auto_fix_attempts),
+             pr_last_feedback_digest = COALESCE(?23, pr_last_feedback_digest),
+             updated_at = ?24,
+             finished_at = COALESCE(?25, finished_at)
+         WHERE id = ?26",
         params![
             status,
             input.session_id,
@@ -384,6 +425,9 @@ pub(crate) fn update_inbox_task_state(
             input.rebase_attempts,
             input.merge_queue_error,
             i64::from(clear_mq_err),
+            input.pr_auto_fix_enabled.map(i64::from),
+            input.pr_auto_fix_attempts,
+            input.pr_last_feedback_digest,
             now,
             finished_at,
             input.task_id
@@ -765,7 +809,7 @@ pub(crate) fn cleanup_inbox_worktree_blocking(
     removed
 }
 
-fn commit_worktree_changes_if_dirty_blocking(
+pub(crate) fn commit_worktree_changes_if_dirty_blocking(
     worktree_path: &str,
     title: &str,
 ) -> Result<(), String> {
@@ -1134,7 +1178,7 @@ pub(crate) fn accept_inbox_task_blocking(
     Ok(cleaned)
 }
 
-async fn run_db<T: Send + 'static>(
+pub(crate) async fn run_db<T: Send + 'static>(
     app: &AppHandle,
     f: impl FnOnce(&Connection) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -1148,7 +1192,7 @@ async fn run_db<T: Send + 'static>(
     .map_err(|e| format!("异步验收收件箱后台任务异常: {e}"))?
 }
 
-fn emit_inbox_changed(app: &AppHandle, repository_path: &str) {
+pub(crate) fn emit_inbox_changed(app: &AppHandle, repository_path: &str) {
     let _ = app.emit(
         WORKTREE_INBOX_CHANGED_EVENT,
         json!({ "repositoryPath": normalize_repo_path(repository_path) }),

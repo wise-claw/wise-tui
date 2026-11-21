@@ -1033,7 +1033,7 @@ pub(crate) async fn git_push(path: String) -> Result<(), String> {
     run_git_blocking("git_push", move || git_push_blocking(path)).await
 }
 
-fn git_push_blocking(path: String) -> Result<(), String> {
+pub(crate) fn git_push_blocking(path: String) -> Result<(), String> {
     let repo = open_repo(&path)?;
     let head = repo.head().map_err(|e| e.to_string())?;
     if !head.is_branch() {

@@ -356,7 +356,8 @@ pub fn run() {
         .manage(opencode_acp_commands::OpencodeAcpSessionStore::default())
         .manage(opencode_acp_commands::DeepseekAcpSessionStore::default())
         .manage(chrome_devtools_monitor::ChromeDevtoolsMonitorState::default())
-        .manage(stagehand_browse::StagehandBrowseState::default());
+        .manage(stagehand_browse::StagehandBrowseState::default())
+        .manage(crate::worktree_preview::WorktreePreviewServerState::default());
     #[cfg(target_os = "macos")]
     let builder = builder.manage(crate::macos_speech_stream::MacosStreamingSpeechState::default());
     let builder = builder.manage(crate::sherpa_sensevoice::SherpaSenseVoiceState::default());
@@ -771,6 +772,19 @@ pub fn run() {
             crate::worktree_inbox::worktree_inbox_rebase_onto_head,
             crate::worktree_inbox::worktree_inbox_continue_rebase,
             crate::worktree_inbox::worktree_inbox_abort_rebase,
+            crate::worktree_pr::worktree_inbox_check_gh_status,
+            crate::worktree_pr::worktree_inbox_push_and_create_pr,
+            crate::worktree_pr::worktree_inbox_push_branch,
+            crate::worktree_pr::worktree_inbox_sync_pr_status,
+            crate::worktree_preview::worktree_preview_start,
+            crate::worktree_preview::worktree_preview_stop,
+            crate::worktree_preview::worktree_preview_list,
+            crate::worktree_preview::worktree_preview_save_ui_verify,
+            crate::worktree_autonomy::worktree_autonomy_get_policy,
+            crate::worktree_autonomy::worktree_autonomy_save_policy,
+            crate::worktree_autonomy::worktree_autonomy_check_budget,
+            crate::worktree_autonomy::worktree_autonomy_reconcile_interrupted,
+            crate::worktree_autonomy::worktree_autonomy_evaluate_task,
             crate::incident_pipeline::incident_ingest_signal,
             crate::incident_pipeline::incident_list_runs,
             crate::incident_pipeline::incident_get_summary,

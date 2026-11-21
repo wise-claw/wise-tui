@@ -83,6 +83,9 @@ const MIGRATION_066: &str = include_str!("../migrations/066_harness_multi_engine
 const MIGRATION_067: &str = include_str!("../migrations/067_worktree_review_inbox.sql");
 const MIGRATION_068: &str = include_str!("../migrations/068_incident_pipeline.sql");
 const MIGRATION_069: &str = include_str!("../migrations/069_worktree_inbox_autonomy.sql");
+const MIGRATION_070: &str = include_str!("../migrations/070_worktree_inbox_pr_loop.sql");
+const MIGRATION_071: &str = include_str!("../migrations/071_worktree_preview_e2e.sql");
+const MIGRATION_072: &str = include_str!("../migrations/072_worktree_autonomy_policy.sql");
 const PLATFORM_SPLIT_PROMPT_SEED_JSON: &str =
     include_str!("../migrations/005_platform_split_prompt_seed.json");
 
@@ -336,6 +339,9 @@ const MIGRATIONS: &[Migration] = &[
     Migration { name: "067_worktree_review_inbox", action: MigrationAction::Sql(MIGRATION_067) },
     Migration { name: "068_incident_pipeline", action: MigrationAction::Sql(MIGRATION_068) },
     Migration { name: "069_worktree_inbox_autonomy", action: MigrationAction::Sql(MIGRATION_069) },
+    Migration { name: "070_worktree_inbox_pr_loop", action: MigrationAction::Sql(MIGRATION_070) },
+    Migration { name: "071_worktree_preview_e2e", action: MigrationAction::Sql(MIGRATION_071) },
+    Migration { name: "072_worktree_autonomy_policy", action: MigrationAction::Sql(MIGRATION_072) },
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -2141,6 +2147,9 @@ mod tests {
                 "067_worktree_review_inbox",
                 "068_incident_pipeline",
                 "069_worktree_inbox_autonomy",
+                "070_worktree_inbox_pr_loop",
+                "071_worktree_preview_e2e",
+                "072_worktree_autonomy_policy",
             ]
         );
     }

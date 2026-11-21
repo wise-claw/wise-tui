@@ -44,6 +44,7 @@ export interface WorktreeAutoEvent {
     | "engine_fallback"
     | "rebase_conflict"
     | "post_rebase_verify"
+    | "pr_auto_fix"
     | "merged";
   engine: string;
   previousEngine?: string | null;
@@ -87,6 +88,21 @@ export interface WorktreeInboxTask {
   conflictFilesJson: string | null;
   rebaseAttempts: number;
   mergeQueueError: string | null;
+  prNumber: number | null;
+  prUrl: string | null;
+  prState: "none" | "open" | "draft" | "merged" | "closed";
+  prBaseBranch: string | null;
+  prCiStatus: "unknown" | "pending" | "passing" | "failing";
+  prCiSummaryJson: string | null;
+  prReviewStatus: "none" | "pending" | "approved" | "changes_requested" | "commented";
+  prLastFeedbackDigest: string | null;
+  prAutoFixEnabled: boolean;
+  prAutoFixAttempts: number;
+  prLastSyncedAt: number | null;
+  previewUrl: string | null;
+  uiVerifyStatus: "none" | "running" | "passed" | "failed" | "skipped";
+  uiVerifySummary: string | null;
+  uiVerifyEvidenceJson: string | null;
 }
 
 export interface WorktreeInboxSummary {
