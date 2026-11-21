@@ -3490,12 +3490,20 @@ button.git-files-explorer-title.git-files-explorer-title--toggle:hover .git-file
   flex: 0 0 auto;
   position: sticky;
   top: 0;
-  z-index: 3;
+  z-index: 5;
   min-height: 22px;
   height: 22px;
+  min-width: calc(
+    var(--git-graph-col-width, 28px) + 160px + var(--git-graph-date-col) + var(--git-graph-author-col) +
+      var(--git-graph-commit-col) + var(--git-graph-menu-col)
+  );
   padding: 0;
   box-sizing: border-box;
-  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 70%, var(--ant-color-bg-container));
+  background-color: var(--ant-color-bg-container);
+  background-image: linear-gradient(
+    var(--ant-color-fill-quaternary),
+    var(--ant-color-fill-quaternary)
+  );
   border-bottom: 1px solid var(--ant-color-border-secondary);
   color: var(--ant-color-text-secondary);
   font-size: 11px;

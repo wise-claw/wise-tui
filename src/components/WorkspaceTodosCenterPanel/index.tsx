@@ -2,6 +2,7 @@ import {
   CheckCircleFilled,
   CheckCircleOutlined,
   ClockCircleOutlined,
+  CloseOutlined,
   DeleteOutlined,
   EditOutlined,
   PictureOutlined,
@@ -375,25 +376,24 @@ export function WorkspaceTodosCenterPanel() {
                 </Button>
               </Tooltip>
             ) : null}
-            <Button
-              title="新增待办"
-              type="primary"
-              size="small"
-              icon={<PlusOutlined />}
-              aria-label="新增待办"
-              onClick={() => openCreate()}
-            >
-              新增
-            </Button>
-            <Button
-              type="text"
-              size="small"
-              onClick={handleClose}
-              title={`关闭（${closeShortcutLabel}）`}
-              aria-label={`关闭待办事项（${closeShortcutLabel}）`}
-            >
-              关闭
-            </Button>
+            <Tooltip title="新增待办">
+              <Button
+                type="text"
+                size="small"
+                icon={<PlusOutlined />}
+                aria-label="新增待办"
+                onClick={() => openCreate()}
+              />
+            </Tooltip>
+            <Tooltip title={`关闭（${closeShortcutLabel}）`}>
+              <Button
+                type="text"
+                size="small"
+                icon={<CloseOutlined />}
+                onClick={handleClose}
+                aria-label={`关闭待办事项（${closeShortcutLabel}）`}
+              />
+            </Tooltip>
           </div>
         </div>
       </div>
