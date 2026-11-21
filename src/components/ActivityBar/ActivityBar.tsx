@@ -1,9 +1,6 @@
 import { memo } from "react";
 import { Tooltip } from "antd";
 import {
-  ApiOutlined,
-  AppstoreOutlined,
-  CompassOutlined,
   EditOutlined,
   MessageOutlined,
   SettingOutlined,
@@ -16,9 +13,6 @@ export interface ActivityBarProps {
   sidebarCollapsed: boolean;
   onSelectChat: () => void;
   onSelectWriting: () => void;
-  onSelectCockpit: () => void;
-  onSelectMcpHub: () => void;
-  onSelectSkillsHub: () => void;
   onSelectSettings: () => void;
 }
 
@@ -35,16 +29,10 @@ export const ActivityBar = memo(function ActivityBar({
   sidebarCollapsed,
   onSelectChat,
   onSelectWriting,
-  onSelectCockpit,
-  onSelectMcpHub,
-  onSelectSkillsHub,
   onSelectSettings,
 }: ActivityBarProps) {
   const isChat = viewMode.kind === "chat";
   const isWriting = viewMode.kind === "writing";
-  const isCockpit = viewMode.kind === "cockpit";
-  const isMcp = viewMode.kind === "inspect" && viewMode.tool.kind === "mcp-hub";
-  const isSkills = viewMode.kind === "inspect" && viewMode.tool.kind === "skills-hub";
   const isAuthor = viewMode.kind === "author";
 
   const topItems: ActivityBarItem[] = [
@@ -61,27 +49,6 @@ export const ActivityBar = memo(function ActivityBar({
       icon: <EditOutlined />,
       active: isWriting,
       onClick: onSelectWriting,
-    },
-    {
-      key: "cockpit",
-      label: "助手与自动化",
-      icon: <CompassOutlined />,
-      active: isCockpit,
-      onClick: onSelectCockpit,
-    },
-    {
-      key: "mcp",
-      label: "MCP 管理",
-      icon: <ApiOutlined />,
-      active: isMcp,
-      onClick: onSelectMcpHub,
-    },
-    {
-      key: "skills",
-      label: "技能目录",
-      icon: <AppstoreOutlined />,
-      active: isSkills,
-      onClick: onSelectSkillsHub,
     },
   ];
 

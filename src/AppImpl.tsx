@@ -3324,10 +3324,6 @@ export default function App() {
     viewMode.enter(writingView());
   }, [viewMode]);
 
-  const handleActivityBarSelectCockpit = useCallback(() => {
-    setSearchOpen(false);
-    enterCockpit();
-  }, [enterCockpit]);
 
   const writingAvailableEngines = useMemo<SessionExecutionEngine[]>(() => {
     const engines: SessionExecutionEngine[] = ["claude"];
@@ -3388,9 +3384,6 @@ export default function App() {
       activityBarProps={{
         onSelectChat: handleActivityBarSelectChat,
         onSelectWriting: handleActivityBarSelectWriting,
-        onSelectCockpit: handleActivityBarSelectCockpit,
-        onSelectMcpHub: openMcpHubFromSidebar,
-        onSelectSkillsHub: openSkillsHubFromSidebar,
         onSelectSettings: () => enterAuthorPane(lastAuthorPane),
       }}
       writingStudioProps={{
