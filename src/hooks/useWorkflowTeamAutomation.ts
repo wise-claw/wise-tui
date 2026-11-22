@@ -345,6 +345,23 @@ export function useWorkflowTeamAutomation({
     }): Promise<boolean> => {
       const { task, dispatch } = input;
 
+      if (dispatch.nodeType === "human") {
+        const ownerSession =
+          sessionsLiveRef.current.find((item) => item.id === task.creator) ??
+          sessionsRef.current.find((item) => item.id === task.creator);
+        if (ownerSession) {
+          appendSystemMessage(
+            ownerSession.id,
+            [
+              `工作流暂停 · 等待人工审批（${dispatch.employeeName.trim() || "人工审批"}）`,
+              dispatch.input.trim() || "请在进度监控中确认通过或驳回。",
+            ].join("\n\n"),
+          );
+        }
+        message.info(`工作流已暂停于人工审批节点「${dispatch.employeeName.trim() || "人工审批"}」，等待确认。`);
+        return true;
+      }
+
       if (dispatch.nodeType === "code") {
         const ownerSession =
           sessionsLiveRef.current.find((item) => item.id === task.creator) ??

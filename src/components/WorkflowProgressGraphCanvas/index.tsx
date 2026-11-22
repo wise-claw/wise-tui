@@ -6,11 +6,13 @@ import {
   createGraphNodeFromSnapshotNode,
   ensureWorkflowX6Nodes,
   getMaterialNodeStyle,
+  getNoteNodeStyle,
   refreshNodePorts,
   workflowGraphToCanvasSnapshot,
   type CanvasSnapshot,
   type MaterialTheme,
 } from "../workflowGraph/workflowX6CanvasShared";
+import type { WorkflowNoteColor } from "../../types/workflowNodes";
 import "./index.css";
 
 const DEFAULT_EDGE_ATTRS = {
@@ -20,22 +22,40 @@ const DEFAULT_EDGE_ATTRS = {
 };
 
 function resetNodeHighlight(node: X6Node) {
-  const data = (node.getData() ?? {}) as { kind?: string; theme?: MaterialTheme };
+  const data = (node.getData() ?? {}) as {
+    kind?: string;
+    materialKey?: string;
+    theme?: MaterialTheme;
+    noteColor?: WorkflowNoteColor;
+  };
   if (node.shape === "rect" && (data.kind === "start" || data.kind === "end")) {
     const isStart = data.kind === "start";
     node.setAttrs({
       body: {
-        strokeWidth: 1,
+        strokeWidth: 1.5,
         stroke: isStart ? "#1677FF" : "#FF4D4F",
         fill: isStart ? "#E6F4FF" : "#FFF1F0",
       },
     });
     return;
   }
+  if (data.kind === "loop") {
+    node.setAttrs({
+      body: { strokeWidth: 1.5, stroke: "#9254DE", fill: "#F9F0FF" },
+    });
+    return;
+  }
+  if (data.materialKey === "note") {
+    const noteStyle = getNoteNodeStyle(data.noteColor ?? "yellow");
+    node.setAttrs({
+      body: { strokeWidth: 1.2, stroke: noteStyle.stroke, fill: noteStyle.fill },
+    });
+    return;
+  }
   const theme = data.theme ?? "green";
   const style = getMaterialNodeStyle(theme);
   node.setAttrs({
-    body: { strokeWidth: 1, stroke: style.border, fill: "#fff" },
+    body: { strokeWidth: 1.2, stroke: style.border, fill: "#fff" },
   });
 }
 
@@ -134,6 +154,7 @@ export const WorkflowProgressGraphCanvas = memo(function WorkflowProgressGraphCa
     ensureWorkflowX6Nodes();
     const graph = new Graph({
       container: el,
+      async: false,
       grid: { size: 10, visible: true },
       panning: true,
       mousewheel: { enabled: true, minScale: 0.35, maxScale: 2.2 },
@@ -202,19 +223,24 @@ export const WorkflowProgressGraphCanvas = memo(function WorkflowProgressGraphCa
     const graph = graphRef.current;
     if (!graph) return;
     ensureWorkflowX6Nodes();
-    graph.clearCells();
-    if (canvasSnapshot.nodes.length === 0) return;
-    canvasSnapshot.nodes.forEach((node) => {
-      graph.addNode(createGraphNodeFromSnapshotNode(node, employeeNameById));
-    });
-    canvasSnapshot.edges.forEach((edge) => {
-      graph.addEdge({
-        id: edge.id,
-        source: { cell: edge.source, port: edge.sourcePort },
-        target: { cell: edge.target, port: edge.targetPort },
-        attrs: { line: { ...DEFAULT_EDGE_ATTRS } },
-      });
-    });
+    if (canvasSnapshot.nodes.length === 0) {
+      graph.resetCells([]);
+      return;
+    }
+    const cells = [
+      ...canvasSnapshot.nodes.map((node) =>
+        graph.createNode(createGraphNodeFromSnapshotNode(node, employeeNameById)),
+      ),
+      ...canvasSnapshot.edges.map((edge) =>
+        graph.createEdge({
+          id: edge.id,
+          source: { cell: edge.source, port: edge.sourcePort },
+          target: { cell: edge.target, port: edge.targetPort },
+          attrs: { line: { ...DEFAULT_EDGE_ATTRS } },
+        }),
+      ),
+    ];
+    graph.resetCells(cells);
     graph.getNodes().forEach((node) => refreshNodePorts(graph, node, false));
     graph.centerContent();
     setHover(null);

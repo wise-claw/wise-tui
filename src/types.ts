@@ -299,12 +299,20 @@ export type WorkflowGraphNodeType =
   | "knowledge"
   | "code"
   | "branch"
-  | "loop";
+  | "loop"
+  | "variable"
+  | "http"
+  | "human"
+  | "note";
 
 export interface WorkflowVariableDefinition {
   name: string;
   label: string;
   defaultValue?: string;
+  type?: import("./types/workflowNodes").WorkflowVariableValueType;
+  required?: boolean;
+  options?: string[];
+  description?: string;
 }
 
 /** 单条阶段成果：名称与要求（Markdown）均可编辑；派发时一并写入强约束文案 */
@@ -372,6 +380,27 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   loopExitConditions?: import("./types/workflowBranch").WorkflowBranchCondition[];
   /** 循环节点：最大循环次数（默认 10，上限 100） */
   loopMaxIterations?: number;
+  /** 变量赋值节点：运行时变量赋值操作列表 */
+  variableAssignments?: import("./types/workflowNodes").WorkflowVariableAssignment[];
+  /** HTTP 请求节点配置 */
+  httpMethod?: import("./types/workflowNodes").WorkflowHttpMethod;
+  httpUrl?: string;
+  httpHeaders?: import("./types/workflowNodes").WorkflowHttpHeader[];
+  httpBody?: string;
+  httpTimeoutSeconds?: number;
+  httpResponseVariable?: string;
+  httpContinueOnError?: boolean;
+  /** 人工确认/审批节点配置 */
+  humanPrompt?: string;
+  humanApprovalMode?: import("./types/workflowNodes").WorkflowHumanApprovalMode;
+  humanAssigneeHint?: string;
+  humanTimeoutMinutes?: number;
+  /** 结束节点输出配置 */
+  endOutputTemplate?: string;
+  endOutputVariables?: import("./types/workflowNodes").WorkflowEndOutputVariable[];
+  /** 画布便签节点内容与颜色 */
+  noteText?: string;
+  noteColor?: import("./types/workflowNodes").WorkflowNoteColor;
   materialKey?: string;
 }
 

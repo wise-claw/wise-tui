@@ -6,6 +6,11 @@ import { codeConfigFromNodeData, serializeCodeConfigToNodeData } from "../../ser
 import { knowledgeConfigFromNodeData, serializeKnowledgeConfigToNodeData } from "../../services/workflowKnowledgeRetrieval";
 import { normalizeStageTaskBasisRefsFromNodeData } from "../../services/workflowGraphRuntime";
 import { normalizeLoopExitConditions, normalizeLoopMaxIterations } from "../../services/workflowLoop";
+import { normalizeVariableAssignments } from "../../services/workflowVariableAssign";
+import { httpConfigFromNodeData, serializeHttpConfigToNodeData } from "../../services/workflowHttpRequest";
+import { humanConfigFromNodeData, serializeHumanConfigToNodeData } from "../../services/workflowHumanApproval";
+import { normalizeEndOutputVariables } from "../../services/workflowEndOutput";
+import { isCollabOrAssistantExecutorId } from "../../utils/workflowExecutorRef";
 import type { CanvasSnapshot } from "../workflowGraph/workflowX6CanvasShared";
 import {
   isAgentMaterialKey,
@@ -20,6 +25,10 @@ function materialKeyToGraphType(materialKey: string): WorkflowGraphNode["type"] 
   if (materialKey === "code") return "code";
   if (materialKey === "branch") return "branch";
   if (materialKey === "loop") return "loop";
+  if (materialKey === "variable") return "variable";
+  if (materialKey === "http") return "http";
+  if (materialKey === "human") return "human";
+  if (materialKey === "note") return "note";
   return "approval";
 }
 
@@ -42,6 +51,7 @@ export function canvasSnapshotToWorkflowGraph(snapshot: CanvasSnapshot, fallback
         };
       }
       if (node.kind === "end") {
+        const endVars = normalizeEndOutputVariables(node.endOutputVariables);
         return {
           id: node.id,
           type: "end",
@@ -49,6 +59,8 @@ export function canvasSnapshotToWorkflowGraph(snapshot: CanvasSnapshot, fallback
           data: {
             ...node.passthroughData,
             label: node.title || "结束",
+            ...(node.endOutputTemplate?.trim() ? { endOutputTemplate: node.endOutputTemplate } : {}),
+            ...(endVars.length > 0 ? { endOutputVariables: endVars } : {}),
           },
         };
       }
@@ -125,6 +137,42 @@ export function canvasSnapshotToWorkflowGraph(snapshot: CanvasSnapshot, fallback
                   branchConditions: normalizeBranchConditions(node.branchConditions),
                 }
               : {}),
+            ...(materialKey === "variable"
+              ? {
+                  variableAssignments: normalizeVariableAssignments(node.variableAssignments),
+                }
+              : {}),
+            ...(materialKey === "http"
+              ? serializeHttpConfigToNodeData(
+                  httpConfigFromNodeData({
+                    label: node.title || "",
+                    httpMethod: node.httpMethod,
+                    httpUrl: node.httpUrl,
+                    httpHeaders: node.httpHeaders,
+                    httpBody: node.httpBody,
+                    httpTimeoutSeconds: node.httpTimeoutSeconds,
+                    httpResponseVariable: node.httpResponseVariable,
+                    httpContinueOnError: node.httpContinueOnError,
+                  }),
+                )
+              : {}),
+            ...(materialKey === "human"
+              ? serializeHumanConfigToNodeData(
+                  humanConfigFromNodeData({
+                    label: node.title || "",
+                    humanPrompt: node.humanPrompt,
+                    humanApprovalMode: node.humanApprovalMode,
+                    humanAssigneeHint: node.humanAssigneeHint,
+                    humanTimeoutMinutes: node.humanTimeoutMinutes,
+                  }),
+                )
+              : {}),
+            ...(materialKey === "note"
+              ? {
+                  noteText: node.noteText ?? "",
+                  noteColor: node.noteColor ?? "yellow",
+                }
+              : {}),
           },
         };
       }
@@ -173,6 +221,10 @@ const MATERIAL_FALLBACK_LABEL: Record<string, string> = {
   knowledge: "知识检索",
   code: "代码执行",
   branch: "条件分支",
+  variable: "变量赋值",
+  http: "HTTP 请求",
+  human: "人工审批",
+  note: "画布便签",
 };
 
 function edgeLabelFromSourcePort(sourcePort?: string, nodes?: CanvasSnapshot["nodes"]): string | undefined {
@@ -192,18 +244,32 @@ function edgeLabelFromSourcePort(sourcePort?: string, nodes?: CanvasSnapshot["no
 
 export function canvasSnapshotToStages(snapshot: CanvasSnapshot, employees: EmployeeItem[]): WorkflowTemplateStage[] {
   const normalizedSnapshot = normalizeCanvasSnapshot(snapshot);
+  const employeeIdSet = new Set(employees.map((e) => e.id));
   const fallbackEmployeeId = employees.find((employee) => employee.enabled)?.id;
   const materialNodes = normalizedSnapshot.nodes
     .filter((node) => node.kind === "material" && (isAgentMaterialKey(node.materialKey) || Boolean(node.employeeId)))
     .sort((a, b) => a.x - b.x || a.y - b.y);
-  return materialNodes.map((node, index) => ({
-    id: node.id,
-    name: node.title || `阶段${index + 1}`,
-    stageOrder: index,
-    passRule: "ALL_APPROVE",
-    rejectRule: "ANY_REJECT_BACK",
-    assignees: node.employeeId || fallbackEmployeeId ? [{ id: "", employeeId: node.employeeId || fallbackEmployeeId!, requiredCount: 1, isRequired: true }] : [],
-  }));
+  return materialNodes.map((node, index) => {
+    const rawId = node.employeeId?.trim();
+    // stage_assignees.employee_id has a SQLite FK to employees(id); only store real employee IDs here.
+    // Collab agents ("agent:...") and assistants ("assistant:...") are persisted authoritatively in workflow_graphs.
+    const validStageEmployeeId =
+      rawId && !isCollabOrAssistantExecutorId(rawId) && (employeeIdSet.size === 0 || employeeIdSet.has(rawId))
+        ? rawId
+        : !rawId
+          ? fallbackEmployeeId
+          : undefined;
+    return {
+      id: node.id,
+      name: node.title || `阶段${index + 1}`,
+      stageOrder: index,
+      passRule: "ALL_APPROVE",
+      rejectRule: "ANY_REJECT_BACK",
+      assignees: validStageEmployeeId
+        ? [{ id: "", employeeId: validStageEmployeeId, requiredCount: 1, isRequired: true }]
+        : [],
+    };
+  });
 }
 
 export { workflowGraphToCanvasSnapshot };

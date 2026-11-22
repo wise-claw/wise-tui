@@ -10,6 +10,9 @@ import { normalizeWorkflowStageOutcomeCriteria } from "../utils/workflowStageOut
 import { applyWorkflowVariableSubstitution, normalizeWorkflowVariables, workflowVariablesToRecord } from "../utils/workflowVariables";
 import { formatPassthroughBlockForNode, isPassthroughGraphNodeType } from "./workflowPassthroughBlocks";
 import { codeConfigFromNodeData, substituteCodeSource } from "./workflowCodeExecution";
+import { applyVariableAssignments, variableAssignmentsFromNodeData } from "./workflowVariableAssign";
+import { humanConfigFromNodeData, renderHumanApprovalPrompt } from "./workflowHumanApproval";
+import { renderEndNodeOutput } from "./workflowEndOutput";
 import type { AcceptanceDecision } from "./workflow/acceptanceVerdict";
 import { inferAcceptanceDecisionFromOutput, WORKFLOW_ACCEPTANCE_VERDICT_KEY } from "./workflow/acceptanceVerdict";
 import {
@@ -35,6 +38,7 @@ export interface WorkflowGraphRuntimeState {
   lastOutput?: string;
   trace: string[];
   loopStack?: WorkflowLoopFrame[];
+  runtimeVariables?: Record<string, string>;
 }
 
 export interface WorkflowNodeDispatch {
@@ -49,24 +53,29 @@ export interface WorkflowAdvanceResult {
   state: WorkflowGraphRuntimeState;
   dispatch?: WorkflowNodeDispatch;
   completed: boolean;
+  endOutput?: string;
 }
 
 export function workflowVariablesFromGraph(
   graph: WorkflowGraph | null | undefined,
   loopStack?: WorkflowLoopFrame[],
+  runtimeVariables?: Record<string, string>,
 ): Record<string, string> {
-  if (!graph) return {};
+  if (!graph) return { ...(runtimeVariables ?? {}) };
   const start = graph.nodes.find((node) => node.type === "start");
   const base = start ? workflowVariablesToRecord(normalizeWorkflowVariables(start.data.workflowVariables)) : {};
-  return mergeLoopVariablesIntoContext(graph, loopStack, base);
+  const merged = mergeLoopVariablesIntoContext(graph, loopStack, base);
+  if (!runtimeVariables || Object.keys(runtimeVariables).length === 0) return merged;
+  return { ...merged, ...runtimeVariables };
 }
 
 function applyGraphVariables(
   text: string,
   graph: WorkflowGraph | null | undefined,
   loopStack?: WorkflowLoopFrame[],
+  runtimeVariables?: Record<string, string>,
 ): string {
-  const vars = workflowVariablesFromGraph(graph, loopStack);
+  const vars = workflowVariablesFromGraph(graph, loopStack, runtimeVariables);
   if (Object.keys(vars).length === 0) return text;
   return applyWorkflowVariableSubstitution(text, vars);
 }
@@ -232,19 +241,20 @@ export function composeDispatchInput(
   baseInput: string,
   graph?: WorkflowGraph | null,
   loopStack?: WorkflowLoopFrame[],
+  runtimeVariables?: Record<string, string>,
 ): string {
   const base = composeNodeInput(baseInput, nextNode.data.employeePrompt);
   const basisBlock = graph ? formatStageTaskBasisBlock(nextNode, graph) : "";
   const withBasis = basisBlock ? `${basisBlock}\n\n${base}` : base;
   if (nextNode.type !== "approval") {
-    return applyGraphVariables(withBasis, graph, loopStack);
+    return applyGraphVariables(withBasis, graph, loopStack, runtimeVariables);
   }
 
   const stageCriteria = getStageOutcomeCriteriaList(nextNode);
   const acceptanceEnabled = isAcceptanceEnabledForEmployeeNode(nextNode);
 
   if (!acceptanceEnabled && stageCriteria.length === 0) {
-    return withBasis;
+    return applyGraphVariables(withBasis, graph, loopStack, runtimeVariables);
   }
 
   const lines: string[] = [withBasis];
@@ -276,7 +286,7 @@ export function composeDispatchInput(
     );
   }
 
-  return applyGraphVariables(lines.join("\n"), graph, loopStack);
+  return applyGraphVariables(lines.join("\n"), graph, loopStack, runtimeVariables);
 }
 
 /** 验收驳回时，按图运行时 trace 回退到上一可执行节点（优先 lastNodeId） */
@@ -315,6 +325,9 @@ export function assertDispatchableNode(node: WorkflowGraphNode): void {
     }
     return;
   }
+  if (node.type === "human") {
+    return;
+  }
   if (node.type !== "task" && node.type !== "approval") {
     throw new Error(`WF_DISPATCH_UNSUPPORTED_NODE:${node.id}`);
   }
@@ -324,14 +337,19 @@ export function assertDispatchableNode(node: WorkflowGraphNode): void {
   }
 }
 
-export function createWorkflowRuntimeState(graph: WorkflowGraph): WorkflowGraphRuntimeState {
+export function createWorkflowRuntimeState(
+  graph: WorkflowGraph,
+  initialVariables?: Record<string, string>,
+): WorkflowGraphRuntimeState {
   const startNode = graph.nodes.find((node) => node.type === "start");
   if (!startNode) {
     throw new Error("WF_START_NODE_MISSING");
   }
+  const hasInitialVars = initialVariables && Object.keys(initialVariables).length > 0;
   return {
     currentNodeId: startNode.id,
     trace: [startNode.id],
+    ...(hasInitialVars ? { runtimeVariables: { ...initialVariables } } : {}),
   };
 }
 
@@ -356,10 +374,11 @@ function buildBranchEvaluationContext(
     acceptanceDecision?: AcceptanceDecision;
     taskContent?: string;
     loopStack?: WorkflowLoopFrame[];
+    runtimeVariables?: Record<string, string>;
   },
 ): BranchEvaluationContext {
   return {
-    variables: workflowVariablesFromGraph(graph, params.loopStack),
+    variables: workflowVariablesFromGraph(graph, params.loopStack, params.runtimeVariables),
     taskContent: params.taskContent,
     lastOutput: params.lastOutput,
     acceptanceDecision: params.acceptanceDecision,
@@ -372,6 +391,7 @@ function selectOutgoingEdge(
   acceptanceDecision: AcceptanceDecision | undefined,
   lastOutput?: string,
   loopStack?: WorkflowLoopFrame[],
+  runtimeVariables?: Record<string, string>,
 ): WorkflowGraphEdge {
   const edges = outgoingEdges(graph, fromNode.id);
   if (edges.length === 0) {
@@ -387,8 +407,18 @@ function selectOutgoingEdge(
     }
     return edges[0];
   }
+  if (fromNode.type === "human") {
+    const config = humanConfigFromNodeData(fromNode.data);
+    if (config.approvalMode === "approve_reject") {
+      if (!acceptanceDecision) {
+        throw new Error("WF_ACCEPTANCE_DECISION_REQUIRED");
+      }
+      return selectAcceptanceEdge(edges, acceptanceDecision);
+    }
+    return edges[0];
+  }
   if (fromNode.type === "branch") {
-    const ctx = buildBranchEvaluationContext(graph, { acceptanceDecision, lastOutput, loopStack });
+    const ctx = buildBranchEvaluationContext(graph, { acceptanceDecision, lastOutput, loopStack, runtimeVariables });
     return selectBranchEdge(edges, fromNode, ctx);
   }
   if (edges.length > 1) {
@@ -424,6 +454,7 @@ function resolveLoopTransition(params: {
       acceptanceDecision: params.acceptanceDecision,
       taskContent: params.taskContent,
       loopStack,
+      runtimeVariables: params.state.runtimeVariables,
     });
     if (shouldExitLoop({ loopNode, iteration: frame.iteration, ctx })) {
       loopStack = loopStack.filter((_, index) => index !== frameIndex);
@@ -446,6 +477,7 @@ function resolveLoopTransition(params: {
         acceptanceDecision: params.acceptanceDecision,
         taskContent: params.taskContent,
         loopStack,
+        runtimeVariables: params.state.runtimeVariables,
       });
       if (shouldExitLoop({ loopNode, iteration: frame.iteration, ctx })) {
         loopStack = loopStack.filter((_, index) => index !== existingFrameIndex);
@@ -465,6 +497,8 @@ function resolveLoopTransition(params: {
   return { nextNode, loopStack };
 }
 
+const MAX_TRAVERSAL_HOPS = 128;
+
 function resolveDispatchTarget(params: {
   graph: WorkflowGraph;
   startNode: WorkflowGraphNode;
@@ -472,18 +506,37 @@ function resolveDispatchTarget(params: {
   lastOutput?: string;
   taskContent?: string;
   loopStack?: WorkflowLoopFrame[];
-}): { dispatchNode: WorkflowGraphNode; prefixBlocks: string[]; traceNodeIds: string[]; loopStack: WorkflowLoopFrame[] } {
+  runtimeVariables?: Record<string, string>;
+}): {
+  dispatchNode: WorkflowGraphNode;
+  prefixBlocks: string[];
+  traceNodeIds: string[];
+  loopStack: WorkflowLoopFrame[];
+  runtimeVariables: Record<string, string>;
+} {
   const { graph, startNode, acceptanceDecision, lastOutput, taskContent } = params;
   let activeLoopStack = [...(params.loopStack ?? [])];
+  let activeRuntimeVars: Record<string, string> = { ...(params.runtimeVariables ?? {}) };
   let cursor = startNode;
   const prefixBlocks: string[] = [];
   const traceNodeIds: string[] = [];
   let branchDecision = acceptanceDecision;
+  let hops = 0;
 
   while (true) {
+    hops += 1;
+    if (hops > MAX_TRAVERSAL_HOPS) {
+      throw new Error(`WF_MAX_TRAVERSAL_EXCEEDED:${cursor.id}`);
+    }
     traceNodeIds.push(cursor.id);
     if (cursor.type === "end") {
-      return { dispatchNode: cursor, prefixBlocks, traceNodeIds, loopStack: activeLoopStack };
+      return {
+        dispatchNode: cursor,
+        prefixBlocks,
+        traceNodeIds,
+        loopStack: activeLoopStack,
+        runtimeVariables: activeRuntimeVars,
+      };
     }
     if (cursor.type === "loop") {
       if (!activeLoopStack.some((frame) => frame.loopNodeId === cursor.id)) {
@@ -493,10 +546,30 @@ function resolveDispatchTarget(params: {
       cursor = nodeById(graph, bodyEdge.target);
       continue;
     }
+    if (cursor.type === "variable") {
+      const assignments = variableAssignmentsFromNodeData(cursor.data);
+      const ctx = buildBranchEvaluationContext(graph, {
+        acceptanceDecision: branchDecision,
+        lastOutput,
+        taskContent,
+        loopStack: activeLoopStack,
+        runtimeVariables: activeRuntimeVars,
+      });
+      const updated = applyVariableAssignments(assignments, ctx);
+      for (const item of assignments) {
+        activeRuntimeVars[item.variable] = updated[item.variable] ?? "";
+      }
+      const out = outgoingEdges(graph, cursor.id);
+      if (out.length === 0) {
+        throw new Error(`WF_NO_OUTGOING_EDGE:${cursor.id}`);
+      }
+      cursor = nodeById(graph, out[0].target);
+      continue;
+    }
     if (isPassthroughGraphNodeType(cursor.type)) {
-      const block = formatPassthroughBlockForNode(cursor, graph, taskContent, activeLoopStack);
+      const block = formatPassthroughBlockForNode(cursor, graph, taskContent, activeLoopStack, activeRuntimeVars);
       if (block.trim()) {
-        prefixBlocks.push(applyGraphVariables(block, graph, activeLoopStack));
+        prefixBlocks.push(applyGraphVariables(block, graph, activeLoopStack, activeRuntimeVars));
       }
       const out = outgoingEdges(graph, cursor.id);
       if (out.length === 0) {
@@ -509,9 +582,9 @@ function resolveDispatchTarget(params: {
     if (cursor.type === "code") {
       const config = codeConfigFromNodeData(cursor.data);
       if (config.language !== "shell") {
-        const block = formatPassthroughBlockForNode(cursor, graph, taskContent, activeLoopStack);
+        const block = formatPassthroughBlockForNode(cursor, graph, taskContent, activeLoopStack, activeRuntimeVars);
         if (block.trim()) {
-          prefixBlocks.push(applyGraphVariables(block, graph, activeLoopStack));
+          prefixBlocks.push(applyGraphVariables(block, graph, activeLoopStack, activeRuntimeVars));
         }
         const out = outgoingEdges(graph, cursor.id);
         if (out.length === 0) {
@@ -520,13 +593,21 @@ function resolveDispatchTarget(params: {
         cursor = nodeById(graph, out[0].target);
         continue;
       }
-      return { dispatchNode: cursor, prefixBlocks, traceNodeIds, loopStack: activeLoopStack };
+      return {
+        dispatchNode: cursor,
+        prefixBlocks,
+        traceNodeIds,
+        loopStack: activeLoopStack,
+        runtimeVariables: activeRuntimeVars,
+      };
     }
     if (cursor.type === "branch") {
       const ctx = buildBranchEvaluationContext(graph, {
         acceptanceDecision: branchDecision,
         lastOutput,
+        taskContent,
         loopStack: activeLoopStack,
+        runtimeVariables: activeRuntimeVars,
       });
       const out = outgoingEdges(graph, cursor.id);
       const selected = selectBranchEdge(out, cursor, ctx);
@@ -534,8 +615,14 @@ function resolveDispatchTarget(params: {
       branchDecision = undefined;
       continue;
     }
-    if (cursor.type === "task" || cursor.type === "approval") {
-      return { dispatchNode: cursor, prefixBlocks, traceNodeIds, loopStack: activeLoopStack };
+    if (cursor.type === "task" || cursor.type === "approval" || cursor.type === "human") {
+      return {
+        dispatchNode: cursor,
+        prefixBlocks,
+        traceNodeIds,
+        loopStack: activeLoopStack,
+        runtimeVariables: activeRuntimeVars,
+      };
     }
     throw new Error(`WF_UNSUPPORTED_NODE:${cursor.id}`);
   }
@@ -552,12 +639,25 @@ export function advanceWorkflowGraph(params: {
   const currentNode = nodeById(graph, state.currentNodeId);
 
   if (currentNode.type === "end") {
-    return { state, completed: true };
+    const endCtx = buildBranchEvaluationContext(graph, {
+      lastOutput: lastOutput ?? state.lastOutput,
+      taskContent: applyGraphVariables(startContent.trim(), graph, state.loopStack, state.runtimeVariables),
+      loopStack: state.loopStack,
+      runtimeVariables: state.runtimeVariables,
+    });
+    return { state, completed: true, endOutput: renderEndNodeOutput(currentNode, endCtx) };
   }
 
   let effectiveDecision = acceptanceDecision;
-  const baseInput = applyGraphVariables(startContent.trim(), graph, state.loopStack);
-  const selectedEdge = selectOutgoingEdge(graph, currentNode, effectiveDecision, lastOutput, state.loopStack);
+  const baseInput = applyGraphVariables(startContent.trim(), graph, state.loopStack, state.runtimeVariables);
+  const selectedEdge = selectOutgoingEdge(
+    graph,
+    currentNode,
+    effectiveDecision,
+    lastOutput,
+    state.loopStack,
+    state.runtimeVariables,
+  );
   const loopTransition = resolveLoopTransition({
     graph,
     state,
@@ -584,9 +684,11 @@ export function advanceWorkflowGraph(params: {
     lastOutput,
     taskContent: baseInput,
     loopStack: activeLoopStack,
+    runtimeVariables: state.runtimeVariables,
   });
   const dispatchNode = resolved.dispatchNode;
   const mergedLoopStack = resolved.loopStack;
+  const mergedRuntimeVars = resolved.runtimeVariables;
   const uniqueTrace = [...state.trace];
   for (const id of resolved.traceNodeIds) {
     if (!uniqueTrace.includes(id)) {
@@ -604,10 +706,21 @@ export function advanceWorkflowGraph(params: {
     lastOutput: lastOutput ?? state.lastOutput,
     trace: uniqueTrace,
     loopStack: mergedLoopStack.length > 0 ? mergedLoopStack : undefined,
+    ...(Object.keys(mergedRuntimeVars).length > 0 ? { runtimeVariables: mergedRuntimeVars } : {}),
   };
 
   if (dispatchNode.type === "end") {
-    return { state: nextState, completed: true };
+    const endCtx = buildBranchEvaluationContext(graph, {
+      lastOutput: nextState.lastOutput,
+      taskContent: baseInput,
+      loopStack: mergedLoopStack,
+      runtimeVariables: mergedRuntimeVars,
+    });
+    return {
+      state: nextState,
+      completed: true,
+      endOutput: renderEndNodeOutput(dispatchNode, endCtx),
+    };
   }
 
   assertDispatchableNode(dispatchNode);
@@ -619,12 +732,23 @@ export function advanceWorkflowGraph(params: {
       lastOutput: lastOutput ?? state.lastOutput,
       taskContent: baseInput,
       loopStack: mergedLoopStack,
+      runtimeVariables: mergedRuntimeVars,
     });
     const source = substituteCodeSource(config.source, config, ctx).trim();
     // Shell 执行只用替换后的命令/脚本；passthrough 前缀保留在快照侧由调用方展示。
     mergedInput = source;
+  } else if (dispatchNode.type === "human") {
+    const ctx = buildBranchEvaluationContext(graph, {
+      lastOutput: lastOutput ?? state.lastOutput,
+      taskContent: baseInput,
+      loopStack: mergedLoopStack,
+      runtimeVariables: mergedRuntimeVars,
+    });
+    const prompt = renderHumanApprovalPrompt(dispatchNode, ctx);
+    mergedInput =
+      resolved.prefixBlocks.length > 0 ? `${resolved.prefixBlocks.join("\n\n")}\n\n${prompt}` : prompt;
   } else {
-    const composed = composeDispatchInput(dispatchNode, baseInput, graph, mergedLoopStack);
+    const composed = composeDispatchInput(dispatchNode, baseInput, graph, mergedLoopStack, mergedRuntimeVars);
     mergedInput =
       resolved.prefixBlocks.length > 0 ? `${resolved.prefixBlocks.join("\n\n")}\n\n${composed}` : composed;
   }

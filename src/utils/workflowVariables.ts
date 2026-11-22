@@ -1,10 +1,17 @@
+import type { WorkflowVariableValueType } from "../types/workflowNodes";
+
 export interface WorkflowVariableDefinition {
   name: string;
   label: string;
   defaultValue?: string;
+  type?: WorkflowVariableValueType;
+  required?: boolean;
+  options?: string[];
+  description?: string;
 }
 
 const WORKFLOW_VARIABLE_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+const VALID_VAR_TYPES = new Set<WorkflowVariableValueType>(["string", "number", "boolean", "select"]);
 
 export function normalizeWorkflowVariables(raw: unknown): WorkflowVariableDefinition[] {
   if (!Array.isArray(raw)) return [];
@@ -18,7 +25,25 @@ export function normalizeWorkflowVariables(raw: unknown): WorkflowVariableDefini
     seen.add(name);
     const label = typeof record.label === "string" && record.label.trim() ? record.label.trim() : name;
     const defaultValue = typeof record.defaultValue === "string" ? record.defaultValue : "";
-    out.push({ name, label, defaultValue });
+    const type =
+      typeof record.type === "string" && VALID_VAR_TYPES.has(record.type as WorkflowVariableValueType)
+        ? (record.type as WorkflowVariableValueType)
+        : undefined;
+    const required = typeof record.required === "boolean" ? record.required : undefined;
+    const options = Array.isArray(record.options)
+      ? record.options.map((opt) => String(opt ?? "").trim()).filter(Boolean)
+      : undefined;
+    const description =
+      typeof record.description === "string" && record.description.trim() ? record.description.trim() : undefined;
+    out.push({
+      name,
+      label,
+      defaultValue,
+      ...(type ? { type } : {}),
+      ...(required ? { required } : {}),
+      ...(options && options.length > 0 ? { options } : {}),
+      ...(description ? { description } : {}),
+    });
   }
   return out;
 }

@@ -14,8 +14,22 @@ import { promptConfigFromNodeData, summarizePromptConfig } from "../../services/
 import { normalizeWorkflowStageOutcomeCriteria } from "../../utils/workflowStageOutcomeCriteria";
 import { normalizeLoopExitConditions, normalizeLoopMaxIterations, summarizeLoopConfig } from "../../services/workflowLoop";
 import { normalizeStageTaskBasisRefsFromNodeData } from "../../services/workflowGraphRuntime";
+import { normalizeVariableAssignments, summarizeVariableAssignments } from "../../services/workflowVariableAssign";
+import { httpConfigFromNodeData, summarizeHttpConfig } from "../../services/workflowHttpRequest";
+import { humanConfigFromNodeData, summarizeHumanConfig } from "../../services/workflowHumanApproval";
+import { endOutputConfigFromNodeData } from "../../services/workflowEndOutput";
+import {
+  DEFAULT_WORKFLOW_HTTP_CONFIG,
+  DEFAULT_WORKFLOW_HUMAN_CONFIG,
+  type WorkflowEndOutputVariable,
+  type WorkflowHttpHeader,
+  type WorkflowHttpMethod,
+  type WorkflowHumanApprovalMode,
+  type WorkflowNoteColor,
+  type WorkflowVariableAssignment,
+} from "../../types/workflowNodes";
 
-export type MaterialTheme = "blue" | "green" | "orange" | "purple" | "cyan" | "magenta";
+export type MaterialTheme = "blue" | "green" | "orange" | "purple" | "cyan" | "magenta" | "amber" | "slate";
 
 export interface MaterialItem {
   key: string;
@@ -71,6 +85,22 @@ export interface CanvasNodeItem {
   loopVariables?: WorkflowVariableDefinition[];
   loopExitConditions?: WorkflowBranchCondition[];
   loopMaxIterations?: number;
+  variableAssignments?: WorkflowVariableAssignment[];
+  httpMethod?: WorkflowHttpMethod;
+  httpUrl?: string;
+  httpHeaders?: WorkflowHttpHeader[];
+  httpBody?: string;
+  httpTimeoutSeconds?: number;
+  httpResponseVariable?: string;
+  httpContinueOnError?: boolean;
+  humanPrompt?: string;
+  humanApprovalMode?: WorkflowHumanApprovalMode;
+  humanAssigneeHint?: string;
+  humanTimeoutMinutes?: number;
+  endOutputTemplate?: string;
+  endOutputVariables?: WorkflowEndOutputVariable[];
+  noteText?: string;
+  noteColor?: WorkflowNoteColor;
   passthroughData?: Record<string, unknown>;
 }
 
@@ -212,6 +242,38 @@ export const MATERIALS: Record<string, MaterialItem> = {
     inputPlaceholder: "输入脚本或命令说明",
     theme: "magenta",
   },
+  human: {
+    key: "human",
+    iconText: "HITL",
+    title: "人工审批",
+    desc: "暂停等待人工确认或审批，支持通过/驳回双出口。",
+    inputPlaceholder: "输入审批说明",
+    theme: "amber",
+  },
+  variable: {
+    key: "variable",
+    iconText: "SET",
+    title: "变量赋值",
+    desc: "在运行时设置、追加或清空工作流变量，驱动分支与循环。",
+    inputPlaceholder: "",
+    theme: "cyan",
+  },
+  http: {
+    key: "http",
+    iconText: "API",
+    title: "HTTP 请求",
+    desc: "调用外部 Webhook 或 REST API，支持变量替换与响应绑定。",
+    inputPlaceholder: "https://api.example.com/webhook",
+    theme: "blue",
+  },
+  note: {
+    key: "note",
+    iconText: "NOTE",
+    title: "画布便签",
+    desc: "添加流程注释与分区说明，不影响运行时执行。",
+    inputPlaceholder: "输入备注说明",
+    theme: "slate",
+  },
 };
 
 export const MATERIAL_KEYS = Object.keys(MATERIALS);
@@ -221,7 +283,16 @@ export function isAgentMaterialKey(materialKey: string | undefined): boolean {
 }
 
 export function isTransformGraphMaterialKey(materialKey: string | undefined): boolean {
-  return materialKey === "prompt" || materialKey === "knowledge" || materialKey === "code" || materialKey === "branch";
+  return (
+    materialKey === "prompt" ||
+    materialKey === "knowledge" ||
+    materialKey === "code" ||
+    materialKey === "branch" ||
+    materialKey === "variable" ||
+    materialKey === "http" ||
+    materialKey === "human" ||
+    materialKey === "note"
+  );
 }
 
 export function defaultTitleForMaterialKey(materialKey: string): string {
@@ -249,6 +320,36 @@ export function defaultNodeFieldsForMaterial(materialKey: string): Partial<Canva
       loopExitConditions: [],
     };
   }
+  if (materialKey === "variable") {
+    return {
+      variableAssignments: [{ id: `va-${Date.now()}`, variable: "status", operation: "set", value: "ready" }],
+    };
+  }
+  if (materialKey === "http") {
+    return {
+      httpMethod: DEFAULT_WORKFLOW_HTTP_CONFIG.method,
+      httpUrl: "",
+      httpHeaders: DEFAULT_WORKFLOW_HTTP_CONFIG.headers.map((h) => ({ ...h })),
+      httpBody: '{\n  "content": "{{last_output}}"\n}',
+      httpTimeoutSeconds: DEFAULT_WORKFLOW_HTTP_CONFIG.timeoutSeconds,
+      httpResponseVariable: DEFAULT_WORKFLOW_HTTP_CONFIG.responseVariable,
+      httpContinueOnError: false,
+    };
+  }
+  if (materialKey === "human") {
+    return {
+      humanPrompt: DEFAULT_WORKFLOW_HUMAN_CONFIG.prompt,
+      humanApprovalMode: DEFAULT_WORKFLOW_HUMAN_CONFIG.approvalMode,
+      humanAssigneeHint: "",
+      humanTimeoutMinutes: DEFAULT_WORKFLOW_HUMAN_CONFIG.timeoutMinutes,
+    };
+  }
+  if (materialKey === "note") {
+    return {
+      noteText: "在此记录该流程区域的设计说明或注意事项。",
+      noteColor: "yellow",
+    };
+  }
   return {};
 }
 
@@ -256,6 +357,62 @@ export function createDefaultCanvasSnapshot(): CanvasSnapshot {
   return {
     nodes: [],
     edges: [],
+  };
+}
+
+/** 新建工作流时的默认起步骨架：开始 → 智能体阶段 → 结束 */
+export function createStarterCanvasSnapshot(fallbackEmployeeId?: string): CanvasSnapshot {
+  const startId = `start-${crypto.randomUUID().slice(0, 8)}`;
+  const agentId = `node-employee-${crypto.randomUUID().slice(0, 8)}`;
+  const endId = `end-${crypto.randomUUID().slice(0, 8)}`;
+  return {
+    nodes: [
+      {
+        id: startId,
+        kind: "start",
+        title: "开始",
+        x: 80,
+        y: 180,
+        workflowVariables: [],
+      },
+      {
+        id: agentId,
+        kind: "material",
+        materialKey: "employee",
+        theme: "green",
+        title: "执行阶段",
+        stageTask: "根据输入的任务要求完成分析与交付。",
+        employeeId: fallbackEmployeeId,
+        acceptanceEnabled: false,
+        x: 310,
+        y: 144,
+      },
+      {
+        id: endId,
+        kind: "end",
+        title: "结束",
+        x: 610,
+        y: 180,
+        endOutputTemplate: "{{last_output}}",
+        endOutputVariables: [],
+      },
+    ],
+    edges: [
+      {
+        id: `edge-${crypto.randomUUID().slice(0, 8)}`,
+        source: startId,
+        target: agentId,
+        sourcePort: "right",
+        targetPort: "left",
+      },
+      {
+        id: `edge-${crypto.randomUUID().slice(0, 8)}`,
+        source: agentId,
+        target: endId,
+        sourcePort: "right",
+        targetPort: "left",
+      },
+    ],
   };
 }
 
@@ -273,6 +430,14 @@ function graphNodeTypeToMaterialKey(node: { type: string; data: WorkflowGraphNod
       return "branch";
     case "loop":
       return "loop";
+    case "variable":
+      return "variable";
+    case "http":
+      return "http";
+    case "human":
+      return "human";
+    case "note":
+      return "note";
     default:
       return "employee";
   }
@@ -293,12 +458,15 @@ export function workflowGraphToCanvasSnapshot(graph: WorkflowGraph | null | unde
       };
     }
     if (node.type === "end") {
+      const endConfig = endOutputConfigFromNodeData(node.data);
       return {
         id: node.id,
         kind: "end",
         title: node.data.label || "结束",
         x: node.position.x,
         y: node.position.y,
+        endOutputTemplate: endConfig.outputTemplate,
+        endOutputVariables: endConfig.outputVariables,
         passthroughData: omitGraphNodeMappedData(node.data, "end"),
       };
     }
@@ -319,6 +487,8 @@ export function workflowGraphToCanvasSnapshot(graph: WorkflowGraph | null | unde
     const promptConfig = key === "prompt" ? promptConfigFromNodeData(node.data) : null;
     const codeConfig = key === "code" ? codeConfigFromNodeData(node.data) : null;
     const knowledgeConfig = key === "knowledge" ? knowledgeConfigFromNodeData(node.data) : null;
+    const httpConfig = key === "http" ? httpConfigFromNodeData(node.data) : null;
+    const humanConfig = key === "human" ? humanConfigFromNodeData(node.data) : null;
     return {
       id: node.id,
       kind: "material",
@@ -369,6 +539,34 @@ export function workflowGraphToCanvasSnapshot(graph: WorkflowGraph | null | unde
         : {}),
       branchCriteria: typeof node.data.branchCriteria === "string" ? node.data.branchCriteria : "",
       branchConditions: normalizeBranchConditions(node.data.branchConditions),
+      ...(key === "variable"
+        ? { variableAssignments: normalizeVariableAssignments(node.data.variableAssignments) }
+        : {}),
+      ...(httpConfig
+        ? {
+            httpMethod: httpConfig.method,
+            httpUrl: httpConfig.url,
+            httpHeaders: httpConfig.headers,
+            httpBody: httpConfig.body,
+            httpTimeoutSeconds: httpConfig.timeoutSeconds,
+            httpResponseVariable: httpConfig.responseVariable,
+            httpContinueOnError: httpConfig.continueOnError,
+          }
+        : {}),
+      ...(humanConfig
+        ? {
+            humanPrompt: humanConfig.prompt,
+            humanApprovalMode: humanConfig.approvalMode,
+            humanAssigneeHint: humanConfig.assigneeHint,
+            humanTimeoutMinutes: humanConfig.timeoutMinutes,
+          }
+        : {}),
+      ...(key === "note"
+        ? {
+            noteText: typeof node.data.noteText === "string" ? node.data.noteText : "",
+            noteColor: (node.data.noteColor as WorkflowNoteColor | undefined) ?? "yellow",
+          }
+        : {}),
       passthroughData: omitGraphNodeMappedData(node.data, "material"),
       x: node.position.x,
       y: node.position.y,
@@ -420,6 +618,10 @@ function omitGraphNodeMappedData(
   if (kind === "start") {
     delete out.workflowVariables;
   }
+  if (kind === "end") {
+    delete out.endOutputTemplate;
+    delete out.endOutputVariables;
+  }
   if (kind === "loop") {
     delete out.loopVariables;
     delete out.loopExitConditions;
@@ -461,6 +663,20 @@ function omitGraphNodeMappedData(
     delete out.codeTimeoutSeconds;
     delete out.branchCriteria;
     delete out.branchConditions;
+    delete out.variableAssignments;
+    delete out.httpMethod;
+    delete out.httpUrl;
+    delete out.httpHeaders;
+    delete out.httpBody;
+    delete out.httpTimeoutSeconds;
+    delete out.httpResponseVariable;
+    delete out.httpContinueOnError;
+    delete out.humanPrompt;
+    delete out.humanApprovalMode;
+    delete out.humanAssigneeHint;
+    delete out.humanTimeoutMinutes;
+    delete out.noteText;
+    delete out.noteColor;
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -471,10 +687,22 @@ export function getMaterialNodeStyle(theme: MaterialTheme) {
   if (theme === "purple") return { body: "#F9F0FF", border: "#9254DE", text: "#531DAB" };
   if (theme === "cyan") return { body: "#E6FFFB", border: "#36CFC9", text: "#08979C" };
   if (theme === "magenta") return { body: "#FFF0F6", border: "#EB2F96", text: "#9E1068" };
+  if (theme === "amber") return { body: "#FFFBE6", border: "#FAAD14", text: "#AD6800" };
+  if (theme === "slate") return { body: "#F5F7FA", border: "#8C9BAB", text: "#434E5E" };
   return { body: "#F0F5FF", border: "#5F95FF", text: "#1D39C4" };
 }
 
-function summarizePassthroughNode(node: Partial<CanvasNodeItem>): string {
+export function getNoteNodeStyle(color: WorkflowNoteColor = "yellow") {
+  if (color === "blue") return { fill: "#F0F7FF", stroke: "#91CAFF", title: "#0958D9", body: "#1D39C4" };
+  if (color === "green") return { fill: "#F6FFED", stroke: "#B7EB8F", title: "#389E0D", body: "#237804" };
+  if (color === "pink") return { fill: "#FFF0F6", stroke: "#FFADD2", title: "#C41D7F", body: "#9E1068" };
+  return { fill: "#FFFBE6", stroke: "#FFE58F", title: "#AD6800", body: "#614700" };
+}
+
+export const NOTE_NODE_WIDTH = 220;
+export const NOTE_NODE_HEIGHT = 112;
+
+export function summarizePassthroughNode(node: Partial<CanvasNodeItem>): string {
   const materialKey = node.materialKey;
   if (materialKey === "prompt") {
     const config = promptConfigFromNodeData({
@@ -526,6 +754,35 @@ function summarizePassthroughNode(node: Partial<CanvasNodeItem>): string {
       .map((item) => `${item.label}：${summarizeBranchCondition(item)}`);
     const more = conditions.length > 3 ? `…共 ${conditions.length} 条` : "";
     return labels.length > 0 ? labels.join(" · ") + more : "按条件路由";
+  }
+  if (materialKey === "variable") {
+    return summarizeVariableAssignments(node.variableAssignments ?? []);
+  }
+  if (materialKey === "http") {
+    const config = httpConfigFromNodeData({
+      label: node.title || "",
+      httpMethod: node.httpMethod,
+      httpUrl: node.httpUrl,
+      httpHeaders: node.httpHeaders,
+      httpBody: node.httpBody,
+      httpTimeoutSeconds: node.httpTimeoutSeconds,
+      httpResponseVariable: node.httpResponseVariable,
+      httpContinueOnError: node.httpContinueOnError,
+    });
+    return summarizeHttpConfig(config);
+  }
+  if (materialKey === "human") {
+    const config = humanConfigFromNodeData({
+      label: node.title || "",
+      humanPrompt: node.humanPrompt,
+      humanApprovalMode: node.humanApprovalMode,
+      humanAssigneeHint: node.humanAssigneeHint,
+      humanTimeoutMinutes: node.humanTimeoutMinutes,
+    });
+    return summarizeHumanConfig(config);
+  }
+  if (materialKey === "note") {
+    return (node.noteText || "").trim() || "空白便签";
   }
   return "";
 }
@@ -642,12 +899,19 @@ export function isPortConnected(graph: Graph, node: X6Node, portId: string) {
   );
 }
 
+const SEMANTIC_OUTPUT_PORT_IDS = new Set(["if", "else", "loop-body", "loop-next", "loop-back-in"]);
+
 export function refreshNodePorts(graph: Graph, node: X6Node, showAll: boolean) {
   node.getPorts().forEach((port) => {
     const portId = String(port.id);
     const connected = isPortConnected(graph, node, portId);
-    setPortColor(node, portId, connected);
-    setPortVisible(node, portId, showAll || connected);
+    const isSemanticPort = SEMANTIC_OUTPUT_PORT_IDS.has(portId) || portId.startsWith("branch-");
+    if (!isSemanticPort) {
+      setPortColor(node, portId, connected);
+    } else {
+      node.setPortProp(portId, "attrs/circle/fill", connected ? (port.attrs?.circle?.stroke ?? "#5F95FF") : "#fff");
+    }
+    setPortVisible(node, portId, showAll || connected || isSemanticPort);
   });
 }
 
@@ -707,18 +971,81 @@ export function createGraphNodeFromSnapshotNode(node: CanvasNodeItem, employeeNa
       width: FLOW_NODE_WIDTH,
       height: FLOW_NODE_HEIGHT,
       shape: "rect",
-      data: { kind: node.kind, title: node.title, passthroughData: node.passthroughData, workflowVariables: node.workflowVariables },
+      data: {
+        kind: node.kind,
+        title: node.title,
+        passthroughData: node.passthroughData,
+        workflowVariables: node.workflowVariables,
+        endOutputTemplate: node.endOutputTemplate,
+        endOutputVariables: node.endOutputVariables,
+      },
       attrs: {
         body: {
           fill: node.kind === "start" ? "#E6F4FF" : "#FFF1F0",
           stroke: node.kind === "start" ? "#1677FF" : "#FF4D4F",
-          strokeWidth: 1,
-          rx: 10,
-          ry: 10,
+          strokeWidth: 1.5,
+          rx: 12,
+          ry: 12,
         },
         label: { text: node.title, fill: "#1F1F1F", fontSize: 14, fontWeight: 600 },
       },
       ports: createPorts(),
+    };
+  }
+  if (node.kind === "material" && node.materialKey === "note") {
+    const noteColor: WorkflowNoteColor = node.noteColor ?? "yellow";
+    const noteStyle = getNoteNodeStyle(noteColor);
+    return {
+      id: node.id,
+      x: node.x,
+      y: node.y,
+      width: NOTE_NODE_WIDTH,
+      height: NOTE_NODE_HEIGHT,
+      shape: "rect",
+      data: {
+        kind: "material",
+        materialKey: "note",
+        theme: "slate",
+        title: node.title || "画布便签",
+        noteText: node.noteText ?? "",
+        noteColor,
+        passthroughData: node.passthroughData,
+      },
+      markup: [
+        { tagName: "rect", selector: "body" },
+        { tagName: "text", selector: "label" },
+        { tagName: "text", selector: "desc" },
+      ],
+      attrs: {
+        body: {
+          fill: noteStyle.fill,
+          stroke: noteStyle.stroke,
+          strokeWidth: 1.2,
+          strokeDasharray: "4 3",
+          rx: 10,
+          ry: 10,
+        },
+        label: {
+          text: `📝 ${node.title || "画布便签"}`,
+          refX: 12,
+          refY: 20,
+          textAnchor: "start",
+          textVerticalAnchor: "middle",
+          fill: noteStyle.title,
+          fontSize: 12,
+          fontWeight: 600,
+        },
+        desc: {
+          text: (node.noteText || "").trim() || "点击编辑便签说明…",
+          refX: 12,
+          refY: 36,
+          textAnchor: "start",
+          textVerticalAnchor: "top",
+          fill: noteStyle.body,
+          fontSize: 11,
+          textWrap: { width: NOTE_NODE_WIDTH - 24, height: NOTE_NODE_HEIGHT - 46, ellipsis: "..." },
+        },
+      },
     };
   }
   if (node.kind === "loop") {
@@ -824,9 +1151,23 @@ export function createGraphNodeFromSnapshotNode(node: CanvasNodeItem, employeeNa
       })(),
       acceptanceEnabled: node.acceptanceEnabled ?? false,
       acceptanceCriteria: node.acceptanceCriteria || "",
+      variableAssignments: normalizeVariableAssignments(node.variableAssignments),
+      httpMethod: node.httpMethod,
+      httpUrl: node.httpUrl,
+      httpHeaders: node.httpHeaders,
+      httpBody: node.httpBody,
+      httpTimeoutSeconds: node.httpTimeoutSeconds,
+      httpResponseVariable: node.httpResponseVariable,
+      httpContinueOnError: node.httpContinueOnError,
+      humanPrompt: node.humanPrompt,
+      humanApprovalMode: node.humanApprovalMode,
+      humanAssigneeHint: node.humanAssigneeHint,
+      humanTimeoutMinutes: node.humanTimeoutMinutes,
+      noteText: node.noteText,
+      noteColor: node.noteColor,
     },
     attrs: {
-      body: { fill: "#fff", stroke: style.border },
+      body: { fill: "#fff", stroke: style.border, strokeWidth: 1.2 },
       iconBg: { fill: style.body },
       iconText: { text: material.iconText, fill: style.text },
       title: { text: title, fill: "#141414" },
@@ -835,7 +1176,10 @@ export function createGraphNodeFromSnapshotNode(node: CanvasNodeItem, employeeNa
       desc3: { text: isEmployeeNode ? employeeSummary?.acceptance ?? "" : "", fill: "rgba(0,0,0,0.65)" },
       desc4: { text: isEmployeeNode ? employeeSummary?.stageSuccess ?? "" : "", fill: "rgba(0,0,0,0.65)" },
     },
-    ports: createBranchPorts(node.materialKey, node.branchConditions),
+    ports: createBranchPorts(node.materialKey, node.branchConditions, {
+      acceptanceEnabled: node.acceptanceEnabled || node.materialKey === "gateway",
+      humanApprovalMode: node.humanApprovalMode,
+    }),
   };
 }
 
@@ -845,41 +1189,96 @@ export function createLoopPorts() {
       circle: {
         r: 6,
         magnet: true,
-        strokeWidth: 1,
+        strokeWidth: 1.5,
         fill: "#fff",
-        style: { visibility: "hidden", cursor: "crosshair" },
+        style: { visibility: "visible", cursor: "crosshair" },
+      },
+      text: {
+        fontSize: 10,
+        fill: "#595959",
       },
     },
   };
   return {
     groups: {
       left: { ...base, position: "left" },
-      right: { ...base, position: "right" },
-      bottom: { ...base, position: "bottom" },
-      top: { ...base, position: "top" },
+      right: { ...base, position: "right", label: { position: { name: "right", args: { x: 8, y: -10 } } } },
+      bottom: { ...base, position: "bottom", label: { position: { name: "bottom", args: { y: 12 } } } },
+      top: { ...base, position: "top", label: { position: { name: "top", args: { y: -10 } } } },
     },
     items: [
-      { id: "left", group: "left" },
+      { id: "left", group: "left", attrs: { circle: { stroke: "#5F95FF" } } },
       {
         id: "loop-next",
         group: "right",
-        attrs: { circle: { stroke: "#52C41A" } },
+        attrs: { circle: { stroke: "#52C41A" }, text: { text: "下一步", fill: "#389E0D" } },
       },
       {
         id: "loop-body",
         group: "bottom",
-        attrs: { circle: { stroke: "#9254DE" } },
+        attrs: { circle: { stroke: "#9254DE" }, text: { text: "循环体", fill: "#531DAB" } },
       },
       {
         id: "loop-back-in",
         group: "top",
-        attrs: { circle: { stroke: "#FA8C16" } },
+        attrs: { circle: { stroke: "#FA8C16" }, text: { text: "返回循环", fill: "#D46B08" } },
       },
     ],
   };
 }
 
-export function createBranchPorts(materialKey?: string, branchConditions?: WorkflowBranchCondition[]) {
+export function createBranchPorts(
+  materialKey?: string,
+  branchConditions?: WorkflowBranchCondition[],
+  opts?: { acceptanceEnabled?: boolean; humanApprovalMode?: WorkflowHumanApprovalMode },
+) {
+  if (materialKey === "note") {
+    return { groups: {}, items: [] };
+  }
+  const hasPassRejectPorts =
+    materialKey === "gateway" ||
+    (materialKey === "employee" && Boolean(opts?.acceptanceEnabled)) ||
+    (materialKey === "human" && opts?.humanApprovalMode !== "confirm_only");
+
+  if (hasPassRejectPorts) {
+    const base = {
+      attrs: {
+        circle: {
+          r: 6,
+          magnet: true,
+          strokeWidth: 1.5,
+          fill: "#fff",
+          style: { visibility: "visible", cursor: "crosshair" },
+        },
+        text: {
+          fontSize: 10,
+          fontWeight: 600,
+        },
+      },
+    };
+    return {
+      groups: {
+        top: { ...base, position: "top" },
+        left: { ...base, position: "left" },
+        "out-pass": {
+          ...base,
+          position: { name: "absolute", args: { x: "100%", y: "34%" } },
+          label: { position: { name: "right", args: { x: 8, y: 0 } } },
+        },
+        "out-reject": {
+          ...base,
+          position: { name: "absolute", args: { x: "100%", y: "72%" } },
+          label: { position: { name: "right", args: { x: 8, y: 0 } } },
+        },
+      },
+      items: [
+        { id: "top", group: "top", attrs: { circle: { stroke: "#5F95FF" } } },
+        { id: "left", group: "left", attrs: { circle: { stroke: "#5F95FF" } } },
+        { id: "if", group: "out-pass", attrs: { circle: { stroke: "#52C41A" }, text: { text: "通过", fill: "#389E0D" } } },
+        { id: "else", group: "out-reject", attrs: { circle: { stroke: "#FF4D4F" }, text: { text: "驳回", fill: "#CF1322" } } },
+      ],
+    };
+  }
   if (materialKey === "branch") {
     const conditions = normalizeBranchConditions(branchConditions);
     const base = {
@@ -887,9 +1286,13 @@ export function createBranchPorts(materialKey?: string, branchConditions?: Workf
         circle: {
           r: 6,
           magnet: true,
-          strokeWidth: 1,
+          strokeWidth: 1.5,
           fill: "#fff",
-          style: { visibility: "hidden", cursor: "crosshair" },
+          style: { visibility: "visible", cursor: "crosshair" },
+        },
+        text: {
+          fontSize: 10,
+          fontWeight: 500,
         },
       },
     };
@@ -898,8 +1301,8 @@ export function createBranchPorts(materialKey?: string, branchConditions?: Workf
       left: { ...base, position: "left" },
     };
     const items: Array<{ id: string; group: string; attrs?: Record<string, unknown> }> = [
-      { id: "top", group: "top" },
-      { id: "left", group: "left" },
+      { id: "top", group: "top", attrs: { circle: { stroke: "#5F95FF" } } },
+      { id: "left", group: "left", attrs: { circle: { stroke: "#5F95FF" } } },
     ];
     const count = Math.max(conditions.length, 2);
     conditions.forEach((condition, index) => {
@@ -908,12 +1311,19 @@ export function createBranchPorts(materialKey?: string, branchConditions?: Workf
       groups[groupId] = {
         ...base,
         position: { name: "absolute", args: { x: "100%", y: `${Math.round(ratio * 100)}%` } },
+        label: { position: { name: "right", args: { x: 8, y: 0 } } },
       };
-      const stroke = condition.kind === "acceptance_reject" || condition.portId === "else" ? "#FF4D4F" : condition.kind === "acceptance_pass" || condition.portId === "if" ? "#52C41A" : "#9254DE";
+      const stroke =
+        condition.kind === "acceptance_reject" || condition.portId === "else"
+          ? "#FF4D4F"
+          : condition.kind === "acceptance_pass" || condition.portId === "if"
+            ? "#52C41A"
+            : "#9254DE";
+      const shortLabel = condition.label.length > 6 ? `${condition.label.slice(0, 6)}…` : condition.label;
       items.push({
         id: condition.portId || `branch-${index}`,
         group: groupId,
-        attrs: { circle: { stroke } },
+        attrs: { circle: { stroke }, text: { text: shortLabel, fill: stroke } },
       });
     });
     return { groups, items };

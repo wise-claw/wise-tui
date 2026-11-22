@@ -16,8 +16,13 @@ import {
 } from "../../constants/sessionExecutionEngine";
 import { buildConnectionKindMenuItems } from "./ClaudeConnectionKindChip";
 import { ExecutionEnvironmentDropdownHeader } from "./ExecutionEnvironmentDropdownHeader";
+import { ExecutionEnvironmentVisibilityEditor } from "./ExecutionEnvironmentVisibilityEditor";
 import { RuntimeEnvironmentVersion } from "./RuntimeEnvironmentVersion";
-import { buildSessionExecutionEngineMenuItems } from "./SessionExecutionEngineChip";
+import {
+  buildSessionExecutionEngineMenuItems,
+  listInstalledExecutionEngines,
+} from "./SessionExecutionEngineChip";
+import { useExecutionEngineVisibility } from "../../hooks/useExecutionEngineVisibility";
 import {
   applyPaneRuntimePreset,
   buildPaneRuntimePresetMenuItems,
@@ -123,6 +128,8 @@ function ComposerRuntimeSettingsTriggerImpl({
   iconOnly = false,
 }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [editingVisibility, setEditingVisibility] = useState(false);
+  const { hiddenEngines, setEngineVisible, showAllEngines } = useExecutionEngineVisibility();
   /**
    * 乐观引擎：单屏路径靠 live-store structureKey 才能把 session.executionEngine 灌回 Composer；
    * 结构指纹漏字段或 rAF 延迟时，按钮文案会短暂（或一直）停在旧值。本地先切，prop 追上后清掉。
@@ -253,6 +260,30 @@ function ComposerRuntimeSettingsTriggerImpl({
     showPaneRuntimePresets,
   ]);
 
+  const installedEngines = useMemo(
+    () =>
+      listInstalledExecutionEngines({
+        codexAvailable,
+        cursorAvailable,
+        geminiAvailable,
+        opencodeAvailable,
+        qoderAvailable,
+        antigravityAvailable,
+        deepseekAvailable,
+        engines: showPaneRuntimePresets ? PANE_EXTRA_EXECUTION_ENGINES : undefined,
+      }),
+    [
+      codexAvailable,
+      cursorAvailable,
+      geminiAvailable,
+      opencodeAvailable,
+      qoderAvailable,
+      antigravityAvailable,
+      deepseekAvailable,
+      showPaneRuntimePresets,
+    ],
+  );
+
   const menuItems = useMemo((): MenuProps["items"] => {
     const items: MenuProps["items"] = [];
 
@@ -276,6 +307,7 @@ function ComposerRuntimeSettingsTriggerImpl({
           antigravityAvailable,
           deepseekAvailable,
           engines: PANE_EXTRA_EXECUTION_ENGINES,
+          hiddenEngines,
         });
         if (extraEngineItems?.length) {
           if (items.length > 0) {
@@ -294,6 +326,7 @@ function ComposerRuntimeSettingsTriggerImpl({
         qoderAvailable,
         antigravityAvailable,
         deepseekAvailable,
+        hiddenEngines,
       });
       if (engineItems?.length) {
         items.push(...engineItems);
@@ -328,6 +361,7 @@ function ComposerRuntimeSettingsTriggerImpl({
     deepseekAvailable,
     defaultConnectionKind,
     engine,
+    hiddenEngines,
     paneMenuSelection.highlightExtraEngine,
     paneMenuSelection.highlightPreset,
     onOpenExecutionEnvironment,
@@ -360,7 +394,7 @@ function ComposerRuntimeSettingsTriggerImpl({
     return null;
   }
 
-  if (!menuItems?.length) {
+  if (!menuItems?.length && installedEngines.length === 0) {
     return null;
   }
 
@@ -425,29 +459,51 @@ function ComposerRuntimeSettingsTriggerImpl({
       placement="top"
       disabled={disabled}
       open={menuOpen}
-      onOpenChange={setMenuOpen}
+      onOpenChange={(open) => {
+        setMenuOpen(open);
+        if (!open) setEditingVisibility(false);
+      }}
       popupRender={(menu) => (
         <div className="app-claude-connection-kind-dropdown-container app-composer-runtime-settings-popover">
           {showEngine || showPaneRuntimePresets ? (
             <ExecutionEnvironmentDropdownHeader
               showSubtitle={false}
+              editingVisibility={editingVisibility}
+              onToggleEditingVisibility={
+                installedEngines.length > (showPaneRuntimePresets ? 0 : 1)
+                  ? () => setEditingVisibility((prev) => !prev)
+                  : undefined
+              }
               onOpenConfig={
                 onOpenExecutionEnvironment
                   ? () => {
                       setMenuOpen(false);
+                      setEditingVisibility(false);
                       onOpenExecutionEnvironment();
                     }
                   : undefined
               }
             />
           ) : null}
-          <RuntimeEnvironmentVersion engine={effectiveEngine} active={menuOpen} />
-          {menu ?? null}
-          {(effectiveEngine === "codex" || effectiveEngine === "codex-rpc") && codexPersistentControl ? (
-            <div style={{ padding: "8px 12px", borderTop: "1px solid var(--ant-color-border-secondary)" }}>
-              {codexPersistentControl}
-            </div>
-          ) : null}
+          {editingVisibility ? (
+            <ExecutionEnvironmentVisibilityEditor
+              installedEngines={installedEngines}
+              hiddenEngines={hiddenEngines}
+              allowHideAll={showPaneRuntimePresets}
+              onToggleVisible={setEngineVisible}
+              onShowAll={showAllEngines}
+            />
+          ) : (
+            <>
+              <RuntimeEnvironmentVersion engine={effectiveEngine} active={menuOpen} />
+              {menu ?? null}
+              {(effectiveEngine === "codex" || effectiveEngine === "codex-rpc") && codexPersistentControl ? (
+                <div style={{ padding: "8px 12px", borderTop: "1px solid var(--ant-color-border-secondary)" }}>
+                  {codexPersistentControl}
+                </div>
+              ) : null}
+            </>
+          )}
         </div>
       )}
     >

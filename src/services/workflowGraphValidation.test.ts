@@ -51,6 +51,26 @@ describe("validateWorkflowGraphStructure", () => {
     expect(result.errors.some((e) => e.code === "WF_GRAPH_AGENT_EMPLOYEE_MISSING")).toBe(true);
     expect(result.errors.some((e) => e.code === "WF_GRAPH_MULTI_OUTGOING_WITHOUT_BRANCH")).toBe(true);
   });
+
+  test("ignores sticky note nodes in reachability check and validates http & human nodes", () => {
+    const httpBad = node("http-1", "http", "Webhook");
+    const humanOk = node("human-1", "human", "人工审批");
+    const stickyNote = node("note-1", "note", "区域说明");
+    const graph: WorkflowGraph = {
+      nodes: [node("start", "start"), agent("a1"), humanOk, httpBad, stickyNote, node("end", "end")],
+      edges: [
+        { id: "e1", source: "start", target: "a1" },
+        { id: "e2", source: "a1", target: "human-1" },
+        { id: "e3", source: "human-1", target: "http-1", sourceHandle: "if" },
+        { id: "e4", source: "human-1", target: "a1", sourceHandle: "else" },
+        { id: "e5", source: "http-1", target: "end" },
+      ],
+    };
+    const res = validateWorkflowGraphStructure(graph);
+    expect(res.errors.some((e) => e.nodeId === "note-1")).toBe(false);
+    expect(res.errors.some((e) => e.code === "WF_GRAPH_MULTI_OUTGOING_WITHOUT_BRANCH")).toBe(false);
+    expect(res.errors.some((e) => e.code === "WF_GRAPH_HTTP_URL_MISSING" && e.nodeId === "http-1")).toBe(true);
+  });
 });
 
 describe("resolveGraphRollbackNode", () => {

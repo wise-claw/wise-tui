@@ -7,7 +7,12 @@ import {
   SESSION_EXECUTION_ENGINES_OFFERED,
   type SessionExecutionEngine,
 } from "../../constants/sessionExecutionEngine";
+import {
+  isExecutionEngineVisible,
+  useExecutionEngineVisibility,
+} from "../../hooks/useExecutionEngineVisibility";
 import { ExecutionEnvironmentDropdownHeader } from "./ExecutionEnvironmentDropdownHeader";
+import { ExecutionEnvironmentVisibilityEditor } from "./ExecutionEnvironmentVisibilityEditor";
 
 interface PickerSectionProps {
   engine: SessionExecutionEngine;
@@ -56,6 +61,41 @@ function visibleExecutionEngines(
   });
 }
 
+export function listInstalledExecutionEngines({
+  codexAvailable = true,
+  cursorAvailable = true,
+  geminiAvailable = false,
+  opencodeAvailable = false,
+  qoderAvailable = false,
+  antigravityAvailable = false,
+  deepseekAvailable = false,
+  engines,
+}: {
+  codexAvailable?: boolean;
+  cursorAvailable?: boolean;
+  geminiAvailable?: boolean;
+  opencodeAvailable?: boolean;
+  qoderAvailable?: boolean;
+  antigravityAvailable?: boolean;
+  deepseekAvailable?: boolean;
+  engines?: readonly SessionExecutionEngine[];
+}): SessionExecutionEngine[] {
+  const candidates = engines ?? visibleExecutionEngines(cursorAvailable);
+  return candidates.filter((key) => {
+    if (key === "claude") return true;
+    return isEngineAvailable(
+      key,
+      codexAvailable,
+      cursorAvailable,
+      geminiAvailable,
+      opencodeAvailable,
+      qoderAvailable,
+      antigravityAvailable,
+      deepseekAvailable,
+    );
+  });
+}
+
 export function buildSessionExecutionEngineMenuItems({
   engine,
   codexAvailable = true,
@@ -66,16 +106,23 @@ export function buildSessionExecutionEngineMenuItems({
   antigravityAvailable = false,
   deepseekAvailable = false,
   engines,
+  hiddenEngines,
 }: PickerSectionProps & {
   engines?: readonly SessionExecutionEngine[];
+  hiddenEngines?: ReadonlySet<SessionExecutionEngine>;
 }): MenuProps["items"] {
-  const visibleEngines = engines ?? visibleExecutionEngines(cursorAvailable);
-  return visibleEngines
-    .filter((key) => {
-      // 只显示已探测到或已安装的引擎
-      if (key === "claude") return true; // Claude 始终可用
-      return isEngineAvailable(key, codexAvailable, cursorAvailable, geminiAvailable, opencodeAvailable, qoderAvailable, antigravityAvailable, deepseekAvailable);
-    })
+  const installedEngines = listInstalledExecutionEngines({
+    codexAvailable,
+    cursorAvailable,
+    geminiAvailable,
+    opencodeAvailable,
+    qoderAvailable,
+    antigravityAvailable,
+    deepseekAvailable,
+    engines,
+  });
+  return installedEngines
+    .filter((key) => isExecutionEngineVisible(key, hiddenEngines))
     .map((key) => {
     const itemMeta = SESSION_EXECUTION_ENGINE_LABELS[key];
     const isSelected = engine === key;
@@ -151,9 +198,33 @@ export function SessionExecutionEnginePickerSection({
   opencodeAvailable = false,
   qoderAvailable = false,
   antigravityAvailable = false,
+  deepseekAvailable = false,
   onEngineChange,
   onOpenExecutionEnvironment,
 }: PickerSectionProps) {
+  const [editingVisibility, setEditingVisibility] = useState(false);
+  const { hiddenEngines, setEngineVisible, showAllEngines } = useExecutionEngineVisibility();
+  const installedEngines = useMemo(
+    () =>
+      listInstalledExecutionEngines({
+        codexAvailable,
+        cursorAvailable,
+        geminiAvailable,
+        opencodeAvailable,
+        qoderAvailable,
+        antigravityAvailable,
+        deepseekAvailable,
+      }),
+    [
+      codexAvailable,
+      cursorAvailable,
+      geminiAvailable,
+      opencodeAvailable,
+      qoderAvailable,
+      antigravityAvailable,
+      deepseekAvailable,
+    ],
+  );
   const menuItems = useMemo(
     () =>
       buildSessionExecutionEngineMenuItems({
@@ -164,24 +235,53 @@ export function SessionExecutionEnginePickerSection({
         opencodeAvailable,
         qoderAvailable,
         antigravityAvailable,
+        deepseekAvailable,
+        hiddenEngines,
       }),
-    [codexAvailable, cursorAvailable, geminiAvailable, opencodeAvailable, qoderAvailable, antigravityAvailable, engine],
+    [
+      codexAvailable,
+      cursorAvailable,
+      geminiAvailable,
+      opencodeAvailable,
+      qoderAvailable,
+      antigravityAvailable,
+      deepseekAvailable,
+      engine,
+      hiddenEngines,
+    ],
   );
 
   return (
     <>
-      <ExecutionEnvironmentDropdownHeader onOpenConfig={onOpenExecutionEnvironment} />
-      <Menu
-        className="app-composer-runtime-settings-menu"
-        items={menuItems}
-        selectable
-        selectedKeys={[engine]}
-        onClick={({ key }) => {
-          if (typeof key === "string" && isSessionExecutionEngine(key) && key !== engine) {
-            onEngineChange?.(key);
-          }
-        }}
+      <ExecutionEnvironmentDropdownHeader
+        editingVisibility={editingVisibility}
+        onToggleEditingVisibility={
+          installedEngines.length > 1
+            ? () => setEditingVisibility((prev) => !prev)
+            : undefined
+        }
+        onOpenConfig={onOpenExecutionEnvironment}
       />
+      {editingVisibility ? (
+        <ExecutionEnvironmentVisibilityEditor
+          installedEngines={installedEngines}
+          hiddenEngines={hiddenEngines}
+          onToggleVisible={setEngineVisible}
+          onShowAll={showAllEngines}
+        />
+      ) : (
+        <Menu
+          className="app-composer-runtime-settings-menu"
+          items={menuItems}
+          selectable
+          selectedKeys={[engine]}
+          onClick={({ key }) => {
+            if (typeof key === "string" && isSessionExecutionEngine(key) && key !== engine) {
+              onEngineChange?.(key);
+            }
+          }}
+        />
+      )}
     </>
   );
 }
@@ -201,6 +301,8 @@ export function SessionExecutionEngineChip({
   className,
 }: ChipProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [editingVisibility, setEditingVisibility] = useState(false);
+  const { hiddenEngines, setEngineVisible, showAllEngines } = useExecutionEngineVisibility();
   const meta = SESSION_EXECUTION_ENGINE_LABELS[engine];
   const interactive = Boolean(onEngineChange) && !disabled;
   const engineReady = isEngineAvailable(
@@ -213,6 +315,27 @@ export function SessionExecutionEngineChip({
     antigravityAvailable,
     deepseekAvailable,
   );
+  const installedEngines = useMemo(
+    () =>
+      listInstalledExecutionEngines({
+        codexAvailable,
+        cursorAvailable,
+        geminiAvailable,
+        opencodeAvailable,
+        qoderAvailable,
+        antigravityAvailable,
+        deepseekAvailable,
+      }),
+    [
+      codexAvailable,
+      cursorAvailable,
+      geminiAvailable,
+      opencodeAvailable,
+      qoderAvailable,
+      antigravityAvailable,
+      deepseekAvailable,
+    ],
+  );
 
   const menuItems = useMemo(
     () =>
@@ -224,8 +347,20 @@ export function SessionExecutionEngineChip({
         opencodeAvailable,
         qoderAvailable,
         antigravityAvailable,
+        deepseekAvailable,
+        hiddenEngines,
       }),
-    [codexAvailable, cursorAvailable, geminiAvailable, opencodeAvailable, qoderAvailable, antigravityAvailable, engine],
+    [
+      codexAvailable,
+      cursorAvailable,
+      geminiAvailable,
+      opencodeAvailable,
+      qoderAvailable,
+      antigravityAvailable,
+      deepseekAvailable,
+      engine,
+      hiddenEngines,
+    ],
   );
 
   const chipTooltip = !engineReady
@@ -296,20 +431,39 @@ export function SessionExecutionEngineChip({
       placement="top"
       disabled={disabled}
       open={menuOpen}
-      onOpenChange={setMenuOpen}
+      onOpenChange={(open) => {
+        setMenuOpen(open);
+        if (!open) setEditingVisibility(false);
+      }}
       popupRender={(menu) => (
         <div className="app-claude-connection-kind-dropdown-container">
           <ExecutionEnvironmentDropdownHeader
+            editingVisibility={editingVisibility}
+            onToggleEditingVisibility={
+              installedEngines.length > 1
+                ? () => setEditingVisibility((prev) => !prev)
+                : undefined
+            }
             onOpenConfig={
               onOpenExecutionEnvironment
                 ? () => {
                     setMenuOpen(false);
+                    setEditingVisibility(false);
                     onOpenExecutionEnvironment();
                   }
                 : undefined
             }
           />
-          {menu}
+          {editingVisibility ? (
+            <ExecutionEnvironmentVisibilityEditor
+              installedEngines={installedEngines}
+              hiddenEngines={hiddenEngines}
+              onToggleVisible={setEngineVisible}
+              onShowAll={showAllEngines}
+            />
+          ) : (
+            menu
+          )}
         </div>
       )}
     >

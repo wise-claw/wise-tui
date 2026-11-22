@@ -6,6 +6,7 @@ import {
   MAX_WORKFLOW_LOOP_MAX_ITERATIONS,
   MIN_WORKFLOW_LOOP_MAX_ITERATIONS,
   WORKFLOW_LOOP_BACK_PORT,
+  WORKFLOW_LOOP_BACK_TARGET_PORT,
   WORKFLOW_LOOP_BODY_PORT,
   WORKFLOW_LOOP_NEXT_PORT,
 } from "../types/workflowLoop";
@@ -14,6 +15,7 @@ import { matchesAnyBranchCondition, normalizeBranchConditions, type BranchEvalua
 
 export {
   WORKFLOW_LOOP_BACK_PORT,
+  WORKFLOW_LOOP_BACK_TARGET_PORT,
   WORKFLOW_LOOP_BODY_PORT,
   WORKFLOW_LOOP_NEXT_PORT,
 } from "../types/workflowLoop";
@@ -76,7 +78,10 @@ export function findLoopNextEdge(graph: WorkflowGraph, loopNodeId: string): Work
 }
 
 export function isLoopBackEdge(edge: WorkflowGraphEdge, loopNodeId: string): boolean {
-  return edge.sourceHandle === WORKFLOW_LOOP_BACK_PORT && edge.target === loopNodeId;
+  return (
+    edge.target === loopNodeId &&
+    (edge.sourceHandle === WORKFLOW_LOOP_BACK_PORT || edge.targetHandle === WORKFLOW_LOOP_BACK_TARGET_PORT)
+  );
 }
 
 export function createLoopFrame(loopNode: WorkflowGraphNode): WorkflowLoopFrame {

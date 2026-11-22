@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import type { EmployeeItem } from "../../types";
-import type { CanvasSnapshot } from "../workflowGraph/workflowX6CanvasShared";
-import { canvasSnapshotToStages, canvasSnapshotToWorkflowGraph } from "./workflowGraphMapping";
+import {
+  createBranchPorts,
+  type CanvasSnapshot,
+} from "../workflowGraph/workflowX6CanvasShared";
+import {
+  canvasSnapshotToStages,
+  canvasSnapshotToWorkflowGraph,
+  workflowGraphToCanvasSnapshot,
+} from "./workflowGraphMapping";
 
 function makeSnapshot(): CanvasSnapshot {
   return {
@@ -86,5 +93,132 @@ describe("workflowGraphMapping", () => {
       employees,
     );
     expect(stages).toEqual([]);
+  });
+
+  test("round-trips variable, http, human, note, and end output configs cleanly", () => {
+    const snap: CanvasSnapshot = {
+      nodes: [
+        { id: "start", kind: "start", title: "开始", x: 0, y: 0 },
+        {
+          id: "var-1",
+          kind: "material",
+          materialKey: "variable",
+          title: "赋值",
+          x: 100,
+          y: 0,
+          variableAssignments: [{ id: "va-1", variable: "flag", operation: "set", value: "yes" }],
+        },
+        {
+          id: "http-1",
+          kind: "material",
+          materialKey: "http",
+          title: "推送",
+          x: 200,
+          y: 0,
+          httpMethod: "POST",
+          httpUrl: "https://hooks.example.com",
+          httpBody: '{"ok":true}',
+          httpResponseVariable: "resp",
+          httpContinueOnError: true,
+        },
+        {
+          id: "human-1",
+          kind: "material",
+          materialKey: "human",
+          title: "审批",
+          x: 300,
+          y: 0,
+          humanPrompt: "请确认",
+          humanApprovalMode: "approve_reject",
+          humanAssigneeHint: "TL",
+        },
+        {
+          id: "note-1",
+          kind: "material",
+          materialKey: "note",
+          title: "便签",
+          x: 100,
+          y: 200,
+          noteText: "注意事项",
+          noteColor: "blue",
+        },
+        {
+          id: "end",
+          kind: "end",
+          title: "结束",
+          x: 400,
+          y: 0,
+          endOutputTemplate: "结果：{{last_output}}",
+          endOutputVariables: [{ id: "eov-1", name: "flag", value: "{{flag}}" }],
+        },
+      ],
+      edges: [],
+    };
+    const graph = canvasSnapshotToWorkflowGraph(snap, "emp-1");
+    const restored = workflowGraphToCanvasSnapshot(graph);
+    const byId = Object.fromEntries(restored.nodes.map((n) => [n.id, n]));
+    expect(byId["var-1"].variableAssignments?.[0]?.variable).toBe("flag");
+    expect(byId["http-1"].httpUrl).toBe("https://hooks.example.com");
+    expect(byId["http-1"].httpContinueOnError).toBe(true);
+    expect(byId["human-1"].humanAssigneeHint).toBe("TL");
+    expect(byId["note-1"].noteColor).toBe("blue");
+    expect(byId["note-1"].noteText).toBe("注意事项");
+    expect(byId["end"].endOutputTemplate).toBe("结果：{{last_output}}");
+    expect(byId["end"].endOutputVariables?.[0]?.name).toBe("flag");
+  });
+
+  test("creates explicit pass/reject ports for gateway and human approve/reject nodes", () => {
+    const gatewayPorts = createBranchPorts("gateway");
+    expect(gatewayPorts.items.map((i) => i.id)).toContain("if");
+    expect(gatewayPorts.items.map((i) => i.id)).toContain("else");
+
+    const humanPorts = createBranchPorts("human", undefined, { humanApprovalMode: "approve_reject" });
+    expect(humanPorts.items.map((i) => i.id)).toContain("if");
+    expect(humanPorts.items.map((i) => i.id)).toContain("else");
+
+    const notePorts = createBranchPorts("note");
+    expect(notePorts.items).toHaveLength(0);
+  });
+
+  test("preserves collab agent and assistant executor ids in graph while avoiding employee FK violation in stages", () => {
+    const snap: CanvasSnapshot = {
+      nodes: [
+        { id: "start", kind: "start", title: "开始", x: 0, y: 0 },
+        {
+          id: "n-agent",
+          kind: "material",
+          materialKey: "employee",
+          title: "架构设计",
+          employeeId: "agent:ag-global-1",
+          stageTask: "设计方案",
+          x: 200,
+          y: 0,
+        },
+        {
+          id: "n-assistant",
+          kind: "material",
+          materialKey: "employee",
+          title: "代码审查",
+          employeeId: "assistant:builtin:reviewer",
+          stageTask: "审查代码",
+          x: 400,
+          y: 0,
+        },
+        { id: "end", kind: "end", title: "结束", x: 600, y: 0 },
+      ],
+      edges: [
+        { id: "e1", source: "start", target: "n-agent" },
+        { id: "e2", source: "n-agent", target: "n-assistant" },
+        { id: "e3", source: "n-assistant", target: "end" },
+      ],
+    };
+    const graph = canvasSnapshotToWorkflowGraph(snap);
+    expect(graph.nodes.find((n) => n.id === "n-agent")?.data.employeeId).toBe("agent:ag-global-1");
+    expect(graph.nodes.find((n) => n.id === "n-assistant")?.data.employeeId).toBe("assistant:builtin:reviewer");
+
+    const stages = canvasSnapshotToStages(snap, []);
+    expect(stages).toHaveLength(2);
+    expect(stages[0].assignees).toEqual([]);
+    expect(stages[1].assignees).toEqual([]);
   });
 });

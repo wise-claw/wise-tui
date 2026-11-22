@@ -66,6 +66,7 @@ interface Props {
   requiredRepositoryId?: number | null;
   presetProjectId?: string | null;
   presetRepositoryIds?: number[];
+  zIndex?: number;
 }
 
 interface FormState {
@@ -112,6 +113,7 @@ export function CollabAgentCreateModal({
   presetRepositoryIds,
   defaultScope,
   requiredRepositoryId,
+  zIndex,
 }: Props) {
   const { message } = AntApp.useApp();
   const [projects, setProjects] = useState<ProjectItem[]>([]);
@@ -344,6 +346,7 @@ export function CollabAgentCreateModal({
       open={open}
       title={requiredRepositoryId != null ? "新建仓库智能体" : "新建智能体"}
       width={1040}
+      zIndex={zIndex}
       className="agent-create-modal"
       okText={requiredRepositoryId != null ? "创建并添加" : "创建智能体"}
       cancelText="取消"

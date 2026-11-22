@@ -8342,6 +8342,13 @@ button.app-message-part-header:disabled:hover {
   flex: 1 1 auto;
 }
 
+.app-claude-connection-kind-dropdown-header__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
 .app-claude-connection-kind-dropdown-header-config-btn {
   flex-shrink: 0;
   border: none;
@@ -8357,6 +8364,86 @@ button.app-message-part-header:disabled:hover {
 
 .app-claude-connection-kind-dropdown-header-config-btn:hover {
   color: var(--ant-color-primary-hover);
+}
+
+.app-claude-connection-kind-dropdown-header-visibility-btn {
+  color: var(--ant-color-text-secondary);
+}
+
+.app-claude-connection-kind-dropdown-header-visibility-btn:hover,
+.app-claude-connection-kind-dropdown-header-visibility-btn--active {
+  color: var(--ant-color-primary);
+}
+
+.app-execution-env-visibility-editor {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  min-width: 242px;
+}
+
+.app-execution-env-visibility-editor__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 6px;
+}
+
+.app-execution-env-visibility-editor__hint {
+  font-size: 10px;
+  color: var(--ant-color-text-tertiary);
+  line-height: 1.3;
+}
+
+.app-execution-env-visibility-editor__reset-btn {
+  flex-shrink: 0;
+  border: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ant-color-primary);
+  cursor: pointer;
+}
+
+.app-execution-env-visibility-editor__reset-btn:hover {
+  color: var(--ant-color-primary-hover);
+}
+
+.app-execution-env-visibility-editor__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.app-execution-env-visibility-editor__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+
+.app-execution-env-visibility-editor__row:hover {
+  background: var(--ant-color-fill-quaternary);
+}
+
+.app-execution-env-visibility-editor__row--hidden {
+  opacity: 0.58;
+}
+
+.app-execution-env-visibility-editor__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .app-claude-connection-kind-dropdown-header-title {

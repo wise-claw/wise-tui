@@ -1,37 +1,91 @@
-import { BranchesOutlined, NodeIndexOutlined, PlusOutlined, TeamOutlined } from "@ant-design/icons";
 import {
-  Alert,
+  ApartmentOutlined,
+  AppstoreAddOutlined,
+  ArrowLeftOutlined,
+  BranchesOutlined,
+  CheckCircleOutlined,
+  CodeOutlined,
+  CompassOutlined,
+  CopyOutlined,
+  DownloadOutlined,
+  ExclamationCircleOutlined,
+  NodeIndexOutlined,
+  PlayCircleOutlined,
+  PlusOutlined,
+  RedoOutlined,
+  SaveOutlined,
+  SendOutlined,
+  SettingOutlined,
+  TeamOutlined,
+  UndoOutlined,
+  UploadOutlined,
+  UserOutlined,
+} from "@ant-design/icons";
+import {
+  Badge,
   Button,
+  Dropdown,
   Empty,
-  Form,
   Input,
   Modal,
   Popconfirm,
+  Popover,
   Select,
   Space,
   Switch,
   Table,
   Tag,
+  Tooltip,
   Typography,
   message,
 } from "antd";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type {
   EmployeeItem,
   WorkflowGraph,
   WorkflowTemplateItem,
   WorkflowTemplateStage,
 } from "../../types";
-import type { WorkflowGraphItem, WorkflowGraphValidationError, WorkflowGraphValidationResult } from "../../services/workflowGraphs";
+import type { AssistantEntry } from "../../types/assistant";
+import type { CollabAgentSummary } from "../../types/collaboration";
+import { listAssistants } from "../../services/assistants";
+import { listCollabAgents, onCollabChanged } from "../../services/collaboration";
+import { getAssistantsSnapshot, setAssistantsCache, subscribeAssistants } from "../../stores/assistantsStore";
+import { buildWorkflowExecutorCatalog } from "../../utils/workflowExecutorRef";
+import type {
+  WorkflowGraphItem,
+  WorkflowGraphValidationError,
+  WorkflowGraphValidationResult,
+} from "../../services/workflowGraphs";
+import { validateWorkflowGraphStructure } from "../../services/workflowGraphValidation";
+import { autoLayoutCanvasSnapshot, type WorkflowLayoutDirection } from "../../services/workflowAutoLayout";
+import { exportWorkflowDsl, type WorkflowDslImportResult } from "../../services/workflowDsl";
+import type { WorkflowPresetTemplate } from "../../services/workflowPresets";
 import type { CanvasSnapshot } from "../workflowGraph/workflowX6CanvasShared";
-import { createDefaultCanvasSnapshot } from "../workflowGraph/workflowX6CanvasShared";
+import {
+  createDefaultCanvasSnapshot,
+  createStarterCanvasSnapshot,
+  isAgentMaterialKey,
+} from "../workflowGraph/workflowX6CanvasShared";
 import { WorkflowCanvasEditor as WorkflowCanvasEditorImpl } from "./WorkflowCanvasEditor";
+import { WorkflowTemplateGalleryModal } from "./WorkflowTemplateGalleryModal";
+import { WorkflowDslImportModal } from "./WorkflowDslImportModal";
+import type { WorkflowExecutorQuickAction } from "./WorkflowExecutorSelector";
+import { WorkflowExecutorQuickModals } from "./WorkflowExecutorQuickModals";
 import {
   canvasSnapshotToStages as canvasSnapshotToStagesImpl,
   canvasSnapshotToWorkflowGraph as canvasSnapshotToWorkflowGraphImpl,
   workflowGraphToCanvasSnapshot as workflowGraphToCanvasSnapshotImpl,
 } from "./workflowGraphMapping";
-import { getWorkflowValidationGroupTitle as getWorkflowValidationGroupTitleImpl, getWorkflowValidationSuggestion as getWorkflowValidationSuggestionImpl } from "./workflowValidationCopy";
+import {
+  getWorkflowValidationGroupTitle as getWorkflowValidationGroupTitleImpl,
+  getWorkflowValidationSuggestion as getWorkflowValidationSuggestionImpl,
+} from "./workflowValidationCopy";
+import {
+  createWorkflowHistoryState,
+  snapshotFingerprint,
+  workflowHistoryReducer,
+} from "./workflowHistoryReducer";
 import "./index.css";
 
 type GraphStatus = "published" | "draft" | "unknown" | "none";
@@ -41,6 +95,18 @@ function renderWorkflowGraphStatusTag(status: GraphStatus) {
   if (status === "draft") return <Tag color="processing">草稿</Tag>;
   if (status === "unknown") return <Tag color="warning">未知</Tag>;
   return <Tag>未生成</Tag>;
+}
+
+function triggerJsonDownload(filename: string, content: string) {
+  const blob = new Blob([content], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 interface Props {
@@ -69,7 +135,6 @@ interface Props {
   initialWorkflowId?: string | null;
 }
 
-
 export function WorkflowConfigModal({
   open,
   inline = false,
@@ -88,46 +153,175 @@ export function WorkflowConfigModal({
   selectableEmployeeIds = [],
   initialWorkflowId = null,
 }: Props) {
-  const [form] = Form.useForm();
   const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
+  const [workflowName, setWorkflowName] = useState("");
+  const [workflowIsDefault, setWorkflowIsDefault] = useState(false);
   const [editingProjectIds, setEditingProjectIds] = useState<string[]>([]);
-  const [canvasSnapshot, setCanvasSnapshot] = useState<CanvasSnapshot>(createDefaultCanvasSnapshot());
+  const [history, dispatchHistory] = useReducer(
+    workflowHistoryReducer,
+    undefined,
+    () => createWorkflowHistoryState(createDefaultCanvasSnapshot()),
+  );
+  const canvasSnapshot = history.present;
+  const undoStack = history.past;
+  const redoStack = history.future;
+  const [isDirty, setIsDirty] = useState(false);
+
   const editingLoadSeqRef = useRef(0);
-  const [validationErrors, setValidationErrors] = useState<WorkflowGraphValidationResult["errors"]>([]);
+  const nameInputRef = useRef<{ focus: () => void } | null>(null);
+  const presentFingerprintRef = useRef(snapshotFingerprint(canvasSnapshot));
+  presentFingerprintRef.current = snapshotFingerprint(canvasSnapshot);
+  const [serverValidationErrors, setServerValidationErrors] = useState<WorkflowGraphValidationError[]>([]);
+  const [checklistOpen, setChecklistOpen] = useState(false);
+  const [dryRunOpen, setDryRunOpen] = useState(false);
+  const [focusRequest, setFocusRequest] = useState<{ nodeId: string; seq: number } | null>(null);
   const [graphStatusByWorkflowId, setGraphStatusByWorkflowId] = useState<Record<string, string>>({});
   const [teamKeyword, setTeamKeyword] = useState("");
   const [statusFilter, setStatusFilter] = useState<GraphStatus | "all">("all");
   const [canvasEditorOpen, setCanvasEditorOpen] = useState(false);
+  const [presetModalMode, setPresetModalMode] = useState<"create" | "apply" | null>(null);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [localEmployees, setLocalEmployees] = useState<EmployeeItem[]>(employees);
+  const [collabAgents, setCollabAgents] = useState<CollabAgentSummary[]>([]);
+  const [assistants, setAssistants] = useState<AssistantEntry[]>(() => getAssistantsSnapshot());
+  const [executorModalAction, setExecutorModalAction] = useState<WorkflowExecutorQuickAction | null>(null);
+  const onExecutorCreatedRef = useRef<((executorId: string) => void) | undefined>(undefined);
+
+  useEffect(() => {
+    setLocalEmployees(employees);
+  }, [employees]);
+
+  const reloadCollabAgents = useCallback(() => {
+    void listCollabAgents(false)
+      .then((items) => {
+        setCollabAgents(items);
+      })
+      .catch(() => {
+        // ignore in test or non-Tauri environments
+      });
+  }, []);
+
+  const handleTriggerExecutorAction = useCallback(
+    (action: WorkflowExecutorQuickAction, onSelectCreated?: (executorId: string) => void) => {
+      onExecutorCreatedRef.current = onSelectCreated;
+      setExecutorModalAction(action);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    let disposed = false;
+    let unlistenCollab: (() => void) | undefined;
+
+    const loadCollabAgents = () => {
+      void listCollabAgents(false)
+        .then((items) => {
+          if (!disposed) setCollabAgents(items);
+        })
+        .catch(() => {
+          // ignore in test or non-Tauri environments
+        });
+    };
+
+    loadCollabAgents();
+    void onCollabChanged((reqId) => {
+      if (reqId == null) loadCollabAgents();
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlistenCollab = fn;
+      })
+      .catch(() => {});
+
+    const unsubscribeAssistants = subscribeAssistants((rows) => {
+      if (!disposed) setAssistants(rows);
+    });
+    void listAssistants()
+      .then((rows) => {
+        if (!disposed) {
+          setAssistants(rows);
+          setAssistantsCache(rows);
+        }
+      })
+      .catch(() => {
+        // ignore in test or non-Tauri environments
+      });
+
+    return () => {
+      disposed = true;
+      unlistenCollab?.();
+      unsubscribeAssistants();
+    };
+  }, [open]);
+
+  const fallbackEmployeeId = useMemo(
+    () =>
+      buildWorkflowExecutorCatalog({
+        employees: localEmployees,
+        selectableEmployeeIds,
+        collabAgents,
+        assistants,
+      }).defaultExecutorId,
+    [localEmployees, selectableEmployeeIds, collabAgents, assistants],
+  );
+
+  const projectNameById = useMemo(
+    () => Object.fromEntries((projects ?? []).map((p) => [p.id, p.name])),
+    [projects],
+  );
 
   const canvasStageCount = useMemo(
-    () => canvasSnapshot.nodes.filter((node) => node.kind === "material").length,
+    () => canvasSnapshot.nodes.filter((node) => node.kind === "material" && isAgentMaterialKey(node.materialKey)).length,
     [canvasSnapshot.nodes],
   );
+  const canvasNodeCount = canvasSnapshot.nodes.length;
   const canvasAssignedAgentRoleCount = useMemo(
-    () => new Set(
-      canvasSnapshot.nodes
-        .filter((node) => node.kind === "material")
-        .map((node) => node.employeeId?.trim())
-        .filter((employeeId): employeeId is string => Boolean(employeeId)),
-    ).size,
+    () =>
+      new Set(
+        canvasSnapshot.nodes
+          .filter((node) => node.kind === "material" && isAgentMaterialKey(node.materialKey))
+          .map((node) => node.employeeId?.trim())
+          .filter((employeeId): employeeId is string => Boolean(employeeId)),
+      ).size,
     [canvasSnapshot.nodes],
   );
   const canvasFlowEdgeCount = canvasSnapshot.edges.length;
-  const currentGraphStatus = editingTemplateId ? graphStatusByWorkflowId[editingTemplateId] ?? "none" : "none";
+  const currentGraphStatus = (editingTemplateId ? graphStatusByWorkflowId[editingTemplateId] ?? "none" : "none") as GraphStatus;
   const editingTemplate = useMemo(
     () => templates.find((item) => item.id === editingTemplateId) ?? null,
     [templates, editingTemplateId],
   );
+
+  // Live client-side structure validation for real-time Checklist & red node highlights
+  const liveValidationResult = useMemo(() => {
+    if (!canvasEditorOpen) return { ok: true, errors: [] as WorkflowGraphValidationError[] };
+    const graph = canvasSnapshotToWorkflowGraphImpl(canvasSnapshot, fallbackEmployeeId);
+    return validateWorkflowGraphStructure(graph);
+  }, [canvasEditorOpen, canvasSnapshot, fallbackEmployeeId]);
+
+  const effectiveValidationErrors = useMemo(() => {
+    const merged = [...liveValidationResult.errors];
+    const existingKeys = new Set(merged.map((e) => `${e.code}:${e.nodeId ?? ""}:${e.edgeId ?? ""}`));
+    for (const err of serverValidationErrors) {
+      const k = `${err.code}:${err.nodeId ?? ""}:${err.edgeId ?? ""}`;
+      if (!existingKeys.has(k)) {
+        merged.push(err);
+      }
+    }
+    return merged;
+  }, [liveValidationResult.errors, serverValidationErrors]);
+
   const groupedValidationErrors = useMemo(() => {
     const grouped = new Map<string, WorkflowGraphValidationError[]>();
-    for (const error of validationErrors) {
+    for (const error of effectiveValidationErrors) {
       const group = getWorkflowValidationGroupTitleImpl(error.code);
       const current = grouped.get(group) ?? [];
       current.push(error);
       grouped.set(group, current);
     }
     return Array.from(grouped.entries());
-  }, [validationErrors]);
+  }, [effectiveValidationErrors]);
 
   useEffect(() => {
     if (!open) {
@@ -145,7 +339,7 @@ export function WorkflowConfigModal({
 
   const statusFilterOptions = useMemo(
     () => [
-      { value: "all", label: "全部" },
+      { value: "all", label: "全部状态" },
       { value: "published", label: "已发布" },
       { value: "draft", label: "草稿" },
       { value: "unknown", label: "未知" },
@@ -153,6 +347,7 @@ export function WorkflowConfigModal({
     ],
     [],
   );
+
   const filteredTemplates = useMemo(() => {
     const keyword = teamKeyword.trim().toLowerCase();
     return templates.filter((item) => {
@@ -190,132 +385,250 @@ export function WorkflowConfigModal({
     if (!editingTemplateId) return;
     const stillExists = templates.some((item) => item.id === editingTemplateId);
     if (!stillExists) {
-      closeCanvasEditor();
+      forceCloseCanvasEditor();
     }
   }, [templates, editingTemplateId]);
 
-  function resetEditorState() {
+  const commitCanvasChange = useCallback((next: CanvasSnapshot, opts?: { forceNewStep?: boolean }) => {
+    const nextFp = snapshotFingerprint(next);
+    if (nextFp === presentFingerprintRef.current) {
+      return;
+    }
+    dispatchHistory({ type: "commit", snapshot: next, forceNewStep: opts?.forceNewStep });
+    setServerValidationErrors([]);
+    setIsDirty(true);
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    dispatchHistory({ type: "undo" });
+    setServerValidationErrors([]);
+    setIsDirty(true);
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    dispatchHistory({ type: "redo" });
+    setServerValidationErrors([]);
+    setIsDirty(true);
+  }, []);
+
+  const handleAutoLayout = useCallback(
+    (direction: WorkflowLayoutDirection) => {
+      const laidOut = autoLayoutCanvasSnapshot(canvasSnapshot, { direction });
+      commitCanvasChange(laidOut, { forceNewStep: true });
+      message.success(direction === "LR" ? "已按水平方向自动整理布局" : "已按垂直方向自动整理布局");
+    },
+    [canvasSnapshot, commitCanvasChange],
+  );
+
+  function resetEditorState(initialSnapshot?: CanvasSnapshot, name = "", isDefault = false) {
     setEditingTemplateId(null);
     setEditingProjectIds([]);
-    setCanvasSnapshot(createDefaultCanvasSnapshot());
-    setValidationErrors([]);
-    form.setFieldsValue({ name: "", isDefault: false });
+    dispatchHistory({ type: "reset", snapshot: initialSnapshot ?? createStarterCanvasSnapshot(fallbackEmployeeId) });
+    setServerValidationErrors([]);
+    setWorkflowName(name);
+    setWorkflowIsDefault(isDefault);
+    setDryRunOpen(false);
+    setChecklistOpen(false);
+    setIsDirty(false);
   }
 
-  function closeCanvasEditor() {
+  function forceCloseCanvasEditor() {
     setCanvasEditorOpen(false);
-    resetEditorState();
+    resetEditorState(createDefaultCanvasSnapshot());
+  }
+
+  function requestCloseCanvasEditor() {
+    if (!isDirty) {
+      forceCloseCanvasEditor();
+      return;
+    }
+    Modal.confirm({
+      title: "存在未保存的画布改动",
+      content: "离开工作流画布将丢弃未保存的编辑，确认返回列表吗？",
+      okText: "丢弃并返回",
+      cancelText: "继续编辑",
+      okButtonProps: { danger: true },
+      zIndex: 1300,
+      onOk: () => forceCloseCanvasEditor(),
+    });
   }
 
   function openNewProtocolEditor() {
-    resetEditorState();
+    resetEditorState(createStarterCanvasSnapshot(fallbackEmployeeId), "", false);
     setCanvasEditorOpen(true);
   }
 
-  async function handleSave() {
+  function handleApplyOrCreateFromPreset(preset: WorkflowPresetTemplate) {
+    const built = preset.buildSnapshot(fallbackEmployeeId);
+    if (presetModalMode === "apply" && canvasEditorOpen) {
+      commitCanvasChange(built, { forceNewStep: true });
+      if (!workflowName.trim()) {
+        setWorkflowName(preset.name);
+      }
+      setPresetModalMode(null);
+      message.success(`已套用模板「${preset.name}」`);
+      return;
+    }
+    resetEditorState(built, preset.name, false);
+    setIsDirty(true);
+    setPresetModalMode(null);
+    setCanvasEditorOpen(true);
+    message.success(`已基于模板「${preset.name}」创建画布`);
+  }
+
+  function handleImportDsl(result: WorkflowDslImportResult) {
+    const snapshot = workflowGraphToCanvasSnapshotImpl(result.graph);
+    resetEditorState(snapshot, result.name, result.isDefault);
+    setIsDirty(true);
+    setImportModalOpen(false);
+    setCanvasEditorOpen(true);
+    message.success(`已导入工作流「${result.name}」，请确认角色绑定后保存或发布`);
+  }
+
+  function handleExportCurrentCanvas() {
+    const graph = canvasSnapshotToWorkflowGraphImpl(canvasSnapshot, fallbackEmployeeId);
+    const title = workflowName.trim() || editingTemplate?.name || "未命名工作流";
+    const dslText = exportWorkflowDsl({
+      name: title,
+      isDefault: workflowIsDefault,
+      graph,
+    });
+    const safeFilename = `${title.replace(/[\\/:*?"<>|]/g, "_")}.workflow.json`;
+    triggerJsonDownload(safeFilename, dslText);
+    message.success(`已导出工作流 JSON：${safeFilename}`);
+  }
+
+  async function handleExportRowTemplate(row: WorkflowTemplateItem) {
     try {
-      const values = form.getFieldsValue(["name", "isDefault"]) as { name?: string; isDefault?: boolean };
-      const normalizedName = (values.name ?? "").trim();
+      const graphItem = await onLoadGraphItem(row.id);
+      const graph = graphItem?.graph ?? { nodes: [], edges: [] };
+      const dslText = exportWorkflowDsl({
+        name: row.name,
+        isDefault: row.isDefault,
+        graph,
+      });
+      const safeFilename = `${row.name.replace(/[\\/:*?"<>|]/g, "_")}.workflow.json`;
+      triggerJsonDownload(safeFilename, dslText);
+      message.success(`已导出「${row.name}」`);
+    } catch (err) {
+      message.error(`导出失败：${err instanceof Error ? err.message : "未知错误"}`);
+    }
+  }
+
+  async function handleDuplicateRowTemplate(row: WorkflowTemplateItem) {
+    try {
+      const graphItem = await onLoadGraphItem(row.id);
+      const copyName = `${row.name}（副本）`;
+      const saved = await onSaveTemplate({
+        name: copyName,
+        isDefault: false,
+        stages: row.stages.map((s) => ({
+          ...s,
+          id: `${s.id}-copy-${crypto.randomUUID().slice(0, 4)}`,
+          assignees: s.assignees.map((a) => ({ ...a, id: "" })),
+        })),
+        projectIds: workflowProjectIds[row.id] ?? [],
+      });
+      if (graphItem?.graph) {
+        await onSaveGraph({ workflowId: saved.id, graph: graphItem.graph, status: "draft" });
+        setGraphStatusByWorkflowId((prev) => ({ ...prev, [saved.id]: "draft" }));
+      }
+      message.success(`已复制工作流「${copyName}」`);
+    } catch (err) {
+      message.error(`复制工作流失败：${err instanceof Error ? err.message : "未知错误"}`);
+    }
+  }
+
+  async function persistWorkflow(targetStatus: "draft" | "published") {
+    try {
+      const normalizedName = workflowName.trim();
       if (!normalizedName) {
         message.warning("请输入工作流名称");
+        nameInputRef.current?.focus();
         return;
       }
-      setValidationErrors([]);
-      const fallbackEmployeeId = employees.find((employee) => employee.enabled)?.id;
+      setServerValidationErrors([]);
       const graph = canvasSnapshotToWorkflowGraphImpl(canvasSnapshot, fallbackEmployeeId);
-      const stages = canvasSnapshotToStagesImpl(canvasSnapshot, employees);
+      const stages = canvasSnapshotToStagesImpl(canvasSnapshot, localEmployees);
       if (stages.length === 0) {
-        const warning = "请至少添加一个智能体阶段后再保存草稿。";
-        message.error(warning);
+        message.error(
+          targetStatus === "published"
+            ? "请至少添加一个智能体阶段后再发布工作流。"
+            : "请至少添加一个智能体阶段后再保存草稿。",
+        );
         return;
       }
       const validation = await onValidateGraph(graph);
       if (!validation.ok) {
-        setValidationErrors(validation.errors);
+        setServerValidationErrors(validation.errors);
+        setChecklistOpen(true);
+        message.warning(`工作流画布存在 ${validation.errors.length} 项校验问题，请点击检查清单定位修复。`);
         return;
       }
       const savedTemplate = await onSaveTemplate({
         workflowId: editingTemplate?.id,
         name: normalizedName,
-        isDefault: Boolean(values.isDefault),
+        isDefault: workflowIsDefault,
         stages,
         projectIds: editingProjectIds,
       });
       try {
-        await onSaveGraph({ workflowId: savedTemplate.id, graph, status: "draft" });
-        setGraphStatusByWorkflowId((prev) => ({ ...prev, [savedTemplate.id]: "draft" }));
+        await onSaveGraph({ workflowId: savedTemplate.id, graph, status: targetStatus });
+        setGraphStatusByWorkflowId((prev) => ({ ...prev, [savedTemplate.id]: targetStatus }));
       } catch (error) {
         const messageText = error instanceof Error ? error.message : "未知错误";
         message.error(`工作流已保存，但工作流画布保存失败：${messageText}`);
+        return;
       }
       setEditingTemplateId(savedTemplate.id);
-      form.setFieldsValue({ name: savedTemplate.name, isDefault: Boolean(values.isDefault) });
+      setWorkflowName(savedTemplate.name);
+      setIsDirty(false);
+      message.success(targetStatus === "published" ? "工作流已发布" : "工作流草稿已保存");
     } catch (error) {
       const messageText = error instanceof Error ? error.message : "未知错误";
-      const warning = `保存草稿失败：${messageText}`;
-      message.error(warning);
+      message.error(`${targetStatus === "published" ? "发布工作流" : "保存草稿"}失败：${messageText}`);
     }
   }
 
-  async function handlePublish() {
-    try {
-      const values = form.getFieldsValue(["name", "isDefault"]) as { name?: string; isDefault?: boolean };
-      const normalizedName = (values.name ?? "").trim();
-      if (!normalizedName) {
-        message.warning("请输入工作流名称");
-        return;
+  // Cmd/Ctrl + S shortcut inside studio editor
+  const persistWorkflowRef = useRef(persistWorkflow);
+  persistWorkflowRef.current = persistWorkflow;
+  useEffect(() => {
+    if (!canvasEditorOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        void persistWorkflowRef.current("draft");
       }
-      setValidationErrors([]);
-      const fallbackEmployeeId = employees.find((employee) => employee.enabled)?.id;
-      const graph = canvasSnapshotToWorkflowGraphImpl(canvasSnapshot, fallbackEmployeeId);
-      const stages = canvasSnapshotToStagesImpl(canvasSnapshot, employees);
-      if (stages.length === 0) {
-        const warning = "请至少添加一个智能体阶段后再发布工作流。";
-        message.error(warning);
-        return;
-      }
-      const validation = await onValidateGraph(graph);
-      if (!validation.ok) {
-        setValidationErrors(validation.errors);
-        return;
-      }
-      const savedTemplate = await onSaveTemplate({
-        workflowId: editingTemplate?.id,
-        name: normalizedName,
-        isDefault: Boolean(values.isDefault),
-        stages,
-        projectIds: editingProjectIds,
-      });
-      await onSaveGraph({ workflowId: savedTemplate.id, graph, status: "published" });
-      setGraphStatusByWorkflowId((prev) => ({ ...prev, [savedTemplate.id]: "published" }));
-      setEditingTemplateId(savedTemplate.id);
-      form.setFieldsValue({ name: savedTemplate.name, isDefault: Boolean(values.isDefault) });
-    } catch (error) {
-      const messageText = error instanceof Error ? error.message : "未知错误";
-      const warning = `发布工作流失败：${messageText}`;
-      message.error(warning);
-    }
-  }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canvasEditorOpen]);
 
   async function startEditingTemplate(row: WorkflowTemplateItem) {
     const currentSeq = editingLoadSeqRef.current + 1;
     editingLoadSeqRef.current = currentSeq;
     setEditingTemplateId(row.id);
-    setValidationErrors([]);
-    setCanvasSnapshot(createDefaultCanvasSnapshot());
+    setServerValidationErrors([]);
+    setDryRunOpen(false);
+    setChecklistOpen(false);
+    setIsDirty(false);
+    dispatchHistory({ type: "reset", snapshot: createDefaultCanvasSnapshot() });
     try {
       const graphItem = await onLoadGraphItem(row.id);
       if (editingLoadSeqRef.current !== currentSeq) return;
-      setCanvasSnapshot(workflowGraphToCanvasSnapshotImpl(graphItem?.graph));
+      const loaded = workflowGraphToCanvasSnapshotImpl(graphItem?.graph);
+      dispatchHistory({
+        type: "reset",
+        snapshot: loaded.nodes.length > 0 ? loaded : createStarterCanvasSnapshot(fallbackEmployeeId),
+      });
     } catch {
       if (editingLoadSeqRef.current !== currentSeq) return;
-      setCanvasSnapshot(createDefaultCanvasSnapshot());
+      dispatchHistory({ type: "reset", snapshot: createStarterCanvasSnapshot(fallbackEmployeeId) });
     }
     if (editingLoadSeqRef.current !== currentSeq) return;
-    form.setFieldsValue({
-      name: row.name,
-      isDefault: row.isDefault,
-    });
+    setWorkflowName(row.name);
+    setWorkflowIsDefault(row.isDefault);
     setEditingProjectIds(workflowProjectIds[row.id] ?? []);
     setCanvasEditorOpen(true);
   }
@@ -328,9 +641,121 @@ export function WorkflowConfigModal({
       return next;
     });
     if (editingTemplateId === workflowId) {
-      closeCanvasEditor();
+      forceCloseCanvasEditor();
     }
   }
+
+  function handleJumpToErrorNode(nodeId?: string) {
+    if (!nodeId) return;
+    setDryRunOpen(false);
+    setFocusRequest({ nodeId, seq: Date.now() });
+    setChecklistOpen(false);
+  }
+
+  const checklistContent = (
+    <div className="app-workflow-checklist-popover">
+      {effectiveValidationErrors.length === 0 ? (
+        <Space size={8}>
+          <CheckCircleOutlined style={{ color: "#52c41a", fontSize: 16 }} />
+          <div>
+            <Typography.Text strong style={{ display: "block" }}>
+              画布结构校验通过
+            </Typography.Text>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              所有节点、连线与入口出口配置完整，可以安全保存或发布。
+            </Typography.Text>
+          </div>
+        </Space>
+      ) : (
+        <Space orientation="vertical" size={10} style={{ width: "100%" }}>
+          {groupedValidationErrors.map(([groupTitle, groupItems]) => (
+            <div key={groupTitle} className="app-workflow-config-error-group">
+              <Typography.Text strong style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+                {groupTitle} ({groupItems.length})
+              </Typography.Text>
+              <Space orientation="vertical" size={6} style={{ width: "100%" }}>
+                {groupItems.map((item) => {
+                  const targetNode = item.nodeId
+                    ? canvasSnapshot.nodes.find((n) => n.id === item.nodeId)
+                    : null;
+                  return (
+                    <div
+                      key={`${item.code}-${item.nodeId ?? ""}-${item.edgeId ?? ""}`}
+                      className={`app-workflow-checklist-item${item.nodeId ? " app-workflow-checklist-item--clickable" : ""}`}
+                      onClick={() => handleJumpToErrorNode(item.nodeId)}
+                    >
+                      <div className="app-workflow-checklist-item__head">
+                        <Typography.Text type="danger" style={{ fontSize: 12, fontWeight: 500 }}>
+                          {item.message}
+                        </Typography.Text>
+                        {targetNode ? <Tag color="red">{targetNode.title || targetNode.id}</Tag> : null}
+                      </div>
+                      <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                        建议：{getWorkflowValidationSuggestionImpl(item.code)}
+                      </Typography.Text>
+                    </div>
+                  );
+                })}
+              </Space>
+            </div>
+          ))}
+        </Space>
+      )}
+    </div>
+  );
+
+  const settingsPopoverContent = (
+    <div className="app-workflow-studio-settings-popover">
+      <div className="app-workflow-studio-settings-row">
+        <div>
+          <Typography.Text strong style={{ fontSize: 12, display: "block" }}>
+            设为默认工作流
+          </Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+            派发任务时默认优先选用此工作流
+          </Typography.Text>
+        </div>
+        <Switch
+          size="small"
+          checked={workflowIsDefault}
+          checkedChildren="是"
+          unCheckedChildren="否"
+          onChange={(checked) => {
+            setWorkflowIsDefault(checked);
+            setIsDirty(true);
+          }}
+        />
+      </div>
+
+      {projects && projects.length > 0 ? (
+        <div className="app-workflow-studio-settings-block">
+          <Typography.Text strong style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+            所属工作区
+          </Typography.Text>
+          <Select
+            mode="multiple"
+            allowClear
+            size="small"
+            style={{ width: "100%" }}
+            placeholder="选择关联工作区"
+            maxTagCount="responsive"
+            value={editingProjectIds}
+            onChange={(value: string[]) => {
+              setEditingProjectIds(value);
+              setIsDirty(true);
+            }}
+            options={projects.map((p) => ({ value: p.id, label: p.name }))}
+          />
+        </div>
+      ) : null}
+
+      <div className="app-workflow-studio-settings-stats">
+        <Tag icon={<NodeIndexOutlined />}>{canvasNodeCount} 节点</Tag>
+        <Tag icon={<TeamOutlined />}>{canvasStageCount} 阶段 / {canvasAssignedAgentRoleCount} 角色</Tag>
+        <Tag icon={<BranchesOutlined />}>{canvasFlowEdgeCount} 连线</Tag>
+      </div>
+    </div>
+  );
 
   const libraryToolbar =
     templates.length > 0 ? (
@@ -350,16 +775,31 @@ export function WorkflowConfigModal({
           onChange={(value) => setStatusFilter(value)}
           className="app-workflow-config-library-filter"
         />
-        <Button
-          title="新建工作流"
-          size="small"
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={openNewProtocolEditor}
-          className="app-workflow-config-library-create"
-        >
-          新建工作流
-        </Button>
+        <Space size={6} className="app-workflow-config-library-create">
+          <Button
+            size="small"
+            icon={<AppstoreAddOutlined />}
+            onClick={() => setPresetModalMode("create")}
+          >
+            预设模板
+          </Button>
+          <Button
+            size="small"
+            icon={<UploadOutlined />}
+            onClick={() => setImportModalOpen(true)}
+          >
+            导入 JSON
+          </Button>
+          <Button
+            title="新建工作流"
+            size="small"
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={openNewProtocolEditor}
+          >
+            新建工作流
+          </Button>
+        </Space>
       </div>
     ) : null;
 
@@ -368,9 +808,31 @@ export function WorkflowConfigModal({
       {templates.length === 0 ? (
         <div className="app-workflow-config-library-empty">
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无工作流，创建后可编排阶段与角色委派">
-            <Button title="新建工作流" type="primary" size="small" icon={<PlusOutlined />} onClick={openNewProtocolEditor}>
-              新建工作流
-            </Button>
+            <Space size={8} wrap>
+              <Button
+                title="新建工作流"
+                type="primary"
+                size="small"
+                icon={<PlusOutlined />}
+                onClick={openNewProtocolEditor}
+              >
+                新建工作流
+              </Button>
+              <Button
+                size="small"
+                icon={<AppstoreAddOutlined />}
+                onClick={() => setPresetModalMode("create")}
+              >
+                从预设模板创建
+              </Button>
+              <Button
+                size="small"
+                icon={<UploadOutlined />}
+                onClick={() => setImportModalOpen(true)}
+              >
+                导入 JSON
+              </Button>
+            </Space>
           </Empty>
         </div>
       ) : (
@@ -405,10 +867,33 @@ export function WorkflowConfigModal({
                   </Space>
                 ),
               },
+              ...(projects && projects.length > 0
+                ? [
+                    {
+                      title: "所属工作区",
+                      key: "projects",
+                      width: 180,
+                      render: (_: unknown, row: WorkflowTemplateItem) => {
+                        const pids = workflowProjectIds[row.id] ?? [];
+                        if (pids.length === 0) {
+                          return <Typography.Text type="secondary">全局可用</Typography.Text>;
+                        }
+                        return (
+                          <Space size={4} wrap>
+                            {pids.slice(0, 2).map((pid) => (
+                              <Tag key={pid}>{projectNameById[pid] ?? pid}</Tag>
+                            ))}
+                            {pids.length > 2 ? <Tag>+{pids.length - 2}</Tag> : null}
+                          </Space>
+                        );
+                      },
+                    },
+                  ]
+                : []),
               {
                 title: "阶段",
                 key: "stages",
-                width: 88,
+                width: 84,
                 render: (_, row) => `${row.stages.length} 个`,
               },
               {
@@ -421,9 +906,9 @@ export function WorkflowConfigModal({
               {
                 title: "操作",
                 key: "actions",
-                width: 120,
+                width: 210,
                 render: (_, row) => (
-                  <Space size={4} onClick={(event) => event.stopPropagation()}>
+                  <Space size={8} onClick={(event) => event.stopPropagation()}>
                     <Button
                       type="link"
                       size="small"
@@ -433,6 +918,28 @@ export function WorkflowConfigModal({
                       }}
                     >
                       编辑
+                    </Button>
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<CopyOutlined />}
+                      className="app-workflow-config-library-action"
+                      onClick={() => {
+                        void handleDuplicateRowTemplate(row);
+                      }}
+                    >
+                      复制
+                    </Button>
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<DownloadOutlined />}
+                      className="app-workflow-config-library-action"
+                      onClick={() => {
+                        void handleExportRowTemplate(row);
+                      }}
+                    >
+                      导出
                     </Button>
                     <Popconfirm
                       title="确认删除该工作流？"
@@ -452,10 +959,12 @@ export function WorkflowConfigModal({
         </>
       )}
 
+      {/* 主流全屏工作流 Studio 编排器（单层紧凑顶部栏，消除双层标题与背景透出） */}
       <Modal
-        title={editingTemplate ? `编辑工作流 · ${editingTemplate.name}` : "新建工作流"}
+        title={null}
+        closable={false}
         open={canvasEditorOpen}
-        onCancel={closeCanvasEditor}
+        onCancel={requestCloseCanvasEditor}
         footer={null}
         width="100vw"
         rootClassName="app-workflow-config-canvas-modal-root"
@@ -471,7 +980,6 @@ export function WorkflowConfigModal({
             top: 0,
             paddingBottom: 0,
           },
-          header: { flex: "0 0 auto", marginBottom: 0 },
           body: {
             flex: 1,
             minHeight: 0,
@@ -480,123 +988,263 @@ export function WorkflowConfigModal({
             flexDirection: "column",
             overflow: "hidden",
           },
-          mask: { width: "100vw", height: "100vh" },
+          mask: { width: "100vw", height: "100vh", background: "var(--ant-color-bg-container)" },
         }}
       >
         <main className="app-workflow-config-workspace app-workflow-config-workspace--fullscreen">
-          <header className="app-workflow-config-toolbar">
-            <div className="app-workflow-config-toolbar__head">
-              <div className="app-workflow-config-toolbar__identity">
-                <Typography.Text className="app-workflow-config-toolbar__eyebrow">工作流画布</Typography.Text>
-                <Typography.Text strong className="app-workflow-config-toolbar__title">
-                  {editingTemplate ? editingTemplate.name : "新建工作流"}
-                </Typography.Text>
-              </div>
-              <Space size={6} wrap className="app-workflow-config-toolbar__stats">
-                <Tag icon={<NodeIndexOutlined />}>{canvasStageCount} 阶段</Tag>
-                <Tag icon={<BranchesOutlined />}>{canvasFlowEdgeCount} 连线</Tag>
-                <Tag icon={<TeamOutlined />}>{canvasAssignedAgentRoleCount} 角色</Tag>
-                {currentGraphStatus === "published" ? <Tag color="success">已发布</Tag> : null}
-                {currentGraphStatus === "draft" ? <Tag color="processing">草稿</Tag> : null}
-                {currentGraphStatus === "unknown" ? <Tag color="warning">状态未知</Tag> : null}
-                {currentGraphStatus === "none" ? <Tag>未生成</Tag> : null}
-              </Space>
+          <header className="app-workflow-studio-topbar">
+            <div className="app-workflow-studio-topbar__left">
+              <Button
+                size="small"
+                icon={<ArrowLeftOutlined />}
+                onClick={requestCloseCanvasEditor}
+              >
+                返回
+              </Button>
+              <Input
+                ref={(el) => {
+                  nameInputRef.current = el;
+                }}
+                size="small"
+                value={workflowName}
+                onChange={(e) => {
+                  setWorkflowName(e.target.value);
+                  setIsDirty(true);
+                }}
+                placeholder="输入工作流名称…"
+                className="app-workflow-studio-topbar__name-input"
+              />
+              {renderWorkflowGraphStatusTag(currentGraphStatus)}
+              {isDirty ? <Tag color="orange">未保存</Tag> : null}
+              <Popover
+                trigger="click"
+                placement="bottomLeft"
+                title="工作流设置"
+                content={settingsPopoverContent}
+              >
+                <Button size="small" type="text" icon={<SettingOutlined />}>
+                  设置
+                </Button>
+              </Popover>
+              <Dropdown
+                trigger={["click"]}
+                menu={{
+                  items: [
+                    {
+                      key: "manage-assistants",
+                      icon: <UserOutlined />,
+                      label: `助手管理（${assistants.length}）`,
+                      onClick: () => handleTriggerExecutorAction("manage-assistants"),
+                    },
+                    {
+                      key: "manage-terminals",
+                      icon: <CodeOutlined />,
+                      label: `终端管理（${localEmployees.length}）`,
+                      onClick: () => handleTriggerExecutorAction("manage-terminals"),
+                    },
+                    { type: "divider" },
+                    {
+                      key: "create-agent",
+                      icon: <CompassOutlined />,
+                      label: "新增智能体",
+                      onClick: () => handleTriggerExecutorAction("create-agent"),
+                    },
+                    {
+                      key: "create-assistant",
+                      icon: <PlusOutlined />,
+                      label: "新增助手",
+                      onClick: () => handleTriggerExecutorAction("create-assistant"),
+                    },
+                    {
+                      key: "create-terminal",
+                      icon: <PlusOutlined />,
+                      label: "新增终端",
+                      onClick: () => handleTriggerExecutorAction("create-terminal"),
+                    },
+                  ],
+                }}
+              >
+                <Button size="small" type="text" icon={<TeamOutlined />}>
+                  角色入口
+                </Button>
+              </Dropdown>
             </div>
 
-            <Form
-              form={form}
-              layout="inline"
-              initialValues={{ name: "", isDefault: false }}
-              className="app-workflow-config-toolbar__form"
-            >
-              <div className="app-workflow-config-toolbar__fields">
-                <div className="app-workflow-config-toolbar__field">
-                  <span className="app-workflow-config-toolbar__label">工作流名称</span>
-                  <Form.Item name="name">
-                    <Input placeholder="输入工作流名称" className="app-workflow-config-name-input" />
-                  </Form.Item>
-                </div>
-                <div className="app-workflow-config-toolbar__field app-workflow-config-toolbar__field--switch">
-                  <span className="app-workflow-config-toolbar__label">默认工作流</span>
-                  <Form.Item name="isDefault" valuePropName="checked">
-                    <Switch checkedChildren="是" unCheckedChildren="否" />
-                  </Form.Item>
-                </div>
-                {projects && projects.length > 0 ? (
-                  <div className="app-workflow-config-toolbar__field app-workflow-config-toolbar__field--projects">
-                    <span className="app-workflow-config-toolbar__label">所属工作区</span>
-                    <Form.Item>
-                      <Select
-                        mode="multiple"
-                        allowClear
-                        placeholder="选择工作区"
-                        maxTagCount="responsive"
-                        value={editingProjectIds}
-                        onChange={(value: string[]) => setEditingProjectIds(value)}
-                        options={projects.map((p) => ({
-                          value: p.id,
-                          label: p.name,
-                        }))}
-                        className="app-workflow-config-project-select"
-                      />
-                    </Form.Item>
-                  </div>
-                ) : null}
-              </div>
-              <div className="app-workflow-config-toolbar__actions">
-                <Button size="small" type="primary" loading={loading} onClick={() => void handleSave()}>
-                  {editingTemplate ? "保存草稿" : "创建草稿"}
+            <div className="app-workflow-studio-topbar__center">
+              <Tooltip title="撤销 (⌘Z)">
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<UndoOutlined />}
+                  disabled={undoStack.length === 0}
+                  onClick={handleUndo}
+                  aria-label="撤销"
+                />
+              </Tooltip>
+              <Tooltip title="重做 (⌘⇧Z)">
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<RedoOutlined />}
+                  disabled={redoStack.length === 0}
+                  onClick={handleRedo}
+                  aria-label="重做"
+                />
+              </Tooltip>
+
+              <span className="app-workflow-studio-topbar__divider" />
+
+              <Dropdown
+                trigger={["click"]}
+                menu={{
+                  items: [
+                    { key: "LR", label: "水平自动整理（左 → 右）", onClick: () => handleAutoLayout("LR") },
+                    { key: "TB", label: "垂直自动整理（上 → 下）", onClick: () => handleAutoLayout("TB") },
+                  ],
+                }}
+              >
+                <Button size="small" type="text" icon={<ApartmentOutlined />}>
+                  自动整理
                 </Button>
-                <Button size="small" loading={loading} onClick={() => void handlePublish()}>
-                  发布工作流
+              </Dropdown>
+
+              <Button
+                size="small"
+                type="text"
+                icon={<AppstoreAddOutlined />}
+                onClick={() => setPresetModalMode("apply")}
+              >
+                模板
+              </Button>
+
+              <Tooltip title="导出当前工作流为 JSON (DSL)">
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<DownloadOutlined />}
+                  onClick={handleExportCurrentCanvas}
+                >
+                  导出
                 </Button>
-                <Button size="small" onClick={closeCanvasEditor}>
-                  关闭
-                </Button>
-              </div>
-            </Form>
+              </Tooltip>
+            </div>
+
+            <div className="app-workflow-studio-topbar__right">
+              <Popover
+                trigger="click"
+                placement="bottomRight"
+                open={checklistOpen}
+                onOpenChange={setChecklistOpen}
+                title={
+                  <Space size={6}>
+                    <span>检查清单</span>
+                    {effectiveValidationErrors.length === 0 ? (
+                      <Tag color="success">全部通过</Tag>
+                    ) : (
+                      <Tag color="error">{effectiveValidationErrors.length} 项待修复</Tag>
+                    )}
+                  </Space>
+                }
+                content={checklistContent}
+              >
+                <Badge count={effectiveValidationErrors.length} size="small" offset={[-2, 2]}>
+                  <Button
+                    size="small"
+                    icon={
+                      effectiveValidationErrors.length > 0 ? (
+                        <ExclamationCircleOutlined style={{ color: "#ff4d4f" }} />
+                      ) : (
+                        <CheckCircleOutlined style={{ color: "#52c41a" }} />
+                      )
+                    }
+                  >
+                    检查清单
+                  </Button>
+                </Badge>
+              </Popover>
+
+              <Button
+                size="small"
+                type={dryRunOpen ? "primary" : "default"}
+                ghost={dryRunOpen}
+                icon={<PlayCircleOutlined />}
+                onClick={() => setDryRunOpen((prev) => !prev)}
+              >
+                {dryRunOpen ? "关闭试运行" : "试运行"}
+              </Button>
+
+              <Button
+                size="small"
+                icon={<SaveOutlined />}
+                loading={loading}
+                onClick={() => void persistWorkflow("draft")}
+              >
+                {editingTemplate ? "保存草稿" : "创建草稿"}
+              </Button>
+
+              <Button
+                size="small"
+                type="primary"
+                icon={<SendOutlined />}
+                loading={loading}
+                onClick={() => void persistWorkflow("published")}
+              >
+                发布工作流
+              </Button>
+            </div>
           </header>
 
-          {validationErrors.length > 0 && (
-            <Alert
-              className="app-workflow-config-validation-alert"
-              type="error"
-              showIcon
-              message="工作流画布校验未通过"
-              description={
-                <div>
-                  {groupedValidationErrors.map(([groupTitle, groupItems]) => (
-                    <div key={groupTitle} className="app-workflow-config-error-group">
-                      <Typography.Text strong>{groupTitle}</Typography.Text>
-                      {groupItems.map((item) => (
-                        <div key={`${item.code}-${item.nodeId ?? ""}-${item.edgeId ?? ""}`}>
-                          <Typography.Text>
-                            [{item.code}] {item.message}
-                          </Typography.Text>
-                          <Typography.Text type="secondary" className="app-workflow-config-error-suggestion">
-                            建议：{getWorkflowValidationSuggestionImpl(item.code)}
-                          </Typography.Text>
-                        </div>
-                      ))}
-                    </div>
-                  ))}
-                </div>
-              }
-            />
-          )}
-
-          <div className="app-workflow-config-canvas-shell">
+          <div className="app-workflow-config-canvas-shell app-workflow-config-canvas-shell--studio">
             <WorkflowCanvasEditorImpl
               key={editingTemplateId ?? "new-delegation-workflow"}
               value={canvasSnapshot}
-              onChange={setCanvasSnapshot}
-              employees={employees}
+              onChange={commitCanvasChange}
+              employees={localEmployees}
               selectableEmployeeIds={selectableEmployeeIds}
+              collabAgents={collabAgents}
+              assistants={assistants}
               repositoryPath={repositoryPath}
+              validationErrors={effectiveValidationErrors}
+              focusRequest={focusRequest}
+              dryRunOpen={dryRunOpen}
+              onCloseDryRun={() => setDryRunOpen(false)}
+              onOpenTemplateGallery={() => setPresetModalMode("apply")}
+              onRequestUndo={handleUndo}
+              onRequestRedo={handleRedo}
+              onAutoLayout={handleAutoLayout}
+              onExecutorQuickAction={handleTriggerExecutorAction}
             />
           </div>
         </main>
       </Modal>
+
+      <WorkflowExecutorQuickModals
+        activeAction={executorModalAction}
+        employees={localEmployees}
+        repositoryPath={repositoryPath}
+        onClose={() => {
+          setExecutorModalAction(null);
+          onExecutorCreatedRef.current = undefined;
+        }}
+        onEmployeesUpdated={setLocalEmployees}
+        onCollabAgentsRefresh={reloadCollabAgents}
+        onExecutorCreated={(executorId) => {
+          onExecutorCreatedRef.current?.(executorId);
+        }}
+      />
+
+      <WorkflowTemplateGalleryModal
+        open={presetModalMode !== null}
+        mode={presetModalMode ?? "create"}
+        onCancel={() => setPresetModalMode(null)}
+        onSelectPreset={handleApplyOrCreateFromPreset}
+      />
+
+      <WorkflowDslImportModal
+        open={importModalOpen}
+        onCancel={() => setImportModalOpen(false)}
+        onImport={handleImportDsl}
+      />
     </div>
   );
 

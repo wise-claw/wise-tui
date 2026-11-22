@@ -3,6 +3,8 @@ import type { WorkflowGraphNodeData } from "../../types";
 import { normalizeWorkflowVariables } from "../../utils/workflowVariables";
 import { branchPortLabelFromId, normalizeBranchConditions } from "../../services/workflowBranchEvaluation";
 import { normalizeLoopExitConditions, normalizeLoopMaxIterations } from "../../services/workflowLoop";
+import { normalizeVariableAssignments } from "../../services/workflowVariableAssign";
+import { normalizeEndOutputVariables } from "../../services/workflowEndOutput";
 import { normalizeWorkflowStageOutcomeCriteria } from "../../utils/workflowStageOutcomeCriteria";
 import {
   STAGE_TASK_BASIS_REF_SEPARATOR,
@@ -139,6 +141,22 @@ export function canvasNodeItemFromX6Node(node: X6Node): CanvasNodeItem {
     loopExitConditions: normalizeLoopExitConditions(raw.loopExitConditions),
     loopMaxIterations: normalizeLoopMaxIterations(raw.loopMaxIterations),
     workflowVariables: normalizeWorkflowVariables(raw.workflowVariables),
+    variableAssignments: normalizeVariableAssignments(raw.variableAssignments),
+    httpMethod: raw.httpMethod as CanvasNodeItem["httpMethod"],
+    httpUrl: raw.httpUrl,
+    httpHeaders: Array.isArray(raw.httpHeaders) ? raw.httpHeaders : undefined,
+    httpBody: raw.httpBody,
+    httpTimeoutSeconds: typeof raw.httpTimeoutSeconds === "number" ? raw.httpTimeoutSeconds : undefined,
+    httpResponseVariable: raw.httpResponseVariable,
+    httpContinueOnError: typeof raw.httpContinueOnError === "boolean" ? raw.httpContinueOnError : undefined,
+    humanPrompt: raw.humanPrompt,
+    humanApprovalMode: raw.humanApprovalMode as CanvasNodeItem["humanApprovalMode"],
+    humanAssigneeHint: raw.humanAssigneeHint,
+    humanTimeoutMinutes: typeof raw.humanTimeoutMinutes === "number" ? raw.humanTimeoutMinutes : undefined,
+    endOutputTemplate: raw.endOutputTemplate,
+    endOutputVariables: normalizeEndOutputVariables(raw.endOutputVariables),
+    noteText: raw.noteText,
+    noteColor: raw.noteColor as CanvasNodeItem["noteColor"],
     passthroughData: raw.passthroughData,
   };
 }
@@ -225,6 +243,22 @@ export function snapshotFromWorkflowGraph(graph: Graph): CanvasSnapshot {
       loopExitConditions: normalizeLoopExitConditions(data.loopExitConditions),
       loopMaxIterations: normalizeLoopMaxIterations(data.loopMaxIterations),
       workflowVariables: normalizeWorkflowVariables(data.workflowVariables),
+      variableAssignments: normalizeVariableAssignments(data.variableAssignments),
+      httpMethod: data.httpMethod as CanvasNodeItem["httpMethod"],
+      httpUrl: data.httpUrl as string | undefined,
+      httpHeaders: Array.isArray(data.httpHeaders) ? (data.httpHeaders as CanvasNodeItem["httpHeaders"]) : undefined,
+      httpBody: data.httpBody as string | undefined,
+      httpTimeoutSeconds: typeof data.httpTimeoutSeconds === "number" ? data.httpTimeoutSeconds : undefined,
+      httpResponseVariable: data.httpResponseVariable as string | undefined,
+      httpContinueOnError: typeof data.httpContinueOnError === "boolean" ? data.httpContinueOnError : undefined,
+      humanPrompt: data.humanPrompt as string | undefined,
+      humanApprovalMode: data.humanApprovalMode as CanvasNodeItem["humanApprovalMode"],
+      humanAssigneeHint: data.humanAssigneeHint as string | undefined,
+      humanTimeoutMinutes: typeof data.humanTimeoutMinutes === "number" ? data.humanTimeoutMinutes : undefined,
+      endOutputTemplate: data.endOutputTemplate as string | undefined,
+      endOutputVariables: normalizeEndOutputVariables(data.endOutputVariables),
+      noteText: data.noteText as string | undefined,
+      noteColor: data.noteColor as CanvasNodeItem["noteColor"],
       passthroughData: data.passthroughData as Record<string, unknown> | undefined,
       x: pos.x,
       y: pos.y,
@@ -279,7 +313,22 @@ export function snapshotFromWorkflowGraph(graph: Graph): CanvasSnapshot {
         target,
         sourcePort,
         targetPort,
-        label: labelFromEdge || branchLabel || (sourcePort === "if" ? "通过" : sourcePort === "else" ? "驳回" : sourcePort === "loop-body" ? "循环体" : sourcePort === "loop-next" ? "下一步" : sourcePort === "loop-back" ? "返回循环" : undefined),
+        label:
+          labelFromEdge ||
+          branchLabel ||
+          (targetPort === "loop-back-in"
+            ? "返回循环"
+            : sourcePort === "if"
+              ? "通过"
+              : sourcePort === "else"
+                ? "驳回"
+                : sourcePort === "loop-body"
+                  ? "循环体"
+                  : sourcePort === "loop-next"
+                    ? "下一步"
+                    : sourcePort === "loop-back"
+                      ? "返回循环"
+                      : undefined),
       };
     })
     .filter((edge) => edge.source && edge.target && nodeIdSet.has(edge.source) && nodeIdSet.has(edge.target))

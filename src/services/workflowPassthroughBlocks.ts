@@ -4,6 +4,7 @@ import { workflowVariablesFromGraph } from "./workflowGraphRuntime";
 import { formatPromptPassthroughBlockFromNode } from "./workflowPromptTemplate";
 import { formatCodePassthroughBlockFromNode } from "./workflowCodeExecution";
 import { formatKnowledgePassthroughBlockFromNode } from "./workflowKnowledgeRetrieval";
+import { formatHttpPassthroughBlockFromNode } from "./workflowHttpRequest";
 
 function passthroughContext(
   graph: WorkflowGraph | null | undefined,
@@ -29,17 +30,26 @@ export function formatPassthroughBlockForNode(
   graph?: WorkflowGraph | null,
   taskContent?: string,
   loopStack?: import("../types/workflowLoop").WorkflowLoopFrame[],
+  runtimeVariables?: Record<string, string>,
 ): string {
-  const ctx = passthroughContext(graph, taskContent, loopStack);
+  const baseCtx = passthroughContext(graph, taskContent, loopStack);
+  const ctx: BranchEvaluationContext = {
+    ...baseCtx,
+    variables: {
+      ...baseCtx.variables,
+      ...(runtimeVariables ?? {}),
+    },
+  };
   if (node.type === "prompt") {
     return formatPromptPassthroughBlockFromNode(node, ctx);
   }
   if (node.type === "knowledge") return formatKnowledgePassthroughBlock(node, ctx);
   if (node.type === "code") return formatCodePassthroughBlock(node, ctx);
+  if (node.type === "http") return formatHttpPassthroughBlockFromNode(node, ctx);
   return "";
 }
 
 export function isPassthroughGraphNodeType(type: WorkflowGraphNode["type"]): boolean {
-  // code（尤其 Shell）由运行时停留并真实执行，不再仅注入说明文本。
-  return type === "prompt" || type === "knowledge";
+  // code（尤其 Shell）由运行时停留并真实执行；http 作为结构化调用说明透传到下游。
+  return type === "prompt" || type === "knowledge" || type === "http";
 }

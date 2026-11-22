@@ -405,7 +405,7 @@ pub(crate) fn validate_workflow_graph(
     }
     if let (Some(id), Some(node_type)) = (node_id, node_type) {
       let outgoing = outgoing_counts.get(&id).copied().unwrap_or(0);
-      if outgoing > 1 && node_type != "branch" && node_type != "loop" {
+      if outgoing > 1 && node_type != "branch" && node_type != "loop" && node_type != "human" {
         let is_acceptance_gateway = node
           .get("data")
           .and_then(|v| v.as_object())
@@ -483,7 +483,7 @@ pub(crate) fn validate_workflow_graph(
         .filter(|v| !v.is_empty());
       let node_type = node.get("type").and_then(|v| v.as_str()).map(str::trim);
       if let Some(id) = node_id {
-        if matches!(node_type, Some("start") | Some("end")) {
+        if matches!(node_type, Some("start") | Some("end") | Some("note")) {
           continue;
         }
         if !reachable.contains(&id) {

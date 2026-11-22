@@ -2,11 +2,17 @@ import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { DeleteOutlined, PlusOutlined, QuestionCircleOutlined } from "@ant-design/icons";
 import { HoverHint } from "../shared/HoverHint";
 import { Button, Form, Input, Modal, Select, Space, Switch } from "antd";
-import type { FormInstance } from "antd";
+import type { FormInstance, SelectProps } from "antd";
 import { Suspense } from "react";
-import type { WorkflowStageOutcomeCriterion } from "../../types";
+import type { EmployeeItem, WorkflowStageOutcomeCriterion } from "../../types";
+import type { AssistantEntry } from "../../types/assistant";
+import type { CollabAgentSummary } from "../../types/collaboration";
 import type { CanvasNodeItem } from "../workflowGraph/workflowX6CanvasShared";
 import { OPTIMIZE_TONE_OPTIONS, type OptimizeTone } from "./optimizeTone";
+import {
+  WorkflowExecutorSelector,
+  type WorkflowExecutorQuickAction,
+} from "./WorkflowExecutorSelector";
 
 const TiptapEditor = lazyWithRetry(() => import("../TiptapEditor").then((module) => ({ default: module.TiptapEditor })));
 
@@ -24,7 +30,12 @@ interface WorkflowNodeEditModalProps {
   editingNode: CanvasNodeItem | null;
   form: FormInstance<WorkflowNodeEditFormValues>;
   stageTaskBasisSelectOptions: { value: string; label: string }[];
-  employeeOptions: { value: string; label: string }[];
+  employeeOptions: NonNullable<SelectProps["options"]>;
+  employees?: EmployeeItem[];
+  selectableEmployeeIds?: string[];
+  collabAgents?: CollabAgentSummary[];
+  assistants?: AssistantEntry[];
+  onExecutorQuickAction?: (action: WorkflowExecutorQuickAction) => void;
   optimizeToneByField: Record<"stageTask" | "acceptanceCriteria", OptimizeTone>;
   optimizingField: "stageTask" | "acceptanceCriteria" | null;
   canOptimize: boolean;
@@ -39,6 +50,11 @@ export function WorkflowNodeEditModal({
   form,
   stageTaskBasisSelectOptions,
   employeeOptions,
+  employees,
+  selectableEmployeeIds,
+  collabAgents,
+  assistants,
+  onExecutorQuickAction,
   optimizeToneByField,
   optimizingField,
   canOptimize,
@@ -118,9 +134,21 @@ export function WorkflowNodeEditModal({
             </div>
           </div>
         </Form.Item>
-        <Form.Item label="执行终端" name="employeeId" rules={[{ required: true, message: "请选择执行终端" }]}>
-          <Select size="small" allowClear showSearch options={employeeOptions} placeholder="请选择终端" />
-        </Form.Item>
+        {employees ? (
+          <Form.Item name="employeeId" rules={[{ required: true, message: "请选择执行角色" }]}>
+            <WorkflowExecutorSelector
+              employees={employees}
+              selectableEmployeeIds={selectableEmployeeIds}
+              collabAgents={collabAgents}
+              assistants={assistants}
+              onQuickAction={onExecutorQuickAction}
+            />
+          </Form.Item>
+        ) : (
+          <Form.Item label="执行角色（智能体 / 助手 / 终端）" name="employeeId" rules={[{ required: true, message: "请选择执行角色" }]}>
+            <Select size="small" allowClear showSearch optionFilterProp="label" options={employeeOptions} placeholder="选择智能体、助手模板或执行终端" />
+          </Form.Item>
+        )}
         <div className="app-workflow-node-edit-form__field-header">
           <span className="app-workflow-node-edit-form__field-title app-workflow-node-edit-form__field-title--with-hint">
             阶段成果（可选）

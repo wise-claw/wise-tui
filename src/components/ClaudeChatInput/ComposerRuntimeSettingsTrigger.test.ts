@@ -43,4 +43,17 @@ describe("composer runtime settings menu items", () => {
     expect(engineItems).toHaveLength(1);
     expect(engineItems?.[0]?.key).toBe("claude");
   });
+
+  test("only shows engines configured as visible", () => {
+    const engineItems = buildSessionExecutionEngineMenuItems({
+      engine: "claude",
+      codexAvailable: true,
+      cursorAvailable: true,
+      geminiAvailable: true,
+      opencodeAvailable: true,
+      antigravityAvailable: true,
+      hiddenEngines: new Set(["cursor", "gemini", "opencode"]),
+    });
+    expect(engineItems?.map((item) => item?.key)).toEqual(["claude", "codex-rpc", "antigravity"]);
+  });
 });

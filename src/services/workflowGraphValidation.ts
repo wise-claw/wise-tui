@@ -45,6 +45,7 @@ function isAcceptanceGateway(node: WorkflowGraphNode): boolean {
 function allowsMultipleOutgoing(node: WorkflowGraphNode): boolean {
   if (node.type === "branch") return true;
   if (node.type === "loop") return true;
+  if (node.type === "human") return true;
   if (isAcceptanceGateway(node)) return true;
   return false;
 }
@@ -194,11 +195,34 @@ export function validateWorkflowGraphStructure(graph: WorkflowGraph): WorkflowGr
       });
     }
     for (const node of nodes) {
-      if (node.type === "start" || node.type === "end") continue;
+      if (node.type === "start" || node.type === "end" || node.type === "note") continue;
       if (!reachable.has(node.id)) {
         errors.push({
           code: "WF_GRAPH_NODE_UNREACHABLE",
           message: "节点从 start 不可达（孤岛节点）",
+          nodeId: node.id,
+        });
+      }
+    }
+  }
+
+  for (const node of nodes) {
+    if (node.type === "http") {
+      const url = typeof node.data.httpUrl === "string" ? node.data.httpUrl.trim() : "";
+      if (!url) {
+        errors.push({
+          code: "WF_GRAPH_HTTP_URL_MISSING",
+          message: "HTTP 请求节点未填写目标 URL",
+          nodeId: node.id,
+        });
+      }
+    }
+    if (node.type === "human") {
+      const outgoing = outgoingEdges(graph, node.id);
+      if (outgoing.length === 0) {
+        errors.push({
+          code: "WF_GRAPH_HUMAN_OUTGOING_MISSING",
+          message: "人工审批节点至少需要一条出边",
           nodeId: node.id,
         });
       }

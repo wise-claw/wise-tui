@@ -6,7 +6,7 @@ export interface WorkflowMaterialCategory {
   materialKeys: string[];
 }
 
-/** Dify 风格分组：流程控制 / 智能体 / 逻辑 / 变换 */
+/** 主流 AI 工作流节点分类：流程控制 / 智能体与协作 / 逻辑控制 / 数据与集成 / 辅助标注 */
 export const WORKFLOW_MATERIAL_CATEGORIES: WorkflowMaterialCategory[] = [
   {
     key: "flow",
@@ -15,18 +15,23 @@ export const WORKFLOW_MATERIAL_CATEGORIES: WorkflowMaterialCategory[] = [
   },
   {
     key: "agent",
-    title: "智能体",
-    materialKeys: ["employee", "gateway"],
+    title: "智能体与协作",
+    materialKeys: ["employee", "gateway", "human"],
   },
   {
     key: "logic",
-    title: "逻辑",
+    title: "逻辑控制",
     materialKeys: ["branch", "loop"],
   },
   {
     key: "transform",
-    title: "变换",
-    materialKeys: ["prompt", "knowledge", "code"],
+    title: "数据与集成",
+    materialKeys: ["prompt", "knowledge", "code", "variable", "http"],
+  },
+  {
+    key: "annotation",
+    title: "辅助标注",
+    materialKeys: ["note"],
   },
 ];
 

@@ -64,6 +64,11 @@ describe("WorkflowConfigModal", () => {
 
     expect(html).toContain("搜索工作流");
     expect(html).toContain("新建工作流");
+    expect(html).toContain("预设模板");
+    expect(html).toContain("导入 JSON");
+    expect(html).toContain("复制");
+    expect(html).toContain("导出");
+    expect(html).toContain("Wise 工作区");
     expect(html).toContain("app-workflow-config-library-table");
     expect(html).toContain("需求交付工作流");
     expect(html).not.toContain("委派协议控制台");
