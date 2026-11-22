@@ -287,19 +287,32 @@ impl AntigravityStdoutMapper {
                     .filter(|s| !s.is_empty());
 
                 if !is_success {
-                    let msg = error_text
-                        .map(|s| s.to_string())
-                        .unwrap_or_else(|| format!("Antigravity CLI 执行失败（{status}）"));
-                    self.last_error = Some(msg);
-                } else if !self.emitted_text_delta && !response_text.trim().is_empty() {
+                    // 直接以 Antigravity CLI 助手消息展示错误，不再透传 Claude `result(is_error:true)`，
+                    // 避免前端弹出「Claude 轮次失败」以及因无可见助手消息触发「本轮未产出可见回复」兜底。
+                    let display_msg = match error_text {
+                        Some(err) => {
+                            self.last_error = Some(err.to_string());
+                            format!("Antigravity CLI 执行失败：{err}")
+                        }
+                        None => {
+                            let fallback = format!("Antigravity CLI 执行失败（{status}）");
+                            self.last_error = Some(fallback.clone());
+                            fallback
+                        }
+                    };
+                    out.push(antigravity_assistant_stream_line(&display_msg));
+                    return out;
+                }
+
+                if !self.emitted_text_delta && !response_text.trim().is_empty() {
                     out.push(antigravity_assistant_stream_line(response_text));
                 }
 
                 let mut result_obj = json!({
                     "type": "result",
-                    "subtype": if is_success { "success" } else { "error" },
-                    "is_error": !is_success,
-                    "result": if is_success { response_text } else { error_text.unwrap_or(response_text) },
+                    "subtype": "success",
+                    "is_error": false,
+                    "result": response_text,
                 });
                 if let Some(conv_id) = self.emitted_session_id.as_deref() {
                     result_obj["session_id"] = json!(conv_id);
@@ -401,7 +414,10 @@ mod tests {
         let err_line = r#"{"event":"result","result":{"conversation_id":"conv-9","status":"ERROR","error":"quota exceeded"}}"#;
         match mapper.map_line(err_line) {
             AntigravityStdoutMap::StreamLines(lines) => {
-                assert!(lines.iter().any(|l| l.contains(r#""is_error":true"#)));
+                assert!(!lines.iter().any(|l| l.contains(r#""is_error":true"#)));
+                assert!(lines
+                    .iter()
+                    .any(|l| l.contains("Antigravity CLI 执行失败：quota exceeded")));
                 assert_eq!(mapper.last_error(), Some("quota exceeded"));
             }
             other => panic!("unexpected: {other:?}"),
