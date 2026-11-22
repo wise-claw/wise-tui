@@ -2,7 +2,9 @@ import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine
 import { normalizeSessionExecutionEngine } from "../constants/sessionExecutionEngine";
 import { CURSOR_SDK_DEFAULT_MODEL } from "../constants/cursorSdk";
 import { OPENCODE_DEFAULT_MODEL } from "./opencodeModel";
+import { GEMINI_DEFAULT_MODEL } from "./geminiModel";
 import { QODER_DEFAULT_MODEL } from "./qoderModel";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "./antigravityModel";
 import { DEEPSEEK_DEFAULT_MODEL } from "./deepseekModel";
 import { normalizeClaudeReasoningEffort } from "../constants/claudeReasoningEffort";
 import { normalizeCodexReasoningEffort } from "../constants/codexReasoningEffort";
@@ -40,7 +42,9 @@ export function engineDefaultComposerModel(engine: SessionExecutionEngine): stri
   if (engine === "codex" || engine === "codex-rpc") return "";
   if (engine === "cursor") return CURSOR_SDK_DEFAULT_MODEL;
   if (engine === "opencode") return OPENCODE_DEFAULT_MODEL;
+  if (engine === "gemini") return GEMINI_DEFAULT_MODEL;
   if (engine === "qoder") return QODER_DEFAULT_MODEL;
+  if (engine === "antigravity") return ANTIGRAVITY_DEFAULT_MODEL;
   if (engine === "deepseek") return DEEPSEEK_DEFAULT_MODEL;
   return "sonnet";
 }

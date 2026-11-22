@@ -23,6 +23,7 @@ export type ExecutionEnvironmentDispatchDeps = {
   deepseekAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
+  antigravityAvailable?: boolean;
   createSession: (
     repositoryPath: string,
     repositoryName: string,
@@ -60,6 +61,7 @@ function resolveEngineAvailability(deps: ExecutionEnvironmentDispatchDeps) {
     geminiAvailable: deps.geminiAvailable ?? false,
     opencodeAvailable: deps.opencodeAvailable ?? false,
     qoderAvailable: deps.qoderAvailable ?? false,
+    antigravityAvailable: deps.antigravityAvailable ?? false,
     deepseekAvailable: deps.deepseekAvailable ?? false,
   };
 }

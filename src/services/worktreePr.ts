@@ -74,8 +74,15 @@ export interface SyncAndAutoFixPrResult {
   message: string;
 }
 
+interface PrWatcherEntry {
+  timer: ReturnType<typeof setInterval>;
+  latestTask: WorktreeInboxTask;
+  inFlight: boolean;
+  onSync?: (res: SyncAndAutoFixPrResult) => void;
+}
+
 const activePrFixLocks = new Set<string>();
-const watcherTimers = new Map<string, ReturnType<typeof setInterval>>();
+const watcherTimers = new Map<string, PrWatcherEntry>();
 
 export function parsePrCiChecks(raw: string | null | undefined): PrCiCheckItem[] {
   if (!raw) return [];
@@ -396,30 +403,55 @@ export function startWorktreePrWatcher(
   onSync?: (res: SyncAndAutoFixPrResult) => void,
   intervalMs = 45_000,
 ): void {
-  if (watcherTimers.has(task.id)) return;
-  let latestTask = task;
-  const timer = setInterval(() => {
-    void syncAndAutoFixWorktreePr({ task: latestTask })
-      .then((res) => {
-        latestTask = res.sync.task;
-        onSync?.(res);
-      })
-      .catch(() => {});
-  }, intervalMs);
-  watcherTimers.set(task.id, timer);
+  const existing = watcherTimers.get(task.id);
+  if (existing) {
+    // 原地刷新最新任务与回调，避免旧的 React 闭包滞留在定时器中。
+    existing.latestTask = task;
+    existing.onSync = onSync;
+    return;
+  }
+  const entry: PrWatcherEntry = {
+    latestTask: task,
+    inFlight: false,
+    onSync,
+    timer: setInterval(() => {
+      if (entry.inFlight) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      entry.inFlight = true;
+      void syncAndAutoFixWorktreePr({ task: entry.latestTask })
+        .then((res) => {
+          entry.latestTask = res.sync.task;
+          entry.onSync?.(res);
+        })
+        .catch(() => {})
+        .finally(() => {
+          entry.inFlight = false;
+        });
+    }, intervalMs),
+  };
+  watcherTimers.set(task.id, entry);
 }
 
 export function stopWorktreePrWatcher(taskId: string): void {
-  const timer = watcherTimers.get(taskId);
-  if (timer) {
-    clearInterval(timer);
+  const entry = watcherTimers.get(taskId);
+  if (entry) {
+    clearInterval(entry.timer);
     watcherTimers.delete(taskId);
   }
 }
 
+export function pruneWorktreePrWatchers(activeTaskIds: ReadonlySet<string>): void {
+  for (const [taskId, entry] of [...watcherTimers.entries()]) {
+    if (!activeTaskIds.has(taskId)) {
+      clearInterval(entry.timer);
+      watcherTimers.delete(taskId);
+    }
+  }
+}
+
 export function stopAllWorktreePrWatchers(): void {
-  for (const timer of watcherTimers.values()) {
-    clearInterval(timer);
+  for (const entry of watcherTimers.values()) {
+    clearInterval(entry.timer);
   }
   watcherTimers.clear();
 }

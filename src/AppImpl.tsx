@@ -64,6 +64,7 @@ import { useAgentRegistryDeepseekAvailable } from "./hooks/useAgentRegistryDeeps
 import { useAgentRegistryGeminiAvailable } from "./hooks/useAgentRegistryGeminiAvailable";
 import { useAgentRegistryOpencodeAvailable } from "./hooks/useAgentRegistryOpencodeAvailable";
 import { useAgentRegistryQoderAvailable } from "./hooks/useAgentRegistryQoderAvailable";
+import { useAgentRegistryAntigravityAvailable } from "./hooks/useAgentRegistryAntigravityAvailable";
 import {
   agentsView,
   authorView,
@@ -102,6 +103,9 @@ import {
   startRepositoryRunCommand,
   stopRepositoryRunCommand,
 } from "./stores/repositoryRunCommandRuntimeStore";
+import { pruneCodeReviewFindingsSnapshots } from "./stores/codeReviewFindingsStore";
+import { pruneSearchHistoryStore } from "./stores/searchHistoryStore";
+import { pruneComposerCommonPhrasesStore } from "./stores/composerCommonPhrasesStore";
 import {
   markExecutionEnvironmentDispatchItemExited,
 } from "./stores/executionEnvironmentDispatchStore";
@@ -832,7 +836,12 @@ export default function App() {
   const dockQueryAppliedRef = useRef(false);
 
   useEffect(() => {
-    pruneRepositoryRunCommandRuntime(new Set(repositories.map((repo) => repo.id)));
+    const liveRepoIds = new Set(repositories.map((repo) => repo.id));
+    const liveRepoPaths = new Set(repositories.map((repo) => repo.path));
+    pruneRepositoryRunCommandRuntime(liveRepoIds);
+    pruneSearchHistoryStore(liveRepoIds);
+    pruneComposerCommonPhrasesStore(liveRepoIds);
+    pruneCodeReviewFindingsSnapshots(liveRepoPaths);
   }, [repositories]);
 
   useEffect(() => {
@@ -974,6 +983,7 @@ export default function App() {
   const geminiAvailable = useAgentRegistryGeminiAvailable();
   const opencodeAvailable = useAgentRegistryOpencodeAvailable();
   const qoderAvailable = useAgentRegistryQoderAvailable();
+  const antigravityAvailable = useAgentRegistryAntigravityAvailable();
   const deepseekAvailable = useAgentRegistryDeepseekAvailable();
 
   const handleUpdateEmployeeExecutionEngine = useCallback(
@@ -1511,6 +1521,7 @@ export default function App() {
           geminiAvailable,
           opencodeAvailable,
           qoderAvailable,
+          antigravityAvailable,
           deepseekAvailable,
           createSession,
           executeSession: (workerTabId, prompt, opts) => executeSession(workerTabId, prompt, opts),
@@ -1545,6 +1556,7 @@ export default function App() {
       geminiAvailable,
       opencodeAvailable,
       qoderAvailable,
+      antigravityAvailable,
       deepseekAvailable,
       createSession,
       executeSession,
@@ -3374,8 +3386,10 @@ export default function App() {
     if (deepseekAvailable) engines.push("deepseek");
     if (opencodeAvailable) engines.push("opencode");
     if (qoderAvailable) engines.push("qoder");
+    if (antigravityAvailable) engines.push("antigravity");
     return engines;
   }, [
+    antigravityAvailable,
     codexAvailable,
     cursorAvailable,
     deepseekAvailable,
@@ -3923,6 +3937,7 @@ export default function App() {
         geminiAvailable,
         opencodeAvailable,
         qoderAvailable,
+        antigravityAvailable,
         deepseekAvailable,
         onOpenExecutionEnvironment: handleOpenExecutionEnvironment,
         onExecuteSession: handleComposerExecuteWithRepositoryMention,

@@ -2502,15 +2502,19 @@ fn git_flow_info_blocking(path: String) -> Result<GitFlowInfo, String> {
         || repo.find_branch("master", BranchType::Local).is_ok();
     let has_develop = repo.find_branch("develop", BranchType::Local).is_ok();
 
-    // 读取 git flow 前缀配置，若未配置则用默认值
-    let feature_prefix = repo.config().ok()
-        .and_then(|cfg| cfg.get_string("gitflow.prefix.feature").ok())
+    // 仅打开一次 git config 读取全部 git flow 前缀配置，若未配置则用默认值
+    let cfg = repo.config().ok();
+    let feature_prefix = cfg
+        .as_ref()
+        .and_then(|c| c.get_string("gitflow.prefix.feature").ok())
         .unwrap_or_else(|| "feature/".to_string());
-    let release_prefix = repo.config().ok()
-        .and_then(|cfg| cfg.get_string("gitflow.prefix.release").ok())
+    let release_prefix = cfg
+        .as_ref()
+        .and_then(|c| c.get_string("gitflow.prefix.release").ok())
         .unwrap_or_else(|| "release/".to_string());
-    let hotfix_prefix = repo.config().ok()
-        .and_then(|cfg| cfg.get_string("gitflow.prefix.hotfix").ok())
+    let hotfix_prefix = cfg
+        .as_ref()
+        .and_then(|c| c.get_string("gitflow.prefix.hotfix").ok())
         .unwrap_or_else(|| "hotfix/".to_string());
 
     let main_branch = if has_main {
@@ -2799,23 +2803,26 @@ fn derive_folder_name_from_git_url(url: &str) -> String {
     }
 }
 
-/// 在父目录下创建空文件夹，供后续 `git_init` 使用。
+/// 在父目录下创建空文件夹，供后续 `git_init` 使用（放到阻塞线程池，避免同步文件系统调用占用主 IPC 线程）。
 #[tauri::command]
-pub(crate) fn prepare_empty_repository_dir(
+pub(crate) async fn prepare_empty_repository_dir(
     parent_path: String,
     folder_name: String,
 ) -> Result<String, String> {
-    let parent = canonicalize_existing_dir(&parent_path)?;
-    let folder = validate_repository_folder_name(&folder_name)?;
-    let dest: PathBuf = parent.join(&folder);
-    if dest.exists() {
-        return Err(format!("目标目录已存在: {}", dest.display()));
-    }
-    fs::create_dir_all(&dest).map_err(|e| format!("创建目录失败: {e}"))?;
-    let canon = dest
-        .canonicalize()
-        .map_err(|e| format!("无法解析新建目录: {e}"))?;
-    Ok(canon.to_string_lossy().to_string())
+    run_git_blocking("prepare_empty_repository_dir", move || {
+        let parent = canonicalize_existing_dir(&parent_path)?;
+        let folder = validate_repository_folder_name(&folder_name)?;
+        let dest: PathBuf = parent.join(&folder);
+        if dest.exists() {
+            return Err(format!("目标目录已存在: {}", dest.display()));
+        }
+        fs::create_dir_all(&dest).map_err(|e| format!("创建目录失败: {e}"))?;
+        let canon = dest
+            .canonicalize()
+            .map_err(|e| format!("无法解析新建目录: {e}"))?;
+        Ok(canon.to_string_lossy().to_string())
+    })
+    .await
 }
 
 fn git_clone_repository_blocking(

@@ -17,6 +17,7 @@ export const EXECUTION_ENVIRONMENT_ENGINE_MENTION_NAMES: Record<SessionExecution
   gemini: SESSION_EXECUTION_ENGINE_LABELS.gemini.title,
   opencode: SESSION_EXECUTION_ENGINE_LABELS.opencode.title,
   qoder: SESSION_EXECUTION_ENGINE_LABELS.qoder.title,
+  antigravity: SESSION_EXECUTION_ENGINE_LABELS.antigravity.title,
 };
 
 /** 旧草稿和历史提示中的名称继续识别；旧 Codex 名称统一路由到 RPC。 */

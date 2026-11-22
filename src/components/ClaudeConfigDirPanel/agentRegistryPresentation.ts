@@ -85,12 +85,17 @@ export function getBuiltinInstallCommand(kind: BuiltinInstallableKind): string {
       return "npm install -g opencode-ai@latest";
     case "qoder":
       return "npm install -g @qoder-ai/qodercli";
+    case "antigravity":
+      return "curl -fsSL https://antigravity.google/cli/install.sh | bash";
   }
 }
 
 export function getBuiltinUninstallCommand(kind: BuiltinUninstallableKind): string {
   if (kind === "cursor") {
     return "清除 Cursor API Key（本地 app_settings）";
+  }
+  if (kind === "antigravity") {
+    return "移除本机 Antigravity CLI（~/.local/bin/agy）";
   }
   return getBuiltinInstallCommand(kind).replace("npm install -g", "npm uninstall -g");
 }
@@ -113,6 +118,8 @@ export function getAgentKindLabel(kind: DetectedAgent["kind"]): string {
       return "OpenCode";
     case "qoder":
       return "Qoder CLI";
+    case "antigravity":
+      return "Antigravity CLI";
     case "cursor":
       return "Cursor";
     case "custom":
@@ -200,7 +207,7 @@ export function describeVersionStatus(
   if (!latest.latest) {
     return { text: `v${installedVersion} · 查询失败`, tone: "unknown" };
   }
-  if (latest.installed && latest.installed === latest.latest) {
+  if (!latest.upgradable || (latest.installed && latest.installed === latest.latest)) {
     return { text: `v${installedVersion} · 已是最新`, tone: "current" };
   }
   return {

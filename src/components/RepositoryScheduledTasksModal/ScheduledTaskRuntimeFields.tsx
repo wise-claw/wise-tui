@@ -7,7 +7,9 @@ import { getClaudeModelPickerOptions } from "../../services/claude";
 import { listCodexModels } from "../../services/codex";
 import { listCursorModels } from "../../services/cursorAgent";
 import { listOpencodeModels } from "../../services/opencode";
+import { listGeminiModels } from "../../services/gemini";
 import { listQoderModels } from "../../services/qoder";
+import { listAntigravityModels } from "../../services/antigravity";
 import { listDeepSeekModels } from "../../services/deepseek";
 
 export function ScheduledTaskRuntimeFields({ form, repositoryPath }: { form: FormInstance; repositoryPath: string }) {
@@ -35,7 +37,9 @@ export function ScheduledTaskRuntimeFields({ form, repositoryPath }: { form: For
           : engine === "codex" || engine === "codex-rpc" ? await listCodexModels()
           : engine === "cursor" ? await listCursorModels()
           : engine === "opencode" ? await listOpencodeModels()
+          : engine === "gemini" ? await listGeminiModels()
           : engine === "qoder" ? await listQoderModels()
+          : engine === "antigravity" ? await listAntigravityModels()
           : engine === "deepseek" ? await listDeepSeekModels() : [];
         if (items.length) apply(items);
       } catch { /* 保留缓存和自定义模型输入。 */ }
@@ -45,7 +49,7 @@ export function ScheduledTaskRuntimeFields({ form, repositoryPath }: { form: For
   return <div className="app-scheduled-tasks-drawer__runtime-fields">
     <Form.Item name="executionEngine" label="执行环境">
       <Select allowClear placeholder="沿用默认环境" options={[
-        ...SESSION_EXECUTION_ENGINES_OFFERED.map((value) => ({ value, label: value === "gemini" ? "Gemini CLI（暂不支持会话执行）" : SESSION_EXECUTION_ENGINE_LABELS[value].title, disabled: value === "gemini" })),
+        ...SESSION_EXECUTION_ENGINES_OFFERED.map((value) => ({ value, label: SESSION_EXECUTION_ENGINE_LABELS[value].title })),
       ]} onChange={() => form.setFieldValue("model", "")} />
     </Form.Item>
     <Form.Item name="model" label="模型">

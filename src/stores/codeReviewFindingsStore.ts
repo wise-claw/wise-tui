@@ -23,11 +23,22 @@ export type CodeReviewFindingSeverityCounts = {
 
 type Listener = () => void;
 
+const MAX_CODE_REVIEW_SNAPSHOTS = 24;
 const snapshotsByRepo = new Map<string, CodeReviewFindingsSnapshot>();
 const listeners = new Set<Listener>();
 
 function normalizeRepoPath(path: string): string {
   return path.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+function touchSnapshotEntry(key: string, snapshot: CodeReviewFindingsSnapshot): void {
+  snapshotsByRepo.delete(key);
+  snapshotsByRepo.set(key, snapshot);
+  while (snapshotsByRepo.size > MAX_CODE_REVIEW_SNAPSHOTS) {
+    const oldestKey = snapshotsByRepo.keys().next().value;
+    if (oldestKey === undefined) break;
+    snapshotsByRepo.delete(oldestKey);
+  }
 }
 
 function emit(): void {
@@ -71,7 +82,7 @@ export function countCodeReviewFindingSeverities(
 export function publishCodeReviewFindings(run: CodeReviewRun): void {
   const repositoryPath = normalizeRepoPath(run.repositoryPath);
   if (!repositoryPath) return;
-  snapshotsByRepo.set(repositoryPath, {
+  touchSnapshotEntry(repositoryPath, {
     repositoryPath,
     runId: run.id,
     findings: run.findings.filter((finding) => finding.path.trim().length > 0),
@@ -88,6 +99,22 @@ export function clearCodeReviewFindings(repositoryPath: string): void {
   if (!key) return;
   if (!snapshotsByRepo.delete(key)) return;
   emit();
+}
+
+export function pruneCodeReviewFindingsSnapshots(liveRepositoryPaths: ReadonlySet<string>): void {
+  const normalizedLive = new Set<string>();
+  for (const path of liveRepositoryPaths) {
+    const key = normalizeRepoPath(path);
+    if (key) normalizedLive.add(key);
+  }
+  let changed = false;
+  for (const key of [...snapshotsByRepo.keys()]) {
+    if (!normalizedLive.has(key)) {
+      snapshotsByRepo.delete(key);
+      changed = true;
+    }
+  }
+  if (changed) emit();
 }
 
 /**
@@ -112,7 +139,7 @@ export function syncCodeReviewFindingsFreshness(
     return;
   }
 
-  snapshotsByRepo.set(key, {
+  touchSnapshotEntry(key, {
     ...snap,
     stale,
     lastCheckedFingerprint: current || null,
@@ -126,7 +153,11 @@ export function getCodeReviewFindingsSnapshot(
 ): CodeReviewFindingsSnapshot | null {
   const key = normalizeRepoPath(repositoryPath);
   if (!key) return null;
-  return snapshotsByRepo.get(key) ?? null;
+  const snapshot = snapshotsByRepo.get(key);
+  if (!snapshot) return null;
+  snapshotsByRepo.delete(key);
+  snapshotsByRepo.set(key, snapshot);
+  return snapshot;
 }
 
 export function getCodeReviewFindingsForFile(

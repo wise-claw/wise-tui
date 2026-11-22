@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useRef,
@@ -60,11 +61,54 @@ function greetingFor(hour: number): string {
 
 const WEEKDAY_LABELS = ["日", "一", "二", "三", "四", "五", "六"];
 
+const BrowserStartClock = memo(function BrowserStartClock({ isActive }: { isActive: boolean }) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!isActive) return;
+    let timer: number | undefined;
+    const start = () => {
+      if (timer !== undefined) return;
+      setNow(Date.now());
+      timer = window.setInterval(() => setNow(Date.now()), 1000);
+    };
+    const stop = () => {
+      if (timer === undefined) return;
+      window.clearInterval(timer);
+      timer = undefined;
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") start();
+      else stop();
+    };
+    if (document.visibilityState === "visible") start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      stop();
+    };
+  }, [isActive]);
+
+  const clock = new Date(now);
+  return (
+    <div className="bsp-clock bsp-reveal" style={{ animationDelay: "60ms" }}>
+      <div className="bsp-time">
+        {pad2(clock.getHours())}:{pad2(clock.getMinutes())}
+        <span className="bsp-time-seconds">{pad2(clock.getSeconds())}</span>
+      </div>
+      <div className="bsp-date">
+        <span className="bsp-greeting">{greetingFor(clock.getHours())}</span>
+        {clock.getMonth() + 1}月{clock.getDate()}日 · 星期{WEEKDAY_LABELS[clock.getDay()]}
+      </div>
+    </div>
+  );
+});
+
 export function BrowserStartPage({ isActive, onNavigate }: BrowserStartPageProps) {
   const [settings, setSettings] = useState(loadBrowserStartPageSettings);
   const [shortcuts, setShortcuts] = useState(loadBrowserShortcuts);
   const [history, setHistory] = useState(loadBrowserHistory);
-  const [now, setNow] = useState(() => Date.now());
+  const [historyNow, setHistoryNow] = useState(() => Date.now());
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
   const [addName, setAddName] = useState("");
@@ -80,7 +124,11 @@ export function BrowserStartPage({ isActive, onNavigate }: BrowserStartPageProps
   useEffect(() => {
     if (!isActive) return;
     setHistory(loadBrowserHistory());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    setHistoryNow(Date.now());
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      setHistoryNow(Date.now());
+    }, 60_000);
     return () => window.clearInterval(timer);
   }, [isActive]);
 
@@ -175,7 +223,6 @@ export function BrowserStartPage({ isActive, onNavigate }: BrowserStartPageProps
     });
   }, []);
 
-  const clock = new Date(now);
   const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
   const modKey = isMac ? "⌘" : "Ctrl+";
 
@@ -270,18 +317,7 @@ export function BrowserStartPage({ isActive, onNavigate }: BrowserStartPageProps
           </Popover>
         </div>
 
-        {settings.showClock ? (
-          <div className="bsp-clock bsp-reveal" style={{ animationDelay: "60ms" }}>
-            <div className="bsp-time">
-              {pad2(clock.getHours())}:{pad2(clock.getMinutes())}
-              <span className="bsp-time-seconds">{pad2(clock.getSeconds())}</span>
-            </div>
-            <div className="bsp-date">
-              <span className="bsp-greeting">{greetingFor(clock.getHours())}</span>
-              {clock.getMonth() + 1}月{clock.getDate()}日 · 星期{WEEKDAY_LABELS[clock.getDay()]}
-            </div>
-          </div>
-        ) : null}
+        {settings.showClock ? <BrowserStartClock isActive={isActive} /> : null}
 
         <form className="bsp-search bsp-reveal" style={{ animationDelay: "120ms" }} onSubmit={handleSearch}>
           <button
@@ -472,7 +508,7 @@ export function BrowserStartPage({ isActive, onNavigate }: BrowserStartPageProps
                     <span className="bsp-history-main">
                       <span className="bsp-history-title">{visit.title || webPreviewHostname(visit.url)}</span>
                       <span className="bsp-history-meta">
-                        {webPreviewHostname(visit.url)} · {formatBrowserVisitTime(visit.visitedAt, now)}
+                        {webPreviewHostname(visit.url)} · {formatBrowserVisitTime(visit.visitedAt, historyNow)}
                       </span>
                     </span>
                     <ArrowRightOutlined className="bsp-history-go" />

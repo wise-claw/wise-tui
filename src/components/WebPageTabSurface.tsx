@@ -221,18 +221,38 @@ export function WebPageTabSurface({
     };
   }, [state.id, state.initialUrl, ensureToken]);
 
-  // 活跃时每帧比对几何：祖先布局变化（输入区增高、横幅出现）可能只改位置不改尺寸，
-  // ResizeObserver 捕捉不到；非活跃时暂停 rAF，避免后台 keep-alive 标签空转。
+  // 活跃且原生 webview 可见时按帧比对几何：祖先布局变化（输入区增高、横幅出现）可能只改位置不改尺寸，
+  // ResizeObserver 捕捉不到；非活跃、起始页（blank）、错误回退或窗口隐藏时暂停 rAF，避免后台空转。
   useEffect(() => {
-    if (!isActive || !ready) return;
+    if (!isActive || !ready || isBlank || Boolean(state.error)) return;
     let raf = 0;
+    const stopLoop = () => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
     const loop = () => {
-      if (isActiveRef.current) syncBoundsRef.current?.();
+      raf = 0;
+      if (!isActiveRef.current || (typeof document !== "undefined" && document.hidden)) return;
+      syncBoundsRef.current?.();
       raf = requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [state.id, isActive, ready]);
+    const startLoop = () => {
+      if (raf || (typeof document !== "undefined" && document.hidden)) return;
+      raf = requestAnimationFrame(loop);
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) stopLoop();
+      else startLoop();
+    };
+    startLoop();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      stopLoop();
+    };
+  }, [state.id, isActive, ready, isBlank, state.error]);
 
   // 可见性 = tab 激活 × 子 webview 就绪 × 无错误回退（浮层遮挡由运行时守卫另行压制）。
   // 错误回退盖在宿主上，但原生层永远压在 DOM 之上，出错时必须把子 webview 藏起来。
@@ -241,9 +261,9 @@ export function WebPageTabSurface({
     setWebPreviewVisible(state.id, isActive && ready && !state.error && !isBlank);
   }, [state.id, isActive, ready, state.error, isBlank]);
 
-  // 活跃时低频轮询页面状态，兜底事件漏报（SPA 标题、历史可用性）。
+  // 活跃且处于真实网页时低频轮询页面状态，兜底事件漏报（SPA 标题、历史可用性）。
   useEffect(() => {
-    if (!isActive || !ready) return;
+    if (!isActive || !ready || isBlank || Boolean(state.error)) return;
     let cancelled = false;
     const timer = window.setInterval(() => {
       if (document.hidden) return;
@@ -262,7 +282,7 @@ export function WebPageTabSurface({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [state.id, isActive, ready]);
+  }, [state.id, isActive, ready, isBlank, state.error]);
 
   const navigateTo = useCallback(
     (url: string) => {

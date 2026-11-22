@@ -10,7 +10,9 @@ import {
   getCachedClaudeModelPickerOptions,
   getCachedCursorModels,
   getCachedCodexModels,
+  getCachedGeminiModels,
   saveCachedCodexModels,
+  saveCachedGeminiModels,
   loadExecutionEngineModelLists,
   resetExecutionEngineModelListsForTests,
   saveCachedClaudeModelPickerOptions,
@@ -29,7 +31,18 @@ describe("executionEngineModelListCache", () => {
   test("maps engines that share a CLI list onto the same cache kind", () => {
     expect(executionEngineModelListKind("cursor")).toBe("cursor");
     expect(executionEngineModelListKind("codex-rpc")).toBe("codex");
-    expect(executionEngineModelListKind("gemini")).toBeNull();
+    expect(executionEngineModelListKind("gemini")).toBe("gemini");
+  });
+
+  test("persists Gemini models without wiping on empty fetch", async () => {
+    await saveCachedGeminiModels([
+      { id: "gemini-2.5-pro", displayName: "Gemini 2.5 Pro" },
+    ]);
+    expect(getCachedGeminiModels()).toEqual([
+      { id: "gemini-2.5-pro", displayName: "Gemini 2.5 Pro" },
+    ]);
+    await saveCachedGeminiModels([]);
+    expect(getCachedGeminiModels()?.[0]?.id).toBe("gemini-2.5-pro");
   });
 
   test("loads a persisted engine list and ignores empty replacements", async () => {

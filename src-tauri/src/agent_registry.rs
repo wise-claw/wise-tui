@@ -60,6 +60,7 @@ pub enum DetectedAgent {
     Gemini(SyntheticAgent),
     OpenCode(SyntheticAgent),
     Qoder(SyntheticAgent),
+    Antigravity(SyntheticAgent),
     Cursor(SyntheticAgent),
     Custom(CustomAgent),
 }
@@ -101,6 +102,7 @@ pub trait Probe: Send + Sync {
             let resolve = match command {
                 "codex" => crate::codex_binary::find_codex_binary,
                 "dsh" => crate::dsh_binary::find_dsh_binary,
+                "agy" => crate::antigravity_binary::find_antigravity_binary,
                 "agent" => crate::cursor_binary::find_cursor_agent_binary,
                 _ => return Err(format!("no fallback for {command}")),
             };
@@ -296,6 +298,7 @@ impl DetectedAgent {
             | DetectedAgent::Gemini(agent)
             | DetectedAgent::OpenCode(agent)
             | DetectedAgent::Qoder(agent)
+            | DetectedAgent::Antigravity(agent)
             | DetectedAgent::Cursor(agent) => &agent.id,
             DetectedAgent::Custom(agent) => &agent.id,
         }
@@ -309,6 +312,7 @@ impl DetectedAgent {
             | DetectedAgent::Gemini(agent)
             | DetectedAgent::OpenCode(agent)
             | DetectedAgent::Qoder(agent)
+            | DetectedAgent::Antigravity(agent)
             | DetectedAgent::Cursor(agent) => &agent.name,
             DetectedAgent::Custom(agent) => &agent.name,
         }
@@ -322,6 +326,7 @@ impl DetectedAgent {
             | DetectedAgent::Gemini(agent)
             | DetectedAgent::OpenCode(agent)
             | DetectedAgent::Qoder(agent)
+            | DetectedAgent::Antigravity(agent)
             | DetectedAgent::Cursor(agent) => agent.available,
             DetectedAgent::Custom(agent) => agent.available,
         }
@@ -335,6 +340,7 @@ impl DetectedAgent {
             | DetectedAgent::Gemini(agent)
             | DetectedAgent::OpenCode(agent)
             | DetectedAgent::Qoder(agent)
+            | DetectedAgent::Antigravity(agent)
             | DetectedAgent::Cursor(agent) => &agent.backend,
             DetectedAgent::Custom(agent) => &agent.backend,
         }
@@ -365,13 +371,14 @@ fn deduplicate_agents(agents: Vec<DetectedAgent>) -> Vec<DetectedAgent> {
 
 async fn detect_builtin_agents(probe: &dyn Probe, db: &Mutex<Connection>) -> Vec<DetectedAgent> {
     let empty_env = HashMap::new();
-    let (claude, codex, deepseek, gemini, opencode, qoder, cursor) = tokio::join!(
+    let (claude, codex, deepseek, gemini, opencode, qoder, antigravity, cursor) = tokio::join!(
         probe_builtin("claude", probe, &empty_env),
         probe_builtin("codex", probe, &empty_env),
         probe_builtin("dsh", probe, &empty_env),
         probe_builtin("gemini", probe, &empty_env),
         probe_builtin("opencode", probe, &empty_env),
         probe_builtin("qodercli", probe, &empty_env),
+        probe_builtin("agy", probe, &empty_env),
         crate::cursor_agent::probe_cursor_registry(db, probe),
     );
     vec![
@@ -391,6 +398,12 @@ async fn detect_builtin_agents(probe: &dyn Probe, db: &Mutex<Connection>) -> Vec
             opencode,
         )),
         DetectedAgent::Qoder(synthetic_agent("qoder", "Qoder CLI", "qodercli", qoder)),
+        DetectedAgent::Antigravity(synthetic_agent(
+            "antigravity",
+            "Antigravity CLI",
+            "agy",
+            antigravity,
+        )),
         DetectedAgent::Cursor(synthetic_agent(
             "cursor",
             "Cursor CLI",
@@ -442,8 +455,8 @@ async fn probe_builtin(
     if first.ok {
         return first;
     }
-    if command == "dsh" {
-        return match probe.fallback_binary("dsh").await {
+    if command == "dsh" || command == "agy" {
+        return match probe.fallback_binary(command).await {
             Ok(path) => probe.probe(&path, env).await,
             Err(fallback_error) => ProbeResult {
                 ok: false,
@@ -733,6 +746,7 @@ fn builtin_command_name(kind: &str) -> Option<&'static str> {
         "gemini" => Some("gemini"),
         "opencode" => Some("opencode"),
         "qoder" => Some("qodercli"),
+        "antigravity" => Some("agy"),
         _ => None,
     }
 }
@@ -991,6 +1005,12 @@ struct BuiltinInstallSpec {
     npm_package: &'static str,
 }
 
+const ANTIGRAVITY_INSTALL_SH_CMD: &str = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
+#[cfg(windows)]
+const ANTIGRAVITY_INSTALL_PS1_CMD: &str = "irm https://antigravity.google/cli/install.ps1 | iex";
+const ANTIGRAVITY_GITHUB_LATEST_RELEASE_URL: &str =
+    "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest";
+
 fn parse_builtin_install_kind(kind: &str) -> Result<BuiltinInstallSpec, String> {
     match kind.trim().to_lowercase().as_str() {
         "claude" => Ok(BuiltinInstallSpec {
@@ -1010,6 +1030,10 @@ fn parse_builtin_install_kind(kind: &str) -> Result<BuiltinInstallSpec, String> 
         }),
         "qoder" => Ok(BuiltinInstallSpec {
             npm_package: "@qoder-ai/qodercli",
+        }),
+        "antigravity" => Ok(BuiltinInstallSpec {
+            // Antigravity CLI 走官方安装脚本，不通过 npm 分发。
+            npm_package: "antigravity-cli",
         }),
         "" => Err("kind is required".to_string()),
         other => Err(format!("不支持一键安装的运行入口：{other}")),
@@ -1177,6 +1201,114 @@ fn verify_builtin_install(agents: &[DetectedAgent], kind: &str) -> Result<(), St
     Ok(())
 }
 
+async fn run_antigravity_script_install(
+    registry: tauri::State<'_, AgentRegistry>,
+    db: tauri::State<'_, wise_db::WiseDb>,
+) -> Result<Vec<DetectedAgent>, String> {
+    let home = dirs::home_dir().ok_or_else(|| "无法解析用户主目录".to_string())?;
+    let home_s = home.to_string_lossy().to_string();
+    let path_env = crate::antigravity_binary::antigravity_merged_path_env();
+
+    let (output, removed_bins) = tokio::task::spawn_blocking(move || {
+        let removed = clear_blocking_broken_bins("agy", &path_env)?;
+        #[cfg(not(windows))]
+        let output = Command::new("bash")
+            .args(["-c", ANTIGRAVITY_INSTALL_SH_CMD])
+            .env("HOME", &home_s)
+            .env("PATH", &path_env)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("执行 Antigravity CLI 安装脚本失败: {e}"))?;
+        #[cfg(windows)]
+        let output = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                ANTIGRAVITY_INSTALL_PS1_CMD,
+            ])
+            .env("USERPROFILE", &home_s)
+            .env("PATH", &path_env)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("执行 Antigravity CLI 安装脚本失败: {e}"))?;
+        Ok::<_, String>((output, removed))
+    })
+    .await
+    .map_err(|e| format!("安装任务被中断: {e}"))??;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    if !output.status.success() {
+        let removed_hint = if removed_bins.is_empty() {
+            String::new()
+        } else {
+            format!("\n已自动移除损坏的符号链接：{}", removed_bins.join("、"))
+        };
+        return Err(format!(
+            "安装 Antigravity CLI 失败（退出码 {:?}）\n{stdout}\n{stderr}{removed_hint}",
+            output.status.code()
+        ));
+    }
+
+    let probe = OsProbe;
+    let agents = registry.refresh_all(true, &db.0, &probe).await?;
+    verify_builtin_install(&agents, "antigravity")?;
+    Ok(agents)
+}
+
+fn is_antigravity_binary_name(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(|n| n.to_str()),
+        Some("agy" | "agy.exe" | "agy.cmd")
+    )
+}
+
+fn uninstall_antigravity_binaries(detected_path: Option<String>) -> Result<Vec<String>, String> {
+    let mut targets: Vec<PathBuf> = Vec::new();
+    if let Some(path) = detected_path {
+        let p = PathBuf::from(path.trim());
+        if is_antigravity_binary_name(&p) {
+            targets.push(p);
+        }
+    }
+    #[cfg(not(windows))]
+    if let Some(home) = dirs::home_dir() {
+        targets.push(home.join(".local/bin/agy"));
+    }
+    #[cfg(windows)]
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        let trimmed = local_app_data.trim();
+        if !trimmed.is_empty() {
+            targets.push(PathBuf::from(trimmed).join("agy/bin/agy.exe"));
+            targets.push(PathBuf::from(trimmed).join("Antigravity/agy.exe"));
+        }
+    }
+
+    let mut seen = HashSet::new();
+    let mut removed = Vec::new();
+    for target in targets {
+        let key = target.to_string_lossy().to_string();
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        if std::fs::symlink_metadata(&target).is_ok() {
+            std::fs::remove_file(&target)
+                .map_err(|e| format!("无法删除 Antigravity CLI 可执行文件 {key}: {e}"))?;
+            removed.push(key);
+        }
+    }
+
+    if removed.is_empty() {
+        return Err(
+            "未找到可移除的 Antigravity CLI 可执行文件（agy）。若通过其他路径或包管理器安装，请手动卸载。"
+                .to_string(),
+        );
+    }
+    Ok(removed)
+}
+
 #[tauri::command]
 pub async fn agent_registry_install_builtin(
     kind: String,
@@ -1191,6 +1323,10 @@ pub async fn agent_registry_install_builtin(
         if agent.is_available() {
             return Err(format!("{} 已就绪，无需重复安装", agent.name()));
         }
+    }
+
+    if normalized_kind == "antigravity" {
+        return run_antigravity_script_install(registry, db).await;
     }
 
     let package = resolve_builtin_npm_package(&normalized_kind, false)?;
@@ -1239,6 +1375,11 @@ pub async fn agent_registry_update_builtin(
     }
 
     let previous = installed_version_from_snapshot(&snapshot, &normalized_kind);
+    if normalized_kind == "antigravity" {
+        let agents = run_antigravity_script_install(registry, db).await?;
+        verify_builtin_update(&agents, &normalized_kind, previous.as_deref())?;
+        return Ok(agents);
+    }
     if normalized_kind == "codex" {
         let home = dirs::home_dir().ok_or_else(|| "无法解析用户主目录".to_string())?;
         let binary = tokio::task::spawn_blocking(crate::codex_binary::find_codex_binary)
@@ -1268,7 +1409,7 @@ pub async fn agent_registry_update_builtin(
 
 fn parse_builtin_uninstall_kind(kind: &str) -> Result<BuiltinInstallSpec, String> {
     match kind.trim().to_lowercase().as_str() {
-        "claude" | "codex" | "deepseek" | "gemini" | "opencode" | "qoder" => {
+        "claude" | "codex" | "deepseek" | "gemini" | "opencode" | "qoder" | "antigravity" => {
             parse_builtin_install_kind(kind)
         }
         "cursor" => Ok(BuiltinInstallSpec {
@@ -1291,6 +1432,21 @@ pub async fn agent_registry_uninstall_builtin(
 
     if normalized_kind == "cursor" {
         crate::cursor_agent::clear_cursor_api_key(&db.0)?;
+        let probe = OsProbe;
+        return registry.refresh_all(true, &db.0, &probe).await;
+    }
+
+    if normalized_kind == "antigravity" {
+        let detected_path = registry
+            .snapshot()?
+            .into_iter()
+            .find_map(|agent| match agent {
+                DetectedAgent::Antigravity(a) => a.binary_path,
+                _ => None,
+            });
+        tokio::task::spawn_blocking(move || uninstall_antigravity_binaries(detected_path))
+            .await
+            .map_err(|e| format!("卸载任务被中断: {e}"))??;
         let probe = OsProbe;
         return registry.refresh_all(true, &db.0, &probe).await;
     }
@@ -1475,6 +1631,7 @@ fn installed_version_from_snapshot(
             | (DetectedAgent::Gemini(a), "gemini")
             | (DetectedAgent::OpenCode(a), "opencode")
             | (DetectedAgent::Qoder(a), "qoder")
+            | (DetectedAgent::Antigravity(a), "antigravity")
             | (DetectedAgent::Cursor(a), "cursor") => return a.installed_version.clone(),
             _ => {}
         }
@@ -1509,7 +1666,47 @@ async fn fetch_npm_latest(package: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// 内部分发:cursor/custom 走 manual 分支,内置 kind 走 npm 查询并写缓存。
+/// 查 Antigravity CLI GitHub Releases 最新版本 tag（去除前导 `v`）。
+async fn fetch_antigravity_latest() -> Option<String> {
+    let resp = npm_http_client()
+        .get(ANTIGRAVITY_GITHUB_LATEST_RELEASE_URL)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: serde_json::Value = resp.json().await.ok()?;
+    body.get("tag_name")
+        .and_then(|v| v.as_str())
+        .map(|tag| tag.trim().trim_start_matches('v').to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn normalize_version_token(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    for token in trimmed.split_whitespace() {
+        let clean = token.trim_start_matches('v');
+        let mut parts = clean.split('.');
+        if let (Some(a), Some(b)) = (parts.next(), parts.next()) {
+            if !a.is_empty()
+                && a.chars().all(|c| c.is_ascii_digit())
+                && !b.is_empty()
+                && b.chars().all(|c| c.is_ascii_digit())
+            {
+                return clean;
+            }
+        }
+    }
+    trimmed.trim_start_matches('v')
+}
+
+fn versions_differ(installed: &str, latest: &str) -> bool {
+    normalize_version_token(installed) != normalize_version_token(latest)
+}
+
+/// 内部分发:cursor/custom 走 manual 分支,内置 kind 走 npm / GitHub Release 查询并写缓存。
 async fn check_latest_inner(
     kind: &str,
     installed: Option<String>,
@@ -1535,7 +1732,7 @@ async fn check_latest_inner(
                 if now - checked_at < LATEST_TTL_SECS {
                     let mut info = cached;
                     info.installed = installed;
-                    info.upgradable = matches!((&info.installed, &info.latest), (Some(i), Some(l)) if i != l);
+                    info.upgradable = matches!((&info.installed, &info.latest), (Some(i), Some(l)) if versions_differ(i, l));
                     info.checked_at = now;
                     return info;
                 }
@@ -1557,9 +1754,13 @@ async fn check_latest_inner(
         }
     };
 
-    let latest = fetch_npm_latest(spec.npm_package).await;
+    let latest = if kind == "antigravity" {
+        fetch_antigravity_latest().await
+    } else {
+        fetch_npm_latest(spec.npm_package).await
+    };
     let upgradable = match (&installed, &latest) {
-        (Some(i), Some(l)) => i != l,
+        (Some(i), Some(l)) => versions_differ(i, l),
         _ => false,
     };
     let info = LatestVersionInfo {
@@ -1600,6 +1801,7 @@ pub async fn agent_registry_check_updates(
         "gemini".to_string(),
         "opencode".to_string(),
         "qoder".to_string(),
+        "antigravity".to_string(),
         "cursor".to_string(),
     ];
     for agent in &snapshot {
@@ -1785,6 +1987,12 @@ mod tests {
                 npm_package: "@qoder-ai/qodercli",
             }
         );
+        assert_eq!(
+            parse_builtin_install_kind("antigravity").expect("antigravity"),
+            BuiltinInstallSpec {
+                npm_package: "antigravity-cli",
+            }
+        );
     }
 
     #[test]
@@ -1806,6 +2014,12 @@ mod tests {
             parse_builtin_uninstall_kind("codex").expect("codex"),
             BuiltinInstallSpec {
                 npm_package: "@openai/codex",
+            }
+        );
+        assert_eq!(
+            parse_builtin_uninstall_kind("antigravity").expect("antigravity"),
+            BuiltinInstallSpec {
+                npm_package: "antigravity-cli",
             }
         );
         assert!(parse_builtin_uninstall_kind("custom").is_err());
@@ -1860,13 +2074,13 @@ mod tests {
             .refresh_all(false, &db, &probe)
             .await
             .expect("first refresh succeeds");
-        assert_eq!(probe.call_count(), 6);
+        assert_eq!(probe.call_count(), 7);
 
         registry
             .refresh_all(false, &db, &probe)
             .await
             .expect("cached refresh succeeds");
-        assert_eq!(probe.call_count(), 6);
+        assert_eq!(probe.call_count(), 7);
     }
 
     #[tokio::test]
@@ -1876,8 +2090,8 @@ mod tests {
         let probe = MockProbe::ok();
         let requests = (0..32).map(|_| registry.refresh_all(false, &db, &probe));
         let results = futures_util::future::join_all(requests).await;
-        assert!(results.iter().all(|result| result.as_ref().unwrap().len() == 7));
-        assert_eq!(probe.call_count(), 6);
+        assert!(results.iter().all(|result| result.as_ref().unwrap().len() == 8));
+        assert_eq!(probe.call_count(), 7);
     }
 
     #[tokio::test]
@@ -1897,9 +2111,9 @@ mod tests {
             tokio::time::timeout(Duration::from_millis(20), registry.refresh_all(false, &db, &probe)),
         );
         assert!(cancelled.is_err());
-        assert_eq!(cached.unwrap().unwrap().len(), 7);
+        assert_eq!(cached.unwrap().unwrap().len(), 8);
         registry.refresh_all(true, &db, &probe).await.unwrap();
-        assert_eq!(probe.call_count(), 12);
+        assert_eq!(probe.call_count(), 14);
     }
 
     #[tokio::test]
@@ -2044,7 +2258,7 @@ mod tests {
             .await
             .expect("forced refresh succeeds");
 
-        assert_eq!(probe.call_count(), 12);
+        assert_eq!(probe.call_count(), 14);
     }
 
     #[tokio::test]
@@ -2117,7 +2331,7 @@ mod tests {
             .await
             .expect("refresh succeeds");
 
-        assert_eq!(agents.len(), 7);
+        assert_eq!(agents.len(), 8);
         for agent in agents {
             match agent {
                 DetectedAgent::Claude(agent)
@@ -2126,6 +2340,7 @@ mod tests {
                 | DetectedAgent::Gemini(agent)
                 | DetectedAgent::OpenCode(agent)
                 | DetectedAgent::Qoder(agent)
+                | DetectedAgent::Antigravity(agent)
                 | DetectedAgent::Cursor(agent) => {
                     assert!(
                         !agent.available,

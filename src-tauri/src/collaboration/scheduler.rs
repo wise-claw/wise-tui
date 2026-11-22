@@ -151,10 +151,9 @@ pub fn dependency_blocker(conn: &Connection, req: &RequirementRow, dep: &Depende
     }
 }
 
-/// Open change requests that hold this consumer (current round, not yet ready for retest).
-pub fn change_blockers(conn: &Connection, task: &TaskRow) -> CResult<Vec<Blocker>> {
+fn change_blockers_from_list(changes: &[model::ChangeRequestRow], task: &TaskRow) -> Vec<Blocker> {
     let mut out = Vec::new();
-    for cr in model::list_changes(conn, &task.requirement_id)? {
+    for cr in changes {
         if !cr.is_open() || cr.merged_into.is_some() {
             continue;
         }
@@ -178,7 +177,13 @@ pub fn change_blockers(conn: &Connection, task: &TaskRow) -> CResult<Vec<Blocker
             ),
         }
     }
-    Ok(out)
+    out
+}
+
+/// Open change requests that hold this consumer (current round, not yet ready for retest).
+pub fn change_blockers(conn: &Connection, task: &TaskRow) -> CResult<Vec<Blocker>> {
+    let changes = model::list_changes(conn, &task.requirement_id)?;
+    Ok(change_blockers_from_list(&changes, task))
 }
 
 fn count_active_attempts(conn: &Connection, requirement_id: Option<&str>) -> CResult<i64> {
@@ -1362,6 +1367,8 @@ pub fn evaluate_requirement(conn: &Connection, requirement_id: &str) -> CResult<
     }
 
     let tasks = model::list_tasks(conn, requirement_id, true)?;
+    // 需求级变更单预加载一次，避免在任务循环内对每个任务重复执行 N+1 SQLite 查询与 JSON 解析。
+    let requirement_changes = model::list_changes(conn, requirement_id)?;
     for task in &tasks {
         match task.state.as_str() {
             "waiting_dependencies" | "ready" | "waiting_change" => {
@@ -1372,7 +1379,7 @@ pub fn evaluate_requirement(conn: &Connection, requirement_id: &str) -> CResult<
                         break;
                     }
                 }
-                let change_blocked = !change_blockers(conn, task)?.is_empty();
+                let change_blocked = !change_blockers_from_list(&requirement_changes, task).is_empty();
                 let (next, action) = if change_blocked {
                     ("waiting_change", "retest_then_continue".to_string())
                 } else if dep_blocked {

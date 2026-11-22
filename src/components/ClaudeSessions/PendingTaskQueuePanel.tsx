@@ -76,6 +76,7 @@ interface Props {
   geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
+  antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
   /** 已预约在本轮 Claude 结束后自动发送队首 */
   deferredSendQueued?: boolean;
@@ -116,6 +117,7 @@ export function PendingTaskQueuePanel({
   geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
+  antigravityAvailable = false,
   deepseekAvailable = false,
   deferredSendQueued = false,
   onPin,
@@ -365,6 +367,7 @@ export function PendingTaskQueuePanel({
               geminiAvailable={geminiAvailable}
               opencodeAvailable={opencodeAvailable}
               qoderAvailable={qoderAvailable}
+              antigravityAvailable={antigravityAvailable}
               deepseekAvailable={deepseekAvailable}
               sessionExecutionEngine={sessionExecutionEngine}
               canSend={editText.trim().length > 0}

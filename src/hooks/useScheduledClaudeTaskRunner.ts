@@ -199,13 +199,6 @@ export async function runScheduledTaskTick({
           continue;
         }
 
-        if (task.executionEngine === "gemini" && !task.workflowId?.trim()) {
-          await recordScheduledTaskResult(repoPath, task, {
-            nextFireMs, nowMs: now, consumeSlot: true, kind: "skipped",
-            message: "Gemini 暂不支持会话执行，请更换执行环境",
-          });
-          continue;
-        }
 
         const md = task.contentMarkdown.trim();
         if (!md) {
@@ -423,9 +416,6 @@ export async function runDirectoryScheduledTaskNow(input: {
     }
   }
 
-  if (task.executionEngine === "gemini" && !task.workflowId?.trim()) {
-    return finish("skipped", "Gemini 暂不支持会话执行，请更换执行环境");
-  }
 
   const md = task.contentMarkdown.trim();
   if (!md) {

@@ -125,6 +125,7 @@ export interface ClaudeSessionsChatHostProps {
   geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
+  antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
   onOpenExecutionEnvironment?: () => void;
   onExecuteSession: (
@@ -280,6 +281,7 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
   geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
+  antigravityAvailable = false,
   deepseekAvailable = false,
   onOpenExecutionEnvironment,
   onExecuteSession,
@@ -616,6 +618,7 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
     geminiAvailable,
     opencodeAvailable,
     qoderAvailable,
+    antigravityAvailable,
     deepseekAvailable,
     onOpenExecutionEnvironment,
     onCancelSession,
@@ -794,6 +797,7 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
           geminiAvailable={geminiAvailable}
           opencodeAvailable={opencodeAvailable}
           qoderAvailable={qoderAvailable}
+          antigravityAvailable={antigravityAvailable}
           deepseekAvailable={deepseekAvailable}
           onOpenExecutionEnvironment={onOpenExecutionEnvironment}
           onCancel={(opts) => onCancelSession(activeSession.id, opts)}

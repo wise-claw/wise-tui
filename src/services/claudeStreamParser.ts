@@ -232,7 +232,9 @@ function streamPartIdFromBlock(block: Record<string, unknown>): string | undefin
  */
 const CODEX_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
 const OPENCODE_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
+const GEMINI_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
 const QODER_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
+const ANTIGRAVITY_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
 const DEEPSEEK_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
 const CURSOR_AGENT_ID_FIELDS = ["agentId", "agent_id"] as const;
 
@@ -252,12 +254,28 @@ export function shouldClearOpencodeResumeSessionFromParsed(obj: unknown): boolea
   return shouldClearExternalAgentIdFromParsed(obj, "opencode_session", OPENCODE_SESSION_ID_FIELDS);
 }
 
+export function extractGeminiResumeSessionIdFromParsed(obj: unknown): string | null {
+  return extractExternalAgentIdFromParsed(obj, "gemini_session", GEMINI_SESSION_ID_FIELDS);
+}
+
+export function shouldClearGeminiResumeSessionFromParsed(obj: unknown): boolean {
+  return shouldClearExternalAgentIdFromParsed(obj, "gemini_session", GEMINI_SESSION_ID_FIELDS);
+}
+
 export function extractQoderResumeSessionIdFromParsed(obj: unknown): string | null {
   return extractExternalAgentIdFromParsed(obj, "qoder_session", QODER_SESSION_ID_FIELDS);
 }
 
 export function shouldClearQoderResumeSessionFromParsed(obj: unknown): boolean {
   return shouldClearExternalAgentIdFromParsed(obj, "qoder_session", QODER_SESSION_ID_FIELDS);
+}
+
+export function extractAntigravityResumeSessionIdFromParsed(obj: unknown): string | null {
+  return extractExternalAgentIdFromParsed(obj, "antigravity_session", ANTIGRAVITY_SESSION_ID_FIELDS);
+}
+
+export function shouldClearAntigravityResumeSessionFromParsed(obj: unknown): boolean {
+  return shouldClearExternalAgentIdFromParsed(obj, "antigravity_session", ANTIGRAVITY_SESSION_ID_FIELDS);
 }
 
 export function extractDeepseekResumeSessionIdFromParsed(obj: unknown): string | null {
@@ -315,12 +333,28 @@ export function shouldClearOpencodeResumeSessionFromStreamLine(line: string): bo
   return shouldClearOpencodeResumeSessionFromParsed(safeJsonParse(line));
 }
 
+export function extractGeminiResumeSessionIdFromStreamLine(line: string): string | null {
+  return extractGeminiResumeSessionIdFromParsed(safeJsonParse(line));
+}
+
+export function shouldClearGeminiResumeSessionFromStreamLine(line: string): boolean {
+  return shouldClearGeminiResumeSessionFromParsed(safeJsonParse(line));
+}
+
 export function extractQoderResumeSessionIdFromStreamLine(line: string): string | null {
   return extractQoderResumeSessionIdFromParsed(safeJsonParse(line));
 }
 
 export function shouldClearQoderResumeSessionFromStreamLine(line: string): boolean {
   return shouldClearQoderResumeSessionFromParsed(safeJsonParse(line));
+}
+
+export function extractAntigravityResumeSessionIdFromStreamLine(line: string): string | null {
+  return extractAntigravityResumeSessionIdFromParsed(safeJsonParse(line));
+}
+
+export function shouldClearAntigravityResumeSessionFromStreamLine(line: string): boolean {
+  return shouldClearAntigravityResumeSessionFromParsed(safeJsonParse(line));
 }
 
 export function extractDeepseekResumeSessionIdFromStreamLine(line: string): string | null {

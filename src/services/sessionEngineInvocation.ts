@@ -18,9 +18,11 @@ import { shutdownCodexRpc } from "./codexRpc";
 import { executeCursorCode } from "./cursorAgentExecution";
 import { executeOpencodeCode } from "./opencode";
 import { executeDeepseekCode } from "./deepseek";
+import { executeGeminiCode } from "./gemini";
 import { executeQoderCode } from "./qoder";
+import { executeAntigravityCode } from "./antigravity";
 
-/** 支持 oneshot 等待的引擎；Gemini 主会话派发尚未落地。 */
+/** 支持 oneshot 等待的引擎。 */
 export function supportsSessionEngineOneshotWait(engine: SessionExecutionEngine): boolean {
   return (
     engine === "claude" ||
@@ -28,7 +30,9 @@ export function supportsSessionEngineOneshotWait(engine: SessionExecutionEngine)
     engine === "codex-rpc" ||
     engine === "cursor" ||
     engine === "opencode" ||
+    engine === "gemini" ||
     engine === "qoder" ||
+    engine === "antigravity" ||
     engine === "deepseek"
   );
 }
@@ -101,6 +105,17 @@ async function spawnSessionEngineOneshot(input: {
         true,
       );
       return;
+    case "antigravity":
+      await executeAntigravityCode(
+        repositoryPath,
+        prompt,
+        model,
+        invocationKey,
+        undefined,
+        undefined,
+        true,
+      );
+      return;
     case "claude":
       // 提交信息等短任务不需要项目 hooks、记忆或 stdio 权限控制通道。
       await executeClaudeCode(
@@ -115,7 +130,16 @@ async function spawnSessionEngineOneshot(input: {
       );
       return;
     case "gemini":
-      throw new Error("Gemini CLI 尚未支持 oneshot 调用");
+      await executeGeminiCode(
+        repositoryPath,
+        prompt,
+        model,
+        invocationKey,
+        undefined,
+        undefined,
+        true,
+      );
+      return;
     default: {
       const _exhaustive: never = engine;
       throw new Error(`未知执行引擎: ${_exhaustive}`);

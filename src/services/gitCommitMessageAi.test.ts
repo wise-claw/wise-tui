@@ -38,19 +38,19 @@ describe("resolveGitCommitAiEngineChain", () => {
     ).toEqual(["cursor"]);
   });
 
-  it("skips engines that cannot oneshot", () => {
+  it("includes gemini in the oneshot engine chain", () => {
     expect(
       resolveGitCommitAiEngineChain({
         defaultEngine: "gemini",
         repositoryEngine: "claude",
       }),
-    ).toEqual(["claude"]);
+    ).toEqual(["gemini", "claude"]);
     expect(
       resolveGitCommitAiEngineChain({
         defaultEngine: "gemini",
         repositoryEngine: "gemini",
       }),
-    ).toEqual([]);
+    ).toEqual(["gemini"]);
   });
 
   it("keeps only the default engine when the repository has no override", () => {

@@ -14,6 +14,7 @@ const TSCONFIG_CANDIDATES = ["tsconfig.json", "jsconfig.json"];
 const MAX_NODE_TYPE_REFERENCE_FILES = 64;
 const MAX_NODE_TYPE_FILE_BYTES = 512 * 1024;
 const MAX_REPOSITORY_PROFILE_CACHE_ENTRIES = 32;
+const MAX_REGISTERED_REPOSITORY_TYPE_LIBS = 8;
 const CONFIGURED_REPOSITORY_PROFILES = new Map<string, RepositoryTypeScriptProfile>();
 const REGISTERED_REPOSITORY_TYPE_LIBS = new Map<
   string,
@@ -144,6 +145,25 @@ export function clearRepositoryTypeScriptProfileCache(repositoryPath?: string): 
   CONFIGURED_REPOSITORY_PROFILES.clear();
 }
 
+export function disposeRepositoryTypeScriptLibs(repositoryPath?: string): void {
+  if (repositoryPath) {
+    const entry = REGISTERED_REPOSITORY_TYPE_LIBS.get(repositoryPath);
+    if (entry) {
+      for (const disposable of entry.disposables) {
+        disposable.dispose();
+      }
+      REGISTERED_REPOSITORY_TYPE_LIBS.delete(repositoryPath);
+    }
+    return;
+  }
+  for (const entry of REGISTERED_REPOSITORY_TYPE_LIBS.values()) {
+    for (const disposable of entry.disposables) {
+      disposable.dispose();
+    }
+  }
+  REGISTERED_REPOSITORY_TYPE_LIBS.clear();
+}
+
 export function mapTsconfigCompilerOptionsToMonaco(
   tsconfigOptions: Record<string, unknown>,
   runtime: {
@@ -264,6 +284,17 @@ export async function registerRepositoryTypeScriptLibs(
     }
 
     REGISTERED_REPOSITORY_TYPE_LIBS.set(repositoryPath, { disposables });
+    while (REGISTERED_REPOSITORY_TYPE_LIBS.size > MAX_REGISTERED_REPOSITORY_TYPE_LIBS) {
+      const oldestKey = REGISTERED_REPOSITORY_TYPE_LIBS.keys().next().value;
+      if (oldestKey === undefined || oldestKey === repositoryPath) break;
+      const evicted = REGISTERED_REPOSITORY_TYPE_LIBS.get(oldestKey);
+      if (evicted) {
+        for (const disposable of evicted.disposables) {
+          disposable.dispose();
+        }
+      }
+      REGISTERED_REPOSITORY_TYPE_LIBS.delete(oldestKey);
+    }
     if (owner) {
       ACTIVE_REPOSITORY_TYPE_LIBS.set(owner, { repositoryPath, disposables });
     }

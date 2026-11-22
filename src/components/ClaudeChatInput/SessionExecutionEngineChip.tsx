@@ -16,6 +16,7 @@ interface PickerSectionProps {
   geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
+  antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
   onEngineChange?: (engine: SessionExecutionEngine) => void;
   onOpenExecutionEnvironment?: () => void;
@@ -33,6 +34,7 @@ function isEngineAvailable(
   geminiAvailable: boolean,
   opencodeAvailable: boolean,
   qoderAvailable: boolean,
+  antigravityAvailable: boolean,
   deepseekAvailable: boolean,
 ): boolean {
   if (key === "codex" || key === "codex-rpc") return codexAvailable;
@@ -40,6 +42,7 @@ function isEngineAvailable(
   if (key === "gemini") return geminiAvailable;
   if (key === "opencode") return opencodeAvailable;
   if (key === "qoder") return qoderAvailable;
+  if (key === "antigravity") return antigravityAvailable;
   if (key === "deepseek") return deepseekAvailable;
   return true;
 }
@@ -60,6 +63,7 @@ export function buildSessionExecutionEngineMenuItems({
   geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
+  antigravityAvailable = false,
   deepseekAvailable = false,
   engines,
 }: PickerSectionProps & {
@@ -70,7 +74,7 @@ export function buildSessionExecutionEngineMenuItems({
     .filter((key) => {
       // 只显示已探测到或已安装的引擎
       if (key === "claude") return true; // Claude 始终可用
-      return isEngineAvailable(key, codexAvailable, cursorAvailable, geminiAvailable, opencodeAvailable, qoderAvailable, deepseekAvailable);
+      return isEngineAvailable(key, codexAvailable, cursorAvailable, geminiAvailable, opencodeAvailable, qoderAvailable, antigravityAvailable, deepseekAvailable);
     })
     .map((key) => {
     const itemMeta = SESSION_EXECUTION_ENGINE_LABELS[key];
@@ -118,7 +122,7 @@ export function buildSessionExecutionEngineMenuItems({
               {key === "cursor" ? (
                 <span className="app-claude-connection-kind-menu-item__badge app-claude-connection-kind-menu-item__badge--cursor">CLI</span>
               ) : null}
-              {(key === "gemini" || key === "opencode" || key === "qoder") ? (
+              {(key === "gemini" || key === "opencode" || key === "qoder" || key === "antigravity") ? (
                 <span className="app-claude-connection-kind-menu-item__badge app-claude-connection-kind-menu-item__badge--codex">本地</span>
               ) : null}
             </div>
@@ -146,6 +150,7 @@ export function SessionExecutionEnginePickerSection({
   geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
+  antigravityAvailable = false,
   onEngineChange,
   onOpenExecutionEnvironment,
 }: PickerSectionProps) {
@@ -158,8 +163,9 @@ export function SessionExecutionEnginePickerSection({
         geminiAvailable,
         opencodeAvailable,
         qoderAvailable,
+        antigravityAvailable,
       }),
-    [codexAvailable, cursorAvailable, geminiAvailable, opencodeAvailable, qoderAvailable, engine],
+    [codexAvailable, cursorAvailable, geminiAvailable, opencodeAvailable, qoderAvailable, antigravityAvailable, engine],
   );
 
   return (
@@ -187,6 +193,7 @@ export function SessionExecutionEngineChip({
   geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
+  antigravityAvailable = false,
   deepseekAvailable = false,
   onEngineChange,
   onOpenExecutionEnvironment,
@@ -203,6 +210,7 @@ export function SessionExecutionEngineChip({
     geminiAvailable,
     opencodeAvailable,
     qoderAvailable,
+    antigravityAvailable,
     deepseekAvailable,
   );
 
@@ -215,8 +223,9 @@ export function SessionExecutionEngineChip({
         geminiAvailable,
         opencodeAvailable,
         qoderAvailable,
+        antigravityAvailable,
       }),
-    [codexAvailable, cursorAvailable, geminiAvailable, opencodeAvailable, qoderAvailable, engine],
+    [codexAvailable, cursorAvailable, geminiAvailable, opencodeAvailable, qoderAvailable, antigravityAvailable, engine],
   );
 
   const chipTooltip = !engineReady
@@ -228,7 +237,9 @@ export function SessionExecutionEngineChip({
           ? "未检测到 OpenCode；可在下拉菜单中点击「探测」"
           : engine === "qoder"
             ? "未检测到 Qoder CLI；可在下拉菜单中点击「探测」"
-            : "未检测到 codex；可在下拉菜单中点击「探测」"
+            : engine === "antigravity"
+              ? "未检测到 Antigravity CLI；可在下拉菜单中点击「探测」"
+              : "未检测到 codex；可在下拉菜单中点击「探测」"
     : `执行引擎：${meta.title}；点击切换`;
 
   const chip = (

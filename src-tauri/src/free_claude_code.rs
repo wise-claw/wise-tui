@@ -518,6 +518,7 @@ async fn run_uv_tool_install_with_progress(
         .arg(spec)
         .env("HOME", home_s)
         .env("PATH", path_env)
+        .kill_on_drop(true)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -642,10 +643,15 @@ pub async fn open_free_claude_code_admin() -> Result<(), String> {
     let url = status.admin_url;
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open")
+        let mut child = std::process::Command::new("open")
             .arg(&url)
             .spawn()
             .map_err(|e| format!("打开 Admin UI 失败: {e}"))?;
+        let _ = std::thread::Builder::new()
+            .name("fcc-open-admin-reap".into())
+            .spawn(move || {
+                let _ = child.wait();
+            });
         return Ok(());
     }
     #[cfg(not(target_os = "macos"))]

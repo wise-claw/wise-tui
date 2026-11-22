@@ -38,6 +38,7 @@ function createScopeState(): RepoScopeState {
   };
 }
 
+const MAX_SEARCH_HISTORY_SCOPES = 32;
 const scopes = new Map<string, RepoScopeState>();
 const apiCache = new Map<string, SearchHistoryStoreApi>();
 
@@ -45,13 +46,29 @@ function scopeKeyOf(repositoryId: number | null): string {
   return typeof repositoryId === "number" && repositoryId > 0 ? `repo:${repositoryId}` : "none";
 }
 
+function evictIdleScopesIfNeeded(protectedKey?: string): void {
+  if (scopes.size <= MAX_SEARCH_HISTORY_SCOPES) return;
+  for (const [key, state] of [...scopes.entries()]) {
+    if (scopes.size <= MAX_SEARCH_HISTORY_SCOPES) break;
+    if (key === protectedKey || key === "none") continue;
+    if (state.listeners.size > 0 || state.loadPromise) continue;
+    scopes.delete(key);
+    apiCache.delete(key);
+  }
+}
+
 function getScopeState(repositoryId: number | null): RepoScopeState {
   const key = scopeKeyOf(repositoryId);
   let state = scopes.get(key);
-  if (!state) {
-    state = createScopeState();
+  if (state) {
+    // LRU：访问时刷新热度，确保淘汰最久未用且空闲的仓库分桶。
+    scopes.delete(key);
     scopes.set(key, state);
+    return state;
   }
+  state = createScopeState();
+  scopes.set(key, state);
+  evictIdleScopesIfNeeded(key);
   return state;
 }
 
@@ -183,13 +200,24 @@ export function useSearchHistory(
   return store.getEntries(mode);
 }
 
+/** 移除已不在工作区列表中且无订阅者的仓库搜索历史缓存。 */
+export function pruneSearchHistoryStore(liveRepositoryIds: ReadonlySet<number>): void {
+  for (const [key, state] of [...scopes.entries()]) {
+    if (key === "none" || state.listeners.size > 0 || state.loadPromise) continue;
+    const id = Number(key.replace(/^repo:/, ""));
+    if (Number.isFinite(id) && liveRepositoryIds.has(id)) continue;
+    scopes.delete(key);
+    apiCache.delete(key);
+  }
+}
+
 /** @internal 测试辅助：清空所有 scope 缓存与 API 缓存。 */
 export function resetSearchHistoryStoreForTests(): void {
   scopes.clear();
   apiCache.clear();
 }
 
-// 跨标签页/窗口同步：per-仓库变更刷新对应 repo scope（仅刷新已加载的，避免无谓 hydrate）。
+// 跨标签页/窗口同步：per-仓库变更刷新对应 repo scope（仅刷新已加载且已存在的，避免为未访问仓库空建缓存）。
 if (typeof window !== "undefined") {
   window.addEventListener(WISE_SEARCH_HISTORY_BY_REPO_CHANGED, (event) => {
     const detail = (event as CustomEvent<{
@@ -199,8 +227,8 @@ if (typeof window !== "undefined") {
     for (const [repoId, repoHistory] of Object.entries(detail.map)) {
       const id = Number(repoId);
       if (!Number.isFinite(id) || id <= 0) continue;
-      const state = getScopeState(id);
-      if (!state.loaded) continue;
+      const state = scopes.get(scopeKeyOf(id));
+      if (!state?.loaded) continue;
       state.filename = repoHistory.filename ?? [];
       state.content = repoHistory.content ?? [];
       bump(state);

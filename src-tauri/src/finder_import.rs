@@ -20,9 +20,20 @@ pub fn install_quick_action() -> Result<(), String> {
         std::fs::write(path, content).map_err(|e| e.to_string())?;
         std::fs::write(root.join("Info.plist"), info).map_err(|e| e.to_string())?;
         // Register new/updated bundles promptly; preserve the user's extension switch.
-        let _ = std::process::Command::new("/System/Library/CoreServices/pbs")
-            .arg("-read_bundle").arg(root.parent().ok_or("无效快速操作目录")?)
-            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+        // Reap the detached child so it never lingers as a zombie process in the process table.
+        if let Ok(mut child) = std::process::Command::new("/System/Library/CoreServices/pbs")
+            .arg("-read_bundle")
+            .arg(root.parent().ok_or("无效快速操作目录")?)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            let _ = std::thread::Builder::new()
+                .name("finder-pbs-reap".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
+        }
     }
     Ok(())
 }

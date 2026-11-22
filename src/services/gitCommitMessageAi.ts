@@ -23,7 +23,7 @@ export interface GitCommitAiEngineRetryDetail {
   reason: string;
 }
 
-/** 默认执行环境优先，仓库引擎作回退；不支持 oneshot 的引擎（如 Gemini）会跳过。 */
+/** 默认执行环境优先，仓库引擎作回退；不支持 oneshot 的引擎会跳过。 */
 export function resolveGitCommitAiEngineChain(input: {
   defaultEngine?: SessionExecutionEngine | null;
   repositoryEngine?: SessionExecutionEngine | null;

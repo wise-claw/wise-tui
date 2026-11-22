@@ -109,10 +109,53 @@ describe("agent registry presentation helpers", () => {
     expect(getAgentKindLabel("gemini")).toBe("Gemini");
     expect(getAgentKindLabel("opencode")).toBe("OpenCode");
     expect(getAgentKindLabel("qoder")).toBe("Qoder CLI");
+    expect(getAgentKindLabel("antigravity")).toBe("Antigravity CLI");
     expect(getAgentKindLabel("cursor")).toBe("Cursor");
     expect(getAgentKindLabel("custom")).toBe("自定义");
     expect(getBuiltinInstallCommand("opencode")).toBe("npm install -g opencode-ai@latest");
     expect(getBuiltinInstallCommand("qoder")).toBe("npm install -g @qoder-ai/qodercli");
+    expect(getBuiltinInstallCommand("antigravity")).toBe(
+      "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    );
+    expect(getBuiltinUpdateCommand("antigravity")).toBe(
+      "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    );
+    expect(getBuiltinUninstallCommand("antigravity")).toBe(
+      "移除本机 Antigravity CLI（~/.local/bin/agy）",
+    );
+    expect(
+      canInstallBuiltinAgent({
+        id: "antigravity",
+        name: "Antigravity CLI",
+        kind: "antigravity",
+        available: false,
+        backend: "antigravity",
+        command: "agy",
+        detectedAt: "2026-05-17T00:00:00.000Z",
+      }),
+    ).toBe(true);
+    expect(
+      canUpdateBuiltinAgent({
+        id: "antigravity",
+        name: "Antigravity CLI",
+        kind: "antigravity",
+        available: true,
+        backend: "antigravity",
+        command: "agy",
+        detectedAt: "2026-05-17T00:00:00.000Z",
+      }),
+    ).toBe(true);
+    expect(
+      canUninstallBuiltinAgent({
+        id: "antigravity",
+        name: "Antigravity CLI",
+        kind: "antigravity",
+        available: true,
+        backend: "antigravity",
+        command: "agy",
+        detectedAt: "2026-05-17T00:00:00.000Z",
+      }),
+    ).toBe(true);
     expect(getAgentPathLabel(agents[0])).toBe("/usr/local/bin/claude");
     expect(getAgentPathLabel(agents[1])).toBe("command not found");
     expect(getAgentPathLabel(agents[2])).toBe("/opt/wise/local-agent");

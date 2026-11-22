@@ -75,7 +75,7 @@ fn codex_rpc_capability() -> EngineCapability {
 /// Other adapters remain unverified until their native probe supplies evidence.
 pub fn default_matrix() -> CapabilityMatrix {
     let mut m = CapabilityMatrix::new();
-    for engine in ["claude", "codex-rpc", "cursor", "opencode", "qoder", "deepseek", "gemini"] {
+    for engine in ["claude", "codex-rpc", "cursor", "opencode", "qoder", "antigravity", "deepseek", "gemini"] {
         let mut cap = EngineCapability {
             engine_id: engine.into(),
             ..Default::default()

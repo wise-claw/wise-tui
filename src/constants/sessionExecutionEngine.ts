@@ -6,7 +6,8 @@ export type SessionExecutionEngine =
   | "deepseek"
   | "gemini"
   | "opencode"
-  | "qoder";
+  | "qoder"
+  | "antigravity";
 
 export const SESSION_EXECUTION_ENGINE_LABELS: Record<
   SessionExecutionEngine,
@@ -52,6 +53,11 @@ export const SESSION_EXECUTION_ENGINE_LABELS: Record<
     short: "Qoder",
     description: "Qoder CLI（qodercli -p）",
   },
+  antigravity: {
+    title: "Antigravity CLI",
+    short: "Antigravity",
+    description: "Google Antigravity CLI（agy -p）",
+  },
 };
 
 export const SESSION_EXECUTION_ENGINES = [
@@ -63,6 +69,7 @@ export const SESSION_EXECUTION_ENGINES = [
   "gemini",
   "opencode",
   "qoder",
+  "antigravity",
 ] as const satisfies readonly SessionExecutionEngine[];
 
 /** 执行环境对外提供的引擎（Codex CLI 已下线，仅保留 Codex；历史 codex 数据仍可解析）。 */
@@ -74,6 +81,7 @@ export const SESSION_EXECUTION_ENGINES_OFFERED = [
   "gemini",
   "opencode",
   "qoder",
+  "antigravity",
 ] as const satisfies readonly SessionExecutionEngine[];
 
 export function normalizeSessionExecutionEngine(
@@ -87,6 +95,7 @@ export function normalizeSessionExecutionEngine(
   if (normalized === "gemini") return "gemini";
   if (normalized === "opencode") return "opencode";
   if (normalized === "qoder") return "qoder";
+  if (normalized === "antigravity" || normalized === "agy") return "antigravity";
   return "claude";
 }
 
@@ -99,7 +108,8 @@ export function isSessionExecutionEngine(value: string): value is SessionExecuti
     value === "deepseek" ||
     value === "gemini" ||
     value === "opencode" ||
-    value === "qoder"
+    value === "qoder" ||
+    value === "antigravity"
   );
 }
 

@@ -152,6 +152,7 @@ export type WorkspaceRequirementModalProps = {
   geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
+  antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
 };
 
@@ -170,6 +171,7 @@ export function WorkspaceRequirementModal({
   geminiAvailable,
   opencodeAvailable,
   qoderAvailable,
+  antigravityAvailable,
   deepseekAvailable,
 }: WorkspaceRequirementModalProps) {
   const createOpen = useWorkspaceRequirementCreateModalOpen();
@@ -285,6 +287,7 @@ export function WorkspaceRequirementModal({
       geminiAvailable,
       opencodeAvailable,
       qoderAvailable,
+      antigravityAvailable,
       deepseekAvailable,
     }),
     [
@@ -298,6 +301,7 @@ export function WorkspaceRequirementModal({
       geminiAvailable,
       opencodeAvailable,
       qoderAvailable,
+      antigravityAvailable,
       deepseekAvailable,
     ],
   );

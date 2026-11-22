@@ -1,7 +1,6 @@
 import { recordRequirementExecution } from "../services/requirementExecutionRecords";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import type { ClaudeComposerExecuteBubbleOptions, ClaudeSession } from "../types";
-import { SESSION_EXECUTION_ENGINE_LABELS } from "../constants/sessionExecutionEngine";
 import { cancelClaudeExecution, cancelClaudeInvocation, closeStreamingSession } from "../services/claude";
 import { buildCursorUserBubblePrompt } from "../services/cursorComposerPrompt";
 import { resolveClaudeExecModelId } from "../utils/claudeModel";
@@ -197,7 +196,6 @@ export function createSessionActionHandlers(deps: SessionActionHandlersDeps) {
     const claudeSid = forceFreshClaudeSession ? null : claudeSidRaw;
 
     const liveSession = sessionsRef.current.find((s) => s.id === tabSessionId) ?? session;
-    const executionEngine = resolveSessionExecutionEngine(liveSession);
     const bubblePrompt = opts?.userBubblePrompt?.trim()
       ? opts.userBubblePrompt
       : opts?.cursorAttachments && opts.cursorAttachments.length > 0
@@ -212,23 +210,6 @@ export function createSessionActionHandlers(deps: SessionActionHandlersDeps) {
         claudeSessionsOptionsRef.current?.onClaudeSpawnBlocked?.(gate.message);
         return false;
       }
-    }
-    if (executionEngine === "gemini") {
-      const engineTitle = SESSION_EXECUTION_ENGINE_LABELS[executionEngine].title;
-      const geminiNotice = `[系统] ${engineTitle} 主会话派发即将支持，请暂时切换 Claude Code、Codex、OpenCode、Qoder CLI 或 Cursor。`;
-      commitSessions((prev) => {
-        // task 留队列后，外部 flush 可能重派命中同一 gemini 终态分支：去重避免重复追加系统提示。
-        const target = prev.find((s) => s.id === tabSessionId);
-        const alreadyNotified = target?.messages?.some(
-          (m) =>
-            m.role === "system" &&
-            typeof m.content === "string" &&
-            m.content.includes(engineTitle),
-        );
-        if (alreadyNotified) return prev;
-        return appendSystemMessageBySessionId(prev, tabSessionId, geminiNotice);
-      });
-      return false;
     }
     if (!forceFreshClaudeSession && (
       hasActiveSessionTurn(tabSessionId) || session.status === "running" || session.status === "connecting"
@@ -313,7 +294,7 @@ export function createSessionActionHandlers(deps: SessionActionHandlersDeps) {
     assistantStreamTextByTabRef.current.set(tabSessionId, "");
 
     const spawnEngine = resolveSessionExecutionEngine(spawnSession);
-    // OpenCode / Cursor / Codex / Qoder / DeepSeek / Claude：Composer 直接切换模型，以 session.model 为准。
+    // OpenCode / Cursor / Codex / Gemini / Qoder / DeepSeek / Claude：Composer 直接切换模型，以 session.model 为准。
     // Claude 与 Codex 一致：会话显式选择的模型优先；仅当会话无模型时才回退 Claude 档案。
     // DeepSeek Harness 的模型 id 是 dsh 目录项（JSON 数组字符串），一旦落到 Claude 档案
     // 解析就会被换成 Claude 模型，set_config_option 失败后静默退回 dsh 默认模型。
@@ -323,7 +304,9 @@ export function createSessionActionHandlers(deps: SessionActionHandlersDeps) {
       spawnEngine === "cursor" ||
       spawnEngine === "codex" ||
       spawnEngine === "codex-rpc" ||
+      spawnEngine === "gemini" ||
       spawnEngine === "qoder" ||
+      spawnEngine === "antigravity" ||
       spawnEngine === "deepseek"
         ? sessionModelTrimmed
         : spawnEngine === "claude"
@@ -482,9 +465,7 @@ export function createSessionActionHandlers(deps: SessionActionHandlersDeps) {
     if (hasActiveSessionTurn(sessionId) || session.status === "running" || session.status === "connecting") {
       return Promise.reject(new Error("当前会话仍在执行，请等待完成或停止后再发送。"));
     }
-    if (resolveSessionExecutionEngine(session) === "gemini") {
-      return Promise.reject(new Error("Gemini CLI 尚未支持主会话执行，请切换其他执行引擎。"));
-    }
+
     const checker = claudeSessionsOptionsRef.current?.beforeSpawnClaudeRef?.current;
     if (checker) {
       const gate = checker(session);

@@ -112,6 +112,7 @@ export interface TiptapMentionSuggestions {
   geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
+  antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
 }
 
@@ -781,6 +782,7 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, TiptapEditorProps>(({
           geminiAvailable={mentionSuggestions.geminiAvailable ?? false}
           opencodeAvailable={mentionSuggestions.opencodeAvailable ?? false}
           qoderAvailable={mentionSuggestions.qoderAvailable ?? false}
+          antigravityAvailable={mentionSuggestions.antigravityAvailable ?? false}
           deepseekAvailable={mentionSuggestions.deepseekAvailable ?? false}
           sessionExecutionEngine={mentionSuggestions.sessionExecutionEngine}
           zIndex={12000}

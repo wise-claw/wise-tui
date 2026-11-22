@@ -140,7 +140,7 @@ export interface AiCommitPullPushHooks {
   onPhase?: (phase: string) => void;
   /**
    * 当前仓库选中的执行引擎，作为默认执行环境失败后的回退。
-   * Gemini 等不支持 oneshot 时会跳过，全部失败则改用规则生成（不阻断推送）。
+   * 不支持 oneshot 的引擎会跳过，全部失败则改用规则生成（不阻断推送）。
    */
   executionEngine?: SessionExecutionEngine | null;
   /** 测试可注入默认执行环境；默认读工作台缓存。 */

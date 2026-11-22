@@ -119,6 +119,7 @@ export interface ClaudeSessionsProps {
   geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
+  antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
   onOpenExecutionEnvironment?: () => void;
   onExecuteSession: (
@@ -321,6 +322,7 @@ function ClaudeSessionsShell({
   geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
+  antigravityAvailable = false,
   deepseekAvailable = false,
   onOpenExecutionEnvironment,
   onExecuteSession,
@@ -948,6 +950,7 @@ function ClaudeSessionsShell({
           geminiAvailable={geminiAvailable}
           opencodeAvailable={opencodeAvailable}
           qoderAvailable={qoderAvailable}
+          antigravityAvailable={antigravityAvailable}
           deepseekAvailable={deepseekAvailable}
           onOpenExecutionEnvironment={onOpenExecutionEnvironment}
           onExecuteSession={onExecuteSession}

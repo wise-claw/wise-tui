@@ -68,15 +68,39 @@ interface CacheEntry {
   expiresAt: number;
 }
 
-const CACHE_LIMIT = 64;
+const CACHE_LIMIT = 32;
 const CACHE_TTL_MS = 30_000;
 /** 后端上限 45MB；文档内联再收一道，避免把超大 base64 塞进 React 树。 */
 const MAX_INLINE_BASE64_CHARS = 8 * 1024 * 1024;
 const imageCache = new Map<string, CacheEntry>();
+let expirySweepTimer: ReturnType<typeof setTimeout> | null = null;
+
+function pruneExpiredImageCache(now = Date.now()): void {
+  for (const [k, entry] of [...imageCache.entries()]) {
+    if (entry.expiresAt <= now) {
+      imageCache.delete(k);
+    }
+  }
+  if (imageCache.size === 0 && expirySweepTimer !== null) {
+    clearTimeout(expirySweepTimer);
+    expirySweepTimer = null;
+  }
+}
+
+function scheduleExpirySweep(): void {
+  if (expirySweepTimer !== null) return;
+  expirySweepTimer = setTimeout(() => {
+    expirySweepTimer = null;
+    pruneExpiredImageCache();
+    if (imageCache.size > 0) {
+      scheduleExpirySweep();
+    }
+  }, CACHE_TTL_MS);
+}
 
 /**
  * 读取仓库内图片并内联成 data: URL。短 TTL 缓存避免同一文档滚动/重渲染时
- * 反复走 IPC，同时保证用户替换图片后最多 30 秒自动刷新。
+ * 反复走 IPC，同时保证用户替换图片后最多 30 秒自动刷新，并在过期后主动释放大体积 base64 内存。
  */
 export function loadRepositoryMarkdownImage(
   rootPath: string,
@@ -85,8 +109,13 @@ export function loadRepositoryMarkdownImage(
 ): Promise<string> {
   const key = `${rootPath}\0${relativePath}\0${mime}`;
   const now = Date.now();
+  pruneExpiredImageCache(now);
   const hit = imageCache.get(key);
-  if (hit && hit.expiresAt > now) return hit.url;
+  if (hit && hit.expiresAt > now) {
+    imageCache.delete(key);
+    imageCache.set(key, hit);
+    return hit.url;
+  }
 
   const url = readProjectRelativeFileBase64(rootPath, relativePath).then((base64) => {
     const compact = base64.replace(/\s/g, "");
@@ -101,14 +130,20 @@ export function loadRepositoryMarkdownImage(
   void url.catch(() => {
     if (imageCache.get(key) === entry) imageCache.delete(key);
   });
-  if (imageCache.size > CACHE_LIMIT) {
+  while (imageCache.size > CACHE_LIMIT) {
     const oldest = imageCache.keys().next().value;
-    if (oldest !== undefined) imageCache.delete(oldest);
+    if (oldest === undefined) break;
+    imageCache.delete(oldest);
   }
+  scheduleExpirySweep();
   return url;
 }
 
 /** 测试或仓库切换时清空内联图片缓存。 */
 export function clearRepositoryMarkdownImageCache(): void {
+  if (expirySweepTimer !== null) {
+    clearTimeout(expirySweepTimer);
+    expirySweepTimer = null;
+  }
   imageCache.clear();
 }

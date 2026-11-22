@@ -69,6 +69,20 @@ pub struct WorktreePreviewServerState {
 }
 
 impl WorktreePreviewServerState {
+    /// 停止并移除指定任务的隔离 Worktree 预览服务进程树；若存在并已终止则返回 true。
+    pub(crate) fn stop_task(&self, task_id: &str) -> bool {
+        let removed = match self.servers.lock() {
+            Ok(mut guard) => guard.remove(task_id),
+            Err(poisoned) => poisoned.into_inner().remove(task_id),
+        };
+        if let Some(mut srv) = removed {
+            srv.terminate();
+            true
+        } else {
+            false
+        }
+    }
+
     /// 应用退出时结束全部隔离 Worktree 预览服务进程树；返回结束的服务数。
     pub(crate) fn shutdown_all(&self) -> usize {
         let servers: Vec<RunningPreviewServer> = match self.servers.lock() {

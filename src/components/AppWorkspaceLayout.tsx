@@ -949,6 +949,7 @@ export function AppWorkspaceLayout({
   const geminiAvailable = claudeSessionsProps.geminiAvailable ?? false;
   const opencodeAvailable = claudeSessionsProps.opencodeAvailable ?? false;
   const qoderAvailable = claudeSessionsProps.qoderAvailable ?? false;
+  const antigravityAvailable = claudeSessionsProps.antigravityAvailable ?? false;
   const deepseekAvailable = claudeSessionsProps.deepseekAvailable ?? false;
 
   /**
@@ -2197,6 +2198,7 @@ export function AppWorkspaceLayout({
                 geminiAvailable={geminiAvailable}
                 opencodeAvailable={opencodeAvailable}
                 qoderAvailable={qoderAvailable}
+                antigravityAvailable={antigravityAvailable}
                 deepseekAvailable={deepseekAvailable}
               />
 

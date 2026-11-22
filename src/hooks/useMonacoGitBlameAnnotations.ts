@@ -13,6 +13,7 @@ import {
   setCachedGitBlame,
   type BlameLineAnnotation,
 } from "../utils/monacoGitBlame";
+import { subscribeMinuteTick } from "../stores/minuteTickStore";
 import type { GitBlameLineEntry } from "../types";
 
 /** 光标移动/输入后更新行内注解的防抖间隔。 */
@@ -215,7 +216,9 @@ export function useMonacoGitBlameAnnotations(args: {
     const contentDisposable = editor.onDidChangeModelContent(scheduleUpdate);
     const scrollDisposable = editor.onDidScrollChange(schedulePosition);
     const layoutDisposable = editor.onDidLayoutChange(updateAnnotation);
-    const timeRefreshTimer = window.setInterval(updateAnnotation, MONACO_GIT_BLAME_TIME_REFRESH_MS);
+    const unsubscribeMinuteTick = subscribeMinuteTick(() => {
+      if (!cancelled) updateAnnotation();
+    });
 
     void loadBlame();
 
@@ -223,7 +226,7 @@ export function useMonacoGitBlameAnnotations(args: {
       cancelled = true;
       if (debounceTimer) window.clearTimeout(debounceTimer);
       if (positionRaf) window.cancelAnimationFrame(positionRaf);
-      window.clearInterval(timeRefreshTimer);
+      unsubscribeMinuteTick();
       refreshRef.current = null;
       cursorDisposable.dispose();
       contentDisposable.dispose();

@@ -318,6 +318,13 @@ export const WritingStudio = memo(function WritingStudio({
   articlesRef.current = articles;
 
   useEffect(() => {
+    return () => {
+      pipelineAbortRef.current?.abort();
+      pipelineAbortRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
     saveWritingArticles(articles);
   }, [articles]);
 

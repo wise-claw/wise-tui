@@ -85,7 +85,7 @@ let terminalListenersReady = false;
 let terminalOutputUnlisten: (() => void) | null = null;
 let terminalExitUnlisten: (() => void) | null = null;
 let hiddenPublishPending = false;
-let visibilityListenerReady = false;
+let visibilityChangeHandler: (() => void) | null = null;
 /** 待 rAF 合并通知的仓库 id；高频终端输出时避免每 chunk 同步打爆 React。 */
 const pendingNotifyRepoIds = new Set<number>();
 let notifyRafHandle: number | null = null;
@@ -251,13 +251,13 @@ function flushHiddenPublishIfNeeded(): void {
 }
 
 function ensureVisibilityFlushListener(): void {
-  if (visibilityListenerReady || typeof document === "undefined") return;
-  visibilityListenerReady = true;
-  document.addEventListener("visibilitychange", () => {
+  if (visibilityChangeHandler || typeof document === "undefined") return;
+  visibilityChangeHandler = () => {
     if (document.visibilityState === "visible") {
       flushHiddenPublishIfNeeded();
     }
-  });
+  };
+  document.addEventListener("visibilitychange", visibilityChangeHandler);
 }
 
 function getOrCreateInternals(repositoryId: number, runCwd: string): RepoRuntimeInternals {
@@ -631,6 +631,18 @@ export function disposeTerminalListeners(): void {
   terminalExitUnlisten?.();
   terminalExitUnlisten = null;
   terminalListenersReady = false;
+  if (visibilityChangeHandler && typeof document !== "undefined") {
+    document.removeEventListener("visibilitychange", visibilityChangeHandler);
+    visibilityChangeHandler = null;
+  }
+  if (notifyRafHandle != null) {
+    if (typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(notifyRafHandle);
+    }
+    notifyRafHandle = null;
+  }
+  pendingNotifyRepoIds.clear();
+  hiddenPublishPending = false;
 }
 
 /** 移除非当前仓库列表里、且已 idle 的运行状态条目，避免 Map 只增不减。 */
@@ -640,6 +652,9 @@ export function pruneRepositoryRunCommandRuntime(liveRepositoryIds: ReadonlySet<
     if (liveRepositoryIds.has(repositoryId)) continue;
     if (state.status === "running" || state.status === "stopping") continue;
     repoStateById.delete(repositoryId);
+    lastErrorMonitorUiAtByRepo.delete(repositoryId);
+    lastErrorFingerprintAtByRepo.delete(repositoryId);
+    pendingNotifyRepoIds.delete(repositoryId);
     changed = true;
   }
   for (const [repositoryId] of [...repoInternalsById.entries()]) {
@@ -648,6 +663,9 @@ export function pruneRepositoryRunCommandRuntime(liveRepositoryIds: ReadonlySet<
       clearIdleTimer(internals);
       clearAutoOpenFallbackTimer(internals);
       repoInternalsById.delete(repositoryId);
+      lastErrorMonitorUiAtByRepo.delete(repositoryId);
+      lastErrorFingerprintAtByRepo.delete(repositoryId);
+      pendingNotifyRepoIds.delete(repositoryId);
       changed = true;
     }
   }

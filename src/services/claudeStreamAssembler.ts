@@ -130,6 +130,20 @@ function capTextPartsByBudget(parts: MessagePart[], budget: number): MessagePart
 }
 
 function capToolUseOutputs(parts: MessagePart[]): MessagePart[] {
+  let needsCap = false;
+  for (let i = 0; i < parts.length; i += 1) {
+    const p = parts[i]!;
+    if (
+      p.type === "tool_use" &&
+      ((typeof p.output === "string" && p.output.length > MAX_TOOL_PART_OUTPUT_CHARS) ||
+        (typeof p.error === "string" && p.error.length > MAX_TOOL_PART_OUTPUT_CHARS))
+    ) {
+      needsCap = true;
+      break;
+    }
+  }
+  if (!needsCap) return parts;
+
   const tailKeep = MAX_TOOL_PART_OUTPUT_CHARS - 120;
   return parts.map((p) => {
     if (p.type !== "tool_use") {
@@ -161,7 +175,7 @@ function enforceAssistantMessageMemoryLimits(
   if (message.role !== "assistant") {
     return message;
   }
-  let parts = capToolUseOutputs([...message.parts]);
+  let parts = capToolUseOutputs(message.parts);
   const trBefore = countTextReasoningChars(parts);
   if (trBefore <= MAX_ASSISTANT_TEXT_REASONING_CHARS) {
     // capToolUseOutputs 只截断 tool_use 的 output/error，不改变 text join 结果，

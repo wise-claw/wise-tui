@@ -4,7 +4,9 @@ import { getClaudeModelPickerOptions } from "../../../services/claude";
 import { listCodexModels } from "../../../services/codex";
 import { listCursorModels } from "../../../services/cursorAgent";
 import { listOpencodeModels } from "../../../services/opencode";
+import { listGeminiModels } from "../../../services/gemini";
 import { listQoderModels } from "../../../services/qoder";
+import { listAntigravityModels } from "../../../services/antigravity";
 import { listDeepSeekModels } from "../../../services/deepseek";
 import { loadExecutionEngineModelLists } from "../../../services/executionEngineModelListCache";
 
@@ -21,7 +23,9 @@ const loaders: Record<string, () => Promise<ModelItem[]>> = {
   "codex-rpc": listCodexModels,
   cursor: listCursorModels,
   opencode: listOpencodeModels,
+  gemini: listGeminiModels,
   qoder: listQoderModels,
+  antigravity: listAntigravityModels,
   deepseek: listDeepSeekModels,
 };
 
@@ -41,7 +45,7 @@ export function CollabAgentModelSelect({ engine, repositoryPath, value, onChange
         const kind = engine === "codex-rpc" ? "codex" : engine;
         const rows = kind === "claude"
           ? cached.claude?.availableModels.map((id) => ({ id, displayName: id }))
-          : kind === "codex" || kind === "cursor" || kind === "opencode" || kind === "qoder" || kind === "deepseek"
+          : kind === "codex" || kind === "cursor" || kind === "opencode" || kind === "gemini" || kind === "qoder" || kind === "antigravity" || kind === "deepseek"
             ? cached[kind] : [];
         if (active) setItems(rows ?? []);
       } catch { /* 缓存不可用时继续读取运行环境。 */ }

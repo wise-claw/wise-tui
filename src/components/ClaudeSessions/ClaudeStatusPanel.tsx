@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { writeProjectRelativeFile } from "../../services/projectRelativeFiles";
 import { readVisiblePollIntervalMs } from "../../utils/adaptivePoll";
 import {
@@ -106,7 +106,7 @@ function buildAutoSnapshot(source: SnapshotSource, metrics: TokenMetrics): Statu
   };
 }
 
-export function ClaudeStatusPanel({ repositoryPath, session }: ClaudeStatusPanelProps) {
+export const ClaudeStatusPanel = memo(function ClaudeStatusPanel({ repositoryPath, session }: ClaudeStatusPanelProps) {
   const messageSignature = useMemo(() => {
     const last = session.messages[session.messages.length - 1];
     return `${session.messages.length}:${last?.id ?? ""}:${last?.timestamp ?? 0}:${last?.content.length ?? 0}:${last?.parts.length ?? 0}`;
@@ -115,13 +115,8 @@ export function ClaudeStatusPanel({ repositoryPath, session }: ClaudeStatusPanel
     const estimatedTokens = estimateSessionTokens(session);
     return { estimatedTokens, ctxPercent: estimateContextPercent(estimatedTokens) };
   });
-  const tokenCacheRef = useRef<{
-    signature: string;
-    perMessage: Map<number, number>;
-    total: number;
-  }>({
+  const tokenCacheRef = useRef<{ signature: string; total: number }>({
     signature: "",
-    perMessage: new Map(),
     total: 0,
   });
   const snapshotInput = useMemo(
@@ -155,16 +150,12 @@ export function ClaudeStatusPanel({ repositoryPath, session }: ClaudeStatusPanel
     if (cache.signature === messageSignature) {
       estimatedTokens = cache.total;
     } else {
-      const nextPerMessage = new Map<number, number>();
+      // estimateMessageTokens 内部已按 ClaudeMessage 引用做 WeakMap 缓存，直接累加可避免每 tick 重建 Map。
       let nextTotal = 0;
       for (const message of session.messages) {
-        const cached = cache.perMessage.get(message.id);
-        const token = cached ?? estimateMessageTokens(message);
-        nextPerMessage.set(message.id, token);
-        nextTotal += token;
+        nextTotal += estimateMessageTokens(message);
       }
       cache.signature = messageSignature;
-      cache.perMessage = nextPerMessage;
       cache.total = nextTotal;
       estimatedTokens = nextTotal;
     }
@@ -250,4 +241,4 @@ export function ClaudeStatusPanel({ repositoryPath, session }: ClaudeStatusPanel
       </div>
     </div>
   );
-}
+});

@@ -132,6 +132,7 @@ export function isExecutionEnvironmentEngineAvailable(
     geminiAvailable: boolean;
     opencodeAvailable: boolean;
     qoderAvailable: boolean;
+    antigravityAvailable?: boolean;
     deepseekAvailable: boolean;
   },
 ): boolean {
@@ -141,6 +142,7 @@ export function isExecutionEnvironmentEngineAvailable(
   if (engine === "gemini") return availability.geminiAvailable;
   if (engine === "opencode") return availability.opencodeAvailable;
   if (engine === "qoder") return availability.qoderAvailable;
+  if (engine === "antigravity") return availability.antigravityAvailable ?? false;
   return true;
 }
 
@@ -150,11 +152,13 @@ export function listExecutionEnvironmentEngineMentionOptions(input: {
   geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
+  antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
 }): ExecutionEnvironmentEngineMentionOption[] {
   const geminiAvailable = input.geminiAvailable ?? false;
   const opencodeAvailable = input.opencodeAvailable ?? false;
   const qoderAvailable = input.qoderAvailable ?? false;
+  const antigravityAvailable = input.antigravityAvailable ?? false;
   const deepseekAvailable = input.deepseekAvailable ?? false;
   const availability = {
     codexAvailable: input.codexAvailable,
@@ -162,6 +166,7 @@ export function listExecutionEnvironmentEngineMentionOptions(input: {
     geminiAvailable,
     opencodeAvailable,
     qoderAvailable,
+    antigravityAvailable,
     deepseekAvailable,
   };
   return SESSION_EXECUTION_ENGINES_OFFERED.filter((engine) =>
@@ -285,7 +290,7 @@ export function parseExecutionEnvironmentWorkerRepositoryName(
   if (idx < 0) return null;
   const tail = repositoryName.slice(idx + marker.length).trim();
   if (!tail) return null;
-  const enginePrefix = tail.match(/^(claude|codex-rpc|codex|cursor|deepseek|gemini|opencode|qoder):/i);
+  const enginePrefix = tail.match(/^(claude|codex-rpc|codex|cursor|deepseek|gemini|opencode|qoder|antigravity):/i);
   if (enginePrefix) {
     const engine = normalizeSessionExecutionEngine(enginePrefix[1]);
     const label = tail.slice(enginePrefix[0].length).trim();

@@ -56,7 +56,9 @@ export function AgentRegistryRow({ agent, latest, busy, installing, updating, un
         title: `卸载 ${agent.name}？`,
         content: agent.kind === "cursor"
           ? "将清除本地保存的 Cursor API Key，卸载后该入口会回到待就绪状态。"
-          : `将执行 ${getBuiltinUninstallCommand(agent.kind)}，卸载后该入口会回到待就绪状态。`,
+          : agent.kind === "antigravity"
+            ? "将移除本机 Antigravity CLI 可执行文件（agy），卸载后该入口会回到待就绪状态。"
+            : `将执行 ${getBuiltinUninstallCommand(agent.kind)}，卸载后该入口会回到待就绪状态。`,
         okText: "确认卸载", cancelText: "取消", okButtonProps: { danger: true },
         onOk: () => onUninstall(agent),
       });

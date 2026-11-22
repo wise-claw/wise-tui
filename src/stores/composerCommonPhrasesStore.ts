@@ -48,15 +48,31 @@ function createScopeState(): ScopeState {
   };
 }
 
+const MAX_COMPOSER_PHRASE_SCOPES = 32;
 const scopes = new Map<string, ScopeState>();
 const apiCache = new Map<string, ComposerCommonPhrasesStoreApi>();
 
+function evictIdleScopesIfNeeded(protectedKey?: string): void {
+  if (scopes.size <= MAX_COMPOSER_PHRASE_SCOPES) return;
+  for (const [key, state] of [...scopes.entries()]) {
+    if (scopes.size <= MAX_COMPOSER_PHRASE_SCOPES) break;
+    if (key === "global" || key === protectedKey) continue;
+    if (state.listeners.size > 0 || state.loadPromise || state.saving) continue;
+    scopes.delete(key);
+    apiCache.delete(key);
+  }
+}
+
 function getScopeState(scopeKey: string): ScopeState {
   let state = scopes.get(scopeKey);
-  if (!state) {
-    state = createScopeState();
+  if (state) {
+    scopes.delete(scopeKey);
     scopes.set(scopeKey, state);
+    return state;
   }
+  state = createScopeState();
+  scopes.set(scopeKey, state);
+  evictIdleScopesIfNeeded(scopeKey);
   return state;
 }
 
@@ -200,13 +216,24 @@ export const composerCommonPhrasesStore: ComposerCommonPhrasesStoreApi = getComp
   {},
 );
 
+/** 移除已不在工作区列表中且空闲的仓库常用语缓存。 */
+export function pruneComposerCommonPhrasesStore(liveRepositoryIds: ReadonlySet<number>): void {
+  for (const [key, state] of [...scopes.entries()]) {
+    if (key === "global" || state.listeners.size > 0 || state.loadPromise || state.saving) continue;
+    const id = Number(key.replace(/^repo:/, ""));
+    if (Number.isFinite(id) && liveRepositoryIds.has(id)) continue;
+    scopes.delete(key);
+    apiCache.delete(key);
+  }
+}
+
 /** @internal 测试辅助：清空所有 scope 缓存。 */
 export function resetComposerCommonPhrasesStoreForTests(): void {
   scopes.clear();
   apiCache.clear();
 }
 
-// 跨标签页/窗口同步：全局变更刷新 global scope；per-仓库变更刷新对应 repo scope。
+// 跨标签页/窗口同步：全局变更刷新 global scope；per-仓库变更仅刷新已存在的 repo scope，避免为未访问仓库空建缓存。
 if (typeof window !== "undefined") {
   window.addEventListener(WISE_COMPOSER_COMMON_PHRASES_CHANGED, (event) => {
     const detail = (event as CustomEvent<{ composerCommonPhrases?: ComposerCommonPhrase[] }>)
@@ -221,7 +248,9 @@ if (typeof window !== "undefined") {
     for (const [repoId, phrases] of Object.entries(detail.map)) {
       const id = Number(repoId);
       if (!Number.isFinite(id) || id <= 0) continue;
-      setPhrases(getScopeState(`repo:${id}`), phrases);
+      const existing = scopes.get(`repo:${id}`);
+      if (!existing) continue;
+      setPhrases(existing, phrases);
     }
   });
 }

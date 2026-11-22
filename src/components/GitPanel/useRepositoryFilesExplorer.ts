@@ -140,7 +140,9 @@ function explorerDirDisplayName(dirPath: string): string {
 
 const EXPLORER_LIVE_SYNC_DEBOUNCE_MS = 280;
 const EXPLORER_LIVE_POLL_INTERVAL_MS = 4000;
+const EXPLORER_LIVE_POLL_MIN_GAP_MS = 3000;
 const MAX_SILENT_SYNC_EXPANDED_DIRS = 24;
+const SILENT_SYNC_BATCH_CONCURRENCY = 6;
 
 function normalizeRepoPathKey(path: string | null | undefined): string {
   return (path ?? "").trim().replace(/[\\/]+$/, "");
@@ -453,11 +455,13 @@ export function useRepositoryFilesExplorer({
         return;
       }
       const parts = key.split("/").filter(Boolean);
+      const ancestors: string[] = [];
       let acc = "";
       for (const part of parts) {
         acc = acc ? `${acc}/${part}` : part;
-        await loadChildrenForDir(acc, options);
+        ancestors.push(acc);
       }
+      await Promise.all(ancestors.map((dir) => loadChildrenForDir(dir, options)));
     },
     [loadChildrenForDir],
   );
@@ -738,6 +742,7 @@ export function useRepositoryFilesExplorer({
   const inlineRenameRef = useRef<ExplorerInlineRenameState | null>(null);
   inlineRenameRef.current = inlineRename;
   const silentSyncInFlightRef = useRef(false);
+  const lastSilentSyncFinishedAtRef = useRef(0);
   const deferredSearchQueryRef = useRef(deferredSearchQuery);
   deferredSearchQueryRef.current = deferredSearchQuery;
 
@@ -760,33 +765,49 @@ export function useRepositoryFilesExplorer({
         .filter((dir) => Boolean(dir) && loadedMap.has(dir))
         .sort((a, b) => a.length - b.length || a.localeCompare(b))
         .slice(0, MAX_SILENT_SYNC_EXPANDED_DIRS);
-      const dirsToSync = ["", ...expandedLoadedDirs];
+      const dirsToSync = ["", ...expandedLoadedDirs].filter(
+        (dirKey) => !loadInFlightRef.current.has(dirKey),
+      );
 
       const updates = new Map<string, RepositoryExplorerEntry[]>();
       const missingDirs: string[] = [];
 
-      for (const dirKey of dirsToSync) {
-        if (loadInFlightRef.current.has(dirKey)) continue;
-        try {
-          const latest = normalizeExplorerEntries(
-            await listRepositoryExplorerChildren(requestPath, dirKey),
-          );
-          if (
-            !shouldApplyExplorerChildLoadResult({
-              requestRepositoryPath: requestPath,
-              currentRepositoryPath: repositoryPathRef.current.trim(),
-            })
-          ) {
-            return;
+      for (let i = 0; i < dirsToSync.length; i += SILENT_SYNC_BATCH_CONCURRENCY) {
+        const batch = dirsToSync.slice(i, i + SILENT_SYNC_BATCH_CONCURRENCY);
+        const results = await Promise.all(
+          batch.map(async (dirKey) => {
+            try {
+              const latest = normalizeExplorerEntries(
+                await listRepositoryExplorerChildren(requestPath, dirKey),
+              );
+              return { dirKey, latest, missing: false as const };
+            } catch (error) {
+              const msg = error instanceof Error ? error.message : String(error);
+              return {
+                dirKey,
+                latest: null,
+                missing: Boolean(dirKey && isExplorerDirectoryMissingError(msg)),
+              };
+            }
+          }),
+        );
+        if (
+          !shouldApplyExplorerChildLoadResult({
+            requestRepositoryPath: requestPath,
+            currentRepositoryPath: repositoryPathRef.current.trim(),
+          })
+        ) {
+          return;
+        }
+        for (const item of results) {
+          if (item.missing) {
+            missingDirs.push(item.dirKey);
+            continue;
           }
-          const prev = loadedChildrenByDirRef.current.get(dirKey);
-          if (!explorerEntriesEqual(prev, latest)) {
-            updates.set(dirKey, latest);
-          }
-        } catch (error) {
-          const msg = error instanceof Error ? error.message : String(error);
-          if (dirKey && isExplorerDirectoryMissingError(msg)) {
-            missingDirs.push(dirKey);
+          if (!item.latest) continue;
+          const prev = loadedChildrenByDirRef.current.get(item.dirKey);
+          if (!explorerEntriesEqual(prev, item.latest)) {
+            updates.set(item.dirKey, item.latest);
           }
         }
       }
@@ -824,6 +845,7 @@ export function useRepositoryFilesExplorer({
       }
     } finally {
       silentSyncInFlightRef.current = false;
+      lastSilentSyncFinishedAtRef.current = Date.now();
     }
   }, [commitLoadedChildrenByDir]);
 
@@ -878,6 +900,7 @@ export function useRepositoryFilesExplorer({
 
     const pollTimer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
+      if (Date.now() - lastSilentSyncFinishedAtRef.current < EXPLORER_LIVE_POLL_MIN_GAP_MS) return;
       void syncVisibleDirsSilently();
     }, EXPLORER_LIVE_POLL_INTERVAL_MS);
 

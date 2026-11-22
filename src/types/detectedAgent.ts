@@ -10,6 +10,7 @@ export type DetectedAgentKind =
   | "gemini"
   | "opencode"
   | "qoder"
+  | "antigravity"
   | "cursor"
   | "custom";
 
@@ -32,6 +33,7 @@ type KindFields = {
   gemini: { command: "gemini" };
   opencode: { command: "opencode" };
   qoder: { command: "qodercli" };
+  antigravity: { command: "agy" };
   cursor: { command: "agent" };
   custom: {
     command: string;

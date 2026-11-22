@@ -196,20 +196,48 @@ describe("session dispatch lifecycle", () => {
     expect(hasActiveSessionTurn("tab")).toBe(true);
     expect(hasActiveSessionTurn("real")).toBe(false);
   });
-  test("the resolved Gemini engine is rejected even without an options resolver", () => {
+  test("the resolved Gemini engine dispatches through the turn guard and keeps its own model", async () => {
     const { deps } = harness();
+    seedModelProfileStoreCache({
+      profiles: [],
+      activeProfileId: null,
+      activeCodexProfileId: null,
+      activeOpencodeProfileId: null,
+      effectiveModel: "claude-opus-4-8",
+      effectiveCodexModel: null,
+      effectiveOpencodeModel: null,
+    });
+    deps.sessionsRef.current[0] = {
+      ...deps.sessionsRef.current[0]!,
+      executionEngine: "gemini",
+      model: "gemini-2.5-pro",
+    };
     deps.resolveSessionExecutionEngine = () => "gemini";
-    expect(createSessionActionHandlers(deps).executeSession("tab", "hello")).toBe(false);
-    expect(deps.runClaudeTurnWithContextGuard).not.toHaveBeenCalled();
-    expect(hasActiveSessionTurn("tab")).toBe(false);
+    const run = deferred();
+    deps.runClaudeTurnWithContextGuard = mock(() => run.promise);
+    expect(createSessionActionHandlers(deps).executeSession("tab", "hello")).toBe(true);
+    await tick();
+    expect(deps.runClaudeTurnWithContextGuard).toHaveBeenCalledWith(
+      expect.objectContaining({ tabSessionId: "tab", modelArg: "gemini-2.5-pro" }),
+    );
+    expect(hasActiveSessionTurn("tab")).toBe(true);
+    run.resolve();
+    await tick();
   });
-  test("Gemini follow-up rejects before registering a turn or user bubble", async () => {
+  test("Gemini follow-up registers a turn and dispatches through the turn guard", async () => {
     const { deps } = harness();
+    deps.sessionsRef.current[0] = {
+      ...deps.sessionsRef.current[0]!,
+      executionEngine: "gemini",
+      model: "gemini-2.5-flash",
+    };
     deps.resolveSessionExecutionEngine = () => "gemini";
-    await expect(createSessionActionHandlers(deps).sendMessageToSession("tab", "hello")).rejects.toThrow("尚未支持");
-    expect(deps.runClaudeTurnWithContextGuard).not.toHaveBeenCalled();
-    expect(hasActiveSessionTurn("tab")).toBe(false);
-    expect(deps.sessionsRef.current[0]!.messages).toHaveLength(0);
+    await createSessionActionHandlers(deps).sendMessageToSession("tab", "hello");
+    expect(deps.runClaudeTurnWithContextGuard).toHaveBeenCalledWith(
+      expect.objectContaining({ tabSessionId: "tab", prompt: "hello", modelArg: "gemini-2.5-flash" }),
+    );
+    expect(hasActiveSessionTurn("tab")).toBe(true);
+    expect(deps.sessionsRef.current[0]!.messages.filter((m) => m.role === "user")).toHaveLength(1);
   });
   test("close cancels the host and late startup rejection cannot restore the removed tab", async () => {
     const { deps } = harness();

@@ -251,6 +251,7 @@ interface Props {
   geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
+  antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
   onOpenExecutionEnvironment?: () => void;
   onCancel: (opts?: { retractLastUserTurn?: boolean }) => void;
@@ -429,6 +430,7 @@ export function ClaudeChatInner({
   geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
+  antigravityAvailable = false,
   deepseekAvailable = false,
   onOpenExecutionEnvironment,
   onCancel,
@@ -2161,6 +2163,7 @@ export function ClaudeChatInner({
             geminiAvailable={geminiAvailable}
             opencodeAvailable={opencodeAvailable}
             qoderAvailable={qoderAvailable}
+            antigravityAvailable={antigravityAvailable}
             deepseekAvailable={deepseekAvailable}
             deferredSendQueued={deferredSendQueued}
             taskDispatchStateById={taskDispatchStateById}
@@ -2251,6 +2254,7 @@ export function ClaudeChatInner({
               geminiAvailable={geminiAvailable}
               opencodeAvailable={opencodeAvailable}
               qoderAvailable={qoderAvailable}
+              antigravityAvailable={antigravityAvailable}
               deepseekAvailable={deepseekAvailable}
               onOpenExecutionEnvironment={onOpenExecutionEnvironment}
               onSessionExecutionEngineChange={handleSessionExecutionEngineChange}

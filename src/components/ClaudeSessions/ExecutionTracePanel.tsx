@@ -16,7 +16,7 @@ import {
   UpOutlined,
   WarningOutlined,
 } from "@ant-design/icons";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionLinkRecord } from "../../types/sessionLink";
 import { parseHttpTraceDetailSections } from "../../utils/formatHttpBodyJson";
 import { normalizeMarkdownCodeLanguage } from "../../utils/markdownCodeHighlight";
@@ -58,7 +58,7 @@ function pretty(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value, null, 2) ?? "";
 }
 
-function ExecutionTraceInspector({
+const ExecutionTraceInspector = memo(function ExecutionTraceInspector({
   item,
   stepIndex,
   totalSteps,
@@ -384,7 +384,7 @@ function ExecutionTraceInspector({
       </div>
     </aside>
   );
-}
+});
 
 export interface ExecutionTracePanelProps {
   records: readonly SessionLinkRecord[];
@@ -423,6 +423,26 @@ export function ExecutionTracePanel({
     [model, axisMode],
   );
 
+  const blocksByLane = useMemo(() => {
+    const grouped: Record<ExecutionTraceLane, typeof blocks> = {
+      input: [],
+      model: [],
+      tool: [],
+    };
+    for (const block of blocks) {
+      grouped[block.lane].push(block);
+    }
+    return grouped;
+  }, [blocks]);
+
+  const itemById = useMemo(() => {
+    const map = new Map<string, ExecutionTraceItem>();
+    for (const item of model.items) {
+      map.set(item.id, item);
+    }
+    return map;
+  }, [model.items]);
+
   const filteredItems = useMemo(
     () =>
       filterExecutionTraceItems(model.items, {
@@ -440,18 +460,18 @@ export function ExecutionTracePanel({
 
   const hasActiveFilter = Boolean(effectiveQuery || errorsOnly || laneFilter !== "all");
 
-  const selectedItem = useMemo(
-    () => (selectedId ? filteredItems.find((item) => item.id === selectedId) ?? null : null),
-    [filteredItems, selectedId],
-  );
-  const selectedIndex = selectedItem
-    ? filteredItems.findIndex((item) => item.id === selectedItem.id)
-    : -1;
+  const { selectedItem, selectedIndex } = useMemo(() => {
+    if (!selectedId) return { selectedItem: null, selectedIndex: -1 };
+    for (let i = 0; i < filteredItems.length; i += 1) {
+      if (filteredItems[i]!.id === selectedId) {
+        return { selectedItem: filteredItems[i]!, selectedIndex: i };
+      }
+    }
+    return { selectedItem: null, selectedIndex: -1 };
+  }, [filteredItems, selectedId]);
 
-  const hoveredItem = useMemo(
-    () => (hoveredId ? model.items.find((item) => item.id === hoveredId) ?? null : null),
-    [model.items, hoveredId],
-  );
+  const hoveredItem = hoveredId ? itemById.get(hoveredId) ?? null : null;
+  const handleCloseInspector = useCallback(() => setSelectedId(null), []);
 
   // 流式输出新增事件时，若未暂停自动跟随，滚动到最新轨迹行
   useEffect(() => {
@@ -644,7 +664,7 @@ export function ExecutionTracePanel({
       <div className="exec-trace__minimap" aria-label="三泳道执行时间轴">
         <div className="exec-trace__lanes">
           {LANE_DEFS.map((lane) => {
-            const laneBlocks = blocks.filter((b) => b.lane === lane.id);
+            const laneBlocks = blocksByLane[lane.id];
             const isLaneActive = laneFilter === lane.id;
             return (
               <div
@@ -866,7 +886,7 @@ export function ExecutionTracePanel({
             totalSteps={filteredItems.length}
             turnStartMs={turnStartByTurnIndex.get(selectedItem.turnIndex) ?? 0}
             onNavigate={handleNavigate}
-            onClose={() => setSelectedId(null)}
+            onClose={handleCloseInspector}
             onOpenProxySettings={onOpenProxySettings}
           />
         ) : null}

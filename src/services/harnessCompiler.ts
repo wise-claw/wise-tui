@@ -34,7 +34,7 @@ export interface AttributionResolutionSummary {
 }
 
 export interface CompilerTargetSpec {
-  targetEngine: "claude" | "codex" | "cursor" | "deepseek" | "opencode" | "gemini" | "qoder";
+  targetEngine: "claude" | "codex" | "cursor" | "deepseek" | "opencode" | "gemini" | "qoder" | "antigravity";
   targetRelPath: string;
 }
 

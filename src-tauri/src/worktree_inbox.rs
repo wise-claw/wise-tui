@@ -1323,8 +1323,15 @@ pub(crate) async fn worktree_inbox_accept_task(
     let br_git = task.branch_name.clone();
     let title_git = task.title.clone();
     let strat_git = strat.clone();
+    let app_for_stop = app.clone();
+    let tid_for_stop = task_id.clone();
 
     let cleaned = crate::blocking_ipc::run_blocking("worktree_inbox_accept_task", move || {
+        if let Some(preview_state) =
+            app_for_stop.try_state::<crate::worktree_preview::WorktreePreviewServerState>()
+        {
+            let _ = preview_state.stop_task(&tid_for_stop);
+        }
         accept_inbox_task_blocking(&repo_git, &wt_git, &br_git, &title_git, &strat_git)
     })
     .await?;
@@ -1404,7 +1411,14 @@ pub(crate) async fn worktree_inbox_discard_task(
     let repo_git = task.repository_path.clone();
     let wt_git = task.worktree_path.clone();
     let br_git = task.branch_name.clone();
+    let app_for_stop = app.clone();
+    let tid_for_stop = task_id.clone();
     let _ = crate::blocking_ipc::run_blocking("worktree_inbox_discard_task", move || {
+        if let Some(preview_state) =
+            app_for_stop.try_state::<crate::worktree_preview::WorktreePreviewServerState>()
+        {
+            let _ = preview_state.stop_task(&tid_for_stop);
+        }
         Ok(cleanup_inbox_worktree_blocking(&repo_git, &wt_git, &br_git))
     })
     .await?;
@@ -1419,11 +1433,19 @@ pub(crate) async fn worktree_inbox_cleanup_worktree(
     app: AppHandle,
     task_id: String,
 ) -> Result<bool, String> {
-    let task = run_db(&app, move |conn| get_inbox_task(conn, &task_id)).await?;
+    let tid_fetch = task_id.clone();
+    let task = run_db(&app, move |conn| get_inbox_task(conn, &tid_fetch)).await?;
     let repo_git = task.repository_path.clone();
     let wt_git = task.worktree_path.clone();
     let br_git = task.branch_name.clone();
+    let app_for_stop = app.clone();
+    let tid_for_stop = task_id;
     crate::blocking_ipc::run_blocking("worktree_inbox_cleanup_worktree", move || {
+        if let Some(preview_state) =
+            app_for_stop.try_state::<crate::worktree_preview::WorktreePreviewServerState>()
+        {
+            let _ = preview_state.stop_task(&tid_for_stop);
+        }
         Ok(cleanup_inbox_worktree_blocking(&repo_git, &wt_git, &br_git))
     })
     .await

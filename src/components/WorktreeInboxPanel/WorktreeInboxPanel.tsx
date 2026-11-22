@@ -66,6 +66,7 @@ import {
 import {
   createPrForWorktreeTask,
   parsePrCiChecks,
+  pruneWorktreePrWatchers,
   setWorktreePrAutoFixEnabled,
   startWorktreePrWatcher,
   stopAllWorktreePrWatchers,
@@ -331,6 +332,7 @@ export function WorktreeInboxPanel({
   const [triggerEvents, setTriggerEvents] = useState<WorktreeTriggerEvent[]>([]);
   const [savingTrigger, setSavingTrigger] = useState(false);
   const [pollingIssues, setPollingIssues] = useState(false);
+  const pollingIssuesRef = useRef(false);
   const reconciledOnMountRef = useRef(false);
 
   useEffect(() => {
@@ -458,14 +460,16 @@ export function WorktreeInboxPanel({
 
   const selectedActivePreview = selectedTask ? runningPreviews[selectedTask.id] ?? null : null;
 
-  // 自动为开启 CI/Review 监听的活跃 PR 启动后台轮询，面板卸载时释放定时器与闭包引用
+  // 自动为开启 CI/Review 监听的活跃 PR 启动后台轮询，及时裁剪已离开当前视图的定时器，面板卸载时全量释放
   useEffect(() => {
+    const activeWatchedIds = new Set<string>();
     for (const t of tasks) {
       if (
         t.prNumber !== null &&
         (t.prState === "open" || t.prState === "draft") &&
         t.prAutoFixEnabled
       ) {
+        activeWatchedIds.add(t.id);
         startWorktreePrWatcher(t, () => {
           void refresh();
         });
@@ -473,6 +477,7 @@ export function WorktreeInboxPanel({
         stopWorktreePrWatcher(t.id);
       }
     }
+    pruneWorktreePrWatchers(activeWatchedIds);
   }, [tasks, refresh]);
 
   useEffect(() => {
@@ -857,6 +862,8 @@ export function WorktreeInboxPanel({
         if (!silent) message.warning("请先选择目标仓库");
         return;
       }
+      if (pollingIssuesRef.current) return;
+      pollingIssuesRef.current = true;
       setPollingIssues(true);
       try {
         const res = await pollGithubIssuesForWorktree(triggerRepoPath);
@@ -872,21 +879,29 @@ export function WorktreeInboxPanel({
           message.error(`拉取 GitHub Issues 失败：${err instanceof Error ? err.message : String(err)}`);
         }
       } finally {
+        pollingIssuesRef.current = false;
         setPollingIssues(false);
       }
     },
     [triggerRepoPath, enableEngineFallback, refresh],
   );
 
-  // 开启外部触发器自动轮询时，按配置周期自动拉取新 Issue 并派发隔离 Worktree
+  // 开启外部触发器自动轮询时，按配置周期自动拉取新 Issue 并派发隔离 Worktree（后台隐藏时暂停）
   useEffect(() => {
     if (!triggerRule?.enabled || !triggerRepoPath) return;
     const ms = Math.max(30, triggerRule.pollIntervalSec) * 1000;
     const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (pollingIssuesRef.current) return;
       void handlePollGithubIssues(true);
     }, ms);
     return () => clearInterval(timer);
   }, [triggerRule?.enabled, triggerRule?.pollIntervalSec, triggerRepoPath, handlePollGithubIssues]);
+
+  const renderedDiffLines = useMemo(
+    () => renderDiffLines(diffPreview?.diffPatch ?? ""),
+    [diffPreview?.diffPatch],
+  );
 
   const repoSelectOptions = useMemo(
     () => [
@@ -1961,7 +1976,7 @@ export function WorktreeInboxPanel({
                     {diffLoading ? (
                       <Spin size="small" />
                     ) : (
-                      renderDiffLines(diffPreview?.diffPatch ?? "")
+                      renderedDiffLines
                     )}
                   </div>
                 ) : null}

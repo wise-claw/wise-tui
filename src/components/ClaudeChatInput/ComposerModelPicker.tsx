@@ -8,7 +8,9 @@ import { getClaudeModelPickerOptions } from "../../services/claude";
 import { listCodexModels, type CodexModelListItem } from "../../services/codex";
 import { listCursorModels, type CursorModelListItem } from "../../services/cursorAgent";
 import { listOpencodeModels, type OpencodeModelListItem } from "../../services/opencode";
+import { listGeminiModels, type GeminiModelListItem } from "../../services/gemini";
 import { listQoderModels, type QoderModelListItem } from "../../services/qoder";
+import { listAntigravityModels, type AntigravityModelListItem } from "../../services/antigravity";
 import {
   listDeepSeekModels,
   type DeepseekHarnessConfig,
@@ -71,12 +73,26 @@ import {
   type CodexModelPickerOption,
 } from "../../utils/codexModel";
 import {
+  GEMINI_DEFAULT_MODEL,
+  buildGeminiModelPickerOptions,
+  formatGeminiModelLabel,
+  isGeminiModelId,
+  matchesGeminiModelPickerFilter,
+} from "../../utils/geminiModel";
+import {
   QODER_DEFAULT_MODEL,
   buildQoderModelPickerOptions,
   formatQoderModelLabel,
   isQoderModelId,
   matchesQoderModelPickerFilter,
 } from "../../utils/qoderModel";
+import {
+  ANTIGRAVITY_DEFAULT_MODEL,
+  buildAntigravityModelPickerOptions,
+  formatAntigravityModelLabel,
+  isAntigravityModelId,
+  matchesAntigravityModelPickerFilter,
+} from "../../utils/antigravityModel";
 import {
   DEEPSEEK_DEFAULT_MODEL,
   buildDeepSeekModelPickerOptions,
@@ -101,17 +117,21 @@ import {
   saveExecutionEngineDefaultModel,
 } from "../../services/executionEngineModelDefaults";
 import {
+  getCachedAntigravityModels,
   getCachedClaudeModelPickerOptions,
   getCachedCodexModels,
   getCachedCursorModels,
   getCachedDeepseekModels,
+  getCachedGeminiModels,
   getCachedOpencodeModels,
   getCachedQoderModels,
   loadExecutionEngineModelLists,
+  saveCachedAntigravityModels,
   saveCachedClaudeModelPickerOptions,
   saveCachedCodexModels,
   saveCachedCursorModels,
   saveCachedDeepseekModels,
+  saveCachedGeminiModels,
   saveCachedOpencodeModels,
   saveCachedQoderModels,
 } from "../../services/executionEngineModelListCache";
@@ -269,15 +289,19 @@ function ComposerModelPickerImpl({
   );
   const isCursorEngine = sessionExecutionEngine === "cursor";
   const isOpencodeEngine = sessionExecutionEngine === "opencode";
+  const isGeminiEngine = sessionExecutionEngine === "gemini";
   const isQoderEngine = sessionExecutionEngine === "qoder";
+  const isAntigravityEngine = sessionExecutionEngine === "antigravity";
   const isDeepseekEngine = sessionExecutionEngine === "deepseek";
   const isCodexEngine = sessionExecutionEngine === "codex" || sessionExecutionEngine === "codex-rpc";
   const isClaudeEngine = sessionExecutionEngine === "claude";
-  /** Cursor / OpenCode / Qoder / Codex / Claude：Composer 快速选择模型；Codex / Claude 另有「管理档案」入口。 */
+  /** Cursor / OpenCode / Gemini / Qoder / Antigravity / Codex / Claude：Composer 快速选择模型；Codex / Claude 另有「管理档案」入口。 */
   const isSelectOnlyEngine =
     isCursorEngine ||
     isOpencodeEngine ||
+    isGeminiEngine ||
     isQoderEngine ||
+    isAntigravityEngine ||
     isDeepseekEngine ||
     isCodexEngine ||
     isClaudeEngine;
@@ -301,8 +325,14 @@ function ComposerModelPickerImpl({
   const [opencodeModels, setOpencodeModels] = useState<OpencodeModelListItem[] | null>(
     () => getCachedOpencodeModels(),
   );
+  const [geminiModels, setGeminiModels] = useState<GeminiModelListItem[] | null>(
+    () => getCachedGeminiModels(),
+  );
   const [qoderModels, setQoderModels] = useState<QoderModelListItem[] | null>(
     () => getCachedQoderModels(),
+  );
+  const [antigravityModels, setAntigravityModels] = useState<AntigravityModelListItem[] | null>(
+    () => getCachedAntigravityModels(),
   );
   const [deepseekModels, setDeepseekModels] = useState<DeepSeekModelListItem[] | null>(
     () => getCachedDeepseekModels(),
@@ -396,9 +426,19 @@ function ComposerModelPickerImpl({
       if (cached) setOpencodeModels(cached);
       return;
     }
+    if (isGeminiEngine) {
+      const cached = getCachedGeminiModels();
+      if (cached) setGeminiModels(cached);
+      return;
+    }
     if (isQoderEngine) {
       const cached = getCachedQoderModels();
       if (cached) setQoderModels(cached);
+      return;
+    }
+    if (isAntigravityEngine) {
+      const cached = getCachedAntigravityModels();
+      if (cached) setAntigravityModels(cached);
       return;
     }
     if (isDeepseekEngine) {
@@ -415,7 +455,9 @@ function ComposerModelPickerImpl({
     isCodexEngine,
     isCursorEngine,
     isOpencodeEngine,
+    isGeminiEngine,
     isQoderEngine,
+    isAntigravityEngine,
     isDeepseekEngine,
   ]);
 
@@ -447,8 +489,12 @@ function ComposerModelPickerImpl({
         await update(listCursorModels, saveCachedCursorModels, getCachedCursorModels, setCursorModels);
       } else if (isOpencodeEngine) {
         await update(listOpencodeModels, saveCachedOpencodeModels, getCachedOpencodeModels, setOpencodeModels);
+      } else if (isGeminiEngine) {
+        await update(listGeminiModels, saveCachedGeminiModels, getCachedGeminiModels, setGeminiModels);
       } else if (isQoderEngine) {
         await update(listQoderModels, saveCachedQoderModels, getCachedQoderModels, setQoderModels);
+      } else if (isAntigravityEngine) {
+        await update(listAntigravityModels, saveCachedAntigravityModels, getCachedAntigravityModels, setAntigravityModels);
       } else if (isDeepseekEngine) {
         await update(
           listDeepSeekModels,
@@ -466,7 +512,9 @@ function ComposerModelPickerImpl({
     isCodexEngine,
     isCursorEngine,
     isOpencodeEngine,
+    isGeminiEngine,
     isQoderEngine,
+    isAntigravityEngine,
     isDeepseekEngine,
     isClaudeEngine,
     modelCatalogRepositoryPath,
@@ -554,6 +602,27 @@ function ComposerModelPickerImpl({
   ]);
 
   useEffect(() => {
+    if (!isGeminiEngine || !modelDefaultsRevision) return;
+    const fromSession = session.model?.trim();
+    if (fromSession && (fromSession === getCachedExecutionEngineDefaultModel("gemini") ||
+      isGeminiModelId(fromSession, geminiModels ?? undefined))) {
+      syncModelIfNeeded(fromSession);
+      return;
+    }
+    const savedDefault = getCachedExecutionEngineDefaultModel("gemini")?.trim() || "";
+    const nextModel =
+      savedDefault || GEMINI_DEFAULT_MODEL;
+    syncModelIfNeeded(nextModel);
+  }, [
+    isGeminiEngine,
+    session.id,
+    session.model,
+    geminiModels,
+    modelDefaultsRevision,
+    syncModelIfNeeded,
+  ]);
+
+  useEffect(() => {
     if (!isQoderEngine || !modelDefaultsRevision) return;
     const fromSession = session.model?.trim();
     if (fromSession && (fromSession === getCachedExecutionEngineDefaultModel("qoder") ||
@@ -570,6 +639,27 @@ function ComposerModelPickerImpl({
     session.id,
     session.model,
     qoderModels,
+    modelDefaultsRevision,
+    syncModelIfNeeded,
+  ]);
+
+  useEffect(() => {
+    if (!isAntigravityEngine || !modelDefaultsRevision) return;
+    const fromSession = session.model?.trim();
+    if (fromSession && (fromSession === getCachedExecutionEngineDefaultModel("antigravity") ||
+      isAntigravityModelId(fromSession, antigravityModels ?? undefined))) {
+      syncModelIfNeeded(fromSession);
+      return;
+    }
+    const savedDefault = getCachedExecutionEngineDefaultModel("antigravity")?.trim() || "";
+    const nextModel =
+      savedDefault || ANTIGRAVITY_DEFAULT_MODEL;
+    syncModelIfNeeded(nextModel);
+  }, [
+    isAntigravityEngine,
+    session.id,
+    session.model,
+    antigravityModels,
     modelDefaultsRevision,
     syncModelIfNeeded,
   ]);
@@ -830,6 +920,27 @@ function ComposerModelPickerImpl({
       }
       return opts;
     }
+    if (isGeminiEngine) {
+      const opts = buildGeminiModelPickerOptions(geminiModels ?? []);
+      const seen = new Set(opts.map((o) => o.value));
+      const push = (value: string, displayName?: string | null) => {
+        const v = value.trim();
+        if (!v || seen.has(v)) return;
+        seen.add(v);
+        opts.push({ value: v, label: formatGeminiModelLabel(v, displayName) });
+      };
+      const sessionModel = session.model?.trim();
+      if (sessionModel && isGeminiModelId(sessionModel, geminiModels ?? undefined)) {
+        const known = geminiModels?.find((item) => item.id === sessionModel);
+        push(sessionModel, known?.displayName);
+      }
+      const currentModel = model.trim();
+      if (currentModel && isGeminiModelId(currentModel, geminiModels ?? undefined)) {
+        const known = geminiModels?.find((item) => item.id === currentModel);
+        push(currentModel, known?.displayName);
+      }
+      return opts;
+    }
     if (isQoderEngine) {
       const opts = buildQoderModelPickerOptions(qoderModels ?? []);
       const seen = new Set(opts.map((o) => o.value));
@@ -847,6 +958,27 @@ function ComposerModelPickerImpl({
       const currentModel = model.trim();
       if (currentModel && isQoderModelId(currentModel, qoderModels ?? undefined)) {
         const known = qoderModels?.find((item) => item.id === currentModel);
+        push(currentModel, known?.displayName);
+      }
+      return opts;
+    }
+    if (isAntigravityEngine) {
+      const opts = buildAntigravityModelPickerOptions(antigravityModels ?? []);
+      const seen = new Set(opts.map((o) => o.value));
+      const push = (value: string, displayName?: string | null) => {
+        const v = value.trim();
+        if (!v || seen.has(v)) return;
+        seen.add(v);
+        opts.push({ value: v, label: formatAntigravityModelLabel(v, displayName) });
+      };
+      const sessionModel = session.model?.trim();
+      if (sessionModel && isAntigravityModelId(sessionModel, antigravityModels ?? undefined)) {
+        const known = antigravityModels?.find((item) => item.id === sessionModel);
+        push(sessionModel, known?.displayName);
+      }
+      const currentModel = model.trim();
+      if (currentModel && isAntigravityModelId(currentModel, antigravityModels ?? undefined)) {
+        const known = antigravityModels?.find((item) => item.id === currentModel);
         push(currentModel, known?.displayName);
       }
       return opts;
@@ -911,13 +1043,17 @@ function ComposerModelPickerImpl({
   }, [
     isCursorEngine,
     isOpencodeEngine,
+    isGeminiEngine,
     isQoderEngine,
+    isAntigravityEngine,
     isDeepseekEngine,
     isCodexEngine,
     isClaudeEngine,
     cursorModels,
     opencodeModels,
+    geminiModels,
     qoderModels,
+    antigravityModels,
     deepseekModels,
     codexModels,
     claudePicker,
@@ -928,8 +1064,12 @@ function ComposerModelPickerImpl({
 
   const selectOnlyMenuItems: MenuProps["items"] = useMemo(() => {
     if (!selectOnlyMenuOpen) return [];
-    const filterFn = isQoderEngine
-      ? matchesQoderModelPickerFilter
+    const filterFn = isGeminiEngine
+      ? matchesGeminiModelPickerFilter
+      : isQoderEngine
+        ? matchesQoderModelPickerFilter
+      : isAntigravityEngine
+        ? matchesAntigravityModelPickerFilter
       : isCodexEngine
         ? matchesCodexModelPickerFilter
         : isClaudeEngine
@@ -987,7 +1127,9 @@ function ComposerModelPickerImpl({
     selectOnlyMenuOpen,
     selectOnlyModelOptions,
     selectOnlyFilter,
+    isGeminiEngine,
     isQoderEngine,
+    isAntigravityEngine,
     isCodexEngine,
     isClaudeEngine,
     isOpencodeEngine,
@@ -1369,26 +1511,34 @@ function ComposerModelPickerImpl({
   if (isSelectOnlyEngine) {
     const hintTitle = isCursorEngine
       ? "切换 Cursor 模型"
-      : isQoderEngine
-        ? "切换 Qoder 模型"
-        : isCodexEngine
-          ? "切换 Codex 模型"
-          : isClaudeEngine
-            ? "切换 Claude 模型"
-            : isDeepseekEngine
-              ? "切换 DeepSeek 模型"
-              : "切换 OpenCode 模型";
+      : isGeminiEngine
+        ? "切换 Gemini 模型"
+        : isQoderEngine
+          ? "切换 Qoder 模型"
+          : isAntigravityEngine
+            ? "切换 Antigravity 模型"
+            : isCodexEngine
+              ? "切换 Codex 模型"
+              : isClaudeEngine
+                ? "切换 Claude 模型"
+                : isDeepseekEngine
+                  ? "切换 DeepSeek 模型"
+                  : "切换 OpenCode 模型";
     const filterPlaceholder = isCursorEngine
       ? "过滤 Cursor 模型…"
-      : isQoderEngine
-        ? "过滤 Qoder 模型…"
-        : isCodexEngine
-          ? "过滤 Codex 模型…"
-          : isClaudeEngine
-            ? "过滤 Claude 模型…"
-            : isDeepseekEngine
-              ? "过滤 DeepSeek 模型…"
-              : "过滤 OpenCode 模型…";
+      : isGeminiEngine
+        ? "过滤 Gemini 模型…"
+        : isQoderEngine
+          ? "过滤 Qoder 模型…"
+          : isAntigravityEngine
+            ? "过滤 Antigravity 模型…"
+            : isCodexEngine
+              ? "过滤 Codex 模型…"
+              : isClaudeEngine
+                ? "过滤 Claude 模型…"
+                : isDeepseekEngine
+                  ? "过滤 DeepSeek 模型…"
+                  : "过滤 OpenCode 模型…";
     return (
       <div className="app-composer-model-picker">
         <div className="app-composer-model-picker__row">

@@ -125,6 +125,7 @@ export interface ComposerPlainEditSurfaceProps {
   geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
+  antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
   placeholder?: string;
   className?: string;
@@ -150,6 +151,7 @@ export function ComposerPlainEditSurface({
   geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
+  antigravityAvailable = false,
   deepseekAvailable = false,
   placeholder = "@ 终端/工作流/文件，/ 命令，Shift+Enter 换行",
   className = "",
@@ -384,6 +386,7 @@ export function ComposerPlainEditSurface({
           geminiAvailable={geminiAvailable}
           opencodeAvailable={opencodeAvailable}
           qoderAvailable={qoderAvailable}
+          antigravityAvailable={antigravityAvailable}
           deepseekAvailable={deepseekAvailable}
           atMentionDefaultTarget={atMentionDefaultTarget}
           shortcutHints={atMentionShortcutHints}

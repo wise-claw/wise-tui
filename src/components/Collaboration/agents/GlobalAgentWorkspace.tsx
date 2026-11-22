@@ -6,6 +6,7 @@ import { useAgentRegistryCursorAvailable } from "../../../hooks/useAgentRegistry
 import { useAgentRegistryGeminiAvailable } from "../../../hooks/useAgentRegistryGeminiAvailable";
 import { useAgentRegistryOpencodeAvailable } from "../../../hooks/useAgentRegistryOpencodeAvailable";
 import { useAgentRegistryQoderAvailable } from "../../../hooks/useAgentRegistryQoderAvailable";
+import { useAgentRegistryAntigravityAvailable } from "../../../hooks/useAgentRegistryAntigravityAvailable";
 import { useAgentRegistryDeepseekAvailable } from "../../../hooks/useAgentRegistryDeepseekAvailable";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { App, Alert, Badge, Button, Space, Tooltip } from "antd";
@@ -95,6 +96,7 @@ function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectC
   const geminiAvailable = useAgentRegistryGeminiAvailable();
   const opencodeAvailable = useAgentRegistryOpencodeAvailable();
   const qoderAvailable = useAgentRegistryQoderAvailable();
+  const antigravityAvailable = useAgentRegistryAntigravityAvailable();
   const deepseekAvailable = useAgentRegistryDeepseekAvailable();
 
   const [agent, setAgent] = useState<CollabAgentProfile | null>(null);
@@ -812,6 +814,7 @@ function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectC
                       geminiAvailable={geminiAvailable}
                       opencodeAvailable={opencodeAvailable}
                       qoderAvailable={qoderAvailable}
+                      antigravityAvailable={antigravityAvailable}
                       deepseekAvailable={deepseekAvailable}
                       engine={session.executionEngine!}
                       onEngineChange={(engine) => {

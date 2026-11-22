@@ -10,13 +10,11 @@ import {
   gitBlameCacheKey,
   type BlameGutterRow,
 } from "../utils/monacoGitBlame";
+import { subscribeMinuteTick } from "../stores/minuteTickStore";
 import type { GitBlameLineEntry } from "../types";
 
 /** gutter 追溯列宽度：editor 通过 `lineDecorationsWidth` 预留这条带，浮层只负责画字。 */
 export const MONACO_GIT_BLAME_GUTTER_WIDTH_PX = 168;
-
-/** 相对时间自刷新间隔：与行内注解一致。 */
-const TIME_REFRESH_MS = 60_000;
 
 const ROW_CLASS = "wise-git-blame-gutter-row";
 const ROW_ACTIVE_CLASS = "wise-git-blame-gutter-row--active";
@@ -87,32 +85,37 @@ export function useMonacoGitBlameGutter(args: {
 
       const activeLine = editor.getPosition()?.lineNumber ?? -1;
       const keyParts: string[] = [];
-      const nodes: HTMLElement[] = [];
+      const visibleRows: Array<{ line: number; top: number; row: BlameGutterRow }> = [];
       for (const range of editor.getVisibleRanges()) {
         for (let line = range.startLineNumber; line <= range.endLineNumber; line++) {
           const row = rowsByLine.get(line);
           if (!row) continue;
           const coords = editor.getScrolledVisiblePosition({ lineNumber: line, column: 1 });
           if (!coords) continue;
-          const entry = entriesByLine.get(line);
           keyParts.push(`${line}:${Math.round(coords.top)}:${row.sha}:${line === activeLine ? 1 : 0}`);
-          const node = document.createElement("div");
-          node.className = line === activeLine ? `${ROW_CLASS} ${ROW_ACTIVE_CLASS}` : ROW_CLASS;
-          node.style.top = `${coords.top}px`;
-          node.style.height = `${lineHeight}px`;
-          node.style.lineHeight = `${lineHeight}px`;
-          node.textContent = row.text;
-          if (entry) {
-            node.title = formatBlameTooltip({ entry, absoluteTime: formatCommitDate(entry.timestamp) });
-          }
-          node.dataset.sha = row.sha;
-          nodes.push(node);
+          visibleRows.push({ line, top: coords.top, row });
         }
       }
 
       const renderKey = keyParts.join("|");
       if (renderKey === lastRenderKey) return;
       lastRenderKey = renderKey;
+
+      const nodes: HTMLElement[] = [];
+      for (const { line, top, row } of visibleRows) {
+        const entry = entriesByLine.get(line);
+        const node = document.createElement("div");
+        node.className = line === activeLine ? `${ROW_CLASS} ${ROW_ACTIVE_CLASS}` : ROW_CLASS;
+        node.style.top = `${top}px`;
+        node.style.height = `${lineHeight}px`;
+        node.style.lineHeight = `${lineHeight}px`;
+        node.textContent = row.text;
+        if (entry) {
+          node.title = formatBlameTooltip({ entry, absoluteTime: formatCommitDate(entry.timestamp) });
+        }
+        node.dataset.sha = row.sha;
+        nodes.push(node);
+      }
       layer.replaceChildren(...nodes);
       layer.style.display = nodes.length ? "block" : "none";
     };
@@ -170,20 +173,20 @@ export function useMonacoGitBlameGutter(args: {
     const layoutDisposable = editor.onDidLayoutChange(scheduleRender);
     const cursorDisposable = editor.onDidChangeCursorPosition(scheduleRender);
     const contentDisposable = editor.onDidChangeModelContent(scheduleRender);
-    const timeRefreshTimer = window.setInterval(() => {
-      // 相对时间会过期：重建标签文本（key 里不含时间，需显式失效）。
-      entriesByLine = new Map(entries.map((entry) => [entry.line, entry]));
+    const unsubscribeMinuteTick = subscribeMinuteTick(() => {
+      if (cancelled || entries.length === 0) return;
+      // 相对时间会过期：仅重建标签文本（entriesByLine 未变，无需重复建 Map）。
       rowsByLine = new Map(buildBlameGutterRows(entries, Date.now()).map((row) => [row.line, row]));
       lastRenderKey = "";
       renderRows();
-    }, TIME_REFRESH_MS);
+    });
 
     void loadBlame();
 
     return () => {
       cancelled = true;
       if (rafId) window.cancelAnimationFrame(rafId);
-      window.clearInterval(timeRefreshTimer);
+      unsubscribeMinuteTick();
       scrollDisposable.dispose();
       layoutDisposable.dispose();
       cursorDisposable.dispose();

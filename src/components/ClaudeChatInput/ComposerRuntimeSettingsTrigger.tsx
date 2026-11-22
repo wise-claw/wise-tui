@@ -45,6 +45,7 @@ interface Props {
   geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
+  antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
   onEngineChange?: (engine: SessionExecutionEngine) => void;
   onOpenExecutionEnvironment?: () => void;
@@ -107,6 +108,7 @@ function ComposerRuntimeSettingsTriggerImpl({
   geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
+  antigravityAvailable = false,
   deepseekAvailable = false,
   onEngineChange,
   onOpenExecutionEnvironment,
@@ -203,10 +205,10 @@ function ComposerRuntimeSettingsTriggerImpl({
 
   const showExtraPaneEngines =
     showPaneRuntimePresets &&
-    (codexAvailable || cursorAvailable || geminiAvailable || opencodeAvailable || qoderAvailable || deepseekAvailable);
+    (codexAvailable || cursorAvailable || geminiAvailable || opencodeAvailable || qoderAvailable || antigravityAvailable || deepseekAvailable);
   const showEngine =
     !showPaneRuntimePresets &&
-    (codexAvailable || cursorAvailable || geminiAvailable || opencodeAvailable || qoderAvailable || deepseekAvailable) &&
+    (codexAvailable || cursorAvailable || geminiAvailable || opencodeAvailable || qoderAvailable || antigravityAvailable || deepseekAvailable) &&
     Boolean(onEngineChange);
   // Claude Code 统一走长驻会话（全局默认 streaming）；Composer 执行环境菜单不再展示连接方式切换。
   const showConnection = false;
@@ -219,6 +221,7 @@ function ComposerRuntimeSettingsTriggerImpl({
     effectiveEngine === "gemini" ||
     effectiveEngine === "opencode" ||
     effectiveEngine === "qoder" ||
+    effectiveEngine === "antigravity" ||
     (showPaneRuntimePresets &&
       (activePanePreset === "claude-proxy" ||
         isPaneExtraExecutionEngine(effectiveEngine)));
@@ -270,6 +273,7 @@ function ComposerRuntimeSettingsTriggerImpl({
           geminiAvailable,
           opencodeAvailable,
           qoderAvailable,
+          antigravityAvailable,
           deepseekAvailable,
           engines: PANE_EXTRA_EXECUTION_ENGINES,
         });
@@ -288,6 +292,7 @@ function ComposerRuntimeSettingsTriggerImpl({
         geminiAvailable,
         opencodeAvailable,
         qoderAvailable,
+        antigravityAvailable,
         deepseekAvailable,
       });
       if (engineItems?.length) {
@@ -319,6 +324,7 @@ function ComposerRuntimeSettingsTriggerImpl({
     geminiAvailable,
     opencodeAvailable,
     qoderAvailable,
+    antigravityAvailable,
     deepseekAvailable,
     defaultConnectionKind,
     engine,

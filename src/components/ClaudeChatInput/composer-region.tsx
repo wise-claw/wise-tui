@@ -333,6 +333,7 @@ interface ComposerInnerProps {
   geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
+  antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
   onSessionExecutionEngineChange?: (engine: SessionExecutionEngine) => void;
   onOpenExecutionEnvironment?: () => void;
@@ -690,6 +691,7 @@ function ComposerInner({
   geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
+  antigravityAvailable = false,
   deepseekAvailable = false,
   onSessionExecutionEngineChange,
   onOpenExecutionEnvironment,
@@ -3829,6 +3831,7 @@ function ComposerInner({
             geminiAvailable={geminiAvailable}
             opencodeAvailable={opencodeAvailable}
             qoderAvailable={qoderAvailable}
+            antigravityAvailable={antigravityAvailable}
             deepseekAvailable={deepseekAvailable}
             disabled={isSessionBusy}
             onEngineChange={paneCount > 1 ? undefined : onSessionExecutionEngineChange}
@@ -3887,6 +3890,7 @@ function ComposerInner({
       geminiAvailable,
       opencodeAvailable,
       qoderAvailable,
+      antigravityAvailable,
       deepseekAvailable,
       onSessionExecutionEngineChange,
       onOpenExecutionEnvironment,
@@ -4158,6 +4162,7 @@ function ComposerInner({
                 geminiAvailable={geminiAvailable}
                 opencodeAvailable={opencodeAvailable}
                 qoderAvailable={qoderAvailable}
+                antigravityAvailable={antigravityAvailable}
                 deepseekAvailable={deepseekAvailable}
                 atMentionDefaultTarget={atMentionDefaultTarget}
                 shortcutHints={atMentionShortcutHints}
@@ -4287,6 +4292,7 @@ export interface ComposerRegionProps {
   geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
+  antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
   onSessionExecutionEngineChange?: (engine: SessionExecutionEngine) => void;
   onOpenExecutionEnvironment?: () => void;

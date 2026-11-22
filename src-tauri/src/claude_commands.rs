@@ -1923,8 +1923,22 @@ async fn spawn_claude_process(
         let active_suppress_shared = suppress_shared_stdout;
 
         while let Ok(Some(line)) = lines.next_line().await {
-            // 每行只解析一次 JSON；maybe_ack 与下方逻辑复用同一解析结果，避免二次 from_str。
-            let parsed_line_json: Option<serde_json::Value> = serde_json::from_str(&line).ok();
+            // 会话 id 与首条提示均已就绪后，跳过绝大多数高频 token delta / tool_result 行的
+            // 全量 serde_json::Value DOM 解析与递归 verdict 扫描（仅命中关键标记时解析）。
+            let needs_bootstrap = real_session_id.is_none()
+                || (initial_streaming_prompt_stdout.is_some() && !initial_streaming_prompt_sent);
+            let should_parse = needs_bootstrap
+                || line.contains("control_request")
+                || line.contains("\"result\"")
+                || line.contains("workflowAcceptanceVerdict")
+                || line.contains("\"verdict\"")
+                || line.contains("\"decision\"")
+                || line.contains("验收结论");
+            let parsed_line_json: Option<serde_json::Value> = if should_parse {
+                serde_json::from_str(&line).ok()
+            } else {
+                None
+            };
             if let Some(json) = parsed_line_json.as_ref() {
                 maybe_ack_control_initialize(json, &pending_stdin_by_spawn_clone, spawn_id).await;
                 let line_sid = extract_claude_session_id_from_stream_json(&json);

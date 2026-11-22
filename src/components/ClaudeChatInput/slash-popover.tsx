@@ -76,6 +76,7 @@ interface SlashPopoverProps {
   geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
+  antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
   /** @ 空查询打开时默认高亮项（配置中心可改）。 */
   atMentionDefaultTarget?: AtMentionDefaultTarget;
@@ -177,6 +178,7 @@ export function SlashPopover({
   geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
+  antigravityAvailable = false,
   deepseekAvailable = false,
   atMentionDefaultTarget = DEFAULT_AT_MENTION_DEFAULT_TARGET,
   shortcutHints,
@@ -187,6 +189,8 @@ export function SlashPopover({
   layout = "anchored",
 }: SlashPopoverProps) {
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const selectedIndexRef = React.useRef(selectedIndex);
+  selectedIndexRef.current = selectedIndex;
   const [recordingTarget, setRecordingTarget] = useState<AtMentionDefaultTarget | null>(null);
   const popoverListRef = React.useRef<HTMLDivElement | null>(null);
   const [fileResults, setFileResults] = useState<SlashOption[]>([]);
@@ -372,6 +376,7 @@ export function SlashPopover({
       geminiAvailable,
       opencodeAvailable,
       qoderAvailable,
+      antigravityAvailable,
       deepseekAvailable,
     );
     const directoryOptions: SlashOption[] = collabAgents
@@ -399,6 +404,7 @@ export function SlashPopover({
     geminiAvailable,
     opencodeAvailable,
     qoderAvailable,
+    antigravityAvailable,
     deepseekAvailable,
   ]);
 
@@ -530,7 +536,7 @@ export function SlashPopover({
         e.preventDefault();
         e.stopPropagation();
         if (options.length > 0) {
-          handleSelect(options[selectedIndex]);
+          handleSelect(options[selectedIndexRef.current]);
         }
         return;
       }
@@ -552,14 +558,14 @@ export function SlashPopover({
       } else if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
-        handleSelect(options[selectedIndex]);
+        handleSelect(options[selectedIndexRef.current]);
       }
     };
 
     // 必须在 window 捕获阶段先于 Semi/Tiptap 处理方向键，否则编辑器可能移动光标并截断事件。
     window.addEventListener("keydown", handleKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", handleKeyDown, { capture: true });
-  }, [mode, options, optionsFingerprint, selectedIndex, handleSelect, onDismiss, surfaceRef, recordingTarget]);
+  }, [mode, options, optionsFingerprint, handleSelect, onDismiss, surfaceRef, recordingTarget]);
 
   useEffect(() => {
     if (!mode) return;

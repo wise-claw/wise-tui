@@ -57,6 +57,8 @@ export function CollabAutomationSection({ repositories }: Props) {
   const [loading, setLoading] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const stopSeenRef = useRef(new Map<string, number>());
+  const attemptsCountRef = useRef(0);
+  attemptsCountRef.current = state.attempts.length;
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -96,7 +98,11 @@ export function CollabAutomationSection({ repositories }: Props) {
       if (disposed) fn();
       else unlisten = fn;
     });
-    const tick = window.setInterval(() => setNow(Date.now()), 30_000);
+    const tick = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (attemptsCountRef.current === 0) return;
+      setNow(Date.now());
+    }, 30_000);
     return () => {
       disposed = true;
       unlisten?.();

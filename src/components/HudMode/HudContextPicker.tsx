@@ -8,26 +8,33 @@ import { useAgentRegistryGeminiAvailable } from "../../hooks/useAgentRegistryGem
 import { useAgentRegistryOpencodeAvailable } from "../../hooks/useAgentRegistryOpencodeAvailable";
 import { useAgentRegistryDeepseekAvailable } from "../../hooks/useAgentRegistryDeepseekAvailable";
 import { useAgentRegistryQoderAvailable } from "../../hooks/useAgentRegistryQoderAvailable";
+import { useAgentRegistryAntigravityAvailable } from "../../hooks/useAgentRegistryAntigravityAvailable";
 import { getClaudeModelPickerOptions, type ClaudeModelPickerOptions } from "../../services/claude";
 import {
+  getCachedAntigravityModels,
   getCachedClaudeModelPickerOptions,
   getCachedCodexModels,
   getCachedCursorModels,
   getCachedDeepseekModels,
+  getCachedGeminiModels,
   getCachedOpencodeModels,
   getCachedQoderModels,
   loadExecutionEngineModelLists,
+  saveCachedAntigravityModels,
   saveCachedClaudeModelPickerOptions,
   saveCachedCodexModels,
   saveCachedCursorModels,
   saveCachedDeepseekModels,
+  saveCachedGeminiModels,
   saveCachedOpencodeModels,
   saveCachedQoderModels,
 } from "../../services/executionEngineModelListCache";
 import { listCodexModels, type CodexModelListItem } from "../../services/codex";
 import { listCursorModels, type CursorModelListItem } from "../../services/cursorAgent";
+import { listGeminiModels, type GeminiModelListItem } from "../../services/gemini";
 import { listOpencodeModels, type OpencodeModelListItem } from "../../services/opencode";
 import { listQoderModels, type QoderModelListItem } from "../../services/qoder";
+import { listAntigravityModels, type AntigravityModelListItem } from "../../services/antigravity";
 import { listDeepSeekModels, type DeepSeekModelListItem } from "../../services/deepseek";
 import { buildDeepSeekModelPickerOptions } from "../../utils/deepseekModel";
 import { getClaudeModelProfileStore } from "../../services/claudeModelProfiles";
@@ -59,8 +66,10 @@ import {
 import { buildClaudeModelPickerOptions } from "../../utils/claudeModel";
 import { buildCodexModelPickerOptions } from "../../utils/codexModel";
 import { buildCursorModelPickerOptions } from "../../utils/cursorModel";
+import { buildGeminiModelPickerOptions } from "../../utils/geminiModel";
 import { buildOpencodeModelPickerOptions } from "../../utils/opencodeModel";
 import { buildQoderModelPickerOptions } from "../../utils/qoderModel";
+import { buildAntigravityModelPickerOptions } from "../../utils/antigravityModel";
 import { buildWorkspaceRepositoryFlatSelectOptions } from "../../utils/workspaceRepositoryTreeSelect";
 import {
   OPEN_WORKSPACE_ERROR,
@@ -106,6 +115,7 @@ function isEngineAvailable(
   geminiAvailable: boolean,
   opencodeAvailable: boolean,
   qoderAvailable: boolean,
+  antigravityAvailable: boolean,
   deepseekAvailable: boolean,
 ): boolean {
   if (key === "codex" || key === "codex-rpc") return codexAvailable;
@@ -113,6 +123,7 @@ function isEngineAvailable(
   if (key === "gemini") return geminiAvailable;
   if (key === "opencode") return opencodeAvailable;
   if (key === "qoder") return qoderAvailable;
+  if (key === "antigravity") return antigravityAvailable;
   if (key === "deepseek") return deepseekAvailable;
   return true;
 }
@@ -155,8 +166,10 @@ interface HudModelListSources {
   profiles: readonly ClaudeModelProfile[];
   codexModels: readonly CodexModelListItem[];
   cursorModels: readonly CursorModelListItem[];
+  geminiModels: readonly GeminiModelListItem[];
   opencodeModels: readonly OpencodeModelListItem[];
   qoderModels: readonly QoderModelListItem[];
+  antigravityModels: readonly AntigravityModelListItem[];
   deepseekModels: readonly DeepSeekModelListItem[];
 }
 
@@ -195,9 +208,21 @@ function collectHudModelOptions(
       current,
     );
   }
+  if (engine === "gemini") {
+    return ensureHudCurrentModelOption(
+      buildGeminiModelPickerOptions(sources.geminiModels),
+      current,
+    );
+  }
   if (engine === "qoder") {
     return ensureHudCurrentModelOption(
       buildQoderModelPickerOptions(sources.qoderModels),
+      current,
+    );
+  }
+  if (engine === "antigravity") {
+    return ensureHudCurrentModelOption(
+      buildAntigravityModelPickerOptions(sources.antigravityModels),
       current,
     );
   }
@@ -281,8 +306,14 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
   const [opencodeModels, setOpencodeModels] = useState<readonly OpencodeModelListItem[]>(
     () => getCachedOpencodeModels() ?? [],
   );
+  const [geminiModels, setGeminiModels] = useState<readonly GeminiModelListItem[]>(
+    () => getCachedGeminiModels() ?? [],
+  );
   const [qoderModels, setQoderModels] = useState<readonly QoderModelListItem[]>(
     () => getCachedQoderModels() ?? [],
+  );
+  const [antigravityModels, setAntigravityModels] = useState<readonly AntigravityModelListItem[]>(
+    () => getCachedAntigravityModels() ?? [],
   );
   const [deepseekModels, setDeepseekModels] = useState<readonly DeepSeekModelListItem[]>(
     () => getCachedDeepseekModels() ?? [],
@@ -295,6 +326,7 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
   const geminiAvailable = useAgentRegistryGeminiAvailable();
   const opencodeAvailable = useAgentRegistryOpencodeAvailable();
   const qoderAvailable = useAgentRegistryQoderAvailable();
+  const antigravityAvailable = useAgentRegistryAntigravityAvailable();
   const deepseekAvailable = useAgentRegistryDeepseekAvailable();
   const showTerminalOpen = showRepositoryTerminalOpenMenuItem();
   const terminalActionLabel = repositoryTerminalOpenMenuLabel();
@@ -379,8 +411,10 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
         setClaudePicker(getCachedClaudeModelPickerOptions());
         setCodexModels(getCachedCodexModels() ?? []);
         setCursorModels(getCachedCursorModels() ?? []);
+        setGeminiModels(getCachedGeminiModels() ?? []);
         setOpencodeModels(getCachedOpencodeModels() ?? []);
         setQoderModels(getCachedQoderModels() ?? []);
+        setAntigravityModels(getCachedAntigravityModels() ?? []);
 
         if (engine === "claude") {
           const picker = await getClaudeModelPickerOptions(repositoryPath);
@@ -418,12 +452,30 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
           }
           return;
         }
+        if (engine === "gemini") {
+          const models = await listGeminiModels();
+          if (cancelled) return;
+          if (models.length > 0) {
+            void saveCachedGeminiModels(models);
+            setGeminiModels(models);
+          }
+          return;
+        }
         if (engine === "qoder") {
           const models = await listQoderModels();
           if (cancelled) return;
           if (models.length > 0) {
             void saveCachedQoderModels(models);
             setQoderModels(models);
+          }
+          return;
+        }
+        if (engine === "antigravity") {
+          const models = await listAntigravityModels();
+          if (cancelled) return;
+          if (models.length > 0) {
+            void saveCachedAntigravityModels(models);
+            setAntigravityModels(models);
           }
           return;
         }
@@ -451,16 +503,20 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
         profiles,
         codexModels,
         cursorModels,
+        geminiModels,
         opencodeModels,
         qoderModels,
+        antigravityModels,
         deepseekModels,
       }),
     [
+      antigravityModels,
       claudePicker,
       codexModels,
       cursorModels,
       deepseekModels,
       engine,
+      geminiModels,
       opencodeModels,
       profiles,
       qoderModels,
@@ -482,6 +538,7 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
         geminiAvailable,
         opencodeAvailable,
         qoderAvailable,
+        antigravityAvailable,
         deepseekAvailable,
       );
     }).map((key) => ({
@@ -499,6 +556,7 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
     geminiAvailable,
     opencodeAvailable,
     qoderAvailable,
+    antigravityAvailable,
     deepseekAvailable,
   ]);
 

@@ -186,7 +186,15 @@ export async function activateAssistantTemplate(
       input.message.success(
         `脚本已后台启动（pid ${info.pid}，终端 ${info.terminalId.slice(0, 24)}…）`,
       );
-      runScriptLastSpawnAt.set(flightKey, Date.now());
+      const now = Date.now();
+      runScriptLastSpawnAt.set(flightKey, now);
+      if (runScriptLastSpawnAt.size > 64) {
+        for (const [key, ts] of runScriptLastSpawnAt.entries()) {
+          if (now - ts >= RUN_SCRIPT_DEBOUNCE_MS) {
+            runScriptLastSpawnAt.delete(key);
+          }
+        }
+      }
     } catch (error) {
       input.message.error(error instanceof Error ? error.message : String(error));
     } finally {

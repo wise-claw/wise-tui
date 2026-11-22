@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Button } from "antd";
 import { CloseOutlined } from "@ant-design/icons";
 import type { TodoItem } from "../../../types";
@@ -38,7 +38,7 @@ function TaskTreeStatusIcon({ status }: { status: TaskListTreeRow["status"] }) {
   return <span className="app-cc-task-list__icon app-cc-task-list__icon--pending" aria-hidden />;
 }
 
-export function ClaudeCodeTaskListStatus({
+export const ClaudeCodeTaskListStatus = memo(function ClaudeCodeTaskListStatus({
   items,
   sessionStartedAt,
   estimatedTokens,
@@ -52,11 +52,13 @@ export function ClaudeCodeTaskListStatus({
   const collapsed = collapsedProp ?? collapsedInternal;
   const setCollapsed = onCollapsedChange ?? setCollapsedInternal;
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const needsLiveDurationTick = Boolean(
+    sessionStartedAt && items.length > 0 && items.some((item) => item.status !== "completed"),
+  );
 
   useEffect(() => {
-    // 仅用于时长显示的每秒刷新。后台标签页（不可见）时暂停 interval，避免无意义重渲染
-    // 与 buildTaskListDisplayModel 重算；回到前台立即刷新一次并恢复。与项目其他定时器
-    // （DingTalk/Channels 等的可见性门控）保持一致。
+    if (!needsLiveDurationTick) return;
+    // 仅在存在进行中/待办任务且需要展示耗时时刷新，并在后台标签页暂停 interval。
     let timer: number | undefined;
     const tick = () => {
       if (isMainThreadCongested()) return;
@@ -86,7 +88,7 @@ export function ClaudeCodeTaskListStatus({
       document.removeEventListener("visibilitychange", onVisibility);
       stop();
     };
-  }, []);
+  }, [needsLiveDurationTick]);
 
   const model = useMemo(
     () =>
@@ -187,4 +189,4 @@ export function ClaudeCodeTaskListStatus({
       ) : null}
     </div>
   );
-}
+});

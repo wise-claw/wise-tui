@@ -587,6 +587,7 @@ const ENGINE_ALIASES: Array<{ keys: string[]; engineId: string }> = [
   { keys: ["gemini"], engineId: "gemini" },
   { keys: ["opencode"], engineId: "opencode" },
   { keys: ["qoder"], engineId: "qoder" },
+  { keys: ["antigravity", "agy"], engineId: "antigravity" },
 ];
 
 const NEGATION = /(不要|不用|去掉|移除|删掉|删除|别用|取消)\s*$/;

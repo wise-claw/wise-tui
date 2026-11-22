@@ -12,7 +12,9 @@ import { executeCodexCode, executeCodexRpcCode, getCodexAuthStatus } from "../se
 import { promptCodexApiKeyLogin } from "../services/codexAuthGuide";
 import { executeOpencodeCode } from "../services/opencode";
 import { executeDeepseekCode } from "../services/deepseek";
+import { executeGeminiCode } from "../services/gemini";
 import { executeQoderCode } from "../services/qoder";
+import { executeAntigravityCode } from "../services/antigravity";
 import { executeCursorCode } from "../services/cursorAgentExecution";
 import { getCachedDefaultExecutionEngine } from "../services/wiseDefaultConfigStore";
 import type { CursorSdkAttachment } from "../services/cursorComposerPrompt";
@@ -22,8 +24,12 @@ import { resolveCodexExecModelId } from "../utils/codexModel";
 import { resolveCodexResumeSessionId } from "../utils/codexSessionId";
 import { resolveOpencodeExecModelId } from "../utils/opencodeModel";
 import { resolveOpencodeResumeSessionId } from "../utils/opencodeSessionId";
+import { resolveGeminiResumeSessionId } from "../utils/geminiSessionId";
+import { formatGeminiModelLabel, resolveGeminiExecModelId } from "../utils/geminiModel";
 import { resolveQoderResumeSessionId } from "../utils/qoderSessionId";
 import { formatQoderModelLabel, resolveQoderExecModelId } from "../utils/qoderModel";
+import { resolveAntigravityResumeSessionId } from "../utils/antigravitySessionId";
+import { formatAntigravityModelLabel, resolveAntigravityExecModelId } from "../utils/antigravityModel";
 import { formatDeepSeekModelLabel, resolveDeepseekExecModelId } from "../utils/deepseekModel";
 import { resolveDeepseekResumeSessionId } from "../utils/deepseekSessionId";
 import { getCachedModelProfileStore } from "../stores/modelProfileStoreCache";
@@ -609,6 +615,85 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     }
   };
 
+  const runGeminiOneshotWithInvocation = async (params: {
+    tabSessionId: string;
+    turnNonce: number;
+    repositoryPath: string;
+    prompt: string;
+    modelArg: string | undefined;
+    geminiResumeSessionId?: string | null;
+    forceNewClaudeConversation?: boolean;
+  }) => {
+    const {
+      tabSessionId,
+      turnNonce,
+      repositoryPath,
+      prompt,
+      modelArg,
+      geminiResumeSessionId,
+      forceNewClaudeConversation,
+    } = params;
+    const signal = deps.dispatchAbortByTabRef.current.get(tabSessionId)?.signal;
+    const rt = await waitForStreamRuntime(streamRuntimeRef, signal);
+    assertCanSpawn(tabSessionId, signal);
+    notificationHub.invalidateControlRequestsForSession(tabSessionId, "已发起新一轮对话");
+    let detach: (() => void) | null = null;
+    const inv = crypto.randomUUID();
+    if (rt) {
+      detachClaudeInvocationStreamsForTab(tabSessionId);
+      try {
+        detach = await attachClaudeInvocationStream(
+          inv,
+          tabSessionId,
+          rt,
+          turnNonce,
+          () => {
+            claudeInvocationInflightRef.current.delete(inv);
+          },
+          (tabId, bound) => expectedTurnNonceByTabIdRef.current.get(tabId) ?? bound,
+          keepInvocationStreamAfterTurnComplete,
+        );
+        claudeInvocationInflightRef.current.set(inv, { tabId: tabSessionId, detach });
+      } catch (error) {
+        throw streamListenerRegistrationError(error);
+      }
+    }
+    try {
+      assertCanSpawn(tabSessionId, signal);
+    } catch (error) {
+      detach?.();
+      claudeInvocationInflightRef.current.delete(inv);
+      throw error;
+    }
+    const invocationKey = detach ? inv : undefined;
+    const geminiModel = resolveGeminiExecModelId(modelArg);
+    const geminiModelLabel = formatGeminiModelLabel(modelArg?.trim() || "auto");
+    const resumeLabel = geminiResumeSessionId?.trim() ? "续接会话" : "新会话";
+    commitSessions((prev) =>
+      appendSystemMessageBySessionId(
+        prev,
+        tabSessionId,
+        `Gemini CLI 执行中（${resumeLabel}，模型：${geminiModelLabel}）…`,
+      ),
+    );
+    try {
+      assertCanSpawn(tabSessionId, signal);
+      await executeGeminiCode(
+        repositoryPath,
+        applyPageDevelopmentVerificationToPrompt(prompt, "gemini"),
+        geminiModel,
+        invocationKey,
+        tabSessionId,
+        geminiResumeSessionId ?? undefined,
+        forceNewClaudeConversation === true,
+      );
+    } catch (e) {
+      detach?.();
+      claudeInvocationInflightRef.current.delete(inv);
+      throw e;
+    }
+  };
+
   const runQoderOneshotWithInvocation = async (params: {
     tabSessionId: string;
     turnNonce: number;
@@ -679,6 +764,85 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
         invocationKey,
         tabSessionId,
         qoderResumeSessionId ?? undefined,
+        forceNewClaudeConversation === true,
+      );
+    } catch (e) {
+      detach?.();
+      claudeInvocationInflightRef.current.delete(inv);
+      throw e;
+    }
+  };
+
+  const runAntigravityOneshotWithInvocation = async (params: {
+    tabSessionId: string;
+    turnNonce: number;
+    repositoryPath: string;
+    prompt: string;
+    modelArg: string | undefined;
+    antigravityResumeSessionId?: string | null;
+    forceNewClaudeConversation?: boolean;
+  }) => {
+    const {
+      tabSessionId,
+      turnNonce,
+      repositoryPath,
+      prompt,
+      modelArg,
+      antigravityResumeSessionId,
+      forceNewClaudeConversation,
+    } = params;
+    const signal = deps.dispatchAbortByTabRef.current.get(tabSessionId)?.signal;
+    const rt = await waitForStreamRuntime(streamRuntimeRef, signal);
+    assertCanSpawn(tabSessionId, signal);
+    notificationHub.invalidateControlRequestsForSession(tabSessionId, "已发起新一轮对话");
+    let detach: (() => void) | null = null;
+    const inv = crypto.randomUUID();
+    if (rt) {
+      detachClaudeInvocationStreamsForTab(tabSessionId);
+      try {
+        detach = await attachClaudeInvocationStream(
+          inv,
+          tabSessionId,
+          rt,
+          turnNonce,
+          () => {
+            claudeInvocationInflightRef.current.delete(inv);
+          },
+          (tabId, bound) => expectedTurnNonceByTabIdRef.current.get(tabId) ?? bound,
+          keepInvocationStreamAfterTurnComplete,
+        );
+        claudeInvocationInflightRef.current.set(inv, { tabId: tabSessionId, detach });
+      } catch (error) {
+        throw streamListenerRegistrationError(error);
+      }
+    }
+    try {
+      assertCanSpawn(tabSessionId, signal);
+    } catch (error) {
+      detach?.();
+      claudeInvocationInflightRef.current.delete(inv);
+      throw error;
+    }
+    const invocationKey = detach ? inv : undefined;
+    const antigravityModel = resolveAntigravityExecModelId(modelArg);
+    const antigravityModelLabel = formatAntigravityModelLabel(modelArg?.trim() || "auto");
+    const resumeLabel = antigravityResumeSessionId?.trim() ? "续接会话" : "新会话";
+    commitSessions((prev) =>
+      appendSystemMessageBySessionId(
+        prev,
+        tabSessionId,
+        `Antigravity CLI 执行中（${resumeLabel}，模型：${antigravityModelLabel}）…`,
+      ),
+    );
+    try {
+      assertCanSpawn(tabSessionId, signal);
+      await executeAntigravityCode(
+        repositoryPath,
+        applyPageDevelopmentVerificationToPrompt(prompt, "antigravity"),
+        antigravityModel,
+        invocationKey,
+        tabSessionId,
+        antigravityResumeSessionId ?? undefined,
         forceNewClaudeConversation === true,
       );
     } catch (e) {
@@ -1038,9 +1202,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     const resolver = claudeSessionsOptionsRef.current?.resolveExecutionEngineRef?.current;
     const engine: SessionExecutionEngine =
       session && resolver ? resolver(session) : getCachedDefaultExecutionEngine();
-    if (engine === "gemini") {
-      throw new Error("Gemini CLI 尚未支持主会话执行，请切换其他执行引擎。");
-    }
+
     if (engine !== "claude") await params.beforeSpawn?.();
     // Claude 走 `--append-system-prompt` 注入回复语言与仓库 Harness 经验；其余引擎按原生 systemContext 或运行时前缀注入。
     const collabBinding = getCollabSessionBinding(params.tabSessionId);
@@ -1150,6 +1312,22 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       });
       return;
     }
+    if (engine === "gemini") {
+      const geminiResumeSessionId =
+        params.forceNewClaudeConversation || !session
+          ? null
+          : resolveGeminiResumeSessionId(session, params.tabSessionId, sessionIdMapRef.current);
+      await runGeminiOneshotWithInvocation({
+        tabSessionId: params.tabSessionId,
+        turnNonce: params.turnNonce,
+        repositoryPath: params.repositoryPath,
+        prompt: enginePrompt,
+        modelArg: params.modelArg,
+        geminiResumeSessionId,
+        forceNewClaudeConversation: params.forceNewClaudeConversation,
+      });
+      return;
+    }
     if (engine === "qoder") {
       const qoderResumeSessionId =
         params.forceNewClaudeConversation || !session
@@ -1166,6 +1344,22 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       });
       return;
     }
+    if (engine === "antigravity") {
+      const antigravityResumeSessionId =
+        params.forceNewClaudeConversation || !session
+          ? null
+          : resolveAntigravityResumeSessionId(session, params.tabSessionId, sessionIdMapRef.current);
+      await runAntigravityOneshotWithInvocation({
+        tabSessionId: params.tabSessionId,
+        turnNonce: params.turnNonce,
+        repositoryPath: params.repositoryPath,
+        prompt: enginePrompt,
+        modelArg: params.modelArg,
+        antigravityResumeSessionId,
+        forceNewClaudeConversation: params.forceNewClaudeConversation,
+      });
+      return;
+    }
     if (sessionUsesStreamingConnection(session, defaultConnectionKindRef.current)) {
       await runClaudeStreamingWithInvocation(params);
     } else {
@@ -1178,7 +1372,9 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     runCodexOneshotWithInvocation,
     runCodexRpcOneshotWithInvocation,
     runOpencodeOneshotWithInvocation,
+    runGeminiOneshotWithInvocation,
     runQoderOneshotWithInvocation,
+    runAntigravityOneshotWithInvocation,
     runDeepseekOneshotWithInvocation,
     runCursorOneshotWithInvocation,
     runClaudeStreamingWithInvocation,

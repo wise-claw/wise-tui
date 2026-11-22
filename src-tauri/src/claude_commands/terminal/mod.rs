@@ -337,34 +337,6 @@ impl TerminalSession {
         }
     }
 
-    fn attach_from(&self, client_cursor: usize) -> TerminalAttachResponse {
-        let (cursor, replay) = replay_output(
-            &self.output_buffer,
-            self.buffer_start_cursor,
-            self.info.cursor,
-            client_cursor,
-        );
-        let frame = self
-            .emulator
-            .lock()
-            .ok()
-            .and_then(|emu| emu.try_frame().ok())
-            .unwrap_or_else(|| TerminalFrameDto {
-                cols: self.info.cols,
-                rows: self.info.rows,
-                cursor: frame::TerminalCursorDto {
-                    col: 0,
-                    row: 0,
-                    visible: true,
-                },
-                lines: vec![],
-            });
-        TerminalAttachResponse {
-            cursor,
-            replay,
-            frame,
-        }
-    }
 }
 
 fn terminate_terminal_session(mut session: TerminalSession) {
@@ -856,18 +828,31 @@ impl TerminalManager {
         Ok(info)
     }
 
-    fn attach(
+    /// 提取 attach 所需快照句柄：释放 TerminalManager 全局锁后再序列化 VT 帧，避免阻塞其他终端输出。
+    fn prepare_attach(
         &self,
         workspace_id: &str,
         terminal_id: &str,
-        cursor: usize,
-    ) -> Result<TerminalAttachResponse, String> {
+        client_cursor: usize,
+    ) -> Result<(usize, String, u16, u16, Arc<Mutex<EmulatorState>>), String> {
         let key = session_key(workspace_id, terminal_id);
         let session = self
             .sessions
             .get(&key)
             .ok_or_else(|| format!("Terminal session not found: {}", key))?;
-        Ok(session.attach_from(cursor))
+        let (cursor, replay) = replay_output(
+            &session.output_buffer,
+            session.buffer_start_cursor,
+            session.info.cursor,
+            client_cursor,
+        );
+        Ok((
+            cursor,
+            replay,
+            session.info.cols,
+            session.info.rows,
+            Arc::clone(&session.emulator),
+        ))
     }
 
     fn list(&self, workspace_id: &str) -> Vec<TerminalSessionInfo> {
@@ -883,26 +868,16 @@ impl TerminalManager {
         self.sessions.get(&key).map(|session| session.info.clone())
     }
 
-    /// 调色板变化后重新序列化全部会话：颜色是在序列化时解析的，
-    /// 不重发帧的话已经打印出来的历史内容会停在旧外观。
-    fn broadcast_frames(&self, app: &tauri::AppHandle) {
-        for session in self.sessions.values() {
-            let Ok(emu) = session.emulator.lock() else {
-                continue;
-            };
-            let Ok(frame) = emu.try_frame() else {
-                continue;
-            };
-            let _ = app.emit_to(
-                TERMINAL_EVENT_WINDOW,
-                "terminal-frame",
-                serde_json::json!({
-                    "workspaceId": session.info.workspace_id,
-                    "terminalId": session.info.terminal_id,
-                    "frame": frame,
-                }),
-            );
-        }
+    /// 收集全部会话的 emulator 句柄，释放 TerminalManager 全局锁后再逐个序列化与推送。
+    fn snapshot_emulators(&self) -> Vec<(String, String, Arc<Mutex<EmulatorState>>)> {
+        self.sessions
+            .values()
+            .map(|session| (
+                session.info.workspace_id.clone(),
+                session.info.terminal_id.clone(),
+                Arc::clone(&session.emulator),
+            ))
+            .collect()
     }
 
     fn update_title(
@@ -920,17 +895,16 @@ impl TerminalManager {
         Ok(())
     }
 
-    fn write(
-        &mut self,
+    /// 校验会话并取出 writer / emulator 句柄：把阻塞 write_all、WouldBlock 退避 sleep 与 flush 移出全局锁。
+    fn prepare_write(
+        &self,
         workspace_id: &str,
         terminal_id: &str,
-        data: &str,
-        app: &tauri::AppHandle,
-    ) -> Result<(), String> {
+    ) -> Result<(Arc<Mutex<Box<dyn Write + Send>>>, Arc<Mutex<EmulatorState>>), String> {
         let key = session_key(workspace_id, terminal_id);
         let session = self
             .sessions
-            .get_mut(&key)
+            .get(&key)
             .ok_or_else(|| format!("Terminal session not found: {}", key))?;
         if session.info.status == "exited" {
             return Err(format!("Terminal session exited: {}", key));
@@ -941,56 +915,7 @@ impl TerminalManager {
                 key
             ));
         }
-
-        // 键入时回到实时底部，与常见终端行为一致。
-        let mut snapped_to_bottom = false;
-        if let Ok(mut emu) = session.emulator.lock() {
-            if emu.display_offset() != 0 {
-                emu.scroll_display(Scroll::Bottom);
-                snapped_to_bottom = true;
-            }
-        }
-        if snapped_to_bottom {
-            if let Ok(emu) = session.emulator.lock() {
-                if let Ok(frame) = emu.try_frame() {
-                    let _ = app.emit_to(
-                        TERMINAL_EVENT_WINDOW,
-                        "terminal-frame",
-                        serde_json::json!({
-                            "workspaceId": workspace_id,
-                            "terminalId": terminal_id,
-                            "frame": frame,
-                        }),
-                    );
-                }
-            }
-        }
-
-        let bytes = data.as_bytes();
-        let mut attempt: u32 = 0;
-        let mut writer = session
-            .writer
-            .lock()
-            .map_err(|e| format!("Failed to lock PTY writer: {}", e))?;
-        loop {
-            match writer.write_all(bytes) {
-                Ok(()) => break,
-                Err(err) => {
-                    let kind = err.kind();
-                    if (kind == ErrorKind::Interrupted || kind == ErrorKind::WouldBlock)
-                        && attempt < TERMINAL_WRITE_RETRIES
-                    {
-                        attempt += 1;
-                        std::thread::sleep(Duration::from_millis(2u64.pow(attempt)));
-                        continue;
-                    }
-                    return Err(format!("Failed to write to PTY: {}", err));
-                }
-            }
-        }
-        writer
-            .flush()
-            .map_err(|e| format!("Failed to flush PTY: {}", e))
+        Ok((Arc::clone(&session.writer), Arc::clone(&session.emulator)))
     }
 
     /// 滚动历史视口：`delta_lines > 0` 看更旧内容，`< 0` 看更新内容。
@@ -1163,10 +1088,29 @@ pub(crate) fn terminal_attach(
     terminal_id: String,
     cursor: usize,
 ) -> Result<TerminalAttachResponse, String> {
-    manager
+    let (cursor, replay, cols, rows, emulator) = manager
         .lock()
         .map_err(|e| e.to_string())?
-        .attach(&workspace_id, &terminal_id, cursor)
+        .prepare_attach(&workspace_id, &terminal_id, cursor)?;
+    let frame = emulator
+        .lock()
+        .ok()
+        .and_then(|emu| emu.try_frame().ok())
+        .unwrap_or_else(|| TerminalFrameDto {
+            cols,
+            rows,
+            cursor: frame::TerminalCursorDto {
+                col: 0,
+                row: 0,
+                visible: true,
+            },
+            lines: vec![],
+        });
+    Ok(TerminalAttachResponse {
+        cursor,
+        replay,
+        frame,
+    })
 }
 
 #[tauri::command]
@@ -1213,10 +1157,58 @@ pub(crate) fn terminal_write(
     terminal_id: String,
     data: String,
 ) -> Result<(), String> {
-    manager
+    let (writer, emulator) = manager
         .lock()
         .map_err(|e| e.to_string())?
-        .write(&workspace_id, &terminal_id, &data, &app)
+        .prepare_write(&workspace_id, &terminal_id)?;
+
+    // 键入时回到实时底部，与常见终端行为一致；仅在单次 emulator 锁内完成滚动与帧快照。
+    let snapped_frame = if let Ok(mut emu) = emulator.lock() {
+        if emu.display_offset() != 0 {
+            emu.scroll_display(Scroll::Bottom);
+            emu.try_frame().ok()
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some(frame) = snapped_frame {
+        let _ = app.emit_to(
+            TERMINAL_EVENT_WINDOW,
+            "terminal-frame",
+            serde_json::json!({
+                "workspaceId": workspace_id,
+                "terminalId": terminal_id,
+                "frame": frame,
+            }),
+        );
+    }
+
+    let bytes = data.as_bytes();
+    let mut attempt: u32 = 0;
+    let mut writer_guard = writer
+        .lock()
+        .map_err(|e| format!("Failed to lock PTY writer: {}", e))?;
+    loop {
+        match writer_guard.write_all(bytes) {
+            Ok(()) => break,
+            Err(err) => {
+                let kind = err.kind();
+                if (kind == ErrorKind::Interrupted || kind == ErrorKind::WouldBlock)
+                    && attempt < TERMINAL_WRITE_RETRIES
+                {
+                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(2u64.pow(attempt)));
+                    continue;
+                }
+                return Err(format!("Failed to write to PTY: {}", err));
+            }
+        }
+    }
+    writer_guard
+        .flush()
+        .map_err(|e| format!("Failed to flush PTY: {}", e))
 }
 
 #[tauri::command]
@@ -1260,10 +1252,27 @@ pub(crate) fn terminal_set_theme(
     if !set_palette_is_dark(dark) {
         return Ok(());
     }
-    manager
+    let snapshots = manager
         .lock()
         .map_err(|e| e.to_string())?
-        .broadcast_frames(&app);
+        .snapshot_emulators();
+    for (workspace_id, terminal_id, emulator) in snapshots {
+        let Ok(emu) = emulator.lock() else {
+            continue;
+        };
+        let Ok(frame) = emu.try_frame() else {
+            continue;
+        };
+        let _ = app.emit_to(
+            TERMINAL_EVENT_WINDOW,
+            "terminal-frame",
+            serde_json::json!({
+                "workspaceId": workspace_id,
+                "terminalId": terminal_id,
+                "frame": frame,
+            }),
+        );
+    }
     Ok(())
 }
 

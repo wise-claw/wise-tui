@@ -57,7 +57,9 @@ import { resolveClaudeExecModelId } from "../utils/claudeModel";
 import { resolveCodexProfileModelFromStore } from "../utils/codexModel";
 import { resolveCodexResumeSessionId } from "../utils/codexSessionId";
 import { resolveOpencodeResumeSessionId } from "../utils/opencodeSessionId";
+import { resolveGeminiResumeSessionId } from "../utils/geminiSessionId";
 import { resolveQoderResumeSessionId } from "../utils/qoderSessionId";
+import { resolveAntigravityResumeSessionId } from "../utils/antigravitySessionId";
 import { resolveDeepseekResumeSessionId } from "../utils/deepseekSessionId";
 import { getCachedModelProfileStore } from "../stores/modelProfileStoreCache";
 import {
@@ -186,6 +188,7 @@ import { pruneCodexPersistentSessions } from "../stores/codexPersistentSessionSt
 import { pruneExecutionEngineMetricsSessions } from "../stores/executionEngineMetricsStore";
 import { pruneRuntimeAutoFixDispatchSessions } from "../services/runtimeAutoFixDispatch";
 import { pruneHarnessEvolutionSchedulerSessions } from "../services/harnessEvolutionScheduler";
+import { prunePendingSelections } from "../services/messageSelectionActions";
 import {
   resolveCompanionSessionMessagesMax,
   resolveGlobalMessagesBudget,
@@ -667,7 +670,9 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
             ? "Cursor 长时间无可见输出。请点「结束」后重试，或检查 API Key / agent login 与网络连接。"
             : engine === "codex" || engine === "codex-rpc"
               ? "Codex 子进程长时间无可见输出。请点「结束」后重试。"
-              : "Claude 子进程长时间无可见输出。请点「结束」后重试；若反复出现，可暂时关闭 Cockpit 助手 MCP 或在终端用 stream-json 自检。";
+              : engine === "gemini"
+                ? "Gemini CLI 子进程长时间无可见输出。请点「结束」后重试，或检查 Google 登录状态 / GEMINI_API_KEY 与网络代理配置。"
+                : "Claude 子进程长时间无可见输出。请点「结束」后重试；若反复出现，可暂时关闭 Cockpit 助手 MCP 或在终端用 stream-json 自检。";
         commitSessions((prev) =>
           appendSystemMessageBySessionId(
             prev.map((s) =>
@@ -886,15 +891,26 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     if (!path) return null;
     const cache = claudeConfigModelByRepoPathRef.current;
     if (cache.has(path)) {
-      return cache.get(path) ?? null;
+      const hit = cache.get(path) ?? null;
+      cache.delete(path);
+      cache.set(path, hit);
+      return hit;
     }
+    const remember = (value: string | null) => {
+      cache.delete(path);
+      cache.set(path, value);
+      while (cache.size > 64) {
+        const oldest = cache.keys().next().value;
+        if (oldest === undefined) break;
+        cache.delete(oldest);
+      }
+      return value;
+    };
     try {
       const model = (await getClaudeConfigModel(path))?.trim() ?? null;
-      cache.set(path, model);
-      return model;
+      return remember(model);
     } catch {
-      cache.set(path, null);
-      return null;
+      return remember(null);
     }
   }, []);
 
@@ -926,7 +942,9 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
   const {
     runCodexRpcOneshotWithInvocation,
     runOpencodeOneshotWithInvocation,
+    runGeminiOneshotWithInvocation,
     runQoderOneshotWithInvocation,
+    runAntigravityOneshotWithInvocation,
     runDeepseekOneshotWithInvocation,
     runCursorOneshotWithInvocation,
     invokeClaudeTurn,
@@ -1045,6 +1063,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     if (pruneExecutionEngineMetricsSessions(liveKeys)) sidecarChanged = true;
     if (pruneRuntimeAutoFixDispatchSessions(liveKeys)) sidecarChanged = true;
     if (pruneHarnessEvolutionSchedulerSessions(liveKeys)) sidecarChanged = true;
+    prunePendingSelections(liveTabIds);
     notificationHub.pruneOrphanSessions(liveTabIds);
     pruneInvocationSnapshotMemory(collectInvocationSnapshotMemoryKeys(liveSessions));
     for (const key of [...streamingProcessActivityByTabRef.current.keys()]) {
@@ -1811,6 +1830,27 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         });
         return;
       }
+      if (resolver?.(session) === "gemini") {
+        if (params.forceNewClaudeConversation) {
+          setSessions((prev) =>
+            prev.map((s) => (s.id === tabSessionId ? { ...s, claudeSessionId: null } : s)),
+          );
+          sessionIdMapRef.current.delete(tabSessionId);
+        }
+        const geminiResumeSessionId = params.forceNewClaudeConversation
+          ? null
+          : resolveGeminiResumeSessionId(session, tabSessionId, sessionIdMapRef.current);
+        await runGeminiOneshotWithInvocation({
+          tabSessionId,
+          turnNonce: params.turnNonce,
+          repositoryPath,
+          prompt,
+          modelArg: params.modelArg,
+          geminiResumeSessionId,
+          forceNewClaudeConversation: params.forceNewClaudeConversation,
+        });
+        return;
+      }
       if (resolver?.(session) === "qoder") {
         if (params.forceNewClaudeConversation) {
           setSessions((prev) =>
@@ -1828,6 +1868,27 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
           prompt,
           modelArg: params.modelArg,
           qoderResumeSessionId,
+          forceNewClaudeConversation: params.forceNewClaudeConversation,
+        });
+        return;
+      }
+      if (resolver?.(session) === "antigravity") {
+        if (params.forceNewClaudeConversation) {
+          setSessions((prev) =>
+            prev.map((s) => (s.id === tabSessionId ? { ...s, claudeSessionId: null } : s)),
+          );
+          sessionIdMapRef.current.delete(tabSessionId);
+        }
+        const antigravityResumeSessionId = params.forceNewClaudeConversation
+          ? null
+          : resolveAntigravityResumeSessionId(session, tabSessionId, sessionIdMapRef.current);
+        await runAntigravityOneshotWithInvocation({
+          tabSessionId,
+          turnNonce: params.turnNonce,
+          repositoryPath,
+          prompt,
+          modelArg: params.modelArg,
+          antigravityResumeSessionId,
           forceNewClaudeConversation: params.forceNewClaudeConversation,
         });
         return;
@@ -1933,7 +1994,9 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       runCodexRpcOneshotWithInvocation,
       runCursorOneshotWithInvocation,
       runOpencodeOneshotWithInvocation,
+      runGeminiOneshotWithInvocation,
       runQoderOneshotWithInvocation,
+      runAntigravityOneshotWithInvocation,
       runDeepseekOneshotWithInvocation,
       runCompactTurnAndWait,
     ],

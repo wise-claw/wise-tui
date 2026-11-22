@@ -23,7 +23,9 @@ import {
   extractCursorAgentIdFromCompletePayload,
   extractCursorAgentIdFromParsed,
   extractDeepseekResumeSessionIdFromParsed,
+  extractGeminiResumeSessionIdFromParsed,
   extractOpencodeResumeSessionIdFromParsed,
+  extractAntigravityResumeSessionIdFromParsed,
   extractQoderResumeSessionIdFromParsed,
   extractPartsFromParsed,
   extractResultErrorMessageFromParsed,
@@ -39,7 +41,9 @@ import {
   parseStreamLineSessionIdFromParsed,
   shouldClearCodexResumeSessionFromParsed,
   shouldClearDeepseekResumeSessionFromParsed,
+  shouldClearGeminiResumeSessionFromParsed,
   shouldClearOpencodeResumeSessionFromParsed,
+  shouldClearAntigravityResumeSessionFromParsed,
   shouldClearQoderResumeSessionFromParsed,
   stripClaudeHarnessInjectedStreamText,
 } from "./claudeStreamParser";
@@ -556,7 +560,15 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
       onStreamActivity?.(tid);
       setSessions((prev) => mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: null })));
     }
+    if (shouldClearGeminiResumeSessionFromParsed(parsed)) {
+      onStreamActivity?.(tid);
+      setSessions((prev) => mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: null })));
+    }
     if (shouldClearQoderResumeSessionFromParsed(parsed)) {
+      onStreamActivity?.(tid);
+      setSessions((prev) => mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: null })));
+    }
+    if (shouldClearAntigravityResumeSessionFromParsed(parsed)) {
       onStreamActivity?.(tid);
       setSessions((prev) => mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: null })));
     }
@@ -580,6 +592,14 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
       );
       onClaudeSessionIdAssigned?.(tid, opencodeResumeSessionId);
     }
+    const geminiResumeSessionId = extractGeminiResumeSessionIdFromParsed(parsed);
+    if (geminiResumeSessionId) {
+      onStreamActivity?.(tid);
+      setSessions((prev) =>
+        mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: geminiResumeSessionId })),
+      );
+      onClaudeSessionIdAssigned?.(tid, geminiResumeSessionId);
+    }
     const qoderResumeSessionId = extractQoderResumeSessionIdFromParsed(parsed);
     if (qoderResumeSessionId) {
       onStreamActivity?.(tid);
@@ -587,6 +607,14 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
         mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: qoderResumeSessionId })),
       );
       onClaudeSessionIdAssigned?.(tid, qoderResumeSessionId);
+    }
+    const antigravityResumeSessionId = extractAntigravityResumeSessionIdFromParsed(parsed);
+    if (antigravityResumeSessionId) {
+      onStreamActivity?.(tid);
+      setSessions((prev) =>
+        mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: antigravityResumeSessionId })),
+      );
+      onClaudeSessionIdAssigned?.(tid, antigravityResumeSessionId);
     }
     const deepseekResumeSessionId = extractDeepseekResumeSessionIdFromParsed(parsed);
     if (deepseekResumeSessionId) {

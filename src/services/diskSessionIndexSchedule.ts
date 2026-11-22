@@ -20,10 +20,25 @@ export function wasDiskSessionIndexListedRecently(
   return last != null && now - last < cooldownMs;
 }
 
+const MAX_LAST_LISTED_ENTRIES = 128;
+
 export function markDiskSessionIndexListed(repositoryPath: string, now = Date.now()): void {
   const key = repositoryPath.trim();
   if (!key) return;
+  lastListedAtByPath.delete(key);
   lastListedAtByPath.set(key, now);
+  if (lastListedAtByPath.size > 64) {
+    for (const [pathKey, listedAt] of [...lastListedAtByPath.entries()]) {
+      if (now - listedAt >= DISK_SESSION_INDEX_COOLDOWN_MS) {
+        lastListedAtByPath.delete(pathKey);
+      }
+    }
+    while (lastListedAtByPath.size > MAX_LAST_LISTED_ENTRIES) {
+      const oldest = lastListedAtByPath.keys().next().value;
+      if (oldest === undefined) break;
+      lastListedAtByPath.delete(oldest);
+    }
+  }
 }
 
 export function runSharedDiskSessionIndexRefresh(

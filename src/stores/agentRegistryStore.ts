@@ -79,6 +79,11 @@ export function selectQoderAvailable(snap: AgentRegistryStoreSnapshot): boolean 
   return snap.agents.some((agent) => isAgentKind(agent, "qoder") && agent.available);
 }
 
+export function selectAntigravityAvailable(snap: AgentRegistryStoreSnapshot): boolean {
+  if (!snap.loaded) return false;
+  return snap.agents.some((agent) => isAgentKind(agent, "antigravity") && agent.available);
+}
+
 export function selectLatestForKind(
   snap: AgentRegistryStoreSnapshot,
   kind: string,
