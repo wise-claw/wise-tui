@@ -97,6 +97,7 @@ import { WorkspaceFileTreeRail } from "./WorkspaceFileTreeRail";
 import type { WorkspaceFileTreeRailContext } from "./WorkspaceFileTreeRail/types";
 import { WorkspaceViewportLoading } from "./WorkspaceViewportLoading";
 import { ActivityBar, type ActivityBarProps } from "./ActivityBar/ActivityBar";
+import type { ScheduledTasksWorkbenchProps } from "./ScheduledTasksWorkbench/ScheduledTasksWorkbench";
 import type { WritingStudioProps } from "./WritingStudio/WritingStudio";
 /** 与 AppWorkspaceLayout 求值并行预拉取首屏关键子 chunk。 */
 const leftSidebarChunk = import("./LeftSidebar");
@@ -159,6 +160,26 @@ const CockpitSurface = lazyWithRetry(() =>
 );
 const LazyWritingStudio = lazyWithRetry(() =>
   import("./WritingStudio/WritingStudio").then((module) => ({ default: module.WritingStudio })),
+);
+const LazyScheduledTasksWorkbench = lazyWithRetry(() =>
+  import("./ScheduledTasksWorkbench/ScheduledTasksWorkbench").then((module) => ({
+    default: module.ScheduledTasksWorkbench,
+  })),
+);
+const LazyAgentsWorkbench = lazyWithRetry(() =>
+  import("./AgentsWorkbench/AgentsWorkbench").then((module) => ({
+    default: module.AgentsWorkbench,
+  })),
+);
+const LazyWorkflowsWorkbench = lazyWithRetry(() =>
+  import("./WorkflowsWorkbench/WorkflowsWorkbench").then((module) => ({
+    default: module.WorkflowsWorkbench,
+  })),
+);
+const LazyChannelsWorkbench = lazyWithRetry(() =>
+  import("./ChannelsWorkbench/ChannelsWorkbench").then((module) => ({
+    default: module.ChannelsWorkbench,
+  })),
 );
 const MemoLeftSidebar = memo(LazyLeftSidebar, areLeftSidebarPropsEqual);
 const MemoClaudeSessions = memo(LazyClaudeSessions, claudeSessionsShellPropsEqual) as unknown as React.MemoExoticComponent<
@@ -753,6 +774,7 @@ export interface AppWorkspaceLayoutProps {
   mainLayoutLeftWidthPx: number;
   mainLayoutRightWidthPx: number;
   activityBarProps: Omit<ActivityBarProps, "viewMode" | "sidebarCollapsed">;
+  scheduledTasksWorkbenchProps: ScheduledTasksWorkbenchProps;
   writingStudioProps: WritingStudioProps;
   leftSidebarProps: LeftSidebarProps;
   authorPanelProps: AuthorPanelProps;
@@ -826,6 +848,7 @@ export function AppWorkspaceLayout({
   mainLayoutLeftWidthPx,
   mainLayoutRightWidthPx,
   activityBarProps,
+  scheduledTasksWorkbenchProps,
   writingStudioProps,
   leftSidebarProps,
   authorPanelProps,
@@ -934,7 +957,12 @@ export function AppWorkspaceLayout({
    * 单独传 6 个布尔——这些纯粹是 ViewMode 上的语义投影。
    */
   const authorMode = viewMode.kind === "author";
+  const agentsMode = viewMode.kind === "agents";
+  const workflowsMode = viewMode.kind === "workflows";
+  const scheduledTasksMode = viewMode.kind === "scheduled-tasks";
+  const channelsMode = viewMode.kind === "channels";
   const writingMode = viewMode.kind === "writing";
+  const fullWidthStudioMode = agentsMode || workflowsMode || scheduledTasksMode || channelsMode || writingMode;
   const missionControlMode = viewMode.kind === "cockpit";
   const cockpitHubPane =
     viewMode.kind === "cockpit" ? resolveCockpitHubPane(viewMode) : null;
@@ -944,7 +972,7 @@ export function AppWorkspaceLayout({
   const skillsHubMode =
     (viewMode.kind === "author" && viewMode.pane === "skills") ||
     (viewMode.kind === "inspect" && viewMode.tool.kind === "skills-hub");
-  const chatRightRailMode = !authorMode && !missionControlMode && !writingMode;
+  const chatRightRailMode = !authorMode && !missionControlMode && !fullWidthStudioMode;
   const leftSidebarParked = false;
   const {
     fileTreeRailOpen,
@@ -1150,6 +1178,10 @@ export function AppWorkspaceLayout({
   );
 
   const [authorShellMounted, setAuthorShellMounted] = useState(authorMode);
+  const [agentsShellMounted, setAgentsShellMounted] = useState(agentsMode);
+  const [workflowsShellMounted, setWorkflowsShellMounted] = useState(workflowsMode);
+  const [scheduledTasksShellMounted, setScheduledTasksShellMounted] = useState(scheduledTasksMode);
+  const [channelsShellMounted, setChannelsShellMounted] = useState(channelsMode);
   const [writingShellMounted, setWritingShellMounted] = useState(writingMode);
   const [cockpitShellMounted, setCockpitShellMounted] = useState(missionControlMode);
   const showCockpitShell = missionControlMode || cockpitShellMounted;
@@ -1157,6 +1189,22 @@ export function AppWorkspaceLayout({
   useEffect(() => {
     if (authorMode) setAuthorShellMounted(true);
   }, [authorMode]);
+
+  useEffect(() => {
+    if (agentsMode) setAgentsShellMounted(true);
+  }, [agentsMode]);
+
+  useEffect(() => {
+    if (workflowsMode) setWorkflowsShellMounted(true);
+  }, [workflowsMode]);
+
+  useEffect(() => {
+    if (scheduledTasksMode) setScheduledTasksShellMounted(true);
+  }, [scheduledTasksMode]);
+
+  useEffect(() => {
+    if (channelsMode) setChannelsShellMounted(true);
+  }, [channelsMode]);
 
   useEffect(() => {
     if (writingMode) setWritingShellMounted(true);
@@ -1847,7 +1895,7 @@ export function AppWorkspaceLayout({
                   <ConnectedLeftSidebar
                     dark={dark}
                     collapsed={collapsed}
-                    parked={authorMode || writingMode || leftSidebarParked}
+                    parked={authorMode || fullWidthStudioMode || leftSidebarParked}
                     siderWidth={mainLayoutLeftWidthPx}
                     leftSidebarProps={mergedLeftSidebarProps}
                   />
@@ -1866,7 +1914,7 @@ export function AppWorkspaceLayout({
                   </Suspense>
                 ) : null}
 
-                {!leftSidebarParked && !writingMode && !collapsed ? (
+                {!leftSidebarParked && !fullWidthStudioMode && !collapsed ? (
                   <MainLayoutResizeHandle
                     variant="left"
                     startWidthPx={mainLayoutLeftWidthPx}
@@ -1894,7 +1942,7 @@ export function AppWorkspaceLayout({
                 <div className="app-workspace-main">
                   <div
                     className={`app-main-chat-with-right-pane${
-                      authorMode || missionControlMode || writingMode ? " app-workspace-layer--parked" : ""
+                      authorMode || missionControlMode || fullWidthStudioMode ? " app-workspace-layer--parked" : ""
                     }`}
                   >
                     {chatRightRailMode && (claudeSessionsProps.paneCount ?? 1) === 1 ? (
@@ -2028,6 +2076,65 @@ export function AppWorkspaceLayout({
                     </div>
                   ) : null}
 
+                  {agentsShellMounted ? (
+                    <div
+                      className={`app-full-width-main app-agents-workspace-layer${!agentsMode ? " app-workspace-layer--parked" : ""}`}
+                    >
+                      <ErrorBoundary type="local" fallbackTitle="智能体工作台出错">
+                        <Suspense fallback={<PanelLoadingFallback />}>
+                          <LazyAgentsWorkbench
+                            repositories={authorPanelProps.automationPanelProps.repositories}
+                            employeeConfigProps={authorPanelProps.employeeConfigProps}
+                            onEnterChat={activityBarProps.onSelectChat}
+                          />
+                        </Suspense>
+                      </ErrorBoundary>
+                    </div>
+                  ) : null}
+
+                  {workflowsShellMounted ? (
+                    <div
+                      className={`app-full-width-main app-workflows-workspace-layer${!workflowsMode ? " app-workspace-layer--parked" : ""}`}
+                    >
+                      <ErrorBoundary type="local" fallbackTitle="工作流工作台出错">
+                        <Suspense fallback={<PanelLoadingFallback />}>
+                          <LazyWorkflowsWorkbench
+                            workflowConfigProps={authorPanelProps.workflowConfigProps}
+                            repositories={authorPanelProps.automationPanelProps.repositories}
+                            activeRepositoryId={authorPanelProps.automationPanelProps.activeRepositoryId}
+                            repositoryPath={authorPanelProps.repositoryPath}
+                          />
+                        </Suspense>
+                      </ErrorBoundary>
+                    </div>
+                  ) : null}
+
+                  {scheduledTasksShellMounted ? (
+                    <div
+                      className={`app-full-width-main app-scheduled-tasks-workspace-layer${!scheduledTasksMode ? " app-workspace-layer--parked" : ""}`}
+                    >
+                      <ErrorBoundary type="local" fallbackTitle="定时任务工作台出错">
+                        <Suspense fallback={<PanelLoadingFallback />}>
+                          <LazyScheduledTasksWorkbench {...scheduledTasksWorkbenchProps} />
+                        </Suspense>
+                      </ErrorBoundary>
+                    </div>
+                  ) : null}
+
+                  {channelsShellMounted ? (
+                    <div
+                      className={`app-full-width-main app-channels-workspace-layer${!channelsMode ? " app-workspace-layer--parked" : ""}`}
+                    >
+                      <ErrorBoundary type="local" fallbackTitle="远程入口工作台出错">
+                        <Suspense fallback={<PanelLoadingFallback />}>
+                          <LazyChannelsWorkbench
+                            onOpenScheduledTasks={activityBarProps.onSelectScheduledTasks}
+                          />
+                        </Suspense>
+                      </ErrorBoundary>
+                    </div>
+                  ) : null}
+
                   {writingShellMounted ? (
                     <div
                       className={`app-full-width-main app-writing-workspace-layer${!writingMode ? " app-workspace-layer--parked" : ""}`}
@@ -2051,8 +2158,8 @@ export function AppWorkspaceLayout({
                       </ErrorBoundary>
                     </div>
                   ) : null}
-                  <DeferredGlobalAgentWorkspace parked={authorMode || missionControlMode || writingMode} />
-                  <RepositoryGroupWorkspace parked={authorMode || missionControlMode || writingMode} onReloadExecutionTranscript={claudeSessionsProps.onReloadFullDiskTranscript} />
+                  <DeferredGlobalAgentWorkspace parked={authorMode || missionControlMode || fullWidthStudioMode} />
+                  <RepositoryGroupWorkspace parked={authorMode || missionControlMode || fullWidthStudioMode} onReloadExecutionTranscript={claudeSessionsProps.onReloadFullDiskTranscript} />
                 </div>
               </Layout>
 

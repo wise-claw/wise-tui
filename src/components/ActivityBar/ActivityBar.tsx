@@ -1,10 +1,15 @@
 import { memo } from "react";
 import { Tooltip } from "antd";
 import {
+  BranchesOutlined,
+  ClockCircleOutlined,
+  CompassOutlined,
   EditOutlined,
+  GatewayOutlined,
   MessageOutlined,
   SettingOutlined,
 } from "@ant-design/icons";
+import { useAutomationPause } from "../../services/automationPauseStore";
 import type { ViewMode } from "../../types/viewMode";
 import "./ActivityBar.css";
 
@@ -12,6 +17,10 @@ export interface ActivityBarProps {
   viewMode: ViewMode;
   sidebarCollapsed: boolean;
   onSelectChat: () => void;
+  onSelectAgents: () => void;
+  onSelectWorkflows: () => void;
+  onSelectScheduledTasks: () => void;
+  onSelectChannels: () => void;
   onSelectWriting: () => void;
   onSelectSettings: () => void;
 }
@@ -21,6 +30,7 @@ interface ActivityBarItem {
   label: string;
   icon: React.ReactNode;
   active: boolean;
+  warningDot?: boolean;
   onClick: () => void;
 }
 
@@ -28,10 +38,21 @@ export const ActivityBar = memo(function ActivityBar({
   viewMode,
   sidebarCollapsed,
   onSelectChat,
+  onSelectAgents,
+  onSelectWorkflows,
+  onSelectScheduledTasks,
+  onSelectChannels,
   onSelectWriting,
   onSelectSettings,
 }: ActivityBarProps) {
+  const automationPause = useAutomationPause();
   const isChat = viewMode.kind === "chat";
+  const isAgents = viewMode.kind === "agents";
+  const isWorkflows = viewMode.kind === "workflows";
+  const isScheduledTasks =
+    viewMode.kind === "scheduled-tasks" ||
+    (viewMode.kind === "cockpit" && viewMode.hubPane === "automation");
+  const isChannels = viewMode.kind === "channels";
   const isWriting = viewMode.kind === "writing";
   const isAuthor = viewMode.kind === "author";
 
@@ -42,6 +63,35 @@ export const ActivityBar = memo(function ActivityBar({
       icon: <MessageOutlined />,
       active: isChat,
       onClick: onSelectChat,
+    },
+    {
+      key: "agents",
+      label: "智能体",
+      icon: <CompassOutlined />,
+      active: isAgents,
+      onClick: onSelectAgents,
+    },
+    {
+      key: "workflows",
+      label: "工作流",
+      icon: <BranchesOutlined />,
+      active: isWorkflows,
+      onClick: onSelectWorkflows,
+    },
+    {
+      key: "scheduled-tasks",
+      label: automationPause.global ? "定时任务（已全局暂停）" : "定时任务",
+      icon: <ClockCircleOutlined />,
+      active: isScheduledTasks,
+      warningDot: automationPause.global,
+      onClick: onSelectScheduledTasks,
+    },
+    {
+      key: "channels",
+      label: "远程入口",
+      icon: <GatewayOutlined />,
+      active: isChannels,
+      onClick: onSelectChannels,
     },
     {
       key: "writing",
@@ -66,6 +116,9 @@ export const ActivityBar = memo(function ActivityBar({
               onClick={item.onClick}
             >
               <span className="app-activity-bar__icon">{item.icon}</span>
+              {item.warningDot ? (
+                <span className="app-activity-bar__dot app-activity-bar__dot--warning" aria-hidden="true" />
+              ) : null}
             </button>
           </Tooltip>
         ))}

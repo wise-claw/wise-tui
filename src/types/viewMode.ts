@@ -19,6 +19,10 @@ export const DEFAULT_COCKPIT_HUB_PANE: CockpitHubPane = "assistant";
 
 export type ViewMode =
   | { kind: "chat" }
+  | { kind: "agents" }
+  | { kind: "workflows" }
+  | { kind: "scheduled-tasks" }
+  | { kind: "channels" }
   | { kind: "writing" }
   | { kind: "cockpit"; hubPane?: CockpitHubPane }
   | { kind: "author"; pane: AuthorPane }

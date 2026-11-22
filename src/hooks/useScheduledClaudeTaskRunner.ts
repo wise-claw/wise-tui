@@ -340,6 +340,158 @@ export async function runScheduledTaskTick({
   }
 }
 
+export interface ManualRunDirectoryScheduledTaskResult {
+  ok: boolean;
+  kind: ScheduledTaskLastKind;
+  message: string;
+  sessionId?: string | null;
+}
+
+/**
+ * 手动立即执行（试运行）单条目录定时任务：
+ * 与定时轮询共用同一提示词组装 / 团队派发 / Shell 脚本执行链路，
+ * 但不消耗 Cron 定时槽（`consumeSlot: false`），避免跳过下一次正常计划触发。
+ */
+export async function runDirectoryScheduledTaskNow(input: {
+  repositoryPath: string;
+  repositoryName: string;
+  task: import("../types").RepositoryScheduledClaudeTask;
+  workflowTemplates: WorkflowTemplateItem[];
+  createSession: Params["createSessionRef"]["current"];
+  executeSession: Params["executeSessionRef"]["current"];
+  executeWithDispatch: Params["executeWithDispatchRef"]["current"];
+  closeSession: Params["closeSessionRef"]["current"];
+}): Promise<ManualRunDirectoryScheduledTaskResult> {
+  const {
+    repositoryPath,
+    repositoryName,
+    task,
+    workflowTemplates,
+    createSession,
+    executeSession,
+    executeWithDispatch,
+    closeSession,
+  } = input;
+  const repoPath = repositoryPath.trim();
+  const now = Date.now();
+  const executionKind = resolveScheduledTaskExecutionKind(task);
+
+  const finish = async (
+    kind: ScheduledTaskLastKind,
+    msg: string,
+    sessionId?: string | null,
+  ): Promise<ManualRunDirectoryScheduledTaskResult> => {
+    try {
+      await recordScheduledTaskResult(repoPath, task, {
+        nowMs: now,
+        consumeSlot: false,
+        kind,
+        message: msg,
+      });
+    } catch {
+      /* 写回最近结果失败不影响即时反馈 */
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("wise:scheduled-tasks-changed"));
+    }
+    return { ok: kind === "ok", kind, message: msg, sessionId };
+  };
+
+  if (executionKind === "script") {
+    const built = buildScheduledTaskScriptCommand(task);
+    if (!built.ok) {
+      return finish("skipped", `${built.reason}，已跳过`);
+    }
+    try {
+      const result = await runShellCommand(repoPath, built.command);
+      const ok = result.exit_code === 0;
+      const detail = [
+        ok
+          ? built.mode === "file"
+            ? `脚本文件执行成功（${built.scriptFilePath}）`
+            : "脚本执行成功"
+          : `脚本退出码 ${result.exit_code}`,
+        result.stderr.trim() ? `stderr: ${truncateMessage(result.stderr)}` : "",
+        !ok && result.stdout.trim() ? `stdout: ${truncateMessage(result.stdout)}` : "",
+      ]
+        .filter(Boolean)
+        .join("；");
+      return finish(ok ? "ok" : "failed", detail);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return finish("failed", `脚本执行失败：${msg}`);
+    }
+  }
+
+  if (task.executionEngine === "gemini" && !task.workflowId?.trim()) {
+    return finish("skipped", "Gemini 暂不支持会话执行，请更换执行环境");
+  }
+
+  const md = task.contentMarkdown.trim();
+  if (!md) {
+    return finish("skipped", SCHEDULED_TASK_SKIP_EMPTY);
+  }
+
+  let outbound: string;
+  try {
+    outbound = await buildClaudeOutgoingPrompt({
+      prompt: [{ type: "text", text: md, start: 0, end: md.length }],
+      contextItems: [],
+      images: [],
+      repositoryPath: repoPath,
+    });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return finish("failed", `组装提示失败：${msg}`);
+  }
+
+  if (!outbound.trim()) {
+    return finish("skipped", SCHEDULED_TASK_SKIP_PROMPT_EMPTY);
+  }
+
+  const wfId = task.workflowId?.trim() ?? "";
+  let workerSessionId: string | null = null;
+  try {
+    if (wfId) {
+      const wf = workflowTemplates.find((t) => t.id === wfId);
+      if (!wf) {
+        return finish("skipped", SCHEDULED_TASK_SKIP_WORKFLOW);
+      }
+      workerSessionId = await createSession(
+        repoPath,
+        buildScheduledTaskSessionName(repositoryName, task.title, "手动·工作流"),
+        { skipActivate: true, connectionKind: "streaming" },
+      );
+      const ok = await executeWithDispatch(workerSessionId, outbound, {
+        targetType: "team",
+        targetWorkflowId: wf.id,
+        targetWorkflowName: wf.name.trim(),
+      });
+      if (ok === false) {
+        void closeSession(workerSessionId);
+        return finish("retrying", SCHEDULED_TASK_RETRY_DISPATCH);
+      }
+      return finish("ok", "已手动派发到团队工作流", workerSessionId);
+    }
+
+    workerSessionId = await createSession(
+      repoPath,
+      buildScheduledTaskSessionName(repositoryName, task.title, "手动"),
+      scheduledTaskSessionOptions(task),
+    );
+    const ok = executeSession(workerSessionId, outbound);
+    if (ok === false) {
+      void closeSession(workerSessionId);
+      return finish("retrying", SCHEDULED_TASK_RETRY_BUSY);
+    }
+    return finish("ok", "已手动派发到独立会话", workerSessionId);
+  } catch (e) {
+    if (workerSessionId) void closeSession(workerSessionId);
+    const msg = e instanceof Error ? e.message : String(e);
+    return finish("failed", `执行失败：${msg}`);
+  }
+}
+
 /**
  * 按侧栏仓库列表轮询：到达 cron 下一档时执行仓库定时任务（AI 提示词 / Shell 脚本）。
  * AI：默认新建独立会话；若配置了 workflowId 则按团队工作流派发。

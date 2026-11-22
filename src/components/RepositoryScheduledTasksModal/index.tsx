@@ -63,6 +63,8 @@ interface Props {
   /** 全局任务页只复用编辑器，不显示按目录划分的任务列表。 */
   editorOnly?: boolean;
   initialTask?: RepositoryScheduledClaudeTask | null;
+  /** 仅用于新建模式（initialTask == null）的预填草稿（例如模板新建或复制任务）。 */
+  draftTask?: Partial<RepositoryScheduledClaudeTask> | null;
   executionDirectories?: ScheduledTasksOverlayTarget[];
 }
 
@@ -97,6 +99,7 @@ export function RepositoryScheduledTasksModal({
   presentation = "overlay",
   editorOnly = false,
   initialTask = null,
+  draftTask = null,
   executionDirectories = [],
 }: Props) {
   const [loading, setLoading] = useState(false);
@@ -185,36 +188,40 @@ export function RepositoryScheduledTasksModal({
     }
   }, [open, reload]);
 
-  const openCreate = () => {
+  const openCreate = (seed?: Partial<RepositoryScheduledClaudeTask> | null) => {
     const now = Date.now();
+    const cronExpression = seed?.cronExpression?.trim() || "0 9 * * *";
+    const executionKind = seed ? resolveScheduledTaskExecutionKind(seed) : "claude";
     const draft: RepositoryScheduledClaudeTask = {
       id: newTaskId(),
-      title: "",
-      cronExpression: "0 9 * * *",
-      executionKind: "claude",
-      contentMarkdown: "",
-      scriptFilePath: null,
+      title: seed?.title ?? "",
+      cronExpression,
+      executionKind,
+      executionEngine: seed?.executionEngine,
+      model: seed?.model,
+      contentMarkdown: seed?.contentMarkdown ?? "",
+      scriptFilePath: seed?.scriptFilePath ?? null,
       employeeId: null,
-      workflowId: null,
+      workflowId: seed?.workflowId ?? null,
       ccWorkflowId: null,
-      enabled: true,
+      enabled: seed?.enabled ?? true,
       createdAt: now,
       updatedAt: now,
-      lastScheduledSlotAt: initialLastScheduledSlotForCron("0 9 * * *", now),
+      lastScheduledSlotAt: initialLastScheduledSlotForCron(cronExpression, now),
     };
     setEditing(draft);
     form.setFieldsValue({
-      title: "",
+      title: draft.title,
       executionDirectory: repositoryPath,
       cronExpression: draft.cronExpression,
-      executionKind: "claude",
-      dispatchTargetKey: SCHEDULED_TASK_DISPATCH_NEW_SESSION,
-      executionEngine: undefined,
-      model: "",
-      enabled: true,
-      scriptSource: "inline",
-      scriptFilePath: "",
-      contentMarkdown: "",
+      executionKind,
+      dispatchTargetKey: scheduledTaskDispatchTargetKey(draft),
+      executionEngine: draft.executionEngine,
+      model: draft.model ?? "",
+      enabled: draft.enabled,
+      scriptSource: resolveScheduledTaskScriptSource(draft),
+      scriptFilePath: normalizeScheduledTaskScriptFilePath(draft.scriptFilePath) ?? "",
+      contentMarkdown: draft.contentMarkdown,
     });
     setDrawerOpen(true);
   };
@@ -240,9 +247,9 @@ export function RepositoryScheduledTasksModal({
   useEffect(() => {
     if (!open || !editorOnly) return;
     if (initialTask) openEdit(initialTask);
-    else openCreate();
+    else openCreate(draftTask);
     // Only initialize on opening or switching the selected task, not on form edits.
-  }, [open, editorOnly, initialTask, repositoryPath]);
+  }, [open, editorOnly, initialTask, draftTask, repositoryPath]);
 
   const handleDismiss = useCallback(() => {
     onClose();
@@ -553,7 +560,7 @@ export function RepositoryScheduledTasksModal({
           </div>
           <Space size={8}>
             {pauseControl}
-            <Button title="新建" type="primary" size="small" icon={<PlusOutlined />} onClick={openCreate}>
+            <Button title="新建" type="primary" size="small" icon={<PlusOutlined />} onClick={() => openCreate()}>
               新建
             </Button>
             <HoverHint title="关闭">
@@ -578,7 +585,7 @@ export function RepositoryScheduledTasksModal({
         {hint}
         <Space size={8}>
           {pauseControl}
-          <Button title="新建" type="primary" size="small" icon={<PlusOutlined />} onClick={openCreate}>
+          <Button title="新建" type="primary" size="small" icon={<PlusOutlined />} onClick={() => openCreate()}>
             新建
           </Button>
         </Space>

@@ -666,7 +666,11 @@ body {
   z-index: 2;
 }
 
-.app-writing-workspace-layer {
+.app-writing-workspace-layer,
+.app-scheduled-tasks-workspace-layer,
+.app-agents-workspace-layer,
+.app-workflows-workspace-layer,
+.app-channels-workspace-layer {
   position: absolute;
   inset: 0;
   z-index: 10;

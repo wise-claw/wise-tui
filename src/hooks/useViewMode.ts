@@ -88,6 +88,10 @@ export interface UseViewModeApi {
   back: () => void;
   patch: (partial: ViewModePatch) => void;
   isChat: boolean;
+  isAgents: boolean;
+  isWorkflows: boolean;
+  isScheduledTasks: boolean;
+  isChannels: boolean;
   isWriting: boolean;
   isCockpit: boolean;
   isAuthor: boolean;
@@ -116,6 +120,10 @@ export function useViewMode(initial: ViewMode = DEFAULT_VIEW_MODE): UseViewModeA
   }, []);
 
   const isChat = view.kind === "chat";
+  const isAgents = view.kind === "agents";
+  const isWorkflows = view.kind === "workflows";
+  const isScheduledTasks = view.kind === "scheduled-tasks";
+  const isChannels = view.kind === "channels";
   const isWriting = view.kind === "writing";
   const isCockpit = view.kind === "cockpit";
   const isAuthor = view.kind === "author";
@@ -140,12 +148,32 @@ export function useViewMode(initial: ViewMode = DEFAULT_VIEW_MODE): UseViewModeA
     back,
     patch,
     isChat,
+    isAgents,
+    isWorkflows,
+    isScheduledTasks,
+    isChannels,
     isWriting,
     isCockpit,
     isAuthor,
     isInspect,
     legacy,
   };
+}
+
+export function agentsView(): ViewMode {
+  return { kind: "agents" };
+}
+
+export function workflowsView(): ViewMode {
+  return { kind: "workflows" };
+}
+
+export function scheduledTasksView(): ViewMode {
+  return { kind: "scheduled-tasks" };
+}
+
+export function channelsView(): ViewMode {
+  return { kind: "channels" };
 }
 
 export function writingView(): ViewMode {

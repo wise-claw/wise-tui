@@ -65,11 +65,15 @@ import { useAgentRegistryGeminiAvailable } from "./hooks/useAgentRegistryGeminiA
 import { useAgentRegistryOpencodeAvailable } from "./hooks/useAgentRegistryOpencodeAvailable";
 import { useAgentRegistryQoderAvailable } from "./hooks/useAgentRegistryQoderAvailable";
 import {
+  agentsView,
   authorView,
+  channelsView,
   cockpitView,
   mcpHubInspectTool,
   skillsHubInspectTool,
   inspectView,
+  scheduledTasksView,
+  workflowsView,
   writingView,
   useViewMode,
 } from "./hooks/useViewMode";
@@ -235,7 +239,7 @@ import { useLeftSidebarRequirementsPanelDefault } from "./hooks/useLeftSidebarRe
 import { useWorkspaceListPlacementDefault } from "./hooks/useWorkspaceListPlacementDefault";
 import { useLeftSidebarSectionOrder } from "./hooks/useLeftSidebarSectionOrder";
 import { useLeftSidebarRepositoryIconBadgesDefault } from "./hooks/useLeftSidebarRepositoryIconBadgesDefault";
-import { useScheduledClaudeTaskRunner } from "./hooks/useScheduledClaudeTaskRunner";
+import { runDirectoryScheduledTaskNow, useScheduledClaudeTaskRunner } from "./hooks/useScheduledClaudeTaskRunner";
 import { useCollaborationExecutionBridge } from "./hooks/useCollaborationExecutionBridge";
 import { useCollaborationChannelPump } from "./hooks/useCollaborationChannelPump";
 import { getCollabSessionSpawnExtras, migrateCollabSessionBindings } from "./stores/collabSessionSpawnStore";
@@ -594,7 +598,9 @@ export default function App() {
   const authorPane: AuthorPane = resolveAuthorNavPane(
     viewMode.view.kind === "author" ? viewMode.view.pane : lastAuthorPane,
   );
-  const authorWorkflowPaneActive = viewMode.view.kind === "author" && viewMode.view.pane === "workflows";
+  const authorWorkflowPaneActive =
+    (viewMode.view.kind === "author" && viewMode.view.pane === "workflows") ||
+    viewMode.view.kind === "workflows";
   const [employeeConfigDefaultRepositoryIds, setEmployeeConfigDefaultRepositoryIds] = useState<number[]>([]);
   /** 非空：从需求面板打开员工配置，新建成功后自动关联到该 Workspace。 */
   const [employeeConfigPrdProjectId, setEmployeeConfigPrdProjectId] = useState<string | null>(null);
@@ -3319,6 +3325,41 @@ export default function App() {
     viewMode.enter({ kind: "chat" });
   }, [viewMode]);
 
+  const handleActivityBarSelectAgents = useCallback(() => {
+    setSearchOpen(false);
+    viewMode.enter(agentsView());
+  }, [viewMode]);
+
+  const handleActivityBarSelectWorkflows = useCallback(() => {
+    setSearchOpen(false);
+    viewMode.enter(workflowsView());
+  }, [viewMode]);
+
+  const handleActivityBarSelectScheduledTasks = useCallback(() => {
+    setSearchOpen(false);
+    viewMode.enter(scheduledTasksView());
+  }, [viewMode]);
+
+  const handleActivityBarSelectChannels = useCallback(() => {
+    setSearchOpen(false);
+    viewMode.enter(channelsView());
+  }, [viewMode]);
+
+  const handleRunDirectoryScheduledTaskNow = useCallback(
+    (entry: import("./services/unifiedScheduledTasks").UnifiedScheduledTask) =>
+      runDirectoryScheduledTaskNow({
+        repositoryPath: entry.repositoryPath,
+        repositoryName: entry.repositoryName,
+        task: entry.task,
+        workflowTemplates: workflowTemplatesLatestRef.current,
+        createSession: createSessionRef.current,
+        executeSession: executeSessionRef.current,
+        executeWithDispatch: handleComposerExecuteRef.current,
+        closeSession: closeSessionRef.current,
+      }),
+    [],
+  );
+
   const handleActivityBarSelectWriting = useCallback(() => {
     setSearchOpen(false);
     viewMode.enter(writingView());
@@ -3377,11 +3418,19 @@ export default function App() {
   const activityBarProps = useMemo(
     () => ({
       onSelectChat: handleActivityBarSelectChat,
+      onSelectAgents: handleActivityBarSelectAgents,
+      onSelectWorkflows: handleActivityBarSelectWorkflows,
+      onSelectScheduledTasks: handleActivityBarSelectScheduledTasks,
+      onSelectChannels: handleActivityBarSelectChannels,
       onSelectWriting: handleActivityBarSelectWriting,
       onSelectSettings: handleActivityBarSelectSettings,
     }),
     [
       handleActivityBarSelectChat,
+      handleActivityBarSelectAgents,
+      handleActivityBarSelectWorkflows,
+      handleActivityBarSelectScheduledTasks,
+      handleActivityBarSelectChannels,
       handleActivityBarSelectWriting,
       handleActivityBarSelectSettings,
     ],
@@ -3399,6 +3448,13 @@ export default function App() {
       onCloseCockpitAutomationHub={viewMode.back}
       onCloseCockpit={exitCockpit}
       activityBarProps={activityBarProps}
+      scheduledTasksWorkbenchProps={{
+        repositories,
+        activeRepositoryId,
+        workflowTemplates,
+        onRunDirectoryTaskNow: handleRunDirectoryScheduledTaskNow,
+        onOpenSessionInChat: jumpToSessionLeavingMcpHub,
+      }}
       writingStudioProps={{
         canDispatchToAi: Boolean(activeRepository ?? repositories[0]),
         availableEngines: writingAvailableEngines,

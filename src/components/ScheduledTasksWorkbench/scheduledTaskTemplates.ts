@@ -1,0 +1,205 @@
+import { CronExpressionParser } from "cron-parser";
+import type { RepositoryScheduledClaudeTask } from "../../types";
+import type { UnifiedScheduledTask } from "../../services/unifiedScheduledTasks";
+import type { AutomationPauseState } from "../../services/automationPauseStore";
+import { resolveScheduledTaskExecutionKind, type ScheduledTaskExecutionKind } from "../../utils/scheduledTaskExecution";
+import { resolveScheduledTaskLastKind } from "../../utils/scheduledTaskReliability";
+
+export interface ScheduledTaskStarterTemplate {
+  id: string;
+  title: string;
+  summary: string;
+  cronExpression: string;
+  executionKind: ScheduledTaskExecutionKind;
+  contentMarkdown: string;
+}
+
+export const SCHEDULED_TASK_STARTER_TEMPLATES: ScheduledTaskStarterTemplate[] = [
+  {
+    id: "daily-health-check",
+    title: "每日代码巡检",
+    summary: "每天 09:00 检查最近提交、未提交变更与潜在风险",
+    cronExpression: "0 9 * * 1-5",
+    executionKind: "claude",
+    contentMarkdown:
+      "请检查当前仓库最近 24 小时的 git 提交记录与未提交改动，梳理潜在缺陷、遗留 TODO 或风险点，并输出简明巡检清单。",
+  },
+  {
+    id: "daily-report",
+    title: "工作日日报汇总",
+    summary: "工作日 18:00 根据当日提交自动起草工作日报",
+    cronExpression: "0 18 * * 1-5",
+    executionKind: "claude",
+    contentMarkdown:
+      "请汇总当前仓库今日的 git 提交记录与主要改动，按「已完成 / 进行中 / 明日计划」格式起草一份精炼的工作日报。",
+  },
+  {
+    id: "nightly-test-script",
+    title: "定时构建与测试",
+    summary: "每天 08:30 在仓库目录执行自动化测试脚本",
+    cronExpression: "30 8 * * 1-5",
+    executionKind: "script",
+    contentMarkdown: "bun test",
+  },
+  {
+    id: "weekly-deps-audit",
+    title: "每周依赖与文档检查",
+    summary: "每周一 10:00 检查过期依赖与 README 同步情况",
+    cronExpression: "0 10 * * 1",
+    executionKind: "claude",
+    contentMarkdown:
+      "请检查当前仓库的核心依赖版本、过期配置及 README 文档与代码现状是否存在不一致，列出优先处理建议。",
+  },
+];
+
+export type DirectoryTaskStatusFilter = "all" | "enabled" | "paused" | "failed";
+export type DirectoryTaskKindFilter = "all" | ScheduledTaskExecutionKind;
+
+export interface DirectoryTaskFilters {
+  query: string;
+  status: DirectoryTaskStatusFilter;
+  kind: DirectoryTaskKindFilter;
+  repositoryPath: string;
+}
+
+export type PauseReason = "disabled" | "global" | "repo" | null;
+
+export function resolveTaskPauseReason(
+  entry: UnifiedScheduledTask,
+  pauseState: AutomationPauseState,
+): PauseReason {
+  if (!entry.task.enabled) return "disabled";
+  if (pauseState.global) return "global";
+  if (pauseState.repositoryPaths.includes(entry.repositoryPath)) return "repo";
+  return null;
+}
+
+export function computeNextRunTimestamp(cronExpression: string, now: Date = new Date()): number | null {
+  const trimmed = cronExpression.trim();
+  if (!trimmed) return null;
+  try {
+    return CronExpressionParser.parse(trimmed, { currentDate: now }).next().getTime();
+  } catch {
+    return null;
+  }
+}
+
+export function formatNextRunLabel(
+  cronExpression: string,
+  pauseReason: PauseReason,
+  now: Date = new Date(),
+): string {
+  if (pauseReason === "global") return "全局暂停";
+  if (pauseReason === "repo") return "仓级暂停";
+  if (pauseReason === "disabled") return "未启用";
+  const nextMs = computeNextRunTimestamp(cronExpression, now);
+  if (nextMs == null) return "周期无效";
+  return new Date(nextMs).toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+export function filterDirectoryScheduledTasks(
+  tasks: readonly UnifiedScheduledTask[],
+  filters: DirectoryTaskFilters,
+  pauseState: AutomationPauseState,
+): UnifiedScheduledTask[] {
+  const q = filters.query.trim().toLowerCase();
+  return tasks.filter((entry) => {
+    if (filters.repositoryPath !== "all" && entry.repositoryPath !== filters.repositoryPath) {
+      return false;
+    }
+    const kind = resolveScheduledTaskExecutionKind(entry.task);
+    if (filters.kind !== "all" && kind !== filters.kind) {
+      return false;
+    }
+    const pauseReason = resolveTaskPauseReason(entry, pauseState);
+    if (filters.status === "enabled" && pauseReason !== null) {
+      return false;
+    }
+    if (filters.status === "paused" && pauseReason === null) {
+      return false;
+    }
+    if (filters.status === "failed") {
+      const lastKind = entry.task.lastExecutedAt ? resolveScheduledTaskLastKind(entry.task) : null;
+      if (lastKind !== "failed" && lastKind !== "retrying") {
+        return false;
+      }
+    }
+    if (!q) return true;
+    return [
+      entry.task.title,
+      entry.task.cronExpression,
+      entry.task.contentMarkdown,
+      entry.task.scriptFilePath ?? "",
+      entry.repositoryName,
+      entry.repositoryPath,
+    ].some((value) => value.toLowerCase().includes(q));
+  });
+}
+
+export interface DirectoryTasksSummary {
+  total: number;
+  active: number;
+  paused: number;
+  failed: number;
+  earliestNextRun: { title: string; nextRunAt: number } | null;
+}
+
+export function summarizeDirectoryScheduledTasks(
+  tasks: readonly UnifiedScheduledTask[],
+  pauseState: AutomationPauseState,
+  now: Date = new Date(),
+): DirectoryTasksSummary {
+  let active = 0;
+  let paused = 0;
+  let failed = 0;
+  let earliestNextRun: { title: string; nextRunAt: number } | null = null;
+
+  for (const entry of tasks) {
+    const pauseReason = resolveTaskPauseReason(entry, pauseState);
+    if (pauseReason === null) {
+      active += 1;
+      const nextMs = computeNextRunTimestamp(entry.task.cronExpression, now);
+      if (nextMs != null && (!earliestNextRun || nextMs < earliestNextRun.nextRunAt)) {
+        earliestNextRun = { title: entry.task.title || "未命名任务", nextRunAt: nextMs };
+      }
+    } else {
+      paused += 1;
+    }
+    if (entry.task.lastExecutedAt) {
+      const lastKind = resolveScheduledTaskLastKind(entry.task);
+      if (lastKind === "failed" || lastKind === "retrying") {
+        failed += 1;
+      }
+    }
+  }
+
+  return {
+    total: tasks.length,
+    active,
+    paused,
+    failed,
+    earliestNextRun,
+  };
+}
+
+export function buildDuplicateDraft(
+  task: RepositoryScheduledClaudeTask,
+): Partial<RepositoryScheduledClaudeTask> {
+  return {
+    title: `${task.title.trim() || "未命名任务"}（副本）`,
+    cronExpression: task.cronExpression,
+    executionKind: resolveScheduledTaskExecutionKind(task),
+    executionEngine: task.executionEngine,
+    model: task.model,
+    contentMarkdown: task.contentMarkdown,
+    scriptFilePath: task.scriptFilePath,
+    workflowId: task.workflowId,
+    enabled: false,
+  };
+}

@@ -102,3 +102,18 @@
   font-size: 17px;
   line-height: 1;
 }
+
+.app-activity-bar__dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.app-activity-bar__dot--warning {
+  background: var(--ant-color-warning);
+  box-shadow: 0 0 0 1.5px var(--wise-surface-rail);
+}
