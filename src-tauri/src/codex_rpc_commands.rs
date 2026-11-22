@@ -55,8 +55,13 @@ impl CodexGoalLoopState {
     fn observe(&mut self, notification: &ServerNotification) {
         match notification {
             ServerNotification::ThreadGoalUpdated { goal, .. } => {
-                // 终态一旦出现就不再被后续 active 快照覆盖；暂停/完成都应尽快收尾。
-                if !goal.status.eq_ignore_ascii_case("active") {
+                if goal.status.eq_ignore_ascii_case("active") {
+                    // 首个回合尚未完成前收到 active 快照（如复用连接上残留旧终态后重启目标），允许解除终态。
+                    if self.completed_turns == 0 {
+                        self.terminal = false;
+                    }
+                } else {
+                    // 终态一旦出现就不再被后续 active 快照覆盖；暂停/完成/受阻/受限都应尽快收尾。
                     self.terminal = true;
                 }
             }
@@ -833,8 +838,9 @@ pub(crate) async fn execute_codex_rpc(
     let mut events = session.take_events();
     let active_thread_id = session.current_thread_id().unwrap_or_default().to_string();
     let mut active_turn_id = session.current_turn_id().unwrap_or_default().to_string();
-    // 目标模式的 turn 由 app-server 自动开启，id 只能从 turn/started 通知取得。
-    let goal_mode = goal_objective.is_some();
+    // 目标模式的 turn 由 app-server 自动开启，id 只能从 turn/started 通知取得；
+    // 普通回合若触发模型 create_goal 或续接活跃目标，也会动态进入目标模式以承接后续自动回合。
+    let mut goal_mode = goal_objective.is_some();
     // Store the session for potential interrupt/shutdown.
     let session_arc = Arc::new(TokioMutex::new(session));
     {
@@ -1007,7 +1013,8 @@ pub(crate) async fn execute_codex_rpc(
                         // 回合已结束，先清空 turn id；下一回合由 turn/started 回填。
                         active_turn_id.clear();
                         session_arc.lock().await.clear_current_turn();
-                        if goal_state.terminal {
+                        // 回合被中断或失败时服务端不会自动续跑下一回合，立即收尾避免空等 30s。
+                        if goal_state.terminal || !status.eq_ignore_ascii_case("completed") {
                             break;
                         }
                         // 目标仍 active：继续等待 app-server 自动开启的下一回合。
@@ -1016,6 +1023,13 @@ pub(crate) async fn execute_codex_rpc(
                     break;
                 }
                 CodexRpcSessionEvent::Notification(notification) => {
+                    if !goal_mode {
+                        if let ServerNotification::ThreadGoalUpdated { goal, .. } = &notification {
+                            if goal.status.eq_ignore_ascii_case("active") {
+                                goal_mode = true;
+                            }
+                        }
+                    }
                     if goal_mode {
                         goal_state.observe(&notification);
                     }

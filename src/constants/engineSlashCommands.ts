@@ -149,6 +149,7 @@ const EMPTY_QUERY_HINTS: Record<EngineSlashCatalogGroup, ReadonlySet<string>> = 
     "compact",
     "diff",
     "fork",
+    "goal",
     "help",
     "init",
     "mcp",

@@ -73,6 +73,8 @@ export interface ComposerLocalSlashDeps {
   repositoryPath: string;
   repositoryName?: string;
   session?: ClaudeSession | null;
+  /** 已解析的当前会话执行引擎（含继承自工作区/全局默认引擎的情况）。 */
+  executionEngine?: SessionExecutionEngine | null;
   compactSessionHistory?: (sessionId: string, prompt?: string) => void | Promise<void>;
   clearSessionHistory?: (sessionId: string) => void | Promise<void>;
   createNewSession?: () => void | Promise<void>;
@@ -561,13 +563,15 @@ async function executeGoalCommand(
 ): Promise<string | null> {
   if (command.usageError) return command.usageError;
   const session = deps.session;
-  if (resolveEngineSlashCatalogGroup(session?.executionEngine) !== "codex") {
+  const effectiveEngine = deps.executionEngine ?? session?.executionEngine;
+  if (resolveEngineSlashCatalogGroup(effectiveEngine) !== "codex") {
     return "「/goal」仅支持 Codex 引擎会话。请把会话引擎切换为 Codex 后重试。";
   }
 
   const projectPath = (deps.repositoryPath || session?.repositoryPath || "").trim();
   const threadId = (session?.claudeSessionId ?? "").trim() || null;
   const target: CodexThreadGoalTarget = { sessionId: deps.sessionId, threadId, projectPath };
+  const sessionRunning = session?.status === "running" || session?.status === "connecting";
   const isQuery =
     command.action === "status" ||
     (command.action === "budget" && command.tokenBudget === undefined);
@@ -604,7 +608,14 @@ async function executeGoalCommand(
   if (command.action === "set") {
     const objective = command.objective?.trim();
     if (!objective) throw new Error("目标内容为空。用法：/goal <目标文本>。");
-    // 目标由 app-server 自动开启 turn，必须走正常回合链路才能把输出流进会话。
+    // 对齐 Codex CLI available_during_task：回合运行中更新目标直接走共享 RPC，
+    // 避免被会话忙锁拦截或重复开启新回合。
+    if (sessionRunning && threadId) {
+      const goal = await setCodexThreadGoal(target, { objective, status: "active" });
+      setCodexThreadGoalSnapshot(deps.sessionId, goal);
+      return formatCodexGoalMarkdown(goal, GOAL_ACTION_HEADINGS.set);
+    }
+    // 空闲态由 app-server 自动开启 turn，必须走正常回合链路才能把输出流进会话。
     if (!deps.startCodexGoal) {
       throw new Error("当前环境不支持 /goal，请在 Codex 会话输入框中使用。");
     }
@@ -618,12 +629,8 @@ async function executeGoalCommand(
     setCodexThreadGoalSnapshot(deps.sessionId, null);
     return "当前会话尚未设置持久目标。请先用 /goal <目标文本> 设置。";
   }
-  if (command.action === "resume" && deps.startCodexGoal) {
-    // app-server 的 active 只解除暂停，不会为已暂停目标主动开回合；
-    // 空闲时用目标正文开启一轮，让「继续目标」立即生效。
-    if (deps.session?.status === "running" || deps.session?.status === "connecting") {
-      return "目标正在推进中。";
-    }
+  if (command.action === "resume" && deps.startCodexGoal && !sessionRunning) {
+    // 空闲态走正常回合链路（底层通过 thread/goal/set active 立即恢复并流式消费输出）。
     await deps.startCodexGoal(existing.objective, "/goal resume");
     return null;
   }
@@ -678,7 +685,10 @@ export async function executeComposerLocalSlashCommand(
       return formatMcpList(repositoryPath);
 
     case "skills":
-      return formatSkillsList(repositoryPath, deps.session?.executionEngine);
+      return formatSkillsList(
+        repositoryPath,
+        deps.executionEngine ?? deps.session?.executionEngine,
+      );
 
     case "hooks":
       return formatHooksList(repositoryPath);

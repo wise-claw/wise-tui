@@ -250,6 +250,7 @@ import {
 } from "../../stores/codexGoalIntentStore";
 import { ComposerClaudeReasoningEffortBadge } from "./ComposerClaudeReasoningEffortBadge";
 import { CodexApprovalDock } from "./dock/codex-approval-dock";
+import { CodexGoalDock } from "./dock/codex-goal-dock";
 import { useCodexApprovalPending } from "../../hooks/useCodexApprovalPending";
 import { expandComposerCodeSelectionRefs } from "../../utils/expandComposerCodeSelectionRefs";
 
@@ -2130,9 +2131,14 @@ function ComposerInner({
         }
         const userText = logicalSnap.trim();
         clearComposerSurfaceSync(userText);
-        // `/goal <文本>`、`/goal resume` 会走正常回合派发，用户气泡由发送链路写入一次；
-        // 这里再补会多出一条完全相同的消息。查询/暂停/清除等只回文本的命令仍由这里补气泡。
-        const bubbleWrittenByTurn = composerLocalSlashDispatchesTurn(localSlashCommand);
+        if (localSlashCommand.kind === "goal") {
+          addToHistory(historyPrompt, "normal", undefined, rollbackDraft.images);
+        }
+        // `/goal <文本>`、`/goal resume` 在空闲态会走正常回合派发，用户气泡由发送链路写入一次；
+        // 回合运行中直接走 RPC 更新目标、不重开回合，此时仍需由这里写入用户气泡。
+        const bubbleWrittenByTurn =
+          composerLocalSlashDispatchesTurn(localSlashCommand) &&
+          !(isSessionBusy && Boolean(session.claudeSessionId?.trim()));
         if (localSlashCommand.kind !== "clear" && !bubbleWrittenByTurn) {
           onAppendUserMessage?.(session.id, userText);
         }
@@ -2145,6 +2151,7 @@ function ComposerInner({
           repositoryPath: session.repositoryPath,
           repositoryName: session.repositoryName,
           session,
+          executionEngine: sessionExecutionEngine,
           compactSessionHistory: onCompactSessionHistory,
           clearSessionHistory: onClearSessionHistory,
           createNewSession: onCreateNewSession,
@@ -4077,6 +4084,17 @@ function ComposerInner({
           <CodexApprovalDock
             request={codexApprovalPending}
             onDecide={respondCodexApprovalDecision}
+          />
+        </div>
+      ) : null}
+      {!hudChrome && !conversationTarget && isCodexEngineFamily ? (
+        <div style={{ padding: "0 6px" }}>
+          <CodexGoalDock
+            sessionId={session.id}
+            threadId={session.claudeSessionId}
+            repositoryPath={session.repositoryPath}
+            sessionBusy={isSessionBusy}
+            onResumeGoal={dispatchCodexGoalTurn}
           />
         </div>
       ) : null}

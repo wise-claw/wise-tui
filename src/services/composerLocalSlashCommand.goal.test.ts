@@ -189,6 +189,72 @@ describe("/goal 命令执行", () => {
     expect(result).toContain("仅支持 Codex 引擎");
     expect(getGoal).not.toHaveBeenCalled();
   });
+
+  test("会话继承全局 Codex 引擎时允许执行 /goal", async () => {
+    const startCodexGoal = mock(async () => {});
+    const command = parseComposerLocalSlashCommand("/goal 继承默认引擎", "codex-rpc");
+    const result = await executeComposerLocalSlashCommand(command!, {
+      sessionId: "tab-1",
+      repositoryPath: "/repo",
+      session: { id: "tab-1", claudeSessionId: "thr-1", repositoryPath: "/repo" } as never,
+      executionEngine: "codex-rpc",
+      startCodexGoal,
+    });
+    expect(result).toBeNull();
+    expect(startCodexGoal).toHaveBeenCalledWith("继承默认引擎", "/goal 继承默认引擎");
+  });
+
+  test("回合运行中更新 /goal 直接走 setCodexThreadGoal 而不重开回合", async () => {
+    const startCodexGoal = mock(async () => {});
+    const result = await executeComposerLocalSlashCommand(
+      parseComposerLocalSlashCommand("/goal 改为修复测试", "codex-rpc")!,
+      {
+        sessionId: "tab-1",
+        repositoryPath: "/repo",
+        session: {
+          id: "tab-1",
+          claudeSessionId: "thr-1",
+          repositoryPath: "/repo",
+          executionEngine: "codex-rpc",
+          status: "running",
+        } as never,
+        executionEngine: "codex-rpc",
+        startCodexGoal,
+      },
+    );
+    expect(startCodexGoal).not.toHaveBeenCalled();
+    expect(setGoal).toHaveBeenLastCalledWith(
+      { sessionId: "tab-1", threadId: "thr-1", projectPath: "/repo" },
+      { objective: "改为修复测试", status: "active" },
+    );
+    expect(result).toContain("改为修复测试");
+  });
+
+  test("回合运行中执行 /goal resume 直接走 RPC 恢复 active", async () => {
+    const startCodexGoal = mock(async () => {});
+    const result = await executeComposerLocalSlashCommand(
+      parseComposerLocalSlashCommand("/goal resume", "codex-rpc")!,
+      {
+        sessionId: "tab-1",
+        repositoryPath: "/repo",
+        session: {
+          id: "tab-1",
+          claudeSessionId: "thr-1",
+          repositoryPath: "/repo",
+          executionEngine: "codex-rpc",
+          status: "running",
+        } as never,
+        executionEngine: "codex-rpc",
+        startCodexGoal,
+      },
+    );
+    expect(startCodexGoal).not.toHaveBeenCalled();
+    expect(setGoal).toHaveBeenLastCalledWith(
+      { sessionId: "tab-1", threadId: "thr-1", projectPath: "/repo" },
+      { status: "active" },
+    );
+    expect(result).toContain("已继续 Codex 持久目标");
+  });
 });
 
 describe("/goal 与普通消息一致的消息呈现", () => {

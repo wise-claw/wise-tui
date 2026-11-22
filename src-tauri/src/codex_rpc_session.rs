@@ -154,7 +154,7 @@ impl CodexRpcSession {
                 version: "0.1.0".to_string(),
             },
             capabilities: Some(ClientCapabilities {
-                experimental_api: Some(false),
+                experimental_api: Some(true),
             }),
         };
         let params_value = serde_json::to_value(&init_params)

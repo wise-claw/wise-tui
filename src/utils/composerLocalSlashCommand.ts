@@ -254,9 +254,15 @@ export function isComposerLocalSlashEligible(input: {
   executionEngine?: SessionExecutionEngine | null;
 }): boolean {
   if ((input.imageCount ?? 0) > 0) return false;
+  const parsed = parseComposerLocalSlashCommand(input.text.trim(), input.executionEngine);
+  if (parsed == null) return false;
+  // `/goal <目标文本>` 允许携带上下文文件或代码选区（已展开进文本），其余纯本地命令保持无附件约束。
+  if (parsed.kind === "goal" && parsed.goal?.action === "set") {
+    return true;
+  }
   if ((input.contextCount ?? 0) > 0) return false;
   if ((input.codeSelectionRefCount ?? 0) > 0) return false;
-  return parseComposerLocalSlashCommand(input.text.trim(), input.executionEngine) != null;
+  return true;
 }
 
 function redirectCommand(raw: string, redirectMessage: string): ComposerLocalSlashCommand {

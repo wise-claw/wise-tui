@@ -12,7 +12,9 @@ import { flushSync } from "react-dom";
 import type { MouseEvent } from "react";
 import type { MenuProps } from "antd";
 import { message } from "antd";
-import { emit } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
+import { safeUnlisten } from "../../utils/safeTauriUnlisten";
+import { isTauriIpcAlive } from "../../utils/tauriEnv";
 import {
   createRepositoryDirectory,
   createRepositoryFile,
@@ -134,6 +136,27 @@ function explorerDirDisplayName(dirPath: string): string {
   }
   const slash = key.lastIndexOf("/");
   return slash >= 0 ? key.slice(slash + 1) : key;
+}
+
+const EXPLORER_LIVE_SYNC_DEBOUNCE_MS = 280;
+const EXPLORER_LIVE_POLL_INTERVAL_MS = 4000;
+const MAX_SILENT_SYNC_EXPANDED_DIRS = 24;
+
+function normalizeRepoPathKey(path: string | null | undefined): string {
+  return (path ?? "").trim().replace(/[\\/]+$/, "");
+}
+
+function explorerEntriesEqual(
+  a: readonly RepositoryExplorerEntry[] | undefined,
+  b: readonly RepositoryExplorerEntry[],
+): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]!.path !== b[i]!.path || a[i]!.isDir !== b[i]!.isDir) {
+      return false;
+    }
+  }
+  return true;
 }
 
 interface UseRepositoryFilesExplorerInput {
@@ -711,6 +734,164 @@ export function useRepositoryFilesExplorer({
     },
     [loadDirWithAncestors],
   );
+
+  const inlineRenameRef = useRef<ExplorerInlineRenameState | null>(null);
+  inlineRenameRef.current = inlineRename;
+  const silentSyncInFlightRef = useRef(false);
+  const deferredSearchQueryRef = useRef(deferredSearchQuery);
+  deferredSearchQueryRef.current = deferredSearchQuery;
+
+  /**
+   * 静默增量同步根目录与已展开子目录：
+   * - 仅在文件列表实际发生变化（新增/删除/重命名）时才更新 React 状态，零闪烁、零多余重渲染
+   * - 用户正在行内新建或重命名时自动跳过，避免打断输入
+   */
+  const syncVisibleDirsSilently = useCallback(async () => {
+    const requestPath = repositoryPathRef.current.trim();
+    if (!requestPath || silentSyncInFlightRef.current) return;
+    if (inlineCreateRef.current || inlineRenameRef.current) return;
+    const loadedMap = loadedChildrenByDirRef.current;
+    if (!loadedMap.has("")) return;
+
+    silentSyncInFlightRef.current = true;
+    try {
+      const expandedLoadedDirs = [...expandedDirsRef.current]
+        .map(explorerDirKey)
+        .filter((dir) => Boolean(dir) && loadedMap.has(dir))
+        .sort((a, b) => a.length - b.length || a.localeCompare(b))
+        .slice(0, MAX_SILENT_SYNC_EXPANDED_DIRS);
+      const dirsToSync = ["", ...expandedLoadedDirs];
+
+      const updates = new Map<string, RepositoryExplorerEntry[]>();
+      const missingDirs: string[] = [];
+
+      for (const dirKey of dirsToSync) {
+        if (loadInFlightRef.current.has(dirKey)) continue;
+        try {
+          const latest = normalizeExplorerEntries(
+            await listRepositoryExplorerChildren(requestPath, dirKey),
+          );
+          if (
+            !shouldApplyExplorerChildLoadResult({
+              requestRepositoryPath: requestPath,
+              currentRepositoryPath: repositoryPathRef.current.trim(),
+            })
+          ) {
+            return;
+          }
+          const prev = loadedChildrenByDirRef.current.get(dirKey);
+          if (!explorerEntriesEqual(prev, latest)) {
+            updates.set(dirKey, latest);
+          }
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          if (dirKey && isExplorerDirectoryMissingError(msg)) {
+            missingDirs.push(dirKey);
+          }
+        }
+      }
+
+      if (updates.size > 0 || missingDirs.length > 0) {
+        const changedKeys = [...updates.keys(), ...missingDirs];
+        commitLoadedChildrenByDir((prev) => {
+          let next = new Map(prev);
+          for (const [dirKey, entries] of updates.entries()) {
+            next.set(dirKey, entries);
+          }
+          for (const missingDir of missingDirs) {
+            next = pruneStaleExplorerDirFromMap(next, missingDir);
+          }
+          return next;
+        }, changedKeys);
+        const nextRoot = updates.get("");
+        if (nextRoot) {
+          setCachedRepositoryExplorerRootChildren(requestPath, nextRoot);
+        }
+        for (const missingDir of missingDirs) {
+          dispatchExpand({ type: "pruneSubtree", rootPath: missingDir });
+        }
+        // 若当前处于文件搜索态，同步刷新搜索结果让新建文件立即可搜到
+        const activeQuery = deferredSearchQueryRef.current.replace(/^\/+/, "");
+        if (activeQuery.length >= MIN_EXPLORER_SEARCH_QUERY_LEN) {
+          void searchRepositoryFiles(requestPath, activeQuery)
+            .then((entries) => {
+              if (repositoryPathRef.current.trim() === requestPath) {
+                setSearchResultRows(searchEntriesToRows(entries));
+              }
+            })
+            .catch(() => {});
+        }
+      }
+    } finally {
+      silentSyncInFlightRef.current = false;
+    }
+  }, [commitLoadedChildrenByDir]);
+
+  // 三层自动同步：1) 后端 notify 文件监听(git-changed) 2) 窗口回焦/可见 3) 前台轻量兜底轮询
+  useEffect(() => {
+    const targetRepoKey = normalizeRepoPathKey(repositoryPath);
+    if (!targetRepoKey || !hasRootLoaded || treeStale) return;
+
+    let disposed = false;
+    let debounceTimer: number | null = null;
+    let unlistenGitChanged: (() => void) | null = null;
+
+    const scheduleSync = () => {
+      if (disposed) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (debounceTimer != null) {
+        window.clearTimeout(debounceTimer);
+      }
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        if (!disposed) {
+          void syncVisibleDirsSilently();
+        }
+      }, EXPLORER_LIVE_SYNC_DEBOUNCE_MS);
+    };
+
+    if (isTauriIpcAlive()) {
+      void listen<{ path?: string }>("git-changed", (event) => {
+        const changedRepo = normalizeRepoPathKey(event.payload?.path);
+        if (!changedRepo || changedRepo === targetRepoKey) {
+          scheduleSync();
+        }
+      })
+        .then((unlisten) => {
+          if (disposed) {
+            safeUnlisten(unlisten);
+            return;
+          }
+          unlistenGitChanged = () => safeUnlisten(unlisten);
+        })
+        .catch(() => {});
+    }
+
+    const onWindowFocus = () => scheduleSync();
+    const onVisibilityChange = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        scheduleSync();
+      }
+    };
+    window.addEventListener("focus", onWindowFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    const pollTimer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void syncVisibleDirsSilently();
+    }, EXPLORER_LIVE_POLL_INTERVAL_MS);
+
+    return () => {
+      disposed = true;
+      if (debounceTimer != null) {
+        window.clearTimeout(debounceTimer);
+      }
+      window.clearInterval(pollTimer);
+      window.removeEventListener("focus", onWindowFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      unlistenGitChanged?.();
+    };
+  }, [hasRootLoaded, repositoryPath, syncVisibleDirsSilently, treeStale]);
 
   const handleRefresh = useCallback(() => {
     void reloadExplorer();

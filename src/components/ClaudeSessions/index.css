@@ -10303,6 +10303,68 @@ button.app-message-part-header:disabled:hover {
   word-break: break-word;
 }
 
+.app-claude-dock--codex-goal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+  padding: 5px 10px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 8px;
+  background: var(--ant-color-bg-elevated);
+  font-size: 12px;
+}
+
+.app-claude-dock--codex-goal__main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.app-claude-dock--codex-goal__tag {
+  margin: 0;
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.app-claude-dock--codex-goal__objective {
+  color: var(--ant-color-text);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-claude-dock--codex-goal__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.app-claude-dock--codex-goal__stats {
+  color: var(--ant-color-text-tertiary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.app-claude-dock--codex-goal__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.app-claude-dock--codex-goal__actions .ant-btn-sm {
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
 /* ── 选择题 Dock：独立「任务卡」视觉，与底部主输入区分（紧凑布局） ── */
 .app-claude-dock--question {
   position: relative;
