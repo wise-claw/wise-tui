@@ -146,7 +146,7 @@ export function LeftSidebar({
   authorDisabledTooltip,
   onOpenAuthor,
   leftSidebarHubQuickEntryIds = [],
-  showLeftSidebarMonitorPanel = true,
+  showLeftSidebarMonitorPanel = false,
   showLeftSidebarWorkspaceList = true,
   showLeftSidebarRequirementsPanel = false,
   leftSidebarSectionOrder: leftSidebarSectionOrderProp,
@@ -1306,7 +1306,7 @@ export function LeftSidebar({
       onMouseLeave={chromePanelHoverHandlers.onMouseLeave}
     >
       <LeftSidebarTopbar
-        views={{ workspace: showLeftSidebarWorkspaceList, requirements: showLeftSidebarRequirementsPanel, git: gitPanelPlacement === "visible", files: filesPanelPlacement === "visible", sessions: showSessionActivity, onSessionsChange: handleSessionActivityVisibility }}
+        views={{ workspace: showLeftSidebarWorkspaceList, requirements: showLeftSidebarRequirementsPanel, monitor: showLeftSidebarMonitorPanel, git: gitPanelPlacement === "visible", files: filesPanelPlacement === "visible", sessions: showSessionActivity, onSessionsChange: handleSessionActivityVisibility }}
         executionEngine={executionToolsEngine}
         executionSessionId={executionToolsSessionId}
         executionRepositoryPath={executionToolsRepositoryPath}

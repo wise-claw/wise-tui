@@ -41,6 +41,7 @@ export const AUTHOR_TAB_GROUPS: Array<{ title: string; items: AuthorTabDefinitio
     items: [
       { key: "assistants", label: "快捷操作", description: "任务入口、模型和系统提示词", icon: <UserOutlined /> },
       { key: "engine-registry", label: "执行环境", description: "本机 CLI 与 Agent 运行入口", icon: <ThunderboltOutlined /> },
+      { key: "agents", label: "终端", description: "配置执行环境、默认指令和仓库关联", icon: <CodeOutlined /> },
       { key: "skills", label: "技能", description: "浏览和管理技能、来源与扩展", icon: <ToolOutlined /> },
       { key: "mcp", label: "MCP 工具", description: "管理本地及远程 MCP 服务和工具", icon: <ApiOutlined /> },
       { key: "claude-plugins", label: "插件", description: "浏览和安装 Claude 插件市场中的插件", icon: <BlockOutlined /> },
@@ -107,7 +108,6 @@ export const AUTHOR_TABS: AuthorTabDefinition[] = [
     icon: <SafetyCertificateOutlined />,
   },
   { key: "sandbox", label: "沙箱", description: "权限、隔离和运行说明", icon: <IconClaudeSandboxHelp /> },
-  { key: "agents", label: "终端", description: "配置执行环境、默认指令和仓库关联", icon: <CodeOutlined /> },
   // 「工作区」已从导航分组中移除，但保留为可路由 AuthorPane，
   // 以兼容深链跳转、isAuthorPane 校验与 AuthorPanel 路由分支。
   {

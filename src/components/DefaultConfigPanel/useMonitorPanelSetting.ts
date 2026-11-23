@@ -9,7 +9,7 @@ import {
 } from "../../services/wiseDefaultConfigStore";
 
 export function useMonitorPanelSetting() {
-  const [visible, setVisible] = useState(true);
+  const [visible, setVisible] = useState(false);
   const [placement, setPlacement] = useState<MonitorPanelPlacement>("left");
   const [visibleRows, setVisibleRows] = useState(8);
   const [loading, setLoading] = useState(true);

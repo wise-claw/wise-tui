@@ -80,6 +80,8 @@ export const WISE_DEFAULT_CONFIG_ONESHOT_TO_STREAMING_MIGRATION_KEY =
   "wise.defaultConfig.oneshotToStreaming.v1";
 export const WISE_REQUIREMENTS_PANEL_DEFAULT_HIDDEN_MIGRATION_KEY =
   "wise.defaultConfig.requirementsPanelDefaultHidden.v1";
+export const WISE_MONITOR_PANEL_DEFAULT_HIDDEN_MIGRATION_KEY =
+  "wise.defaultConfig.monitorPanelDefaultHidden.v1";
 
 /** @deprecated 迁移后删除；读路径仅用于迁入 `wise.defaultConfig.v1`。 */
 export const CLAUDE_DEFAULT_CONNECTION_KIND_KEY = "wise.claudeDefaultConnectionKind.v1";
@@ -253,7 +255,7 @@ export interface WiseDefaultConfigV1 {
   /** 左栏 AI 工作台快捷入口；默认隐藏。 */
   leftSidebarHubQuickEntries: LeftSidebarHubQuickEntryId[];
   leftSidebarHubQuickEntriesConfigured?: boolean;
-  /** 运行面板（终端 / 工作流运行态）是否显示；默认显示。控制左栏独立运行面板显隐。 */
+  /** 运行面板（终端 / 工作流运行态）是否显示；默认隐藏。控制左栏独立运行面板显隐。 */
   showLeftSidebarMonitorPanel: boolean;
   /** 左栏工作区与仓库树是否显示；默认显示。 */
   showLeftSidebarWorkspaceList: boolean;
@@ -385,7 +387,7 @@ const DEFAULT_CONFIG: WiseDefaultConfigV1 = {
   showTopbarOpenInTerminal: false,
   showTopbarOpenDirectory: false,
   leftSidebarHubQuickEntries: [...DEFAULT_LEFT_SIDEBAR_HUB_QUICK_ENTRIES],
-  showLeftSidebarMonitorPanel: true,
+  showLeftSidebarMonitorPanel: false,
   showLeftSidebarWorkspaceList: true,
   showLeftSidebarRequirementsPanel: false,
   requirementsPanelVisibleRows: REQUIREMENTS_PANEL_VISIBLE_ROWS_DEFAULT,
@@ -1263,6 +1265,7 @@ function syncDefaultExecutionEngineCache(config: WiseDefaultConfigV1): WiseDefau
 }
 
 let requirementsVisibilityMigration: Promise<void> | null = null;
+let monitorVisibilityMigration: Promise<void> | null = null;
 
 async function migrateRequirementsVisibility(): Promise<void> {
   if ((await getAppSetting(WISE_REQUIREMENTS_PANEL_DEFAULT_HIDDEN_MIGRATION_KEY)) !== "1") {
@@ -1275,11 +1278,26 @@ async function migrateRequirementsVisibility(): Promise<void> {
   }
 }
 
+async function migrateMonitorVisibility(): Promise<void> {
+  if ((await getAppSetting(WISE_MONITOR_PANEL_DEFAULT_HIDDEN_MIGRATION_KEY)) !== "1") {
+    const existing = parseConfigJson(await getAppSetting(WISE_DEFAULT_CONFIG_KEY));
+    if (existing?.showLeftSidebarMonitorPanel) {
+      await persistConfig({ ...existing, showLeftSidebarMonitorPanel: false });
+      dispatchLeftSidebarMonitorPanelChanged(false);
+    }
+    await setAppSetting(WISE_MONITOR_PANEL_DEFAULT_HIDDEN_MIGRATION_KEY, "1");
+  }
+}
+
 export async function loadWiseDefaultConfig(): Promise<WiseDefaultConfigV1> {
   requirementsVisibilityMigration ??= migrateRequirementsVisibility().finally(() => {
     requirementsVisibilityMigration = null;
   });
   await requirementsVisibilityMigration;
+  monitorVisibilityMigration ??= migrateMonitorVisibility().finally(() => {
+    monitorVisibilityMigration = null;
+  });
+  await monitorVisibilityMigration;
   const fromJson = parseConfigJson(await getAppSetting(WISE_DEFAULT_CONFIG_KEY));
   if (fromJson) {
     return syncDefaultExecutionEngineCache(

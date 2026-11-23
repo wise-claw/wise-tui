@@ -14,7 +14,7 @@ export interface MonitorPanelDefault {
 /** 运行面板默认显示与栏位（`wise.defaultConfig.v1`）。 */
 export function useMonitorPanelDefault(): MonitorPanelDefault {
   const [state, setState] = useState<MonitorPanelDefault>({
-    visible: true,
+    visible: false,
     placement: "left",
   });
 
