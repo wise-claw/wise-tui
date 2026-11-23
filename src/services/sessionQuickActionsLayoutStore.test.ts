@@ -27,6 +27,7 @@ const {
   resetSessionQuickActionsLayoutPersistForTests,
   saveSessionQuickActionsLayout,
   scheduleSaveSessionQuickActionsLayout,
+  subscribeSessionQuickActionsLayout,
 } = await import("./sessionQuickActionsLayoutStore");
 
 function installLocalStorageStub(): Storage {
@@ -146,5 +147,19 @@ describe("sessionQuickActionsLayoutStore", () => {
     expect(setAppSettingJson).toHaveBeenCalledTimes(1);
     const saved = setAppSettingJson.mock.calls[0]?.[1] as { items: { id: string; zone: string }[] };
     expect(saved.items.find((item) => item.id === "new-session")?.zone).toBe("overflow");
+  });
+
+  test("subscribe receives broadcasts when layout is scheduled", () => {
+    const received: Array<{ id: string; zone: string }[]> = [];
+    const unsubscribe = subscribeSessionQuickActionsLayout((layout) => {
+      received.push(layout.items.map((item) => ({ id: item.id, zone: item.zone })));
+    });
+    scheduleSaveSessionQuickActionsLayout({
+      version: 1,
+      items: [{ id: "custom:review", visible: true, zone: "primary" }],
+    });
+    unsubscribe();
+    expect(received).toHaveLength(1);
+    expect(received[0]?.find((item) => item.id === "custom:review")?.zone).toBe("primary");
   });
 });

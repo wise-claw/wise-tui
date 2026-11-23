@@ -52,16 +52,17 @@ test("左侧计时实时增长，完成后冻结并清理定时器，新发送�
   expect(timers.size).toBe(1);
 });
 
-test("空闲时实时速率显示占位符，不把完成的用量当作实时速率", async () => {
+test("空闲时隐藏空的实时速率占位符，不把完成的用量当作实时速率", async () => {
   await act(async () => { renderer = create(<ExecutionEngineStatusBar engine="claude" />); });
   expect(value(0)).toBe("—");
   expect(value(1)).toBe("—");
   expect(timers.size).toBe(0);
+  expect(renderer!.root.findAllByType("b").some(node => String(node.props.className ?? "").split(" ").includes("app-engine-status__rate"))).toBe(false);
   const current = { id: "tab", messages: [{ id: 1, role: "user", content: "hi", timestamp: 1000 }] } as ClaudeSession;
   await act(async () => {
     recordEngineUsage(current, "claude", { type: "assistant", message: { id: "request-1", usage: { output_tokens: 100 } } }, 3000);
   });
-  expect(value(2)).toBe("—");
+  expect(renderer!.root.findAllByType("b").some(node => String(node.props.className ?? "").split(" ").includes("app-engine-status__rate"))).toBe(false);
 });
 
 test("实时速率回显上次实测值，过期标记为旧而非清空", async () => {
@@ -80,11 +81,19 @@ const quotaLabelCount = () =>
     node.children.some(child => typeof child === "string" && /5小时可用|周可用|5小时重置/.test(child)),
   ).length;
 
-test("多屏隐藏额度窗口（5小时可用 / 周可用 / 5小时重置），单屏恢复显示", async () => {
+test("无额度数据时自动隐藏空额度项，有额度数据时单屏显示、多屏隐藏", async () => {
   await act(async () => { renderer = create(<ExecutionEngineStatusBar engine="claude" />); });
-  expect(quotaLabelCount()).toBe(3);
-  await act(async () => renderer!.update(<ExecutionEngineStatusBar engine="claude" hideQuotaWindows />));
   expect(quotaLabelCount()).toBe(0);
-  await act(async () => renderer!.update(<ExecutionEngineStatusBar engine="claude" hideQuotaWindows={false} />));
+  const activeQuota = {
+    fiveHour: { remaining: 82, resetsAt: 1700000000000 },
+    weekly: { remaining: 64, resetsAt: 1700500000000 },
+    updatedAt: 1700000000000,
+    unavailable: false,
+  };
+  await act(async () => renderer!.update(<ExecutionEngineStatusBar engine="codex" quotaOverride={activeQuota} />));
+  expect(quotaLabelCount()).toBe(3);
+  await act(async () => renderer!.update(<ExecutionEngineStatusBar engine="codex" quotaOverride={activeQuota} hideQuotaWindows />));
+  expect(quotaLabelCount()).toBe(0);
+  await act(async () => renderer!.update(<ExecutionEngineStatusBar engine="codex" quotaOverride={activeQuota} hideQuotaWindows={false} />));
   expect(quotaLabelCount()).toBe(3);
 });

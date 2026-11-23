@@ -16,10 +16,31 @@ import { deleteAppSetting, getAppSetting, setAppSettingJson } from "./appSetting
 
 const PERSIST_DEBOUNCE_MS = 480;
 
+type LayoutListener = (layout: SessionQuickActionsLayoutV1) => void;
+
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingPersistLayout: SessionQuickActionsLayoutV1 | null = null;
 let persistGeneration = 0;
 let loadGeneration = 0;
+const layoutListeners = new Set<LayoutListener>();
+
+export function subscribeSessionQuickActionsLayout(listener: LayoutListener): () => void {
+  layoutListeners.add(listener);
+  return () => {
+    layoutListeners.delete(listener);
+  };
+}
+
+export function broadcastSessionQuickActionsLayout(layout: SessionQuickActionsLayoutV1): void {
+  const normalized = normalizeForPersist(layout);
+  for (const listener of layoutListeners) {
+    try {
+      listener(normalized);
+    } catch {
+      /* ignore */
+    }
+  }
+}
 
 function legacyLocalStorage(): Storage | null {
   try {
@@ -112,7 +133,9 @@ export async function saveSessionQuickActionsLayout(layout: SessionQuickActionsL
 }
 
 export function scheduleSaveSessionQuickActionsLayout(layout: SessionQuickActionsLayoutV1): void {
-  pendingPersistLayout = normalizeForPersist(layout);
+  const normalized = normalizeForPersist(layout);
+  pendingPersistLayout = normalized;
+  broadcastSessionQuickActionsLayout(normalized);
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
     persistTimer = null;
@@ -133,6 +156,9 @@ export async function flushSaveSessionQuickActionsLayout(
   pendingPersistLayout = null;
   const payload = layout !== undefined ? normalizeForPersist(layout) : pending;
   if (!payload) return true;
+  if (layout !== undefined) {
+    broadcastSessionQuickActionsLayout(payload);
+  }
   try {
     await saveSessionQuickActionsLayout(payload);
     return true;
@@ -150,4 +176,5 @@ export function resetSessionQuickActionsLayoutPersistForTests(): void {
   pendingPersistLayout = null;
   persistGeneration = 0;
   loadGeneration = 0;
+  layoutListeners.clear();
 }

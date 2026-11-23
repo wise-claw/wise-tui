@@ -414,7 +414,7 @@ export function useCollaborationExecutionBridge({
       claimSoon = window.setTimeout(() => {
         claimSoon = null;
         void claimTick();
-      }, 300);
+      }, 80);
     };
 
     registerCollabDiscussionHandler(async (req) => {

@@ -245,6 +245,28 @@ describe("buildGlobalAgentStarterPrompts", () => {
     expect(prompts[1]).toContain("日报整理");
     expect(prompts[2]).toContain("记住我的输出偏好");
   });
+
+  it("adapts prompts using bound repository, local skills, recent files, and existing memories", () => {
+    const profile = {
+      id: "agent-2",
+      name: "日报",
+      description: "",
+      draft: {
+        skillBindings: [],
+        memoryPolicy: { enabled: true, maxItems: 20, autoSaveVerified: true },
+      },
+    } as unknown as CollabAgentProfile;
+    const prompts = buildGlobalAgentStarterPrompts(profile, {
+      boundRepositoryName: "wise-tui",
+      localSkills: [{ slug: "daily-brief", name: "中文日报生成" }],
+      memoryCount: 3,
+      recentFiles: [{ relativePath: "briefings/2026-11-22.md", name: "2026-11-22.md" }],
+    });
+    expect(prompts).toHaveLength(3);
+    expect(prompts[0]).toContain("wise-tui");
+    expect(prompts[1]).toContain("中文日报生成");
+    expect(prompts[2]).not.toContain("记住我的输出偏好");
+  });
 });
 
 describe("automation interval formatting and snapping", () => {

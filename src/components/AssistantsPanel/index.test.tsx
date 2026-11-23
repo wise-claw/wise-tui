@@ -77,9 +77,12 @@ describe("AssistantsPanel", () => {
     );
 
     expect(html).toContain("快捷操作");
+    expect(html).toContain("推荐模板");
     expect(html).toContain("同步快捷操作");
     expect(html).toContain("新增快捷操作");
     expect(html).toContain("扩展贡献");
     expect(html).toContain("app-assistants-hub-body");
+    expect(html).toContain("一键导入常用套件");
+    expect(html).toContain("代码变更审查");
   });
 });

@@ -894,10 +894,8 @@
   border-bottom: 1px solid color-mix(in srgb, var(--sidebar-hairline) 85%, transparent);
 }
 
-/* ── Git 工作区干净时智能收紧高度，将富余空间自动让渡给工作区与会话列表 ── */
+/* ── Git 工作区干净时智能收紧高度，即使曾拖拽过高度也优先将空白让渡给工作区与会话列表 ── */
 .app-left-sidebar .app-left-sidebar-project-and-files:not([data-workspace-list-section-collapsed="true"]):has(
-    > .app-left-sidebar-section--workspace:not([data-custom-height="true"])
-  ):has(
     > .app-left-sidebar-section--repoPanel
       .app-left-sidebar-bottom-tab-content:not(.app-left-sidebar-bottom-tab-content--split)
       > .app-left-sidebar-bottom-tab-pane:not([hidden])
@@ -905,12 +903,11 @@
       :is(.git-diff-mode__clean-card, .git-diff-mode__empty)
   )
   > .app-left-sidebar-section--repoPanel {
-  flex: 0 0 auto;
+  flex: 0 0 auto !important;
+  height: auto !important;
 }
 
 .app-left-sidebar .app-left-sidebar-project-and-files:not([data-workspace-list-section-collapsed="true"]):has(
-    > .app-left-sidebar-section--workspace:not([data-custom-height="true"])
-  ):has(
     > .app-left-sidebar-section--repoPanel
       .app-left-sidebar-bottom-tab-content:not(.app-left-sidebar-bottom-tab-content--split)
       > .app-left-sidebar-bottom-tab-pane:not([hidden])
@@ -919,8 +916,22 @@
   )
   > .app-left-sidebar-section--repoPanel
   :is(.app-left-sidebar-bottom-tabs, .app-left-sidebar-bottom-tab-content, .app-left-sidebar-bottom-tab-pane:not([hidden]), .app-repo-panel-collapsible, .app-git-panel, .git-panel-body, .git-diff-mode, .git-diff-mode__empty) {
-  flex: 0 0 auto;
-  height: auto;
+  flex: 0 0 auto !important;
+  height: auto !important;
+}
+
+.app-left-sidebar .app-left-sidebar-project-and-files:not([data-workspace-list-section-collapsed="true"]):has(
+    > .app-left-sidebar-section--repoPanel
+      .app-left-sidebar-bottom-tab-content:not(.app-left-sidebar-bottom-tab-content--split)
+      > .app-left-sidebar-bottom-tab-pane:not([hidden])
+      .app-git-panel:not(.app-git-panel--multi)
+      .git-diff-mode__empty:not(.git-diff-mode__empty--publish)
+  )
+  > .app-left-sidebar-section--repoPanel
+  .git-diff-mode-head {
+  padding-top: 2px;
+  padding-bottom: 2px;
+  min-height: 24px;
 }
 
 .app-left-sidebar .app-left-sidebar-project-and-files:not([data-workspace-list-section-collapsed="true"]):has(
@@ -930,8 +941,9 @@
       .app-git-panel:not(.app-git-panel--multi)
       :is(.git-diff-mode__clean-card, .git-diff-mode__empty)
   )
-  > .app-left-sidebar-section--workspace:not([data-custom-height="true"]) {
-  flex: 1 1 0;
+  > .app-left-sidebar-section--workspace {
+  flex: 1 1 0 !important;
+  height: auto !important;
   min-height: 0;
 }
 
@@ -942,15 +954,15 @@
       .app-git-panel:not(.app-git-panel--multi)
       :is(.git-diff-mode__clean-card, .git-diff-mode__empty)
   )
-  > .app-left-sidebar-section--workspace:not([data-custom-height="true"])
+  > .app-left-sidebar-section--workspace
   > .app-repository-list {
-  flex: 1 1 0;
+  flex: 1 1 0 !important;
   min-height: 0;
-  max-height: none;
+  max-height: none !important;
 }
 
-/* ── 非激活仓库行按需展开工具图标，避免挤占仓库名称可读空间 ── */
-.app-left-sidebar .app-repository-item--repo:not(:hover):not(:focus-within):not(.app-repository-item--repo-active)
+/* ── 仓库行默认按需展开外部工具图标（悬停/聚焦显示），减少与主顶栏外部打开按钮的重复干扰 ── */
+.app-left-sidebar .app-repository-item--repo:not(:hover):not(:focus-within)
   .app-repository-row-actions
   :is(.app-repository-action--editor, .app-repository-action--terminal, .app-repository-action--more) {
   width: 0 !important;
@@ -963,7 +975,7 @@
   pointer-events: none;
 }
 
-.app-left-sidebar .app-repository-item--repo:not(:hover):not(:focus-within):not(.app-repository-item--repo-active)
+.app-left-sidebar .app-repository-item--repo:not(:hover):not(:focus-within)
   .app-repository-row-actions {
   gap: 0;
   padding-left: 0;

@@ -1,4 +1,5 @@
-import { Button, Dropdown } from "antd";
+import { CodeOutlined, FolderOpenOutlined } from "@ant-design/icons";
+import { Button, Dropdown, type MenuProps } from "antd";
 import { HoverHint } from "../shared/HoverHint";
 import { useRepositoryShortcutHints, withRepositoryShortcutHint } from "../../hooks/useRepositoryShortcutHints";
 import { useMemo, useState } from "react";
@@ -27,6 +28,8 @@ interface Props {
   openTargets?: OpenAppTarget[];
   selectedOpenAppId: string;
   onSelectOpenAppId: (id: string) => void;
+  onOpenInTerminal?: () => void;
+  onOpenDirectory?: () => void;
 }
 
 // ── Helpers ──
@@ -40,6 +43,8 @@ export function OpenAppMenu({
   openTargets,
   selectedOpenAppId,
   onSelectOpenAppId,
+  onOpenInTerminal,
+  onOpenDirectory,
 }: Props) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const shortcutHints = useRepositoryShortcutHints();
@@ -90,21 +95,53 @@ export function OpenAppMenu({
     await openWorkspaceWithOpenAppTarget(path, target.target);
   }
 
-  const menuItems = resolvedTargets.map((target) => ({
-    key: target.id,
-    label: (
-      <div className="app-open-app-option">
-        <img
-          className="app-open-app-option-icon"
-          src={target.icon}
-          alt=""
-          aria-hidden
-        />
-        <span>{target.label}</span>
-      </div>
-    ),
-    disabled: !canOpenTarget(target),
-  }));
+  const hasExtraActions = Boolean(onOpenInTerminal || onOpenDirectory);
+  const menuItems: NonNullable<MenuProps["items"]> = [
+    ...resolvedTargets.map((target) => ({
+      key: target.id,
+      label: (
+        <div className="app-open-app-option">
+          <img
+            className="app-open-app-option-icon"
+            src={target.icon}
+            alt=""
+            aria-hidden
+          />
+          <span>{target.label}</span>
+        </div>
+      ),
+      disabled: !canOpenTarget(target),
+    })),
+    ...(hasExtraActions ? [{ type: "divider" as const }] : []),
+    ...(onOpenInTerminal
+      ? [
+          {
+            key: "__open-in-terminal__",
+            label: (
+              <div className="app-open-app-option">
+                <CodeOutlined className="app-open-app-option-icon" aria-hidden />
+                <span>在外部终端打开</span>
+              </div>
+            ),
+            disabled: !path,
+          },
+        ]
+      : []),
+    ...(onOpenDirectory
+      ? [
+          {
+            key: "__open-directory__",
+            label: (
+              <div className="app-open-app-option">
+                <FolderOpenOutlined className="app-open-app-option-icon" aria-hidden />
+                <span>在访达中打开目录</span>
+              </div>
+            ),
+            disabled: !path,
+          },
+        ]
+      : []),
+  ];
 
   return (
     <div className="app-open-app-menu">
@@ -127,10 +164,23 @@ export function OpenAppMenu({
         </Button>
       </HoverHint>
       <Dropdown
-        menu={{ items: menuItems, onClick: ({ key }) => {
-          const target = resolvedTargets.find((t) => t.id === key);
-          if (target) handleSelect(target);
-        } }}
+        menu={{
+          items: menuItems,
+          onClick: ({ key }) => {
+            if (key === "__open-in-terminal__") {
+              setDropdownOpen(false);
+              onOpenInTerminal?.();
+              return;
+            }
+            if (key === "__open-directory__") {
+              setDropdownOpen(false);
+              onOpenDirectory?.();
+              return;
+            }
+            const target = resolvedTargets.find((t) => t.id === key);
+            if (target) void handleSelect(target);
+          },
+        }}
         placement="bottomLeft"
         trigger={["click"]}
         open={dropdownOpen}
@@ -138,11 +188,11 @@ export function OpenAppMenu({
         rootClassName="app-open-app-dropdown"
       >
         <Button
-          title="选择编辑器"
+          title="更多打开方式（编辑器 / 终端 / 目录）"
           type="text"
           size="small"
           className="app-open-app-chevron"
-          aria-label="选择编辑器"
+          aria-label="更多打开方式"
         >
           <svg viewBox="0 0 16 16" fill="none" width="12" height="12">
             <path d="M4 6L8 10L12 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />

@@ -119,6 +119,7 @@ const SessionLiveRateLabel = memo(function SessionLiveRateLabel({ sessionId }: {
     sessionId ? getSnapshot : getUndefinedRate,
     getUndefinedRate,
   );
+  if (!rate) return null;
   return <LiveRateLabel rate={rate} />;
 });
 
@@ -199,7 +200,7 @@ const codexQuotaStore = createSharedSixtySecondStore<EngineQuota>(EMPTY_ENGINE_Q
 
 const getEmptyEngineQuota = (): EngineQuota => EMPTY_ENGINE_QUOTA;
 
-export function ExecutionEngineStatusBar({ engine, turnTiming, session, showUnavailableContext = false, hideQuotaWindows = false, onScrollToSessionMessageId, onReplayUserMessage, onOpenSession }: { engine: SessionExecutionEngine; turnTiming?: ClaudeSession["turnTiming"]; session?: ClaudeSession; showUnavailableContext?: boolean; hideQuotaWindows?: boolean; onScrollToSessionMessageId?: (messageId: number) => void; onReplayUserMessage?: (prompt: string) => void; onOpenSession?: (sessionId: string) => void }) {
+export function ExecutionEngineStatusBar({ engine, turnTiming, session, showUnavailableContext = false, hideQuotaWindows = false, quotaOverride, onScrollToSessionMessageId, onReplayUserMessage, onOpenSession }: { engine: SessionExecutionEngine; turnTiming?: ClaudeSession["turnTiming"]; session?: ClaudeSession; showUnavailableContext?: boolean; hideQuotaWindows?: boolean; quotaOverride?: EngineQuota; onScrollToSessionMessageId?: (messageId: number) => void; onReplayUserMessage?: (prompt: string) => void; onOpenSession?: (sessionId: string) => void }) {
   const selected = engine;
   const isCodex = selected === "codex-rpc" || selected === "codex";
   const todayTokens = useSyncExternalStore(
@@ -212,7 +213,8 @@ export function ExecutionEngineStatusBar({ engine, turnTiming, session, showUnav
     isCodex ? codexQuotaStore.getSnapshot : getEmptyEngineQuota,
     getEmptyEngineQuota,
   );
-  const selectedQuota = isCodex ? quota : EMPTY_ENGINE_QUOTA;
+  const selectedQuota = quotaOverride ?? (isCodex ? quota : EMPTY_ENGINE_QUOTA);
+  const hasVisibleQuota = !hideQuotaWindows && Boolean(selectedQuota.fiveHour || selectedQuota.weekly);
   return (
     <div className="app-engine-status" role="region" aria-label="执行环境速率与额度">
       {session && onScrollToSessionMessageId ? (
@@ -227,13 +229,19 @@ export function ExecutionEngineStatusBar({ engine, turnTiming, session, showUnav
       {session ? <SessionContext session={session} /> : showUnavailableContext ? <UnavailableSessionContext /> : null}
       <span className="app-engine-status__daily" title={`本机各支持的 AI 工具当日落盘用量，包含输入、输出及缓存 token${todayTokens === null ? "" : `：${todayTokens.toLocaleString("zh-CN")}`}`}>今日 token <b>{todayTokens === null ? "—" : formatContextTokenCount(todayTokens)}</b></span>
       <SessionLiveRateLabel sessionId={session?.id} />
-      {hideQuotaWindows ? null : (
+      {hasVisibleQuota ? (
         <>
-          <span className={!selectedQuota.fiveHour ? (!isCodex ? "app-engine-status__quota--unsupported" : "app-engine-status__item--empty") : undefined} title={resetHint(selectedQuota.fiveHour)}>5小时可用 <b>{percent(selectedQuota.fiveHour)}</b></span>
-          <span className={!selectedQuota.weekly ? (!isCodex ? "app-engine-status__quota--unsupported" : "app-engine-status__item--empty") : undefined} title={resetHint(selectedQuota.weekly)}>周可用 <b>{percent(selectedQuota.weekly)}</b></span>
-          <span title={`${resetHint(selectedQuota.fiveHour)}${selectedQuota.unavailable && selectedQuota.updatedAt ? "（暂未刷新，显示上次获取的数据）" : ""}`} className={`app-engine-status__updated${!selectedQuota.fiveHour?.resetsAt ? (!isCodex ? " app-engine-status__quota--unsupported" : " app-engine-status__item--empty") : ""}`}>5小时重置 {time(selectedQuota.fiveHour?.resetsAt ?? null)}{selectedQuota.unavailable && selectedQuota.updatedAt ? "（旧）" : ""}</span>
+          {selectedQuota.fiveHour ? (
+            <span title={resetHint(selectedQuota.fiveHour)}>5小时可用 <b>{percent(selectedQuota.fiveHour)}</b></span>
+          ) : null}
+          {selectedQuota.weekly ? (
+            <span title={resetHint(selectedQuota.weekly)}>周可用 <b>{percent(selectedQuota.weekly)}</b></span>
+          ) : null}
+          {selectedQuota.fiveHour?.resetsAt ? (
+            <span title={`${resetHint(selectedQuota.fiveHour)}${selectedQuota.unavailable && selectedQuota.updatedAt ? "（暂未刷新，显示上次获取的数据）" : ""}`} className="app-engine-status__updated">5小时重置 {time(selectedQuota.fiveHour.resetsAt)}{selectedQuota.unavailable && selectedQuota.updatedAt ? "（旧）" : ""}</span>
+          ) : null}
         </>
-      )}
+      ) : null}
     </div>
   );
 }

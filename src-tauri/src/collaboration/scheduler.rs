@@ -435,7 +435,18 @@ pub fn claim_next(
                 continue;
             }
             let read_only = task.kind == "plan" || task.spec["groupMode"] == "discuss" || manifest.access_scope.as_deref() == Some("read");
-            let ws_key = if read_only { None } else { workspace_key(&task).or_else(|| Some(format!("path:{cwd}"))) };
+            let is_global_bg = task.spec["globalAgent"] == true
+                && task.repository_id.is_none()
+                && super::bot_workbench::is_background_task_requirement(conn, &req.id);
+            let ws_key = if read_only {
+                None
+            } else if is_global_bg {
+                // Background tasks delegated on a global Bot run asynchronously in parallel
+                // with foreground conversation and sibling background tasks.
+                Some(format!("bgt:{}", req.id))
+            } else {
+                workspace_key(&task).or_else(|| Some(format!("path:{cwd}")))
+            };
             if let Some(key) = ws_key.as_deref() {
                 if let Some(holder) = workspace_busy(conn, key)? {
                     skip(

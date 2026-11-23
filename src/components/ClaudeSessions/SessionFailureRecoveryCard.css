@@ -1,0 +1,167 @@
+.app-session-failure-card {
+  margin: 10px 16px 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-error, #ff4d4f) 28%, var(--ant-color-border-secondary));
+  background: color-mix(in srgb, var(--ant-color-error-bg, #fff2f0) 62%, var(--ant-color-bg-container));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.app-session-failure-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.app-session-failure-card__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ant-color-error, #cf1322);
+}
+
+.app-session-failure-card__icon {
+  font-size: 14px;
+}
+
+.app-session-failure-card__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-session-failure-card__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.app-session-failure-card__elapsed {
+  font-variant-numeric: tabular-nums;
+}
+
+.app-session-failure-card__summary {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ant-color-text-secondary);
+  word-break: break-word;
+}
+
+.app-session-failure-card__detail {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: 6px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ant-color-text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.app-session-failure-card__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.app-session-failure-card__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--ant-color-border);
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.app-session-failure-card__btn:hover,
+.app-session-failure-card__btn:focus-visible {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 55%, var(--ant-color-border));
+  color: var(--ant-color-primary);
+  outline: none;
+}
+
+.app-session-failure-card__btn--primary {
+  border-color: var(--ant-color-primary);
+  background: var(--ant-color-primary);
+  color: #fff;
+}
+
+.app-session-failure-card__btn--primary:hover,
+.app-session-failure-card__btn--primary:focus-visible {
+  border-color: var(--ant-color-primary-hover, var(--ant-color-primary));
+  background: var(--ant-color-primary-hover, var(--ant-color-primary));
+  color: #fff;
+}
+
+.app-session-failure-card__btn--subtle {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ant-color-text-secondary);
+}
+
+.app-session-failure-card__btn--subtle:hover,
+.app-session-failure-card__btn--subtle:focus-visible {
+  border-color: var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text);
+}
+
+.app-session-failure-card__trailing {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.app-session-failure-card__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border: none;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: color 0.14s ease;
+}
+
+.app-session-failure-card__link:hover,
+.app-session-failure-card__link:focus-visible {
+  color: var(--ant-color-text);
+  outline: none;
+}

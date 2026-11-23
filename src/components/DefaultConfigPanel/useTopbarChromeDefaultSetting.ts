@@ -14,8 +14,8 @@ export function useTopbarChromeDefaultSetting() {
   const [showSessionFeedbackLoopTopbar, setShowSessionFeedbackLoopTopbar] = useState(true);
   const [showRemoteEntryTopbar, setShowRemoteEntryTopbar] = useState(false);
   const [showTopbarRepositoryName, setShowTopbarRepositoryName] = useState(false);
-  const [showTopbarOpenInTerminal, setShowTopbarOpenInTerminal] = useState(true);
-  const [showTopbarOpenDirectory, setShowTopbarOpenDirectory] = useState(true);
+  const [showTopbarOpenInTerminal, setShowTopbarOpenInTerminal] = useState(false);
+  const [showTopbarOpenDirectory, setShowTopbarOpenDirectory] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 

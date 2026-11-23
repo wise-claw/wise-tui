@@ -521,7 +521,7 @@ pub fn sanitize_skill_slug(raw: &str) -> String {
     }
 }
 
-fn parse_skill_frontmatter(content: &str, fallback_slug: &str) -> (String, String) {
+pub(crate) fn parse_skill_frontmatter(content: &str, fallback_slug: &str) -> (String, String) {
     let mut name = fallback_slug.to_string();
     let mut desc = String::new();
     let trimmed = content.trim_start();
@@ -544,6 +544,17 @@ fn parse_skill_frontmatter(content: &str, fallback_slug: &str) -> (String, Strin
         }
     }
     (name, desc)
+}
+
+pub(crate) fn read_skill_frontmatter_summary(path: &Path, fallback_slug: &str) -> (String, String) {
+    let Ok(bytes) = fs::read(path) else {
+        return (fallback_slug.to_string(), String::new());
+    };
+    let slice = if bytes.len() > 8192 { &bytes[..8192] } else { &bytes[..] };
+    let Ok(text) = std::str::from_utf8(slice) else {
+        return (fallback_slug.to_string(), String::new());
+    };
+    parse_skill_frontmatter(text, fallback_slug)
 }
 
 pub fn list_bot_local_skills(agent_id: &str) -> CResult<Vec<BotLocalSkill>> {
@@ -2035,4 +2046,122 @@ pub fn thread_background_tasks_for_context(
             })
         })
         .collect())
+}
+
+pub(crate) fn is_background_task_requirement(conn: &Connection, requirement_id: &str) -> bool {
+    conn.query_row(
+        "SELECT 1 FROM bot_background_tasks WHERE child_requirement_id = ?1 LIMIT 1",
+        params![requirement_id],
+        |_| Ok(true),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .unwrap_or(false)
+}
+
+/// Compact, bounded inventory of recent files inside a global Bot's persistent workspace.
+/// Excludes internal config (`agent.json`, `SOUL.md`, `AGENTS.md`, hidden files) and `skills/`
+/// (which are already surfaced with descriptions in the system prompt).
+pub(crate) fn workspace_inventory_for_context(agent_id: &str, max_items: usize) -> Vec<Value> {
+    let Ok(root) = workspace_root_path(agent_id) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(i64, String, u64)> = Vec::new();
+    for entry in walkdir::WalkDir::new(&root)
+        .max_depth(3)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            if e.depth() == 0 {
+                return true;
+            }
+            let name = e.file_name().to_string_lossy();
+            if name.starts_with('.') {
+                return false;
+            }
+            if e.depth() == 1 && matches!(name.as_ref(), "skills" | "node_modules" | "target") {
+                return false;
+            }
+            true
+        })
+        .flatten()
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Ok(rel_path) = entry.path().strip_prefix(&root) else {
+            continue;
+        };
+        let rel = rel_path.to_string_lossy().replace('\\', "/");
+        if matches!(rel.as_str(), "agent.json" | "SOUL.md" | "AGENTS.md") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        files.push((modified_ms(&meta), rel, meta.len()));
+        if files.len() >= 200 {
+            break;
+        }
+    }
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    files
+        .into_iter()
+        .take(max_items)
+        .map(|(modified_at, relative_path, size_bytes)| {
+            serde_json::json!({
+                "relativePath": relative_path,
+                "sizeBytes": size_bytes,
+                "modifiedAt": modified_at,
+            })
+        })
+        .collect()
+}
+
+/// Compact summary of the Bot's own configured Routines so it can answer questions or run check-ins accurately.
+pub(crate) fn agent_routines_for_context(conn: &Connection, agent_id: &str, max_items: usize) -> Vec<Value> {
+    let Ok(all) = automations::list(conn) else {
+        return Vec::new();
+    };
+    all.into_iter()
+        .filter(|r| r.agent_id == agent_id)
+        .take(max_items)
+        .map(|r| {
+            serde_json::json!({
+                "id": r.id,
+                "name": r.name,
+                "triggerKind": r.trigger_kind,
+                "scheduleExpr": r.schedule_expr,
+                "intervalMinutes": r.interval_minutes,
+                "eventName": r.event_name,
+                "enabled": r.enabled,
+                "lastRun": r.last_run,
+            })
+        })
+        .collect()
+}
+
+/// Compact summary of pending approvals in the current Bot thread (or agent-wide if no thread).
+pub(crate) fn pending_approvals_for_context(
+    conn: &Connection,
+    agent_id: &str,
+    thread_id: Option<&str>,
+) -> Vec<Value> {
+    let Ok(items) = list_approvals(conn, Some(agent_id), Some("pending"), thread_id) else {
+        return Vec::new();
+    };
+    items
+        .into_iter()
+        .take(8)
+        .map(|a| {
+            serde_json::json!({
+                "id": a.id,
+                "title": a.title,
+                "riskLevel": a.risk_level,
+                "category": a.category,
+                "actionSummary": truncate_chars(&a.action_summary, 300),
+            })
+        })
+        .collect()
 }

@@ -1,5 +1,6 @@
 import type { ClaudeMessage, ClaudeSession } from "../../../types";
 import type { CollabAgentProfile, CollabAttempt, CollabRequirementSnapshot } from "../../../types/collaboration";
+import { findGlobalBotTemplate } from "../../../services/collaboration/botTemplates";
 
 export interface GlobalAgentConversationState {
   hiddenRunIds: string[];
@@ -255,36 +256,88 @@ export function buildGlobalAgentTimeline(
   return { messages, isActive, activeRun, activeAttempt, latestFailedRun };
 }
 
-export function buildGlobalAgentStarterPrompts(agent: CollabAgentProfile | null): string[] {
+export interface GlobalAgentStarterContext {
+  localSkills?: { slug: string; name: string; description?: string }[];
+  routines?: { id: string; name: string; prompt?: string; enabled?: boolean }[];
+  boundRepositoryName?: string | null;
+  memoryCount?: number;
+  recentFiles?: { relativePath: string; name: string }[];
+}
+
+export function buildGlobalAgentStarterPrompts(
+  agent: CollabAgentProfile | null,
+  ctx?: GlobalAgentStarterContext,
+): string[] {
   if (!agent) {
     return ["介绍一下你能做什么", "帮我整理今天的工作重点"];
   }
   const prompts: string[] = [];
+  const pushUnique = (text: string) => {
+    const clean = text.trim();
+    if (clean && !prompts.includes(clean)) {
+      prompts.push(clean);
+    }
+  };
+
   const name = agent.name.trim();
   const desc = agent.description.trim();
   const skills = agent.draft.skillBindings ?? [];
+  const localSkills = ctx?.localSkills ?? [];
+  const boundRepo = ctx?.boundRepositoryName?.trim() || "";
+  const memoryCount = ctx?.memoryCount ?? 0;
+  const recentFiles = (ctx?.recentFiles ?? []).filter(
+    (f) => !["agent.json", "SOUL.md", "AGENTS.md"].includes(f.relativePath),
+  );
+  const template = findGlobalBotTemplate(agent.draft.templateId);
 
-  if (desc) {
-    prompts.push(`介绍一下你擅长处理的任务和当前配置`);
+  // 1. Primary contextual opener: bound repo, recent file, template, or intro
+  if (boundRepo) {
+    if (name.includes("日报") || desc.includes("日报")) {
+      pushUnique(`结合「${boundRepo}」近期提交与变更，生成今天的中文工作日报`);
+    } else if (name.includes("周报") || desc.includes("周报")) {
+      pushUnique(`结合「${boundRepo}」本周提交进展，梳理本周工作周报与下周计划`);
+    } else {
+      pushUnique(`梳理「${boundRepo}」当前重点变更、风险与下一步建议`);
+    }
+  } else if (recentFiles.length > 0) {
+    const latest = recentFiles[0]!;
+    pushUnique(`基于工作区文件 \`${latest.relativePath}\` 继续整理或更新`);
+  } else if (template?.starterPrompts?.length) {
+    pushUnique(template.starterPrompts[0]!);
+  } else if (desc) {
+    pushUnique("介绍一下你擅长处理的任务和当前配置");
   } else {
-    prompts.push(`介绍一下你能做什么`);
+    pushUnique("介绍一下你能做什么");
   }
 
-  if (skills.length > 0) {
+  // 2. Skill-driven or role-driven action
+  if (localSkills.length > 0) {
+    const topSkill = localSkills[0]!;
+    pushUnique(`用「${topSkill.name || topSkill.slug}」技能帮我完成一次任务`);
+  } else if (skills.length > 0) {
     const firstSkill = skills[0].label || skills[0].id;
-    prompts.push(`用「${firstSkill}」技能帮我完成一次示例任务`);
+    pushUnique(`用「${firstSkill}」技能帮我完成一次示例任务`);
+  } else if (template?.starterPrompts && template.starterPrompts.length > 1) {
+    pushUnique(template.starterPrompts[1]!);
   } else if (name.includes("日报") || desc.includes("日报")) {
-    prompts.push("帮我生成今天的中文工作日报模板");
+    pushUnique("帮我生成今天的中文工作日报模板");
   } else if (name.includes("周报") || desc.includes("周报")) {
-    prompts.push("帮我梳理本周工作进展与下周计划");
+    pushUnique("帮我梳理本周工作进展与下周计划");
   } else {
-    prompts.push("帮我整理今天的工作重点");
+    pushUnique("帮我整理今天的工作重点");
   }
 
-  if (agent.draft.memoryPolicy?.enabled) {
-    prompts.push("记住我的输出偏好：结论先行、条理清晰、用中文回复");
-  } else {
-    prompts.push("在你的工作目录中帮我创建一个常用技能");
+  // 3. Memory onboarding only when the Bot has no saved memories yet
+  if (prompts.length < 3) {
+    if (agent.draft.memoryPolicy?.enabled && memoryCount === 0) {
+      pushUnique("记住我的输出偏好：结论先行、条理清晰、用中文回复");
+    } else if (template?.starterPrompts && template.starterPrompts.length > 2) {
+      pushUnique(template.starterPrompts[2]!);
+    } else if (localSkills.length === 0 && skills.length === 0) {
+      pushUnique("在你的工作目录中帮我创建一个常用技能");
+    } else {
+      pushUnique("盘点当前工作区已有资料并给出下一步建议");
+    }
   }
 
   return prompts.slice(0, 3);

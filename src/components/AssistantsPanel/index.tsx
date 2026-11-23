@@ -1,11 +1,15 @@
 import {
+  AppstoreAddOutlined,
   BranchesOutlined,
   CodeOutlined,
   CopyOutlined,
+  FolderOutlined,
   LinkOutlined,
   PlayCircleOutlined,
   PlusOutlined,
+  PushpinOutlined,
   ReloadOutlined,
+  SearchOutlined,
   ThunderboltOutlined,
   UserOutlined,
 } from "@ant-design/icons";
@@ -14,12 +18,14 @@ import {
   AutoComplete,
   Button,
   Drawer,
+  Empty,
   Form,
   Input,
   Modal,
   Segmented,
   Select,
   Space,
+  Switch,
   Tooltip,
   Typography,
 } from "antd";
@@ -28,6 +34,8 @@ import { AssistantHubBody } from "../AssistantHubShared/AssistantHubBody";
 import type { AssistantHubFilter } from "../AssistantHubShared/groupAssistants";
 import { AssistantSettingsDrawer } from "../CockpitSurface/AssistantSettingsDrawer";
 import { resolveAssistantKind } from "../CockpitSurface/assistantKind";
+import { updateLayoutItem } from "../../constants/sessionQuickActionsLayout";
+import { useSessionQuickActionsLayout } from "../../hooks/useSessionQuickActionsLayout";
 import { listAgents } from "../../services/agentRegistry";
 import {
   deleteAssistant,
@@ -44,6 +52,7 @@ import {
   resolveAssistantRunScriptSource,
   type AssistantRunScriptSource,
 } from "../../utils/assistantTemplateEntry";
+import { repositoryFolderBasename } from "../../utils/repositoryType";
 import { normalizeScheduledTaskScriptFilePath } from "../../utils/scheduledTaskScript";
 import { ScheduledTaskScriptFileSelect } from "../RepositoryScheduledTasksModal/ScheduledTaskScriptFileSelect";
 import {
@@ -64,19 +73,34 @@ import {
   resolveAssistantEngineBinding,
 } from "./engineBinding";
 import { AssistantTemplateBundleFields } from "./AssistantTemplateBundleFields";
+import { QuickActionTemplateGallery } from "./QuickActionTemplateGallery";
 import {
   AVATAR_COLOR_PRESETS,
+  buildQuickActionTargetSummary,
+  buildUniqueQuickActionName,
   ENTRY_KIND_CARD_META,
+  filterQuickActions,
   MODEL_CANDIDATES,
+  normalizeExternalUrlInput,
+  pickPreferredDefaultEngineId,
   PROMPT_SNIPPETS,
   QUICK_ACTION_PRESETS,
   SCRIPT_SNIPPETS,
+  type QuickActionEntryKindFilter,
   type QuickActionPreset,
 } from "./quickActionPresets";
 import "../CockpitSurface/index.css";
 import "./AssistantsPanel.css";
 
 const EMPTY_RUNTIME_BUNDLE: AssistantRuntimeBundle = { disabled: [], custom: [] };
+
+const ENTRY_KIND_FILTER_OPTIONS: { value: QuickActionEntryKindFilter; label: string }[] = [
+  { value: "all", label: "全部类型" },
+  { value: "dispatch_direct", label: "立即执行" },
+  { value: "run_workflow", label: "后台派发" },
+  { value: "run_script", label: "执行脚本" },
+  { value: "open_link", label: "打开链接" },
+];
 
 interface FormValues {
   id?: string;
@@ -92,6 +116,7 @@ interface FormValues {
   entryScript?: string;
   scriptSource: AssistantRunScriptSource;
   entryScriptFilePath?: string;
+  pinToSessionBar?: boolean;
 }
 
 export interface AssistantsPanelProps {
@@ -131,6 +156,11 @@ export function AssistantsPanel({
   const [loading, setLoading] = useState(false);
   const [agents, setAgents] = useState<DetectedAgent[]>([]);
   const [filter, setFilter] = useState<AssistantHubFilter>("all");
+  const [searchKeyword, setSearchKeyword] = useState("");
+  const [entryKindFilter, setEntryKindFilter] = useState<QuickActionEntryKindFilter>("all");
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [installingPresetKey, setInstallingPresetKey] = useState<string | null>(null);
+  const [importingStarter, setImportingStarter] = useState(false);
   const [editor, setEditor] = useState<{ open: boolean; row?: AssistantEntry }>({ open: false });
   const [settingsAssistantId, setSettingsAssistantId] = useState<string | null>(null);
   const [form] = Form.useForm<FormValues>();
@@ -141,6 +171,9 @@ export function AssistantsPanel({
   const [bundleLoading, setBundleLoading] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const dirtyRef = useRef(false);
+
+  const { layout: quickBarLayout, setLayout: setQuickBarLayout, catalog: quickBarCatalog } =
+    useSessionQuickActionsLayout();
 
   const watchedEntryKind = Form.useWatch("entryKind", form) ?? "dispatch_direct";
   const watchedScriptSource = Form.useWatch("scriptSource", form) ?? "inline";
@@ -163,6 +196,39 @@ export function AssistantsPanel({
       })),
     [workflowTemplates],
   );
+
+  const workflowNameMap = useMemo(
+    () =>
+      new Map(
+        workflowTemplates.map((workflow) => [
+          workflow.id,
+          workflow.name.trim() || workflow.id,
+        ]),
+      ),
+    [workflowTemplates],
+  );
+
+  const existingNames = useMemo(
+    () => new Set(list.map((item) => item.name.trim()).filter(Boolean)),
+    [list],
+  );
+
+  const pinnedIds = useMemo(() => {
+    const pinned = new Set<string>();
+    for (const item of quickBarLayout.items) {
+      if (item.visible && item.zone === "primary") {
+        pinned.add(item.id);
+      }
+    }
+    return pinned;
+  }, [quickBarLayout]);
+
+  const pinnedAssistantCount = useMemo(
+    () => list.filter((item) => pinnedIds.has(item.id)).length,
+    [list, pinnedIds],
+  );
+
+  const preferredEngineId = useMemo(() => pickPreferredDefaultEngineId(agents), [agents]);
 
   const fetchAll = useCallback(async () => {
     setLoading(true);
@@ -193,6 +259,14 @@ export function AssistantsPanel({
     [list],
   );
 
+  const filteredList = useMemo(
+    () => filterQuickActions(list, { keyword: searchKeyword, entryKind: entryKindFilter }),
+    [list, searchKeyword, entryKindFilter],
+  );
+
+  const hasActiveSearchOrKindFilter =
+    searchKeyword.trim().length > 0 || entryKindFilter !== "all";
+
   const agentEngineIndex = useMemo(() => buildAgentEngineIndex(agents), [agents]);
 
   const loadTemplateBundles = useCallback(
@@ -218,6 +292,43 @@ export function AssistantsPanel({
     [message],
   );
 
+  const setAssistantPinned = useCallback(
+    (assistantId: string, pinned: boolean) => {
+      const next = updateLayoutItem(
+        quickBarLayout,
+        assistantId,
+        { visible: true, zone: pinned ? "primary" : "overflow" },
+        quickBarCatalog,
+      );
+      // 若新创建的条目尚未进入 quickBarCatalog，直接补入布局确保立刻生效。
+      const exists = next.items.some((item) => item.id === assistantId);
+      const finalLayout = exists
+        ? next
+        : {
+            ...next,
+            items: [
+              ...next.items,
+              { id: assistantId, visible: true, zone: pinned ? ("primary" as const) : ("overflow" as const) },
+            ],
+          };
+      setQuickBarLayout(finalLayout);
+    },
+    [quickBarLayout, quickBarCatalog, setQuickBarLayout],
+  );
+
+  const handleTogglePin = useCallback(
+    (assistant: AssistantEntry) => {
+      const nextPinned = !pinnedIds.has(assistant.id);
+      setAssistantPinned(assistant.id, nextPinned);
+      message.success(
+        nextPinned
+          ? `已固定「${assistant.name}」到会话快捷栏`
+          : `已取消固定「${assistant.name}」（仍可在会话「快捷」菜单中使用）`,
+      );
+    },
+    [pinnedIds, setAssistantPinned, message],
+  );
+
   const resetEmptyForm = useCallback(() => {
     setActivePresetKey(null);
     setSkillBundle(EMPTY_RUNTIME_BUNDLE);
@@ -230,7 +341,7 @@ export function AssistantsPanel({
       description: "",
       avatarColor: null,
       entryKind: "dispatch_direct",
-      engineId: "claude",
+      engineId: preferredEngineId,
       systemPrompt: "",
       model: undefined,
       entryUrl: "",
@@ -238,13 +349,44 @@ export function AssistantsPanel({
       entryScript: "",
       scriptSource: "inline",
       entryScriptFilePath: "",
+      pinToSessionBar: false,
     });
-  }, [form]);
+  }, [form, preferredEngineId]);
 
   const openCreate = useCallback(() => {
     setEditor({ open: true });
     resetEmptyForm();
   }, [resetEmptyForm]);
+
+  const openCreateWithPreset = useCallback(
+    (preset: QuickActionPreset) => {
+      setGalleryOpen(false);
+      setEditor({ open: true });
+      setActivePresetKey(preset.key);
+      setSkillBundle(EMPTY_RUNTIME_BUNDLE);
+      setMcpBundle(EMPTY_RUNTIME_BUNDLE);
+      setAdvancedOpen(false);
+      dirtyRef.current = true;
+      const uniqueName = buildUniqueQuickActionName(preset.name, existingNames);
+      form.setFieldsValue({
+        id: undefined,
+        name: uniqueName,
+        description: preset.description,
+        avatarColor: preset.avatarColor,
+        entryKind: preset.entryKind,
+        engineId: preferredEngineId,
+        systemPrompt: preset.systemPrompt ?? "",
+        model: undefined,
+        entryUrl: preset.entryUrl ?? "",
+        entryWorkflowId: undefined,
+        entryScript: preset.entryScript ?? "",
+        scriptSource: "inline",
+        entryScriptFilePath: "",
+        pinToSessionBar: false,
+      });
+    },
+    [existingNames, form, preferredEngineId],
+  );
 
   const openEdit = useCallback(
     (row: AssistantEntry) => {
@@ -267,9 +409,10 @@ export function AssistantsPanel({
         entryScript: row.entryScript ?? "",
         scriptSource: resolveAssistantRunScriptSource(row),
         entryScriptFilePath: normalizeScheduledTaskScriptFilePath(row.entryScriptFilePath) ?? "",
+        pinToSessionBar: pinnedIds.has(row.id),
       });
     },
-    [form, loadTemplateBundles],
+    [form, loadTemplateBundles, pinnedIds],
   );
 
   const forceCloseDrawer = useCallback(() => {
@@ -296,8 +439,9 @@ export function AssistantsPanel({
     (preset: QuickActionPreset) => {
       setActivePresetKey(preset.key);
       dirtyRef.current = true;
+      const uniqueName = buildUniqueQuickActionName(preset.name, existingNames);
       form.setFieldsValue({
-        name: preset.name,
+        name: uniqueName,
         description: preset.description,
         avatarColor: preset.avatarColor,
         entryKind: preset.entryKind,
@@ -307,7 +451,108 @@ export function AssistantsPanel({
         entryUrl: preset.entryUrl ?? "",
       });
     },
-    [form],
+    [existingNames, form],
+  );
+
+  const handleQuickInstallPreset = useCallback(
+    async (preset: QuickActionPreset) => {
+      if (preset.needsCustomization) {
+        openCreateWithPreset(preset);
+        return;
+      }
+      setInstallingPresetKey(preset.key);
+      try {
+        const name = buildUniqueQuickActionName(preset.name, existingNames);
+        const input: CustomAssistantInput = {
+          name,
+          description: preset.description,
+          avatarColor: preset.avatarColor,
+          engineId: preset.entryKind === "dispatch_direct" ? preferredEngineId : "claude",
+          systemPrompt: preset.systemPrompt ?? "",
+          model: null,
+          entryKind: preset.entryKind,
+          entryUrl: preset.entryUrl ?? "",
+          entryWorkflowId: null,
+          entryScript: preset.entryScript ?? "",
+          entryScriptFilePath: "",
+        };
+        const saved = await saveCustomAssistant(input);
+        await fetchAll();
+        message.success(`已添加快捷操作「${saved.name}」`);
+      } catch (e) {
+        message.error(e instanceof Error ? e.message : String(e));
+      } finally {
+        setInstallingPresetKey(null);
+      }
+    },
+    [existingNames, fetchAll, message, openCreateWithPreset, preferredEngineId],
+  );
+
+  const handleImportStarterPack = useCallback(async () => {
+    const candidates = QUICK_ACTION_PRESETS.filter(
+      (preset) => preset.starter && !preset.needsCustomization && !existingNames.has(preset.name),
+    );
+    if (candidates.length === 0) {
+      message.info("常用套件中的快捷操作已全部存在");
+      return;
+    }
+    setImportingStarter(true);
+    try {
+      const takenNames = new Set(existingNames);
+      let imported = 0;
+      for (const preset of candidates) {
+        const name = buildUniqueQuickActionName(preset.name, takenNames);
+        takenNames.add(name);
+        await saveCustomAssistant({
+          name,
+          description: preset.description,
+          avatarColor: preset.avatarColor,
+          engineId: preset.entryKind === "dispatch_direct" ? preferredEngineId : "claude",
+          systemPrompt: preset.systemPrompt ?? "",
+          model: null,
+          entryKind: preset.entryKind,
+          entryUrl: preset.entryUrl ?? "",
+          entryWorkflowId: null,
+          entryScript: preset.entryScript ?? "",
+          entryScriptFilePath: "",
+        });
+        imported += 1;
+      }
+      await fetchAll();
+      setGalleryOpen(false);
+      message.success(`已一键导入 ${imported} 个常用快捷操作`);
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setImportingStarter(false);
+    }
+  }, [existingNames, fetchAll, message, preferredEngineId]);
+
+  const handleDuplicate = useCallback(
+    async (row: AssistantEntry) => {
+      try {
+        const entryKind = resolveAssistantEntryKind(row);
+        const name = buildUniqueQuickActionName(row.name, existingNames, { suffix: "副本" });
+        const saved = await saveCustomAssistant({
+          name,
+          description: row.description,
+          avatarColor: row.avatarColor ?? null,
+          engineId: row.engineId || preferredEngineId,
+          systemPrompt: row.systemPrompt ?? "",
+          model: row.model ?? null,
+          entryKind,
+          entryUrl: row.entryUrl ?? "",
+          entryWorkflowId: row.entryWorkflowId ?? null,
+          entryScript: row.entryScript ?? "",
+          entryScriptFilePath: normalizeScheduledTaskScriptFilePath(row.entryScriptFilePath) ?? "",
+        });
+        await fetchAll();
+        message.success(`已复制快捷操作「${saved.name}」`);
+      } catch (e) {
+        message.error(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [existingNames, fetchAll, message, preferredEngineId],
   );
 
   const appendPromptSnippet = useCallback(
@@ -331,21 +576,31 @@ export function AssistantsPanel({
   );
 
   const handleTestOpenUrl = useCallback(async () => {
-    const trimmed = watchedEntryUrl.trim();
-    if (!trimmed || !isSafeExternalHref(trimmed)) {
+    const normalized = normalizeExternalUrlInput(watchedEntryUrl);
+    if (normalized !== watchedEntryUrl) {
+      form.setFieldValue("entryUrl", normalized);
+    }
+    if (!normalized || !isSafeExternalHref(normalized)) {
       message.warning("请先填写以 http:// 或 https:// 开头的有效链接");
       return;
     }
     try {
-      await openExternalUrl(trimmed);
+      await openExternalUrl(normalized);
     } catch (e) {
       message.error(e instanceof Error ? e.message : String(e));
     }
-  }, [watchedEntryUrl, message]);
+  }, [watchedEntryUrl, form, message]);
 
   const performSave = useCallback(
     async (opts?: { asCopy?: boolean; runAfterSave?: boolean }) => {
       try {
+        const currentUrl = form.getFieldValue("entryUrl") as string | undefined;
+        if (currentUrl) {
+          const normalizedUrl = normalizeExternalUrlInput(currentUrl);
+          if (normalizedUrl !== currentUrl) {
+            form.setFieldValue("entryUrl", normalizedUrl);
+          }
+        }
         const v = await form.validateFields();
         const entryKind = v.entryKind ?? "dispatch_direct";
         let entryScript = "";
@@ -367,7 +622,9 @@ export function AssistantsPanel({
           }
         }
         setSaving(true);
-        const targetName = opts?.asCopy ? `${v.name.trim()} (副本)` : v.name.trim();
+        const targetName = opts?.asCopy
+          ? buildUniqueQuickActionName(v.name.trim(), existingNames, { suffix: "副本" })
+          : v.name.trim();
         const input: CustomAssistantInput = {
           id: opts?.asCopy ? undefined : v.id,
           name: targetName,
@@ -377,7 +634,7 @@ export function AssistantsPanel({
           systemPrompt: (v.systemPrompt ?? "").trim(),
           model: v.model?.trim() ? v.model.trim() : null,
           entryKind,
-          entryUrl: (v.entryUrl ?? "").trim(),
+          entryUrl: normalizeExternalUrlInput(v.entryUrl ?? ""),
           entryWorkflowId: v.entryWorkflowId?.trim() ? v.entryWorkflowId.trim() : null,
           entryScript,
           entryScriptFilePath,
@@ -392,6 +649,12 @@ export function AssistantsPanel({
               mcpBundleJson: buildAssistantRuntimeBundleJson(mcpBundle),
             },
           });
+        }
+        if (typeof v.pinToSessionBar === "boolean") {
+          const wasPinned = pinnedIds.has(saved.id);
+          if (v.pinToSessionBar !== wasPinned) {
+            setAssistantPinned(saved.id, v.pinToSessionBar);
+          }
         }
         await fetchAll();
         message.success(
@@ -420,6 +683,9 @@ export function AssistantsPanel({
       mcpBundle,
       editor.row,
       onActivateAssistant,
+      existingNames,
+      pinnedIds,
+      setAssistantPinned,
     ],
   );
 
@@ -482,38 +748,156 @@ export function AssistantsPanel({
     return parts.length > 0 ? parts.join(" · ") : "模型、技能和 MCP（可选）";
   }, [watchedModel, skillBundle.custom.length, mcpBundle.custom.length]);
 
+  const activeRepoName = useMemo(
+    () => (activeRepositoryPath?.trim() ? repositoryFolderBasename(activeRepositoryPath.trim()) : null),
+    [activeRepositoryPath],
+  );
+
   const canRunAfterSave =
     Boolean(onActivateAssistant) &&
     (watchedEntryKind === "open_link" || Boolean(activeRepositoryPath?.trim()));
 
-  const filterTabs = (
-    <AuthorPanelHubTabs aria-label="快捷操作筛选">
-      <AuthorPanelHubTab
-        active={filter === "all"}
-        label="全部"
-        count={counts.total}
-        onClick={() => setFilter("all")}
-      />
-      <AuthorPanelHubTab
-        active={filter === "builtin"}
-        label="内置"
-        count={counts.builtin}
-        onClick={() => setFilter("builtin")}
-      />
-      <AuthorPanelHubTab
-        active={filter === "custom"}
-        label="自定义"
-        count={counts.custom}
-        onClick={() => setFilter("custom")}
-      />
-      <AuthorPanelHubTab
-        active={filter === "extension"}
-        label="扩展贡献"
-        count={counts.extension}
-        onClick={() => setFilter("extension")}
-      />
-    </AuthorPanelHubTabs>
+  const toolbarContent = (
+    <div className="app-assistants-panel__toolbar-row">
+      <AuthorPanelHubTabs aria-label="快捷操作筛选">
+        <AuthorPanelHubTab
+          active={filter === "all"}
+          label="全部"
+          count={counts.total}
+          onClick={() => setFilter("all")}
+        />
+        <AuthorPanelHubTab
+          active={filter === "builtin"}
+          label="内置"
+          count={counts.builtin}
+          onClick={() => setFilter("builtin")}
+        />
+        <AuthorPanelHubTab
+          active={filter === "custom"}
+          label="自定义"
+          count={counts.custom}
+          onClick={() => setFilter("custom")}
+        />
+        <AuthorPanelHubTab
+          active={filter === "extension"}
+          label="扩展贡献"
+          count={counts.extension}
+          onClick={() => setFilter("extension")}
+        />
+      </AuthorPanelHubTabs>
+
+      {list.length > 0 ? (
+        <div className="app-assistants-panel__filters">
+          <Input
+            size="small"
+            allowClear
+            prefix={<SearchOutlined />}
+            placeholder="搜索名称、指令或脚本…"
+            value={searchKeyword}
+            onChange={(e) => setSearchKeyword(e.target.value)}
+            className="app-assistants-panel__search"
+            aria-label="搜索快捷操作"
+          />
+          <Select<QuickActionEntryKindFilter>
+            size="small"
+            value={entryKindFilter}
+            onChange={setEntryKindFilter}
+            options={ENTRY_KIND_FILTER_OPTIONS}
+            className="app-assistants-panel__kind-select"
+            aria-label="按类型筛选快捷操作"
+          />
+        </div>
+      ) : null}
+    </div>
   );
+
+  const contextStrip =
+    list.length > 0 ? (
+      <div className="app-assistants-panel__context-bar">
+        <span className="app-assistants-panel__context-item">
+          <FolderOutlined />
+          {activeRepoName ? (
+            <>
+              当前执行仓库：<strong>{activeRepoName}</strong>
+            </>
+          ) : (
+            <span>未选择仓库（链接类可直接打开，指令/脚本需在左栏选择仓库）</span>
+          )}
+        </span>
+        <span className="app-assistants-panel__context-item">
+          <PushpinOutlined />
+          已固定 <strong>{pinnedAssistantCount}</strong> 个到会话快捷栏
+        </span>
+      </div>
+    ) : null;
+
+  const emptyContent = useMemo(() => {
+    if (list.length === 0 && (filter === "all" || filter === "custom")) {
+      return (
+        <QuickActionTemplateGallery
+          variant="empty"
+          existingNames={existingNames}
+          installingKey={installingPresetKey}
+          importingStarter={importingStarter}
+          onQuickInstall={(preset) => void handleQuickInstallPreset(preset)}
+          onCustomizePreset={openCreateWithPreset}
+          onImportStarterPack={() => void handleImportStarterPack()}
+          onCreateBlank={openCreate}
+        />
+      );
+    }
+    if (list.length > 0 && hasActiveSearchOrKindFilter) {
+      return (
+        <div className="app-assistants-panel__empty-card">
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="没有匹配当前筛选条件的快捷操作"
+          >
+            <Button
+              size="small"
+              onClick={() => {
+                setSearchKeyword("");
+                setEntryKindFilter("all");
+              }}
+            >
+              清空筛选条件
+            </Button>
+          </Empty>
+        </div>
+      );
+    }
+    if (filter === "builtin") {
+      return (
+        <div className="app-assistants-panel__empty-card">
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="暂无内置快捷操作，可从推荐模板一键导入常用研发场景"
+          >
+            <Space size={8}>
+              <Button size="small" type="primary" onClick={() => setGalleryOpen(true)}>
+                浏览推荐模板
+              </Button>
+              <Button size="small" onClick={openCreate}>
+                新增快捷操作
+              </Button>
+            </Space>
+          </Empty>
+        </div>
+      );
+    }
+    return undefined;
+  }, [
+    list.length,
+    filter,
+    existingNames,
+    installingPresetKey,
+    importingStarter,
+    handleQuickInstallPreset,
+    openCreateWithPreset,
+    handleImportStarterPack,
+    openCreate,
+    hasActiveSearchOrKindFilter,
+  ]);
 
   return (
     <>
@@ -522,9 +906,17 @@ export function AssistantsPanel({
         id="assistants"
         icon={<UserOutlined />}
         title="快捷操作"
-        subtitle="任务入口、系统提示词与 Claude Code 编排预设"
+        subtitle="将高频 Agent 指令、后台工作流、仓库脚本与常用网页沉淀为一键入口，在会话快捷栏与 HUD 随时触发"
         actions={
           <>
+            <Button
+              title="从推荐模板一键添加"
+              size="small"
+              icon={<AppstoreAddOutlined />}
+              onClick={() => setGalleryOpen(true)}
+            >
+              推荐模板
+            </Button>
             <Button
               title="同步快捷操作"
               size="small"
@@ -545,14 +937,16 @@ export function AssistantsPanel({
             </Button>
           </>
         }
-        toolbar={filterTabs}
+        toolbar={toolbarContent}
         toolbarLayout="stacked"
       >
         <AssistantHubBody
-          assistants={list}
+          assistants={filteredList}
           filter={filter}
           loading={loading}
           mode="manage"
+          header={contextStrip}
+          emptyContent={emptyContent}
           emptyDescription={
             filter === "custom"
               ? "暂无自定义快捷操作，可点击「新增快捷操作」创建"
@@ -582,18 +976,46 @@ export function AssistantsPanel({
               : needsRepository
                 ? "请先在左栏选择仓库后再执行"
                 : undefined;
+            const supportsRuntimeSettings =
+              entryKind === "dispatch_direct" || entryKind === "run_workflow";
             return {
               disabled,
               disabledHint,
+              targetSummary: buildQuickActionTargetSummary(assistant, workflowNameMap),
+              pinned: pinnedIds.has(assistant.id),
+              onTogglePin: () => handleTogglePin(assistant),
+              onDuplicate: () => void handleDuplicate(assistant),
               onSelect:
                 onActivateAssistant || onOpenAssistant ? () => handleActivate(assistant) : undefined,
-              onOpenSettings: () => setSettingsAssistantId(assistant.id),
+              onOpenSettings: supportsRuntimeSettings
+                ? () => setSettingsAssistantId(assistant.id)
+                : undefined,
               onEdit: assistant.source === "custom" ? () => openEdit(assistant) : undefined,
               onDelete: () => handleDelete(assistant),
             };
           }}
         />
       </AuthorPanelPageShell>
+
+      <Drawer
+        title="推荐快捷操作模板库"
+        className="assistant-template-gallery-drawer"
+        open={galleryOpen}
+        onClose={() => setGalleryOpen(false)}
+        size="large"
+        styles={{ wrapper: { width: "min(760px, 100vw)" } }}
+        destroyOnHidden
+      >
+        <QuickActionTemplateGallery
+          variant="drawer"
+          existingNames={existingNames}
+          installingKey={installingPresetKey}
+          importingStarter={importingStarter}
+          onQuickInstall={(preset) => void handleQuickInstallPreset(preset)}
+          onCustomizePreset={openCreateWithPreset}
+          onImportStarterPack={() => void handleImportStarterPack()}
+        />
+      </Drawer>
 
       <AssistantSettingsDrawer
         open={settingsAssistantId !== null}
@@ -634,7 +1056,9 @@ export function AssistantsPanel({
                 <Tooltip
                   title={
                     canRunAfterSave
-                      ? "保存后立即执行一次此快捷操作"
+                      ? activeRepoName && watchedEntryKind !== "open_link"
+                        ? `保存后立即在「${activeRepoName}」中试运行一次`
+                        : "保存后立即执行一次此快捷操作"
                       : "请先在左栏选择目标仓库后再试运行"
                   }
                 >
@@ -689,7 +1113,7 @@ export function AssistantsPanel({
               </span>
               <div>
                 <strong>{editor.row ? "完善快捷操作" : "创建你的快捷操作"}</strong>
-                <p>把高频任务、脚本或常用网页保存为一键入口，在任意会话中随时触发。</p>
+                <p>把高频任务、脚本或常用网页保存为一键入口，在任意会话与 HUD 浮窗中随时触发。</p>
               </div>
             </div>
 
@@ -791,6 +1215,20 @@ export function AssistantsPanel({
                   })}
                 </div>
               </Form.Item>
+
+              <div className="assistant-template-editor__pin-row">
+                <div className="assistant-template-editor__pin-toggle">
+                  <div>
+                    <div className="assistant-template-editor__pin-title">固定到会话快捷栏</div>
+                    <div className="assistant-template-editor__pin-desc">
+                      开启后直接展示在会话输入框上方的快捷主栏，无需点开「快捷」菜单即可一键触发
+                    </div>
+                  </div>
+                  <Form.Item name="pinToSessionBar" valuePropName="checked" noStyle>
+                    <Switch size="small" aria-label="固定到会话快捷栏" />
+                  </Form.Item>
+                </div>
+              </div>
             </section>
 
             <section className="assistant-template-editor__card" aria-label="执行方式">
@@ -843,9 +1281,9 @@ export function AssistantsPanel({
                     name="engineId"
                     label="运行环境"
                     rules={[{ required: true, message: "需要选择运行环境" }]}
-                    extra="选择用于执行此操作的 Agent，优先选择已探测就绪的环境。"
+                    extra="选择用于执行此操作的 Agent，已自动默认挑选本机就绪环境。"
                   >
-                    <Select options={engineOptions} placeholder="优先选择 Claude Code" />
+                    <Select options={engineOptions} placeholder="优先选择已探测就绪的运行环境" />
                   </Form.Item>
 
                   <Form.Item
@@ -936,14 +1374,14 @@ export function AssistantsPanel({
                 <Form.Item
                   name="entryUrl"
                   label="链接地址"
-                  extra="点击快捷操作时将在系统默认浏览器打开该地址。"
+                  extra="支持直接粘贴域名（失焦自动补齐 https://），点击快捷操作时将在系统默认浏览器打开。"
                   rules={[
                     { required: true, message: "需要填写链接地址" },
                     {
                       validator: async (_, value: string | undefined) => {
-                        const trimmed = (value ?? "").trim();
-                        if (!trimmed) return;
-                        if (!/^https?:\/\//i.test(trimmed)) {
+                        const normalized = normalizeExternalUrlInput(value ?? "");
+                        if (!normalized) return;
+                        if (!/^https?:\/\/.+/i.test(normalized)) {
                           throw new Error("链接需以 http:// 或 https:// 开头");
                         }
                       },
@@ -957,6 +1395,12 @@ export function AssistantsPanel({
                       onChange={(e) => {
                         form.setFieldValue("entryUrl", e.target.value);
                         dirtyRef.current = true;
+                      }}
+                      onBlur={() => {
+                        const normalized = normalizeExternalUrlInput(watchedEntryUrl);
+                        if (normalized && normalized !== watchedEntryUrl) {
+                          form.setFieldValue("entryUrl", normalized);
+                        }
                       }}
                     />
                     <Button

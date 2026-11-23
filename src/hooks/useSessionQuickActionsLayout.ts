@@ -11,6 +11,7 @@ import {
   invalidateSessionQuickActionsLayoutLoad,
   loadSessionQuickActionsLayout,
   scheduleSaveSessionQuickActionsLayout,
+  subscribeSessionQuickActionsLayout,
 } from "../services/sessionQuickActionsLayoutStore";
 import { setAssistantsCache, subscribeAssistants } from "../stores/assistantsStore";
 import type { AssistantEntry } from "../types/assistant";
@@ -29,16 +30,18 @@ export function useSessionQuickActionsLayout() {
     mergeSessionQuickActionsLayout(DEFAULT_SESSION_QUICK_ACTIONS_LAYOUT),
   );
   const [hydrated, setHydrated] = useState(false);
-  const layoutRef = useRef(layout);
-  const userEditedRef = useRef(false);
-  const mountedRef = useRef(true);
-
   const catalog = useMemo(
     () => buildSessionQuickActionCatalog(assistants),
     [assistants],
   );
+  const layoutRef = useRef(layout);
+  const catalogRef = useRef(catalog);
+  const userEditedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const selfBroadcastingRef = useRef(false);
 
   layoutRef.current = layout;
+  catalogRef.current = catalog;
 
   const mergeLayout = useCallback(
     (input: SessionQuickActionsLayoutV1 | null | undefined) =>
@@ -75,10 +78,14 @@ export function useSessionQuickActionsLayout() {
   useEffect(() => {
     mountedRef.current = true;
     let cancelled = false;
+    const unsubscribeLayout = subscribeSessionQuickActionsLayout((incoming) => {
+      if (cancelled || selfBroadcastingRef.current) return;
+      setLayoutState(mergeSessionQuickActionsLayout(incoming, catalogRef.current));
+    });
     void loadSessionQuickActionsLayout()
       .then((loaded) => {
         if (cancelled || userEditedRef.current) return;
-        setLayoutState(mergeSessionQuickActionsLayout(loaded));
+        setLayoutState(mergeSessionQuickActionsLayout(loaded, catalogRef.current));
         setHydrated(true);
       })
       .catch(() => {
@@ -87,6 +94,7 @@ export function useSessionQuickActionsLayout() {
     return () => {
       cancelled = true;
       mountedRef.current = false;
+      unsubscribeLayout();
       // 最后一个消费者卸载时 flush 模块级 pending，避免 debounce 窗口内丢布局。
       void flushSaveSessionQuickActionsLayout();
     };
@@ -100,11 +108,16 @@ export function useSessionQuickActionsLayout() {
   const flushPersist = useCallback(
     async (target: SessionQuickActionsLayoutV1): Promise<boolean> => {
       const normalized = mergeLayout(target);
-      const ok = await flushSaveSessionQuickActionsLayout(normalized);
-      if (!ok && mountedRef.current) {
-        message.error(persistErrorText(new Error("快捷操作布局保存失败")));
+      selfBroadcastingRef.current = true;
+      try {
+        const ok = await flushSaveSessionQuickActionsLayout(normalized);
+        if (!ok && mountedRef.current) {
+          message.error(persistErrorText(new Error("快捷操作布局保存失败")));
+        }
+        return ok;
+      } finally {
+        selfBroadcastingRef.current = false;
       }
-      return ok;
     },
     [mergeLayout],
   );
@@ -115,7 +128,12 @@ export function useSessionQuickActionsLayout() {
       invalidateSessionQuickActionsLayoutLoad();
       const normalized = mergeLayout(next);
       setLayoutState(normalized);
-      scheduleSaveSessionQuickActionsLayout(normalized);
+      selfBroadcastingRef.current = true;
+      try {
+        scheduleSaveSessionQuickActionsLayout(normalized);
+      } finally {
+        selfBroadcastingRef.current = false;
+      }
     },
     [mergeLayout],
   );

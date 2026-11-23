@@ -13,6 +13,7 @@ import {
   FullscreenExitOutlined,
   FullscreenOutlined,
   GlobalOutlined,
+  LinkOutlined,
   LoadingOutlined,
   PlusOutlined,
 } from "@ant-design/icons";
@@ -201,6 +202,7 @@ export interface BotBrowserPanelProps {
   onOpenUrl: (url: string) => void;
   onCloseTab: (key: string) => void;
   onUpdateTab: (key: string, patch: Partial<WebPreviewTabState>) => void;
+  onCiteCurrentPage?: (page: { url: string; title: string }) => void;
   onClose: () => void;
 }
 
@@ -213,6 +215,7 @@ export const BotBrowserPanel = memo(function BotBrowserPanel({
   onOpenUrl,
   onCloseTab,
   onUpdateTab,
+  onCiteCurrentPage,
   onClose,
 }: BotBrowserPanelProps) {
   const [widthPx, setWidthPx] = useState<number>(DEFAULT_WIDTH_PX);
@@ -259,6 +262,9 @@ export const BotBrowserPanel = memo(function BotBrowserPanel({
 
   const resolvedActiveKey =
     activeKey && tabs.some((t) => t.key === activeKey) ? activeKey : tabs[0]?.key ?? null;
+  const activeTab = tabs.find((t) => t.key === resolvedActiveKey) ?? null;
+  const activePageUrl =
+    activeTab && !isWebPreviewBlankUrl(activeTab.state.url) ? activeTab.state.url.trim() : "";
 
   return (
     <aside
@@ -318,6 +324,24 @@ export const BotBrowserPanel = memo(function BotBrowserPanel({
         </div>
 
         <div className="bot-browser-panel__actions">
+          {onCiteCurrentPage && activePageUrl && (
+            <Tooltip title="把当前网页标题与链接引用到 Bot 输入框">
+              <Button
+                type="text"
+                size="small"
+                icon={<LinkOutlined />}
+                aria-label="引用当前网页到对话"
+                onClick={() =>
+                  onCiteCurrentPage({
+                    url: activePageUrl,
+                    title: activeTab?.state.title?.trim() || webPreviewTabLabel(activeTab!.state),
+                  })
+                }
+              >
+                引用网页
+              </Button>
+            </Tooltip>
+          )}
           <Tooltip title={expanded ? "恢复默认宽度" : "宽屏查看"}>
             <Button
               type="text"

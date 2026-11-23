@@ -1,4 +1,9 @@
-import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
+import {
+  ArrowDownOutlined,
+  ArrowUpOutlined,
+  PushpinFilled,
+  PushpinOutlined,
+} from "@ant-design/icons";
 import { Button, Modal, Switch, Tag } from "antd";
 import {
   isSessionQuickActionAvailable,
@@ -85,13 +90,14 @@ export function SessionQuickActionsCustomizeModal({
       }
     >
       <p className="app-session-quick-customize-modal__hint">
-        开关显示 · ↑↓ 排序。列表包含全部快捷操作（内置 / 自定义 / 扩展），调整会自动写入本地数据库。
+        开关显示 · 固定到主栏 · ↑↓ 排序。列表包含全部快捷操作（内置 / 自定义 / 扩展），调整会自动写入本地数据库。
       </p>
       <ul className="app-session-quick-customize-modal__list">
         {items.map((item, index) => {
           const meta = resolveSessionQuickActionMeta(item.id, catalog);
           const available = isSessionQuickActionAvailable(item.id, availability);
           const isAssistant = isAssistantTemplateQuickActionId(item.id);
+          const isPinned = item.zone === "primary";
           return (
             <li key={item.id} className="app-session-quick-customize-modal__row">
               <span className="app-session-quick-customize-modal__label" title={meta.label}>
@@ -118,6 +124,21 @@ export function SessionQuickActionsCustomizeModal({
                 checked={item.visible}
                 aria-label={`${meta.label} 显示`}
                 onChange={(checked) => patchItem(item.id, { visible: checked })}
+              />
+              <Button
+                title={isPinned ? "已固定在会话主栏（点击收入「快捷」菜单）" : "固定到会话主栏（一键触发）"}
+                type="text"
+                size="small"
+                disabled={!item.visible}
+                className={`app-session-quick-customize-modal__pin${
+                  isPinned ? " app-session-quick-customize-modal__pin--active" : ""
+                }`}
+                icon={isPinned ? <PushpinFilled /> : <PushpinOutlined />}
+                aria-label={isPinned ? `${meta.label} 取消固定` : `${meta.label} 固定到主栏`}
+                aria-pressed={isPinned}
+                onClick={() =>
+                  patchItem(item.id, { zone: isPinned ? "overflow" : "primary" })
+                }
               />
               <div className="app-session-quick-customize-modal__sort">
                 <Button

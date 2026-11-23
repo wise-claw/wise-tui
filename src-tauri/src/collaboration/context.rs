@@ -1,6 +1,7 @@
 //! 上下文包：按任务身份汇总需求、任务规格、上游交付、待复验修正、收件箱、检查点、授权资源与已验证记忆，
 //! 并保存 input_manifest（资源版本 / hash / 授权版本），用于事后解释 Agent 当时看到了什么。
 
+use chrono::{Datelike, Local, TimeZone, Weekday};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
@@ -370,26 +371,31 @@ pub fn build_package(
     }
 
     let (recent_conversation, recent_conversation_ids) = recent_global_conversation(conn, req, task)?;
-    let (bound_repository, background_tasks) = if task.spec["globalAgent"] == true {
-        if let Some(agent_id) = task.executor_agent_id.as_deref() {
-            let bound = super::bot_workbench::get_bound_repository_id(conn, agent_id)
-                .and_then(|rid| repos.get(&rid))
-                .map(repo_json);
-            let tid = task
-                .spec
-                .get("threadId")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let bg = super::bot_workbench::thread_background_tasks_for_context(conn, agent_id, tid)
-                .unwrap_or_default();
-            (bound, bg)
+    let (bound_repository, background_tasks, workspace_files, routines, pending_approvals, current_local_time) =
+        if task.spec["globalAgent"] == true {
+            let now_label = format_current_local_time();
+            if let Some(agent_id) = task.executor_agent_id.as_deref() {
+                let bound = super::bot_workbench::get_bound_repository_id(conn, agent_id)
+                    .and_then(|rid| repos.get(&rid))
+                    .map(repo_json);
+                let tid = task
+                    .spec
+                    .get("threadId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let bg = super::bot_workbench::thread_background_tasks_for_context(conn, agent_id, tid)
+                    .unwrap_or_default();
+                let ws_files = super::bot_workbench::workspace_inventory_for_context(agent_id, 24);
+                let agent_routines = super::bot_workbench::agent_routines_for_context(conn, agent_id, 12);
+                let pending_appr = super::bot_workbench::pending_approvals_for_context(conn, agent_id, tid);
+                (bound, bg, ws_files, agent_routines, pending_appr, Some(now_label))
+            } else {
+                (None, Vec::new(), Vec::new(), Vec::new(), Vec::new(), Some(now_label))
+            }
         } else {
-            (None, Vec::new())
-        }
-    } else {
-        (None, Vec::new())
-    };
+            (None, Vec::new(), Vec::new(), Vec::new(), Vec::new(), None)
+        };
     let planning = if task.kind == "plan" { Some(planning_scope(conn, req, repos)?) } else { None };
     let cli = super::bridge::cli_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "wise-collab".into());
 
@@ -421,6 +427,10 @@ pub fn build_package(
         "recentConversation": recent_conversation,
         "boundRepository": bound_repository,
         "backgroundTasks": background_tasks,
+        "workspaceFiles": workspace_files,
+        "routines": routines,
+        "pendingApprovals": pending_approvals,
+        "currentLocalTime": current_local_time,
         "planning": planning,
         "group": super::groups::for_task(conn, task)?,
         "cli": cli,
@@ -440,6 +450,173 @@ pub fn build_package(
             "coveredChanges": covered,
         },
     }))
+}
+
+fn format_current_local_time() -> String {
+    let now = Local::now();
+    let wd = match now.weekday() {
+        Weekday::Mon => "周一",
+        Weekday::Tue => "周二",
+        Weekday::Wed => "周三",
+        Weekday::Thu => "周四",
+        Weekday::Fri => "周五",
+        Weekday::Sat => "周六",
+        Weekday::Sun => "周日",
+    };
+    format!("{}（{wd}）{} (UTC{})", now.format("%Y-%m-%d"), now.format("%H:%M"), now.format("%:z"))
+}
+
+fn format_local_stamp(ms: i64) -> String {
+    if ms <= 0 {
+        return String::new();
+    }
+    Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map(|dt| dt.format("%m-%d %H:%M").to_string())
+        .unwrap_or_default()
+}
+
+fn format_file_size_short(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+fn format_global_memories_md(items: &[Value]) -> String {
+    let mut lines = Vec::with_capacity(items.len());
+    for m in items {
+        let content = m["content"].as_str().unwrap_or("").trim();
+        if content.is_empty() {
+            continue;
+        }
+        let tag = if m["trust"].as_str() == Some("user") {
+            "用户明确偏好"
+        } else {
+            "已验证经验"
+        };
+        lines.push(format!("- [{tag}] {content}"));
+    }
+    lines.join("\n")
+}
+
+fn format_global_workspace_files_md(files: &[Value]) -> String {
+    let mut lines = Vec::with_capacity(files.len());
+    for f in files {
+        let path = f["relativePath"].as_str().unwrap_or("");
+        if path.is_empty() {
+            continue;
+        }
+        let size = format_file_size_short(f["sizeBytes"].as_u64().unwrap_or(0));
+        let stamp = format_local_stamp(f["modifiedAt"].as_i64().unwrap_or(0));
+        if stamp.is_empty() {
+            lines.push(format!("- `{path}`（{size}）"));
+        } else {
+            lines.push(format!("- `{path}`（{size}，更新于 {stamp}）"));
+        }
+    }
+    lines.join("\n")
+}
+
+fn format_global_routines_md(routines: &[Value]) -> String {
+    let mut lines = Vec::with_capacity(routines.len());
+    for r in routines {
+        let name = r["name"].as_str().unwrap_or("未命名");
+        let enabled = if r["enabled"].as_bool().unwrap_or(false) { "已开启" } else { "已暂停" };
+        let trigger = match r["triggerKind"].as_str().unwrap_or("interval") {
+            "cron" => format!("Cron `{}`", r["scheduleExpr"].as_str().unwrap_or("")),
+            "webhook" => "Webhook 触发".to_string(),
+            "event" => format!("事件 `{}`", r["eventName"].as_str().unwrap_or("")),
+            _ => format!("每 {} 分钟", r["intervalMinutes"].as_i64().unwrap_or(60)),
+        };
+        let last_note = r
+            .get("lastRun")
+            .filter(|v| v.is_object())
+            .map(|lr| {
+                let ts = format_local_stamp(lr["createdAt"].as_i64().unwrap_or(0));
+                if let Some(err) = lr["error"].as_str().filter(|s| !s.trim().is_empty()) {
+                    format!("，上次运行（{ts}）失败：{err}")
+                } else if !ts.is_empty() {
+                    format!("，上次运行：{ts}")
+                } else {
+                    String::new()
+                }
+            })
+            .unwrap_or_default();
+        lines.push(format!("- **{name}**（{enabled} · {trigger}{last_note}）"));
+    }
+    lines.join("\n")
+}
+
+fn format_global_bg_tasks_md(tasks: &[Value]) -> String {
+    let mut blocks = Vec::with_capacity(tasks.len());
+    for t in tasks {
+        let title = t["title"].as_str().unwrap_or("后台任务");
+        let worker = t["workerAgentName"].as_str().unwrap_or("");
+        let engine = t["engineId"].as_str().unwrap_or("");
+        let status = match t["status"].as_str().unwrap_or("") {
+            "completed" => "已完成",
+            "running" => "运行中",
+            "queued" => "排队中",
+            "failed" => "失败",
+            "cancelled" => "已取消",
+            other => other,
+        };
+        let mut block = format!("### {title}（{status} · {worker} / {engine}）");
+        if let Some(summary) = t["summary"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            block.push_str(&format!("\n摘要：{summary}"));
+        }
+        if let Some(files) = t["deliverableFiles"].as_array().filter(|a| !a.is_empty()) {
+            let names: Vec<String> = files
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|p| format!("`{p}`"))
+                .collect();
+            if !names.is_empty() {
+                block.push_str(&format!("\n产物文件：{}", names.join("、")));
+            }
+        }
+        if let Some(excerpt) = t["resultExcerpt"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            block.push_str(&format!("\n结果摘录：\n{excerpt}"));
+        }
+        blocks.push(block);
+    }
+    blocks.join("\n\n")
+}
+
+fn format_global_knowledge_md(items: &[Value]) -> String {
+    let mut blocks = Vec::with_capacity(items.len());
+    for k in items {
+        let title = k["title"].as_str().or_else(|| k["id"].as_str()).unwrap_or("知识条目");
+        if let Some(content) = k["content"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            blocks.push(format!("### {title}\n{content}"));
+        } else if let Some(snippet) = k["snippet"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            let id = k["id"].as_str().unwrap_or("");
+            blocks.push(format!("- **{title}**（id: `{id}`，可用 `resource` 读取全文）：{snippet}"));
+        }
+    }
+    blocks.join("\n\n")
+}
+
+fn format_global_pending_approvals_md(items: &[Value]) -> String {
+    items
+        .iter()
+        .map(|a| {
+            format!(
+                "- 审批单 `{}`（{} 风险 · {}）：**{}** — {}",
+                a["id"].as_str().unwrap_or(""),
+                a["riskLevel"].as_str().unwrap_or("medium"),
+                a["category"].as_str().unwrap_or("general"),
+                a["title"].as_str().unwrap_or(""),
+                a["actionSummary"].as_str().unwrap_or(""),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn section(out: &mut String, title: &str, body: &str) {
@@ -464,24 +641,122 @@ pub fn build_prompt(pkg: &Value) -> String {
     let cli = format!("{} --attempt {}", pkg["cli"].as_str().unwrap_or("wise-collab"), attempt_id);
     let is_global = task["spec"]["globalAgent"] == true;
     let mut out = String::new();
+    let next_action = task["nextAction"].as_str().unwrap_or("start");
     if is_global {
         out.push_str(&format!(
             "# 全局智能体任务：{}\n\n在智能体独立工作目录中执行本任务，无需仓库或协作计划。使用已配置的技能、MCP、知识与记忆。产物保存到当前目录，并在回复中说明产物路径及验证结果。\n对于问候或简单问题，直接给出最终回答，无需先发送“会完成任务”之类的执行前提示，也无需调用额外工具。复杂任务可在有实际进展时简要更新，避免重复最终答复。\n\n",
             task["title"].as_str().unwrap_or("")
         ));
-    } else {
-        out.push_str(&format!(
-            "# 协作任务：{}\n\n你正在 Wise 多仓库需求协作中执行任务 `{}`（类型 {kind}），工作目录是仓库「{}」（{}）。\n只修改该仓库；跨仓库问题通过协作工具提交，不要直接改其他仓库。\n\n",
-            task["title"].as_str().unwrap_or(""),
-            task["key"].as_str().unwrap_or(""),
-            task["repository"]["name"].as_str().unwrap_or(""),
-            task["repository"]["path"].as_str().unwrap_or(""),
-        ));
+        if next_action != "start" {
+            section(&mut out, &format!("当前动作：{next_action}"), task["actionHint"].as_str().unwrap_or(""));
+        }
+        if let Some(now_label) = pkg["currentLocalTime"].as_str().filter(|s| !s.is_empty()) {
+            section(&mut out, "当前时间与运行环境", &format!("- 当前本地时间：{now_label}"));
+        }
+        if let Some(bound_repo) = pkg.get("boundRepository").filter(|v| v.is_object()) {
+            section(
+                &mut out,
+                "当前关联本地项目工作区",
+                &format!(
+                    "项目「{}」（仓库 ID: {}），本地路径：`{}`。处理与该项目相关的任务时可直接读取和分析该路径文件。",
+                    bound_repo["name"].as_str().unwrap_or(""),
+                    bound_repo["id"].as_i64().unwrap_or(0),
+                    bound_repo["path"].as_str().unwrap_or(""),
+                ),
+            );
+        }
+        if let Some(files) = pkg["workspaceFiles"].as_array().filter(|a| !a.is_empty()) {
+            section(
+                &mut out,
+                "工作区已有文件（按最近修改排序，可直接读取复用或在其基础上增量更新）",
+                &format_global_workspace_files_md(files),
+            );
+        }
+        if let Some(routines) = pkg["routines"].as_array().filter(|a| !a.is_empty()) {
+            section(
+                &mut out,
+                "已配置的自动化任务（Routines）",
+                &format_global_routines_md(routines),
+            );
+        }
+        if let Some(approvals) = pkg["pendingApprovals"].as_array().filter(|a| !a.is_empty()) {
+            section(
+                &mut out,
+                "当前待人工审批事项（未经批准切勿自行执行）",
+                &format_global_pending_approvals_md(approvals),
+            );
+        }
+        if let Some(mems) = pkg["memories"].as_array().filter(|a| !a.is_empty()) {
+            section(
+                &mut out,
+                "已验证记忆（长期偏好与沉淀经验，与用户当前明确要求冲突时以当前要求为准）",
+                &format_global_memories_md(mems),
+            );
+        }
+        if let Some(kn) = pkg["knowledge"].as_array().filter(|a| !a.is_empty()) {
+            section(&mut out, "已授权共享知识", &format_global_knowledge_md(kn));
+        }
+        if let Some(bg) = pkg["backgroundTasks"].as_array().filter(|a| !a.is_empty()) {
+            section(
+                &mut out,
+                "本线程后台任务与已回传成果（可继续引用或汇总给用户）",
+                &format_global_bg_tasks_md(bg),
+            );
+        }
+        if let Some(f) = task["lastFailure"].as_str() {
+            section(&mut out, "上一次失败原因", f);
+        }
+        if !pkg["checkpoint"].is_null() {
+            section(&mut out, "检查点", &pretty(&pkg["checkpoint"]));
+        }
+        if let Some(turns) = pkg["recentConversation"].as_array().filter(|a| !a.is_empty()) {
+            let mut history = String::from("以下为当前会话中的近期历史对话，请衔接上下文自然回应：\n");
+            for (idx, turn) in turns.iter().enumerate() {
+                let user_msg = turn["user"].as_str().unwrap_or("");
+                let assistant_msg = turn["assistant"].as_str().unwrap_or("");
+                history.push_str(&format!("\n### 第 {} 轮\n用户：{}\n助手：{}\n", idx + 1, user_msg, assistant_msg));
+            }
+            section(&mut out, "近期对话上下文", &history);
+        }
+        section(
+            &mut out,
+            &format!("需求：{}", req["title"].as_str().unwrap_or("")),
+            req["body"].as_str().unwrap_or(""),
+        );
+        let tools = format!(
+            "需要协作、后台并行委派或记录长期状态时，可通过 `{cli} <命令> '<JSON>'` 调用 Wise 服务（输出为 JSON）：\n\
+- `{cli} context`：重新获取本任务上下文\n\
+- `{cli} directory`：实时查询 Wise 智能体与仓库目录\n\
+- `{cli} bg-dispatch '{{\"title\":\"任务标题\",\"prompt\":\"详细任务要求\",\"engineId\":\"claude|codex-rpc|gemini|antigravity\",\"workerAgentId\":\"可选搭档ID\"}}'`：在后台异步派发子任务（可连续派发多个并行任务）；完成后成果将自动以成果卡片回传至当前对话，用户无需等待即可继续交谈\n\
+- `{cli} bg-list '{{}}'`：查看本线程当前运行中及已回传的后台任务成果\n\
+- `{cli} agent-send '{{\"requestId\":\"唯一ID\",\"agentId\":\"目标ID\",\"content\":\"消息\"}}'`：联系目录中的其他智能体\n\
+- `{cli} agent-replies '{{\"requestId\":\"原消息ID\"}}'`：查询所发消息的处理状态与结果\n\
+- `{cli} agent-incoming`：读取当前消息及经服务认证的发送者身份\n\
+- `{cli} resources '{{\"query\":\"…\"}}'` / `{cli} resource '{{\"id\":\"…\"}}'`：检索 / 读取已授权共享知识\n\
+- `{cli} memory '{{\"content\":\"…\",\"scope\":\"agent\"}}'`：保存长期记忆（如用户偏好、常用规范、关键事实；任务成功后自动转为已验证并在后续会话中生效）\n\
+- `{cli} approval-request '{{\"category\":\"external_message\",\"riskLevel\":\"high\",\"title\":\"操作标题\",\"actionSummary\":\"具体影响与内容\",\"payload\":{{}}}}'`：遇到需人工确认的高风险动作时发起审批单，随后停止执行该敏感动作并在回复中告知用户等待审批\n\
+- `{cli} approval-status '{{\"approvalId\":\"appr-...\"}}'`：查询审批单的最新状态与人工备注\n\
+- `{cli} checkpoint '{{\"completed\":[…],\"todo\":[…],\"resumeNotes\":\"…\"}}'`：长任务中途保存检查点\n"
+        );
+        section(&mut out, "协作工具", &tools);
+        section(
+            &mut out,
+            "结束要求",
+            &format!(
+                "直接输出完整清晰的最终回答即可，系统会自动记录并完成本次任务。\n\
+如任务失败（failed）、等待外部条件（blocked），或需要附带结构化产出摘要，可调用 `{cli} result '{{\"status\":\"succeeded\",\"summary\":\"…\"}}'`。"
+            ),
+        );
+        return out;
     }
-    let next_action = task["nextAction"].as_str().unwrap_or("start");
-    if !is_global || next_action != "start" {
-        section(&mut out, &format!("当前动作：{next_action}"), task["actionHint"].as_str().unwrap_or(""));
-    }
+    out.push_str(&format!(
+        "# 协作任务：{}\n\n你正在 Wise 多仓库需求协作中执行任务 `{}`（类型 {kind}），工作目录是仓库「{}」（{}）。\n只修改该仓库；跨仓库问题通过协作工具提交，不要直接改其他仓库。\n\n",
+        task["title"].as_str().unwrap_or(""),
+        task["key"].as_str().unwrap_or(""),
+        task["repository"]["name"].as_str().unwrap_or(""),
+        task["repository"]["path"].as_str().unwrap_or(""),
+    ));
+    section(&mut out, &format!("当前动作：{next_action}"), task["actionHint"].as_str().unwrap_or(""));
     if let Some(turns) = pkg["recentConversation"].as_array().filter(|a| !a.is_empty()) {
         let mut history = String::from("以下为当前会话中的近期历史对话，请衔接上下文自然回应：\n");
         for (idx, turn) in turns.iter().enumerate() {
@@ -496,9 +771,7 @@ pub fn build_prompt(pkg: &Value) -> String {
         &format!("需求：{}", req["title"].as_str().unwrap_or("")),
         req["body"].as_str().unwrap_or(""),
     );
-    if !is_global {
-        section(&mut out, "任务规格", &pretty(&task["spec"]));
-    }
+    section(&mut out, "任务规格", &pretty(&task["spec"]));
     if let Some(f) = task["lastFailure"].as_str() {
         section(&mut out, "上一次失败原因", f);
     }
@@ -525,12 +798,7 @@ pub fn build_prompt(pkg: &Value) -> String {
         section(&mut out, "已授权共享知识", &pretty(&pkg["knowledge"]));
     }
     if pkg["memories"].as_array().is_some_and(|a| !a.is_empty()) {
-        let mem_title = if is_global {
-            "已验证记忆（长期偏好与沉淀经验，与用户当前明确要求冲突时以当前要求为准）"
-        } else {
-            "已验证记忆（仅供参考，与仓库现状冲突时以仓库为准）"
-        };
-        section(&mut out, mem_title, &pretty(&pkg["memories"]));
+        section(&mut out, "已验证记忆（仅供参考，与仓库现状冲突时以仓库为准）", &pretty(&pkg["memories"]));
     }
     if let Some(planning) = pkg.get("planning").filter(|p| !p.is_null()) {
         section(
@@ -554,52 +822,6 @@ pub fn build_prompt(pkg: &Value) -> String {
              本轮 outputs 为空时不需要发布交付包，把产物路径、变更和验证结果写入 result.summary；模板中的交付包要求仅适用于声明了输出的需求任务。\n\
              不需要发布协作计划；完成本轮后提交 result，summary 自动同步到群内；空闲后系统等待下一条消息并自动唤醒。"
         ));
-    }
-    if is_global {
-        if let Some(bound_repo) = pkg.get("boundRepository").filter(|v| v.is_object()) {
-            section(
-                &mut out,
-                "当前关联本地项目工作区",
-                &format!(
-                    "项目「{}」（仓库 ID: {}），本地路径：`{}`。处理与该项目相关的任务时可直接读取和分析该路径文件。",
-                    bound_repo["name"].as_str().unwrap_or(""),
-                    bound_repo["id"].as_i64().unwrap_or(0),
-                    bound_repo["path"].as_str().unwrap_or(""),
-                ),
-            );
-        }
-        if pkg["backgroundTasks"].as_array().is_some_and(|a| !a.is_empty()) {
-            section(
-                &mut out,
-                "本线程后台任务与已回传成果（可继续引用或汇总给用户）",
-                &pretty(&pkg["backgroundTasks"]),
-            );
-        }
-        let tools = format!(
-            "需要协作、后台并行委派或记录长期状态时，可通过 `{cli} <命令> '<JSON>'` 调用 Wise 服务（输出为 JSON）：\n\
-- `{cli} context`：重新获取本任务上下文\n\
-- `{cli} directory`：实时查询 Wise 智能体与仓库目录\n\
-- `{cli} bg-dispatch '{{\"title\":\"任务标题\",\"prompt\":\"详细任务要求\",\"engineId\":\"claude|codex-rpc|gemini|antigravity\",\"workerAgentId\":\"可选搭档ID\"}}'`：在后台异步派发子任务（可连续派发多个并行任务）；完成后成果将自动以成果卡片回传至当前对话，用户无需等待即可继续交谈\n\
-- `{cli} bg-list '{{}}'`：查看本线程当前运行中及已回传的后台任务成果\n\
-- `{cli} agent-send '{{\"requestId\":\"唯一ID\",\"agentId\":\"目标ID\",\"content\":\"消息\"}}'`：联系目录中的其他智能体\n\
-- `{cli} agent-replies '{{\"requestId\":\"原消息ID\"}}'`：查询所发消息的处理状态与结果\n\
-- `{cli} agent-incoming`：读取当前消息及经服务认证的发送者身份\n\
-- `{cli} resources '{{\"query\":\"…\"}}'` / `{cli} resource '{{\"id\":\"…\"}}'`：检索 / 读取已授权共享知识\n\
-- `{cli} memory '{{\"content\":\"…\",\"scope\":\"agent\"}}'`：保存长期记忆（如用户偏好、常用规范、关键事实；任务成功后自动转为已验证并在后续会话中生效）\n\
-- `{cli} approval-request '{{\"category\":\"external_message\",\"riskLevel\":\"high\",\"title\":\"操作标题\",\"actionSummary\":\"具体影响与内容\",\"payload\":{{}}}}'`：遇到需人工确认的高风险动作时发起审批单，随后停止执行该敏感动作并在回复中告知用户等待审批\n\
-- `{cli} approval-status '{{\"approvalId\":\"appr-...\"}}'`：查询审批单的最新状态与人工备注\n\
-- `{cli} checkpoint '{{\"completed\":[…],\"todo\":[…],\"resumeNotes\":\"…\"}}'`：长任务中途保存检查点\n"
-        );
-        section(&mut out, "协作工具", &tools);
-        section(
-            &mut out,
-            "结束要求",
-            &format!(
-                "直接输出完整清晰的最终回答即可，系统会自动记录并完成本次任务。\n\
-如任务失败（failed）、等待外部条件（blocked），或需要附带结构化产出摘要，可调用 `{cli} result '{{\"status\":\"succeeded\",\"summary\":\"…\"}}'`。"
-            ),
-        );
-        return out;
     }
     let mut tools = format!(
         "所有协作状态都通过 `{cli} <命令> '<JSON>'` 写入（本机 Wise 协调服务，输出为 JSON）：\n\

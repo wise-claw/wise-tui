@@ -11,10 +11,16 @@ export interface AssistantHubBodyProps {
   loading: boolean;
   mode: AssistantHubCardMode;
   emptyDescription?: string;
+  /** 自定义空态内容（提供时替代默认 Empty） */
+  emptyContent?: ReactNode;
   resolveEngineStatus?: (assistant: AssistantEntry) => AssistantEngineBindingStatus | undefined;
   renderCardActions?: (assistant: AssistantEntry) => {
     disabled?: boolean;
     disabledHint?: string;
+    targetSummary?: string;
+    pinned?: boolean;
+    onTogglePin?: () => void;
+    onDuplicate?: () => void;
     onSelect?: () => void;
     onOpenSettings?: () => void;
     onEdit?: () => void;
@@ -29,6 +35,7 @@ export function AssistantHubBody({
   loading,
   mode,
   emptyDescription = "此类别暂无助手",
+  emptyContent,
   resolveEngineStatus,
   renderCardActions,
   header,
@@ -50,7 +57,9 @@ export function AssistantHubBody({
     return (
       <div className="app-assistants-hub-body">
         {header}
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyDescription} />
+        {emptyContent ?? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyDescription} />
+        )}
       </div>
     );
   }
@@ -72,6 +81,10 @@ export function AssistantHubBody({
                   engineStatus={resolveEngineStatus?.(assistant)}
                   disabled={actions.disabled}
                   disabledHint={actions.disabledHint}
+                  targetSummary={actions.targetSummary}
+                  pinned={actions.pinned}
+                  onTogglePin={actions.onTogglePin}
+                  onDuplicate={actions.onDuplicate}
                   onSelect={actions.onSelect}
                   onOpenSettings={actions.onOpenSettings}
                   onEdit={actions.onEdit}

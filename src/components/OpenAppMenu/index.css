@@ -72,8 +72,12 @@
 }
 
 .app-open-app-option-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 14px;
   height: 14px;
+  font-size: 13px;
   border-radius: 3px;
   flex-shrink: 0;
 }

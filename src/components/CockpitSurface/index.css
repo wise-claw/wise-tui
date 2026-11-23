@@ -353,6 +353,10 @@
   border-radius: 4px;
   border: 1px solid var(--ant-color-border-secondary);
   line-height: 1.1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .cockpit-hub__card-actions {

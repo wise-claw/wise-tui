@@ -708,7 +708,14 @@ pub fn spawn_config(conn: &Connection, manifest: &EffectiveConfigManifest, read_
         prompt.push_str("\n\n");
     }
     if is_global_only {
-        prompt.push_str("## 全局执行约定\n\n在独立工作目录完成任务，无需仓库或协作计划。用户要求创建或安装技能时，直接使用文件工具写入当前目录的 skills/<技能名>/SKILL.md，并将配套脚本与资料放在同一技能目录；后续任务会自动发现。用户要求调整自身规则时可编辑当前目录 AGENTS.md、SOUL.md，后续任务会读取。当用户表达长期偏好、固定格式或值得跨会话记住的事实时，可通过 wise-collab memory '{\"content\":\"…\",\"scope\":\"agent\"}' 记录为长期记忆（任务成功后自动生效）。不要只描述操作步骤，应实际创建文件并报告路径。普通对话直接给出最终回答即可自动完成；若需要上报失败、阻塞或结构化产出摘要，再调用 wise-collab result。\n\n");
+        prompt.push_str(
+            "## 全局执行约定\n\n\
+- **工作区与产物**：在当前独立工作目录完成任务，无需仓库或协作计划。优先参考上下文中列出的已有工作区文件、历史简报或用户上传资料，避免从零重复。生成日报、报告、草稿等长成果时，直接写入有语义的相对路径（如 `briefings/`、`drafts/`、`reports/`、`outputs/`），并在回复中标注实际文件路径。\n\
+- **直接回应**：对问候或简单问题直接给出最终回答，不要先发“我会帮你处理”之类的铺垫，也不要无故调用工具。\n\
+- **技能与自我演化**：用户要求创建或安装技能时，直接写入当前目录 `skills/<slug>/SKILL.md`（含 YAML frontmatter `name` 与 `description`），配套脚本与资料放在同目录，后续会话自动生效。用户要求调整你的角色或规则时，可直接更新 `SOUL.md` / `AGENTS.md`。\n\
+- **长期记忆**：每当用户明确要求“记住…”、纠正输出格式、指定偏好或提供值得跨会话保留的关键事实时，**务必**调用 `wise-collab --attempt <尝试ID> memory '{\"content\":\"简明规则或事实\",\"scope\":\"agent\"}'` 记录（任务成功后自动生效），并在回复末尾简短确认已记住的内容。\n\
+- **完成方式**：普通对话直接输出完整清晰的最终回答即可自动完成；若任务失败、阻塞等待外部条件，或需附带结构化摘要，再调用 `wise-collab result`。\n\n",
+        );
         let ap = &config.approval_policy;
         if ap.mode != "autonomous" || !ap.require_approval_categories.is_empty() || !ap.custom_guardrails.is_empty() {
             let mode_label = match ap.mode.as_str() {
@@ -751,11 +758,17 @@ pub fn spawn_config(conn: &Connection, manifest: &EffectiveConfigManifest, read_
         .collect();
     let mut dirs = add_dirs;
     if !active_skills.is_empty() {
-        prompt.push_str("## 已启用技能\n\n需要时先阅读对应 SKILL.md 再执行：\n\n");
+        prompt.push_str("## 已启用技能\n\n当任务命中下列技能的适用场景时，先阅读对应 `SKILL.md` 再严格按步骤执行：\n\n");
         for s in &active_skills {
             match s.source_path.as_deref() {
                 Some(p) => {
-                    prompt.push_str(&format!("- {}（{}）：{}\n", s.label, s.id, p));
+                    let (fm_name, fm_desc) = super::bot_workbench::read_skill_frontmatter_summary(Path::new(p), &s.label);
+                    let display_name = if fm_name.trim().is_empty() { s.label.as_str() } else { fm_name.as_str() };
+                    if fm_desc.trim().is_empty() {
+                        prompt.push_str(&format!("- **{display_name}**（{}）：`{p}`\n", s.id));
+                    } else {
+                        prompt.push_str(&format!("- **{display_name}**：{}（路径：`{p}`）\n", fm_desc.trim()));
+                    }
                     if let Some(parent) = Path::new(p).parent() {
                         let parent = parent.to_string_lossy().into_owned();
                         if !dirs.contains(&parent) {
@@ -763,7 +776,7 @@ pub fn spawn_config(conn: &Connection, manifest: &EffectiveConfigManifest, read_
                         }
                     }
                 }
-                None => prompt.push_str(&format!("- {}（{}）\n", s.label, s.id)),
+                None => prompt.push_str(&format!("- **{}**（{}）\n", s.label, s.id)),
             }
         }
         prompt.push('\n');

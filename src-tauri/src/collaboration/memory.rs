@@ -355,7 +355,8 @@ pub fn retrieve_for_task(
                 "repository" => 2,
                 _ => 0,
             };
-            (hits * 10 + scope_bonus, m)
+            let trust_bonus = if m.trust == "user" { 5 } else { 0 };
+            (hits * 10 + scope_bonus + trust_bonus, m)
         })
         .collect();
     items.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.updated_at.cmp(&a.1.updated_at)));

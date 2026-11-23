@@ -3,10 +3,15 @@ import type { BotBackgroundTask, BotRosterItem } from "../../types/collaboration
 import { computeBotActivityBadge } from "../../stores/botActivityBadgeStore";
 import {
   buildBotDeliverableFollowupPrompt,
+  buildBrowserPageCitePrompt,
+  buildSaveReplyFilePath,
   engineDisplayBadge,
+  extractBotPersonaSummary,
+  extractMemoryDraftFromReply,
   filterBotRoster,
   formatBgTaskElapsed,
   formatRelativeBotTime,
+  formatRoutineTriggerShort,
   partitionBackgroundTasks,
   partitionBotRoster,
   resolveInitialBotId,
@@ -162,5 +167,47 @@ describe("botWorkbenchHelpers", () => {
     expect(prompt).toContain("评审发布文档");
     expect(prompt).toContain("Codex");
     expect(prompt).toContain("全部 3 份文档通过检查");
+  });
+
+  test("extracts persona summary, routine labels, save paths, browser citations, and memory drafts", () => {
+    expect(
+      extractBotPersonaSummary({
+        description: "",
+        draft: {
+          soulMd: "# 身份\n\n你是团队的每日进度整理官，负责提炼关键产出与风险。\n\n# 规则\n- 简洁",
+        } as never,
+      }),
+    ).toBe("你是团队的每日进度整理官，负责提炼关键产出与风险。");
+
+    expect(
+      formatRoutineTriggerShort({
+        triggerKind: "cron",
+        scheduleExpr: "0 18 * * 1-5",
+        intervalMinutes: 60,
+        eventName: "",
+      }),
+    ).toBe("定时 0 18 * * 1-5");
+    expect(
+      formatRoutineTriggerShort({
+        triggerKind: "webhook",
+        scheduleExpr: "",
+        intervalMinutes: 60,
+        eventName: "",
+      }),
+    ).toBe("Webhook");
+
+    const filePath = buildSaveReplyFilePath("2026 迭代/日报:整理", "日报", new Date(2026, 10, 23, 18, 5));
+    expect(filePath).toBe("outputs/2026-11-23-1805-2026-迭代-日报-整理.md");
+
+    expect(buildBrowserPageCitePrompt("https://example.com/pr/12", "PR #12")).toBe(
+      "请参考我当前打开的网页「PR #12」（https://example.com/pr/12）：",
+    );
+    expect(buildBrowserPageCitePrompt("https://example.com/pr/12", "")).toBe(
+      "请参考我当前打开的网页 https://example.com/pr/12：",
+    );
+
+    expect(
+      extractMemoryDraftFromReply("### 日报规范\n- 结论先行，分三段输出\n- 风险项标明责任人\n- 第三行省略"),
+    ).toBe("日报规范；结论先行，分三段输出");
   });
 });

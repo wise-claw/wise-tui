@@ -53,6 +53,7 @@ import {
   ClaudeVirtualMessageList,
   type ChatMessageListNavigationHandle,
 } from "./ClaudeVirtualMessageList";
+import { SessionFailureRecoveryCard } from "./SessionFailureRecoveryCard";
 
 export interface ClaudeChatMessagesPaneProps {
   session: ClaudeSession;
@@ -100,6 +101,7 @@ function chatMessagesPanePropsEqual(
   if (prev.session.repositoryPath !== next.session.repositoryPath) return false;
   if (prev.session.repositoryName !== next.session.repositoryName) return false;
   if (prev.session.status !== next.session.status) return false;
+  if (prev.session.turnTiming !== next.session.turnTiming) return false;
   if (prev.session.diskTranscriptPartial !== next.session.diskTranscriptPartial) return false;
   if (prev.session.transcriptMemoryUnlimited !== next.session.transcriptMemoryUnlimited) return false;
   if (prev.showListEndThinkingHint !== next.showListEndThinkingHint) return false;
@@ -481,6 +483,14 @@ export const ClaudeChatMessagesPane = memo(function ClaudeChatMessagesPane({
           pinUserMessages
         />
       )}
+      {session.status === "error" ? (
+        <SessionFailureRecoveryCard
+          session={session}
+          sessionExecutionEngine={sessionExecutionEngine}
+          onReplayUserMessage={onReplayUserMessage}
+          onCreateNewSession={onCreateNewSession}
+        />
+      ) : null}
     </div>
     </ChatAudioRepositoryContext.Provider>
   );

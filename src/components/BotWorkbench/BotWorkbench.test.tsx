@@ -9,6 +9,7 @@ import { BotAvatar } from "./BotAvatar";
 import { BotRosterSidebar } from "./BotRosterSidebar";
 import { BotFloatingHeader } from "./BotFloatingHeader";
 import { BotBackgroundTaskCard } from "./BotBackgroundTaskCard";
+import { BotBrowserPanel } from "./BotBrowserPanel";
 import { BOT_AVATAR_STYLE_OPTIONS } from "./botWorkbenchHelpers";
 
 const sampleRepo: Repository = {
@@ -241,5 +242,41 @@ describe("Bot Workbench UI components", () => {
     expect(runningHtml).toContain("仍在后台处理：");
     expect(runningHtml).toContain("整理发布清单");
     expect(runningHtml).toContain("调整方向");
+  });
+
+  test("BotBrowserPanel exposes one-click cite-page action when viewing an active web URL", () => {
+    const html = renderToStaticMarkup(
+      <AntdApp>
+        <BotBrowserPanel
+          tabs={[
+            {
+              key: "bot-web:tab-1",
+              state: {
+                id: "tab-1",
+                initialUrl: "https://example.com/report",
+                url: "https://example.com/report",
+                title: "季度总结",
+                loading: false,
+                canGoBack: false,
+                canGoForward: false,
+                zoom: 1,
+                error: null,
+              },
+            },
+          ]}
+          activeKey="bot-web:tab-1"
+          visible={true}
+          onSelectTab={() => {}}
+          onNewTab={() => {}}
+          onOpenUrl={() => {}}
+          onCloseTab={() => {}}
+          onUpdateTab={() => {}}
+          onCiteCurrentPage={() => {}}
+          onClose={() => {}}
+        />
+      </AntdApp>,
+    );
+    expect(html).toContain("引用网页");
+    expect(html).toContain("季度总结");
   });
 });

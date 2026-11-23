@@ -9198,6 +9198,19 @@ button.app-message-part-header:disabled:hover {
   flex-shrink: 0;
 }
 
+.app-session-quick-customize-modal__pin.ant-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  flex-shrink: 0;
+  color: var(--ant-color-text-quaternary);
+}
+
+.app-session-quick-customize-modal__pin--active.ant-btn {
+  color: var(--ant-color-primary);
+  background: color-mix(in srgb, var(--ant-color-primary) 10%, transparent);
+}
+
 .app-session-quick-customize-modal__zone.ant-segmented {
   flex-shrink: 0;
   padding: 2px;

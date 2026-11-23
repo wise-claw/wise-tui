@@ -7,19 +7,23 @@ import {
   useRef,
   useState,
 } from "react";
-import { App, Alert, Button, Modal, Space, Tag, Typography } from "antd";
+import { App, Alert, Button, Input, Modal, Popover, Space, Tag, Tooltip, Typography } from "antd";
 import {
   BookOutlined,
+  BulbOutlined,
+  CheckOutlined,
   CloseOutlined,
   CopyOutlined,
   DatabaseOutlined,
   DownOutlined,
   FolderOutlined,
   FormOutlined,
-  GlobalOutlined,
+  LinkOutlined,
+  PlayCircleOutlined,
   PlusOutlined,
   RadarChartOutlined,
   ReloadOutlined,
+  SaveOutlined,
   ScheduleOutlined,
   SettingOutlined,
   TeamOutlined,
@@ -36,6 +40,7 @@ import { useAgentRegistryQoderAvailable } from "../../hooks/useAgentRegistryQode
 import { useAgentRegistryAntigravityAvailable } from "../../hooks/useAgentRegistryAntigravityAvailable";
 import { useAgentRegistryDeepseekAvailable } from "../../hooks/useAgentRegistryDeepseekAvailable";
 import {
+  addCollabMemory,
   controlCollabRequirement,
   createBotThread,
   createCollabAgent,
@@ -47,21 +52,28 @@ import {
   GLOBAL_BOT_TEMPLATES,
   listBotApprovals,
   listBotBackgroundTasks,
+  listBotLocalSkills,
   listBotRoster,
   listBotThreads,
+  listBotWorkspaceFiles,
   listCollabAgents,
+  listCollabMemories,
   listCollabRequirements,
   markBotRead,
   newCollabRequestId,
   onCollabChanged,
+  publishCollabAgent,
   requestCollabStop,
   setCollabAgentStatus,
   updateBotRosterPrefs,
   updateCollabAgent,
+  writeBotWorkspaceFile,
   type buildRoutinePresetFromSkill,
   type GlobalBotTemplate,
 } from "../../services/collaboration";
 import {
+  listAgentAutomations,
+  runAgentAutomation,
   saveAgentAutomation,
   type AgentAutomation,
 } from "../../services/collaboration/agentAutomations";
@@ -84,6 +96,7 @@ import type {
   BotLocalSkill,
   BotRosterItem,
   BotThread,
+  BotWorkspaceFileEntry,
   CollabAgentProfile,
   CollabAgentSummary,
   CollabRequirementSnapshot,
@@ -128,8 +141,14 @@ import {
 } from "./BotBrowserPanel";
 import { BotBackgroundTaskCard } from "./BotBackgroundTaskCard";
 import { BotBackgroundTaskModal } from "./BotBackgroundTaskModal";
+import { isWebPreviewBlankUrl, webPreviewTabLabel } from "../../utils/webPreviewUrl";
 import {
+  buildBrowserPageCitePrompt,
+  buildSaveReplyFilePath,
   engineDisplayBadge,
+  extractBotPersonaSummary,
+  extractMemoryDraftFromReply,
+  formatRoutineTriggerShort,
   partitionBackgroundTasks,
   resolveInitialBotId,
 } from "./botWorkbenchHelpers";
@@ -245,6 +264,10 @@ function BotActiveStage({
   const [threads, setThreads] = useState<BotThread[]>([]);
   const [approvals, setApprovals] = useState<BotApproval[]>([]);
   const [backgroundTasks, setBackgroundTasks] = useState<BotBackgroundTask[]>([]);
+  const [routines, setRoutines] = useState<AgentAutomation[]>([]);
+  const [localSkills, setLocalSkills] = useState<BotLocalSkill[]>([]);
+  const [memoryCount, setMemoryCount] = useState(0);
+  const [workspaceFiles, setWorkspaceFiles] = useState<BotWorkspaceFileEntry[]>([]);
   const [inspectorRefreshKey, setInspectorRefreshKey] = useState(0);
 
   const [activeSelection, setActiveSelection] = useState<BotThreadSelection>("__new__");
@@ -256,6 +279,12 @@ function BotActiveStage({
   const [enabling, setEnabling] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [runningRoutineId, setRunningRoutineId] = useState<string | null>(null);
+  const [savingDefaultRuntime, setSavingDefaultRuntime] = useState(false);
+  const [quickMemoryOpen, setQuickMemoryOpen] = useState(false);
+  const [quickMemoryDraft, setQuickMemoryDraft] = useState("");
+  const [savingQuickMemory, setSavingQuickMemory] = useState(false);
+  const [savingReplyFile, setSavingReplyFile] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [runtimeConfig, setRuntimeConfig] = useState<{ engine: string; model: string | null } | null>(null);
   const [engineOverride, setEngineOverride] = useState<SessionExecutionEngine>();
@@ -312,13 +341,18 @@ function BotActiveStage({
   const reload = useCallback(async () => {
     const seq = ++reloadSeqRef.current;
     try {
-      const [data, requirements, threadRows, approvalRows, bgTaskRows] = await Promise.all([
-        getCollabAgent(agentId),
-        listCollabRequirements(null, true),
-        listBotThreads(agentId, false).catch(() => [] as BotThread[]),
-        listBotApprovals({ agentId }).catch(() => [] as BotApproval[]),
-        listBotBackgroundTasks(agentId, null, 80).catch(() => [] as BotBackgroundTask[]),
-      ]);
+      const [data, requirements, threadRows, approvalRows, bgTaskRows, allAutomations, skillRows, memoryRows, fileRows] =
+        await Promise.all([
+          getCollabAgent(agentId),
+          listCollabRequirements(null, true),
+          listBotThreads(agentId, false).catch(() => [] as BotThread[]),
+          listBotApprovals({ agentId }).catch(() => [] as BotApproval[]),
+          listBotBackgroundTasks(agentId, null, 80).catch(() => [] as BotBackgroundTask[]),
+          listAgentAutomations().catch(() => [] as AgentAutomation[]),
+          listBotLocalSkills(agentId).catch(() => [] as BotLocalSkill[]),
+          listCollabMemories(agentId, false).catch(() => []),
+          listBotWorkspaceFiles(agentId, "").catch(() => [] as BotWorkspaceFileEntry[]),
+        ]);
       if (seq !== reloadSeqRef.current) return;
 
       const bgChildReqIds = new Set(
@@ -364,6 +398,14 @@ function BotActiveStage({
       setThreads(threadRows);
       setApprovals(approvalRows);
       setBackgroundTasks(bgTaskRows);
+      setRoutines(allAutomations.filter((r) => r.agentId === agentId));
+      setLocalSkills(skillRows);
+      setMemoryCount(memoryRows.filter((m) => !m.deletedAt && m.trust !== "candidate").length);
+      setWorkspaceFiles(
+        fileRows.filter(
+          (f) => !f.isDir && !["agent.json", "SOUL.md", "AGENTS.md"].includes(f.relativePath),
+        ),
+      );
       setInspectorRefreshKey((k) => k + 1);
       setError(null);
     } catch (e) {
@@ -728,7 +770,203 @@ function BotActiveStage({
     browser.toggleOpen();
   }, [browser]);
 
-  const starterPrompts = useMemo(() => buildGlobalAgentStarterPrompts(agent), [agent]);
+  const handleCiteBrowserPage = useCallback(
+    (page: { url: string; title: string }) => {
+      const snippet = buildBrowserPageCitePrompt(page.url, page.title);
+      if (!snippet) return;
+      queueInsertText(snippet);
+      message.info("已将当前网页链接插入输入框");
+    },
+    [message, queueInsertText],
+  );
+
+  const activeBrowserPage = useMemo(() => {
+    if (!browser.open || browser.tabs.length === 0) return null;
+    const activeTab =
+      browser.tabs.find((t) => t.key === browser.activeKey) ?? browser.tabs[0] ?? null;
+    if (!activeTab || isWebPreviewBlankUrl(activeTab.state.url)) return null;
+    return {
+      url: activeTab.state.url.trim(),
+      title: activeTab.state.title?.trim() || webPreviewTabLabel(activeTab.state),
+    };
+  }, [browser.activeKey, browser.open, browser.tabs]);
+
+  const handleRunRoutineNow = useCallback(
+    async (rule: AgentAutomation) => {
+      if (runningRoutineId || agent?.status !== "enabled") return;
+      setRunningRoutineId(rule.id);
+      try {
+        await runAgentAutomation(rule.id, newCollabRequestId("manual-routine"));
+        message.success(`已触发定时任务「${rule.name}」`);
+        const [updatedAutos, updatedThreads] = await Promise.all([
+          listAgentAutomations().catch(() => [] as AgentAutomation[]),
+          listBotThreads(agentId, false).catch(() => [] as BotThread[]),
+        ]);
+        const freshRule = updatedAutos.find((r) => r.id === rule.id);
+        const latestThreadId =
+          freshRule?.lastRun?.threadId ||
+          updatedThreads.find((t) => t.automationId === rule.id)?.id ||
+          null;
+        if (latestThreadId) {
+          activeSelectionRef.current = latestThreadId;
+          setActiveSelection(latestThreadId);
+          setDismissedFailureId(null);
+        }
+        await reload();
+        onRosterChanged();
+      } catch (e) {
+        message.error(formatCollabError(e));
+      } finally {
+        setRunningRoutineId(null);
+      }
+    },
+    [agent?.status, agentId, message, onRosterChanged, reload, runningRoutineId],
+  );
+
+  const latestAssistantReply = useMemo(() => {
+    for (let i = timeline.messages.length - 1; i >= 0; i -= 1) {
+      const m = timeline.messages[i];
+      if (m?.role === "assistant" && typeof m.content === "string" && m.content.trim()) {
+        return m.content.trim();
+      }
+    }
+    return "";
+  }, [timeline.messages]);
+
+  const latestUserPrompt = useMemo(() => {
+    for (let i = visibleRuns.length - 1; i >= 0; i -= 1) {
+      const body = visibleRuns[i]?.requirement.body?.trim();
+      if (body) return body;
+    }
+    return "";
+  }, [visibleRuns]);
+
+  const handleOpenQuickMemory = useCallback(() => {
+    setQuickMemoryDraft(extractMemoryDraftFromReply(latestAssistantReply));
+    setQuickMemoryOpen(true);
+  }, [latestAssistantReply]);
+
+  const handleSaveQuickMemory = useCallback(async () => {
+    const content = quickMemoryDraft.trim();
+    if (!content || savingQuickMemory) return;
+    setSavingQuickMemory(true);
+    try {
+      await addCollabMemory({
+        agentId,
+        scope: "agent",
+        content,
+        trust: "user",
+      });
+      setQuickMemoryOpen(false);
+      setQuickMemoryDraft("");
+      message.success("已保存到长期记忆，后续对话将自动生效");
+      await reload();
+    } catch (e) {
+      message.error(formatCollabError(e));
+    } finally {
+      setSavingQuickMemory(false);
+    }
+  }, [agentId, message, quickMemoryDraft, reload, savingQuickMemory]);
+
+  const handleSaveLatestReplyToFile = useCallback(async () => {
+    if (!latestAssistantReply || savingReplyFile) return;
+    setSavingReplyFile(true);
+    try {
+      const relPath = buildSaveReplyFilePath(activeThread?.title, activeBotName);
+      await writeBotWorkspaceFile(agentId, relPath, latestAssistantReply);
+      message.success(`已保存到工作区：${relPath}`);
+      await reload();
+    } catch (e) {
+      message.error(formatCollabError(e));
+    } finally {
+      setSavingReplyFile(false);
+    }
+  }, [activeBotName, activeThread?.title, agentId, latestAssistantReply, message, reload, savingReplyFile]);
+
+  const handlePromoteThreadToRoutine = useCallback(() => {
+    const prompt = latestUserPrompt || latestAssistantReply.slice(0, 400);
+    if (!prompt) return;
+    setRoutinePresetDraft({
+      name: `${activeThread?.title && activeThread.title !== "新对话" ? activeThread.title : activeBotName} · 定时执行`,
+      prompt,
+      triggerKind: "cron",
+      scheduleExpr: "0 18 * * 1-5",
+      isolateThread: true,
+      enabled: true,
+    });
+    setInspectorTab("routines");
+    browser.closePanel();
+  }, [activeBotName, activeThread?.title, browser, latestAssistantReply, latestUserPrompt]);
+
+  const defaultEngineNormalized = normalizeSessionExecutionEngine(runtimeConfig?.engine);
+  const defaultModelNormalized = runtimeConfig?.model?.trim() || "";
+  const currentModelNormalized =
+    modelOverride === undefined ? defaultModelNormalized : modelOverride.trim();
+  const hasRuntimeOverride = Boolean(
+    runtimeConfig &&
+      ((engineOverride !== undefined && engineOverride !== defaultEngineNormalized) ||
+        (modelOverride !== undefined && currentModelNormalized !== defaultModelNormalized)),
+  );
+
+  const handleSaveRuntimeAsDefault = useCallback(async () => {
+    if (!agent || !runtimeConfig || savingDefaultRuntime) return;
+    setSavingDefaultRuntime(true);
+    try {
+      const fresh = await getCollabAgent(agentId);
+      const nextEngine = engineOverride ?? defaultEngineNormalized;
+      const nextModel = currentModelNormalized || null;
+      const updated = await updateCollabAgent({
+        agentId,
+        expectedRowVersion: fresh.profile.rowVersion,
+        draft: {
+          ...fresh.profile.draft,
+          engineId: nextEngine,
+          model: nextModel,
+        },
+      });
+      await publishCollabAgent(agentId, updated.rowVersion, "从对话底栏设为默认引擎/模型");
+      setEngineOverride(undefined);
+      setModelOverride(undefined);
+      message.success(
+        `已将 ${engineDisplayBadge(nextEngine).label}${nextModel ? ` · ${nextModel}` : ""} 设为「${activeBotName}」默认配置`,
+      );
+      await reload();
+      onRosterChanged();
+    } catch (e) {
+      message.error(formatCollabError(e));
+    } finally {
+      setSavingDefaultRuntime(false);
+    }
+  }, [
+    activeBotName,
+    agent,
+    agentId,
+    currentModelNormalized,
+    defaultEngineNormalized,
+    engineOverride,
+    message,
+    onRosterChanged,
+    reload,
+    runtimeConfig,
+    savingDefaultRuntime,
+  ]);
+
+  const personaSummary = useMemo(() => extractBotPersonaSummary(agent), [agent]);
+  const starterPrompts = useMemo(
+    () =>
+      buildGlobalAgentStarterPrompts(agent, {
+        localSkills,
+        routines,
+        boundRepositoryName: boundRepo?.name ?? null,
+        memoryCount,
+        recentFiles: workspaceFiles,
+      }),
+    [agent, boundRepo?.name, localSkills, memoryCount, routines, workspaceFiles],
+  );
+  const otherGlobalBotCount = useMemo(
+    () => partnerAgents.filter((a) => a.scope === "global" && a.id !== agentId).length,
+    [agentId, partnerAgents],
+  );
   const visibleFailure =
     !timeline.isActive &&
     timeline.latestFailedRun &&
@@ -852,10 +1090,7 @@ function BotActiveStage({
                 <h2>你好，我是{activeBotName}</h2>
                 {rosterItem?.roleBadge && <Tag color="blue">{rosterItem.roleBadge}</Tag>}
               </div>
-              <p className="bot-studio-welcome__desc">
-                {agent?.description ||
-                  "告诉我你想完成的目标，我可以在后台并行安排多引擎任务并自动回传成果，高风险操作前也会暂停征求你的确认。"}
-              </p>
+              <p className="bot-studio-welcome__desc">{personaSummary}</p>
 
               <div className="bot-studio-welcome__meta-strip">
                 <button
@@ -871,10 +1106,22 @@ function BotActiveStage({
                   type="button"
                   className="bot-studio-welcome__meta-chip"
                   onClick={() => toggleInspector("files")}
-                  title="查看 Bot 工作区文件"
+                  title="查看 Bot 工作区文件（每次对话自动感知近 24 个文件）"
                 >
                   <FolderOutlined />
-                  <span>{boundRepo?.name ?? "独立工作区"}</span>
+                  <span>
+                    {boundRepo?.name ?? "独立工作区"}
+                    {workspaceFiles.length > 0 ? ` · ${workspaceFiles.length} 文件` : ""}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="bot-studio-welcome__meta-chip"
+                  onClick={() => toggleInspector("memory")}
+                  title="查看或编辑已生效的长期记忆"
+                >
+                  <DatabaseOutlined />
+                  <span>记忆 {memoryCount}</span>
                 </button>
                 <button
                   type="button"
@@ -883,7 +1130,7 @@ function BotActiveStage({
                   title="查看或新建专属技能"
                 >
                   <BookOutlined />
-                  <span>技能 {rosterItem?.localSkillCount ?? 0}</span>
+                  <span>技能 {localSkills.length || (rosterItem?.localSkillCount ?? 0)}</span>
                 </button>
                 <button
                   type="button"
@@ -892,9 +1139,53 @@ function BotActiveStage({
                   title="管理定时任务与 Webhook"
                 >
                   <ScheduleOutlined />
-                  <span>定时 {rosterItem?.routineCount ?? 0}</span>
+                  <span>定时 {routines.length || (rosterItem?.routineCount ?? 0)}</span>
                 </button>
               </div>
+
+              {routines.length > 0 && (
+                <div className="bot-studio-welcome__routines" aria-label="快捷定时任务">
+                  {routines.slice(0, 3).map((rule) => (
+                    <div key={rule.id} className="bot-welcome-routine-pill">
+                      <span
+                        className={`bot-welcome-routine-pill__dot${
+                          rule.enabled ? " bot-welcome-routine-pill__dot--on" : ""
+                        }`}
+                        aria-hidden
+                      />
+                      <span className="bot-welcome-routine-pill__name" title={rule.name}>
+                        {rule.name}
+                      </span>
+                      <span className="bot-welcome-routine-pill__schedule">
+                        {formatRoutineTriggerShort(rule)}
+                      </span>
+                      {rule.lastRun?.threadId && (
+                        <button
+                          type="button"
+                          className="bot-welcome-routine-pill__link"
+                          onClick={() => {
+                            setActiveSelection(rule.lastRun!.threadId!);
+                            setDismissedFailureId(null);
+                          }}
+                        >
+                          上次结果
+                        </button>
+                      )}
+                      <Button
+                        size="small"
+                        type="link"
+                        icon={<PlayCircleOutlined />}
+                        loading={runningRoutineId === rule.id}
+                        disabled={agent?.status !== "enabled" || busy || Boolean(runningRoutineId)}
+                        className="bot-welcome-routine-pill__run"
+                        onClick={() => void handleRunRoutineNow(rule)}
+                      >
+                        立即运行
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="bot-studio-welcome__actions">
                 {starterPrompts.map((prompt) => (
@@ -1139,6 +1430,86 @@ function BotActiveStage({
                       </button>
                       {timeline.messages.length > 0 && (
                         <>
+                          {!timeline.isActive && latestAssistantReply && (
+                            <>
+                              <Popover
+                                trigger="click"
+                                open={quickMemoryOpen}
+                                onOpenChange={(open) => {
+                                  if (open) {
+                                    handleOpenQuickMemory();
+                                  } else {
+                                    setQuickMemoryOpen(false);
+                                  }
+                                }}
+                                content={
+                                  <div className="bot-quick-memory-popover">
+                                    <Typography.Text strong style={{ fontSize: 12 }}>
+                                      沉淀为长期记忆
+                                    </Typography.Text>
+                                    <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                                      将本次偏好、规范或结论保存为「用户明确偏好」，后续所有对话自动生效。
+                                    </Typography.Text>
+                                    <Input.TextArea
+                                      rows={3}
+                                      value={quickMemoryDraft}
+                                      onChange={(e) => setQuickMemoryDraft(e.target.value)}
+                                      placeholder="例如：日报固定分为「今日完成 / 进行中 / 风险 / 明日计划」四段，用要点列出…"
+                                      autoFocus
+                                      onKeyDown={(e) => {
+                                        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                                          e.preventDefault();
+                                          void handleSaveQuickMemory();
+                                        }
+                                      }}
+                                    />
+                                    <div className="bot-quick-memory-popover__actions">
+                                      <Button size="small" onClick={() => setQuickMemoryOpen(false)}>
+                                        取消
+                                      </Button>
+                                      <Button
+                                        size="small"
+                                        type="primary"
+                                        loading={savingQuickMemory}
+                                        disabled={!quickMemoryDraft.trim()}
+                                        onClick={() => void handleSaveQuickMemory()}
+                                      >
+                                        保存记忆
+                                      </Button>
+                                    </div>
+                                  </div>
+                                }
+                              >
+                                <button
+                                  type="button"
+                                  className="app-session-quick-pill"
+                                  title="将本轮结论或偏好一键存入长期记忆"
+                                >
+                                  <BulbOutlined />
+                                  <span>记住要点</span>
+                                </button>
+                              </Popover>
+                              <button
+                                type="button"
+                                className="app-session-quick-pill"
+                                disabled={savingReplyFile}
+                                onClick={() => void handleSaveLatestReplyToFile()}
+                                title="将最新回复保存为 Bot 工作区中的 Markdown 产物文件"
+                              >
+                                <SaveOutlined />
+                                <span>存为文件</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="app-session-quick-pill"
+                                onClick={handlePromoteThreadToRoutine}
+                                title="将本轮任务设为定时自动执行（Routine）"
+                              >
+                                <ScheduleOutlined />
+                                <span>设为定时</span>
+                              </button>
+                            </>
+                          )}
                           <button
                             type="button"
                             className="app-session-quick-pill"
@@ -1176,15 +1547,17 @@ function BotActiveStage({
                           </button>
                         </>
                       )}
-                      <button
-                        type="button"
-                        className={`app-session-quick-pill${browser.open ? " bot-browser-pill--active" : ""}`}
-                        onClick={handleToggleBrowser}
-                        title={browser.open ? "收起 Wise 内置浏览器" : "打开 Wise 内置浏览器"}
-                      >
-                        <GlobalOutlined />
-                        <span>内置浏览器</span>
-                      </button>
+                      {activeBrowserPage && (
+                        <button
+                          type="button"
+                          className="app-session-quick-pill bot-browser-pill--active"
+                          onClick={() => handleCiteBrowserPage(activeBrowserPage)}
+                          title={`将当前内置浏览器页面「${activeBrowserPage.title}」引用到输入框`}
+                        >
+                          <LinkOutlined />
+                          <span>引用网页</span>
+                        </button>
+                      )}
                     </>
                   }
                   sessionId={session.id}
@@ -1196,18 +1569,91 @@ function BotActiveStage({
                 />
               </div>
 
-              <div className="bot-studio-context-meter" title="当前线程注入的近期对话与后台成果上下文">
-                <span>
-                  对话上下文 · {conversationTurns} 轮
-                  {deliveredThreadBgTasks.length > 0 ? ` · ${deliveredThreadBgTasks.length} 项回传` : ""}
-                </span>
-                <span className="bot-studio-context-meter__bar" aria-hidden>
-                  <span
-                    className="bot-studio-context-meter__fill"
-                    style={{ width: `${Math.min(100, Math.max(8, conversationTurns * 10))}%` }}
-                  />
-                </span>
-              </div>
+              <Popover
+                trigger="click"
+                placement="topRight"
+                content={
+                  <div className="bot-context-inspector-popover">
+                    <div className="bot-context-inspector-popover__title">
+                      下一轮自动注入的 Bot 上下文
+                    </div>
+                    <div className="bot-context-inspector-popover__rows">
+                      <div className="bot-context-inspector-row">
+                        <span>本地时间与星期</span>
+                        <Tag bordered={false} color="blue" style={{ margin: 0 }}>自动注入</Tag>
+                      </div>
+                      <div className="bot-context-inspector-row">
+                        <span>当前线程对话历史</span>
+                        <span>{Math.min(conversationTurns, 10)} / 10 轮</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="bot-context-inspector-row bot-context-inspector-row--link"
+                        onClick={() => toggleInspector("memory")}
+                      >
+                        <span>已生效长期记忆</span>
+                        <span>{memoryCount} 条 →</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="bot-context-inspector-row bot-context-inspector-row--link"
+                        onClick={() => toggleInspector("files")}
+                      >
+                        <span>工作区自动感知文件</span>
+                        <span>{Math.min(workspaceFiles.length, 24)} 个 →</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="bot-context-inspector-row bot-context-inspector-row--link"
+                        onClick={() => toggleInspector("skills")}
+                      >
+                        <span>专属技能（含简介）</span>
+                        <span>{localSkills.length} 个 →</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="bot-context-inspector-row bot-context-inspector-row--link"
+                        onClick={() => toggleInspector("routines")}
+                      >
+                        <span>已配置定时任务</span>
+                        <span>{routines.length} 个 →</span>
+                      </button>
+                      <div className="bot-context-inspector-row">
+                        <span>关联项目工作区</span>
+                        <span>{boundRepo?.name ?? "独立工作区"}</span>
+                      </div>
+                      {deliveredThreadBgTasks.length > 0 && (
+                        <button
+                          type="button"
+                          className="bot-context-inspector-row bot-context-inspector-row--link"
+                          onClick={() => toggleInspector("tasks")}
+                        >
+                          <span>后台已回传成果</span>
+                          <span>{deliveredThreadBgTasks.length} 项 →</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                }
+              >
+                <button
+                  type="button"
+                  className="bot-studio-context-meter bot-studio-context-meter--interactive"
+                  title="点击查看下一轮将注入给 Bot 的全部上下文"
+                >
+                  <span>
+                    上下文 · {conversationTurns} 轮
+                    {memoryCount > 0 ? ` · ${memoryCount} 记忆` : ""}
+                    {deliveredThreadBgTasks.length > 0 ? ` · ${deliveredThreadBgTasks.length} 回传` : ""}
+                  </span>
+                  <span className="bot-studio-context-meter__bar" aria-hidden>
+                    <span
+                      className="bot-studio-context-meter__fill"
+                      style={{ width: `${Math.min(100, Math.max(8, conversationTurns * 10))}%` }}
+                    />
+                  </span>
+                </button>
+              </Popover>
             </div>
 
             <ComposerRegion
@@ -1237,8 +1683,10 @@ function BotActiveStage({
                 placeholder: timeline.isActive
                   ? `${activeBotName} 正在思考回复，可点击右侧停止按钮中止…`
                   : activeThreadBgTasks.length > 0
-                    ? `后台有 ${activeThreadBgTasks.length} 项任务推进中，你可以继续交代其他事情…`
-                    : `接下来想和「${activeBotName}」完成什么？支持 @搭档 协同，Enter 发送`,
+                    ? `后台有 ${activeThreadBgTasks.length} 项任务并行推进中，你可以继续交代其他事情…`
+                    : otherGlobalBotCount > 0
+                      ? `接下来想和「${activeBotName}」完成什么？支持 @搭档 协同，Enter 发送`
+                      : `告诉「${activeBotName}」你想完成的目标、粘贴素材或直接提问，Enter 发送`,
                 footer: runtimeConfig && (
                   <>
                     <ComposerRuntimeSettingsTrigger
@@ -1265,6 +1713,21 @@ function BotActiveStage({
                       onModelChange={(model) => setModelOverride(model === "default" ? "" : model)}
                       disabled={busy || session.status === "running"}
                     />
+                    {hasRuntimeOverride && (
+                      <Tooltip title={`将当前引擎与模型保存为「${activeBotName}」的永久默认配置`}>
+                        <Button
+                          size="small"
+                          type="link"
+                          icon={<CheckOutlined />}
+                          loading={savingDefaultRuntime}
+                          disabled={busy || session.status === "running"}
+                          className="bot-runtime-save-default-btn"
+                          onClick={() => void handleSaveRuntimeAsDefault()}
+                        >
+                          设为默认
+                        </Button>
+                      </Tooltip>
+                    )}
                   </>
                 ),
               }}
@@ -1333,6 +1796,7 @@ function BotActiveStage({
             onOpenUrl={browser.openUrl}
             onCloseTab={browser.closeTab}
             onUpdateTab={browser.updateTab}
+            onCiteCurrentPage={handleCiteBrowserPage}
             onClose={browser.closePanel}
           />
         )}

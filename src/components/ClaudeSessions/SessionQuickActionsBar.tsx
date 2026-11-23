@@ -82,16 +82,20 @@ const AssistantQuickPill = memo(function AssistantQuickPill({
   const activate = useCallback(() => onActivate(id), [id, onActivate]);
   const click = usePointerClickAction(activate);
   const iconTone = "neutral";
+  const tooltipText = assistant?.description?.trim()
+    ? `${pillLabel} — ${assistant.description.trim()}`
+    : pillLabel;
   return (
     <button
       type="button"
       className="app-session-quick-pill"
-      title={pillLabel}
+      title={tooltipText}
       onPointerDown={click.onPointerDown}
       onClick={click.onClick}
     >
       <span
         className={`app-session-quick-pill__icon app-session-quick-pill__icon--${iconTone}`}
+        style={assistant?.avatarColor ? { color: assistant.avatarColor } : undefined}
         aria-hidden
       >
         {actionMenuIcon(id, assistant)}
@@ -199,10 +203,12 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
     const items: MenuProps["items"] = overflow.map((id) => {
       const meta = resolveSessionQuickActionMeta(id, catalog);
       if (isAssistantTemplateQuickActionId(id)) {
+        const assistant = assistantsById.get(id);
         return {
           key: id,
           label: meta.label,
-          icon: actionMenuIcon(id, assistantsById.get(id)),
+          title: assistant?.description?.trim() || meta.label,
+          icon: actionMenuIcon(id, assistant),
           onClick: () => activateAssistantById(id),
         };
       }

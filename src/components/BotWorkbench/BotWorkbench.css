@@ -1787,3 +1787,172 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   background: var(--ant-color-primary-bg) !important;
   color: var(--ant-color-primary) !important;
 }
+
+/* ── Welcome Quick-Run Routines Strip ── */
+
+.bot-studio-welcome__routines {
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.bot-welcome-routine-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  font-size: 12px;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.bot-welcome-routine-pill:hover {
+  border-color: var(--ant-color-primary-border);
+}
+
+.bot-welcome-routine-pill__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ant-color-text-quaternary);
+}
+
+.bot-welcome-routine-pill__dot--on {
+  background: var(--ant-color-success);
+}
+
+.bot-welcome-routine-pill__name {
+  font-weight: 500;
+  color: var(--ant-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+.bot-welcome-routine-pill__schedule {
+  font-size: 11px;
+  color: var(--ant-color-text-tertiary);
+  flex-shrink: 0;
+}
+
+.bot-welcome-routine-pill__link {
+  border: 0;
+  background: transparent;
+  color: var(--ant-color-text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 0 4px;
+  flex-shrink: 0;
+}
+
+.bot-welcome-routine-pill__link:hover {
+  color: var(--ant-color-primary);
+}
+
+.bot-welcome-routine-pill__run {
+  height: 22px !important;
+  padding: 0 4px !important;
+  font-size: 12px !important;
+  flex-shrink: 0;
+}
+
+/* ── Quick Memory Capture Popover ── */
+
+.bot-quick-memory-popover {
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bot-quick-memory-popover__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* ── Interactive Context Transparency Meter & Popover ── */
+
+.bot-studio-context-meter--interactive {
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.bot-studio-context-meter--interactive:hover {
+  background: var(--wise-row-hover-bg);
+  border-color: var(--ant-color-border-secondary);
+}
+
+.bot-context-inspector-popover {
+  width: 268px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bot-context-inspector-popover__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+
+.bot-context-inspector-popover__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bot-context-inspector-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+}
+
+.bot-context-inspector-row > span:last-child {
+  color: var(--ant-color-text);
+  font-weight: 500;
+}
+
+.bot-context-inspector-row--link {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: background 120ms ease;
+}
+
+.bot-context-inspector-row--link:hover {
+  background: var(--wise-row-hover-bg);
+}
+
+.bot-context-inspector-row--link:hover > span:last-child {
+  color: var(--ant-color-primary);
+}
+
+/* ── Save Engine/Model Override as Default ── */
+
+.bot-runtime-save-default-btn {
+  height: 22px !important;
+  padding: 0 6px !important;
+  font-size: 11.5px !important;
+  margin-inline-start: 2px;
+}

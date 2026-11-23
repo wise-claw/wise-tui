@@ -2,7 +2,10 @@ import type {
   BotAvatarStyle,
   BotBackgroundTask,
   BotRosterItem,
+  CollabAgentProfile,
 } from "../../types/collaboration";
+import type { AgentAutomation } from "../../services/collaboration/agentAutomations";
+import { formatAutomationIntervalLabel } from "../Collaboration/agents/globalAgentWorkspaceState";
 
 export type BotRosterFilter = "all" | "running" | "approval" | "unread";
 
@@ -174,4 +177,90 @@ export function summarizeBotRosterStats(items: readonly BotRosterItem[]): {
     if (item.hasUnread) unread += 1;
   }
   return { total: items.length, running, pendingApprovals, unread };
+}
+
+export function extractBotPersonaSummary(
+  agent: Pick<CollabAgentProfile, "description" | "draft"> | null | undefined,
+): string {
+  const desc = agent?.description?.trim();
+  if (desc) return desc;
+  const soul = agent?.draft?.soulMd?.trim() ?? "";
+  if (soul) {
+    for (const rawLine of soul.split(/\r?\n/)) {
+      const line = rawLine
+        .trim()
+        .replace(/^#+\s*/, "")
+        .replace(/^[-*]\s+/, "")
+        .replace(/\*\*/g, "")
+        .trim();
+      if (!line || line === "身份" || line === "角色" || line.length < 6) continue;
+      return line.length > 96 ? `${line.slice(0, 96)}…` : line;
+    }
+  }
+  return "告诉我你想完成的目标，我会自动结合工作区文件、长期记忆与技能为你交付结果，高风险操作前会先征求你的确认。";
+}
+
+export function formatRoutineTriggerShort(
+  routine: Pick<AgentAutomation, "triggerKind" | "scheduleExpr" | "intervalMinutes" | "eventName">,
+): string {
+  switch (routine.triggerKind) {
+    case "cron":
+      return routine.scheduleExpr ? `定时 ${routine.scheduleExpr}` : "定时 Cron";
+    case "webhook":
+      return "Webhook";
+    case "event":
+      return routine.eventName ? `事件 · ${routine.eventName}` : "事件触发";
+    default:
+      return formatAutomationIntervalLabel(routine.intervalMinutes || 60);
+  }
+}
+
+export function buildSaveReplyFilePath(
+  threadTitle: string | null | undefined,
+  botName: string | null | undefined,
+  now = new Date(),
+): string {
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const dd = String(now.getDate()).padStart(2, "0");
+  const hh = String(now.getHours()).padStart(2, "0");
+  const min = String(now.getMinutes()).padStart(2, "0");
+  const rawBase = (threadTitle && threadTitle !== "新对话" ? threadTitle : botName || "output").trim();
+  const safeBase =
+    rawBase
+      .replace(/[\\/:*?"<>|\r\n]+/g, "-")
+      .replace(/\s+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 32) || "output";
+  return `outputs/${yyyy}-${mm}-${dd}-${hh}${min}-${safeBase}.md`;
+}
+
+export function buildBrowserPageCitePrompt(url: string, title?: string | null): string {
+  const cleanUrl = url.trim();
+  if (!cleanUrl) return "";
+  const cleanTitle = (title ?? "").trim();
+  if (cleanTitle && cleanTitle !== cleanUrl) {
+    return `请参考我当前打开的网页「${cleanTitle}」（${cleanUrl}）：`;
+  }
+  return `请参考我当前打开的网页 ${cleanUrl}：`;
+}
+
+export function extractMemoryDraftFromReply(replyText: string | null | undefined): string {
+  const raw = (replyText ?? "").trim();
+  if (!raw) return "";
+  const lines: string[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const cleaned = line
+      .trim()
+      .replace(/^#+\s*/, "")
+      .replace(/^[-*>]\s+/, "")
+      .replace(/`+/g, "")
+      .trim();
+    if (!cleaned || cleaned.startsWith("```") || cleaned.startsWith("---")) continue;
+    lines.push(cleaned);
+    if (lines.join("；").length >= 160 || lines.length >= 2) break;
+  }
+  const joined = lines.join("；");
+  return joined.length > 220 ? `${joined.slice(0, 220)}…` : joined;
 }

@@ -588,6 +588,22 @@ export const Topbar = memo(function Topbar({
             path={topbarOpenPath}
             selectedOpenAppId={selectedOpenAppId}
             onSelectOpenAppId={setSelectedOpenAppId}
+            onOpenInTerminal={() => {
+              if (!topbarOpenPath) return;
+              const cmd = repositoryRunCommand.terminalRunCommand.trim();
+              const handler = cmd
+                ? tryOpenWorkspaceInDefaultTerminalWithCommand
+                : tryOpenWorkspaceInDefaultTerminal;
+              void handler(topbarOpenPath, cmd).then((result) => {
+                if (!result.ok) message.warning(result.message);
+              });
+            }}
+            onOpenDirectory={() => {
+              if (!topbarOpenPath) return;
+              void openInFinder(topbarOpenPath).catch((err: unknown) => {
+                message.error(err instanceof Error ? err.message : "打开目录失败");
+              });
+            }}
           />
         ) : null}
         {topbarToolsReady ? <div className="app-topbar-divider" aria-hidden="true" /> : null}
