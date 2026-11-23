@@ -105,6 +105,7 @@ export const WorkspaceFileTreeRail = memo(function WorkspaceFileTreeRail({
         headerPrefix={headerPrefix}
         activeRepositoryPath={trimmedRepositoryPath}
         activeRepositoryName={repositoryName}
+        repositoryEntries={repositoryEntries}
         search={search}
         onSearchChange={setSearch}
         onOpenFile={handleOpenFile}

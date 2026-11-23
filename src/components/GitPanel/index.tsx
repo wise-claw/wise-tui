@@ -58,8 +58,14 @@ export type { GitPanelOpenFileOptions } from "./types";
 interface Props {
   repositoryPath: string | undefined;
   repositoryName: string | undefined;
-  /** 多仓库模式：一次展示工作区内全部 Git 仓库（≥2 个仓库时启用）。 */
+  /** 多仓库模式：一次展示工作区内全部 Git 仓库（≥2 个仓库或显式多仓工作区模式时启用）。 */
   repositoryEntries?: GitPanelRepositoryEntry[];
+  /** 处于显式多仓同步开发模式时强制使用多仓面板（即便临时调整为 0/1 仓也保留调整入口）。 */
+  forceMultiMode?: boolean;
+  /** 多仓工作区名称（可选，用于多仓面板头部提示）。 */
+  multiRepoTitle?: string;
+  /** 调整多仓成员仓库回调。 */
+  onManageMultiRepoRepositories?: () => void;
   onOpenFile?: (path: string, options?: GitPanelOpenFileOptions) => void;
   /** 左栏整合头部：Tab 切换等 */
   headerPrefix?: ReactNode;
@@ -68,14 +74,16 @@ interface Props {
 }
 
 export function GitPanel(props: Props) {
-  if ((props.repositoryEntries?.length ?? 0) >= 2) {
+  if (props.forceMultiMode || (props.repositoryEntries?.length ?? 0) >= 2) {
     return (
       <GitMultiRepoPanel
-        repositoryEntries={props.repositoryEntries!}
+        repositoryEntries={props.repositoryEntries ?? []}
         headerPrefix={props.headerPrefix}
         onOpenFile={props.onOpenFile}
         activeRepositoryPath={props.repositoryPath}
         lazyMount={props.lazyMount}
+        multiRepoTitle={props.multiRepoTitle}
+        onManageRepositories={props.onManageMultiRepoRepositories}
       />
     );
   }

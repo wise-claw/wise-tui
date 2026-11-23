@@ -61,11 +61,14 @@ export async function executeCodexRpcCode(
   collabIsolation?: { scopeId: string; mcpConfigPath?: string; allowedTools?: string; readOnly?: boolean },
   /** 持久目标：设置后由 app-server 自动开启 turn，prompt 仅用于转录展示。 */
   goal?: { objective: string; tokenBudget?: number | null },
+  /** 多仓同步模式挂载的额外可写仓库目录列表。 */
+  addDirs?: string[],
 ): Promise<void> {
   const normalizedResumeId = codexResumeSessionId?.trim() || null;
   const trimmedEffort = effort?.trim();
   // "default" is a UI preference, never an app-server reasoning effort.
   const normalizedEffort = trimmedEffort && trimmedEffort !== "default" ? trimmedEffort : undefined;
+  const cleanedAddDirs = (addDirs ?? []).map((dir) => dir.trim()).filter(Boolean);
   return invoke("execute_codex_rpc", {
     params: {
       projectPath: repositoryPath,
@@ -84,6 +87,7 @@ export async function executeCodexRpcCode(
             ...(goal.tokenBudget != null ? { goalTokenBudget: goal.tokenBudget } : {}),
           }
         : {}),
+      ...(cleanedAddDirs.length > 0 ? { addDirs: cleanedAddDirs } : {}),
     },
   });
 }

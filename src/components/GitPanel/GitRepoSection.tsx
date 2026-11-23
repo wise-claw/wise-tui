@@ -713,6 +713,12 @@ function GitRepoSectionInner({
           {changeCount > 0 ? (
             <span className="git-repo-section__change-count">{changeCount}</span>
           ) : null}
+          {status && (status.additions > 0 || status.deletions > 0) ? (
+            <span className="git-repo-section__diff-stat" aria-label={`新增 ${status.additions} 行，删除 ${status.deletions} 行`}>
+              {status.additions > 0 ? <span className="git-repo-section__diff-add">+{status.additions}</span> : null}
+              {status.deletions > 0 ? <span className="git-repo-section__diff-del">-{status.deletions}</span> : null}
+            </span>
+          ) : null}
         </button>
         <div
           className="git-repo-section__actions"

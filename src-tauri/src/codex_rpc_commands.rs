@@ -299,6 +299,9 @@ pub(crate) struct ExecuteCodexRpcParams {
     goal_objective: Option<String>,
     #[serde(default)]
     goal_token_budget: Option<u64>,
+    /// 多仓同步模式挂载的额外可写仓库目录列表（写入 `sandbox_workspace_write.writable_roots`）。
+    #[serde(default)]
+    add_dirs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -591,6 +594,23 @@ pub(crate) async fn execute_codex_rpc(
         load_codex_default_settings(&db)
     };
     let mut thread_config = codex_rpc_thread_config_with_context(default_settings.as_ref(), params.system_context.as_deref());
+    if !params.read_only {
+        let extra_roots: Vec<String> = params
+            .add_dirs
+            .iter()
+            .map(|dir| dir.trim())
+            .filter(|dir| !dir.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+        if !extra_roots.is_empty() {
+            thread_config
+                .get_or_insert_with(Default::default)
+                .insert(
+                    "sandbox_workspace_write".to_string(),
+                    json!({ "writable_roots": extra_roots }),
+                );
+        }
+    }
     let isolated_home=if let Some(isolation)=params.collab_isolation.as_ref() {
         let source=crate::codex_config_dir::user_codex_dir();
         let root=crate::wise_dir()?.join("collab/codex-rpc");

@@ -33,6 +33,9 @@ export type LeftSidebarRepoPanelBottomSlotProps = {
   effectiveRepoPanelPath: string;
   repoPanelRepositoryName: string;
   gitPanelRepositoryEntries: GitPanelRepositoryEntry[];
+  multiRepoWorkspaceId?: string | null;
+  multiRepoWorkspaceName?: string | null;
+  onManageMultiRepoRepositories?: () => void;
   handleOpenExplorerFile: (relativePath: string, options?: GitPanelOpenFileOptions) => void;
   repositoryFileTreeSearch: string;
   onRepositoryFileTreeSearchChange: (value: string) => void;
@@ -51,6 +54,8 @@ function toEqualProps(
     showGitOnLeft: props.repoPanelRenderState.showGitOnLeft,
     showFilesOnLeft: props.repoPanelRenderState.showFilesOnLeft,
     gitPanelRepositoryEntries: props.gitPanelRepositoryEntries,
+    multiRepoWorkspaceId: props.multiRepoWorkspaceId,
+    multiRepoWorkspaceName: props.multiRepoWorkspaceName,
   };
 }
 
@@ -64,6 +69,9 @@ function LeftSidebarRepoPanelBottomSlotInner({
   effectiveRepoPanelPath,
   repoPanelRepositoryName,
   gitPanelRepositoryEntries,
+  multiRepoWorkspaceId,
+  multiRepoWorkspaceName,
+  onManageMultiRepoRepositories,
   handleOpenExplorerFile,
   repositoryFileTreeSearch,
   onRepositoryFileTreeSearchChange,
@@ -193,6 +201,9 @@ function LeftSidebarRepoPanelBottomSlotInner({
           repositoryPath={effectiveRepoPanelPath}
           repositoryName={repoPanelRepositoryName}
           repositoryEntries={gitPanelRepositoryEntries}
+          forceMultiMode={Boolean(multiRepoWorkspaceId)}
+          multiRepoTitle={multiRepoWorkspaceName ?? undefined}
+          onManageMultiRepoRepositories={onManageMultiRepoRepositories}
           onOpenFile={handleOpenExplorerFile}
           lazyMount
         />
@@ -216,6 +227,7 @@ function LeftSidebarRepoPanelBottomSlotInner({
         headerPrefix={leftTabSwitcherPrefix ?? <span className="app-repo-panel-view-title">文件</span>}
         activeRepositoryPath={effectiveRepoPanelPath}
         activeRepositoryName={repoPanelRepositoryName}
+        repositoryEntries={gitPanelRepositoryEntries}
         search={repositoryFileTreeSearch}
         onSearchChange={onRepositoryFileTreeSearchChange}
         onOpenFile={handleOpenExplorerFile}

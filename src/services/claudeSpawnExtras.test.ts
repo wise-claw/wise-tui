@@ -290,4 +290,89 @@ describe("claudeSpawnExtras", () => {
       expect(extras?.appendSystemPrompt ?? "").not.toContain(ULTRACODE_SYSTEM_PROMPT_BLOCK);
     });
   });
+
+  describe("resolveClaudeSpawnExtrasForSession 多仓同步范围注入", () => {
+    test("动态注入多仓 --add-dir 与严格范围系统提示，并随成员增减实时变化", async () => {
+      const {
+        __resetMultiRepoWorkspaceStoreForTest,
+        addRepositoriesToMultiRepoWorkspace,
+        createMultiRepoWorkspace,
+        removeRepositoryFromMultiRepoWorkspace,
+      } = await import("../stores/multiRepoWorkspaceStore");
+      __resetMultiRepoWorkspaceStoreForTest();
+      mockedGlobalUltracodeRaw = '{"ultracode": false}';
+
+      const repos = [
+        {
+          id: 1,
+          name: "wise-tui",
+          path: "/work/wise-tui",
+          repositoryType: "frontend" as const,
+          createdAt: "",
+          updatedAt: "",
+        },
+        {
+          id: 2,
+          name: "ai-agent-book",
+          path: "/work/ai-agent-book",
+          repositoryType: "document" as const,
+          createdAt: "",
+          updatedAt: "",
+        },
+        {
+          id: 3,
+          name: "extra-service",
+          path: "/work/extra-service",
+          repositoryType: "backend" as const,
+          createdAt: "",
+          updatedAt: "",
+        },
+      ];
+      const ws = createMultiRepoWorkspace({ name: "全栈协同", repositoryIds: [1, 2] });
+      const session = {
+        id: "mrw-sess",
+        repositoryPath: "/work/wise-tui",
+        repositoryName: "多仓: 全栈协同",
+        multiRepoWorkspaceId: ws.id,
+      };
+
+      const initial = await resolveClaudeSpawnExtrasForSession({
+        session,
+        projects: [],
+        repositories: repos,
+        preferredProjectId: null,
+        activeAssistantId: null,
+      });
+      expect(initial?.addDirs).toEqual(["/work/ai-agent-book"]);
+      expect(initial?.appendSystemPrompt).toContain("/work/wise-tui");
+      expect(initial?.appendSystemPrompt).toContain("/work/ai-agent-book");
+      expect(initial?.appendSystemPrompt).not.toContain("/work/extra-service");
+
+      // 动态追加第 3 个仓库
+      addRepositoriesToMultiRepoWorkspace(ws.id, [3]);
+      const expanded = await resolveClaudeSpawnExtrasForSession({
+        session,
+        projects: [],
+        repositories: repos,
+        preferredProjectId: null,
+        activeAssistantId: null,
+      });
+      expect(expanded?.addDirs).toEqual(["/work/ai-agent-book", "/work/extra-service"]);
+      expect(expanded?.appendSystemPrompt).toContain("/work/extra-service");
+
+      // 动态移出第 2 个仓库
+      removeRepositoryFromMultiRepoWorkspace(ws.id, 2);
+      const narrowed = await resolveClaudeSpawnExtrasForSession({
+        session,
+        projects: [],
+        repositories: repos,
+        preferredProjectId: null,
+        activeAssistantId: null,
+      });
+      expect(narrowed?.addDirs).toEqual(["/work/extra-service"]);
+      expect(narrowed?.appendSystemPrompt).not.toContain("/work/ai-agent-book");
+
+      __resetMultiRepoWorkspaceStoreForTest();
+    });
+  });
 });

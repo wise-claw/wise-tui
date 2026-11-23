@@ -1,0 +1,48 @@
+.app-multi-repo-files-switcher {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-bottom: 1px solid var(--app-workspace-glass-border, var(--ant-color-border-secondary));
+  background: var(--ant-color-bg-container);
+  scrollbar-width: none;
+  flex-shrink: 0;
+}
+
+.app-multi-repo-files-switcher::-webkit-scrollbar {
+  display: none;
+}
+
+.app-multi-repo-files-switcher__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 150px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--ant-color-fill-quaternary);
+  color: var(--ant-color-text-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.app-multi-repo-files-switcher__pill:hover {
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text);
+}
+
+.app-multi-repo-files-switcher__pill--active {
+  background: var(--ant-color-primary-bg);
+  border-color: var(--ant-color-primary-border);
+  color: var(--ant-color-primary);
+  font-weight: 500;
+}

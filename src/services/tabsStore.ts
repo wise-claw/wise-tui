@@ -92,6 +92,11 @@ export function normalizePersistedSession(raw: unknown): ClaudeSession {
   if (!isClaudeReasoningEffort(v.claudeReasoningEffort)) {
     delete out.claudeReasoningEffort;
   }
+  if (typeof v.multiRepoWorkspaceId === "string" && v.multiRepoWorkspaceId.trim()) {
+    out.multiRepoWorkspaceId = v.multiRepoWorkspaceId.trim();
+  } else {
+    delete out.multiRepoWorkspaceId;
+  }
   const session = out as unknown as ClaudeSession;
   if (Array.isArray(session.messages) && session.messages.length > 0) {
     return { ...session, messages: foldToolResultUserMessagesIntoAssistant(session.messages) };

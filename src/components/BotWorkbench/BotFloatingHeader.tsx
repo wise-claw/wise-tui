@@ -442,6 +442,7 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
           <Button
             type="text"
             size="small"
+            className="bot-studio-topbar__roster-toggle"
             icon={rosterOpen ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
             aria-label="切换 Bot 花名册"
             onClick={onToggleRoster}
@@ -539,7 +540,7 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
                 aria-label="后台任务面板"
                 onClick={() => onToggleInspector("tasks")}
               >
-                任务
+                <span className="bot-studio-topbar__btn-label">任务</span>
               </Button>
             </Badge>
           </Tooltip>
@@ -553,7 +554,7 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
               aria-label="工作区文件"
               onClick={() => onToggleInspector("files")}
             >
-              文件
+              <span className="bot-studio-topbar__btn-label">文件</span>
             </Button>
           </Tooltip>
           <Tooltip title={browserOpen ? "收起内置浏览器" : "打开内置浏览器"}>
@@ -566,7 +567,7 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
               aria-label="打开内置浏览器"
               onClick={onOpenBrowser}
             >
-              浏览器
+              <span className="bot-studio-topbar__btn-label">浏览器</span>
             </Button>
           </Tooltip>
           <Dropdown trigger={["click"]} menu={capabilitiesMenu} placement="bottomRight">
@@ -577,20 +578,24 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
               className="bot-studio-topbar__tool-btn"
               icon={<AppstoreOutlined />}
               aria-label="更多 Bot 能力"
+              title={activeSecondaryLabel ? `能力：${activeSecondaryLabel}` : "更多 Bot 能力"}
             >
-              {activeSecondaryLabel ?? "能力"}
-              <DownOutlined style={{ fontSize: 10, marginInlineStart: 2 }} />
+              <span className="bot-studio-topbar__btn-label">{activeSecondaryLabel ?? "能力"}</span>
+              <DownOutlined className="bot-studio-topbar__cap-chevron" />
             </Button>
           </Dropdown>
-          <Button
-            size="small"
-            shape="round"
-            icon={<ShareAltOutlined />}
-            className="bot-studio-share-btn"
-            onClick={onOpenShare}
-          >
-            分享
-          </Button>
+          <Tooltip title="分享 Bot 卡片或会话">
+            <Button
+              size="small"
+              shape="round"
+              icon={<ShareAltOutlined />}
+              className="bot-studio-share-btn"
+              aria-label="分享"
+              onClick={onOpenShare}
+            >
+              <span className="bot-studio-topbar__btn-label">分享</span>
+            </Button>
+          </Tooltip>
         </Space>
       </div>
     </header>

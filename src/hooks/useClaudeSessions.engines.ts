@@ -422,6 +422,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     repositoryPath: string;
     prompt: string;
     systemContext?: string;
+    addDirs?: string[];
     collabIsolation?: { scopeId: string; mcpConfigPath?: string; allowedTools?: string; readOnly?: boolean };
     modelArg: string | undefined;
     contextExecutionEngine: SessionExecutionEngine;
@@ -520,6 +521,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
         params.systemContext,
         params.collabIsolation,
         dispatchedGoalIntent ?? undefined,
+        params.addDirs,
       );
     } catch (e) {
       clearCodexGoalIntent(tabSessionId);
@@ -1202,11 +1204,19 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     const resolver = claudeSessionsOptionsRef.current?.resolveExecutionEngineRef?.current;
     const engine: SessionExecutionEngine =
       session && resolver ? resolver(session) : getCachedDefaultExecutionEngine();
+    const multiRepoScopeResolver = claudeSessionsOptionsRef.current?.resolveMultiRepoScopeRef?.current;
+    const multiRepoScope = session && multiRepoScopeResolver ? multiRepoScopeResolver(session) : null;
+    const effectiveRepositoryPath = multiRepoScope?.cwd?.trim() || params.repositoryPath;
+    const effectiveParams =
+      effectiveRepositoryPath !== params.repositoryPath
+        ? { ...params, repositoryPath: effectiveRepositoryPath }
+        : params;
 
     if (engine !== "claude") await params.beforeSpawn?.();
-    // Claude 走 `--append-system-prompt` 注入回复语言与仓库 Harness 经验；其余引擎按原生 systemContext 或运行时前缀注入。
+    // Claude 走 `--append-system-prompt` + `--add-dir` 注入回复语言、仓库 Harness 与多仓范围；其余引擎按原生 systemContext 或运行时前缀注入。
     const collabBinding = getCollabSessionBinding(params.tabSessionId);
     const groupContext = collabBinding?.extras.appendSystemPrompt ?? null;
+    const multiRepoContext = engine !== "claude" ? (multiRepoScope?.systemContext ?? null) : null;
     const collabIsolation = collabBinding ? {
       scopeId: collabBinding.kind === "attempt" ? collabBinding.attemptId : `${collabBinding.agentId}:${collabBinding.originSessionId}`,
       mcpConfigPath: collabBinding.extras.mcpConfigPath,
@@ -1217,7 +1227,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       engine !== "claude" && !collabBinding && !session?.isSide && !session?.groupExecution
         ? (
             await resolveEvolvingHarnessContextForTurn({
-              repositoryPath: params.repositoryPath,
+              repositoryPath: effectiveRepositoryPath,
               sessionId: params.tabSessionId,
               turnKey: String(params.turnNonce),
               userPrompt: params.prompt,
@@ -1225,7 +1235,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
             }).catch(() => ({ promptBlock: null, injectedAssets: [] }))
           ).promptBlock
         : null;
-    const effectiveSystemContext = [groupContext, evolvingBlock]
+    const effectiveSystemContext = [groupContext, multiRepoContext, evolvingBlock]
       .filter((part): part is string => Boolean(part && part.trim()))
       .join("\n\n") || null;
     // 非 Claude 引擎在调用层携带运行上下文，会话中保留用户原文。
@@ -1253,9 +1263,10 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       await runCodexRpcOneshotWithInvocation({
         tabSessionId: params.tabSessionId,
         turnNonce: params.turnNonce,
-        repositoryPath: params.repositoryPath,
+        repositoryPath: effectiveRepositoryPath,
         prompt: enginePrompt,
         systemContext: effectiveSystemContext || undefined,
+        addDirs: multiRepoScope?.addDirs,
         collabIsolation,
         modelArg: params.modelArg,
         contextExecutionEngine,
@@ -1270,7 +1281,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       await runCursorOneshotWithInvocation({
         tabSessionId: params.tabSessionId,
         turnNonce: params.turnNonce,
-        repositoryPath: params.repositoryPath,
+        repositoryPath: effectiveRepositoryPath,
         prompt: enginePrompt,
         modelArg: params.modelArg,
         cursorAgentId,
@@ -1287,7 +1298,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       await runOpencodeOneshotWithInvocation({
         tabSessionId: params.tabSessionId,
         turnNonce: params.turnNonce,
-        repositoryPath: params.repositoryPath,
+        repositoryPath: effectiveRepositoryPath,
         prompt: enginePrompt,
         modelArg: params.modelArg,
         contextExecutionEngine: "opencode",
@@ -1304,7 +1315,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       await runDeepseekOneshotWithInvocation({
         tabSessionId: params.tabSessionId,
         turnNonce: params.turnNonce,
-        repositoryPath: params.repositoryPath,
+        repositoryPath: effectiveRepositoryPath,
         prompt: enginePrompt,
         modelArg: params.modelArg,
         deepseekResumeSessionId,
@@ -1320,7 +1331,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       await runGeminiOneshotWithInvocation({
         tabSessionId: params.tabSessionId,
         turnNonce: params.turnNonce,
-        repositoryPath: params.repositoryPath,
+        repositoryPath: effectiveRepositoryPath,
         prompt: enginePrompt,
         modelArg: params.modelArg,
         geminiResumeSessionId,
@@ -1336,7 +1347,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       await runQoderOneshotWithInvocation({
         tabSessionId: params.tabSessionId,
         turnNonce: params.turnNonce,
-        repositoryPath: params.repositoryPath,
+        repositoryPath: effectiveRepositoryPath,
         prompt: enginePrompt,
         modelArg: params.modelArg,
         qoderResumeSessionId,
@@ -1352,7 +1363,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       await runAntigravityOneshotWithInvocation({
         tabSessionId: params.tabSessionId,
         turnNonce: params.turnNonce,
-        repositoryPath: params.repositoryPath,
+        repositoryPath: effectiveRepositoryPath,
         prompt: enginePrompt,
         modelArg: params.modelArg,
         antigravityResumeSessionId,
@@ -1361,9 +1372,9 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       return;
     }
     if (sessionUsesStreamingConnection(session, defaultConnectionKindRef.current)) {
-      await runClaudeStreamingWithInvocation(params);
+      await runClaudeStreamingWithInvocation(effectiveParams);
     } else {
-      await runClaudeOneshotWithInvocation(params);
+      await runClaudeOneshotWithInvocation(effectiveParams);
     }
   };
 

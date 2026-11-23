@@ -553,6 +553,8 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  container-type: inline-size;
+  container-name: bot-stage;
 }
 
 .bot-studio-topbar {
@@ -562,10 +564,11 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   border-bottom: 1px solid var(--ant-color-border-secondary);
   background: var(--wise-surface-canvas);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+  overflow-x: clip;
 }
 
 .bot-studio-topbar__drag {
@@ -586,6 +589,11 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
 
 .bot-studio-topbar__left {
   gap: 6px;
+  overflow: hidden;
+}
+
+.bot-studio-topbar__roster-toggle {
+  flex-shrink: 0;
 }
 
 .bot-studio-topbar__center {
@@ -594,9 +602,12 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
 
 .bot-studio-topbar__right {
   justify-content: flex-end;
+  min-width: max-content;
 }
 
 .bot-studio-topbar__name {
+  min-width: 0;
+  flex: 0 1 auto;
   font-size: 13px;
   font-weight: 600;
   color: var(--ant-color-text);
@@ -631,6 +642,7 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   align-items: center;
   gap: 4px;
   min-width: 0;
+  flex: 0 1 auto;
   max-width: 190px;
   height: 26px;
   padding: 0 7px 0 4px;
@@ -640,6 +652,7 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   color: var(--ant-color-text-secondary);
   font-size: 12px;
   cursor: pointer;
+  overflow: hidden;
   transition: background 120ms ease, color 120ms ease;
 }
 
@@ -693,6 +706,11 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   border-radius: 7px;
   display: inline-flex;
   align-items: center;
+}
+
+.bot-studio-topbar__cap-chevron {
+  font-size: 10px;
+  margin-inline-start: 2px;
 }
 
 .bot-roster-discover-btn {
@@ -751,6 +769,8 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   display: inline-flex;
   align-items: center;
   gap: 9px;
+  max-width: 100%;
+  min-width: 0;
   padding: 4px 12px 4px 8px;
   border-radius: 999px;
   border: 1px solid var(--ant-color-border-secondary);
@@ -776,12 +796,18 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   flex-direction: column;
   align-items: flex-start;
   line-height: 1.2;
+  min-width: 0;
+  max-width: 180px;
 }
 
 .bot-floating-pill__title {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ant-color-text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .bot-floating-pill__meta {
@@ -790,6 +816,10 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   gap: 5px;
   font-size: 10.5px;
   color: var(--ant-color-text-tertiary);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .bot-floating-pill__meta--live {
@@ -805,10 +835,67 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
 .bot-floating-pill__chevron {
   font-size: 10px;
   color: var(--ant-color-text-tertiary);
+  flex-shrink: 0;
 }
 
 .bot-studio-share-btn {
   margin-left: 4px;
+}
+
+@container bot-stage (max-width: 840px) {
+  .bot-studio-topbar__name,
+  .bot-studio-topbar__tag,
+  .bot-studio-topbar__thread-sep {
+    display: none;
+  }
+
+  .bot-studio-topbar__thread-trigger {
+    padding-inline: 6px;
+  }
+}
+
+@container bot-stage (max-width: 680px) {
+  .bot-studio-topbar__btn-label {
+    display: none;
+  }
+
+  .bot-studio-topbar__tool-btn.ant-btn-sm {
+    padding-inline: 6px;
+    min-width: 26px;
+    justify-content: center;
+    gap: 3px;
+  }
+
+  .bot-studio-topbar__tool-btn.ant-btn-sm .ant-btn-icon,
+  .bot-studio-share-btn .ant-btn-icon {
+    margin-inline-end: 0;
+  }
+
+  .bot-studio-topbar__cap-chevron {
+    margin-inline-start: 0;
+  }
+
+  .bot-studio-share-btn {
+    margin-left: 0;
+    padding-inline: 7px;
+    min-width: 26px;
+  }
+}
+
+@container bot-stage (max-width: 480px) {
+  .bot-studio-topbar {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .bot-floating-pill {
+    gap: 6px;
+    padding: 4px 10px 4px 6px;
+  }
+
+  .bot-floating-pill__meta {
+    display: none;
+  }
 }
 
 .bot-pill-popover {

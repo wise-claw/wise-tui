@@ -49,6 +49,13 @@ import { WorkspaceSettingsDropdown } from "./WorkspaceSettingsDropdown";
 import { RepositoryWorkspaceSessionTree } from "./RepositoryWorkspaceSessionTree";
 import { WorkspaceRepositoryVisibilityPopover } from "./WorkspaceRepositoryVisibilityPopover";
 import { projectRepositoryListPropsEqual } from "./projectRepositoryListPropsEqual";
+import { MultiRepoWorkspaceRows } from "./MultiRepoWorkspaceRows";
+import {
+  openCreateMultiRepoWorkspaceModal,
+  setActiveMultiRepoWorkspaceId,
+  useMultiRepoWorkspaceStore,
+} from "../../stores/multiRepoWorkspaceStore";
+import type { MultiRepoWorkspace } from "../../types/multiRepoWorkspace";
 
 
 const CreateGlobalAgent = lazyWithRetry(() => import("../Collaboration/agents/CollabAgentCreateModal").then(m => ({ default: m.CollabAgentCreateModal })));
@@ -73,6 +80,8 @@ export interface ProjectRepositoryListProps {
   repoSidebarDragRef: MutableRefObject<{ sourceProjectId: string; repositoryId: number } | null>;
   onProjectSelect: (projectId: Workspace["id"]) => void;
   onRepositorySelect: (id: number | null) => void;
+  onSelectMultiRepoWorkspace?: (workspace: MultiRepoWorkspace) => void;
+  onNewSessionForMultiRepoWorkspace?: (workspace: MultiRepoWorkspace) => void;
   onCreateProjectClick: () => void;
   onAddFloatingRepositoryClick?: () => void;
   onAddRepositoryToProjectClick?: (projectId: Workspace["id"]) => void;
@@ -182,6 +191,8 @@ function ProjectRepositoryListInner({
   showRepositoryIconBadgesInWorkspaceList = false,
   repoSidebarDragRef,
   onRepositorySelect,
+  onSelectMultiRepoWorkspace,
+  onNewSessionForMultiRepoWorkspace,
   onCreateProjectClick,
   onAddFloatingRepositoryClick,
   onOpenInFinder,
@@ -292,6 +303,7 @@ function ProjectRepositoryListInner({
   const [newGlobalAgentId, setNewGlobalAgentId] = useState<string | null>(null);
   const globalAgents = useGlobalAgents();
   const { globalAgentId } = useGroupNavigation();
+  const { activeWorkspaceId: activeMultiRepoWorkspaceId } = useMultiRepoWorkspaceStore();
   const [hiddenAgentIds, setHiddenAgentIds] = useState<string[]>(() => {
     try { const value = JSON.parse(localStorage.getItem("wise.sidebar.hiddenGlobalAgentIds.v1") ?? "[]"); return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []; } catch { return []; }
   });
@@ -398,9 +410,13 @@ function ProjectRepositoryListInner({
           </DeferredHoverTooltip>
           <Dropdown trigger={["click"]} menu={{ items: [
             ...(onAddFloatingRepositoryClick ? [{ key: "repository", label: "添加仓库" }] : []),
+            { key: "multi-repo-workspace", label: "新建多仓工作区" },
             { key: "global-agent", label: "创建全局智能体" },
           ], onClick: ({ key }) => {
             if (key === "repository") onAddFloatingRepositoryClick?.();
+            if (key === "multi-repo-workspace") {
+              openCreateMultiRepoWorkspaceModal(activeRepositoryId != null ? [activeRepositoryId] : []);
+            }
             if (key === "global-agent") setCreatingGlobalAgent(true);
           } }}>
             <button type="button" title="添加" className="app-repository-header-btn" aria-label="添加">
@@ -487,6 +503,16 @@ function ProjectRepositoryListInner({
         onMouseLeave={onWorkspaceListPointerLeave}
       >
         <GlobalAgentsList {...globalAgents} agents={displayedGlobalAgents} />
+        <MultiRepoWorkspaceRows
+          repositories={flatRepositories}
+          sessions={workspaceSessions}
+          activeSessionId={activeSessionId}
+          filterQuery={filterOpen ? filterQuery : ""}
+          onSelectMultiRepoWorkspace={onSelectMultiRepoWorkspace}
+          onNewSessionForMultiRepoWorkspace={onNewSessionForMultiRepoWorkspace}
+          onSelectSession={onSelectSession}
+          onArchiveSession={onArchiveSession}
+        />
         {displayedRepositories.map((repository, index) => {
           const expanded = sidebarFilter.active
             ? sidebarFilter.autoExpandRepositoryIds.has(repository.id) ||
@@ -515,9 +541,9 @@ function ProjectRepositoryListInner({
               key={repository.id}
               repositoryNumber={showRepositoryNumbers ? index + 1 : undefined}
               repository={repository}
-              isActiveRepository={!globalAgentId && repository.id === activeRepositoryId}
+              isActiveRepository={!globalAgentId && !activeMultiRepoWorkspaceId && repository.id === activeRepositoryId}
               joinableProjects={EMPTY_JOINABLE_PROJECTS}
-              onRepositorySelect={(id) => { closeRepositoryGroup(); onRepositorySelect(id); }}
+              onRepositorySelect={(id) => { closeRepositoryGroup(); setActiveMultiRepoWorkspaceId(null); onRepositorySelect(id); }}
               onOpenInFinder={onOpenInFinder}
               onOpenInTerminal={onOpenInTerminal}
               onOpenRepositoryInBrowser={onOpenRepositoryInBrowser}

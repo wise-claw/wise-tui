@@ -75,6 +75,14 @@ export interface UseClaudeSessionsOptions {
   resolveExecutionRepositoryPathRef?: MutableRefObject<
     ((session: ClaudeSession) => string) | null
   >;
+  /** 解析多仓同步会话的实时作用范围（cwd、额外挂载目录、系统提示上下文）。 */
+  resolveMultiRepoScopeRef?: MutableRefObject<
+    ((session: ClaudeSession) => {
+      cwd: string;
+      addDirs: string[];
+      systemContext: string;
+    } | null) | null
+  >;
   /** 多屏窗格 Claude spawn 是否绕过 Wise 内置 Anthropic 代理。 */
   resolveClaudeProxyBypassRef?: MutableRefObject<
     ((session: ClaudeSession) => boolean) | null
@@ -112,6 +120,8 @@ export interface UseClaudeSessionsReturn {
       /** 标记为右栏侧会话：不进中栏 tab 列表、不抢 active、不写入主会话绑定表。 */
       isSide?: boolean;
       groupExecution?: { groupId: string; agentId: string };
+      /** 关联的多仓同步开发工作区 ID。 */
+      multiRepoWorkspaceId?: string;
       /**
        * 激活前钩子：在 `setActiveSessionId` 触发新会话挂载与草稿 hydration 之前 await 完成。
        * 用于把旧会话草稿先迁移到新会话 key，避免新会话 hydration 读盘早于写入而显示为空。

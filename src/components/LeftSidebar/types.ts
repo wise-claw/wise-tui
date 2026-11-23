@@ -135,6 +135,8 @@ export interface LeftSidebarProps {
   onReorderWorkspaceRepositories?: (repositoryIds: number[]) => void | Promise<void>;
   onMoveRepositoryToProject?: (targetProjectId: string, repositoryId: number) => void | Promise<void>;
   onRepositorySelect: (id: number | null) => void;
+  onSelectMultiRepoWorkspace?: (workspace: import("../../types/multiRepoWorkspace").MultiRepoWorkspace) => void;
+  onNewSessionForMultiRepoWorkspace?: (workspace: import("../../types/multiRepoWorkspace").MultiRepoWorkspace) => void;
   onOpenInFinder: (repository: Repository) => void;
   /** 在 Finder 中打开工作区根目录（或单仓工作区的成员仓库目录） */
   onOpenProjectInFinder?: (project: ProjectItem) => void;

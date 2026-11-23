@@ -24,6 +24,13 @@ import { isUltracodeEnabledInSettings } from "../components/DefaultConfigPanel/c
 import type { ClaudeSession } from "../types";
 import { resolveSessionProjectRepository } from "../utils/claudeConcurrencyGate";
 import type { ProjectItem, Repository } from "../types";
+import { getMultiRepoWorkspaceById } from "../stores/multiRepoWorkspaceStore";
+import {
+  buildMultiRepoSyncSystemPromptBlock,
+  resolveMultiRepoSessionEffectiveCwd,
+  resolveMultiRepoWorkspaceAddDirs,
+  resolveMultiRepoWorkspaceMembers,
+} from "../utils/multiRepoWorkspace";
 
 /** 与 Rust `ClaudeSpawnCliExtras` 对齐，透传至 `claude` 子进程 CLI。 */
 export interface ClaudeSpawnCliExtras {
@@ -259,17 +266,49 @@ function mergeUltracodeIntoSpawnExtras(
   });
 }
 
+function mergeMultiRepoWorkspaceIntoSpawnExtras(
+  base: ClaudeSpawnCliExtras | null,
+  session: Pick<ClaudeSession, "repositoryPath" | "multiRepoWorkspaceId">,
+  repositories: readonly Repository[],
+): ClaudeSpawnCliExtras | null {
+  const workspaceId = session.multiRepoWorkspaceId?.trim();
+  if (!workspaceId) return base;
+  const workspace = getMultiRepoWorkspaceById(workspaceId);
+  if (!workspace) return base;
+  const members = resolveMultiRepoWorkspaceMembers(workspace, repositories);
+  if (members.length === 0) return base;
+  const effectiveCwd = resolveMultiRepoSessionEffectiveCwd(
+    workspace,
+    repositories,
+    session.repositoryPath,
+  );
+  const addDirs = resolveMultiRepoWorkspaceAddDirs(workspace, repositories, effectiveCwd);
+  const promptBlock = buildMultiRepoSyncSystemPromptBlock(workspace, members, effectiveCwd);
+  const mergedAddDirs = Array.from(new Set([...(base?.addDirs ?? []), ...addDirs]));
+  return compactClaudeSpawnCliExtras({
+    ...(base ?? {}),
+    addDirs: mergedAddDirs.length > 0 ? mergedAddDirs : undefined,
+    appendSystemPrompt: mergeAppendSystemPromptParts(base?.appendSystemPrompt, promptBlock),
+  });
+}
+
 /**
  * 主会话 spawn：按 Cockpit 当前助手 + 会话归属项目/仓库解析 CLI 扩展；
  * 全局「回复语言」非 auto 时先追加语言块；
  * 反馈神经网开启且启用注入时，将仓库/会话习惯追加到 `--append-system-prompt`；
  * 全局规则（跨仓库）在 injectGlobalRules 开启时一并注入；
- * 会话级推理强度先注入 `--effort`；ultracode（OMC）开启时后置覆盖为 max 并追加 system-prompt 块。
+ * 会话级推理强度先注入 `--effort`；ultracode（OMC）开启时后置覆盖为 max 并追加 system-prompt 块；
+ * 多仓同步会话注入 `--add-dir` 与严格限定成员仓库范围的系统提示块。
  */
 export async function resolveClaudeSpawnExtrasForSession(params: {
   session: Pick<
     ClaudeSession,
-    "id" | "repositoryPath" | "repositoryName" | "ultracodeEnabled" | "claudeReasoningEffort"
+    | "id"
+    | "repositoryPath"
+    | "repositoryName"
+    | "ultracodeEnabled"
+    | "claudeReasoningEffort"
+    | "multiRepoWorkspaceId"
   >;
   projects: ProjectItem[];
   repositories: Repository[];
@@ -281,10 +320,14 @@ export async function resolveClaudeSpawnExtrasForSession(params: {
   if (params.nativeSlashCommand) {
     const globalUltracodeEnabled = await loadGlobalUltracodeEnabled();
     return claudeSpawnExtrasForNativeSlashCommand(
-      mergeUltracodeIntoSpawnExtras(
-        mergeClaudeReasoningEffortIntoSpawnExtras(null, params.session),
+      mergeMultiRepoWorkspaceIntoSpawnExtras(
+        mergeUltracodeIntoSpawnExtras(
+          mergeClaudeReasoningEffortIntoSpawnExtras(null, params.session),
+          params.session,
+          globalUltracodeEnabled,
+        ),
         params.session,
-        globalUltracodeEnabled,
+        params.repositories,
       ),
     );
   }
@@ -317,5 +360,6 @@ export async function resolveClaudeSpawnExtrasForSession(params: {
   result = mergeFeedbackLoopGlobalRulesIntoSpawnExtras(result, feedbackSettings);
   result = mergeClaudeReasoningEffortIntoSpawnExtras(result, params.session);
   result = mergeUltracodeIntoSpawnExtras(result, params.session, globalUltracodeEnabled);
+  result = mergeMultiRepoWorkspaceIntoSpawnExtras(result, params.session, params.repositories);
   return result;
 }

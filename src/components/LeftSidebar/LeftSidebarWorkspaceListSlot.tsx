@@ -44,6 +44,8 @@ export type LeftSidebarWorkspaceListSlotProps = {
   onMoveRepositoryToProject?: (targetProjectId: string, repositoryId: number) => void | Promise<void>;
   onProjectSelect: (projectId: Workspace["id"]) => void;
   onRepositorySelect: (id: number | null) => void;
+  onSelectMultiRepoWorkspace?: (workspace: import("../../types/multiRepoWorkspace").MultiRepoWorkspace) => void;
+  onNewSessionForMultiRepoWorkspace?: (workspace: import("../../types/multiRepoWorkspace").MultiRepoWorkspace) => void;
   onCreateProjectClick: () => void;
   onAddFloatingRepositoryClick?: () => void;
   onAddRepositoryToProjectClick?: (projectId: Workspace["id"]) => void;
@@ -192,6 +194,8 @@ function LeftSidebarWorkspaceListSlotInner(props: LeftSidebarWorkspaceListSlotPr
           repoSidebarDragRef={projectRepositoryState.repoSidebarDragRef}
           onProjectSelect={props.onProjectSelect}
           onRepositorySelect={props.onRepositorySelect}
+          onSelectMultiRepoWorkspace={props.onSelectMultiRepoWorkspace}
+          onNewSessionForMultiRepoWorkspace={props.onNewSessionForMultiRepoWorkspace}
           onCreateProjectClick={props.onCreateProjectClick}
           onAddFloatingRepositoryClick={props.onAddFloatingRepositoryClick}
           onAddRepositoryToProjectClick={props.onAddRepositoryToProjectClick}

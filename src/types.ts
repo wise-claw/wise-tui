@@ -932,6 +932,11 @@ export interface ClaudeSession {
    * 由磁盘扫描派生，随会话一起落盘到 tabs.json。
    */
   nativeCliSource?: NativeCliEngine;
+  /**
+   * 关联的多仓同步开发工作区 ID；设置后表示该会话处于多仓同步开发模式，
+   * 作用范围动态绑定为该多仓工作区当前添加的所有成员仓库。落盘到 tabs.json。
+   */
+  multiRepoWorkspaceId?: string;
 }
 
 /** 支持原生会话索引的执行环境（`~/.codex`、`~/.dsh`、`~/.cursor/acp-sessions`）。 */

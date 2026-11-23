@@ -439,6 +439,10 @@ export interface BuildFloatingRepositoryMoreMenuItemsInput {
   onOpenHarnessEvolution?: boolean;
   harnessEvolutionEnabled?: boolean;
   harnessPendingReviewCount?: number;
+  /** 允许从该仓库发起新建多仓工作区。 */
+  onCreateMultiRepoWorkspace?: boolean;
+  /** 可将该仓库加入的已有 multi-repo 工作区列表。 */
+  joinableMultiRepoWorkspaces?: { id: string; name: string }[];
 }
 
 /** 游离仓库行「更多」菜单，按功能分组。 */
@@ -466,6 +470,8 @@ export function buildFloatingRepositoryMoreMenuItems(
     onOpenHarnessEvolution,
     harnessEvolutionEnabled = false,
     harnessPendingReviewCount = 0,
+    onCreateMultiRepoWorkspace = false,
+    joinableMultiRepoWorkspaces = [],
   } = input;
 
   const openItems = repositoryOpenMenuItems({
@@ -488,12 +494,25 @@ export function buildFloatingRepositoryMoreMenuItems(
     key: `join-${project.id}`,
     label: project.name,
   }));
+  const joinMultiRepoChildren: MenuItem[] = joinableMultiRepoWorkspaces.map((ws) => ({
+    key: `join-multi-repo-${ws.id}`,
+    label: ws.name,
+  }));
 
   return sidebarMenuWithSectionsAndDanger(
     [
       sidebarMenuSection([
         { key: "add-group", label: "添加群组" },
         onOpenCollabAgents ? { key: "collab-agents", label: "添加仓库智能体" } : null,
+        onCreateMultiRepoWorkspace ? { key: "create-multi-repo", label: "组建多仓工作区…" } : null,
+        joinMultiRepoChildren.length > 0
+          ? {
+              key: "join-multi-repo",
+              label: "加入多仓工作区",
+              popupClassName: "app-sidebar-more-menu-submenu",
+              children: joinMultiRepoChildren,
+            }
+          : null,
       ]),
       sidebarMenuSection([
         ...accessItems,

@@ -622,7 +622,7 @@ export function useRepositoryList() {
       let folderPath = explicitFolderPath?.trim() ?? "";
       if (!folderPath) {
         const resolved = await resolveRepositoryAcquirePath(acquire);
-        if (!resolved.ok) return;
+        if (!resolved.ok) return null;
         folderPath = resolved.path;
       }
       const folderPathKey = normalizeRepositoryPathKey(folderPath);
@@ -652,6 +652,7 @@ export function useRepositoryList() {
       setActiveRepositoryId(repository.id);
       setActiveWorkspaceFocus("repository");
       void flushPersistActiveProjectId(null);
+      return repository;
     },
     [repositories, flushPersistActiveProjectId],
   );

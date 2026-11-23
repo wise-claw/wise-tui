@@ -1,5 +1,11 @@
 import { resolveAgentPanelContext } from "./LeftSidebar/agentRepositoryPanel";
 import { useGroupNavigation } from "../stores/collabGroupNavigationStore";
+import {
+  openEditMultiRepoWorkspaceModal,
+  setActiveMultiRepoWorkspaceId,
+  useActiveMultiRepoWorkspace,
+} from "../stores/multiRepoWorkspaceStore";
+import { resolveMultiRepoGitPanelEntries } from "../utils/multiRepoWorkspace";
 import { getCollabAgent } from "../services/collaboration";
 import { WISE_GIT_PANEL_FOCUS_REQUESTED } from "../constants/gitPanelEvents";
 import { useRepositoryNumberShortcuts } from "../hooks/useRepositoryNumberShortcuts";
@@ -192,6 +198,8 @@ export function LeftSidebar({
   onReorderWorkspaceRepositories,
   onMoveRepositoryToProject,
   onRepositorySelect,
+  onSelectMultiRepoWorkspace,
+  onNewSessionForMultiRepoWorkspace,
   onOpenInFinder,
   onOpenProjectInFinder,
   onOpenInTerminal,
@@ -840,12 +848,20 @@ export function LeftSidebar({
     repositoryId: agentRepositoryId,
     globalDirectory,
   });
+  const { workspace: activeMultiRepoWorkspace, members: activeMultiRepoMembers } =
+    useActiveMultiRepoWorkspace(repositories);
+  const multiRepoPrimaryPath =
+    !agentPanel && activeMultiRepoWorkspace
+      ? activeMultiRepoMembers[0]?.path?.trim() ?? ""
+      : "";
 
   const repoPanelRepositoryPath = agentPanel
     ? agentPanel.path
-    : repoPanelTreeView?.path.trim() ||
-      activeSessionRepositoryPath ||
-      (activeRepositoryPath?.trim() ? normalizeSessionRepositoryPath(activeRepositoryPath) : "");
+    : activeMultiRepoWorkspace
+      ? multiRepoPrimaryPath
+      : repoPanelTreeView?.path.trim() ||
+        activeSessionRepositoryPath ||
+        (activeRepositoryPath?.trim() ? normalizeSessionRepositoryPath(activeRepositoryPath) : "");
   const activeSessionRepositoryName = useMemo(() => {
     if (!activeSessionId) return "";
     return findSessionByTabOrClaudeId(sessionsLatestRef.current, activeSessionId)?.repositoryName?.trim() ?? "";
@@ -853,10 +869,12 @@ export function LeftSidebar({
 
   const repoPanelRepositoryName = agentPanel
     ? agentPanel.name || repositoryFolderBasename({ path: agentPanel.path, name: "" })
-    : repoPanelTreeView?.label.trim() ||
-      activeRepositoryName?.trim() ||
-      activeSessionRepositoryName ||
-      repositoryFolderBasename({ path: repoPanelRepositoryPath, name: activeRepositoryName ?? "" });
+    : activeMultiRepoWorkspace
+      ? activeMultiRepoWorkspace.name
+      : repoPanelTreeView?.label.trim() ||
+        activeRepositoryName?.trim() ||
+        activeSessionRepositoryName ||
+        repositoryFolderBasename({ path: repoPanelRepositoryPath, name: activeRepositoryName ?? "" });
   const [accessibleRepoPanelPath, setAccessibleRepoPanelPath] = useState(repoPanelRepositoryPath);
 
   useEffect(() => {
@@ -979,10 +997,10 @@ export function LeftSidebar({
   ]);
 
   const showLeftRepoPanel = Boolean(
-    effectiveRepoPanelPath &&
+    (effectiveRepoPanelPath || (!agentPanel && activeMultiRepoWorkspace)) &&
       (gitPanelPlacement === "visible" || filesPanelPlacement === "visible"),
   );
-  const showRepoPanel = Boolean(effectiveRepoPanelPath);
+  const showRepoPanel = Boolean(effectiveRepoPanelPath || (!agentPanel && activeMultiRepoWorkspace));
   const workspaceListEffectivelyCollapsed =
     !showLeftSidebarWorkspaceList || workspaceListSectionCollapsed;
 
@@ -1005,6 +1023,9 @@ export function LeftSidebar({
   const gitPanelRepositoryEntries = useMemo(
     () => {
       if (agentPanel) return [];
+      if (activeMultiRepoWorkspace) {
+        return resolveMultiRepoGitPanelEntries(activeMultiRepoWorkspace, repositories);
+      }
       const childIds = repositoryChildrenByParentPath[
         normalizeSessionRepositoryPath(effectiveRepoPanelPath)
       ] ?? [];
@@ -1032,6 +1053,7 @@ export function LeftSidebar({
       });
     },
     [
+      activeMultiRepoWorkspace,
       repositoryChildrenByParentPath,
       agentPanel?.kind,
       agentRepositoryId,
@@ -1052,6 +1074,7 @@ export function LeftSidebar({
   const handleProjectSelectAndSyncRepoPanel = useCallback(
     (projectId: string) => {
       // 选中态与 Git/文件树目录需同步提交；startTransition 会推迟高亮与面板切换，体感偏慢。
+      setActiveMultiRepoWorkspaceId(null);
       setRepoPanelTreeSelection({ kind: "project", projectId });
       onProjectSelect(projectId);
     },
@@ -1060,6 +1083,7 @@ export function LeftSidebar({
 
   const handleRepositorySelectAndSyncRepoPanel = useCallback(
     (repositoryId: number | null) => {
+      setActiveMultiRepoWorkspaceId(null);
       if (repositoryId == null) {
         setRepoPanelTreeSelection(null);
         onRepositorySelect(null);
@@ -1077,9 +1101,19 @@ export function LeftSidebar({
 
   useEffect(() => {
     const onGitFocusRequested = (event: Event) => {
-      const path = (event as CustomEvent<{ repositoryPath?: string }>).detail?.repositoryPath?.trim();
+      const detail = (event as CustomEvent<{ repositoryPath?: string; multiRepoWorkspaceId?: string }>).detail;
+      const multiRepoId = detail?.multiRepoWorkspaceId?.trim();
+      if (multiRepoId) {
+        setActiveMultiRepoWorkspaceId(multiRepoId);
+        handleLeftBottomTabChange("git");
+        return;
+      }
+      const path = detail?.repositoryPath?.trim();
       const repository = repositories.find((item) => item.path.trim() === path);
-      if (repository) setRepoPanelTreeSelection({ kind: "repository", repositoryId: repository.id });
+      if (repository) {
+        setActiveMultiRepoWorkspaceId(null);
+        setRepoPanelTreeSelection({ kind: "repository", repositoryId: repository.id });
+      }
       handleLeftBottomTabChange("git");
     };
     window.addEventListener(WISE_GIT_PANEL_FOCUS_REQUESTED, onGitFocusRequested);
@@ -1098,6 +1132,12 @@ export function LeftSidebar({
   const handleSessionSelectAndSyncRepoPanel = useCallback(
     (sessionId: string) => {
       const target = findSessionByTabOrClaudeId(sessionsLatestRef.current, sessionId);
+      if (target?.multiRepoWorkspaceId?.trim()) {
+        setActiveMultiRepoWorkspaceId(target.multiRepoWorkspaceId.trim());
+        _onSelectSession(sessionId);
+        return;
+      }
+      setActiveMultiRepoWorkspaceId(null);
       if (target?.repositoryPath?.trim()) {
         const activeProject = projects.find((item) => item.id === activeProjectId) ?? null;
         const keepProjectFocus = shouldKeepProjectFocusWhenSwitchingSession({
@@ -1355,6 +1395,8 @@ export function LeftSidebar({
               onMoveRepositoryToProject={onMoveRepositoryToProject}
               onProjectSelect={handleProjectSelectAndSyncRepoPanel}
               onRepositorySelect={handleRepositorySelectAndSyncRepoPanel}
+              onSelectMultiRepoWorkspace={onSelectMultiRepoWorkspace}
+              onNewSessionForMultiRepoWorkspace={onNewSessionForMultiRepoWorkspace}
               onCreateProjectClick={() => {
                 setProjectNameInput("");
                 setCreateProjectRootPath("");
@@ -1570,6 +1612,13 @@ export function LeftSidebar({
               effectiveRepoPanelPath={effectiveRepoPanelPath}
               repoPanelRepositoryName={repoPanelRepositoryName}
               gitPanelRepositoryEntries={gitPanelRepositoryEntries}
+              multiRepoWorkspaceId={!agentPanel && activeMultiRepoWorkspace ? activeMultiRepoWorkspace.id : null}
+              multiRepoWorkspaceName={!agentPanel && activeMultiRepoWorkspace ? activeMultiRepoWorkspace.name : null}
+              onManageMultiRepoRepositories={
+                !agentPanel && activeMultiRepoWorkspace
+                  ? () => openEditMultiRepoWorkspaceModal(activeMultiRepoWorkspace.id)
+                  : undefined
+              }
               handleOpenExplorerFile={handleOpenExplorerFile}
               repositoryFileTreeSearch={repositoryFileTreeSearch}
               onRepositoryFileTreeSearchChange={setRepositoryFileTreeSearch}

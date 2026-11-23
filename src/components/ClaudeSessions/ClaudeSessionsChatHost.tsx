@@ -739,6 +739,7 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
           activeSessionWorkflowTasks={activeSessionWorkflowTasks}
           paneWorkflowTasks={paneWorkflowTasks}
           shared={multiPaneSharedChatRef.current}
+          paneTopbarShared={paneTopbarShared}
           primaryPaneRuntimeOverride={primaryPaneRuntimeOverride}
           projects={projects ?? []}
           paneRepoTreeData={paneRepoTreeData}

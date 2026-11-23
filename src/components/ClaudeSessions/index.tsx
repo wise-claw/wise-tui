@@ -891,9 +891,11 @@ function ClaudeSessionsShell({
       {!hideTopbar && (
         <Topbar
           activeProject={activeProject}
+          projects={projects ?? []}
           activeWorkspaceFocus={activeWorkspaceFocus}
           activeRepository={activeRepository}
           repositories={repositories ?? []}
+          onSelectRepository={onReturnToParentRepository ?? onSelectRepository}
           onReturnToParentRepository={onReturnToParentRepository}
           activeSessionRepositoryPath={
             activeSession?.repositoryPath?.trim() || chatContextRepository?.path
@@ -909,7 +911,9 @@ function ClaudeSessionsShell({
               : undefined
           }
           onDispatchSessionFeedbackLoop={onDispatchSessionFeedbackLoop}
-          getClaudeSessions={() => sessions}
+          getClaudeSessions={() => incomingSessions}
+          onSwitchSession={onSwitchSession}
+          extraPanes={paneCount > 1 ? extraPanes : undefined}
           onToggleSidebar={onToggleSidebar}
           onToggleTerminal={onToggleTerminal}
           onSearch={onSearch}

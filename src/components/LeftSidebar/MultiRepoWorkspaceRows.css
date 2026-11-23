@@ -1,0 +1,277 @@
+.multi-repo-ws-group {
+  margin-bottom: 4px;
+}
+
+.multi-repo-ws-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 2px 6px 2px 4px;
+  margin: 0 3px;
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+  color: var(--ant-color-text);
+  transition: background-color 0.14s ease;
+}
+
+.multi-repo-ws-row:hover {
+  background: var(--wise-navigation-hover-bg, var(--ant-color-fill-quaternary));
+}
+
+.multi-repo-ws-row--active,
+.multi-repo-ws-row--active:hover {
+  background: var(--wise-navigation-selected-bg, var(--ant-color-primary-bg));
+}
+
+.multi-repo-ws-row__chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--ant-color-text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  font-size: 9px;
+}
+
+.multi-repo-ws-row__chevron:hover {
+  color: var(--ant-color-text);
+}
+
+.multi-repo-ws-row__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: 13px;
+  color: var(--ant-color-primary);
+  flex-shrink: 0;
+}
+
+.multi-repo-ws-row__name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.multi-repo-ws-row__count {
+  font-size: 10.5px;
+  line-height: 15px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ant-color-primary-bg);
+  color: var(--ant-color-primary);
+  border: 1px solid var(--ant-color-primary-border);
+  flex-shrink: 0;
+}
+
+.multi-repo-ws-row__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  flex-shrink: 0;
+  transition: opacity 0.12s ease;
+}
+
+.multi-repo-ws-row:hover .multi-repo-ws-row__actions,
+.multi-repo-ws-row:focus-within .multi-repo-ws-row__actions,
+.multi-repo-ws-row--active .multi-repo-ws-row__actions {
+  opacity: 1;
+}
+
+.multi-repo-ws-row__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ant-color-text-secondary);
+  cursor: pointer;
+  padding: 0;
+  font-size: 12px;
+}
+
+.multi-repo-ws-row__btn:hover {
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text);
+}
+
+.multi-repo-ws-children {
+  margin-left: 16px;
+  padding-left: 8px;
+  border-left: 1px solid var(--ant-color-border-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+  margin-bottom: 4px;
+}
+
+.multi-repo-ws-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px 4px 4px 2px;
+}
+
+.multi-repo-ws-member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-fill-quaternary);
+  color: var(--ant-color-text-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.multi-repo-ws-member-chip:hover {
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text);
+  border-color: var(--ant-color-border);
+}
+
+.multi-repo-ws-member-chip__name {
+  max-width: 120px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.multi-repo-ws-member-chip__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--ant-color-text-quaternary);
+  cursor: pointer;
+  font-size: 9.5px;
+}
+
+.multi-repo-ws-member-chip__remove:hover {
+  color: var(--ant-color-error);
+}
+
+.multi-repo-ws-member-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px dashed var(--ant-color-border);
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.multi-repo-ws-member-add:hover {
+  border-color: var(--ant-color-primary);
+  color: var(--ant-color-primary);
+}
+
+.multi-repo-ws-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.multi-repo-ws-session-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+}
+
+.multi-repo-ws-session-row:hover {
+  background: var(--wise-navigation-hover-bg, var(--ant-color-fill-quaternary));
+  color: var(--ant-color-text);
+}
+
+.multi-repo-ws-session-row--active,
+.multi-repo-ws-session-row--active:hover {
+  background: var(--wise-navigation-selected-bg, var(--ant-color-primary-bg));
+  color: var(--ant-color-text);
+  font-weight: 500;
+}
+
+.multi-repo-ws-session-row__title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.multi-repo-ws-session-row__time {
+  font-size: 10.5px;
+  color: var(--ant-color-text-quaternary);
+  flex-shrink: 0;
+}
+
+.multi-repo-ws-session-row__archive {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  cursor: pointer;
+  padding: 0;
+  font-size: 10.5px;
+}
+
+.multi-repo-ws-session-row:hover .multi-repo-ws-session-row__archive {
+  display: inline-flex;
+}
+
+.multi-repo-ws-session-row__archive:hover {
+  color: var(--ant-color-error);
+  background: var(--ant-color-fill-tertiary);
+}
+
+.multi-repo-ws-session-row__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ant-color-success, #52c41a);
+  flex-shrink: 0;
+}
+
+.multi-repo-ws-divider {
+  height: 1px;
+  margin: 4px 8px 6px;
+  background: var(--ant-color-border-secondary);
+}

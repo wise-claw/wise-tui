@@ -6,7 +6,7 @@ import {
   needsGitSyncWork,
   needsGitSyncWorkFromSummary,
 } from "./gitCommitPullPush";
-import { gitStatusSummary } from "./git";
+import { gitPull, gitStatusSummary } from "./git";
 import { mapWithConcurrency } from "../utils/mapWithConcurrency";
 
 export interface GitWorkspaceRepositoryRef {
@@ -130,4 +130,46 @@ export function summarizeGitWorkspaceSyncResults(results: readonly GitWorkspaceR
   }
 
   return { committedCount, pushedOnlyCount, skippedCount, failed };
+}
+
+export interface GitWorkspaceRepoPullResult {
+  path: string;
+  name: string;
+  ok: boolean;
+  error?: string;
+}
+
+/** 批量拉取多仓工作区内所有成员仓库（受控并发，不影响未添加仓库）。 */
+export async function pullWorkspaceRepositories(
+  entries: readonly GitWorkspaceRepositoryRef[],
+): Promise<GitWorkspaceRepoPullResult[]> {
+  if (entries.length === 0) return [];
+  return mapWithConcurrency(entries, 4, async (entry): Promise<GitWorkspaceRepoPullResult> => {
+    try {
+      await gitPull(entry.path);
+      refreshGitRepositoryStats(entry.path);
+      refreshGitRepositoryExplorerStatus(entry.path);
+      return { path: entry.path, name: entry.name, ok: true };
+    } catch (error) {
+      return {
+        path: entry.path,
+        name: entry.name,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+}
+
+export function summarizeGitWorkspacePullResults(results: readonly GitWorkspaceRepoPullResult[]): {
+  succeededCount: number;
+  failed: GitWorkspaceRepoPullResult[];
+} {
+  let succeededCount = 0;
+  const failed: GitWorkspaceRepoPullResult[] = [];
+  for (const item of results) {
+    if (item.ok) succeededCount += 1;
+    else failed.push(item);
+  }
+  return { succeededCount, failed };
 }

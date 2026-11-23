@@ -282,6 +282,8 @@ import {
   isProjectRootSessionDisplayName,
 } from "./utils/repositoryMainSessionBinding";
 import type { WorkflowGraphRuntimeState } from "./services/workflowGraphRuntime";
+import { useMultiRepoWorkspaceController, type MultiRepoExecutionScope } from "./hooks/useMultiRepoWorkspaceController";
+import { MultiRepoWorkspaceModal } from "./components/LeftSidebar/MultiRepoWorkspaceModal";
 import "./App.css";
 import { toUiErrorMessage } from "./utils/appErrorMessage";
 import { applyTemplate } from "./utils/templateString";
@@ -1018,6 +1020,10 @@ export default function App() {
     ((session: ClaudeSession) => string) | null
   >(null);
 
+  const resolveMultiRepoScopeRef = useRef<
+    ((session: ClaudeSession) => MultiRepoExecutionScope | null) | null
+  >(null);
+
   const resolveClaudeProxyBypassRef = useRef<
     ((session: ClaudeSession) => boolean) | null
   >(null);
@@ -1165,6 +1171,7 @@ export default function App() {
     claudeSpawnExtrasContextRef,
     resolveExecutionEngineRef,
     resolveExecutionRepositoryPathRef,
+    resolveMultiRepoScopeRef,
     resolveClaudeProxyBypassRef,
     onClaudeSpawnBlocked: (blockedMessage) => {
       message.warning(blockedMessage);
@@ -1364,13 +1371,16 @@ export default function App() {
         employeesLatestRef.current,
         buildSessionPaneSpawnContext(),
       );
-    resolveExecutionRepositoryPathRef.current = (session) =>
-      resolveRepositoryPathForSessionSpawn(
+    resolveExecutionRepositoryPathRef.current = (session) => {
+      const multiRepoCwd = resolveMultiRepoScopeRef.current?.(session)?.cwd?.trim();
+      if (multiRepoCwd) return multiRepoCwd;
+      return resolveRepositoryPathForSessionSpawn(
         session,
         repositoriesLatestRef.current,
         employeesLatestRef.current,
         buildSessionPaneSpawnContext(),
       );
+    };
     resolveClaudeProxyBypassRef.current = (session) =>
       resolveClaudeProxyBypassForSessionSpawn(
         session,
@@ -1731,6 +1741,24 @@ export default function App() {
       limitsMap: claudeConcurrencyLimitsMap,
       preferredProjectId: activeProjectId,
     });
+
+  const multiRepoController = useMultiRepoWorkspaceController({
+    repositories,
+    repositoriesLoading: repositoryListLoading,
+    repositoriesLatestRef,
+    sessionsLatestRef,
+    createSession,
+    switchSession,
+    releaseSessionHostProcess,
+    enterChatView: useCallback(() => {
+      viewMode.enter({ kind: "chat" });
+    }, [viewMode]),
+    registerFolderAsRepository: useCallback(
+      (folderPath: string) => handleAddFloatingRepository("frontend", undefined, undefined, folderPath),
+      [handleAddFloatingRepository],
+    ),
+  });
+  resolveMultiRepoScopeRef.current = multiRepoController.resolveMultiRepoScope;
 
   claudeSpawnExtrasContextRef.current = async (session, nativeSlashCommand) =>
     getCollabSessionSpawnExtras(session.id) ??
@@ -2284,8 +2312,9 @@ export default function App() {
     },
     activateAssistant,
     openBuiltinAssistant,
-    addFloatingRepositoryFromPath: (folderPath) =>
-      handleAddFloatingRepository("frontend", undefined, undefined, folderPath),
+    addFloatingRepositoryFromPath: async (folderPath) => {
+      await handleAddFloatingRepository("frontend", undefined, undefined, folderPath);
+    },
   });
 
   const fileEditorRootPath = useMemo(() => {
@@ -3715,6 +3744,8 @@ export default function App() {
         onReorderRepositoriesInProject: handleReorderRepositoriesInProject,
         onReorderWorkspaceRepositories: handleReorderWorkspaceRepositories,
         onRepositorySelect: handleRepositorySelectAndSyncWorkspace,
+        onSelectMultiRepoWorkspace: multiRepoController.handleSelectMultiRepoWorkspace,
+        onNewSessionForMultiRepoWorkspace: multiRepoController.handleNewSessionForMultiRepoWorkspace,
         onOpenInFinder: handleOpenInFinder,
         onOpenProjectInFinder: handleOpenProjectInFinder,
         onOpenInTerminal: handleOpenInTerminal,
@@ -4283,6 +4314,11 @@ export default function App() {
     />
     </Suspense>
     <RepositoryRunCommandModalHost repositories={repositories} />
+    <MultiRepoWorkspaceModal
+      repositories={repositories}
+      onPickAndRegisterFolder={multiRepoController.handlePickAndRegisterFolderForModal}
+      onWorkspaceSaved={multiRepoController.handleMultiRepoWorkspaceSaved}
+    />
     <CodeReviewHost
       defaultRepositoryPath={activeRepository?.path ?? null}
       defaultRepositoryName={activeRepository?.name ?? null}

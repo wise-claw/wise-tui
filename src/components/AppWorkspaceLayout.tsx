@@ -914,6 +914,8 @@ export function AppWorkspaceLayout({
   claudeSessionsRef.current = claudeSessionsProps.sessions;
   const claudeSessionsPropsRef = useRef(claudeSessionsProps);
   claudeSessionsPropsRef.current = claudeSessionsProps;
+  const leftSidebarPropsRef = useRef(leftSidebarProps);
+  leftSidebarPropsRef.current = leftSidebarProps;
 
   const mainSessionForDataLink = useMemo(
     () =>
@@ -1038,6 +1040,15 @@ export function AppWorkspaceLayout({
   useEffect(() => { setRepositoryCardDirectory(null); }, [workspaceFileTreeRailContext?.repositoryPath]);
 
   const getClaudeSessionsForTopbar = useCallback(() => claudeSessionsRef.current, []);
+  const handleTopbarSwitchSession = useCallback((sessionId: string) => {
+    claudeSessionsPropsRef.current.onSwitchSession(sessionId);
+  }, []);
+  const handleTopbarSelectRepository = useCallback((repositoryId: number) => {
+    leftSidebarPropsRef.current.onRepositorySelect(repositoryId);
+  }, []);
+  const handleTopbarSelectProject = useCallback((projectId: string) => {
+    leftSidebarPropsRef.current.onProjectSelect(projectId);
+  }, []);
 
   const sessionForDataLink = useMemo(
     () => getClaudeSessionSnapshot(claudeSessionsProps.activeSessionId ?? "") ?? findSessionByTabOrClaudeId(claudeSessionsRef.current, claudeSessionsProps.activeSessionId) ?? mainSessionForDataLink,
@@ -1116,9 +1127,12 @@ export function AppWorkspaceLayout({
   const topbarProps = useMemo(
     () => ({
       activeProject: claudeSessionsProps.activeProject,
+      projects: claudeSessionsProps.projects ?? [],
       activeWorkspaceFocus: claudeSessionsProps.activeWorkspaceFocus,
       activeRepository: claudeSessionsProps.activeRepository,
       repositories: claudeSessionsProps.repositories ?? [],
+      onSelectRepository: handleTopbarSelectRepository,
+      onSelectProject: handleTopbarSelectProject,
       onToggleSidebar: claudeSessionsPropsRef.current.onToggleSidebar,
       onToggleTerminal: claudeSessionsPropsRef.current.onToggleTerminal,
       onSearch: claudeSessionsPropsRef.current.onSearch,
@@ -1136,9 +1150,11 @@ export function AppWorkspaceLayout({
       onSessionInsightsAiAnalysis,
       onDispatchSessionFeedbackLoop: claudeSessionsPropsRef.current.onDispatchSessionFeedbackLoop,
       getClaudeSessions: getClaudeSessionsForTopbar,
+      onSwitchSession: handleTopbarSwitchSession,
     }),
     [
       claudeSessionsProps.activeProject,
+      claudeSessionsProps.projects,
       claudeSessionsProps.activeWorkspaceFocus,
       claudeSessionsProps.activeRepository,
       claudeSessionsProps.repositories,
@@ -1154,6 +1170,9 @@ export function AppWorkspaceLayout({
       sessionForDataLink,
       onSessionInsightsAiAnalysis,
       getClaudeSessionsForTopbar,
+      handleTopbarSwitchSession,
+      handleTopbarSelectRepository,
+      handleTopbarSelectProject,
     ],
   );
 
@@ -1171,6 +1190,11 @@ export function AppWorkspaceLayout({
       onSessionInsightsAiAnalysis,
       onDispatchSessionFeedbackLoop: claudeSessionsPropsRef.current.onDispatchSessionFeedbackLoop,
       getClaudeSessions: getClaudeSessionsForTopbar,
+      projects: claudeSessionsProps.projects ?? [],
+      onSelectRepository: handleTopbarSelectRepository,
+      onSelectProject: handleTopbarSelectProject,
+      onSwitchSession: handleTopbarSwitchSession,
+      extraPanes: (claudeSessionsProps.paneCount ?? 1) > 1 ? claudeSessionsProps.extraPanes : undefined,
       onToggleSidebar: claudeSessionsPropsRef.current.onToggleSidebar,
       onToggleTerminal: claudeSessionsPropsRef.current.onToggleTerminal,
       onSearch: claudeSessionsPropsRef.current.onSearch,
@@ -1185,6 +1209,8 @@ export function AppWorkspaceLayout({
     [
       claudeSessionsProps.paneCount,
       claudeSessionsProps.paneChangeInFlight,
+      claudeSessionsProps.projects,
+      claudeSessionsProps.extraPanes,
       onAutoFixRunError,
       onSessionInsightsAiAnalysis,
       claudeSessionsProps.collapsed,
@@ -1194,6 +1220,9 @@ export function AppWorkspaceLayout({
       claudeSessionsProps.onReturnToParentRepository,
       onOpenRemoteChannels,
       getClaudeSessionsForTopbar,
+      handleTopbarSwitchSession,
+      handleTopbarSelectRepository,
+      handleTopbarSelectProject,
     ],
   );
 

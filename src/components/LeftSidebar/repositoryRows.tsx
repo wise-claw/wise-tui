@@ -1,4 +1,9 @@
 import { createRepositoryGroup } from "../../stores/collabGroupNavigationStore";
+import {
+  addRepositoriesToMultiRepoWorkspace,
+  openCreateMultiRepoWorkspaceModal,
+  useMultiRepoWorkspaceStore,
+} from "../../stores/multiRepoWorkspaceStore";
 import { memo, useRef, useState, type ReactNode } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { getKnownOpenAppIcon } from "../OpenAppMenu/openAppIcons";
@@ -899,6 +904,10 @@ function FloatingRepositoryRowInner({
   };
   const harnessEvolutionEnabled = useRepoHarnessEvolutionEnabled(repository.path);
   const harnessPendingReviewCount = useRepoPendingReviewCount(repository.path);
+  const multiRepoStore = useMultiRepoWorkspaceStore();
+  const joinableMultiRepoWorkspaces = multiRepoStore.workspaces
+    .filter((ws) => !ws.repositoryIds.includes(repository.id))
+    .map((ws) => ({ id: ws.id, name: ws.name }));
   const moreItems = buildFloatingRepositoryMoreMenuItems({
     joinableProjects,
     trellisEnabled,
@@ -925,6 +934,8 @@ function FloatingRepositoryRowInner({
     onOpenHarnessEvolution: true,
     harnessEvolutionEnabled,
     harnessPendingReviewCount,
+    onCreateMultiRepoWorkspace: true,
+    joinableMultiRepoWorkspaces,
   });
   // 「移除仓库」菜单项点击后由行内受控 Popconfirm 承接确认（锚点独立于下拉菜单，避免随菜单销毁）。
   const moreItemsWithRemoveConfirm = moreItems;
@@ -1166,6 +1177,16 @@ function FloatingRepositoryRowInner({
               if (key === "executable-tasks" && trellisEnabled) onOpenExecutableTasks?.(repository);
               if (key === "promote") onPromoteToNewProject?.(repository);
               if (key === "hide") onHide?.(repository);
+              if (key === "create-multi-repo") {
+                openCreateMultiRepoWorkspaceModal([repository.id]);
+              }
+              if (typeof key === "string" && key.startsWith("join-multi-repo-")) {
+                const wsId = key.slice("join-multi-repo-".length);
+                const updated = addRepositoriesToMultiRepoWorkspace(wsId, [repository.id]);
+                if (updated) {
+                  message.success(`已将「${repositorySidebarDisplayName(repository)}」加入多仓工作区「${updated.name}」`);
+                }
+              }
               if (typeof key === "string" && key.startsWith("join-")) {
                 const projectId = key.slice("join-".length);
                 onJoinExistingProject?.(repository, projectId);

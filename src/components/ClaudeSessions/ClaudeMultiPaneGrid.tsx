@@ -14,8 +14,8 @@ import type {
   WorkflowTemplateItem,
   SessionConversationTaskItem,
 } from "../../types";
-import { Button, Dropdown, Empty, message, Spin, TreeSelect, Select } from "antd";
-import { DownOutlined, LoadingOutlined } from "@ant-design/icons";
+import { Button, Empty, message, Spin, TreeSelect } from "antd";
+import { LoadingOutlined } from "@ant-design/icons";
 import { buildWorkspaceRepositoryFlatSelectOptions } from "../../utils/workspaceRepositoryTreeSelect";
 import {
   memo,
@@ -59,6 +59,8 @@ import { runPaneCreateTask } from "./paneCreateLoading";
 import type { RefreshHistorySessionsScope } from "./ClaudeChat";
 import type { PaneAuxLayout, ResolvePaneAuxLayout } from "./paneAuxLayout";
 import { IconClosePane, Topbar, type PaneTopbarSharedProps } from "./Topbar";
+import { PaneRepositoryPicker } from "./PaneRepositoryPicker";
+import { PaneSessionPicker } from "./PaneSessionPicker";
 import { buildCenterSwitcherOptions, CenterViewControlContext, useCenterView } from "./claudeChatHelpers";
 import { registerPaneCenterViewSetter, syncPaneCenterView, syncPaneCenterViewOptions } from "../../stores/paneCenterViewControlStore";
 import { useWorkspaceMemoPanelOpen } from "../../stores/workspaceMemoPanelStore";
@@ -360,6 +362,8 @@ interface MultiPanePrimaryPaneProps {
   activeRepository: Repository;
   workflowTasks: WorkflowTaskItem[];
   shared: MultiPaneSharedChatProps;
+  /** 直接传入：shared 为稳定 ref 原地更新，memo 不能靠 shared.paneTopbarShared 感知 collapsed / extraPanes 变化。 */
+  paneTopbarShared?: PaneTopbarSharedProps;
   /** 直接传入：shared 为稳定 ref 原地更新，memo 不能靠 shared.paneCount 感知变化。 */
   paneCount: PaneCount;
   /**
@@ -379,6 +383,7 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
   activeRepository,
   workflowTasks,
   shared,
+  paneTopbarShared,
   paneCount,
   primaryPaneRuntimeOverride = null,
   initialNotificationPanelCollapsed,
@@ -488,9 +493,9 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
       repositoryName={activeRepository.name}
     >
       {() => <>
-      {shared.paneTopbarShared ? (
+      {(paneTopbarShared ?? shared.paneTopbarShared) ? (
         <Topbar
-          {...shared.paneTopbarShared}
+          {...(paneTopbarShared ?? shared.paneTopbarShared)}
           onToggleFileTree={undefined}
           activeRepository={activeRepository}
           activeSessionRepositoryPath={session.repositoryPath?.trim() || activeRepository.path}
@@ -642,6 +647,7 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
   prev.paneAuxLayout.hideMessages === next.paneAuxLayout.hideMessages &&
   prev.paneAuxLayout.hideSessionTools === next.paneAuxLayout.hideSessionTools &&
   prev.paneCount === next.paneCount &&
+  prev.paneTopbarShared === next.paneTopbarShared &&
   // 必须用直接 prop：shared 原地 mutate 后 shared.primaryPaneRuntimeOverride 的 prev/next 恒相等。
   prev.primaryPaneRuntimeOverride === next.primaryPaneRuntimeOverride &&
   prev.shared.onUpdatePaneRuntimeOverride === next.shared.onUpdatePaneRuntimeOverride &&
@@ -894,47 +900,36 @@ const MultiPaneExtraPaneCell = memo(
     );
 
     const sessionPicker = onPaneSessionSelect ? (
-      <div className="app-claude-pane-session-picker">
-        <Select
-          size="small"
-          showSearch={{ optionFilterProp: "label" }}
-          aria-label="选择会话继续"
-          placeholder="选择会话继续"
-          value={paneSession?.id}
-          options={filteredSessionOptions}
-          onChange={(id: string) => { markPaneActive(absolutePaneIndex); onPaneSessionSelect(paneIdx, id); }}
-          style={{ width: "100%" }}
-          popupMatchSelectWidth={320}
-          styles={{ popup: { root: { maxWidth: "calc(100vw - 32px)" } } }}
-          optionRender={(option) => <span className="app-claude-pane-session-option" title={String(option.label ?? "")}>{option.label}</span>}
-        />
-      </div>
+      <PaneSessionPicker
+        value={paneSession?.id}
+        options={filteredSessionOptions}
+        onSelect={(id: string) => {
+          markPaneActive(absolutePaneIndex);
+          onPaneSessionSelect(paneIdx, id);
+        }}
+      />
     ) : null;
     const renderPaneTopbar = (fileTreeRailOpen: boolean, onToggleFileTree: () => void) =>
       shared.paneTopbarShared ? (
         <Topbar
           {...shared.paneTopbarShared}
+          onSelectRepository={undefined}
+          onSelectProject={undefined}
+          onSwitchSession={undefined}
+          extraPanes={undefined}
           repositorySelector={dualPaneRepositoryPicker ? (
-            <Dropdown
-              trigger={["click"]}
-              menu={{
-                selectable: true,
-                selectedKeys: [dualPaneRepositoryPicker.valueKey],
-                items: dualPaneRepositoryMenuItems,
-                onClick: ({ key }) => {
-                  markPaneActive(absolutePaneIndex);
-                  if (key.startsWith("repo:")) dualPaneRepositoryPicker.onSelectRepositoryId(Number(key.slice(5)));
-                  else if (key.startsWith("project:")) dualPaneRepositoryPicker.onSelectProjectId?.(key.slice(8));
-                },
+            <PaneRepositoryPicker
+              label={dualPaneRepositoryPicker.valueKey.startsWith("project:")
+                ? projects.find((project) => `project:${project.id}` === dualPaneRepositoryPicker.valueKey)?.name ?? resolvedRepo.name
+                : resolvedRepo.name}
+              selectedKey={dualPaneRepositoryPicker.valueKey}
+              items={dualPaneRepositoryMenuItems}
+              onSelectKey={(key) => {
+                markPaneActive(absolutePaneIndex);
+                if (key.startsWith("repo:")) dualPaneRepositoryPicker.onSelectRepositoryId(Number(key.slice(5)));
+                else if (key.startsWith("project:")) dualPaneRepositoryPicker.onSelectProjectId?.(key.slice(8));
               }}
-            >
-              <button type="button" className="app-claude-pane-repository-dropdown" aria-label="切换仓库" title="切换仓库">
-                <span>{dualPaneRepositoryPicker.valueKey.startsWith("project:")
-                  ? projects.find((project) => `project:${project.id}` === dualPaneRepositoryPicker.valueKey)?.name ?? resolvedRepo.name
-                  : resolvedRepo.name}</span>
-                <DownOutlined />
-              </button>
-            </Dropdown>
+            />
           ) : null}
           sessionSelector={sessionPicker}
           paneFileTreeOpen={fileTreeRailOpen}
@@ -1334,6 +1329,8 @@ export interface ClaudeMultiPaneGridProps {
   activeSessionWorkflowTasks: WorkflowTaskItem[];
   paneWorkflowTasks: WorkflowTaskItem[][];
   shared: MultiPaneSharedChatProps;
+  /** 直接传入，避免 shared 原地更新导致 memo 忽略 collapsed / extraPanes 变化。 */
+  paneTopbarShared?: PaneTopbarSharedProps;
   /**
    * 主窗格执行环境覆盖：必须作为独立 prop。
    * shared 是稳定 ref 原地更新，默认 shallow memo 看不到 shared 字段变化。
@@ -1375,6 +1372,7 @@ export const ClaudeMultiPaneGrid = memo(function ClaudeMultiPaneGrid({
   activeSessionWorkflowTasks,
   paneWorkflowTasks,
   shared,
+  paneTopbarShared,
   primaryPaneRuntimeOverride = null,
   projects,
   paneRepoTreeData,
@@ -1559,6 +1557,7 @@ export const ClaudeMultiPaneGrid = memo(function ClaudeMultiPaneGrid({
           activeRepository={activeRepository}
           workflowTasks={activeSessionWorkflowTasks}
           shared={shared}
+          paneTopbarShared={paneTopbarShared ?? shared.paneTopbarShared}
           paneCount={paneCount}
           primaryPaneRuntimeOverride={primaryPaneRuntimeOverride}
           initialNotificationPanelCollapsed={

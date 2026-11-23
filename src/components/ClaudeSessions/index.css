@@ -474,6 +474,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   box-sizing: border-box;
   min-height: var(--app-column-topbar-min-height);
   height: var(--app-column-topbar-min-height);
@@ -532,9 +533,10 @@
 .app-chat-topbar-leading-cluster {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
-  flex-shrink: 1;
+  max-width: 100%;
+  flex: 0 1 auto;
   pointer-events: none;
 }
 
@@ -549,25 +551,74 @@
 .app-chat-topbar-git-stats {
   border: 0;
   background: transparent;
-  border-radius: 4px;
+  border-radius: 6px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
   gap: 2px;
-  padding: 0;
+  height: 24px;
+  padding: 0 6px;
   font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  transition:
+    background-color var(--wise-motion-fast) var(--wise-ease-out),
+    box-shadow var(--wise-motion-fast) var(--wise-ease-out);
   -webkit-app-region: no-drag;
 }
 
-.app-chat-topbar-git-stats:hover { background: var(--ant-color-fill-tertiary); }
-.app-chat-topbar-git-stats:focus-visible { outline: 2px solid var(--ant-color-primary); }
+.app-chat-topbar-git-stats:hover,
+.app-chat-topbar-git-stats--open { background: var(--wise-row-hover-bg); }
+.app-chat-topbar-git-stats:focus-visible { outline: 2px solid var(--ant-color-primary); outline-offset: -1px; }
 
 .app-chat-topbar-git-stats__add { color: var(--ant-color-success, #52c41a); }
 .app-chat-topbar-git-stats__del { color: var(--ant-color-error, #ff4d4f); }
-.app-chat-topbar-git-stats__separator { color: var(--ant-color-text-tertiary); }
+.app-chat-topbar-git-stats__separator {
+  color: var(--ant-color-text-quaternary);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.app-topbar-git-popover .ant-popover-inner,
+.app-topbar-git-popover .ant-popover-container {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 10px;
+}
+
+.app-topbar-git-popover__body {
+  width: min(380px, calc(100vw - 24px));
+  height: min(560px, calc(100vh - 88px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--ant-color-bg-container);
+}
+
+.app-topbar-git-popover__body > .app-git-panel {
+  flex: 1 1 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--ant-color-bg-container);
+}
+
+.app-topbar-git-popover__body .git-panel-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.app-topbar-git-popover__loading {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+}
 
 /* 顶栏「消息/文件」切换器：与侧栏及画布分段器统一内凹轨 + 浮起象牙白滑块 */
 .app-topbar-center-switcher.ant-segmented {
@@ -611,17 +662,20 @@
 .app-chat-topbar-left--collapsed,
 .app-chat-topbar-leading--collapsed .app-chat-topbar-left {
   margin-left: 80px;
+  max-width: calc(100% - 80px);
 }
 
 .app-chat-topbar-left--no-repo-title.app-chat-topbar-left--collapsed,
 .app-chat-topbar-leading--collapsed .app-chat-topbar-left--no-repo-title {
   margin-left: 48px;
+  max-width: calc(100% - 48px);
 }
 
 /* 文件树贴左缘时已承担交通灯避让，主内容顶栏无需重复留白 */
 .app-chat-topbar-left--collapsed.app-chat-topbar-left--file-tree-rail,
 .app-chat-topbar-leading--collapsed .app-chat-topbar-left--file-tree-rail {
   margin-left: 0;
+  max-width: 100%;
 }
 
 .app-chat-topbar-right {
@@ -11176,40 +11230,262 @@ button.app-message-part-header:disabled:hover {
   font-variant-numeric: tabular-nums;
 }
 
-/* 额外分屏可以独立选择已有会话继续。 */
+/* 顶栏上下文胶囊：仓库切换 + Git 变更统计 + 会话切换统一视觉容器与高度。 */
+.app-topbar-pane-context {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  height: 28px;
+  padding: 2px;
+  gap: 1px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ant-color-fill-tertiary) 55%, var(--wise-surface-canvas));
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 85%, transparent);
+  transition:
+    border-color var(--wise-motion-fast) var(--wise-ease-out),
+    background-color var(--wise-motion-fast) var(--wise-ease-out);
+  -webkit-app-region: no-drag;
+}
+
+.app-topbar-pane-context:has(.ant-dropdown-open),
+.app-topbar-pane-context:has(.ant-select-open),
+.app-topbar-pane-context:has(.app-chat-topbar-git-stats--open) {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 36%, var(--ant-color-border-secondary));
+}
+
+.app-topbar-pane-context__divider {
+  width: 1px;
+  height: 12px;
+  margin: 0 1px;
+  flex: 0 0 auto;
+  background: color-mix(in srgb, var(--ant-color-border-secondary) 90%, transparent);
+  pointer-events: none;
+}
+
+.app-topbar-pane-context .app-chat-topbar-git-stats {
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+}
+
+.app-topbar-pane-context .app-chat-topbar-git-stats:hover,
+.app-topbar-pane-context .app-chat-topbar-git-stats--open {
+  background: var(--wise-surface-elevated);
+  box-shadow: var(--wise-elevation-1);
+}
+
+/* 额外分屏与收起态第一屏共用：仓库 / 工作区切换器。 */
 .app-claude-pane-repository-dropdown {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
-  max-width: 160px;
-  flex: 0 1 auto;
-  height: 28px;
-  padding: 0 6px;
+  max-width: 148px;
+  flex: 0 0.25 auto;
+  height: 24px;
+  padding: 0 7px;
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--ant-color-text-secondary);
+  color: var(--ant-color-text);
   font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.01em;
   cursor: pointer;
+  transition:
+    background-color var(--wise-motion-fast) var(--wise-ease-out),
+    box-shadow var(--wise-motion-fast) var(--wise-ease-out),
+    color var(--wise-motion-fast) var(--wise-ease-out);
+  -webkit-app-region: no-drag;
 }
-.app-claude-pane-repository-dropdown:hover {
-  background: var(--ant-color-fill-tertiary);
-  color: var(--ant-color-primary);
+
+.app-topbar-pane-context .app-claude-pane-repository-dropdown {
+  height: 22px;
 }
+
+.app-claude-pane-repository-dropdown:hover,
+.app-claude-pane-repository-dropdown.ant-dropdown-open {
+  background: var(--wise-row-hover-bg);
+  color: var(--ant-color-text);
+}
+
+.app-topbar-pane-context .app-claude-pane-repository-dropdown:hover,
+.app-topbar-pane-context .app-claude-pane-repository-dropdown.ant-dropdown-open {
+  background: var(--wise-surface-elevated);
+  box-shadow: var(--wise-elevation-1);
+}
+
+.app-claude-pane-repository-dropdown:focus-visible {
+  outline: 2px solid var(--ant-color-primary);
+  outline-offset: -1px;
+}
+
+.app-claude-pane-repository-dropdown__label,
 .app-claude-pane-repository-dropdown > span:not(.anticon) {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.app-claude-pane-repository-dropdown > .anticon { flex-shrink: 0; }
-.app-claude-pane-repository-dropdown > .anticon:last-child { font-size: 10px; }
 
+.app-claude-pane-repository-dropdown__chevron,
+.app-claude-pane-repository-dropdown > .anticon {
+  flex-shrink: 0;
+}
+
+.app-claude-pane-repository-dropdown__chevron,
+.app-claude-pane-repository-dropdown > .anticon:last-child {
+  font-size: 9px;
+  color: var(--ant-color-text-quaternary);
+  transition:
+    color var(--wise-motion-fast) var(--wise-ease-out),
+    transform var(--wise-motion-fast) var(--wise-ease-out);
+}
+
+.app-claude-pane-repository-dropdown:hover .app-claude-pane-repository-dropdown__chevron,
+.app-claude-pane-repository-dropdown.ant-dropdown-open .app-claude-pane-repository-dropdown__chevron {
+  color: var(--ant-color-text-secondary);
+}
+
+.app-claude-pane-repository-dropdown.ant-dropdown-open .app-claude-pane-repository-dropdown__chevron {
+  transform: rotate(180deg);
+}
+
+/* 可搜索会话切换器：按当前会话名自适应宽度，窄屏优先压缩会话标题避免挤坏仓库名。 */
 .app-claude-pane-session-picker {
-  flex: 0 1 220px;
-  width: 220px;
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  flex: 0 2.5 auto;
+  min-width: 58px;
+  max-width: 210px;
+  height: 24px;
+  border-radius: 6px;
+  overflow: hidden;
+  transition:
+    background-color var(--wise-motion-fast) var(--wise-ease-out),
+    box-shadow var(--wise-motion-fast) var(--wise-ease-out),
+    min-width var(--wise-motion-fast) var(--wise-ease-out);
+  -webkit-app-region: no-drag;
+}
+
+.app-topbar-pane-context .app-claude-pane-session-picker {
+  height: 22px;
+}
+
+.app-claude-pane-session-picker:hover,
+.app-claude-pane-session-picker:has(.ant-select-open),
+.app-claude-pane-session-picker:has(.ant-select-focused) {
+  background: var(--wise-row-hover-bg);
+}
+
+.app-topbar-pane-context .app-claude-pane-session-picker:hover,
+.app-topbar-pane-context .app-claude-pane-session-picker:has(.ant-select-open),
+.app-topbar-pane-context .app-claude-pane-session-picker:has(.ant-select-focused) {
+  background: var(--wise-surface-elevated);
+  box-shadow: var(--wise-elevation-1);
+}
+
+.app-claude-pane-session-picker:has(.ant-select-open) {
+  min-width: min(132px, 100%);
+}
+
+.app-claude-pane-session-picker__sizer {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  pointer-events: none;
   min-width: 0;
-  max-width: 220px;
+  height: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 0;
+  padding: 0 24px 0 8px;
+}
+
+.app-claude-pane-session-select.ant-select {
+  grid-area: 1 / 1;
+  --ant-select-height: 22px;
+  --ant-select-font-size: 12.5px;
+  --ant-select-line-height: 22px;
+  --ant-select-font-height: 22px;
+  --ant-select-padding-horizontal: 7px;
+  --ant-select-border-radius: 6px;
+  --ant-select-border-size: 0px;
+  --ant-select-background-color: transparent;
+  --ant-select-color: var(--ant-color-text);
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding-block: 0;
+  padding-inline: 7px;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  font-size: 12.5px;
+  color: var(--ant-color-text);
+}
+
+.app-claude-pane-session-select.ant-select:not(.ant-select-open) {
+  cursor: pointer;
+}
+
+.app-claude-pane-session-select.ant-select .ant-select-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  margin-inline-end: 5px;
+  line-height: 22px;
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.app-claude-pane-session-select.ant-select .ant-select-placeholder {
+  color: var(--ant-color-text-tertiary);
+  line-height: 22px;
+}
+
+.app-claude-pane-session-select.ant-select .ant-select-input {
+  height: 100%;
+  line-height: 22px;
+  font-size: 12.5px;
+}
+
+.app-claude-pane-session-select.ant-select .ant-select-suffix {
+  color: var(--ant-color-text-quaternary);
+  font-size: 9px;
+  transition:
+    color var(--wise-motion-fast) var(--wise-ease-out),
+    transform var(--wise-motion-fast) var(--wise-ease-out);
+}
+
+.app-claude-pane-session-picker:hover .app-claude-pane-session-select.ant-select .ant-select-suffix,
+.app-claude-pane-session-select.ant-select.ant-select-open .ant-select-suffix {
+  color: var(--ant-color-text-secondary);
+}
+
+.app-claude-pane-session-select.ant-select.ant-select-open .ant-select-suffix {
+  transform: rotate(180deg);
+}
+
+.app-claude-pane-repository-menu .ant-dropdown-menu,
+.app-claude-pane-session-popup.ant-select-dropdown {
+  padding: 4px;
+  border-radius: 10px;
+}
+
+.app-claude-pane-repository-menu .ant-dropdown-menu-item,
+.app-claude-pane-session-popup .ant-select-item {
+  border-radius: 6px;
+  font-size: 12.5px;
 }
 
 .app-claude-pane-session-option {

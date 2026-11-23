@@ -7,7 +7,16 @@ import { GitPanelMoreMenu } from "./GitPanelMoreMenu";
 import { safeUnlistenPromise } from "../../utils/safeTauriUnlisten";
 import { startGitWatcher, stopGitWatcher } from "../../services/git";
 import { openRepositoryRemoteInBrowser } from "../../services/openRepositoryRemote";
-import { message } from "antd";
+import {
+  pullWorkspaceRepositories,
+  summarizeGitWorkspacePullResults,
+} from "../../services/gitWorkspaceSync";
+import { Button, Empty, message } from "antd";
+import {
+  ArrowDownOutlined,
+  ReloadOutlined,
+  SlidersOutlined,
+} from "@ant-design/icons";
 import type { GitPanelRepositoryEntry } from "../../utils/workspaceRepositoryTreeSelect";
 import {
   GIT_MULTI_REPO_LOAD_STAGGER_MS,
@@ -25,7 +34,11 @@ interface Props {
   onOpenFile?: (path: string, options?: GitPanelOpenFileOptions) => void;
   activeRepositoryPath?: string;
   lazyMount?: boolean;
+  multiRepoTitle?: string;
+  onManageRepositories?: () => void;
 }
+
+const MULTI_REPO_EAGER_EXPAND_LIMIT = 4;
 
 export function GitMultiRepoPanel({
   repositoryEntries,
@@ -33,10 +46,13 @@ export function GitMultiRepoPanel({
   onOpenFile,
   activeRepositoryPath = "",
   lazyMount = true,
+  multiRepoTitle,
+  onManageRepositories,
 }: Props) {
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
   const [historyRepositoryPath, setHistoryRepositoryPath] = useState("");
   const [openingRemote, setOpeningRemote] = useState(false);
+  const [pullingAll, setPullingAll] = useState(false);
   const refreshByPathRef = useRef(new Map<string, () => void>());
   const watchedPathsRef = useRef(new Set<string>());
   const [watchedPathsVersion, setWatchedPathsVersion] = useState(0);
@@ -208,61 +224,149 @@ export function GitMultiRepoPanel({
       });
   }, [activeRepositoryPath, openingRemote, repositoryEntries]);
 
+  const handlePullAllRepositories = useCallback(async () => {
+    if (pullingAll || repositoryEntries.length === 0) return;
+    setPullingAll(true);
+    try {
+      const results = await pullWorkspaceRepositories(
+        repositoryEntries.map((entry) => ({ path: entry.path, name: entry.name })),
+      );
+      refreshAllRepositories();
+      const summary = summarizeGitWorkspacePullResults(results);
+      if (summary.failed.length > 0) {
+        const detail = summary.failed
+          .map((item) => `${item.name}：${item.error ?? "未知错误"}`)
+          .join("；");
+        message.error(`部分仓库拉取失败：${detail}`);
+        return;
+      }
+      message.success(`已拉取 ${summary.succeededCount} 个仓库`);
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : String(error);
+      message.error(`批量拉取失败：${errMsg}`);
+    } finally {
+      setPullingAll(false);
+    }
+  }, [pullingAll, refreshAllRepositories, repositoryEntries]);
+
   const activePathKey = activeRepositoryPath.trim();
   const moreMenuRepository =
     (activePathKey
       ? repositoryEntries.find((entry) => entry.path.trim() === activePathKey)
       : undefined) ?? repositoryEntries[0];
+  const eagerExpand = repositoryEntries.length <= MULTI_REPO_EAGER_EXPAND_LIMIT || !lazyMount;
 
   return (
     <div className="app-git-panel app-git-panel--multi">
       <div className="git-panel-header">
         {headerPrefix ? <div className="git-panel-header-prefix">{headerPrefix}</div> : null}
         <div className="git-panel-header-left">
-          <span className="git-panel-multi-count">{repositoryEntries.length} 个仓库</span>
+          {onManageRepositories ? (
+            <button
+              type="button"
+              className="git-panel-multi-count git-panel-multi-count--interactive"
+              title={
+                multiRepoTitle
+                  ? `多仓工作区「${multiRepoTitle}」：${repositoryEntries.length} 个仓库（点击调整仓库）`
+                  : `${repositoryEntries.length} 个仓库（点击调整）`
+              }
+              onClick={(event) => {
+                event.stopPropagation();
+                onManageRepositories();
+              }}
+            >
+              <span>{repositoryEntries.length} 仓</span>
+              <SlidersOutlined className="git-panel-multi-count__icon" />
+            </button>
+          ) : (
+            <span className="git-panel-multi-count">{repositoryEntries.length} 个仓库</span>
+          )}
         </div>
         <div className="git-panel-header-right">
+          {repositoryEntries.length > 0 ? (
+            <>
+              <Button
+                type="text"
+                size="small"
+                className="git-workspace-sync-btn"
+                icon={<ReloadOutlined />}
+                aria-label="刷新全部仓库 Git 状态"
+                title="刷新全部仓库状态"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  refreshAllRepositories();
+                }}
+              />
+              <Button
+                type="text"
+                size="small"
+                className="git-workspace-sync-btn"
+                icon={<ArrowDownOutlined />}
+                loading={pullingAll}
+                aria-label="拉取全部仓库"
+                title="拉取全部仓库 (git pull)"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void handlePullAllRepositories();
+                }}
+              />
+            </>
+          ) : null}
           <GitWorkspaceCommitPush
             repositoryEntries={repositoryEntries}
             onAfterSync={refreshAllRepositories}
           />
-          <GitPanelMoreMenu
-            repositoryPath={moreMenuRepository?.path}
-            repositoryName={moreMenuRepository?.name}
-            executionEngine={moreMenuRepository?.executionEngine}
-            historyActive={historyDrawerOpen}
-            onOpenHistory={() =>
-              openHistoryForRepository(moreMenuRepository?.path || "")
-            }
-            onOpenInBrowser={handleOpenActiveRepoInBrowser}
-            openingBrowser={openingRemote}
-          />
+          {moreMenuRepository ? (
+            <GitPanelMoreMenu
+              repositoryPath={moreMenuRepository.path}
+              repositoryName={moreMenuRepository.name}
+              executionEngine={moreMenuRepository.executionEngine}
+              historyActive={historyDrawerOpen}
+              onOpenHistory={() => openHistoryForRepository(moreMenuRepository.path)}
+              onOpenInBrowser={handleOpenActiveRepoInBrowser}
+              openingBrowser={openingRemote}
+            />
+          ) : null}
         </div>
       </div>
       <div ref={setScrollBodyRef} className="git-panel-multi-body">
-        {repositoryEntries.map((entry, index) => {
-          const sectionProps = {
-            entry,
-            defaultExpanded: repositoryEntries.length === 1 || !lazyMount,
-            loadDelayMs: lazyMount ? index * GIT_MULTI_REPO_LOAD_STAGGER_MS : 0,
-            registerRefresh,
-            onWatchScopeChange: handleWatchScopeChange,
-            onOpenFile,
-            onOpenHistory: () => openHistoryForRepository(entry.path),
-          };
-          if (lazyMount) {
+        {repositoryEntries.length === 0 ? (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="当前多仓工作区暂无成员仓库"
+            style={{ padding: "28px 12px" }}
+          >
+            {onManageRepositories ? (
+              <Button type="primary" size="small" onClick={onManageRepositories}>
+                添加仓库
+              </Button>
+            ) : null}
+          </Empty>
+        ) : (
+          repositoryEntries.map((entry, index) => {
+            const sectionProps = {
+              entry,
+              defaultExpanded: eagerExpand,
+              loadDelayMs: lazyMount && !eagerExpand ? index * GIT_MULTI_REPO_LOAD_STAGGER_MS : 0,
+              registerRefresh,
+              onWatchScopeChange: handleWatchScopeChange,
+              onOpenFile,
+              onOpenHistory: () => openHistoryForRepository(entry.path),
+            };
+            if (lazyMount && !eagerExpand) {
+              return (
+                <GitMultiRepoLazySection key={entry.path} scrollRoot={scrollRoot} {...sectionProps} />
+              );
+            }
             return (
-              <GitMultiRepoLazySection key={entry.path} scrollRoot={scrollRoot} {...sectionProps} />
+              <GitRepoSection
+                key={entry.path}
+                {...sectionProps}
+                externalInView
+              />
             );
-          }
-          return (
-            <GitRepoSection
-              key={entry.path}
-              {...sectionProps}
-              externalInView
-            />
-          );
-        })}
+          })
+        )}
       </div>
       <GitHistoryDrawer
         open={historyDrawerOpen}

@@ -1,10 +1,12 @@
 import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { useGitPanelVisible } from "../../stores/visibleGitPanelsStore";
-import { requestGitPanelFocus } from "../../constants/gitPanelEvents";
 import { useGitRepositoryStats } from "../../hooks/useGitRepositoryStats";
 import { resolveSessionExecutionEngine } from "../../utils/sessionExecutionEngine";
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import { SessionTitleTrigger } from "./SessionTitleTrigger";
+import { CollapsedTopbarRepositoryPicker } from "./PaneRepositoryPicker";
+import { CollapsedTopbarSessionPicker } from "./PaneSessionPicker";
+import { TopbarGitStatsTrigger } from "./TopbarGitStatsTrigger";
 import type { ClaudeSession, ProjectItem, Repository } from "../../types";
 import { HoverHint } from "../shared/HoverHint";
 import { WindowChromeDragUnderlay } from "../shared/WindowChromeDragUnderlay";
@@ -36,7 +38,7 @@ import { getOpenAppPreferenceSync, hydrateOpenAppPreference } from "../../servic
 import { useRepositoryRunCommand } from "../../hooks/useRepositoryRunCommand";
 import { resolveChatTopbarContext } from "../../utils/workspaceSelectionState";
 import type { WorkspaceFocus } from "../../utils/workspaceMode";
-import type { PaneCount } from "../../constants/mainLayoutWidths";
+import type { PaneCount, PaneSlot } from "../../constants/mainLayoutWidths";
 import { topbarPropsEqual } from "./topbarPropsEqual";
 import type { CenterView } from "./ClaudeChat";
 import { IconFileTreeExplorer } from "../WorkspaceFileTreeRail/IconFileTreeExplorer";
@@ -174,9 +176,14 @@ export interface TopbarProps {
   /** 分屏会话选择，位于 Git 数量之后。 */
   sessionSelector?: ReactNode;
   activeProject?: ProjectItem | null;
+  projects?: ProjectItem[];
   activeWorkspaceFocus?: WorkspaceFocus;
   activeRepository?: Repository;
   repositories?: Repository[];
+  /** 收起侧栏时在顶栏切换当前仓库。 */
+  onSelectRepository?: (id: number) => void;
+  /** 收起侧栏时在顶栏切换当前工作区（Project）。 */
+  onSelectProject?: (projectId: string) => void;
   onReturnToParentRepository?: (id: number) => void;
   activeSessionRepositoryPath?: string;
   /** 当前展示的会话；全链路分析跟随活动标签或所在窗格 */
@@ -191,6 +198,10 @@ export interface TopbarProps {
     cycleIndex?: number;
   }) => void | Promise<void>;
   getClaudeSessions?: () => readonly ClaudeSession[];
+  /** 收起侧栏时在顶栏切换当前屏会话。 */
+  onSwitchSession?: (sessionId: string) => void;
+  /** 多屏模式下其它窗格已占用的槽位，用于第一屏收起态会话切换器禁用已打开会话。 */
+  extraPanes?: PaneSlot[];
   onToggleSidebar?: () => void;
   onToggleTerminal?: () => void;
   onSearch?: () => void;
@@ -262,15 +273,20 @@ export const Topbar = memo(function Topbar({
   sessionSelector,
   executionEngine: preferredExecutionEngine,
   activeProject,
+  projects = [],
   activeWorkspaceFocus = "repository",
   activeRepository,
   repositories = [],
+  onSelectRepository,
+  onSelectProject,
   onReturnToParentRepository,
   activeSessionRepositoryPath,
   mainSessionForDataLink = null,
   onSessionInsightsAiAnalysis,
   onDispatchSessionFeedbackLoop,
   getClaudeSessions,
+  onSwitchSession,
+  extraPanes,
   onToggleSidebar,
   onToggleTerminal,
   onSearch,
@@ -387,6 +403,52 @@ export const Topbar = memo(function Topbar({
     .filter(Boolean)
     .join(" ");
 
+  const hasCollapsedRepoChoices =
+    repositories.length > 0 || (Boolean(onSelectProject) && projects.length > 0);
+  const repoPickerNode =
+    repositorySelector ??
+    (collapsed && (onSelectRepository || onSelectProject) && hasCollapsedRepoChoices ? (
+      <CollapsedTopbarRepositoryPicker
+        activeProject={activeProject}
+        activeWorkspaceFocus={activeWorkspaceFocus}
+        activeRepository={contextRepository ?? activeRepository}
+        projects={projects}
+        repositories={repositories}
+        paneIndex={paneIndex}
+        onSelectRepository={onSelectRepository}
+        onSelectProject={onSelectProject}
+      />
+    ) : null);
+  const gitStatsNode =
+    topbarToolsReady && !gitPanelVisible ? (
+      <TopbarGitStatsTrigger
+        repositoryPath={topbarOpenPath}
+        repositoryName={topbarLabel}
+        activeRepository={contextRepository ?? activeRepository}
+        activeProject={activeProject}
+        activeWorkspaceFocus={activeWorkspaceFocus}
+        repositories={repositories}
+        gitStats={gitStats}
+        collapsed={collapsed}
+        onToggleSidebar={onToggleSidebar}
+        paneIndex={paneIndex}
+      />
+    ) : null;
+  const sessionPickerNode =
+    sessionSelector ??
+    (collapsed && onSwitchSession && (mainSessionForDataLink || topbarToolsReady) ? (
+      <CollapsedTopbarSessionPicker
+        currentSession={mainSessionForDataLink}
+        repositoryPath={topbarOpenPath}
+        paneIndex={paneIndex}
+        paneCount={paneCount}
+        extraPanes={extraPanes}
+        getClaudeSessions={getClaudeSessions}
+        onSwitchSession={onSwitchSession}
+      />
+    ) : null);
+  const usePaneContextGroup = Boolean(repoPickerNode || sessionPickerNode);
+
   return (
     <div className={`app-chat-topbar${onToggleFileTree ? " app-chat-topbar--pane-files" : ""}`}>
       <WindowChromeDragUnderlay className="app-chat-topbar-drag-underlay" />
@@ -420,68 +482,77 @@ export const Topbar = memo(function Topbar({
                 options={centerSwitcherOptions}
               />
             ) : null}
-            {repositorySelector ?? (!sessionSelector && showRepoTitle ? (
+            {usePaneContextGroup ? (
               <>
-                <div className="app-topbar-divider" />
-                <HoverHint title="点击复制绝对路径">
-                  <button
-                    type="button"
-                    className="app-topbar-repository-trigger"
-                    onClick={() => {
-                      const path = topbarPath;
-                      if (!path) {
-                        message.warning(topbarShowsProject ? "暂无 Workspace 路径" : "暂无仓库路径");
-                        return;
-                      }
-                      void navigator.clipboard.writeText(path).then(
-                        () => {
-                          message.success("已复制绝对路径");
-                        },
-                        () => {
-                          message.error("复制失败");
-                        },
-                      );
-                    }}
-                  >
-                    <span className="app-topbar-repository-trigger-label">{topbarLabel}</span>
-                  </button>
-                </HoverHint>
-                {parentRepository && onReturnToParentRepository ? (
-                  <HoverHint title={`返回 ${parentRepository.name}`}>
-                    <button
-                      type="button"
-                      className="app-topbar-parent-repository"
-                      aria-label={`返回父仓 ${parentRepository.name}`}
-                      onClick={() => onReturnToParentRepository(parentRepository.id)}
-                    >
-                      <ArrowUpOutlined />
-                    </button>
-                  </HoverHint>
+                <div className="app-topbar-pane-context">
+                  {repoPickerNode}
+                  {repoPickerNode && (gitStatsNode || sessionPickerNode) ? (
+                    <span className="app-topbar-pane-context__divider" aria-hidden="true" />
+                  ) : null}
+                  {gitStatsNode}
+                  {gitStatsNode && sessionPickerNode ? (
+                    <span className="app-topbar-pane-context__divider" aria-hidden="true" />
+                  ) : null}
+                  {sessionPickerNode}
+                </div>
+                {!sessionPickerNode && mainSessionForDataLink ? (
+                  <>
+                    <div className="app-topbar-divider" aria-hidden="true" />
+                    <SessionTitleTrigger session={mainSessionForDataLink} />
+                  </>
                 ) : null}
               </>
-            ) : null)}
-            {topbarToolsReady && !gitPanelVisible ? (
-              <button
-                type="button"
-                className="app-chat-topbar-git-stats"
-                aria-label={`Git 变更合计，新增 ${gitStats.additions} 行，删除 ${gitStats.deletions} 行`}
-                title="查看 Git 变更（含已暂存和未暂存）"
-                onClick={() => {
-                  if (collapsed) onToggleSidebar?.();
-                  requestGitPanelFocus(topbarOpenPath);
-                }}
-              >
-                <span className="app-chat-topbar-git-stats__add">+{gitStats.additions}</span>
-                <span className="app-chat-topbar-git-stats__separator" aria-hidden="true">/</span>
-                <span className="app-chat-topbar-git-stats__del">−{gitStats.deletions}</span>
-              </button>
-            ) : null}
-            {sessionSelector ?? (mainSessionForDataLink ? (
+            ) : (
               <>
-                {showRepoTitle || repositorySelector ? <div className="app-topbar-divider" aria-hidden="true" /> : null}
-                <SessionTitleTrigger session={mainSessionForDataLink} />
+                {showRepoTitle ? (
+                  <>
+                    <div className="app-topbar-divider" />
+                    <HoverHint title="点击复制绝对路径">
+                      <button
+                        type="button"
+                        className="app-topbar-repository-trigger"
+                        onClick={() => {
+                          const path = topbarPath;
+                          if (!path) {
+                            message.warning(topbarShowsProject ? "暂无 Workspace 路径" : "暂无仓库路径");
+                            return;
+                          }
+                          void navigator.clipboard.writeText(path).then(
+                            () => {
+                              message.success("已复制绝对路径");
+                            },
+                            () => {
+                              message.error("复制失败");
+                            },
+                          );
+                        }}
+                      >
+                        <span className="app-topbar-repository-trigger-label">{topbarLabel}</span>
+                      </button>
+                    </HoverHint>
+                    {parentRepository && onReturnToParentRepository ? (
+                      <HoverHint title={`返回 ${parentRepository.name}`}>
+                        <button
+                          type="button"
+                          className="app-topbar-parent-repository"
+                          aria-label={`返回父仓 ${parentRepository.name}`}
+                          onClick={() => onReturnToParentRepository(parentRepository.id)}
+                        >
+                          <ArrowUpOutlined />
+                        </button>
+                      </HoverHint>
+                    ) : null}
+                  </>
+                ) : null}
+                {gitStatsNode}
+                {mainSessionForDataLink ? (
+                  <>
+                    {showRepoTitle ? <div className="app-topbar-divider" aria-hidden="true" /> : null}
+                    <SessionTitleTrigger session={mainSessionForDataLink} />
+                  </>
+                ) : null}
               </>
-            ) : null)}
+            )}
             {topbarLabel && topbarChrome.showRemoteEntryTopbar ? (
               <RemoteEntryTopbarStrip onOpenRemoteChannels={onOpenRemoteChannels} />
             ) : null}

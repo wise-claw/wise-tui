@@ -32,6 +32,7 @@ import { ClaudeChatMessagesLiveHost } from "./ClaudeChatMessagesLiveHost";
 import { claudeChatPropsEqual } from "./claudeChatPropsEqual";
 import { getClaudeChatMessageScrollBridge } from "../../stores/claudeChatMessageScrollBridge";
 import { ClaudeChatQuickActionsChrome } from "./ClaudeChatQuickActionsChrome";
+import { MultiRepoSessionScopeBar } from "./MultiRepoSessionScopeBar";
 import { composerRegionChunk } from "./ClaudeChatComposerTray";
 import type { CenterView } from "../../stores/paneCenterViewControlStore";
 import { adjustMainWindowLogicalWidthByDelta } from "../../services/mainWindowLayout";
@@ -2041,6 +2042,12 @@ export function ClaudeChatInner({
     >
       <div className="app-claude-chat-body">
         <div className="app-claude-chat-main">
+          {session.multiRepoWorkspaceId ? (
+            <MultiRepoSessionScopeBar
+              multiRepoWorkspaceId={session.multiRepoWorkspaceId}
+              repositories={repositories}
+            />
+          ) : null}
 
       <div
         ref={workbenchRef}

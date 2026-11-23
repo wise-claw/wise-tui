@@ -60,13 +60,17 @@ export function collectFlatWorkspaceRepositories(
   return sortRepositoriesByWorkspaceOrder([...byId.values()], order);
 }
 
-/** 侧栏会话历史：按仓库归属，排除工具型 oneshot，按更新时间倒序。 */
+/** 侧栏会话历史：按仓库归属，排除工具型 oneshot 与多仓同步会话，按更新时间倒序。 */
 export function listWorkspaceSidebarHistorySessions(
   sessions: ReadonlyArray<ClaudeSession>,
   repositoryPath: string,
 ): ClaudeSession[] {
   const scoped = excludeUtilityHistorySessions(
-    dedupeClaudeSessionsByIdentity(listSessionsForRepositoryPath(sessions, repositoryPath).filter((session) => !groupExecutionOwner(session))),
+    dedupeClaudeSessionsByIdentity(
+      listSessionsForRepositoryPath(sessions, repositoryPath).filter(
+        (session) => !groupExecutionOwner(session) && !session.multiRepoWorkspaceId?.trim(),
+      ),
+    ),
   );
   return scoped.sort((a, b) => sessionUpdatedAtMs(b) - sessionUpdatedAtMs(a));
 }
@@ -84,6 +88,7 @@ export function collectDisplayedWorkspaceSessionIds(
   const ids = new Set<string>();
   const pathKeys = new Set<string>();
   const byPathKey = new Map<string, ClaudeSession[]>();
+  const byMultiRepoWorkspaceId = new Map<string, ClaudeSession[]>();
   const projectRootSessions: Array<{ pathKey: string; session: ClaudeSession }> = [];
 
   // 单趟按标准化仓库路径分桶，避免 R 个仓库 × N 条会话的 O(R × N log N) 重复全表扫描。
@@ -91,12 +96,6 @@ export function collectDisplayedWorkspaceSessionIds(
     if (pinnedIds.has(session.id)) {
       ids.add(session.id);
     }
-    const rawPath = session.repositoryPath?.trim();
-    if (!rawPath) continue;
-    const pathKey = normalizeRepositoryPathKey(rawPath);
-    if (!pathKey) continue;
-    pathKeys.add(pathKey);
-
     if (
       groupExecutionOwner(session) ||
       isConventionalCommitPromptHistorySession(session) ||
@@ -105,6 +104,23 @@ export function collectDisplayedWorkspaceSessionIds(
     ) {
       continue;
     }
+
+    const mrwId = session.multiRepoWorkspaceId?.trim();
+    if (mrwId) {
+      let bucket = byMultiRepoWorkspaceId.get(mrwId);
+      if (!bucket) {
+        bucket = [];
+        byMultiRepoWorkspaceId.set(mrwId, bucket);
+      }
+      bucket.push(session);
+      continue;
+    }
+
+    const rawPath = session.repositoryPath?.trim();
+    if (!rawPath) continue;
+    const pathKey = normalizeRepositoryPathKey(rawPath);
+    if (!pathKey) continue;
+    pathKeys.add(pathKey);
 
     let bucket = byPathKey.get(pathKey);
     if (!bucket) {
@@ -115,6 +131,18 @@ export function collectDisplayedWorkspaceSessionIds(
 
     if (isProjectRootSessionDisplayName(session.repositoryName ?? "")) {
       projectRootSessions.push({ pathKey, session });
+    }
+  }
+
+  for (const mrwSessions of byMultiRepoWorkspaceId.values()) {
+    const deduped = dedupeClaudeSessionsByIdentity(mrwSessions);
+    deduped.sort((a, b) => sessionUpdatedAtMs(b) - sessionUpdatedAtMs(a));
+    let taken = 0;
+    for (const session of deduped) {
+      if (pinnedIds.has(session.id)) continue;
+      ids.add(session.id);
+      taken += 1;
+      if (taken >= limit) break;
     }
   }
 

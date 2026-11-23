@@ -10,6 +10,8 @@ export type LeftSidebarRepoPanelBottomSlotEqualProps = {
   showGitOnLeft: boolean;
   showFilesOnLeft: boolean;
   gitPanelRepositoryEntries: GitPanelRepositoryEntry[];
+  multiRepoWorkspaceId?: string | null;
+  multiRepoWorkspaceName?: string | null;
 };
 
 function repositoryEntriesFingerprint(entries: GitPanelRepositoryEntry[]): string {
@@ -36,6 +38,8 @@ export function leftSidebarRepoPanelBottomSlotPropsEqual(
   if (prev.bottomTabPanelsReady !== next.bottomTabPanelsReady) return false;
   if (prev.showGitOnLeft !== next.showGitOnLeft) return false;
   if (prev.showFilesOnLeft !== next.showFilesOnLeft) return false;
+  if (prev.multiRepoWorkspaceId !== next.multiRepoWorkspaceId) return false;
+  if (prev.multiRepoWorkspaceName !== next.multiRepoWorkspaceName) return false;
   if (
     repositoryEntriesFingerprint(prev.gitPanelRepositoryEntries) !==
     repositoryEntriesFingerprint(next.gitPanelRepositoryEntries)
