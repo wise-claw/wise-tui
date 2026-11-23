@@ -112,10 +112,18 @@ export const BotBackgroundTaskCard = memo(function BotBackgroundTaskCard({
       </Typography.Text>
       <Input.TextArea
         rows={3}
-        placeholder="例如：重点核对定价表和 FAQ，忽略旧版归档文档…"
+        placeholder="例如：重点核对定价表和 FAQ，忽略旧版归档文档…（⌘/Ctrl + Enter 确认）"
         value={steerText}
         onChange={(e) => setSteerText(e.target.value)}
         autoFocus
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+            e.preventDefault();
+            if (steerText.trim() && busyAction !== "steer") {
+              void handleSteer();
+            }
+          }
+        }}
       />
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
         <Button size="small" onClick={() => setSteerOpen(false)}>
@@ -254,14 +262,15 @@ export const BotBackgroundTaskCard = memo(function BotBackgroundTaskCard({
           {task.deliverableFiles.length > 0 && (
             <div className="bot-deliverable-card__files">
               {task.deliverableFiles.map((file) => (
-                <Tag
-                  key={file}
-                  icon={<FileTextOutlined />}
-                  style={onCiteFile ? { cursor: "pointer" } : undefined}
-                  onClick={onCiteFile ? () => onCiteFile(file) : undefined}
-                >
-                  {file}
-                </Tag>
+                <Tooltip key={file} title={onCiteFile ? "点击引用该文件到输入框" : file}>
+                  <Tag
+                    icon={<FileTextOutlined />}
+                    style={onCiteFile ? { cursor: "pointer" } : undefined}
+                    onClick={onCiteFile ? () => onCiteFile(file) : undefined}
+                  >
+                    {file}
+                  </Tag>
+                </Tooltip>
               ))}
             </div>
           )}

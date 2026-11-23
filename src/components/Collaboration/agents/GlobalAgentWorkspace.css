@@ -125,14 +125,33 @@
 
 /* ── Right Bot Inspector Panel ── */
 .bot-inspector-panel {
-  width: 412px;
-  max-width: 44vw;
+  position: relative;
+  width: 420px;
+  min-width: 340px;
+  max-width: 68vw;
   flex-shrink: 0;
   border-left: 1px solid var(--ant-color-border-secondary);
   background: var(--ant-color-bg-container, #fff);
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+.bot-inspector-panel--resizing {
+  user-select: none;
+}
+.bot-inspector-panel__resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 4;
+  transition: background 120ms ease;
+}
+.bot-inspector-panel__resize-handle:hover,
+.bot-inspector-panel--resizing .bot-inspector-panel__resize-handle {
+  background: color-mix(in srgb, var(--ant-color-primary) 45%, transparent);
 }
 .bot-inspector-panel__header {
   display: flex;

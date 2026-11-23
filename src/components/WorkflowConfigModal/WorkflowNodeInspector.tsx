@@ -64,6 +64,8 @@ interface WorkflowNodeInspectorProps {
   selectedNode: CanvasNodeItem | null;
   selectedEdge: CanvasEdgeItem | null;
   allNodes: CanvasNodeItem[];
+  allEdges?: CanvasEdgeItem[];
+  onSelectNode?: (nodeId: string) => void;
   employees: EmployeeItem[];
   selectableEmployeeIds?: string[];
   collabAgents?: CollabAgentSummary[];
@@ -143,6 +145,8 @@ export function WorkflowNodeInspector({
   selectedNode,
   selectedEdge,
   allNodes,
+  allEdges = [],
+  onSelectNode,
   employees,
   selectableEmployeeIds,
   collabAgents,
@@ -311,6 +315,46 @@ export function WorkflowNodeInspector({
             }
           />
         ) : null}
+
+        {onSelectNode && allEdges.length > 0 ? (() => {
+          const upstreamNodes = allEdges
+            .filter((e) => e.target === node.id)
+            .map((e) => allNodes.find((n) => n.id === e.source))
+            .filter((n): n is CanvasNodeItem => Boolean(n));
+          const downstreamNodes = allEdges
+            .filter((e) => e.source === node.id)
+            .map((e) => allNodes.find((n) => n.id === e.target))
+            .filter((n): n is CanvasNodeItem => Boolean(n));
+          if (upstreamNodes.length === 0 && downstreamNodes.length === 0) return null;
+          return (
+            <div className="app-workflow-inspector__nav-strip">
+              {upstreamNodes.length > 0 ? (
+                <div className="app-workflow-inspector__nav-row">
+                  <Typography.Text type="secondary" style={{ fontSize: 11 }}>上游：</Typography.Text>
+                  <Space size={[4, 4]} wrap>
+                    {upstreamNodes.map((u) => (
+                      <Button key={u.id} size="small" type="dashed" onClick={() => onSelectNode(u.id)}>
+                        ← {u.title || u.id}
+                      </Button>
+                    ))}
+                  </Space>
+                </div>
+              ) : null}
+              {downstreamNodes.length > 0 ? (
+                <div className="app-workflow-inspector__nav-row">
+                  <Typography.Text type="secondary" style={{ fontSize: 11 }}>下游：</Typography.Text>
+                  <Space size={[4, 4]} wrap>
+                    {downstreamNodes.map((d) => (
+                      <Button key={d.id} size="small" type="dashed" onClick={() => onSelectNode(d.id)}>
+                        {d.title || d.id} →
+                      </Button>
+                    ))}
+                  </Space>
+                </div>
+              ) : null}
+            </div>
+          );
+        })() : null}
 
         <div className="app-workflow-inspector__field">
           <label className="app-workflow-inspector__label">节点名称</label>
@@ -737,6 +781,29 @@ function AgentNodeInspectorBody({
           variableOptions={variableOptions}
           onInsert={(token) => onPatchNode(node.id, { stageTask: `${node.stageTask ?? ""}${token}` })}
         />
+        <div className="app-workflow-inspector__var-chips">
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+            快捷指令模板：
+          </Typography.Text>
+          <Space size={[4, 4]} wrap>
+            {[
+              { label: "需求实现", text: "基于任务输入 {{task_content}} 完成方案设计与代码实现，并补充关键路径的单元测试。" },
+              { label: "代码审查", text: "审查上阶段产出 {{last_output}} 的代码质量、边界条件、类型安全与回归风险，列出具体问题与修改建议。" },
+              { label: "测试验证", text: "针对本次改动执行自动化测试与静态检查，汇总通过情况并指出失败用例的根因。" },
+              { label: "问题排查", text: "定位 {{task_content}} 描述的故障根因，给出最小安全修复方案与验证步骤。" },
+            ].map((tpl) => (
+              <Button
+                key={tpl.label}
+                size="small"
+                type="text"
+                style={{ fontSize: 11, height: 22, paddingInline: 6 }}
+                onClick={() => onPatchNode(node.id, { stageTask: tpl.text })}
+              >
+                + {tpl.label}
+              </Button>
+            ))}
+          </Space>
+        </div>
         <Input.TextArea
           rows={5}
           size="small"

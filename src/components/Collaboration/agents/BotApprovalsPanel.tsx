@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { App as AntApp, Button, Checkbox, Divider, Empty, Input, Segmented, Space, Typography } from "antd";
-import { SaveOutlined } from "@ant-design/icons";
+import { App as AntApp, Button, Checkbox, Divider, Empty, Input, Popconfirm, Segmented, Space, Typography } from "antd";
+import { CheckOutlined, SaveOutlined, UndoOutlined } from "@ant-design/icons";
 import type { BotApproval, CollabAgentProfile, CollabApprovalPolicy } from "../../../types/collaboration";
 import {
   APPROVAL_CATEGORY_OPTIONS,
+  decideBotApproval,
   DEFAULT_APPROVAL_POLICY,
   formatCollabError,
   getCollabAgent,
@@ -26,6 +27,7 @@ export function BotApprovalsPanel({
   const [policy, setPolicy] = useState<CollabApprovalPolicy>(DEFAULT_APPROVAL_POLICY);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [batchApproving, setBatchApproving] = useState(false);
 
   useEffect(() => {
     if (!agent || dirty) return;
@@ -77,11 +79,48 @@ export function BotApprovalsPanel({
   const pending = approvals.filter((a) => a.status === "pending");
   const history = approvals.filter((a) => a.status !== "pending");
 
+  const handleApproveAllPending = async () => {
+    if (pending.length === 0 || batchApproving) return;
+    setBatchApproving(true);
+    try {
+      await Promise.all(
+        pending.map((item) =>
+          decideBotApproval({
+            approvalId: item.id,
+            decision: "approved",
+            note: "",
+            autoContinue: true,
+          }),
+        ),
+      );
+      message.success(`已批量批准 ${pending.length} 项待审批操作`);
+      onChanged();
+    } catch (e) {
+      message.error(formatCollabError(e));
+    } finally {
+      setBatchApproving(false);
+    }
+  };
+
   return (
     <div className="bot-inspector-section">
-      <Typography.Text strong style={{ display: "block", marginBottom: 8 }}>
-        待审批操作（{pending.length}）
-      </Typography.Text>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+        <Typography.Text strong>
+          待审批操作（{pending.length}）
+        </Typography.Text>
+        {pending.length >= 2 && (
+          <Popconfirm
+            title={`确认批量批准全部 ${pending.length} 项操作？`}
+            okText="全部批准"
+            cancelText="取消"
+            onConfirm={() => void handleApproveAllPending()}
+          >
+            <Button size="small" type="primary" ghost icon={<CheckOutlined />} loading={batchApproving}>
+              全部批准
+            </Button>
+          </Popconfirm>
+        )}
+      </div>
       {pending.length === 0 ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前无待审批的高风险操作" />
       ) : (
@@ -96,16 +135,31 @@ export function BotApprovalsPanel({
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
         <Typography.Text strong>安全边界与审批策略</Typography.Text>
-        <Button
-          size="small"
-          type="primary"
-          icon={<SaveOutlined />}
-          disabled={!dirty || !agent}
-          loading={saving}
-          onClick={() => void handleSavePolicy()}
-        >
-          保存策略
-        </Button>
+        <Space size={4}>
+          {dirty && (
+            <Button
+              size="small"
+              type="text"
+              icon={<UndoOutlined />}
+              onClick={() => {
+                setPolicy(agent?.draft.approvalPolicy ?? DEFAULT_APPROVAL_POLICY);
+                setDirty(false);
+              }}
+            >
+              还原
+            </Button>
+          )}
+          <Button
+            size="small"
+            type="primary"
+            icon={<SaveOutlined />}
+            disabled={!dirty || !agent}
+            loading={saving}
+            onClick={() => void handleSavePolicy()}
+          >
+            保存策略
+          </Button>
+        </Space>
       </div>
 
       <Space direction="vertical" size={10} style={{ width: "100%" }}>

@@ -1,8 +1,8 @@
 import { ScheduledTaskRuntimeFields } from "./ScheduledTaskRuntimeFields";
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
-import { CloseOutlined, PlusOutlined } from "@ant-design/icons";
+import { CloseOutlined, PlayCircleOutlined, PlusOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import { HoverHint } from "../shared/HoverHint";
-import { Button, Drawer, Form, Input, Modal, Popconfirm, Segmented, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, Drawer, Dropdown, Form, Input, Modal, Popconfirm, Segmented, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
 import { WISE_UI_EVENT_SCHEDULED_TASKS_CHANGED } from "../../constants/workflowUiEvents";
 import type { ColumnsType } from "antd/es/table";
 import { CronExpressionParser } from "cron-parser";
@@ -41,6 +41,8 @@ import {
   formatScheduledTaskResultLabel,
   resolveScheduledTaskLastKind,
 } from "../../utils/scheduledTaskReliability";
+import { describeCronExpression } from "../../services/collaboration/cronPresets";
+import { formatNextRunRelativeHint, SCHEDULED_TASK_STARTER_TEMPLATES } from "../ScheduledTasksWorkbench/scheduledTaskTemplates";
 import { ScheduledTaskCronField } from "./ScheduledTaskCronField";
 import { ScheduledTaskScriptFileSelect } from "./ScheduledTaskScriptFileSelect";
 import "./index.css";
@@ -66,6 +68,8 @@ interface Props {
   /** 仅用于新建模式（initialTask == null）的预填草稿（例如模板新建或复制任务）。 */
   draftTask?: Partial<RepositoryScheduledClaudeTask> | null;
   executionDirectories?: ScheduledTasksOverlayTarget[];
+  /** 保存后立即试运行（可选；提供后抽屉顶栏展示「保存并试运行」按钮）。 */
+  onRunTaskNow?: (repositoryPath: string, task: RepositoryScheduledClaudeTask) => Promise<void> | void;
 }
 
 function notifyScheduledTasksChanged(): void {
@@ -101,6 +105,7 @@ export function RepositoryScheduledTasksModal({
   initialTask = null,
   draftTask = null,
   executionDirectories = [],
+  onRunTaskNow,
 }: Props) {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -262,7 +267,7 @@ export function RepositoryScheduledTasksModal({
     notifyScheduledTasksChanged();
   };
 
-  const handleSaveForm = async () => {
+  const handleSaveForm = async (runAfterSave = false) => {
     if (!editing || saving || loading) return;
     try {
       const v = await form.validateFields();
@@ -311,6 +316,7 @@ export function RepositoryScheduledTasksModal({
       const currentTasks = await readRepositoryScheduledClaudeTasks(path);
       const isNew = editorOnly ? !initialTask : !currentTasks.some((t) => t.id === editing.id);
       const slot = initialLastScheduledSlotForCron(cron, now);
+      let savedTask: RepositoryScheduledClaudeTask;
       if (isNew) {
         const nextRow: RepositoryScheduledClaudeTask = {
           ...editing,
@@ -329,6 +335,7 @@ export function RepositoryScheduledTasksModal({
           updatedAt: now,
           lastScheduledSlotAt: slot ?? editing.lastScheduledSlotAt,
         };
+        savedTask = nextRow;
         const next = [...currentTasks, nextRow];
         await persistAll(next, path);
       } else {
@@ -351,12 +358,16 @@ export function RepositoryScheduledTasksModal({
           updatedAt: now,
           lastScheduledSlotAt: resetSlot ? slot ?? prev.lastScheduledSlotAt : prev.lastScheduledSlotAt,
         };
+        savedTask = merged;
         const next = currentTasks.map((t) => (t.id === merged.id ? merged : t));
         await persistAll(next, path);
       }
       setDrawerOpen(false);
       setEditing(null);
       if (editorOnly) onClose();
+      if (runAfterSave && onRunTaskNow) {
+        void onRunTaskNow(path, savedTask);
+      }
     } catch (error) {
       if (!(error && typeof error === "object" && "errorFields" in error)) {
         message.error(error instanceof Error ? error.message : "保存定时任务失败");
@@ -411,26 +422,31 @@ export function RepositoryScheduledTasksModal({
       ),
     },
     {
-      title: "Cron",
+      title: "执行周期",
       dataIndex: "cronExpression",
-      width: 88,
+      width: 120,
       ellipsis: true,
-      render: (c: string) => (
-        <HoverHint title={c}>
-          <span className="app-scheduled-tasks-modal__cron">{c}</span>
-        </HoverHint>
-      ),
+      render: (c: string) => {
+        const desc = describeCronExpression(c);
+        return (
+          <HoverHint title={`${desc}（${c}）`}>
+            <span className="app-scheduled-tasks-modal__cron">{desc}</span>
+          </HoverHint>
+        );
+      },
     },
     {
       title: "下次",
       key: "next",
-      width: 100,
+      width: 112,
       ellipsis: true,
       render: (_, row) => {
-        const hint = formatNextRunHint(row.cronExpression);
+        const pauseReason = !row.enabled ? "disabled" : automationPause.global ? "global" : repositoryPaused ? "repo" : null;
+        const hint = pauseReason === "global" ? "全局暂停" : pauseReason === "repo" ? "仓级暂停" : pauseReason === "disabled" ? "未启用" : formatNextRunHint(row.cronExpression);
+        const rel = formatNextRunRelativeHint(row.cronExpression, pauseReason);
         return (
-          <HoverHint title={hint}>
-            <span className="app-scheduled-tasks-modal__mono-muted">{hint}</span>
+          <HoverHint title={rel ? `${hint}（${rel}）` : hint}>
+            <span className="app-scheduled-tasks-modal__mono-muted">{rel ?? hint}</span>
           </HoverHint>
         );
       },
@@ -631,16 +647,73 @@ export function RepositoryScheduledTasksModal({
         destroyOnHidden={false}
         className="app-scheduled-tasks-drawer"
         extra={(
-          <Space>
+          <Space size={6}>
+            {!(editorOnly ? initialTask != null : tasks.some((t) => t.id === editing?.id)) ? (
+              <Dropdown
+                trigger={["click"]}
+                menu={{
+                  items: SCHEDULED_TASK_STARTER_TEMPLATES.map((tpl) => ({
+                    key: tpl.id,
+                    label: `${tpl.title}（${describeCronExpression(tpl.cronExpression)}）`,
+                    icon: <ThunderboltOutlined />,
+                  })),
+                  onClick: ({ key }) => {
+                    const tpl = SCHEDULED_TASK_STARTER_TEMPLATES.find((item) => item.id === key);
+                    if (!tpl) return;
+                    form.setFieldsValue({
+                      title: tpl.title,
+                      cronExpression: tpl.cronExpression,
+                      executionKind: tpl.executionKind,
+                      scriptSource: "inline",
+                      scriptFilePath: "",
+                      contentMarkdown: tpl.contentMarkdown,
+                    });
+                    message.success(`已套用模板「${tpl.title}」`);
+                  },
+                }}
+              >
+                <Button size="small" icon={<ThunderboltOutlined />} disabled={saving}>
+                  套用模板
+                </Button>
+              </Dropdown>
+            ) : null}
             <Button size="small" disabled={saving} onClick={() => { setDrawerOpen(false); if (editorOnly) onClose(); }}>
               取消
             </Button>
-            <Button type="primary" size="small" loading={saving} disabled={loading} onClick={() => void handleSaveForm()}>
+            {onRunTaskNow ? (
+              <Button
+                size="small"
+                icon={<PlayCircleOutlined />}
+                loading={saving}
+                disabled={loading}
+                onClick={() => void handleSaveForm(true)}
+              >
+                保存并试运行
+              </Button>
+            ) : null}
+            <Button type="primary" size="small" loading={saving} disabled={loading} onClick={() => void handleSaveForm(false)}>
               保存
             </Button>
           </Space>
         )}
       >
+        <div
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+              e.preventDefault();
+              void handleSaveForm(false);
+            }
+          }}
+        >
+        {editing?.lastExecutedAt && (resolveScheduledTaskLastKind(editing) === "failed" || resolveScheduledTaskLastKind(editing) === "skipped" || resolveScheduledTaskLastKind(editing) === "retrying") ? (
+          <Alert
+            type={resolveScheduledTaskLastKind(editing) === "failed" ? "error" : "warning"}
+            showIcon
+            style={{ marginBottom: 10 }}
+            message={`最近执行${formatScheduledTaskResultLabel(editing)}（${new Date(editing.lastExecutedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })}）`}
+            description={editing.lastExecuteMessage || undefined}
+          />
+        ) : null}
         <Form form={form} layout="vertical" size="small" requiredMark={false} className="app-scheduled-tasks-drawer__form">
           {editorOnly ? (
             <Form.Item name="executionDirectory" label="执行目录" rules={[{ required: true, message: "请选择执行目录" }]}>
@@ -793,6 +866,7 @@ export function RepositoryScheduledTasksModal({
             </div>
           </section>
         </Form>
+        </div>
       </Drawer>
     </>
   );

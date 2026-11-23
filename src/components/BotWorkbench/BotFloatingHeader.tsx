@@ -1,10 +1,12 @@
-import { memo, useState } from "react";
-import { Badge, Button, Divider, Popover, Space, Tag, Tooltip, Typography } from "antd";
+import { memo, useMemo, useState } from "react";
+import { Badge, Button, Divider, Dropdown, Popover, Space, Tag, Tooltip, Typography } from "antd";
+import type { MenuProps } from "antd";
 import {
   AppstoreOutlined,
   BookOutlined,
   BranchesOutlined,
   CheckCircleOutlined,
+  CheckOutlined,
   CompassOutlined,
   DatabaseOutlined,
   DownOutlined,
@@ -15,6 +17,7 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   MessageOutlined,
+  PlusOutlined,
   RadarChartOutlined,
   SafetyOutlined,
   ScheduleOutlined,
@@ -29,6 +32,7 @@ import { WindowChromeDragUnderlay } from "../shared/WindowChromeDragUnderlay";
 import { resetOverlayDragCursorOnInteractiveHover } from "../../services/windowChromeDrag";
 import type { BotAvatarStyle, BotRosterItem, BotThread, CollabAgentProfile } from "../../types/collaboration";
 import type { BotInspectorTab } from "../Collaboration/agents/BotInspectorPanel";
+import type { BotThreadSelection } from "../Collaboration/agents/BotThreadsSidebar";
 import { BOT_AVATAR_STYLE_OPTIONS, engineDisplayBadge } from "./botWorkbenchHelpers";
 import { BotAvatar } from "./BotAvatar";
 
@@ -36,6 +40,8 @@ export interface BotFloatingHeaderProps {
   rosterItem: BotRosterItem | null;
   agent: CollabAgentProfile | null;
   activeThread: BotThread | null;
+  threads?: BotThread[];
+  activeSelection?: BotThreadSelection;
   rosterOpen: boolean;
   threadsOpen: boolean;
   inspectorTab: BotInspectorTab | null;
@@ -47,6 +53,8 @@ export interface BotFloatingHeaderProps {
   linkedWorkflows?: AgentWorkflowReference[];
   onToggleRoster: () => void;
   onToggleThreads: () => void;
+  onSelectThread?: (selection: BotThreadSelection) => void;
+  onCreateNewThread?: () => void;
   onToggleInspector: (tab: BotInspectorTab) => void;
   onDispatchBackgroundTask: () => void;
   onOpenTaskBrief: () => void;
@@ -69,10 +77,21 @@ const BOT_ACCENT_SWATCHES = [
   "#fa541c",
 ];
 
+const SECONDARY_TAB_LABELS: Partial<Record<BotInspectorTab, string>> = {
+  routines: "定时",
+  skills: "技能",
+  memory: "记忆",
+  approvals: "审批",
+  team: "团队",
+  channels: "通道",
+};
+
 export const BotFloatingHeader = memo(function BotFloatingHeader({
   rosterItem,
   agent,
   activeThread,
+  threads = [],
+  activeSelection,
   rosterOpen,
   threadsOpen,
   inspectorTab,
@@ -84,6 +103,8 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
   linkedWorkflows = [],
   onToggleRoster,
   onToggleThreads,
+  onSelectThread,
+  onCreateNewThread,
   onToggleInspector,
   onDispatchBackgroundTask,
   onOpenTaskBrief,
@@ -104,6 +125,115 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
   const approvalMode = agent?.draft.approvalPolicy?.mode ?? "balanced";
   const approvalLabel =
     approvalMode === "strict" ? "严格审批" : approvalMode === "autonomous" ? "自主模式" : "平衡审批";
+
+  const activeSecondaryLabel = inspectorTab ? SECONDARY_TAB_LABELS[inspectorTab] ?? null : null;
+
+  const threadDropdownMenu = useMemo<MenuProps>(() => {
+    const items: MenuProps["items"] = [
+      {
+        key: "__new__",
+        icon: <PlusOutlined />,
+        label: "新建对话",
+      },
+    ];
+    if (threads.length > 0) {
+      items.push({ type: "divider" });
+      for (const t of threads.slice(0, 10)) {
+        const isCurrent = activeSelection === t.id || activeThread?.id === t.id;
+        items.push({
+          key: `thread:${t.id}`,
+          icon: isCurrent ? <CheckOutlined /> : <MessageOutlined />,
+          label: (
+            <span className="bot-thread-menu-item">
+              <span className="bot-thread-menu-item__title">{t.title || "未命名对话"}</span>
+              {t.requirementIds.length > 0 && (
+                <span className="bot-thread-menu-item__count">{t.requirementIds.length} 轮</span>
+              )}
+            </span>
+          ),
+        });
+      }
+    }
+    items.push(
+      { type: "divider" },
+      {
+        key: "__toggle_sidebar__",
+        icon: <MessageOutlined />,
+        label: threadsOpen ? "收起会话线程侧栏" : "管理全部会话线程",
+      },
+    );
+    return {
+      items,
+      onClick: ({ key }) => {
+        if (key === "__new__") {
+          onCreateNewThread?.();
+        } else if (key === "__toggle_sidebar__") {
+          onToggleThreads();
+        } else if (key.startsWith("thread:")) {
+          onSelectThread?.(key.slice("thread:".length));
+        }
+      },
+    };
+  }, [activeSelection, activeThread?.id, onCreateNewThread, onSelectThread, onToggleThreads, threads, threadsOpen]);
+
+  const capabilitiesMenu = useMemo<MenuProps>(() => {
+    const items: MenuProps["items"] = [
+      {
+        key: "routines",
+        icon: <ScheduleOutlined />,
+        label: "自动化 Routines（定时 / Webhook）",
+      },
+      {
+        key: "skills",
+        icon: <BookOutlined />,
+        label: "技能与教学（SKILL.md）",
+      },
+      {
+        key: "memory",
+        icon: <DatabaseOutlined />,
+        label: "长期记忆",
+      },
+      {
+        key: "approvals",
+        icon: <SafetyOutlined />,
+        label: pendingApprovalCount > 0 ? `人工审批与红线（${pendingApprovalCount}）` : "人工审批与安全红线",
+      },
+      {
+        key: "team",
+        icon: <TeamOutlined />,
+        label: "多 Bot 团队与交接",
+      },
+      {
+        key: "channels",
+        icon: <GatewayOutlined />,
+        label: "远程通道与 Webhook 网关",
+      },
+      { type: "divider" },
+      {
+        key: "__threads__",
+        icon: <MessageOutlined />,
+        label: threadsOpen ? "收起会话线程侧栏" : "展开会话线程侧栏",
+      },
+      {
+        key: "__settings__",
+        icon: <SettingOutlined />,
+        label: "角色与 SOUL / AGENTS 配置",
+      },
+    ];
+    return {
+      items,
+      selectedKeys: inspectorTab && SECONDARY_TAB_LABELS[inspectorTab] ? [inspectorTab] : [],
+      onClick: ({ key }) => {
+        if (key === "__threads__") {
+          onToggleThreads();
+        } else if (key === "__settings__") {
+          onOpenSettings();
+        } else {
+          onToggleInspector(key as BotInspectorTab);
+        }
+      },
+    };
+  }, [inspectorTab, onOpenSettings, onToggleInspector, onToggleThreads, pendingApprovalCount, threadsOpen]);
 
   const pillPopoverContent = (
     <div className="bot-pill-popover">
@@ -298,6 +428,8 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
     </div>
   );
 
+  const threadLabel = activeThread?.title || "新对话";
+
   return (
     <header
       className="bot-studio-topbar"
@@ -317,11 +449,23 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
         </Tooltip>
         <span className="bot-studio-topbar__name">{botName}</span>
         <span className="bot-studio-topbar__tag">BOT</span>
-        {activeThread && (
+        {onSelectThread || onCreateNewThread ? (
+          <Dropdown trigger={["click"]} menu={threadDropdownMenu} placement="bottomLeft">
+            <button
+              type="button"
+              className="bot-studio-topbar__thread-trigger"
+              title={`切换会话线程（当前：${threadLabel}）`}
+            >
+              <span className="bot-studio-topbar__thread-sep">/</span>
+              <span className="bot-studio-topbar__thread-title">{threadLabel}</span>
+              <DownOutlined className="bot-studio-topbar__thread-chevron" />
+            </button>
+          </Dropdown>
+        ) : activeThread ? (
           <span className="bot-studio-topbar__crumb" title={activeThread.title}>
             / {activeThread.title}
           </span>
-        )}
+        ) : null}
       </div>
 
       <div className="bot-studio-topbar__center">
@@ -368,120 +512,76 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
       </div>
 
       <div className="bot-studio-topbar__right">
-        <Space size={2}>
+        <Space size={3}>
+          {pendingApprovalCount > 0 && (
+            <Tooltip title="人工审批与安全红线">
+              <Button
+                type={inspectorTab === "approvals" ? "primary" : "default"}
+                danger
+                size="small"
+                className="bot-studio-topbar__tool-btn"
+                icon={<SafetyOutlined />}
+                aria-label="审批队列"
+                onClick={() => onToggleInspector("approvals")}
+              >
+                审批 {pendingApprovalCount}
+              </Button>
+            </Tooltip>
+          )}
           <Tooltip title="后台任务与成果回传">
-            <Badge count={runningBgCount} size="small" color="var(--ant-color-primary)" offset={[-2, 3]}>
+            <Badge count={runningBgCount} size="small" color="var(--ant-color-primary)" offset={[-2, 2]}>
               <Button
                 type={inspectorTab === "tasks" ? "primary" : "text"}
                 ghost={inspectorTab === "tasks"}
                 size="small"
+                className="bot-studio-topbar__tool-btn"
                 icon={<ThunderboltOutlined />}
                 aria-label="后台任务面板"
                 onClick={() => onToggleInspector("tasks")}
-              />
+              >
+                任务
+              </Button>
             </Badge>
-          </Tooltip>
-          <Tooltip title={threadsOpen ? "收起会话线程" : "展开会话线程"}>
-            <Button
-              type={threadsOpen ? "primary" : "text"}
-              ghost={threadsOpen}
-              size="small"
-              icon={<MessageOutlined />}
-              aria-label="切换会话线程"
-              onClick={onToggleThreads}
-            />
           </Tooltip>
           <Tooltip title="工作区文件">
             <Button
               type={inspectorTab === "files" ? "primary" : "text"}
               ghost={inspectorTab === "files"}
               size="small"
+              className="bot-studio-topbar__tool-btn"
               icon={<FolderOutlined />}
               aria-label="工作区文件"
               onClick={() => onToggleInspector("files")}
-            />
-          </Tooltip>
-          <Tooltip title="自动化 Routines（Cron / 事件 / Webhook）">
-            <Button
-              type={inspectorTab === "routines" ? "primary" : "text"}
-              ghost={inspectorTab === "routines"}
-              size="small"
-              icon={<ScheduleOutlined />}
-              aria-label="自动化"
-              onClick={() => onToggleInspector("routines")}
-            />
-          </Tooltip>
-          <Tooltip title="技能与教学（Teach / Save as Skill）">
-            <Button
-              type={inspectorTab === "skills" ? "primary" : "text"}
-              ghost={inspectorTab === "skills"}
-              size="small"
-              icon={<BookOutlined />}
-              aria-label="技能与教学"
-              onClick={() => onToggleInspector("skills")}
-            />
-          </Tooltip>
-          <Tooltip title="长期记忆">
-            <Button
-              type={inspectorTab === "memory" ? "primary" : "text"}
-              ghost={inspectorTab === "memory"}
-              size="small"
-              icon={<DatabaseOutlined />}
-              aria-label="长期记忆"
-              onClick={() => onToggleInspector("memory")}
-            />
-          </Tooltip>
-          <Tooltip title="人工审批与安全红线">
-            <Badge count={pendingApprovalCount} size="small" offset={[-2, 3]}>
-              <Button
-                type={inspectorTab === "approvals" ? "primary" : "text"}
-                ghost={inspectorTab === "approvals"}
-                size="small"
-                icon={<SafetyOutlined />}
-                aria-label="审批队列"
-                onClick={() => onToggleInspector("approvals")}
-              />
-            </Badge>
-          </Tooltip>
-          <Tooltip title="多 Bot 团队与交接">
-            <Button
-              type={inspectorTab === "team" ? "primary" : "text"}
-              ghost={inspectorTab === "team"}
-              size="small"
-              icon={<TeamOutlined />}
-              aria-label="多 Bot 团队"
-              onClick={() => onToggleInspector("team")}
-            />
-          </Tooltip>
-          <Tooltip title="远程通道与 Webhook 网关">
-            <Button
-              type={inspectorTab === "channels" ? "primary" : "text"}
-              ghost={inspectorTab === "channels"}
-              size="small"
-              icon={<GatewayOutlined />}
-              aria-label="远程通道"
-              onClick={() => onToggleInspector("channels")}
-            />
+            >
+              文件
+            </Button>
           </Tooltip>
           <Tooltip title={browserOpen ? "收起内置浏览器" : "打开内置浏览器"}>
             <Button
               type={browserOpen ? "primary" : "text"}
               ghost={browserOpen}
               size="small"
+              className="bot-studio-topbar__tool-btn"
               icon={<GlobalOutlined />}
               aria-label="打开内置浏览器"
               onClick={onOpenBrowser}
-            />
+            >
+              浏览器
+            </Button>
           </Tooltip>
-          <Tooltip title="配置角色与 SOUL / AGENTS 规则">
+          <Dropdown trigger={["click"]} menu={capabilitiesMenu} placement="bottomRight">
             <Button
-              type="text"
+              type={activeSecondaryLabel ? "primary" : "text"}
+              ghost={Boolean(activeSecondaryLabel)}
               size="small"
-              icon={<SettingOutlined />}
-              aria-label="配置 Bot"
-              onClick={onOpenSettings}
-            />
-          </Tooltip>
+              className="bot-studio-topbar__tool-btn"
+              icon={<AppstoreOutlined />}
+              aria-label="更多 Bot 能力"
+            >
+              {activeSecondaryLabel ?? "能力"}
+              <DownOutlined style={{ fontSize: 10, marginInlineStart: 2 }} />
+            </Button>
+          </Dropdown>
           <Button
             size="small"
             shape="round"

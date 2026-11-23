@@ -7,7 +7,9 @@ import {
   Dropdown,
   Empty,
   Input,
+  List,
   Modal,
+  Popconfirm,
   Segmented,
   Select,
   Space,
@@ -22,9 +24,12 @@ import {
   BugOutlined,
   ClockCircleOutlined,
   CopyOutlined,
+  DeleteOutlined,
   EditOutlined,
   FolderOutlined,
   GatewayOutlined,
+  HistoryOutlined,
+  LinkOutlined,
   MoreOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
@@ -45,6 +50,7 @@ import {
   useAutomationPause,
 } from "../../services/automationPauseStore";
 import {
+  clearUnifiedScheduledTaskHistory,
   deleteUnifiedScheduledTask,
   loadUnifiedScheduledTasks,
   setUnifiedScheduledTaskEnabled,
@@ -65,17 +71,21 @@ import { SESSION_EXECUTION_ENGINE_LABELS } from "../../constants/sessionExecutio
 import { formatScheduledTaskExecutionKindLabel, resolveScheduledTaskExecutionKind } from "../../utils/scheduledTaskExecution";
 import { formatScheduledTaskDispatchTargetLabel } from "../../utils/scheduledTaskDispatchTarget";
 import { normalizeScheduledTaskScriptFilePath } from "../../utils/scheduledTaskScript";
-import { formatScheduledTaskResultLabel, resolveScheduledTaskLastKind } from "../../utils/scheduledTaskReliability";
+import { formatScheduledTaskDuration, formatScheduledTaskResultLabel, resolveScheduledTaskLastKind } from "../../utils/scheduledTaskReliability";
 import { RepositoryScheduledTasksModal } from "../RepositoryScheduledTasksModal";
 import { GlobalAgentAutomations } from "../Collaboration/automation/GlobalAgentAutomations";
 import { CollabAutomationSection } from "../Collaboration/automation/CollabAutomationSection";
 import {
   buildDuplicateDraft,
+  computeNextRunTimestamp,
   filterDirectoryScheduledTasks,
   formatNextRunLabel,
+  formatNextRunRelativeHint,
+  formatRelativeTimeFromNow,
   resolveTaskPauseReason,
   SCHEDULED_TASK_STARTER_TEMPLATES,
   summarizeDirectoryScheduledTasks,
+  summarizeRecentRuns,
   type DirectoryTaskKindFilter,
   type DirectoryTaskStatusFilter,
   type ScheduledTaskStarterTemplate,
@@ -122,6 +132,10 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
   const [agentFilterId, setAgentFilterId] = useState<string | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewPath, setReviewPath] = useState<string>();
+  const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
+  const [historyKey, setHistoryKey] = useState<string | null>(null);
+  const [historyTriggerFilter, setHistoryTriggerFilter] = useState<"all" | "scheduled" | "manual">("all");
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
   const busyRef = useRef(false);
   const sequenceRef = useRef(0);
@@ -146,6 +160,8 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
     (repoFilter !== "all" ? repoFilter : undefined) ||
     repositories.find((repository) => repository.id === activeRepositoryId)?.path.trim() ||
     directories[0]?.path;
+  const defaultDirectoryName =
+    directories.find((dir) => dir.path === defaultPath)?.name || defaultPath || "";
 
   const refreshDirectoryTasks = useCallback(async () => {
     const sequence = ++sequenceRef.current;
@@ -201,6 +217,22 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
       unlisten?.();
     };
   }, [refreshAgentCount]);
+
+  // 每 30 秒刷新相对倒计时
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // 同步清理已删除任务的选择态
+  useEffect(() => {
+    if (selectedRowKeys.length === 0) return;
+    const validKeys = new Set(tasks.map((entry) => entry.key));
+    setSelectedRowKeys((prev) => {
+      const next = prev.filter((key) => validKeys.has(key));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [selectedRowKeys.length, tasks]);
 
   // 当筛选目录从仓库列表移除时自动回到全部
   useEffect(() => {
@@ -351,9 +383,11 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
     [message, onOpenSessionInChat, onRunDirectoryTaskNow, runningKey],
   );
 
+  const nowDate = useMemo(() => new Date(nowTick), [nowTick]);
+
   const summary = useMemo(
-    () => summarizeDirectoryScheduledTasks(tasks, automationPause),
-    [tasks, automationPause],
+    () => summarizeDirectoryScheduledTasks(tasks, automationPause, nowDate),
+    [tasks, automationPause, nowDate],
   );
 
   const visibleTasks = useMemo(
@@ -365,6 +399,62 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
       ),
     [tasks, query, statusFilter, kindFilter, repoFilter, automationPause],
   );
+
+  const selectedEntries = useMemo(() => {
+    if (selectedRowKeys.length === 0) return [];
+    const keySet = new Set(selectedRowKeys);
+    return tasks.filter((entry) => keySet.has(entry.key));
+  }, [selectedRowKeys, tasks]);
+
+  const historyEntry = useMemo(
+    () => (historyKey ? tasks.find((entry) => entry.key === historyKey) ?? null : null),
+    [historyKey, tasks],
+  );
+
+  const hasActiveFilters =
+    query.trim().length > 0 || statusFilter !== "all" || kindFilter !== "all" || repoFilter !== "all";
+
+  const resetFilters = useCallback(() => {
+    setQuery("");
+    setStatusFilter("all");
+    setKindFilter("all");
+    setRepoFilter("all");
+  }, []);
+
+  const handleBatchToggleEnabled = useCallback(
+    (enabled: boolean) => {
+      if (selectedEntries.length === 0) return;
+      void mutate(async () => {
+        for (const entry of selectedEntries) {
+          if (entry.task.enabled !== enabled) {
+            await setUnifiedScheduledTaskEnabled(entry, enabled);
+          }
+        }
+        setSelectedRowKeys([]);
+        message.success(`已批量${enabled ? "启用" : "停用"} ${selectedEntries.length} 条任务`);
+      });
+    },
+    [message, mutate, selectedEntries],
+  );
+
+  const handleBatchDelete = useCallback(() => {
+    if (selectedEntries.length === 0) return;
+    modal.confirm({
+      title: `批量删除已选的 ${selectedEntries.length} 条定时任务？`,
+      content: "删除后将不再按计划自动触发，此操作不可撤销。",
+      okText: "确认删除",
+      cancelText: "取消",
+      okButtonProps: { danger: true },
+      onOk: () =>
+        mutate(async () => {
+          for (const entry of selectedEntries) {
+            await deleteUnifiedScheduledTask(entry);
+          }
+          setSelectedRowKeys([]);
+          message.success(`已删除 ${selectedEntries.length} 条定时任务`);
+        }),
+    });
+  }, [message, modal, mutate, selectedEntries]);
 
   const taskCountByRepoPath = useMemo(() => {
     const map = new Map<string, { total: number; enabled: number }>();
@@ -420,6 +510,14 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
               ? SESSION_EXECUTION_ENGINE_LABELS[entry.task.executionEngine]?.short ?? entry.task.executionEngine
               : null;
 
+          const previewText = (
+            kind === "script"
+              ? filePath || entry.task.contentMarkdown
+              : entry.task.contentMarkdown
+          )
+            .replace(/\s+/g, " ")
+            .trim();
+
           return (
             <div className="st-workbench__task-cell">
               <div className="st-workbench__task-title-row">
@@ -436,6 +534,11 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
                   </Tag>
                 ) : null}
               </div>
+              {previewText ? (
+                <div className="st-workbench__task-preview" title={previewText}>
+                  {previewText}
+                </div>
+              ) : null}
               <div className="st-workbench__task-meta">
                 <Tooltip title={entry.repositoryPath}>
                   <span className="st-workbench__repo-chip">
@@ -454,7 +557,7 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
       {
         title: "执行周期",
         key: "cron",
-        width: 170,
+        width: 164,
         render: (_, entry) => (
           <div className="st-workbench__cron-cell">
             <span className="st-workbench__cron-human">
@@ -467,21 +570,33 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
       {
         title: "下次执行",
         key: "next",
-        width: 132,
+        width: 144,
+        sorter: (a, b) => {
+          const aPause = resolveTaskPauseReason(a, automationPause);
+          const bPause = resolveTaskPauseReason(b, automationPause);
+          const aTs = aPause ? Number.POSITIVE_INFINITY : computeNextRunTimestamp(a.task.cronExpression, nowDate) ?? Number.POSITIVE_INFINITY;
+          const bTs = bPause ? Number.POSITIVE_INFINITY : computeNextRunTimestamp(b.task.cronExpression, nowDate) ?? Number.POSITIVE_INFINITY;
+          return aTs - bTs;
+        },
         render: (_, entry) => {
           const pauseReason = resolveTaskPauseReason(entry, automationPause);
-          const text = formatNextRunLabel(entry.task.cronExpression, pauseReason);
+          const text = formatNextRunLabel(entry.task.cronExpression, pauseReason, nowDate);
+          const relative = formatNextRunRelativeHint(entry.task.cronExpression, pauseReason, nowDate);
           return (
-            <span className={pauseReason ? "st-workbench__muted" : "st-workbench__mono"}>
-              {text}
-            </span>
+            <div className="st-workbench__next-cell">
+              <span className={pauseReason ? "st-workbench__muted" : "st-workbench__mono"}>
+                {text}
+              </span>
+              {relative ? <small className="st-workbench__next-relative">{relative}</small> : null}
+            </div>
           );
         },
       },
       {
         title: "最近执行",
         key: "last",
-        width: 160,
+        width: 174,
+        sorter: (a, b) => (a.task.lastExecutedAt ?? 0) - (b.task.lastExecutedAt ?? 0),
         render: (_, entry) => {
           if (!entry.task.lastExecutedAt) {
             return <span className="st-workbench__muted">尚未执行</span>;
@@ -502,24 +617,52 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
             minute: "2-digit",
             hour12: false,
           });
+          const lastSessionId = entry.task.lastSessionId;
           return (
-            <Tooltip title={entry.task.lastExecuteMessage || undefined}>
-              <div className="st-workbench__last-run">
-                <Tag color={color} bordered={false}>
-                  {formatScheduledTaskResultLabel(entry.task)}
-                </Tag>
-                <small>{stamp}</small>
+            <div className="st-workbench__last-run">
+              <div className="st-workbench__last-run-top">
+                <Tooltip title={entry.task.lastExecuteMessage || "点击查看运行记录"}>
+                  <button
+                    type="button"
+                    className="st-workbench__last-run-btn"
+                    onClick={() => setHistoryKey(entry.key)}
+                  >
+                    <Tag color={color} bordered={false}>
+                      {formatScheduledTaskResultLabel(entry.task)}
+                    </Tag>
+                  </button>
+                </Tooltip>
+                {lastSessionId && onOpenSessionInChat ? (
+                  <Tooltip title="打开最近一次执行生成的会话">
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<LinkOutlined />}
+                      className="st-workbench__session-link"
+                      onClick={() => onOpenSessionInChat(lastSessionId)}
+                    >
+                      会话
+                    </Button>
+                  </Tooltip>
+                ) : null}
               </div>
-            </Tooltip>
+              <small>{stamp}</small>
+              {(kind === "failed" || kind === "retrying" || kind === "skipped") && entry.task.lastExecuteMessage ? (
+                <span className="st-workbench__last-run-err" title={entry.task.lastExecuteMessage}>
+                  {entry.task.lastExecuteMessage}
+                </span>
+              ) : null}
+            </div>
           );
         },
       },
       {
         title: "操作",
         key: "actions",
-        width: 136,
+        width: 156,
         render: (_, entry) => {
           const isPausedRepo = automationPause.repositoryPaths.includes(entry.repositoryPath);
+          const lastSessionId = entry.task.lastSessionId;
           return (
             <Space size={2}>
               {onRunDirectoryTaskNow ? (
@@ -535,6 +678,15 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
                   />
                 </Tooltip>
               ) : null}
+              <Tooltip title="查看运行记录">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<HistoryOutlined />}
+                  aria-label={`查看 ${entry.task.title} 运行记录`}
+                  onClick={() => setHistoryKey(entry.key)}
+                />
+              </Tooltip>
               <Tooltip title="编辑任务">
                 <Button
                   type="text"
@@ -548,6 +700,10 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
                 trigger={["click"]}
                 menu={{
                   items: [
+                    ...(lastSessionId && onOpenSessionInChat
+                      ? [{ key: "open-session", label: "查看最近会话", icon: <LinkOutlined /> }]
+                      : []),
+                    { key: "history", label: "查看运行记录", icon: <HistoryOutlined /> },
                     { key: "duplicate", label: "复制任务", icon: <CopyOutlined />, disabled: busy },
                     {
                       key: "toggle-repo-pause",
@@ -559,6 +715,12 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
                     { key: "delete", label: "删除任务", danger: true, disabled: busy },
                   ],
                   onClick: ({ key }) => {
+                    if (key === "open-session" && lastSessionId && onOpenSessionInChat) {
+                      onOpenSessionInChat(lastSessionId);
+                    }
+                    if (key === "history") {
+                      setHistoryKey(entry.key);
+                    }
                     if (key === "duplicate") {
                       openNewTaskEditor(buildDuplicateDraft(entry.task), entry.repositoryPath);
                     }
@@ -598,6 +760,8 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
       loading,
       modal,
       mutate,
+      nowDate,
+      onOpenSessionInChat,
       onRunDirectoryTaskNow,
       openEditTaskEditor,
       openNewTaskEditor,
@@ -649,6 +813,7 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
                     minute: "2-digit",
                     hour12: false,
                   })}
+                  （{formatRelativeTimeFromNow(summary.earliestNextRun.nextRunAt, nowTick)}）
                 </span>
               ) : null}
             </div>
@@ -816,13 +981,14 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
                 />
                 <Select<DirectoryTaskKindFilter>
                   size="small"
-                  style={{ width: 120 }}
+                  style={{ width: 128 }}
                   value={kindFilter}
                   onChange={setKindFilter}
                   aria-label="按执行方式筛选"
                   options={[
                     { value: "all", label: "全部方式" },
                     { value: "claude", label: "AI 提示词" },
+                    { value: "workflow", label: "团队工作流" },
                     { value: "script", label: "Shell 脚本" },
                   ]}
                 />
@@ -889,7 +1055,7 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
                 />
                 <p className="st-workbench__empty-hint">
                   {directories.length
-                    ? "可从下方常用模板一键创建，或点击右上角「新建定时任务」自定义周期与执行方式。"
+                    ? `可从下方常用模板一键创建${directories.length > 1 && defaultDirectoryName ? `（默认目录：${defaultDirectoryName}，可在抽屉内切换）` : ""}，或点击右上角「新建定时任务」自定义周期与执行方式。`
                     : "请先在工作台添加至少一个仓库目录，再创建目录定时任务。"}
                 </p>
                 {directories.length > 0 ? (
@@ -915,17 +1081,55 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
                 ) : null}
               </div>
             ) : (
-              <Table<UnifiedScheduledTask>
-                className="st-workbench__table"
-                size="small"
-                rowKey="key"
-                pagination={false}
-                loading={loading}
-                dataSource={visibleTasks}
-                scroll={{ x: 860 }}
-                locale={{ emptyText: "没有符合筛选条件的定时任务" }}
-                columns={columns}
-              />
+              <>
+                {selectedRowKeys.length > 0 ? (
+                  <div className="st-workbench__batch-bar" role="region" aria-label="批量操作">
+                    <span className="st-workbench__batch-count">
+                      已选 <strong>{selectedRowKeys.length}</strong> 项
+                    </span>
+                    <Space size={6} wrap>
+                      <Button size="small" disabled={busy} onClick={() => handleBatchToggleEnabled(true)}>
+                        批量启用
+                      </Button>
+                      <Button size="small" disabled={busy} onClick={() => handleBatchToggleEnabled(false)}>
+                        批量停用
+                      </Button>
+                      <Button size="small" danger icon={<DeleteOutlined />} disabled={busy} onClick={handleBatchDelete}>
+                        批量删除
+                      </Button>
+                      <Button size="small" type="text" onClick={() => setSelectedRowKeys([])}>
+                        取消选择
+                      </Button>
+                    </Space>
+                  </div>
+                ) : null}
+                <Table<UnifiedScheduledTask>
+                  className="st-workbench__table"
+                  size="small"
+                  rowKey="key"
+                  pagination={false}
+                  loading={loading}
+                  dataSource={visibleTasks}
+                  scroll={{ x: 920 }}
+                  rowSelection={{
+                    selectedRowKeys,
+                    onChange: (keys) => setSelectedRowKeys(keys.map(String)),
+                  }}
+                  locale={{
+                    emptyText: (
+                      <div className="st-workbench__filter-empty">
+                        <span>没有符合筛选条件的定时任务</span>
+                        {hasActiveFilters ? (
+                          <Button size="small" type="link" onClick={resetFilters}>
+                            重置筛选条件
+                          </Button>
+                        ) : null}
+                      </div>
+                    ),
+                  }}
+                  columns={columns}
+                />
+              </>
             )}
 
             <p className="st-workbench__footer-hint">
@@ -1045,12 +1249,205 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
           repositoryDisplayName={editor.entry?.repositoryName ?? ""}
           executionDirectories={directories}
           workflowTemplates={workflowTemplates}
+          onRunTaskNow={
+            onRunDirectoryTaskNow
+              ? async (savedPath, savedTask) => {
+                  const repoName =
+                    directories.find((dir) => dir.path === savedPath)?.name || savedPath;
+                  await handleRunNow({
+                    key: JSON.stringify([savedPath, savedTask.id]),
+                    repositoryPath: savedPath,
+                    repositoryName: repoName,
+                    task: savedTask,
+                  });
+                }
+              : undefined
+          }
           onClose={() => {
             setEditor(null);
             void refreshDirectoryTasks();
           }}
         />
       ) : null}
+
+      <Modal
+        title={historyEntry ? `${historyEntry.task.title || "未命名任务"} · 运行记录` : "运行记录"}
+        open={historyEntry != null}
+        footer={null}
+        width={660}
+        onCancel={() => {
+          setHistoryKey(null);
+          setHistoryTriggerFilter("all");
+        }}
+      >
+        {historyEntry ? (() => {
+          const allRuns =
+            historyEntry.task.recentRuns && historyEntry.task.recentRuns.length > 0
+              ? historyEntry.task.recentRuns
+              : historyEntry.task.lastExecutedAt
+                ? [
+                    {
+                      id: "legacy-last",
+                      executedAt: historyEntry.task.lastExecutedAt,
+                      trigger: "scheduled" as const,
+                      kind: resolveScheduledTaskLastKind(historyEntry.task) ?? "ok",
+                      message: historyEntry.task.lastExecuteMessage,
+                      sessionId: historyEntry.task.lastSessionId,
+                    },
+                  ]
+                : [];
+          const runStats = summarizeRecentRuns(allRuns);
+          const filteredRuns =
+            historyTriggerFilter === "all"
+              ? allRuns
+              : allRuns.filter((run) => run.trigger === historyTriggerFilter);
+          return (
+            <div className="st-workbench__history-modal">
+              <div className="st-workbench__history-meta">
+                <Space size={6} wrap>
+                  <Tag bordered={false}>
+                    <FolderOutlined /> {historyEntry.repositoryName || historyEntry.repositoryPath}
+                  </Tag>
+                  <Tag bordered={false}>{describeCronExpression(historyEntry.task.cronExpression)}</Tag>
+                  <code className="st-workbench__cron-code">{historyEntry.task.cronExpression}</code>
+                </Space>
+                <Space size={6}>
+                  {historyEntry.task.recentRuns && historyEntry.task.recentRuns.length > 0 ? (
+                    <Popconfirm
+                      title="清空该任务的运行历史记录？"
+                      okText="清空"
+                      cancelText="取消"
+                      onConfirm={() =>
+                        void mutate(async () => {
+                          await clearUnifiedScheduledTaskHistory(historyEntry);
+                          message.success("已清空运行记录");
+                        })
+                      }
+                    >
+                      <Button size="small" icon={<DeleteOutlined />} disabled={busy}>
+                        清空记录
+                      </Button>
+                    </Popconfirm>
+                  ) : null}
+                  {onRunDirectoryTaskNow ? (
+                    <Button
+                      size="small"
+                      type="primary"
+                      ghost
+                      icon={<PlayCircleOutlined />}
+                      loading={runningKey === historyEntry.key}
+                      disabled={busy || (runningKey !== null && runningKey !== historyEntry.key)}
+                      onClick={() => void handleRunNow(historyEntry)}
+                    >
+                      立即试运行
+                    </Button>
+                  ) : null}
+                </Space>
+              </div>
+              {allRuns.length > 0 ? (
+                <div className="st-workbench__history-bar">
+                  <span className="st-workbench__muted">
+                    共 {runStats.total} 次 · 正常 {runStats.ok} · 异常 {runStats.abnormal}
+                  </span>
+                  <Segmented<"all" | "scheduled" | "manual">
+                    size="small"
+                    value={historyTriggerFilter}
+                    onChange={setHistoryTriggerFilter}
+                    options={[
+                      { value: "all", label: `全部 (${runStats.total})` },
+                      { value: "scheduled", label: `定时 (${runStats.total - runStats.manual})` },
+                      { value: "manual", label: `手动 (${runStats.manual})` },
+                    ]}
+                  />
+                </div>
+              ) : null}
+              <List
+                size="small"
+                dataSource={filteredRuns}
+                locale={{ emptyText: allRuns.length > 0 ? "当前筛选下暂无运行记录" : "暂无运行记录，点击右上角「立即试运行」可验证任务配置" }}
+                renderItem={(run) => {
+                  const tagColor =
+                    run.kind === "failed"
+                      ? "error"
+                      : run.kind === "retrying"
+                        ? "warning"
+                        : run.kind === "ok"
+                          ? "success"
+                          : "default";
+                  const statusLabel = formatScheduledTaskResultLabel({
+                    executionKind: historyEntry.task.executionKind,
+                    lastExecuteKind: run.kind,
+                    lastExecutedAt: run.executedAt,
+                  });
+                  const durationText = formatScheduledTaskDuration(run.durationMs);
+                  const itemActions = [
+                    ...(run.message
+                      ? [
+                          <Button
+                            key="copy-log"
+                            size="small"
+                            type="link"
+                            icon={<CopyOutlined />}
+                            onClick={() =>
+                              void navigator.clipboard
+                                .writeText(run.message!)
+                                .then(() => message.success("已复制执行日志"))
+                                .catch(() => message.error("复制失败"))
+                            }
+                          >
+                            复制
+                          </Button>,
+                        ]
+                      : []),
+                    ...(run.sessionId && onOpenSessionInChat
+                      ? [
+                          <Button
+                            key="open-session"
+                            size="small"
+                            type="link"
+                            icon={<LinkOutlined />}
+                            onClick={() => {
+                              setHistoryKey(null);
+                              onOpenSessionInChat(run.sessionId!);
+                            }}
+                          >
+                            查看会话
+                          </Button>,
+                        ]
+                      : []),
+                  ];
+                  return (
+                    <List.Item
+                      className="st-workbench__history-item"
+                      actions={itemActions.length > 0 ? itemActions : undefined}
+                    >
+                      <div className="st-workbench__history-row">
+                        <div className="st-workbench__history-row-head">
+                          <Tag color={tagColor} bordered={false}>
+                            {statusLabel}
+                          </Tag>
+                          <Tag bordered={false} color={run.trigger === "manual" ? "geekblue" : "default"}>
+                            {run.trigger === "manual" ? "手动试运行" : "定时触发"}
+                          </Tag>
+                          <span className="st-workbench__mono">
+                            {new Date(run.executedAt).toLocaleString("zh-CN", { hour12: false })}
+                          </span>
+                          {durationText ? (
+                            <span className="st-workbench__muted">耗时 {durationText}</span>
+                          ) : null}
+                        </div>
+                        {run.message ? (
+                          <pre className="st-workbench__history-msg">{run.message}</pre>
+                        ) : null}
+                      </div>
+                    </List.Item>
+                  );
+                }}
+              />
+            </div>
+          );
+        })() : null}
+      </Modal>
 
       <Modal
         title="代码审查"

@@ -417,6 +417,20 @@ export const WorkflowsWorkbench = memo(function WorkflowsWorkbench({
                 setFocusWorkflowId(workflowId);
                 setActiveTab("workflows");
               }}
+              onRerunWorkflow={
+                onRunWorkflowNow
+                  ? (workflowId) => {
+                      setFocusWorkflowId(workflowId);
+                      setActiveTab("workflows");
+                      runRequestNonceRef.current += 1;
+                      setRunWorkflowRequest({
+                        workflowId,
+                        nonce: runRequestNonceRef.current,
+                      });
+                    }
+                  : undefined
+              }
+              onGoToWorkflows={() => setActiveTab("workflows")}
             />
           </section>
         ) : null}

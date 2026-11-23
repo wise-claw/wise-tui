@@ -11,13 +11,17 @@ import { App, Alert, Button, Modal, Space, Tag, Typography } from "antd";
 import {
   BookOutlined,
   CloseOutlined,
+  CopyOutlined,
+  DatabaseOutlined,
   DownOutlined,
+  FolderOutlined,
   FormOutlined,
   GlobalOutlined,
   PlusOutlined,
   RadarChartOutlined,
   ReloadOutlined,
   ScheduleOutlined,
+  SettingOutlined,
   TeamOutlined,
   ThunderboltOutlined,
   UpOutlined,
@@ -125,6 +129,7 @@ import {
 import { BotBackgroundTaskCard } from "./BotBackgroundTaskCard";
 import { BotBackgroundTaskModal } from "./BotBackgroundTaskModal";
 import {
+  engineDisplayBadge,
   partitionBackgroundTasks,
   resolveInitialBotId,
 } from "./botWorkbenchHelpers";
@@ -140,6 +145,21 @@ const LazyAgentEditor = lazyWithRetry(() =>
 const noop = () => {};
 const RECENT_SNAPSHOT_WINDOW = 36;
 const RELOAD_DEBOUNCE_MS = 160;
+
+function deriveBotThreadTitle(text?: string): string {
+  const raw = (text ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (!raw) return "新对话";
+  const cleaned = raw
+    .replace(/^@[^\s]+\s+/, "")
+    .replace(/^#+\s*/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "新对话";
+  return cleaned.length > 24 ? `${cleaned.slice(0, 24)}…` : cleaned;
+}
 
 export interface BotWorkbenchProps {
   repositories: Repository[];
@@ -161,7 +181,7 @@ interface BotActiveStageProps {
   workbenchActive: boolean;
   browser: BotBrowserController;
   requestedInspectorTab?: BotInspectorTab | null;
-  requestedAction?: { kind: "dispatch-bg-task" | "task-brief"; nonce: number } | null;
+  requestedAction?: { kind: "dispatch-bg-task" | "task-brief" | "new-chat"; nonce: number } | null;
   rosterOpen: boolean;
   onToggleRoster: () => void;
   onRosterChanged: () => void;
@@ -266,6 +286,9 @@ function BotActiveStage({
       setBgTaskModalOpen(true);
     } else if (requestedAction.kind === "task-brief") {
       setTaskBriefOpen(true);
+    } else if (requestedAction.kind === "new-chat") {
+      setActiveSelection("__new__");
+      setDismissedFailureId(null);
     }
   }, [requestedAction]);
   const [teachModalState, setTeachModalState] = useState<{
@@ -465,12 +488,17 @@ function BotActiveStage({
     [repositories, rosterItem?.boundRepositoryId],
   );
 
+  const activeBotName = agent?.name ?? rosterItem?.agent.name ?? "Bot 搭档";
+  const activeEngineBadge = engineDisplayBadge(
+    engineOverride ?? runtimeConfig?.engine ?? agent?.draft.engineId ?? rosterItem?.agent.engineId,
+  );
+
   const session = useMemo<ClaudeSession>(
     () => ({
       id: `bot-studio:${agentId}:${activeSelection}`,
       claudeSessionId: null,
       repositoryPath: boundRepo?.path ?? workspacePath ?? "",
-      repositoryName: agent?.name ?? "Bot 搭档",
+      repositoryName: activeBotName,
       model: modelOverride === undefined ? runtimeConfig?.model ?? "default" : modelOverride || "default",
       executionEngine: engineOverride ?? normalizeSessionExecutionEngine(runtimeConfig?.engine),
       status: timeline.isActive || busy ? "running" : "idle",
@@ -483,7 +511,7 @@ function BotActiveStage({
       activeSelection,
       boundRepo?.path,
       workspacePath,
-      agent?.name,
+      activeBotName,
       modelOverride,
       runtimeConfig,
       engineOverride,
@@ -514,11 +542,11 @@ function BotActiveStage({
       ? { startedAt: latestAttempt.startedAt, completedAt: latestAttempt.finishedAt }
       : undefined);
 
-  const ensureActiveThreadId = useCallback(async (): Promise<string> => {
+  const ensureActiveThreadId = useCallback(async (initialMessage?: string): Promise<string> => {
     if (activeSelectionRef.current !== "__new__" && activeSelectionRef.current !== "__legacy__") {
       return activeSelectionRef.current;
     }
-    const created = await createBotThread(agentId, "新对话", "chat");
+    const created = await createBotThread(agentId, deriveBotThreadTitle(initialMessage), "chat");
     activeSelectionRef.current = created.id;
     setActiveSelection(created.id);
     return created.id;
@@ -541,7 +569,7 @@ function BotActiveStage({
 
         let targetThreadId: string | undefined;
         if (targetId === agentId) {
-          targetThreadId = await ensureActiveThreadId();
+          targetThreadId = await ensureActiveThreadId(body);
         }
 
         await dispatchCollabIntent({
@@ -719,6 +747,8 @@ function BotActiveStage({
         rosterItem={rosterItem}
         agent={agent}
         activeThread={activeThread}
+        threads={threads}
+        activeSelection={activeSelection}
         rosterOpen={rosterOpen}
         threadsOpen={threadsOpen}
         inspectorTab={inspectorTab}
@@ -729,6 +759,14 @@ function BotActiveStage({
         boundRepositoryName={boundRepo?.name ?? null}
         onToggleRoster={onToggleRoster}
         onToggleThreads={() => setThreadsOpen((v) => !v)}
+        onSelectThread={(sel) => {
+          setActiveSelection(sel);
+          setDismissedFailureId(null);
+        }}
+        onCreateNewThread={() => {
+          setActiveSelection("__new__");
+          setDismissedFailureId(null);
+        }}
         onToggleInspector={toggleInspector}
         onDispatchBackgroundTask={() => void handleOpenBgTaskModal()}
         onOpenTaskBrief={() => setTaskBriefOpen(true)}
@@ -811,13 +849,52 @@ function BotActiveStage({
                 />
               </div>
               <div className="bot-studio-welcome__title-row">
-                <h2>你好，我是{agent?.name ?? "Bot 搭档"}</h2>
+                <h2>你好，我是{activeBotName}</h2>
                 {rosterItem?.roleBadge && <Tag color="blue">{rosterItem.roleBadge}</Tag>}
               </div>
               <p className="bot-studio-welcome__desc">
                 {agent?.description ||
                   "告诉我你想完成的目标，我可以在后台并行安排多引擎任务并自动回传成果，高风险操作前也会暂停征求你的确认。"}
               </p>
+
+              <div className="bot-studio-welcome__meta-strip">
+                <button
+                  type="button"
+                  className="bot-studio-welcome__meta-chip"
+                  onClick={() => onOpenSettings(agentId)}
+                  title="点击修改主引擎与角色配置"
+                >
+                  <ThunderboltOutlined />
+                  <span>{activeEngineBadge.label}</span>
+                </button>
+                <button
+                  type="button"
+                  className="bot-studio-welcome__meta-chip"
+                  onClick={() => toggleInspector("files")}
+                  title="查看 Bot 工作区文件"
+                >
+                  <FolderOutlined />
+                  <span>{boundRepo?.name ?? "独立工作区"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="bot-studio-welcome__meta-chip"
+                  onClick={() => toggleInspector("skills")}
+                  title="查看或新建专属技能"
+                >
+                  <BookOutlined />
+                  <span>技能 {rosterItem?.localSkillCount ?? 0}</span>
+                </button>
+                <button
+                  type="button"
+                  className="bot-studio-welcome__meta-chip"
+                  onClick={() => toggleInspector("routines")}
+                  title="管理定时任务与 Webhook"
+                >
+                  <ScheduleOutlined />
+                  <span>定时 {rosterItem?.routineCount ?? 0}</span>
+                </button>
+              </div>
 
               <div className="bot-studio-welcome__actions">
                 {starterPrompts.map((prompt) => (
@@ -836,14 +913,6 @@ function BotActiveStage({
                   type="primary"
                   ghost
                   size="small"
-                  icon={<ThunderboltOutlined />}
-                  disabled={agent?.status !== "enabled" || busy}
-                  onClick={() => void handleOpenBgTaskModal()}
-                >
-                  派发多引擎后台任务
-                </Button>
-                <Button
-                  size="small"
                   icon={<RadarChartOutlined />}
                   disabled={agent?.status !== "enabled" || busy}
                   onClick={handleProactiveCheckIn}
@@ -852,24 +921,26 @@ function BotActiveStage({
                 </Button>
                 <Button
                   size="small"
-                  icon={<FormOutlined />}
-                  disabled={agent?.status !== "enabled" || busy}
-                  onClick={() => setTaskBriefOpen(true)}
+                  icon={<ScheduleOutlined />}
+                  onClick={() => toggleInspector("routines")}
                 >
-                  五要素结构化派单
+                  定时 / Webhook
                 </Button>
                 <Button
                   size="small"
-                  icon={<ScheduleOutlined />}
-                  onClick={() => setInspectorTab("routines")}
+                  icon={<DatabaseOutlined />}
+                  onClick={() => toggleInspector("memory")}
                 >
-                  配置定时 / Webhook Routine
+                  长期记忆
+                </Button>
+                <Button
+                  size="small"
+                  icon={<SettingOutlined />}
+                  onClick={() => onOpenSettings(agentId)}
+                >
+                  角色配置
                 </Button>
               </div>
-
-              <p className="bot-studio-welcome__hint">
-                支持异步后台子任务回传 · 人工审批确认门禁 · 独立工作区文件与长期记忆 · 对话一键沉淀为 SKILL.md
-              </p>
             </div>
           ) : (
             <div className="bot-studio-stream">
@@ -999,7 +1070,7 @@ function BotActiveStage({
                           <span style={{ background: agent?.avatarColor ?? "var(--ant-color-primary)" }} />
                           <span style={{ background: agent?.avatarColor ?? "var(--ant-color-primary)" }} />
                         </span>
-                        <span>{agent?.name ?? "Bot"} 正在思考执行中…</span>
+                        <span>{activeBotName} 正在思考执行中…</span>
                       </div>
                     </div>
                   )}
@@ -1067,17 +1138,43 @@ function BotActiveStage({
                         <span>五要素派单</span>
                       </button>
                       {timeline.messages.length > 0 && (
-                        <button
-                          type="button"
-                          className="app-session-quick-pill"
-                          onClick={() =>
-                            setTeachModalState({ open: true, editingSkill: null, useThreadMessages: true })
-                          }
-                          title="将当前线程提炼保存为可复用 SKILL.md 技能"
-                        >
-                          <BookOutlined />
-                          <span>沉淀为技能</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="app-session-quick-pill"
+                            onClick={() =>
+                              setTeachModalState({ open: true, editingSkill: null, useThreadMessages: true })
+                            }
+                            title="将当前线程提炼保存为可复用 SKILL.md 技能"
+                          >
+                            <BookOutlined />
+                            <span>沉淀为技能</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="app-session-quick-pill"
+                            onClick={() => {
+                              const title = activeThread?.title || activeBotName;
+                              const md = [
+                                `# ${title}`,
+                                "",
+                                ...timeline.messages.map((m) => {
+                                  const role = m.role === "user" ? "用户" : activeBotName;
+                                  const text = typeof m.content === "string" ? m.content : "";
+                                  return `### ${role}\n\n${text}`;
+                                }),
+                              ].join("\n\n");
+                              void navigator.clipboard
+                                ?.writeText(md)
+                                .then(() => message.success("已复制当前对话为 Markdown"))
+                                .catch(() => message.error("复制失败，请检查剪贴板权限"));
+                            }}
+                            title="复制当前对话记录为 Markdown"
+                          >
+                            <CopyOutlined />
+                            <span>复制对话</span>
+                          </button>
+                        </>
                       )}
                       <button
                         type="button"
@@ -1138,10 +1235,10 @@ function BotActiveStage({
                 disabled: agent?.status !== "enabled" || busy || timeline.isActive,
                 insertRequest,
                 placeholder: timeline.isActive
-                  ? "Bot 正在思考回复，可点击右侧停止按钮中止…"
+                  ? `${activeBotName} 正在思考回复，可点击右侧停止按钮中止…`
                   : activeThreadBgTasks.length > 0
                     ? `后台有 ${activeThreadBgTasks.length} 项任务推进中，你可以继续交代其他事情…`
-                    : `接下来想和「${agent?.name ?? "Bot"}」完成什么？支持 @搭档 协同，Enter 发送`,
+                    : `接下来想和「${activeBotName}」完成什么？支持 @搭档 协同，Enter 发送`,
                 footer: runtimeConfig && (
                   <>
                     <ComposerRuntimeSettingsTrigger
@@ -1244,7 +1341,7 @@ function BotActiveStage({
       <BotBackgroundTaskModal
         open={bgTaskModalOpen}
         parentAgentId={agentId}
-        parentAgentName={agent?.name ?? "Bot"}
+        parentAgentName={activeBotName}
         parentThreadId={activeThread?.id ?? null}
         defaultEngineId={session.executionEngine ?? "claude"}
         boundRepositoryId={rosterItem?.boundRepositoryId ?? null}
@@ -1326,7 +1423,7 @@ export const BotWorkbench = memo(function BotWorkbench({
   const [provisioningStarterTeam, setProvisioningStarterTeam] = useState(false);
   const [requestedInspectorTab, setRequestedInspectorTab] = useState<BotInspectorTab | null>(null);
   const [requestedAction, setRequestedAction] = useState<{
-    kind: "dispatch-bg-task" | "task-brief";
+    kind: "dispatch-bg-task" | "task-brief" | "new-chat";
     nonce: number;
   } | null>(null);
   const actionNonceRef = useRef(0);
@@ -1561,6 +1658,11 @@ export const BotWorkbench = memo(function BotWorkbench({
           repositories={repositories}
           loading={loading}
           onSelectBot={handleSelectBot}
+          onStartNewChat={(id) => {
+            handleSelectBot(id);
+            actionNonceRef.current += 1;
+            setRequestedAction({ kind: "new-chat", nonce: actionNonceRef.current });
+          }}
           onCreateNew={() => setCreating(true)}
           onOpenTemplates={() => setTemplatesOpen(true)}
           onImportBlueprint={() => setImporting(true)}

@@ -1,7 +1,8 @@
 import { CronExpressionParser } from "cron-parser";
-import type { RepositoryScheduledClaudeTask } from "../../types";
+import type { RepositoryScheduledClaudeTask, ScheduledTaskRunRecord } from "../../types";
 import type { UnifiedScheduledTask } from "../../services/unifiedScheduledTasks";
 import type { AutomationPauseState } from "../../services/automationPauseStore";
+import { describeCronExpression } from "../../services/collaboration/cronPresets";
 import { resolveScheduledTaskExecutionKind, type ScheduledTaskExecutionKind } from "../../utils/scheduledTaskExecution";
 import { resolveScheduledTaskLastKind } from "../../utils/scheduledTaskReliability";
 
@@ -53,7 +54,7 @@ export const SCHEDULED_TASK_STARTER_TEMPLATES: ScheduledTaskStarterTemplate[] = 
 ];
 
 export type DirectoryTaskStatusFilter = "all" | "enabled" | "paused" | "failed";
-export type DirectoryTaskKindFilter = "all" | ScheduledTaskExecutionKind;
+export type DirectoryTaskKindFilter = "all" | ScheduledTaskExecutionKind | "workflow";
 
 export interface DirectoryTaskFilters {
   query: string;
@@ -74,14 +75,44 @@ export function resolveTaskPauseReason(
   return null;
 }
 
-export function computeNextRunTimestamp(cronExpression: string, now: Date = new Date()): number | null {
+export function computeUpcomingRunTimestamps(
+  cronExpression: string,
+  count = 3,
+  now: Date = new Date(),
+): number[] {
   const trimmed = cronExpression.trim();
-  if (!trimmed) return null;
+  if (!trimmed || count <= 0) return [];
   try {
-    return CronExpressionParser.parse(trimmed, { currentDate: now }).next().getTime();
+    const interval = CronExpressionParser.parse(trimmed, { currentDate: now });
+    const results: number[] = [];
+    for (let i = 0; i < count; i += 1) {
+      results.push(interval.next().getTime());
+    }
+    return results;
   } catch {
-    return null;
+    return [];
   }
+}
+
+export function computeNextRunTimestamp(cronExpression: string, now: Date = new Date()): number | null {
+  const list = computeUpcomingRunTimestamps(cronExpression, 1, now);
+  return list.length > 0 ? list[0]! : null;
+}
+
+export function formatRelativeTimeFromNow(targetMs: number, nowMs: number = Date.now()): string {
+  const diffMs = targetMs - nowMs;
+  if (diffMs <= 0) return "即将执行";
+  const totalMinutes = Math.floor(diffMs / 60_000);
+  if (totalMinutes < 1) return "不足 1 分钟后";
+  if (totalMinutes < 60) return `${totalMinutes} 分钟后`;
+  const hours = Math.floor(totalMinutes / 60);
+  const remMinutes = totalMinutes % 60;
+  if (hours < 24) {
+    return remMinutes > 0 ? `${hours} 小时 ${remMinutes} 分钟后` : `${hours} 小时后`;
+  }
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0 ? `${days} 天 ${remHours} 小时后` : `${days} 天后`;
 }
 
 export function formatNextRunLabel(
@@ -103,6 +134,17 @@ export function formatNextRunLabel(
   });
 }
 
+export function formatNextRunRelativeHint(
+  cronExpression: string,
+  pauseReason: PauseReason,
+  now: Date = new Date(),
+): string | null {
+  if (pauseReason !== null) return null;
+  const nextMs = computeNextRunTimestamp(cronExpression, now);
+  if (nextMs == null) return null;
+  return formatRelativeTimeFromNow(nextMs, now.getTime());
+}
+
 export function filterDirectoryScheduledTasks(
   tasks: readonly UnifiedScheduledTask[],
   filters: DirectoryTaskFilters,
@@ -114,7 +156,11 @@ export function filterDirectoryScheduledTasks(
       return false;
     }
     const kind = resolveScheduledTaskExecutionKind(entry.task);
-    if (filters.kind !== "all" && kind !== filters.kind) {
+    if (filters.kind === "workflow") {
+      if (kind !== "claude" || !entry.task.workflowId?.trim()) {
+        return false;
+      }
+    } else if (filters.kind !== "all" && kind !== filters.kind) {
       return false;
     }
     const pauseReason = resolveTaskPauseReason(entry, pauseState);
@@ -134,6 +180,7 @@ export function filterDirectoryScheduledTasks(
     return [
       entry.task.title,
       entry.task.cronExpression,
+      describeCronExpression(entry.task.cronExpression),
       entry.task.contentMarkdown,
       entry.task.scriptFilePath ?? "",
       entry.repositoryName,
@@ -186,6 +233,23 @@ export function summarizeDirectoryScheduledTasks(
     failed,
     earliestNextRun,
   };
+}
+
+export function summarizeRecentRuns(runs: readonly ScheduledTaskRunRecord[]): {
+  total: number;
+  ok: number;
+  abnormal: number;
+  manual: number;
+} {
+  let ok = 0;
+  let abnormal = 0;
+  let manual = 0;
+  for (const run of runs) {
+    if (run.kind === "ok") ok += 1;
+    else abnormal += 1;
+    if (run.trigger === "manual") manual += 1;
+  }
+  return { total: runs.length, ok, abnormal, manual };
 }
 
 export function buildDuplicateDraft(

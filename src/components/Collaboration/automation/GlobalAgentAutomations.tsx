@@ -313,6 +313,7 @@ export function GlobalAgentAutomations({
                   menu={{
                     items: [
                       { key: "edit", label: "编辑 Routine" },
+                      { key: "duplicate", label: "复制为新 Routine", icon: <CopyOutlined /> },
                       { key: "run", label: "试运行（Test Run）", disabled: busy },
                       { key: "runs", label: "查看运行历史" },
                       ...(r.triggerKind === "webhook" && r.webhookToken
@@ -326,6 +327,18 @@ export function GlobalAgentAutomations({
                     ],
                     onClick: ({ key }) => {
                       if (key === "edit") setEditor(r);
+                      if (key === "duplicate") {
+                        setEditor({
+                          ...r,
+                          id: "",
+                          name: `${r.name}（副本）`,
+                          enabled: false,
+                          webhookToken: null,
+                          nextRunAt: 0,
+                          revision: 0,
+                          lastRun: null,
+                        });
+                      }
                       if (key === "runs") void handleOpenRuns(r);
                       if (key === "copy-webhook" && r.webhookToken) {
                         const url = webhookBaseUrl
@@ -388,7 +401,16 @@ export function GlobalAgentAutomations({
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description={agentId ? "暂无 Routine，可新建定时计划、事件或 Webhook 触发" : "还没有智能体自动化任务"}
-        />
+        >
+          <Button
+            size="small"
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => setEditor(createEmptyAutomationRule(agentId ?? ""))}
+          >
+            新建第一个 Routine
+          </Button>
+        </Empty>
       )}
 
       <AgentAutomationEditor

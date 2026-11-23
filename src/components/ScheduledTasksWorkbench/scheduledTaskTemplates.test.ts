@@ -136,4 +136,59 @@ describe("scheduledTaskTemplates helpers", () => {
     expect(dup.contentMarkdown).toBe("巡检代码");
     expect(dup.enabled).toBe(false);
   });
+
+  test("computeUpcomingRunTimestamps and relative countdown formatting", async () => {
+    const {
+      computeUpcomingRunTimestamps,
+      formatNextRunRelativeHint,
+      formatRelativeTimeFromNow,
+    } = await import("./scheduledTaskTemplates");
+    const now = new Date("2026-11-22T08:00:00+08:00");
+    const upcoming = computeUpcomingRunTimestamps("0 9 * * *", 3, now);
+    expect(upcoming).toHaveLength(3);
+    expect(upcoming[1]! - upcoming[0]!).toBe(24 * 60 * 60 * 1000);
+    expect(formatRelativeTimeFromNow(now.getTime() + 90 * 60_000, now.getTime())).toBe("1 小时 30 分钟后");
+    expect(formatNextRunRelativeHint("0 9 * * *", null, now)).toBe("1 小时后");
+    expect(formatNextRunRelativeHint("0 9 * * *", "global", now)).toBeNull();
+  });
+
+  test("filters by workflow kind, searches by Chinese cron description, and summarizes runs", async () => {
+    const { summarizeRecentRuns } = await import("./scheduledTaskTemplates");
+    const withWorkflow: UnifiedScheduledTask = {
+      key: "k-wf",
+      repositoryPath: "/repo/a",
+      repositoryName: "alpha",
+      task: {
+        id: "t-wf",
+        title: "团队晨会巡检",
+        cronExpression: "0 9 * * 1-5",
+        executionKind: "claude",
+        workflowId: "wf-1",
+        contentMarkdown: "汇总进展",
+        employeeId: null,
+        enabled: true,
+        createdAt: 4,
+        updatedAt: 4,
+      },
+    };
+    const all = [...sampleTasks, withWorkflow];
+    const noPause = { global: false, repositoryPaths: [] };
+    expect(
+      filterDirectoryScheduledTasks(all, { query: "", status: "all", kind: "workflow", repositoryPath: "all" }, noPause).map(
+        (item) => item.task.id,
+      ),
+    ).toEqual(["t-wf"]);
+    expect(
+      filterDirectoryScheduledTasks(all, { query: "工作日", status: "all", kind: "all", repositoryPath: "all" }, noPause).map(
+        (item) => item.task.id,
+      ),
+    ).toEqual(["t2", "t3", "t-wf"]);
+    expect(
+      summarizeRecentRuns([
+        { id: "1", executedAt: 1, trigger: "manual", kind: "ok" },
+        { id: "2", executedAt: 2, trigger: "scheduled", kind: "failed" },
+        { id: "3", executedAt: 3, trigger: "scheduled", kind: "ok" },
+      ]),
+    ).toEqual({ total: 3, ok: 2, abnormal: 1, manual: 1 });
+  });
 });

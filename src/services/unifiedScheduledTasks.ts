@@ -37,3 +37,9 @@ export async function deleteUnifiedScheduledTask(entry: UnifiedScheduledTask) {
   const current = await readRepositoryScheduledClaudeTasks(entry.repositoryPath);
   await writeRepositoryScheduledClaudeTasks(entry.repositoryPath, current.filter(task => task.id !== entry.task.id));
 }
+
+export async function clearUnifiedScheduledTaskHistory(entry: UnifiedScheduledTask) {
+  return patchRepositoryScheduledClaudeTask(entry.repositoryPath, entry.task.id, {
+    recentRuns: [],
+  });
+}

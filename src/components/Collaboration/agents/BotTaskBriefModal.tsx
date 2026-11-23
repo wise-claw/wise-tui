@@ -41,7 +41,7 @@ export function BotTaskBriefModal({ open, busy = false, onClose, onSend }: Props
         type="info"
         showIcon
         style={{ marginBottom: 14 }}
-        message="参考 Grok Bot 高效协作范式：明确目标、来源、约束、交付物与人工确认点，显著降低返工与误操作。"
+        message="明确目标、来源、约束、交付物与人工确认点，减少返工与误操作。按 ⌘/Ctrl + Enter 可直接派发。"
       />
 
       <div style={{ marginBottom: 12 }}>
@@ -64,9 +64,21 @@ export function BotTaskBriefModal({ open, busy = false, onClose, onSend }: Props
         </Space>
       </div>
 
-      <Form layout="vertical" size="small">
+      <Form
+        layout="vertical"
+        size="small"
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+            e.preventDefault();
+            if (brief.outcome.trim() && !busy) {
+              void handleSubmit();
+            }
+          }
+        }}
+      >
         <Form.Item label="1. 目标结果（Outcome）" required>
           <Input.TextArea
+            autoFocus
             rows={2}
             placeholder="希望智能体最终达成什么结果？例如：对比 3 款产品的定价与核心能力并输出结论"
             value={brief.outcome}

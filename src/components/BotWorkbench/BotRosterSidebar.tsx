@@ -17,6 +17,7 @@ import {
   DeleteOutlined,
   FolderOutlined,
   GatewayOutlined,
+  MessageOutlined,
   MoreOutlined,
   PlusOutlined,
   PushpinFilled,
@@ -35,6 +36,7 @@ import { getCollabAgent, setCollabAgentStatus } from "../../services/collaborati
 import { updateBotRosterPrefs } from "../../services/collaboration/botWorkbench";
 import {
   BOT_AVATAR_STYLE_OPTIONS,
+  engineDisplayBadge,
   filterBotRoster,
   formatRelativeBotTime,
   partitionBotRoster,
@@ -49,6 +51,7 @@ export interface BotRosterSidebarProps {
   repositories: Repository[];
   loading: boolean;
   onSelectBot: (agentId: string) => void;
+  onStartNewChat?: (agentId: string) => void;
   onCreateNew: () => void;
   onOpenTemplates: () => void;
   onImportBlueprint: () => void;
@@ -65,6 +68,7 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
   repositories,
   loading,
   onSelectBot,
+  onStartNewChat,
   onCreateNew,
   onOpenTemplates,
   onImportBlueprint,
@@ -165,6 +169,9 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
 
   const buildItemMenu = (item: BotRosterItem) => ({
     items: [
+      ...(onStartNewChat
+        ? [{ key: "new-chat", label: "发起新对话", icon: <MessageOutlined /> }]
+        : []),
       {
         key: "pin",
         label: item.pinned ? "取消置顶" : "置顶到顶部",
@@ -186,7 +193,9 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
     ],
     onClick: ({ key, domEvent }: { key: string; domEvent: React.MouseEvent | React.KeyboardEvent }) => {
       domEvent.stopPropagation();
-      if (key === "pin") {
+      if (key === "new-chat") {
+        onStartNewChat?.(item.agent.id);
+      } else if (key === "pin") {
         void handleTogglePin(item);
       } else if (key.startsWith("avatar:")) {
         void handleChangeAvatarStyle(item.agent.id, key.slice("avatar:".length) as BotAvatarStyle);
@@ -217,6 +226,20 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
             : "正在思考执行中…"}
         </span>
       );
+    }
+    const engineLabel = engineDisplayBadge(item.agent.engineId).label;
+    const itemRepo = item.boundRepositoryId != null
+      ? repositories.find((r) => r.id === item.boundRepositoryId)?.name
+      : null;
+    const isGenericPreview =
+      !item.latestPreview ||
+      item.latestPreview === "点击开始对话或安排后台任务" ||
+      item.latestPreview === "就绪";
+    if (isGenericPreview) {
+      const parts = [engineLabel, itemRepo ?? "独立工作区"];
+      if (item.localSkillCount > 0) parts.push(`${item.localSkillCount} 技能`);
+      if (item.routineCount > 0) parts.push(`${item.routineCount} 定时`);
+      return <span className="bot-roster-row__preview">{parts.join(" · ")}</span>;
     }
     return <span className="bot-roster-row__preview">{item.latestPreview}</span>;
   };
@@ -433,6 +456,15 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
                     </div>
 
                     <div className="bot-roster-row__hover-actions" onClick={(e) => e.stopPropagation()}>
+                      <Tooltip title="配置角色">
+                        <Button
+                          size="small"
+                          type="text"
+                          icon={<SettingOutlined />}
+                          aria-label={`配置 ${item.agent.name}`}
+                          onClick={() => onConfigureBot(item.agent.id)}
+                        />
+                      </Tooltip>
                       <Tooltip title="置顶到顶部">
                         <Button
                           size="small"
@@ -456,6 +488,17 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
                 );
               })}
             </section>
+
+            {roster.length > 0 && roster.length < 4 && !query && (
+              <button
+                type="button"
+                className="bot-roster-discover-btn"
+                onClick={onOpenTemplates}
+              >
+                <AppstoreAddOutlined />
+                <span>从预设模板添加更多搭档</span>
+              </button>
+            )}
           </>
         )}
       </div>

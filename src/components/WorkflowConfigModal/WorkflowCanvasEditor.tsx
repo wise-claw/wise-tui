@@ -193,6 +193,7 @@ export function WorkflowCanvasEditor({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [addDownstreamFromId, setAddDownstreamFromId] = useState<string | null>(null);
+  const [quickAddStandaloneOpen, setQuickAddStandaloneOpen] = useState(false);
   const [dryRunHighlight, setDryRunHighlight] = useState<DryRunHighlightState | null>(null);
 
   const [editingNode, setEditingNode] = useState<CanvasNodeItem | null>(null);
@@ -1185,6 +1186,22 @@ export function WorkflowCanvasEditor({
         setSelectedNodeId(null);
         setSelectedEdgeId(null);
         setAddDownstreamFromId(null);
+        setQuickAddStandaloneOpen(false);
+        return;
+      }
+      if (!isMod && (event.key === "0" || (event.shiftKey && event.key === "!"))) {
+        event.preventDefault();
+        zoomToFit();
+        return;
+      }
+      if (!isMod && (event.key === "=" || event.key === "+")) {
+        event.preventDefault();
+        zoomIn();
+        return;
+      }
+      if (!isMod && event.key === "-") {
+        event.preventDefault();
+        zoomOut();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1592,6 +1609,25 @@ export function WorkflowCanvasEditor({
 
           {/* 主流底部悬浮控制栏 */}
           <div className="app-workflow-x6__bottom-dock">
+            <Tooltip title={selectedNodeId ? "在当前选中节点后快速添加下游节点" : "快速添加节点到画布"}>
+              <Button
+                size="small"
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={() => {
+                  if (selectedNodeId) {
+                    setAddDownstreamFromId(selectedNodeId);
+                  } else {
+                    setQuickAddStandaloneOpen(true);
+                  }
+                }}
+              >
+                添加节点
+              </Button>
+            </Tooltip>
+
+            <span className="app-workflow-x6__dock-divider" />
+
             <Tooltip title={interactionMode === "pan" ? "当前：拖动画布模式（点击切换框选）" : "当前：框选模式（点击切换拖动）"}>
               <Button
                 size="small"
@@ -1604,7 +1640,7 @@ export function WorkflowCanvasEditor({
 
             <span className="app-workflow-x6__dock-divider" />
 
-            <Tooltip title="缩小画布">
+            <Tooltip title="缩小画布 (-)">
               <Button size="small" type="text" icon={<MinusOutlined />} onClick={zoomOut} aria-label="缩小画布" />
             </Tooltip>
             <Tooltip title="点击重置为 100%">
@@ -1612,10 +1648,10 @@ export function WorkflowCanvasEditor({
                 {zoomPercent}%
               </button>
             </Tooltip>
-            <Tooltip title="放大画布">
+            <Tooltip title="放大画布 (+)">
               <Button size="small" type="text" icon={<PlusOutlined />} onClick={zoomIn} aria-label="放大画布" />
             </Tooltip>
-            <Tooltip title="适配全部节点到视口">
+            <Tooltip title="适配全部节点到视口 (0)">
               <Button size="small" type="text" icon={<FullscreenOutlined />} onClick={zoomToFit} aria-label="适配画布" />
             </Tooltip>
 
@@ -1656,10 +1692,9 @@ export function WorkflowCanvasEditor({
                 <div className="app-workflow-x6__shortcuts-list">
                   <div><kbd>点击节点</kbd> 右侧属性面板实时编辑</div>
                   <div><kbd>双击节点</kbd> 打开宽屏富文本 / Monaco 弹窗</div>
-                  <div><kbd>⌘Z / ⌘⇧Z</kbd> 撤销 / 重做</div>
-                  <div><kbd>⌘D</kbd> 复制选中节点</div>
-                  <div><kbd>Delete</kbd> 删除选中节点或连线</div>
-                  <div><kbd>滚轮</kbd> 缩放画布 · <kbd>拖拽空白</kbd> 平移</div>
+                  <div><kbd>⌘S</kbd> 保存草稿 · <kbd>⌘Z / ⌘⇧Z</kbd> 撤销 / 重做</div>
+                  <div><kbd>⌘D</kbd> 复制选中节点 · <kbd>Delete</kbd> 删除节点或连线</div>
+                  <div><kbd>0</kbd> 适配全图 · <kbd>+ / -</kbd> 缩放画布 · <kbd>拖拽空白</kbd> 平移</div>
                 </div>
               }
             >
@@ -1682,6 +1717,12 @@ export function WorkflowCanvasEditor({
             selectedNode={selectedNode}
             selectedEdge={selectedEdge}
             allNodes={value.nodes}
+            allEdges={value.edges}
+            onSelectNode={(nodeId) => {
+              setSelectedNodeId(nodeId);
+              setSelectedEdgeId(null);
+              focusNodeById(nodeId);
+            }}
             employees={employees}
             selectableEmployeeIds={selectableEmployeeIds}
             collabAgents={collabAgents}
@@ -1718,11 +1759,14 @@ export function WorkflowCanvasEditor({
         ) : null}
       </div>
 
-      {/* 快速添加并自动连接下游节点弹窗 */}
+      {/* 快速添加节点弹窗（支持自动连接下游或直接添加到画布） */}
       <Modal
-        title="选择要添加并连接的下游节点"
-        open={Boolean(addDownstreamFromId)}
-        onCancel={() => setAddDownstreamFromId(null)}
+        title={addDownstreamFromId ? "选择要添加并连接的下游节点" : "快速添加节点到画布"}
+        open={Boolean(addDownstreamFromId) || quickAddStandaloneOpen}
+        onCancel={() => {
+          setAddDownstreamFromId(null);
+          setQuickAddStandaloneOpen(false);
+        }}
         footer={null}
         width={520}
         zIndex={1250}
@@ -1730,7 +1774,7 @@ export function WorkflowCanvasEditor({
       >
         <div className="app-workflow-quick-add-grid">
           {WORKFLOW_MATERIAL_CATEGORIES.flatMap((cat) => cat.materialKeys)
-            .filter((key) => key !== "start" && key !== "note")
+            .filter((key) => (addDownstreamFromId ? key !== "start" && key !== "note" : true))
             .map((key) => {
               const item = MATERIALS[key];
               if (!item) return null;
@@ -1740,10 +1784,9 @@ export function WorkflowCanvasEditor({
                   type="button"
                   className="app-workflow-x6__material-item"
                   onClick={() => {
-                    if (addDownstreamFromId) {
-                      appendMaterialNode(item, undefined, undefined, addDownstreamFromId);
-                    }
+                    appendMaterialNode(item, undefined, undefined, addDownstreamFromId ?? undefined);
                     setAddDownstreamFromId(null);
+                    setQuickAddStandaloneOpen(false);
                   }}
                 >
                   <span className={`app-workflow-x6__material-icon app-workflow-x6__material-icon--${item.theme}`}>

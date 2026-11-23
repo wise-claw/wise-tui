@@ -1,13 +1,16 @@
 import { memo, useMemo, useState } from "react";
 import {
+  BranchesOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
   CloseCircleOutlined,
   MessageOutlined,
   PlayCircleOutlined,
+  RedoOutlined,
+  SearchOutlined,
   SyncOutlined,
 } from "@ant-design/icons";
-import { Button, Card, Empty, Segmented, Space, Tag, Timeline, Typography } from "antd";
+import { Button, Card, Empty, Input, Segmented, Space, Tag, Timeline, Typography } from "antd";
 import type {
   EmployeeItem,
   WorkflowGraph,
@@ -25,6 +28,8 @@ export interface WorkflowRunsPanelProps {
   employees: EmployeeItem[];
   onOpenSessionInChat?: (sessionId: string) => void;
   onOpenWorkflowEditor?: (workflowId: string) => void;
+  onRerunWorkflow?: (workflowId: string) => void;
+  onGoToWorkflows?: () => void;
 }
 
 type RunFilter = "all" | "active" | "completed" | "rejected";
@@ -82,8 +87,11 @@ export const WorkflowRunsPanel = memo(function WorkflowRunsPanel({
   employees,
   onOpenSessionInChat,
   onOpenWorkflowEditor,
+  onRerunWorkflow,
+  onGoToWorkflows,
 }: WorkflowRunsPanelProps) {
   const [filter, setFilter] = useState<RunFilter>("all");
+  const [keyword, setKeyword] = useState("");
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
 
   const templateNameById = useMemo(
@@ -91,19 +99,34 @@ export const WorkflowRunsPanel = memo(function WorkflowRunsPanel({
     [workflowTemplates],
   );
 
+  const statusCounts = useMemo(() => {
+    let active = 0;
+    let completed = 0;
+    let rejected = 0;
+    for (const t of workflowTasks) {
+      if (t.status === "in_progress") active += 1;
+      else if (t.status === "completed") completed += 1;
+      else if (t.status === "rejected" || t.status === "archived") rejected += 1;
+    }
+    return { active, completed, rejected };
+  }, [workflowTasks]);
+
   const filteredTasks = useMemo(() => {
+    const q = keyword.trim().toLowerCase();
     const sorted = [...workflowTasks].sort((a, b) => b.updatedAt - a.updatedAt);
-    if (filter === "active") {
-      return sorted.filter((t) => t.status === "in_progress");
-    }
-    if (filter === "completed") {
-      return sorted.filter((t) => t.status === "completed");
-    }
-    if (filter === "rejected") {
-      return sorted.filter((t) => t.status === "rejected" || t.status === "archived");
-    }
-    return sorted;
-  }, [workflowTasks, filter]);
+    return sorted.filter((t) => {
+      if (filter === "active" && t.status !== "in_progress") return false;
+      if (filter === "completed" && t.status !== "completed") return false;
+      if (filter === "rejected" && t.status !== "rejected" && t.status !== "archived") return false;
+      if (!q) return true;
+      const wfName = (templateNameById.get(t.workflowId) ?? t.workflowId).toLowerCase();
+      return (
+        (t.title ?? "").toLowerCase().includes(q) ||
+        (t.content ?? "").toLowerCase().includes(q) ||
+        wfName.includes(q)
+      );
+    });
+  }, [workflowTasks, filter, keyword, templateNameById]);
 
   const activeTask = useMemo(() => {
     if (selectedTaskId) {
@@ -122,8 +145,14 @@ export const WorkflowRunsPanel = memo(function WorkflowRunsPanel({
       <div className="workflows-workbench__panel-card" style={{ padding: 36 }}>
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="暂无工作流运行记录。可在「工作流编排」中点击「运行」，或在对话中通过 @工作流名称 派发任务。"
-        />
+          description="暂无工作流运行记录。可在「工作流编排」中一键启用或运行工作流，或在对话中通过 @工作流名称 派发任务。"
+        >
+          {onGoToWorkflows ? (
+            <Button type="primary" size="small" icon={<BranchesOutlined />} onClick={onGoToWorkflows}>
+              前往工作流编排
+            </Button>
+          ) : null}
+        </Empty>
       </div>
     );
   }
@@ -131,6 +160,14 @@ export const WorkflowRunsPanel = memo(function WorkflowRunsPanel({
   return (
     <div className="workflow-runs-panel">
       <div className="workflow-runs-panel__sidebar">
+        <Input
+          allowClear
+          size="small"
+          prefix={<SearchOutlined />}
+          placeholder="搜索运行标题、内容或工作流…"
+          value={keyword}
+          onChange={(e) => setKeyword(e.target.value)}
+        />
         <div className="workflow-runs-panel__filter">
           <Segmented<RunFilter>
             size="small"
@@ -139,11 +176,9 @@ export const WorkflowRunsPanel = memo(function WorkflowRunsPanel({
             onChange={setFilter}
             options={[
               { value: "all", label: `全部 (${workflowTasks.length})` },
-              {
-                value: "active",
-                label: `进行中 (${workflowTasks.filter((t) => t.status === "in_progress").length})`,
-              },
-              { value: "completed", label: "已完成" },
+              { value: "active", label: `进行中 (${statusCounts.active})` },
+              { value: "completed", label: `已完成 (${statusCounts.completed})` },
+              { value: "rejected", label: `异常 (${statusCounts.rejected})` },
             ]}
           />
         </div>
@@ -155,6 +190,7 @@ export const WorkflowRunsPanel = memo(function WorkflowRunsPanel({
             filteredTasks.map((task) => {
               const selected = activeTask?.id === task.id;
               const wfName = templateNameById.get(task.workflowId) ?? task.workflowId;
+              const stepCount = workflowRuntimeSnapshotsByTaskId[task.id]?.length ?? 0;
               return (
                 <button
                   key={task.id}
@@ -169,9 +205,16 @@ export const WorkflowRunsPanel = memo(function WorkflowRunsPanel({
                     {renderTaskStatusTag(task.status)}
                   </div>
                   <div className="workflow-runs-panel__item-meta">
-                    <Tag bordered={false} style={{ margin: 0, fontSize: 11 }}>
-                      {wfName}
-                    </Tag>
+                    <Space size={4} wrap>
+                      <Tag bordered={false} style={{ margin: 0, fontSize: 11 }}>
+                        {wfName}
+                      </Tag>
+                      {stepCount > 0 ? (
+                        <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                          {stepCount} 步
+                        </Typography.Text>
+                      ) : null}
+                    </Space>
                     <Typography.Text type="secondary" style={{ fontSize: 11 }}>
                       {formatRunTime(task.updatedAt)}
                     </Typography.Text>
@@ -197,6 +240,15 @@ export const WorkflowRunsPanel = memo(function WorkflowRunsPanel({
               }
               extra={
                 <Space size={6}>
+                  {onRerunWorkflow ? (
+                    <Button
+                      size="small"
+                      icon={<RedoOutlined />}
+                      onClick={() => onRerunWorkflow(activeTask.workflowId)}
+                    >
+                      再次运行
+                    </Button>
+                  ) : null}
                   {onOpenWorkflowEditor ? (
                     <Button
                       size="small"

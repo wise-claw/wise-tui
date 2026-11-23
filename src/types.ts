@@ -748,6 +748,17 @@ export interface PermissionRequest {
 /** 定时任务执行方式。缺省或未知值按 `claude` 处理（兼容旧数据）。 */
 export type RepositoryScheduledTaskExecutionKind = "claude" | "script" | "workflow";
 
+/** 单次目录定时任务执行历史记录（按时间倒序保留最近 N 条）。 */
+export interface ScheduledTaskRunRecord {
+  id: string;
+  executedAt: number;
+  durationMs?: number;
+  trigger: "scheduled" | "manual";
+  kind: "ok" | "failed" | "skipped" | "retrying";
+  message?: string;
+  sessionId?: string | null;
+}
+
 /** 按仓库持久化的「定时 Claude Code」任务（会话特性面板）。 */
 export interface RepositoryScheduledClaudeTask {
   id: string;
@@ -798,6 +809,10 @@ export interface RepositoryScheduledClaudeTask {
    * 缺省时由 `lastExecuteOk` 推断（旧数据）。
    */
   lastExecuteKind?: "ok" | "failed" | "skipped" | "retrying";
+  /** 最近一次 AI / 工作流派发生成的会话 ID，供列表一键回跳查看。 */
+  lastSessionId?: string | null;
+  /** 最近执行历史记录（最新在前，默认最多保留 20 条）。 */
+  recentRuns?: ScheduledTaskRunRecord[];
 }
 
 /** 会话输入区「待执行队列」单条（持久化在数据库 app_settings，按 sessionId + 仓库路径分桶） */

@@ -158,7 +158,14 @@ export function BotThreadsSidebar({
                     <span className="bot-thread-item__icon" aria-hidden>
                       {threadKindIcon(t.kind)}
                     </span>
-                    <span className="bot-thread-item__title" title={t.title}>
+                    <span
+                      className="bot-thread-item__title"
+                      title={`${t.title}（双击重命名）`}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        setRenaming({ id: t.id, title: t.title });
+                      }}
+                    >
                       {t.title}
                     </span>
                     {t.pinned && <PushpinFilled className="bot-thread-item__pin" />}
@@ -274,6 +281,7 @@ export function BotThreadsSidebar({
         }}
       >
         <Input
+          autoFocus
           maxLength={120}
           value={renaming?.title ?? ""}
           onChange={(e) => renaming && setRenaming({ ...renaming, title: e.target.value })}

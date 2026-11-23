@@ -1,4 +1,5 @@
-import { Badge, Button, Tabs } from "antd";
+import { useEffect, useRef, useState } from "react";
+import { Badge, Button, Tabs, Tooltip } from "antd";
 import {
   BookOutlined,
   CloseOutlined,
@@ -37,6 +38,34 @@ export type BotInspectorTab =
   | "approvals"
   | "team"
   | "channels";
+
+const INSPECTOR_WIDTH_KEY = "wise.botInspectorWidth";
+const DEFAULT_INSPECTOR_WIDTH = 420;
+const MIN_INSPECTOR_WIDTH = 340;
+
+function readInitialInspectorWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(INSPECTOR_WIDTH_KEY);
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isFinite(parsed) && parsed >= MIN_INSPECTOR_WIDTH && parsed <= 960) {
+      return parsed;
+    }
+  } catch {
+    // ignore storage failures
+  }
+  return DEFAULT_INSPECTOR_WIDTH;
+}
+
+const TAB_TITLES: Record<BotInspectorTab, string> = {
+  tasks: "后台任务与成果",
+  files: "工作区文件",
+  routines: "自动化 Routines",
+  skills: "技能与教学",
+  memory: "长期记忆",
+  approvals: "人工审批队列",
+  team: "多 Bot 协作",
+  channels: "远程通道网关",
+};
 
 interface Props {
   activeTab: BotInspectorTab;
@@ -93,6 +122,40 @@ export function BotInspectorPanel({
   onOpenChannelsWorkbench,
   onChanged,
 }: Props) {
+  const [width, setWidth] = useState<number>(readInitialInspectorWidth);
+  const [resizing, setResizing] = useState(false);
+  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+
+  useEffect(() => {
+    if (!resizing) return;
+    const onMove = (event: MouseEvent) => {
+      if (!dragRef.current) return;
+      const maxWidth = Math.max(MIN_INSPECTOR_WIDTH, Math.round(window.innerWidth * 0.68));
+      const delta = dragRef.current.startX - event.clientX;
+      const next = Math.min(maxWidth, Math.max(MIN_INSPECTOR_WIDTH, dragRef.current.startWidth + delta));
+      setWidth(next);
+    };
+    const onUp = () => {
+      setResizing(false);
+      dragRef.current = null;
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [resizing]);
+
+  useEffect(() => {
+    if (resizing) return;
+    try {
+      window.localStorage.setItem(INSPECTOR_WIDTH_KEY, String(width));
+    } catch {
+      // ignore storage failures
+    }
+  }, [resizing, width]);
+
   const pendingApprovalCount = approvals.filter((a) => a.status === "pending").length;
   const runningBgCount = (backgroundTasks ?? []).filter(
     (t) => t.status === "queued" || t.status === "running",
@@ -244,10 +307,27 @@ export function BotInspectorPanel({
   ];
 
   return (
-    <aside className="bot-inspector-panel" aria-label="智能体工作台检查器">
+    <aside
+      className={`bot-inspector-panel${resizing ? " bot-inspector-panel--resizing" : ""}`}
+      style={{ width }}
+      aria-label="智能体工作台检查器"
+    >
+      <div
+        className="bot-inspector-panel__resize-handle"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖拽调整能力面板宽度"
+        onMouseDown={(event) => {
+          event.preventDefault();
+          dragRef.current = { startX: event.clientX, startWidth: width };
+          setResizing(true);
+        }}
+      />
       <div className="bot-inspector-panel__header">
-        <strong>Bot 能力面板</strong>
-        <Button type="text" size="small" icon={<CloseOutlined />} aria-label="收起工作区面板" onClick={onClose} />
+        <strong>{TAB_TITLES[activeTab] ?? "Bot 能力面板"}</strong>
+        <Tooltip title="收起面板">
+          <Button type="text" size="small" icon={<CloseOutlined />} aria-label="收起工作区面板" onClick={onClose} />
+        </Tooltip>
       </div>
       <Tabs
         className="bot-inspector-panel__tabs"

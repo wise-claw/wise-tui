@@ -208,3 +208,42 @@ test("AI dispatch acceptance is not displayed as completed execution", async () 
   expect(formatScheduledTaskResultLabel({ executionKind: "script", lastExecuteKind: "ok" })).toBe("成功");
   expect(formatScheduledTaskResultLabel({ executionKind: "claude", lastExecuteKind: "failed" })).toBe("失败");
 });
+
+test("buildScheduledTaskResultPatch records sessionId, duration, and capped recentRuns when trigger is set", async () => {
+  const { appendScheduledTaskRunRecord, formatScheduledTaskDuration } = await import("./scheduledTaskReliability");
+  const patch = buildScheduledTaskResultPatch({
+    nextFireMs: 100,
+    nowMs: 200,
+    consumeSlot: true,
+    kind: "ok",
+    message: "已派发",
+    sessionId: "sess-123",
+    durationMs: 1450,
+    trigger: "manual",
+    existingRuns: [],
+  });
+  expect(patch.lastSessionId).toBe("sess-123");
+  expect(patch.recentRuns).toHaveLength(1);
+  expect(patch.recentRuns![0]).toMatchObject({
+    executedAt: 200,
+    durationMs: 1450,
+    trigger: "manual",
+    kind: "ok",
+    sessionId: "sess-123",
+  });
+  expect(formatScheduledTaskDuration(400)).toBe("< 1s");
+  expect(formatScheduledTaskDuration(1500)).toBe("1.5s");
+  expect(formatScheduledTaskDuration(125_000)).toBe("2m 5s");
+  const capped = appendScheduledTaskRunRecord(
+    Array.from({ length: 25 }, (_, i) => ({
+      id: `r-${i}`,
+      executedAt: i,
+      trigger: "scheduled" as const,
+      kind: "ok" as const,
+    })),
+    { id: "newest", executedAt: 999, trigger: "manual", kind: "ok" },
+    5,
+  );
+  expect(capped).toHaveLength(5);
+  expect(capped[0]!.id).toBe("newest");
+});

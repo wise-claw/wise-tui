@@ -40,6 +40,33 @@ import type { BotLocalSkill, CollabAgentSummary } from "../../../types/collabora
 import { formatAutomationIntervalLabel, snapIntervalForUnitChange } from "../agents/globalAgentWorkspaceState";
 import "./AgentAutomationEditor.css";
 
+const ROUTINE_QUICK_TEMPLATES = [
+  {
+    label: "工作日早报 · 09:00",
+    name: "工作日早报",
+    triggerKind: "cron" as const,
+    scheduleExpr: "0 9 * * 1-5",
+    prompt:
+      "整理今日工作早报：\n1. 回顾昨日已完成事项与遗留待办；\n2. 列出今日最高优先级的 3 项推进目标；\n3. 标注需要提前确认的风险或依赖。",
+  },
+  {
+    label: "每日巡检汇总 · 18:00",
+    name: "每日晚间巡检",
+    triggerKind: "cron" as const,
+    scheduleExpr: "0 18 * * 1-5",
+    prompt:
+      "执行每日收尾巡检：\n1. 汇总今天的工作区文件与变更进展；\n2. 列出未闭环事项与明日衔接建议；\n3. 输出简洁中文日报并保存记录。",
+  },
+  {
+    label: "每周五周报 · 17:30",
+    name: "每周进展周报",
+    triggerKind: "cron" as const,
+    scheduleExpr: "30 17 * * 5",
+    prompt:
+      "汇总本周关键成果与下周计划：\n1. 按「核心成果 / 指标与产物 / 风险与阻塞 / 下周计划」四段输出；\n2. 语言精炼、结论先行。",
+  },
+];
+
 const WEEKDAY_OPTIONS = [
   { value: 1, label: "周一" },
   { value: 2, label: "周二" },
@@ -187,7 +214,60 @@ export function AgentAutomationEditor({
       <p className="agent-automation-editor__intro">
         支持固定计划（Cron）、周期轮询、内部/Channel 事件与本地 HTTP Webhook 触发；默认每次触发自动开启独立会话线程，不打扰主对话。
       </p>
-      <Form form={form} layout="vertical" requiredMark="optional">
+      {!rule?.id && (
+        <Space size={6} wrap style={{ marginBottom: 12 }}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            快捷场景模板：
+          </Typography.Text>
+          {ROUTINE_QUICK_TEMPLATES.map((tpl) => (
+            <Tag
+              key={tpl.label}
+              color="blue"
+              style={{ cursor: "pointer", marginInlineEnd: 0 }}
+              onClick={() => {
+                form.setFieldsValue({
+                  name: tpl.name,
+                  triggerKind: tpl.triggerKind,
+                  scheduleExpr: tpl.scheduleExpr,
+                  prompt: tpl.prompt,
+                });
+              }}
+            >
+              {tpl.label}
+            </Tag>
+          ))}
+        </Space>
+      )}
+      <Form
+        form={form}
+        layout="vertical"
+        requiredMark="optional"
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !busy) {
+            e.preventDefault();
+            void form
+              .validateFields()
+              .then((values) => {
+                if (values.triggerKind === "cron") {
+                  const err = validateCronSyntax(values.scheduleExpr || "");
+                  if (err) {
+                    message.error(err);
+                    return;
+                  }
+                }
+                return onSave({
+                  ...rule!,
+                  ...values,
+                  webhookToken: webhookToken ?? rule?.webhookToken ?? null,
+                  scheduleExpr: (values.scheduleExpr ?? rule?.scheduleExpr ?? "").trim(),
+                  eventName: (values.eventName ?? rule?.eventName ?? "").trim(),
+                  isolateThread: values.isolateThread ?? true,
+                });
+              })
+              .catch(() => {});
+          }
+        }}
+      >
         <div className="agent-automation-editor__section">
           <h3>
             <span>1</span>任务与执行目标
@@ -198,7 +278,7 @@ export function AgentAutomationEditor({
               label="Routine 名称"
               rules={[{ required: true, whitespace: true, message: "请填写任务名称" }]}
             >
-              <Input maxLength={100} placeholder="例如：工作日早报 / GitHub 告警分拣" />
+              <Input autoFocus={!rule?.id} maxLength={100} placeholder="例如：工作日早报 / GitHub 告警分拣" />
             </Form.Item>
             <Form.Item
               name="agentId"

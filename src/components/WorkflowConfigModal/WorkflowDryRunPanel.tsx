@@ -2,12 +2,13 @@ import {
   CheckCircleOutlined,
   CloseCircleOutlined,
   CloseOutlined,
+  CopyOutlined,
   FastForwardOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
   StepForwardOutlined,
 } from "@ant-design/icons";
-import { Alert, Button, Collapse, Input, Select, Space, Switch, Tag, Typography } from "antd";
+import { Alert, Button, Collapse, Input, Select, Space, Switch, Tag, Typography, message } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import type { WorkflowGraph, WorkflowVariableDefinition } from "../../types";
 import {
@@ -47,6 +48,13 @@ const NODE_TYPE_LABELS: Record<string, string> = {
   http: "HTTP 请求",
   notify: "通道通知",
 };
+
+const QUICK_SIM_OUTPUTS: { label: string; text: string }[] = [
+  { label: "正常完成", text: "已完成当前阶段任务，核心改动与验证结果均符合预期。" },
+  { label: "通过 (ALL_PASS)", text: "自动化测试与静态检查已全部通过。\nALL_PASS" },
+  { label: "高优先级 P0", text: "检测到 P0 级核心路径阻塞问题，建议立即走紧急修复通道。" },
+  { label: "存在缺陷", text: "发现 2 处边界条件异常与 1 个失败用例，需打回修复后复测。" },
+];
 
 export function WorkflowDryRunPanel({
   graph,
@@ -141,6 +149,13 @@ export function WorkflowDryRunPanel({
     setSession(null);
     setSimOutput("");
     onHighlightChange(null);
+  }
+
+  function handleCopyEndOutput(text: string) {
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => message.success("已复制试运行输出结果"))
+      .catch(() => message.error("复制失败"));
   }
 
   return (
@@ -262,14 +277,37 @@ export function WorkflowDryRunPanel({
             </Typography.Text>
             <pre className="app-workflow-dryrun__prompt-preview">{session.pendingDispatch.input}</pre>
 
-            <Typography.Text strong style={{ fontSize: 12, display: "block", margin: "8px 0 4px" }}>
-              输入该节点的模拟输出
-            </Typography.Text>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", margin: "8px 0 4px" }}>
+              <Typography.Text strong style={{ fontSize: 12 }}>
+                输入该节点的模拟输出
+              </Typography.Text>
+              <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                ⌘↵ 快速推进
+              </Typography.Text>
+            </div>
+            <Space size={[4, 4]} wrap style={{ marginBottom: 6 }}>
+              {QUICK_SIM_OUTPUTS.map((preset) => (
+                <Button
+                  key={preset.label}
+                  size="small"
+                  type="dashed"
+                  onClick={() => setSimOutput(preset.text)}
+                >
+                  {preset.label}
+                </Button>
+              ))}
+            </Space>
             <Input.TextArea
               rows={3}
               size="small"
               value={simOutput}
               onChange={(e) => setSimOutput(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  handleStepSubmit(session.pendingRequiresDecision ? "pass" : undefined);
+                }
+              }}
               placeholder="输入模拟输出文本（留空则自动填充默认模拟结果），用于触发下游分支条件或变量替换…"
             />
 
@@ -309,10 +347,22 @@ export function WorkflowDryRunPanel({
 
         {session?.status === "completed" ? (
           <div className="app-workflow-dryrun__result-card">
-            <Space size={6} style={{ marginBottom: 6 }}>
-              <CheckCircleOutlined style={{ color: "#52c41a" }} />
-              <Typography.Text strong>工作流执行完成</Typography.Text>
-            </Space>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+              <Space size={6}>
+                <CheckCircleOutlined style={{ color: "#52c41a" }} />
+                <Typography.Text strong>工作流执行完成</Typography.Text>
+              </Space>
+              {session.endOutput?.trim() ? (
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<CopyOutlined />}
+                  onClick={() => handleCopyEndOutput(session.endOutput!)}
+                >
+                  复制输出
+                </Button>
+              ) : null}
+            </div>
             <pre className="app-workflow-dryrun__prompt-preview">
               {session.endOutput?.trim() || "（结束节点未配置自定义输出模板，流程正常结束）"}
             </pre>

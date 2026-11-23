@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { App as AntApp, Button, Collapse, Input, Space, Tag, Typography } from "antd";
-import { CheckOutlined, CloseOutlined, SafetyOutlined } from "@ant-design/icons";
+import { App as AntApp, Button, Collapse, Input, Space, Tag, Tooltip, Typography } from "antd";
+import { CheckOutlined, CloseOutlined, CopyOutlined, SafetyOutlined } from "@ant-design/icons";
 import type { BotApproval } from "../../../types/collaboration";
 import { APPROVAL_CATEGORY_OPTIONS, decideBotApproval, formatCollabError } from "../../../services/collaboration";
 
@@ -18,6 +18,12 @@ const STATUS_META: Record<BotApproval["status"], { label: string; color: string 
   expired: { label: "已过期", color: "default" },
 };
 
+const QUICK_APPROVAL_NOTES = [
+  "批准，按当前方案执行",
+  "请先缩小影响范围后再试",
+  "先只读核查，不要执行写入",
+];
+
 export function BotApprovalCard({
   approval,
   compact = false,
@@ -31,7 +37,9 @@ export function BotApprovalCard({
 }) {
   const { message } = AntApp.useApp();
   const [note, setNote] = useState("");
-  const [showReview, setShowReview] = useState(false);
+  const [showReview, setShowReview] = useState(
+    approval.status === "pending" && (approval.riskLevel === "high" || approval.riskLevel === "critical"),
+  );
   const [busy, setBusy] = useState<string | null>(null);
 
   const risk = RISK_META[approval.riskLevel] ?? RISK_META.medium;
@@ -44,13 +52,15 @@ export function BotApprovalCard({
     typeof approval.payload === "object" &&
     Object.keys(approval.payload as Record<string, unknown>).length > 0;
 
+  const payloadJson = hasPayload ? JSON.stringify(approval.payload, null, 2) : "";
+
   const handleDecision = async (decision: "approved" | "rejected", autoContinue: boolean) => {
     setBusy(`${decision}:${autoContinue}`);
     try {
       const res = await decideBotApproval({
         approvalId: approval.id,
         decision,
-        note,
+        note: note.trim(),
         autoContinue,
       });
       if (decision === "approved") {
@@ -74,7 +84,11 @@ export function BotApprovalCard({
     <div className={`bot-approval-card${approval.status === "pending" ? " bot-approval-card--pending" : ""}`}>
       {approval.status === "pending" && (
         <div className="bot-approval-card__eyebrow">
-          <span>需要你确认</span>
+          <span>
+            {approval.riskLevel === "high" || approval.riskLevel === "critical"
+              ? "高风险操作 · 请仔细核对后确认"
+              : "需要你确认"}
+          </span>
           <Tag color={risk.color} bordered={false} style={{ marginInlineEnd: 0 }}>
             {risk.label}
           </Tag>
@@ -121,11 +135,23 @@ export function BotApprovalCard({
             {
               key: "payload",
               label: "操作详情与载荷（JSON）",
-              children: (
-                <pre className="bot-approval-card__payload">
-                  {JSON.stringify(approval.payload, null, 2)}
-                </pre>
+              extra: (
+                <Tooltip title="复制 JSON 载荷">
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<CopyOutlined />}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void navigator.clipboard
+                        ?.writeText(payloadJson)
+                        .then(() => message.success("已复制操作载荷"))
+                        .catch(() => message.error("复制失败"));
+                    }}
+                  />
+                </Tooltip>
               ),
+              children: <pre className="bot-approval-card__payload">{payloadJson}</pre>,
             },
           ]}
         />
@@ -134,13 +160,32 @@ export function BotApprovalCard({
       {approval.status === "pending" ? (
         <div className="bot-approval-card__controls">
           {showReview && (
-            <Input
-              size="small"
-              placeholder="可选：补充审批备注或修改要求…"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              disabled={busy != null}
-            />
+            <>
+              <Input
+                size="small"
+                placeholder="可选：补充审批备注或修改要求…（按 ⌘/Ctrl + Enter 批准）"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                disabled={busy != null}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && busy == null) {
+                    e.preventDefault();
+                    void handleDecision("approved", true);
+                  }
+                }}
+              />
+              <Space size={4} wrap>
+                {QUICK_APPROVAL_NOTES.map((preset) => (
+                  <Tag
+                    key={preset}
+                    style={{ cursor: "pointer", marginInlineEnd: 0, fontSize: 11 }}
+                    onClick={() => setNote(preset)}
+                  >
+                    {preset}
+                  </Tag>
+                ))}
+              </Space>
+            </>
           )}
           <Space size={8} wrap>
             <Button
@@ -159,7 +204,7 @@ export function BotApprovalCard({
               shape="round"
               onClick={() => setShowReview((v) => !v)}
             >
-              {showReview ? "收起审查" : "先审查详情"}
+              {showReview ? "收起审查" : "审查 / 备注"}
             </Button>
             {!compact && showReview && (
               <Button

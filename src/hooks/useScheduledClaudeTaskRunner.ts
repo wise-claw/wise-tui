@@ -74,13 +74,16 @@ function buildScheduledTaskSessionName(repoName: string, taskTitle: string, suff
 
 async function recordScheduledTaskResult(
   repoPath: string,
-  task: { id: string; cronExpression: string },
+  task: { id: string; cronExpression: string; recentRuns?: import("../types").ScheduledTaskRunRecord[] },
   input: {
     nextFireMs?: number;
     nowMs: number;
     consumeSlot: boolean;
     kind: ScheduledTaskLastKind;
     message?: string;
+    sessionId?: string | null;
+    durationMs?: number;
+    trigger?: "scheduled" | "manual";
   },
 ): Promise<void> {
   await patchRepositoryScheduledClaudeTask(
@@ -89,6 +92,7 @@ async function recordScheduledTaskResult(
     buildScheduledTaskResultPatch({
       ...input,
       cronExpression: task.cronExpression,
+      existingRuns: task.recentRuns,
     }),
   );
 }
@@ -107,228 +111,256 @@ export async function runScheduledTaskTick({
   const now = Date.now();
   if (isGlobalAutomationPaused()) return;
 
+  let anyUpdated = false;
+  const recordAndMark = async (
+    repoPath: string,
+    task: { id: string; cronExpression: string; recentRuns?: import("../types").ScheduledTaskRunRecord[] },
+    input: Parameters<typeof recordScheduledTaskResult>[2],
+  ) => {
+    await recordScheduledTaskResult(repoPath, task, { trigger: "scheduled", ...input });
+    anyUpdated = true;
+  };
+
   const visitedPaths = new Set<string>();
-  for (const repo of repos) {
-    if (cancelled() || isGlobalAutomationPaused()) return;
-    const repoPath = repo.path.trim();
-    if (!repoPath || visitedPaths.has(repoPath)) continue;
-    visitedPaths.add(repoPath);
-    if (isRepositoryAutomationPaused(repoPath)) continue;
-
-    let tasks: Awaited<ReturnType<typeof readRepositoryScheduledClaudeTasks>>;
-    try {
-      tasks = await readRepositoryScheduledClaudeTasks(repoPath);
-    } catch {
-      continue;
-    }
-    if (tasks.length === 0) continue;
-
-    for (const task of tasks) {
+  try {
+    for (const repo of repos) {
       if (cancelled() || isGlobalAutomationPaused()) return;
-      if (isRepositoryAutomationPaused(repoPath)) break;
+      const repoPath = repo.path.trim();
+      if (!repoPath || visitedPaths.has(repoPath)) continue;
+      visitedPaths.add(repoPath);
+      if (isRepositoryAutomationPaused(repoPath)) continue;
+
+      let tasks: Awaited<ReturnType<typeof readRepositoryScheduledClaudeTasks>>;
       try {
-        const gate = evaluateScheduledTaskGate({
-          enabled: task.enabled,
-          cronExpression: task.cronExpression,
-          lastScheduledSlotAt: task.lastScheduledSlotAt,
-          nowMs: now,
-          pausedGlobal: false,
-          pausedRepository: false,
-        });
-        if (gate.status === "disabled" || gate.status === "hold" || gate.status === "paused") {
-          continue;
-        }
-        if (gate.status === "invalid_cron") {
-          if (task.lastExecuteKind !== "skipped" || task.lastExecuteMessage !== SCHEDULED_TASK_SKIP_CRON) {
-            await recordScheduledTaskResult(repoPath, task, {
-              nowMs: now,
-              consumeSlot: false,
-              kind: "skipped",
-              message: SCHEDULED_TASK_SKIP_CRON,
-            });
-          }
-          continue;
-        }
+        tasks = await readRepositoryScheduledClaudeTasks(repoPath);
+      } catch {
+        continue;
+      }
+      if (tasks.length === 0) continue;
 
-        const nextFireMs = gate.nextFireMs;
-        const executionKind = resolveScheduledTaskExecutionKind(task);
-
-        if (executionKind === "script") {
-          const built = buildScheduledTaskScriptCommand(task);
-          if (!built.ok) {
-            await recordScheduledTaskResult(repoPath, task, {
-              nextFireMs,
-              nowMs: now,
-              consumeSlot: true,
-              kind: "skipped",
-              message: `${built.reason}，已跳过`,
-            });
+      for (const task of tasks) {
+        if (cancelled() || isGlobalAutomationPaused()) return;
+        if (isRepositoryAutomationPaused(repoPath)) break;
+        const startedAt = Date.now();
+        try {
+          const gate = evaluateScheduledTaskGate({
+            enabled: task.enabled,
+            cronExpression: task.cronExpression,
+            lastScheduledSlotAt: task.lastScheduledSlotAt,
+            nowMs: now,
+            pausedGlobal: false,
+            pausedRepository: false,
+          });
+          if (gate.status === "disabled" || gate.status === "hold" || gate.status === "paused") {
             continue;
           }
-          try {
-            const result = await runShellCommand(repoPath, built.command);
-            const ok = result.exit_code === 0;
-            const detail = [
-              ok
-                ? built.mode === "file"
-                  ? `脚本文件执行成功（${built.scriptFilePath}）`
-                  : "脚本执行成功"
-                : `脚本退出码 ${result.exit_code}`,
-              result.stderr.trim() ? `stderr: ${truncateMessage(result.stderr)}` : "",
-              !ok && result.stdout.trim() ? `stdout: ${truncateMessage(result.stdout)}` : "",
-            ]
-              .filter(Boolean)
-              .join("；");
-            await recordScheduledTaskResult(repoPath, task, {
-              nextFireMs,
-              nowMs: now,
-              consumeSlot: true,
-              kind: ok ? "ok" : "failed",
-              message: ok ? undefined : detail,
-            });
-          } catch (e) {
-            const msg = e instanceof Error ? e.message : String(e);
-            await recordScheduledTaskResult(repoPath, task, {
-              nextFireMs,
-              nowMs: now,
-              consumeSlot: true,
-              kind: "failed",
-              message: `脚本执行失败：${msg}`,
-            });
+          if (gate.status === "invalid_cron") {
+            if (task.lastExecuteKind !== "skipped" || task.lastExecuteMessage !== SCHEDULED_TASK_SKIP_CRON) {
+              await recordAndMark(repoPath, task, {
+                nowMs: now,
+                consumeSlot: false,
+                kind: "skipped",
+                message: SCHEDULED_TASK_SKIP_CRON,
+              });
+            }
+            continue;
           }
-          continue;
-        }
 
+          const nextFireMs = gate.nextFireMs;
+          const executionKind = resolveScheduledTaskExecutionKind(task);
 
-        const md = task.contentMarkdown.trim();
-        if (!md) {
-          await recordScheduledTaskResult(repoPath, task, {
-            nextFireMs,
-            nowMs: now,
-            consumeSlot: true,
-            kind: "skipped",
-            message: SCHEDULED_TASK_SKIP_EMPTY,
-          });
-          continue;
-        }
-
-        let outbound: string;
-        try {
-          outbound = await buildClaudeOutgoingPrompt({
-            prompt: [{ type: "text", text: md, start: 0, end: md.length }],
-            contextItems: [],
-            images: [],
-            repositoryPath: repoPath,
-          });
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          await recordScheduledTaskResult(repoPath, task, {
-            nextFireMs,
-            nowMs: now,
-            consumeSlot: true,
-            kind: "failed",
-            message: `组装提示失败：${msg}`,
-          });
-          continue;
-        }
-
-        if (!outbound.trim()) {
-          await recordScheduledTaskResult(repoPath, task, {
-            nextFireMs,
-            nowMs: now,
-            consumeSlot: true,
-            kind: "skipped",
-            message: SCHEDULED_TASK_SKIP_PROMPT_EMPTY,
-          });
-          continue;
-        }
-
-        if (cancelled() || isGlobalAutomationPaused() || isRepositoryAutomationPaused(repoPath)) return;
-        const wfId = task.workflowId?.trim() ?? "";
-        let workerSessionId: string | null = null;
-        try {
-          if (wfId) {
-            const wf = workflowTemplates.find((t) => t.id === wfId);
-            if (!wf) {
-              await recordScheduledTaskResult(repoPath, task, {
+          if (executionKind === "script") {
+            const built = buildScheduledTaskScriptCommand(task);
+            if (!built.ok) {
+              await recordAndMark(repoPath, task, {
                 nextFireMs,
                 nowMs: now,
                 consumeSlot: true,
                 kind: "skipped",
-                message: SCHEDULED_TASK_SKIP_WORKFLOW,
+                message: `${built.reason}，已跳过`,
               });
               continue;
             }
+            try {
+              const result = await runShellCommand(repoPath, built.command);
+              const durationMs = Math.max(0, Date.now() - startedAt);
+              const ok = result.exit_code === 0;
+              const detail = [
+                ok
+                  ? built.mode === "file"
+                    ? `脚本文件执行成功（${built.scriptFilePath}）`
+                    : "脚本执行成功"
+                  : `脚本退出码 ${result.exit_code}`,
+                result.stderr.trim() ? `stderr: ${truncateMessage(result.stderr)}` : "",
+                !ok && result.stdout.trim() ? `stdout: ${truncateMessage(result.stdout)}` : "",
+              ]
+                .filter(Boolean)
+                .join("；");
+              await recordAndMark(repoPath, task, {
+                nextFireMs,
+                nowMs: now,
+                consumeSlot: true,
+                kind: ok ? "ok" : "failed",
+                message: ok ? undefined : detail,
+                durationMs,
+              });
+            } catch (e) {
+              const msg = e instanceof Error ? e.message : String(e);
+              await recordAndMark(repoPath, task, {
+                nextFireMs,
+                nowMs: now,
+                consumeSlot: true,
+                kind: "failed",
+                message: `脚本执行失败：${msg}`,
+                durationMs: Math.max(0, Date.now() - startedAt),
+              });
+            }
+            continue;
+          }
+
+
+          const md = task.contentMarkdown.trim();
+          if (!md) {
+            await recordAndMark(repoPath, task, {
+              nextFireMs,
+              nowMs: now,
+              consumeSlot: true,
+              kind: "skipped",
+              message: SCHEDULED_TASK_SKIP_EMPTY,
+            });
+            continue;
+          }
+
+          let outbound: string;
+          try {
+            outbound = await buildClaudeOutgoingPrompt({
+              prompt: [{ type: "text", text: md, start: 0, end: md.length }],
+              contextItems: [],
+              images: [],
+              repositoryPath: repoPath,
+            });
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            await recordAndMark(repoPath, task, {
+              nextFireMs,
+              nowMs: now,
+              consumeSlot: true,
+              kind: "failed",
+              message: `组装提示失败：${msg}`,
+              durationMs: Math.max(0, Date.now() - startedAt),
+            });
+            continue;
+          }
+
+          if (!outbound.trim()) {
+            await recordAndMark(repoPath, task, {
+              nextFireMs,
+              nowMs: now,
+              consumeSlot: true,
+              kind: "skipped",
+              message: SCHEDULED_TASK_SKIP_PROMPT_EMPTY,
+            });
+            continue;
+          }
+
+          if (cancelled() || isGlobalAutomationPaused() || isRepositoryAutomationPaused(repoPath)) return;
+          const wfId = task.workflowId?.trim() ?? "";
+          let workerSessionId: string | null = null;
+          try {
+            if (wfId) {
+              const wf = workflowTemplates.find((t) => t.id === wfId);
+              if (!wf) {
+                await recordAndMark(repoPath, task, {
+                  nextFireMs,
+                  nowMs: now,
+                  consumeSlot: true,
+                  kind: "skipped",
+                  message: SCHEDULED_TASK_SKIP_WORKFLOW,
+                });
+                continue;
+              }
+              workerSessionId = await createSession(
+                repoPath,
+                buildScheduledTaskSessionName(repo.name, task.title, "工作流"),
+                { skipActivate: true, connectionKind: "streaming" },
+              );
+              const ok = await executeWithDispatch(workerSessionId, outbound, {
+                targetType: "team",
+                targetWorkflowId: wf.id,
+                targetWorkflowName: wf.name.trim(),
+              });
+              if (ok === false) {
+                void closeSession(workerSessionId);
+                await recordAndMark(repoPath, task, {
+                  nextFireMs,
+                  nowMs: now,
+                  consumeSlot: false,
+                  kind: "retrying",
+                  message: SCHEDULED_TASK_RETRY_DISPATCH,
+                  durationMs: Math.max(0, Date.now() - startedAt),
+                });
+                continue;
+              }
+              await recordAndMark(repoPath, task, {
+                nextFireMs,
+                nowMs: now,
+                consumeSlot: true,
+                kind: "ok",
+                message: "已派发，执行结果请查看对应会话或工作流",
+                sessionId: workerSessionId,
+                durationMs: Math.max(0, Date.now() - startedAt),
+              });
+              continue;
+            }
+
             workerSessionId = await createSession(
               repoPath,
-              buildScheduledTaskSessionName(repo.name, task.title, "工作流"),
-              { skipActivate: true, connectionKind: "streaming" },
+              buildScheduledTaskSessionName(repo.name, task.title),
+              scheduledTaskSessionOptions(task),
             );
-            const ok = await executeWithDispatch(workerSessionId, outbound, {
-              targetType: "team",
-              targetWorkflowId: wf.id,
-              targetWorkflowName: wf.name.trim(),
-            });
+            const ok = executeSession(workerSessionId, outbound);
             if (ok === false) {
               void closeSession(workerSessionId);
-              await recordScheduledTaskResult(repoPath, task, {
+              await recordAndMark(repoPath, task, {
                 nextFireMs,
                 nowMs: now,
                 consumeSlot: false,
                 kind: "retrying",
-                message: SCHEDULED_TASK_RETRY_DISPATCH,
+                message: SCHEDULED_TASK_RETRY_BUSY,
+                durationMs: Math.max(0, Date.now() - startedAt),
               });
               continue;
             }
-            await recordScheduledTaskResult(repoPath, task, {
+            await recordAndMark(repoPath, task, {
               nextFireMs,
               nowMs: now,
               consumeSlot: true,
               kind: "ok",
               message: "已派发，执行结果请查看对应会话或工作流",
+              sessionId: workerSessionId,
+              durationMs: Math.max(0, Date.now() - startedAt),
             });
-            continue;
-          }
-
-          workerSessionId = await createSession(
-            repoPath,
-            buildScheduledTaskSessionName(repo.name, task.title),
-            scheduledTaskSessionOptions(task),
-          );
-          const ok = executeSession(workerSessionId, outbound);
-          if (ok === false) {
-            void closeSession(workerSessionId);
-            await recordScheduledTaskResult(repoPath, task, {
+          } catch (e) {
+            if (workerSessionId) void closeSession(workerSessionId);
+            const msg = e instanceof Error ? e.message : String(e);
+            await recordAndMark(repoPath, task, {
               nextFireMs,
               nowMs: now,
-              consumeSlot: false,
-              kind: "retrying",
-              message: SCHEDULED_TASK_RETRY_BUSY,
+              consumeSlot: true,
+              kind: "failed",
+              message: `执行失败：${msg}`,
+              durationMs: Math.max(0, Date.now() - startedAt),
             });
-            continue;
           }
-          await recordScheduledTaskResult(repoPath, task, {
-            nextFireMs,
-            nowMs: now,
-            consumeSlot: true,
-            kind: "ok",
-            message: "已派发，执行结果请查看对应会话或工作流",
-          });
-        } catch (e) {
-          if (workerSessionId) void closeSession(workerSessionId);
-          const msg = e instanceof Error ? e.message : String(e);
-          await recordScheduledTaskResult(repoPath, task, {
-            nextFireMs,
-            nowMs: now,
-            consumeSlot: true,
-            kind: "failed",
-            message: `执行失败：${msg}`,
-          });
+        } catch (error) {
+          // 单个任务的存储/执行异常不应阻止其它目录继续调度。
+          console.error("[scheduled-task] 调度失败", repoPath, task.id, error);
         }
-      } catch (error) {
-        // 单个任务的存储/执行异常不应阻止其它目录继续调度。
-        console.error("[scheduled-task] 调度失败", repoPath, task.id, error);
       }
+    }
+  } finally {
+    if (anyUpdated && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("wise:scheduled-tasks-changed"));
     }
   }
 }
@@ -366,7 +398,8 @@ export async function runDirectoryScheduledTaskNow(input: {
     closeSession,
   } = input;
   const repoPath = repositoryPath.trim();
-  const now = Date.now();
+  const startedAt = Date.now();
+  const now = startedAt;
   const executionKind = resolveScheduledTaskExecutionKind(task);
 
   const finish = async (
@@ -380,6 +413,9 @@ export async function runDirectoryScheduledTaskNow(input: {
         consumeSlot: false,
         kind,
         message: msg,
+        sessionId,
+        durationMs: Math.max(0, Date.now() - startedAt),
+        trigger: "manual",
       });
     } catch {
       /* 写回最近结果失败不影响即时反馈 */

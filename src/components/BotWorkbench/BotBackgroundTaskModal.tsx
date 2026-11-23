@@ -30,6 +30,16 @@ export interface BotBackgroundTaskModalProps {
 }
 
 let draftSeq = 0;
+function deriveBgTaskTitle(prompt: string): string {
+  const firstLine = prompt
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (!firstLine) return "后台任务";
+  const cleaned = firstLine.replace(/^#+\s*/, "").replace(/\s+/g, " ").trim();
+  return cleaned.length > 24 ? `${cleaned.slice(0, 24)}…` : cleaned;
+}
+
 function makeDraft(workerAgentId: string, engineId: string, partial?: Partial<DraftBgTask>): DraftBgTask {
   return {
     key: `bg-draft-${++draftSeq}`,
@@ -113,11 +123,11 @@ export function BotBackgroundTaskModal({
     ]);
   };
 
-  const validTasks = tasks.filter((t) => t.title.trim() && t.prompt.trim());
+  const validTasks = tasks.filter((t) => t.prompt.trim());
 
   const handleSubmit = async () => {
     if (validTasks.length === 0) {
-      message.warning("请至少填写一项完整的后台任务标题和指令");
+      message.warning("请至少填写一项后台任务指令");
       return;
     }
     setSubmitting(true);
@@ -127,7 +137,7 @@ export function BotBackgroundTaskModal({
           dispatchBotBackgroundTask({
             parentAgentId,
             parentThreadId,
-            title: t.title.trim(),
+            title: t.title.trim() || deriveBgTaskTitle(t.prompt),
             prompt: t.prompt.trim(),
             workerAgentId: t.workerAgentId,
             engineId: t.engineId,
@@ -161,7 +171,7 @@ export function BotBackgroundTaskModal({
         type="info"
         showIcon
         style={{ marginBottom: 14 }}
-        message="参考 Ekko Studio 多引擎后台编排：可同时将多项子任务交给不同引擎（如 Codex + Claude Code）或不同搭档 Bot 并行执行；期间主对话可继续交谈，成果完成后自动回传。"
+        message="可同时将多项子任务交给不同引擎或搭档 Bot 并行执行；期间主对话可继续交谈，成果完成后自动回传。按 ⌘/Ctrl + Enter 可直接派发。"
       />
 
       <div
@@ -256,15 +266,24 @@ export function BotBackgroundTaskModal({
             <Input
               size="small"
               maxLength={100}
-              placeholder="任务标题（如：评审发布文档 / 整理发布清单）"
+              placeholder="任务标题（可选，留空将自动从指令首行提取）"
               value={row.title}
               onChange={(e) => updateRow(row.key, { title: e.target.value })}
             />
             <Input.TextArea
               rows={2}
-              placeholder="具体执行要求与期望交付格式…"
+              autoFocus={idx === 0}
+              placeholder="具体执行要求与期望交付格式…（⌘/Ctrl + Enter 快速派发）"
               value={row.prompt}
               onChange={(e) => updateRow(row.key, { prompt: e.target.value })}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  if (validTasks.length > 0 && !submitting) {
+                    void handleSubmit();
+                  }
+                }
+              }}
             />
           </div>
         ))}

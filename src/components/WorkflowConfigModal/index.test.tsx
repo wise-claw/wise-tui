@@ -98,5 +98,8 @@ describe("WorkflowConfigModal", () => {
     expect(html).toContain("app-workflow-config-library-empty");
     expect(html).toContain("暂无工作流");
     expect(html).toContain("新建工作流");
+    expect(html).toContain("一键启用");
+    expect(html).toContain("编排定制");
+    expect(html).toContain("标准单阶段起步流");
   });
 });

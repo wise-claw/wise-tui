@@ -31,6 +31,7 @@ import {
   listCollabAgents,
   repositorySelectOptions,
   repositoryWorkspaceLabel,
+  setCollabAgentStatus,
   updateBotRosterPrefs,
   type GlobalBotTemplate,
 } from "../../../services/collaboration";
@@ -127,6 +128,8 @@ export function CollabAgentCreateModal({
   const [mode, setMode] = useState<"form" | "templates" | "chat">("form");
   const [selectedGlobalTemplate, setSelectedGlobalTemplate] = useState<GlobalBotTemplate | null>(null);
   const [createSuggestedRoutine, setCreateSuggestedRoutine] = useState(true);
+  const [autoEnable, setAutoEnable] = useState(true);
+  const [globalBoundRepoId, setGlobalBoundRepoId] = useState<number | null>(null);
   const [importingBlueprint, setImportingBlueprint] = useState(false);
   const [workdir, setWorkdir] = useState<string | null>(null);
   const { candidates, loading: candidatesLoading } = useAgentDraftCandidates(open && mode === "chat");
@@ -154,6 +157,8 @@ export function CollabAgentCreateModal({
     setMode(initialScope === "global" && requiredRepositoryId == null ? "templates" : "form");
     setSelectedGlobalTemplate(null);
     setCreateSuggestedRoutine(true);
+    setAutoEnable(true);
+    setGlobalBoundRepoId(null);
     void listCollabResources(null)
       .then(setResources)
       .catch(() => setResources([]));
@@ -279,12 +284,24 @@ export function CollabAgentCreateModal({
           model: config.model?.trim() || null,
         },
       });
-      if (config.scope === "global" && selectedGlobalTemplate) {
+      if (autoEnable && profile.status !== "enabled") {
+        try {
+          await setCollabAgentStatus(profile.id, "enable", profile.rowVersion);
+        } catch {
+          // Non-fatal: user can enable manually from the workbench.
+        }
+      }
+      if (config.scope === "global" && (selectedGlobalTemplate || globalBoundRepoId != null)) {
         try {
           await updateBotRosterPrefs({
             agentId: profile.id,
-            avatarStyle: selectedGlobalTemplate.avatarStyle ?? "pixel",
-            roleBadge: selectedGlobalTemplate.roleBadge ?? selectedGlobalTemplate.label,
+            ...(selectedGlobalTemplate
+              ? {
+                  avatarStyle: selectedGlobalTemplate.avatarStyle ?? "pixel",
+                  roleBadge: selectedGlobalTemplate.roleBadge ?? selectedGlobalTemplate.label,
+                }
+              : {}),
+            ...(globalBoundRepoId != null ? { boundRepositoryId: globalBoundRepoId } : {}),
           });
         } catch {
           // Non-fatal: default avatar style still applies.
@@ -508,6 +525,23 @@ export function CollabAgentCreateModal({
                   />
                 </div>
               </div>
+              {repositories.length > 0 && (
+                <div style={{ marginTop: 10 }}>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    关联本地项目工作区（可选，留空则使用独立 Bot 目录）
+                  </Typography.Text>
+                  <Select
+                    allowClear
+                    showSearch
+                    optionFilterProp="label"
+                    placeholder="仅使用独立 Bot 工作区"
+                    style={{ width: "100%", marginTop: 4 }}
+                    value={globalBoundRepoId ?? undefined}
+                    options={repoOptions}
+                    onChange={(id?: number) => setGlobalBoundRepoId(id ?? null)}
+                  />
+                </div>
+              )}
               {selectedGlobalTemplate.suggestedRoutine && (
                 <div style={{ marginTop: 10 }}>
                   <Checkbox
@@ -925,9 +959,9 @@ export function CollabAgentCreateModal({
       />
       )}
       <div className="agent-create-footer">
-        <Typography.Text type="secondary">
-          创建后即可接收任务。
-        </Typography.Text>
+        <Checkbox checked={autoEnable} onChange={(e) => setAutoEnable(e.target.checked)}>
+          创建后立即启用（推荐，创建完成即可直接对话）
+        </Checkbox>
       </div>
       {mode !== "templates" && (
         <BotBlueprintImportModal

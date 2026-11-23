@@ -1,7 +1,27 @@
 import { CronExpressionParser } from "cron-parser";
-import type { RepositoryScheduledClaudeTask } from "../types";
+import type { RepositoryScheduledClaudeTask, ScheduledTaskRunRecord } from "../types";
 
 export type ScheduledTaskLastKind = NonNullable<RepositoryScheduledClaudeTask["lastExecuteKind"]>;
+export const MAX_SCHEDULED_TASK_RECENT_RUNS = 20;
+
+export function appendScheduledTaskRunRecord(
+  existing: readonly ScheduledTaskRunRecord[] | undefined,
+  record: ScheduledTaskRunRecord,
+  max = MAX_SCHEDULED_TASK_RECENT_RUNS,
+): ScheduledTaskRunRecord[] {
+  const safeExisting = Array.isArray(existing) ? existing : [];
+  return [record, ...safeExisting].slice(0, Math.max(1, max));
+}
+
+export function formatScheduledTaskDuration(durationMs?: number): string {
+  if (durationMs == null || !Number.isFinite(durationMs) || durationMs < 0) return "";
+  if (durationMs < 1000) return "< 1s";
+  const totalSeconds = durationMs / 1000;
+  if (totalSeconds < 60) return `${totalSeconds.toFixed(totalSeconds < 10 ? 1 : 0)}s`;
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = Math.round(totalSeconds % 60);
+  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+}
 
 export type ScheduledTaskGate =
   | { status: "disabled" }
@@ -77,6 +97,10 @@ export function buildScheduledTaskResultPatch(input: {
   kind: ScheduledTaskLastKind;
   message?: string;
   cronExpression?: string;
+  sessionId?: string | null;
+  durationMs?: number;
+  trigger?: "scheduled" | "manual";
+  existingRuns?: readonly ScheduledTaskRunRecord[];
 }): Partial<Omit<RepositoryScheduledClaudeTask, "id" | "createdAt">> {
   const consumedSlotAt =
     input.consumeSlot && input.nextFireMs != null
@@ -84,12 +108,25 @@ export function buildScheduledTaskResultPatch(input: {
         ? alignConsumedScheduledSlotAt(input.cronExpression, input.nextFireMs, input.nowMs)
         : input.nextFireMs
       : undefined;
+  const recentRuns = input.trigger
+    ? appendScheduledTaskRunRecord(input.existingRuns, {
+        id: `run-${input.nowMs}-${Math.random().toString(16).slice(2, 8)}`,
+        executedAt: input.nowMs,
+        durationMs: input.durationMs,
+        trigger: input.trigger,
+        kind: input.kind,
+        message: input.message,
+        sessionId: input.sessionId ?? null,
+      })
+    : undefined;
   return {
     ...(consumedSlotAt != null ? { lastScheduledSlotAt: consumedSlotAt } : {}),
     lastExecutedAt: input.nowMs,
     lastExecuteOk: input.kind === "ok",
     lastExecuteKind: input.kind,
     lastExecuteMessage: input.message,
+    ...(input.sessionId !== undefined ? { lastSessionId: input.sessionId } : {}),
+    ...(recentRuns ? { recentRuns } : {}),
   };
 }
 

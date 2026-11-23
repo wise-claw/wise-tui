@@ -2,22 +2,27 @@ import {
   ApartmentOutlined,
   AppstoreAddOutlined,
   ArrowLeftOutlined,
+  ArrowRightOutlined,
   BranchesOutlined,
   CheckCircleOutlined,
   CodeOutlined,
   CompassOutlined,
   CopyOutlined,
   DownloadOutlined,
+  EditOutlined,
   ExclamationCircleOutlined,
   NodeIndexOutlined,
   PlayCircleOutlined,
   PlusOutlined,
   RedoOutlined,
+  RocketOutlined,
   SaveOutlined,
   SendOutlined,
   SettingOutlined,
+  StarOutlined,
   TeamOutlined,
   ThunderboltOutlined,
+  ToolOutlined,
   UndoOutlined,
   UploadOutlined,
   UserOutlined,
@@ -26,11 +31,11 @@ import {
   Badge,
   Button,
   Dropdown,
-  Empty,
   Input,
   Modal,
   Popconfirm,
   Popover,
+  Segmented,
   Select,
   Space,
   Switch,
@@ -67,7 +72,8 @@ import type {
 import { validateWorkflowGraphStructure } from "../../services/workflowGraphValidation";
 import { autoLayoutCanvasSnapshot, type WorkflowLayoutDirection } from "../../services/workflowAutoLayout";
 import { exportWorkflowDsl, type WorkflowDslImportResult } from "../../services/workflowDsl";
-import type { WorkflowPresetTemplate } from "../../services/workflowPresets";
+import { WORKFLOW_PRESET_TEMPLATES, type WorkflowPresetTemplate } from "../../services/workflowPresets";
+import { applyWorkflowValidationQuickFix, canAutoFixValidationError } from "../../services/workflowQuickFix";
 import type { CanvasSnapshot } from "../workflowGraph/workflowX6CanvasShared";
 import {
   createDefaultCanvasSnapshot,
@@ -206,8 +212,11 @@ export function WorkflowConfigModal({
   const [graphStatusByWorkflowId, setGraphStatusByWorkflowId] = useState<Record<string, string>>({});
   const [teamKeyword, setTeamKeyword] = useState("");
   const [statusFilter, setStatusFilter] = useState<GraphStatus | "all">("all");
+  const [emptyPresetCategory, setEmptyPresetCategory] = useState<"全部" | WorkflowPresetTemplate["category"]>("全部");
   const [canvasEditorOpen, setCanvasEditorOpen] = useState(false);
   const [presetModalMode, setPresetModalMode] = useState<"create" | "apply" | null>(null);
+  const [publishingPresetId, setPublishingPresetId] = useState<string | null>(null);
+  const [publishingRowId, setPublishingRowId] = useState<string | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [localEmployees, setLocalEmployees] = useState<EmployeeItem[]>(employees);
   const [collabAgents, setCollabAgents] = useState<CollabAgentSummary[]>([]);
@@ -421,7 +430,10 @@ export function WorkflowConfigModal({
   const filteredTemplates = useMemo(() => {
     const keyword = teamKeyword.trim().toLowerCase();
     return templates.filter((item) => {
-      const nameMatch = !keyword || item.name.toLowerCase().includes(keyword);
+      const nameMatch =
+        !keyword ||
+        item.name.toLowerCase().includes(keyword) ||
+        item.stages.some((stage) => stage.name.toLowerCase().includes(keyword));
       const status = (graphStatusByWorkflowId[item.id] ?? "none") as GraphStatus;
       const statusMatch = statusFilter === "all" || status === statusFilter;
       return nameMatch && statusMatch;
@@ -528,6 +540,16 @@ export function WorkflowConfigModal({
     setCanvasEditorOpen(true);
   }
 
+  function resolveUniqueWorkflowName(baseName: string): string {
+    const existingNames = new Set(templates.map((t) => t.name.trim()));
+    if (!existingNames.has(baseName)) return baseName;
+    let idx = 2;
+    while (existingNames.has(`${baseName} (${idx})`)) {
+      idx += 1;
+    }
+    return `${baseName} (${idx})`;
+  }
+
   function handleApplyOrCreateFromPreset(preset: WorkflowPresetTemplate) {
     const built = preset.buildSnapshot(fallbackEmployeeId);
     if (presetModalMode === "apply" && canvasEditorOpen) {
@@ -539,11 +561,96 @@ export function WorkflowConfigModal({
       message.success(`已套用模板「${preset.name}」`);
       return;
     }
-    resetEditorState(built, preset.name, false);
+    resetEditorState(built, resolveUniqueWorkflowName(preset.name), false);
     setIsDirty(true);
     setPresetModalMode(null);
     setCanvasEditorOpen(true);
     message.success(`已基于模板「${preset.name}」创建画布`);
+  }
+
+  async function handleQuickPublishPreset(preset: WorkflowPresetTemplate) {
+    setPublishingPresetId(preset.id);
+    try {
+      const built = preset.buildSnapshot(fallbackEmployeeId);
+      const uniqueName = resolveUniqueWorkflowName(preset.name);
+      const graph = canvasSnapshotToWorkflowGraphImpl(built, fallbackEmployeeId);
+      const stages = canvasSnapshotToStagesImpl(built, localEmployees);
+      if (stages.length === 0) {
+        resetEditorState(built, uniqueName, false);
+        setIsDirty(true);
+        setPresetModalMode(null);
+        setCanvasEditorOpen(true);
+        message.warning("请先在画布中确认执行角色后再发布");
+        return;
+      }
+      const validation = await onValidateGraph(graph);
+      if (!validation.ok) {
+        resetEditorState(built, uniqueName, false);
+        setServerValidationErrors(validation.errors);
+        setIsDirty(true);
+        setPresetModalMode(null);
+        setCanvasEditorOpen(true);
+        setChecklistOpen(true);
+        message.warning(`模板有 ${validation.errors.length} 项待补全（如执行角色），已为你打开画布与检查清单`);
+        return;
+      }
+      const saved = await onSaveTemplate({
+        name: uniqueName,
+        isDefault: templates.length === 0,
+        stages,
+        projectIds: [],
+      });
+      await onSaveGraph({ workflowId: saved.id, graph, status: "published" });
+      setGraphStatusByWorkflowId((prev) => ({ ...prev, [saved.id]: "published" }));
+      setPresetModalMode(null);
+      message.success(`已一键启用并发布工作流「${saved.name}」，现在可直接运行`);
+    } catch (error) {
+      message.error(`一键启用失败：${error instanceof Error ? error.message : "未知错误"}`);
+    } finally {
+      setPublishingPresetId(null);
+    }
+  }
+
+  async function handleQuickPublishRow(row: WorkflowTemplateItem) {
+    setPublishingRowId(row.id);
+    try {
+      const graphItem = await onLoadGraphItem(row.id);
+      if (!graphItem?.graph || graphItem.graph.nodes.length === 0) {
+        message.info("该工作流尚未生成画布，已为你打开编辑器");
+        await startEditingTemplate(row);
+        return;
+      }
+      const validation = await onValidateGraph(graphItem.graph);
+      if (!validation.ok) {
+        await startEditingTemplate(row);
+        setServerValidationErrors(validation.errors);
+        setChecklistOpen(true);
+        message.warning(`画布存在 ${validation.errors.length} 项待修复问题，请按检查清单处理后发布`);
+        return;
+      }
+      await onSaveGraph({ workflowId: row.id, graph: graphItem.graph, status: "published" });
+      setGraphStatusByWorkflowId((prev) => ({ ...prev, [row.id]: "published" }));
+      message.success(`已发布工作流「${row.name}」，现在可以直接运行`);
+    } catch (error) {
+      message.error(`发布失败：${error instanceof Error ? error.message : "未知错误"}`);
+    } finally {
+      setPublishingRowId(null);
+    }
+  }
+
+  async function handleToggleDefaultRow(row: WorkflowTemplateItem) {
+    try {
+      await onSaveTemplate({
+        workflowId: row.id,
+        name: row.name,
+        isDefault: !row.isDefault,
+        stages: row.stages,
+        projectIds: workflowProjectIds[row.id] ?? [],
+      });
+      message.success(row.isDefault ? `已取消「${row.name}」的默认工作流设置` : `已将「${row.name}」设为默认工作流`);
+    } catch (error) {
+      message.error(`更新默认设置失败：${error instanceof Error ? error.message : "未知错误"}`);
+    }
   }
 
   function handleImportDsl(result: WorkflowDslImportResult) {
@@ -609,7 +716,7 @@ export function WorkflowConfigModal({
     }
   }
 
-  async function persistWorkflow(targetStatus: "draft" | "published") {
+  async function persistWorkflow(targetStatus: "draft" | "published", opts?: { openRunAfterPublish?: boolean }) {
     try {
       const normalizedName = workflowName.trim();
       if (!normalizedName) {
@@ -654,6 +761,9 @@ export function WorkflowConfigModal({
       setWorkflowName(savedTemplate.name);
       setIsDirty(false);
       message.success(targetStatus === "published" ? "工作流已发布" : "工作流草稿已保存");
+      if (targetStatus === "published" && opts?.openRunAfterPublish && onRunWorkflowNow) {
+        setRunNowTarget({ workflow: savedTemplate, graph });
+      }
     } catch (error) {
       const messageText = error instanceof Error ? error.message : "未知错误";
       message.error(`${targetStatus === "published" ? "发布工作流" : "保存草稿"}失败：${messageText}`);
@@ -774,6 +884,28 @@ export function WorkflowConfigModal({
     setChecklistOpen(false);
   }
 
+  const autoFixableErrors = useMemo(
+    () => effectiveValidationErrors.filter((err) => canAutoFixValidationError(err, fallbackEmployeeId)),
+    [effectiveValidationErrors, fallbackEmployeeId],
+  );
+
+  const handleQuickFixErrors = useCallback(
+    (errorsToFix: WorkflowGraphValidationError[]) => {
+      const result = applyWorkflowValidationQuickFix({
+        snapshot: canvasSnapshot,
+        errors: errorsToFix,
+        fallbackEmployeeId,
+      });
+      if (result.fixedCount === 0) {
+        message.info("当前问题需要手动调整连线或配置");
+        return;
+      }
+      commitCanvasChange(result.snapshot, { forceNewStep: true });
+      message.success(`已完成自动修复：${result.summary}（支持 ⌘Z 撤销）`);
+    },
+    [canvasSnapshot, commitCanvasChange, fallbackEmployeeId],
+  );
+
   const checklistContent = (
     <div className="app-workflow-checklist-popover">
       {effectiveValidationErrors.length === 0 ? (
@@ -790,6 +922,18 @@ export function WorkflowConfigModal({
         </Space>
       ) : (
         <Space orientation="vertical" size={10} style={{ width: "100%" }}>
+          {autoFixableErrors.length > 0 ? (
+            <Button
+              size="small"
+              type="primary"
+              ghost
+              block
+              icon={<ToolOutlined />}
+              onClick={() => handleQuickFixErrors(autoFixableErrors)}
+            >
+              一键修复可自动处理项 ({autoFixableErrors.length})
+            </Button>
+          ) : null}
           {groupedValidationErrors.map(([groupTitle, groupItems]) => (
             <div key={groupTitle} className="app-workflow-config-error-group">
               <Typography.Text strong style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
@@ -800,6 +944,7 @@ export function WorkflowConfigModal({
                   const targetNode = item.nodeId
                     ? canvasSnapshot.nodes.find((n) => n.id === item.nodeId)
                     : null;
+                  const fixable = canAutoFixValidationError(item, fallbackEmployeeId);
                   return (
                     <div
                       key={`${item.code}-${item.nodeId ?? ""}-${item.edgeId ?? ""}`}
@@ -810,7 +955,22 @@ export function WorkflowConfigModal({
                         <Typography.Text type="danger" style={{ fontSize: 12, fontWeight: 500 }}>
                           {item.message}
                         </Typography.Text>
-                        {targetNode ? <Tag color="red">{targetNode.title || targetNode.id}</Tag> : null}
+                        <Space size={4}>
+                          {targetNode ? <Tag color="red">{targetNode.title || targetNode.id}</Tag> : null}
+                          {fixable ? (
+                            <Button
+                              size="small"
+                              type="link"
+                              style={{ padding: 0, height: "auto", fontSize: 11 }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleQuickFixErrors([item]);
+                              }}
+                            >
+                              修复
+                            </Button>
+                          ) : null}
+                        </Space>
                       </div>
                       <Typography.Text type="secondary" style={{ fontSize: 11 }}>
                         建议：{getWorkflowValidationSuggestionImpl(item.code)}
@@ -928,8 +1088,16 @@ export function WorkflowConfigModal({
   const content = (
     <div className="app-workflow-config-shell app-workflow-config-shell--library">
       {templates.length === 0 ? (
-        <div className="app-workflow-config-library-empty">
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无工作流，创建后可编排阶段与角色委派">
+        <div className="app-workflow-config-library-empty app-workflow-empty-quickstart">
+          <div className="app-workflow-empty-quickstart__header">
+            <div className="app-workflow-empty-quickstart__intro">
+              <Typography.Text strong className="app-workflow-empty-quickstart__title">
+                暂无工作流 — 从精选模板一键启用，或自由编排专属流程
+              </Typography.Text>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                支持智能体多阶段委派、条件分支、循环修复、人工审批与通道通知，一键启用后即可直接运行。
+              </Typography.Text>
+            </div>
             <Space size={8} wrap>
               <Button
                 title="新建工作流"
@@ -945,7 +1113,7 @@ export function WorkflowConfigModal({
                 icon={<AppstoreAddOutlined />}
                 onClick={() => setPresetModalMode("create")}
               >
-                从预设模板创建
+                全部模板 ({WORKFLOW_PRESET_TEMPLATES.length})
               </Button>
               <Button
                 size="small"
@@ -955,7 +1123,78 @@ export function WorkflowConfigModal({
                 导入 JSON
               </Button>
             </Space>
-          </Empty>
+          </div>
+
+          <div className="app-workflow-empty-quickstart__filter">
+            <Segmented<"全部" | WorkflowPresetTemplate["category"]>
+              size="small"
+              value={emptyPresetCategory}
+              onChange={setEmptyPresetCategory}
+              options={["全部", "研发交付", "质量验收", "智能分析", "自动化集成"]}
+            />
+          </div>
+
+          <div className="app-workflow-empty-quickstart__grid">
+            {WORKFLOW_PRESET_TEMPLATES.filter(
+              (p) => emptyPresetCategory === "全部" || p.category === emptyPresetCategory,
+            ).map((preset) => {
+              const isPublishing = publishingPresetId === preset.id;
+              return (
+                <div key={preset.id} className="app-workflow-preset-card">
+                  <div className="app-workflow-preset-card__head">
+                    <Space size={6} wrap>
+                      <Typography.Text strong className="app-workflow-preset-card__title">
+                        {preset.name}
+                      </Typography.Text>
+                      <Tag color="blue">{preset.category}</Tag>
+                    </Space>
+                    <Space size={4} wrap>
+                      {preset.badges.map((badge) => (
+                        <Tag key={badge} bordered={false}>
+                          {badge}
+                        </Tag>
+                      ))}
+                    </Space>
+                  </div>
+                  <Typography.Paragraph type="secondary" className="app-workflow-preset-card__desc">
+                    {preset.description}
+                  </Typography.Paragraph>
+                  <div className="app-workflow-preset-card__flow">
+                    {preset.nodePreview.map((step, idx) => (
+                      <span key={`${preset.id}-${idx}`} className="app-workflow-preset-card__flow-item">
+                        <span className="app-workflow-preset-card__flow-pill">{step}</span>
+                        {idx < preset.nodePreview.length - 1 ? (
+                          <ArrowRightOutlined className="app-workflow-preset-card__flow-arrow" />
+                        ) : null}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="app-workflow-preset-card__footer">
+                    <Space size={6}>
+                      <Button
+                        size="small"
+                        icon={<EditOutlined />}
+                        disabled={Boolean(publishingPresetId)}
+                        onClick={() => handleApplyOrCreateFromPreset(preset)}
+                      >
+                        编排定制
+                      </Button>
+                      <Button
+                        type="primary"
+                        size="small"
+                        icon={<ThunderboltOutlined />}
+                        loading={isPublishing}
+                        disabled={Boolean(publishingPresetId) && !isPublishing}
+                        onClick={() => void handleQuickPublishPreset(preset)}
+                      >
+                        一键启用
+                      </Button>
+                    </Space>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       ) : (
         <>
@@ -994,7 +1233,7 @@ export function WorkflowConfigModal({
                     {
                       title: "所属工作区",
                       key: "projects",
-                      width: 180,
+                      width: 160,
                       render: (_: unknown, row: WorkflowTemplateItem) => {
                         const pids = workflowProjectIds[row.id] ?? [];
                         if (pids.length === 0) {
@@ -1013,22 +1252,45 @@ export function WorkflowConfigModal({
                   ]
                 : []),
               {
-                title: "阶段",
+                title: "阶段流程",
                 key: "stages",
-                width: 84,
-                render: (_, row) => `${row.stages.length} 个`,
+                width: 220,
+                render: (_, row) => {
+                  const sortedStages = [...row.stages].sort((a, b) => a.stageOrder - b.stageOrder);
+                  if (sortedStages.length === 0) {
+                    return <Typography.Text type="secondary">0 个阶段</Typography.Text>;
+                  }
+                  const fullChain = sortedStages.map((s) => s.name).join(" → ");
+                  return (
+                    <Tooltip title={fullChain}>
+                      <div className="app-workflow-stage-preview">
+                        {sortedStages.slice(0, 3).map((stage, idx) => (
+                          <span key={stage.id} className="app-workflow-stage-preview__item">
+                            <span className="app-workflow-stage-preview__pill">{stage.name}</span>
+                            {idx < Math.min(sortedStages.length, 3) - 1 ? (
+                              <ArrowRightOutlined className="app-workflow-stage-preview__arrow" />
+                            ) : null}
+                          </span>
+                        ))}
+                        {sortedStages.length > 3 ? (
+                          <Tag bordered={false}>+{sortedStages.length - 3}</Tag>
+                        ) : null}
+                      </div>
+                    </Tooltip>
+                  );
+                },
               },
               {
                 title: "画布状态",
                 key: "graphStatus",
-                width: 96,
+                width: 90,
                 render: (_, row) =>
                   renderWorkflowGraphStatusTag((graphStatusByWorkflowId[row.id] ?? "none") as GraphStatus),
               },
               {
                 title: "触发与运行",
                 key: "integrations",
-                width: 170,
+                width: 155,
                 render: (_, row) => {
                   const link = workflowLinkSummaries[row.id];
                   const scheduleCount = link?.scheduledTasks.length ?? 0;
@@ -1054,17 +1316,17 @@ export function WorkflowConfigModal({
               {
                 title: "操作",
                 key: "actions",
-                width: 280,
+                width: 310,
                 render: (_, row) => {
                   const isPublished = (graphStatusByWorkflowId[row.id] ?? "").toLowerCase() === "published";
+                  const isPublishingRow = publishingRowId === row.id;
                   return (
                     <Space size={6} wrap onClick={(event) => event.stopPropagation()}>
-                      {onRunWorkflowNow ? (
-                        <Tooltip title={isPublished ? "立即在仓库中启动该工作流" : "请先发布工作流后再运行"}>
+                      {isPublished && onRunWorkflowNow ? (
+                        <Tooltip title="立即在仓库中启动该工作流">
                           <Button
                             type="link"
                             size="small"
-                            disabled={!isPublished}
                             icon={<PlayCircleOutlined />}
                             className="app-workflow-config-library-action"
                             onClick={() => {
@@ -1074,7 +1336,32 @@ export function WorkflowConfigModal({
                             运行
                           </Button>
                         </Tooltip>
-                      ) : null}
+                      ) : (
+                        <Tooltip title="校验并一键发布，发布后即可立即运行">
+                          <Button
+                            type="link"
+                            size="small"
+                            loading={isPublishingRow}
+                            icon={<SendOutlined />}
+                            className="app-workflow-config-library-action"
+                            onClick={() => {
+                              void handleQuickPublishRow(row);
+                            }}
+                          >
+                            发布
+                          </Button>
+                        </Tooltip>
+                      )}
+                      <Button
+                        type="link"
+                        size="small"
+                        className="app-workflow-config-library-action"
+                        onClick={() => {
+                          void startEditingTemplate(row);
+                        }}
+                      >
+                        编辑
+                      </Button>
                       <Button
                         type="link"
                         size="small"
@@ -1085,16 +1372,6 @@ export function WorkflowConfigModal({
                         }}
                       >
                         集成
-                      </Button>
-                      <Button
-                        type="link"
-                        size="small"
-                        className="app-workflow-config-library-action"
-                        onClick={() => {
-                          void startEditingTemplate(row);
-                        }}
-                      >
-                        编辑
                       </Button>
                       <Button
                         type="link"
@@ -1118,6 +1395,19 @@ export function WorkflowConfigModal({
                       >
                         导出
                       </Button>
+                      <Tooltip title={row.isDefault ? "取消默认工作流" : "设为默认工作流"}>
+                        <Button
+                          type="link"
+                          size="small"
+                          icon={<StarOutlined />}
+                          className="app-workflow-config-library-action"
+                          onClick={() => {
+                            void handleToggleDefaultRow(row);
+                          }}
+                        >
+                          {row.isDefault ? "取消默认" : "默认"}
+                        </Button>
+                      </Tooltip>
                       <Popconfirm
                         title="确认删除该工作流？"
                         onConfirm={() => handleDeleteTemplate(row.id)}
@@ -1381,14 +1671,29 @@ export function WorkflowConfigModal({
                 </Button>
               ) : null}
 
-              <Button
-                size="small"
-                icon={<SaveOutlined />}
-                loading={loading}
-                onClick={() => void persistWorkflow("draft")}
-              >
-                {editingTemplate ? "保存草稿" : "创建草稿"}
-              </Button>
+              <Tooltip title="快捷键 ⌘S">
+                <Button
+                  size="small"
+                  icon={<SaveOutlined />}
+                  loading={loading}
+                  onClick={() => void persistWorkflow("draft")}
+                >
+                  {editingTemplate ? "保存草稿" : "创建草稿"}
+                </Button>
+              </Tooltip>
+
+              {onRunWorkflowNow ? (
+                <Tooltip title="校验发布并立即打开运行窗口">
+                  <Button
+                    size="small"
+                    icon={<RocketOutlined />}
+                    loading={loading}
+                    onClick={() => void persistWorkflow("published", { openRunAfterPublish: true })}
+                  >
+                    发布并运行
+                  </Button>
+                </Tooltip>
+              ) : null}
 
               <Button
                 size="small"
@@ -1447,8 +1752,10 @@ export function WorkflowConfigModal({
       <WorkflowTemplateGalleryModal
         open={presetModalMode !== null}
         mode={presetModalMode ?? "create"}
+        publishingPresetId={publishingPresetId}
         onCancel={() => setPresetModalMode(null)}
         onSelectPreset={handleApplyOrCreateFromPreset}
+        onQuickPublishPreset={handleQuickPublishPreset}
       />
 
       <WorkflowDslImportModal
