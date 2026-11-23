@@ -55,6 +55,7 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
   {
     title: "应用内",
     rows: [
+      { keys: "⌘⇧K · Ctrl+Shift+K", description: "打开 Wise 能力指挥台：全景查看并一键直达所有工作台、Bot、智能体、工作流、定时任务、远程通道与工具。" },
       { keys: "⌘⇧N · Ctrl+Shift+N", description: "新建 Wise 主窗口。" },
       { keys: "⌘S · Ctrl+S", description: "文件编辑器内保存当前文件。" },
       { keys: "⌘I · Ctrl+I", description: "会话输入框内上传图片或文件。" },

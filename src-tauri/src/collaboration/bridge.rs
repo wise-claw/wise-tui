@@ -383,6 +383,70 @@ pub fn agent_command(
                 v(Ok(serde_json::to_value(list)?))
             }
         }
+        "bg-dispatch" => {
+            super::scheduler::live_attempt(conn, &att.id, fencing, true)?;
+            let task = model::load_task(conn, &att.task_id)?;
+            let parent_agent = task
+                .executor_agent_id
+                .clone()
+                .ok_or_else(|| CollabError::state("该任务没有执行智能体，无法派发后台任务"))?;
+            let thread_id = task
+                .spec
+                .get("threadId")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| {
+                    super::bot_workbench::thread_id_for_requirement(conn, &att.requirement_id)
+                        .ok()
+                        .flatten()
+                });
+            let bg_task = super::bot_workbench::dispatch_background_task(
+                conn,
+                &super::bot_workbench::DispatchBackgroundTaskInput {
+                    parent_agent_id: parent_agent,
+                    parent_thread_id: thread_id,
+                    parent_requirement_id: Some(att.requirement_id.clone()),
+                    title: str_arg(body, "title").unwrap_or("").to_string(),
+                    prompt: str_arg(body, "prompt")
+                        .or_else(|| str_arg(body, "content"))
+                        .unwrap_or("")
+                        .to_string(),
+                    worker_agent_id: str_arg(body, "workerAgentId")
+                        .or_else(|| str_arg(body, "agentId"))
+                        .map(str::to_string),
+                    engine_id: str_arg(body, "engineId").map(str::to_string),
+                    model: str_arg(body, "model").map(str::to_string),
+                    repository_id: body.get("repositoryId").and_then(Value::as_i64),
+                    request_id: str_arg(body, "requestId").map(str::to_string),
+                },
+                repos,
+            )?;
+            v(Ok(serde_json::to_value(bg_task)?))
+        }
+        "bg-list" => {
+            super::scheduler::live_attempt(conn, &att.id, fencing, true)?;
+            let task = model::load_task(conn, &att.task_id)?;
+            let parent_agent = task
+                .executor_agent_id
+                .as_deref()
+                .ok_or_else(|| CollabError::state("该任务没有执行智能体"))?;
+            let thread_id = str_arg(body, "threadId")
+                .map(str::to_string)
+                .or_else(|| {
+                    task.spec
+                        .get("threadId")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                });
+            let limit = body.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
+            let list = super::bot_workbench::list_background_tasks(
+                conn,
+                parent_agent,
+                thread_id.as_deref(),
+                limit,
+            )?;
+            v(Ok(serde_json::to_value(list)?))
+        }
         "runtime-use" | "runtime-release" => {
             super::scheduler::live_attempt(conn, &att.id, fencing, true)?;
             let id = str_arg(body, "resourceId").ok_or_else(|| CollabError::invalid("缺少 resourceId"))?;

@@ -144,4 +144,56 @@ describe("workflowDryRun", () => {
     expect(res.status).toBe("error");
     expect(res.error).toContain("上限");
   });
+
+  test("injects mounted skills/MCP into agent stage and previews notify node payload", () => {
+    const graph: WorkflowGraph = {
+      nodes: [
+        { id: "start", type: "start", position: { x: 0, y: 0 }, data: { label: "开始" } },
+        {
+          id: "agt-1",
+          type: "approval",
+          position: { x: 200, y: 0 },
+          data: {
+            label: "实现",
+            employeeId: "agent:dev-1",
+            employeePrompt: "完成编码",
+            skillIds: ["clean-code"],
+            mcpServerIds: ["git-mcp"],
+          },
+        },
+        {
+          id: "notify-1",
+          type: "notify",
+          position: { x: 400, y: 0 },
+          data: {
+            label: "结果推送",
+            notifyChannel: "wecom",
+            notifyTitle: "任务交付",
+            notifyMessage: "输出：{{last_output}}",
+          },
+        },
+        { id: "end", type: "end", position: { x: 600, y: 0 }, data: { label: "结束" } },
+      ],
+      edges: [
+        { id: "e1", source: "start", target: "agt-1" },
+        { id: "e2", source: "agt-1", target: "notify-1" },
+        { id: "e3", source: "notify-1", target: "end" },
+      ],
+    };
+    const s1 = startWorkflowDryRun({ graph, startContent: "实现登录" });
+    expect(s1.status).toBe("waiting_input");
+    expect(s1.pendingDispatch?.nodeId).toBe("agt-1");
+    expect(s1.pendingDispatch?.input).toContain("clean-code");
+    expect(s1.pendingDispatch?.input).toContain("git-mcp");
+
+    const s2 = stepWorkflowDryRun({ graph, session: s1, simulatedOutput: "登录已完成" });
+    expect(s2.status).toBe("waiting_input");
+    expect(s2.pendingDispatch?.nodeId).toBe("notify-1");
+    expect(s2.pendingDispatch?.nodeType).toBe("notify");
+    expect(s2.pendingDispatch?.input).toContain("企业微信机器人");
+    expect(s2.pendingDispatch?.input).toContain("登录已完成");
+
+    const s3 = stepWorkflowDryRun({ graph, session: s2, simulatedOutput: "已推送" });
+    expect(s3.status).toBe("completed");
+  });
 });

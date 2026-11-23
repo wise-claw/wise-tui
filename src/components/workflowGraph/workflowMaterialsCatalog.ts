@@ -26,7 +26,7 @@ export const WORKFLOW_MATERIAL_CATEGORIES: WorkflowMaterialCategory[] = [
   {
     key: "transform",
     title: "数据与集成",
-    materialKeys: ["prompt", "knowledge", "code", "variable", "http"],
+    materialKeys: ["prompt", "knowledge", "code", "variable", "http", "notify"],
   },
   {
     key: "annotation",

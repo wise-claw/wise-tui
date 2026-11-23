@@ -16,6 +16,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EmployeeItem } from "../../types";
 import type { AssistantEntry } from "../../types/assistant";
 import type { CollabAgentSummary } from "../../types/collaboration";
+import type { McpServer } from "../../services/mcp";
+import type { WiseChannelStatusSnapshot, WiseSkillOption } from "../../services/wiseCapabilityGraph";
 import type { WorkflowGraphValidationError } from "../../services/workflowGraphs";
 import { buildWorkflowExecutorCatalog } from "../../utils/workflowExecutorRef";
 import { normalizeWorkflowStageOutcomeCriteria } from "../../utils/workflowStageOutcomeCriteria";
@@ -88,6 +90,9 @@ interface Props {
   selectableEmployeeIds: string[];
   collabAgents?: CollabAgentSummary[];
   assistants?: AssistantEntry[];
+  availableSkills?: WiseSkillOption[];
+  availableMcpServers?: McpServer[];
+  channelStatus?: WiseChannelStatusSnapshot | null;
   repositoryPath?: string | null;
   validationErrors?: WorkflowGraphValidationError[];
   focusRequest?: { nodeId: string; seq: number } | null;
@@ -153,6 +158,9 @@ export function WorkflowCanvasEditor({
   selectableEmployeeIds,
   collabAgents = [],
   assistants = [],
+  availableSkills = [],
+  availableMcpServers = [],
+  channelStatus = null,
   repositoryPath,
   validationErrors = [],
   focusRequest = null,
@@ -1678,6 +1686,9 @@ export function WorkflowCanvasEditor({
             selectableEmployeeIds={selectableEmployeeIds}
             collabAgents={collabAgents}
             assistants={assistants}
+            availableSkills={availableSkills}
+            availableMcpServers={availableMcpServers}
+            channelStatus={channelStatus}
             onExecutorQuickAction={
               onExecutorQuickAction
                 ? (action, targetNodeId) =>

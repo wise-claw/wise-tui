@@ -2,7 +2,8 @@ import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { openRepositoryAgent, useGroupNavigation } from "../../stores/collabGroupNavigationStore";
 import { App as AntApp } from "antd";
-import { CopyOutlined, PauseCircleOutlined, RobotOutlined, SettingOutlined } from "@ant-design/icons";
+import { CopyOutlined, PauseCircleOutlined, SettingOutlined } from "@ant-design/icons";
+import { IconAgent } from "../icons/IconAgent";
 import { agentStatusLabel, duplicateCollabAgent, formatCollabError, getCollabAgent, listCollabAgents, onCollabChanged, setCollabAgentStatus } from "../../services/collaboration";
 import { SidebarMoreMenuDropdown } from "./SidebarMoreMenuDropdown";
 import { MoreIcon } from "./SidebarIcons";
@@ -53,7 +54,7 @@ export function RepositoryAgentsList({ agents, repositoryId, onActivate }: { age
   return <>
     <ul className="repository-group-list repository-agents-list" aria-label="仓库智能体">{rows.map(agent => <li key={agent.id} className="repository-group-member-heading">
       <button type="button" className={`repository-group-row${navigation.globalAgentId === agent.id && navigation.agentRepositoryId === repositoryId ? " repository-group-row--active" : ""}`} title={`打开 ${agent.name}`} onClick={() => { onActivate(); openRepositoryAgent(agent.id, repositoryId, agent.bindings.find(binding => binding.repositoryId === repositoryId && binding.status === "active")?.projectId); }}>
-        <RobotOutlined /><span className="repository-group-row__name">{agent.name}</span><span className="repository-group-row__meta">{agentStatusLabel(agent.status).label}</span>
+        <IconAgent /><span className="repository-group-row__name">{agent.name}</span><span className="repository-group-row__meta">{agentStatusLabel(agent.status).label}</span>
       </button><SidebarMoreMenuDropdown trigger={["click"]} placement="bottomRight" disabled={busy != null}
         items={[
           { key: "settings", label: "配置智能体", icon: <SettingOutlined /> },

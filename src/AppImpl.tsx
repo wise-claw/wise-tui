@@ -68,6 +68,7 @@ import { useAgentRegistryAntigravityAvailable } from "./hooks/useAgentRegistryAn
 import {
   agentsView,
   authorView,
+  botView,
   channelsView,
   cockpitView,
   mcpHubInspectTool,
@@ -122,7 +123,14 @@ import {
   readAuthorPaneFromStorage,
   resolveAuthorNavPane,
 } from "./components/AuthorPanel/authorPaneStorage";
-import { WISE_UI_EVENT_NAVIGATE, type WiseUiNavigationDetail } from "./constants/wiseUiNavigationEvents";
+import {
+  WISE_UI_EVENT_NAVIGATE,
+  WISE_UI_EVENT_OPEN_CAPABILITY_HUB,
+  type WiseUiCapabilityHubOpenDetail,
+  type WiseUiNavigationDetail,
+} from "./constants/wiseUiNavigationEvents";
+import { setWorkbenchNavigationIntent } from "./stores/workbenchNavigationIntentStore";
+import { updateWiseWorkbenchPulse } from "./stores/wiseWorkbenchPulseStore";
 import { requestClaudePluginHubTab } from "./stores/claudePluginHubNavStore";
 import { getActivePaneIndex, subscribeActivePaneIndex } from "./stores/activePaneIndexStore";
 import { useGitActionShortcuts } from "./hooks/useGitActionShortcuts";
@@ -817,21 +825,57 @@ export default function App() {
     });
   }, [activeProjectId, projects, reconcileWorkspaceRepositories, repositoryListLoading]);
 
+  const [capabilityHubOpen, setCapabilityHubOpen] = useState(false);
+  const [capabilityHubInitialQuery, setCapabilityHubInitialQuery] = useState("");
+
+  useEffect(() => {
+    const onOpenCapabilityHub = (event: Event) => {
+      const detail = (event as CustomEvent<WiseUiCapabilityHubOpenDetail>).detail;
+      setCapabilityHubInitialQuery(detail?.initialQuery ?? "");
+      setCapabilityHubOpen(true);
+    };
+    window.addEventListener(WISE_UI_EVENT_OPEN_CAPABILITY_HUB, onOpenCapabilityHub);
+    return () => window.removeEventListener(WISE_UI_EVENT_OPEN_CAPABILITY_HUB, onOpenCapabilityHub);
+  }, []);
+
   useEffect(() => {
     const onNavigate = (event: Event) => {
       const detail = (event as CustomEvent<WiseUiNavigationDetail>).detail;
-      if (!detail || detail.kind !== "author") return;
-      if (detail.pane === "claude-plugins") {
-        const tab = detail.query?.tab;
-        if (tab === "installed" || tab === "catalog") {
-          requestClaudePluginHubTab(tab);
+      if (!detail) return;
+      if (detail.kind === "author") {
+        if (detail.pane === "claude-plugins") {
+          const tab = detail.query?.tab;
+          if (tab === "installed" || tab === "catalog") {
+            requestClaudePluginHubTab(tab);
+          }
         }
+        enterAuthorPane(detail.pane);
+        return;
       }
-      enterAuthorPane(detail.pane);
+      if (detail.kind === "workbench") {
+        setSearchOpen(false);
+        if (detail.tab || detail.workflowId || detail.agentId || detail.action || detail.query) {
+          setWorkbenchNavigationIntent({
+            workbench: detail.workbench,
+            tab: detail.tab,
+            workflowId: detail.workflowId,
+            agentId: detail.agentId,
+            action: detail.action,
+            query: detail.query,
+          });
+        }
+        if (detail.workbench === "chat") viewMode.enter({ kind: "chat" });
+        else if (detail.workbench === "bot") viewMode.enter(botView(detail.agentId));
+        else if (detail.workbench === "agents") viewMode.enter(agentsView());
+        else if (detail.workbench === "workflows") viewMode.enter(workflowsView());
+        else if (detail.workbench === "scheduled-tasks") viewMode.enter(scheduledTasksView());
+        else if (detail.workbench === "channels") viewMode.enter(channelsView());
+        else if (detail.workbench === "writing") viewMode.enter(writingView());
+      }
     };
     window.addEventListener(WISE_UI_EVENT_NAVIGATE, onNavigate);
     return () => window.removeEventListener(WISE_UI_EVENT_NAVIGATE, onNavigate);
-  }, [enterAuthorPane]);
+  }, [enterAuthorPane, viewMode]);
 
   const dockQueryAppliedRef = useRef(false);
 
@@ -3029,6 +3073,13 @@ export default function App() {
         toggleWorkspaceQuickActionsPanel();
         return;
       }
+      // ⌘⇧K / Ctrl+Shift+K：打开或关闭 Wise 能力指挥台。
+      if (mod && e.shiftKey && !e.altKey && (e.code === "KeyK" || e.key === "k" || e.key === "K")) {
+        e.preventDefault();
+        setCapabilityHubInitialQuery("");
+        setCapabilityHubOpen((prev) => !prev);
+        return;
+      }
       // ⌘⇧M / Ctrl+Shift+M：显示浮窗助手。
       if (mod && e.shiftKey && (e.code === "KeyM" || e.key === "m" || e.key === "M")) {
         e.preventDefault();
@@ -3337,6 +3388,19 @@ export default function App() {
     viewMode.enter({ kind: "chat" });
   }, [viewMode]);
 
+  const handleOpenBotInStudio = useCallback(
+    (botId?: string) => {
+      setSearchOpen(false);
+      viewMode.enter(botView(botId));
+    },
+    [viewMode],
+  );
+
+  const handleActivityBarSelectBot = useCallback(() => {
+    setSearchOpen(false);
+    viewMode.enter(botView());
+  }, [viewMode]);
+
   const handleActivityBarSelectAgents = useCallback(() => {
     setSearchOpen(false);
     viewMode.enter(agentsView());
@@ -3369,6 +3433,36 @@ export default function App() {
         executeWithDispatch: handleComposerExecuteRef.current,
         closeSession: closeSessionRef.current,
       }),
+    [],
+  );
+
+  const handleRunWorkflowNow = useCallback(
+    async (input: import("./components/WorkflowConfigModal/WorkflowRunNowModal").RunWorkflowNowInput) => {
+      try {
+        const stamp = new Date().toLocaleTimeString("zh-CN", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false,
+        });
+        const sessionId = await createSessionRef.current(
+          input.repositoryPath,
+          `${input.repositoryName}/工作流:${input.workflowName}·${stamp}`,
+          { skipActivate: true },
+        );
+        const ok = await handleComposerExecuteRef.current(sessionId, input.prompt, {
+          targetType: "team",
+          targetWorkflowId: input.workflowId,
+          targetWorkflowName: input.workflowName,
+        });
+        if (!ok) {
+          return { ok: false, sessionId, error: "工作流派发失败，请检查工作流是否已发布且执行角色已配置。" };
+        }
+        return { ok: true, sessionId };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
     [],
   );
 
@@ -3429,24 +3523,45 @@ export default function App() {
     enterAuthorPane(lastAuthorPane);
   }, [enterAuthorPane, lastAuthorPane]);
 
+  const handleOpenCapabilityHub = useCallback(() => {
+    setCapabilityHubInitialQuery("");
+    setCapabilityHubOpen(true);
+  }, []);
+
+  useEffect(() => {
+    const runningWf = workflowTasks.filter((t) => t.status === "in_progress").length;
+    const publishedWf = workflowTemplates.filter(
+      (t) => (workflowGraphStatusByWorkflowId[t.id] ?? "").toLowerCase() === "published",
+    ).length;
+    updateWiseWorkbenchPulse({
+      workflowCount: workflowTemplates.length,
+      publishedWorkflowCount: publishedWf,
+      runningWorkflowCount: runningWf,
+    });
+  }, [workflowGraphStatusByWorkflowId, workflowTasks, workflowTemplates]);
+
   const activityBarProps = useMemo(
     () => ({
       onSelectChat: handleActivityBarSelectChat,
+      onSelectBot: handleActivityBarSelectBot,
       onSelectAgents: handleActivityBarSelectAgents,
       onSelectWorkflows: handleActivityBarSelectWorkflows,
       onSelectScheduledTasks: handleActivityBarSelectScheduledTasks,
       onSelectChannels: handleActivityBarSelectChannels,
       onSelectWriting: handleActivityBarSelectWriting,
       onSelectSettings: handleActivityBarSelectSettings,
+      onOpenCapabilityHub: handleOpenCapabilityHub,
     }),
     [
       handleActivityBarSelectChat,
+      handleActivityBarSelectBot,
       handleActivityBarSelectAgents,
       handleActivityBarSelectWorkflows,
       handleActivityBarSelectScheduledTasks,
       handleActivityBarSelectChannels,
       handleActivityBarSelectWriting,
       handleActivityBarSelectSettings,
+      handleOpenCapabilityHub,
     ],
   );
 
@@ -3462,6 +3577,7 @@ export default function App() {
       onCloseCockpitAutomationHub={viewMode.back}
       onCloseCockpit={exitCockpit}
       activityBarProps={activityBarProps}
+      onOpenBotInStudio={handleOpenBotInStudio}
       scheduledTasksWorkbenchProps={{
         repositories,
         activeRepositoryId,
@@ -3469,13 +3585,33 @@ export default function App() {
         onRunDirectoryTaskNow: handleRunDirectoryScheduledTaskNow,
         onOpenSessionInChat: jumpToSessionLeavingMcpHub,
       }}
+      workflowsWorkbenchRuntimeProps={{
+        workflowTasks,
+        workflowGraphsByWorkflowId,
+        workflowGraphStatusByWorkflowId,
+        workflowRuntimeSnapshotsByTaskId,
+        onRunWorkflowNow: handleRunWorkflowNow,
+        onOpenSessionInChat: jumpToSessionLeavingMcpHub,
+      }}
       writingStudioProps={{
         canDispatchToAi: Boolean(activeRepository ?? repositories[0]),
+        activeRepositoryPath: (activeRepository ?? repositories[0])?.path ?? null,
+        activeRepositoryName: (activeRepository ?? repositories[0])?.name ?? null,
         availableEngines: writingAvailableEngines,
         defaultEngine: defaultToolsEngine,
         onRunWritingTask: handleRunWritingTask,
         onCancelWritingTask: cancelSession,
         onOpenSessionInChat: jumpToSessionLeavingMcpHub,
+      }}
+      capabilityHubProps={{
+        open: capabilityHubOpen,
+        initialQuery: capabilityHubInitialQuery,
+        repositories,
+        activeRepositoryId,
+        workflowTemplates,
+        workflowGraphStatusByWorkflowId,
+        workflowTasks,
+        onClose: () => setCapabilityHubOpen(false),
       }}
       effectiveRightCollapsed={effectiveRightCollapsed}
       mainLayoutContentRef={mainLayoutContentRef}

@@ -484,6 +484,7 @@ pub fn claim_next(
                     now
                 ],
             )?;
+            let _ = super::bot_workbench::mark_background_task_running_for_requirement(conn, &req.id);
             if let Some(key) = ws_key.as_deref() {
                 conn.execute(
                     "INSERT OR REPLACE INTO collab_workspace_locks (workspace_key, attempt_id, fencing_token, acquired_at)
@@ -498,15 +499,30 @@ pub fn claim_next(
                 params![attempt_id, package.get("inputManifest").cloned().unwrap_or(Value::Null).to_string()],
             )?;
             let prompt = super::context::build_prompt(&package);
+            let mut extra_add_dirs = Vec::new();
+            if task.spec["globalAgent"] == true {
+                let bound_repo_id = super::bot_workbench::background_task_repository_id_for_requirement(conn, &req.id)
+                    .or_else(|| {
+                        task.executor_agent_id
+                            .as_deref()
+                            .and_then(|aid| super::bot_workbench::get_bound_repository_id(conn, aid))
+                    });
+                if let Some(bound_repo) = bound_repo_id.and_then(|rid| repos.get(&rid)) {
+                    if !bound_repo.path.trim().is_empty() {
+                        extra_add_dirs.push(bound_repo.path.clone());
+                    }
+                }
+            }
             let mut spawn = if manifest.agent_id.is_empty() {
                 SpawnConfig {
                     engine_id: "claude".into(),
                     disallowed_tools: read_only.then(|| runtime::READ_ONLY_DISALLOWED_TOOLS.to_string()),
                     read_only,
+                    add_dirs: extra_add_dirs,
                     ..Default::default()
                 }
             } else {
-                runtime::spawn_config(conn, &manifest, read_only, Vec::new())?
+                runtime::spawn_config(conn, &manifest, read_only, extra_add_dirs)?
             };
             if task.spec["groupId"].is_string() {
                 spawn.append_system_prompt.push_str("\n\n");
@@ -1012,6 +1028,13 @@ pub fn finish_attempt(conn: &Connection, input: &FinishInput) -> CResult<Attempt
         if let Some(reply) = input.reply.as_deref().filter(|text| !text.trim().is_empty()) {
             conn.execute("UPDATE collab_attempts SET result_json = json_set(COALESCE(result_json, '{}'), '$.reply', ?2) WHERE id = ?1", params![att.id, reply])?;
         }
+        let _ = super::bot_workbench::settle_background_task_for_requirement(
+            conn,
+            &att.requirement_id,
+            &input.outcome,
+            input.reply.as_deref(),
+            input.message.as_deref(),
+        );
         model::load_attempt(conn, &att.id)
     })
 }

@@ -1,17 +1,35 @@
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { App, Button, Space, Tag, Tooltip, Typography } from "antd";
 import {
+  BranchesOutlined,
   ClockCircleOutlined,
+  CompassOutlined,
   CopyOutlined,
   GatewayOutlined,
   LinkOutlined,
   ReloadOutlined,
+  RobotOutlined,
 } from "@ant-design/icons";
-import { getWebhookBridgeInfo } from "../../services/collaboration/agentAutomations";
-import { dingtalkStreamGatewayStatus, type DingTalkStreamGatewayStatus } from "../../services/dingtalkStreamGateway";
-import { genericWsStatus, type GenericWsStatus } from "../../services/remoteChannels";
-import { ChannelsPanel } from "../ChannelsPanel";
+import { navigateWiseWorkbench } from "../../services/wiseUiNavigation";
+import { loadWiseChannelStatusSnapshot } from "../../services/wiseCapabilityGraph";
+import {
+  consumeWorkbenchNavigationIntent,
+  peekWorkbenchNavigationIntent,
+  subscribeWorkbenchNavigationIntent,
+} from "../../stores/workbenchNavigationIntentStore";
+import { updateWiseWorkbenchPulse } from "../../stores/wiseWorkbenchPulseStore";
+import { ChannelsPanel, type ChannelKey } from "../ChannelsPanel";
+import { WiseCapabilityLoopBar } from "../shared/WiseCapabilityLoopBar";
 import "./ChannelsWorkbench.css";
+
+const VALID_CHANNEL_TABS = new Set<ChannelKey>([
+  "collab",
+  "dingtalk",
+  "feishu",
+  "wecom",
+  "telegram",
+  "websocket",
+]);
 
 export interface ChannelsWorkbenchProps {
   onOpenScheduledTasks?: () => void;
@@ -22,21 +40,27 @@ export const ChannelsWorkbench = memo(function ChannelsWorkbench({
 }: ChannelsWorkbenchProps) {
   const { message } = App.useApp();
   const [webhookBaseUrl, setWebhookBaseUrl] = useState<string | null>(null);
-  const [dingtalkStatus, setDingtalkStatus] = useState<DingTalkStreamGatewayStatus | null>(null);
-  const [wsStatus, setWsStatus] = useState<GenericWsStatus | null>(null);
+  const [dingtalkRunning, setDingtalkRunning] = useState(false);
+  const [wsRunning, setWsRunning] = useState(false);
+  const [outboundCount, setOutboundCount] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [requestedChannel, setRequestedChannel] = useState<{ key: ChannelKey; nonce: number } | null>(null);
+  const channelNonceRef = useRef(0);
 
   const refreshStatus = useCallback(async () => {
     setRefreshing(true);
     try {
-      const [bridge, dingtalk, ws] = await Promise.all([
-        getWebhookBridgeInfo().catch(() => null),
-        dingtalkStreamGatewayStatus().catch(() => null),
-        genericWsStatus().catch(() => null),
-      ]);
-      setWebhookBaseUrl(bridge?.baseUrl ?? null);
-      setDingtalkStatus(dingtalk);
-      setWsStatus(ws);
+      const snap = await loadWiseChannelStatusSnapshot().catch(() => null);
+      if (!snap) return;
+      setWebhookBaseUrl(snap.webhookBaseUrl);
+      setDingtalkRunning(snap.dingtalkRunning);
+      setWsRunning(snap.genericWsRunning);
+      setOutboundCount(snap.configuredOutboundCount);
+      updateWiseWorkbenchPulse({
+        configuredChannelCount: snap.configuredOutboundCount + snap.connectedGatewayCount,
+        connectedGatewayCount: snap.connectedGatewayCount,
+        webhookBridgeReady: Boolean(snap.webhookBaseUrl),
+      });
     } finally {
       setRefreshing(false);
     }
@@ -45,6 +69,24 @@ export const ChannelsWorkbench = memo(function ChannelsWorkbench({
   useEffect(() => {
     void refreshStatus();
   }, [refreshStatus]);
+
+  useEffect(() => {
+    const applyPendingIntent = () => {
+      const peeked = peekWorkbenchNavigationIntent("channels");
+      if (!peeked) return;
+      const intent = consumeWorkbenchNavigationIntent("channels", peeked.id);
+      if (!intent) return;
+      if (intent.tab && VALID_CHANNEL_TABS.has(intent.tab as ChannelKey)) {
+        channelNonceRef.current += 1;
+        setRequestedChannel({
+          key: intent.tab as ChannelKey,
+          nonce: channelNonceRef.current,
+        });
+      }
+    };
+    applyPendingIntent();
+    return subscribeWorkbenchNavigationIntent(applyPendingIntent);
+  }, []);
 
   const handleCopyWebhookBase = useCallback(() => {
     if (!webhookBaseUrl) return;
@@ -66,11 +108,14 @@ export const ChannelsWorkbench = memo(function ChannelsWorkbench({
               远程入口
             </Typography.Title>
             <div className="channels-workbench__stats">
-              <Tag color={dingtalkStatus?.running ? "success" : "default"} bordered={false}>
-                钉钉网关：{dingtalkStatus?.running ? "已连接" : "未运行"}
+              <Tag color={dingtalkRunning ? "success" : "default"} bordered={false}>
+                钉钉网关：{dingtalkRunning ? "已连接" : "未运行"}
               </Tag>
-              <Tag color={wsStatus?.running ? "success" : "default"} bordered={false}>
-                WebSocket：{wsStatus?.running ? "已连接" : "未运行"}
+              <Tag color={wsRunning ? "success" : "default"} bordered={false}>
+                WebSocket：{wsRunning ? "已连接" : "未运行"}
+              </Tag>
+              <Tag color={outboundCount > 0 ? "blue" : "default"} bordered={false}>
+                推送通道：{outboundCount} 已配置
               </Tag>
               {webhookBaseUrl ? (
                 <Tooltip title={`本地 HTTP Webhook 桥接：${webhookBaseUrl}`}>
@@ -101,6 +146,27 @@ export const ChannelsWorkbench = memo(function ChannelsWorkbench({
           >
             刷新状态
           </Button>
+          <Button
+            size="small"
+            icon={<RobotOutlined />}
+            onClick={() => navigateWiseWorkbench("bot")}
+          >
+            Bot 搭档
+          </Button>
+          <Button
+            size="small"
+            icon={<BranchesOutlined />}
+            onClick={() => navigateWiseWorkbench("workflows")}
+          >
+            工作流编排
+          </Button>
+          <Button
+            size="small"
+            icon={<CompassOutlined />}
+            onClick={() => navigateWiseWorkbench("agents")}
+          >
+            智能体
+          </Button>
           {onOpenScheduledTasks ? (
             <Button
               size="small"
@@ -113,9 +179,14 @@ export const ChannelsWorkbench = memo(function ChannelsWorkbench({
         </Space>
       </header>
 
+      <WiseCapabilityLoopBar activeStage="channels" compact />
+
       <main className="channels-workbench__body">
         <div className="channels-workbench__stage">
-          <ChannelsPanel />
+          <ChannelsPanel
+            requestedChannelKey={requestedChannel?.key ?? null}
+            requestedChannelNonce={requestedChannel?.nonce ?? 0}
+          />
         </div>
       </main>
     </div>

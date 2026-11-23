@@ -119,6 +119,155 @@
   width: 100%;
 }
 
+/* Wise 能力一体化闭环条 */
+.wise-capability-loop {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 24px 0;
+  overflow-x: auto;
+}
+
+.wise-capability-loop__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.wise-capability-loop__card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.wise-capability-loop__card:hover {
+  border-color: var(--ant-color-primary);
+  background: color-mix(in srgb, var(--ant-color-primary) 5%, var(--ant-color-bg-container));
+}
+
+.wise-capability-loop__card--active {
+  border-color: var(--ant-color-primary);
+  background: color-mix(in srgb, var(--ant-color-primary) 9%, var(--ant-color-bg-container));
+}
+
+.wise-capability-loop__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ant-color-primary) 12%, transparent);
+  color: var(--ant-color-primary);
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.wise-capability-loop__text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.wise-capability-loop__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+  line-height: 1.25;
+}
+
+.wise-capability-loop__metric {
+  font-size: 11px;
+  color: var(--ant-color-text-secondary);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.wise-capability-loop__arrow {
+  font-size: 11px;
+  color: var(--ant-color-text-quaternary);
+}
+
+/* 工作流运行监控面板 */
+.workflow-runs-panel {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 14px;
+  min-height: 460px;
+}
+
+.workflow-runs-panel__sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  max-height: 70vh;
+  overflow: hidden;
+}
+
+.workflow-runs-panel__list {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.workflow-runs-panel__item {
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.workflow-runs-panel__item:hover {
+  border-color: var(--ant-color-primary-border-hover);
+}
+
+.workflow-runs-panel__item--active {
+  border-color: var(--ant-color-primary);
+  background: color-mix(in srgb, var(--ant-color-primary) 7%, var(--ant-color-bg-container));
+}
+
+.workflow-runs-panel__item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.workflow-runs-panel__item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.workflow-runs-panel__detail {
+  min-width: 0;
+}
+
 .workflows-workbench__panel-card {
   border: 1px solid var(--ant-color-border-secondary);
   border-radius: 10px;

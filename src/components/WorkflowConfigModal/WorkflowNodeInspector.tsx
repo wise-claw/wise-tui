@@ -11,11 +11,15 @@ import { useMemo } from "react";
 import type { EmployeeItem, WorkflowVariableDefinition } from "../../types";
 import type { AssistantEntry } from "../../types/assistant";
 import type { CollabAgentSummary } from "../../types/collaboration";
+import type { McpServer } from "../../services/mcp";
+import type { WiseChannelStatusSnapshot, WiseSkillOption } from "../../services/wiseCapabilityGraph";
+import { navigateWiseAuthor, navigateWiseWorkbench } from "../../services/wiseUiNavigation";
 import type {
   WorkflowHttpHeader,
   WorkflowHttpMethod,
   WorkflowHumanApprovalMode,
   WorkflowNoteColor,
+  WorkflowNotifyChannel,
   WorkflowVariableAssignOperation,
   WorkflowVariableAssignment,
 } from "../../types/workflowNodes";
@@ -26,6 +30,11 @@ import {
   serializeHttpConfigToNodeData,
 } from "../../services/workflowHttpRequest";
 import { humanConfigFromNodeData } from "../../services/workflowHumanApproval";
+import {
+  WORKFLOW_NOTIFY_CHANNEL_LABELS,
+  notifyConfigFromNodeData,
+  renderNotifyPayload,
+} from "../../services/workflowChannelNotify";
 import {
   normalizeVariableAssignments,
   summarizeVariableAssignments,
@@ -59,6 +68,9 @@ interface WorkflowNodeInspectorProps {
   selectableEmployeeIds?: string[];
   collabAgents?: CollabAgentSummary[];
   assistants?: AssistantEntry[];
+  availableSkills?: WiseSkillOption[];
+  availableMcpServers?: McpServer[];
+  channelStatus?: WiseChannelStatusSnapshot | null;
   onExecutorQuickAction?: (action: WorkflowExecutorQuickAction, targetNodeId: string) => void;
   stageTaskBasisSelectOptions: { value: string; label: string }[];
   variableOptions: { value: string; label: string }[];
@@ -135,6 +147,9 @@ export function WorkflowNodeInspector({
   selectableEmployeeIds,
   collabAgents,
   assistants,
+  availableSkills,
+  availableMcpServers,
+  channelStatus,
   onExecutorQuickAction,
   stageTaskBasisSelectOptions,
   variableOptions,
@@ -325,6 +340,8 @@ export function WorkflowNodeInspector({
             selectableEmployeeIds={selectableEmployeeIds}
             collabAgents={collabAgents}
             assistants={assistants}
+            availableSkills={availableSkills}
+            availableMcpServers={availableMcpServers}
             onExecutorQuickAction={onExecutorQuickAction}
             stageTaskBasisSelectOptions={stageTaskBasisSelectOptions}
             variableOptions={variableOptions}
@@ -403,6 +420,16 @@ export function WorkflowNodeInspector({
           <HttpNodeInspectorBody
             node={node}
             variableOptions={variableOptions}
+            onPatchNode={onPatchNode}
+          />
+        ) : null}
+
+        {/* CHANNEL NOTIFY NODE */}
+        {node.kind === "material" && node.materialKey === "notify" ? (
+          <NotifyNodeInspectorBody
+            node={node}
+            variableOptions={variableOptions}
+            channelStatus={channelStatus}
             onPatchNode={onPatchNode}
           />
         ) : null}
@@ -641,6 +668,8 @@ function AgentNodeInspectorBody({
   selectableEmployeeIds,
   collabAgents,
   assistants,
+  availableSkills = [],
+  availableMcpServers = [],
   onExecutorQuickAction,
   stageTaskBasisSelectOptions,
   variableOptions,
@@ -655,6 +684,8 @@ function AgentNodeInspectorBody({
   selectableEmployeeIds?: string[];
   collabAgents?: CollabAgentSummary[];
   assistants?: AssistantEntry[];
+  availableSkills?: WiseSkillOption[];
+  availableMcpServers?: McpServer[];
   onExecutorQuickAction?: (action: WorkflowExecutorQuickAction, targetNodeId: string) => void;
   stageTaskBasisSelectOptions: { value: string; label: string }[];
   variableOptions: { value: string; label: string }[];
@@ -755,6 +786,72 @@ function AgentNodeInspectorBody({
             onChange={(e) => onPatchNode(node.id, { acceptanceCriteria: e.target.value })}
           />
         ) : null}
+      </div>
+
+      <div className="app-workflow-inspector__field">
+        <div className="app-workflow-inspector__section-head">
+          <label className="app-workflow-inspector__label" style={{ marginBottom: 0 }}>
+            挂载技能（Wise Skills）
+          </label>
+          <Button
+            type="link"
+            size="small"
+            style={{ padding: 0, height: "auto", fontSize: 11 }}
+            onClick={() => navigateWiseAuthor("skills")}
+          >
+            管理技能
+          </Button>
+        </div>
+        <Select<string[]>
+          mode="tags"
+          size="small"
+          allowClear
+          style={{ width: "100%", marginTop: 4 }}
+          value={node.skillIds ?? []}
+          placeholder={
+            availableSkills.length > 0
+              ? `选择要挂载的技能（共 ${availableSkills.length} 个已发现）`
+              : "输入或选择技能名称（如 code-review）"
+          }
+          options={availableSkills.map((skill) => ({
+            value: skill.name,
+            label: `${skill.name} (${skill.source})`,
+          }))}
+          onChange={(vals) => onPatchNode(node.id, { skillIds: vals })}
+        />
+      </div>
+
+      <div className="app-workflow-inspector__field">
+        <div className="app-workflow-inspector__section-head">
+          <label className="app-workflow-inspector__label" style={{ marginBottom: 0 }}>
+            挂载 MCP 工具服务
+          </label>
+          <Button
+            type="link"
+            size="small"
+            style={{ padding: 0, height: "auto", fontSize: 11 }}
+            onClick={() => navigateWiseAuthor("mcp")}
+          >
+            管理 MCP
+          </Button>
+        </div>
+        <Select<string[]>
+          mode="tags"
+          size="small"
+          allowClear
+          style={{ width: "100%", marginTop: 4 }}
+          value={node.mcpServerIds ?? []}
+          placeholder={
+            availableMcpServers.length > 0
+              ? `选择本阶段使用的 MCP（共 ${availableMcpServers.length} 个）`
+              : "输入或选择 MCP 服务器名称"
+          }
+          options={availableMcpServers.map((server) => ({
+            value: server.name,
+            label: `${server.name}${server.enabled ? "" : "（未启用）"}`,
+          }))}
+          onChange={(vals) => onPatchNode(node.id, { mcpServerIds: vals })}
+        />
       </div>
 
       {onOpenAdvancedModal ? (
@@ -1537,6 +1634,127 @@ function HttpNodeInspectorBody({
         调用说明预览：
       </Typography.Text>
       <pre className="app-workflow-dryrun__mini-pre">{preview}</pre>
+    </>
+  );
+}
+
+function NotifyNodeInspectorBody({
+  node,
+  variableOptions,
+  channelStatus,
+  onPatchNode,
+}: {
+  node: CanvasNodeItem;
+  variableOptions: { value: string; label: string }[];
+  channelStatus?: WiseChannelStatusSnapshot | null;
+  onPatchNode: WorkflowNodeInspectorProps["onPatchNode"];
+}) {
+  const config = notifyConfigFromNodeData({
+    label: node.title,
+    notifyChannel: node.notifyChannel,
+    notifyTitle: node.notifyTitle,
+    notifyMessage: node.notifyMessage,
+    notifyContinueOnError: node.notifyContinueOnError,
+  });
+
+  const preview = useMemo(
+    () =>
+      renderNotifyPayload(config, {
+        last_output: "（上阶段执行结果示例）",
+        task_content: "（本次工作流任务输入）",
+      }),
+    [config],
+  );
+
+  return (
+    <>
+      <div className="app-workflow-inspector__field">
+        <div className="app-workflow-inspector__section-head">
+          <label className="app-workflow-inspector__label" style={{ marginBottom: 0 }}>
+            推送通道（复用 Wise 远程入口）
+          </label>
+          <Button
+            type="link"
+            size="small"
+            style={{ padding: 0, height: "auto", fontSize: 11 }}
+            onClick={() => navigateWiseWorkbench("channels")}
+          >
+            配置远程入口
+          </Button>
+        </div>
+        <Select<WorkflowNotifyChannel>
+          size="small"
+          style={{ width: "100%", marginTop: 4 }}
+          value={config.channel}
+          options={(Object.keys(WORKFLOW_NOTIFY_CHANNEL_LABELS) as WorkflowNotifyChannel[]).map((ch) => ({
+            value: ch,
+            label: WORKFLOW_NOTIFY_CHANNEL_LABELS[ch],
+          }))}
+          onChange={(val) => onPatchNode(node.id, { notifyChannel: val })}
+        />
+        {channelStatus ? (
+          <Space size={4} wrap style={{ marginTop: 6 }}>
+            <Tag color={channelStatus.dingtalkConfigured ? "success" : "default"} style={{ margin: 0, fontSize: 11 }}>
+              钉钉：{channelStatus.dingtalkConfigured ? "已配置" : "未配置"}
+            </Tag>
+            <Tag color={channelStatus.feishuConfigured ? "success" : "default"} style={{ margin: 0, fontSize: 11 }}>
+              飞书：{channelStatus.feishuConfigured ? "已配置" : "未配置"}
+            </Tag>
+            <Tag color={channelStatus.wecomConfigured ? "success" : "default"} style={{ margin: 0, fontSize: 11 }}>
+              企微：{channelStatus.wecomConfigured ? "已配置" : "未配置"}
+            </Tag>
+            <Tag color={channelStatus.telegramConfigured ? "success" : "default"} style={{ margin: 0, fontSize: 11 }}>
+              Telegram：{channelStatus.telegramConfigured ? "已配置" : "未配置"}
+            </Tag>
+          </Space>
+        ) : null}
+      </div>
+
+      <div className="app-workflow-inspector__field">
+        <label className="app-workflow-inspector__label">通知标题</label>
+        <Input
+          size="small"
+          value={config.title}
+          placeholder="例如：Wise 工作流阶段完成"
+          onChange={(e) => onPatchNode(node.id, { notifyTitle: e.target.value })}
+        />
+      </div>
+
+      <div className="app-workflow-inspector__field">
+        <label className="app-workflow-inspector__label">通知正文模板</label>
+        <VariableChipBar
+          variableOptions={variableOptions}
+          onInsert={(token) => onPatchNode(node.id, { notifyMessage: `${config.message}${token}` })}
+        />
+        <Input.TextArea
+          rows={4}
+          size="small"
+          value={config.message}
+          placeholder="支持 {{last_output}}、{{task_content}} 及自定义工作流变量…"
+          onChange={(e) => onPatchNode(node.id, { notifyMessage: e.target.value })}
+        />
+      </div>
+
+      <div className="app-workflow-inspector__field">
+        <div className="app-workflow-inspector__section-head">
+          <label className="app-workflow-inspector__label" style={{ marginBottom: 0 }}>
+            推送失败时继续后续流程
+          </label>
+          <Switch
+            size="small"
+            checked={config.continueOnError}
+            onChange={(checked) => onPatchNode(node.id, { notifyContinueOnError: checked })}
+          />
+        </div>
+      </div>
+
+      <Divider style={{ margin: "8px 0" }} />
+      <div className="app-workflow-inspector__field">
+        <label className="app-workflow-inspector__label">推送预览</label>
+        <pre className="app-workflow-inspector__preview">
+          {`[${WORKFLOW_NOTIFY_CHANNEL_LABELS[preview.channel]}] ${preview.title}\n\n${preview.message || "(空)"}`}
+        </pre>
+      </div>
     </>
   );
 }

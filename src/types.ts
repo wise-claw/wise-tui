@@ -303,6 +303,7 @@ export type WorkflowGraphNodeType =
   | "variable"
   | "http"
   | "human"
+  | "notify"
   | "note";
 
 export interface WorkflowVariableDefinition {
@@ -328,6 +329,10 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   onAddNodeClick?: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   employeeId?: string;
   employeePrompt?: string;
+  /** 阶段挂载的 Wise 技能名称列表 */
+  skillIds?: string[];
+  /** 阶段挂载的 Wise MCP 服务器 ID/名称列表 */
+  mcpServerIds?: string[];
   conditionIfPrompt?: string;
   conditionElsePrompt?: string;
   /** 本阶段多条成果标准；非空时随派发输入作为强约束，并要求结构化 JSON 报告 */
@@ -398,6 +403,11 @@ export interface WorkflowGraphNodeData extends Record<string, unknown> {
   /** 结束节点输出配置 */
   endOutputTemplate?: string;
   endOutputVariables?: import("./types/workflowNodes").WorkflowEndOutputVariable[];
+  /** 通道通知节点配置（复用 Wise 远程入口：飞书/企业微信/Telegram） */
+  notifyChannel?: import("./types/workflowNodes").WorkflowNotifyChannel;
+  notifyTitle?: string;
+  notifyMessage?: string;
+  notifyContinueOnError?: boolean;
   /** 画布便签节点内容与颜色 */
   noteText?: string;
   noteColor?: import("./types/workflowNodes").WorkflowNoteColor;

@@ -18,20 +18,22 @@ import {
   Typography,
 } from "antd";
 import {
+  BranchesOutlined,
   BugOutlined,
   ClockCircleOutlined,
   CopyOutlined,
   EditOutlined,
   FolderOutlined,
+  GatewayOutlined,
   MoreOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
-  RobotOutlined,
   SettingOutlined,
   ThunderboltOutlined,
 } from "@ant-design/icons";
+import { IconAgent } from "../icons/IconAgent";
 import type { ColumnsType } from "antd/es/table";
 import { openCodeReviewDrawer, WISE_UI_EVENT_SCHEDULED_TASKS_CHANGED } from "../../constants/workflowUiEvents";
 import type { Repository, RepositoryScheduledClaudeTask, WorkflowTemplateItem } from "../../types";
@@ -48,6 +50,14 @@ import {
   setUnifiedScheduledTaskEnabled,
   type UnifiedScheduledTask,
 } from "../../services/unifiedScheduledTasks";
+import { navigateWiseWorkbench } from "../../services/wiseUiNavigation";
+import {
+  consumeWorkbenchNavigationIntent,
+  peekWorkbenchNavigationIntent,
+  subscribeWorkbenchNavigationIntent,
+} from "../../stores/workbenchNavigationIntentStore";
+import { updateWiseWorkbenchPulse } from "../../stores/wiseWorkbenchPulseStore";
+import { WiseCapabilityLoopBar } from "../shared/WiseCapabilityLoopBar";
 import { listAgentAutomations } from "../../services/collaboration/agentAutomations";
 import { onCollabChanged } from "../../services/collaboration";
 import { describeCronExpression } from "../../services/collaboration/cronPresets";
@@ -109,6 +119,7 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
   const [busy, setBusy] = useState(false);
   const [runningKey, setRunningKey] = useState<string | null>(null);
   const [agentRuleCount, setAgentRuleCount] = useState<number>(0);
+  const [agentFilterId, setAgentFilterId] = useState<string | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewPath, setReviewPath] = useState<string>();
 
@@ -243,6 +254,47 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
       nonce: editorNonceRef.current,
     });
   }, []);
+
+  useEffect(() => {
+    updateWiseWorkbenchPulse({
+      scheduledTaskCount: tasks.length,
+      workflowBoundScheduleCount: tasks.filter((entry) => Boolean(entry.task.workflowId?.trim())).length,
+      agentAutomationCount: agentRuleCount,
+    });
+  }, [agentRuleCount, tasks]);
+
+  useEffect(() => {
+    const applyPendingIntent = () => {
+      const peeked = peekWorkbenchNavigationIntent("scheduled-tasks");
+      if (!peeked) return;
+      const intent = consumeWorkbenchNavigationIntent("scheduled-tasks", peeked.id);
+      if (!intent) return;
+      if (intent.tab === "directory" || intent.tab === "agent" || intent.tab === "control") {
+        setActiveTab(intent.tab);
+      }
+      if (intent.agentId) {
+        setActiveTab("agent");
+        setAgentFilterId(intent.agentId);
+      } else if (intent.tab === "agent") {
+        setAgentFilterId(null);
+      }
+      if (intent.action === "create-workflow-schedule" && intent.workflowId) {
+        setActiveTab("directory");
+        const matched = workflowTemplates.find((tpl) => tpl.id === intent.workflowId);
+        const wfName = matched?.name ?? intent.workflowId;
+        openNewTaskEditor({
+          title: `定时执行：${wfName}`,
+          cronExpression: "0 9 * * *",
+          executionKind: "claude",
+          workflowId: intent.workflowId,
+          contentMarkdown: `按计划触发工作流「${wfName}」并输出执行报告。`,
+          enabled: true,
+        });
+      }
+    };
+    applyPendingIntent();
+    return subscribeWorkbenchNavigationIntent(applyPendingIntent);
+  }, [openNewTaskEditor, workflowTemplates]);
 
   const handleApplyStarterTemplate = useCallback(
     (tpl: ScheduledTaskStarterTemplate) => {
@@ -607,6 +659,20 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
         </div>
 
         <div className="st-workbench__header-actions">
+          <Button
+            size="small"
+            icon={<BranchesOutlined />}
+            onClick={() => navigateWiseWorkbench("workflows")}
+          >
+            工作流
+          </Button>
+          <Button
+            size="small"
+            icon={<GatewayOutlined />}
+            onClick={() => navigateWiseWorkbench("channels")}
+          >
+            远程入口
+          </Button>
           <label className="st-workbench__pause-toggle">
             <Switch
               size="small"
@@ -668,6 +734,8 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
         </div>
       </header>
 
+      <WiseCapabilityLoopBar activeStage="automation" compact />
+
       {automationPause.global ? (
         <Alert
           type="warning"
@@ -708,7 +776,7 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
               value: "agent",
               label: (
                 <span className="st-workbench__tab-label">
-                  <RobotOutlined />
+                  <IconAgent />
                   <span>智能体自动化</span>
                   <Badge count={agentRuleCount} showZero size="small" color="var(--ant-color-fill-secondary)" style={{ color: "var(--ant-color-text-secondary)", boxShadow: "none" }} />
                 </span>
@@ -868,7 +936,28 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
 
         {activeTab === "agent" ? (
           <section className="st-workbench__section" aria-label="智能体自动化">
-            <GlobalAgentAutomations />
+            {agentFilterId ? (
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginBottom: 12 }}
+                message={`当前仅展示智能体（${agentFilterId}）的自动化规则`}
+                action={
+                  <Space size={6}>
+                    <Button
+                      size="small"
+                      onClick={() => navigateWiseWorkbench("agents", { tab: "agents", agentId: agentFilterId })}
+                    >
+                      编辑该智能体
+                    </Button>
+                    <Button size="small" type="primary" ghost onClick={() => setAgentFilterId(null)}>
+                      查看全部智能体规则
+                    </Button>
+                  </Space>
+                }
+              />
+            ) : null}
+            <GlobalAgentAutomations agentId={agentFilterId ?? undefined} />
           </section>
         ) : null}
 

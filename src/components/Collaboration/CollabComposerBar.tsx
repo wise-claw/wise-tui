@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Segmented, Select, Space, Tooltip, Typography } from "antd";
-import { RobotOutlined } from "@ant-design/icons";
+import { IconAgent } from "../icons/IconAgent";
 import {
   continuableSessionRequirements,
   DISPATCH_MODE_LABELS,
@@ -107,7 +107,7 @@ export function CollabComposerBar({ sessionId, repositories }: Props) {
       {usable.length ? (
         <div className="collab-composer-bar__row">
           <Space size={6} wrap>
-            <RobotOutlined />
+            <IconAgent />
             <Select
               size="small"
               allowClear

@@ -12,6 +12,8 @@ import { formatPassthroughBlockForNode, isPassthroughGraphNodeType } from "./wor
 import { codeConfigFromNodeData, substituteCodeSource } from "./workflowCodeExecution";
 import { applyVariableAssignments, variableAssignmentsFromNodeData } from "./workflowVariableAssign";
 import { humanConfigFromNodeData, renderHumanApprovalPrompt } from "./workflowHumanApproval";
+import { formatNotifyPassthroughBlockFromNode } from "./workflowChannelNotify";
+import { formatMountedCapabilitiesBlock } from "./workflowExecutorRuntime";
 import { renderEndNodeOutput } from "./workflowEndOutput";
 import type { AcceptanceDecision } from "./workflow/acceptanceVerdict";
 import { inferAcceptanceDecisionFromOutput, WORKFLOW_ACCEPTANCE_VERDICT_KEY } from "./workflow/acceptanceVerdict";
@@ -245,7 +247,12 @@ export function composeDispatchInput(
 ): string {
   const base = composeNodeInput(baseInput, nextNode.data.employeePrompt);
   const basisBlock = graph ? formatStageTaskBasisBlock(nextNode, graph) : "";
-  const withBasis = basisBlock ? `${basisBlock}\n\n${base}` : base;
+  const mountedBlock = formatMountedCapabilitiesBlock({
+    skillIds: Array.isArray(nextNode.data.skillIds) ? nextNode.data.skillIds : undefined,
+    mcpServerIds: Array.isArray(nextNode.data.mcpServerIds) ? nextNode.data.mcpServerIds : undefined,
+  });
+  const prefixParts = [basisBlock, mountedBlock].filter((part) => part.length > 0);
+  const withBasis = prefixParts.length > 0 ? `${prefixParts.join("\n\n")}\n\n${base}` : base;
   if (nextNode.type !== "approval") {
     return applyGraphVariables(withBasis, graph, loopStack, runtimeVariables);
   }
@@ -325,7 +332,7 @@ export function assertDispatchableNode(node: WorkflowGraphNode): void {
     }
     return;
   }
-  if (node.type === "human") {
+  if (node.type === "human" || node.type === "notify") {
     return;
   }
   if (node.type !== "task" && node.type !== "approval") {
@@ -615,7 +622,7 @@ function resolveDispatchTarget(params: {
       branchDecision = undefined;
       continue;
     }
-    if (cursor.type === "task" || cursor.type === "approval" || cursor.type === "human") {
+    if (cursor.type === "task" || cursor.type === "approval" || cursor.type === "human" || cursor.type === "notify") {
       return {
         dispatchNode: cursor,
         prefixBlocks,
@@ -747,6 +754,15 @@ export function advanceWorkflowGraph(params: {
     const prompt = renderHumanApprovalPrompt(dispatchNode, ctx);
     mergedInput =
       resolved.prefixBlocks.length > 0 ? `${resolved.prefixBlocks.join("\n\n")}\n\n${prompt}` : prompt;
+  } else if (dispatchNode.type === "notify") {
+    const vars: Record<string, string> = {
+      ...workflowVariablesFromGraph(graph, mergedLoopStack, mergedRuntimeVars),
+      last_output: (lastOutput ?? state.lastOutput ?? "").trim(),
+      task_content: baseInput,
+    };
+    const notifyPreview = formatNotifyPassthroughBlockFromNode(dispatchNode, vars);
+    mergedInput =
+      resolved.prefixBlocks.length > 0 ? `${resolved.prefixBlocks.join("\n\n")}\n\n${notifyPreview}` : notifyPreview;
   } else {
     const composed = composeDispatchInput(dispatchNode, baseInput, graph, mergedLoopStack, mergedRuntimeVars);
     mergedInput =

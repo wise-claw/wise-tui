@@ -27,6 +27,8 @@ import {
   EditOutlined,
   ExportOutlined,
   EyeOutlined,
+  FolderAddOutlined,
+  GatewayOutlined,
   HistoryOutlined,
   OrderedListOutlined,
   PlayCircleOutlined,
@@ -81,11 +83,27 @@ import {
   saveWritingArticles,
   saveWritingStyleConfig,
 } from "./writingStudioStorage";
+import type { WorkflowNotifyChannel } from "../../types/workflowNodes";
+import {
+  executeWorkflowChannelNotify,
+  WORKFLOW_NOTIFY_CHANNEL_LABELS,
+} from "../../services/workflowChannelNotify";
+import { writeTextFileAbsolute } from "../../services/sessionLink";
+import { navigateWiseAuthor, navigateWiseWorkbench } from "../../services/wiseUiNavigation";
+import {
+  consumeWorkbenchNavigationIntent,
+  peekWorkbenchNavigationIntent,
+  subscribeWorkbenchNavigationIntent,
+} from "../../stores/workbenchNavigationIntentStore";
 import "./WritingStudio.css";
 
 export interface WritingStudioProps {
   /** 是否已有可用仓库以直接运行 Wise AI 后台会话 */
   canDispatchToAi: boolean;
+  /** 当前活动仓库绝对路径（用于一键保存为仓库文档产物） */
+  activeRepositoryPath?: string | null;
+  /** 当前活动仓库显示名称 */
+  activeRepositoryName?: string | null;
   /** 当前 Wise 可用的执行引擎列表 */
   availableEngines: readonly SessionExecutionEngine[];
   /** 默认执行引擎 */
@@ -285,6 +303,8 @@ function pushDraftHistory(
 
 export const WritingStudio = memo(function WritingStudio({
   canDispatchToAi,
+  activeRepositoryPath,
+  activeRepositoryName,
   availableEngines,
   defaultEngine,
   onRunWritingTask,
@@ -302,6 +322,10 @@ export const WritingStudio = memo(function WritingStudio({
   const [searchText, setSearchText] = useState("");
   const [styleModalOpen, setStyleModalOpen] = useState(false);
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
+  const [publishModalOpen, setPublishModalOpen] = useState(false);
+  const [publishChannel, setPublishChannel] = useState<WorkflowNotifyChannel>("all");
+  const [publishSending, setPublishSending] = useState(false);
+  const [savingToRepo, setSavingToRepo] = useState(false);
   const [newBannedWord, setNewBannedWord] = useState("");
   const [finalViewMode, setFinalViewMode] = useState<"edit" | "preview">("edit");
   const [extraInstruction, setExtraInstruction] = useState("");
@@ -331,6 +355,26 @@ export const WritingStudio = memo(function WritingStudio({
   useEffect(() => {
     saveActiveArticleId(activeId);
   }, [activeId]);
+
+  useEffect(() => {
+    const applyPendingIntent = () => {
+      const peeked = peekWorkbenchNavigationIntent("writing");
+      if (!peeked) return;
+      const intent = consumeWorkbenchNavigationIntent("writing", peeked.id);
+      if (!intent) return;
+      if (intent.action === "new-article") {
+        const blank = createBlankArticle();
+        if (intent.query?.topic?.trim()) {
+          blank.title = intent.query.topic.trim();
+          blank.coreThesis = intent.query.topic.trim();
+        }
+        setArticles((prev) => [blank, ...prev]);
+        setActiveId(blank.id);
+      }
+    };
+    applyPendingIntent();
+    return subscribeWorkbenchNavigationIntent(applyPendingIntent);
+  }, []);
 
   useEffect(() => {
     saveWritingStyleConfig(styleConfig);
@@ -1219,6 +1263,68 @@ export const WritingStudio = memo(function WritingStudio({
             <Tooltip title="导出 .md 文件">
               <Button size="small" icon={<DownloadOutlined />} onClick={handleExportMarkdown} />
             </Tooltip>
+            <Tooltip
+              title={
+                activeRepositoryPath?.trim()
+                  ? `保存正文到仓库产物（${activeRepositoryName || activeRepositoryPath} / docs/articles/）`
+                  : "请先在工作台添加仓库后再保存为仓库产物"
+              }
+            >
+              <Button
+                size="small"
+                icon={<FolderAddOutlined />}
+                loading={savingToRepo}
+                disabled={!activeRepositoryPath?.trim() || !activeArticle.draftMarkdown.trim()}
+                onClick={() => {
+                  const repoPath = activeRepositoryPath?.trim();
+                  const markdown = activeArticle.draftMarkdown.trim();
+                  if (!repoPath || !markdown) return;
+                  const safeName =
+                    (activeArticle.title || activeArticle.coreThesis || "article")
+                      .replace(/[\\/:*?"<>|]/g, "-")
+                      .replace(/\s+/g, "-")
+                      .slice(0, 60) || "article";
+                  const normalizedRoot = repoPath.replace(/[\\/]+$/, "");
+                  const targetPath = `${normalizedRoot}/docs/articles/${safeName}.md`;
+                  setSavingToRepo(true);
+                  void writeTextFileAbsolute(targetPath, markdown)
+                    .then(() => {
+                      message.success({
+                        content: (
+                          <span>
+                            已保存到仓库产物 <code>docs/articles/{safeName}.md</code>{" "}
+                            <Button
+                              size="small"
+                              type="link"
+                              style={{ padding: 0, height: "auto" }}
+                              onClick={() => navigateWiseAuthor("artifacts")}
+                            >
+                              在产物检查台打开
+                            </Button>
+                          </span>
+                        ),
+                        duration: 5,
+                      });
+                    })
+                    .catch((err) => {
+                      message.error(`保存失败：${err instanceof Error ? err.message : String(err)}`);
+                    })
+                    .finally(() => setSavingToRepo(false));
+                }}
+              >
+                存为产物
+              </Button>
+            </Tooltip>
+            <Tooltip title="通过 Wise 远程入口（钉钉/飞书/企微/Telegram）推送当前文章">
+              <Button
+                size="small"
+                icon={<GatewayOutlined />}
+                disabled={!activeArticle.draftMarkdown.trim()}
+                onClick={() => setPublishModalOpen(true)}
+              >
+                推送通道
+              </Button>
+            </Tooltip>
           </div>
         </header>
 
@@ -2098,6 +2204,74 @@ export const WritingStudio = memo(function WritingStudio({
             onChange={(e) =>
               setStyleConfig((prev) => ({ ...prev, referenceSamples: e.target.value }))
             }
+          />
+        </div>
+      </Modal>
+
+      {/* 推送文章到 Wise 远程通道弹窗 */}
+      <Modal
+        title="推送文章到 Wise 远程通道"
+        open={publishModalOpen}
+        width={520}
+        onCancel={() => setPublishModalOpen(false)}
+        okText="立即推送"
+        cancelText="取消"
+        confirmLoading={publishSending}
+        onOk={() => {
+          const markdown = activeArticle.draftMarkdown.trim();
+          if (!markdown) {
+            message.warning("当前正文为空，无法推送");
+            return;
+          }
+          const title = (activeArticle.title || activeArticle.coreThesis || "Wise 写作工坊文章").trim();
+          const excerpt = markdown.length > 3500 ? `${markdown.slice(0, 3500)}\n\n…（正文过长已截断）` : markdown;
+          setPublishSending(true);
+          void executeWorkflowChannelNotify(
+            {
+              channel: publishChannel,
+              title,
+              message: excerpt,
+              continueOnError: true,
+            },
+            {},
+          )
+            .then((res) => {
+              if (res.ok) {
+                message.success(res.summary || "文章已推送到远程通道");
+                setPublishModalOpen(false);
+              } else {
+                message.warning(res.summary || "推送未成功，请先配置远程入口");
+              }
+            })
+            .finally(() => setPublishSending(false));
+        }}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <span style={{ fontSize: 12.5, fontWeight: 500 }}>目标通道</span>
+            <Button
+              size="small"
+              type="link"
+              onClick={() => {
+                setPublishModalOpen(false);
+                navigateWiseWorkbench("channels");
+              }}
+            >
+              前往配置远程入口
+            </Button>
+          </div>
+          <Select<WorkflowNotifyChannel>
+            value={publishChannel}
+            onChange={setPublishChannel}
+            options={(Object.keys(WORKFLOW_NOTIFY_CHANNEL_LABELS) as WorkflowNotifyChannel[]).map((ch) => ({
+              value: ch,
+              label: WORKFLOW_NOTIFY_CHANNEL_LABELS[ch],
+            }))}
+          />
+          <Alert
+            type="info"
+            showIcon
+            message={`将推送文章「${activeArticle.title || activeArticle.coreThesis || "未命名文章"}」（${activeArticle.draftMarkdown.length} 字符）`}
           />
         </div>
       </Modal>

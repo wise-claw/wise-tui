@@ -29,7 +29,12 @@ import { GenericWebSocketChannelBody } from "./GenericWebSocketChannelBody";
 import { CollabInboxChannelBody } from "../Collaboration/channel/CollabInboxChannelBody";
 import "./index.css";
 
-type ChannelKey = "collab" | "dingtalk" | "feishu" | "wecom" | "telegram" | "websocket";
+export type ChannelKey = "collab" | "dingtalk" | "feishu" | "wecom" | "telegram" | "websocket";
+
+export interface ChannelsPanelProps {
+  requestedChannelKey?: ChannelKey | null;
+  requestedChannelNonce?: number;
+}
 
 interface ChannelDefinition {
   key: ChannelKey;
@@ -46,8 +51,17 @@ const CHANNELS: ChannelDefinition[] = [
   { key: "websocket", title: "通用 WebSocket", icon: <CloudServerOutlined /> },
 ];
 
-export function ChannelsPanel() {
-  const [activeKey, setActiveKey] = useState<ChannelKey>("dingtalk");
+export function ChannelsPanel({
+  requestedChannelKey = null,
+  requestedChannelNonce = 0,
+}: ChannelsPanelProps = {}) {
+  const [activeKey, setActiveKey] = useState<ChannelKey>(requestedChannelKey ?? "dingtalk");
+
+  useEffect(() => {
+    if (requestedChannelKey) {
+      setActiveKey(requestedChannelKey);
+    }
+  }, [requestedChannelKey, requestedChannelNonce]);
 
   // 钉钉沿用原有 Stream 网关状态
   const [dingTalkConfigured, setDingTalkConfigured] = useState(false);

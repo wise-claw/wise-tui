@@ -36,6 +36,7 @@ interface ViewModeState {
 
 function viewsEqual(a: ViewMode, b: ViewMode): boolean {
   if (a.kind !== b.kind) return false;
+  if (a.kind === "bot" && b.kind === "bot") return (a.botId ?? "") === (b.botId ?? "");
   if (a.kind === "author" && b.kind === "author") return a.pane === b.pane;
   if (a.kind === "cockpit" && b.kind === "cockpit") {
     return resolveCockpitHubPane(a) === resolveCockpitHubPane(b);
@@ -50,6 +51,9 @@ function viewModeReducer(prev: ViewModeState, action: ViewModeAction): ViewModeS
   switch (action.type) {
     case "enter": {
       if (viewsEqual(prev.current, action.mode)) return prev;
+      if (prev.current.kind === "bot" && action.mode.kind === "bot") {
+        return { current: action.mode, prev: prev.prev };
+      }
       if (prev.current.kind === "author" && action.mode.kind === "author") {
         return { current: action.mode, prev: prev.prev };
       }
@@ -88,6 +92,7 @@ export interface UseViewModeApi {
   back: () => void;
   patch: (partial: ViewModePatch) => void;
   isChat: boolean;
+  isBot: boolean;
   isAgents: boolean;
   isWorkflows: boolean;
   isScheduledTasks: boolean;
@@ -120,6 +125,7 @@ export function useViewMode(initial: ViewMode = DEFAULT_VIEW_MODE): UseViewModeA
   }, []);
 
   const isChat = view.kind === "chat";
+  const isBot = view.kind === "bot";
   const isAgents = view.kind === "agents";
   const isWorkflows = view.kind === "workflows";
   const isScheduledTasks = view.kind === "scheduled-tasks";
@@ -148,6 +154,7 @@ export function useViewMode(initial: ViewMode = DEFAULT_VIEW_MODE): UseViewModeA
     back,
     patch,
     isChat,
+    isBot,
     isAgents,
     isWorkflows,
     isScheduledTasks,
@@ -158,6 +165,10 @@ export function useViewMode(initial: ViewMode = DEFAULT_VIEW_MODE): UseViewModeA
     isInspect,
     legacy,
   };
+}
+
+export function botView(botId?: string): ViewMode {
+  return botId ? { kind: "bot", botId } : { kind: "bot" };
 }
 
 export function agentsView(): ViewMode {

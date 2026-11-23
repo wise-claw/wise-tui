@@ -959,3 +959,62 @@ export interface WebhookBridgeInfo {
   port: number | null;
   baseUrl: string | null;
 }
+
+// ── Bot Studio（花名册偏好 / 异步后台任务回传） ──
+
+export type BotAvatarStyle = "mascot" | "blob" | "pixel" | "spark" | "orb";
+
+export interface BotRosterPrefs {
+  agentId: string;
+  pinned: boolean;
+  pinOrder: number;
+  avatarStyle: BotAvatarStyle;
+  roleBadge: string;
+  boundRepositoryId: number | null;
+  lastReadAt: number;
+  updatedAt: number;
+}
+
+export interface BotRosterItem {
+  agent: CollabAgentSummary & { model?: string | null };
+  pinned: boolean;
+  pinOrder: number;
+  avatarStyle: BotAvatarStyle;
+  roleBadge: string;
+  boundRepositoryId: number | null;
+  lastReadAt: number;
+  activeThreadCount: number;
+  runningTaskCount: number;
+  runningBgTaskCount: number;
+  pendingApprovalCount: number;
+  routineCount: number;
+  localSkillCount: number;
+  collaboratorCount: number;
+  latestActivityAt: number;
+  latestPreview: string;
+  hasUnread: boolean;
+}
+
+export type BotBackgroundTaskStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+
+export interface BotBackgroundTask {
+  id: string;
+  parentAgentId: string;
+  parentThreadId: string | null;
+  parentRequirementId: string | null;
+  title: string;
+  prompt: string;
+  workerAgentId: string;
+  workerAgentName: string;
+  engineId: string;
+  model: string | null;
+  repositoryId: number | null;
+  childRequirementId: string | null;
+  status: BotBackgroundTaskStatus;
+  summary: string;
+  resultMarkdown: string;
+  deliverableFiles: string[];
+  deliveredAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}

@@ -3117,3 +3117,178 @@ fn bot_blueprint_export_strips_secrets_and_import_restores_skills_and_paused_rou
     assert!(!imported_rules[0].enabled);
     assert!(imported_rules[0].webhook_token.as_deref().unwrap().starts_with("whk_"));
 }
+
+#[test]
+fn bot_roster_prefs_and_background_task_deliverable_lifecycle() {
+    let (c, repos) = setup();
+    let parent_id = enabled_global_agent(&c, "发布搭档");
+    let worker_id = enabled_global_agent(&c, "评审搭档");
+
+    // 1. Update roster preferences (pinning, avatar style, role badge, bound repository)
+    let prefs = super::bot_workbench::update_bot_roster_prefs(
+        &c,
+        &super::bot_workbench::UpdateBotRosterPrefsInput {
+            agent_id: parent_id.clone(),
+            pinned: Some(true),
+            pin_order: Some(1),
+            avatar_style: Some("pixel".into()),
+            role_badge: Some("发布搭档".into()),
+            bound_repository_id: Some(Some(1)),
+        },
+    )
+    .unwrap();
+    assert!(prefs.pinned);
+    assert_eq!(prefs.avatar_style, "pixel");
+    assert_eq!(prefs.role_badge, "发布搭档");
+    assert_eq!(prefs.bound_repository_id, Some(1));
+
+    let roster = super::bot_workbench::list_bot_roster(&c, false).unwrap();
+    assert!(roster.len() >= 2);
+    assert_eq!(roster[0].agent["id"].as_str(), Some(parent_id.as_str()));
+    assert!(roster[0].pinned);
+    assert_eq!(roster[0].bound_repository_id, Some(1));
+
+    // 2. Dispatch an async background task to worker using a specific engine
+    let thread = super::bot_workbench::create_thread(&c, &parent_id, "v2.0 发布筹备", "chat", None).unwrap();
+    let bg = super::bot_workbench::dispatch_background_task(
+        &c,
+        &super::bot_workbench::DispatchBackgroundTaskInput {
+            parent_agent_id: parent_id.clone(),
+            parent_thread_id: Some(thread.id.clone()),
+            parent_requirement_id: None,
+            title: "评审发布文档".into(),
+            prompt: "检查 docs/release.md 与 CHANGELOG.md 是否一致".into(),
+            worker_agent_id: Some(worker_id.clone()),
+            engine_id: Some("codex-rpc".into()),
+            model: None,
+            repository_id: None,
+            request_id: Some("review-1".into()),
+        },
+        &repos,
+    )
+    .unwrap();
+    assert_eq!(bg.status, "queued");
+    assert_eq!(bg.engine_id, "codex-rpc");
+    assert_eq!(bg.worker_agent_id, worker_id);
+    assert_eq!(bg.repository_id, Some(1));
+    let child_req = bg.child_requirement_id.clone().expect("child requirement created");
+
+    // Roster reports 1 running/queued background task
+    let roster_active = super::bot_workbench::list_bot_roster(&c, false).unwrap();
+    let parent_item = roster_active
+        .iter()
+        .find(|item| item.agent["id"].as_str() == Some(parent_id.as_str()))
+        .unwrap();
+    assert_eq!(parent_item.running_bg_task_count, 1);
+
+    // 3. Mark running when claimed, then settle when finished (idempotent)
+    super::bot_workbench::mark_background_task_running_for_requirement(&c, &child_req).unwrap();
+    let running = super::bot_workbench::get_background_task(&c, &bg.id).unwrap();
+    assert_eq!(running.status, "running");
+
+    super::bot_workbench::settle_background_task_for_requirement(
+        &c,
+        &child_req,
+        "completed",
+        Some("# 评审结果\n已检查 3 份文档，确认 `docs/release.md` 与 `CHANGELOG.md` 一致。"),
+        None,
+    )
+    .unwrap();
+    // Second settlement call must be idempotent and keep original result
+    super::bot_workbench::settle_background_task_for_requirement(
+        &c,
+        &child_req,
+        "failed",
+        Some("should be ignored"),
+        None,
+    )
+    .unwrap();
+
+    let settled = super::bot_workbench::get_background_task(&c, &bg.id).unwrap();
+    assert_eq!(settled.status, "completed");
+    assert!(settled.delivered_at.is_some());
+    assert!(settled.summary.contains("评审结果"));
+    assert!(settled.deliverable_files.iter().any(|f| f == "docs/release.md"));
+
+    // Thread preview updated to deliverable returned
+    let updated_thread = super::bot_workbench::get_thread(&c, &thread.id).unwrap();
+    assert!(updated_thread.last_message_preview.contains("成果已回传"));
+
+    // 4. Mark read clears unread state
+    let read_prefs = super::bot_workbench::mark_bot_read(&c, &parent_id).unwrap();
+    assert!(read_prefs.last_read_at > 0);
+
+    // 5. Steer creates a new steered background task
+    let steered = super::bot_workbench::steer_background_task(
+        &c,
+        &super::bot_workbench::SteerBackgroundTaskInput {
+            task_id: bg.id.clone(),
+            instruction: "顺便补充检查英文版 README.en.md".into(),
+        },
+        &repos,
+    )
+    .unwrap();
+    assert_ne!(steered.id, bg.id);
+    assert_eq!(steered.status, "queued");
+    assert!(steered.prompt.contains("README.en.md"));
+
+    // Cancel steered task
+    let cancelled = super::bot_workbench::cancel_background_task(&c, &steered.id).unwrap();
+    assert_eq!(cancelled.status, "cancelled");
+
+    // 6. Claiming a foreground task for a Bot with bound_repository_id mounts repo path in add_dirs and prompt
+    let fg = dispatch(
+        &c,
+        &repos,
+        DispatchIntentInput {
+            request_id: "fg-bound-repo-1".into(),
+            agent_id: parent_id.clone(),
+            mode: "execute".into(),
+            body: "检查当前绑定项目的 README".into(),
+            thread_id: Some(thread.id.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(fg.requirement_id.is_some());
+    let claimed = claim_one(&c, &repos);
+    assert!(
+        claimed.spawn.add_dirs.iter().any(|dir| dir == &repos.get(&1).unwrap().path),
+        "bound repository path should be mounted in spawn.add_dirs"
+    );
+    assert!(
+        claimed.prompt.contains("当前关联本地项目工作区"),
+        "bound repository section should be injected into prompt"
+    );
+    assert!(
+        claimed.prompt.contains("评审发布文档"),
+        "completed thread background task deliverable should be visible in subsequent turn context"
+    );
+
+    // 7. Bridge CLI bg-dispatch & bg-list work from a running global Bot attempt
+    let att = model::load_attempt(&c, &claimed.attempt.id).unwrap();
+    let step = bridge::agent_command(
+        &c,
+        &repos,
+        &att,
+        "bg-dispatch",
+        &json!({
+            "title": "整理发布清单",
+            "prompt": "梳理待发布条目并输出清单",
+            "engineId": "codex-rpc",
+            "workerAgentId": worker_id,
+        }),
+    )
+    .unwrap();
+    let bridge::Step::Done(dispatched_val) = step else {
+        panic!("expected Step::Done from bg-dispatch");
+    };
+    assert_eq!(dispatched_val["title"].as_str(), Some("整理发布清单"));
+    assert_eq!(dispatched_val["engineId"].as_str(), Some("codex-rpc"));
+
+    let list_step = bridge::agent_command(&c, &repos, &att, "bg-list", &json!({})).unwrap();
+    let bridge::Step::Done(list_val) = list_step else {
+        panic!("expected Step::Done from bg-list");
+    };
+    assert!(list_val.as_array().unwrap().len() >= 2);
+}

@@ -7,6 +7,7 @@ import {
   DesktopOutlined,
   DiffOutlined,
   EyeOutlined,
+  GatewayOutlined,
   GithubOutlined,
   InboxOutlined,
   LinkOutlined,
@@ -42,6 +43,9 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import type { Repository } from "../../types";
+import { executeWorkflowChannelNotify } from "../../services/workflowChannelNotify";
+import { navigateWiseWorkbench } from "../../services/wiseUiNavigation";
+import { updateWiseWorkbenchPulse } from "../../stores/wiseWorkbenchPulseStore";
 import {
   acceptWorktreeInboxTask,
   discardWorktreeInboxTask,
@@ -368,6 +372,10 @@ export function WorktreeInboxPanel({
         setPolicyDraft((prev) => (prev && prev.repositoryPath === policy.repositoryPath ? prev : policy));
       }
       if (budget) setBudgetSnapshot(budget);
+      updateWiseWorkbenchPulse({
+        worktreeReadyForReviewCount: sum.readyForReview ?? 0,
+        worktreeActiveCount: (sum.running ?? 0) + (sum.healing ?? 0) + (sum.mergeQueued ?? 0),
+      });
       if (trigRule) {
         setTriggerRule(trigRule);
         setTriggerDraft((prev) =>
@@ -622,6 +630,54 @@ export function WorktreeInboxPanel({
     },
     [refresh],
   );
+
+  const handleNotifyChannels = useCallback(async (task: WorktreeInboxTask) => {
+    setBusyAction(`${task.id}_notify`);
+    try {
+      const statusLabel = STATUS_META[task.status]?.label ?? task.status;
+      const body = [
+        `- 仓库：${repoBasename(task.repositoryPath)}`,
+        `- 分支：${task.branchName}`,
+        `- 状态：${statusLabel}（引擎：${task.activeEngine || task.engine}）`,
+        `- 变更统计：${task.diffFilesCount} 个文件（+${task.diffInsertions} / -${task.diffDeletions}）`,
+        task.prUrl ? `- PR：${task.prUrl}` : "",
+        task.summary ? `- 摘要：${task.summary}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+      const res = await executeWorkflowChannelNotify(
+        {
+          channel: "all",
+          title: `Wise 并行验收 · ${task.title}`,
+          message: body,
+          continueOnError: true,
+        },
+        {},
+      );
+      if (res.ok) {
+        message.success(res.summary || "已推送验收摘要至远程通道");
+      } else {
+        message.warning({
+          content: (
+            <Space size={6}>
+              <span>{res.summary || "尚未配置推送通道"}</span>
+              <Button
+                size="small"
+                type="link"
+                style={{ padding: 0, height: "auto" }}
+                onClick={() => navigateWiseWorkbench("channels")}
+              >
+                去配置远程入口
+              </Button>
+            </Space>
+          ),
+          duration: 5,
+        });
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  }, []);
 
   const handleRequestChanges = useCallback(
     async (task: WorktreeInboxTask) => {
@@ -1726,6 +1782,15 @@ export function WorktreeInboxPanel({
                         </Button>
                       </Popconfirm>
                     ) : null}
+
+                    <Button
+                      size="small"
+                      icon={<GatewayOutlined />}
+                      loading={busyAction === `${selectedTask.id}_notify`}
+                      onClick={() => void handleNotifyChannels(selectedTask)}
+                    >
+                      推送验收通知
+                    </Button>
                   </div>
                 </div>
 

@@ -9,6 +9,7 @@ import { normalizeLoopExitConditions, normalizeLoopMaxIterations } from "../../s
 import { normalizeVariableAssignments } from "../../services/workflowVariableAssign";
 import { httpConfigFromNodeData, serializeHttpConfigToNodeData } from "../../services/workflowHttpRequest";
 import { humanConfigFromNodeData, serializeHumanConfigToNodeData } from "../../services/workflowHumanApproval";
+import { notifyConfigFromNodeData, serializeNotifyConfigToNodeData } from "../../services/workflowChannelNotify";
 import { normalizeEndOutputVariables } from "../../services/workflowEndOutput";
 import { isCollabOrAssistantExecutorId } from "../../utils/workflowExecutorRef";
 import type { CanvasSnapshot } from "../workflowGraph/workflowX6CanvasShared";
@@ -28,6 +29,7 @@ function materialKeyToGraphType(materialKey: string): WorkflowGraphNode["type"] 
   if (materialKey === "variable") return "variable";
   if (materialKey === "http") return "http";
   if (materialKey === "human") return "human";
+  if (materialKey === "notify") return "notify";
   if (materialKey === "note") return "note";
   return "approval";
 }
@@ -167,6 +169,17 @@ export function canvasSnapshotToWorkflowGraph(snapshot: CanvasSnapshot, fallback
                   }),
                 )
               : {}),
+            ...(materialKey === "notify"
+              ? serializeNotifyConfigToNodeData(
+                  notifyConfigFromNodeData({
+                    label: node.title || "",
+                    notifyChannel: node.notifyChannel,
+                    notifyTitle: node.notifyTitle,
+                    notifyMessage: node.notifyMessage,
+                    notifyContinueOnError: node.notifyContinueOnError,
+                  }),
+                )
+              : {}),
             ...(materialKey === "note"
               ? {
                   noteText: node.noteText ?? "",
@@ -192,6 +205,10 @@ export function canvasSnapshotToWorkflowGraph(snapshot: CanvasSnapshot, fallback
           label: node.title || "审批节点",
           employeeId: node.employeeId || fallbackEmployeeId,
           employeePrompt: node.stageTask || "",
+          ...(Array.isArray(node.skillIds) && node.skillIds.length > 0 ? { skillIds: node.skillIds } : {}),
+          ...(Array.isArray(node.mcpServerIds) && node.mcpServerIds.length > 0
+            ? { mcpServerIds: node.mcpServerIds }
+            : {}),
           conditionIfPrompt: acceptanceEnabled ? node.acceptanceCriteria || "" : "",
           conditionElsePrompt: acceptanceEnabled ? "acceptance_enabled" : "",
           materialKey,
@@ -224,6 +241,7 @@ const MATERIAL_FALLBACK_LABEL: Record<string, string> = {
   variable: "变量赋值",
   http: "HTTP 请求",
   human: "人工审批",
+  notify: "通道通知",
   note: "画布便签",
 };
 

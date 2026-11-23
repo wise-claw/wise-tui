@@ -10,12 +10,12 @@ import {
   PauseCircleOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
-  RobotOutlined,
   SaveOutlined,
   SyncOutlined,
   UpOutlined,
   WarningOutlined,
 } from "@ant-design/icons";
+import { IconAgent } from "../icons/IconAgent";
 import type { UseSessionFeedbackLoopResult } from "../../hooks/useSessionFeedbackLoop";
 import { SessionFeedbackConfigPatchPanel } from "./SessionFeedbackConfigPatchPanel";
 import { writeTextFileAbsolute } from "../../services/sessionLink";
@@ -480,10 +480,10 @@ export const SessionFeedbackLoopPanel = memo(function SessionFeedbackLoopPanel({
           </Button>
           {completedCycles.length > 0 && onDispatchSessionFeedbackLoop ? (
             <>
-              <Button title="AI 总结" size="small" icon={<RobotOutlined />} onClick={() => void handleSummary()}>
+              <Button title="AI 总结" size="small" icon={<IconAgent />} onClick={() => void handleSummary()}>
                 AI 总结
               </Button>
-              <Button title="AI 习惯" size="small" icon={<RobotOutlined />} onClick={() => void handleHabitsAi()}>
+              <Button title="AI 习惯" size="small" icon={<IconAgent />} onClick={() => void handleHabitsAi()}>
                 AI 习惯
               </Button>
             </>

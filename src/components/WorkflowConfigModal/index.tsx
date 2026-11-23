@@ -17,6 +17,7 @@ import {
   SendOutlined,
   SettingOutlined,
   TeamOutlined,
+  ThunderboltOutlined,
   UndoOutlined,
   UploadOutlined,
   UserOutlined,
@@ -42,6 +43,7 @@ import {
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type {
   EmployeeItem,
+  Repository,
   WorkflowGraph,
   WorkflowTemplateItem,
   WorkflowTemplateStage,
@@ -50,6 +52,11 @@ import type { AssistantEntry } from "../../types/assistant";
 import type { CollabAgentSummary } from "../../types/collaboration";
 import { listAssistants } from "../../services/assistants";
 import { listCollabAgents, onCollabChanged } from "../../services/collaboration";
+import {
+  loadWiseAvailableCapabilities,
+  type WiseAvailableCapabilities,
+  type WorkflowCapabilityLinkSummary,
+} from "../../services/wiseCapabilityGraph";
 import { getAssistantsSnapshot, setAssistantsCache, subscribeAssistants } from "../../stores/assistantsStore";
 import { buildWorkflowExecutorCatalog } from "../../utils/workflowExecutorRef";
 import type {
@@ -72,6 +79,13 @@ import { WorkflowTemplateGalleryModal } from "./WorkflowTemplateGalleryModal";
 import { WorkflowDslImportModal } from "./WorkflowDslImportModal";
 import type { WorkflowExecutorQuickAction } from "./WorkflowExecutorSelector";
 import { WorkflowExecutorQuickModals } from "./WorkflowExecutorQuickModals";
+import { WorkflowIntegrationModal } from "./WorkflowIntegrationModal";
+import {
+  WorkflowRunNowModal,
+  type RunWorkflowNowInput,
+  type RunWorkflowNowResult,
+} from "./WorkflowRunNowModal";
+import { defaultNodeFieldsForMaterial } from "../workflowGraph/workflowX6CanvasShared";
 import {
   canvasSnapshotToStages as canvasSnapshotToStagesImpl,
   canvasSnapshotToWorkflowGraph as canvasSnapshotToWorkflowGraphImpl,
@@ -133,6 +147,13 @@ interface Props {
   repositoryPath?: string | null;
   selectableEmployeeIds?: string[];
   initialWorkflowId?: string | null;
+  runWorkflowRequest?: { workflowId: string; nonce: number } | null;
+  repositories?: Repository[];
+  activeRepositoryId?: number | null;
+  workflowLinkSummaries?: Record<string, WorkflowCapabilityLinkSummary>;
+  onRunWorkflowNow?: (input: RunWorkflowNowInput) => Promise<RunWorkflowNowResult>;
+  onOpenSessionInChat?: (sessionId: string) => void;
+  onOpenRunsTab?: () => void;
 }
 
 export function WorkflowConfigModal({
@@ -152,6 +173,13 @@ export function WorkflowConfigModal({
   repositoryPath,
   selectableEmployeeIds = [],
   initialWorkflowId = null,
+  runWorkflowRequest = null,
+  repositories = [],
+  activeRepositoryId = null,
+  workflowLinkSummaries = {},
+  onRunWorkflowNow,
+  onOpenSessionInChat,
+  onOpenRunsTab,
 }: Props) {
   const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
   const [workflowName, setWorkflowName] = useState("");
@@ -186,6 +214,30 @@ export function WorkflowConfigModal({
   const [assistants, setAssistants] = useState<AssistantEntry[]>(() => getAssistantsSnapshot());
   const [executorModalAction, setExecutorModalAction] = useState<WorkflowExecutorQuickAction | null>(null);
   const onExecutorCreatedRef = useRef<((executorId: string) => void) | undefined>(undefined);
+  const [wiseCapabilities, setWiseCapabilities] = useState<WiseAvailableCapabilities>({
+    skills: [],
+    mcpServers: [],
+    channels: {
+      feishuConfigured: false,
+      wecomConfigured: false,
+      telegramConfigured: false,
+      dingtalkRunning: false,
+      genericWsRunning: false,
+      webhookBaseUrl: null,
+      configuredOutboundCount: 0,
+      connectedGatewayCount: 0,
+    },
+  });
+  const [integrationTarget, setIntegrationTarget] = useState<{
+    workflowId: string | null;
+    workflowName: string;
+    graph: WorkflowGraph | null;
+    fromCanvas: boolean;
+  } | null>(null);
+  const [runNowTarget, setRunNowTarget] = useState<{
+    workflow: WorkflowTemplateItem;
+    graph: WorkflowGraph | null;
+  } | null>(null);
 
   useEffect(() => {
     setLocalEmployees(employees);
@@ -243,6 +295,14 @@ export function WorkflowConfigModal({
           setAssistants(rows);
           setAssistantsCache(rows);
         }
+      })
+      .catch(() => {
+        // ignore in test or non-Tauri environments
+      });
+
+    void loadWiseAvailableCapabilities()
+      .then((caps) => {
+        if (!disposed) setWiseCapabilities(caps);
       })
       .catch(() => {
         // ignore in test or non-Tauri environments
@@ -336,6 +396,16 @@ export function WorkflowConfigModal({
       void startEditingTemplate(template);
     }
   }, [open, initialWorkflowId, templates, editingTemplateId]);
+
+  const handledRunRequestNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (!open || !runWorkflowRequest || !onRunWorkflowNow) return;
+    if (handledRunRequestNonceRef.current === runWorkflowRequest.nonce) return;
+    const template = templates.find((item) => item.id === runWorkflowRequest.workflowId);
+    if (!template) return;
+    handledRunRequestNonceRef.current = runWorkflowRequest.nonce;
+    void openRunNowForRow(template);
+  }, [open, runWorkflowRequest, onRunWorkflowNow, templates]);
 
   const statusFilterOptions = useMemo(
     () => [
@@ -645,6 +715,58 @@ export function WorkflowConfigModal({
     }
   }
 
+  async function openIntegrationForRow(row: WorkflowTemplateItem) {
+    let graph: WorkflowGraph | null = null;
+    try {
+      const item = await onLoadGraphItem(row.id);
+      graph = item?.graph ?? null;
+    } catch {
+      graph = null;
+    }
+    setIntegrationTarget({
+      workflowId: row.id,
+      workflowName: row.name,
+      graph,
+      fromCanvas: false,
+    });
+  }
+
+  async function openRunNowForRow(row: WorkflowTemplateItem) {
+    let graph: WorkflowGraph | null = null;
+    try {
+      const item = await onLoadGraphItem(row.id);
+      graph = item?.graph ?? null;
+    } catch {
+      graph = null;
+    }
+    setRunNowTarget({ workflow: row, graph });
+  }
+
+  function handleQuickAddNotifyNodeToCanvas() {
+    const id = `node-notify-${crypto.randomUUID().slice(0, 8)}`;
+    const maxX = canvasSnapshot.nodes.reduce((acc, n) => Math.max(acc, n.x), 80);
+    const avgY =
+      canvasSnapshot.nodes.length > 0
+        ? Math.round(canvasSnapshot.nodes.reduce((acc, n) => acc + n.y, 0) / canvasSnapshot.nodes.length)
+        : 180;
+    const nextNode = {
+      id,
+      kind: "material" as const,
+      materialKey: "notify",
+      theme: "orange" as const,
+      title: "通道通知",
+      x: maxX + 260,
+      y: avgY,
+      ...defaultNodeFieldsForMaterial("notify"),
+    };
+    commitCanvasChange({
+      ...canvasSnapshot,
+      nodes: [...canvasSnapshot.nodes, nextNode],
+    });
+    setFocusRequest({ nodeId: id, seq: Date.now() });
+    message.success("已在画布中添加「通道通知」节点，请在右侧属性面板配置推送通道与消息模板");
+  }
+
   function handleJumpToErrorNode(nodeId?: string) {
     if (!nodeId) return;
     setDryRunOpen(false);
@@ -904,55 +1026,111 @@ export function WorkflowConfigModal({
                   renderWorkflowGraphStatusTag((graphStatusByWorkflowId[row.id] ?? "none") as GraphStatus),
               },
               {
+                title: "触发与运行",
+                key: "integrations",
+                width: 170,
+                render: (_, row) => {
+                  const link = workflowLinkSummaries[row.id];
+                  const scheduleCount = link?.scheduledTasks.length ?? 0;
+                  const runCount = link?.recentTasks.length ?? 0;
+                  const runningCount = link?.runningTaskCount ?? 0;
+                  const notifyCount = link?.notifyChannels.length ?? 0;
+                  if (scheduleCount === 0 && runCount === 0 && notifyCount === 0) {
+                    return <Typography.Text type="secondary" style={{ fontSize: 12 }}>未绑定触发</Typography.Text>;
+                  }
+                  return (
+                    <Space size={4} wrap>
+                      {scheduleCount > 0 ? <Tag color="blue" style={{ margin: 0 }}>定时 {scheduleCount}</Tag> : null}
+                      {notifyCount > 0 ? <Tag color="orange" style={{ margin: 0 }}>推送</Tag> : null}
+                      {runningCount > 0 ? (
+                        <Tag color="processing" style={{ margin: 0 }}>执行中 {runningCount}</Tag>
+                      ) : runCount > 0 ? (
+                        <Tag style={{ margin: 0 }}>运行 {runCount}</Tag>
+                      ) : null}
+                    </Space>
+                  );
+                },
+              },
+              {
                 title: "操作",
                 key: "actions",
-                width: 210,
-                render: (_, row) => (
-                  <Space size={8} onClick={(event) => event.stopPropagation()}>
-                    <Button
-                      type="link"
-                      size="small"
-                      className="app-workflow-config-library-action"
-                      onClick={() => {
-                        void startEditingTemplate(row);
-                      }}
-                    >
-                      编辑
-                    </Button>
-                    <Button
-                      type="link"
-                      size="small"
-                      icon={<CopyOutlined />}
-                      className="app-workflow-config-library-action"
-                      onClick={() => {
-                        void handleDuplicateRowTemplate(row);
-                      }}
-                    >
-                      复制
-                    </Button>
-                    <Button
-                      type="link"
-                      size="small"
-                      icon={<DownloadOutlined />}
-                      className="app-workflow-config-library-action"
-                      onClick={() => {
-                        void handleExportRowTemplate(row);
-                      }}
-                    >
-                      导出
-                    </Button>
-                    <Popconfirm
-                      title="确认删除该工作流？"
-                      onConfirm={() => handleDeleteTemplate(row.id)}
-                      okText="删除"
-                      cancelText="取消"
-                    >
-                      <Button type="link" size="small" danger className="app-workflow-config-library-action">
-                        删除
+                width: 280,
+                render: (_, row) => {
+                  const isPublished = (graphStatusByWorkflowId[row.id] ?? "").toLowerCase() === "published";
+                  return (
+                    <Space size={6} wrap onClick={(event) => event.stopPropagation()}>
+                      {onRunWorkflowNow ? (
+                        <Tooltip title={isPublished ? "立即在仓库中启动该工作流" : "请先发布工作流后再运行"}>
+                          <Button
+                            type="link"
+                            size="small"
+                            disabled={!isPublished}
+                            icon={<PlayCircleOutlined />}
+                            className="app-workflow-config-library-action"
+                            onClick={() => {
+                              void openRunNowForRow(row);
+                            }}
+                          >
+                            运行
+                          </Button>
+                        </Tooltip>
+                      ) : null}
+                      <Button
+                        type="link"
+                        size="small"
+                        icon={<ThunderboltOutlined />}
+                        className="app-workflow-config-library-action"
+                        onClick={() => {
+                          void openIntegrationForRow(row);
+                        }}
+                      >
+                        集成
                       </Button>
-                    </Popconfirm>
-                  </Space>
-                ),
+                      <Button
+                        type="link"
+                        size="small"
+                        className="app-workflow-config-library-action"
+                        onClick={() => {
+                          void startEditingTemplate(row);
+                        }}
+                      >
+                        编辑
+                      </Button>
+                      <Button
+                        type="link"
+                        size="small"
+                        icon={<CopyOutlined />}
+                        className="app-workflow-config-library-action"
+                        onClick={() => {
+                          void handleDuplicateRowTemplate(row);
+                        }}
+                      >
+                        复制
+                      </Button>
+                      <Button
+                        type="link"
+                        size="small"
+                        icon={<DownloadOutlined />}
+                        className="app-workflow-config-library-action"
+                        onClick={() => {
+                          void handleExportRowTemplate(row);
+                        }}
+                      >
+                        导出
+                      </Button>
+                      <Popconfirm
+                        title="确认删除该工作流？"
+                        onConfirm={() => handleDeleteTemplate(row.id)}
+                        okText="删除"
+                        cancelText="取消"
+                      >
+                        <Button type="link" size="small" danger className="app-workflow-config-library-action">
+                          删除
+                        </Button>
+                      </Popconfirm>
+                    </Space>
+                  );
+                },
               },
             ]}
           />
@@ -1068,6 +1246,21 @@ export function WorkflowConfigModal({
                   角色入口
                 </Button>
               </Dropdown>
+              <Button
+                size="small"
+                type="text"
+                icon={<ThunderboltOutlined />}
+                onClick={() =>
+                  setIntegrationTarget({
+                    workflowId: editingTemplateId,
+                    workflowName: workflowName.trim() || editingTemplate?.name || "未命名工作流",
+                    graph: canvasSnapshotToWorkflowGraphImpl(canvasSnapshot, fallbackEmployeeId),
+                    fromCanvas: true,
+                  })
+                }
+              >
+                触发与集成
+              </Button>
             </div>
 
             <div className="app-workflow-studio-topbar__center">
@@ -1173,6 +1366,21 @@ export function WorkflowConfigModal({
                 {dryRunOpen ? "关闭试运行" : "试运行"}
               </Button>
 
+              {onRunWorkflowNow && editingTemplate && currentGraphStatus === "published" ? (
+                <Button
+                  size="small"
+                  icon={<PlayCircleOutlined />}
+                  onClick={() =>
+                    setRunNowTarget({
+                      workflow: editingTemplate,
+                      graph: canvasSnapshotToWorkflowGraphImpl(canvasSnapshot, fallbackEmployeeId),
+                    })
+                  }
+                >
+                  立即运行
+                </Button>
+              ) : null}
+
               <Button
                 size="small"
                 icon={<SaveOutlined />}
@@ -1203,6 +1411,9 @@ export function WorkflowConfigModal({
               selectableEmployeeIds={selectableEmployeeIds}
               collabAgents={collabAgents}
               assistants={assistants}
+              availableSkills={wiseCapabilities.skills}
+              availableMcpServers={wiseCapabilities.mcpServers}
+              channelStatus={wiseCapabilities.channels}
               repositoryPath={repositoryPath}
               validationErrors={effectiveValidationErrors}
               focusRequest={focusRequest}
@@ -1245,6 +1456,35 @@ export function WorkflowConfigModal({
         onCancel={() => setImportModalOpen(false)}
         onImport={handleImportDsl}
       />
+
+      <WorkflowIntegrationModal
+        open={integrationTarget !== null}
+        workflowId={integrationTarget?.workflowId ?? null}
+        workflowName={integrationTarget?.workflowName ?? ""}
+        graph={integrationTarget?.graph ?? null}
+        boundScheduledTasks={
+          integrationTarget?.workflowId
+            ? workflowLinkSummaries[integrationTarget.workflowId]?.scheduledTasks ?? []
+            : []
+        }
+        channelStatus={wiseCapabilities.channels}
+        onClose={() => setIntegrationTarget(null)}
+        onQuickAddNotifyNode={integrationTarget?.fromCanvas ? handleQuickAddNotifyNodeToCanvas : undefined}
+      />
+
+      {onRunWorkflowNow ? (
+        <WorkflowRunNowModal
+          open={runNowTarget !== null}
+          workflow={runNowTarget?.workflow ?? null}
+          graph={runNowTarget?.graph ?? null}
+          repositories={repositories}
+          activeRepositoryId={activeRepositoryId}
+          onRun={onRunWorkflowNow}
+          onOpenSessionInChat={onOpenSessionInChat}
+          onOpenRunsTab={onOpenRunsTab}
+          onClose={() => setRunNowTarget(null)}
+        />
+      ) : null}
     </div>
   );
 

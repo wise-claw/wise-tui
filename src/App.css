@@ -668,6 +668,7 @@ body {
 
 .app-writing-workspace-layer,
 .app-scheduled-tasks-workspace-layer,
+.app-bot-workspace-layer,
 .app-agents-workspace-layer,
 .app-workflows-workspace-layer,
 .app-channels-workspace-layer {

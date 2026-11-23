@@ -19,6 +19,7 @@ export const DEFAULT_COCKPIT_HUB_PANE: CockpitHubPane = "assistant";
 
 export type ViewMode =
   | { kind: "chat" }
+  | { kind: "bot"; botId?: string }
   | { kind: "agents" }
   | { kind: "workflows" }
   | { kind: "scheduled-tasks" }

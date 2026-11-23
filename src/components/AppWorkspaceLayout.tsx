@@ -98,7 +98,9 @@ import type { WorkspaceFileTreeRailContext } from "./WorkspaceFileTreeRail/types
 import { WorkspaceViewportLoading } from "./WorkspaceViewportLoading";
 import { ActivityBar, type ActivityBarProps } from "./ActivityBar/ActivityBar";
 import type { ScheduledTasksWorkbenchProps } from "./ScheduledTasksWorkbench/ScheduledTasksWorkbench";
+import type { WorkflowsWorkbenchProps } from "./WorkflowsWorkbench/WorkflowsWorkbench";
 import type { WritingStudioProps } from "./WritingStudio/WritingStudio";
+import type { WiseCapabilityHubModalProps } from "./WiseCapabilityHub/WiseCapabilityHubModal";
 /** 与 AppWorkspaceLayout 求值并行预拉取首屏关键子 chunk。 */
 const leftSidebarChunk = import("./LeftSidebar");
 const claudeSessionsChunk = import("./ClaudeSessions");
@@ -166,6 +168,11 @@ const LazyScheduledTasksWorkbench = lazyWithRetry(() =>
     default: module.ScheduledTasksWorkbench,
   })),
 );
+const LazyBotWorkbench = lazyWithRetry(() =>
+  import("./BotWorkbench/BotWorkbench").then((module) => ({
+    default: module.BotWorkbench,
+  })),
+);
 const LazyAgentsWorkbench = lazyWithRetry(() =>
   import("./AgentsWorkbench/AgentsWorkbench").then((module) => ({
     default: module.AgentsWorkbench,
@@ -179,6 +186,11 @@ const LazyWorkflowsWorkbench = lazyWithRetry(() =>
 const LazyChannelsWorkbench = lazyWithRetry(() =>
   import("./ChannelsWorkbench/ChannelsWorkbench").then((module) => ({
     default: module.ChannelsWorkbench,
+  })),
+);
+const LazyWiseCapabilityHubModal = lazyWithRetry(() =>
+  import("./WiseCapabilityHub/WiseCapabilityHubModal").then((module) => ({
+    default: module.WiseCapabilityHubModal,
   })),
 );
 const MemoLeftSidebar = memo(LazyLeftSidebar, areLeftSidebarPropsEqual);
@@ -774,8 +786,19 @@ export interface AppWorkspaceLayoutProps {
   mainLayoutLeftWidthPx: number;
   mainLayoutRightWidthPx: number;
   activityBarProps: Omit<ActivityBarProps, "viewMode" | "sidebarCollapsed">;
+  onOpenBotInStudio?: (botId?: string) => void;
   scheduledTasksWorkbenchProps: ScheduledTasksWorkbenchProps;
+  workflowsWorkbenchRuntimeProps?: Pick<
+    WorkflowsWorkbenchProps,
+    | "workflowTasks"
+    | "workflowGraphsByWorkflowId"
+    | "workflowGraphStatusByWorkflowId"
+    | "workflowRuntimeSnapshotsByTaskId"
+    | "onRunWorkflowNow"
+    | "onOpenSessionInChat"
+  >;
   writingStudioProps: WritingStudioProps;
+  capabilityHubProps?: WiseCapabilityHubModalProps;
   leftSidebarProps: LeftSidebarProps;
   authorPanelProps: AuthorPanelProps;
   claudeSessionsProps: ClaudeSessionsProps;
@@ -848,8 +871,11 @@ export function AppWorkspaceLayout({
   mainLayoutLeftWidthPx,
   mainLayoutRightWidthPx,
   activityBarProps,
+  onOpenBotInStudio,
   scheduledTasksWorkbenchProps,
+  workflowsWorkbenchRuntimeProps,
   writingStudioProps,
+  capabilityHubProps,
   leftSidebarProps,
   authorPanelProps,
   claudeSessionsProps,
@@ -958,12 +984,15 @@ export function AppWorkspaceLayout({
    * 单独传 6 个布尔——这些纯粹是 ViewMode 上的语义投影。
    */
   const authorMode = viewMode.kind === "author";
+  const botMode = viewMode.kind === "bot";
+  const requestedBotId = viewMode.kind === "bot" ? viewMode.botId ?? null : null;
   const agentsMode = viewMode.kind === "agents";
   const workflowsMode = viewMode.kind === "workflows";
   const scheduledTasksMode = viewMode.kind === "scheduled-tasks";
   const channelsMode = viewMode.kind === "channels";
   const writingMode = viewMode.kind === "writing";
-  const fullWidthStudioMode = agentsMode || workflowsMode || scheduledTasksMode || channelsMode || writingMode;
+  const fullWidthStudioMode =
+    botMode || agentsMode || workflowsMode || scheduledTasksMode || channelsMode || writingMode;
   const missionControlMode = viewMode.kind === "cockpit";
   const cockpitHubPane =
     viewMode.kind === "cockpit" ? resolveCockpitHubPane(viewMode) : null;
@@ -1179,6 +1208,7 @@ export function AppWorkspaceLayout({
   );
 
   const [authorShellMounted, setAuthorShellMounted] = useState(authorMode);
+  const [botShellMounted, setBotShellMounted] = useState(botMode);
   const [agentsShellMounted, setAgentsShellMounted] = useState(agentsMode);
   const [workflowsShellMounted, setWorkflowsShellMounted] = useState(workflowsMode);
   const [scheduledTasksShellMounted, setScheduledTasksShellMounted] = useState(scheduledTasksMode);
@@ -1190,6 +1220,10 @@ export function AppWorkspaceLayout({
   useEffect(() => {
     if (authorMode) setAuthorShellMounted(true);
   }, [authorMode]);
+
+  useEffect(() => {
+    if (botMode) setBotShellMounted(true);
+  }, [botMode]);
 
   useEffect(() => {
     if (agentsMode) setAgentsShellMounted(true);
@@ -2077,6 +2111,25 @@ export function AppWorkspaceLayout({
                     </div>
                   ) : null}
 
+                  {botShellMounted ? (
+                    <div
+                      className={`app-full-width-main app-bot-workspace-layer${!botMode ? " app-workspace-layer--parked" : ""}`}
+                    >
+                      <ErrorBoundary type="local" fallbackTitle="Bot 搭档工作台出错">
+                        <Suspense fallback={<PanelLoadingFallback />}>
+                          <LazyBotWorkbench
+                            repositories={authorPanelProps.automationPanelProps.repositories}
+                            requestedBotId={requestedBotId}
+                            workflowTemplates={authorPanelProps.workflowConfigProps?.templates}
+                            workflowGraphsByWorkflowId={workflowsWorkbenchRuntimeProps?.workflowGraphsByWorkflowId}
+                            onOpenScheduledTasks={activityBarProps.onSelectScheduledTasks}
+                            onOpenChannels={activityBarProps.onSelectChannels}
+                          />
+                        </Suspense>
+                      </ErrorBoundary>
+                    </div>
+                  ) : null}
+
                   {agentsShellMounted ? (
                     <div
                       className={`app-full-width-main app-agents-workspace-layer${!agentsMode ? " app-workspace-layer--parked" : ""}`}
@@ -2086,7 +2139,10 @@ export function AppWorkspaceLayout({
                           <LazyAgentsWorkbench
                             repositories={authorPanelProps.automationPanelProps.repositories}
                             employeeConfigProps={authorPanelProps.employeeConfigProps}
+                            workflowTemplates={authorPanelProps.workflowConfigProps?.templates}
+                            workflowGraphsByWorkflowId={workflowsWorkbenchRuntimeProps?.workflowGraphsByWorkflowId}
                             onEnterChat={activityBarProps.onSelectChat}
+                            onOpenBot={onOpenBotInStudio}
                           />
                         </Suspense>
                       </ErrorBoundary>
@@ -2104,6 +2160,7 @@ export function AppWorkspaceLayout({
                             repositories={authorPanelProps.automationPanelProps.repositories}
                             activeRepositoryId={authorPanelProps.automationPanelProps.activeRepositoryId}
                             repositoryPath={authorPanelProps.repositoryPath}
+                            {...workflowsWorkbenchRuntimeProps}
                           />
                         </Suspense>
                       </ErrorBoundary>
@@ -2214,6 +2271,14 @@ export function AppWorkspaceLayout({
                 <ErrorBoundary type="local" fallbackTitle="历史会话记录面板出错">
                   <Suspense fallback={null}>
                     <LazyMonitorHistorySessionTranscriptDrawer {...historyTranscriptDrawerProps} />
+                  </Suspense>
+                </ErrorBoundary>
+              ) : null}
+
+              {capabilityHubProps?.open ? (
+                <ErrorBoundary type="local" fallbackTitle="能力指挥台出错">
+                  <Suspense fallback={null}>
+                    <LazyWiseCapabilityHubModal {...capabilityHubProps} />
                   </Suspense>
                 </ErrorBoundary>
               ) : null}

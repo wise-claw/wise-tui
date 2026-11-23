@@ -10,11 +10,11 @@ import {
   FolderOpenOutlined,
   HistoryOutlined,
   ReloadOutlined,
-  RobotOutlined,
   RiseOutlined,
   UndoOutlined,
   UpOutlined,
 } from "@ant-design/icons";
+import { IconAgent } from "../icons/IconAgent";
 import type { FeedbackPatchBackupRecord } from "../../utils/sessionFeedbackConfigPatchJson";
 import type { UseSessionFeedbackLoopResult } from "../../hooks/useSessionFeedbackLoop";
 import { enrichPatchWithPreview, openFeedbackConfigPatchFile, enrichFeedbackConfigPatchFileTarget } from "../../services/sessionFeedbackConfigPatchApply";
@@ -559,7 +559,7 @@ export const SessionFeedbackConfigPatchPanel = memo(function SessionFeedbackConf
       <div className="app-session-feedback-loop__config-patches-actions">
         <Space size={4} wrap>
           {onDispatchSessionFeedbackLoop ? (
-            <Button title="AI 生成补丁" size="small" icon={<RobotOutlined />} onClick={() => void handleAiGenerate()}>
+            <Button title="AI 生成补丁" size="small" icon={<IconAgent />} onClick={() => void handleAiGenerate()}>
               AI 生成补丁
             </Button>
           ) : null}
@@ -677,7 +677,7 @@ export const SessionFeedbackConfigPatchPanel = memo(function SessionFeedbackConf
           className="app-session-feedback-loop__backups-toggle"
           onClick={() => setAuditExpanded((v) => !v)}
         >
-          <RobotOutlined />
+          <IconAgent />
           <span>自动化护栏与审计 ({automationAuditEntries.length})</span>
           {automationCircuitBreakerTripped ? (
             <Tag variant="filled" color="error">已熔断</Tag>

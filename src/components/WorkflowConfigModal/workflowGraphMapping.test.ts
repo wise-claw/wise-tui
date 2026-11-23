@@ -167,6 +167,53 @@ describe("workflowGraphMapping", () => {
     expect(byId["end"].endOutputVariables?.[0]?.name).toBe("flag");
   });
 
+  test("round-trips notify node and agent mounted skills/MCP servers", () => {
+    const snap: CanvasSnapshot = {
+      nodes: [
+        { id: "start", kind: "start", title: "开始", x: 0, y: 0 },
+        {
+          id: "agt-1",
+          kind: "material",
+          materialKey: "employee",
+          title: "研发阶段",
+          x: 200,
+          y: 0,
+          employeeId: "agent:dev-1",
+          stageTask: "完成需求",
+          skillIds: ["code-review", "tdd"],
+          mcpServerIds: ["github-mcp"],
+        },
+        {
+          id: "notify-1",
+          kind: "material",
+          materialKey: "notify",
+          title: "飞书推送",
+          x: 400,
+          y: 0,
+          notifyChannel: "feishu",
+          notifyTitle: "阶段完成",
+          notifyMessage: "结果：{{last_output}}",
+          notifyContinueOnError: false,
+        },
+        { id: "end", kind: "end", title: "结束", x: 600, y: 0 },
+      ],
+      edges: [
+        { id: "e1", source: "start", target: "agt-1" },
+        { id: "e2", source: "agt-1", target: "notify-1" },
+        { id: "e3", source: "notify-1", target: "end" },
+      ],
+    };
+    const graph = canvasSnapshotToWorkflowGraph(snap, "emp-1");
+    const restored = workflowGraphToCanvasSnapshot(graph);
+    const byId = Object.fromEntries(restored.nodes.map((n) => [n.id, n]));
+    expect(byId["agt-1"].skillIds).toEqual(["code-review", "tdd"]);
+    expect(byId["agt-1"].mcpServerIds).toEqual(["github-mcp"]);
+    expect(byId["notify-1"].materialKey).toBe("notify");
+    expect(byId["notify-1"].notifyChannel).toBe("feishu");
+    expect(byId["notify-1"].notifyTitle).toBe("阶段完成");
+    expect(byId["notify-1"].notifyContinueOnError).toBe(false);
+  });
+
   test("creates explicit pass/reject ports for gateway and human approve/reject nodes", () => {
     const gatewayPorts = createBranchPorts("gateway");
     expect(gatewayPorts.items.map((i) => i.id)).toContain("if");

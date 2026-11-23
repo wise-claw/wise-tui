@@ -1,7 +1,8 @@
 import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { App as AntApp, Button } from "antd";
-import { BulbOutlined, CopyOutlined, PauseCircleOutlined, RobotOutlined, SettingOutlined, ShareAltOutlined } from "@ant-design/icons";
+import { BulbOutlined, CopyOutlined, PauseCircleOutlined, SettingOutlined, ShareAltOutlined } from "@ant-design/icons";
+import { IconAgent } from "../icons/IconAgent";
 import { BotBlueprintExportModal } from "../Collaboration/agents/BotBlueprintModal";
 import { agentStatusLabel, duplicateCollabAgent, formatCollabError, getCollabAgent, listCollabAgents, listCollabRequirements, onCollabChanged, setCollabAgentStatus } from "../../services/collaboration";
 import type { CollabAgentSummary } from "../../types/collaboration";
@@ -154,7 +155,7 @@ function GlobalAgentListItem({
         className={`repository-group-row${active ? " repository-group-row--active" : ""}`}
         onClick={() => openGlobalAgent(a.id)}
       >
-        <RobotOutlined />
+        <IconAgent />
         <span className="repository-group-row__name">{a.name}</span>
         {running ? (
           <span className="repository-group-row__meta global-agents-list__running-meta">

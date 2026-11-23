@@ -12,11 +12,11 @@ import {
   DownloadOutlined,
   DownOutlined,
   DollarOutlined,
-  RobotOutlined,
   ThunderboltOutlined,
   ToolOutlined,
   WarningOutlined,
 } from "@ant-design/icons";
+import { IconAgent } from "../icons/IconAgent";
 import { writeTextFileAbsolute } from "../../services/sessionLink";
 import type { SessionLinkExportBundle } from "../../types/sessionLink";
 import type { SessionInsightsResult, SessionInsightRecommendation, SessionInsightSeverity } from "../../utils/sessionInsights";
@@ -161,7 +161,7 @@ function RecommendationItem({
               disabled={aiLoading}
               onClick={onAiOptimize}
             >
-              <RobotOutlined spin={aiLoading} />
+              <IconAgent spin={aiLoading} />
             </button>
           ) : null}
         </div>
@@ -385,7 +385,7 @@ export const SessionInsightsPanel = memo(function SessionInsightsPanel({
               <Button
                 title="AI 解读"
                 size="small"
-                icon={<RobotOutlined />}
+                icon={<IconAgent />}
                 loading={aiSending}
                 onClick={() => void handleAiAnalysis()}
               >
@@ -651,7 +651,7 @@ export const SessionInsightsPanel = memo(function SessionInsightsPanel({
                 title="AI 优化"
                 size="small"
                 type="primary"
-                icon={<RobotOutlined />}
+                icon={<IconAgent />}
                 loading={aiOptimizeSending}
                 disabled={recommendations.length === 0}
                 onClick={() => void handleAiOptimization()}

@@ -31,6 +31,7 @@ import {
   listCollabAgents,
   repositorySelectOptions,
   repositoryWorkspaceLabel,
+  updateBotRosterPrefs,
   type GlobalBotTemplate,
 } from "../../../services/collaboration";
 import { saveAgentAutomation } from "../../../services/collaboration/agentAutomations";
@@ -278,6 +279,17 @@ export function CollabAgentCreateModal({
           model: config.model?.trim() || null,
         },
       });
+      if (config.scope === "global" && selectedGlobalTemplate) {
+        try {
+          await updateBotRosterPrefs({
+            agentId: profile.id,
+            avatarStyle: selectedGlobalTemplate.avatarStyle ?? "pixel",
+            roleBadge: selectedGlobalTemplate.roleBadge ?? selectedGlobalTemplate.label,
+          });
+        } catch {
+          // Non-fatal: default avatar style still applies.
+        }
+      }
       if (
         config.scope === "global" &&
         selectedGlobalTemplate?.suggestedRoutine &&

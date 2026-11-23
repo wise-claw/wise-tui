@@ -17,15 +17,18 @@ import { normalizeStageTaskBasisRefsFromNodeData } from "../../services/workflow
 import { normalizeVariableAssignments, summarizeVariableAssignments } from "../../services/workflowVariableAssign";
 import { httpConfigFromNodeData, summarizeHttpConfig } from "../../services/workflowHttpRequest";
 import { humanConfigFromNodeData, summarizeHumanConfig } from "../../services/workflowHumanApproval";
+import { notifyConfigFromNodeData, summarizeNotifyConfig } from "../../services/workflowChannelNotify";
 import { endOutputConfigFromNodeData } from "../../services/workflowEndOutput";
 import {
   DEFAULT_WORKFLOW_HTTP_CONFIG,
   DEFAULT_WORKFLOW_HUMAN_CONFIG,
+  DEFAULT_WORKFLOW_NOTIFY_CONFIG,
   type WorkflowEndOutputVariable,
   type WorkflowHttpHeader,
   type WorkflowHttpMethod,
   type WorkflowHumanApprovalMode,
   type WorkflowNoteColor,
+  type WorkflowNotifyChannel,
   type WorkflowVariableAssignment,
 } from "../../types/workflowNodes";
 
@@ -50,6 +53,8 @@ export interface CanvasNodeItem {
   theme?: MaterialTheme;
   stageTask?: string;
   employeeId?: string;
+  skillIds?: string[];
+  mcpServerIds?: string[];
   stageSuccessCriteria?: WorkflowStageOutcomeCriterion[];
   stageTaskBasisRefs?: string[];
   stageTaskBasisRef?: string;
@@ -99,6 +104,10 @@ export interface CanvasNodeItem {
   humanTimeoutMinutes?: number;
   endOutputTemplate?: string;
   endOutputVariables?: WorkflowEndOutputVariable[];
+  notifyChannel?: WorkflowNotifyChannel;
+  notifyTitle?: string;
+  notifyMessage?: string;
+  notifyContinueOnError?: boolean;
   noteText?: string;
   noteColor?: WorkflowNoteColor;
   passthroughData?: Record<string, unknown>;
@@ -266,6 +275,14 @@ export const MATERIALS: Record<string, MaterialItem> = {
     inputPlaceholder: "https://api.example.com/webhook",
     theme: "blue",
   },
+  notify: {
+    key: "notify",
+    iconText: "MSG",
+    title: "通道通知",
+    desc: "通过 Wise 已配置的飞书 / 企微 / Telegram 推送结果或审批提醒。",
+    inputPlaceholder: "输入通知内容",
+    theme: "orange",
+  },
   note: {
     key: "note",
     iconText: "NOTE",
@@ -291,6 +308,7 @@ export function isTransformGraphMaterialKey(materialKey: string | undefined): bo
     materialKey === "variable" ||
     materialKey === "http" ||
     materialKey === "human" ||
+    materialKey === "notify" ||
     materialKey === "note"
   );
 }
@@ -342,6 +360,14 @@ export function defaultNodeFieldsForMaterial(materialKey: string): Partial<Canva
       humanApprovalMode: DEFAULT_WORKFLOW_HUMAN_CONFIG.approvalMode,
       humanAssigneeHint: "",
       humanTimeoutMinutes: DEFAULT_WORKFLOW_HUMAN_CONFIG.timeoutMinutes,
+    };
+  }
+  if (materialKey === "notify") {
+    return {
+      notifyChannel: DEFAULT_WORKFLOW_NOTIFY_CONFIG.channel,
+      notifyTitle: DEFAULT_WORKFLOW_NOTIFY_CONFIG.title,
+      notifyMessage: DEFAULT_WORKFLOW_NOTIFY_CONFIG.message,
+      notifyContinueOnError: DEFAULT_WORKFLOW_NOTIFY_CONFIG.continueOnError,
     };
   }
   if (materialKey === "note") {
@@ -436,6 +462,8 @@ function graphNodeTypeToMaterialKey(node: { type: string; data: WorkflowGraphNod
       return "http";
     case "human":
       return "human";
+    case "notify":
+      return "notify";
     case "note":
       return "note";
     default:
@@ -489,6 +517,13 @@ export function workflowGraphToCanvasSnapshot(graph: WorkflowGraph | null | unde
     const knowledgeConfig = key === "knowledge" ? knowledgeConfigFromNodeData(node.data) : null;
     const httpConfig = key === "http" ? httpConfigFromNodeData(node.data) : null;
     const humanConfig = key === "human" ? humanConfigFromNodeData(node.data) : null;
+    const notifyConfig = key === "notify" ? notifyConfigFromNodeData(node.data) : null;
+    const skillIds = Array.isArray(node.data.skillIds)
+      ? node.data.skillIds.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+      : undefined;
+    const mcpServerIds = Array.isArray(node.data.mcpServerIds)
+      ? node.data.mcpServerIds.filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+      : undefined;
     return {
       id: node.id,
       kind: "material",
@@ -497,6 +532,8 @@ export function workflowGraphToCanvasSnapshot(graph: WorkflowGraph | null | unde
       theme: MATERIALS[key]?.theme ?? MATERIALS.employee.theme,
       stageTask: typeof node.data.employeePrompt === "string" ? node.data.employeePrompt : "",
       employeeId: typeof node.data.employeeId === "string" ? node.data.employeeId : undefined,
+      ...(skillIds && skillIds.length > 0 ? { skillIds } : {}),
+      ...(mcpServerIds && mcpServerIds.length > 0 ? { mcpServerIds } : {}),
       stageSuccessCriteria: normalizeWorkflowStageOutcomeCriteria(node.data.stageSuccessCriteria),
       stageTaskBasisRefs: normalizeStageTaskBasisRefsFromNodeData(node.data as WorkflowGraphNodeData),
       acceptanceEnabled: typeof node.data.conditionElsePrompt === "string" ? node.data.conditionElsePrompt === "acceptance_enabled" : false,
@@ -559,6 +596,14 @@ export function workflowGraphToCanvasSnapshot(graph: WorkflowGraph | null | unde
             humanApprovalMode: humanConfig.approvalMode,
             humanAssigneeHint: humanConfig.assigneeHint,
             humanTimeoutMinutes: humanConfig.timeoutMinutes,
+          }
+        : {}),
+      ...(notifyConfig
+        ? {
+            notifyChannel: notifyConfig.channel,
+            notifyTitle: notifyConfig.title,
+            notifyMessage: notifyConfig.message,
+            notifyContinueOnError: notifyConfig.continueOnError,
           }
         : {}),
       ...(key === "note"
@@ -632,6 +677,8 @@ function omitGraphNodeMappedData(
     delete out.materialKey;
     delete out.employeePrompt;
     delete out.employeeId;
+    delete out.skillIds;
+    delete out.mcpServerIds;
     delete out.conditionIfPrompt;
     delete out.conditionElsePrompt;
     delete out.stageSuccessCriteria;
@@ -675,6 +722,10 @@ function omitGraphNodeMappedData(
     delete out.humanApprovalMode;
     delete out.humanAssigneeHint;
     delete out.humanTimeoutMinutes;
+    delete out.notifyChannel;
+    delete out.notifyTitle;
+    delete out.notifyMessage;
+    delete out.notifyContinueOnError;
     delete out.noteText;
     delete out.noteColor;
   }
@@ -780,6 +831,16 @@ export function summarizePassthroughNode(node: Partial<CanvasNodeItem>): string 
       humanTimeoutMinutes: node.humanTimeoutMinutes,
     });
     return summarizeHumanConfig(config);
+  }
+  if (materialKey === "notify") {
+    const config = notifyConfigFromNodeData({
+      label: node.title || "",
+      notifyChannel: node.notifyChannel,
+      notifyTitle: node.notifyTitle,
+      notifyMessage: node.notifyMessage,
+      notifyContinueOnError: node.notifyContinueOnError,
+    });
+    return summarizeNotifyConfig(config);
   }
   if (materialKey === "note") {
     return (node.noteText || "").trim() || "空白便签";
@@ -1112,6 +1173,8 @@ export function createGraphNodeFromSnapshotNode(node: CanvasNodeItem, employeeNa
       theme,
       stageTask: node.stageTask || "",
       employeeId: node.employeeId,
+      skillIds: node.skillIds,
+      mcpServerIds: node.mcpServerIds,
       stageSuccessCriteria: normalizeWorkflowStageOutcomeCriteria(node.stageSuccessCriteria),
       promptTemplate: node.promptTemplate || "",
       promptMessages: node.promptMessages,
@@ -1163,6 +1226,10 @@ export function createGraphNodeFromSnapshotNode(node: CanvasNodeItem, employeeNa
       humanApprovalMode: node.humanApprovalMode,
       humanAssigneeHint: node.humanAssigneeHint,
       humanTimeoutMinutes: node.humanTimeoutMinutes,
+      notifyChannel: node.notifyChannel,
+      notifyTitle: node.notifyTitle,
+      notifyMessage: node.notifyMessage,
+      notifyContinueOnError: node.notifyContinueOnError,
       noteText: node.noteText,
       noteColor: node.noteColor,
     },

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { App as AntApp, Button, Divider, Empty, Space, Tag, Typography } from "antd";
-import { ArrowRightOutlined, ReloadOutlined, RobotOutlined, SendOutlined, SwapOutlined } from "@ant-design/icons";
+import { ArrowRightOutlined, ReloadOutlined, SendOutlined, SwapOutlined } from "@ant-design/icons";
+import { IconAgent } from "../../icons/IconAgent";
 import type { BotHandoffEntry, CollabAgentSummary } from "../../../types/collaboration";
 import {
   agentStatusLabel,
@@ -15,10 +16,12 @@ export function BotTeamPanel({
   agentId,
   refreshKey = 0,
   onDelegateToPeer,
+  onOpenPeerBot,
 }: {
   agentId: string;
   refreshKey?: number;
   onDelegateToPeer: (peer: CollabAgentSummary) => void;
+  onOpenPeerBot?: (peerAgentId: string) => void;
 }) {
   const { message } = AntApp.useApp();
   const [peers, setPeers] = useState<CollabAgentSummary[]>([]);
@@ -92,8 +95,8 @@ export function BotTeamPanel({
                     <Button
                       size="small"
                       type="link"
-                      icon={<RobotOutlined />}
-                      onClick={() => openGlobalAgent(peer.id)}
+                      icon={<IconAgent />}
+                      onClick={() => (onOpenPeerBot ? onOpenPeerBot(peer.id) : openGlobalAgent(peer.id))}
                     >
                       打开工作台
                     </Button>

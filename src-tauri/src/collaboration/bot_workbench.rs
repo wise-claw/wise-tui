@@ -1218,3 +1218,821 @@ pub fn list_bot_handoffs(conn: &Connection, agent_id: &str, limit: usize) -> CRe
     }
     Ok(out)
 }
+
+// ── 7. Bot Roster Preferences & Enriched Studio Roster ──
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotRosterPrefs {
+    pub agent_id: String,
+    pub pinned: bool,
+    pub pin_order: i64,
+    pub avatar_style: String,
+    pub role_badge: String,
+    pub bound_repository_id: Option<i64>,
+    pub last_read_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UpdateBotRosterPrefsInput {
+    pub agent_id: String,
+    pub pinned: Option<bool>,
+    pub pin_order: Option<i64>,
+    pub avatar_style: Option<String>,
+    pub role_badge: Option<String>,
+    /// Use `Some(Some(id))` to bind, `Some(None)` to unbind, `None` to leave unchanged.
+    #[serde(default, deserialize_with = "deserialize_double_option_i64")]
+    pub bound_repository_id: Option<Option<i64>>,
+}
+
+fn deserialize_double_option_i64<'de, D>(deserializer: D) -> Result<Option<Option<i64>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::<i64>::deserialize(deserializer)?))
+}
+
+fn normalize_avatar_style(raw: &str) -> &'static str {
+    match raw.trim() {
+        "blob" => "blob",
+        "pixel" => "pixel",
+        "spark" => "spark",
+        "orb" => "orb",
+        _ => "mascot",
+    }
+}
+
+pub fn get_bot_roster_prefs(conn: &Connection, agent_id: &str) -> CResult<BotRosterPrefs> {
+    let row = conn
+        .query_row(
+            "SELECT agent_id, pinned, pin_order, avatar_style, role_badge, bound_repository_id, last_read_at, updated_at
+             FROM bot_roster_prefs WHERE agent_id = ?1",
+            params![agent_id],
+            |r| {
+                Ok(BotRosterPrefs {
+                    agent_id: r.get(0)?,
+                    pinned: r.get::<_, i64>(1)? != 0,
+                    pin_order: r.get(2)?,
+                    avatar_style: r.get(3)?,
+                    role_badge: r.get(4)?,
+                    bound_repository_id: r.get(5)?,
+                    last_read_at: r.get(6)?,
+                    updated_at: r.get(7)?,
+                })
+            },
+        )
+        .optional()?;
+    Ok(row.unwrap_or_else(|| BotRosterPrefs {
+        agent_id: agent_id.to_string(),
+        pinned: false,
+        pin_order: 0,
+        avatar_style: "mascot".into(),
+        role_badge: String::new(),
+        bound_repository_id: None,
+        last_read_at: 0,
+        updated_at: 0,
+    }))
+}
+
+pub fn get_bound_repository_id(conn: &Connection, agent_id: &str) -> Option<i64> {
+    get_bot_roster_prefs(conn, agent_id)
+        .ok()
+        .and_then(|p| p.bound_repository_id)
+}
+
+pub fn background_task_repository_id_for_requirement(
+    conn: &Connection,
+    requirement_id: &str,
+) -> Option<i64> {
+    conn.query_row(
+        "SELECT repository_id FROM bot_background_tasks WHERE child_requirement_id = ?1 LIMIT 1",
+        params![requirement_id],
+        |r| r.get::<_, Option<i64>>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .flatten()
+}
+
+pub fn update_bot_roster_prefs(
+    conn: &Connection,
+    input: &UpdateBotRosterPrefsInput,
+) -> CResult<BotRosterPrefs> {
+    tx(conn, |conn| {
+        let _ = agents::get_agent(conn, &input.agent_id)?;
+        let existing = get_bot_roster_prefs(conn, &input.agent_id)?;
+        let pinned = input.pinned.unwrap_or(existing.pinned);
+        let pin_order = match input.pin_order {
+            Some(order) => order,
+            None if pinned && !existing.pinned => {
+                let max_order: i64 = conn.query_row(
+                    "SELECT COALESCE(MAX(pin_order), 0) FROM bot_roster_prefs WHERE pinned = 1",
+                    [],
+                    |r| r.get(0),
+                )?;
+                max_order + 1
+            }
+            None => existing.pin_order,
+        };
+        let avatar_style = match input.avatar_style.as_deref() {
+            Some(raw) => normalize_avatar_style(raw).to_string(),
+            None => existing.avatar_style,
+        };
+        let role_badge = match input.role_badge.as_deref() {
+            Some(raw) => truncate_chars(raw.trim(), 40),
+            None => existing.role_badge,
+        };
+        let bound_repository_id = match input.bound_repository_id {
+            Some(next) => next,
+            None => existing.bound_repository_id,
+        };
+        let now = now_ms();
+        conn.execute(
+            "INSERT INTO bot_roster_prefs (
+                agent_id, pinned, pin_order, avatar_style, role_badge, bound_repository_id, last_read_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(agent_id) DO UPDATE SET
+                pinned = excluded.pinned,
+                pin_order = excluded.pin_order,
+                avatar_style = excluded.avatar_style,
+                role_badge = excluded.role_badge,
+                bound_repository_id = excluded.bound_repository_id,
+                updated_at = excluded.updated_at",
+            params![
+                input.agent_id,
+                pinned as i64,
+                pin_order,
+                avatar_style,
+                role_badge,
+                bound_repository_id,
+                existing.last_read_at,
+                now
+            ],
+        )?;
+        get_bot_roster_prefs(conn, &input.agent_id)
+    })
+}
+
+pub fn mark_bot_read(conn: &Connection, agent_id: &str) -> CResult<BotRosterPrefs> {
+    tx(conn, |conn| {
+        let _ = agents::get_agent(conn, agent_id)?;
+        let existing = get_bot_roster_prefs(conn, agent_id)?;
+        let now = now_ms();
+        conn.execute(
+            "INSERT INTO bot_roster_prefs (
+                agent_id, pinned, pin_order, avatar_style, role_badge, bound_repository_id, last_read_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+             ON CONFLICT(agent_id) DO UPDATE SET
+                last_read_at = excluded.last_read_at,
+                updated_at = excluded.updated_at",
+            params![
+                agent_id,
+                existing.pinned as i64,
+                existing.pin_order,
+                existing.avatar_style,
+                existing.role_badge,
+                existing.bound_repository_id,
+                now
+            ],
+        )?;
+        get_bot_roster_prefs(conn, agent_id)
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotRosterItem {
+    pub agent: Value,
+    pub pinned: bool,
+    pub pin_order: i64,
+    pub avatar_style: String,
+    pub role_badge: String,
+    pub bound_repository_id: Option<i64>,
+    pub last_read_at: i64,
+    pub active_thread_count: i64,
+    pub running_task_count: i64,
+    pub running_bg_task_count: i64,
+    pub pending_approval_count: i64,
+    pub routine_count: i64,
+    pub local_skill_count: i64,
+    pub collaborator_count: i64,
+    pub latest_activity_at: i64,
+    pub latest_preview: String,
+    pub has_unread: bool,
+}
+
+fn count_bot_local_skills_fast(agent_id: &str) -> i64 {
+    let Ok(dir) = runtime::global_workspace(agent_id) else {
+        return 0;
+    };
+    let skills_dir = PathBuf::from(dir).join("skills");
+    let Ok(rd) = fs::read_dir(&skills_dir) else {
+        return 0;
+    };
+    rd.flatten()
+        .filter(|e| e.path().is_dir() && e.path().join("SKILL.md").is_file())
+        .count() as i64
+}
+
+pub fn list_bot_roster(conn: &Connection, include_archived: bool) -> CResult<Vec<BotRosterItem>> {
+    let all_agents = agents::list_agents(conn, include_archived)?;
+    let global_agents: Vec<_> = all_agents
+        .into_iter()
+        .filter(|p| p.draft.scope == "global")
+        .collect();
+    let total_peer_count = (global_agents.len().saturating_sub(1)) as i64;
+
+    let mut out = Vec::with_capacity(global_agents.len());
+    for profile in global_agents {
+        let prefs = get_bot_roster_prefs(conn, &profile.id)?;
+        let mut agent_json = agents::agent_summary_json(&profile);
+        agent_json["bindings"] = serde_json::to_value(agents::list_bindings(conn, &profile.id, false)?)?;
+        agent_json["model"] = serde_json::to_value(&profile.draft.model)?;
+
+        let active_thread_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM agent_threads WHERE agent_id = ?1 AND archived = 0",
+            params![profile.id],
+            |r| r.get(0),
+        )?;
+        let running_task_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM collab_tasks t
+             JOIN collab_requirements r ON r.id = t.requirement_id
+             WHERE t.executor_agent_id = ?1 AND t.active = 1
+               AND r.control_status NOT IN ('cancelled', 'paused')
+               AND t.state IN ('ready', 'running', 'checking')",
+            params![profile.id],
+            |r| r.get(0),
+        )?;
+        let running_bg_task_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM bot_background_tasks
+             WHERE parent_agent_id = ?1 AND status IN ('queued', 'running')",
+            params![profile.id],
+            |r| r.get(0),
+        )?;
+        let pending_approval_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM agent_approvals WHERE agent_id = ?1 AND status = 'pending'",
+            params![profile.id],
+            |r| r.get(0),
+        )?;
+        let routine_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM agent_automations WHERE agent_id = ?1",
+            params![profile.id],
+            |r| r.get(0),
+        )?;
+        let local_skill_count = count_bot_local_skills_fast(&profile.id);
+        let configured_delegates = profile.draft.delegation_policy.allowed_executor_agent_ids.len() as i64;
+        let collaborator_count = if configured_delegates > 0 {
+            configured_delegates
+        } else {
+            total_peer_count
+        };
+
+        let latest_thread: Option<(String, i64)> = conn
+            .query_row(
+                "SELECT last_message_preview, updated_at FROM agent_threads
+                 WHERE agent_id = ?1 AND archived = 0
+                 ORDER BY updated_at DESC LIMIT 1",
+                params![profile.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let latest_bg: Option<(String, String, i64)> = conn
+            .query_row(
+                "SELECT title, status, updated_at FROM bot_background_tasks
+                 WHERE parent_agent_id = ?1
+                 ORDER BY updated_at DESC LIMIT 1",
+                params![profile.id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let latest_approval: Option<(String, i64)> = conn
+            .query_row(
+                "SELECT title, created_at FROM agent_approvals
+                 WHERE agent_id = ?1 AND status = 'pending'
+                 ORDER BY created_at DESC LIMIT 1",
+                params![profile.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+
+        let mut latest_activity_at = profile.updated_at;
+        let mut latest_preview = String::new();
+        if let Some((preview, ts)) = latest_thread {
+            if ts >= latest_activity_at || latest_preview.is_empty() {
+                latest_activity_at = latest_activity_at.max(ts);
+                if !preview.trim().is_empty() {
+                    latest_preview = preview;
+                }
+            }
+        }
+        if let Some((title, status, ts)) = latest_bg {
+            if ts >= latest_activity_at {
+                latest_activity_at = ts;
+                latest_preview = match status.as_str() {
+                    "completed" => format!("成果已回传 · {title}"),
+                    "running" | "queued" => format!("后台执行中 · {title}"),
+                    "failed" => format!("后台任务异常 · {title}"),
+                    _ => latest_preview,
+                };
+            }
+        }
+        if let Some((title, ts)) = latest_approval {
+            latest_activity_at = latest_activity_at.max(ts);
+            latest_preview = format!("待审批 · {title}");
+        }
+        if latest_preview.is_empty() {
+            latest_preview = if !profile.description.trim().is_empty() {
+                truncate_chars(profile.description.trim(), 80)
+            } else {
+                "点击开始对话或安排后台任务".to_string()
+            };
+        }
+
+        let has_unread = pending_approval_count > 0
+            || (latest_activity_at > prefs.last_read_at && prefs.last_read_at > 0);
+
+        out.push(BotRosterItem {
+            agent: agent_json,
+            pinned: prefs.pinned,
+            pin_order: prefs.pin_order,
+            avatar_style: prefs.avatar_style,
+            role_badge: prefs.role_badge,
+            bound_repository_id: prefs.bound_repository_id,
+            last_read_at: prefs.last_read_at,
+            active_thread_count,
+            running_task_count,
+            running_bg_task_count,
+            pending_approval_count,
+            routine_count,
+            local_skill_count,
+            collaborator_count,
+            latest_activity_at,
+            latest_preview,
+            has_unread,
+        });
+    }
+
+    out.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| a.pin_order.cmp(&b.pin_order))
+            .then_with(|| b.pending_approval_count.cmp(&a.pending_approval_count))
+            .then_with(|| b.latest_activity_at.cmp(&a.latest_activity_at))
+    });
+    Ok(out)
+}
+
+// ── 8. Ekko-Style Background Tasks & Deliverable Return Cards ──
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotBackgroundTask {
+    pub id: String,
+    pub parent_agent_id: String,
+    pub parent_thread_id: Option<String>,
+    pub parent_requirement_id: Option<String>,
+    pub title: String,
+    pub prompt: String,
+    pub worker_agent_id: String,
+    pub worker_agent_name: String,
+    pub engine_id: String,
+    pub model: Option<String>,
+    pub repository_id: Option<i64>,
+    pub child_requirement_id: Option<String>,
+    pub status: String,
+    pub summary: String,
+    pub result_markdown: String,
+    pub deliverable_files: Vec<String>,
+    pub delivered_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DispatchBackgroundTaskInput {
+    pub parent_agent_id: String,
+    pub parent_thread_id: Option<String>,
+    pub parent_requirement_id: Option<String>,
+    pub title: String,
+    pub prompt: String,
+    pub worker_agent_id: Option<String>,
+    pub engine_id: Option<String>,
+    pub model: Option<String>,
+    pub repository_id: Option<i64>,
+    pub request_id: Option<String>,
+}
+
+const BG_TASK_COLS: &str = "id, parent_agent_id, parent_thread_id, parent_requirement_id, title, prompt, \
+    worker_agent_id, worker_agent_name, engine_id, model, repository_id, child_requirement_id, \
+    status, summary, result_markdown, deliverable_files_json, delivered_at, created_at, updated_at";
+
+fn map_bg_task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<BotBackgroundTask> {
+    let files_raw: String = r.get(15)?;
+    let deliverable_files: Vec<String> = serde_json::from_str(&files_raw).unwrap_or_default();
+    Ok(BotBackgroundTask {
+        id: r.get(0)?,
+        parent_agent_id: r.get(1)?,
+        parent_thread_id: r.get(2)?,
+        parent_requirement_id: r.get(3)?,
+        title: r.get(4)?,
+        prompt: r.get(5)?,
+        worker_agent_id: r.get(6)?,
+        worker_agent_name: r.get(7)?,
+        engine_id: r.get(8)?,
+        model: r.get(9)?,
+        repository_id: r.get(10)?,
+        child_requirement_id: r.get(11)?,
+        status: r.get(12)?,
+        summary: r.get(13)?,
+        result_markdown: r.get(14)?,
+        deliverable_files,
+        delivered_at: r.get(16)?,
+        created_at: r.get(17)?,
+        updated_at: r.get(18)?,
+    })
+}
+
+pub fn get_background_task(conn: &Connection, task_id: &str) -> CResult<BotBackgroundTask> {
+    conn.query_row(
+        &format!("SELECT {BG_TASK_COLS} FROM bot_background_tasks WHERE id = ?1"),
+        params![task_id],
+        map_bg_task_row,
+    )
+    .optional()?
+    .ok_or_else(|| CollabError::not_found("后台任务", task_id))
+}
+
+pub fn list_background_tasks(
+    conn: &Connection,
+    parent_agent_id: &str,
+    parent_thread_id: Option<&str>,
+    limit: usize,
+) -> CResult<Vec<BotBackgroundTask>> {
+    let lim = limit.clamp(1, 200) as i64;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {BG_TASK_COLS} FROM bot_background_tasks
+         WHERE parent_agent_id = ?1
+           AND (?2 IS NULL OR parent_thread_id = ?2)
+         ORDER BY created_at DESC
+         LIMIT ?3"
+    ))?;
+    let rows = stmt
+        .query_map(params![parent_agent_id, parent_thread_id, lim], map_bg_task_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+fn extract_deliverable_summary(markdown: &str, fallback: &str) -> String {
+    for line in markdown.lines() {
+        let cleaned = line
+            .trim()
+            .trim_start_matches('#')
+            .trim_start_matches('-')
+            .trim_start_matches('*')
+            .trim_start_matches('>')
+            .trim();
+        if cleaned.is_empty() || cleaned.starts_with("```") || cleaned.starts_with("---") {
+            continue;
+        }
+        return truncate_chars(cleaned, 120);
+    }
+    truncate_chars(fallback.trim(), 120)
+}
+
+fn extract_deliverable_files(markdown: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for token in markdown.split('`').skip(1).step_by(2) {
+        let t = token.trim();
+        if t.len() >= 3
+            && t.len() <= 160
+            && !t.contains(' ')
+            && !t.starts_with("http://")
+            && !t.starts_with("https://")
+            && (t.contains('/') || t.ends_with(".md") || t.ends_with(".json") || t.ends_with(".ts") || t.ends_with(".tsx") || t.ends_with(".rs") || t.ends_with(".csv") || t.ends_with(".pdf"))
+            && !found.iter().any(|existing| existing == t)
+        {
+            found.push(t.to_string());
+            if found.len() >= 12 {
+                break;
+            }
+        }
+    }
+    found
+}
+
+pub fn dispatch_background_task(
+    conn: &Connection,
+    input: &DispatchBackgroundTaskInput,
+    repos: &RepoDirectory,
+) -> CResult<BotBackgroundTask> {
+    tx(conn, |conn| {
+        let parent = agents::get_agent(conn, &input.parent_agent_id)?;
+        let title = input.title.trim();
+        let prompt = input.prompt.trim();
+        if title.is_empty() || prompt.is_empty() {
+            return Err(CollabError::invalid("后台任务需要标题和具体指令"));
+        }
+        let worker_id = input
+            .worker_agent_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&parent.id);
+        let worker = agents::get_agent(conn, worker_id)?;
+        if worker.draft.scope != "global" {
+            return Err(CollabError::invalid(format!(
+                "「{}」是仓库智能体，后台并行任务请派发给全局 Bot 搭档",
+                worker.name
+            )));
+        }
+        if worker.status != "enabled" {
+            return Err(CollabError::new(
+                codes::AGENT_DISABLED,
+                format!("执行搭档「{}」尚未启用，请先启用后再派发后台任务", worker.name),
+            ));
+        }
+
+        let effective_engine = input
+            .engine_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|e| if e == "codex" { "codex-rpc" } else { e })
+            .unwrap_or(worker.draft.engine_id.as_str())
+            .to_string();
+        let effective_model = input
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| worker.draft.model.clone());
+
+        let repo_id = input
+            .repository_id
+            .or_else(|| get_bound_repository_id(conn, &parent.id));
+        let repo_note = repo_id
+            .and_then(|rid| repos.get(&rid))
+            .map(|repo| {
+                format!(
+                    "\n\n【关联本地项目工作区】项目「{}」，路径：`{}`。如需读取或分析项目文件可直接访问该路径。",
+                    repo.name, repo.path
+                )
+            })
+            .unwrap_or_default();
+
+        let bg_id = new_id("bgt");
+        let req_key = input
+            .request_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|k| format!("bgt:{}:{k}", parent.id))
+            .unwrap_or_else(|| format!("bgt:{bg_id}"));
+
+        let full_body = format!(
+            "【后台委派任务 · 来自「{}」】\n任务标题：{}\n\n{}{}\n\n完成后请直接输出结构化中文成果摘要（包含关键结论、检查项或产物路径），系统将自动回传至主对话。",
+            parent.name, title, prompt, repo_note
+        );
+        let matrix = runtime::load_matrix(conn)?;
+        let dispatched = requirements::dispatch_to_agent(
+            conn,
+            &DispatchIntentInput {
+                request_id: req_key,
+                origin_session_id: Some("wise-bot-bg".into()),
+                origin_message_id: Some(bg_id.clone()),
+                agent_id: worker.id.clone(),
+                mode: "execute".into(),
+                title: Some(format!("后台任务：{}", truncate_chars(title, 80))),
+                body: full_body,
+                engine_override: Some(effective_engine.clone()),
+                model_override: effective_model.clone(),
+                ..Default::default()
+            },
+            repos,
+            &matrix,
+        )?;
+
+        let now = now_ms();
+        let parent_thread_id = input
+            .parent_thread_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let parent_req_id = input
+            .parent_requirement_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        conn.execute(
+            "INSERT INTO bot_background_tasks (
+                id, parent_agent_id, parent_thread_id, parent_requirement_id, title, prompt,
+                worker_agent_id, worker_agent_name, engine_id, model, repository_id,
+                child_requirement_id, status, summary, result_markdown, deliverable_files_json,
+                delivered_at, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'queued', '', '', '[]', NULL, ?13, ?13)",
+            params![
+                bg_id,
+                parent.id,
+                parent_thread_id,
+                parent_req_id,
+                truncate_chars(title, 120),
+                truncate_chars(prompt, 8000),
+                worker.id,
+                worker.name,
+                effective_engine,
+                effective_model,
+                repo_id,
+                dispatched.requirement_id,
+                now
+            ],
+        )?;
+
+        if let Some(tid) = parent_thread_id.as_deref() {
+            let preview = format!("已安排后台任务 · {}", truncate_chars(title, 60));
+            let _ = conn.execute(
+                "UPDATE agent_threads SET last_message_preview = ?2, updated_at = ?3 WHERE id = ?1",
+                params![tid, preview, now],
+            );
+        }
+
+        get_background_task(conn, &bg_id)
+    })
+}
+
+pub fn mark_background_task_running_for_requirement(
+    conn: &Connection,
+    requirement_id: &str,
+) -> CResult<()> {
+    let now = now_ms();
+    conn.execute(
+        "UPDATE bot_background_tasks
+         SET status = 'running', updated_at = ?2
+         WHERE child_requirement_id = ?1 AND status = 'queued'",
+        params![requirement_id, now],
+    )?;
+    Ok(())
+}
+
+pub fn settle_background_task_for_requirement(
+    conn: &Connection,
+    requirement_id: &str,
+    outcome: &str,
+    reply: Option<&str>,
+    message: Option<&str>,
+) -> CResult<()> {
+    let row: Option<(String, String, Option<String>, Option<i64>)> = conn
+        .query_row(
+            "SELECT id, title, parent_thread_id, delivered_at FROM bot_background_tasks
+             WHERE child_requirement_id = ?1 LIMIT 1",
+            params![requirement_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((bg_id, title, parent_thread_id, delivered_at)) = row else {
+        return Ok(());
+    };
+    // Idempotent settlement: never duplicate delivery if already settled.
+    if delivered_at.is_some() {
+        return Ok(());
+    }
+    let next_status = match outcome {
+        "completed" => "completed",
+        "stopped" => "cancelled",
+        _ => "failed",
+    };
+    let result_md = reply
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| message.map(str::trim).filter(|s| !s.is_empty()))
+        .unwrap_or(match next_status {
+            "completed" => "后台任务已完成。",
+            "cancelled" => "后台任务已停止。",
+            _ => "后台任务执行未完成。",
+        });
+    let summary = extract_deliverable_summary(result_md, &title);
+    let files = extract_deliverable_files(result_md);
+    let files_json = serde_json::to_string(&files).unwrap_or_else(|_| "[]".into());
+    let now = now_ms();
+    conn.execute(
+        "UPDATE bot_background_tasks
+         SET status = ?2, summary = ?3, result_markdown = ?4, deliverable_files_json = ?5,
+             delivered_at = ?6, updated_at = ?6
+         WHERE id = ?1",
+        params![bg_id, next_status, summary, result_md, files_json, now],
+    )?;
+    if let Some(tid) = parent_thread_id.as_deref() {
+        let preview = match next_status {
+            "completed" => format!("成果已回传 · {}", truncate_chars(&title, 60)),
+            "cancelled" => format!("后台任务已停止 · {}", truncate_chars(&title, 60)),
+            _ => format!("后台任务异常 · {}", truncate_chars(&title, 60)),
+        };
+        let _ = conn.execute(
+            "UPDATE agent_threads SET last_message_preview = ?2, updated_at = ?3 WHERE id = ?1",
+            params![tid, preview, now],
+        );
+    }
+    Ok(())
+}
+
+pub fn cancel_background_task(conn: &Connection, task_id: &str) -> CResult<BotBackgroundTask> {
+    tx(conn, |conn| {
+        let existing = get_background_task(conn, task_id)?;
+        if matches!(existing.status.as_str(), "completed" | "cancelled") {
+            return Ok(existing);
+        }
+        if let Some(child_req) = existing.child_requirement_id.as_deref() {
+            let _ = requirements::control(
+                conn,
+                &requirements::ControlInput {
+                    request_id: format!("bgt-cancel:{}:{}", existing.id, now_ms()),
+                    requirement_id: child_req.to_string(),
+                    action: "cancel".into(),
+                    expected_revision: None,
+                },
+            );
+        }
+        let now = now_ms();
+        conn.execute(
+            "UPDATE bot_background_tasks
+             SET status = 'cancelled', summary = CASE WHEN summary = '' THEN '已手动停止后台任务' ELSE summary END,
+                 delivered_at = COALESCE(delivered_at, ?2), updated_at = ?2
+             WHERE id = ?1",
+            params![existing.id, now],
+        )?;
+        get_background_task(conn, &existing.id)
+    })
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteerBackgroundTaskInput {
+    pub task_id: String,
+    pub instruction: String,
+}
+
+pub fn steer_background_task(
+    conn: &Connection,
+    input: &SteerBackgroundTaskInput,
+    repos: &RepoDirectory,
+) -> CResult<BotBackgroundTask> {
+    let instruction = input.instruction.trim();
+    if instruction.is_empty() {
+        return Err(CollabError::invalid("请输入调整方向的具体说明"));
+    }
+    let existing = get_background_task(conn, &input.task_id)?;
+    if matches!(existing.status.as_str(), "queued" | "running") {
+        let _ = cancel_background_task(conn, &existing.id)?;
+    }
+    let next_prompt = format!(
+        "【任务纠偏 / 追加要求】\n原任务目标：{}\n\n最新调整要求：{}\n\n请基于以上最新要求重新完成并输出结构化成果。",
+        existing.prompt, instruction
+    );
+    dispatch_background_task(
+        conn,
+        &DispatchBackgroundTaskInput {
+            parent_agent_id: existing.parent_agent_id,
+            parent_thread_id: existing.parent_thread_id,
+            parent_requirement_id: existing.parent_requirement_id,
+            title: existing.title,
+            prompt: next_prompt,
+            worker_agent_id: Some(existing.worker_agent_id),
+            engine_id: Some(existing.engine_id),
+            model: existing.model,
+            repository_id: existing.repository_id,
+            request_id: None,
+        },
+        repos,
+    )
+}
+
+pub fn thread_background_tasks_for_context(
+    conn: &Connection,
+    parent_agent_id: &str,
+    thread_id: Option<&str>,
+) -> CResult<Vec<Value>> {
+    let items = list_background_tasks(conn, parent_agent_id, thread_id, 12)?;
+    Ok(items
+        .into_iter()
+        .map(|t| {
+            serde_json::json!({
+                "id": t.id,
+                "title": t.title,
+                "workerAgentName": t.worker_agent_name,
+                "engineId": t.engine_id,
+                "status": t.status,
+                "summary": t.summary,
+                "resultExcerpt": truncate_chars(&t.result_markdown, 1200),
+                "deliverableFiles": t.deliverable_files,
+                "deliveredAt": t.delivered_at,
+            })
+        })
+        .collect())
+}

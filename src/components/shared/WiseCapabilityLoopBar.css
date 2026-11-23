@@ -1,0 +1,92 @@
+/* Wise 能力一体化闭环条（共享于多工作台顶部） */
+.wise-capability-loop {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 24px 0;
+  overflow-x: auto;
+}
+
+.wise-capability-loop--compact {
+  padding: 8px 24px 0;
+}
+
+.wise-capability-loop__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.wise-capability-loop__card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.wise-capability-loop--compact .wise-capability-loop__card {
+  padding: 4px 9px;
+}
+
+.wise-capability-loop__card:hover {
+  border-color: var(--ant-color-primary);
+  background: color-mix(in srgb, var(--ant-color-primary) 5%, var(--ant-color-bg-container));
+}
+
+.wise-capability-loop__card--active {
+  border-color: var(--ant-color-primary);
+  background: color-mix(in srgb, var(--ant-color-primary) 9%, var(--ant-color-bg-container));
+}
+
+.wise-capability-loop__card--hub {
+  border-style: dashed;
+  margin-left: auto;
+}
+
+.wise-capability-loop__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ant-color-primary) 10%, transparent);
+  color: var(--ant-color-primary);
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.wise-capability-loop__text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.wise-capability-loop__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.wise-capability-loop__metric {
+  font-size: 11px;
+  color: var(--ant-color-text-secondary);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.wise-capability-loop__arrow {
+  font-size: 11px;
+  color: var(--ant-color-text-quaternary);
+}

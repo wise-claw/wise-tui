@@ -3,6 +3,7 @@ import {
   CheckCircleOutlined,
   CloseCircleOutlined,
   ExperimentOutlined,
+  GatewayOutlined,
   MergeCellsOutlined,
   PlayCircleOutlined,
   PlusOutlined,
@@ -44,6 +45,9 @@ import {
   type IncidentStage,
 } from "../../services/incidentPipeline";
 import type { WorktreeInboxDiffPreview, WorktreeInboxTask } from "../../services/worktreeInbox";
+import { executeWorkflowChannelNotify } from "../../services/workflowChannelNotify";
+import { navigateWiseWorkbench } from "../../services/wiseUiNavigation";
+import { updateWiseWorkbenchPulse } from "../../stores/wiseWorkbenchPulseStore";
 import {
   AuthorPanelEmptyShell,
   AuthorPanelHubTab,
@@ -197,6 +201,9 @@ export function IncidentPipelinePanel({
           ? list.filter((r) => ["reproducing", "fixing", "regressing"].includes(r.stage))
           : list;
       setSummary(sum);
+      updateWiseWorkbenchPulse({
+        incidentActiveCount: (sum.sensed ?? 0) + (sum.active ?? 0) + (sum.readyForReview ?? 0),
+      });
       setRuns(filtered);
       setSelectedId((curr) => {
         if (curr && filtered.some((r) => r.id === curr)) return curr;
@@ -338,6 +345,55 @@ export function IncidentPipelinePanel({
     },
     [refresh],
   );
+
+  const handleNotifyChannels = useCallback(async (run: IncidentPipelineRun) => {
+    setBusyId(`${run.id}_notify`);
+    try {
+      const stageLabel = STAGE_META[run.stage]?.label ?? run.stage;
+      const body = [
+        `- 仓库：${repoBasename(run.repositoryPath)}`,
+        `- 阶段：${stageLabel}（严重级别：${run.severity}）`,
+        `- 类型：${run.kind}`,
+        run.pageUrl ? `- 页面：${run.pageUrl}` : "",
+        run.reproSummary ? `- 复现摘要：${run.reproSummary}` : "",
+        run.regressionDetail ? `- 回归结果：${run.regressionDetail}` : "",
+        `- 详情：${run.message}`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+      const res = await executeWorkflowChannelNotify(
+        {
+          channel: "all",
+          title: `Wise 感知修复闭环 · ${run.title || run.kind}`,
+          message: body,
+          continueOnError: true,
+        },
+        {},
+      );
+      if (res.ok) {
+        message.success(res.summary || "已推送异常进展至远程通道");
+      } else {
+        message.warning({
+          content: (
+            <Space size={6}>
+              <span>{res.summary || "尚未配置推送通道"}</span>
+              <Button
+                size="small"
+                type="link"
+                style={{ padding: 0, height: "auto" }}
+                onClick={() => navigateWiseWorkbench("channels")}
+              >
+                去配置远程入口
+              </Button>
+            </Space>
+          ),
+          duration: 5,
+        });
+      }
+    } finally {
+      setBusyId(null);
+    }
+  }, []);
 
   const handleDismiss = useCallback(
     async (run: IncidentPipelineRun) => {
@@ -651,6 +707,15 @@ export function IncidentPipelinePanel({
                         忽略
                       </Button>
                     ) : null}
+
+                    <Button
+                      size="small"
+                      icon={<GatewayOutlined />}
+                      loading={busyId === `${selectedRun.id}_notify`}
+                      onClick={() => void handleNotifyChannels(selectedRun)}
+                    >
+                      推送通道
+                    </Button>
                   </Space>
                 </div>
 

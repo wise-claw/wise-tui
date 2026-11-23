@@ -43,8 +43,15 @@ import {
   createWorkflowRuntimeState,
   resolveWorkflowDispatchNodeType,
   resolveGraphRollbackNode,
+  workflowVariablesFromGraph,
   type WorkflowGraphRuntimeState,
 } from "../services/workflowGraphRuntime";
+import { executeWorkflowChannelNotify, notifyConfigFromNodeData } from "../services/workflowChannelNotify";
+import {
+  combineExecutorPreambleWithDispatchInput,
+  resolveWorkflowDispatchExecutor,
+} from "../services/workflowExecutorRuntime";
+import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine";
 import {
   buildTeamWorkerExecutePrompt,
   candidateInProgressTasksForSession,
@@ -54,7 +61,6 @@ import {
   logWorkflowTrace,
   makePreviewText,
   orderedExecutableNodes,
-  resolveTeamDispatchTargetEmployee,
   sha256Hex,
   snapshotTeamWorkerExecuteInput,
   snapshotWorkflowAssistantOutput,
@@ -79,7 +85,11 @@ import { markExecutionEnvironmentDispatchItemExited } from "../stores/executionE
 type CreateSession = (
   repositoryPath: string,
   repositoryName: string,
-  opts?: { skipActivate?: boolean },
+  opts?: {
+    skipActivate?: boolean;
+    connectionKind?: "oneshot" | "streaming";
+    initialExecutionEngine?: SessionExecutionEngine;
+  },
 ) => Promise<string>;
 
 type ExecuteSession = (
@@ -362,6 +372,136 @@ export function useWorkflowTeamAutomation({
         return true;
       }
 
+      if (dispatch.nodeType === "notify") {
+        const ownerSession =
+          sessionsLiveRef.current.find((item) => item.id === task.creator) ??
+          sessionsRef.current.find((item) => item.id === task.creator);
+        if (!ownerSession) {
+          return false;
+        }
+        const nodeId = dispatch.nodeId?.trim() ?? "";
+        let graphItem = null;
+        try {
+          graphItem = await getWorkflowGraph({ workflowId: task.workflowId });
+        } catch {
+          graphItem = null;
+        }
+        const notifyNode = nodeId
+          ? graphItem?.graph?.nodes.find((item) => item.id === nodeId)
+          : graphItem?.graph?.nodes.find((item) => item.type === "notify");
+        const notifyCfg = notifyConfigFromNodeData(notifyNode?.data);
+        const runtimeState = workflowRuntimeStateByTaskIdRef.current[task.id];
+        const vars: Record<string, string> = {
+          ...workflowVariablesFromGraph(graphItem?.graph, runtimeState?.loopStack, runtimeState?.runtimeVariables),
+          last_output: (runtimeState?.lastOutput ?? "").trim(),
+          task_content: task.content,
+        };
+        const notifyRes = await executeWorkflowChannelNotify(notifyCfg, vars);
+        const outputText = notifyRes.summary || (notifyRes.ok ? "通道通知已发送" : "通道通知未送达");
+        setWorkflowRuntimeSnapshotsByTaskId((prev) => {
+          const updated = updateSnapshotOutput([...(prev[task.id] ?? [])], outputText);
+          return { ...prev, [task.id]: updated.snapshots };
+        });
+        appendSystemMessage(
+          ownerSession.id,
+          [
+            notifyRes.ok ? "工作流通道通知已发送" : "工作流通道通知未完全送达",
+            `- 节点：${dispatch.employeeName.trim() || "通道通知"}`,
+            `- 结果：${outputText}`,
+          ].join("\n"),
+        );
+
+        try {
+          if (!graphItem?.graph?.nodes?.length || !runtimeState) {
+            return notifyRes.ok;
+          }
+          const nextStep = advanceWorkflowGraph({
+            graph: graphItem.graph,
+            state: runtimeState,
+            startContent: task.content,
+            lastOutput: runtimeState.lastOutput ?? outputText,
+          });
+          setWorkflowRuntimeStateByTaskId((prev) => ({ ...prev, [task.id]: nextStep.state }));
+          const decisionSnapshot: WorkflowRuntimeStepSnapshot = {
+            id: `${task.id}-notify-decision-${Date.now()}`,
+            taskId: task.id,
+            phase: "decision",
+            fromNodeId: notifyNode?.id,
+            toNodeId: nextStep.dispatch?.nodeId ?? nextStep.state.currentNodeId,
+            toNodeName: nextStep.dispatch?.employeeName ?? (nextStep.completed ? "结束" : nextStep.state.currentNodeId),
+            toNodeType: nextStep.dispatch?.nodeType ?? (nextStep.completed ? "end" : undefined),
+            inputPreview: snapshotWorkflowDispatchInput(dispatch.input),
+            outputPreview: outputText,
+            createdAt: Date.now(),
+          };
+          let nextDispatchSnapshotId: string | undefined;
+          setWorkflowRuntimeSnapshotsByTaskId((prev) => {
+            const list = [...(prev[task.id] ?? []), decisionSnapshot];
+            if (nextStep.dispatch && !nextStep.completed) {
+              const nextDispatchSnapshot: WorkflowRuntimeStepSnapshot = {
+                id: `${task.id}-dispatch-after-notify-${Date.now()}`,
+                taskId: task.id,
+                phase: "dispatch",
+                fromNodeId: notifyNode?.id,
+                toNodeId: nextStep.dispatch.nodeId,
+                toNodeName: nextStep.dispatch.employeeName,
+                toNodeType: nextStep.dispatch.nodeType,
+                inputPreview: snapshotWorkflowDispatchInput(nextStep.dispatch.input),
+                outputPreview: "(待执行)",
+                createdAt: Date.now(),
+              };
+              nextDispatchSnapshotId = nextDispatchSnapshot.id;
+              list.push(nextDispatchSnapshot);
+            }
+            return { ...prev, [task.id]: list };
+          });
+          try {
+            const runtimeEvent = await appendTaskEvent({
+              taskId: task.id,
+              eventType: "workflow_runtime_snapshot",
+              payloadJson: JSON.stringify({ action: "runtime_snapshot", snapshot: decisionSnapshot }),
+            });
+            setWorkflowTaskEventsByTaskId((prev) => ({
+              ...prev,
+              [task.id]: [...(prev[task.id] ?? []), runtimeEvent],
+            }));
+          } catch {
+            /* ignore snapshot persistence error */
+          }
+          if (nextStep.dispatch && !nextStep.completed) {
+            return dispatchTeamStepToEmployeeSession({
+              task,
+              dispatch: {
+                nodeId: nextStep.dispatch.nodeId,
+                employeeId: nextStep.dispatch.employeeId,
+                employeeName: nextStep.dispatch.employeeName,
+                nodeType: nextStep.dispatch.nodeType,
+                input: nextStep.dispatch.input,
+              },
+              previousNodeLabel: dispatch.employeeName,
+              attachExecutorToSnapshotId: nextDispatchSnapshotId,
+            });
+          }
+          if (nextStep.completed) {
+            const endedTask = await endWorkflowTask({
+              taskId: task.id,
+              reason: "到达结束节点自动完成",
+            });
+            setWorkflowTasks((prev) => prev.map((item) => (item.id === endedTask.id ? endedTask : item)));
+            const [events, pendingEmployees] = await Promise.all([
+              listTaskEvents(endedTask.id),
+              listTaskPendingEmployees(endedTask.id),
+            ]);
+            setWorkflowTaskEventsByTaskId((prev) => ({ ...prev, [endedTask.id]: events }));
+            setTaskPendingEmployeesByTaskId((prev) => ({ ...prev, [endedTask.id]: pendingEmployees }));
+          }
+          return notifyRes.ok;
+        } catch (error) {
+          console.error("Failed to advance workflow after notify node:", error);
+          return false;
+        }
+      }
+
       if (dispatch.nodeType === "code") {
         const ownerSession =
           sessionsLiveRef.current.find((item) => item.id === task.creator) ??
@@ -553,17 +693,23 @@ export function useWorkflowTeamAutomation({
         }
       }
 
-      const ownerSession = sessionsRef.current.find((item) => item.id === task.creator);
+      const ownerSession =
+        sessionsLiveRef.current.find((item) => item.id === task.creator) ??
+        sessionsRef.current.find((item) => item.id === task.creator);
       if (!ownerSession) {
         return false;
       }
       const targetEmployeeName = dispatch.employeeName.trim();
       const pendingEmployees = taskPendingEmployeesByTaskIdRef.current[task.id] ?? [];
-      const targetEmployee = resolveTeamDispatchTargetEmployee(dispatch, employeesRef.current, pendingEmployees);
-      if (!targetEmployee) {
+      const resolvedExecutor = await resolveWorkflowDispatchExecutor({
+        dispatch,
+        employees: employeesRef.current,
+        pendingEmployees,
+      });
+      if (!resolvedExecutor) {
         const targetEmployeeId = dispatch.employeeId?.trim();
         const employeeHint = targetEmployeeId ? `${targetEmployeeName}（ID: ${targetEmployeeId}）` : targetEmployeeName;
-        const errorText = `团队流程分发失败：未找到员工「${employeeHint}」，请检查团队节点配置。`;
+        const errorText = `团队流程分发失败：未找到执行角色「${employeeHint}」，请检查智能体 / 助手 / 终端节点配置。`;
         appendSystemMessage(ownerSession.id, errorText);
         const failedSnapshot: WorkflowRuntimeStepSnapshot = {
           id: `${task.id}-dispatch-error-${Date.now()}`,
@@ -602,11 +748,15 @@ export function useWorkflowTeamAutomation({
         }
         return false;
       }
+      const targetEmployee = resolvedExecutor.employee;
       const { workerTabId: targetSessionId, created } = await resolveOrCreateTerminalWorkerTab(
         terminalDispatchDeps.current,
         ownerSession.repositoryPath,
         ownerSession.repositoryName,
         targetEmployee,
+        resolvedExecutor.preferredEngine
+          ? { initialExecutionEngine: resolvedExecutor.preferredEngine }
+          : undefined,
       );
       if (!targetSessionId) {
         return false;
@@ -619,7 +769,8 @@ export function useWorkflowTeamAutomation({
           executorSessionId: targetSessionId,
         });
       }
-      const autoPrompt = buildTeamWorkerExecutePrompt(dispatch.input, targetEmployee.agentType?.trim());
+      const baseAutoPrompt = buildTeamWorkerExecutePrompt(dispatch.input, targetEmployee.agentType?.trim());
+      const autoPrompt = combineExecutorPreambleWithDispatchInput(resolvedExecutor.preamble, baseAutoPrompt);
       const userBubblePrompt = dispatch.input.trim();
       workflowTaskByWorkerSessionRef.current.set(targetSessionId, task.id);
       const targetSession = sessionsRef.current.find((item) => item.id === targetSessionId);

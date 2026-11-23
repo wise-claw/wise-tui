@@ -1,9 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   BotApproval,
+  BotAvatarStyle,
+  BotBackgroundTask,
   BotBlueprint,
   BotHandoffEntry,
   BotLocalSkill,
+  BotRosterItem,
+  BotRosterPrefs,
   BotThread,
   BotThreadKind,
   BotWorkspaceFileContent,
@@ -148,4 +152,69 @@ export const listBotHandoffs = (agentId: string, limit = 30) =>
 export const openBotBrowser = (url?: string) =>
   invoke<{ opened: boolean; url: string; focused: boolean }>("collab_open_bot_browser", {
     url: url ?? null,
+  });
+
+// ── Bot Studio 花名册与偏好（置顶 / 头像风格 / 关联项目 / 未读） ──
+
+export const listBotRoster = (includeArchived = false) =>
+  invoke<BotRosterItem[]>("collab_list_bot_roster", { includeArchived });
+
+export const updateBotRosterPrefs = (input: {
+  agentId: string;
+  pinned?: boolean;
+  pinOrder?: number;
+  avatarStyle?: BotAvatarStyle;
+  roleBadge?: string;
+  boundRepositoryId?: number | null;
+}) => invoke<BotRosterPrefs>("collab_update_bot_roster_prefs", { input });
+
+export const markBotRead = (agentId: string) =>
+  invoke<BotRosterPrefs>("collab_mark_bot_read", { agentId });
+
+// ── Ekko 风格异步后台任务与成果回传 ──
+
+export const listBotBackgroundTasks = (
+  parentAgentId: string,
+  parentThreadId?: string | null,
+  limit = 50,
+) =>
+  invoke<BotBackgroundTask[]>("collab_list_bot_bg_tasks", {
+    parentAgentId,
+    parentThreadId: parentThreadId ?? null,
+    limit,
+  });
+
+export const dispatchBotBackgroundTask = (input: {
+  parentAgentId: string;
+  parentThreadId?: string | null;
+  parentRequirementId?: string | null;
+  title: string;
+  prompt: string;
+  workerAgentId?: string | null;
+  engineId?: string | null;
+  model?: string | null;
+  repositoryId?: number | null;
+  requestId?: string | null;
+}) =>
+  invoke<BotBackgroundTask>("collab_dispatch_bot_bg_task", {
+    input: {
+      parentAgentId: input.parentAgentId,
+      parentThreadId: input.parentThreadId ?? null,
+      parentRequirementId: input.parentRequirementId ?? null,
+      title: input.title,
+      prompt: input.prompt,
+      workerAgentId: input.workerAgentId ?? null,
+      engineId: input.engineId ?? null,
+      model: input.model ?? null,
+      repositoryId: input.repositoryId ?? null,
+      requestId: input.requestId ?? null,
+    },
+  });
+
+export const cancelBotBackgroundTask = (taskId: string) =>
+  invoke<BotBackgroundTask>("collab_cancel_bot_bg_task", { taskId });
+
+export const steerBotBackgroundTask = (taskId: string, instruction: string) =>
+  invoke<BotBackgroundTask>("collab_steer_bot_bg_task", {
+    input: { taskId, instruction },
   });

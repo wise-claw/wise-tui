@@ -107,6 +107,10 @@ export function canvasNodeItemFromX6Node(node: X6Node): CanvasNodeItem {
     theme: raw.theme,
     stageTask: raw.stageTask || "",
     employeeId: raw.employeeId,
+    ...(Array.isArray(raw.skillIds) && raw.skillIds.length > 0 ? { skillIds: raw.skillIds } : {}),
+    ...(Array.isArray(raw.mcpServerIds) && raw.mcpServerIds.length > 0
+      ? { mcpServerIds: raw.mcpServerIds }
+      : {}),
     stageSuccessCriteria: normalizeWorkflowStageOutcomeCriteria(raw.stageSuccessCriteria),
     ...(basisRefsNormalized.length > 0 ? { stageTaskBasisRefs: basisRefsNormalized } : {}),
     acceptanceEnabled: raw.acceptanceEnabled ?? false,
@@ -155,6 +159,10 @@ export function canvasNodeItemFromX6Node(node: X6Node): CanvasNodeItem {
     humanTimeoutMinutes: typeof raw.humanTimeoutMinutes === "number" ? raw.humanTimeoutMinutes : undefined,
     endOutputTemplate: raw.endOutputTemplate,
     endOutputVariables: normalizeEndOutputVariables(raw.endOutputVariables),
+    notifyChannel: raw.notifyChannel as CanvasNodeItem["notifyChannel"],
+    notifyTitle: raw.notifyTitle,
+    notifyMessage: raw.notifyMessage,
+    notifyContinueOnError: typeof raw.notifyContinueOnError === "boolean" ? raw.notifyContinueOnError : undefined,
     noteText: raw.noteText,
     noteColor: raw.noteColor as CanvasNodeItem["noteColor"],
     passthroughData: raw.passthroughData,
@@ -200,6 +208,10 @@ export function snapshotFromWorkflowGraph(graph: Graph): CanvasSnapshot {
       theme: data.theme as MaterialTheme | undefined,
       stageTask: (data.stageTask as string | undefined) ?? "",
       employeeId: data.employeeId as string | undefined,
+      ...(Array.isArray(data.skillIds) && data.skillIds.length > 0 ? { skillIds: data.skillIds as string[] } : {}),
+      ...(Array.isArray(data.mcpServerIds) && data.mcpServerIds.length > 0
+        ? { mcpServerIds: data.mcpServerIds as string[] }
+        : {}),
       ...(stageSuccessCriteria.length > 0 ? { stageSuccessCriteria } : {}),
       ...(mergedRefs.length > 0 ? { stageTaskBasisRefs: mergedRefs } : {}),
       acceptanceEnabled: Boolean(data.acceptanceEnabled),
@@ -257,6 +269,10 @@ export function snapshotFromWorkflowGraph(graph: Graph): CanvasSnapshot {
       humanTimeoutMinutes: typeof data.humanTimeoutMinutes === "number" ? data.humanTimeoutMinutes : undefined,
       endOutputTemplate: data.endOutputTemplate as string | undefined,
       endOutputVariables: normalizeEndOutputVariables(data.endOutputVariables),
+      notifyChannel: data.notifyChannel as CanvasNodeItem["notifyChannel"],
+      notifyTitle: data.notifyTitle as string | undefined,
+      notifyMessage: data.notifyMessage as string | undefined,
+      notifyContinueOnError: typeof data.notifyContinueOnError === "boolean" ? data.notifyContinueOnError : undefined,
       noteText: data.noteText as string | undefined,
       noteColor: data.noteColor as CanvasNodeItem["noteColor"],
       passthroughData: data.passthroughData as Record<string, unknown> | undefined,

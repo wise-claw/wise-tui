@@ -34,6 +34,7 @@ export function getWorkflowValidationSuggestion(code: string): string {
     WF_GRAPH_MULTI_OUTGOING_WITHOUT_BRANCH: "该节点有多条出边但未使用条件分支，运行时只会走第一条边。",
     WF_GRAPH_HTTP_URL_MISSING: "请选中该 HTTP 节点并填写完整的请求地址（支持 {{变量}}）。",
     WF_GRAPH_HUMAN_OUTGOING_MISSING: "请为人工审批节点连接「通过」或后续节点的出边。",
+    WF_GRAPH_NOTIFY_OUTGOING_MISSING: "请为通道通知节点连接后续出边（例如连接到结束或下一阶段）。",
   };
   return suggestions[code] ?? "请根据错误提示修正节点/边配置后重试发布。";
 }

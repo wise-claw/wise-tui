@@ -31,6 +31,7 @@ export function BotApprovalCard({
 }) {
   const { message } = AntApp.useApp();
   const [note, setNote] = useState("");
+  const [showReview, setShowReview] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
   const risk = RISK_META[approval.riskLevel] ?? RISK_META.medium;
@@ -71,13 +72,21 @@ export function BotApprovalCard({
 
   return (
     <div className={`bot-approval-card${approval.status === "pending" ? " bot-approval-card--pending" : ""}`}>
+      {approval.status === "pending" && (
+        <div className="bot-approval-card__eyebrow">
+          <span>需要你确认</span>
+          <Tag color={risk.color} bordered={false} style={{ marginInlineEnd: 0 }}>
+            {risk.label}
+          </Tag>
+        </div>
+      )}
       <div className="bot-approval-card__head">
         <Space size={6} wrap>
           <SafetyOutlined style={{ color: "var(--ant-color-warning)" }} />
           <strong>{approval.title}</strong>
-          <Tag color={risk.color}>{risk.label}</Tag>
-          <Tag>{catLabel}</Tag>
-          <Tag color={status.color}>{status.label}</Tag>
+          {approval.status !== "pending" && <Tag color={risk.color}>{risk.label}</Tag>}
+          <Tag bordered={false}>{catLabel}</Tag>
+          {approval.status !== "pending" && <Tag color={status.color}>{status.label}</Tag>}
         </Space>
         <Space size={6}>
           {onOpenThread && approval.threadId && (
@@ -103,14 +112,15 @@ export function BotApprovalCard({
 
       <div className="bot-approval-card__summary">{approval.actionSummary}</div>
 
-      {hasPayload && (
+      {hasPayload && (showReview || approval.status !== "pending") && (
         <Collapse
           ghost
           size="small"
+          defaultActiveKey={showReview ? ["payload"] : []}
           items={[
             {
               key: "payload",
-              label: "查看操作载荷（JSON）",
+              label: "操作详情与载荷（JSON）",
               children: (
                 <pre className="bot-approval-card__payload">
                   {JSON.stringify(approval.payload, null, 2)}
@@ -123,27 +133,38 @@ export function BotApprovalCard({
 
       {approval.status === "pending" ? (
         <div className="bot-approval-card__controls">
-          <Input
-            size="small"
-            placeholder="可选：补充审批备注或修改要求…"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            disabled={busy != null}
-          />
-          <Space size={6} wrap>
+          {showReview && (
+            <Input
+              size="small"
+              placeholder="可选：补充审批备注或修改要求…"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              disabled={busy != null}
+            />
+          )}
+          <Space size={8} wrap>
             <Button
               size="small"
               type="primary"
+              shape="round"
               icon={<CheckOutlined />}
               loading={busy === "approved:true"}
               disabled={busy != null && busy !== "approved:true"}
               onClick={() => void handleDecision("approved", true)}
             >
-              批准并继续
+              批准执行
             </Button>
-            {!compact && (
+            <Button
+              size="small"
+              shape="round"
+              onClick={() => setShowReview((v) => !v)}
+            >
+              {showReview ? "收起审查" : "先审查详情"}
+            </Button>
+            {!compact && showReview && (
               <Button
                 size="small"
+                shape="round"
                 loading={busy === "approved:false"}
                 disabled={busy != null && busy !== "approved:false"}
                 onClick={() => void handleDecision("approved", false)}
@@ -154,12 +175,13 @@ export function BotApprovalCard({
             <Button
               size="small"
               danger
+              type="text"
               icon={<CloseOutlined />}
               loading={busy === "rejected:true"}
               disabled={busy != null && busy !== "rejected:true"}
               onClick={() => void handleDecision("rejected", true)}
             >
-              拒绝并告知
+              拒绝
             </Button>
           </Space>
         </div>

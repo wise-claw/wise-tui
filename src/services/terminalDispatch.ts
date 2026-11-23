@@ -366,7 +366,11 @@ export type TerminalDispatchDeps = {
   createSession: (
     repositoryPath: string,
     repositoryName: string,
-    opts?: { skipActivate?: boolean; connectionKind?: "oneshot" | "streaming" },
+    opts?: {
+      skipActivate?: boolean;
+      connectionKind?: "oneshot" | "streaming";
+      initialExecutionEngine?: import("../constants/sessionExecutionEngine").SessionExecutionEngine;
+    },
   ) => Promise<string>;
   executeTerminalSession: (
     workerTabId: string,
@@ -407,6 +411,9 @@ export async function resolveOrCreateTerminalWorkerTab(
   repositoryPath: string,
   repositoryDisplayName: string,
   terminal: EmployeeItem,
+  opts?: {
+    initialExecutionEngine?: import("../constants/sessionExecutionEngine").SessionExecutionEngine;
+  },
 ): Promise<{ workerTabId: string; created: boolean }> {
   purgeDiskOnlyTerminalWorkerTabs(deps, repositoryPath, terminal.name);
 
@@ -418,7 +425,11 @@ export async function resolveOrCreateTerminalWorkerTab(
   const workerTabId = await deps.createSession(
     repositoryPath,
     `${base}/员工:${terminal.name}`,
-    { skipActivate: true, connectionKind: "oneshot" },
+    {
+      skipActivate: true,
+      connectionKind: "oneshot",
+      ...(opts?.initialExecutionEngine ? { initialExecutionEngine: opts.initialExecutionEngine } : {}),
+    },
   );
   return { workerTabId, created: true };
 }

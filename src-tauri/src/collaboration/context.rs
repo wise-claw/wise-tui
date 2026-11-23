@@ -370,6 +370,26 @@ pub fn build_package(
     }
 
     let (recent_conversation, recent_conversation_ids) = recent_global_conversation(conn, req, task)?;
+    let (bound_repository, background_tasks) = if task.spec["globalAgent"] == true {
+        if let Some(agent_id) = task.executor_agent_id.as_deref() {
+            let bound = super::bot_workbench::get_bound_repository_id(conn, agent_id)
+                .and_then(|rid| repos.get(&rid))
+                .map(repo_json);
+            let tid = task
+                .spec
+                .get("threadId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let bg = super::bot_workbench::thread_background_tasks_for_context(conn, agent_id, tid)
+                .unwrap_or_default();
+            (bound, bg)
+        } else {
+            (None, Vec::new())
+        }
+    } else {
+        (None, Vec::new())
+    };
     let planning = if task.kind == "plan" { Some(planning_scope(conn, req, repos)?) } else { None };
     let cli = super::bridge::cli_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "wise-collab".into());
 
@@ -399,6 +419,8 @@ pub fn build_package(
         "knowledge": knowledge,
         "memories": memories,
         "recentConversation": recent_conversation,
+        "boundRepository": bound_repository,
+        "backgroundTasks": background_tasks,
         "planning": planning,
         "group": super::groups::for_task(conn, task)?,
         "cli": cli,
@@ -534,10 +556,31 @@ pub fn build_prompt(pkg: &Value) -> String {
         ));
     }
     if is_global {
+        if let Some(bound_repo) = pkg.get("boundRepository").filter(|v| v.is_object()) {
+            section(
+                &mut out,
+                "当前关联本地项目工作区",
+                &format!(
+                    "项目「{}」（仓库 ID: {}），本地路径：`{}`。处理与该项目相关的任务时可直接读取和分析该路径文件。",
+                    bound_repo["name"].as_str().unwrap_or(""),
+                    bound_repo["id"].as_i64().unwrap_or(0),
+                    bound_repo["path"].as_str().unwrap_or(""),
+                ),
+            );
+        }
+        if pkg["backgroundTasks"].as_array().is_some_and(|a| !a.is_empty()) {
+            section(
+                &mut out,
+                "本线程后台任务与已回传成果（可继续引用或汇总给用户）",
+                &pretty(&pkg["backgroundTasks"]),
+            );
+        }
         let tools = format!(
-            "需要协作或记录长期状态时，可通过 `{cli} <命令> '<JSON>'` 调用 Wise 服务（输出为 JSON）：\n\
+            "需要协作、后台并行委派或记录长期状态时，可通过 `{cli} <命令> '<JSON>'` 调用 Wise 服务（输出为 JSON）：\n\
 - `{cli} context`：重新获取本任务上下文\n\
 - `{cli} directory`：实时查询 Wise 智能体与仓库目录\n\
+- `{cli} bg-dispatch '{{\"title\":\"任务标题\",\"prompt\":\"详细任务要求\",\"engineId\":\"claude|codex-rpc|gemini|antigravity\",\"workerAgentId\":\"可选搭档ID\"}}'`：在后台异步派发子任务（可连续派发多个并行任务）；完成后成果将自动以成果卡片回传至当前对话，用户无需等待即可继续交谈\n\
+- `{cli} bg-list '{{}}'`：查看本线程当前运行中及已回传的后台任务成果\n\
 - `{cli} agent-send '{{\"requestId\":\"唯一ID\",\"agentId\":\"目标ID\",\"content\":\"消息\"}}'`：联系目录中的其他智能体\n\
 - `{cli} agent-replies '{{\"requestId\":\"原消息ID\"}}'`：查询所发消息的处理状态与结果\n\
 - `{cli} agent-incoming`：读取当前消息及经服务认证的发送者身份\n\

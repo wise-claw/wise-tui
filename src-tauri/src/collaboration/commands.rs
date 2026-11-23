@@ -1206,3 +1206,95 @@ pub(crate) async fn collab_open_bot_browser(app: AppHandle, url: Option<String>)
         .unwrap_or("about:blank");
     super::open_web::dispatch(&app, &json!({ "url": target, "focus": true }))
 }
+
+// ── Bot Studio：花名册偏好、未读状态与异步后台任务回传 ──
+
+#[tauri::command]
+pub(crate) async fn collab_list_bot_roster(
+    app: AppHandle,
+    include_archived: Option<bool>,
+) -> CResult<Vec<super::bot_workbench::BotRosterItem>> {
+    db(&app, move |c| {
+        super::bot_workbench::list_bot_roster(c, include_archived.unwrap_or(false))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_update_bot_roster_prefs(
+    app: AppHandle,
+    input: super::bot_workbench::UpdateBotRosterPrefsInput,
+) -> CResult<super::bot_workbench::BotRosterPrefs> {
+    mutate(&app, None, move |c, _| {
+        super::bot_workbench::update_bot_roster_prefs(c, &input)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_mark_bot_read(
+    app: AppHandle,
+    agent_id: String,
+) -> CResult<super::bot_workbench::BotRosterPrefs> {
+    mutate(&app, None, move |c, _| {
+        super::bot_workbench::mark_bot_read(c, &agent_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_list_bot_bg_tasks(
+    app: AppHandle,
+    parent_agent_id: String,
+    parent_thread_id: Option<String>,
+    limit: Option<usize>,
+) -> CResult<Vec<super::bot_workbench::BotBackgroundTask>> {
+    db(&app, move |c| {
+        super::bot_workbench::list_background_tasks(
+            c,
+            &parent_agent_id,
+            parent_thread_id.as_deref(),
+            limit.unwrap_or(50),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_dispatch_bot_bg_task(
+    app: AppHandle,
+    input: super::bot_workbench::DispatchBackgroundTaskInput,
+) -> CResult<super::bot_workbench::BotBackgroundTask> {
+    bridge::ensure_started(app.clone())
+        .await
+        .map_err(|error| CollabError::new(codes::IO_ERROR, error))?;
+    mutate(&app, None, move |c, repos| {
+        super::bot_workbench::dispatch_background_task(c, &input, repos)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_cancel_bot_bg_task(
+    app: AppHandle,
+    task_id: String,
+) -> CResult<super::bot_workbench::BotBackgroundTask> {
+    mutate(&app, None, move |c, _| {
+        super::bot_workbench::cancel_background_task(c, &task_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn collab_steer_bot_bg_task(
+    app: AppHandle,
+    input: super::bot_workbench::SteerBackgroundTaskInput,
+) -> CResult<super::bot_workbench::BotBackgroundTask> {
+    bridge::ensure_started(app.clone())
+        .await
+        .map_err(|error| CollabError::new(codes::IO_ERROR, error))?;
+    mutate(&app, None, move |c, repos| {
+        super::bot_workbench::steer_background_task(c, &input, repos)
+    })
+    .await
+}

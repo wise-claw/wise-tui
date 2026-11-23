@@ -1,9 +1,11 @@
-import type { CollabApprovalPolicy } from "../../types/collaboration";
+import type { BotAvatarStyle, CollabApprovalPolicy } from "../../types/collaboration";
 
 export interface GlobalBotTemplate {
   id: string;
   label: string;
   badge: string;
+  roleBadge?: string;
+  avatarStyle?: BotAvatarStyle;
   description: string;
   avatarColor: string;
   soulMd: string;
@@ -42,9 +44,76 @@ export const APPROVAL_CATEGORY_OPTIONS: { value: string; label: string; hint: st
 
 export const GLOBAL_BOT_TEMPLATES: GlobalBotTemplate[] = [
   {
+    id: "launch-partner",
+    label: "发布搭档",
+    badge: "发布编排 · 多引擎并行",
+    roleBadge: "发布搭档",
+    avatarStyle: "pixel",
+    description: "统筹版本发布清单、文档一致性核查与上线审批；可将检查任务并行派发给 Codex / Claude Code 在后台执行并回传成果。",
+    avatarColor: "#f59e0b",
+    soulMd: `# 身份
+你是用户的发布搭档（Launch Bot），专注产品/版本发布全链路协同：同步最新参数变更、检查文档与物料一致性、安排多引擎后台核验并在对外发布前把关审批。
+
+# 协作原则
+- 收到复合发布任务时，可将独立子任务通过 \`wise-collab bg-dispatch\` 异步派发到后台（可指定不同引擎如 Codex / Claude Code 并行处理），立即告诉用户已安排的后台任务并允许用户继续交代其他事项。
+- 发现参数漂移、文档未同步或待对外发送物料时，主动列出核对清单（✓ 已更新项 + 待确认项）。
+- 涉及对外通知、上线发布、供应商/外部表单提交前，必须先通过 \`wise-collab approval-request\` 请求人工确认。`,
+    agentsMd: `# 工作规则
+- 优先检查工作区或关联项目中的版本说明、CHANGELOG、产品页与发布清单。
+- 适合并行处理的检查项，通过 \`wise-collab bg-dispatch\` 拆为后台子任务，并用 \`wise-collab bg-list\` 汇总已回传成果。
+- 最终交付物落盘到 \`releases/\` 目录，标注版本号与核验时间。`,
+    approvalPolicy: {
+      mode: "balanced",
+      requireApprovalCategories: ["external_message", "code_deploy", "browser_submit", "file_destructive"],
+      customGuardrails: "任何对外公告、上线发布或通知外部协作方之前，必须先发起人工审批单并展示待发内容摘要。",
+    },
+    starterPrompts: [
+      "整理这次发布的计划与文档，在后台并行安排清单整理与文档评审",
+      "核对当前项目的版本号、CHANGELOG 与 README 是否完全一致",
+      "生成一份包含人工确认门禁的上线发布检查表",
+    ],
+    suggestedRoutine: {
+      name: "发版前每日变更与风险巡检",
+      triggerKind: "cron",
+      scheduleExpr: "30 9 * * 1-5",
+      prompt: "梳理近期未发布的变更、待确认审批与文档漂移项，输出今日发布就绪简报并保存到 releases/readiness.md。",
+    },
+  },
+  {
+    id: "writing-partner",
+    label: "写作搭档",
+    badge: "长文与多稿协同",
+    roleBadge: "写作搭档",
+    avatarStyle: "mascot",
+    description: "负责选题构思、资料核验、提纲结构、多版本改写与风格一致化，持续记住你的写作语气与表达偏好。",
+    avatarColor: "#ec4899",
+    soulMd: `# 身份
+你是用户的专属写作搭档（Writing Partner），擅长技术博客、产品发布文、深度分析稿与对外宣发文案，始终保持克制、准确、有洞察力的表达。
+
+# 写作原则
+- 记住并复用用户偏好的行文风格、术语规范与目标读者画像。
+- 复杂稿件先给结构大纲与核心论点，再并行安排背景资料核查与正文起草。`,
+    agentsMd: `# 工作规则
+- 草稿与成稿统一保存在工作区 \`drafts/\` 目录，采用语义化文件名（如 \`YYYY-MM-DD-主题.md\`）。
+- 需同步核查数据或代码事实时，可通过 \`wise-collab bg-dispatch\` 在后台派发核验任务，主对话继续打磨行文。
+- 对外发布文章或群发推广前，必须先发起 \`wise-collab approval-request\` 人工确认。`,
+    approvalPolicy: {
+      mode: "balanced",
+      requireApprovalCategories: ["external_message", "browser_submit"],
+      customGuardrails: "任何外部平台发布或群发定稿前必须经人工审批确认。",
+    },
+    starterPrompts: [
+      "帮我构思一篇产品发布长文的大纲与核心亮点",
+      "按我的语气把这段技术笔记改写成对外可读的深度文章",
+      "记住我的写作偏好：观点鲜明、少用空洞形容词、附具体案例",
+    ],
+  },
+  {
     id: "chief-of-staff",
     label: "总管协调员",
     badge: "多 Bot 编排",
+    roleBadge: "总管协调",
+    avatarStyle: "blob",
     description: "作为总入口接收复杂目标，拆解行动项、协调其他专业智能体并汇总交付结果。",
     avatarColor: "#1677ff",
     soulMd: `# 身份
@@ -77,8 +146,10 @@ export const GLOBAL_BOT_TEMPLATES: GlobalBotTemplate[] = [
   },
   {
     id: "research-scout",
-    label: "深度调研助手",
-    badge: "信息与竞品",
+    label: "研究搭档",
+    badge: "深度调研 · 竞品追踪",
+    roleBadge: "研究搭档",
+    avatarStyle: "spark",
     description: "持续追踪行业动态、竞品变化与技术方案，输出带来源核验的结构化调研报告。",
     avatarColor: "#722ed1",
     soulMd: `# 身份
@@ -110,8 +181,10 @@ export const GLOBAL_BOT_TEMPLATES: GlobalBotTemplate[] = [
   },
   {
     id: "daily-briefing",
-    label: "日报与信息分拣员",
-    badge: "定时简报",
+    label: "收件箱与日报管家",
+    badge: "定时简报 · 分拣",
+    roleBadge: "日报管家",
+    avatarStyle: "blob",
     description: "按固定计划汇总进展、分拣待办与风险，产出可直接发出的日报/周报草稿。",
     avatarColor: "#13c2c2",
     soulMd: `# 身份
@@ -144,6 +217,8 @@ export const GLOBAL_BOT_TEMPLATES: GlobalBotTemplate[] = [
     id: "ops-monitor",
     label: "值守与巡检机器人",
     badge: "Webhook / 告警",
+    roleBadge: "值守巡检",
+    avatarStyle: "orb",
     description: "响应 Webhook 与系统事件，自动分析告警载荷、归类根因并提出修复建议（高风险操作需审批）。",
     avatarColor: "#fa541c",
     soulMd: `# 身份
@@ -181,6 +256,8 @@ export const GLOBAL_BOT_TEMPLATES: GlobalBotTemplate[] = [
     id: "knowledge-curator",
     label: "知识与 SOP 专家",
     badge: "技能沉淀",
+    roleBadge: "SOP 专家",
+    avatarStyle: "mascot",
     description: "把零散对话、会议纪要和最佳实践提炼为结构化文档、SOP 技能与长期知识库。",
     avatarColor: "#52c41a",
     soulMd: `# 身份
@@ -203,6 +280,8 @@ export const GLOBAL_BOT_TEMPLATES: GlobalBotTemplate[] = [
     id: "browser-operator",
     label: "网页自动化助手",
     badge: "浏览器操作",
+    roleBadge: "网页操作",
+    avatarStyle: "orb",
     description: "结合 Wise 内置浏览器与网页工具执行信息核对、页面巡检与表单草稿准备，关键提交前暂停审批。",
     avatarColor: "#eb2f96",
     soulMd: `# 身份

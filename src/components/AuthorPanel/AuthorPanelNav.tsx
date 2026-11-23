@@ -1,7 +1,16 @@
-import { LeftOutlined, SlidersOutlined } from "@ant-design/icons";
+import {
+  AppstoreOutlined,
+  BranchesOutlined,
+  ClockCircleOutlined,
+  GatewayOutlined,
+  LeftOutlined,
+  RobotOutlined,
+  SlidersOutlined,
+} from "@ant-design/icons";
 import { Layout } from "antd";
 import { memo, startTransition, useCallback, useOptimistic } from "react";
 import { AUTHOR_CONFIG_NAV_SIDER_WIDTH_PX } from "../../constants/mainLayoutWidths";
+import { navigateWiseWorkbench, openWiseCapabilityHub } from "../../services/wiseUiNavigation";
 import { AUTHOR_TAB_GROUPS } from "./AuthorPanelTabs";
 import type { AuthorPane } from "./AuthorPanelTabs";
 import "./index.css";
@@ -111,6 +120,64 @@ export const AuthorPanelNav = memo(function AuthorPanelNav({
               ))}
             </div>
           ))}
+          <div className="author-panel-nav-group">
+            <div className="author-panel-nav-group__title">工作台直达</div>
+            <button
+              type="button"
+              className="author-panel-nav-item"
+              title="打开 Wise 能力指挥台（⌘⇧K）"
+              onClick={() => openWiseCapabilityHub()}
+            >
+              <span className="author-panel-nav-item__icon" aria-hidden>
+                <AppstoreOutlined />
+              </span>
+              <span className="author-panel-nav-item__label">能力指挥台</span>
+            </button>
+            <button
+              type="button"
+              className="author-panel-nav-item"
+              title="前往 Bot 搭档工作台"
+              onClick={() => navigateWiseWorkbench("bot")}
+            >
+              <span className="author-panel-nav-item__icon" aria-hidden>
+                <RobotOutlined />
+              </span>
+              <span className="author-panel-nav-item__label">Bot 搭档</span>
+            </button>
+            <button
+              type="button"
+              className="author-panel-nav-item"
+              title="前往工作流工作台"
+              onClick={() => navigateWiseWorkbench("workflows")}
+            >
+              <span className="author-panel-nav-item__icon" aria-hidden>
+                <BranchesOutlined />
+              </span>
+              <span className="author-panel-nav-item__label">工作流工作台</span>
+            </button>
+            <button
+              type="button"
+              className="author-panel-nav-item"
+              title="前往定时任务工作台"
+              onClick={() => navigateWiseWorkbench("scheduled-tasks")}
+            >
+              <span className="author-panel-nav-item__icon" aria-hidden>
+                <ClockCircleOutlined />
+              </span>
+              <span className="author-panel-nav-item__label">定时任务</span>
+            </button>
+            <button
+              type="button"
+              className="author-panel-nav-item"
+              title="前往远程入口工作台"
+              onClick={() => navigateWiseWorkbench("channels")}
+            >
+              <span className="author-panel-nav-item__icon" aria-hidden>
+                <GatewayOutlined />
+              </span>
+              <span className="author-panel-nav-item__label">远程入口</span>
+            </button>
+          </div>
         </div>
       </nav>
     </Layout.Sider>

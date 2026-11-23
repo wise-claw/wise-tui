@@ -3,6 +3,7 @@ import { act, create } from "react-test-renderer";
 import { useLayoutEffect } from "react";
 import {
   authorView,
+  botView,
   cockpitView,
   inspectView,
   mcpHubInspectTool,
@@ -229,6 +230,27 @@ describe("useViewMode", () => {
     });
     expect(probe.api.legacy.mcpHubMode).toBe(false);
     expect(probe.api.legacy.missionControlMode).toBe(true);
+    probe.unmount();
+  });
+
+  test("switching bots in botView does not stack history and back returns to chat", () => {
+    const probe = renderProbe();
+    act(() => {
+      probe.api.enter(botView());
+    });
+    expect(probe.api.isBot).toBe(true);
+    expect(probe.api.view).toEqual({ kind: "bot" });
+
+    act(() => {
+      probe.api.enter(botView("agent-123"));
+    });
+    expect(probe.api.isBot).toBe(true);
+    expect(probe.api.view).toEqual({ kind: "bot", botId: "agent-123" });
+
+    act(() => {
+      probe.api.back();
+    });
+    expect(probe.api.view).toEqual({ kind: "chat" });
     probe.unmount();
   });
 });

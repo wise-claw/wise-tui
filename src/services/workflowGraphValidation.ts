@@ -227,6 +227,16 @@ export function validateWorkflowGraphStructure(graph: WorkflowGraph): WorkflowGr
         });
       }
     }
+    if (node.type === "notify") {
+      const outgoing = outgoingEdges(graph, node.id);
+      if (outgoing.length === 0) {
+        errors.push({
+          code: "WF_GRAPH_NOTIFY_OUTGOING_MISSING",
+          message: "通道通知节点至少需要一条出边",
+          nodeId: node.id,
+        });
+      }
+    }
   }
 
   return { ok: errors.length === 0, errors };

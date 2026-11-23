@@ -1,0 +1,1708 @@
+import {
+  Suspense,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { App, Alert, Button, Modal, Space, Tag, Typography } from "antd";
+import {
+  BookOutlined,
+  CloseOutlined,
+  DownOutlined,
+  FormOutlined,
+  GlobalOutlined,
+  PlusOutlined,
+  RadarChartOutlined,
+  ReloadOutlined,
+  ScheduleOutlined,
+  TeamOutlined,
+  ThunderboltOutlined,
+  UpOutlined,
+  UploadOutlined,
+} from "@ant-design/icons";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
+import { useAgentRegistryCodexAvailable } from "../../hooks/useAgentRegistryCodexAvailable";
+import { useAgentRegistryCursorAvailable } from "../../hooks/useAgentRegistryCursorAvailable";
+import { useAgentRegistryGeminiAvailable } from "../../hooks/useAgentRegistryGeminiAvailable";
+import { useAgentRegistryOpencodeAvailable } from "../../hooks/useAgentRegistryOpencodeAvailable";
+import { useAgentRegistryQoderAvailable } from "../../hooks/useAgentRegistryQoderAvailable";
+import { useAgentRegistryAntigravityAvailable } from "../../hooks/useAgentRegistryAntigravityAvailable";
+import { useAgentRegistryDeepseekAvailable } from "../../hooks/useAgentRegistryDeepseekAvailable";
+import {
+  controlCollabRequirement,
+  createBotThread,
+  createCollabAgent,
+  dispatchCollabIntent,
+  formatCollabError,
+  getCollabAgent,
+  getCollabAgentRevision,
+  getCollabRequirementSnapshot,
+  GLOBAL_BOT_TEMPLATES,
+  listBotApprovals,
+  listBotBackgroundTasks,
+  listBotRoster,
+  listBotThreads,
+  listCollabAgents,
+  listCollabRequirements,
+  markBotRead,
+  newCollabRequestId,
+  onCollabChanged,
+  openBotBrowser,
+  requestCollabStop,
+  setCollabAgentStatus,
+  updateBotRosterPrefs,
+  updateCollabAgent,
+  type buildRoutinePresetFromSkill,
+  type GlobalBotTemplate,
+} from "../../services/collaboration";
+import {
+  saveAgentAutomation,
+  type AgentAutomation,
+} from "../../services/collaboration/agentAutomations";
+import { cancelClaudeExecution } from "../../services/claude";
+import {
+  decideCollabComposerIntent,
+  DEFAULT_COLLAB_COMPOSER_SELECTION,
+} from "../../services/collaboration/composerIntent";
+import type { ClaudeSession, Repository, WorkflowGraph, WorkflowTemplateItem } from "../../types";
+import { indexAgentCapabilityLinks, type AgentWorkflowReference } from "../../services/wiseCapabilityGraph";
+import {
+  consumeWorkbenchNavigationIntent,
+  peekWorkbenchNavigationIntent,
+  subscribeWorkbenchNavigationIntent,
+} from "../../stores/workbenchNavigationIntentStore";
+import type {
+  BotApproval,
+  BotAvatarStyle,
+  BotBackgroundTask,
+  BotLocalSkill,
+  BotRosterItem,
+  BotThread,
+  CollabAgentProfile,
+  CollabAgentSummary,
+  CollabRequirementSnapshot,
+  CollabRequirementSummary,
+} from "../../types/collaboration";
+import {
+  normalizeSessionExecutionEngine,
+  type SessionExecutionEngine,
+} from "../../constants/sessionExecutionEngine";
+import { resolveEngineSwitchComposerModel } from "../../utils/newSessionComposerDefaults";
+import { useClaudeSessionsLiveSnapshot } from "../../stores/claudeSessionsLiveStore";
+import { openCollabRequirementDetail } from "../../stores/collabUiStore";
+import { syncBotActivityBadgeFromRoster } from "../../stores/botActivityBadgeStore";
+import { ExecutionEngineStatusBar } from "../ClaudeSessions/ExecutionEngineStatusBar";
+import { ClaudeSessionMessagesColumn } from "../ClaudeSessions/ClaudeSessionMessagesColumn";
+import { ClaudeChatQuickActionsChrome } from "../ClaudeSessions/ClaudeChatQuickActionsChrome";
+import { ComposerRegion } from "../ClaudeChatInput/composer-region";
+import { ComposerRuntimeSettingsTrigger } from "../ClaudeChatInput/ComposerRuntimeSettingsTrigger";
+import { ComposerModelPicker } from "../ClaudeChatInput/ComposerModelPicker";
+import {
+  buildGlobalAgentStarterPrompts,
+  buildGlobalAgentTimeline,
+  isRunActive,
+} from "../Collaboration/agents/globalAgentWorkspaceState";
+import { BotThreadsSidebar, type BotThreadSelection } from "../Collaboration/agents/BotThreadsSidebar";
+import { BotInspectorPanel, type BotInspectorTab } from "../Collaboration/agents/BotInspectorPanel";
+import { BotApprovalCard } from "../Collaboration/agents/BotApprovalCard";
+import { BotTaskBriefModal } from "../Collaboration/agents/BotTaskBriefModal";
+import { BotTeachSkillModal } from "../Collaboration/agents/BotTeachSkillModal";
+import {
+  BotBlueprintExportModal,
+  BotBlueprintImportModal,
+} from "../Collaboration/agents/BotBlueprintModal";
+import { CollabAgentCreateModal } from "../Collaboration/agents/CollabAgentCreateModal";
+import { BotAvatar } from "./BotAvatar";
+import { BotRosterSidebar } from "./BotRosterSidebar";
+import { BotFloatingHeader } from "./BotFloatingHeader";
+import { BotBackgroundTaskCard } from "./BotBackgroundTaskCard";
+import { BotBackgroundTaskModal } from "./BotBackgroundTaskModal";
+import {
+  partitionBackgroundTasks,
+  resolveInitialBotId,
+} from "./botWorkbenchHelpers";
+import "../Collaboration/agents/GlobalAgentWorkspace.css";
+import "./BotWorkbench.css";
+
+const LazyAgentEditor = lazyWithRetry(() =>
+  import("../Collaboration/agents/CollabAgentEditorDrawer").then((m) => ({
+    default: m.CollabAgentEditorDrawer,
+  })),
+);
+
+const noop = () => {};
+const RECENT_SNAPSHOT_WINDOW = 36;
+const RELOAD_DEBOUNCE_MS = 160;
+
+export interface BotWorkbenchProps {
+  repositories: Repository[];
+  requestedBotId?: string | null;
+  workflowTemplates?: WorkflowTemplateItem[];
+  workflowGraphsByWorkflowId?: Record<string, WorkflowGraph>;
+  onOpenScheduledTasks?: () => void;
+  onOpenChannels?: () => void;
+}
+
+interface BotActiveStageProps {
+  agentId: string;
+  rosterItem: BotRosterItem | null;
+  repositories: Repository[];
+  partnerAgents: CollabAgentSummary[];
+  linkedWorkflows: AgentWorkflowReference[];
+  requestedInspectorTab?: BotInspectorTab | null;
+  requestedAction?: { kind: "dispatch-bg-task" | "task-brief"; nonce: number } | null;
+  rosterOpen: boolean;
+  onToggleRoster: () => void;
+  onRosterChanged: () => void;
+  onOpenSettings: (agentId: string) => void;
+  onOpenShare: (agentId: string) => void;
+  onSelectBot: (agentId: string) => void;
+  onOpenChannels?: () => void;
+}
+
+function BotActiveStage({
+  agentId,
+  rosterItem,
+  repositories,
+  partnerAgents,
+  linkedWorkflows,
+  requestedInspectorTab = null,
+  requestedAction = null,
+  rosterOpen,
+  onToggleRoster,
+  onRosterChanged,
+  onOpenSettings,
+  onOpenShare,
+  onSelectBot,
+  onOpenChannels,
+}: BotActiveStageProps) {
+  const { message } = App.useApp();
+  const codexAvailable = useAgentRegistryCodexAvailable();
+  const cursorAvailable = useAgentRegistryCursorAvailable();
+  const geminiAvailable = useAgentRegistryGeminiAvailable();
+  const opencodeAvailable = useAgentRegistryOpencodeAvailable();
+  const qoderAvailable = useAgentRegistryQoderAvailable();
+  const antigravityAvailable = useAgentRegistryAntigravityAvailable();
+  const deepseekAvailable = useAgentRegistryDeepseekAvailable();
+
+  const availableEngines = useMemo(() => {
+    const engines: string[] = ["claude"];
+    if (codexAvailable) engines.push("codex-rpc");
+    if (geminiAvailable) engines.push("gemini");
+    if (antigravityAvailable) engines.push("antigravity");
+    if (cursorAvailable) engines.push("cursor");
+    if (deepseekAvailable) engines.push("deepseek");
+    if (opencodeAvailable) engines.push("opencode");
+    if (qoderAvailable) engines.push("qoder");
+    return engines;
+  }, [
+    antigravityAvailable,
+    codexAvailable,
+    cursorAvailable,
+    deepseekAvailable,
+    geminiAvailable,
+    opencodeAvailable,
+    qoderAvailable,
+  ]);
+
+  const [agent, setAgent] = useState<CollabAgentProfile | null>(null);
+  const [workspacePath, setWorkspacePath] = useState<string | null>(null);
+  const [allSummaries, setAllSummaries] = useState<CollabRequirementSummary[]>([]);
+  const [allRuns, setRuns] = useState<CollabRequirementSnapshot[]>([]);
+  const [threads, setThreads] = useState<BotThread[]>([]);
+  const [approvals, setApprovals] = useState<BotApproval[]>([]);
+  const [backgroundTasks, setBackgroundTasks] = useState<BotBackgroundTask[]>([]);
+  const [inspectorRefreshKey, setInspectorRefreshKey] = useState(0);
+
+  const [activeSelection, setActiveSelection] = useState<BotThreadSelection>("__new__");
+  const initializedThreadRef = useRef(false);
+  const [threadsOpen, setThreadsOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<BotInspectorTab | null>(null);
+
+  const [dismissedFailureId, setDismissedFailureId] = useState<string | null>(null);
+  const [enabling, setEnabling] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [runtimeConfig, setRuntimeConfig] = useState<{ engine: string; model: string | null } | null>(null);
+  const [engineOverride, setEngineOverride] = useState<SessionExecutionEngine>();
+  const [modelOverride, setModelOverride] = useState<string | undefined>();
+
+  const [taskBriefOpen, setTaskBriefOpen] = useState(false);
+  const [bgTaskModalOpen, setBgTaskModalOpen] = useState(false);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+
+  const handledRequestedActionNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (requestedInspectorTab) {
+      setInspectorTab(requestedInspectorTab);
+    }
+  }, [requestedInspectorTab]);
+
+  useEffect(() => {
+    if (!requestedAction || handledRequestedActionNonceRef.current === requestedAction.nonce) return;
+    handledRequestedActionNonceRef.current = requestedAction.nonce;
+    if (requestedAction.kind === "dispatch-bg-task") {
+      setBgTaskModalOpen(true);
+    } else if (requestedAction.kind === "task-brief") {
+      setTaskBriefOpen(true);
+    }
+  }, [requestedAction]);
+  const [teachModalState, setTeachModalState] = useState<{
+    open: boolean;
+    editingSkill: BotLocalSkill | null;
+    useThreadMessages: boolean;
+  }>({ open: false, editingSkill: null, useThreadMessages: true });
+  const [routinePresetDraft, setRoutinePresetDraft] = useState<Partial<AgentAutomation> | null>(null);
+  const [insertRequest, setInsertRequest] = useState<{ id: number; text: string } | null>(null);
+  const insertSeqRef = useRef(0);
+
+  const liveSessions = useClaudeSessionsLiveSnapshot();
+  const reloadSeqRef = useRef(0);
+  const activeSelectionRef = useRef<BotThreadSelection>(activeSelection);
+  activeSelectionRef.current = activeSelection;
+
+  const queueInsertText = useCallback((text: string) => {
+    setInsertRequest({ id: ++insertSeqRef.current, text });
+  }, []);
+
+  const reload = useCallback(async () => {
+    const seq = ++reloadSeqRef.current;
+    try {
+      const [data, requirements, threadRows, approvalRows, bgTaskRows] = await Promise.all([
+        getCollabAgent(agentId),
+        listCollabRequirements(null, true),
+        listBotThreads(agentId, false).catch(() => [] as BotThread[]),
+        listBotApprovals({ agentId }).catch(() => [] as BotApproval[]),
+        listBotBackgroundTasks(agentId, null, 80).catch(() => [] as BotBackgroundTask[]),
+      ]);
+      if (seq !== reloadSeqRef.current) return;
+
+      const bgChildReqIds = new Set(
+        bgTaskRows.map((t) => t.childRequirementId).filter((id): id is string => Boolean(id)),
+      );
+
+      // Exclude child background task requirements from the foreground conversation runs
+      // so they render exclusively as Ekko-style deliverable return cards instead of duplicate user turns.
+      const relevant = requirements
+        .filter((r) => r.ownerAgentId === agentId && !bgChildReqIds.has(r.id))
+        .sort((a, b) => a.createdAt - b.createdAt);
+
+      let sel = activeSelectionRef.current;
+      if (!initializedThreadRef.current) {
+        initializedThreadRef.current = true;
+        if (threadRows.length > 0) {
+          sel = threadRows[0].id;
+          setActiveSelection(sel);
+        } else if (relevant.length > 0) {
+          sel = "__legacy__";
+          setActiveSelection(sel);
+        }
+      }
+
+      const selectedThread = threadRows.find((t) => t.id === sel);
+      const selectedIds = new Set(selectedThread?.requirementIds ?? []);
+      const recentSlice = relevant.slice(-RECENT_SNAPSHOT_WINDOW);
+      const recentIds = new Set(recentSlice.map((r) => r.id));
+      const extraSelected = relevant.filter((r) => selectedIds.has(r.id) && !recentIds.has(r.id));
+      const toFetch = [...extraSelected, ...recentSlice];
+      const snapshots = await Promise.all(toFetch.map((r) => getCollabRequirementSnapshot(r.id)));
+      const config =
+        data.profile.activeRevision > 0
+          ? (await getCollabAgentRevision(agentId, data.profile.activeRevision)).config
+          : data.profile.draft;
+
+      if (seq !== reloadSeqRef.current) return;
+      setRuntimeConfig({ engine: config.engineId, model: config.model });
+      setAgent(data.profile);
+      setWorkspacePath(data.workspacePath ?? data.configPath ?? null);
+      setAllSummaries(relevant);
+      setRuns(snapshots);
+      setThreads(threadRows);
+      setApprovals(approvalRows);
+      setBackgroundTasks(bgTaskRows);
+      setInspectorRefreshKey((k) => k + 1);
+      setError(null);
+    } catch (e) {
+      if (seq === reloadSeqRef.current) {
+        setError(formatCollabError(e));
+      }
+    }
+  }, [agentId]);
+
+  useEffect(() => {
+    let disposed = false;
+    let off: (() => void) | undefined;
+    let timer: number | undefined;
+    const scheduleReload = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (!disposed) void reload();
+      }, RELOAD_DEBOUNCE_MS);
+    };
+    void reload();
+    void onCollabChanged(() => scheduleReload()).then((fn) => {
+      if (disposed) fn();
+      else off = fn;
+    });
+    return () => {
+      disposed = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      off?.();
+    };
+  }, [reload]);
+
+  const assignedRequirementIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const t of threads) {
+      for (const rid of t.requirementIds) ids.add(rid);
+    }
+    return ids;
+  }, [threads]);
+
+  const legacyRunCount = useMemo(
+    () => allSummaries.filter((r) => !assignedRequirementIds.has(r.id)).length,
+    [allSummaries, assignedRequirementIds],
+  );
+
+  const activeThread = useMemo(
+    () =>
+      activeSelection !== "__new__" && activeSelection !== "__legacy__"
+        ? threads.find((t) => t.id === activeSelection) ?? null
+        : null,
+    [activeSelection, threads],
+  );
+
+  const visibleRuns = useMemo(() => {
+    if (activeSelection === "__new__") return [];
+    if (activeSelection === "__legacy__") {
+      return allRuns.filter((run) => !assignedRequirementIds.has(run.requirement.id));
+    }
+    const ids = new Set(activeThread?.requirementIds ?? []);
+    return allRuns.filter((run) => ids.has(run.requirement.id));
+  }, [activeSelection, activeThread, allRuns, assignedRequirementIds]);
+
+  const activeThreadIds = useMemo(() => {
+    const activeReqIds = new Set(
+      allRuns.filter((run) => isRunActive(run, liveSessions)).map((run) => run.requirement.id),
+    );
+    const out = new Set<string>();
+    for (const t of threads) {
+      if (t.requirementIds.some((rid) => activeReqIds.has(rid))) {
+        out.add(t.id);
+      }
+    }
+    for (const bg of backgroundTasks) {
+      if ((bg.status === "queued" || bg.status === "running") && bg.parentThreadId) {
+        out.add(bg.parentThreadId);
+      }
+    }
+    return out;
+  }, [allRuns, backgroundTasks, liveSessions, threads]);
+
+  const timeline = useMemo(
+    () => buildGlobalAgentTimeline(visibleRuns, liveSessions),
+    [visibleRuns, liveSessions],
+  );
+
+  const threadBgTasks = useMemo(() => {
+    if (activeSelection === "__new__") {
+      return backgroundTasks.filter((t) => !t.parentThreadId);
+    }
+    if (activeSelection === "__legacy__") {
+      return backgroundTasks.filter((t) => !t.parentThreadId);
+    }
+    return backgroundTasks.filter((t) => t.parentThreadId === activeSelection);
+  }, [activeSelection, backgroundTasks]);
+
+  const {
+    active: activeThreadBgTasks,
+    delivered: deliveredThreadBgTasks,
+    failedOrCancelled: failedThreadBgTasks,
+  } = useMemo(() => partitionBackgroundTasks(threadBgTasks), [threadBgTasks]);
+
+  const totalRunningBgCount = useMemo(
+    () => backgroundTasks.filter((t) => t.status === "queued" || t.status === "running").length,
+    [backgroundTasks],
+  );
+
+  const pendingApprovalsAll = useMemo(
+    () => approvals.filter((a) => a.status === "pending"),
+    [approvals],
+  );
+  const pendingApprovalsForThread = useMemo(() => {
+    if (activeSelection === "__new__") return pendingApprovalsAll.filter((a) => !a.threadId);
+    if (activeSelection === "__legacy__") return pendingApprovalsAll.filter((a) => !a.threadId);
+    return pendingApprovalsAll.filter((a) => a.threadId === activeSelection);
+  }, [activeSelection, pendingApprovalsAll]);
+
+  const boundRepo = useMemo(
+    () =>
+      rosterItem?.boundRepositoryId != null
+        ? repositories.find((r) => r.id === rosterItem.boundRepositoryId) ?? null
+        : null,
+    [repositories, rosterItem?.boundRepositoryId],
+  );
+
+  const session = useMemo<ClaudeSession>(
+    () => ({
+      id: `bot-studio:${agentId}:${activeSelection}`,
+      claudeSessionId: null,
+      repositoryPath: boundRepo?.path ?? workspacePath ?? "",
+      repositoryName: agent?.name ?? "Bot 搭档",
+      model: modelOverride === undefined ? runtimeConfig?.model ?? "default" : modelOverride || "default",
+      executionEngine: engineOverride ?? normalizeSessionExecutionEngine(runtimeConfig?.engine),
+      status: timeline.isActive || busy ? "running" : "idle",
+      messages: timeline.messages,
+      createdAt: 0,
+      pendingPrompt: "",
+    }),
+    [
+      agentId,
+      activeSelection,
+      boundRepo?.path,
+      workspacePath,
+      agent?.name,
+      modelOverride,
+      runtimeConfig,
+      engineOverride,
+      timeline.isActive,
+      timeline.messages,
+      busy,
+    ],
+  );
+
+  const latestAttempt = useMemo(
+    () =>
+      visibleRuns
+        .flatMap((run) => run.attempts)
+        .reduce<(typeof visibleRuns)[number]["attempts"][number] | undefined>(
+          (latest, attempt) => (!latest || attempt.createdAt > latest.createdAt ? attempt : latest),
+          undefined,
+        ),
+    [visibleRuns],
+  );
+  const executionSession = latestAttempt?.sessionId
+    ? liveSessions.find((s) => s.id === latestAttempt.sessionId || s.claudeSessionId === latestAttempt.sessionId)
+    : undefined;
+  const turnTiming =
+    executionSession?.turnTiming ??
+    (latestAttempt?.startedAt != null &&
+    (latestAttempt.finishedAt != null ||
+      ["claimed", "running", "stop_requested", "stop_pending"].includes(latestAttempt.state))
+      ? { startedAt: latestAttempt.startedAt, completedAt: latestAttempt.finishedAt }
+      : undefined);
+
+  const ensureActiveThreadId = useCallback(async (): Promise<string> => {
+    if (activeSelectionRef.current !== "__new__" && activeSelectionRef.current !== "__legacy__") {
+      return activeSelectionRef.current;
+    }
+    const created = await createBotThread(agentId, "新对话", "chat");
+    activeSelectionRef.current = created.id;
+    setActiveSelection(created.id);
+    return created.id;
+  }, [agentId]);
+
+  const send = useCallback(
+    async (body: string) => {
+      if (!body.trim() || busy) return;
+      setBusy(true);
+      setDismissedFailureId(null);
+      try {
+        const decision = decideCollabComposerIntent({
+          text: body,
+          selection: DEFAULT_COLLAB_COMPOSER_SELECTION,
+          agents: await listCollabAgents(),
+          sessionRequirements: [],
+        });
+        if (decision.kind === "error") throw new Error(decision.message);
+        const targetId = decision.kind === "dispatch" ? decision.agentId : agentId;
+
+        let targetThreadId: string | undefined;
+        if (targetId === agentId) {
+          targetThreadId = await ensureActiveThreadId();
+        }
+
+        await dispatchCollabIntent({
+          requestId: newCollabRequestId("bot"),
+          agentId: targetId,
+          mode: "execute",
+          body: decision.kind === "dispatch" ? decision.body : body.trim(),
+          modelOverride: targetId === agentId ? modelOverride : undefined,
+          engineOverride: targetId === agentId ? engineOverride : undefined,
+          threadId: targetThreadId,
+        });
+        if (targetId !== agentId) message.success("已交接给所选搭档 Bot");
+        await reload();
+        onRosterChanged();
+      } catch (e) {
+        message.error(formatCollabError(e));
+        throw e;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [agentId, busy, engineOverride, ensureActiveThreadId, message, modelOverride, onRosterChanged, reload],
+  );
+
+  const handleCancel = useCallback(async () => {
+    if (stopping || !timeline.activeRun) return;
+    setStopping(true);
+    try {
+      const ops: Promise<unknown>[] = [];
+      if (timeline.activeAttempt) {
+        ops.push(requestCollabStop(timeline.activeAttempt.id, "user_stopped").catch(() => undefined));
+        if (timeline.activeAttempt.sessionId) {
+          ops.push(cancelClaudeExecution(timeline.activeAttempt.sessionId).catch(() => undefined));
+        }
+      }
+      ops.push(
+        controlCollabRequirement({
+          requestId: newCollabRequestId("cancel"),
+          requirementId: timeline.activeRun.requirement.id,
+          action: "cancel",
+        }),
+      );
+      await Promise.all(ops);
+      message.info("已停止当前回复");
+      await reload();
+    } catch (e) {
+      message.error(formatCollabError(e));
+    } finally {
+      setStopping(false);
+    }
+  }, [message, reload, stopping, timeline.activeAttempt, timeline.activeRun]);
+
+  const handleEnableAgent = useCallback(async () => {
+    if (!agent || enabling) return;
+    setEnabling(true);
+    try {
+      await setCollabAgentStatus(agent.id, "enable", agent.rowVersion);
+      message.success(`已启用「${agent.name}」`);
+      await reload();
+      onRosterChanged();
+    } catch (e) {
+      message.error(formatCollabError(e));
+    } finally {
+      setEnabling(false);
+    }
+  }, [agent, enabling, message, onRosterChanged, reload]);
+
+  const handleChangeAvatarStyle = useCallback(
+    async (style: BotAvatarStyle) => {
+      try {
+        await updateBotRosterPrefs({ agentId, avatarStyle: style });
+        onRosterChanged();
+      } catch (e) {
+        message.error(formatCollabError(e));
+      }
+    },
+    [agentId, message, onRosterChanged],
+  );
+
+  const handleChangeAvatarColor = useCallback(
+    async (color: string) => {
+      try {
+        const fresh = await getCollabAgent(agentId);
+        await updateCollabAgent({
+          agentId,
+          expectedRowVersion: fresh.profile.rowVersion,
+          avatarColor: color,
+        });
+        await reload();
+        onRosterChanged();
+      } catch (e) {
+        message.error(formatCollabError(e));
+      }
+    },
+    [agentId, message, onRosterChanged, reload],
+  );
+
+  const handleProactiveCheckIn = useCallback(() => {
+    const scopeHint = boundRepo
+      ? `并结合当前关联项目「${boundRepo.name}」（${boundRepo.path}）的最新状态`
+      : "并结合你当前工作目录中的文件、技能与近期记录";
+    const prompt = `请立即进行一次主动巡检与进展汇总（${scopeHint}）：\n1. 用 ✓ 列出当前已就绪或已完成的事项；\n2. 指出发现的变化、风险、遗漏或需要同步更新之处；\n3. 给出下一步建议行动；如涉及高风险或对外动作，请主动发起人工审批请求等待我确认。`;
+    void send(prompt).catch(() => {});
+  }, [boundRepo, send]);
+
+  const handleOpenBgTaskModal = useCallback(async () => {
+    if (agent?.status !== "enabled") {
+      message.warning("请先启用当前 Bot 后再派发后台任务");
+      return;
+    }
+    if (activeSelectionRef.current === "__new__" || activeSelectionRef.current === "__legacy__") {
+      try {
+        await ensureActiveThreadId();
+      } catch {
+        // Non-fatal: can still dispatch without a thread
+      }
+    }
+    setBgTaskModalOpen(true);
+  }, [agent?.status, ensureActiveThreadId, message]);
+
+  const handleConvertSkillToRoutine = (preset: ReturnType<typeof buildRoutinePresetFromSkill>) => {
+    setRoutinePresetDraft({
+      name: preset.name,
+      skillId: preset.skillId,
+      prompt: preset.prompt,
+      triggerKind: preset.triggerKind,
+      scheduleExpr: preset.scheduleExpr,
+      isolateThread: true,
+      enabled: true,
+    });
+    setInspectorTab("routines");
+  };
+
+  const handleDelegateToPeer = (peer: CollabAgentSummary) => {
+    queueInsertText(`@${peer.name} `);
+    message.info(`已插入 @${peer.name}，输入具体任务即可直接交接`);
+  };
+
+  const handleInjectBackgroundFollowup = (prompt: string) => {
+    queueInsertText(prompt);
+    message.info("已将后台成果带入输入框，可直接发送给主 Bot 汇总");
+  };
+
+  const toggleInspector = (tab: BotInspectorTab) => {
+    setInspectorTab((prev) => (prev === tab ? null : tab));
+  };
+
+  const starterPrompts = useMemo(() => buildGlobalAgentStarterPrompts(agent), [agent]);
+  const visibleFailure =
+    !timeline.isActive &&
+    timeline.latestFailedRun &&
+    timeline.latestFailedRun.requirementId !== dismissedFailureId
+      ? timeline.latestFailedRun
+      : null;
+  const hasStreamContent =
+    visibleRuns.length > 0 ||
+    threadBgTasks.length > 0 ||
+    pendingApprovalsForThread.length > 0;
+  const conversationTurns = visibleRuns.length;
+
+  return (
+    <div className="bot-studio-stage app-claude-chat">
+      <BotFloatingHeader
+        rosterItem={rosterItem}
+        agent={agent}
+        activeThread={activeThread}
+        rosterOpen={rosterOpen}
+        threadsOpen={threadsOpen}
+        inspectorTab={inspectorTab}
+        runningBgCount={totalRunningBgCount}
+        pendingApprovalCount={pendingApprovalsAll.length}
+        isForegroundActive={timeline.isActive}
+        boundRepositoryName={boundRepo?.name ?? null}
+        onToggleRoster={onToggleRoster}
+        onToggleThreads={() => setThreadsOpen((v) => !v)}
+        onToggleInspector={toggleInspector}
+        onDispatchBackgroundTask={() => void handleOpenBgTaskModal()}
+        onOpenTaskBrief={() => setTaskBriefOpen(true)}
+        onOpenBrowser={() => {
+          void openBotBrowser("about:blank").catch((e) => message.error(formatCollabError(e)));
+        }}
+        onOpenShare={() => onOpenShare(agentId)}
+        onOpenSettings={() => onOpenSettings(agentId)}
+        onChangeAvatarStyle={(style) => void handleChangeAvatarStyle(style)}
+        onChangeAvatarColor={(color) => void handleChangeAvatarColor(color)}
+        onProactiveCheckIn={handleProactiveCheckIn}
+        linkedWorkflows={linkedWorkflows}
+      />
+
+      <div className="bot-studio-stage__body">
+        {threadsOpen && (
+          <BotThreadsSidebar
+            threads={threads}
+            activeSelection={activeSelection}
+            legacyRunCount={legacyRunCount}
+            activeThreadIds={activeThreadIds}
+            onSelect={(sel) => {
+              setActiveSelection(sel);
+              setDismissedFailureId(null);
+            }}
+            onCreateNew={() => {
+              setActiveSelection("__new__");
+              setDismissedFailureId(null);
+            }}
+            onChanged={() => {
+              void reload();
+              onRosterChanged();
+            }}
+            onTeachThread={() =>
+              setTeachModalState({ open: true, editingSkill: null, useThreadMessages: true })
+            }
+          />
+        )}
+
+        <div className="bot-studio-stage__main">
+          {error && (
+            <Alert
+              type="error"
+              message={error}
+              className="bot-studio-stage__banner"
+              action={
+                <Button size="small" onClick={() => void reload()}>
+                  重试
+                </Button>
+              }
+            />
+          )}
+
+          {agent && agent.status !== "enabled" && (
+            <Alert
+              type="info"
+              showIcon
+              className="bot-studio-stage__banner"
+              message="启用该 Bot 角色后，即可直接对话、并行安排后台任务或运行自动化 Routine。"
+              action={
+                agent.status !== "archived" ? (
+                  <Button
+                    size="small"
+                    type="primary"
+                    loading={enabling}
+                    onClick={() => void handleEnableAgent()}
+                  >
+                    立即启用
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
+
+          {!hasStreamContent && !error ? (
+            <div className="bot-studio-welcome">
+              <div className="bot-studio-welcome__avatar">
+                <BotAvatar
+                  style={rosterItem?.avatarStyle ?? "mascot"}
+                  color={agent?.avatarColor ?? rosterItem?.agent.avatarColor}
+                  size={60}
+                />
+              </div>
+              <div className="bot-studio-welcome__title-row">
+                <h2>你好，我是{agent?.name ?? "Bot 搭档"}</h2>
+                {rosterItem?.roleBadge && <Tag color="blue">{rosterItem.roleBadge}</Tag>}
+              </div>
+              <p className="bot-studio-welcome__desc">
+                {agent?.description ||
+                  "告诉我你想完成的目标，我可以在后台并行安排多引擎任务并自动回传成果，高风险操作前也会暂停征求你的确认。"}
+              </p>
+
+              <div className="bot-studio-welcome__actions">
+                {starterPrompts.map((prompt) => (
+                  <Button
+                    key={prompt}
+                    disabled={agent?.status !== "enabled" || busy}
+                    onClick={() => void send(prompt).catch(() => {})}
+                  >
+                    {prompt}
+                  </Button>
+                ))}
+              </div>
+
+              <div className="bot-studio-welcome__power-row">
+                <Button
+                  type="primary"
+                  ghost
+                  size="small"
+                  icon={<ThunderboltOutlined />}
+                  disabled={agent?.status !== "enabled" || busy}
+                  onClick={() => void handleOpenBgTaskModal()}
+                >
+                  派发多引擎后台任务
+                </Button>
+                <Button
+                  size="small"
+                  icon={<RadarChartOutlined />}
+                  disabled={agent?.status !== "enabled" || busy}
+                  onClick={handleProactiveCheckIn}
+                >
+                  主动巡检一次
+                </Button>
+                <Button
+                  size="small"
+                  icon={<FormOutlined />}
+                  disabled={agent?.status !== "enabled" || busy}
+                  onClick={() => setTaskBriefOpen(true)}
+                >
+                  五要素结构化派单
+                </Button>
+                <Button
+                  size="small"
+                  icon={<ScheduleOutlined />}
+                  onClick={() => setInspectorTab("routines")}
+                >
+                  配置定时 / Webhook Routine
+                </Button>
+              </div>
+
+              <p className="bot-studio-welcome__hint">
+                支持异步后台子任务回传 · 人工审批确认门禁 · 独立工作区文件与长期记忆 · 对话一键沉淀为 SKILL.md
+              </p>
+            </div>
+          ) : (
+            <div className="bot-studio-stream">
+              {visibleRuns.length > 0 && (
+                <div className="bot-studio-stream__messages">
+                  <ClaudeSessionMessagesColumn session={session} listVariant="chat" />
+                </div>
+              )}
+
+              {(pendingApprovalsForThread.length > 0 ||
+                deliveredThreadBgTasks.length > 0 ||
+                failedThreadBgTasks.length > 0 ||
+                activeThreadBgTasks.length > 0 ||
+                timeline.isActive) && (
+                <div
+                  className={`bot-studio-stream__dock${
+                    visibleRuns.length === 0 ? " bot-studio-stream__dock--full" : ""
+                  }`}
+                >
+                  {visibleRuns.length > 0 &&
+                    (pendingApprovalsForThread.length > 0 ||
+                      deliveredThreadBgTasks.length > 0 ||
+                      failedThreadBgTasks.length > 0 ||
+                      activeThreadBgTasks.length > 0) && (
+                      <div className="bot-studio-dock-bar">
+                        <div className="bot-studio-dock-bar__summary">
+                          {pendingApprovalsForThread.length > 0 && (
+                            <Tag color="warning" bordered={false}>
+                              待审批 {pendingApprovalsForThread.length}
+                            </Tag>
+                          )}
+                          {activeThreadBgTasks.length > 0 && (
+                            <Tag color="processing" bordered={false}>
+                              后台运行 {activeThreadBgTasks.length}
+                            </Tag>
+                          )}
+                          {deliveredThreadBgTasks.length > 0 && (
+                            <Tag color="success" bordered={false}>
+                              成果已回传 {deliveredThreadBgTasks.length}
+                            </Tag>
+                          )}
+                          {failedThreadBgTasks.length > 0 && (
+                            <Tag color="error" bordered={false}>
+                              异常/取消 {failedThreadBgTasks.length}
+                            </Tag>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="bot-studio-dock-bar__toggle"
+                          onClick={() => setDockCollapsed((v) => !v)}
+                        >
+                          {dockCollapsed ? (
+                            <>
+                              <span>展开卡片</span>
+                              <UpOutlined />
+                            </>
+                          ) : (
+                            <>
+                              <span>收起</span>
+                              <DownOutlined />
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+
+                  {!dockCollapsed && (
+                    <div className="bot-studio-stream__cards">
+                      {pendingApprovalsForThread.map((item) => (
+                        <BotApprovalCard
+                          key={item.id}
+                          approval={item}
+                          onDecided={() => {
+                            void reload();
+                            onRosterChanged();
+                          }}
+                        />
+                      ))}
+
+                      {deliveredThreadBgTasks.map((task) => (
+                        <BotBackgroundTaskCard
+                          key={task.id}
+                          task={task}
+                          onChanged={() => {
+                            void reload();
+                            onRosterChanged();
+                          }}
+                          onInjectFollowup={handleInjectBackgroundFollowup}
+                          onCiteFile={(file) => {
+                            queueInsertText(`请参考后台产物文件 \`${file}\`：`);
+                            message.info(`已插入文件引用：${file}`);
+                          }}
+                        />
+                      ))}
+
+                      {failedThreadBgTasks.map((task) => (
+                        <BotBackgroundTaskCard
+                          key={task.id}
+                          task={task}
+                          onChanged={() => {
+                            void reload();
+                            onRosterChanged();
+                          }}
+                        />
+                      ))}
+
+                      {activeThreadBgTasks.map((task) => (
+                        <BotBackgroundTaskCard
+                          key={task.id}
+                          task={task}
+                          compact
+                          onChanged={() => {
+                            void reload();
+                            onRosterChanged();
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {timeline.isActive && (
+                    <div className="bot-studio-stream__thinking-row">
+                      <div className="bot-thinking-indicator" role="status" aria-live="polite">
+                        <span className="bot-thinking-indicator__dots" aria-hidden>
+                          <span style={{ background: agent?.avatarColor ?? "var(--ant-color-primary)" }} />
+                          <span style={{ background: agent?.avatarColor ?? "var(--ant-color-primary)" }} />
+                          <span style={{ background: agent?.avatarColor ?? "var(--ant-color-primary)" }} />
+                        </span>
+                        <span>{agent?.name ?? "Bot"} 正在思考执行中…</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="app-claude-chat-bottom bot-studio-composer-wrap">
+            {visibleFailure && (
+              <div className="global-agent-workspace__failure-bar" role="status">
+                <span className="global-agent-workspace__failure-text">
+                  上次执行未完成：{visibleFailure.reason}
+                </span>
+                <Space size={6}>
+                  <Button
+                    size="small"
+                    type="primary"
+                    icon={<ReloadOutlined />}
+                    disabled={busy || agent?.status !== "enabled"}
+                    onClick={() => void send(visibleFailure.body).catch(() => {})}
+                  >
+                    重试
+                  </Button>
+                  <Button
+                    size="small"
+                    onClick={() => openCollabRequirementDetail(visibleFailure.requirementId)}
+                  >
+                    详情
+                  </Button>
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<CloseOutlined />}
+                    aria-label="关闭错误提示"
+                    onClick={() => setDismissedFailureId(visibleFailure.requirementId)}
+                  />
+                </Space>
+              </div>
+            )}
+
+            <div className="bot-studio-context-strip">
+              <div className="bot-studio-context-strip__left">
+                <ClaudeChatQuickActionsChrome
+                  extraTrailingSlot={
+                    <>
+                      <button
+                        type="button"
+                        className="app-session-quick-pill"
+                        onClick={() => void handleOpenBgTaskModal()}
+                        disabled={agent?.status !== "enabled" || busy}
+                        title="并行派发多引擎 / 多搭档后台任务，完成后成果自动回传到当前对话"
+                      >
+                        <ThunderboltOutlined />
+                        <span>派发后台任务</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="app-session-quick-pill"
+                        onClick={() => setTaskBriefOpen(true)}
+                        disabled={agent?.status !== "enabled" || busy}
+                        title="按「目标 / 来源 / 约束 / 交付 / 确认点」五要素派单"
+                      >
+                        <FormOutlined />
+                        <span>五要素派单</span>
+                      </button>
+                      {timeline.messages.length > 0 && (
+                        <button
+                          type="button"
+                          className="app-session-quick-pill"
+                          onClick={() =>
+                            setTeachModalState({ open: true, editingSkill: null, useThreadMessages: true })
+                          }
+                          title="将当前线程提炼保存为可复用 SKILL.md 技能"
+                        >
+                          <BookOutlined />
+                          <span>沉淀为技能</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="app-session-quick-pill"
+                        onClick={() => {
+                          void openBotBrowser("about:blank").catch((e) => message.error(formatCollabError(e)));
+                        }}
+                        title="打开 Wise 内置浏览器"
+                      >
+                        <GlobalOutlined />
+                        <span>内置浏览器</span>
+                      </button>
+                    </>
+                  }
+                  sessionId={session.id}
+                  composerSessionBusyWithoutEnqueue={busy || timeline.isActive || agent?.status !== "enabled"}
+                  onCreateNewSession={() => {
+                    setActiveSelection("__new__");
+                    setDismissedFailureId(null);
+                  }}
+                />
+              </div>
+
+              <div className="bot-studio-context-meter" title="当前线程注入的近期对话与后台成果上下文">
+                <span>
+                  对话上下文 · {conversationTurns} 轮
+                  {deliveredThreadBgTasks.length > 0 ? ` · ${deliveredThreadBgTasks.length} 项回传` : ""}
+                </span>
+                <span className="bot-studio-context-meter__bar" aria-hidden>
+                  <span
+                    className="bot-studio-context-meter__fill"
+                    style={{ width: `${Math.min(100, Math.max(8, conversationTurns * 10))}%` }}
+                  />
+                </span>
+              </div>
+            </div>
+
+            <ComposerRegion
+              key={session.id}
+              session={session}
+              draftBucketKey={session.id}
+              onExecute={noop}
+              onSessionModelChange={noop}
+              onCancel={() => {
+                void handleCancel();
+              }}
+              todos={[]}
+              questionRequest={null}
+              permissionRequest={null}
+              followupItems={[]}
+              revertItems={[]}
+              respondQuestionAt={noop}
+              dismissQuestionAt={noop}
+              onRespondToPermission={noop}
+              onSendFollowup={noop}
+              onRestoreRevert={noop}
+              conversationTarget={{
+                onSend: send,
+                // Note: background tasks run asynchronously and NEVER block the main composer!
+                disabled: agent?.status !== "enabled" || busy || timeline.isActive,
+                insertRequest,
+                placeholder: timeline.isActive
+                  ? "Bot 正在思考回复，可点击右侧停止按钮中止…"
+                  : activeThreadBgTasks.length > 0
+                    ? `后台有 ${activeThreadBgTasks.length} 项任务推进中，你可以继续交代其他事情…`
+                    : `接下来想和「${agent?.name ?? "Bot"}」完成什么？支持 @搭档 协同，Enter 发送`,
+                footer: runtimeConfig && (
+                  <>
+                    <ComposerRuntimeSettingsTrigger
+                      codexAvailable={codexAvailable}
+                      cursorAvailable={cursorAvailable}
+                      geminiAvailable={geminiAvailable}
+                      opencodeAvailable={opencodeAvailable}
+                      qoderAvailable={qoderAvailable}
+                      antigravityAvailable={antigravityAvailable}
+                      deepseekAvailable={deepseekAvailable}
+                      engine={session.executionEngine!}
+                      onEngineChange={(engine) => {
+                        setModelOverride(
+                          resolveEngineSwitchComposerModel(engine, session.model, session.executionEngine!),
+                        );
+                        setEngineOverride(engine);
+                      }}
+                      disabled={busy || session.status === "running"}
+                    />
+                    <ComposerModelPicker
+                      session={session}
+                      sessionExecutionEngine={session.executionEngine!}
+                      model={session.model}
+                      onModelChange={(model) => setModelOverride(model === "default" ? "" : model)}
+                      disabled={busy || session.status === "running"}
+                    />
+                  </>
+                ),
+              }}
+            />
+            <ExecutionEngineStatusBar
+              engine={session.executionEngine!}
+              turnTiming={turnTiming}
+              session={executionSession}
+              showUnavailableContext
+            />
+          </div>
+        </div>
+
+        {inspectorTab && (
+          <BotInspectorPanel
+            activeTab={inspectorTab}
+            onTabChange={setInspectorTab}
+            onClose={() => setInspectorTab(null)}
+            agent={agent}
+            agentId={agentId}
+            workspacePath={workspacePath}
+            refreshKey={inspectorRefreshKey}
+            approvals={approvals}
+            backgroundTasks={backgroundTasks}
+            activeThreadId={activeThread?.id ?? null}
+            canTeachFromThread={timeline.messages.length > 0}
+            routinePresetDraft={routinePresetDraft}
+            onRoutinePresetConsumed={() => setRoutinePresetDraft(null)}
+            onOpenThread={(tid) => {
+              setActiveSelection(tid);
+              setDismissedFailureId(null);
+            }}
+            onCiteWorkspacePath={(rel) => {
+              queueInsertText(`请参考工作区文件 \`${rel}\`：`);
+              message.info(`已插入文件引用：${rel}`);
+            }}
+            onTeachFromThread={() =>
+              setTeachModalState({ open: true, editingSkill: null, useThreadMessages: true })
+            }
+            onCreateBlankSkill={() =>
+              setTeachModalState({ open: true, editingSkill: null, useThreadMessages: false })
+            }
+            onEditSkill={(skill) =>
+              setTeachModalState({ open: true, editingSkill: skill, useThreadMessages: false })
+            }
+            onConvertSkillToRoutine={handleConvertSkillToRoutine}
+            onDelegateToPeer={handleDelegateToPeer}
+            onOpenPeerBot={onSelectBot}
+            onDispatchBackgroundTask={() => void handleOpenBgTaskModal()}
+            onInjectBackgroundFollowup={handleInjectBackgroundFollowup}
+            onOpenChannelsWorkbench={onOpenChannels}
+            onChanged={() => {
+              void reload();
+              onRosterChanged();
+            }}
+          />
+        )}
+      </div>
+
+      <BotBackgroundTaskModal
+        open={bgTaskModalOpen}
+        parentAgentId={agentId}
+        parentAgentName={agent?.name ?? "Bot"}
+        parentThreadId={activeThread?.id ?? null}
+        defaultEngineId={session.executionEngine ?? "claude"}
+        boundRepositoryId={rosterItem?.boundRepositoryId ?? null}
+        repositories={repositories}
+        availableEngines={availableEngines}
+        partnerAgents={partnerAgents}
+        onClose={() => setBgTaskModalOpen(false)}
+        onDispatched={() => {
+          void reload();
+          onRosterChanged();
+        }}
+      />
+
+      <BotTaskBriefModal
+        open={taskBriefOpen}
+        busy={busy}
+        onClose={() => setTaskBriefOpen(false)}
+        onSend={send}
+      />
+
+      <BotTeachSkillModal
+        open={teachModalState.open}
+        agentId={agentId}
+        agentName={agent?.name}
+        threadTitle={activeThread?.title}
+        messages={teachModalState.useThreadMessages ? timeline.messages : []}
+        editingSkill={teachModalState.editingSkill}
+        onClose={() => setTeachModalState((s) => ({ ...s, open: false }))}
+        onSaved={() => {
+          void reload();
+          onRosterChanged();
+        }}
+        onCreateRoutineFromSkill={handleConvertSkillToRoutine}
+      />
+    </div>
+  );
+}
+
+const VALID_BOT_INSPECTOR_TABS = new Set<BotInspectorTab>([
+  "tasks",
+  "files",
+  "routines",
+  "skills",
+  "memory",
+  "approvals",
+  "team",
+  "channels",
+]);
+
+export const BotWorkbench = memo(function BotWorkbench({
+  repositories,
+  requestedBotId,
+  workflowTemplates = [],
+  workflowGraphsByWorkflowId = {},
+  onOpenScheduledTasks,
+  onOpenChannels,
+}: BotWorkbenchProps) {
+  const { message } = App.useApp();
+  const [roster, setRoster] = useState<BotRosterItem[]>([]);
+  const [allAgents, setAllAgents] = useState<CollabAgentSummary[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
+  const [rosterOpen, setRosterOpen] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [editingBotId, setEditingBotId] = useState<string | null>(null);
+  const [sharingBotId, setSharingBotId] = useState<string | null>(null);
+  const [provisioningTemplateId, setProvisioningTemplateId] = useState<string | null>(null);
+  const [provisioningStarterTeam, setProvisioningStarterTeam] = useState(false);
+  const [requestedInspectorTab, setRequestedInspectorTab] = useState<BotInspectorTab | null>(null);
+  const [requestedAction, setRequestedAction] = useState<{
+    kind: "dispatch-bg-task" | "task-brief";
+    nonce: number;
+  } | null>(null);
+  const actionNonceRef = useRef(0);
+
+  useEffect(() => {
+    const applyPendingIntent = () => {
+      const peeked = peekWorkbenchNavigationIntent("bot");
+      if (!peeked) return;
+      const intent = consumeWorkbenchNavigationIntent("bot", peeked.id);
+      if (!intent) return;
+      if (intent.agentId) {
+        setSelectedBotId(intent.agentId);
+      }
+      if (intent.tab && VALID_BOT_INSPECTOR_TABS.has(intent.tab as BotInspectorTab)) {
+        setRequestedInspectorTab(intent.tab as BotInspectorTab);
+      }
+      if (intent.action === "dispatch-bg-task" || intent.action === "task-brief") {
+        actionNonceRef.current += 1;
+        setRequestedAction({ kind: intent.action, nonce: actionNonceRef.current });
+      }
+    };
+    applyPendingIntent();
+    return subscribeWorkbenchNavigationIntent(applyPendingIntent);
+  }, []);
+
+  const selectedBotIdRef = useRef<string | null>(selectedBotId);
+  selectedBotIdRef.current = selectedBotId;
+
+  const loadRoster = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [items, agents] = await Promise.all([
+        listBotRoster(false),
+        listCollabAgents(false).catch(() => [] as CollabAgentSummary[]),
+      ]);
+      setRoster(items);
+      setAllAgents(agents);
+      syncBotActivityBadgeFromRoster(items);
+      const nextId = resolveInitialBotId(items, requestedBotId, selectedBotIdRef.current);
+      setSelectedBotId(nextId);
+    } catch (e) {
+      message.error(formatCollabError(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [message, requestedBotId]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    let timer: number | undefined;
+    const scheduleLoad = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (!disposed) void loadRoster();
+      }, 220);
+    };
+    void loadRoster();
+    void onCollabChanged(() => scheduleLoad())
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      unlisten?.();
+    };
+  }, [loadRoster]);
+
+  useEffect(() => {
+    if (requestedBotId && roster.some((item) => item.agent.id === requestedBotId)) {
+      setSelectedBotId(requestedBotId);
+    }
+  }, [requestedBotId, roster]);
+
+  const handleSelectBot = useCallback(
+    (agentId: string) => {
+      setSelectedBotId(agentId);
+      const target = roster.find((item) => item.agent.id === agentId);
+      if (target?.hasUnread) {
+        void markBotRead(agentId)
+          .then(() => void loadRoster())
+          .catch(() => {});
+      }
+    },
+    [loadRoster, roster],
+  );
+
+  const handleQuickCreateFromTemplate = useCallback(
+    async (tpl: GlobalBotTemplate) => {
+      setProvisioningTemplateId(tpl.id);
+      try {
+        const existingCount = roster.filter((r) => r.agent.name.startsWith(tpl.label)).length;
+        const name = existingCount > 0 ? `${tpl.label} ${existingCount + 1}` : tpl.label;
+        const created = await createCollabAgent({
+          name,
+          description: tpl.description,
+          avatarColor: tpl.avatarColor,
+          config: {
+            scope: "global",
+            soulMd: tpl.soulMd,
+            agentsMd: tpl.agentsMd,
+            engineId: "claude",
+            model: null,
+            approvalPolicy: tpl.approvalPolicy,
+            memoryPolicy: { enabled: true, autoSaveVerified: true, maxItems: 20 },
+          },
+        });
+        if (created.status !== "enabled") {
+          await setCollabAgentStatus(created.id, "enable", created.rowVersion).catch(() => {});
+        }
+        await updateBotRosterPrefs({
+          agentId: created.id,
+          pinned: roster.filter((r) => r.pinned).length < 3,
+          avatarStyle: tpl.avatarStyle ?? "pixel",
+          roleBadge: tpl.roleBadge ?? tpl.label,
+        }).catch(() => {});
+        if (tpl.suggestedRoutine) {
+          await saveAgentAutomation({
+            id: "",
+            name: tpl.suggestedRoutine.name,
+            agentId: created.id,
+            prompt: tpl.suggestedRoutine.prompt,
+            triggerKind: tpl.suggestedRoutine.triggerKind,
+            intervalMinutes: tpl.suggestedRoutine.intervalMinutes ?? 60,
+            scheduleExpr: tpl.suggestedRoutine.scheduleExpr ?? "",
+            eventName: tpl.suggestedRoutine.eventName ?? "",
+            webhookToken: null,
+            skillId: null,
+            isolateThread: true,
+            enabled: false,
+            nextRunAt: 0,
+            revision: 0,
+            lastRun: null,
+          }).catch(() => {});
+        }
+        message.success(`已创建并启用 Bot「${created.name}」`);
+        setTemplatesOpen(false);
+        setSelectedBotId(created.id);
+        await loadRoster();
+      } catch (e) {
+        message.error(formatCollabError(e));
+      } finally {
+        setProvisioningTemplateId(null);
+      }
+    },
+    [loadRoster, message, roster],
+  );
+
+  const handleProvisionStarterTeam = useCallback(async () => {
+    const starterIds = ["launch-partner", "research-scout", "writing-partner"];
+    const starterTemplates = starterIds
+      .map((id) => GLOBAL_BOT_TEMPLATES.find((t) => t.id === id))
+      .filter((t): t is GlobalBotTemplate => Boolean(t));
+    if (starterTemplates.length === 0) return;
+
+    setProvisioningStarterTeam(true);
+    try {
+      let firstCreatedId: string | null = null;
+      for (const [idx, tpl] of starterTemplates.entries()) {
+        const created = await createCollabAgent({
+          name: tpl.label,
+          description: tpl.description,
+          avatarColor: tpl.avatarColor,
+          config: {
+            scope: "global",
+            soulMd: tpl.soulMd,
+            agentsMd: tpl.agentsMd,
+            engineId: "claude",
+            model: null,
+            approvalPolicy: tpl.approvalPolicy,
+            memoryPolicy: { enabled: true, autoSaveVerified: true, maxItems: 20 },
+          },
+        });
+        if (created.status !== "enabled") {
+          await setCollabAgentStatus(created.id, "enable", created.rowVersion).catch(() => {});
+        }
+        await updateBotRosterPrefs({
+          agentId: created.id,
+          pinned: true,
+          pinOrder: idx + 1,
+          avatarStyle: tpl.avatarStyle ?? "pixel",
+          roleBadge: tpl.roleBadge ?? tpl.label,
+        }).catch(() => {});
+        if (!firstCreatedId) firstCreatedId = created.id;
+      }
+      message.success("已一键组建「发布搭档 / 研究搭档 / 写作搭档」团队并置顶");
+      if (firstCreatedId) setSelectedBotId(firstCreatedId);
+      await loadRoster();
+    } catch (e) {
+      message.error(formatCollabError(e));
+    } finally {
+      setProvisioningStarterTeam(false);
+    }
+  }, [loadRoster, message]);
+
+  const selectedRosterItem = useMemo(
+    () => roster.find((item) => item.agent.id === selectedBotId) ?? null,
+    [roster, selectedBotId],
+  );
+
+  const sharingBotName = useMemo(
+    () => roster.find((item) => item.agent.id === sharingBotId)?.agent.name,
+    [roster, sharingBotId],
+  );
+
+  const agentLinksById = useMemo(
+    () =>
+      indexAgentCapabilityLinks({
+        agents: allAgents,
+        templates: workflowTemplates,
+        graphsByWorkflowId: workflowGraphsByWorkflowId,
+        automations: [],
+      }),
+    [allAgents, workflowGraphsByWorkflowId, workflowTemplates],
+  );
+
+  const selectedLinkedWorkflows = useMemo(
+    () => (selectedBotId ? agentLinksById[selectedBotId]?.workflows ?? [] : []),
+    [agentLinksById, selectedBotId],
+  );
+
+  return (
+    <div className="bot-workbench" aria-label="Bot 搭档工作台">
+      {rosterOpen && (
+        <BotRosterSidebar
+          roster={roster}
+          selectedBotId={selectedBotId}
+          repositories={repositories}
+          loading={loading}
+          onSelectBot={handleSelectBot}
+          onCreateNew={() => setCreating(true)}
+          onOpenTemplates={() => setTemplatesOpen(true)}
+          onImportBlueprint={() => setImporting(true)}
+          onConfigureBot={(id) => setEditingBotId(id)}
+          onShareBot={(id) => setSharingBotId(id)}
+          onRefresh={() => void loadRoster()}
+          onOpenScheduledTasks={onOpenScheduledTasks}
+          onOpenChannels={onOpenChannels}
+        />
+      )}
+
+      <div className="bot-workbench__stage-wrap">
+        {selectedBotId ? (
+          <BotActiveStage
+            key={selectedBotId}
+            agentId={selectedBotId}
+            rosterItem={selectedRosterItem}
+            repositories={repositories}
+            partnerAgents={allAgents}
+            linkedWorkflows={selectedLinkedWorkflows}
+            requestedInspectorTab={requestedInspectorTab}
+            requestedAction={requestedAction}
+            rosterOpen={rosterOpen}
+            onToggleRoster={() => setRosterOpen((v) => !v)}
+            onRosterChanged={() => void loadRoster()}
+            onOpenSettings={(id) => setEditingBotId(id)}
+            onOpenShare={(id) => setSharingBotId(id)}
+            onSelectBot={handleSelectBot}
+            onOpenChannels={onOpenChannels}
+          />
+        ) : (
+          <div className="bot-workbench-onboarding">
+            <div className="bot-workbench-onboarding__hero">
+              <div className="bot-workbench-onboarding__avatars">
+                <BotAvatar style="pixel" color="#f59e0b" size={48} />
+                <BotAvatar style="blob" color="#6366f1" size={48} />
+                <BotAvatar style="mascot" color="#ec4899" size={48} />
+              </div>
+              <Typography.Title level={3} style={{ margin: "14px 0 6px" }}>
+                组建你的 24×7 AI Bot 搭档团队
+              </Typography.Title>
+              <Typography.Paragraph type="secondary" style={{ maxWidth: 560, margin: "0 auto 18px" }}>
+                融合 Grok Bot 自主协作与 Ekko Studio 多引擎后台编排：每位 Bot 拥有独立工作区、长期记忆、
+                后台并行任务回传、高风险人工审批门禁、技能沉淀与 Cron / Webhook 自动化。
+              </Typography.Paragraph>
+              <Space size={8} wrap>
+                <Button
+                  type="primary"
+                  icon={<TeamOutlined />}
+                  loading={provisioningStarterTeam}
+                  onClick={() => void handleProvisionStarterTeam()}
+                >
+                  一键组建 3 搭档团队（发布 + 研究 + 写作）
+                </Button>
+                <Button icon={<PlusOutlined />} onClick={() => setCreating(true)}>
+                  自定义新建 BOT
+                </Button>
+                <Button icon={<UploadOutlined />} onClick={() => setImporting(true)}>
+                  从蓝图 JSON 导入
+                </Button>
+              </Space>
+            </div>
+
+            <div className="bot-preset-grid">
+              {GLOBAL_BOT_TEMPLATES.map((tpl) => (
+                <article key={tpl.id} className="bot-preset-card">
+                  <div className="bot-preset-card__head">
+                    <BotAvatar
+                      style={tpl.avatarStyle ?? "mascot"}
+                      color={tpl.avatarColor}
+                      size={38}
+                    />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="bot-preset-card__title-row">
+                        <strong>{tpl.label}</strong>
+                        <Tag bordered={false} color="blue" style={{ marginInlineEnd: 0 }}>
+                          {tpl.badge}
+                        </Tag>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="bot-preset-card__desc">{tpl.description}</p>
+                  <div className="bot-preset-card__footer">
+                    <Button
+                      size="small"
+                      type="primary"
+                      ghost
+                      loading={provisioningTemplateId === tpl.id}
+                      disabled={provisioningTemplateId != null && provisioningTemplateId !== tpl.id}
+                      onClick={() => void handleQuickCreateFromTemplate(tpl)}
+                    >
+                      一键创建并启用
+                    </Button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <Modal
+        width={820}
+        open={templatesOpen}
+        onCancel={() => setTemplatesOpen(false)}
+        footer={null}
+        title="从预设角色模板快速创建 Bot 搭档"
+      >
+        <div className="bot-preset-grid bot-preset-grid--modal">
+          {GLOBAL_BOT_TEMPLATES.map((tpl) => (
+            <article key={tpl.id} className="bot-preset-card">
+              <div className="bot-preset-card__head">
+                <BotAvatar
+                  style={tpl.avatarStyle ?? "mascot"}
+                  color={tpl.avatarColor}
+                  size={36}
+                />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="bot-preset-card__title-row">
+                    <strong>{tpl.label}</strong>
+                    <Tag bordered={false} color="blue" style={{ marginInlineEnd: 0 }}>
+                      {tpl.badge}
+                    </Tag>
+                  </div>
+                </div>
+              </div>
+              <p className="bot-preset-card__desc">{tpl.description}</p>
+              <div className="bot-preset-card__footer">
+                <Button
+                  size="small"
+                  type="primary"
+                  loading={provisioningTemplateId === tpl.id}
+                  disabled={provisioningTemplateId != null && provisioningTemplateId !== tpl.id}
+                  onClick={() => void handleQuickCreateFromTemplate(tpl)}
+                >
+                  立即创建
+                </Button>
+              </div>
+            </article>
+          ))}
+        </div>
+      </Modal>
+
+      <CollabAgentCreateModal
+        open={creating}
+        defaultScope="global"
+        onClose={() => setCreating(false)}
+        onCreated={(id) => {
+          setCreating(false);
+          setSelectedBotId(id);
+          void loadRoster();
+        }}
+      />
+
+      <BotBlueprintImportModal
+        open={importing}
+        onClose={() => setImporting(false)}
+        onImported={(id) => {
+          setImporting(false);
+          setSelectedBotId(id);
+          void loadRoster();
+        }}
+      />
+
+      {sharingBotId && (
+        <BotBlueprintExportModal
+          open
+          agentId={sharingBotId}
+          agentName={sharingBotName}
+          onClose={() => setSharingBotId(null)}
+        />
+      )}
+
+      {editingBotId && (
+        <Suspense fallback={null}>
+          <LazyAgentEditor
+            open
+            agentId={editingBotId}
+            onClose={() => {
+              setEditingBotId(null);
+              void loadRoster();
+            }}
+            onDuplicated={(id) => {
+              setEditingBotId(id);
+              setSelectedBotId(id);
+              void loadRoster();
+            }}
+          />
+        </Suspense>
+      )}
+    </div>
+  );
+});

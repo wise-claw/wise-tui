@@ -45,6 +45,7 @@ const NODE_TYPE_LABELS: Record<string, string> = {
   knowledge: "知识检索",
   variable: "变量赋值",
   http: "HTTP 请求",
+  notify: "通道通知",
 };
 
 export function WorkflowDryRunPanel({

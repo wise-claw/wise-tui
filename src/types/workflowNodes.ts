@@ -70,3 +70,19 @@ export const DEFAULT_WORKFLOW_END_OUTPUT_CONFIG: WorkflowEndOutputConfig = {
 };
 
 export type WorkflowNoteColor = "yellow" | "blue" | "green" | "pink";
+
+export type WorkflowNotifyChannel = "all" | "dingtalk" | "feishu" | "wecom" | "telegram";
+
+export interface WorkflowNotifyConfig {
+  channel: WorkflowNotifyChannel;
+  title: string;
+  message: string;
+  continueOnError: boolean;
+}
+
+export const DEFAULT_WORKFLOW_NOTIFY_CONFIG: WorkflowNotifyConfig = {
+  channel: "all",
+  title: "Wise 工作流通知",
+  message: "阶段产出：\n{{last_output}}",
+  continueOnError: true,
+};

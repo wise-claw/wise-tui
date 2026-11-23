@@ -15,6 +15,9 @@ import {
   Typography,
 } from "antd";
 import {
+  ApiOutlined,
+  BranchesOutlined,
+  ClockCircleOutlined,
   CodeOutlined,
   CompassOutlined,
   DeleteOutlined,
@@ -26,8 +29,19 @@ import {
   TeamOutlined,
   UploadOutlined,
 } from "@ant-design/icons";
-import type { Repository } from "../../types";
+import type { Repository, WorkflowGraph, WorkflowTemplateItem } from "../../types";
 import type { CollabAgentSummary } from "../../types/collaboration";
+import type { AgentAutomation } from "../../services/collaboration/agentAutomations";
+import { listAgentAutomations } from "../../services/collaboration/agentAutomations";
+import { indexAgentCapabilityLinks } from "../../services/wiseCapabilityGraph";
+import { navigateWiseAuthor, navigateWiseWorkbench } from "../../services/wiseUiNavigation";
+import {
+  consumeWorkbenchNavigationIntent,
+  peekWorkbenchNavigationIntent,
+  subscribeWorkbenchNavigationIntent,
+} from "../../stores/workbenchNavigationIntentStore";
+import { updateWiseWorkbenchPulse } from "../../stores/wiseWorkbenchPulseStore";
+import { WiseCapabilityLoopBar } from "../shared/WiseCapabilityLoopBar";
 import {
   agentStatusLabel,
   DISPATCH_MODE_LABELS,
@@ -56,7 +70,10 @@ import "./AgentsWorkbench.css";
 export interface AgentsWorkbenchProps {
   repositories: Repository[];
   employeeConfigProps: ComponentProps<typeof EmployeeConfigModal> | null;
+  workflowTemplates?: WorkflowTemplateItem[];
+  workflowGraphsByWorkflowId?: Record<string, WorkflowGraph>;
   onEnterChat?: () => void;
+  onOpenBot?: (botId?: string) => void;
 }
 
 type AgentsTabKey = "agents" | "groups" | "resources" | "terminals";
@@ -64,11 +81,15 @@ type AgentsTabKey = "agents" | "groups" | "resources" | "terminals";
 export const AgentsWorkbench = memo(function AgentsWorkbench({
   repositories,
   employeeConfigProps,
+  workflowTemplates = [],
+  workflowGraphsByWorkflowId = {},
   onEnterChat,
+  onOpenBot,
 }: AgentsWorkbenchProps) {
   const { message } = App.useApp();
   const [activeTab, setActiveTab] = useState<AgentsTabKey>("agents");
   const [agents, setAgents] = useState<CollabAgentSummary[]>([]);
+  const [automations, setAutomations] = useState<AgentAutomation[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -82,8 +103,12 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const items = await listCollabAgents(true);
+      const [items, autoList] = await Promise.all([
+        listCollabAgents(true),
+        listAgentAutomations().catch(() => [] as AgentAutomation[]),
+      ]);
       setAgents(items);
+      setAutomations(autoList);
       setError(null);
     } catch (e) {
       setError(formatCollabError(e));
@@ -114,6 +139,44 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
   const activeAgentCount = stats.total - stats.archived;
   const terminalCount = employeeConfigProps?.employees.length ?? 0;
 
+  useEffect(() => {
+    updateWiseWorkbenchPulse({
+      enabledAgentCount: stats.enabled,
+      totalAgentCount: activeAgentCount,
+      agentAutomationCount: automations.length,
+    });
+  }, [activeAgentCount, automations.length, stats.enabled]);
+
+  useEffect(() => {
+    const applyPendingIntent = () => {
+      const peeked = peekWorkbenchNavigationIntent("agents");
+      if (!peeked) return;
+      const intent = consumeWorkbenchNavigationIntent("agents", peeked.id);
+      if (!intent) return;
+      if (
+        intent.tab === "agents" ||
+        intent.tab === "groups" ||
+        intent.tab === "resources" ||
+        intent.tab === "terminals"
+      ) {
+        setActiveTab(intent.tab);
+      }
+      if (intent.agentId) {
+        setActiveTab("agents");
+        setEditingId(intent.agentId);
+      }
+      if (intent.action === "create") {
+        setActiveTab("agents");
+        setCreating(true);
+      } else if (intent.action === "import") {
+        setActiveTab("agents");
+        setImporting(true);
+      }
+    };
+    applyPendingIntent();
+    return subscribeWorkbenchNavigationIntent(applyPendingIntent);
+  }, []);
+
   const visibleAgents = useMemo(
     () =>
       filterCollabAgents(
@@ -127,6 +190,17 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
   const repoNameById = useMemo(
     () => new Map(repositories.map((repo) => [repo.id, repo.name])),
     [repositories],
+  );
+
+  const agentLinksById = useMemo(
+    () =>
+      indexAgentCapabilityLinks({
+        agents,
+        templates: workflowTemplates,
+        graphsByWorkflowId: workflowGraphsByWorkflowId,
+        automations,
+      }),
+    [agents, automations, workflowGraphsByWorkflowId, workflowTemplates],
   );
 
   const handleToggleStatus = useCallback(
@@ -170,10 +244,14 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
 
   const handleOpenGlobalWorkspace = useCallback(
     (agentId: string) => {
+      if (onOpenBot) {
+        onOpenBot(agentId);
+        return;
+      }
       openGlobalAgent(agentId);
       onEnterChat?.();
     },
-    [onEnterChat],
+    [onEnterChat, onOpenBot],
   );
 
   return (
@@ -205,6 +283,15 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
         </div>
 
         <div className="agents-workbench__header-actions">
+          <Button size="small" icon={<ApiOutlined />} onClick={() => navigateWiseAuthor("skills")}>
+            技能中心
+          </Button>
+          <Button size="small" icon={<ApiOutlined />} onClick={() => navigateWiseAuthor("mcp")}>
+            MCP 中心
+          </Button>
+          <Button size="small" icon={<BranchesOutlined />} onClick={() => navigateWiseWorkbench("workflows")}>
+            工作流
+          </Button>
           <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
             刷新
           </Button>
@@ -216,6 +303,8 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
           </Button>
         </div>
       </header>
+
+      <WiseCapabilityLoopBar activeStage="agents" compact />
 
       <div className="agents-workbench__nav">
         <Segmented<AgentsTabKey>
@@ -416,6 +505,51 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
                               : "未绑定仓库"}
                         </span>
                       </div>
+
+                      {(() => {
+                        const links = agentLinksById[agent.id];
+                        const wfRefs = links?.workflows ?? [];
+                        const autoCount = links?.automations.length ?? 0;
+                        if (wfRefs.length === 0 && autoCount === 0) return null;
+                        return (
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 2 }}>
+                            {wfRefs.map((ref) => (
+                              <Tooltip key={ref.workflowId} title={`点击在工作流画布中打开「${ref.workflowName}」（节点：${ref.nodeLabels.join("、")}）`}>
+                                <Tag
+                                  color="blue"
+                                  bordered={false}
+                                  icon={<BranchesOutlined />}
+                                  style={{ cursor: "pointer", margin: 0 }}
+                                  onClick={() =>
+                                    navigateWiseWorkbench("workflows", {
+                                      tab: "workflows",
+                                      workflowId: ref.workflowId,
+                                    })
+                                  }
+                                >
+                                  工作流：{ref.workflowName}
+                                </Tag>
+                              </Tooltip>
+                            ))}
+                            {autoCount > 0 ? (
+                              <Tag
+                                color="purple"
+                                bordered={false}
+                                icon={<ClockCircleOutlined />}
+                                style={{ cursor: "pointer", margin: 0 }}
+                                onClick={() =>
+                                  navigateWiseWorkbench("scheduled-tasks", {
+                                    tab: "agent",
+                                    agentId: agent.id,
+                                  })
+                                }
+                              >
+                                自动化规则 {autoCount}
+                              </Tag>
+                            ) : null}
+                          </div>
+                        );
+                      })()}
 
                       <div className="agents-workbench__card-actions">
                         {agent.scope === "global" && !isArchived ? (
