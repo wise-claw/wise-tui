@@ -1,15 +1,44 @@
-import { Button, Collapse, Drawer, Dropdown, Empty, Segmented, Space, Tag, Typography, message } from "antd";
 import {
-  BugOutlined,
+  Alert,
+  Button,
+  Collapse,
+  Drawer,
+  Dropdown,
+  Empty,
+  Input,
+  Popconfirm,
+  Progress,
+  Segmented,
+  Select,
+  Space,
+  Tag,
+  Typography,
+  message,
+} from "antd";
+import type { MenuProps } from "antd";
+import {
+  AuditOutlined,
+  CheckOutlined,
   ClearOutlined,
-  CloseCircleOutlined,
+  CloseOutlined,
+  CopyOutlined,
+  DeleteOutlined,
   DownOutlined,
   ExportOutlined,
+  EyeInvisibleOutlined,
+  FileTextOutlined,
   HistoryOutlined,
   LoadingOutlined,
+  MoreOutlined,
+  PlayCircleOutlined,
+  ReloadOutlined,
+  SearchOutlined,
   SettingOutlined,
+  SlidersOutlined,
   StopOutlined,
+  SwapOutlined,
   ToolOutlined,
+  UndoOutlined,
   UpOutlined,
 } from "@ant-design/icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -18,29 +47,40 @@ import type { CodeReviewFocusFinding } from "../../constants/workflowUiEvents";
 import { requestCodeReviewFix } from "../../constants/workflowUiEvents";
 import { cancelClaudeInvocation } from "../../services/claude";
 import { cancelOpenCodeReview } from "../../services/codeReview/openCodeReview";
-import { WISE_CODE_REVIEW_SETTINGS_CHANGED, type CodeReviewSettingsChangeDetail } from "../../services/codeReview/codeReviewSettings";
+import {
+  WISE_CODE_REVIEW_SETTINGS_CHANGED,
+  saveCodeReviewSettings,
+  type CodeReviewSettingsChangeDetail,
+} from "../../services/codeReview/codeReviewSettings";
+import { gitListBranches, gitLog } from "../../services/git";
 import { normalizeRepositoryPathKey } from "../../utils/repositoryMainSessionBinding";
 import {
+  CODE_REVIEW_FOCUS_PRESETS,
+  buildCodeReviewBatchFixPrompt,
   buildCodeReviewFixPrompt,
   buildCodeReviewFindingEntries,
   buildCodeReviewJsonReport,
   buildCodeReviewMarkdownReport,
   codeReviewReportBasename,
   copyTextToClipboard,
+  countCodeReviewFindingStatuses,
+  deleteCodeReviewRun,
   describeCodeReviewIncremental,
   downloadTextFile,
   filterCodeReviewFindingEntries,
   findCodeReviewEntryIndex,
   groupCodeReviewFindingsByFile,
-  describeCodeReviewSettingsSummary,
   ingestCodeReviewNotification,
   listCodeReviewRuns,
   loadCodeReviewSettings,
+  normalizeCodeReviewFindingStatus,
   runCodeReview,
+  saveCodeReviewRun,
   type CodeReviewExportFilter,
   type CodeReviewFileSetDelta,
   type CodeReviewSettingsV1,
   type CodeReviewSeverityFilter,
+  type CodeReviewStatusFilter,
 } from "../../services/codeReview";
 import { CodeReviewSettingsModal } from "../CodeReviewSettingsPanel/CodeReviewSettingsModal";
 import { useCodeReviewFindingsSnapshot } from "../../hooks/useCodeReviewFindingsSnapshot";
@@ -50,6 +90,8 @@ import {
 } from "../../stores/codeReviewFindingsStore";
 import type {
   CodeReviewFinding,
+  CodeReviewFindingStatus,
+  CodeReviewFocusArea,
   CodeReviewRecommendation,
   CodeReviewRun,
   CodeReviewScope,
@@ -92,6 +134,19 @@ function recommendationColor(value: CodeReviewRecommendation | string): string {
   }
 }
 
+function scopeLabel(scope: CodeReviewScope | string, baseRef?: string | null): string {
+  switch (scope) {
+    case "staged":
+      return "暂存区";
+    case "branch":
+      return baseRef ? `相对 ${baseRef}` : "相对分支";
+    case "commit":
+      return baseRef ? `提交 ${baseRef.slice(0, 8)}` : "指定提交";
+    default:
+      return "未提交";
+  }
+}
+
 function formatRunTime(ms: number): string {
   if (!ms) return "";
   return new Date(ms).toLocaleString("zh-CN", {
@@ -107,6 +162,15 @@ function isHighSeverityFinding(finding: CodeReviewFinding): boolean {
   return finding.severity === "CRITICAL" || finding.severity === "HIGH";
 }
 
+function isOcrSetupError(errorText: string): boolean {
+  const lower = errorText.toLowerCase();
+  return (
+    lower.includes("open code review") ||
+    lower.includes("ocr") ||
+    errorText.includes("未安装")
+  );
+}
+
 export interface CodeReviewDrawerProps {
   open: boolean;
   onClose: () => void;
@@ -116,6 +180,8 @@ export interface CodeReviewDrawerProps {
   onOpenFile?: (path: string, options?: GitPanelOpenFileOptions) => void;
   autoStart?: boolean;
   initialScope?: CodeReviewScope;
+  /** 初始基准分支或提交 SHA */
+  initialBaseRef?: string | null;
   /** 外部注入的审查结果（例如推送门闸刚跑完） */
   seededRun?: CodeReviewRun | null;
   /** 打开后滚动并高亮对应 finding */
@@ -133,6 +199,7 @@ export function CodeReviewDrawer({
   onOpenFile,
   autoStart = false,
   initialScope = "uncommitted",
+  initialBaseRef = null,
   seededRun = null,
   focusFinding = null,
   focusNonce = 0,
@@ -140,6 +207,14 @@ export function CodeReviewDrawer({
 }: CodeReviewDrawerProps) {
   const [pane, setPane] = useState<"review" | "history">("review");
   const [scope, setScope] = useState<CodeReviewScope>(initialScope);
+  const [selectedBaseRef, setSelectedBaseRef] = useState<string>(initialBaseRef?.trim() ?? "");
+  const [branchOptions, setBranchOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [commitOptions, setCommitOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [focusAreas, setFocusAreas] = useState<CodeReviewFocusArea[]>([]);
+  const [customInstructions, setCustomInstructions] = useState("");
+  const [optionsExpanded, setOptionsExpanded] = useState(false);
+  const [filesExpanded, setFilesExpanded] = useState(false);
+
   const [loading, setLoading] = useState(false);
   const [run, setRun] = useState<CodeReviewRun | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -148,25 +223,31 @@ export function CodeReviewDrawer({
   const [historyLoading, setHistoryLoading] = useState(false);
   const [settings, setSettings] = useState<CodeReviewSettingsV1 | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  useEffect(() => {
-    const changed = (event: Event) => {
-      const detail = (event as CustomEvent<CodeReviewSettingsChangeDetail>).detail;
-      if (detail?.repositoryPath === normalizeRepositoryPathKey(repositoryPath)) setSettings(detail.settings);
-    };
-    window.addEventListener(WISE_CODE_REVIEW_SETTINGS_CHANGED, changed);
-    return () => window.removeEventListener(WISE_CODE_REVIEW_SETTINGS_CHANGED, changed);
-  }, [repositoryPath]);
   const [reused, setReused] = useState(false);
   const [incremental, setIncremental] = useState<CodeReviewFileSetDelta | null>(null);
   const [activeFocusKey, setActiveFocusKey] = useState<string | null>(null);
   const [severityFilter, setSeverityFilter] = useState<CodeReviewSeverityFilter>("ALL");
+  const [statusFilter, setStatusFilter] = useState<CodeReviewStatusFilter>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
   const [expandedFiles, setExpandedFiles] = useState<string[]>([]);
+
   const invocationKeyRef = useRef<string | null>(null);
   const cancelledRef = useRef(false);
   const autoStartedRef = useRef(false);
   const findingItemRefs = useRef(new Map<string, HTMLLIElement>());
   const findingsSnapshot = useCodeReviewFindingsSnapshot(repositoryPath);
   const findingsStale = Boolean(findingsSnapshot?.stale && findingsSnapshot.runId === run?.id);
+
+  useEffect(() => {
+    const changed = (event: Event) => {
+      const detail = (event as CustomEvent<CodeReviewSettingsChangeDetail>).detail;
+      if (detail?.repositoryPath === normalizeRepositoryPathKey(repositoryPath)) {
+        setSettings(detail.settings);
+      }
+    };
+    window.addEventListener(WISE_CODE_REVIEW_SETTINGS_CHANGED, changed);
+    return () => window.removeEventListener(WISE_CODE_REVIEW_SETTINGS_CHANGED, changed);
+  }, [repositoryPath]);
 
   const refreshHistory = useCallback(async () => {
     const path = repositoryPath.trim();
@@ -176,7 +257,7 @@ export function CodeReviewDrawer({
     }
     setHistoryLoading(true);
     try {
-      const runs = await listCodeReviewRuns(path, 20);
+      const runs = await listCodeReviewRuns(path, 30);
       setHistory(runs);
     } catch {
       setHistory([]);
@@ -186,13 +267,51 @@ export function CodeReviewDrawer({
   }, [repositoryPath]);
 
   useEffect(() => {
-    if (!open) {
-      // 软关闭：不重置 autoStarted，避免再次打开时重复 autoStart
-      return;
+    if (!open || !repositoryPath.trim()) return;
+    let cancelled = false;
+    if (scope === "branch") {
+      void gitListBranches(repositoryPath)
+        .then((branches) => {
+          if (cancelled) return;
+          setBranchOptions(
+            branches.map((b) => ({
+              value: b.name,
+              label: b.isCurrent ? `${b.name}（当前）` : b.name,
+            })),
+          );
+        })
+        .catch(() => {
+          if (!cancelled) setBranchOptions([]);
+        });
+    } else if (scope === "commit") {
+      void gitLog(repositoryPath, 30)
+        .then((log) => {
+          if (cancelled) return;
+          const items = log.entries.map((entry) => ({
+            value: entry.sha,
+            label: `${entry.sha.slice(0, 8)} · ${entry.summary || "无提交说明"}`,
+          }));
+          setCommitOptions(items);
+          setSelectedBaseRef((prev) => prev.trim() || items[0]?.value || "");
+        })
+        .catch(() => {
+          if (!cancelled) setCommitOptions([]);
+        });
     }
+    return () => {
+      cancelled = true;
+    };
+  }, [open, repositoryPath, scope]);
+
+  useEffect(() => {
+    if (!open) return;
     let disposed = false;
-    void loadCodeReviewSettings(repositoryPath).then((loaded) => { if (!disposed) setSettings(loaded); });
-    return () => { disposed = true; };
+    void loadCodeReviewSettings(repositoryPath).then((loaded) => {
+      if (!disposed) setSettings(loaded);
+    });
+    return () => {
+      disposed = true;
+    };
   }, [open, repositoryPath]);
 
   useEffect(() => {
@@ -207,15 +326,27 @@ export function CodeReviewDrawer({
       onRunCompleted?.(seededRun);
       return;
     }
-    // 后台仍在跑或已有结果：保留状态，勿被 reopen 冲掉
-    if (loading || run) return;
+    if (loading) return;
+    if (initialBaseRef?.trim()) {
+      setScope(initialScope);
+      setSelectedBaseRef(initialBaseRef.trim());
+      setPane("review");
+      if (autoStart) {
+        autoStartedRef.current = false;
+      }
+      return;
+    }
+    if (run) return;
     setScope(initialScope);
+    setSelectedBaseRef("");
     setPane("review");
     setReused(false);
     setIncremental(null);
     setSeverityFilter("ALL");
+    setStatusFilter("ALL");
+    setSearchQuery("");
     setActiveFocusKey(null);
-  }, [initialScope, loading, onRunCompleted, open, refreshHistory, run, seededRun]);
+  }, [autoStart, initialBaseRef, initialScope, loading, onRunCompleted, open, refreshHistory, run, seededRun]);
 
   const cancelReview = useCallback(() => {
     cancelledRef.current = true;
@@ -227,15 +358,15 @@ export function CodeReviewDrawer({
     setLoading(false);
   }, []);
 
-  /** 遮罩 / Esc / 标题栏 X：仅收起抽屉，审查继续在后台跑。 */
+  /** 遮罩 / Esc / 标题栏 X：仅收起抽屉，评审继续在后台跑。 */
   const handleDismiss = useCallback(() => {
     if (loading) {
-      message.info("代码审查继续在后台运行");
+      message.info("代码评审继续在后台运行");
     }
     onClose();
   }, [loading, onClose]);
 
-  /** 显式「关闭」：取消进行中的审查并真正关掉。 */
+  /** 显式结束并关闭：取消进行中的评审并清空状态。 */
   const handleHardClose = useCallback(() => {
     cancelReview();
     setRun(null);
@@ -245,11 +376,12 @@ export function CodeReviewDrawer({
     setIncremental(null);
     setActiveFocusKey(null);
     setSeverityFilter("ALL");
+    setStatusFilter("ALL");
+    setSearchQuery("");
     autoStartedRef.current = false;
     onClose();
   }, [cancelReview, onClose]);
 
-  // 切换仓库时结束上一仓库的后台审查
   const prevRepositoryPathRef = useRef(repositoryPath);
   useEffect(() => {
     const prev = prevRepositoryPathRef.current;
@@ -263,13 +395,41 @@ export function CodeReviewDrawer({
     setReused(false);
     setIncremental(null);
     setActiveFocusKey(null);
+    setSelectedBaseRef("");
     autoStartedRef.current = false;
   }, [cancelReview, repositoryPath]);
 
+  const handleProviderChange = useCallback(
+    async (provider: "open-code-review" | "agent") => {
+      if (!repositoryPath.trim()) return;
+      try {
+        const next = await saveCodeReviewSettings({ provider }, repositoryPath);
+        setSettings(next);
+        message.success(
+          provider === "agent" ? "已切换为 Agent 评审" : "已切换为 Open Code Review",
+        );
+      } catch (err) {
+        message.error(err instanceof Error ? err.message : "切换引擎失败");
+      }
+    },
+    [repositoryPath],
+  );
+
   const startReview = useCallback(
-    async (opts?: { force?: boolean }) => {
+    async (opts?: {
+      force?: boolean;
+      providerOverride?: "open-code-review" | "agent";
+      scopeOverride?: CodeReviewScope;
+    }) => {
       const path = repositoryPath.trim();
       if (!path || loading) return;
+      const effectiveScope = opts?.scopeOverride ?? scope;
+      if (opts?.scopeOverride && opts.scopeOverride !== scope) {
+        setScope(opts.scopeOverride);
+        if (opts.scopeOverride !== "branch" && opts.scopeOverride !== "commit") {
+          setSelectedBaseRef("");
+        }
+      }
       cancelledRef.current = false;
       invocationKeyRef.current = null;
       setLoading(true);
@@ -277,13 +437,22 @@ export function CodeReviewDrawer({
       setReused(false);
       setIncremental(null);
       setActiveFocusKey(null);
+      setFilesExpanded(false);
       setPane("review");
+      const baseRefForRun =
+        effectiveScope === "branch" || effectiveScope === "commit"
+          ? selectedBaseRef.trim() || null
+          : null;
       try {
         const result = await runCodeReview({
           repositoryPath: path,
-          scope,
+          scope: effectiveScope,
+          baseRef: baseRefForRun,
           executionEngine,
           force: opts?.force,
+          providerOverride: opts?.providerOverride,
+          focusAreas,
+          customInstructions: customInstructions.trim() || null,
           onInvocationKey: (key) => {
             invocationKeyRef.current = key;
           },
@@ -301,6 +470,7 @@ export function CodeReviewDrawer({
         setTruncated(result.truncated);
         setReused(result.reused);
         setIncremental(result.incremental);
+        setStatusFilter("ALL");
         publishCodeReviewFindings(result.run);
         onRunCompleted?.(result.run);
         void refreshHistory();
@@ -308,8 +478,8 @@ export function CodeReviewDrawer({
         if (result.reused) {
           message.info(
             result.run.findings.length === 0
-              ? "变更与上次相同，已复用审查结果（未发现问题）"
-              : `变更与上次相同，已复用审查结果（${result.run.findings.length} 项）`,
+              ? "变更未变，已复用上次结果（无问题）"
+              : `变更未变，已复用上次结果（${result.run.findings.length} 项）`,
           );
         } else if (result.run.findings.length === 0) {
           message.success(result.run.summary || "未发现问题");
@@ -319,8 +489,8 @@ export function CodeReviewDrawer({
             : "";
           message.info(
             incr
-              ? `增量审查完成：${result.run.findings.length} 项（${incr}）`
-              : `审查完成：${result.run.findings.length} 项发现（已标注到编辑器）`,
+              ? `增量评审完成：${result.run.findings.length} 项（${incr}）`
+              : `评审完成：发现 ${result.run.findings.length} 项问题`,
           );
         }
       } finally {
@@ -330,19 +500,33 @@ export function CodeReviewDrawer({
         invocationKeyRef.current = null;
       }
     },
-    [executionEngine, loading, onRunCompleted, refreshHistory, repositoryPath, scope],
+    [
+      customInstructions,
+      executionEngine,
+      focusAreas,
+      loading,
+      onRunCompleted,
+      refreshHistory,
+      repositoryPath,
+      scope,
+      selectedBaseRef,
+    ],
   );
+
+  const handleFallbackToAgentAndRetry = useCallback(async () => {
+    await handleProviderChange("agent");
+    void startReview({ force: true, providerOverride: "agent" });
+  }, [handleProviderChange, startReview]);
 
   useEffect(() => {
     if (!open || !autoStart || autoStartedRef.current || seededRun) return;
+    if (scope === "commit" && !selectedBaseRef.trim()) return;
     autoStartedRef.current = true;
     void startReview();
-  }, [autoStart, open, seededRun, startReview]);
+  }, [autoStart, open, scope, seededRun, selectedBaseRef, startReview]);
 
   useEffect(() => {
-    if (!open || !run || !focusFinding?.path?.trim()) {
-      return;
-    }
+    if (!open || !run || !focusFinding?.path?.trim()) return;
     const matchIndex = run.findings.findIndex((finding) =>
       findingMatchesCodeReviewFocus(finding, focusFinding),
     );
@@ -351,6 +535,8 @@ export function CodeReviewDrawer({
     const path = (run.findings[matchIndex]!.path || "(unknown)").replace(/\\/g, "/");
     setPane("review");
     setSeverityFilter("ALL");
+    setStatusFilter("ALL");
+    setSearchQuery("");
     setActiveFocusKey(key);
     setExpandedFiles((prev) => (prev.includes(path) ? prev : [...prev, path]));
     const frame = window.requestAnimationFrame(() => {
@@ -364,15 +550,27 @@ export function CodeReviewDrawer({
 
   const findings = run?.findings ?? [];
   const findingEntries = useMemo(() => buildCodeReviewFindingEntries(findings), [findings]);
+  const statusCounts = useMemo(() => countCodeReviewFindingStatuses(findings), [findings]);
   const filteredEntries = useMemo(
-    () => filterCodeReviewFindingEntries(findingEntries, severityFilter),
-    [findingEntries, severityFilter],
+    () =>
+      filterCodeReviewFindingEntries(findingEntries, severityFilter, {
+        statusFilter,
+        searchQuery,
+      }),
+    [findingEntries, searchQuery, severityFilter, statusFilter],
   );
   const fileGroups = useMemo(
     () => groupCodeReviewFindingsByFile(filteredEntries),
     [filteredEntries],
   );
-  const highFindings = useMemo(() => findings.filter(isHighSeverityFinding), [findings]);
+  const openFindings = useMemo(
+    () => findings.filter((f) => normalizeCodeReviewFindingStatus(f.status) === "open"),
+    [findings],
+  );
+  const openHighFindings = useMemo(
+    () => openFindings.filter(isHighSeverityFinding),
+    [openFindings],
+  );
   const incrementalHint = useMemo(
     () => (incremental ? describeCodeReviewIncremental(incremental) : ""),
     [incremental],
@@ -411,11 +609,12 @@ export function CodeReviewDrawer({
     (finding: CodeReviewFinding) => {
       if (!onOpenFile || !finding.path.trim()) return;
       onOpenFile(finding.path, {
-        fromGitChanges: "unstaged",
+        fromGitChanges: run?.scope === "commit" ? undefined : "unstaged",
+        fromCommit: run?.scope === "commit" && run.baseRef ? { sha: run.baseRef } : undefined,
         line: finding.line,
       });
     },
-    [onOpenFile],
+    [onOpenFile, run?.baseRef, run?.scope],
   );
 
   const focusEntry = useCallback(
@@ -449,6 +648,46 @@ export function CodeReviewDrawer({
     [activeFilteredIndex, filteredEntries, focusEntry],
   );
 
+  const handleUpdateFindingStatus = useCallback(
+    async (index: number, nextStatus: CodeReviewFindingStatus) => {
+      if (!run) return;
+      const nextFindings = run.findings.map((finding, idx) =>
+        idx === index
+          ? { ...finding, status: nextStatus === "open" ? undefined : nextStatus }
+          : finding,
+      );
+      const updatedRun: CodeReviewRun = { ...run, findings: nextFindings };
+      setRun(updatedRun);
+      setHistory((prev) => prev.map((item) => (item.id === updatedRun.id ? updatedRun : item)));
+      publishCodeReviewFindings(updatedRun);
+      try {
+        await saveCodeReviewRun(updatedRun);
+      } catch {
+        // 本地状态已更新，持久化失败不打断流程
+      }
+    },
+    [run],
+  );
+
+  const handleDeleteHistoryRun = useCallback(
+    async (runId: string) => {
+      const path = repositoryPath.trim();
+      if (!path) return;
+      try {
+        await deleteCodeReviewRun(path, runId);
+        setHistory((prev) => prev.filter((item) => item.id !== runId));
+        if (run?.id === runId) {
+          setRun(null);
+          clearCodeReviewFindings(path);
+        }
+        message.success("已删除评审记录");
+      } catch (err) {
+        message.error(err instanceof Error ? err.message : "删除失败");
+      }
+    },
+    [repositoryPath, run?.id],
+  );
+
   const handleFixFinding = useCallback(
     (finding: CodeReviewFinding) => {
       const path = repositoryPath.trim();
@@ -472,42 +711,30 @@ export function CodeReviewDrawer({
     [repositoryName, repositoryPath],
   );
 
-  const handleFixHighFindings = useCallback(() => {
-    const path = repositoryPath.trim();
-    if (!path || highFindings.length === 0) return;
-    const body = highFindings
-      .map((finding, index) => {
-        const loc =
-          finding.line != null ? `${finding.path}:${finding.line}` : finding.path || "unknown";
-        return [
-          `${index + 1}. [${finding.severity}] ${loc}`,
-          `   ${finding.title}`,
-          finding.detail ? `   ${finding.detail}` : "",
-          finding.fix ? `   建议: ${finding.fix}` : "",
-        ]
-          .filter(Boolean)
-          .join("\n");
-      })
-      .join("\n\n");
-    requestCodeReviewFix({
-      repositoryPath: path,
-      repositoryName,
-      prompt: [
-        "请按优先级修复以下代码审查中的 CRITICAL/HIGH 问题。只改必要代码，完成后逐条说明。",
-        "",
-        `仓库: ${path}`,
-        "",
-        body,
-      ].join("\n"),
-    });
-  }, [highFindings, repositoryName, repositoryPath]);
+  const handleFixBatch = useCallback(
+    (targets: CodeReviewFinding[], label: string) => {
+      const path = repositoryPath.trim();
+      if (!path || targets.length === 0) return;
+      requestCodeReviewFix({
+        repositoryPath: path,
+        repositoryName,
+        prompt: buildCodeReviewBatchFixPrompt({
+          repositoryPath: path,
+          findings: targets,
+          scopeLabel: label,
+        }),
+      });
+    },
+    [repositoryName, repositoryPath],
+  );
 
-  const settingsSummary = settings
-    ? describeCodeReviewSettingsSummary(settings)
-    : "读取审查设置中…";
-
-  const handleOpenSettings = useCallback(() => {
-    setSettingsOpen(true);
+  const handleCopyFix = useCallback(async (fixText: string) => {
+    try {
+      await copyTextToClipboard(fixText);
+      message.success("已复制修复建议");
+    } catch {
+      message.error("复制失败");
+    }
   }, []);
 
   const handleClearFindings = useCallback(() => {
@@ -528,12 +755,12 @@ export function CodeReviewDrawer({
       try {
         if (kind === "copy-md") {
           await copyTextToClipboard(buildCodeReviewMarkdownReport(run, options));
-          message.success(highOnly ? "已复制仅高危 Markdown" : "已复制 Markdown 报告");
+          message.success(highOnly ? "已复制高危 Markdown" : "已复制 Markdown");
           return;
         }
         if (kind === "copy-json") {
           await copyTextToClipboard(buildCodeReviewJsonReport(run, options));
-          message.success(highOnly ? "已复制仅高危 JSON" : "已复制 JSON 报告");
+          message.success(highOnly ? "已复制高危 JSON" : "已复制 JSON");
           return;
         }
         if (kind === "download-md") {
@@ -542,7 +769,7 @@ export function CodeReviewDrawer({
             buildCodeReviewMarkdownReport(run, options),
             "text/markdown;charset=utf-8",
           );
-          message.success(highOnly ? "已下载仅高危 Markdown" : "已下载 Markdown 报告");
+          message.success(highOnly ? "已下载高危 Markdown" : "已下载 Markdown");
           return;
         }
         downloadTextFile(
@@ -550,33 +777,87 @@ export function CodeReviewDrawer({
           buildCodeReviewJsonReport(run, options),
           "application/json;charset=utf-8",
         );
-        message.success(highOnly ? "已下载仅高危 JSON" : "已下载 JSON 报告");
-      } catch (error) {
-        message.error(error instanceof Error ? error.message : "导出失败");
+        message.success(highOnly ? "已下载高危 JSON" : "已下载 JSON");
+      } catch (err) {
+        message.error(err instanceof Error ? err.message : "导出失败");
       }
     },
     [run],
   );
 
+  const activeProvider = settings?.provider ?? "open-code-review";
+  const customOptionCount = focusAreas.length + (customInstructions.trim() ? 1 : 0);
+  const handledCount = statusCounts.resolved + statusCounts.dismissed;
+  const handledPercent =
+    statusCounts.total > 0 ? Math.round((handledCount / statusCounts.total) * 100) : 0;
+
+  const moreMenuItems = useMemo((): MenuProps["items"] => {
+    const items: MenuProps["items"] = [];
+    if (run && !loading) {
+      items.push(
+        {
+          key: "force-rerun",
+          label: "强制重新评审（忽略缓存）",
+          icon: <ReloadOutlined />,
+          onClick: () => void startReview({ force: true }),
+        },
+        {
+          key: "export",
+          label: "导出报告",
+          icon: <ExportOutlined />,
+          children: [
+            { key: "copy-md", label: "复制 Markdown", onClick: () => void handleExport("copy-md") },
+            { key: "copy-json", label: "复制 JSON", onClick: () => void handleExport("copy-json") },
+            { key: "copy-md-high", label: "复制仅高危 Markdown", onClick: () => void handleExport("copy-md", "highOrCritical") },
+            { type: "divider" },
+            { key: "download-md", label: "下载 Markdown", onClick: () => void handleExport("download-md") },
+            { key: "download-json", label: "下载 JSON", onClick: () => void handleExport("download-json") },
+          ],
+        },
+        {
+          key: "clear-markers",
+          label: "清除编辑器标注",
+          icon: <ClearOutlined />,
+          onClick: handleClearFindings,
+        },
+        { type: "divider" },
+      );
+    }
+    items.push(
+      {
+        key: "settings",
+        label: "评审设置",
+        icon: <SettingOutlined />,
+        onClick: () => setSettingsOpen(true),
+      },
+      {
+        key: "hard-close",
+        label: "结束并清空面板",
+        icon: <CloseOutlined />,
+        onClick: handleHardClose,
+      },
+    );
+    return items;
+  }, [handleClearFindings, handleExport, handleHardClose, loading, run, startReview]);
+
   return (
     <Drawer
       title={
-        <Space size={8}>
-          <BugOutlined />
-          <span>代码审查</span>
-          {(run ? run.provider : settings?.provider) === "open-code-review" ? <Tag>Open Code Review</Tag> : null}
-          {loading ? <Tag color="processing">审查中</Tag> : null}
+        <Space size={6} wrap>
+          <AuditOutlined />
+          <span>代码评审</span>
+          {loading ? <Tag color="processing">评审中</Tag> : null}
           {run ? (
             <Tag color={recommendationColor(run.recommendation)}>
               {recommendationLabel(run.recommendation)}
             </Tag>
           ) : null}
-          {reused ? <Tag>已复用</Tag> : null}
-          {findingsStale ? <Tag color="warning">可能过期</Tag> : null}
+          {findingsStale ? <Tag color="warning">已过期</Tag> : null}
         </Space>
       }
       placement="right"
-      size={520}
+      size="large"
+      styles={{ wrapper: { width: "min(600px, 92vw)" } }}
       open={open}
       onClose={handleDismiss}
       destroyOnHidden
@@ -584,143 +865,171 @@ export function CodeReviewDrawer({
       extra={
         <Space size={6}>
           {loading ? (
-            <Button title="取消" size="small" icon={<StopOutlined />} onClick={cancelReview}>
+            <Button size="small" icon={<StopOutlined />} onClick={cancelReview}>
               取消
             </Button>
           ) : (
-            <>
-              {run ? (
-                <Dropdown
-                  menu={{
-                    items: [
-                      {
-                        key: "copy-md",
-                        label: "复制 Markdown",
-                        onClick: () => void handleExport("copy-md"),
-                      },
-                      {
-                        key: "copy-json",
-                        label: "复制 JSON",
-                        onClick: () => void handleExport("copy-json"),
-                      },
-                      {
-                        key: "copy-md-high",
-                        label: "复制仅高危 Markdown",
-                        onClick: () => void handleExport("copy-md", "highOrCritical"),
-                      },
-                      {
-                        key: "copy-json-high",
-                        label: "复制仅高危 JSON",
-                        onClick: () => void handleExport("copy-json", "highOrCritical"),
-                      },
-                      { type: "divider" },
-                      {
-                        key: "download-md",
-                        label: "下载 Markdown",
-                        onClick: () => void handleExport("download-md"),
-                      },
-                      {
-                        key: "download-json",
-                        label: "下载 JSON",
-                        onClick: () => void handleExport("download-json"),
-                      },
-                      {
-                        key: "download-md-high",
-                        label: "下载仅高危 Markdown",
-                        onClick: () => void handleExport("download-md", "highOrCritical"),
-                      },
-                      {
-                        key: "download-json-high",
-                        label: "下载仅高危 JSON",
-                        onClick: () => void handleExport("download-json", "highOrCritical"),
-                      },
-                    ],
-                  }}
-                  trigger={["click"]}
-                >
-                  <Button size="small" icon={<ExportOutlined />} title="导出审查报告">
-                    导出
-                  </Button>
-                </Dropdown>
-              ) : null}
-              {run ? (
-                <Button
-                  size="small"
-                  icon={<ClearOutlined />}
-                  onClick={handleClearFindings}
-                  title="清除编辑器标注"
-                >
-                  清除标注
-                </Button>
-              ) : null}
-              {run ? (
-                <Button
-                  size="small"
-                  onClick={() => void startReview({ force: true })}
-                  disabled={!repositoryPath.trim()}
-                  title="忽略相同 diff 复用，强制重新执行"
-                >
-                  强制重审
-                </Button>
-              ) : null}
-              <Button
-                title={run ? "重新审查" : "开始审查"}
-                size="small"
-                type="primary"
-                icon={<BugOutlined />}
-                onClick={() => void startReview()}
-                disabled={!repositoryPath.trim()}
-              >
-                {run ? "重新审查" : "开始审查"}
-              </Button>
-            </>
+            <Button
+              size="small"
+              type="primary"
+              icon={run ? <ReloadOutlined /> : <PlayCircleOutlined />}
+              onClick={() => void startReview()}
+              disabled={!repositoryPath.trim()}
+            >
+              {run ? "重新评审" : "开始评审"}
+            </Button>
           )}
-          <Button
-            size="small"
-            onClick={handleHardClose}
-            title="结束审查并关闭抽屉"
-          >
-            关闭
-          </Button>
+          <Dropdown menu={{ items: moreMenuItems }} trigger={["click"]} placement="bottomRight">
+            <Button
+              size="small"
+              type="text"
+              icon={<MoreOutlined />}
+              title="更多操作（导出、设置、强制重审等）"
+              aria-label="更多操作"
+            />
+          </Dropdown>
         </Space>
       }
     >
       <div className="code-review-drawer__toolbar">
-        <Segmented
-          size="small"
-          value={pane}
-          onChange={(value) => setPane(value as "review" | "history")}
-          options={[
-            { label: "本次", value: "review" },
-            {
-              label: (
-                <span>
-                  <HistoryOutlined /> 历史
-                </span>
-              ),
-              value: "history",
-            },
-          ]}
-        />
+        <div className="code-review-drawer__top-bar">
+          <Segmented
+            size="small"
+            value={pane}
+            onChange={(value) => setPane(value as "review" | "history")}
+            options={[
+              { label: "评审", value: "review" },
+              {
+                label: (
+                  <span>
+                    <HistoryOutlined /> 历史{history.length > 0 ? ` (${history.length})` : ""}
+                  </span>
+                ),
+                value: "history",
+              },
+            ]}
+          />
+          {pane === "review" ? (
+            <Space size={4}>
+              <Button
+                size="small"
+                type={optionsExpanded || customOptionCount > 0 ? "default" : "text"}
+                icon={<SlidersOutlined />}
+                onClick={() => setOptionsExpanded((prev) => !prev)}
+              >
+                选项{customOptionCount > 0 ? ` (${customOptionCount})` : ""}
+              </Button>
+              <Button
+                size="small"
+                type="text"
+                icon={<SettingOutlined />}
+                title="评审设置"
+                aria-label="评审设置"
+                onClick={() => setSettingsOpen(true)}
+              />
+            </Space>
+          ) : null}
+        </div>
+
         {pane === "review" ? (
           <>
             <Segmented
               size="small"
+              block
               value={scope}
               disabled={loading}
-              onChange={(value) => setScope(value as CodeReviewScope)}
+              onChange={(value) => {
+                const next = value as CodeReviewScope;
+                setScope(next);
+                if (next !== "branch" && next !== "commit") {
+                  setSelectedBaseRef("");
+                }
+              }}
               options={[
-                { label: "暂存区", value: "staged" },
                 { label: "未提交", value: "uncommitted" },
-                { label: "相对主干", value: "branch" },
+                { label: "暂存区", value: "staged" },
+                { label: "相对分支", value: "branch" },
+                { label: "指定提交", value: "commit" },
               ]}
             />
-            <div className="code-review-drawer__setting-row">
-              <Text type="secondary">{settingsSummary}</Text>
-              <Button title="审查设置" size="small" type="link" icon={<SettingOutlined />} onClick={handleOpenSettings}>
-                审查设置
-              </Button>
-            </div>
+
+            {scope === "branch" ? (
+              <Select
+                size="small"
+                showSearch
+                allowClear
+                disabled={loading}
+                value={selectedBaseRef || undefined}
+                onChange={(value) => setSelectedBaseRef(value ?? "")}
+                placeholder="对比分支（留空自动检测 main / master）"
+                options={branchOptions}
+                className="code-review-drawer__ref-select"
+              />
+            ) : null}
+
+            {scope === "commit" ? (
+              <Select
+                size="small"
+                showSearch
+                disabled={loading}
+                value={selectedBaseRef || undefined}
+                onChange={(value) => setSelectedBaseRef(value ?? "")}
+                placeholder="选择提交（默认最新提交 HEAD）"
+                options={commitOptions}
+                optionFilterProp="label"
+                className="code-review-drawer__ref-select"
+              />
+            ) : null}
+
+            {optionsExpanded ? (
+              <div className="code-review-drawer__options-panel">
+                <div className="code-review-drawer__option-row">
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    评审引擎
+                  </Text>
+                  <Segmented
+                    size="small"
+                    disabled={loading || !settings}
+                    value={activeProvider}
+                    onChange={(value) =>
+                      void handleProviderChange(value as "open-code-review" | "agent")
+                    }
+                    options={[
+                      { label: "Agent（免配置）", value: "agent" },
+                      { label: "Open Code Review", value: "open-code-review" },
+                    ]}
+                  />
+                </div>
+                <div className="code-review-drawer__focus-tags">
+                  {CODE_REVIEW_FOCUS_PRESETS.map((preset) => {
+                    const checked = focusAreas.includes(preset.id);
+                    return (
+                      <Tag.CheckableTag
+                        key={preset.id}
+                        checked={checked}
+                        onChange={(nextChecked) => {
+                          setFocusAreas((prev) =>
+                            nextChecked
+                              ? [...prev, preset.id]
+                              : prev.filter((item) => item !== preset.id),
+                          );
+                        }}
+                      >
+                        {preset.label}
+                      </Tag.CheckableTag>
+                    );
+                  })}
+                </div>
+                <Input
+                  size="small"
+                  disabled={loading}
+                  allowClear
+                  value={customInstructions}
+                  onChange={(e) => setCustomInstructions(e.target.value)}
+                  placeholder="补充评审要求（可选），例如：重点检查空指针或并发取消"
+                />
+              </div>
+            ) : null}
           </>
         ) : null}
       </div>
@@ -733,64 +1042,203 @@ export function CodeReviewDrawer({
               <span>加载历史…</span>
             </div>
           ) : history.length === 0 ? (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无审查历史" />
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无评审历史" />
           ) : (
             <ul className="code-review-drawer__history-list">
-              {history.map((item) => (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    className="code-review-drawer__history-item"
-                    onClick={() => {
-                      setRun(item);
-                      setError(null);
-                      setReused(false);
-                      setIncremental(null);
-                      setActiveFocusKey(null);
-                      setSeverityFilter("ALL");
-                      setPane("review");
-                      publishCodeReviewFindings(item);
-                    }}
-                  >
-                    <span className="code-review-drawer__history-meta">
-                      <Tag color={recommendationColor(item.recommendation)}>
-                        {recommendationLabel(item.recommendation)}
-                      </Tag>
-                      <span>{formatRunTime(item.createdAtMs)}</span>
-                      <span>{item.scope === "branch" ? "相对主干" : item.scope === "staged" ? "暂存区" : "未提交"}</span>
-                    </span>
-                    <span className="code-review-drawer__history-summary">
-                      {item.summary || `${item.findings.length} 项发现`}
-                    </span>
-                  </button>
-                </li>
-              ))}
+              {history.map((item) => {
+                const itemStatus = countCodeReviewFindingStatuses(item.findings);
+                const itemHandled = itemStatus.resolved + itemStatus.dismissed;
+                return (
+                  <li key={item.id} className="code-review-drawer__history-row">
+                    <button
+                      type="button"
+                      className={`code-review-drawer__history-item${
+                        run?.id === item.id ? " code-review-drawer__history-item--active" : ""
+                      }`}
+                      onClick={() => {
+                        setRun(item);
+                        setError(null);
+                        setReused(false);
+                        setIncremental(null);
+                        setActiveFocusKey(null);
+                        setSeverityFilter("ALL");
+                        setStatusFilter("ALL");
+                        setSearchQuery("");
+                        setPane("review");
+                        publishCodeReviewFindings(item);
+                      }}
+                    >
+                      <span className="code-review-drawer__history-meta">
+                        <Tag color={recommendationColor(item.recommendation)}>
+                          {recommendationLabel(item.recommendation)}
+                        </Tag>
+                        <span>{formatRunTime(item.createdAtMs)}</span>
+                        <span>{scopeLabel(item.scope, item.baseRef)}</span>
+                        <span>
+                          {item.findings.length > 0
+                            ? `${item.findings.length} 项${itemHandled > 0 ? ` · 已处理 ${itemHandled}` : ""}`
+                            : "无问题"}
+                        </span>
+                      </span>
+                      <span className="code-review-drawer__history-summary">
+                        {item.summary || `${item.findings.length} 项发现`}
+                      </span>
+                    </button>
+                    <Popconfirm
+                      title="删除此条记录？"
+                      okText="删除"
+                      cancelText="取消"
+                      okButtonProps={{ danger: true, size: "small" }}
+                      cancelButtonProps={{ size: "small" }}
+                      onConfirm={() => void handleDeleteHistoryRun(item.id)}
+                    >
+                      <Button
+                        type="text"
+                        size="small"
+                        danger
+                        className="code-review-drawer__history-delete"
+                        icon={<DeleteOutlined />}
+                        title="删除"
+                        aria-label="删除历史记录"
+                      />
+                    </Popconfirm>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
       ) : (
         <>
           {loading ? (
-            <div className="code-review-drawer__loading" role="status">
+            <div className="code-review-drawer__loading-card" role="status">
               <LoadingOutlined />
-              <span>正在审查…</span>
+              <div>
+                <div className="code-review-drawer__loading-title">正在评审代码…</div>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  {scopeLabel(scope, selectedBaseRef || null)} ·{" "}
+                  {activeProvider === "open-code-review" ? "Open Code Review" : "Agent 审查"}
+                </Text>
+              </div>
             </div>
           ) : null}
 
           {!loading && error ? (
-            <div className="code-review-drawer__error" role="alert">
-              <CloseCircleOutlined />
-              <span>{error}</span>
-            </div>
+            <Alert
+              type="error"
+              showIcon
+              message="评审未完成"
+              description={
+                <div className="code-review-drawer__error-body">
+                  <div>{error}</div>
+                  {isOcrSetupError(error) ? (
+                    <Space size={8} wrap>
+                      <Button
+                        size="small"
+                        type="primary"
+                        icon={<SwapOutlined />}
+                        onClick={() => void handleFallbackToAgentAndRetry()}
+                      >
+                        改用 Agent 评审并重试
+                      </Button>
+                      <Button
+                        size="small"
+                        icon={<SettingOutlined />}
+                        onClick={() => setSettingsOpen(true)}
+                      >
+                        配置 OCR
+                      </Button>
+                    </Space>
+                  ) : null}
+                </div>
+              }
+            />
           ) : null}
 
           {!loading && run ? (
             <div className="code-review-drawer__summary">
-              <Text>{run.summary}</Text>
+              <div className="code-review-drawer__summary-card">
+                <div className="code-review-drawer__summary-text">{run.summary}</div>
+                <div className="code-review-drawer__meta-strip">
+                  <Tag>{scopeLabel(run.scope, run.baseRef)}</Tag>
+                  {counts.CRITICAL + counts.HIGH > 0 ? (
+                    <Tag color="red">高危 {counts.CRITICAL + counts.HIGH}</Tag>
+                  ) : null}
+                  {reused ? <Tag>复用缓存</Tag> : null}
+                  {run.filePaths?.length ? (
+                    <Button
+                      size="small"
+                      type="link"
+                      icon={<FileTextOutlined />}
+                      className="code-review-drawer__files-btn"
+                      onClick={() => setFilesExpanded((prev) => !prev)}
+                    >
+                      {run.filePaths.length} 个文件
+                    </Button>
+                  ) : null}
+                </div>
+                {filesExpanded && run.filePaths?.length ? (
+                  <ul className="code-review-drawer__reviewed-files">
+                    {run.filePaths.map((filePath) => (
+                      <li key={filePath}>
+                        <button
+                          type="button"
+                          className="code-review-drawer__loc"
+                          onClick={() =>
+                            onOpenFile?.(filePath, {
+                              fromGitChanges: run.scope === "commit" ? undefined : "unstaged",
+                              fromCommit:
+                                run.scope === "commit" && run.baseRef
+                                  ? { sha: run.baseRef }
+                                  : undefined,
+                            })
+                          }
+                        >
+                          {filePath}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {statusCounts.total > 0 ? (
+                  <div className="code-review-drawer__progress-row">
+                    <Progress
+                      percent={handledPercent}
+                      size="small"
+                      showInfo={false}
+                      strokeColor="#52c41a"
+                      style={{ flex: 1, margin: 0 }}
+                    />
+                    <Text type="secondary" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+                      已处理 {handledCount}/{statusCounts.total}
+                    </Text>
+                    {openHighFindings.length > 0 ? (
+                      <Button
+                        size="small"
+                        type="primary"
+                        icon={<ToolOutlined />}
+                        onClick={() => handleFixBatch(openHighFindings, "高危")}
+                      >
+                        修复高危 ({openHighFindings.length})
+                      </Button>
+                    ) : openFindings.length > 0 ? (
+                      <Button
+                        size="small"
+                        type="primary"
+                        icon={<ToolOutlined />}
+                        onClick={() => handleFixBatch(openFindings, "待处理")}
+                      >
+                        全部修复 ({openFindings.length})
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+
               {findingsStale ? (
                 <div className="code-review-drawer__stale">
-                  <Text type="warning">
-                    工作区已变更，当前结果可能过期。建议重新审查（相同文件可增量重审）。
+                  <Text type="warning" style={{ fontSize: 12 }}>
+                    代码已有新改动，结果可能过期
                   </Text>
                   <Button
                     size="small"
@@ -798,124 +1246,75 @@ export function CodeReviewDrawer({
                     onClick={() => void startReview({ force: true })}
                     disabled={!repositoryPath.trim()}
                   >
-                    重新审查
+                    重新评审
                   </Button>
                 </div>
-              ) : null}
-              {reused ? (
-                <Text type="secondary" className="code-review-drawer__hint">
-                  变更指纹未变，已复用历史审查结果。可点「强制重审」重新执行。
-                </Text>
               ) : null}
               {!reused && incrementalHint ? (
                 <Text type="secondary" className="code-review-drawer__hint">
                   增量：{incrementalHint}
-                  {incremental?.focusFiles?.length
-                    ? `（焦点 ${incremental.focusFiles.slice(0, 3).join(", ")}${
-                        incremental.focusFiles.length > 3 ? "…" : ""
-                      }）`
-                    : incremental?.added.length
-                      ? `（优先 ${incremental.added.slice(0, 3).join(", ")}${
-                          incremental.added.length > 3 ? "…" : ""
-                        }）`
-                      : ""}
                 </Text>
               ) : null}
-              <div className="code-review-drawer__counts">
-                <button
-                  type="button"
-                  className={`code-review-drawer__count-btn${
-                    severityFilter === "ALL" ? " is-active" : ""
-                  }`}
-                  onClick={() => setSeverityFilter("ALL")}
-                >
-                  全部 {findings.length}
-                </button>
-                <button
-                  type="button"
-                  className={`code-review-drawer__count-btn${
-                    severityFilter === "HIGH_PLUS" ? " is-active" : ""
-                  }`}
-                  onClick={() => setSeverityFilter("HIGH_PLUS")}
-                >
-                  高危+ {counts.CRITICAL + counts.HIGH}
-                </button>
-                <button
-                  type="button"
-                  className={`code-review-drawer__count-btn code-review-drawer__count-btn--critical${
-                    severityFilter === "CRITICAL" ? " is-active" : ""
-                  }`}
-                  onClick={() => setSeverityFilter("CRITICAL")}
-                >
-                  严重 {counts.CRITICAL}
-                </button>
-                <button
-                  type="button"
-                  className={`code-review-drawer__count-btn code-review-drawer__count-btn--high${
-                    severityFilter === "HIGH" ? " is-active" : ""
-                  }`}
-                  onClick={() => setSeverityFilter("HIGH")}
-                >
-                  高 {counts.HIGH}
-                </button>
-                <button
-                  type="button"
-                  className={`code-review-drawer__count-btn code-review-drawer__count-btn--medium${
-                    severityFilter === "MEDIUM" ? " is-active" : ""
-                  }`}
-                  onClick={() => setSeverityFilter("MEDIUM")}
-                >
-                  中 {counts.MEDIUM}
-                </button>
-                <button
-                  type="button"
-                  className={`code-review-drawer__count-btn${
-                    severityFilter === "LOW" ? " is-active" : ""
-                  }`}
-                  onClick={() => setSeverityFilter("LOW")}
-                >
-                  低 {counts.LOW}
-                </button>
-              </div>
+
               {findings.length > 0 ? (
-                <div className="code-review-drawer__nav">
-                  <Button
+                <div className="code-review-drawer__compact-filter">
+                  <Input
                     size="small"
-                    icon={<UpOutlined />}
-                    disabled={filteredEntries.length === 0}
-                    onClick={() => goAdjacentFinding(-1)}
-                    title="上一条"
+                    allowClear
+                    prefix={<SearchOutlined />}
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="筛选文件或问题…"
+                    className="code-review-drawer__search"
                   />
-                  <Button
+                  <Select
                     size="small"
-                    icon={<DownOutlined />}
-                    disabled={filteredEntries.length === 0}
-                    onClick={() => goAdjacentFinding(1)}
-                    title="下一条"
+                    value={severityFilter}
+                    onChange={(value) => setSeverityFilter(value)}
+                    className="code-review-drawer__filter-select"
+                    options={[
+                      { label: `全部级别 (${findings.length})`, value: "ALL" },
+                      { label: `仅高危 (${counts.CRITICAL + counts.HIGH})`, value: "HIGH_PLUS" },
+                      { label: `严重 (${counts.CRITICAL})`, value: "CRITICAL" },
+                      { label: `高 (${counts.HIGH})`, value: "HIGH" },
+                      { label: `中 (${counts.MEDIUM})`, value: "MEDIUM" },
+                      { label: `低 (${counts.LOW})`, value: "LOW" },
+                    ]}
                   />
-                  <Text type="secondary" className="code-review-drawer__nav-label">
-                    {filteredEntries.length === 0
-                      ? "无匹配"
-                      : activeFilteredIndex >= 0
-                        ? `${activeFilteredIndex + 1} / ${filteredEntries.length}`
-                        : `— / ${filteredEntries.length}`}
-                  </Text>
+                  <Select
+                    size="small"
+                    value={statusFilter}
+                    onChange={(value) => setStatusFilter(value)}
+                    className="code-review-drawer__filter-select"
+                    options={[
+                      { label: "全部状态", value: "ALL" },
+                      { label: `待处理 (${statusCounts.open})`, value: "OPEN" },
+                      { label: `已解决 (${statusCounts.resolved})`, value: "RESOLVED" },
+                      { label: `已忽略 (${statusCounts.dismissed})`, value: "DISMISSED" },
+                    ]}
+                  />
+                  <div className="code-review-drawer__nav">
+                    <Button
+                      size="small"
+                      icon={<UpOutlined />}
+                      disabled={filteredEntries.length === 0}
+                      onClick={() => goAdjacentFinding(-1)}
+                      title="上一条"
+                    />
+                    <Button
+                      size="small"
+                      icon={<DownOutlined />}
+                      disabled={filteredEntries.length === 0}
+                      onClick={() => goAdjacentFinding(1)}
+                      title="下一条"
+                    />
+                  </div>
                 </div>
               ) : null}
-              {highFindings.length > 0 ? (
-                <Button
-                  title="修复全部高危（ ）"
-                  size="small"
-                  type="primary"
-                  icon={<ToolOutlined />}
-                  onClick={handleFixHighFindings}
-                >
-                  修复全部高危（{highFindings.length}）
-                </Button>
-              ) : null}
+
               {truncated ? (
                 <Text type="warning" className="code-review-drawer__truncated">
-                  Diff 已截断，结果仅覆盖可见部分。
+                  Diff 较长已截断，结果仅覆盖可见部分。
                 </Text>
               ) : null}
             </div>
@@ -926,10 +1325,7 @@ export function CodeReviewDrawer({
           ) : null}
 
           {!loading && findings.length > 0 && filteredEntries.length === 0 ? (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="当前严重度筛选下没有发现"
-            />
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配当前筛选条件的问题" />
           ) : null}
 
           {!loading && filteredEntries.length > 0 ? (
@@ -951,17 +1347,20 @@ export function CodeReviewDrawer({
                     {group.highOrCritical > 0 ? (
                       <Tag color="red">高危 {group.highOrCritical}</Tag>
                     ) : null}
+                    {group.openCount === 0 ? <Tag color="success">已处理</Tag> : null}
                   </span>
                 ),
                 children: (
                   <ul className="code-review-drawer__list">
                     {group.entries.map((entry) => {
-                      const { finding, key: itemKey } = entry;
+                      const { finding, index: findingIndex, key: itemKey } = entry;
                       const loc =
                         finding.line != null
                           ? `${finding.path}:${finding.line}`
                           : finding.path || "unknown";
                       const focused = activeFocusKey === itemKey;
+                      const findingStatus = normalizeCodeReviewFindingStatus(finding.status);
+                      const isDone = findingStatus !== "open";
                       return (
                         <li
                           key={itemKey}
@@ -971,13 +1370,14 @@ export function CodeReviewDrawer({
                           }}
                           className={`code-review-drawer__item${
                             focused ? " code-review-drawer__item--focused" : ""
-                          }`}
+                          }${isDone ? " code-review-drawer__item--done" : ""}`}
                         >
                           <div className="code-review-drawer__item-head">
                             <Tag color={SEVERITY_COLOR[finding.severity] ?? "default"}>
                               {finding.severity}
                             </Tag>
-                            <Tag>{finding.confidence}</Tag>
+                            {findingStatus === "resolved" ? <Tag color="success">已解决</Tag> : null}
+                            {findingStatus === "dismissed" ? <Tag>已忽略</Tag> : null}
                             <button
                               type="button"
                               className="code-review-drawer__loc"
@@ -992,8 +1392,16 @@ export function CodeReviewDrawer({
                             <div className="code-review-drawer__detail">{finding.detail}</div>
                           ) : null}
                           {finding.fix ? (
-                            <div className="code-review-drawer__fix">
-                              修复建议：{finding.fix}
+                            <div className="code-review-drawer__fix-box">
+                              <div className="code-review-drawer__fix">{finding.fix}</div>
+                              <Button
+                                type="text"
+                                size="small"
+                                className="code-review-drawer__copy-btn"
+                                icon={<CopyOutlined />}
+                                onClick={() => void handleCopyFix(finding.fix)}
+                                title="复制修复建议"
+                              />
                             </div>
                           ) : null}
                           <div className="code-review-drawer__actions">
@@ -1004,14 +1412,46 @@ export function CodeReviewDrawer({
                               定位
                             </Button>
                             <Button
-                              title="在会话中修复"
                               size="small"
-                              type="primary"
+                              type={isDone ? "default" : "primary"}
                               icon={<ToolOutlined />}
                               onClick={() => handleFixFinding(finding)}
                             >
-                              在会话中修复
+                              AI 修复
                             </Button>
+                            {findingStatus === "open" ? (
+                              <>
+                                <Button
+                                  size="small"
+                                  icon={<CheckOutlined />}
+                                  onClick={() =>
+                                    void handleUpdateFindingStatus(findingIndex, "resolved")
+                                  }
+                                  title="标记已解决"
+                                >
+                                  已解决
+                                </Button>
+                                <Button
+                                  size="small"
+                                  type="text"
+                                  icon={<EyeInvisibleOutlined />}
+                                  onClick={() =>
+                                    void handleUpdateFindingStatus(findingIndex, "dismissed")
+                                  }
+                                  title="忽略误报"
+                                />
+                              </>
+                            ) : (
+                              <Button
+                                size="small"
+                                type="text"
+                                icon={<UndoOutlined />}
+                                onClick={() => void handleUpdateFindingStatus(findingIndex, "open")}
+                                title="恢复待处理"
+                              >
+                                恢复
+                              </Button>
+                            )}
                           </div>
                         </li>
                       );
@@ -1034,14 +1474,52 @@ export function CodeReviewDrawer({
           ) : null}
 
           {!loading && !run && !error ? (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="选择范围后开始审查。可开启推送前审查，对标 Cursor 本地 /review。"
-            />
+            <div className="code-review-drawer__quick-start">
+              <AuditOutlined className="code-review-drawer__quick-start-icon" />
+              <div className="code-review-drawer__quick-start-title">一键代码评审</div>
+              <Text type="secondary" style={{ fontSize: 12, textAlign: "center" }}>
+                自动检查缺陷、安全隐患与边界问题，并在编辑器中直接标注与修复
+              </Text>
+              <Button
+                type="primary"
+                icon={<PlayCircleOutlined />}
+                onClick={() => void startReview()}
+                disabled={!repositoryPath.trim()}
+              >
+                立即评审（{scopeLabel(scope, selectedBaseRef || null)}）
+              </Button>
+              <Space size={6} wrap>
+                <Button
+                  size="small"
+                  type="link"
+                  onClick={() => void startReview({ scopeOverride: "uncommitted" })}
+                >
+                  未提交改动
+                </Button>
+                <Button
+                  size="small"
+                  type="link"
+                  onClick={() => void startReview({ scopeOverride: "staged" })}
+                >
+                  暂存区改动
+                </Button>
+                <Button
+                  size="small"
+                  type="link"
+                  onClick={() => void startReview({ scopeOverride: "branch" })}
+                >
+                  相对主干
+                </Button>
+              </Space>
+            </div>
           ) : null}
         </>
       )}
-      <CodeReviewSettingsModal open={settingsOpen} repositoryPath={repositoryPath} onClose={() => setSettingsOpen(false)} />
+      <CodeReviewSettingsModal
+        open={settingsOpen}
+        repositoryPath={repositoryPath}
+        onClose={() => setSettingsOpen(false)}
+      />
     </Drawer>
   );
 }

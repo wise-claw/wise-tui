@@ -1,12 +1,48 @@
-import type { CodeReviewDiffPayload } from "../../types/codeReview";
+import type { CodeReviewDiffPayload, CodeReviewFinding, CodeReviewFocusArea } from "../../types/codeReview";
 import { CODE_REVIEW_PROMPT_SIGNATURE } from "../../utils/codeReviewPromptSession";
 import type { CodeReviewFileSetDelta } from "./diffFileSetDelta";
+
+export interface CodeReviewFocusPreset {
+  id: CodeReviewFocusArea;
+  label: string;
+  guidance: string;
+}
+
+export const CODE_REVIEW_FOCUS_PRESETS: readonly CodeReviewFocusPreset[] = [
+  {
+    id: "bugs",
+    label: "缺陷与边界",
+    guidance: "重点检查空值/越界、异常分支、状态不一致、逻辑回归与资源泄漏。",
+  },
+  {
+    id: "security",
+    label: "安全与权限",
+    guidance: "重点检查注入风险、路径穿越、鉴权绕过、敏感信息泄露与不安全反序列化。",
+  },
+  {
+    id: "performance",
+    label: "性能与并发",
+    guidance: "重点检查竞态条件、重复渲染/N+1 查询、阻塞主线程、内存占用与取消清理。",
+  },
+  {
+    id: "maintainability",
+    label: "可维护性",
+    guidance: "重点检查模块边界破坏、高风险复杂度、隐蔽副作用与接口契约不一致。",
+  },
+  {
+    id: "tests",
+    label: "测试覆盖",
+    guidance: "重点检查关键路径与边界条件是否缺少回归测试或断言过弱。",
+  },
+] as const;
 
 export type BuildCodeReviewPromptOptions = {
   incremental?: CodeReviewFileSetDelta | null;
   previousSummary?: string | null;
   /** When DIFF is filtered, list the full change-set for context. */
   fullFilePaths?: readonly string[] | null;
+  focusAreas?: readonly CodeReviewFocusArea[] | null;
+  customInstructions?: string | null;
 };
 
 export function buildCodeReviewPrompt(
@@ -66,6 +102,21 @@ export function buildCodeReviewPrompt(
     );
   }
 
+  const focusPresetMap = new Map(CODE_REVIEW_FOCUS_PRESETS.map((preset) => [preset.id, preset]));
+  const focusLines: string[] = [];
+  const activeFocusAreas = (options?.focusAreas ?? []).filter((area) => focusPresetMap.has(area));
+  if (activeFocusAreas.length > 0) {
+    focusLines.push("本次重点审查维度:");
+    for (const area of activeFocusAreas) {
+      const preset = focusPresetMap.get(area)!;
+      focusLines.push(`- ${preset.label}: ${preset.guidance}`);
+    }
+  }
+  const customInstructions = options?.customInstructions?.trim() ?? "";
+  if (customInstructions) {
+    focusLines.push(`用户补充审查要求: ${customInstructions}`);
+  }
+
   const fullList =
     options?.fullFilePaths && options.fullFilePaths.length > 0
       ? options.fullFilePaths
@@ -82,11 +133,11 @@ export function buildCodeReviewPrompt(
     "输出要求：",
     "1. 只输出一个 JSON 对象，不要 Markdown 说明，不要代码围栏。",
     "2. JSON schema:",
-    '{',
+    "{",
     '  "recommendation": "APPROVE" | "REQUEST_CHANGES" | "COMMENT",',
     '  "summary": "一句话结论",',
     '  "findings": [',
-    '    {',
+    "    {",
     '      "severity": "CRITICAL" | "HIGH" | "MEDIUM" | "LOW",',
     '      "confidence": "HIGH" | "MEDIUM" | "LOW",',
     '      "path": "relative/path",',
@@ -94,10 +145,10 @@ export function buildCodeReviewPrompt(
     '      "title": "短标题",',
     '      "detail": "为什么是问题",',
     '      "fix": "具体修复建议"',
-    '    }',
-    '  ],',
+    "    }",
+    "  ],",
     '  "openQuestions": ["低置信度疑点"]',
-    '}',
+    "}",
     "3. CRITICAL/HIGH 仅用于真实缺陷或安全风险；line 用新文件侧行号，未知则 null。",
     "4. 若无问题：findings=[]，recommendation=APPROVE。",
     "",
@@ -107,6 +158,8 @@ export function buildCodeReviewPrompt(
     `base: ${diff.baseRef ?? "n/a"}`,
     diff.truncated ? "注意: diff 已截断，仅基于可见部分审查。" : "",
     "",
+    ...focusLines,
+    focusLines.length > 0 ? "" : null,
     ...incrementalLines,
     incrementalLines.length > 0 ? "" : null,
     fullList ? "完整变更文件集:" : null,
@@ -147,4 +200,29 @@ export function buildCodeReviewFixPrompt(input: {
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+export function buildCodeReviewBatchFixPrompt(input: {
+  repositoryPath: string;
+  findings: ReadonlyArray<Pick<CodeReviewFinding, "path" | "line" | "title" | "detail" | "fix" | "severity">>;
+  scopeLabel?: string;
+}): string {
+  const heading = input.scopeLabel
+    ? `请按优先级修复以下代码审查中的${input.scopeLabel}问题。只改必要代码，完成后逐条说明。`
+    : "请按优先级修复以下代码审查中发现的问题。只改必要代码，完成后逐条说明。";
+  const body = input.findings
+    .map((finding, index) => {
+      const loc =
+        finding.line != null ? `${finding.path}:${finding.line}` : finding.path || "unknown";
+      return [
+        `${index + 1}. [${finding.severity}] ${loc}`,
+        `   ${finding.title}`,
+        finding.detail ? `   ${finding.detail}` : "",
+        finding.fix ? `   建议: ${finding.fix}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    })
+    .join("\n\n");
+  return [heading, "", `仓库: ${input.repositoryPath}`, "", body].join("\n");
 }

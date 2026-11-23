@@ -164,12 +164,35 @@ fn snapshot_range(
     expected_tree: Option<&str>,
 ) -> Result<(String, String), String> {
     let repo = git2::Repository::open(path).map_err(|e| e.to_string())?;
+    let sig =
+        git2::Signature::now("Wise Review", "review@wise.local").map_err(|e| e.to_string())?;
+    if scope == "commit" {
+        let target_ref = base_ref
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("HEAD");
+        let commit = repo
+            .revparse_single(target_ref)
+            .and_then(|o| o.peel_to_commit())
+            .map_err(|e| format!("无法解析提交 {target_ref}：{e}"))?;
+        let base = if let Ok(parent) = commit.parent(0) {
+            parent.id().to_string()
+        } else {
+            let empty_id = repo
+                .treebuilder(None)
+                .and_then(|builder| builder.write())
+                .map_err(|e| e.to_string())?;
+            let empty = repo.find_tree(empty_id).map_err(|e| e.to_string())?;
+            repo.commit(None, &sig, &sig, "Wise review empty base", &empty, &[])
+                .map_err(|e| e.to_string())?
+                .to_string()
+        };
+        return Ok((base, commit.id().to_string()));
+    }
     let tree_id = snapshot_tree(path, scope)?;
     if expected_tree.is_some_and(|expected| expected != tree_id.to_string()) {
         return Err("审查内容已变化，请重新发起审查后提交".into());
     }
-    let sig =
-        git2::Signature::now("Wise Review", "review@wise.local").map_err(|e| e.to_string())?;
     let parent = match repo.head().and_then(|head| head.peel_to_commit()) {
         Ok(commit) => commit,
         Err(_) => {

@@ -621,7 +621,7 @@
 .git-panel-header-right {
   display: inline-flex;
   align-items: center;
-  gap: 0;
+  gap: 1px;
   flex-shrink: 0;
   margin-left: auto;
 }
@@ -912,14 +912,14 @@
 /* ── Sync toolbar: tighter icon + count（表头 / 旧 sync 行共用） ── */
 .git-header-sync-actions.ant-space,
 .git-sync-row-actions.ant-space {
-  column-gap: 4px !important;
-  gap: 4px !important;
+  column-gap: 1px !important;
+  gap: 1px !important;
   flex-shrink: 0;
 }
 
 .git-panel-header-right .git-header-sync-actions.ant-space {
-  column-gap: 4px !important;
-  gap: 4px !important;
+  column-gap: 1px !important;
+  gap: 1px !important;
 }
 
 .git-panel-header-right .git-header-sync-actions {
@@ -3190,12 +3190,12 @@ button.git-files-explorer-title.git-files-explorer-title--toggle:hover .git-file
 /* ── Graph Mode ── */
 .git-panel-more-btn.ant-btn-sm,
 .git-panel-header .git-panel-more-btn.ant-btn-sm {
-  width: 22px;
+  width: 20px;
   height: 22px;
-  min-width: 22px;
-  max-width: 22px;
+  min-width: 20px;
+  max-width: 20px;
   padding: 0;
-  margin-left: 2px;
+  margin-left: 0;
   color: var(--ant-color-text-secondary);
 }
 
@@ -3216,12 +3216,12 @@ button.git-files-explorer-title.git-files-explorer-title--toggle:hover .git-file
 /* ── Git Flow Trigger Button ── */
 .git-flow-trigger-btn.ant-btn-sm,
 .git-panel-header .git-flow-trigger-btn.ant-btn-sm {
-  width: 22px;
+  width: 20px;
   height: 22px;
-  min-width: 22px;
-  max-width: 22px;
+  min-width: 20px;
+  max-width: 20px;
   padding: 0;
-  margin-left: 2px;
+  margin-left: 0;
   color: var(--ant-color-text-secondary);
 }
 

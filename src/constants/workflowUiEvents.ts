@@ -279,6 +279,8 @@ export interface OpenCodeReviewDetail {
   executionEngine?: string | null;
   autoStart?: boolean;
   initialScope?: import("../types/codeReview").CodeReviewScope;
+  /** 初始基准分支或提交 SHA（用于相对分支或指定提交评审） */
+  initialBaseRef?: string | null;
   /** 已有审查结果（例如推送门闸刚跑完） */
   seededRun?: import("../types/codeReview").CodeReviewRun | null;
   /** 打开后滚动并高亮对应 finding（编辑器 glyph 点击） */
@@ -297,6 +299,7 @@ export function openCodeReviewDrawer(detail: OpenCodeReviewDetail): void {
         executionEngine: detail.executionEngine,
         autoStart: detail.autoStart,
         initialScope: detail.initialScope,
+        initialBaseRef: detail.initialBaseRef?.trim() || null,
         seededRun: detail.seededRun ?? null,
         focusFinding: focusPath
           ? {

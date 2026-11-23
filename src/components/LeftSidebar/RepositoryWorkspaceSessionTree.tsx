@@ -1,6 +1,19 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Dropdown, Input, Modal, message } from "antd";
-import { MoreOutlined, PushpinFilled, PushpinOutlined, EditOutlined, CopyOutlined, InboxOutlined } from "@ant-design/icons";
+import {
+  BookOutlined,
+  CopyOutlined,
+  DatabaseOutlined,
+  EditOutlined,
+  ExportOutlined,
+  EyeOutlined,
+  FileTextOutlined,
+  InboxOutlined,
+  MoreOutlined,
+  PushpinFilled,
+  PushpinOutlined,
+  StopOutlined,
+} from "@ant-design/icons";
 import { sidebarSessionPreferenceKey, updateSidebarSessionPreference, useSidebarSessionPreferences } from "../../stores/sidebarSessionPreferencesStore";
 import type {
   ClaudeSession,
@@ -22,6 +35,13 @@ import { WorkspaceSessionRowStatusSlot } from "./WorkspaceSessionRowStatus";
 import { CodexResidentSessionStatus } from "./CodexResidentSessionStatus";
 import { isKeyboardMenuClick, withPointerActivateMenuItems, type SidebarMenuKey } from "./menuPointerActivate";
 import "./RepositoryWorkspaceSessionTree.css";
+
+const LazySessionDistillSkillModal = lazy(() =>
+  import("./SessionKnowledgeModals").then((m) => ({ default: m.SessionDistillSkillModal })),
+);
+const LazySessionSaveMemoryModal = lazy(() =>
+  import("./SessionKnowledgeModals").then((m) => ({ default: m.SessionSaveMemoryModal })),
+);
 
 export type RepositoryWorkspaceSessionTreeProps = {
   repositoryPath: string;
@@ -109,13 +129,21 @@ function handleNestedActionPointerDown(
 /** Only the two selected rows need to rerender when focus moves through a long history. */
 const WorkspaceSessionHistoryRow = memo(function WorkspaceSessionHistoryRow({
   session, repositoryPath, isActive, rowPreference, onRename,
+  onDistillSkill, onSaveMemory, onCopyMarkdown, onExportMarkdown,
   ...props
-}: Pick<RepositoryWorkspaceSessionTreeProps, "onSelectSession" | "onRestoreHistorySessionAsMain" | "onHistoryDrawerSessionIdChange" | "onArchiveSession"> & {
+}: Pick<
+  RepositoryWorkspaceSessionTreeProps,
+  "onSelectSession" | "onRestoreHistorySessionAsMain" | "onHistoryDrawerSessionIdChange" | "onArchiveSession" | "onCancelSessionFromMonitor"
+> & {
   session: ClaudeSession;
   repositoryPath: string;
   isActive: boolean;
   rowPreference: { pinned?: boolean; title?: string } | undefined;
   onRename: (value: { key: string; title: string }) => void;
+  onDistillSkill: (target: { session: ClaudeSession; title: string }) => void;
+  onSaveMemory: (target: { session: ClaudeSession; title: string }) => void;
+  onCopyMarkdown: (target: { session: ClaudeSession; title: string }) => void;
+  onExportMarkdown: (target: { session: ClaudeSession; title: string }) => void;
 }) {
   useMinuteTick();
   const preferenceKey = sidebarSessionPreferenceKey(repositoryPath, session);
@@ -131,6 +159,18 @@ const WorkspaceSessionHistoryRow = memo(function WorkspaceSessionHistoryRow({
         .catch(() => message.error("保存置顶状态失败"));
     } else if (key === "rename") {
       onRename({ key: preferenceKey, title });
+    } else if (key === "inspect") {
+      props.onHistoryDrawerSessionIdChange?.(session.id);
+    } else if (key === "cancel") {
+      props.onCancelSessionFromMonitor?.(session.id);
+    } else if (key === "distill-skill") {
+      onDistillSkill({ session, title });
+    } else if (key === "save-memory") {
+      onSaveMemory({ session, title });
+    } else if (key === "copy-markdown") {
+      onCopyMarkdown({ session, title });
+    } else if (key === "export-markdown") {
+      onExportMarkdown({ session, title });
     } else if (key === "copy") {
       void (async () => {
         try {
@@ -165,6 +205,14 @@ const WorkspaceSessionHistoryRow = memo(function WorkspaceSessionHistoryRow({
             items: withPointerActivateMenuItems([
               { key: "pin", icon: preference?.pinned ? <PushpinFilled /> : <PushpinOutlined />, label: preference?.pinned ? "取消置顶" : "置顶" },
               { key: "rename", icon: <EditOutlined />, label: "重命名" },
+              ...(props.onHistoryDrawerSessionIdChange ? [{ key: "inspect", icon: <EyeOutlined />, label: "查看完整记录" }] : []),
+              ...(running && props.onCancelSessionFromMonitor ? [{ key: "cancel", icon: <StopOutlined />, label: "停止运行", danger: true }] : []),
+              { type: "divider" as const },
+              { key: "distill-skill", icon: <BookOutlined />, label: "沉淀为技能" },
+              { key: "save-memory", icon: <DatabaseOutlined />, label: "添加到记忆" },
+              { type: "divider" as const },
+              { key: "copy-markdown", icon: <FileTextOutlined />, label: "复制对话 (Markdown)" },
+              { key: "export-markdown", icon: <ExportOutlined />, label: "导出为 Markdown" },
               { key: "copy", icon: <CopyOutlined />, label: "复制会话 ID" },
               ...(props.onArchiveSession ? [{ type: "divider" as const }, { key: "archive", icon: <InboxOutlined />, label: "归档会话" }] : []),
             ], (key) => { runMenuAction(key); setMenuOpen(false); }),
@@ -210,15 +258,64 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
   const hasRestore = Boolean(props.onRestoreHistorySessionAsMain);
   const hasHistory = Boolean(props.onHistoryDrawerSessionIdChange);
   const hasArchive = Boolean(props.onArchiveSession);
+  const hasCancel = Boolean(props.onCancelSessionFromMonitor);
   const rowActions = useMemo(() => ({
     onSelectSession: hasSelect ? (id: string) => actionsRef.current.onSelectSession?.(id) : undefined,
     onRestoreHistorySessionAsMain: hasRestore ? (id: string) => actionsRef.current.onRestoreHistorySessionAsMain?.(id) : undefined,
     onHistoryDrawerSessionIdChange: hasHistory ? (id: string | null) => actionsRef.current.onHistoryDrawerSessionIdChange?.(id) : undefined,
     onArchiveSession: hasArchive ? (id: string) => actionsRef.current.onArchiveSession?.(id) : undefined,
-  }), [hasSelect, hasRestore, hasHistory, hasArchive]);
+    onCancelSessionFromMonitor: hasCancel ? (id: string) => actionsRef.current.onCancelSessionFromMonitor?.(id) : undefined,
+  }), [hasSelect, hasRestore, hasHistory, hasArchive, hasCancel]);
   const preferences = useSidebarSessionPreferences();
   const [renaming, setRenaming] = useState<{ key: string; title: string } | null>(null);
   const [savingName, setSavingName] = useState(false);
+  const [skillModalTarget, setSkillModalTarget] = useState<{ session: ClaudeSession; title: string } | null>(null);
+  const [memoryModalTarget, setMemoryModalTarget] = useState<{ session: ClaudeSession; title: string } | null>(null);
+
+  const handleCopySessionMarkdown = useCallback((target: { session: ClaudeSession; title: string }) => {
+    void (async () => {
+      try {
+        const mod = await import("../../services/sessionKnowledgeActions");
+        const messages = await mod.loadSessionMessagesForActions(
+          target.session,
+          actionsRef.current.repositoryPath,
+        );
+        const markdown = mod.formatSessionTranscriptMarkdown({
+          session: target.session,
+          sessionTitle: target.title,
+          repositoryName: actionsRef.current.repositoryName,
+          messages,
+        });
+        await navigator.clipboard.writeText(markdown);
+        message.success("已复制对话内容（Markdown）");
+      } catch {
+        message.error("复制对话内容失败");
+      }
+    })();
+  }, []);
+
+  const handleExportSessionMarkdown = useCallback((target: { session: ClaudeSession; title: string }) => {
+    void (async () => {
+      try {
+        const mod = await import("../../services/sessionKnowledgeActions");
+        const messages = await mod.loadSessionMessagesForActions(
+          target.session,
+          actionsRef.current.repositoryPath,
+        );
+        const res = await mod.exportSessionMarkdownFile({
+          session: target.session,
+          sessionTitle: target.title,
+          repositoryName: actionsRef.current.repositoryName,
+          messages,
+        });
+        if (res.saved) {
+          message.success("已导出会话为 Markdown 文件");
+        }
+      } catch {
+        message.error("导出会话失败");
+      }
+    })();
+  }, []);
   const previewLimit = useWorkspaceSidebarRowPreviewLimit();
   const [rowLimit, setRowLimit] = useState(previewLimit);
 
@@ -308,6 +405,30 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
           disabled={savingName} placeholder="输入左侧显示的会话名称"
           onChange={(event) => setRenaming((current) => current ? { ...current, title: event.target.value } : null)} />
       </Modal>
+      {skillModalTarget ? (
+        <Suspense fallback={null}>
+          <LazySessionDistillSkillModal
+            open
+            session={skillModalTarget.session}
+            sessionTitle={skillModalTarget.title}
+            repositoryPath={repositoryPath}
+            repositoryName={repositoryName}
+            onClose={() => setSkillModalTarget(null)}
+          />
+        </Suspense>
+      ) : null}
+      {memoryModalTarget ? (
+        <Suspense fallback={null}>
+          <LazySessionSaveMemoryModal
+            open
+            session={memoryModalTarget.session}
+            sessionTitle={memoryModalTarget.title}
+            repositoryPath={repositoryPath}
+            repositoryName={repositoryName}
+            onClose={() => setMemoryModalTarget(null)}
+          />
+        </Suspense>
+      ) : null}
       {visibleRows.map((row) => {
         if (row.kind === "employee") {
           const item = row.item;
@@ -506,7 +627,12 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
           session={session} repositoryPath={repositoryPath}
           isActive={Boolean(activeKey) && (session.id === activeKey || session.claudeSessionId?.trim() === activeKey)}
           rowPreference={preferences[sidebarSessionPreferenceKey(repositoryPath, session)]}
-          onRename={setRenaming} {...rowActions} />;
+          onRename={setRenaming}
+          onDistillSkill={setSkillModalTarget}
+          onSaveMemory={setMemoryModalTarget}
+          onCopyMarkdown={handleCopySessionMarkdown}
+          onExportMarkdown={handleExportSessionMarkdown}
+          {...rowActions} />;
       }).map((rowElement) => (
         <div key={rowElement.key} className="app-workspace-session-tree__line">
           {rowElement}

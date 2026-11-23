@@ -64,9 +64,13 @@ export async function runOpenCodeReview(input: {
   onInvocationKey?: (key: string) => void;
 }): Promise<CodeReviewParsedResult> {
   const invocationKey = `ocr-${crypto.randomUUID()}`;
+  const baseRef =
+    input.diff.scope === "branch" || input.diff.scope === "commit"
+      ? input.diff.headRef || input.diff.baseRef
+      : null;
   const pending = invoke<unknown>("open_code_review_run", { args: {
     repositoryPath: input.diff.repositoryPath, scope: input.diff.scope,
-    baseRef: input.diff.scope === "branch" ? input.diff.headRef || input.diff.baseRef : null,
+    baseRef,
     expectedTree: input.diff.sourceTree ?? (input.diff.scope === "staged" ? input.diff.headRef : null),
     invocationKey, timeoutMs: input.timeoutMs ?? 180_000,
   } });

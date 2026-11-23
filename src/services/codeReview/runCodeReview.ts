@@ -1,5 +1,11 @@
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
-import type { CodeReviewDiffPayload, CodeReviewParsedResult, CodeReviewRun, CodeReviewScope } from "../../types/codeReview";
+import type {
+  CodeReviewDiffPayload,
+  CodeReviewFocusArea,
+  CodeReviewParsedResult,
+  CodeReviewRun,
+  CodeReviewScope,
+} from "../../types/codeReview";
 import { getClaudeConfigModel } from "../claude";
 import { executeSessionEngineAndWait } from "../sessionEngineInvocation";
 import { extractClaudeInvocationFinalText } from "../../utils/claudeInvocationText";
@@ -31,6 +37,12 @@ export type RunCodeReviewInput = {
   persist?: boolean;
   /** Force a fresh engine pass even when fingerprint matches. */
   force?: boolean;
+  /** Optional provider override (e.g. one-click fallback to agent). */
+  providerOverride?: "open-code-review" | "agent";
+  /** Optional focus dimensions for targeted review. */
+  focusAreas?: CodeReviewFocusArea[];
+  /** Optional user-provided extra review instructions. */
+  customInstructions?: string | null;
 };
 
 export type RunCodeReviewResult =
@@ -84,20 +96,33 @@ export async function runCodeReview(input: RunCodeReviewInput): Promise<RunCodeR
   }
 
   const settings = await loadCodeReviewSettings(repositoryPath);
-  if (!input.force && settings.reuseIdenticalDiff) {
+  const effectiveProvider = input.providerOverride ?? settings.provider;
+  const focusAreas = input.focusAreas?.filter(Boolean) ?? [];
+  const customInstructions = input.customInstructions?.trim() || null;
+  const hasCustomReviewGuidance = focusAreas.length > 0 || Boolean(customInstructions);
+
+  if (!input.force && !hasCustomReviewGuidance && settings.reuseIdenticalDiff) {
     const hit = recent.find(
       (run) =>
-        run.diffFingerprint === fingerprint && String(run.scope) === String(diff.scope)
-        && (run.provider ?? "agent") === settings.provider,
+        run.diffFingerprint === fingerprint &&
+        String(run.scope) === String(diff.scope) &&
+        (run.provider ?? "agent") === effectiveProvider &&
+        (run.focusAreas?.length ?? 0) === 0 &&
+        !run.customInstructions?.trim(),
     );
     if (hit) {
       return { ok: true, run: hit, truncated: diff.truncated, reused: true, incremental: null };
     }
   }
 
-  const previousSameScope = recent.find((run) => String(run.scope) === String(diff.scope) && (run.provider ?? "agent") === settings.provider);
+  const previousSameScope = recent.find(
+    (run) =>
+      String(run.scope) === String(diff.scope) &&
+      (run.provider ?? "agent") === effectiveProvider &&
+      (diff.scope !== "commit" || run.baseRef === diff.baseRef),
+  );
   let incremental: CodeReviewFileSetDelta | null =
-    previousSameScope && previousSameScope.diffFingerprint !== fingerprint
+    previousSameScope && previousSameScope.diffFingerprint !== fingerprint && diff.scope !== "commit"
       ? diffCodeReviewFileSets(
           inferCodeReviewRunFilePaths(previousSameScope),
           diff.filePaths,
@@ -110,7 +135,7 @@ export async function runCodeReview(input: RunCodeReviewInput): Promise<RunCodeR
   let unchangedFiles: string[] = [];
   let filteredToFocus = false;
 
-  if (settings.provider === "agent" && incremental && previousSameScope) {
+  if (effectiveProvider === "agent" && incremental && previousSameScope && !hasCustomReviewGuidance) {
     const focus = resolveIncrementalFocusFiles({
       currentFingerprints: fileFingerprints,
       previousFingerprints: previousSameScope.fileFingerprints ?? null,
@@ -147,19 +172,26 @@ export async function runCodeReview(input: RunCodeReviewInput): Promise<RunCodeR
 
   let parsed: CodeReviewParsedResult;
   try {
-    if (settings.provider === "open-code-review") {
+    if (effectiveProvider === "open-code-review") {
       parsed = await runOpenCodeReview({ diff, timeoutMs: input.timeoutMs, onInvocationKey: input.onInvocationKey });
       incremental = null;
     } else {
       const engine = input.executionEngine ?? "claude";
       const model = engine === "claude" ? await getClaudeConfigModel(repositoryPath) : undefined;
       const prompt = buildCodeReviewPrompt(promptDiff, {
-        incremental, previousSummary: previousSameScope?.summary ?? null,
+        incremental,
+        previousSummary: previousSameScope?.summary ?? null,
         fullFilePaths: filteredToFocus ? diff.filePaths : null,
+        focusAreas,
+        customInstructions,
       });
       const invocation = await executeSessionEngineAndWait({
-        executionEngine: engine, repositoryPath, prompt, model: model ?? undefined,
-        timeoutMs: input.timeoutMs ?? 180_000, onInvocationKey: input.onInvocationKey,
+        executionEngine: engine,
+        repositoryPath,
+        prompt,
+        model: model ?? undefined,
+        timeoutMs: input.timeoutMs ?? 180_000,
+        onInvocationKey: input.onInvocationKey,
       });
       if (!invocation.success) {
         const errTail = invocation.errorLines.filter(Boolean).slice(-3).join(" · ");
@@ -209,8 +241,10 @@ export async function runCodeReview(input: RunCodeReviewInput): Promise<RunCodeR
     diffFingerprint: fingerprint,
     filePaths: [...diff.filePaths],
     fileFingerprints,
-    provider: settings.provider,
+    provider: effectiveProvider,
     reviewedTree: diff.scope === "staged" ? diff.headRef ?? undefined : undefined,
+    ...(focusAreas.length > 0 ? { focusAreas } : {}),
+    ...(customInstructions ? { customInstructions } : {}),
   };
 
   if (input.persist !== false) {

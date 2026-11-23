@@ -63,7 +63,7 @@ export const GitSyncActions = memo(function GitSyncActions({
   const showPushBadge = !compact && !loading.push && (ahead > 0 || needsPublish);
 
   return (
-    <Space size={compact ? 0 : 4} className="git-header-sync-actions">
+    <Space size={compact ? 0 : 1} className="git-header-sync-actions">
       <HoverHint title="获取远程" placement="top">
         <span className="git-sync-count-btn-wrap">
           <Button

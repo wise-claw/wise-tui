@@ -14,9 +14,9 @@ const MAX_FILE_PATHS: usize = 200;
 #[serde(rename_all = "camelCase")]
 pub struct CodeReviewCollectArgs {
     pub repository_path: String,
-    /// `uncommitted` | `branch`
+    /// `uncommitted` | `branch` | `staged` | `commit`
     pub scope: String,
-    /// Optional base ref for branch scope (e.g. `main`). Empty → auto-detect.
+    /// Optional base ref for branch scope (e.g. `main`), or commit SHA/ref for commit scope.
     pub base_ref: Option<String>,
 }
 
@@ -45,6 +45,9 @@ pub struct CodeReviewFinding {
     pub title: String,
     pub detail: String,
     pub fix: String,
+    /// Optional disposition status: `open` | `resolved` | `dismissed`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -72,6 +75,10 @@ pub struct CodeReviewRun {
     pub provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewed_tree: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub focus_areas: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_instructions: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -85,6 +92,13 @@ pub struct CodeReviewSaveRunArgs {
 pub struct CodeReviewListRunsArgs {
     pub repository_path: String,
     pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeReviewDeleteRunArgs {
+    pub repository_path: String,
+    pub run_id: String,
 }
 
 fn now_ms() -> u64 {
@@ -318,6 +332,45 @@ fn collect_branch(repo: &str, preferred_base: Option<&str>) -> Result<CodeReview
     })
 }
 
+fn collect_commit(repo: &str, commit_ref: Option<&str>) -> Result<CodeReviewDiffPayload, String> {
+    let target_ref = commit_ref
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("HEAD");
+    let resolved_sha = run_git_stdout(repo, &["rev-parse", "--verify", &format!("{target_ref}^{{commit}}")])?
+        .trim()
+        .to_string();
+    if resolved_sha.is_empty() {
+        return Err(format!("无法解析提交：{target_ref}"));
+    }
+    let tree_oid = try_git_stdout(repo, &["rev-parse", &format!("{resolved_sha}^{{tree}}")])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let name_only = run_git_stdout(
+        repo,
+        &["diff-tree", "--no-commit-id", "--name-only", "-r", "--root", &resolved_sha],
+    )
+    .unwrap_or_default();
+    let file_paths = parse_name_only(&name_only);
+    let patch = run_git_stdout(repo, &["show", "--format=", "--patch", "--root", &resolved_sha])
+        .unwrap_or_default();
+    let (diff_text, truncated) = truncate_chars(&patch, MAX_DIFF_CHARS);
+    let empty = file_paths.is_empty() && diff_text.trim().is_empty();
+
+    Ok(CodeReviewDiffPayload {
+        repository_path: repo.to_string(),
+        scope: "commit".to_string(),
+        base_ref: Some(resolved_sha.clone()),
+        head_ref: Some(resolved_sha),
+        branch: current_branch(repo),
+        file_paths,
+        diff_text,
+        truncated,
+        empty,
+        source_tree: tree_oid,
+    })
+}
+
 fn reviews_dir_for_repo(repo: &str) -> Result<PathBuf, String> {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
@@ -327,6 +380,19 @@ fn reviews_dir_for_repo(repo: &str) -> Result<PathBuf, String> {
     let dir = wise_dir()?.join("code-reviews").join(key);
     fs::create_dir_all(&dir).map_err(|e| format!("create code-reviews dir: {e}"))?;
     Ok(dir)
+}
+
+fn validate_run_id(raw: &str) -> Result<&str, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 128
+        || !trimmed
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        return Err("无效的审查记录 ID".to_string());
+    }
+    Ok(trimmed)
 }
 
 #[tauri::command]
@@ -340,6 +406,7 @@ pub(crate) async fn code_review_collect_diff(
             "uncommitted" => collect_uncommitted(&repo),
             "staged" => collect_staged(&repo),
             "branch" => collect_branch(&repo, args.base_ref.as_deref()),
+            "commit" => collect_commit(&repo, args.base_ref.as_deref()),
             other => Err(format!("unsupported scope: {other}")),
         }?;
         if payload.source_tree.is_none() {
@@ -412,6 +479,19 @@ pub(crate) fn code_review_list_runs_blocking(
         }
     }
     Ok(runs)
+}
+
+#[tauri::command]
+pub(crate) fn code_review_delete_run(args: CodeReviewDeleteRunArgs) -> Result<bool, String> {
+    let repo = resolve_repo_path(&args.repository_path)?;
+    let run_id = validate_run_id(&args.run_id)?;
+    let dir = reviews_dir_for_repo(&repo)?;
+    let path = dir.join(format!("{run_id}.json"));
+    if !path.is_file() {
+        return Ok(false);
+    }
+    fs::remove_file(&path).map_err(|e| format!("删除审查记录失败：{e}"))?;
+    Ok(true)
 }
 
 #[cfg(test)]

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Dropdown, Empty, Spin, Typography } from "antd";
 import type { MenuProps } from "antd";
-import { CloseOutlined, MoreOutlined } from "@ant-design/icons";
+import { AuditOutlined, CloseOutlined, MoreOutlined } from "@ant-design/icons";
+import { openCodeReviewDrawer } from "../../constants/workflowUiEvents";
 import { gitCommitDetail } from "../../services/git";
 import type { GitCommitDetailResponse } from "../../types";
 import { GraphBlameModal } from "./GraphBlameModal";
@@ -125,6 +126,21 @@ export function GraphCommitDetail({
           提交详情
         </Text>
         <div className="git-graph-detail__header-actions">
+          <Button
+            size="small"
+            icon={<AuditOutlined />}
+            title="对此提交发起代码评审"
+            onClick={() =>
+              openCodeReviewDrawer({
+                repositoryPath,
+                initialScope: "commit",
+                initialBaseRef: sha,
+                autoStart: true,
+              })
+            }
+          >
+            评审
+          </Button>
           {onCheckout ? (
             <Button size="small" loading={checkingOut} onClick={() => void handleCheckout()}>
               检出

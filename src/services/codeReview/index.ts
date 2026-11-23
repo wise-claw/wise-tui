@@ -1,6 +1,13 @@
-export { buildCodeReviewFixPrompt, buildCodeReviewPrompt } from "./buildCodeReviewPrompt";
+export {
+  CODE_REVIEW_FOCUS_PRESETS,
+  buildCodeReviewBatchFixPrompt,
+  buildCodeReviewFixPrompt,
+  buildCodeReviewPrompt,
+  type CodeReviewFocusPreset,
+} from "./buildCodeReviewPrompt";
 export {
   collectCodeReviewDiff,
+  deleteCodeReviewRun,
   listCodeReviewRuns,
   saveCodeReviewRun,
 } from "./codeReviewIpc";
@@ -34,13 +41,19 @@ export {
 export { fingerprintCodeReviewDiff } from "./diffFingerprint";
 export {
   buildCodeReviewFindingEntries,
+  countCodeReviewFindingStatuses,
   filterCodeReviewFindingEntries,
   findCodeReviewEntryIndex,
   groupCodeReviewFindingsByFile,
+  matchesCodeReviewSearchQuery,
   matchesCodeReviewSeverityFilter,
+  matchesCodeReviewStatusFilter,
+  normalizeCodeReviewFindingStatus,
   type CodeReviewFindingEntry,
   type CodeReviewFindingFileGroup,
+  type CodeReviewFindingStatusCounts,
   type CodeReviewSeverityFilter,
+  type CodeReviewStatusFilter,
 } from "./groupFindingsByFile";
 export { mergeCarriedCodeReviewFindings } from "./mergeIncrementalFindings";
 export { maybeAutoCodeReviewAfterCommit } from "./maybeAutoCodeReviewAfterCommit";

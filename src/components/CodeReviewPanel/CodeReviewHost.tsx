@@ -43,6 +43,7 @@ export function CodeReviewHost({
   );
   const [autoStart, setAutoStart] = useState(false);
   const [initialScope, setInitialScope] = useState<CodeReviewScope>("uncommitted");
+  const [initialBaseRef, setInitialBaseRef] = useState<string | null>(null);
   const [seededRun, setSeededRun] = useState<CodeReviewRun | null>(null);
   const [focusFinding, setFocusFinding] = useState<CodeReviewFocusFinding | null>(null);
   const [focusNonce, setFocusNonce] = useState(0);
@@ -60,7 +61,14 @@ export function CodeReviewHost({
           : defaultExecutionEngine ?? undefined,
       );
       setAutoStart(Boolean(detail?.autoStart) && !detail?.seededRun);
-      setInitialScope(detail?.initialScope === "branch" || detail?.initialScope === "staged" ? detail.initialScope : "uncommitted");
+      setInitialScope(
+        detail?.initialScope === "branch" ||
+          detail?.initialScope === "staged" ||
+          detail?.initialScope === "commit"
+          ? detail.initialScope
+          : "uncommitted",
+      );
+      setInitialBaseRef(detail?.initialBaseRef?.trim() || null);
       setSeededRun(detail?.seededRun ?? null);
       if (detail?.seededRun) {
         publishCodeReviewFindings(detail.seededRun);
@@ -91,6 +99,7 @@ export function CodeReviewHost({
         onClose={() => {
           setOpen(false);
           setAutoStart(false);
+          setInitialBaseRef(null);
           setSeededRun(null);
           setFocusFinding(null);
         }}
@@ -109,6 +118,7 @@ export function CodeReviewHost({
         }
         autoStart={autoStart}
         initialScope={initialScope}
+        initialBaseRef={initialBaseRef}
         seededRun={seededRun}
         focusFinding={focusFinding}
         focusNonce={focusNonce}

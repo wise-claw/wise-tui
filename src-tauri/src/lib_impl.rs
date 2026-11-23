@@ -857,6 +857,7 @@ pub fn run() {
             code_review_commands::code_review_collect_diff,
             code_review_commands::code_review_save_run,
             code_review_commands::code_review_list_runs,
+            code_review_commands::code_review_delete_run,
             crate::open_code_review::open_code_review_status,
             crate::open_code_review::open_code_review_run,
             crate::open_code_review::open_code_review_cancel,

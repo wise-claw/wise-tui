@@ -29,3 +29,12 @@ export async function listCodeReviewRuns(
     args: { repositoryPath, limit },
   });
 }
+
+export async function deleteCodeReviewRun(
+  repositoryPath: string,
+  runId: string,
+): Promise<boolean> {
+  return invoke<boolean>("code_review_delete_run", {
+    args: { repositoryPath, runId },
+  });
+}

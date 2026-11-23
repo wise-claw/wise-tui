@@ -229,27 +229,45 @@
 .app-left-sidebar .git-panel-header-right {
   margin-left: auto;
   justify-content: flex-end;
-  gap: 2px;
+  gap: 1px;
 }
 
 .app-left-sidebar .git-panel-header-right .git-header-sync-actions.ant-space {
-  gap: 2px !important;
-  column-gap: 2px !important;
+  gap: 1px !important;
+  column-gap: 1px !important;
 }
 
 .app-left-sidebar .git-panel-header-right .ant-btn.ant-btn-sm {
-  width: 22px;
-  min-width: 22px;
-  max-width: 22px;
+  width: 20px;
+  min-width: 20px;
+  max-width: 20px;
   height: 22px;
   padding: 0;
-  border-radius: 6px;
+  margin-left: 0;
+  border-radius: 5px;
   color: var(--ant-color-text-secondary);
+}
+
+.app-left-sidebar .git-panel-header-right .ant-btn.ant-btn-sm .anticon {
+  font-size: 13px;
+}
+
+.app-left-sidebar .git-panel-header-right .git-sync-count-btn-wrap {
+  gap: 1px;
+}
+
+.app-left-sidebar .git-panel-header-right .git-sync-count-btn-wrap .sync-count {
+  font-size: 11px;
+  margin-right: 1px;
+}
+
+.app-left-sidebar .git-panel-header-right .git-sync-count-btn-wrap > .sync-count--ahead {
+  margin-inline-start: -2px;
 }
 
 .app-left-sidebar .git-panel-header-right .ant-btn.ant-btn-text:hover:not(:disabled),
 .app-left-sidebar .git-files-explorer-actions .ant-btn:hover:not(:disabled) {
-  border-radius: 6px !important;
+  border-radius: 5px !important;
   background: var(--sidebar-hover) !important;
   color: var(--ant-color-text) !important;
 }

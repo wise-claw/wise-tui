@@ -1,6 +1,15 @@
-import { Button } from "antd";
-import { GlobalOutlined, HistoryOutlined } from "@ant-design/icons";
+import { useCallback, useMemo } from "react";
+import { Button, message } from "antd";
+import { AuditOutlined, GlobalOutlined, HistoryOutlined } from "@ant-design/icons";
+import { GIT_REVIEW_SHORTCUT_LABEL } from "../../constants/gitUiEvents";
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
+import { openCodeReviewDrawer } from "../../constants/workflowUiEvents";
+import { useCodeReviewFindingsSnapshot } from "../../hooks/useCodeReviewFindingsSnapshot";
+import { loadCodeReviewSettings } from "../../services/codeReview/codeReviewSettings";
+import {
+  countCodeReviewFindingSeverities,
+  getActiveCodeReviewFindings,
+} from "../../stores/codeReviewFindingsStore";
 
 interface GitPanelMoreMenuProps {
   repositoryPath?: string;
@@ -11,15 +20,56 @@ interface GitPanelMoreMenuProps {
   onOpenInBrowser?: () => void;
   openingBrowser?: boolean;
   onFlowOperationDone?: () => void;
+  /** 覆盖默认的代码评审入口（默认打开全局 CodeReviewHost） */
+  onOpenCodeReview?: () => void;
 }
 
-/** Git 工具栏中的提交历史与远程仓库入口。 */
+/** Git 工具栏中的提交历史、远程仓库与代码评审入口。 */
 export function GitPanelMoreMenu({
+  repositoryPath,
+  repositoryName,
+  executionEngine,
   historyActive = false,
   onOpenHistory,
   onOpenInBrowser,
   openingBrowser = false,
+  onOpenCodeReview,
 }: GitPanelMoreMenuProps) {
+  const trimmedPath = repositoryPath?.trim() ?? "";
+  const findingsSnapshot = useCodeReviewFindingsSnapshot(trimmedPath || null);
+
+  const activeCounts = useMemo(() => {
+    if (!findingsSnapshot) return null;
+    const active = getActiveCodeReviewFindings(findingsSnapshot.findings);
+    if (active.length === 0) return null;
+    return countCodeReviewFindingSeverities(active);
+  }, [findingsSnapshot]);
+
+  const handleOpenCodeReview = useCallback(() => {
+    if (onOpenCodeReview) {
+      onOpenCodeReview();
+      return;
+    }
+    if (!trimmedPath) return;
+    void loadCodeReviewSettings(trimmedPath)
+      .then((settings) => {
+        openCodeReviewDrawer({
+          repositoryPath: trimmedPath,
+          repositoryName,
+          executionEngine,
+          autoStart: false,
+          initialScope: settings.defaultScope,
+        });
+      })
+      .catch((error) => {
+        message.error(`读取代码评审设置失败：${String(error)}`);
+      });
+  }, [executionEngine, onOpenCodeReview, repositoryName, trimmedPath]);
+
+  const reviewTitle = activeCounts
+    ? `代码评审（${activeCounts.total} 项待处理${activeCounts.highOrCritical > 0 ? `，含 ${activeCounts.highOrCritical} 项高危` : ""} · ${GIT_REVIEW_SHORTCUT_LABEL}）`
+    : `代码评审（${GIT_REVIEW_SHORTCUT_LABEL}）`;
+
   return (
     <>
       {onOpenHistory ? (
@@ -44,6 +94,29 @@ export function GitPanelMoreMenu({
           loading={openingBrowser}
           onClick={onOpenInBrowser}
         />
+      ) : null}
+      {trimmedPath ? (
+        <span className="git-sync-count-btn-wrap">
+          <Button
+            type="text"
+            size="small"
+            title={reviewTitle}
+            aria-label="代码评审"
+            className={`git-panel-more-btn${activeCounts ? " git-panel-more-btn--active" : ""}`}
+            icon={<AuditOutlined />}
+            onClick={handleOpenCodeReview}
+          />
+          {activeCounts ? (
+            <span
+              className={`sync-count ${
+                activeCounts.highOrCritical > 0 ? "sync-count--behind" : "sync-count--ahead"
+              }`}
+              title={`${activeCounts.total} 项待处理问题`}
+            >
+              {activeCounts.total > 99 ? "99+" : activeCounts.total}
+            </span>
+          ) : null}
+        </span>
       ) : null}
     </>
   );

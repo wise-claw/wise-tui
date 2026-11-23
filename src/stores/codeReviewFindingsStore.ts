@@ -160,6 +160,12 @@ export function getCodeReviewFindingsSnapshot(
   return snapshot;
 }
 
+export function getActiveCodeReviewFindings(
+  findings: ReadonlyArray<CodeReviewFinding>,
+): CodeReviewFinding[] {
+  return findings.filter((finding) => finding.status !== "resolved" && finding.status !== "dismissed");
+}
+
 export function getCodeReviewFindingsForFile(
   repositoryPath: string,
   relativePath: string,
@@ -168,7 +174,9 @@ export function getCodeReviewFindingsForFile(
   if (!snapshot) return [];
   const norm = relativePath.trim().replace(/\\/g, "/");
   if (!norm) return [];
-  return snapshot.findings.filter((finding) => finding.path.replace(/\\/g, "/") === norm);
+  return getActiveCodeReviewFindings(snapshot.findings).filter(
+    (finding) => finding.path.replace(/\\/g, "/") === norm,
+  );
 }
 
 export function subscribeCodeReviewFindings(listener: Listener): () => void {

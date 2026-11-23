@@ -56,23 +56,34 @@
   justify-content: space-between;
   gap: 6px;
   border-bottom: 1px solid var(--ant-color-border-secondary);
+  -webkit-app-region: drag;
+}
+
+html.app-host-macos-chrome .bot-roster-sidebar__header {
+  padding-left: max(42px, calc(env(titlebar-area-x, 0px) + env(titlebar-area-width, 0px) - 36px));
+}
+
+html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-studio-topbar {
+  padding-left: max(42px, calc(env(titlebar-area-x, 0px) + env(titlebar-area-width, 0px) - 36px));
 }
 
 .bot-roster-sidebar__new-btn {
   flex: 1;
   min-width: 0;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--ant-color-text);
   font-size: 12.5px;
   font-weight: 500;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   cursor: pointer;
+  -webkit-app-region: no-drag;
   transition: background 120ms ease, border-color 120ms ease;
 }
 
@@ -86,6 +97,7 @@
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+  -webkit-app-region: no-drag;
 }
 
 .bot-roster-sidebar__search {

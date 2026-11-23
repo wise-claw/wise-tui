@@ -2,7 +2,7 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 0 0 12px;
+  padding: 0 0 8px;
 }
 
 .code-review-settings-panel__runtime {
@@ -13,6 +13,7 @@
 }
 
 .code-review-settings-panel__scope {
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 
@@ -21,6 +22,10 @@
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-fill-quaternary, #fafafa);
 }
 
 .code-review-settings-panel__ocr-setup summary {
@@ -48,13 +53,15 @@
 .code-review-settings-panel__section {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
-.code-review-settings-panel__section-head {
+.code-review-settings-panel__engine-head {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .code-review-settings-panel__section-title {
@@ -63,45 +70,7 @@
 
 .code-review-settings-panel__section-desc {
   font-size: 12px;
-  line-height: 1.35;
-}
-
-.code-review-settings-panel__mode-shell {
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 6px;
-  overflow: hidden;
-  background: var(--ant-color-bg-container);
-}
-
-.code-review-settings-panel__mode-group {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-}
-
-.code-review-settings-panel__mode-group .ant-radio-wrapper {
-  align-items: flex-start;
-  margin: 0;
-  padding: 5px 10px;
-  width: 100%;
-}
-
-.code-review-settings-panel__mode-group .ant-radio-wrapper + .ant-radio-wrapper {
-  border-top: 1px solid var(--ant-color-border-secondary);
-}
-
-.code-review-settings-panel__mode-label {
-  display: block;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.code-review-settings-panel__mode-hint {
-  display: block;
-  font-size: 11px;
-  margin-top: 1px;
-  line-height: 1.3;
+  line-height: 1.45;
 }
 
 .code-review-settings-panel__toggle-list {
@@ -111,7 +80,7 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 6px;
+  border-radius: 8px;
   overflow: hidden;
   background: var(--ant-color-bg-container);
 }
@@ -120,8 +89,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 6px 10px;
+  gap: 12px;
+  padding: 8px 12px;
 }
 
 .code-review-settings-panel__toggle-row + .code-review-settings-panel__toggle-row {
@@ -136,14 +105,11 @@
 }
 
 .code-review-settings-panel__toggle-label {
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 500;
 }
 
 .code-review-settings-panel__toggle-hint {
   font-size: 11px;
-  line-height: 1.3;
-}
-
-.code-review-settings-panel__footnote {
-  font-size: 11px;
+  line-height: 1.35;
 }

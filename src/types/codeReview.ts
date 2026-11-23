@@ -1,10 +1,19 @@
-export type CodeReviewScope = "uncommitted" | "branch" | "staged";
+export type CodeReviewScope = "uncommitted" | "branch" | "staged" | "commit";
 
 export type CodeReviewSeverity = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
 
 export type CodeReviewConfidence = "HIGH" | "MEDIUM" | "LOW";
 
 export type CodeReviewRecommendation = "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
+
+export type CodeReviewFindingStatus = "open" | "resolved" | "dismissed";
+
+export type CodeReviewFocusArea =
+  | "bugs"
+  | "security"
+  | "performance"
+  | "maintainability"
+  | "tests";
 
 export interface CodeReviewDiffPayload {
   repositoryPath: string;
@@ -30,6 +39,8 @@ export interface CodeReviewFinding {
   title: string;
   detail: string;
   fix: string;
+  /** 处置状态：默认 open（待处理），支持标记已解决或忽略误报。 */
+  status?: CodeReviewFindingStatus;
 }
 
 export interface CodeReviewRun {
@@ -52,6 +63,10 @@ export interface CodeReviewRun {
   provider?: "open-code-review" | "agent";
   /** 暂存区树对象 ID，用于提交前再次核对被审查的内容。 */
   reviewedTree?: string;
+  /** 本次评审选择的关注维度。 */
+  focusAreas?: CodeReviewFocusArea[];
+  /** 本次评审附带的自定义要求。 */
+  customInstructions?: string | null;
 }
 
 export interface CodeReviewParsedResult {

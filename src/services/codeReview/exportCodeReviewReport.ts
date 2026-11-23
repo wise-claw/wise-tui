@@ -47,7 +47,15 @@ export function buildCodeReviewMarkdownReport(
     `# 代码审查报告`,
     "",
     `- 仓库: \`${run.repositoryPath}\``,
-    `- 范围: ${run.scope === "branch" ? "相对主干" : run.scope === "staged" ? "暂存区" : "未提交"}`,
+    `- 范围: ${
+      run.scope === "branch"
+        ? `相对主干${run.baseRef ? ` (${run.baseRef})` : ""}`
+        : run.scope === "staged"
+          ? "暂存区"
+          : run.scope === "commit"
+            ? `指定提交${run.baseRef ? ` (${run.baseRef.slice(0, 8)})` : ""}`
+            : "未提交"
+    }`,
     `- 分支: ${run.branch ?? "unknown"}`,
     `- 时间: ${new Date(run.createdAtMs).toISOString()}`,
     `- 结论: **${run.recommendation}**`,
@@ -66,8 +74,14 @@ export function buildCodeReviewMarkdownReport(
     findings.forEach((finding, index) => {
       const loc =
         finding.line != null ? `${finding.path}:${finding.line}` : finding.path || "unknown";
+      const statusTag =
+        finding.status === "resolved"
+          ? "（已解决）"
+          : finding.status === "dismissed"
+            ? "（已忽略）"
+            : "";
       lines.push(
-        `### ${index + 1}. [${finding.severity}/${finding.confidence}] ${esc(finding.title)}`,
+        `### ${index + 1}. [${finding.severity}/${finding.confidence}] ${esc(finding.title)}${statusTag}`,
         "",
         `- 位置: \`${loc}\``,
       );

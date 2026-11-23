@@ -56,7 +56,48 @@ describe("codeReviewFindingsStore", () => {
     expect(countCodeReviewFindingSeverities(sampleRun().findings).highOrCritical).toBe(1);
     clearCodeReviewFindings("/tmp/demo");
     expect(getCodeReviewFindingsForFile("/tmp/demo", "src/a.ts")).toHaveLength(0);
+    test("excludes resolved and dismissed findings from editor file decorations", () => {
+    publishCodeReviewFindings(
+      sampleRun({
+        findings: [
+          {
+            severity: "HIGH",
+            confidence: "HIGH",
+            path: "src/a.ts",
+            line: 12,
+            title: "open bug",
+            detail: "detail",
+            fix: "fix",
+          },
+          {
+            severity: "MEDIUM",
+            confidence: "HIGH",
+            path: "src/a.ts",
+            line: 20,
+            title: "resolved bug",
+            detail: "detail",
+            fix: "fix",
+            status: "resolved",
+          },
+          {
+            severity: "LOW",
+            confidence: "LOW",
+            path: "src/a.ts",
+            line: 30,
+            title: "dismissed nit",
+            detail: "detail",
+            fix: "fix",
+            status: "dismissed",
+          },
+        ],
+      }),
+    );
+    const active = getCodeReviewFindingsForFile("/tmp/demo", "src/a.ts");
+    expect(active).toHaveLength(1);
+    expect(active[0]?.title).toBe("open bug");
+    clearCodeReviewFindings("/tmp/demo");
   });
+});
 
   test("marks stale when fingerprint diverges", () => {
     publishCodeReviewFindings(sampleRun({ diffFingerprint: "crfp1:old" }));
