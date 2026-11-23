@@ -13,7 +13,7 @@
 
 use keyboard_types::{Code, Modifiers};
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 /// 仅在主工作区窗口处于前台时返回 `true`。
@@ -21,6 +21,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 /// 全局快捷键插件按下时不会自动校验窗口聚焦状态，因此即便
 /// `Focused` 事件出现延迟/漏报（例如系统弹窗抢焦点、最小化恢复、
 /// 辅助窗口跨屏切换），也得在回调里再次确认。
+/// 必须使用 `app.windows()` 而非 `app.webview_windows()`：当主窗口挂载
+/// `web_preview` 子 WebView 后，`webview_windows()` 会把该窗口过滤掉。
 fn main_window_focused(app: &AppHandle) -> bool {
     if let Some(win) = crate::main_window::resolve_main_workspace_window_for_focus(app) {
         if win.is_focused().unwrap_or(false) {
@@ -29,7 +31,7 @@ fn main_window_focused(app: &AppHandle) -> bool {
     }
     // 兜底：再扫一遍，避免 `resolve_main_workspace_window_for_focus`
     // 出于辅助窗口策略没挑中刚聚焦的那个主窗。
-    for (label, win) in app.webview_windows() {
+    for (label, win) in app.windows() {
         if crate::main_window::is_main_workspace_window_label(&label)
             && win.is_focused().unwrap_or(false)
         {
@@ -56,7 +58,7 @@ struct InAppSearchShortcutState {
     content: Shortcut,
     new_session: Shortcut,
     close_multi_pane: Shortcut,
-    registered: bool,
+    registered_shortcuts: Vec<Shortcut>,
 }
 
 impl InAppSearchShortcutState {
@@ -78,7 +80,7 @@ impl InAppSearchShortcutState {
             content: Shortcut::new(Some(search_mods), Code::KeyK),
             new_session: Shortcut::new(Some(new_session_mods), Code::KeyN),
             close_multi_pane: Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyK),
-            registered: false,
+            registered_shortcuts: Vec::new(),
         }
     }
 }
@@ -96,11 +98,36 @@ where
     f(&mut guard)
 }
 
+fn register_one_shortcut<F>(
+    app: &AppHandle,
+    registered_shortcuts: &mut Vec<Shortcut>,
+    shortcut: Shortcut,
+    label: &str,
+    handler: F,
+) where
+    F: Fn(&AppHandle, &Shortcut, tauri_plugin_global_shortcut::ShortcutEvent)
+        + Send
+        + Sync
+        + 'static,
+{
+    if registered_shortcuts.contains(&shortcut) {
+        return;
+    }
+    if app.global_shortcut().is_registered(shortcut.clone()) {
+        let _ = app.global_shortcut().unregister(shortcut.clone());
+    }
+    match app.global_shortcut().on_shortcut(shortcut.clone(), handler) {
+        Ok(()) => {
+            registered_shortcuts.push(shortcut);
+        }
+        Err(error) => {
+            eprintln!("[in_app_shortcuts] failed to register {label}: {error}");
+        }
+    }
+}
+
 pub fn register_search_shortcuts(app: &AppHandle) -> Result<(), String> {
     with_state(app, |state| {
-        if state.registered {
-            return Ok(());
-        }
         let filename = state.filename.clone();
         let content = state.content.clone();
         let new_session = state.new_session.clone();
@@ -110,32 +137,58 @@ pub fn register_search_shortcuts(app: &AppHandle) -> Result<(), String> {
         let app_for_new_session = app.clone();
         let app_for_close_multi_pane = app.clone();
 
-        app.global_shortcut()
-            .on_shortcut(filename, move |_app, _shortcut, event| {
+        register_one_shortcut(
+            app,
+            &mut state.registered_shortcuts,
+            filename,
+            "filename-search",
+            move |_app, _shortcut, event| {
                 if event.state() != ShortcutState::Pressed {
                     return;
                 }
                 if !main_window_focused(&app_for_filename) {
                     return;
                 }
-                let _ = app_for_filename.emit("global-open-filename-search", ());
-            })
-            .map_err(|e| e.to_string())?;
+                crate::main_window::focus_primary_webview_of_focused_main_workspace_window(
+                    &app_for_filename,
+                );
+                crate::main_window::emit_to_focused_main_workspace_window(
+                    &app_for_filename,
+                    "global-open-filename-search",
+                    (),
+                );
+            },
+        );
 
-        app.global_shortcut()
-            .on_shortcut(content, move |_app, _shortcut, event| {
+        register_one_shortcut(
+            app,
+            &mut state.registered_shortcuts,
+            content,
+            "content-search",
+            move |_app, _shortcut, event| {
                 if event.state() != ShortcutState::Pressed {
                     return;
                 }
                 if !main_window_focused(&app_for_content) {
                     return;
                 }
-                let _ = app_for_content.emit("global-open-content-search", ());
-            })
-            .map_err(|e| e.to_string())?;
+                crate::main_window::focus_primary_webview_of_focused_main_workspace_window(
+                    &app_for_content,
+                );
+                crate::main_window::emit_to_focused_main_workspace_window(
+                    &app_for_content,
+                    "global-open-content-search",
+                    (),
+                );
+            },
+        );
 
-        app.global_shortcut()
-            .on_shortcut(new_session, move |_app, _shortcut, event| {
+        register_one_shortcut(
+            app,
+            &mut state.registered_shortcuts,
+            new_session,
+            "new-session",
+            move |_app, _shortcut, event| {
                 if event.state() != ShortcutState::Pressed {
                     return;
                 }
@@ -144,58 +197,55 @@ pub fn register_search_shortcuts(app: &AppHandle) -> Result<(), String> {
                 if !composer_surface_focused(&app_for_new_session) {
                     return;
                 }
+                if !crate::wise_hud::hud_is_visible(&app_for_new_session) {
+                    crate::main_window::focus_primary_webview_of_focused_main_workspace_window(
+                        &app_for_new_session,
+                    );
+                }
                 // HUD 开着时只打 HUD，否则只打当前聚焦主窗，避免多窗/HMR 下重复建会话。
                 crate::wise_hud::emit_to_active_composer_surface(
                     &app_for_new_session,
                     "global-create-new-session",
                     (),
                 );
-            })
-            .map_err(|e| e.to_string())?;
+            },
+        );
 
-        app.global_shortcut()
-            .on_shortcut(close_multi_pane, move |_app, _shortcut, event| {
+        register_one_shortcut(
+            app,
+            &mut state.registered_shortcuts,
+            close_multi_pane,
+            "close-multi-pane",
+            move |_app, _shortcut, event| {
                 if event.state() != ShortcutState::Pressed {
                     return;
                 }
                 if !main_window_focused(&app_for_close_multi_pane) {
                     return;
                 }
+                crate::main_window::focus_primary_webview_of_focused_main_workspace_window(
+                    &app_for_close_multi_pane,
+                );
                 crate::main_window::emit_to_focused_main_workspace_window(
                     &app_for_close_multi_pane,
                     "global-close-multi-pane",
                     (),
                 );
-            })
-            .map_err(|e| e.to_string())?;
+            },
+        );
 
-        state.registered = true;
         Ok(())
     })
 }
 
 pub fn unregister_search_shortcuts(app: &AppHandle) -> Result<(), String> {
     with_state(app, |state| {
-        if !state.registered {
+        if state.registered_shortcuts.is_empty() {
             return Ok(());
         }
-        let filename = state.filename.clone();
-        let content = state.content.clone();
-        let new_session = state.new_session.clone();
-        let close_multi_pane = state.close_multi_pane.clone();
-        app.global_shortcut()
-            .unregister(filename)
-            .map_err(|e| e.to_string())?;
-        app.global_shortcut()
-            .unregister(content)
-            .map_err(|e| e.to_string())?;
-        app.global_shortcut()
-            .unregister(new_session)
-            .map_err(|e| e.to_string())?;
-        app.global_shortcut()
-            .unregister(close_multi_pane)
-            .map_err(|e| e.to_string())?;
-        state.registered = false;
+        for shortcut in state.registered_shortcuts.drain(..) {
+            let _ = app.global_shortcut().unregister(shortcut);
+        }
         Ok(())
     })
 }

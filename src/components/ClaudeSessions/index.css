@@ -640,6 +640,10 @@
   -webkit-app-region: no-drag;
 }
 
+.app-chat-topbar-right > .app-topbar-divider {
+  pointer-events: none;
+}
+
 /* Tooltip / Popover 外包一层，用相邻间距代替 gap */
 .app-chat-topbar-right > * + * {
   margin-left: 3px;

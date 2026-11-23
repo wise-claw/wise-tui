@@ -11,6 +11,7 @@ import {
   SettingOutlined,
 } from "@ant-design/icons";
 import { IconAgent } from "../icons/IconAgent";
+import { WindowChromeDragUnderlay } from "../shared/WindowChromeDragUnderlay";
 import { useAutomationPause } from "../../services/automationPauseStore";
 import { openWiseCapabilityHub } from "../../services/wiseUiNavigation";
 import { useBotActivityBadge } from "../../stores/botActivityBadgeStore";
@@ -154,7 +155,7 @@ export const ActivityBar = memo(function ActivityBar({
 
   return (
     <aside className="app-activity-bar" aria-label="主导航栏">
-      <div className="app-activity-bar__drag-top" data-tauri-drag-region />
+      <WindowChromeDragUnderlay className="app-activity-bar__drag-top" />
       <nav className="app-activity-bar__group app-activity-bar__group--top" aria-label="主要功能">
         {topItems.map((item) => (
           <Tooltip key={item.key} title={item.label} placement="right" mouseEnterDelay={0.25}>

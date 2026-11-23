@@ -20,11 +20,16 @@ pub fn is_primary_main_workspace_window_label(label: &str) -> bool {
 }
 
 /// Overlay 标题栏会在按下时自己拖窗口；再叠 `data-tauri-drag-region` 就会瞬移。
-/// 关掉系统标题栏拖动，只保留我们在 LeftMouseDown 里按光标窗口坐标调用的 startDragging。
+/// 空闲时关掉系统标题栏拖动，仅在 LeftMouseDown 触发 `start_overlay_window_drag` 时临时开放 `movable`。
 #[cfg(target_os = "macos")]
-pub fn disable_native_overlay_titlebar_drag(win: &tauri::WebviewWindow) {
+pub fn disable_native_overlay_titlebar_drag(win: &tauri::Window) {
     let win = win.clone();
     let _ = win.clone().run_on_main_thread(move || {
+        use objc2_app_kit::NSEvent;
+        // 左键按下拖动中不要重新锁死 movable，避免点击未聚焦窗口顶栏时 Focused 竞态打断拖动。
+        if NSEvent::pressedMouseButtons() & 1 != 0 {
+            return;
+        }
         let Ok(ptr) = win.ns_window() else {
             return;
         };
@@ -40,43 +45,82 @@ pub fn disable_native_overlay_titlebar_drag(win: &tauri::WebviewWindow) {
 }
 
 /// Overlay 顶栏必须在 LeftMouseDown 当下调用 `performWindowDragWithEvent:`。
-/// 抓取点用窗口内当前光标，避免 hide/show（HUD 切回）后 webview 事件坐标过期导致单击偏移。
+/// macOS 26/27 AppKit 要求 `isMovable == true` 且事件带有效 `eventNumber`，
+/// 否则 `performWindowDragWithEvent:` 会被直接忽略。
+/// 优先直接复用真实的 `LeftMouseDown` 事件；仅在坐标漂移（HUD hide/show 后）时构造修正事件并保留 `eventNumber`。
 #[cfg(target_os = "macos")]
 fn perform_overlay_chrome_drag(
     ns_window: *const objc2::runtime::AnyObject,
     event: Option<&objc2_app_kit::NSEvent>,
 ) {
     use objc2::runtime::AnyObject;
-    use objc2_app_kit::NSEvent;
+    use objc2_app_kit::{NSEvent, NSEventType};
     use objc2_foundation::NSPoint;
 
     unsafe {
+        // 必须在 performWindowDragWithEvent: 前恢复 movable=true，否则 macOS AppKit 会拒绝拖动窗口。
+        let _: () = objc2::msg_send![ns_window, setMovable: true];
+
         let screen = NSEvent::mouseLocation();
         let grab: NSPoint = objc2::msg_send![ns_window, convertPointFromScreen: screen];
-        let window_number: isize = match event {
-            Some(current) => current.windowNumber(),
-            None => objc2::msg_send![ns_window, windowNumber],
-        };
-        let flags = event
-            .map(|current| current.modifierFlags())
-            .unwrap_or(objc2_app_kit::NSEventModifierFlags::empty());
-        let timestamp = event.map(|current| current.timestamp()).unwrap_or(0.0);
-        let corrected: *mut AnyObject = objc2::msg_send![
-            objc2::class!(NSEvent),
-            mouseEventWithType: 1usize,
-            location: grab,
-            modifierFlags: flags,
-            timestamp: timestamp,
-            windowNumber: window_number,
-            context: std::ptr::null::<AnyObject>(),
-            eventNumber: 0isize,
-            clickCount: 1isize,
-            pressure: 1.0f32
-        ];
-        if !corrected.is_null() {
-            let _: () = objc2::msg_send![ns_window, performWindowDragWithEvent: corrected];
-        } else if let Some(current) = event {
+
+        let direct_left_down = event.and_then(|current| {
+            if current.r#type() != NSEventType::LeftMouseDown {
+                return None;
+            }
+            let loc = current.locationInWindow();
+            if (loc.x - grab.x).abs() <= 4.0 && (loc.y - grab.y).abs() <= 4.0 {
+                Some(current)
+            } else {
+                None
+            }
+        });
+
+        if let Some(current) = direct_left_down {
             let _: () = objc2::msg_send![ns_window, performWindowDragWithEvent: current];
+        } else {
+            let window_number: isize = match event {
+                Some(current) => current.windowNumber(),
+                None => objc2::msg_send![ns_window, windowNumber],
+            };
+            let flags = event
+                .map(|current| current.modifierFlags())
+                .unwrap_or(objc2_app_kit::NSEventModifierFlags::empty());
+            let timestamp = event.map(|current| current.timestamp()).unwrap_or(0.0);
+            let event_number = event
+                .filter(|current| {
+                    matches!(
+                        current.r#type(),
+                        NSEventType::LeftMouseDown
+                            | NSEventType::LeftMouseDragged
+                            | NSEventType::LeftMouseUp
+                    )
+                })
+                .map(|current| current.eventNumber())
+                .unwrap_or(0isize);
+            let corrected: *mut AnyObject = objc2::msg_send![
+                objc2::class!(NSEvent),
+                mouseEventWithType: 1usize,
+                location: grab,
+                modifierFlags: flags,
+                timestamp: timestamp,
+                windowNumber: window_number,
+                context: std::ptr::null::<AnyObject>(),
+                eventNumber: event_number,
+                clickCount: 1isize,
+                pressure: 1.0f32
+            ];
+            if !corrected.is_null() {
+                let _: () = objc2::msg_send![ns_window, performWindowDragWithEvent: corrected];
+            } else if let Some(current) = event {
+                let _: () = objc2::msg_send![ns_window, performWindowDragWithEvent: current];
+            }
+        }
+
+        // 若 performWindowDragWithEvent: 为同步模态循环且返回时鼠标已松开，立刻恢复锁定；
+        // 若由 WindowServer 异步接管拖动，保持 movable=true 直到 end_overlay_window_drag / Focused 恢复。
+        if NSEvent::pressedMouseButtons() & 1 == 0 {
+            let _: () = objc2::msg_send![ns_window, setMovable: false];
         }
     }
 }
@@ -84,7 +128,7 @@ fn perform_overlay_chrome_drag(
 /// Overlay 顶栏必须在 LeftMouseDown 当下调用 `performWindowDragWithEvent:`。
 /// 抓取点用窗口内当前光标，避免 hide/show（HUD 切回）后 webview 事件坐标过期导致单击偏移。
 #[cfg(target_os = "macos")]
-fn start_overlay_window_drag_macos(win: &tauri::WebviewWindow) {
+fn start_overlay_window_drag_macos(win: &tauri::Window) {
     use objc2::MainThreadMarker;
     use objc2::runtime::AnyObject;
     use objc2_app_kit::{NSApplication, NSEvent};
@@ -159,7 +203,7 @@ fn set_overlay_drag_cursor_macos(kind: &str) {
 
 /// Overlay 顶栏在 mousedown 当下调用：用当前光标窗口坐标开始拖，避免单击偏移。
 #[tauri::command]
-pub fn start_overlay_window_drag(window: tauri::WebviewWindow) -> Result<(), String> {
+pub fn start_overlay_window_drag(window: tauri::Window) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let window = window.clone();
@@ -176,10 +220,24 @@ pub fn start_overlay_window_drag(window: tauri::WebviewWindow) -> Result<(), Str
     }
 }
 
+/// Overlay 顶栏拖动结束（mouseup / blur）后恢复关闭原生标题栏拖动。
+#[tauri::command]
+pub fn end_overlay_window_drag(window: tauri::Window) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        disable_native_overlay_titlebar_drag(&window);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+    }
+    Ok(())
+}
+
 /// Overlay 标题栏会盖住 CSS cursor；悬停拖区时改用系统开/合掌光标。
 #[tauri::command]
 pub fn set_overlay_drag_cursor(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     kind: String,
 ) -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -249,19 +307,39 @@ fn initial_window_title(app: &AppHandle, repository_id: Option<i64>) -> String {
         .unwrap_or_else(|| "Wise".to_string())
 }
 
-fn focus_window(win: &tauri::WebviewWindow) -> Result<(), String> {
+fn focus_window(win: &tauri::Window) -> Result<(), String> {
     let _ = win.unminimize();
     win.show().map_err(|e| e.to_string())?;
     win.set_focus().map_err(|e| e.to_string())
 }
 
-/// 解析应接收全局快捷键/前台操作的主工作区窗口。
-pub fn resolve_main_workspace_window_for_focus(app: &AppHandle) -> Option<tauri::WebviewWindow> {
-    let mut focused: Option<tauri::WebviewWindow> = None;
-    let mut primary: Option<tauri::WebviewWindow> = None;
-    let mut any_aux: Option<tauri::WebviewWindow> = None;
+/// 窗口内挂有 `web_preview` 子 WebView 时，聚焦宿主窗口不会自动把键盘焦点交回主 WebView；
+/// 显式聚焦与窗口同名的主 WebView，保证快捷键与输入聚焦落回 Wise 主界面。
+pub fn focus_main_workspace_primary_webview(app: &AppHandle, win: &tauri::Window) {
+    if let Some(webview) = app.get_webview(win.label()) {
+        let _ = webview.set_focus();
+    }
+}
 
-    for (label, window) in app.webview_windows() {
+/// 聚焦当前聚焦主工作区窗口内的主 WebView（若当前焦点在内嵌浏览器子 WebView 中则收回焦点）。
+pub fn focus_primary_webview_of_focused_main_workspace_window(app: &AppHandle) {
+    if let Some(win) = resolve_main_workspace_window_for_focus(app) {
+        if win.is_focused().unwrap_or(false) {
+            focus_main_workspace_primary_webview(app, &win);
+        }
+    }
+}
+
+/// 解析应接收全局快捷键/前台操作的主工作区窗口。
+/// 必须使用 `app.windows()` 而非 `app.webview_windows()`：当主窗口通过 `window.add_child`
+/// 挂载内嵌浏览器（`web_preview`）子 WebView 后，Tauri 会把该窗口的 `is_webview_window()`
+/// 判为 `false`，导致 `webview_windows()` / `get_webview_window("main")` 返回空。
+pub fn resolve_main_workspace_window_for_focus(app: &AppHandle) -> Option<tauri::Window> {
+    let mut focused: Option<tauri::Window> = None;
+    let mut primary: Option<tauri::Window> = None;
+    let mut any_aux: Option<tauri::Window> = None;
+
+    for (label, window) in app.windows() {
         if !is_main_workspace_window_label(&label) {
             continue;
         }
@@ -281,8 +359,12 @@ pub fn resolve_main_workspace_window_for_focus(app: &AppHandle) -> Option<tauri:
 
 /// 聚焦最近使用的主工作区窗口；优先已聚焦窗口，其次 `main`，再其它辅助窗。
 pub fn focus_main_workspace_window(app: &AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let _ = app.show();
     let win = resolve_main_workspace_window_for_focus(app).ok_or_else(|| "未找到 Wise 主窗口".to_string())?;
-    focus_window(&win)
+    focus_window(&win)?;
+    focus_main_workspace_primary_webview(app, &win);
+    Ok(())
 }
 
 /// 仅向当前应接收快捷键的主工作区窗口派发事件（避免多开窗口全部响应）。
@@ -292,7 +374,7 @@ pub fn emit_to_focused_main_workspace_window<S: serde::Serialize + Clone>(
     payload: S,
 ) {
     if let Some(win) = resolve_main_workspace_window_for_focus(app) {
-        let _ = win.emit(event, payload);
+        let _ = app.emit_to(win.label(), event, payload);
         return;
     }
     let _ = app.emit(event, payload);
@@ -304,8 +386,8 @@ pub fn emit_to_primary_main_workspace_window<S: serde::Serialize + Clone>(
     event: &str,
     payload: S,
 ) {
-    if let Some(win) = app.get_webview_window(PRIMARY_MAIN_WINDOW_LABEL) {
-        let _ = win.emit(event, payload);
+    if app.get_window(PRIMARY_MAIN_WINDOW_LABEL).is_some() {
+        let _ = app.emit_to(PRIMARY_MAIN_WINDOW_LABEL, event, payload);
         return;
     }
     let _ = app.emit(event, payload);
@@ -345,15 +427,16 @@ pub fn open_main_workspace_window(
     let win = builder
         .build()
         .map_err(|e| e.to_string())?;
+    let window = win.as_ref().window();
     #[cfg(target_os = "macos")]
-    disable_native_overlay_titlebar_drag(&win);
-    focus_window(&win)?;
+    disable_native_overlay_titlebar_drag(&window);
+    focus_window(&window)?;
     Ok(label)
 }
 
 /// 关闭当前聚焦的主工作区窗口；主窗在 macOS 上为隐藏应用。
 pub fn close_focused_main_workspace_window(app: &AppHandle) -> Result<(), String> {
-    for (label, win) in app.webview_windows() {
+    for (label, win) in app.windows() {
         if !is_main_workspace_window_label(&label) || !win.is_focused().unwrap_or(false) {
             continue;
         }
@@ -372,7 +455,7 @@ pub fn close_focused_main_workspace_window(app: &AppHandle) -> Result<(), String
         return Ok(());
     }
     focus_main_workspace_window(app)?;
-    for (label, win) in app.webview_windows() {
+    for (label, win) in app.windows() {
         if !is_main_workspace_window_label(&label) || !win.is_focused().unwrap_or(false) {
             continue;
         }
@@ -448,7 +531,7 @@ unsafe fn find_wkwebview_subview(
 }
 
 #[cfg(target_os = "macos")]
-fn restore_webview_first_responder(win: &tauri::WebviewWindow) {
+fn restore_webview_first_responder(win: &tauri::Window) {
     use objc2::runtime::AnyObject;
     let win = win.clone();
     let _ = win.clone().run_on_main_thread(move || {
@@ -495,7 +578,7 @@ fn restore_webview_first_responder(win: &tauri::WebviewWindow) {
 }
 
 #[cfg(target_os = "macos")]
-fn schedule_webview_first_responder_restore(win: &tauri::WebviewWindow) {
+fn schedule_webview_first_responder_restore(win: &tauri::Window) {
     let win = win.clone();
     std::thread::spawn(move || {
         // 全屏过渡动画约 1s；累计到 ~3s 覆盖慢机器，每次restore自带焦点守卫。
@@ -508,7 +591,7 @@ fn schedule_webview_first_responder_restore(win: &tauri::WebviewWindow) {
 
 /// ⌘Enter / Ctrl+Enter 全屏往返切换（前端调用）。
 #[tauri::command]
-pub fn wise_toggle_window_fullscreen(window: tauri::WebviewWindow) -> Result<(), String> {
+pub fn wise_toggle_window_fullscreen(window: tauri::Window) -> Result<(), String> {
     let fullscreen = window.is_fullscreen().map_err(|e| e.to_string())?;
     fs_debug_log(&format!(
         "toggle: label={} before={} -> set({})",
@@ -572,10 +655,7 @@ pub fn forget_window_fullscreen_state(window_label: &str) {
 pub fn sync_fullscreen_focus_on_resized(window: &tauri::Window) {
     #[cfg(target_os = "macos")]
     {
-        let Some(win) = window.app_handle().get_webview_window(window.label()) else {
-            return;
-        };
-        let Ok(fullscreen) = win.is_fullscreen() else {
+        let Ok(fullscreen) = window.is_fullscreen() else {
             return;
         };
         let mut guard = fullscreen_by_label()
@@ -586,7 +666,7 @@ pub fn sync_fullscreen_focus_on_resized(window: &tauri::Window) {
         if previous == Some(fullscreen) {
             return;
         }
-        schedule_webview_first_responder_restore(&win);
+        schedule_webview_first_responder_restore(window);
     }
     #[cfg(not(target_os = "macos"))]
     let _ = window;

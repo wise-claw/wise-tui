@@ -290,7 +290,7 @@ pub fn run() {
             repository_action_shortcuts::init(app.handle());
             in_app_shortcuts::init(app.handle());
             let mut search_shortcuts_registered = false;
-            for (label, win) in app.webview_windows() {
+            for (label, win) in app.windows() {
                 if !main_window::is_main_workspace_window_label(&label) {
                     continue;
                 }
@@ -381,9 +381,7 @@ pub fn run() {
                     if let tauri::WindowEvent::Focused(_) = event {
                         // Overlay 样式可能在首次聚焦后才完全套上，再关一次原生标题栏拖动。
                         #[cfg(target_os = "macos")]
-                        if let Some(win) = window.app_handle().get_webview_window(window.label()) {
-                            main_window::disable_native_overlay_titlebar_drag(&win);
-                        }
+                        main_window::disable_native_overlay_titlebar_drag(window);
                     }
                     // macOS：主工作区窗口红点关闭 → 隐藏应用（主窗）或销毁（辅助窗）。
                     #[cfg(target_os = "macos")]
@@ -460,34 +458,38 @@ pub fn run() {
                     let _ = main_window::close_focused_main_workspace_window(app);
                 } else if event.id() == MENU_ID_OPEN_WEBVIEW_DEVTOOLS {
                     let mut opened = false;
-                    for (label, win) in app.webview_windows() {
+                    for (label, win) in app.windows() {
                         if main_window::is_main_workspace_window_label(&label)
                             && win.is_focused().unwrap_or(false)
                         {
-                            win.open_devtools();
-                            opened = true;
-                            break;
+                            if let Some(webview) = app.get_webview(&label) {
+                                webview.open_devtools();
+                                opened = true;
+                                break;
+                            }
                         }
                     }
                     if !opened {
-                        if let Some(win) = app.get_webview_window("main") {
-                            win.open_devtools();
+                        if let Some(webview) = app.get_webview("main") {
+                            webview.open_devtools();
                         }
                     }
                 } else if event.id() == MENU_ID_CLOSE_WEBVIEW_DEVTOOLS {
                     let mut closed = false;
-                    for (label, win) in app.webview_windows() {
+                    for (label, win) in app.windows() {
                         if main_window::is_main_workspace_window_label(&label)
                             && win.is_focused().unwrap_or(false)
                         {
-                            win.close_devtools();
-                            closed = true;
-                            break;
+                            if let Some(webview) = app.get_webview(&label) {
+                                webview.close_devtools();
+                                closed = true;
+                                break;
+                            }
                         }
                     }
                     if !closed {
-                        if let Some(win) = app.get_webview_window("main") {
-                            win.close_devtools();
+                        if let Some(webview) = app.get_webview("main") {
+                            webview.close_devtools();
                         }
                     }
                 }
@@ -1198,6 +1200,7 @@ pub fn run() {
             main_window::wise_toggle_window_fullscreen,
             main_window::wise_fs_debug_log,
             main_window::start_overlay_window_drag,
+            main_window::end_overlay_window_drag,
             main_window::set_overlay_drag_cursor,
             wise_push::wise_push_start,
             wise_push::wise_push_stop,

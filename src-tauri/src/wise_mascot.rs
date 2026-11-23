@@ -172,7 +172,7 @@ fn emit_dingtalk_wise_automation_v1_if_applicable(app: &AppHandle, body: &str) -
 }
 
 fn focus_main_window_for_automation(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("main") else {
+    let Some(w) = app.get_window("main") else {
         return;
     };
     let _ = w.unminimize();

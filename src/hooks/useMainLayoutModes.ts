@@ -19,7 +19,7 @@ import {
   type PaneCount,
   type PaneSlot,
 } from "../constants/mainLayoutWidths";
-import { isWiseAppFocused } from "../utils/isWiseAppFocused";
+import { isWiseAppFocused, isWiseWindowFocusedAsync } from "../utils/isWiseAppFocused";
 import {
   longestCommonRepositoryPathPrefix,
   resolveProjectMainSessionAnchor,
@@ -882,14 +882,18 @@ export function useMainLayoutModes({
     let unlistenCloseMultiPane: (() => void) | undefined;
     let cancelled = false;
     const onCycleMultiPane = () => {
-      // 多开主窗时仅当前聚焦窗口响应（与搜索/新建会话快捷键一致）。
-      if (!isWiseAppFocused()) return;
-      if (performance.now() < suppressCycleUntilMsRef.current) return;
-      handleCyclePaneCountRef.current();
+      void (async () => {
+        // 多开主窗时仅当前聚焦窗口响应（与搜索/新建会话快捷键一致）。
+        if (!(await isWiseWindowFocusedAsync())) return;
+        if (performance.now() < suppressCycleUntilMsRef.current) return;
+        handleCyclePaneCountRef.current();
+      })();
     };
     const onCloseMultiPane = () => {
-      if (!isWiseAppFocused()) return;
-      preferCloseMultiPaneRef.current();
+      void (async () => {
+        if (!(await isWiseWindowFocusedAsync())) return;
+        preferCloseMultiPaneRef.current();
+      })();
     };
     void listen("global-cycle-multi-pane", onCycleMultiPane)
       .then((fn) => {

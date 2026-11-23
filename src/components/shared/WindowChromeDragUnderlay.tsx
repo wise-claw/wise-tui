@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
-import { setOverlayDragCursor, startOverlayWindowDrag } from "../../services/windowChromeDrag";
+import {
+  endOverlayWindowDrag,
+  setOverlayDragCursor,
+  startOverlayWindowDrag,
+  toggleOverlayWindowMaximize,
+} from "../../services/windowChromeDrag";
 import { suppressTextSelectionUntilMouseUp } from "../../utils/suppressTextSelectionUntilMouseUp";
 
 /**
@@ -9,11 +14,14 @@ import { suppressTextSelectionUntilMouseUp } from "../../utils/suppressTextSelec
  */
 export function WindowChromeDragUnderlay({ className }: { className: string }) {
   const stopSelectionRef = useRef<(() => void) | null>(null);
+  const stopDragWatchRef = useRef<(() => void) | null>(null);
 
   useEffect(
     () => () => {
       stopSelectionRef.current?.();
       stopSelectionRef.current = null;
+      stopDragWatchRef.current?.();
+      stopDragWatchRef.current = null;
     },
     [],
   );
@@ -27,18 +35,39 @@ export function WindowChromeDragUnderlay({ className }: { className: string }) {
   }, []);
 
   const onMouseDown = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || event.detail >= 2) return;
     // 不要 preventDefault：会改掉 NSApp currentEvent，startDragging 抓取点错位导致窗口漂移。
     stopSelectionRef.current?.();
     stopSelectionRef.current = suppressTextSelectionUntilMouseUp();
-    void setOverlayDragCursor("grabbing");
+    stopDragWatchRef.current?.();
+    const finishDrag = () => {
+      stopDragWatchRef.current?.();
+      stopDragWatchRef.current = null;
+      void endOverlayWindowDrag();
+    };
+    window.addEventListener("mouseup", finishDrag, true);
+    window.addEventListener("blur", finishDrag);
+    stopDragWatchRef.current = () => {
+      window.removeEventListener("mouseup", finishDrag, true);
+      window.removeEventListener("blur", finishDrag);
+    };
+    // 先发 start_overlay_window_drag，确保在 LeftMouseDown 期间第一时间到达主线程。
     void startOverlayWindowDrag();
+    void setOverlayDragCursor("grabbing");
   }, []);
 
   const onMouseUp = useCallback(() => {
     stopSelectionRef.current?.();
     stopSelectionRef.current = null;
+    stopDragWatchRef.current?.();
+    stopDragWatchRef.current = null;
+    void endOverlayWindowDrag();
     void setOverlayDragCursor("grab");
+  }, []);
+
+  const onDoubleClick = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    void toggleOverlayWindowMaximize();
   }, []);
 
   return (
@@ -49,6 +78,7 @@ export function WindowChromeDragUnderlay({ className }: { className: string }) {
       onPointerLeave={onPointerLeave}
       onMouseDown={onMouseDown}
       onMouseUp={onMouseUp}
+      onDoubleClick={onDoubleClick}
     />
   );
 }

@@ -331,11 +331,42 @@ fn apply_saved_or_default_bounds(win: &WebviewWindow, db: &WiseDb) -> Result<(),
     place_hud_centered(win, width, height)
 }
 
+/// 隐藏所有主工作区窗口。
+/// 必须使用 `app.windows()` 而非 `app.webview_windows()`：当主窗口挂载内嵌浏览器
+/// (`web_preview`) 子 WebView 后，`webview_windows()` 会漏掉该主窗口导致进入 HUD 后主窗残留。
+/// macOS 原生全屏窗口直接 `hide()`（`orderOut:`）不会退出全屏空间，需先退出全屏再隐藏。
 fn hide_main_workspace_windows(app: &AppHandle) {
-    for (label, win) in app.webview_windows() {
-        if main_window::is_main_workspace_window_label(&label) {
-            let _ = win.hide();
+    for (label, win) in app.windows() {
+        if !main_window::is_main_workspace_window_label(&label) {
+            continue;
         }
+        #[cfg(target_os = "macos")]
+        if win.is_fullscreen().unwrap_or(false) {
+            let _ = win.set_fullscreen(false);
+            let app_handle = app.clone();
+            let win_clone = win.clone();
+            std::thread::spawn(move || {
+                for _ in 0..40 {
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                    if !hud_is_visible(&app_handle) {
+                        return;
+                    }
+                    if !win_clone.is_fullscreen().unwrap_or(false) {
+                        let _ = win_clone.hide();
+                        if let Ok(hud) = hud_window(&app_handle) {
+                            let _ = hud.set_always_on_top(true);
+                            let _ = hud.set_focus();
+                        }
+                        return;
+                    }
+                }
+                if hud_is_visible(&app_handle) {
+                    let _ = win_clone.hide();
+                }
+            });
+            continue;
+        }
+        let _ = win.hide();
     }
 }
 
@@ -361,8 +392,8 @@ pub fn emit_to_active_composer_surface<S: serde::Serialize + Clone>(
     payload: S,
 ) {
     if resolve_composer_shortcut_surface(hud_is_visible(app)) == ComposerShortcutSurface::Hud {
-        if let Ok(hud) = hud_window(app) {
-            let _ = hud.emit(event, payload);
+        if hud_window(app).is_ok() {
+            let _ = app.emit_to(HUD_WINDOW_LABEL, event, payload);
             return;
         }
     }
@@ -383,7 +414,7 @@ pub fn focus_active_composer_surface(app: &AppHandle) -> Result<(), String> {
 }
 
 fn show_main_workspace_windows(app: &AppHandle) {
-    for (label, win) in app.webview_windows() {
+    for (label, win) in app.windows() {
         if main_window::is_main_workspace_window_label(&label) {
             let _ = win.unminimize();
             let _ = win.show();
@@ -415,7 +446,7 @@ pub fn hud_enter(app: &AppHandle, db: &WiseDb) -> Result<(), String> {
     let _ = hud.set_skip_taskbar(true);
     let _ = hud.unminimize();
     hud.show().map_err(|e| e.to_string())?;
-    crate::wise_island::dismiss_for_hud(app)?;
+    let _ = crate::wise_island::dismiss_for_hud(app);
     hide_main_workspace_windows(app);
     let _ = hud.set_focus();
     emit_active(app, true);

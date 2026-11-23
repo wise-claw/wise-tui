@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauriIpcAlive } from "../utils/tauriEnv";
 
 export type OverlayDragCursor = "grab" | "grabbing" | "reset";
@@ -7,6 +8,28 @@ export async function startOverlayWindowDrag(): Promise<void> {
   if (!isTauriIpcAlive()) return;
   try {
     await invoke("start_overlay_window_drag");
+  } catch {
+    try {
+      await getCurrentWindow().startDragging();
+    } catch {
+      /* 非桌面窗或 IPC 已关 */
+    }
+  }
+}
+
+export async function endOverlayWindowDrag(): Promise<void> {
+  if (!isTauriIpcAlive()) return;
+  try {
+    await invoke("end_overlay_window_drag");
+  } catch {
+    /* 非桌面窗或旧版后端无此命令 */
+  }
+}
+
+export async function toggleOverlayWindowMaximize(): Promise<void> {
+  if (!isTauriIpcAlive()) return;
+  try {
+    await getCurrentWindow().toggleMaximize();
   } catch {
     /* 非桌面窗或 IPC 已关 */
   }

@@ -159,7 +159,7 @@ import {
   LEGACY_MULTI_PANE_LAYOUT_STATE_STORAGE_KEY,
   resolveCurrentMultiPaneLayoutStorageKey,
 } from "./utils/multiPaneLayoutStorage";
-import { isWiseAppFocused } from "./utils/isWiseAppFocused";
+import { isWiseAppFocused, isWiseWindowFocusedAsync } from "./utils/isWiseAppFocused";
 import { wiseMascotShow } from "./services/wiseMascot";
 import { closeTerminalSession } from "./services/terminal";
 import { initGlobalAtMentionShortcutRouting } from "./services/globalScreenshotHotkey";
@@ -2939,15 +2939,16 @@ export default function App() {
     let unlistenFilename: (() => void) | undefined;
     let unlistenContent: (() => void) | undefined;
     void listen("global-open-filename-search", (event) => {
-      // 后端通过 Focused 守卫控制是否 emit，但 Tauri 的 emit 会广播到所有 webview；
-      // 多主窗口并存时必须再叠加「本 webview 拥有系统焦点」的兜底，让非聚焦窗口静默忽略。
-      // 只响应当前聚焦窗口，保持多窗口搜索范围独立。
-      if (!isWiseAppFocused()) return;
-      const scopeDir = (event.payload as { scopeDir?: string } | undefined)?.scopeDir;
-      // ⌘J / Ctrl+J 打开 Wise 文件名搜索：
-      // ⌘F 留给 Monaco 编辑器自身的内查找；带目录范围（文件树右键"在此搜索"）
-      // 则限定搜索范围，否则全局搜索。
-      openFilenameSearchPalette(scopeDir);
+      void (async () => {
+        // 后端通过 Focused 守卫并定向 emit_to；兜底检查宿主原生窗口焦点，
+        // 避免多窗口误触，同时允许焦点在内嵌 web_preview 子 WebView 时也能打开搜索。
+        if (!(await isWiseWindowFocusedAsync())) return;
+        const scopeDir = (event.payload as { scopeDir?: string } | undefined)?.scopeDir;
+        // ⌘J / Ctrl+J 打开 Wise 文件名搜索：
+        // ⌘F 留给 Monaco 编辑器自身的内查找；带目录范围（文件树右键"在此搜索"）
+        // 则限定搜索范围，否则全局搜索。
+        openFilenameSearchPalette(scopeDir);
+      })();
     })
       .then((fn) => {
         if (cancelled) void safeUnlisten(fn);
@@ -2955,10 +2956,12 @@ export default function App() {
       })
       .catch(() => undefined);
     void listen("global-open-content-search", (event) => {
-      // 同上：多窗口下仅当前聚焦窗口响应内容搜索（与文件搜索对称）。
-      if (!isWiseAppFocused()) return;
-      const scopeDir = (event.payload as { scopeDir?: string } | undefined)?.scopeDir;
-      openContentSearchPalette(scopeDir);
+      void (async () => {
+        // 同上：多窗口下仅当前聚焦窗口响应内容搜索（与文件搜索对称）。
+        if (!(await isWiseWindowFocusedAsync())) return;
+        const scopeDir = (event.payload as { scopeDir?: string } | undefined)?.scopeDir;
+        openContentSearchPalette(scopeDir);
+      })();
     })
       .then((fn) => {
         if (cancelled) void safeUnlisten(fn);
@@ -2977,19 +2980,21 @@ export default function App() {
     let cancelled = false;
     let unlisten: (() => void) | undefined;
     void listen("global-create-new-session", () => {
-      // 多窗口下：仅当前聚焦窗口触发新建会话，避免另一窗口被动弹窗/创建。
-      if (!isWiseAppFocused()) return;
-      const repoId = activeRepositoryIdLatestRef.current;
-      if (repoId == null) {
-        message.warning("请先选择一个仓库");
-        return;
-      }
-      const repo = repositoriesLatestRef.current.find((item) => item.id === repoId);
-      if (!repo) {
-        message.warning("当前仓库不可用");
-        return;
-      }
-      void handleManualNewRepositorySession(repo);
+      void (async () => {
+        // 多窗口下：仅当前聚焦窗口触发新建会话，避免另一窗口被动弹窗/创建。
+        if (!(await isWiseWindowFocusedAsync())) return;
+        const repoId = activeRepositoryIdLatestRef.current;
+        if (repoId == null) {
+          message.warning("请先选择一个仓库");
+          return;
+        }
+        const repo = repositoriesLatestRef.current.find((item) => item.id === repoId);
+        if (!repo) {
+          message.warning("当前仓库不可用");
+          return;
+        }
+        void handleManualNewRepositorySession(repo);
+      })();
     })
       .then((fn) => {
         if (cancelled) void safeUnlisten(fn);
