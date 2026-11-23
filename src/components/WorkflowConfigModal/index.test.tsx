@@ -66,8 +66,9 @@ describe("WorkflowConfigModal", () => {
     expect(html).toContain("新建工作流");
     expect(html).toContain("预设模板");
     expect(html).toContain("导入 JSON");
-    expect(html).toContain("复制");
-    expect(html).toContain("导出");
+    expect(html).toContain("发布");
+    expect(html).toContain("编辑");
+    expect(html).toContain('aria-label="更多操作"');
     expect(html).toContain("Wise 工作区");
     expect(html).toContain("app-workflow-config-library-table");
     expect(html).toContain("需求交付工作流");
@@ -101,5 +102,6 @@ describe("WorkflowConfigModal", () => {
     expect(html).toContain("一键启用");
     expect(html).toContain("编排定制");
     expect(html).toContain("标准单阶段起步流");
+    expect(html).not.toContain("全部模板");
   });
 });

@@ -105,8 +105,7 @@ test("工作区干净且有待推送提交时隐藏无效提交框，展示待�
   expect(historyOpened).toBe(1);
 });
 
-test("工作区完全干净且无待推送时展示简洁状态与查看提交历史入口", async () => {
-  let historyOpened = 0;
+test("工作区完全干净且无待推送时收紧为单行状态与分支切换器，不重复展示提交历史按钮", async () => {
   await act(async () =>
     root.render(
       <DiffMode
@@ -122,18 +121,16 @@ test("工作区完全干净且无待推送时展示简洁状态与查看提交�
         onDiscardAll={noop}
         onCommit={noop}
         onCommitAndPush={noop}
-        onOpenHistory={() => { historyOpened += 1; }}
+        onOpenHistory={noop}
       />,
     ),
   );
 
   expect(container.querySelector(".git-commit-card")).toBeNull();
-  expect(container.querySelector(".git-diff-mode__empty")?.textContent).toContain("工作区干净，没有未提交变更");
-  const historyLink = container.querySelector<HTMLButtonElement>(".git-diff-mode__empty-history-link")!;
-  await act(async () => {
-    historyLink.click();
-  });
-  expect(historyOpened).toBe(1);
+  expect(container.querySelector(".git-diff-mode__head")).toBeNull();
+  expect(container.querySelector(".git-diff-mode__empty")?.textContent).toContain("工作区干净");
+  expect(container.querySelector(".git-diff-mode__empty")?.textContent).toContain("main");
+  expect(container.querySelector(".git-diff-mode__empty-history-link")).toBeNull();
 });
 
 test("存在未提交变更时立即展示完整提交卡片", async () => {

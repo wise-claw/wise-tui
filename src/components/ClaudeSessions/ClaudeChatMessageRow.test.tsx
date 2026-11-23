@@ -97,5 +97,20 @@ describe("ClaudeChatMessageRow 用户消息 hover 操作按钮", () => {
     };
     const host = renderRow(msg);
     expect(host.querySelector(".app-claude-message-floating-actions")).toBeNull();
+    expect(host.querySelector(".app-claude-message-quick-commands")).toBeNull();
+  });
+
+  test("助手提示运行斜杠命令时渲染一键执行按钮", () => {
+    const msg: ClaudeMessage = {
+      id: 3,
+      role: "assistant",
+      content: "Not logged in · Please run /login",
+      parts: [{ type: "text", text: "Not logged in · Please run /login" }],
+      timestamp: Date.now(),
+    };
+    const host = renderRow(msg);
+    const btn = host.querySelector<HTMLButtonElement>(".app-claude-message-quick-cmd-btn");
+    expect(btn).not.toBeNull();
+    expect(btn?.textContent?.trim()).toBe("执行 /login");
   });
 });

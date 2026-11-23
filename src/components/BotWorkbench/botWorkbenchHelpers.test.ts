@@ -186,7 +186,15 @@ describe("botWorkbenchHelpers", () => {
         intervalMinutes: 60,
         eventName: "",
       }),
-    ).toBe("定时 0 18 * * 1-5");
+    ).toBe("工作日 18:00");
+    expect(
+      formatRoutineTriggerShort({
+        triggerKind: "cron",
+        scheduleExpr: "30 9 * * *",
+        intervalMinutes: 60,
+        eventName: "",
+      }),
+    ).toBe("每天 09:30");
     expect(
       formatRoutineTriggerShort({
         triggerKind: "webhook",

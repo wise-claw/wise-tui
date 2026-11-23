@@ -80,8 +80,12 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
         description: "来回切换当前窗口全屏展示。Git 提交信息框、助手输入框等局部 ⌘Enter 场景仍优先执行提交/发送。",
       },
       {
-        keys: "⌘A · Ctrl+A",
-        description: "弹出「新增需求」弹窗（不切换需求 tab）。焦点在输入框内时仍为系统全选。",
+        keys: "⌘⇧A · Ctrl+Shift+A（输入框外也可 ⌘A）",
+        description: "弹出「新增需求」弹窗（不切换需求 tab）；⌘⇧A 在输入框内同样可用。",
+      },
+      {
+        keys: "⌘⇧T · Ctrl+Shift+T",
+        description: "弹出「新增待办」弹窗（不切换待办 tab）；输入框内同样可用。",
       },
       {
         keys: "Esc",

@@ -340,10 +340,10 @@ export function WorkspaceTodosCenterPanel() {
     setSelectedId(item.id);
   }, []);
 
-  const closeShortcutLabel =
-    typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform)
-      ? "⌘W"
-      : "Ctrl+W";
+  const isMacShortcut =
+    typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform);
+  const createShortcutLabel = isMacShortcut ? "⌘⇧T" : "Ctrl+Shift+T";
+  const closeShortcutLabel = isMacShortcut ? "⌘W" : "Ctrl+W";
 
   return (
     <div className="app-file-editor-panel app-workspace-todos-panel" aria-label="待办事项">
@@ -376,12 +376,12 @@ export function WorkspaceTodosCenterPanel() {
                 </Button>
               </Tooltip>
             ) : null}
-            <Tooltip title="新增待办">
+            <Tooltip title={`新增待办（${createShortcutLabel}）`}>
               <Button
                 type="text"
                 size="small"
                 icon={<PlusOutlined />}
-                aria-label="新增待办"
+                aria-label={`新增待办（${createShortcutLabel}）`}
                 onClick={() => openCreate()}
               />
             </Tooltip>
@@ -404,8 +404,17 @@ export function WorkspaceTodosCenterPanel() {
             <Spin size="small" />
           </div>
         ) : items.length === 0 ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无待办">
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreate()}>
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={`暂无待办，点击「新增待办」或按 ${createShortcutLabel} 快速记录`}
+          >
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => openCreate()}
+              title={`新增待办（${createShortcutLabel}）`}
+              aria-label={`新增待办（${createShortcutLabel}）`}
+            >
               新增待办
             </Button>
           </Empty>

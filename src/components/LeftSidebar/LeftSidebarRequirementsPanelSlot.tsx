@@ -605,9 +605,9 @@ function LeftSidebarRequirementsPanelSlotInner({
             e.stopPropagation();
           }}
         >
-          <DeferredHoverTooltip title="新增需求（⌘A / Ctrl+A，输入框外）">
+          <DeferredHoverTooltip title="新增需求（⌘⇧A / Ctrl+Shift+A）">
             <button
-              title="新增需求（⌘A / Ctrl+A，输入框外）"
+              title="新增需求（⌘⇧A / Ctrl+Shift+A）"
               type="button"
               className="app-repository-header-btn"
               aria-label="新增需求"

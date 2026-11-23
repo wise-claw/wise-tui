@@ -1,4 +1,4 @@
-import type { Repository, RepositoryScheduledClaudeTask } from "../types";
+import type { Repository, RepositoryScheduledClaudeTask, RepositoryScheduledTaskExecutionKind } from "../types";
 import { mapWithConcurrency } from "../utils/mapWithConcurrency";
 import { initialLastScheduledSlotForCron, patchRepositoryScheduledClaudeTask, readRepositoryScheduledClaudeTasks, writeRepositoryScheduledClaudeTasks } from "./repositoryScheduledClaudeTasksStore";
 
@@ -42,4 +42,49 @@ export async function clearUnifiedScheduledTaskHistory(entry: UnifiedScheduledTa
   return patchRepositoryScheduledClaudeTask(entry.repositoryPath, entry.task.id, {
     recentRuns: [],
   });
+}
+
+export interface CreateUnifiedScheduledTaskInput {
+  title: string;
+  cronExpression: string;
+  executionKind: RepositoryScheduledTaskExecutionKind;
+  contentMarkdown: string;
+  workflowId?: string | null;
+  enabled?: boolean;
+}
+
+export async function createUnifiedScheduledTask(
+  repositoryPath: string,
+  input: CreateUnifiedScheduledTaskInput,
+): Promise<UnifiedScheduledTask> {
+  const path = repositoryPath.trim();
+  const now = Date.now();
+  const cronExpression = input.cronExpression.trim() || "0 9 * * *";
+  const id =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `st-${now}-${Math.random().toString(16).slice(2, 10)}`;
+  const task: RepositoryScheduledClaudeTask = {
+    id,
+    title: input.title.trim() || "未命名任务",
+    cronExpression,
+    executionKind: input.executionKind,
+    contentMarkdown: input.contentMarkdown,
+    scriptFilePath: null,
+    employeeId: null,
+    workflowId: input.workflowId ?? null,
+    ccWorkflowId: null,
+    enabled: input.enabled ?? true,
+    createdAt: now,
+    updatedAt: now,
+    lastScheduledSlotAt: initialLastScheduledSlotForCron(cronExpression, now),
+  };
+  const current = await readRepositoryScheduledClaudeTasks(path);
+  await writeRepositoryScheduledClaudeTasks(path, [...current, task]);
+  return {
+    key: JSON.stringify([path, task.id]),
+    repositoryPath: path,
+    repositoryName: path.split("/").filter(Boolean).pop() || path,
+    task,
+  };
 }

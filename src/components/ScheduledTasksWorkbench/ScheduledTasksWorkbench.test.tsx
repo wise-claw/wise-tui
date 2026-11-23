@@ -71,11 +71,14 @@ describe("ScheduledTasksWorkbench", () => {
     expect(html).toContain("定时任务");
     expect(html).toContain("全局暂停");
     expect(html).toContain("新建定时任务");
-    expect(html).toContain("模板新建");
+    expect(html).toContain("快速新建定时任务");
     expect(html).toContain("目录定时任务");
     expect(html).toContain("智能体自动化");
     expect(html).toContain("调度与运行控制");
     expect(html).toContain("每日代码巡检");
     expect(html).toContain("工作日日报汇总");
+    expect(html).toContain("一键创建");
+    // 无任务时不渲染冗余的筛选工具栏
+    expect(html).not.toContain("全部方式");
   });
 });

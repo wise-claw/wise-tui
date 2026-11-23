@@ -2,7 +2,7 @@ import { ScheduledTaskRuntimeFields } from "./ScheduledTaskRuntimeFields";
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import { CloseOutlined, PlayCircleOutlined, PlusOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import { HoverHint } from "../shared/HoverHint";
-import { Alert, Button, Drawer, Dropdown, Form, Input, Modal, Popconfirm, Segmented, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, Collapse, Drawer, Dropdown, Form, Input, Modal, Popconfirm, Segmented, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
 import { WISE_UI_EVENT_SCHEDULED_TASKS_CHANGED } from "../../constants/workflowUiEvents";
 import type { ColumnsType } from "antd/es/table";
 import { CronExpressionParser } from "cron-parser";
@@ -42,7 +42,7 @@ import {
   resolveScheduledTaskLastKind,
 } from "../../utils/scheduledTaskReliability";
 import { describeCronExpression } from "../../services/collaboration/cronPresets";
-import { formatNextRunRelativeHint, SCHEDULED_TASK_STARTER_TEMPLATES } from "../ScheduledTasksWorkbench/scheduledTaskTemplates";
+import { deriveQuickTaskTitle, formatNextRunRelativeHint, SCHEDULED_TASK_STARTER_TEMPLATES } from "../ScheduledTasksWorkbench/scheduledTaskTemplates";
 import { ScheduledTaskCronField } from "./ScheduledTaskCronField";
 import { ScheduledTaskScriptFileSelect } from "./ScheduledTaskScriptFileSelect";
 import "./index.css";
@@ -317,10 +317,13 @@ export function RepositoryScheduledTasksModal({
       const isNew = editorOnly ? !initialTask : !currentTasks.some((t) => t.id === editing.id);
       const slot = initialLastScheduledSlotForCron(cron, now);
       let savedTask: RepositoryScheduledClaudeTask;
+      const resolvedTitle =
+        v.title?.trim() ||
+        deriveQuickTaskTitle(scriptFilePath ? scriptFilePath.split("/").pop() || scriptFilePath : contentMarkdown);
       if (isNew) {
         const nextRow: RepositoryScheduledClaudeTask = {
           ...editing,
-          title: v.title.trim() || "未命名任务",
+          title: resolvedTitle,
           cronExpression: cron,
           executionKind,
           executionEngine: v.executionEngine,
@@ -344,7 +347,7 @@ export function RepositoryScheduledTasksModal({
         const resetSlot = v.enabled && (!prev.enabled || prev.cronExpression.trim() !== cron);
         const merged: RepositoryScheduledClaudeTask = {
           ...prev,
-          title: v.title.trim() || "未命名任务",
+          title: resolvedTitle,
           cronExpression: cron,
           executionKind,
           executionEngine: v.executionEngine,
@@ -715,17 +718,21 @@ export function RepositoryScheduledTasksModal({
           />
         ) : null}
         <Form form={form} layout="vertical" size="small" requiredMark={false} className="app-scheduled-tasks-drawer__form">
-          {editorOnly ? (
+          {editorOnly && executionDirectories.length > 1 ? (
             <Form.Item name="executionDirectory" label="执行目录" rules={[{ required: true, message: "请选择执行目录" }]}>
               <Select
                 disabled={initialTask != null}
                 showSearch
                 onChange={() => form.setFieldValue("scriptFilePath", "")}
                 optionFilterProp="label"
-                options={executionDirectories.length ? executionDirectories.map(directory => ({ value: directory.path, label: `${directory.name} · ${directory.path}` })) : [{ value: repositoryPath, label: repositoryPath }]}
+                options={executionDirectories.map(directory => ({ value: directory.path, label: `${directory.name} · ${directory.path}` }))}
               />
             </Form.Item>
-          ) : null}
+          ) : (
+            <Form.Item name="executionDirectory" hidden>
+              <Input />
+            </Form.Item>
+          )}
           <section className="app-scheduled-tasks-drawer__section">
             <header className="app-scheduled-tasks-drawer__section-head">
               <span className="app-scheduled-tasks-drawer__section-title">基础</span>
@@ -736,10 +743,9 @@ export function RepositoryScheduledTasksModal({
                 <Form.Item
                   className="app-scheduled-tasks-drawer__field app-scheduled-tasks-drawer__field--grow"
                   name="title"
-                  label="标题"
-                  rules={[{ required: true, message: "填写标题" }]}
+                  label="标题（留空则自动生成）"
                 >
-                  <Input placeholder="例如：每日巡检" allowClear maxLength={80} />
+                  <Input placeholder="留空将从执行内容自动提取" allowClear maxLength={80} />
                 </Form.Item>
                 <Form.Item
                   className="app-scheduled-tasks-drawer__field app-scheduled-tasks-drawer__field--enabled"
@@ -793,23 +799,39 @@ export function RepositoryScheduledTasksModal({
             </header>
             <div className="app-scheduled-tasks-drawer__section-body">
               {watchedExecutionKind === "claude" ? (
-                <Form.Item
-                  className="app-scheduled-tasks-drawer__field"
-                  name="dispatchTargetKey"
-                  label="执行目标"
-                  rules={[{ required: true, message: "请选择执行目标" }]}
-                >
-                  <Select
-                    showSearch
-                    optionFilterProp="label"
-                    placeholder="新建会话"
-                    options={scheduledTaskDispatchSelectOptions}
-                  />
-                </Form.Item>
-              ) : null}
-
-              {watchedExecutionKind === "claude" && parseScheduledTaskDispatchTargetKey(watchedDispatchTargetKey ?? "").type !== "team" ? (
-                <ScheduledTaskRuntimeFields form={form} repositoryPath={executionDirectory} />
+                <Collapse
+                  size="small"
+                  ghost
+                  key={editing?.id ?? "new"}
+                  defaultActiveKey={editing?.workflowId || editing?.executionEngine || editing?.model ? ["advanced"] : []}
+                  style={{ marginBottom: 8 }}
+                  items={[
+                    {
+                      key: "advanced",
+                      label: "高级选项（执行目标 / 运行环境 / 模型）",
+                      children: (
+                        <>
+                          <Form.Item
+                            className="app-scheduled-tasks-drawer__field"
+                            name="dispatchTargetKey"
+                            label="执行目标"
+                            rules={[{ required: true, message: "请选择执行目标" }]}
+                          >
+                            <Select
+                              showSearch
+                              optionFilterProp="label"
+                              placeholder="新建会话"
+                              options={scheduledTaskDispatchSelectOptions}
+                            />
+                          </Form.Item>
+                          {parseScheduledTaskDispatchTargetKey(watchedDispatchTargetKey ?? "").type !== "team" ? (
+                            <ScheduledTaskRuntimeFields form={form} repositoryPath={executionDirectory} />
+                          ) : null}
+                        </>
+                      ),
+                    },
+                  ]}
+                />
               ) : null}
 
               {watchedExecutionKind === "script" ? (

@@ -200,12 +200,37 @@ export function extractBotPersonaSummary(
   return "告诉我你想完成的目标，我会自动结合工作区文件、长期记忆与技能为你交付结果，高风险操作前会先征求你的确认。";
 }
 
+function formatCronHumanShort(expr: string): string {
+  const parts = expr.trim().split(/\s+/);
+  if (parts.length !== 5) return `定时 ${expr}`;
+  const [minStr, hourStr, dom, month, dow] = parts;
+  const min = Number(minStr);
+  const hour = Number(hourStr);
+  if (
+    !Number.isInteger(min) ||
+    !Number.isInteger(hour) ||
+    min < 0 ||
+    min > 59 ||
+    hour < 0 ||
+    hour > 23 ||
+    dom !== "*" ||
+    month !== "*"
+  ) {
+    return `定时 ${expr}`;
+  }
+  const timeText = `${String(hour).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+  if (dow === "*") return `每天 ${timeText}`;
+  if (dow === "1-5") return `工作日 ${timeText}`;
+  if (dow === "0,6" || dow === "6,0") return `周末 ${timeText}`;
+  return `定时 ${expr}`;
+}
+
 export function formatRoutineTriggerShort(
   routine: Pick<AgentAutomation, "triggerKind" | "scheduleExpr" | "intervalMinutes" | "eventName">,
 ): string {
   switch (routine.triggerKind) {
     case "cron":
-      return routine.scheduleExpr ? `定时 ${routine.scheduleExpr}` : "定时 Cron";
+      return routine.scheduleExpr ? formatCronHumanShort(routine.scheduleExpr) : "定时 Cron";
     case "webhook":
       return "Webhook";
     case "event":

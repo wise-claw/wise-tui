@@ -113,7 +113,10 @@ import {
 import { useMacTerminalDetectionBootstrap } from "./hooks/useMacTerminalDetectionBootstrap";
 import { useBackgroundScriptRuntimeSync } from "./hooks/useBackgroundScriptRuntimeSync";
 import { useWorkspaceTodoCountsBootstrap } from "./hooks/useWorkspaceTodoCountsBootstrap";
-import { attachWorkspaceTodosOpenListener } from "./stores/workspaceTodosPanelStore";
+import {
+  attachWorkspaceTodosOpenListener,
+  requestWorkspaceTodoCreate,
+} from "./stores/workspaceTodosPanelStore";
 import type { ScheduledTasksOverlayTarget } from "./components/RepositoryScheduledTasksModal";
 import { activateAssistantTemplate } from "./services/assistantTemplateActivation";
 import { dispatchCockpitAssistantBrief } from "./services/cockpitBriefDispatch";
@@ -3118,6 +3121,37 @@ export default function App() {
       if (mod && e.shiftKey && (e.code === "KeyM" || e.key === "m" || e.key === "M")) {
         e.preventDefault();
         void wiseMascotShow().catch(() => {});
+        return;
+      }
+      // ⌘⇧T / Ctrl+Shift+T：弹出「新增待办」弹窗（不打开 / 不切换待办 tab），输入框内同样可用。
+      if (
+        mod &&
+        e.shiftKey &&
+        !e.altKey &&
+        (e.code === "KeyT" || e.key === "t" || e.key === "T")
+      ) {
+        const target = e.target;
+        if (target instanceof Element && target.closest(".terminal-panel")) return;
+        e.preventDefault();
+        requestWorkspaceTodoCreate();
+        return;
+      }
+      // ⌘⇧A / Ctrl+Shift+A：弹出「新增需求」弹窗（不打开 / 不切换需求 tab），输入框内同样可用。
+      if (
+        mod &&
+        e.shiftKey &&
+        !e.altKey &&
+        (e.code === "KeyA" || e.key === "a" || e.key === "A")
+      ) {
+        const target = e.target;
+        if (target instanceof Element && target.closest(".terminal-panel")) return;
+        e.preventDefault();
+        requestWorkspaceRequirementCreate({
+          defaultRepositoryId:
+            activeRepositoryIdLatestRef.current != null
+              ? String(activeRepositoryIdLatestRef.current)
+              : null,
+        });
         return;
       }
       // ⌘A / Ctrl+A：弹出「新增需求」弹窗（不打开 / 不切换需求 tab）。

@@ -20,14 +20,11 @@ import {
   Typography,
 } from "antd";
 import {
-  BranchesOutlined,
-  BugOutlined,
   ClockCircleOutlined,
   CopyOutlined,
   DeleteOutlined,
   EditOutlined,
   FolderOutlined,
-  GatewayOutlined,
   HistoryOutlined,
   LinkOutlined,
   MoreOutlined,
@@ -36,11 +33,12 @@ import {
   PlusOutlined,
   ReloadOutlined,
   SettingOutlined,
+  SlidersOutlined,
   ThunderboltOutlined,
 } from "@ant-design/icons";
 import { IconAgent } from "../icons/IconAgent";
 import type { ColumnsType } from "antd/es/table";
-import { openCodeReviewDrawer, WISE_UI_EVENT_SCHEDULED_TASKS_CHANGED } from "../../constants/workflowUiEvents";
+import { WISE_UI_EVENT_SCHEDULED_TASKS_CHANGED } from "../../constants/workflowUiEvents";
 import type { Repository, RepositoryScheduledClaudeTask, WorkflowTemplateItem } from "../../types";
 import type { ManualRunDirectoryScheduledTaskResult } from "../../hooks/useScheduledClaudeTaskRunner";
 import {
@@ -51,6 +49,7 @@ import {
 } from "../../services/automationPauseStore";
 import {
   clearUnifiedScheduledTaskHistory,
+  createUnifiedScheduledTask,
   deleteUnifiedScheduledTask,
   loadUnifiedScheduledTasks,
   setUnifiedScheduledTaskEnabled,
@@ -65,7 +64,7 @@ import {
 import { updateWiseWorkbenchPulse } from "../../stores/wiseWorkbenchPulseStore";
 import { listAgentAutomations } from "../../services/collaboration/agentAutomations";
 import { onCollabChanged } from "../../services/collaboration";
-import { describeCronExpression } from "../../services/collaboration/cronPresets";
+import { CRON_PRESETS, describeCronExpression } from "../../services/collaboration/cronPresets";
 import { SESSION_EXECUTION_ENGINE_LABELS } from "../../constants/sessionExecutionEngine";
 import { formatScheduledTaskExecutionKindLabel, resolveScheduledTaskExecutionKind } from "../../utils/scheduledTaskExecution";
 import { formatScheduledTaskDispatchTargetLabel } from "../../utils/scheduledTaskDispatchTarget";
@@ -77,10 +76,12 @@ import { CollabAutomationSection } from "../Collaboration/automation/CollabAutom
 import {
   buildDuplicateDraft,
   computeNextRunTimestamp,
+  deriveQuickTaskTitle,
   filterDirectoryScheduledTasks,
   formatNextRunLabel,
   formatNextRunRelativeHint,
   formatRelativeTimeFromNow,
+  inferQuickScheduleFromText,
   resolveTaskPauseReason,
   SCHEDULED_TASK_STARTER_TEMPLATES,
   summarizeDirectoryScheduledTasks,
@@ -129,12 +130,17 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
   const [runningKey, setRunningKey] = useState<string | null>(null);
   const [agentRuleCount, setAgentRuleCount] = useState<number>(0);
   const [agentFilterId, setAgentFilterId] = useState<string | null>(null);
-  const [reviewOpen, setReviewOpen] = useState(false);
-  const [reviewPath, setReviewPath] = useState<string>();
   const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
   const [historyKey, setHistoryKey] = useState<string | null>(null);
   const [historyTriggerFilter, setHistoryTriggerFilter] = useState<"all" | "scheduled" | "manual">("all");
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
+
+  // 极速一行新建状态
+  const [quickContent, setQuickContent] = useState("");
+  const [quickCron, setQuickCron] = useState("0 9 * * *");
+  const [quickCronManual, setQuickCronManual] = useState(false);
+  const [quickKind, setQuickKind] = useState<"claude" | "script">("claude");
+  const [quickRepoPath, setQuickRepoPath] = useState<string | undefined>(undefined);
 
   const busyRef = useRef(false);
   const sequenceRef = useRef(0);
@@ -159,6 +165,9 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
     (repoFilter !== "all" ? repoFilter : undefined) ||
     repositories.find((repository) => repository.id === activeRepositoryId)?.path.trim() ||
     directories[0]?.path;
+  const resolvedQuickRepoPath =
+    (quickRepoPath && directories.some((dir) => dir.path === quickRepoPath) ? quickRepoPath : undefined) ||
+    defaultPath;
   const defaultDirectoryName =
     directories.find((dir) => dir.path === defaultPath)?.name || defaultPath || "";
 
@@ -241,15 +250,17 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
   }, [directories, repoFilter]);
 
   const mutate = useCallback(
-    async (action: () => Promise<unknown>) => {
-      if (busyRef.current) return;
+    async <T,>(action: () => Promise<T>): Promise<T | undefined> => {
+      if (busyRef.current) return undefined;
       busyRef.current = true;
       setBusy(true);
       try {
-        await action();
+        const res = await action();
         window.dispatchEvent(new CustomEvent(WISE_UI_EVENT_SCHEDULED_TASKS_CHANGED));
+        return res;
       } catch (error) {
         message.error(error instanceof Error ? error.message : "操作失败，请重试");
+        return undefined;
       } finally {
         busyRef.current = false;
         setBusy(false);
@@ -327,19 +338,6 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
     return subscribeWorkbenchNavigationIntent(applyPendingIntent);
   }, [openNewTaskEditor, workflowTemplates]);
 
-  const handleApplyStarterTemplate = useCallback(
-    (tpl: ScheduledTaskStarterTemplate) => {
-      openNewTaskEditor({
-        title: tpl.title,
-        cronExpression: tpl.cronExpression,
-        executionKind: tpl.executionKind,
-        contentMarkdown: tpl.contentMarkdown,
-        enabled: true,
-      });
-    },
-    [openNewTaskEditor],
-  );
-
   const handleRunNow = useCallback(
     async (entry: UnifiedScheduledTask) => {
       if (!onRunDirectoryTaskNow || runningKey) return;
@@ -381,6 +379,123 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
     },
     [message, onOpenSessionInChat, onRunDirectoryTaskNow, runningKey],
   );
+
+  const notifyCreatedTask = useCallback(
+    (created: UnifiedScheduledTask) => {
+      message.success({
+        content: (
+          <Space size={8}>
+            <span>{`已创建并启用「${created.task.title}」（${describeCronExpression(created.task.cronExpression)}）`}</span>
+            {onRunDirectoryTaskNow ? (
+              <Button
+                type="link"
+                size="small"
+                style={{ padding: 0, height: "auto" }}
+                onClick={() => void handleRunNow(created)}
+              >
+                立即试运行
+              </Button>
+            ) : null}
+            <Button
+              type="link"
+              size="small"
+              style={{ padding: 0, height: "auto" }}
+              onClick={() => openEditTaskEditor(created)}
+            >
+              调整
+            </Button>
+          </Space>
+        ),
+        duration: 5,
+      });
+    },
+    [handleRunNow, message, onRunDirectoryTaskNow, openEditTaskEditor],
+  );
+
+  // 一键从模板直接创建并启用（零弹窗）
+  const handleQuickCreateFromTemplate = useCallback(
+    async (tpl: ScheduledTaskStarterTemplate) => {
+      if (!defaultPath) {
+        message.warning("请先在工作台添加至少一个仓库目录");
+        return;
+      }
+      const created = await mutate(() =>
+        createUnifiedScheduledTask(defaultPath, {
+          title: tpl.title,
+          cronExpression: tpl.cronExpression,
+          executionKind: tpl.executionKind,
+          contentMarkdown: tpl.contentMarkdown,
+          enabled: true,
+        }),
+      );
+      if (created) notifyCreatedTask(created);
+    },
+    [defaultPath, message, mutate, notifyCreatedTask],
+  );
+
+  const handleCustomizeTemplate = useCallback(
+    (tpl: ScheduledTaskStarterTemplate) => {
+      openNewTaskEditor({
+        title: tpl.title,
+        cronExpression: tpl.cronExpression,
+        executionKind: tpl.executionKind,
+        contentMarkdown: tpl.contentMarkdown,
+        enabled: true,
+      });
+    },
+    [openNewTaskEditor],
+  );
+
+  const inferredQuickSchedule = useMemo(
+    () => (quickCronManual ? null : inferQuickScheduleFromText(quickContent)),
+    [quickContent, quickCronManual],
+  );
+
+  const activeQuickCron = inferredQuickSchedule?.cronExpression ?? quickCron;
+
+  const quickCronOptions = useMemo(() => {
+    const base = CRON_PRESETS.map((preset) => ({
+      value: preset.expr,
+      label: preset.label,
+    }));
+    if (inferredQuickSchedule && !base.some((item) => item.value === inferredQuickSchedule.cronExpression)) {
+      return [
+        {
+          value: inferredQuickSchedule.cronExpression,
+          label: `自动 · ${inferredQuickSchedule.label}`,
+        },
+        ...base,
+      ];
+    }
+    return base;
+  }, [inferredQuickSchedule]);
+
+  const handleQuickCreateSubmit = useCallback(async () => {
+    const content = quickContent.trim();
+    if (!content) {
+      message.warning("请输入要定时执行的内容");
+      return;
+    }
+    if (!resolvedQuickRepoPath) {
+      message.warning("请先在工作台添加至少一个仓库目录");
+      return;
+    }
+    const title = deriveQuickTaskTitle(content);
+    const created = await mutate(() =>
+      createUnifiedScheduledTask(resolvedQuickRepoPath, {
+        title,
+        cronExpression: activeQuickCron,
+        executionKind: quickKind,
+        contentMarkdown: content,
+        enabled: true,
+      }),
+    );
+    if (created) {
+      setQuickContent("");
+      setQuickCronManual(false);
+      notifyCreatedTask(created);
+    }
+  }, [activeQuickCron, message, mutate, notifyCreatedTask, quickContent, quickKind, resolvedQuickRepoPath]);
 
   const nowDate = useMemo(() => new Date(nowTick), [nowTick]);
 
@@ -477,7 +592,7 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
       {
         title: "启用",
         key: "enabled",
-        width: 60,
+        width: 56,
         render: (_, entry) => (
           <Switch
             size="small"
@@ -539,11 +654,13 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
                 </div>
               ) : null}
               <div className="st-workbench__task-meta">
-                <Tooltip title={entry.repositoryPath}>
-                  <span className="st-workbench__repo-chip">
-                    <FolderOutlined /> {entry.repositoryName || entry.repositoryPath}
-                  </span>
-                </Tooltip>
+                {directories.length > 1 ? (
+                  <Tooltip title={entry.repositoryPath}>
+                    <span className="st-workbench__repo-chip">
+                      <FolderOutlined /> {entry.repositoryName || entry.repositoryPath}
+                    </span>
+                  </Tooltip>
+                ) : null}
                 <Tag bordered={false} color={kind === "script" ? "cyan" : entry.task.workflowId ? "purple" : "blue"}>
                   {formatScheduledTaskExecutionKindLabel(entry.task)} · {dispatchLabel}
                 </Tag>
@@ -554,22 +671,9 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
         },
       },
       {
-        title: "执行周期",
-        key: "cron",
-        width: 164,
-        render: (_, entry) => (
-          <div className="st-workbench__cron-cell">
-            <span className="st-workbench__cron-human">
-              {describeCronExpression(entry.task.cronExpression)}
-            </span>
-            <code className="st-workbench__cron-code">{entry.task.cronExpression}</code>
-          </div>
-        ),
-      },
-      {
-        title: "下次执行",
-        key: "next",
-        width: 144,
+        title: "执行计划",
+        key: "schedule",
+        width: 196,
         sorter: (a, b) => {
           const aPause = resolveTaskPauseReason(a, automationPause);
           const bPause = resolveTaskPauseReason(b, automationPause);
@@ -579,14 +683,18 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
         },
         render: (_, entry) => {
           const pauseReason = resolveTaskPauseReason(entry, automationPause);
-          const text = formatNextRunLabel(entry.task.cronExpression, pauseReason, nowDate);
+          const nextText = formatNextRunLabel(entry.task.cronExpression, pauseReason, nowDate);
           const relative = formatNextRunRelativeHint(entry.task.cronExpression, pauseReason, nowDate);
           return (
-            <div className="st-workbench__next-cell">
-              <span className={pauseReason ? "st-workbench__muted" : "st-workbench__mono"}>
-                {text}
+            <div className="st-workbench__cron-cell">
+              <Tooltip title={`Cron: ${entry.task.cronExpression}`}>
+                <span className="st-workbench__cron-human">
+                  {describeCronExpression(entry.task.cronExpression)}
+                </span>
+              </Tooltip>
+              <span className={pauseReason ? "st-workbench__muted" : "st-workbench__next-inline"}>
+                {pauseReason ? nextText : `下次 ${nextText}${relative ? ` · ${relative}` : ""}`}
               </span>
-              {relative ? <small className="st-workbench__next-relative">{relative}</small> : null}
             </div>
           );
         },
@@ -594,7 +702,7 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
       {
         title: "最近执行",
         key: "last",
-        width: 174,
+        width: 164,
         sorter: (a, b) => (a.task.lastExecutedAt ?? 0) - (b.task.lastExecutedAt ?? 0),
         render: (_, entry) => {
           if (!entry.task.lastExecutedAt) {
@@ -658,14 +766,14 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
       {
         title: "操作",
         key: "actions",
-        width: 156,
+        width: 132,
         render: (_, entry) => {
           const isPausedRepo = automationPause.repositoryPaths.includes(entry.repositoryPath);
           const lastSessionId = entry.task.lastSessionId;
           return (
             <Space size={2}>
               {onRunDirectoryTaskNow ? (
-                <Tooltip title="立即试运行（不影响下次计划时间）">
+                <Tooltip title="立即试运行">
                   <Button
                     type="text"
                     size="small"
@@ -677,7 +785,7 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
                   />
                 </Tooltip>
               ) : null}
-              <Tooltip title="查看运行记录">
+              <Tooltip title="运行记录">
                 <Button
                   type="text"
                   size="small"
@@ -686,7 +794,7 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
                   onClick={() => setHistoryKey(entry.key)}
                 />
               </Tooltip>
-              <Tooltip title="编辑任务">
+              <Tooltip title="编辑">
                 <Button
                   type="text"
                   size="small"
@@ -702,7 +810,6 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
                     ...(lastSessionId && onOpenSessionInChat
                       ? [{ key: "open-session", label: "查看最近会话", icon: <LinkOutlined /> }]
                       : []),
-                    { key: "history", label: "查看运行记录", icon: <HistoryOutlined /> },
                     { key: "duplicate", label: "复制任务", icon: <CopyOutlined />, disabled: busy },
                     {
                       key: "toggle-repo-pause",
@@ -716,9 +823,6 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
                   onClick: ({ key }) => {
                     if (key === "open-session" && lastSessionId && onOpenSessionInChat) {
                       onOpenSessionInChat(lastSessionId);
-                    }
-                    if (key === "history") {
-                      setHistoryKey(entry.key);
                     }
                     if (key === "duplicate") {
                       openNewTaskEditor(buildDuplicateDraft(entry.task), entry.repositoryPath);
@@ -755,6 +859,7 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
     [
       automationPause,
       busy,
+      directories.length,
       handleRunNow,
       loading,
       modal,
@@ -771,6 +876,18 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
 
   const selectedRepoPaused =
     repoFilter !== "all" && automationPause.repositoryPaths.includes(repoFilter);
+
+  const statusFilterOptions = useMemo(() => {
+    const opts: { label: string; value: DirectoryTaskStatusFilter }[] = [
+      { label: `全部 (${summary.total})`, value: "all" },
+      { label: `运行中 (${summary.active})`, value: "enabled" },
+      { label: `已暂停 (${summary.paused})`, value: "paused" },
+    ];
+    if (summary.failed > 0 || statusFilter === "failed") {
+      opts.push({ label: `异常 (${summary.failed})`, value: "failed" });
+    }
+    return opts;
+  }, [statusFilter, summary.active, summary.failed, summary.paused, summary.total]);
 
   return (
     <div className="st-workbench" aria-label="定时任务工作台">
@@ -804,39 +921,17 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
               ) : null}
               {summary.earliestNextRun && !automationPause.global ? (
                 <span className="st-workbench__stat-pill st-workbench__stat-pill--next">
-                  下次：{summary.earliestNextRun.title} ·{" "}
-                  {new Date(summary.earliestNextRun.nextRunAt).toLocaleString("zh-CN", {
-                    month: "2-digit",
-                    day: "2-digit",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    hour12: false,
-                  })}
-                  （{formatRelativeTimeFromNow(summary.earliestNextRun.nextRunAt, nowTick)}）
+                  下次：{summary.earliestNextRun.title}（{formatRelativeTimeFromNow(summary.earliestNextRun.nextRunAt, nowTick)}）
                 </span>
               ) : null}
             </div>
           </div>
           <p className="st-workbench__subtitle">
-            集中管理目录定时任务（AI 会话 / 工作流 / Shell 脚本）、智能体自动化（Cron / 轮询 / 事件 / Webhook）与全局调度控制。
+            按计划自动执行仓库任务或智能体 Routine，支持随时试运行。
           </p>
         </div>
 
         <div className="st-workbench__header-actions">
-          <Button
-            size="small"
-            icon={<BranchesOutlined />}
-            onClick={() => navigateWiseWorkbench("workflows")}
-          >
-            工作流
-          </Button>
-          <Button
-            size="small"
-            icon={<GatewayOutlined />}
-            onClick={() => navigateWiseWorkbench("channels")}
-          >
-            远程入口
-          </Button>
           <label className="st-workbench__pause-toggle">
             <Switch
               size="small"
@@ -847,45 +942,18 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
             />
             <span>全局暂停</span>
           </label>
-          <Button
-            size="small"
-            icon={<ReloadOutlined />}
-            loading={loading}
-            onClick={() => {
-              void refreshDirectoryTasks();
-              void refreshAgentCount();
-            }}
-          >
-            刷新
-          </Button>
-          <Dropdown
-            trigger={["click"]}
-            menu={{
-              items: [
-                ...SCHEDULED_TASK_STARTER_TEMPLATES.map((tpl) => ({
-                  key: `tpl:${tpl.id}`,
-                  label: `${tpl.title}（${describeCronExpression(tpl.cronExpression)}）`,
-                  icon: <ThunderboltOutlined />,
-                })),
-                { type: "divider" },
-                { key: "code-review", label: "代码审查", icon: <BugOutlined /> },
-              ],
-              onClick: ({ key }) => {
-                if (key === "code-review") {
-                  setReviewPath(defaultPath);
-                  setReviewOpen(true);
-                  return;
-                }
-                const tplId = key.replace(/^tpl:/, "");
-                const tpl = SCHEDULED_TASK_STARTER_TEMPLATES.find((item) => item.id === tplId);
-                if (tpl) handleApplyStarterTemplate(tpl);
-              },
-            }}
-          >
-            <Button size="small" icon={<ThunderboltOutlined />} disabled={!defaultPath}>
-              模板新建
-            </Button>
-          </Dropdown>
+          <Tooltip title="刷新">
+            <Button
+              size="small"
+              icon={<ReloadOutlined />}
+              aria-label="刷新"
+              loading={loading}
+              onClick={() => {
+                void refreshDirectoryTasks();
+                void refreshAgentCount();
+              }}
+            />
+          </Tooltip>
           <Button
             size="small"
             type="primary"
@@ -904,7 +972,7 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
           showIcon
           className="st-workbench__global-banner"
           message="全局调度已暂停"
-          description="暂停期间所有目录定时任务不会触发且不消耗 Cron 槽位，多仓库协作也不会领取新任务；恢复后将自动补跑最近一档。"
+          description="暂停期间所有定时任务不会触发，恢复后将自动补跑最近一档。"
           action={
             <Button
               size="small"
@@ -963,76 +1031,169 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
       <main className="st-workbench__body">
         {activeTab === "directory" ? (
           <section className="st-workbench__section" aria-label="目录定时任务列表">
-            <div className="st-workbench__toolbar">
-              <Space wrap size={8}>
-                <Segmented<DirectoryTaskStatusFilter>
-                  size="small"
-                  value={statusFilter}
-                  onChange={setStatusFilter}
-                  options={[
-                    { label: `全部 (${summary.total})`, value: "all" },
-                    { label: `运行中 (${summary.active})`, value: "enabled" },
-                    { label: `已暂停 (${summary.paused})`, value: "paused" },
-                    { label: `异常 (${summary.failed})`, value: "failed" },
-                  ]}
+            {directories.length > 0 ? (
+              <div className="st-workbench__quick-create" aria-label="快速新建定时任务">
+                <Input
+                  className="st-workbench__quick-input"
+                  placeholder="输入要定时做的事，例如“工作日 18:00 汇总今日提交”，回车直接创建…"
+                  value={quickContent}
+                  disabled={busy}
+                  allowClear
+                  onChange={(event) => {
+                    const nextVal = event.target.value;
+                    setQuickContent(nextVal);
+                    if (!nextVal.trim()) setQuickCronManual(false);
+                  }}
+                  onPressEnter={() => void handleQuickCreateSubmit()}
                 />
-                <Select<DirectoryTaskKindFilter>
-                  size="small"
-                  style={{ width: 128 }}
-                  value={kindFilter}
-                  onChange={setKindFilter}
-                  aria-label="按执行方式筛选"
-                  options={[
-                    { value: "all", label: "全部方式" },
-                    { value: "claude", label: "AI 提示词" },
-                    { value: "workflow", label: "团队工作流" },
-                    { value: "script", label: "Shell 脚本" },
-                  ]}
-                />
-                <Select<string>
-                  size="small"
-                  showSearch
-                  optionFilterProp="label"
-                  style={{ width: 200 }}
-                  value={repoFilter}
-                  onChange={setRepoFilter}
-                  aria-label="按执行目录筛选"
-                  options={[
-                    { value: "all", label: `全部目录 (${directories.length})` },
-                    ...directories.map((dir) => {
-                      const paused = automationPause.repositoryPaths.includes(dir.path);
-                      return {
-                        value: dir.path,
-                        label: paused ? `${dir.name}（已暂停）` : dir.name,
-                      };
-                    }),
-                  ]}
-                />
-                {repoFilter !== "all" ? (
-                  <label className="st-workbench__pause-toggle">
-                    <Switch
+                <div className="st-workbench__quick-controls">
+                  <Select<string>
+                    size="small"
+                    style={{ width: 142 }}
+                    aria-label="快速创建执行周期"
+                    value={activeQuickCron}
+                    disabled={busy}
+                    options={quickCronOptions}
+                    onChange={(expr) => {
+                      setQuickCron(expr);
+                      setQuickCronManual(true);
+                    }}
+                  />
+                  <Segmented<"claude" | "script">
+                    size="small"
+                    aria-label="快速创建执行方式"
+                    value={quickKind}
+                    disabled={busy}
+                    onChange={setQuickKind}
+                    options={[
+                      { label: "AI", value: "claude" },
+                      { label: "脚本", value: "script" },
+                    ]}
+                  />
+                  {directories.length > 1 ? (
+                    <Select<string>
                       size="small"
-                      checked={selectedRepoPaused}
+                      showSearch
+                      optionFilterProp="label"
+                      style={{ width: 150 }}
+                      aria-label="快速创建执行目录"
+                      value={resolvedQuickRepoPath}
                       disabled={busy}
-                      onChange={(checked) =>
-                        void mutate(() => setRepositoryAutomationPause(repoFilter, checked))
-                      }
+                      onChange={setQuickRepoPath}
+                      options={directories.map((dir) => ({
+                        value: dir.path,
+                        label: dir.name,
+                      }))}
                     />
-                    <span>仓级暂停</span>
-                  </label>
-                ) : null}
-              </Space>
+                  ) : null}
+                  <Button
+                    size="small"
+                    type="primary"
+                    icon={<ThunderboltOutlined />}
+                    disabled={busy || !quickContent.trim()}
+                    onClick={() => void handleQuickCreateSubmit()}
+                  >
+                    创建
+                  </Button>
+                  <Tooltip title="打开完整配置抽屉（工作流 / 脚本文件 / 自定义 Cron / 模型）">
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<SlidersOutlined />}
+                      disabled={busy}
+                      onClick={() =>
+                        openNewTaskEditor(
+                          quickContent.trim()
+                            ? {
+                                title: deriveQuickTaskTitle(quickContent),
+                                cronExpression: activeQuickCron,
+                                executionKind: quickKind,
+                                contentMarkdown: quickContent.trim(),
+                                enabled: true,
+                              }
+                            : null,
+                          resolvedQuickRepoPath,
+                        )
+                      }
+                    >
+                      高级
+                    </Button>
+                  </Tooltip>
+                </div>
+              </div>
+            ) : null}
 
-              <Input
-                size="small"
-                allowClear
-                className="st-workbench__search"
-                aria-label="搜索定时任务"
-                placeholder="搜索任务名称、Cron、提示词或目录"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </div>
+            {tasks.length > 0 ? (
+              <div className="st-workbench__toolbar">
+                <Space wrap size={8}>
+                  <Segmented<DirectoryTaskStatusFilter>
+                    size="small"
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    options={statusFilterOptions}
+                  />
+                  <Select<DirectoryTaskKindFilter>
+                    size="small"
+                    style={{ width: 120 }}
+                    value={kindFilter}
+                    onChange={setKindFilter}
+                    aria-label="按执行方式筛选"
+                    options={[
+                      { value: "all", label: "全部方式" },
+                      { value: "claude", label: "AI 提示词" },
+                      { value: "workflow", label: "团队工作流" },
+                      { value: "script", label: "Shell 脚本" },
+                    ]}
+                  />
+                  {directories.length > 1 ? (
+                    <Select<string>
+                      size="small"
+                      showSearch
+                      optionFilterProp="label"
+                      style={{ width: 180 }}
+                      value={repoFilter}
+                      onChange={setRepoFilter}
+                      aria-label="按执行目录筛选"
+                      options={[
+                        { value: "all", label: `全部目录 (${directories.length})` },
+                        ...directories.map((dir) => {
+                          const paused = automationPause.repositoryPaths.includes(dir.path);
+                          return {
+                            value: dir.path,
+                            label: paused ? `${dir.name}（已暂停）` : dir.name,
+                          };
+                        }),
+                      ]}
+                    />
+                  ) : null}
+                  {repoFilter !== "all" ? (
+                    <label className="st-workbench__pause-toggle">
+                      <Switch
+                        size="small"
+                        checked={selectedRepoPaused}
+                        disabled={busy}
+                        onChange={(checked) =>
+                          void mutate(() => setRepositoryAutomationPause(repoFilter, checked))
+                        }
+                      />
+                      <span>仓级暂停</span>
+                    </label>
+                  ) : null}
+                </Space>
+
+                {tasks.length > 3 || query.trim().length > 0 ? (
+                  <Input
+                    size="small"
+                    allowClear
+                    className="st-workbench__search"
+                    aria-label="搜索定时任务"
+                    placeholder="搜索任务名称、周期或目录"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                ) : null}
+              </div>
+            ) : null}
 
             {failures.length > 0 ? (
               <Alert
@@ -1052,27 +1213,43 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
                 />
                 <p className="st-workbench__empty-hint">
                   {directories.length
-                    ? `可从下方常用模板一键创建${directories.length > 1 && defaultDirectoryName ? `（默认目录：${defaultDirectoryName}，可在抽屉内切换）` : ""}，或点击右上角「新建定时任务」自定义周期与执行方式。`
+                    ? `点击下方常用模板即可一键创建并启用${directories.length > 1 && defaultDirectoryName ? `（默认目录：${defaultDirectoryName}）` : ""}，或直接在上方输入一句话回车创建。`
                     : "请先在工作台添加至少一个仓库目录，再创建目录定时任务。"}
                 </p>
                 {directories.length > 0 ? (
                   <div className="st-workbench__template-grid">
                     {SCHEDULED_TASK_STARTER_TEMPLATES.map((tpl) => (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        className="st-workbench__template-card"
-                        onClick={() => handleApplyStarterTemplate(tpl)}
-                      >
-                        <div className="st-workbench__template-head">
-                          <strong>{tpl.title}</strong>
-                          <Tag bordered={false} color={tpl.executionKind === "script" ? "cyan" : "blue"}>
-                            {tpl.executionKind === "script" ? "脚本" : "AI"}
-                          </Tag>
-                        </div>
-                        <span className="st-workbench__template-desc">{tpl.summary}</span>
-                        <code className="st-workbench__cron-code">{describeCronExpression(tpl.cronExpression)}</code>
-                      </button>
+                      <div key={tpl.id} className="st-workbench__template-card-wrap">
+                        <button
+                          type="button"
+                          className="st-workbench__template-card"
+                          disabled={busy}
+                          onClick={() => void handleQuickCreateFromTemplate(tpl)}
+                        >
+                          <div className="st-workbench__template-head">
+                            <strong>{tpl.title}</strong>
+                            <Tag bordered={false} color={tpl.executionKind === "script" ? "cyan" : "blue"}>
+                              {tpl.executionKind === "script" ? "脚本" : "AI"}
+                            </Tag>
+                          </div>
+                          <span className="st-workbench__template-desc">{tpl.summary}</span>
+                          <div className="st-workbench__template-foot">
+                            <code className="st-workbench__cron-code">{describeCronExpression(tpl.cronExpression)}</code>
+                            <span className="st-workbench__template-cta">一键创建</span>
+                          </div>
+                        </button>
+                        <Tooltip title="先调整参数再创建">
+                          <Button
+                            type="text"
+                            size="small"
+                            className="st-workbench__template-edit"
+                            icon={<EditOutlined />}
+                            aria-label={`自定义模板 ${tpl.title}`}
+                            disabled={busy}
+                            onClick={() => handleCustomizeTemplate(tpl)}
+                          />
+                        </Tooltip>
+                      </div>
                     ))}
                   </div>
                 ) : null}
@@ -1107,11 +1284,14 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
                   pagination={false}
                   loading={loading}
                   dataSource={visibleTasks}
-                  scroll={{ x: 920 }}
-                  rowSelection={{
-                    selectedRowKeys,
-                    onChange: (keys) => setSelectedRowKeys(keys.map(String)),
-                  }}
+                  rowSelection={
+                    tasks.length >= 2
+                      ? {
+                          selectedRowKeys,
+                          onChange: (keys) => setSelectedRowKeys(keys.map(String)),
+                        }
+                      : undefined
+                  }
                   locale={{
                     emptyText: (
                       <div className="st-workbench__filter-empty">
@@ -1128,10 +1308,6 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
                 />
               </>
             )}
-
-            <p className="st-workbench__footer-hint">
-              支持按 5 段 Cron 在后台自动触发（AI 新建会话 / 团队工作流 / Shell 内联或仓库脚本）。应用保持运行时生效；点击行内「▶」可随时立即试运行，不影响下次定时触发。
-            </p>
           </section>
         ) : null}
 
@@ -1444,38 +1620,6 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
             </div>
           );
         })() : null}
-      </Modal>
-
-      <Modal
-        title="代码审查"
-        open={reviewOpen}
-        onCancel={() => setReviewOpen(false)}
-        okText="开始审查"
-        cancelText="取消"
-        okButtonProps={{ disabled: !reviewPath }}
-        onOk={() => {
-          const repository = repositories.find((item) => item.path.trim() === reviewPath);
-          if (!repository || !reviewPath) return;
-          openCodeReviewDrawer({
-            repositoryPath: reviewPath,
-            repositoryName: repository.name,
-            executionEngine: repository.executionEngine,
-            autoStart: true,
-            initialScope: "uncommitted",
-          });
-          setReviewOpen(false);
-        }}
-      >
-        <label>
-          执行目录
-          <Select
-            aria-label="代码审查执行目录"
-            value={reviewPath}
-            onChange={setReviewPath}
-            options={directories.map((directory) => ({ value: directory.path, label: directory.name }))}
-            style={{ width: "100%", marginTop: 8 }}
-          />
-        </label>
       </Modal>
     </div>
   );

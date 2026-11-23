@@ -567,7 +567,7 @@ export function WorkspaceMemoPanel() {
   const isMacShortcut =
     typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform);
   const closeShortcutLabel = isMacShortcut ? "⌘W" : "Ctrl+W";
-  const createShortcutLabel = isMacShortcut ? "⌘A" : "Ctrl+A";
+  const createShortcutLabel = isMacShortcut ? "⌘⇧A" : "Ctrl+Shift+A";
 
   return (
     <div

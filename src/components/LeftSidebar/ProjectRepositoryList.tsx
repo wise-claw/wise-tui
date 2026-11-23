@@ -34,7 +34,6 @@ import { normalizeRepositoryPathKey } from "../../utils/repositoryMainSessionBin
 import { useSidebarSessionPreferences } from "../../stores/sidebarSessionPreferencesStore";
 import { repositoryFolderBasename } from "../../utils/repositoryType";
 import {
-  ExpandIcon,
   PlusIcon,
   VisibilityConfigIcon,
 } from "./SidebarIcons";
@@ -44,10 +43,8 @@ import {
   type RepositoryReorderUi,
 } from "./repositoryRows";
 import { setWorkspaceQuickActionsPanelContext } from "../../stores/workspaceQuickActionsPanelStore";
-import { LeftSidebarTodosButton } from "./LeftSidebarTodosButton";
 import { WorkspaceSettingsDropdown } from "./WorkspaceSettingsDropdown";
 import { RepositoryWorkspaceSessionTree } from "./RepositoryWorkspaceSessionTree";
-import { WorkspaceRepositoryVisibilityPopover } from "./WorkspaceRepositoryVisibilityPopover";
 import { projectRepositoryListPropsEqual } from "./projectRepositoryListPropsEqual";
 import { MultiRepoWorkspaceRows } from "./MultiRepoWorkspaceRows";
 import {
@@ -423,38 +420,20 @@ function ProjectRepositoryListInner({
               <PlusIcon />
             </button>
           </Dropdown>
-          <LeftSidebarTodosButton />
-          {(onSetWorkspaceRepositoryHidden || globalAgents.agents.length > 0) ? (
-            <WorkspaceRepositoryVisibilityPopover
-              repositories={flatRepositories}
-              hiddenIds={hiddenWorkspaceRepositoryIds}
-              open={visibilityOpen}
-              onOpenChange={setVisibilityOpen}
-              onSetHidden={(id, hidden) => onSetWorkspaceRepositoryHidden?.(id, hidden)}
-              agents={globalAgents.agents}
-              hiddenAgentIds={hiddenAgentIds}
-              onSetAgentHidden={(id, hidden) => updateHiddenAgentIds(hidden ? [...hiddenAgentIds.filter(item => item !== id), id] : hiddenAgentIds.filter(item => item !== id))}
-              onShowAllAgents={() => updateHiddenAgentIds([])}
-              onShowAll={onShowAllWorkspaceRepositories}
-            />
-          ) : null}
-          <WorkspaceSettingsDropdown />
-          {setSectionCollapsed ? (
-            <DeferredHoverTooltip
-              title={sectionCollapsed ? "展开列表" : "收起列表"}
-            >
-              <button
-                title={sectionCollapsed ? "展开列表" : "收起列表"}
-                type="button"
-                className="app-repository-header-btn"
-                aria-expanded={!sectionCollapsed}
-                aria-label={sectionCollapsed ? "展开列表" : "收起列表"}
-                onClick={() => setSectionCollapsed(!sectionCollapsed)}
-              >
-                <ExpandIcon expanded={!sectionCollapsed} />
-              </button>
-            </DeferredHoverTooltip>
-          ) : null}
+          <WorkspaceSettingsDropdown
+            open={visibilityOpen}
+            onOpenChange={setVisibilityOpen}
+            repositories={flatRepositories}
+            hiddenIds={hiddenWorkspaceRepositoryIds}
+            onSetHidden={onSetWorkspaceRepositoryHidden ? (id, hidden) => onSetWorkspaceRepositoryHidden(id, hidden) : undefined}
+            onShowAll={onShowAllWorkspaceRepositories}
+            agents={globalAgents.agents}
+            hiddenAgentIds={hiddenAgentIds}
+            onSetAgentHidden={(id, hidden) => updateHiddenAgentIds(hidden ? [...hiddenAgentIds.filter(item => item !== id), id] : hiddenAgentIds.filter(item => item !== id))}
+            onShowAllAgents={() => updateHiddenAgentIds([])}
+            sectionCollapsed={sectionCollapsed}
+            onToggleSectionCollapsed={setSectionCollapsed ? () => setSectionCollapsed(!sectionCollapsed) : undefined}
+          />
         </div>
       </div>
 

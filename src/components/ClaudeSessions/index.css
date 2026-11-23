@@ -12196,3 +12196,38 @@ button.app-message-part-header:disabled:hover {
 .app-turn-files-changed--compact { margin: 0; }
 .app-turn-files-changed--compact .app-turn-files-changed__list { padding: 3px 4px; }
 .app-turn-files-changed--compact .app-turn-files-changed__row { min-height: 28px; padding: 3px 6px; }
+
+/* 消息内斜杠命令一键执行条（如 Not logged in · Please run /login） */
+.app-claude-message-quick-commands {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.app-claude-message-quick-cmd-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--ant-color-primary-border, rgba(22, 119, 255, 0.35));
+  border-radius: 999px;
+  background: var(--ant-color-primary-bg, rgba(22, 119, 255, 0.08));
+  color: var(--ant-color-primary, #1677ff);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.app-claude-message-quick-cmd-btn:hover {
+  background: var(--ant-color-primary-bg-hover, rgba(22, 119, 255, 0.14));
+  border-color: var(--ant-color-primary, #1677ff);
+}
+
+.app-claude-message-quick-cmd-btn:active {
+  transform: scale(0.97);
+}

@@ -3,6 +3,7 @@ import {
   Alert,
   Button,
   Checkbox,
+  Dropdown,
   Input,
   InputNumber,
   Modal,
@@ -10,19 +11,21 @@ import {
   Segmented,
   Select,
   Spin,
-  Switch,
   Tag,
   Tooltip,
   message,
 } from "antd";
+import type { MenuProps } from "antd";
 import {
   AimOutlined,
   ArrowLeftOutlined,
   ArrowRightOutlined,
+  BulbOutlined,
   CheckCircleOutlined,
   CodeOutlined,
   CopyOutlined,
   DeleteOutlined,
+  DownOutlined,
   DownloadOutlined,
   EditOutlined,
   ExportOutlined,
@@ -38,6 +41,7 @@ import {
   SettingOutlined,
   StopOutlined,
   ThunderboltOutlined,
+  UpOutlined,
   WarningOutlined,
 } from "@ant-design/icons";
 import { Markdown } from "../ClaudeSessions/Markdown";
@@ -329,9 +333,9 @@ export const WritingStudio = memo(function WritingStudio({
   const [newBannedWord, setNewBannedWord] = useState("");
   const [finalViewMode, setFinalViewMode] = useState<"edit" | "preview">("edit");
   const [extraInstruction, setExtraInstruction] = useState("");
+  const [guideOpen, setGuideOpen] = useState(false);
   const [promptDrawerOpen, setPromptDrawerOpen] = useState(false);
   const [customPromptOverride, setCustomPromptOverride] = useState<string | null>(null);
-  const [autoApplyEnabled, setAutoApplyEnabled] = useState(true);
   const [activeRun, setActiveRun] = useState<ActiveRunState | null>(null);
   const [pipeline, setPipeline] = useState<PipelineState | null>(null);
   const pipelineAbortRef = useRef<AbortController | null>(null);
@@ -551,14 +555,12 @@ export const WritingStudio = memo(function WritingStudio({
     if (!liveSession || liveSession.status !== "completed") return;
     const output = extractLatestAssistantText(liveSession);
     if (!output) return;
-    if (autoApplyEnabled) {
-      const applied = applyOutputToArticle(activeRun.articleId, activeRun.kind, output);
-      if (applied) {
-        setActiveRun((prev) => (prev ? { ...prev, autoApplied: true } : prev));
-        message.success(`已自动回填至「${runKindTargetHint(activeRun.kind)}」`);
-      }
+    const applied = applyOutputToArticle(activeRun.articleId, activeRun.kind, output);
+    if (applied) {
+      setActiveRun((prev) => (prev ? { ...prev, autoApplied: true } : prev));
+      message.success(`已自动回填至「${runKindTargetHint(activeRun.kind)}」`);
     }
-  }, [activeRun, applyOutputToArticle, autoApplyEnabled, liveSession, pipeline]);
+  }, [activeRun, applyOutputToArticle, liveSession, pipeline]);
 
   const handleCreateArticle = useCallback(() => {
     const created = createBlankArticle(activeArticle.genre, "");
@@ -1060,6 +1062,102 @@ export const WritingStudio = memo(function WritingStudio({
 
   const totalBannedCount = qualityReport.bannedHits.reduce((acc, item) => acc + item.count, 0);
   const draftHistory = activeArticle.draftHistory ?? [];
+  const hasDraft = activeArticle.draftMarkdown.trim().length > 0;
+  const stepHasOutput =
+    currentStep === 1
+      ? activeArticle.materialInsights.trim().length > 0
+      : currentStep === 2
+        ? activeArticle.outline.trim().length > 0
+        : currentStep === 3
+          ? hasDraft
+          : currentStep === 4
+            ? activeArticle.reviewNotes.trim().length > 0
+            : hasDraft;
+
+  const handleSaveToRepo = useCallback(() => {
+    const repoPath = activeRepositoryPath?.trim();
+    const markdown = activeArticle.draftMarkdown.trim();
+    if (!repoPath || !markdown) return;
+    const safeName =
+      (activeArticle.title || activeArticle.coreThesis || "article")
+        .replace(/[\\/:*?"<>|]/g, "-")
+        .replace(/\s+/g, "-")
+        .slice(0, 60) || "article";
+    const normalizedRoot = repoPath.replace(/[\\/]+$/, "");
+    const targetPath = `${normalizedRoot}/docs/articles/${safeName}.md`;
+    setSavingToRepo(true);
+    void writeTextFileAbsolute(targetPath, markdown)
+      .then(() => {
+        message.success({
+          content: (
+            <span>
+              已保存到仓库产物 <code>docs/articles/{safeName}.md</code>{" "}
+              <Button
+                size="small"
+                type="link"
+                style={{ padding: 0, height: "auto" }}
+                onClick={() => navigateWiseAuthor("artifacts")}
+              >
+                在产物检查台打开
+              </Button>
+            </span>
+          ),
+          duration: 5,
+        });
+      })
+      .catch((err) => {
+        message.error(`保存失败：${err instanceof Error ? err.message : String(err)}`);
+      })
+      .finally(() => setSavingToRepo(false));
+  }, [activeArticle.coreThesis, activeArticle.draftMarkdown, activeArticle.title, activeRepositoryPath]);
+
+  const exportMenu = useMemo<MenuProps>(
+    () => ({
+      items: [
+        {
+          key: "copy",
+          icon: <CopyOutlined />,
+          label: "复制正文 Markdown",
+          disabled: !hasDraft,
+        },
+        {
+          key: "download",
+          icon: <DownloadOutlined />,
+          label: "导出 .md 文件",
+          disabled: !hasDraft,
+        },
+        { type: "divider" },
+        {
+          key: "save-repo",
+          icon: <FolderAddOutlined />,
+          label: activeRepositoryName ? `存为产物（${activeRepositoryName}）` : "存为仓库产物",
+          disabled: !activeRepositoryPath?.trim() || !hasDraft || savingToRepo,
+        },
+        {
+          key: "publish",
+          icon: <GatewayOutlined />,
+          label: "推送到远程通道",
+          disabled: !hasDraft,
+        },
+      ],
+      onClick: ({ key }) => {
+        if (key === "copy") void handleCopyText(activeArticle.draftMarkdown, "正文 Markdown");
+        else if (key === "download") handleExportMarkdown();
+        else if (key === "save-repo") handleSaveToRepo();
+        else if (key === "publish") setPublishModalOpen(true);
+      },
+    }),
+    [
+      activeArticle.draftMarkdown,
+      activeRepositoryName,
+      activeRepositoryPath,
+      handleCopyText,
+      handleExportMarkdown,
+      handleSaveToRepo,
+      hasDraft,
+      savingToRepo,
+    ],
+  );
 
   const engineOptions = useMemo(
     () =>
@@ -1101,15 +1199,17 @@ export const WritingStudio = memo(function WritingStudio({
           </div>
         </div>
 
-        <div className="writing-studio__sidebar-search">
-          <Input
-            size="small"
-            allowClear
-            placeholder="搜索文章或核心观点..."
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-          />
-        </div>
+        {articles.length > 3 || Boolean(searchText) ? (
+          <div className="writing-studio__sidebar-search">
+            <Input
+              size="small"
+              allowClear
+              placeholder="搜索文章或核心观点..."
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+            />
+          </div>
+        ) : null}
 
         <div className="writing-studio__article-list">
           {filteredArticles.map((article) => {
@@ -1176,7 +1276,7 @@ export const WritingStudio = memo(function WritingStudio({
             icon={<SettingOutlined />}
             onClick={() => setStyleModalOpen(true)}
           >
-            风格规范 · 分步模型路由 ({styleConfig.bannedWords.length})
+            风格与模型设置
           </Button>
         </div>
       </aside>
@@ -1195,25 +1295,13 @@ export const WritingStudio = memo(function WritingStudio({
             <Select<ArticleGenre>
               size="small"
               value={activeArticle.genre}
-              style={{ width: 120 }}
+              style={{ width: 112 }}
               onChange={(genre) => updateActiveArticle({ genre })}
               options={ARTICLE_GENRE_LIST.map((g) => ({
                 label: g.label,
                 value: g.id,
               }))}
             />
-            <Tooltip
-              title={`当前第 ${currentAiStep} 步绑定引擎（切换后自动记忆，并用于一键流水线）`}
-            >
-              <Select<SessionExecutionEngine>
-                size="small"
-                value={selectedEngine}
-                style={{ width: 102 }}
-                onChange={(eng) => handleSetStepEngine(currentAiStep, eng)}
-                options={engineOptions}
-                disabled={isBusy}
-              />
-            </Tooltip>
             {pipeline ? (
               <Button
                 size="small"
@@ -1224,7 +1312,7 @@ export const WritingStudio = memo(function WritingStudio({
                 停止流水线
               </Button>
             ) : (
-              <Tooltip title="按 1→4 步各自绑定的模型自动串行执行：素材提炼 → 大纲压测 → 全文初稿 → 独立干净会话审校">
+              <Tooltip title="按 1→4 步自动串行执行：素材提炼 → 大纲压测 → 全文初稿 → 独立审校">
                 <Button
                   size="small"
                   type="primary"
@@ -1237,94 +1325,34 @@ export const WritingStudio = memo(function WritingStudio({
                 </Button>
               </Tooltip>
             )}
-            <span className="writing-studio__stats-pill">
-              <span>{qualityReport.charCount} 字</span>
-              {qualityReport.checkMarkerCount > 0 ? (
-                <button
-                  type="button"
-                  className="writing-studio__stats-warn-btn"
-                  title="点击定位下一个 [CHECK]"
-                  onClick={() => handleLocateTermInDraft("[CHECK]")}
-                >
-                  [CHECK] {qualityReport.checkMarkerCount}
-                </button>
-              ) : null}
-              {totalBannedCount > 0 ? (
-                <span className="writing-studio__stats-warn">禁用词 {totalBannedCount}</span>
-              ) : null}
-            </span>
-            <Tooltip title="复制正文 Markdown">
+            {qualityReport.charCount > 0 ? (
+              <span className="writing-studio__stats-pill">
+                <span>{qualityReport.charCount} 字</span>
+                {qualityReport.checkMarkerCount > 0 ? (
+                  <button
+                    type="button"
+                    className="writing-studio__stats-warn-btn"
+                    title="点击定位下一个 [CHECK]"
+                    onClick={() => handleLocateTermInDraft("[CHECK]")}
+                  >
+                    [CHECK] {qualityReport.checkMarkerCount}
+                  </button>
+                ) : null}
+                {totalBannedCount > 0 ? (
+                  <span className="writing-studio__stats-warn">禁用词 {totalBannedCount}</span>
+                ) : null}
+              </span>
+            ) : null}
+            <Dropdown trigger={["click"]} menu={exportMenu} placement="bottomRight">
               <Button
                 size="small"
-                icon={<CopyOutlined />}
-                onClick={() => void handleCopyText(activeArticle.draftMarkdown, "正文 Markdown")}
-              />
-            </Tooltip>
-            <Tooltip title="导出 .md 文件">
-              <Button size="small" icon={<DownloadOutlined />} onClick={handleExportMarkdown} />
-            </Tooltip>
-            <Tooltip
-              title={
-                activeRepositoryPath?.trim()
-                  ? `保存正文到仓库产物（${activeRepositoryName || activeRepositoryPath} / docs/articles/）`
-                  : "请先在工作台添加仓库后再保存为仓库产物"
-              }
-            >
-              <Button
-                size="small"
-                icon={<FolderAddOutlined />}
+                icon={<ExportOutlined />}
                 loading={savingToRepo}
-                disabled={!activeRepositoryPath?.trim() || !activeArticle.draftMarkdown.trim()}
-                onClick={() => {
-                  const repoPath = activeRepositoryPath?.trim();
-                  const markdown = activeArticle.draftMarkdown.trim();
-                  if (!repoPath || !markdown) return;
-                  const safeName =
-                    (activeArticle.title || activeArticle.coreThesis || "article")
-                      .replace(/[\\/:*?"<>|]/g, "-")
-                      .replace(/\s+/g, "-")
-                      .slice(0, 60) || "article";
-                  const normalizedRoot = repoPath.replace(/[\\/]+$/, "");
-                  const targetPath = `${normalizedRoot}/docs/articles/${safeName}.md`;
-                  setSavingToRepo(true);
-                  void writeTextFileAbsolute(targetPath, markdown)
-                    .then(() => {
-                      message.success({
-                        content: (
-                          <span>
-                            已保存到仓库产物 <code>docs/articles/{safeName}.md</code>{" "}
-                            <Button
-                              size="small"
-                              type="link"
-                              style={{ padding: 0, height: "auto" }}
-                              onClick={() => navigateWiseAuthor("artifacts")}
-                            >
-                              在产物检查台打开
-                            </Button>
-                          </span>
-                        ),
-                        duration: 5,
-                      });
-                    })
-                    .catch((err) => {
-                      message.error(`保存失败：${err instanceof Error ? err.message : String(err)}`);
-                    })
-                    .finally(() => setSavingToRepo(false));
-                }}
+                disabled={!hasDraft}
               >
-                存为产物
+                导出
               </Button>
-            </Tooltip>
-            <Tooltip title="通过 Wise 远程入口（钉钉/飞书/企微/Telegram）推送当前文章">
-              <Button
-                size="small"
-                icon={<GatewayOutlined />}
-                disabled={!activeArticle.draftMarkdown.trim()}
-                onClick={() => setPublishModalOpen(true)}
-              >
-                推送通道
-              </Button>
-            </Tooltip>
+            </Dropdown>
           </div>
         </header>
 
@@ -1355,27 +1383,20 @@ export const WritingStudio = memo(function WritingStudio({
             const stepEngineLabel =
               step.id < 5 ? engineShortLabel(resolvedStepEngines[step.id as WritingAiStepId]) : null;
             return (
-              <button
-                key={step.id}
-                type="button"
-                className={`writing-studio__step-card${
-                  isActive ? " writing-studio__step-card--active" : ""
-                }${isDone ? " writing-studio__step-card--done" : ""}`}
-                onClick={() => updateActiveArticle({ currentStep: step.id })}
-              >
-                <span className="writing-studio__step-num">
-                  {isDone ? <CheckCircleOutlined /> : step.id}
-                </span>
-                <span className="writing-studio__step-info">
-                  <span className="writing-studio__step-title-row">
-                    <span className="writing-studio__step-title">{step.title}</span>
-                    {stepEngineLabel ? (
-                      <span className="writing-studio__step-engine-chip">{stepEngineLabel}</span>
-                    ) : null}
+              <Tooltip key={step.id} title={stepEngineLabel ? `${step.title} · 当前模型 ${stepEngineLabel}` : step.modelHint}>
+                <button
+                  type="button"
+                  className={`writing-studio__step-card${
+                    isActive ? " writing-studio__step-card--active" : ""
+                  }${isDone ? " writing-studio__step-card--done" : ""}`}
+                  onClick={() => updateActiveArticle({ currentStep: step.id })}
+                >
+                  <span className="writing-studio__step-num">
+                    {isDone ? <CheckCircleOutlined /> : step.id}
                   </span>
-                  <span className="writing-studio__step-model">{step.modelHint}</span>
-                </span>
-              </button>
+                  <span className="writing-studio__step-title">{step.title}</span>
+                </button>
+              </Tooltip>
             );
           })}
         </section>
@@ -1383,20 +1404,33 @@ export const WritingStudio = memo(function WritingStudio({
         {/* 步骤工作区 + 右侧 AI 闭环执行与体检 */}
         <div className="writing-studio__body">
           <div className="writing-studio__editor-pane">
-            {/* 当前文体要点条 */}
-            <div className="writing-studio__genre-banner">
-              <div className="writing-studio__genre-banner-item">
-                <span className="writing-studio__genre-banner-label">开头抓手</span>
-                <span className="writing-studio__genre-banner-value">{genreMeta.openingHook}</span>
-              </div>
-              <div className="writing-studio__genre-banner-item">
-                <span className="writing-studio__genre-banner-label">核心硬通货</span>
-                <span className="writing-studio__genre-banner-value">{genreMeta.hardEvidence}</span>
-              </div>
-              <div className="writing-studio__genre-banner-item">
-                <span className="writing-studio__genre-banner-label">避坑重点</span>
-                <span className="writing-studio__genre-banner-value">{genreMeta.aiPitfall}</span>
-              </div>
+            {/* 可折叠文体写作要点 */}
+            <div className="writing-studio__genre-guide">
+              <button
+                type="button"
+                className="writing-studio__genre-guide-toggle"
+                onClick={() => setGuideOpen((v) => !v)}
+              >
+                <BulbOutlined />
+                <span>「{genreMeta.label}」写作要点（开头抓手 · 核心硬通货 · 避坑重点）</span>
+                {guideOpen ? <UpOutlined /> : <DownOutlined />}
+              </button>
+              {guideOpen ? (
+                <div className="writing-studio__genre-banner">
+                  <div className="writing-studio__genre-banner-item">
+                    <span className="writing-studio__genre-banner-label">开头抓手</span>
+                    <span className="writing-studio__genre-banner-value">{genreMeta.openingHook}</span>
+                  </div>
+                  <div className="writing-studio__genre-banner-item">
+                    <span className="writing-studio__genre-banner-label">核心硬通货</span>
+                    <span className="writing-studio__genre-banner-value">{genreMeta.hardEvidence}</span>
+                  </div>
+                  <div className="writing-studio__genre-banner-item">
+                    <span className="writing-studio__genre-banner-label">避坑重点</span>
+                    <span className="writing-studio__genre-banner-value">{genreMeta.aiPitfall}</span>
+                  </div>
+                </div>
+              ) : null}
             </div>
 
             {currentStep === 1 ? (
@@ -1406,9 +1440,7 @@ export const WritingStudio = memo(function WritingStudio({
                     <span className="writing-studio__field-label">
                       1. 原始素材倾倒（碎片笔记 / 语音转写 / 案例 / 数据）
                     </span>
-                    <span className="writing-studio__field-hint">
-                      按 ⌘Enter 执行本步，或点顶栏「一键生成 1→4 步」
-                    </span>
+                    <span className="writing-studio__field-hint">⌘Enter 执行本步</span>
                   </div>
                   <Input.TextArea
                     className="writing-studio__textarea"
@@ -1740,7 +1772,7 @@ export const WritingStudio = memo(function WritingStudio({
               </div>
             ) : null}
 
-            {/* 底部上下步导航 */}
+            {/* 底部上下步导航（内置本步一键执行） */}
             <div className="writing-studio__step-nav-bar">
               <Button
                 disabled={currentStep === 1}
@@ -1754,17 +1786,32 @@ export const WritingStudio = memo(function WritingStudio({
                 上一步
               </Button>
               {currentStep < 5 ? (
-                <Button
-                  type="primary"
-                  onClick={() =>
-                    updateActiveArticle({
-                      currentStep: Math.min(5, currentStep + 1) as WritingStepId,
-                    })
-                  }
-                >
-                  进入第 {currentStep + 1} 步：{WRITING_STEPS[currentStep]!.title}{" "}
-                  <ArrowRightOutlined />
-                </Button>
+                <div className="writing-studio__step-nav-right">
+                  {isSingleRunning ? (
+                    <Button danger icon={<StopOutlined />} onClick={handleStopCurrentRun}>
+                      停止生成
+                    </Button>
+                  ) : (
+                    <Button
+                      type={stepHasOutput ? "default" : "primary"}
+                      icon={<PlayCircleOutlined />}
+                      disabled={isBusy || !canDispatchToAi}
+                      onClick={handleRunCurrentStep}
+                    >
+                      {currentStepMeta.actionLabel}
+                    </Button>
+                  )}
+                  <Button
+                    type={stepHasOutput ? "primary" : "default"}
+                    onClick={() =>
+                      updateActiveArticle({
+                        currentStep: Math.min(5, currentStep + 1) as WritingStepId,
+                      })
+                    }
+                  >
+                    下一步：{WRITING_STEPS[currentStep]!.title} <ArrowRightOutlined />
+                  </Button>
+                </div>
               ) : (
                 <Button
                   type="primary"
@@ -1777,28 +1824,28 @@ export const WritingStudio = memo(function WritingStudio({
             </div>
           </div>
 
-          {/* 右侧：原地 AI 流式执行面板 + 实时体检与微调 */}
+          {/* 右侧：AI 原地执行与按需体检面板 */}
           <aside className="writing-studio__assist-pane">
             {currentStep < 5 ? (
               <div className="writing-studio__assist-card">
                 <div className="writing-studio__assist-card-head">
                   <span className="writing-studio__assist-card-title">
-                    第 {currentStep} 步 · AI 原地执行
+                    第 {currentStep} 步 · AI 执行
                   </span>
-                  <div className="writing-studio__auto-fill-toggle">
-                    <span>自动回填</span>
-                    <Switch
-                      size="small"
-                      checked={autoApplyEnabled}
-                      onChange={setAutoApplyEnabled}
-                    />
-                  </div>
+                  <Select<SessionExecutionEngine>
+                    size="small"
+                    value={selectedEngine}
+                    style={{ width: 96 }}
+                    onChange={(eng) => handleSetStepEngine(currentAiStep, eng)}
+                    options={engineOptions}
+                    disabled={isBusy}
+                  />
                 </div>
 
                 <Input
                   size="small"
                   allowClear
-                  placeholder="可选：补充本次额外要求（如：语气更犀利 / 多举一个线上案例）"
+                  placeholder="可选：补充额外要求，回车直接执行"
                   value={extraInstruction}
                   onChange={(e) => setExtraInstruction(e.target.value)}
                   onPressEnter={handleRunCurrentStep}
@@ -1806,24 +1853,24 @@ export const WritingStudio = memo(function WritingStudio({
 
                 <div className="writing-studio__assist-actions">
                   {isSingleRunning ? (
-                    <Button danger icon={<StopOutlined />} onClick={handleStopCurrentRun}>
+                    <Button danger block icon={<StopOutlined />} onClick={handleStopCurrentRun}>
                       停止生成
                     </Button>
                   ) : (
                     <Tooltip title="快捷键：⌘Enter">
                       <Button
                         type="primary"
+                        style={{ flex: 1 }}
                         icon={<PlayCircleOutlined />}
                         disabled={isBusy || !canDispatchToAi}
                         onClick={handleRunCurrentStep}
                       >
-                        {currentStepMeta.actionLabel} ({engineShortLabel(selectedEngine)})
+                        {currentStepMeta.actionLabel}
                       </Button>
                     </Tooltip>
                   )}
-                  <Tooltip title="查看或手动微调完整提示词">
+                  <Tooltip title="查看或微调完整提示词">
                     <Button
-                      size="small"
                       type={promptDrawerOpen ? "primary" : "default"}
                       ghost={promptDrawerOpen}
                       icon={<CodeOutlined />}
@@ -1831,13 +1878,6 @@ export const WritingStudio = memo(function WritingStudio({
                     >
                       提示词
                     </Button>
-                  </Tooltip>
-                  <Tooltip title="复制当前完整提示词">
-                    <Button
-                      size="small"
-                      icon={<CopyOutlined />}
-                      onClick={() => void handleCopyText(effectivePrompt, "当前步骤提示词")}
-                    />
                   </Tooltip>
                 </div>
 
@@ -1849,15 +1889,24 @@ export const WritingStudio = memo(function WritingStudio({
                       value={effectivePrompt}
                       onChange={(e) => setCustomPromptOverride(e.target.value)}
                     />
-                    {customPromptOverride !== null ? (
+                    <div className="writing-studio__prompt-drawer-actions">
                       <Button
                         size="small"
-                        type="link"
-                        onClick={() => setCustomPromptOverride(null)}
+                        icon={<CopyOutlined />}
+                        onClick={() => void handleCopyText(effectivePrompt, "当前步骤提示词")}
                       >
-                        恢复自动组装提示词
+                        复制提示词
                       </Button>
-                    ) : null}
+                      {customPromptOverride !== null ? (
+                        <Button
+                          size="small"
+                          type="link"
+                          onClick={() => setCustomPromptOverride(null)}
+                        >
+                          恢复默认
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
                 ) : null}
               </div>
@@ -2002,71 +2051,71 @@ export const WritingStudio = memo(function WritingStudio({
               </div>
             ) : null}
 
-            {/* 实时去 AI 味与事实体检 + 点击定位 + 一键定向微调 */}
-            <div className="writing-studio__assist-card">
-              <div className="writing-studio__assist-card-head">
-                <span className="writing-studio__assist-card-title">正文去 AI 味实时体检</span>
-                {qualityReport.checkMarkerCount === 0 && totalBannedCount === 0 ? (
-                  <Tag color="success" bordered={false}>
-                    通过
-                  </Tag>
-                ) : (
-                  <Tag color="warning" bordered={false} icon={<WarningOutlined />}>
-                    需处理
-                  </Tag>
-                )}
-              </div>
-              <div className="writing-studio__quality-list">
-                <div className="writing-studio__quality-row">
-                  <span>正文字数 / 段落</span>
-                  <strong>
-                    {qualityReport.charCount} 字 · {qualityReport.paragraphCount} 段
-                  </strong>
-                </div>
-                <div className="writing-studio__quality-row">
-                  <span>预计阅读时长</span>
-                  <strong>{qualityReport.readingMinutes} 分钟</strong>
-                </div>
-                <div className="writing-studio__quality-row">
-                  <span>未核验 [CHECK] 标记</span>
-                  {qualityReport.checkMarkerCount > 0 ? (
-                    <button
-                      type="button"
-                      className="writing-studio__locate-btn"
-                      title="点击逐个定位正文中的 [CHECK]"
-                      onClick={() => handleLocateTermInDraft("[CHECK]")}
-                    >
-                      <AimOutlined /> {qualityReport.checkMarkerCount} 处（定位）
-                    </button>
+            {/* 实时去 AI 味与事实体检（仅在存在正文草稿时展示） */}
+            {hasDraft ? (
+              <div className="writing-studio__assist-card">
+                <div className="writing-studio__assist-card-head">
+                  <span className="writing-studio__assist-card-title">正文去 AI 味实时体检</span>
+                  {qualityReport.checkMarkerCount === 0 && totalBannedCount === 0 ? (
+                    <Tag color="success" bordered={false}>
+                      通过
+                    </Tag>
                   ) : (
-                    <strong>0 处</strong>
+                    <Tag color="warning" bordered={false} icon={<WarningOutlined />}>
+                      需处理
+                    </Tag>
                   )}
                 </div>
-                <div className="writing-studio__quality-row">
-                  <span>AI 禁用词命中</span>
-                  <strong className={totalBannedCount > 0 ? "writing-studio__stats-warn" : undefined}>
-                    {totalBannedCount} 处
-                  </strong>
-                </div>
-                {qualityReport.bannedHits.length > 0 ? (
-                  <div className="writing-studio__banned-tags">
-                    {qualityReport.bannedHits.map((hit) => (
-                      <Tooltip key={hit.word} title={`点击在正文中定位「${hit.word}」`}>
-                        <Tag
-                          color="warning"
-                          bordered={false}
-                          className="writing-studio__banned-tag-clickable"
-                          onClick={() => handleLocateTermInDraft(hit.word)}
-                        >
-                          {hit.word} ×{hit.count}
-                        </Tag>
-                      </Tooltip>
-                    ))}
+                <div className="writing-studio__quality-list">
+                  <div className="writing-studio__quality-row">
+                    <span>正文字数 / 段落</span>
+                    <strong>
+                      {qualityReport.charCount} 字 · {qualityReport.paragraphCount} 段
+                    </strong>
                   </div>
-                ) : null}
-              </div>
+                  <div className="writing-studio__quality-row">
+                    <span>预计阅读时长</span>
+                    <strong>{qualityReport.readingMinutes} 分钟</strong>
+                  </div>
+                  <div className="writing-studio__quality-row">
+                    <span>未核验 [CHECK] 标记</span>
+                    {qualityReport.checkMarkerCount > 0 ? (
+                      <button
+                        type="button"
+                        className="writing-studio__locate-btn"
+                        title="点击逐个定位正文中的 [CHECK]"
+                        onClick={() => handleLocateTermInDraft("[CHECK]")}
+                      >
+                        <AimOutlined /> {qualityReport.checkMarkerCount} 处（定位）
+                      </button>
+                    ) : (
+                      <strong>0 处</strong>
+                    )}
+                  </div>
+                  <div className="writing-studio__quality-row">
+                    <span>AI 禁用词命中</span>
+                    <strong className={totalBannedCount > 0 ? "writing-studio__stats-warn" : undefined}>
+                      {totalBannedCount} 处
+                    </strong>
+                  </div>
+                  {qualityReport.bannedHits.length > 0 ? (
+                    <div className="writing-studio__banned-tags">
+                      {qualityReport.bannedHits.map((hit) => (
+                        <Tooltip key={hit.word} title={`点击在正文中定位「${hit.word}」`}>
+                          <Tag
+                            color="warning"
+                            bordered={false}
+                            className="writing-studio__banned-tag-clickable"
+                            onClick={() => handleLocateTermInDraft(hit.word)}
+                          >
+                            {hit.word} ×{hit.count}
+                          </Tag>
+                        </Tooltip>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
 
-              {activeArticle.draftMarkdown.trim() ? (
                 <div className="writing-studio__micro-actions">
                   {totalBannedCount > 0 ? (
                     <Button
@@ -2087,26 +2136,8 @@ export const WritingStudio = memo(function WritingStudio({
                     一键优化开头钩子
                   </Button>
                 </div>
-              ) : null}
-            </div>
-
-            {/* 推荐模型组合卡片 */}
-            <div className="writing-studio__assist-card">
-              <div className="writing-studio__assist-card-head">
-                <span className="writing-studio__assist-card-title">当前文体模型组合建议</span>
-                <Button
-                  type="link"
-                  size="small"
-                  style={{ padding: 0, height: "auto" }}
-                  onClick={() => setStyleModalOpen(true)}
-                >
-                  配置路由
-                </Button>
               </div>
-              <span className="writing-studio__genre-banner-value">
-                {genreMeta.recommendedModels}
-              </span>
-            </div>
+            ) : null}
           </aside>
         </div>
       </main>

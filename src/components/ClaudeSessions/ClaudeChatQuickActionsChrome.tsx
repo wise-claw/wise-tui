@@ -28,6 +28,8 @@ export interface ClaudeChatQuickActionsChromeProps {
   onOpenAssistantsHub?: () => void;
   /** 与输入区一致：会话忙且无法入队时禁用「直接发送」类常用语 */
   composerSessionBusyWithoutEnqueue?: boolean;
+  /** 仅渲染紧凑的「快捷」触发器，用于嵌入输入框底栏 */
+  compactTriggerOnly?: boolean;
 }
 
 export const ClaudeChatQuickActionsChrome = memo(function ClaudeChatQuickActionsChrome({
@@ -42,6 +44,7 @@ export const ClaudeChatQuickActionsChrome = memo(function ClaudeChatQuickActions
   onActivateAssistant,
   onOpenAssistantsHub,
   composerSessionBusyWithoutEnqueue = false,
+  compactTriggerOnly = false,
 }: ClaudeChatQuickActionsChromeProps) {
   const [phrasesOpen, setPhrasesOpen] = useState(false);
   const { showComposerFooterCommonPhrases } = useWiseComposerFooterChromeVisibility();
@@ -72,8 +75,9 @@ export const ClaudeChatQuickActionsChrome = memo(function ClaudeChatQuickActions
 
   return (
     <>
-    <FailedSessionsFloat />
+    {compactTriggerOnly ? null : <FailedSessionsFloat />}
     <SessionQuickActionsBar
+      compactTriggerOnly={compactTriggerOnly}
       onCreateNewSession={onCreateNewSession}
       creatingNewSession={creatingNewSession}
       onOpenBuiltinAssistant={onOpenBuiltinAssistant}

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { Badge, Button, Empty, Input, Segmented, Space, Typography } from "antd";
+import { Badge, Button, Empty, Input, Segmented, Space, Tooltip, Typography } from "antd";
 import {
   ApartmentOutlined,
   BranchesOutlined,
@@ -218,34 +218,98 @@ export const WorkflowsWorkbench = memo(function WorkflowsWorkbench({
   return (
     <div className="workflows-workbench" aria-label="工作流工作台">
       <header className="workflows-workbench__header">
-        <div className="workflows-workbench__header-left">
-          <div className="workflows-workbench__title-row">
-            <span className="workflows-workbench__title-icon">
-              <BranchesOutlined />
-            </span>
-            <Typography.Title level={4} className="workflows-workbench__title">
-              工作流
-            </Typography.Title>
-            <div className="workflows-workbench__stats">
-              <span className="workflows-workbench__stat-pill">
-                工作流模板 <strong>{templateCount}</strong>
-              </span>
-              <span className="workflows-workbench__stat-pill">
-                运行记录 <strong>{workflowTasks.length}</strong>
-              </span>
-              <span className="workflows-workbench__stat-pill">
-                关联仓库 <strong>{repositories.length}</strong>
-              </span>
-            </div>
-          </div>
-          <p className="workflows-workbench__subtitle">
-            串联智能体、技能与 MCP、可视化工作流编排、定时与远程通道触发、Worktree 并行验收及感知修复闭环。
-          </p>
+        <div className="workflows-workbench__header-brand">
+          <span className="workflows-workbench__title-icon">
+            <BranchesOutlined />
+          </span>
+          <Typography.Title level={4} className="workflows-workbench__title">
+            工作流
+          </Typography.Title>
+        </div>
+
+        <div className="workflows-workbench__header-nav">
+          <Segmented<WorkflowsTabKey>
+            size="small"
+            value={activeTab}
+            onChange={setActiveTab}
+            options={[
+              {
+                value: "workflows",
+                label: (
+                  <span className="workflows-workbench__tab-label">
+                    <BranchesOutlined />
+                    <span>工作流编排</span>
+                    {templateCount > 0 ? (
+                      <Badge
+                        count={templateCount}
+                        size="small"
+                        color="var(--ant-color-fill-secondary)"
+                        style={{ color: "var(--ant-color-text-secondary)", boxShadow: "none" }}
+                      />
+                    ) : null}
+                  </span>
+                ),
+              },
+              {
+                value: "runs",
+                label: (
+                  <span className="workflows-workbench__tab-label">
+                    <HistoryOutlined />
+                    <span>运行监控</span>
+                    {runningRunCount > 0 || workflowTasks.length > 0 ? (
+                      <Badge
+                        count={runningRunCount > 0 ? runningRunCount : workflowTasks.length}
+                        size="small"
+                        color={runningRunCount > 0 ? "#1677ff" : "var(--ant-color-fill-secondary)"}
+                        style={{
+                          color: runningRunCount > 0 ? "#fff" : "var(--ant-color-text-secondary)",
+                          boxShadow: "none",
+                        }}
+                      />
+                    ) : null}
+                  </span>
+                ),
+              },
+              {
+                value: "hooks",
+                label: (
+                  <span className="workflows-workbench__tab-label">
+                    <ApartmentOutlined />
+                    <span>事件钩子</span>
+                  </span>
+                ),
+              },
+              {
+                value: "worktree-inbox",
+                label: (
+                  <span className="workflows-workbench__tab-label">
+                    <InboxOutlined />
+                    <span>并行与验收</span>
+                    {worktreeSummary.readyForReview > 0 ? (
+                      <Badge count={worktreeSummary.readyForReview} size="small" />
+                    ) : null}
+                  </span>
+                ),
+              },
+              {
+                value: "incident-pipeline",
+                label: (
+                  <span className="workflows-workbench__tab-label">
+                    <BugOutlined />
+                    <span>感知修复闭环</span>
+                    {incidentActiveCount > 0 ? (
+                      <Badge count={incidentActiveCount} size="small" />
+                    ) : null}
+                  </span>
+                ),
+              },
+            ]}
+          />
         </div>
 
         {activeTab === "hooks" ? (
           <div className="workflows-workbench__header-actions">
-            <Space size={8} wrap>
+            <Space size={6} wrap>
               <Input
                 allowClear
                 size="small"
@@ -255,13 +319,15 @@ export const WorkflowsWorkbench = memo(function WorkflowsWorkbench({
                 value={hooksSearch}
                 onChange={(event) => setHooksSearch(event.target.value)}
               />
-              <Button
-                size="small"
-                icon={<ReloadOutlined />}
-                onClick={() => void hooksPanelRef.current?.refresh()}
-              >
-                刷新
-              </Button>
+              <Tooltip title="刷新">
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<ReloadOutlined />}
+                  aria-label="刷新事件钩子"
+                  onClick={() => void hooksPanelRef.current?.refresh()}
+                />
+              </Tooltip>
               <Button
                 size="small"
                 type="primary"
@@ -281,93 +347,18 @@ export const WorkflowsWorkbench = memo(function WorkflowsWorkbench({
           </div>
         ) : (
           <div className="workflows-workbench__header-actions">
-            <Button
-              size="small"
-              icon={<ReloadOutlined />}
-              onClick={() => void refreshCapabilityOverview()}
-            >
-              刷新联动状态
-            </Button>
+            <Tooltip title="刷新联动状态">
+              <Button
+                size="small"
+                type="text"
+                icon={<ReloadOutlined />}
+                aria-label="刷新联动状态"
+                onClick={() => void refreshCapabilityOverview()}
+              />
+            </Tooltip>
           </div>
         )}
       </header>
-
-      <div className="workflows-workbench__nav">
-        <Segmented<WorkflowsTabKey>
-          value={activeTab}
-          onChange={setActiveTab}
-          options={[
-            {
-              value: "workflows",
-              label: (
-                <span className="workflows-workbench__tab-label">
-                  <BranchesOutlined />
-                  <span>工作流编排</span>
-                  <Badge
-                    count={templateCount}
-                    showZero
-                    size="small"
-                    color="var(--ant-color-fill-secondary)"
-                    style={{ color: "var(--ant-color-text-secondary)", boxShadow: "none" }}
-                  />
-                </span>
-              ),
-            },
-            {
-              value: "runs",
-              label: (
-                <span className="workflows-workbench__tab-label">
-                  <HistoryOutlined />
-                  <span>运行监控</span>
-                  <Badge
-                    count={runningRunCount > 0 ? runningRunCount : workflowTasks.length}
-                    showZero
-                    size="small"
-                    color={runningRunCount > 0 ? "#1677ff" : "var(--ant-color-fill-secondary)"}
-                    style={{
-                      color: runningRunCount > 0 ? "#fff" : "var(--ant-color-text-secondary)",
-                      boxShadow: "none",
-                    }}
-                  />
-                </span>
-              ),
-            },
-            {
-              value: "hooks",
-              label: (
-                <span className="workflows-workbench__tab-label">
-                  <ApartmentOutlined />
-                  <span>事件钩子</span>
-                </span>
-              ),
-            },
-            {
-              value: "worktree-inbox",
-              label: (
-                <span className="workflows-workbench__tab-label">
-                  <InboxOutlined />
-                  <span>并行与验收</span>
-                  {worktreeSummary.readyForReview > 0 ? (
-                    <Badge count={worktreeSummary.readyForReview} size="small" />
-                  ) : null}
-                </span>
-              ),
-            },
-            {
-              value: "incident-pipeline",
-              label: (
-                <span className="workflows-workbench__tab-label">
-                  <BugOutlined />
-                  <span>感知修复闭环</span>
-                  {incidentActiveCount > 0 ? (
-                    <Badge count={incidentActiveCount} size="small" />
-                  ) : null}
-                </span>
-              ),
-            },
-          ]}
-        />
-      </div>
 
       <main className="workflows-workbench__body">
         {activeTab === "workflows" ? (

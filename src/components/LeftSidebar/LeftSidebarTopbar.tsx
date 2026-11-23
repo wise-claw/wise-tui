@@ -1,8 +1,6 @@
 import { ClaudeCodeUsageHeaderBtn } from "../ClaudeCodeUsagePopover";
 import { WindowChromeDragUnderlay } from "../shared/WindowChromeDragUnderlay";
-import { HoverHint } from "../shared/HoverHint";
 import { ClaudeCodeToolsTopbarTrigger } from "../ClaudeSessions/ClaudeCodeToolsTopbarTrigger";
-import { IconSettings } from "../icons/IconSettings";
 import type { AuthorPane } from "../../types/viewMode";
 import { resetOverlayDragCursorOnInteractiveHover } from "../../services/windowChromeDrag";
 import { useCallback, useEffect, type PointerEvent as ReactPointerEvent } from "react";
@@ -31,7 +29,6 @@ export function LeftSidebarTopbar({
   executionRepositoryPath,
   executionSessionId,
   authorDisabled = false,
-  authorTooltip = "工作台配置",
   activeRepositoryPath,
   onOpenAuthor,
 }: LeftSidebarTopbarProps) {
@@ -60,17 +57,6 @@ export function LeftSidebarTopbar({
         className="app-left-sidebar-topbar-actions"
         onPointerOver={handleActionsPointerOver}
       >
-        <HoverHint title={authorDisabled ? authorTooltip : "工作台配置"}>
-          <button
-            type="button"
-            className="app-left-sidebar-topbar-btn"
-            aria-label="打开工作台配置"
-            disabled={authorDisabled}
-            onClick={() => onOpenAuthor()}
-          >
-            <IconSettings />
-          </button>
-        </HoverHint>
         <ClaudeCodeUsageHeaderBtn repositoryPath={activeRepositoryPath} />
         <ClaudeCodeToolsTopbarTrigger
           key={executionEngine}

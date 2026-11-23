@@ -4,9 +4,9 @@ import {
   Alert,
   Badge,
   Button,
+  Dropdown,
   Empty,
   Input,
-  Popconfirm,
   Segmented,
   Space,
   Switch,
@@ -14,6 +14,7 @@ import {
   Tooltip,
   Typography,
 } from "antd";
+import type { MenuProps } from "antd";
 import {
   ApiOutlined,
   BranchesOutlined,
@@ -24,6 +25,7 @@ import {
   EditOutlined,
   FolderOpenOutlined,
   MessageOutlined,
+  MoreOutlined,
   PlusOutlined,
   ReloadOutlined,
   TeamOutlined,
@@ -43,14 +45,13 @@ import {
 import { updateWiseWorkbenchPulse } from "../../stores/wiseWorkbenchPulseStore";
 import {
   agentStatusLabel,
-  DISPATCH_MODE_LABELS,
   formatCollabError,
   getCollabAgent,
   listCollabAgents,
   onCollabChanged,
   setCollabAgentStatus,
 } from "../../services/collaboration";
-import { executionEngineDisplayName } from "../../constants/sessionExecutionEngine";
+import { engineDisplayBadge } from "../BotWorkbench/botWorkbenchHelpers";
 import { openGlobalAgent } from "../../stores/collabGroupNavigationStore";
 import { CollabAgentCreateModal } from "../Collaboration/agents/CollabAgentCreateModal";
 import { CollabAgentEditorDrawer } from "../Collaboration/agents/CollabAgentEditorDrawer";
@@ -85,7 +86,7 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
   onEnterChat,
   onOpenBot,
 }: AgentsWorkbenchProps) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [activeTab, setActiveTab] = useState<AgentsTabKey>("agents");
   const [agents, setAgents] = useState<CollabAgentSummary[]>([]);
   const [automations, setAutomations] = useState<AgentAutomation[]>([]);
@@ -136,6 +137,15 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
 
   const stats = useMemo(() => summarizeCollabAgents(agents), [agents]);
   const activeAgentCount = stats.total - stats.archived;
+  const disabledAgentCount = Math.max(0, activeAgentCount - stats.enabled);
+  const activeGlobalCount = useMemo(
+    () => agents.filter((a) => a.status !== "archived" && a.scope === "global").length,
+    [agents],
+  );
+  const activeRepoCount = useMemo(
+    () => agents.filter((a) => a.status !== "archived" && a.scope !== "global").length,
+    [agents],
+  );
   const terminalCount = employeeConfigProps?.employees.length ?? 0;
 
   useEffect(() => {
@@ -241,6 +251,20 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
     [load, message],
   );
 
+  const confirmArchive = useCallback(
+    (agent: CollabAgentSummary) => {
+      modal.confirm({
+        title: `归档「${agent.name}」？`,
+        content: "将停用并归档该智能体，历史记录仍可查看。",
+        okText: "归档",
+        cancelText: "取消",
+        okButtonProps: { danger: true },
+        onOk: () => handleArchive(agent),
+      });
+    },
+    [handleArchive, modal],
+  );
+
   const handleOpenGlobalWorkspace = useCallback(
     (agentId: string) => {
       if (onOpenBot) {
@@ -253,6 +277,51 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
     [onEnterChat, onOpenBot],
   );
 
+  const headerMoreMenu = useMemo<MenuProps>(
+    () => ({
+      items: [
+        { key: "import", icon: <UploadOutlined />, label: "导入蓝图" },
+        { type: "divider" },
+        { key: "skills", icon: <ApiOutlined />, label: "技能中心" },
+        { key: "mcp", icon: <ApiOutlined />, label: "MCP 中心" },
+        { key: "workflows", icon: <BranchesOutlined />, label: "工作流" },
+        { type: "divider" },
+        { key: "refresh", icon: <ReloadOutlined />, label: "刷新列表" },
+      ],
+      onClick: ({ key }) => {
+        if (key === "import") setImporting(true);
+        else if (key === "skills") navigateWiseAuthor("skills");
+        else if (key === "mcp") navigateWiseAuthor("mcp");
+        else if (key === "workflows") navigateWiseWorkbench("workflows");
+        else if (key === "refresh") void load();
+      },
+    }),
+    [load],
+  );
+
+  const showScopeFilter =
+    scopeFilter !== "all" || (activeGlobalCount > 0 && activeRepoCount > 0);
+  const showStatusFilter =
+    statusFilter !== "all" || disabledAgentCount > 0 || stats.archived > 0;
+  const showSearch = activeAgentCount > 3 || Boolean(query);
+  const showToolbar = showScopeFilter || showStatusFilter || showSearch;
+
+  const statusOptions = useMemo(() => {
+    const opts: { label: string; value: AgentStatusFilter }[] = [
+      { label: "在用", value: "all" },
+    ];
+    if (disabledAgentCount > 0 || statusFilter === "enabled" || statusFilter === "disabled") {
+      opts.push(
+        { label: "已启用", value: "enabled" },
+        { label: "已停用", value: "disabled" },
+      );
+    }
+    if (stats.archived > 0 || statusFilter === "archived") {
+      opts.push({ label: `已归档 (${stats.archived})`, value: "archived" });
+    }
+    return opts;
+  }, [disabledAgentCount, stats.archived, statusFilter]);
+
   return (
     <div className="agents-workbench" aria-label="智能体工作台">
       <header className="agents-workbench__header">
@@ -264,42 +333,23 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
             <Typography.Title level={4} className="agents-workbench__title">
               智能体
             </Typography.Title>
-            <div className="agents-workbench__stats">
+            {activeAgentCount > 0 ? (
               <span className="agents-workbench__stat-pill">
                 已启用 <strong>{stats.enabled}</strong> / {activeAgentCount}
               </span>
-              <span className="agents-workbench__stat-pill">
-                全局 <strong>{stats.globalCount}</strong> · 仓库 <strong>{stats.repoCount}</strong>
-              </span>
-              <span className="agents-workbench__stat-pill">
-                终端角色 <strong>{terminalCount}</strong>
-              </span>
-            </div>
+            ) : null}
           </div>
-          <p className="agents-workbench__subtitle">
-            统一管理全局智能体、仓库智能体、协作群组、共享资源与工作流终端角色。
-          </p>
         </div>
 
         <div className="agents-workbench__header-actions">
-          <Button size="small" icon={<ApiOutlined />} onClick={() => navigateWiseAuthor("skills")}>
-            技能中心
-          </Button>
-          <Button size="small" icon={<ApiOutlined />} onClick={() => navigateWiseAuthor("mcp")}>
-            MCP 中心
-          </Button>
-          <Button size="small" icon={<BranchesOutlined />} onClick={() => navigateWiseWorkbench("workflows")}>
-            工作流
-          </Button>
-          <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
-            刷新
-          </Button>
-          <Button size="small" icon={<UploadOutlined />} onClick={() => setImporting(true)}>
-            导入蓝图
-          </Button>
           <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
             新建智能体
           </Button>
+          <Dropdown trigger={["click"]} menu={headerMoreMenu} placement="bottomRight">
+            <Button size="small" icon={<MoreOutlined />} loading={loading} aria-label="更多操作">
+              更多
+            </Button>
+          </Dropdown>
         </div>
       </header>
 
@@ -348,13 +398,14 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
                 <span className="agents-workbench__tab-label">
                   <CodeOutlined />
                   <span>终端角色</span>
-                  <Badge
-                    count={terminalCount}
-                    showZero
-                    size="small"
-                    color="var(--ant-color-fill-secondary)"
-                    style={{ color: "var(--ant-color-text-secondary)", boxShadow: "none" }}
-                  />
+                  {terminalCount > 0 ? (
+                    <Badge
+                      count={terminalCount}
+                      size="small"
+                      color="var(--ant-color-fill-secondary)"
+                      style={{ color: "var(--ant-color-text-secondary)", boxShadow: "none" }}
+                    />
+                  ) : null}
                 </span>
               ),
             },
@@ -365,41 +416,44 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
       <main className="agents-workbench__body">
         {activeTab === "agents" ? (
           <section className="agents-workbench__section" aria-label="智能体列表">
-            <div className="agents-workbench__toolbar">
-              <Space wrap size={8}>
-                <Segmented<AgentScopeFilter>
-                  size="small"
-                  value={scopeFilter}
-                  onChange={setScopeFilter}
-                  options={[
-                    { label: "全部范围", value: "all" },
-                    { label: `全局 (${stats.globalCount})`, value: "global" },
-                    { label: `仓库 (${stats.repoCount})`, value: "repository" },
-                  ]}
-                />
-                <Segmented<AgentStatusFilter>
-                  size="small"
-                  value={statusFilter}
-                  onChange={setStatusFilter}
-                  options={[
-                    { label: "在用", value: "all" },
-                    { label: "已启用", value: "enabled" },
-                    { label: "已停用", value: "disabled" },
-                    { label: `已归档 (${stats.archived})`, value: "archived" },
-                  ]}
-                />
-              </Space>
+            {showToolbar ? (
+              <div className="agents-workbench__toolbar">
+                <Space wrap size={8}>
+                  {showScopeFilter ? (
+                    <Segmented<AgentScopeFilter>
+                      size="small"
+                      value={scopeFilter}
+                      onChange={setScopeFilter}
+                      options={[
+                        { label: "全部范围", value: "all" },
+                        { label: `全局 (${activeGlobalCount})`, value: "global" },
+                        { label: `仓库 (${activeRepoCount})`, value: "repository" },
+                      ]}
+                    />
+                  ) : null}
+                  {showStatusFilter ? (
+                    <Segmented<AgentStatusFilter>
+                      size="small"
+                      value={statusFilter}
+                      onChange={setStatusFilter}
+                      options={statusOptions}
+                    />
+                  ) : null}
+                </Space>
 
-              <Input
-                size="small"
-                allowClear
-                className="agents-workbench__search"
-                aria-label="搜索智能体"
-                placeholder="搜索名称、简介、引擎或绑定仓库"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </div>
+                {showSearch ? (
+                  <Input
+                    size="small"
+                    allowClear
+                    className="agents-workbench__search"
+                    aria-label="搜索智能体"
+                    placeholder="搜索名称、简介、引擎或绑定仓库"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                ) : null}
+              </div>
+            ) : null}
 
             {error ? (
               <Alert
@@ -446,11 +500,34 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
                   ];
                   const isArchived = agent.status === "archived";
                   const isBusy = busyId === agent.id;
+                  const canEnterChat = agent.scope === "global" && !isArchived;
+                  const engineLabel = engineDisplayBadge(agent.engineId).label;
+                  const scopeLabel =
+                    agent.scope === "global"
+                      ? "独立工作目录"
+                      : boundRepoNames.length > 0
+                        ? boundRepoNames.join("、")
+                        : "未绑定仓库";
 
                   return (
                     <article
                       key={agent.id}
-                      className={`agents-workbench__card${isArchived ? " agents-workbench__card--archived" : ""}`}
+                      className={`agents-workbench__card agents-workbench__card--interactive${
+                        isArchived ? " agents-workbench__card--archived" : ""
+                      }`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        if (canEnterChat) handleOpenGlobalWorkspace(agent.id);
+                        else setEditingId(agent.id);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          if (canEnterChat) handleOpenGlobalWorkspace(agent.id);
+                          else setEditingId(agent.id);
+                        }
+                      }}
                     >
                       <div className="agents-workbench__card-head">
                         <div className="agents-workbench__card-identity">
@@ -458,31 +535,31 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
                             className="agents-workbench__dot"
                             style={{ background: agent.avatarColor ?? "var(--ant-color-primary)" }}
                           />
-                          <button
-                            type="button"
-                            className="agents-workbench__card-name"
-                            onClick={() => setEditingId(agent.id)}
-                          >
-                            {agent.name}
-                          </button>
-                          <Tag bordered={false} color={agent.scope === "global" ? "blue" : "cyan"}>
-                            {agent.scope === "global" ? "全局" : "仓库"}
-                          </Tag>
-                          <Tag bordered={false} color={status.tone}>
-                            {status.label}
-                          </Tag>
+                          <span className="agents-workbench__card-name">{agent.name}</span>
+                          {agent.scope !== "global" ? (
+                            <Tag bordered={false} color="cyan">
+                              仓库
+                            </Tag>
+                          ) : null}
+                          {isArchived ? (
+                            <Tag bordered={false} color={status.tone}>
+                              {status.label}
+                            </Tag>
+                          ) : null}
                         </div>
 
                         {!isArchived ? (
-                          <Tooltip title={agent.status === "enabled" ? "停用智能体" : "启用智能体"}>
-                            <Switch
-                              size="small"
-                              checked={agent.status === "enabled"}
-                              loading={isBusy}
-                              aria-label={`${agent.name} 启用状态`}
-                              onChange={(checked) => void handleToggleStatus(agent, checked)}
-                            />
-                          </Tooltip>
+                          <div onClick={(e) => e.stopPropagation()}>
+                            <Tooltip title={agent.status === "enabled" ? "停用智能体" : "启用智能体"}>
+                              <Switch
+                                size="small"
+                                checked={agent.status === "enabled"}
+                                loading={isBusy}
+                                aria-label={`${agent.name} 启用状态`}
+                                onChange={(checked) => void handleToggleStatus(agent, checked)}
+                              />
+                            </Tooltip>
+                          </div>
                         ) : null}
                       </div>
 
@@ -491,16 +568,9 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
                       ) : null}
 
                       <div className="agents-workbench__card-meta">
-                        <span>引擎：{executionEngineDisplayName(agent.engineId)}</span>
-                        <span>模式：{DISPATCH_MODE_LABELS[agent.defaultMode]?.label ?? agent.defaultMode}</span>
-                        <span>
-                          范围：
-                          {agent.scope === "global"
-                            ? "独立工作目录"
-                            : boundRepoNames.length > 0
-                              ? boundRepoNames.join("、")
-                              : "未绑定仓库"}
-                        </span>
+                        <span>{engineLabel}</span>
+                        <span aria-hidden>·</span>
+                        <span>{scopeLabel}</span>
                       </div>
 
                       {(() => {
@@ -509,9 +579,15 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
                         const autoCount = links?.automations.length ?? 0;
                         if (wfRefs.length === 0 && autoCount === 0) return null;
                         return (
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 2 }}>
+                          <div
+                            style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 2 }}
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             {wfRefs.map((ref) => (
-                              <Tooltip key={ref.workflowId} title={`点击在工作流画布中打开「${ref.workflowName}」（节点：${ref.nodeLabels.join("、")}）`}>
+                              <Tooltip
+                                key={ref.workflowId}
+                                title={`点击在工作流画布中打开「${ref.workflowName}」（节点：${ref.nodeLabels.join("、")}）`}
+                              >
                                 <Tag
                                   color="blue"
                                   bordered={false}
@@ -548,8 +624,11 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
                         );
                       })()}
 
-                      <div className="agents-workbench__card-actions">
-                        {agent.scope === "global" && !isArchived ? (
+                      <div
+                        className="agents-workbench__card-actions"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {canEnterChat ? (
                           <Button
                             size="small"
                             type="primary"
@@ -562,24 +641,39 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
                         ) : null}
                         <Button
                           size="small"
+                          type={canEnterChat ? "text" : "default"}
                           icon={<EditOutlined />}
                           onClick={() => setEditingId(agent.id)}
                         >
                           配置
                         </Button>
                         {!isArchived ? (
-                          <Popconfirm
-                            title={`归档「${agent.name}」？`}
-                            description="将停用并归档该智能体，保留历史记录。"
-                            okText="归档"
-                            cancelText="取消"
-                            okButtonProps={{ danger: true }}
-                            onConfirm={() => void handleArchive(agent)}
+                          <Dropdown
+                            trigger={["click"]}
+                            placement="bottomRight"
+                            menu={{
+                              items: [
+                                {
+                                  key: "archive",
+                                  icon: <DeleteOutlined />,
+                                  label: "归档智能体",
+                                  danger: true,
+                                },
+                              ],
+                              onClick: ({ key }) => {
+                                if (key === "archive") confirmArchive(agent);
+                              },
+                            }}
                           >
-                            <Button size="small" danger type="text" icon={<DeleteOutlined />} loading={isBusy}>
-                              归档
-                            </Button>
-                          </Popconfirm>
+                            <Button
+                              size="small"
+                              type="text"
+                              className="agents-workbench__card-more"
+                              icon={<MoreOutlined />}
+                              loading={isBusy}
+                              aria-label={`${agent.name} 更多操作`}
+                            />
+                          </Dropdown>
                         ) : null}
                       </div>
                     </article>

@@ -120,7 +120,6 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
   const botName = agent?.name ?? rosterItem?.agent.name ?? "Bot 搭档";
   const avatarStyle = rosterItem?.avatarStyle ?? "mascot";
   const avatarColor = agent?.avatarColor ?? rosterItem?.agent.avatarColor;
-  const collaboratorCount = Math.max(1, (rosterItem?.collaboratorCount ?? 0) + 1);
   const engine = engineDisplayBadge(agent?.draft.engineId ?? rosterItem?.agent.engineId);
   const approvalMode = agent?.draft.approvalPolicy?.mode ?? "balanced";
   const approvalLabel =
@@ -208,6 +207,11 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
         icon: <GatewayOutlined />,
         label: "远程通道与 Webhook 网关",
       },
+      {
+        key: "__browser__",
+        icon: <GlobalOutlined />,
+        label: browserOpen ? "收起内置浏览器" : "内置浏览器",
+      },
       { type: "divider" },
       {
         key: "__threads__",
@@ -224,7 +228,9 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
       items,
       selectedKeys: inspectorTab && SECONDARY_TAB_LABELS[inspectorTab] ? [inspectorTab] : [],
       onClick: ({ key }) => {
-        if (key === "__threads__") {
+        if (key === "__browser__") {
+          onOpenBrowser();
+        } else if (key === "__threads__") {
           onToggleThreads();
         } else if (key === "__settings__") {
           onOpenSettings();
@@ -233,7 +239,7 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
         }
       },
     };
-  }, [inspectorTab, onOpenSettings, onToggleInspector, onToggleThreads, pendingApprovalCount, threadsOpen]);
+  }, [browserOpen, inspectorTab, onOpenBrowser, onOpenSettings, onToggleInspector, onToggleThreads, pendingApprovalCount, threadsOpen]);
 
   const pillPopoverContent = (
     <div className="bot-pill-popover">
@@ -479,41 +485,33 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
         >
           <button
             type="button"
-            className="bot-floating-pill"
+            className="bot-floating-pill bot-floating-pill--compact"
             aria-label={`${botName} 状态与快捷控制`}
           >
-            <BotAvatar style={avatarStyle} color={avatarColor} size={24} />
-            <div className="bot-floating-pill__text">
-              <span className="bot-floating-pill__title">{botName}</span>
-              <span className="bot-floating-pill__meta">
-                <span>
-                  <TeamOutlined /> {collaboratorCount}
+            <span className="bot-floating-pill__meta">
+              {runningBgCount > 0 ? (
+                <span className="bot-floating-pill__meta--live">
+                  <ThunderboltOutlined /> {runningBgCount} 个后台任务
                 </span>
-                <span>·</span>
-                {runningBgCount > 0 ? (
-                  <span className="bot-floating-pill__meta--live">
-                    <ThunderboltOutlined /> {runningBgCount} 个后台任务
-                  </span>
-                ) : isForegroundActive ? (
-                  <span className="bot-floating-pill__meta--live">思考执行中…</span>
-                ) : pendingApprovalCount > 0 ? (
-                  <span className="bot-floating-pill__meta--warn">
-                    <SafetyOutlined /> {pendingApprovalCount} 项待审批
-                  </span>
-                ) : (
-                  <span>
-                    <CheckCircleOutlined /> {engine.label} 就绪
-                  </span>
-                )}
-              </span>
-            </div>
+              ) : isForegroundActive ? (
+                <span className="bot-floating-pill__meta--live">思考执行中…</span>
+              ) : pendingApprovalCount > 0 ? (
+                <span className="bot-floating-pill__meta--warn">
+                  <SafetyOutlined /> {pendingApprovalCount} 项待审批
+                </span>
+              ) : (
+                <span>
+                  <CheckCircleOutlined /> {engine.label} 就绪
+                </span>
+              )}
+            </span>
             <DownOutlined className="bot-floating-pill__chevron" />
           </button>
         </Popover>
       </div>
 
       <div className="bot-studio-topbar__right">
-        <Space size={3}>
+        <Space size={2}>
           {pendingApprovalCount > 0 && (
             <Tooltip title="人工审批与安全红线">
               <Button
@@ -557,19 +555,21 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
               <span className="bot-studio-topbar__btn-label">文件</span>
             </Button>
           </Tooltip>
-          <Tooltip title={browserOpen ? "收起内置浏览器" : "打开内置浏览器"}>
-            <Button
-              type={browserOpen ? "primary" : "text"}
-              ghost={browserOpen}
-              size="small"
-              className="bot-studio-topbar__tool-btn"
-              icon={<GlobalOutlined />}
-              aria-label="打开内置浏览器"
-              onClick={onOpenBrowser}
-            >
-              <span className="bot-studio-topbar__btn-label">浏览器</span>
-            </Button>
-          </Tooltip>
+          {browserOpen && (
+            <Tooltip title="收起内置浏览器">
+              <Button
+                type="primary"
+                ghost
+                size="small"
+                className="bot-studio-topbar__tool-btn"
+                icon={<GlobalOutlined />}
+                aria-label="收起内置浏览器"
+                onClick={onOpenBrowser}
+              >
+                <span className="bot-studio-topbar__btn-label">浏览器</span>
+              </Button>
+            </Tooltip>
+          )}
           <Dropdown trigger={["click"]} menu={capabilitiesMenu} placement="bottomRight">
             <Button
               type={activeSecondaryLabel ? "primary" : "text"}
@@ -586,10 +586,10 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
           </Dropdown>
           <Tooltip title="分享 Bot 卡片或会话">
             <Button
+              type="text"
               size="small"
-              shape="round"
               icon={<ShareAltOutlined />}
-              className="bot-studio-share-btn"
+              className="bot-studio-topbar__tool-btn"
               aria-label="分享"
               onClick={onOpenShare}
             >

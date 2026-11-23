@@ -120,8 +120,7 @@ html.app-host-macos-chrome .writing-studio__sidebar-top {
   transition: opacity 0.12s ease;
 }
 
-.writing-studio__article-item:hover .writing-studio__article-item-delete,
-.writing-studio__article-item--active .writing-studio__article-item-delete {
+.writing-studio__article-item:hover .writing-studio__article-item-delete {
   opacity: 1;
 }
 
@@ -339,6 +338,33 @@ html.app-host-macos-chrome .writing-studio__sidebar-top {
   gap: 14px;
 }
 
+.writing-studio__genre-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.writing-studio__genre-guide-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-fill-quaternary);
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.writing-studio__genre-guide-toggle:hover {
+  color: var(--ant-color-text);
+  border-color: var(--ant-color-border);
+  background: var(--wise-row-hover-bg);
+}
+
 .writing-studio__genre-banner {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -475,8 +501,15 @@ html.app-host-macos-chrome .writing-studio__sidebar-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   padding-top: 6px;
   margin-top: auto;
+}
+
+.writing-studio__step-nav-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* ── 右侧 AI 闭环执行与去 AI 味体检面板 ── */
@@ -527,7 +560,14 @@ html.app-host-macos-chrome .writing-studio__sidebar-top {
 .writing-studio__prompt-drawer {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
+}
+
+.writing-studio__prompt-drawer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .writing-studio__prompt-preview {

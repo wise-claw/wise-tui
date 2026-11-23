@@ -267,3 +267,96 @@ export function buildDuplicateDraft(
     enabled: false,
   };
 }
+
+const WEEKDAY_CN_MAP: Record<string, number> = {
+  日: 0,
+  天: 0,
+  一: 1,
+  二: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+};
+
+function parseChineseHourMinute(text: string): { hour: number; minute: number } | null {
+  const colonMatch = /(?:早上|上午|中午|下午|晚上)?\s*(\d{1,2})\s*[:：]\s*(\d{1,2})/.exec(text);
+  if (colonMatch) {
+    let hour = Number(colonMatch[1]);
+    const minute = Number(colonMatch[2]);
+    if (/下午|晚上/.test(colonMatch[0]) && hour >= 1 && hour < 12) hour += 12;
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) return { hour, minute };
+  }
+  const dianMatch = /(?:早上|上午|中午|下午|晚上)?\s*(\d{1,2})\s*点\s*(?:(半)|(\d{1,2})\s*分?)?/.exec(text);
+  if (dianMatch) {
+    let hour = Number(dianMatch[1]);
+    const minute = dianMatch[2] ? 30 : dianMatch[3] ? Number(dianMatch[3]) : 0;
+    if (/下午|晚上/.test(dianMatch[0]) && hour >= 1 && hour < 12) hour += 12;
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) return { hour, minute };
+  }
+  return null;
+}
+
+/**
+ * 从一句自然语言描述中自动识别常见定时周期，减少用户手动下拉选择。
+ */
+export function inferQuickScheduleFromText(
+  text: string,
+): { cronExpression: string; label: string } | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
+  const minInterval = /每\s*(\d{1,2})\s*分钟/.exec(trimmed);
+  if (minInterval) {
+    const step = Number(minInterval[1]);
+    if (step >= 1 && step <= 59) {
+      const expr = `*/${step} * * * *`;
+      return { cronExpression: expr, label: describeCronExpression(expr) };
+    }
+  }
+  if (/每半小时/.test(trimmed)) {
+    return { cronExpression: "*/30 * * * *", label: describeCronExpression("*/30 * * * *") };
+  }
+  if (/每小时|每1小时/.test(trimmed)) {
+    return { cronExpression: "0 * * * *", label: describeCronExpression("0 * * * *") };
+  }
+
+  const time = parseChineseHourMinute(trimmed);
+  const weeklyMatch = /每周([一二三四五六日天])/.exec(trimmed);
+  if (weeklyMatch) {
+    const dow = WEEKDAY_CN_MAP[weeklyMatch[1]!] ?? 1;
+    const { hour, minute } = time ?? { hour: 10, minute: 0 };
+    const expr = `${minute} ${hour} * * ${dow}`;
+    return { cronExpression: expr, label: describeCronExpression(expr) };
+  }
+  if (/工作日/.test(trimmed)) {
+    const { hour, minute } = time ?? { hour: 9, minute: 0 };
+    const expr = `${minute} ${hour} * * 1-5`;
+    return { cronExpression: expr, label: describeCronExpression(expr) };
+  }
+  if (/每天|每日/.test(trimmed) || time) {
+    const { hour, minute } = time ?? { hour: 9, minute: 0 };
+    const expr = `${minute} ${hour} * * *`;
+    return { cronExpression: expr, label: describeCronExpression(expr) };
+  }
+  return null;
+}
+
+/**
+ * 当用户未单独填写标题时，从执行内容首行自动提炼简短标题。
+ */
+export function deriveQuickTaskTitle(content: string, maxLength = 24): string {
+  const firstLine = content
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .find(Boolean) ?? "";
+  if (!firstLine) return "未命名任务";
+  const cleaned = firstLine
+    .replace(/^(?:每天|每日|工作日|每周[一二三四五六日天]|每小时|每\s*\d+\s*分钟|每半小时)\s*/u, "")
+    .replace(/^(?:(?:早上|上午|中午|下午|晚上)?\s*\d{1,2}\s*(?:[:：]\s*\d{1,2}|点(?:\s*半|\s*\d{1,2}\s*分?)?))\s*/u, "")
+    .replace(/^(?:请|帮我|自动)?\s*/u, "")
+    .trim();
+  const base = cleaned || firstLine;
+  return base.length > maxLength ? `${base.slice(0, maxLength - 1)}…` : base;
+}

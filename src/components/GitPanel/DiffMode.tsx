@@ -551,7 +551,7 @@ function DiffModeInner({
         </div>
       )}
 
-      {status.branch ? (
+      {status.branch && (hasChanges || commitMsg.trim().length > 0 || needsPublish || ahead > 0) ? (
         <div className="git-diff-mode__head">
           {hasChanges || commitMsg.trim().length > 0 ? (
           <div className="git-commit-section">
@@ -801,18 +801,13 @@ function DiffModeInner({
           <div className="git-diff-mode__empty" role="status">
             <span className="git-diff-mode__empty-main">
               <CheckOutlined className="git-diff-mode__empty-icon" aria-hidden />
-              <span>工作区干净，没有未提交变更</span>
+              <span>工作区干净</span>
             </span>
-            {onOpenHistory ? (
-              <button
-                type="button"
-                className="git-diff-mode__empty-history-link"
-                onClick={onOpenHistory}
-              >
-                <HistoryOutlined aria-hidden />
-                <span>查看提交历史</span>
-              </button>
-            ) : null}
+            <GitBranchSwitcher
+              repositoryPath={repositoryPath}
+              branchHint={status.branch}
+              onBranchChanged={onBranchChanged}
+            />
           </div>
         )
       ) : null}

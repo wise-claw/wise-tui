@@ -8,8 +8,11 @@ import {
   CodeOutlined,
   CompassOutlined,
   CopyOutlined,
+  DeleteOutlined,
+  DownOutlined,
   DownloadOutlined,
   EditOutlined,
+  EllipsisOutlined,
   ExclamationCircleOutlined,
   NodeIndexOutlined,
   PlayCircleOutlined,
@@ -33,7 +36,6 @@ import {
   Dropdown,
   Input,
   Modal,
-  Popconfirm,
   Popover,
   Segmented,
   Select,
@@ -603,7 +605,12 @@ export function WorkflowConfigModal({
       await onSaveGraph({ workflowId: saved.id, graph, status: "published" });
       setGraphStatusByWorkflowId((prev) => ({ ...prev, [saved.id]: "published" }));
       setPresetModalMode(null);
-      message.success(`已一键启用并发布工作流「${saved.name}」，现在可直接运行`);
+      if (onRunWorkflowNow) {
+        setRunNowTarget({ workflow: saved, graph });
+        message.success(`已一键启用「${saved.name}」，可直接启动运行`);
+      } else {
+        message.success(`已一键启用并发布工作流「${saved.name}」，现在可直接运行`);
+      }
     } catch (error) {
       message.error(`一键启用失败：${error instanceof Error ? error.message : "未知错误"}`);
     } finally {
@@ -1095,10 +1102,17 @@ export function WorkflowConfigModal({
                 暂无工作流 — 从精选模板一键启用，或自由编排专属流程
               </Typography.Text>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                支持智能体多阶段委派、条件分支、循环修复、人工审批与通道通知，一键启用后即可直接运行。
+                选择模板可一键启用并立即运行，或进入画布自由定制节点流程。
               </Typography.Text>
             </div>
             <Space size={8} wrap>
+              <Button
+                size="small"
+                icon={<UploadOutlined />}
+                onClick={() => setImportModalOpen(true)}
+              >
+                导入 JSON
+              </Button>
               <Button
                 title="新建工作流"
                 type="primary"
@@ -1107,20 +1121,6 @@ export function WorkflowConfigModal({
                 onClick={openNewProtocolEditor}
               >
                 新建工作流
-              </Button>
-              <Button
-                size="small"
-                icon={<AppstoreAddOutlined />}
-                onClick={() => setPresetModalMode("create")}
-              >
-                全部模板 ({WORKFLOW_PRESET_TEMPLATES.length})
-              </Button>
-              <Button
-                size="small"
-                icon={<UploadOutlined />}
-                onClick={() => setImportModalOpen(true)}
-              >
-                导入 JSON
               </Button>
             </Space>
           </div>
@@ -1139,6 +1139,7 @@ export function WorkflowConfigModal({
               (p) => emptyPresetCategory === "全部" || p.category === emptyPresetCategory,
             ).map((preset) => {
               const isPublishing = publishingPresetId === preset.id;
+              const isFeatured = preset.badges.includes("推荐") || preset.badges.includes("快速起步");
               return (
                 <div key={preset.id} className="app-workflow-preset-card">
                   <div className="app-workflow-preset-card__head">
@@ -1148,13 +1149,11 @@ export function WorkflowConfigModal({
                       </Typography.Text>
                       <Tag color="blue">{preset.category}</Tag>
                     </Space>
-                    <Space size={4} wrap>
-                      {preset.badges.map((badge) => (
-                        <Tag key={badge} bordered={false}>
-                          {badge}
-                        </Tag>
-                      ))}
-                    </Space>
+                    {preset.badges.includes("推荐") ? (
+                      <Tag color="gold" bordered={false}>
+                        推荐
+                      </Tag>
+                    ) : null}
                   </div>
                   <Typography.Paragraph type="secondary" className="app-workflow-preset-card__desc">
                     {preset.description}
@@ -1173,6 +1172,7 @@ export function WorkflowConfigModal({
                     <Space size={6}>
                       <Button
                         size="small"
+                        type="text"
                         icon={<EditOutlined />}
                         disabled={Boolean(publishingPresetId)}
                         onClick={() => handleApplyOrCreateFromPreset(preset)}
@@ -1180,14 +1180,14 @@ export function WorkflowConfigModal({
                         编排定制
                       </Button>
                       <Button
-                        type="primary"
+                        type={isFeatured ? "primary" : "default"}
                         size="small"
                         icon={<ThunderboltOutlined />}
                         loading={isPublishing}
                         disabled={Boolean(publishingPresetId) && !isPublishing}
                         onClick={() => void handleQuickPublishPreset(preset)}
                       >
-                        一键启用
+                        {onRunWorkflowNow ? "一键启用并运行" : "一键启用"}
                       </Button>
                     </Space>
                   </div>
@@ -1316,12 +1316,12 @@ export function WorkflowConfigModal({
               {
                 title: "操作",
                 key: "actions",
-                width: 310,
+                width: 176,
                 render: (_, row) => {
                   const isPublished = (graphStatusByWorkflowId[row.id] ?? "").toLowerCase() === "published";
                   const isPublishingRow = publishingRowId === row.id;
                   return (
-                    <Space size={6} wrap onClick={(event) => event.stopPropagation()}>
+                    <Space size={4} onClick={(event) => event.stopPropagation()}>
                       {isPublished && onRunWorkflowNow ? (
                         <Tooltip title="立即在仓库中启动该工作流">
                           <Button
@@ -1362,62 +1362,71 @@ export function WorkflowConfigModal({
                       >
                         编辑
                       </Button>
-                      <Button
-                        type="link"
-                        size="small"
-                        icon={<ThunderboltOutlined />}
-                        className="app-workflow-config-library-action"
-                        onClick={() => {
-                          void openIntegrationForRow(row);
+                      <Dropdown
+                        trigger={["click"]}
+                        placement="bottomRight"
+                        menu={{
+                          items: [
+                            {
+                              key: "integration",
+                              icon: <ThunderboltOutlined />,
+                              label: "触发与集成",
+                              onClick: () => {
+                                void openIntegrationForRow(row);
+                              },
+                            },
+                            {
+                              key: "default",
+                              icon: <StarOutlined />,
+                              label: row.isDefault ? "取消默认工作流" : "设为默认工作流",
+                              onClick: () => {
+                                void handleToggleDefaultRow(row);
+                              },
+                            },
+                            {
+                              key: "duplicate",
+                              icon: <CopyOutlined />,
+                              label: "复制工作流",
+                              onClick: () => {
+                                void handleDuplicateRowTemplate(row);
+                              },
+                            },
+                            {
+                              key: "export",
+                              icon: <DownloadOutlined />,
+                              label: "导出 JSON",
+                              onClick: () => {
+                                void handleExportRowTemplate(row);
+                              },
+                            },
+                            { type: "divider" },
+                            {
+                              key: "delete",
+                              icon: <DeleteOutlined />,
+                              danger: true,
+                              label: "删除",
+                              onClick: () => {
+                                Modal.confirm({
+                                  title: "确认删除该工作流？",
+                                  content: `删除「${row.name}」后无法恢复。`,
+                                  okText: "删除",
+                                  cancelText: "取消",
+                                  okButtonProps: { danger: true },
+                                  onOk: () => handleDeleteTemplate(row.id),
+                                });
+                              },
+                            },
+                          ],
                         }}
                       >
-                        集成
-                      </Button>
-                      <Button
-                        type="link"
-                        size="small"
-                        icon={<CopyOutlined />}
-                        className="app-workflow-config-library-action"
-                        onClick={() => {
-                          void handleDuplicateRowTemplate(row);
-                        }}
-                      >
-                        复制
-                      </Button>
-                      <Button
-                        type="link"
-                        size="small"
-                        icon={<DownloadOutlined />}
-                        className="app-workflow-config-library-action"
-                        onClick={() => {
-                          void handleExportRowTemplate(row);
-                        }}
-                      >
-                        导出
-                      </Button>
-                      <Tooltip title={row.isDefault ? "取消默认工作流" : "设为默认工作流"}>
                         <Button
-                          type="link"
+                          type="text"
                           size="small"
-                          icon={<StarOutlined />}
+                          icon={<EllipsisOutlined />}
+                          aria-label="更多操作"
                           className="app-workflow-config-library-action"
-                          onClick={() => {
-                            void handleToggleDefaultRow(row);
-                          }}
-                        >
-                          {row.isDefault ? "取消默认" : "默认"}
-                        </Button>
-                      </Tooltip>
-                      <Popconfirm
-                        title="确认删除该工作流？"
-                        onConfirm={() => handleDeleteTemplate(row.id)}
-                        okText="删除"
-                        cancelText="取消"
-                      >
-                        <Button type="link" size="small" danger className="app-workflow-config-library-action">
-                          删除
-                        </Button>
-                      </Popconfirm>
+                        />
+                      </Dropdown>
                     </Space>
                   );
                 },
@@ -1494,63 +1503,6 @@ export function WorkflowConfigModal({
                   设置
                 </Button>
               </Popover>
-              <Dropdown
-                trigger={["click"]}
-                menu={{
-                  items: [
-                    {
-                      key: "manage-assistants",
-                      icon: <UserOutlined />,
-                      label: `助手管理（${assistants.length}）`,
-                      onClick: () => handleTriggerExecutorAction("manage-assistants"),
-                    },
-                    {
-                      key: "manage-terminals",
-                      icon: <CodeOutlined />,
-                      label: `终端管理（${localEmployees.length}）`,
-                      onClick: () => handleTriggerExecutorAction("manage-terminals"),
-                    },
-                    { type: "divider" },
-                    {
-                      key: "create-agent",
-                      icon: <CompassOutlined />,
-                      label: "新增智能体",
-                      onClick: () => handleTriggerExecutorAction("create-agent"),
-                    },
-                    {
-                      key: "create-assistant",
-                      icon: <PlusOutlined />,
-                      label: "新增助手",
-                      onClick: () => handleTriggerExecutorAction("create-assistant"),
-                    },
-                    {
-                      key: "create-terminal",
-                      icon: <PlusOutlined />,
-                      label: "新增终端",
-                      onClick: () => handleTriggerExecutorAction("create-terminal"),
-                    },
-                  ],
-                }}
-              >
-                <Button size="small" type="text" icon={<TeamOutlined />}>
-                  角色入口
-                </Button>
-              </Dropdown>
-              <Button
-                size="small"
-                type="text"
-                icon={<ThunderboltOutlined />}
-                onClick={() =>
-                  setIntegrationTarget({
-                    workflowId: editingTemplateId,
-                    workflowName: workflowName.trim() || editingTemplate?.name || "未命名工作流",
-                    graph: canvasSnapshotToWorkflowGraphImpl(canvasSnapshot, fallbackEmployeeId),
-                    fromCanvas: true,
-                  })
-                }
-              >
-                触发与集成
-              </Button>
             </div>
 
             <div className="app-workflow-studio-topbar__center">
@@ -1591,25 +1543,80 @@ export function WorkflowConfigModal({
                 </Button>
               </Dropdown>
 
-              <Button
-                size="small"
-                type="text"
-                icon={<AppstoreAddOutlined />}
-                onClick={() => setPresetModalMode("apply")}
+              <Dropdown
+                trigger={["click"]}
+                menu={{
+                  items: [
+                    {
+                      key: "integration",
+                      icon: <ThunderboltOutlined />,
+                      label: "触发与集成",
+                      onClick: () =>
+                        setIntegrationTarget({
+                          workflowId: editingTemplateId,
+                          workflowName: workflowName.trim() || editingTemplate?.name || "未命名工作流",
+                          graph: canvasSnapshotToWorkflowGraphImpl(canvasSnapshot, fallbackEmployeeId),
+                          fromCanvas: true,
+                        }),
+                    },
+                    {
+                      key: "apply-template",
+                      icon: <AppstoreAddOutlined />,
+                      label: "套用预设模板",
+                      onClick: () => setPresetModalMode("apply"),
+                    },
+                    {
+                      key: "export-dsl",
+                      icon: <DownloadOutlined />,
+                      label: "导出 JSON (DSL)",
+                      onClick: handleExportCurrentCanvas,
+                    },
+                    { type: "divider" },
+                    {
+                      key: "roles",
+                      icon: <TeamOutlined />,
+                      label: "角色与执行体",
+                      children: [
+                        {
+                          key: "manage-assistants",
+                          icon: <UserOutlined />,
+                          label: `助手管理（${assistants.length}）`,
+                          onClick: () => handleTriggerExecutorAction("manage-assistants"),
+                        },
+                        {
+                          key: "manage-terminals",
+                          icon: <CodeOutlined />,
+                          label: `终端管理（${localEmployees.length}）`,
+                          onClick: () => handleTriggerExecutorAction("manage-terminals"),
+                        },
+                        { type: "divider" },
+                        {
+                          key: "create-agent",
+                          icon: <CompassOutlined />,
+                          label: "新增智能体",
+                          onClick: () => handleTriggerExecutorAction("create-agent"),
+                        },
+                        {
+                          key: "create-assistant",
+                          icon: <PlusOutlined />,
+                          label: "新增助手",
+                          onClick: () => handleTriggerExecutorAction("create-assistant"),
+                        },
+                        {
+                          key: "create-terminal",
+                          icon: <PlusOutlined />,
+                          label: "新增终端",
+                          onClick: () => handleTriggerExecutorAction("create-terminal"),
+                        },
+                      ],
+                    },
+                  ],
+                }}
               >
-                模板
-              </Button>
-
-              <Tooltip title="导出当前工作流为 JSON (DSL)">
-                <Button
-                  size="small"
-                  type="text"
-                  icon={<DownloadOutlined />}
-                  onClick={handleExportCurrentCanvas}
-                >
-                  导出
+                <Button size="small" type="text" icon={<EllipsisOutlined />}>
+                  更多
                 </Button>
-              </Tooltip>
+              </Dropdown>
             </div>
 
             <div className="app-workflow-studio-topbar__right">
@@ -1630,20 +1637,26 @@ export function WorkflowConfigModal({
                 }
                 content={checklistContent}
               >
-                <Badge count={effectiveValidationErrors.length} size="small" offset={[-2, 2]}>
-                  <Button
-                    size="small"
-                    icon={
-                      effectiveValidationErrors.length > 0 ? (
-                        <ExclamationCircleOutlined style={{ color: "#ff4d4f" }} />
-                      ) : (
-                        <CheckCircleOutlined style={{ color: "#52c41a" }} />
-                      )
-                    }
-                  >
-                    检查清单
-                  </Button>
-                </Badge>
+                {effectiveValidationErrors.length > 0 ? (
+                  <Badge count={effectiveValidationErrors.length} size="small" offset={[-2, 2]}>
+                    <Button
+                      size="small"
+                      danger
+                      icon={<ExclamationCircleOutlined />}
+                    >
+                      待修复
+                    </Button>
+                  </Badge>
+                ) : (
+                  <Tooltip title="检查清单：画布结构校验通过">
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<CheckCircleOutlined style={{ color: "#52c41a" }} />}
+                      aria-label="检查清单"
+                    />
+                  </Tooltip>
+                )}
               </Popover>
 
               <Button
@@ -1656,54 +1669,90 @@ export function WorkflowConfigModal({
                 {dryRunOpen ? "关闭试运行" : "试运行"}
               </Button>
 
-              {onRunWorkflowNow && editingTemplate && currentGraphStatus === "published" ? (
-                <Button
-                  size="small"
-                  icon={<PlayCircleOutlined />}
-                  onClick={() =>
-                    setRunNowTarget({
-                      workflow: editingTemplate,
-                      graph: canvasSnapshotToWorkflowGraphImpl(canvasSnapshot, fallbackEmployeeId),
-                    })
-                  }
-                >
-                  立即运行
-                </Button>
-              ) : null}
-
-              <Tooltip title="快捷键 ⌘S">
-                <Button
-                  size="small"
-                  icon={<SaveOutlined />}
-                  loading={loading}
-                  onClick={() => void persistWorkflow("draft")}
-                >
-                  {editingTemplate ? "保存草稿" : "创建草稿"}
-                </Button>
-              </Tooltip>
-
-              {onRunWorkflowNow ? (
-                <Tooltip title="校验发布并立即打开运行窗口">
-                  <Button
-                    size="small"
-                    icon={<RocketOutlined />}
-                    loading={loading}
-                    onClick={() => void persistWorkflow("published", { openRunAfterPublish: true })}
-                  >
-                    发布并运行
-                  </Button>
-                </Tooltip>
-              ) : null}
-
-              <Button
-                size="small"
-                type="primary"
-                icon={<SendOutlined />}
-                loading={loading}
-                onClick={() => void persistWorkflow("published")}
-              >
-                发布工作流
-              </Button>
+              {(() => {
+                const canDirectRun =
+                  Boolean(onRunWorkflowNow) && Boolean(editingTemplate) && currentGraphStatus === "published" && !isDirty;
+                return (
+                  <Space.Compact size="small">
+                    {canDirectRun && editingTemplate ? (
+                      <Button
+                        size="small"
+                        type="primary"
+                        icon={<PlayCircleOutlined />}
+                        onClick={() =>
+                          setRunNowTarget({
+                            workflow: editingTemplate,
+                            graph: canvasSnapshotToWorkflowGraphImpl(canvasSnapshot, fallbackEmployeeId),
+                          })
+                        }
+                      >
+                        立即运行
+                      </Button>
+                    ) : onRunWorkflowNow ? (
+                      <Button
+                        size="small"
+                        type="primary"
+                        icon={<RocketOutlined />}
+                        loading={loading}
+                        onClick={() => void persistWorkflow("published", { openRunAfterPublish: true })}
+                      >
+                        发布并运行
+                      </Button>
+                    ) : (
+                      <Button
+                        size="small"
+                        type="primary"
+                        icon={<SendOutlined />}
+                        loading={loading}
+                        onClick={() => void persistWorkflow("published")}
+                      >
+                        发布工作流
+                      </Button>
+                    )}
+                    <Dropdown
+                      trigger={["click"]}
+                      placement="bottomRight"
+                      menu={{
+                        items: [
+                          ...(canDirectRun
+                            ? [
+                                {
+                                  key: "republish",
+                                  icon: <SendOutlined />,
+                                  label: "重新发布",
+                                  onClick: () => void persistWorkflow("published"),
+                                },
+                              ]
+                            : onRunWorkflowNow
+                              ? [
+                                  {
+                                    key: "publish-only",
+                                    icon: <SendOutlined />,
+                                    label: "仅发布工作流",
+                                    onClick: () => void persistWorkflow("published"),
+                                  },
+                                ]
+                              : []),
+                          {
+                            key: "save-draft",
+                            icon: <SaveOutlined />,
+                            label: editingTemplate ? "保存草稿 (⌘S)" : "创建草稿 (⌘S)",
+                            onClick: () => void persistWorkflow("draft"),
+                          },
+                        ],
+                      }}
+                    >
+                      <Button
+                        size="small"
+                        type="primary"
+                        icon={<DownOutlined />}
+                        loading={loading}
+                        aria-label="更多保存与发布选项"
+                      />
+                    </Dropdown>
+                  </Space.Compact>
+                );
+              })()}
             </div>
           </header>
 

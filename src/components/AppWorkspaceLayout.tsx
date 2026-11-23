@@ -92,6 +92,7 @@ import { setPageMonitorAutoFixHandler } from "../stores/chromeDevtoolsMonitorRun
 import type { CenterView } from "./ClaudeSessions/ClaudeChat";
 import { WORKSPACE_MEMO_PANEL_NODE, WORKSPACE_QUICK_ACTIONS_PANEL_NODE, WORKSPACE_TODOS_PANEL_NODE } from "./workspaceAuxPanelNodes";
 import { DeferredWorkspaceRequirementModal } from "./WorkspaceMemoPanel/DeferredWorkspaceRequirementModal";
+import { DeferredWorkspaceTodoCreateModal } from "./WorkspaceTodosCenterPanel/DeferredWorkspaceTodoCreateModal";
 import { TERMINAL_CENTER_SLOT_SENTINEL } from "./TerminalPanel/terminalCenterSlot";
 import { WorkspaceFileTreeRail } from "./WorkspaceFileTreeRail";
 import type { WorkspaceFileTreeRailContext } from "./WorkspaceFileTreeRail/types";
@@ -2309,6 +2310,8 @@ export function AppWorkspaceLayout({
                 antigravityAvailable={antigravityAvailable}
                 deepseekAvailable={deepseekAvailable}
               />
+
+              <DeferredWorkspaceTodoCreateModal />
 
               {progressMonitorHasOpenedRef.current ? (
                 <ErrorBoundary type="local" fallbackTitle="进度监控面板出错">

@@ -256,19 +256,21 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
           <span>新建 BOT 角色</span>
         </button>
         <div className="bot-roster-sidebar__header-icons">
-          <Tooltip title="搜索 Bot">
-            <Button
-              size="small"
-              type={searchOpen || query ? "primary" : "text"}
-              ghost={searchOpen || Boolean(query)}
-              icon={<SearchOutlined />}
-              aria-label="搜索 Bot"
-              onClick={() => {
-                setSearchOpen((v) => !v);
-                if (searchOpen) setQuery("");
-              }}
-            />
-          </Tooltip>
+          {(roster.length > 3 || searchOpen || Boolean(query)) && (
+            <Tooltip title="搜索 Bot">
+              <Button
+                size="small"
+                type={searchOpen || query ? "primary" : "text"}
+                ghost={searchOpen || Boolean(query)}
+                icon={<SearchOutlined />}
+                aria-label="搜索 Bot"
+                onClick={() => {
+                  setSearchOpen((v) => !v);
+                  if (searchOpen) setQuery("");
+                }}
+              />
+            </Tooltip>
+          )}
           <Dropdown
             trigger={["click"]}
             menu={{

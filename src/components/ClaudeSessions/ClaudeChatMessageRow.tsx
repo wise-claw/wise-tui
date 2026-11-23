@@ -1,4 +1,5 @@
 import { memo, useMemo, type ReactNode } from "react";
+import { ThunderboltOutlined } from "@ant-design/icons";
 import type { ClaudeMessage, SessionConversationTaskItem } from "../../types";
 import type { DispatchRecordMeta, SessionDispatchLookup } from "../../utils/claudeChatMessageDisplay";
 import { MessagePartsDisplay } from "./MessageParts";
@@ -17,6 +18,8 @@ import { UserMessageDisplayBody } from "./UserMessageDisplayBody";
 import { ChatMessageRowActions } from "./ChatMessageRowActions";
 import { useChatMessageCopyText } from "./useChatMessageCopyText";
 import { useShowThinkingMessages } from "../../stores/showThinkingMessagesStore";
+import { extractSuggestedSlashCommands } from "../../utils/extractSuggestedSlashCommands";
+import { dispatchApplyComposerCommonPhrase } from "../../constants/composerCommonPhraseEvents";
 
 interface Props {
   sessionId?: string;
@@ -153,6 +156,24 @@ function ClaudeChatMessageRowInner({
     );
   }
 
+  const suggestedSlashCommands = useMemo(() => {
+    if (streamingThisBubble || msg.role === "user" || dispatchMeta) return [];
+    return extractSuggestedSlashCommands(copyText || msg.content || "");
+  }, [streamingThisBubble, msg.role, dispatchMeta, copyText, msg.content]);
+
+  const runSuggestedSlashCommand = (command: string) => {
+    if (sessionId) {
+      dispatchApplyComposerCommonPhrase(sessionId, {
+        id: `suggested-slash:${command}`,
+        title: command,
+        text: command,
+        action: "send",
+      });
+      return;
+    }
+    onReplayUserMessage?.(command);
+  };
+
   return (
     <div
       data-message-id={String(msg.id)}
@@ -169,6 +190,22 @@ function ClaudeChatMessageRowInner({
           floating
         />
         <div className="app-claude-message-content">{visibleBody}</div>
+        {suggestedSlashCommands.length > 0 ? (
+          <div className="app-claude-message-quick-commands" role="group" aria-label="推荐快捷命令">
+            {suggestedSlashCommands.map((command) => (
+              <button
+                key={command}
+                type="button"
+                className="app-claude-message-quick-cmd-btn"
+                title={`一键执行 ${command}`}
+                onClick={() => runSuggestedSlashCommand(command)}
+              >
+                <ThunderboltOutlined aria-hidden />
+                <span>执行 {command}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
     </div>
   );

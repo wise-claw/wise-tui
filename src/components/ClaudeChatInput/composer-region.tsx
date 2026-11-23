@@ -423,6 +423,8 @@ interface ComposerInnerProps {
    * 不影响 `composerFooterChrome` 的全局配置（中栏依旧按用户偏好显示）。
    * 多屏（`paneCount > 1`）同样强制仅图标，与紧凑模式一致。 */
   compactFooterChrome?: boolean;
+  /** 嵌入底栏左侧图标组的紧凑快捷入口触发器（替代输入框上方独立快捷栏）。 */
+  quickActionsSlot?: ReactNode;
   /** HUD 胶囊：隐藏附件/常用语；仓库与运行时在条左侧，发送/退出走 trailing。 */
   hudChrome?: boolean;
   hudLeadingActions?: ReactNode;
@@ -735,6 +737,7 @@ function ComposerInner({
   paneRuntimeOverride = null,
   onUpdatePaneRuntimeOverride,
   compactFooterChrome = false,
+  quickActionsSlot,
   hudChrome = false,
   hudLeadingActions,
   hudBeforeSendActions,
@@ -3517,7 +3520,8 @@ function ComposerInner({
     const hasLeftIcons =
       composerFooterChrome.showComposerFooterAttachButton ||
       composerFooterChrome.showComposerFooterScreenshotButton ||
-      (composerFooterChrome.showComposerFooterVoiceButton && speechDictation.supported);
+      (composerFooterChrome.showComposerFooterVoiceButton && speechDictation.supported) ||
+      Boolean(quickActionsSlot);
     return (
       <div
         className="app-claude-semi-footer-toolbar-left"
@@ -3657,6 +3661,7 @@ function ComposerInner({
                 </span>
               </Popover>
             ) : null}
+            {quickActionsSlot}
           </span>
         ) : null}
         {hasLeftIcons && !conversationTarget ? (
@@ -3742,6 +3747,7 @@ function ComposerInner({
     speechPrefs.sendMode,
     voiceSettingsPanel,
     compactFooterChrome,
+    quickActionsSlot,
     paneCount,
     repositoryPickerSelect,
     worktreeMode,
@@ -4386,6 +4392,8 @@ export interface ComposerRegionProps {
    * 不影响 `composerFooterChrome` 的全局配置（中栏依旧按用户偏好显示）。
    * 多屏（`paneCount > 1`）同样强制仅图标，与紧凑模式一致。 */
   compactFooterChrome?: boolean;
+  /** 嵌入底栏左侧图标组的紧凑快捷入口触发器（替代输入框上方独立快捷栏）。 */
+  quickActionsSlot?: ReactNode;
   /** HUD 胶囊：隐藏附件/常用语；仓库与运行时在条左侧，发送/退出走 trailing。 */
   hudChrome?: boolean;
   hudLeadingActions?: ReactNode;

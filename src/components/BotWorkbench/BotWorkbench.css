@@ -781,6 +781,18 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
 }
 
+.bot-floating-pill--compact {
+  height: 28px;
+  gap: 6px;
+  padding: 0 10px 0 11px;
+  box-shadow: none;
+}
+
+.bot-floating-pill--compact .bot-floating-pill__meta {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+}
+
 .bot-floating-pill:hover {
   border-color: var(--ant-color-border);
   box-shadow: var(--wise-elevation-2);
@@ -1883,14 +1895,14 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-top: 2px;
+  margin-top: 16px;
 }
 
 .bot-welcome-routine-pill {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 10px 5px 12px;
+  padding: 6px 10px 6px 12px;
   border-radius: 10px;
   border: 1px solid var(--ant-color-border-secondary);
   background: var(--ant-color-bg-container);
@@ -1898,8 +1910,13 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   transition: border-color 120ms ease, background 120ms ease;
 }
 
+.bot-welcome-routine-pill--clickable {
+  cursor: pointer;
+}
+
 .bot-welcome-routine-pill:hover {
   border-color: var(--ant-color-primary-border);
+  background: var(--wise-row-hover-bg);
 }
 
 .bot-welcome-routine-pill__dot {
