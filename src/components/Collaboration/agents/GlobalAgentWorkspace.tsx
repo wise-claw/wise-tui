@@ -41,7 +41,6 @@ import {
   listCollabRequirements,
   newCollabRequestId,
   onCollabChanged,
-  openBotBrowser,
   requestCollabStop,
   setCollabAgentStatus,
   type buildRoutinePresetFromSkill,
@@ -78,18 +77,28 @@ import {
 } from "./globalAgentWorkspaceState";
 import { BotThreadsSidebar, type BotThreadSelection } from "./BotThreadsSidebar";
 import { BotInspectorPanel, type BotInspectorTab } from "./BotInspectorPanel";
+import { BotBrowserPanel, useBotBrowserTabs } from "../../BotWorkbench/BotBrowserPanel";
 import { BotApprovalCard } from "./BotApprovalCard";
 import { BotTaskBriefModal } from "./BotTaskBriefModal";
 import { BotTeachSkillModal } from "./BotTeachSkillModal";
 import { BotBlueprintExportModal } from "./BotBlueprintModal";
 import "./GlobalAgentWorkspace.css";
+import "../../BotWorkbench/BotWorkbench.css";
 
 const Editor = lazyWithRetry(() => import("./CollabAgentEditorDrawer").then((m) => ({ default: m.CollabAgentEditorDrawer })));
 const noop = () => {};
 const RECENT_SNAPSHOT_WINDOW = 36;
 const RELOAD_DEBOUNCE_MS = 150;
 
-function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectContext?: string | null }) {
+function AgentWorkspace({
+  agentId,
+  projectContext,
+  parked,
+}: {
+  agentId: string;
+  projectContext?: string | null;
+  parked: boolean;
+}) {
   const { message } = App.useApp();
   const codexAvailable = useAgentRegistryCodexAvailable();
   const cursorAvailable = useAgentRegistryCursorAvailable();
@@ -113,6 +122,7 @@ function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectC
   const initializedThreadRef = useRef(false);
   const [threadsOpen, setThreadsOpen] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<BotInspectorTab | null>(null);
+  const browser = useBotBrowserTabs();
 
   const [dismissedFailureId, setDismissedFailureId] = useState<string | null>(null);
   const [enabling, setEnabling] = useState(false);
@@ -421,8 +431,19 @@ function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectC
   }, [agent, enabling, message, reload]);
 
   const toggleInspector = (tab: BotInspectorTab) => {
-    setInspectorTab((prev) => (prev === tab ? null : tab));
+    setInspectorTab((prev) => {
+      const next = prev === tab ? null : tab;
+      if (next) browser.closePanel();
+      return next;
+    });
   };
+
+  const handleToggleBrowser = useCallback(() => {
+    if (!browser.open) {
+      setInspectorTab(null);
+    }
+    browser.toggleOpen();
+  }, [browser]);
 
   const handleConvertSkillToRoutine = (preset: ReturnType<typeof buildRoutinePresetFromSkill>) => {
     setRoutinePresetDraft({
@@ -571,15 +592,14 @@ function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectC
               onClick={() => toggleInspector("team")}
             />
           </Tooltip>
-          <Tooltip title="打开 Wise 内置浏览器">
+          <Tooltip title={browser.open ? "收起 Wise 内置浏览器" : "打开 Wise 内置浏览器"}>
             <Button
-              type="text"
+              type={browser.open ? "primary" : "text"}
+              ghost={browser.open}
               size="small"
               icon={<GlobalOutlined />}
               aria-label="打开内置浏览器"
-              onClick={() => {
-                void openBotBrowser("about:blank").catch((e) => message.error(formatCollabError(e)));
-              }}
+              onClick={handleToggleBrowser}
             />
           </Tooltip>
           <Tooltip title="分享 / 导出智能体蓝图（脱敏）">
@@ -878,6 +898,20 @@ function AgentWorkspace({ agentId, projectContext }: { agentId: string; projectC
             onChanged={() => void reload()}
           />
         )}
+
+        {browser.open && (
+          <BotBrowserPanel
+            tabs={browser.tabs}
+            activeKey={browser.activeKey}
+            visible={!parked}
+            onSelectTab={browser.selectTab}
+            onNewTab={browser.openNewBlankTab}
+            onOpenUrl={browser.openUrl}
+            onCloseTab={browser.closeTab}
+            onUpdateTab={browser.updateTab}
+            onClose={browser.closePanel}
+          />
+        )}
       </div>
 
       <BotTaskBriefModal
@@ -931,6 +965,7 @@ export function GlobalAgentWorkspace({ parked = false }: { parked?: boolean }) {
         key={state.globalAgentId}
         agentId={state.globalAgentId}
         projectContext={state.agentProjectContext}
+        parked={parked}
       />
     </div>
   );

@@ -1702,9 +1702,29 @@ export function AppWorkspaceLayout({
     ],
   );
 
-  // `wise open <url>` / `wise-collab ui open-web`：本机 CLI 请求在当前工作区的
-  // 内置浏览器打开网页，复用上面同一个打开文件入口（URL 会自动分流到网页 tab）。
-  useWiseOpenWebPreview(openRepositoryFileWithPreference);
+  const botModeRef = useRef(botMode);
+  botModeRef.current = botMode;
+  const botBrowserRequestSeqRef = useRef(0);
+  const [botBrowserOpenRequest, setBotBrowserOpenRequest] = useState<{
+    id: number;
+    url: string;
+  } | null>(null);
+
+  const handleWiseOpenWebPreview = useCallback(
+    (url: string) => {
+      if (botModeRef.current) {
+        botBrowserRequestSeqRef.current += 1;
+        setBotBrowserOpenRequest({ id: botBrowserRequestSeqRef.current, url });
+        return;
+      }
+      openRepositoryFileWithPreference(url);
+    },
+    [openRepositoryFileWithPreference],
+  );
+
+  // `wise open <url>` / `wise-collab ui open-web`：本机 CLI 或 Bot 请求打开内置浏览器；
+  // 当前停留在 Bot 工作台时直接在 Bot 窗口内嵌浏览器中打开，其它场景复用主对话区网页 tab。
+  useWiseOpenWebPreview(handleWiseOpenWebPreview);
 
   /** 切换编辑器 Tab 时让文件树跟随定位到该文件。仅当文件树已可见时才触发，不强制展开侧栏。
    *  当前 hook 的 `setFileEditorActivePath` 是"按 paneIndex 的 setter 闭包"；routing
@@ -2120,6 +2140,8 @@ export function AppWorkspaceLayout({
                           <LazyBotWorkbench
                             repositories={authorPanelProps.automationPanelProps.repositories}
                             requestedBotId={requestedBotId}
+                            active={botMode}
+                            browserOpenRequest={botBrowserOpenRequest}
                             workflowTemplates={authorPanelProps.workflowConfigProps?.templates}
                             workflowGraphsByWorkflowId={workflowsWorkbenchRuntimeProps?.workflowGraphsByWorkflowId}
                             onOpenScheduledTasks={activityBarProps.onSelectScheduledTasks}

@@ -1471,3 +1471,186 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+
+/* ── Embedded Bot Browser Split Panel ── */
+
+.bot-browser-panel {
+  position: relative;
+  flex-shrink: 0;
+  min-width: 360px;
+  max-width: 76vw;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container, #fff);
+  overflow: hidden;
+}
+
+.bot-browser-panel--expanded {
+  width: 66vw !important;
+  max-width: 76vw;
+}
+
+.bot-browser-panel--resizing {
+  user-select: none;
+}
+
+.bot-browser-panel__resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 4;
+  transition: background 120ms ease;
+}
+
+.bot-browser-panel__resize-handle:hover,
+.bot-browser-panel--resizing .bot-browser-panel__resize-handle {
+  background: color-mix(in srgb, var(--ant-color-primary) 45%, transparent);
+}
+
+.bot-browser-panel__tabbar {
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 6px 0 8px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  background: var(--wise-surface-recessed, rgba(0, 0, 0, 0.02));
+}
+
+.bot-browser-panel__tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.bot-browser-panel__tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.bot-browser-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+  min-width: 76px;
+  height: 26px;
+  padding: 0 6px 0 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.bot-browser-tab:hover {
+  background: var(--wise-row-hover-bg, rgba(0, 0, 0, 0.04));
+  color: var(--ant-color-text);
+}
+
+.bot-browser-tab--active {
+  background: var(--ant-color-bg-container, #fff);
+  border-color: var(--ant-color-border-secondary);
+  color: var(--ant-color-text);
+  font-weight: 500;
+  box-shadow: var(--wise-elevation-1);
+}
+
+:root[data-wise-theme="dark"] .bot-browser-tab--active {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.bot-browser-tab__icon {
+  font-size: 11.5px;
+  color: var(--ant-color-text-tertiary);
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.bot-browser-tab--active .bot-browser-tab__icon {
+  color: var(--ant-color-primary);
+}
+
+.bot-browser-tab__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-browser-tab__close {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.bot-browser-tab__close:hover {
+  background: var(--ant-color-fill-secondary);
+  color: var(--ant-color-text);
+}
+
+.bot-browser-panel__add-btn {
+  flex-shrink: 0;
+}
+
+.bot-browser-panel__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.bot-browser-panel__body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.bot-browser-panel__surface {
+  display: none;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+}
+
+.bot-browser-panel__surface--active {
+  display: flex;
+}
+
+.bot-browser-pill--active {
+  border-color: var(--ant-color-primary-border) !important;
+  background: var(--ant-color-primary-bg) !important;
+  color: var(--ant-color-primary) !important;
+}

@@ -39,6 +39,7 @@ export interface BotFloatingHeaderProps {
   rosterOpen: boolean;
   threadsOpen: boolean;
   inspectorTab: BotInspectorTab | null;
+  browserOpen?: boolean;
   runningBgCount: number;
   pendingApprovalCount: number;
   isForegroundActive: boolean;
@@ -75,6 +76,7 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
   rosterOpen,
   threadsOpen,
   inspectorTab,
+  browserOpen = false,
   runningBgCount,
   pendingApprovalCount,
   isForegroundActive,
@@ -461,9 +463,10 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
               onClick={() => onToggleInspector("channels")}
             />
           </Tooltip>
-          <Tooltip title="打开内置浏览器">
+          <Tooltip title={browserOpen ? "收起内置浏览器" : "打开内置浏览器"}>
             <Button
-              type="text"
+              type={browserOpen ? "primary" : "text"}
+              ghost={browserOpen}
               size="small"
               icon={<GlobalOutlined />}
               aria-label="打开内置浏览器"

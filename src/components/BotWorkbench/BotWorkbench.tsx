@@ -50,7 +50,6 @@ import {
   markBotRead,
   newCollabRequestId,
   onCollabChanged,
-  openBotBrowser,
   requestCollabStop,
   setCollabAgentStatus,
   updateBotRosterPrefs,
@@ -118,6 +117,11 @@ import { CollabAgentCreateModal } from "../Collaboration/agents/CollabAgentCreat
 import { BotAvatar } from "./BotAvatar";
 import { BotRosterSidebar } from "./BotRosterSidebar";
 import { BotFloatingHeader } from "./BotFloatingHeader";
+import {
+  BotBrowserPanel,
+  useBotBrowserTabs,
+  type BotBrowserController,
+} from "./BotBrowserPanel";
 import { BotBackgroundTaskCard } from "./BotBackgroundTaskCard";
 import { BotBackgroundTaskModal } from "./BotBackgroundTaskModal";
 import {
@@ -140,6 +144,8 @@ const RELOAD_DEBOUNCE_MS = 160;
 export interface BotWorkbenchProps {
   repositories: Repository[];
   requestedBotId?: string | null;
+  active?: boolean;
+  browserOpenRequest?: { id: number; url: string } | null;
   workflowTemplates?: WorkflowTemplateItem[];
   workflowGraphsByWorkflowId?: Record<string, WorkflowGraph>;
   onOpenScheduledTasks?: () => void;
@@ -152,6 +158,8 @@ interface BotActiveStageProps {
   repositories: Repository[];
   partnerAgents: CollabAgentSummary[];
   linkedWorkflows: AgentWorkflowReference[];
+  workbenchActive: boolean;
+  browser: BotBrowserController;
   requestedInspectorTab?: BotInspectorTab | null;
   requestedAction?: { kind: "dispatch-bg-task" | "task-brief"; nonce: number } | null;
   rosterOpen: boolean;
@@ -169,6 +177,8 @@ function BotActiveStage({
   repositories,
   partnerAgents,
   linkedWorkflows,
+  workbenchActive,
+  browser,
   requestedInspectorTab = null,
   requestedAction = null,
   rosterOpen,
@@ -238,9 +248,16 @@ function BotActiveStage({
   const handledRequestedActionNonceRef = useRef<number>(0);
   useEffect(() => {
     if (requestedInspectorTab) {
+      browser.closePanel();
       setInspectorTab(requestedInspectorTab);
     }
-  }, [requestedInspectorTab]);
+  }, [browser, requestedInspectorTab]);
+
+  useEffect(() => {
+    if (browser.open) {
+      setInspectorTab(null);
+    }
+  }, [browser.open]);
 
   useEffect(() => {
     if (!requestedAction || handledRequestedActionNonceRef.current === requestedAction.nonce) return;
@@ -669,8 +686,19 @@ function BotActiveStage({
   };
 
   const toggleInspector = (tab: BotInspectorTab) => {
-    setInspectorTab((prev) => (prev === tab ? null : tab));
+    setInspectorTab((prev) => {
+      const next = prev === tab ? null : tab;
+      if (next) browser.closePanel();
+      return next;
+    });
   };
+
+  const handleToggleBrowser = useCallback(() => {
+    if (!browser.open) {
+      setInspectorTab(null);
+    }
+    browser.toggleOpen();
+  }, [browser]);
 
   const starterPrompts = useMemo(() => buildGlobalAgentStarterPrompts(agent), [agent]);
   const visibleFailure =
@@ -694,6 +722,7 @@ function BotActiveStage({
         rosterOpen={rosterOpen}
         threadsOpen={threadsOpen}
         inspectorTab={inspectorTab}
+        browserOpen={browser.open}
         runningBgCount={totalRunningBgCount}
         pendingApprovalCount={pendingApprovalsAll.length}
         isForegroundActive={timeline.isActive}
@@ -703,9 +732,7 @@ function BotActiveStage({
         onToggleInspector={toggleInspector}
         onDispatchBackgroundTask={() => void handleOpenBgTaskModal()}
         onOpenTaskBrief={() => setTaskBriefOpen(true)}
-        onOpenBrowser={() => {
-          void openBotBrowser("about:blank").catch((e) => message.error(formatCollabError(e)));
-        }}
+        onOpenBrowser={handleToggleBrowser}
         onOpenShare={() => onOpenShare(agentId)}
         onOpenSettings={() => onOpenSettings(agentId)}
         onChangeAvatarStyle={(style) => void handleChangeAvatarStyle(style)}
@@ -1054,11 +1081,9 @@ function BotActiveStage({
                       )}
                       <button
                         type="button"
-                        className="app-session-quick-pill"
-                        onClick={() => {
-                          void openBotBrowser("about:blank").catch((e) => message.error(formatCollabError(e)));
-                        }}
-                        title="打开 Wise 内置浏览器"
+                        className={`app-session-quick-pill${browser.open ? " bot-browser-pill--active" : ""}`}
+                        onClick={handleToggleBrowser}
+                        title={browser.open ? "收起 Wise 内置浏览器" : "打开 Wise 内置浏览器"}
                       >
                         <GlobalOutlined />
                         <span>内置浏览器</span>
@@ -1200,6 +1225,20 @@ function BotActiveStage({
             }}
           />
         )}
+
+        {browser.open && (
+          <BotBrowserPanel
+            tabs={browser.tabs}
+            activeKey={browser.activeKey}
+            visible={workbenchActive}
+            onSelectTab={browser.selectTab}
+            onNewTab={browser.openNewBlankTab}
+            onOpenUrl={browser.openUrl}
+            onCloseTab={browser.closeTab}
+            onUpdateTab={browser.updateTab}
+            onClose={browser.closePanel}
+          />
+        )}
       </div>
 
       <BotBackgroundTaskModal
@@ -1258,12 +1297,21 @@ const VALID_BOT_INSPECTOR_TABS = new Set<BotInspectorTab>([
 export const BotWorkbench = memo(function BotWorkbench({
   repositories,
   requestedBotId,
+  active = true,
+  browserOpenRequest = null,
   workflowTemplates = [],
   workflowGraphsByWorkflowId = {},
   onOpenScheduledTasks,
   onOpenChannels,
 }: BotWorkbenchProps) {
   const { message } = App.useApp();
+  const browser = useBotBrowserTabs();
+  const lastBrowserRequestIdRef = useRef(0);
+  useEffect(() => {
+    if (!browserOpenRequest || browserOpenRequest.id === lastBrowserRequestIdRef.current) return;
+    lastBrowserRequestIdRef.current = browserOpenRequest.id;
+    browser.openUrl(browserOpenRequest.url);
+  }, [browser, browserOpenRequest]);
   const [roster, setRoster] = useState<BotRosterItem[]>([]);
   const [allAgents, setAllAgents] = useState<CollabAgentSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -1533,6 +1581,8 @@ export const BotWorkbench = memo(function BotWorkbench({
             repositories={repositories}
             partnerAgents={allAgents}
             linkedWorkflows={selectedLinkedWorkflows}
+            workbenchActive={active}
+            browser={browser}
             requestedInspectorTab={requestedInspectorTab}
             requestedAction={requestedAction}
             rosterOpen={rosterOpen}
