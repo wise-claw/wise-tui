@@ -1162,6 +1162,21 @@
   flex-shrink: 0;
 }
 
+.app-composer-runtime-settings-btn__chevron {
+  flex-shrink: 0;
+  opacity: 0.65;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.app-composer-runtime-settings-btn:hover:not(:disabled) .app-composer-runtime-settings-btn__chevron,
+.app-composer-runtime-settings-btn[aria-expanded="true"] .app-composer-runtime-settings-btn__chevron {
+  opacity: 1;
+}
+
+.app-composer-runtime-settings-btn[aria-expanded="true"] .app-composer-runtime-settings-btn__chevron {
+  transform: rotate(180deg);
+}
+
 .app-composer-runtime-settings-btn__engine-label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1271,6 +1286,7 @@
 
 .app-claude-composer[data-footer-labels-compact] .app-composer-runtime-settings-btn__engine-label,
 .app-claude-composer[data-footer-labels-compact] .app-composer-runtime-settings-btn__proxy-badge,
+.app-claude-composer[data-footer-labels-compact] .app-composer-runtime-settings-btn__chevron,
 .app-claude-composer[data-footer-labels-compact] .app-composer-model-picker-bar-label,
 .app-claude-composer[data-footer-labels-compact] .app-composer-model-picker__chevron,
 .app-claude-composer[data-footer-labels-compact] .app-composer-reasoning-tag .app-codex-permission-mode-pill__label {

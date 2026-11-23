@@ -7,6 +7,7 @@ import {
   ApartmentOutlined,
   CheckOutlined,
   CloudUploadOutlined,
+  HistoryOutlined,
   MinusOutlined,
   PlusOutlined,
   UnorderedListOutlined,
@@ -79,6 +80,7 @@ interface DiffModeProps {
   commitDraftHandleRef?: MutableRefObject<GitCommitDraftHandle | null>;
   onOpenFile?: (path: string, options?: GitPanelOpenFileOptions) => void;
   onBranchChanged?: () => void;
+  onOpenHistory?: () => void;
   /** 用户主动关闭某个 error banner；key 与 errors 字典的键一致（如 "commit"）。 */
   onDismissError?: (key: string) => void;
 }
@@ -101,6 +103,7 @@ function DiffModeInner({
   commitDraftHandleRef,
   onOpenFile,
   onBranchChanged,
+  onOpenHistory,
   onDismissError,
 }: DiffModeProps) {
   const { stagedPath, unstagedPath } = useGitChangesSelection(repositoryPath);
@@ -550,6 +553,7 @@ function DiffModeInner({
 
       {status.branch ? (
         <div className="git-diff-mode__head">
+          {hasChanges || commitMsg.trim().length > 0 ? (
           <div className="git-commit-section">
             <form
               className="git-commit-card"
@@ -564,10 +568,12 @@ function DiffModeInner({
                 variant="borderless"
                 placeholder={
                   hasChanges
-                    ? "提交信息..."
+                    ? "提交信息（⌘Enter）…"
                     : needsPublish
                       ? "本地分支尚未同步到远端，可直接同步"
-                      : "待推送提交，可 AI 生成描述后推送"
+                      : ahead > 0
+                        ? `工作区干净，有 ${ahead} 个提交待推送`
+                        : "暂无本地变更"
                 }
                 value={commitMsg}
                 onChange={(e) => {
@@ -681,8 +687,9 @@ function DiffModeInner({
             </div>
           </form>
           </div>
+          ) : null}
 
-          <div className="git-push-section">
+          <div className={`git-push-section${!hasChanges && !commitMsg.trim() ? " git-push-section--clean" : ""}`}>
             <div className="git-change-summary" aria-label={`变更合计，新增 ${status.additions} 行，删除 ${status.deletions} 行`}>
               <span className="git-change-summary__label">变更</span>
               <span className="git-file-add">+{status.additions}</span>
@@ -703,7 +710,7 @@ function DiffModeInner({
                     size="small"
                     icon={<ApartmentOutlined />}
                     onClick={() => setUnstagedViewMode("tree")}
-                    style={{ width: 24, height: 20, padding: 0, fontSize: 11 }}
+                    style={{ width: 20, height: 18, padding: 0, fontSize: 11 }}
                     aria-label="树状视图"
                   />
                   <Button
@@ -712,7 +719,7 @@ function DiffModeInner({
                     size="small"
                     icon={<UnorderedListOutlined />}
                     onClick={() => setUnstagedViewMode("list")}
-                    style={{ width: 24, height: 20, padding: 0, fontSize: 11 }}
+                    style={{ width: 20, height: 18, padding: 0, fontSize: 11 }}
                     aria-label="列表视图"
                   />
                 </span>
@@ -740,10 +747,72 @@ function DiffModeInner({
               同步到远端
             </Button>
           </div>
+        ) : ahead > 0 ? (
+          <div className="git-diff-mode__clean-card git-diff-mode__clean-card--ahead" role="status">
+            <div className="git-diff-mode__clean-card-head">
+              <span className="git-diff-mode__clean-card-status">
+                <CheckOutlined className="git-diff-mode__empty-icon" aria-hidden />
+                <span>工作区干净</span>
+              </span>
+              <span className="git-diff-mode__ahead-pill" title={`本地领先远端 ${ahead} 个提交`}>
+                待推送 {ahead}
+              </span>
+            </div>
+            <div className="git-diff-mode__clean-card-actions">
+              <Button
+                htmlType="button"
+                type="text"
+                size="small"
+                className="git-diff-mode__clean-push-btn"
+                title={`将本地 ${ahead} 个待推送提交推送至远端（${GIT_PUSH_SHORTCUT_LABEL}）`}
+                disabled={!canPush}
+                loading={loading.commitAndPush || pushPreparing}
+                icon={<CloudUploadOutlined />}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => void submitCommitAndPush()}
+              >
+                {loading.commitAndPush ? "推送中..." : pushPreparing ? "检查中..." : `立即推送`}
+              </Button>
+              {pushPreparing ? (
+                <Button
+                  htmlType="button"
+                  type="text"
+                  size="small"
+                  className="git-push-cancel-btn"
+                  onClick={cancelPushPreparation}
+                >
+                  取消
+                </Button>
+              ) : onOpenHistory ? (
+                <Button
+                  htmlType="button"
+                  type="text"
+                  size="small"
+                  className="git-diff-mode__clean-history-btn"
+                  icon={<HistoryOutlined />}
+                  onClick={onOpenHistory}
+                >
+                  提交历史
+                </Button>
+              ) : null}
+            </div>
+          </div>
         ) : (
           <div className="git-diff-mode__empty" role="status">
-            <CheckOutlined className="git-diff-mode__empty-icon" aria-hidden />
-            <span>没有检测到变更</span>
+            <span className="git-diff-mode__empty-main">
+              <CheckOutlined className="git-diff-mode__empty-icon" aria-hidden />
+              <span>工作区干净，没有未提交变更</span>
+            </span>
+            {onOpenHistory ? (
+              <button
+                type="button"
+                className="git-diff-mode__empty-history-link"
+                onClick={onOpenHistory}
+              >
+                <HistoryOutlined aria-hidden />
+                <span>查看提交历史</span>
+              </button>
+            ) : null}
           </div>
         )
       ) : null}

@@ -63,7 +63,6 @@ import {
   subscribeWorkbenchNavigationIntent,
 } from "../../stores/workbenchNavigationIntentStore";
 import { updateWiseWorkbenchPulse } from "../../stores/wiseWorkbenchPulseStore";
-import { WiseCapabilityLoopBar } from "../shared/WiseCapabilityLoopBar";
 import { listAgentAutomations } from "../../services/collaboration/agentAutomations";
 import { onCollabChanged } from "../../services/collaboration";
 import { describeCronExpression } from "../../services/collaboration/cronPresets";
@@ -898,8 +897,6 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
           </Button>
         </div>
       </header>
-
-      <WiseCapabilityLoopBar activeStage="automation" compact />
 
       {automationPause.global ? (
         <Alert

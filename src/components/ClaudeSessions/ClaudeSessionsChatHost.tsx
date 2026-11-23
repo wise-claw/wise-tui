@@ -702,6 +702,15 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
     return undefined;
   }, [chatContextRepository, paneCount, resolvedPaneRepositories, extraPanes, repositories]);
 
+  const handleOpenPrimarySearch = useCallback(() => {
+    const repoPath = activeSession?.repositoryPath?.trim() || chatContextRepository?.path?.trim();
+    if (repoPath && paneTopbarShared?.onSearchForRepository) {
+      paneTopbarShared.onSearchForRepository(repoPath);
+      return;
+    }
+    paneTopbarShared?.onSearch?.();
+  }, [activeSession?.repositoryPath, chatContextRepository?.path, paneTopbarShared]);
+
   if (!activeSession) {
     return (
       <SessionEmptyState
@@ -857,6 +866,8 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
           onLoadMoreTranscriptFromDisk={onLoadMoreTranscriptFromDisk}
           onCompactSessionHistory={onCompactSessionHistory}
           onClearSessionHistory={onClearSessionHistory}
+          onToggleTerminal={paneTopbarShared?.onToggleTerminal}
+          onOpenSearch={paneTopbarShared?.onSearch || paneTopbarShared?.onSearchForRepository ? handleOpenPrimarySearch : undefined}
         />
       )}
     </Suspense>

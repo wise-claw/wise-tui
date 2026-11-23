@@ -112,7 +112,19 @@ export const GitSyncActions = memo(function GitSyncActions({
             }}
           />
           {!compact && !loading.pull && behind > 0 ? (
-            <span className="sync-count sync-count--behind">{behind}</span>
+            <span
+              className="sync-count sync-count--behind"
+              onMouseDown={(event) => {
+                if (needsPublish) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  return;
+                }
+                invokeSyncAction(event, "pull", loading, onPull);
+              }}
+            >
+              {behind}
+            </span>
           ) : null}
         </span>
       </HoverHint>
@@ -134,6 +146,7 @@ export const GitSyncActions = memo(function GitSyncActions({
               className={`sync-count ${
                 needsPublish && ahead <= 0 ? "sync-count--publish" : "sync-count--ahead"
               }`}
+              onMouseDown={(event) => invokeSyncAction(event, "push", loading, onPush)}
             >
               {needsPublish && ahead <= 0 ? "新" : ahead}
             </span>

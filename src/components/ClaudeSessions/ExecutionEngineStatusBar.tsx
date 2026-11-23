@@ -57,7 +57,8 @@ function SessionTurnTimer({ timing }: { timing: ClaudeSession["turnTiming"] }) {
       }
     };
   }, [timing?.startedAt, timing?.completedAt]);
-  return <span className="app-engine-status__duration" title="发送消息后开始计时，停止或本轮问答结束时冻结">
+  const isRunning = Boolean(timing && timing.completedAt === null);
+  return <span className={`app-engine-status__duration${isRunning ? " app-engine-status__duration--live" : !timing ? " app-engine-status__item--empty" : ""}`} title="发送消息后开始计时，停止或本轮问答结束时冻结">
     本次用时 <b>{timing ? formatSessionTurnElapsed((timing.completedAt ?? now) - timing.startedAt) : "—"}</b>
   </span>;
 }
@@ -97,7 +98,7 @@ export function LiveRateLabel({ rate }: { rate?: { tokensPerSecond: number; upda
     const timer = window.setTimeout(() => setWindowExpired((value) => value + 1), remaining);
     return () => window.clearTimeout(timer);
   }, [updatedAt]);
-  return <span title={rate && !isFresh ? "当前无新增流式输出，回显上次实测速率（按 UTF-8 字节数估算 token，不含隐藏推理）" : RATE_TITLE}>实时 <b className={rate && !isFresh ? "app-engine-status__rate app-engine-status__rate--stale" : "app-engine-status__rate"}>{rate ? `约 ${rate.tokensPerSecond.toFixed(1)} tok/s${isFresh ? "" : "（旧）"}` : "—"}</b></span>;
+  return <span className={rate ? undefined : "app-engine-status__item--empty"} title={rate && !isFresh ? "当前无新增流式输出，回显上次实测速率（按 UTF-8 字节数估算 token，不含隐藏推理）" : RATE_TITLE}>实时 <b className={rate && !isFresh ? "app-engine-status__rate app-engine-status__rate--stale" : "app-engine-status__rate"}>{rate ? `约 ${rate.tokensPerSecond.toFixed(1)} tok/s${isFresh ? "" : "（旧）"}` : "—"}</b></span>;
 }
 
 const noopUnsubscribe = (): void => {};
@@ -228,9 +229,9 @@ export function ExecutionEngineStatusBar({ engine, turnTiming, session, showUnav
       <SessionLiveRateLabel sessionId={session?.id} />
       {hideQuotaWindows ? null : (
         <>
-          <span title={resetHint(selectedQuota.fiveHour)}>5小时可用 <b>{percent(selectedQuota.fiveHour)}</b></span>
-          <span title={resetHint(selectedQuota.weekly)}>周可用 <b>{percent(selectedQuota.weekly)}</b></span>
-          <span title={`${resetHint(selectedQuota.fiveHour)}${selectedQuota.unavailable && selectedQuota.updatedAt ? "（暂未刷新，显示上次获取的数据）" : ""}`} className="app-engine-status__updated">5小时重置 {time(selectedQuota.fiveHour?.resetsAt ?? null)}{selectedQuota.unavailable && selectedQuota.updatedAt ? "（旧）" : ""}</span>
+          <span className={!selectedQuota.fiveHour ? (!isCodex ? "app-engine-status__quota--unsupported" : "app-engine-status__item--empty") : undefined} title={resetHint(selectedQuota.fiveHour)}>5小时可用 <b>{percent(selectedQuota.fiveHour)}</b></span>
+          <span className={!selectedQuota.weekly ? (!isCodex ? "app-engine-status__quota--unsupported" : "app-engine-status__item--empty") : undefined} title={resetHint(selectedQuota.weekly)}>周可用 <b>{percent(selectedQuota.weekly)}</b></span>
+          <span title={`${resetHint(selectedQuota.fiveHour)}${selectedQuota.unavailable && selectedQuota.updatedAt ? "（暂未刷新，显示上次获取的数据）" : ""}`} className={`app-engine-status__updated${!selectedQuota.fiveHour?.resetsAt ? (!isCodex ? " app-engine-status__quota--unsupported" : " app-engine-status__item--empty") : ""}`}>5小时重置 {time(selectedQuota.fiveHour?.resetsAt ?? null)}{selectedQuota.unavailable && selectedQuota.updatedAt ? "（旧）" : ""}</span>
         </>
       )}
     </div>

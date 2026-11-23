@@ -19,7 +19,6 @@ import {
 } from "../../stores/workbenchNavigationIntentStore";
 import { updateWiseWorkbenchPulse } from "../../stores/wiseWorkbenchPulseStore";
 import { ChannelsPanel, type ChannelKey } from "../ChannelsPanel";
-import { WiseCapabilityLoopBar } from "../shared/WiseCapabilityLoopBar";
 import "./ChannelsWorkbench.css";
 
 const VALID_CHANNEL_TABS = new Set<ChannelKey>([
@@ -178,8 +177,6 @@ export const ChannelsWorkbench = memo(function ChannelsWorkbench({
           ) : null}
         </Space>
       </header>
-
-      <WiseCapabilityLoopBar activeStage="channels" compact />
 
       <main className="channels-workbench__body">
         <div className="channels-workbench__stage">

@@ -529,6 +529,22 @@ function ComposerRuntimeSettingsTriggerImpl({
               代理
             </span>
           ) : null}
+          {triggerLabel ? (
+            <svg
+              className="app-composer-runtime-settings-btn__chevron"
+              width="10"
+              height="10"
+              viewBox="0 0 12 12"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <path d="M3 4.5 6 7.5 9 4.5" />
+            </svg>
+          ) : null}
         </button>
       </HoverHint>
     </Dropdown>

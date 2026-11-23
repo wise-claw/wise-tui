@@ -41,7 +41,6 @@ import {
   subscribeWorkbenchNavigationIntent,
 } from "../../stores/workbenchNavigationIntentStore";
 import { updateWiseWorkbenchPulse } from "../../stores/wiseWorkbenchPulseStore";
-import { WiseCapabilityLoopBar } from "../shared/WiseCapabilityLoopBar";
 import {
   agentStatusLabel,
   DISPATCH_MODE_LABELS,
@@ -303,8 +302,6 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
           </Button>
         </div>
       </header>
-
-      <WiseCapabilityLoopBar activeStage="agents" compact />
 
       <div className="agents-workbench__nav">
         <Segmented<AgentsTabKey>

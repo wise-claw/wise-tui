@@ -6,15 +6,37 @@
   flex-shrink: 0;
   gap: 4px 12px;
   min-height: 22px;
-  padding: 4px 2px 0;
+  padding: 5px 2px 0;
   color: color-mix(in srgb, var(--ant-color-text-tertiary) 86%, var(--ant-color-text-quaternary));
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   line-height: 1.45;
+  transition: color 0.14s ease;
 }
 .app-engine-status b { color: var(--ant-color-text-secondary); font-weight: 500; }
 .app-engine-status b.app-engine-status__rate--stale { color: var(--ant-color-text-tertiary); font-weight: 400; }
-.app-engine-status__duration { white-space: nowrap; }
+.app-engine-status__duration { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.app-engine-status__duration--live { color: var(--ant-color-text-secondary); }
+.app-engine-status__duration--live::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ant-color-primary);
+  animation: app-engine-status-pulse 1.4s ease-in-out infinite;
+}
+.app-engine-status__duration--live b { color: var(--ant-color-primary); }
+.app-engine-status__item--empty { opacity: 0.62; transition: opacity 0.14s ease; }
+.app-engine-status__quota--unsupported { opacity: 0.45; transition: opacity 0.14s ease; }
+.app-engine-status:hover .app-engine-status__item--empty,
+.app-engine-status:hover .app-engine-status__quota--unsupported { opacity: 0.85; }
+@keyframes app-engine-status-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-engine-status__duration--live::before { animation: none; }
+}
 @media (max-width: 620px) { .app-engine-status { gap: 4px 8px; font-size: 10px; } }
 
 .app-engine-status .app-claude-context-compact-ring { width: auto; height: auto; min-width: 0; gap: 5px; border-radius: 5px; font: inherit; white-space: nowrap; }

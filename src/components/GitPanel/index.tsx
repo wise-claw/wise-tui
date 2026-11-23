@@ -614,6 +614,7 @@ function GitSingleRepoPanel({
               commitDraftHandleRef={commitDraftHandleRef}
               onOpenFile={handleOpenRepoFile}
               onBranchChanged={() => void loadStatus({ silent: true })}
+              onOpenHistory={() => setHistoryDrawerOpen(true)}
               onDismissError={handleDismissError}
             />
           )

@@ -151,11 +151,11 @@ export function WorkspaceSessionSummary({ sessions, activeSessionId, onSelectSes
           aria-haspopup="dialog"
           aria-expanded={open}
         >
-          <span className="workspace-session-summary__metric workspace-session-summary__metric--running">
+          <span className={`workspace-session-summary__metric workspace-session-summary__metric--running${running.length === 0 ? " workspace-session-summary__metric--zero" : ""}`}>
             <span className={`workspace-session-summary__dot${running.length > 0 ? " workspace-session-summary__dot--active" : ""}`} aria-hidden="true" />
             {running.length}
           </span>
-          <span className="workspace-session-summary__metric workspace-session-summary__metric--completed">
+          <span className={`workspace-session-summary__metric workspace-session-summary__metric--completed${completed.length === 0 ? " workspace-session-summary__metric--zero" : ""}`}>
             <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true" focusable="false"><path d="M2.2 6.4 4.7 8.9 9.8 3.4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
             {completed.length}
           </span>

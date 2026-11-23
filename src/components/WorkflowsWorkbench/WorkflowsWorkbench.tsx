@@ -41,7 +41,6 @@ import type { RunWorkflowNowInput, RunWorkflowNowResult } from "../WorkflowConfi
 import { ClaudeHooksConfigPanel, type ClaudeHooksConfigPanelHandle } from "../ClaudeHooksConfigPanel";
 import { WorktreeInboxPanel } from "../WorktreeInboxPanel/WorktreeInboxPanel";
 import { IncidentPipelinePanel } from "../IncidentPipelinePanel/IncidentPipelinePanel";
-import { WiseCapabilityLoopBar } from "./WiseCapabilityLoopBar";
 import { WorkflowRunsPanel } from "./WorkflowRunsPanel";
 import "./WorkflowsWorkbench.css";
 
@@ -216,9 +215,6 @@ export const WorkflowsWorkbench = memo(function WorkflowsWorkbench({
     });
   }, [capabilities?.channels.connectedGatewayCount, overview]);
 
-  const activeLoopStage =
-    activeTab === "worktree-inbox" || activeTab === "incident-pipeline" ? "delivery" : "workflows";
-
   return (
     <div className="workflows-workbench" aria-label="工作流工作台">
       <header className="workflows-workbench__header">
@@ -295,12 +291,6 @@ export const WorkflowsWorkbench = memo(function WorkflowsWorkbench({
           </div>
         )}
       </header>
-
-      <WiseCapabilityLoopBar
-        overview={overview}
-        activeStage={activeLoopStage}
-        onSelectLocalTab={setActiveTab}
-      />
 
       <div className="workflows-workbench__nav">
         <Segmented<WorkflowsTabKey>

@@ -7,7 +7,8 @@ import { closeRepositoryGroup, openGlobalAgent, useGroupNavigation } from "../..
 import { useWorkspaceRepositoryNumbers } from "../../hooks/useWorkspaceRepositoryNumbers";
 import type { MutableRefObject, ReactNode } from "react";
 import { Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { App as AntdApp, Dropdown, Typography } from "antd";
+import { App as AntdApp, Dropdown, Input, Typography } from "antd";
+import { CloseOutlined, SearchOutlined } from "@ant-design/icons";
 import { DeferredHoverTooltip } from "../shared/DeferredHoverTooltip";
 import { LEFT_SIDEBAR_SCROLLING_CLASS } from "../../constants/leftSidebarScrollPerformance";
 import { useScrollEndClass } from "../../hooks/useScrollEndClass";
@@ -28,6 +29,9 @@ import { type SidebarScheduledTasksSummary } from "./useSidebarScheduledTasksMap
 import { type WorkspaceFocus } from "../../utils/workspaceMode";
 import { collectFlatWorkspaceRepositories } from "../../utils/repositoryWorkspaceTree";
 import { filterVisibleWorkspaceRepositories } from "../../utils/workspaceHiddenRepositories";
+import { filterWorkspaceSidebarItems } from "../../utils/workspaceSidebarFilter";
+import { normalizeRepositoryPathKey } from "../../utils/repositoryMainSessionBinding";
+import { useSidebarSessionPreferences } from "../../stores/sidebarSessionPreferencesStore";
 import { repositoryFolderBasename } from "../../utils/repositoryType";
 import {
   ExpandIcon,
@@ -332,6 +336,35 @@ function ProjectRepositoryListInner({
     });
   }, [activeProjectId, activeRepositoryId, quickActionsAdditionalRepositoryIds, quickActionsCanManage]);
 
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterQuery, setFilterQuery] = useState("");
+  const sessionPreferences = useSidebarSessionPreferences();
+  const visibleGlobalAgents = useMemo(
+    () => globalAgents.agents.filter((agent) => !hiddenAgentIds.includes(agent.id)),
+    [globalAgents.agents, hiddenAgentIds],
+  );
+  const sidebarFilter = useMemo(
+    () =>
+      filterWorkspaceSidebarItems({
+        query: filterOpen ? filterQuery : "",
+        repositories: visibleRepositories,
+        sessions: workspaceSessions,
+        agents: visibleGlobalAgents,
+        sessionPreferences,
+      }),
+    [filterOpen, filterQuery, visibleRepositories, workspaceSessions, visibleGlobalAgents, sessionPreferences],
+  );
+  const displayedRepositories = sidebarFilter.active ? sidebarFilter.repositories : visibleRepositories;
+  const displayedGlobalAgents = sidebarFilter.active ? sidebarFilter.agents : visibleGlobalAgents;
+  const toggleFilter = useCallback(() => {
+    setFilterOpen((prev) => {
+      const next = !prev;
+      if (next && sectionCollapsed) setSectionCollapsed?.(false);
+      if (!next) setFilterQuery("");
+      return next;
+    });
+  }, [sectionCollapsed, setSectionCollapsed]);
+
   return (
     <>
       <Suspense fallback={null}>
@@ -351,6 +384,18 @@ function ProjectRepositoryListInner({
           className="app-repository-header-actions"
           onClick={(e) => { e.stopPropagation(); }}
         >
+          <DeferredHoverTooltip title={filterOpen ? "关闭筛选（Esc）" : "筛选仓库或会话"}>
+            <button
+              type="button"
+              title={filterOpen ? "关闭筛选（Esc）" : "筛选仓库或会话"}
+              className={`app-repository-header-btn${filterOpen ? " app-repository-header-btn--active" : ""}`}
+              aria-label="筛选仓库或会话"
+              aria-pressed={filterOpen}
+              onClick={toggleFilter}
+            >
+              <SearchOutlined style={{ fontSize: 12 }} />
+            </button>
+          </DeferredHoverTooltip>
           <Dropdown trigger={["click"]} menu={{ items: [
             ...(onAddFloatingRepositoryClick ? [{ key: "repository", label: "添加仓库" }] : []),
             { key: "global-agent", label: "创建全局智能体" },
@@ -397,6 +442,39 @@ function ProjectRepositoryListInner({
         </div>
       </div>
 
+      {!sectionCollapsed && filterOpen ? (
+        <div className="app-workspace-sidebar-filter">
+          <Input
+            size="small"
+            autoFocus
+            value={filterQuery}
+            placeholder="筛选仓库、智能体或会话…"
+            aria-label="筛选仓库、智能体或会话"
+            prefix={<SearchOutlined className="app-workspace-sidebar-filter__icon" />}
+            suffix={
+              filterQuery ? (
+                <button
+                  type="button"
+                  className="app-workspace-sidebar-filter__clear"
+                  aria-label="清空筛选"
+                  onClick={() => setFilterQuery("")}
+                >
+                  <CloseOutlined />
+                </button>
+              ) : null
+            }
+            onChange={(event) => setFilterQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                setFilterQuery("");
+                setFilterOpen(false);
+              }
+            }}
+          />
+        </div>
+      ) : null}
+
       {!sectionCollapsed ? (
       <div
         className={
@@ -408,13 +486,18 @@ function ProjectRepositoryListInner({
         onMouseEnter={onWorkspaceListPointerEnter}
         onMouseLeave={onWorkspaceListPointerLeave}
       >
-        <GlobalAgentsList {...globalAgents} agents={globalAgents.agents.filter(agent => !hiddenAgentIds.includes(agent.id))} />
-        {visibleRepositories.map((repository, index) => {
-          const expanded =
-            expandedRepositoryIds == null
+        <GlobalAgentsList {...globalAgents} agents={displayedGlobalAgents} />
+        {displayedRepositories.map((repository, index) => {
+          const expanded = sidebarFilter.active
+            ? sidebarFilter.autoExpandRepositoryIds.has(repository.id) ||
+              (expandedRepositoryIds != null && expandedRepositoryIds.has(repository.id))
+            : expandedRepositoryIds == null
               ? false
               : expandedRepositoryIds.has(repository.id);
-          const reorderUi: RepositoryReorderUi | undefined = workspaceRowReorderEnabled
+          const repoSessionsForTree = sidebarFilter.active
+            ? (sidebarFilter.matchedSessionsByRepoPath.get(normalizeRepositoryPathKey(repository.path)) ?? workspaceSessions)
+            : workspaceSessions;
+          const reorderUi: RepositoryReorderUi | undefined = workspaceRowReorderEnabled && !sidebarFilter.active
             ? buildFlatWorkspaceReorderUi({
                 repository,
                 flatRepositories: visibleRepositories,
@@ -484,7 +567,7 @@ function ProjectRepositoryListInner({
                 <RepositoryWorkspaceSessionTree
                   repositoryPath={repository.path}
                   repositoryName={repositoryFolderBasename(repository)}
-                  sessions={workspaceSessions}
+                  sessions={repoSessionsForTree}
                   activeSessionId={activeSessionId}
                   showRunItems={showWorkspaceRunItems}
                   employeeMonitorItems={employeeMonitorItems}
@@ -509,7 +592,19 @@ function ProjectRepositoryListInner({
         })}
         {repositoryAgents.error && <div className="repository-group-error" role="alert">智能体加载失败：{repositoryAgents.error}<button type="button" onClick={() => void repositoryAgents.reload()}>重试</button></div>}
         {repositoryGroups.error && <div className="repository-group-error" role="alert">群组加载失败：{repositoryGroups.error}<button type="button" onClick={repositoryGroups.retry}>重试</button></div>}
-        {visibleRepositories.length === 0 && (
+        {sidebarFilter.active && displayedRepositories.length === 0 && displayedGlobalAgents.length === 0 ? (
+          <div className="app-workspace-sidebar-filter__empty" role="status">
+            <span>没有匹配的仓库或会话</span>
+            <button
+              type="button"
+              className="app-workspace-sidebar-filter__reset"
+              onClick={() => setFilterQuery("")}
+            >
+              清空筛选
+            </button>
+          </div>
+        ) : null}
+        {!sidebarFilter.active && visibleRepositories.length === 0 && (
           <div
             className="app-repository-item app-repository-item--add"
             onClick={

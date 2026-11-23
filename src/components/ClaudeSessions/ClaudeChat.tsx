@@ -391,6 +391,10 @@ interface Props {
     paneIndex: number,
     patch: Partial<import("../../types/paneRuntimeOverride").PaneRuntimeOverride>,
   ) => void;
+  /** 空态快捷入口：切换当前窗格终端面板 */
+  onToggleTerminal?: () => void;
+  /** 空态快捷入口：打开当前仓库文件名搜索 */
+  onOpenSearch?: () => void;
 }
 
 /** 会话内通知收件箱拉取条数（降低常驻内存） */
@@ -511,6 +515,8 @@ export function ClaudeChatInner({
   paneCount = 1,
   paneRuntimeOverride = null,
   onUpdatePaneRuntimeOverride,
+  onToggleTerminal,
+  onOpenSearch,
 }: Props) {
   const chatRootRef = useRef<HTMLDivElement>(null);
   const composerTrayRef = useRef<HTMLDivElement>(null);
@@ -527,6 +533,10 @@ export function ClaudeChatInner({
 
   const [sessionConversationTaskDetailTarget, setSessionConversationTaskDetailTarget] =
     useState<SessionConversationTaskDetailTarget | null>(null);
+
+  const handleCreateNewSessionForEmpty = useCallback(() => {
+    onCreateNewSession?.();
+  }, [onCreateNewSession]);
 
   const openSessionConversationTaskDetail = useCallback(
     (task: SessionConversationTaskItem) => {
@@ -2069,6 +2079,9 @@ export function ClaudeChatInner({
             messageListProfile={messageListProfile}
             companionMessageListWindow={companionMessageListWindow}
             sessionExecutionEngine={sessionExecutionEngine}
+            onCreateNewSession={onCreateNewSession ? handleCreateNewSessionForEmpty : undefined}
+            onToggleTerminal={onToggleTerminal}
+            onOpenSearch={onOpenSearch}
           />
         ) : null}
       </div>

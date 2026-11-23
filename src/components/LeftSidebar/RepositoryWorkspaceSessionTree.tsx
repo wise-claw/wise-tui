@@ -364,7 +364,8 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
     () => [...pinnedRows, ...unpinnedRows.slice(0, rowLimit)],
     [pinnedRows, unpinnedRows, rowLimit],
   );
-  const hasMoreRows = unpinnedRows.length > rowLimit;
+  const hiddenRowCount = Math.max(0, unpinnedRows.length - rowLimit);
+  const hasMoreRows = hiddenRowCount > 0;
   const hasAny = allRows.length > 0;
 
   // 行内相对时间在渲染期计算，需分钟级心跳推动，否则会一直停在首次渲染的值。
@@ -640,7 +641,7 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
       ))}
       {hasMoreRows ? (
         <button type="button" className="app-workspace-session-tree__more" onClick={handleMore}>
-          更多会话
+          更多会话（+{hiddenRowCount}）
         </button>
       ) : null}
     </div>

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Input, Modal, message } from "antd";
+import { EditOutlined } from "@ant-design/icons";
 import type { ClaudeSession } from "../../types";
 import { sidebarSessionPreferenceKey, updateSidebarSessionPreference, useSidebarSessionPreferences } from "../../stores/sidebarSessionPreferencesStore";
 import { getSessionPreview } from "./claudeChatHelpers";
@@ -23,7 +24,8 @@ export function SessionTitleTrigger({ session }: { session: ClaudeSession }) {
   return <>
     <button type="button" className="app-topbar-session-title" title={`${title}（点击重命名）`}
       aria-label={`重命名会话：${title}`} onClick={() => setEditing({ key, title })}>
-      {title}
+      <span>{title}</span>
+      <EditOutlined className="app-topbar-session-title__edit-icon" aria-hidden />
     </button>
     <Modal title="重命名会话" open={Boolean(editing)} destroyOnHidden okText="保存" cancelText="取消"
       confirmLoading={saving} okButtonProps={{ disabled: !editing?.title.trim() }}

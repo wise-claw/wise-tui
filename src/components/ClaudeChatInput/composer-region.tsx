@@ -4178,15 +4178,19 @@ function ComposerInner({
                   ref={aiChatRef}
                   extensions={SEMI_COMPOSER_TOKEN_HIGHLIGHT_EXTENSIONS}
                   placeholder={
-                    conversationTarget ? conversationTarget.placeholder ?? "输入消息，@ 成员或引用文件；Enter 发送，Shift+Enter 换行" : worktreeMode ? "Worktree 隔离模式：Enter 立即后台并行派发，可连续输入下一条任务，完成后进入验收收件箱" : canSteerSession && isSessionBusy
-                      ? "Enter 排队发送，Tab 立即发送，Shift+Enter 换行"
-                      : isSessionBusy
-                        ? "Enter 排队发送，Shift+Enter 换行，@ 文件，/ 命令"
-                      : sessionExecutionEngine === "codex" || sessionExecutionEngine === "codex-rpc"
-                        ? "Enter 发送，Tab 立即发送，Shift+Enter 换行，@ 文件，/ 命令"
-                      : hudChrome
-                      ? "@ 仓库/文件，/ 命令，Enter 发送"
-                      : "@ 仓库/终端/工作流/文件，/ 命令，Enter 发送，Shift+Enter 换行，↑/Esc 恢复上条，↓ 清空输入"
+                    conversationTarget
+                      ? conversationTarget.placeholder ?? "输入消息，@ 成员或引用文件 · Enter 发送"
+                      : worktreeMode
+                        ? "Worktree 隔离模式：Enter 立即后台并行派发，完成后进入验收收件箱"
+                        : canSteerSession && isSessionBusy
+                          ? "Enter 排队发送 · Tab 立即插队发送 · Shift+Enter 换行"
+                          : isSessionBusy
+                            ? "Enter 排队发送 · @ 引用上下文 · / 命令"
+                            : sessionExecutionEngine === "codex" || sessionExecutionEngine === "codex-rpc"
+                              ? "输入消息开始对话…  @ 引用上下文 · / 命令 · Enter/Tab 发送"
+                              : hudChrome
+                                ? "@ 仓库/文件 · / 命令 · Enter 发送"
+                                : "输入消息开始对话…  @ 引用文件/终端 · / 命令 · Enter 发送"
                   }
                   keepSkillAfterSend={false}
                   // 必须挂载 Upload：Semi paste→manualUpload 依赖 uploadRef；纸夹按钮 CSS 隐藏，改走我们的 +

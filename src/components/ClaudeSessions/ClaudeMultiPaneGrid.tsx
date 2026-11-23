@@ -615,6 +615,12 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
         paneCount={paneCount}
         paneRuntimeOverride={primaryPaneRuntimeOverride}
         onUpdatePaneRuntimeOverride={shared.onUpdatePaneRuntimeOverride}
+        onToggleTerminal={handleToggleTerminalOnPrimary}
+        onOpenSearch={
+          shared.paneTopbarShared?.onSearchForRepository
+            ? () => shared.paneTopbarShared?.onSearchForRepository?.(activeRepository.path)
+            : shared.paneTopbarShared?.onSearch
+        }
       />
       </CenterViewControlContext.Provider>
       </>}
@@ -1106,6 +1112,12 @@ const MultiPaneExtraPaneCell = memo(
             paneCount={paneCount}
             paneRuntimeOverride={paneSlotRuntimeOverride(slot)}
             onUpdatePaneRuntimeOverride={shared.onUpdatePaneRuntimeOverride}
+            onToggleTerminal={handleToggleTerminalOnPane}
+            onOpenSearch={
+              shared.paneTopbarShared?.onSearchForRepository
+                ? () => shared.paneTopbarShared?.onSearchForRepository?.(resolvedRepo.path)
+                : shared.paneTopbarShared?.onSearch
+            }
           />
           </CenterViewControlContext.Provider>
           </>}

@@ -590,6 +590,7 @@ export const Topbar = memo(function Topbar({
             onSelectOpenAppId={setSelectedOpenAppId}
           />
         ) : null}
+        {topbarToolsReady ? <div className="app-topbar-divider" aria-hidden="true" /> : null}
         {topbarToolsReady && topbarChrome.showFccTopbar ? <FccTopbarTrigger /> : null}
         {topbarToolsReady && topbarChrome.showFccTrafficTopbar ? (
           <FccTrafficTopbarTrigger />
@@ -666,16 +667,19 @@ export const Topbar = memo(function Topbar({
           />
         ) : null}
         {showWindowTopbarControls ? (
-          <TopbarBtn
-            icon={<IconHud />}
-            label="HUD 模式：⌥H · Alt+H"
-            onClick={() => {
-              void wiseHudToggle();
-            }}
-            active={hudActive}
-          />
+          <>
+            <div className="app-topbar-divider" aria-hidden="true" />
+            <TopbarBtn
+              icon={<IconHud />}
+              label="HUD 模式（⌥H / Alt+H）"
+              onClick={() => {
+                void wiseHudToggle();
+              }}
+              active={hudActive}
+            />
+          </>
         ) : null}
-        <div className="app-topbar-divider" />
+        <div className="app-topbar-divider" aria-hidden="true" />
         {topbarToolsReady || onChangePaneCount || onToggleTerminal || showWindowTopbarControls ? (
           <ClaudeChatSessionTopbarOverflow
             executionEngine={executionEngine}
