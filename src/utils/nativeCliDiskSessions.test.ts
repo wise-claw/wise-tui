@@ -146,6 +146,12 @@ describe("mergeNativeCliDiskSessions", () => {
     const next = mergeNativeCliDiskSessions(prev, "/repo", "demo", "codex", [diskItem()], "sonnet");
     expect(next[0]!.nativeCliSource).toBeUndefined();
   });
+
+  test("returns the original array reference when a repeat native disk refresh has no changes", () => {
+    const first = mergeNativeCliDiskSessions([], "/repo", "demo", "codex", [diskItem()], "sonnet");
+    const second = mergeNativeCliDiskSessions(first, "/repo", "demo", "codex", [diskItem()], "sonnet");
+    expect(second).toBe(first);
+  });
 });
 
 describe("dedupeNativeCliSessionTabs", () => {

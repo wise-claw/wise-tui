@@ -64,4 +64,10 @@ describe("mergeCodexRpcDiskSessions", () => {
     expect(next[0]!.diskTranscriptPartial).toBe(true);
     expect(next[0]!.createdAt).toBe(1_700_000_000_000);
   });
+
+  test("returns the original array reference when a repeat disk refresh has no changes", () => {
+    const first = mergeCodexRpcDiskSessions([], "/repo", "demo", [diskItem()], "sonnet");
+    const second = mergeCodexRpcDiskSessions(first, "/repo", "demo", [diskItem()], "sonnet");
+    expect(second).toBe(first);
+  });
 });

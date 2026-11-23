@@ -32,6 +32,7 @@ export function mergeCodexRpcDiskSessions(
 ): ClaudeSession[] {
   const canonicalPath = normalizeRepositoryPathKey(repositoryPath) || repositoryPath.trim();
   const copy: ClaudeSession[] = [];
+  let changed = false;
 
   for (const session of prev) {
     if (!repositoryPathsMatch(session.repositoryPath, canonicalPath)) {
@@ -44,23 +45,43 @@ export function mergeCodexRpcDiskSessions(
       continue;
     }
     const resumeId = item.resumeSessionId?.trim() || "";
+    const nextModel = item.modelHint?.trim() || session.model || configFallbackModel;
+    const nextDiskPreview = item.preview.trim() || session.diskPreview;
+    const nextClaudeSessionId = resumeId || session.claudeSessionId;
+    const nextExecutionEngine = session.executionEngine ?? "codex-rpc";
+    const nextDiskTranscriptPartial =
+      session.transcriptMemoryUnlimited === true
+        ? session.diskTranscriptPartial
+        : true;
+    const nextCreatedAt =
+      session.messages.length > 0
+        ? Math.min(session.createdAt, item.updatedAtMs)
+        : Math.max(session.createdAt, item.updatedAtMs);
+    if (
+      session.repositoryPath === canonicalPath &&
+      session.diskUpdatedAtMs === item.updatedAtMs &&
+      session.model === nextModel &&
+      session.diskPreview === nextDiskPreview &&
+      session.claudeSessionId === nextClaudeSessionId &&
+      session.executionEngine === nextExecutionEngine &&
+      session.diskTranscriptPartial === nextDiskTranscriptPartial &&
+      session.createdAt === nextCreatedAt
+    ) {
+      copy.push(session);
+      continue;
+    }
+    changed = true;
     copy.push({
       ...session,
       repositoryPath: canonicalPath,
       diskUpdatedAtMs: item.updatedAtMs,
-      model: item.modelHint?.trim() || session.model || configFallbackModel,
-      diskPreview: item.preview.trim() || session.diskPreview,
-      claudeSessionId: resumeId || session.claudeSessionId,
-      executionEngine: session.executionEngine ?? "codex-rpc",
+      model: nextModel,
+      diskPreview: nextDiskPreview,
+      claudeSessionId: nextClaudeSessionId,
+      executionEngine: nextExecutionEngine,
       // 磁盘有完整 transcript：未全量进内存的行标 partial，切回时强制 hydrate 覆盖流式残片。
-      diskTranscriptPartial:
-        session.transcriptMemoryUnlimited === true
-          ? session.diskTranscriptPartial
-          : true,
-      createdAt:
-        session.messages.length > 0
-          ? Math.min(session.createdAt, item.updatedAtMs)
-          : Math.max(session.createdAt, item.updatedAtMs),
+      diskTranscriptPartial: nextDiskTranscriptPartial,
+      createdAt: nextCreatedAt,
     });
   }
 
@@ -75,7 +96,7 @@ export function mergeCodexRpcDiskSessions(
     )
     .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
 
-  if (toAdd.length === 0) return copy;
+  if (toAdd.length === 0) return changed ? copy : prev;
 
   const newRows: ClaudeSession[] = toAdd.map((entry) => ({
     id: entry.sessionId,

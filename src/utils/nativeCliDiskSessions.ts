@@ -63,9 +63,11 @@ export function mergeNativeCliDiskSessions(
   const canonicalPath = normalizeRepositoryPathKey(repositoryPath) || repositoryPath.trim();
   const expectedEngine = NATIVE_CLI_ENGINE_EXECUTION_ENGINE[engine];
   const liveIds = new Set(disk.map((item) => item.sessionId));
+  const deduped = dedupeNativeCliSessionTabs(prev);
+  let changed = deduped !== prev;
   const copy: ClaudeSession[] = [];
 
-  for (const session of dedupeNativeCliSessionTabs(prev)) {
+  for (const session of deduped) {
     const sessionPath = normalizeRepositoryPathKey(session.repositoryPath);
     const sameScope = repositoryPathsMatch(sessionPath, canonicalPath);
     const relatedScope = sameScope || sessionPath.startsWith(`${canonicalPath}/`) ||
@@ -80,25 +82,47 @@ export function mergeNativeCliDiskSessions(
     if (!item) {
       if (!isDroppableNativeCliPlaceholder(session, engine, liveIds)) {
         copy.push(session);
+      } else {
+        changed = true;
       }
       continue;
     }
     // 广域扫描只能补索引，不能把成员仓会话降级到非 Git 的父目录。
     const refineRepository = sessionPath && canonicalPath.startsWith(`${sessionPath}/`);
+    const nextRepositoryPath = sameScope || refineRepository ? canonicalPath : session.repositoryPath;
+    const nextRepositoryName = refineRepository ? repositoryName : session.repositoryName;
+    const nextModel = item.modelHint?.trim() || session.model;
+    const nextDiskPreview = item.preview.trim() || item.title?.trim() || session.diskPreview;
+    const nextNativeCliSource = claimsNativeSource ? engine : session.nativeCliSource;
+    // 与 Claude 磁盘索引一致：有正文时取更早时间；纯索引占位用磁盘 mtime 当「上次活跃」。
+    const nextCreatedAt =
+      session.messages.length > 0
+        ? Math.min(session.createdAt, item.updatedAtMs)
+        : Math.max(session.createdAt, item.updatedAtMs);
+    if (
+      session.claudeSessionId === item.sessionId &&
+      session.repositoryPath === nextRepositoryPath &&
+      session.repositoryName === nextRepositoryName &&
+      session.diskUpdatedAtMs === item.updatedAtMs &&
+      session.model === nextModel &&
+      session.diskPreview === nextDiskPreview &&
+      session.nativeCliSource === nextNativeCliSource &&
+      session.createdAt === nextCreatedAt
+    ) {
+      copy.push(session);
+      continue;
+    }
+    changed = true;
     copy.push({
       ...session,
       claudeSessionId: item.sessionId,
-      repositoryPath: sameScope || refineRepository ? canonicalPath : session.repositoryPath,
-      repositoryName: refineRepository ? repositoryName : session.repositoryName,
+      repositoryPath: nextRepositoryPath,
+      repositoryName: nextRepositoryName,
       diskUpdatedAtMs: item.updatedAtMs,
-      model: item.modelHint?.trim() || session.model,
-      diskPreview: item.preview.trim() || item.title?.trim() || session.diskPreview,
+      model: nextModel,
+      diskPreview: nextDiskPreview,
       ...(claimsNativeSource ? { nativeCliSource: engine } : {}),
-      // 与 Claude 磁盘索引一致：有正文时取更早时间；纯索引占位用磁盘 mtime 当「上次活跃」。
-      createdAt:
-        session.messages.length > 0
-          ? Math.min(session.createdAt, item.updatedAtMs)
-          : Math.max(session.createdAt, item.updatedAtMs),
+      createdAt: nextCreatedAt,
     });
   }
 
@@ -112,7 +136,7 @@ export function mergeNativeCliDiskSessions(
     )
     .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
 
-  if (toAdd.length === 0) return copy;
+  if (toAdd.length === 0) return changed ? copy : prev;
 
   const newRows: ClaudeSession[] = toAdd.map((entry) => ({
     id: entry.sessionId,

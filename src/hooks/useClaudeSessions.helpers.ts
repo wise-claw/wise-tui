@@ -480,7 +480,7 @@ export function pruneGhostRepositorySessions(
     return sessions;
   }
   const diskIds = new Set(disk.map((d) => d.sessionId));
-  return sessions.filter((s) => {
+  const filtered = sessions.filter((s) => {
     if (!repositoryPathsMatch(s.repositoryPath, repositoryPath)) return true;
     if (isTerminalWorkerWiseTab(s)) return true;
     // 外部 CLI 原生索引行由 `mergeNativeCliDiskSessions` 单独维护：
@@ -513,6 +513,7 @@ export function pruneGhostRepositorySessions(
     }
     return false;
   });
+  return filtered.length === sessions.length ? sessions : filtered;
 }
 
 export function pruneRepoDiskIndexSessions(
@@ -561,11 +562,15 @@ export function mergeRepositoryDiskSessions(
 ): ClaudeSession[] {
   const canonicalPath = normalizeRepositoryPathKey(repositoryPath) || repositoryPath.trim();
   const pruned = pruneGhostRepositorySessions(prev, canonicalPath, disk, companionSessionIds);
-  const copy = pruned.map((s) => ({ ...s }));
+  let changed = pruned !== prev;
+  const copy: ClaudeSession[] = new Array(pruned.length);
 
-  for (let i = 0; i < copy.length; i++) {
-    if (!repositoryPathsMatch(copy[i].repositoryPath, canonicalPath)) continue;
-    const s = copy[i];
+  for (let i = 0; i < pruned.length; i++) {
+    const s = pruned[i]!;
+    if (!repositoryPathsMatch(s.repositoryPath, canonicalPath)) {
+      copy[i] = s;
+      continue;
+    }
     const item = disk.find((d) => sessionMatchesDiskId(s, d.sessionId));
     if (item) {
       const preserveWiseTabId =
@@ -574,25 +579,51 @@ export function mergeRepositoryDiskSessions(
         s.messages.length > 0 ||
         s.status === "running" ||
         s.status === "connecting";
-      copy[i] = {
-        ...s,
-        id: preserveWiseTabId ? s.id : item.sessionId,
-        claudeSessionId: item.sessionId,
-        repositoryPath: canonicalPath,
-        repositoryName: shouldPreserveRepositoryDisplayName(s.repositoryName) ? s.repositoryName : repositoryName,
-        model: item.modelHint ?? s.model,
-        diskPreview: item.preview || s.diskPreview,
-        diskUpdatedAtMs: item.updatedAtMs,
-        // 内存有消息：取较早时间，让 createdAt 不晚于首次出现时刻（历史正确语义）。
-        // 内存无消息（磁盘索引占位）：磁盘 mtime 才是「上次活跃」真值，
-        // 用 max 让 createdAt 与磁盘 updatedAtMs 对齐，左栏 groupSessionsByDay
-        // 才能把它分到「今天/昨天」；否则可能被 Math.min 压回「更早日期」并随机错位。
-        createdAt: s.messages.length > 0
-          ? Math.min(s.createdAt, item.updatedAtMs)
-          : Math.max(s.createdAt, item.updatedAtMs),
-      };
-    } else {
+      const nextId = preserveWiseTabId ? s.id : item.sessionId;
+      const nextClaudeSessionId = item.sessionId;
+      const nextRepositoryName = shouldPreserveRepositoryDisplayName(s.repositoryName)
+        ? s.repositoryName
+        : repositoryName;
+      const nextModel = item.modelHint ?? s.model;
+      const nextDiskPreview = item.preview || s.diskPreview;
+      const nextDiskUpdatedAtMs = item.updatedAtMs;
+      // 内存有消息：取较早时间，让 createdAt 不晚于首次出现时刻（历史正确语义）。
+      // 内存无消息（磁盘索引占位）：磁盘 mtime 才是「上次活跃」真值，
+      // 用 max 让 createdAt 与磁盘 updatedAtMs 对齐，左栏 groupSessionsByDay
+      // 才能把它分到「今天/昨天」；否则可能被 Math.min 压回「更早日期」并随机错位。
+      const nextCreatedAt = s.messages.length > 0
+        ? Math.min(s.createdAt, item.updatedAtMs)
+        : Math.max(s.createdAt, item.updatedAtMs);
+      if (
+        s.id === nextId &&
+        s.claudeSessionId === nextClaudeSessionId &&
+        s.repositoryPath === canonicalPath &&
+        s.repositoryName === nextRepositoryName &&
+        s.model === nextModel &&
+        s.diskPreview === nextDiskPreview &&
+        s.diskUpdatedAtMs === nextDiskUpdatedAtMs &&
+        s.createdAt === nextCreatedAt
+      ) {
+        copy[i] = s;
+      } else {
+        changed = true;
+        copy[i] = {
+          ...s,
+          id: nextId,
+          claudeSessionId: nextClaudeSessionId,
+          repositoryPath: canonicalPath,
+          repositoryName: nextRepositoryName,
+          model: nextModel,
+          diskPreview: nextDiskPreview,
+          diskUpdatedAtMs: nextDiskUpdatedAtMs,
+          createdAt: nextCreatedAt,
+        };
+      }
+    } else if (s.repositoryPath !== canonicalPath) {
+      changed = true;
       copy[i] = { ...s, repositoryPath: canonicalPath };
+    } else {
+      copy[i] = s;
     }
   }
 
@@ -603,7 +634,7 @@ export function mergeRepositoryDiskSessions(
     .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
     .slice(0, MAX_REPO_DISK_INDEX_SESSIONS);
   if (toAdd.length === 0) {
-    return pruneRepoDiskIndexSessions(copy, canonicalPath);
+    return pruneRepoDiskIndexSessions(changed ? copy : prev, canonicalPath);
   }
 
   const newRows: ClaudeSession[] = toAdd.map((item) => ({

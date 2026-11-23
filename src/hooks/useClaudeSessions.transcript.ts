@@ -434,6 +434,26 @@ export function shouldRequestDiskTranscriptHydration(
   return memoryTranscriptNeedsDiskRefresh(session, engine);
 }
 
+/**
+ * 标识一次磁盘 transcript 补全尝试对应的会话磁盘快照指纹。
+ * 磁盘上确实尚无可见消息（例如仅含 session_meta 的空 Codex 会话）时记录此指纹，
+ * 避免轮询 / focus / 结构键变化反复触发 hydrate 并引起空态面板有节奏闪烁。
+ */
+export function diskTranscriptHydrationFingerprint(
+  session: ClaudeSession,
+  engine: SessionExecutionEngine,
+): string {
+  return [
+    engine,
+    session.claudeSessionId?.trim() ?? "",
+    session.repositoryPath?.trim() ?? "",
+    String(session.diskUpdatedAtMs ?? 0),
+    String(session.historyClearedAt ?? 0),
+    String(session.messages.length),
+    session.diskTranscriptPartial ? "1" : "0",
+  ].join("|");
+}
+
 function lastDiskAssistantMessage(disk: readonly ClaudeMessage[]): ClaudeMessage | null {
   for (let i = disk.length - 1; i >= 0; i -= 1) {
     const msg = disk[i]!;

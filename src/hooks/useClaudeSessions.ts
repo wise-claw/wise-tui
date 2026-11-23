@@ -280,6 +280,7 @@ import {
   latestTerminalTurnHasAssistant,
   latestTurnHasVisibleAssistantContent,
   shouldPreserveMemoryTranscriptOverDisk,
+  diskTranscriptHydrationFingerprint,
   shouldRequestDiskTranscriptHydration,
   shouldUpgradeDiskTailToFullTranscript,
   terminalDiskTranscriptRecoveredStatus,
@@ -590,6 +591,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
   const registryBootstrapDeadlineByClaudeSidRef = useRef<Map<string, number>>(new Map());
   const diskLoadDoneRef = useRef<Set<string>>(new Set());
   const diskHydrateInFlightRef = useRef<Set<string>>(new Set());
+  const emptyDiskHydrateFingerprintRef = useRef<Map<string, string>>(new Map());
   const diskTailLinesBySessionRef = useRef(new Map<string, number>());
   const claudeConfigModelByRepoPathRef = useRef<Map<string, string | null>>(new Map());
   const pruneLiveSessionSidecarsRef = useRef<(liveSessions: readonly ClaudeSession[]) => boolean>(() => false);
@@ -2047,10 +2049,20 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     async (
       session: ClaudeSession,
       tailLines: number = CLAUDE_DISK_JSONL_TAIL_LINES_LAZY,
+      options?: { showHydratingIndicator?: boolean },
     ): Promise<boolean> => {
       const fresh = sessionsRef.current.find((row) => row.id === session.id) ?? session;
       const tabId = fresh.id;
-      setSessionTranscriptHydrating(tabId, true);
+      const showIndicator = options?.showHydratingIndicator !== false;
+      // 延迟 120ms 再展示「正在加载对话历史…」：本地空会话 / 小文件通常 <30ms 即返回，
+      // 避免空态欢迎页瞬间卸载再回显造成肉眼可见的闪烁。
+      let indicatorShown = false;
+      const indicatorTimer = showIndicator
+        ? window.setTimeout(() => {
+            indicatorShown = true;
+            setSessionTranscriptHydrating(tabId, true);
+          }, 120)
+        : null;
       try {
         const lazyOk = await applyDiskTranscriptTailHelper({
           session: fresh,
@@ -2072,7 +2084,8 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       } catch {
         return false;
       } finally {
-        setSessionTranscriptHydrating(tabId, false);
+        if (indicatorTimer !== null) window.clearTimeout(indicatorTimer);
+        if (indicatorShown) setSessionTranscriptHydrating(tabId, false);
       }
     },
     [loadSessionTranscriptLines, resolveSessionExecutionEngine, setSessions],
@@ -2089,6 +2102,8 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       // 跳过会导致整轮消息不可见。写入侧按最新 row 复判运行态保护，不会覆盖进行中的回合。
       if (!shouldRequestDiskTranscriptHydration(session, engine)) return;
       const loadKey = session.id;
+      const initialFingerprint = diskTranscriptHydrationFingerprint(session, engine);
+      if (emptyDiskHydrateFingerprintRef.current.get(loadKey) === initialFingerprint) return;
       if (diskHydrateInFlightRef.current.has(loadKey)) return;
       diskHydrateInFlightRef.current.add(loadKey);
 
@@ -2102,26 +2117,45 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
           release();
           return;
         }
+        const freshEngine = resolveSessionExecutionEngine(fresh);
         // 必须用最新 row 复判：流式残片（有 messages 但 diskTranscriptPartial / 「执行中」）仍需覆盖。
-        if (!shouldRequestDiskTranscriptHydration(fresh, resolveSessionExecutionEngine(fresh))) {
+        if (!shouldRequestDiskTranscriptHydration(fresh, freshEngine)) {
+          emptyDiskHydrateFingerprintRef.current.delete(loadKey);
           release();
           return;
         }
-        void hydrateSessionTranscriptFromDisk(fresh, tailLines)
+        void hydrateSessionTranscriptFromDisk(fresh, tailLines, {
+          // 1.5s 静默重试不切换加载态，防止空会话再次闪动。
+          showHydratingIndicator: allowRetry,
+        })
           .then((ok) => {
             const latest = sessionsRef.current.find((x) => x.id === loadKey);
+            if (ok) {
+              emptyDiskHydrateFingerprintRef.current.delete(loadKey);
+              release();
+              return;
+            }
             if (
-              ok ||
-              (latest &&
-                !shouldRequestDiskTranscriptHydration(
-                  latest,
-                  resolveSessionExecutionEngine(latest),
-                ))
+              latest &&
+              !shouldRequestDiskTranscriptHydration(
+                latest,
+                resolveSessionExecutionEngine(latest),
+              )
             ) {
+              emptyDiskHydrateFingerprintRef.current.delete(loadKey);
               release();
               return;
             }
             if (!allowRetry) {
+              if (latest) {
+                emptyDiskHydrateFingerprintRef.current.set(
+                  loadKey,
+                  diskTranscriptHydrationFingerprint(
+                    latest,
+                    resolveSessionExecutionEngine(latest),
+                  ),
+                );
+              }
               release();
               return;
             }
