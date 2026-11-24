@@ -1126,9 +1126,13 @@ pub(crate) fn finish_locked(
         .and_then(Value::as_str)
         .map(str::to_string);
     let is_global = task.spec["globalAgent"] == true;
+    let is_a2a_direct = task.spec["a2aTask"] == true;
     let non_empty_reply = reply.map(str::trim).filter(|s| !s.is_empty());
-    let implicit_global_success =
-        outcome == "completed" && reported_status.is_none() && is_global && task.output_artifacts().is_empty() && non_empty_reply.is_some();
+    let implicit_global_success = outcome == "completed"
+        && reported_status.is_none()
+        && (is_global || is_a2a_direct)
+        && task.output_artifacts().is_empty()
+        && non_empty_reply.is_some();
     let mut failure_reason: Option<String> = None;
     let mut next_state: &str;
     let mut next_action = task.next_action.clone();
@@ -1483,7 +1487,10 @@ fn refresh_aggregate(conn: &Connection, requirement_id: &str) -> CResult<()> {
     let open_decisions = model::list_decisions(conn, requirement_id, true)?.len();
     let all_done = !live.is_empty() && live.iter().all(|t| t.state == "succeeded");
     let only_plan = live.iter().all(|t| t.kind == "plan");
-    let global_conversation_done = all_done && live.iter().all(|t| t.spec["globalAgent"] == true) && open_changes == 0 && open_decisions == 0;
+    let global_conversation_done = all_done
+        && live.iter().all(|t| t.spec["globalAgent"] == true || t.spec["a2aTask"] == true)
+        && open_changes == 0
+        && open_decisions == 0;
     let stage = if req.business_status == "done" || global_conversation_done {
         "done"
     } else if req.active_plan_revision == 0 || only_plan {

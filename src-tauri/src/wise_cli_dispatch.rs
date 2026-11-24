@@ -11,9 +11,9 @@
 use std::path::{Path, PathBuf};
 
 #[cfg(not(windows))]
-pub const WISE_DISPATCH_MARKER: &str = "# wise-cli-dispatch-v2: open/web + collab";
+pub const WISE_DISPATCH_MARKER: &str = "# wise-cli-dispatch-v3: open/web + a2a + collab";
 #[cfg(windows)]
-pub const WISE_DISPATCH_MARKER: &str = "REM wise-cli-dispatch-v2: open/web + collab";
+pub const WISE_DISPATCH_MARKER: &str = "REM wise-cli-dispatch-v3: open/web + a2a + collab";
 
 pub fn wise_bin_dir() -> Result<PathBuf, String> {
     let dir = crate::wise_dir()
@@ -78,21 +78,23 @@ case "$sub" in
     require_collab
     exec "$COLLAB" --open "$@"
     ;;
-  agent|group|catalog|project|repository|capabilities|ui)
+  agent|group|catalog|a2a|project|repository|capabilities|ui)
     require_collab
     exec "$COLLAB" "$sub" "$@"
     ;;
   help|--help|-h|"")
     echo "Usage: wise open <url>              在 Wise 内置浏览器打开网页"
     echo "       wise web open <url>         同上"
+    echo "       wise a2a peers              查看全局 A2A 智能体网络（Wise 本地 + 外部 A2A）"
+    echo "       wise a2a send '<JSON>'      通过标准 A2A 协议调用任意 Wise 或外部智能体"
     echo "       wise browse <command>      浏览器自动化（独立 Chromium）"
-    echo "       wise agent|group|catalog|project|repository|capabilities|ui <command> [args]"
+    echo "       wise agent|group|catalog|a2a|project|repository|capabilities|ui <command> [args]"
     echo "       wise-browse <command> [args]"
     exit 0
     ;;
   *)
     echo "Unknown command: $sub" >&2
-    echo "Usage: wise open <url> | wise browse|agent|group|catalog|project|repository|capabilities|ui <command> [args]" >&2
+    echo "Usage: wise open <url> | wise browse|a2a|agent|group|catalog|project|repository|capabilities|ui <command> [args]" >&2
     exit 1
     ;;
 esac

@@ -88,6 +88,8 @@ const MIGRATION_071: &str = include_str!("../migrations/071_worktree_preview_e2e
 const MIGRATION_072: &str = include_str!("../migrations/072_worktree_autonomy_policy.sql");
 const MIGRATION_073: &str = include_str!("../migrations/073_worktree_triggers_and_dag.sql");
 const MIGRATION_074: &str = include_str!("../migrations/074_bot_studio_orchestration.sql");
+const MIGRATION_075: &str = include_str!("../migrations/075_a2a_protocol.sql");
+const MIGRATION_076: &str = include_str!("../migrations/076_a2a_enhancements.sql");
 const PLATFORM_SPLIT_PROMPT_SEED_JSON: &str =
     include_str!("../migrations/005_platform_split_prompt_seed.json");
 
@@ -346,6 +348,8 @@ const MIGRATIONS: &[Migration] = &[
     Migration { name: "072_worktree_autonomy_policy", action: MigrationAction::Sql(MIGRATION_072) },
     Migration { name: "073_worktree_triggers_and_dag", action: MigrationAction::Sql(MIGRATION_073) },
     Migration { name: "074_bot_studio_orchestration", action: MigrationAction::Sql(MIGRATION_074) },
+    Migration { name: "075_a2a_protocol", action: MigrationAction::Sql(MIGRATION_075) },
+    Migration { name: "076_a2a_enhancements", action: MigrationAction::Sql(MIGRATION_076) },
 ];
 
 #[derive(Debug, Clone, Serialize)]

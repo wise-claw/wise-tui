@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   buildWorkflowExecutorCatalog,
   isCollabOrAssistantExecutorId,
+  makeA2aAgentExecutorId,
   makeAssistantExecutorId,
   makeCollabAgentExecutorId,
   parseWorkflowExecutorRef,
@@ -114,7 +115,7 @@ describe("workflowExecutorRef", () => {
     });
     expect(catalog.defaultExecutorId).toBe("agent:ag-global");
     expect(catalog.options).toHaveLength(1);
-    expect(catalog.counts).toEqual({ collabAgent: 1, assistant: 0, employee: 0 });
+    expect(catalog.counts).toEqual({ collabAgent: 1, assistant: 0, employee: 0, a2aAgent: 1 });
   });
 
   test("filters options by categoryFilter while preserving total counts", () => {
@@ -156,9 +157,62 @@ describe("workflowExecutorRef", () => {
 
     const onlyAssistants = buildWorkflowExecutorCatalog({ ...input, categoryFilter: "assistant" });
     expect(onlyAssistants.options).toHaveLength(1);
-    expect(onlyAssistants.counts).toEqual({ collabAgent: 1, assistant: 1, employee: 1 });
+    expect(onlyAssistants.counts).toEqual({ collabAgent: 1, assistant: 1, employee: 1, a2aAgent: 1 });
 
     const onlyEmployees = buildWorkflowExecutorCatalog({ ...input, categoryFilter: "employee" });
     expect(onlyEmployees.options).toHaveLength(1);
+  });
+
+  test("parses and groups external A2A agents in workflow executor catalog", () => {
+    expect(parseWorkflowExecutorRef(makeA2aAgentExecutorId("remote-sec-1"))).toEqual({
+      kind: "a2a_agent",
+      id: "remote-sec-1",
+      raw: "a2a:remote-sec-1",
+    });
+    expect(isCollabOrAssistantExecutorId("a2a:remote-sec-1")).toBe(true);
+
+    const catalog = buildWorkflowExecutorCatalog({
+      employees: [],
+      a2aAgents: [
+        {
+          id: "remote-sec-1",
+          name: "安全扫描 Agent",
+          description: "",
+          endpointUrl: "http://127.0.0.1:9321/a2a",
+          cardUrl: "http://127.0.0.1:9321/.well-known/agent-card.json",
+          protocolVersion: "0.3.0",
+          agentCard: {
+            protocolVersion: "0.3.0",
+            name: "安全扫描 Agent",
+            description: "",
+            url: "http://127.0.0.1:9321/a2a",
+            version: "1.0.0",
+            capabilities: {
+              streaming: true,
+              pushNotifications: true,
+              stateTransitionHistory: true,
+            },
+            defaultInputModes: ["text/plain"],
+            defaultOutputModes: ["text/plain"],
+            skills: [],
+          },
+          authType: "none",
+          authHeader: "Authorization",
+          authToken: "",
+          enabled: true,
+          lastSyncedAt: null,
+          lastStatus: "online",
+          lastError: null,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      categoryFilter: "a2a_agent",
+    });
+
+    expect(catalog.counts.a2aAgent).toBe(1);
+    expect(catalog.options).toHaveLength(1);
+    expect(catalog.nameById["a2a:remote-sec-1"]).toBe("安全扫描 Agent");
+    expect(catalog.defaultExecutorId).toBe("a2a:remote-sec-1");
   });
 });

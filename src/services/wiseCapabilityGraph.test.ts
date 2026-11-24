@@ -35,6 +35,15 @@ describe("wiseCapabilityGraph", () => {
         },
       },
       {
+        id: "n2-a2a",
+        type: "approval",
+        position: { x: 500, y: 0 },
+        data: {
+          label: "远程安全审计",
+          employeeId: "a2a:sec-agent-1",
+        },
+      },
+      {
         id: "n3",
         type: "notify",
         position: { x: 600, y: 0 },
@@ -95,6 +104,7 @@ describe("wiseCapabilityGraph", () => {
     const caps = extractGraphCapabilities(sampleGraph);
     expect(caps.agentIds).toEqual(["arch-1"]);
     expect(caps.assistantIds).toEqual(["review-1"]);
+    expect(caps.a2aAgentIds).toEqual(["sec-agent-1"]);
     expect(caps.skillIds).toEqual(["arch-skill"]);
     expect(caps.mcpServerIds).toEqual(["docs-mcp"]);
     expect(caps.notifyChannels).toEqual(["feishu"]);

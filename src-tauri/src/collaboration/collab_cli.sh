@@ -35,7 +35,7 @@ case "$CMD" in
 @HELP@
 WISE_HELP
     exit 0 ;;
-  agent|group|catalog|repository|project|capabilities|ui|agent.*|group.*|catalog.*|repository.*|project.*|capabilities.*|ui.*)
+  agent|group|catalog|a2a|repository|project|capabilities|ui|agent.*|group.*|catalog.*|a2a.*|repository.*|project.*|capabilities.*|ui.*)
     [ "$EXPLICIT_ATTEMPT" = 0 ] || { echo '{"ok":false,"error":{"code":"FORBIDDEN","message":"任务通道不能执行管理命令"}}'; exit 2; }
     [ "$MODE" != 'discussion' ] || { echo '{"ok":false,"error":{"code":"FORBIDDEN","message":"讨论通道不能执行管理命令"}}'; exit 2; }
     MODE='manage'
@@ -57,17 +57,17 @@ if [ "$MODE" = 'discussion' ]; then
   case "$DISCUSSION" in ''|*[!a-zA-Z0-9_-]*) exit 2 ;; esac
   SECRET=$(sed -n 's/.*"secret":[ ]*"\([^"]*\)".*/\1/p' "$DIR/discussions/$DISCUSSION.json" 2>/dev/null)
   [ -n "$PORT" ] && [ -n "$SECRET" ] || exit 3
-  exec curl --fail-with-body --connect-timeout 5 --max-time 60 -sS -X POST "http://127.0.0.1:$PORT/v1/discussion/$CMD" \
+  exec curl --fail-with-body --connect-timeout 5 --max-time 240 -sS -X POST "http://127.0.0.1:$PORT/v1/discussion/$CMD" \
     -H "Content-Type: application/json" -H "X-Wise-Discussion: $DISCUSSION" -H "X-Wise-Secret: $SECRET" --data-binary "$BODY"
 fi
 if [ "$MODE" = 'manage' ]; then
   SECRET=$(sed -n 's/.*"secret":[ ]*"\([^"]*\)".*/\1/p' "$DIR/management.json" 2>/dev/null)
   [ -n "$PORT" ] && [ -n "$SECRET" ] || { echo '{"ok":false,"error":{"code":"NOT_FOUND","message":"Wise 管理服务未运行，请启动更新后的 Wise"}}'; exit 3; }
-  exec curl --fail-with-body --connect-timeout 5 --max-time 180 -sS -X POST "http://127.0.0.1:$PORT/v1/manage/$CMD" \
+  exec curl --fail-with-body --connect-timeout 5 --max-time 240 -sS -X POST "http://127.0.0.1:$PORT/v1/manage/$CMD" \
     -H "Content-Type: application/json" -H "X-Wise-Management-Secret: $SECRET" --data-binary "$BODY"
 fi
 case "$ATTEMPT" in ''|*[!a-zA-Z0-9_-]*) echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"任务命令需要有效的 --attempt 尝试ID；管理操作运行 wise-collab help"}}'; exit 2 ;; esac
 SECRET=$(sed -n 's/.*"secret":[ ]*"\([^"]*\)".*/\1/p' "$DIR/attempts/$ATTEMPT.json" 2>/dev/null)
 [ -n "$PORT" ] && [ -n "$SECRET" ] || { echo '{"ok":false,"error":{"code":"STALE_ATTEMPT","message":"协作服务未运行或本尝试已结束"}}'; exit 3; }
-exec curl --fail-with-body --connect-timeout 5 --max-time 60 -sS -X POST "http://127.0.0.1:$PORT/v1/collab/$CMD" \
+exec curl --fail-with-body --connect-timeout 5 --max-time 240 -sS -X POST "http://127.0.0.1:$PORT/v1/collab/$CMD" \
   -H "Content-Type: application/json" -H "X-Wise-Attempt: $ATTEMPT" -H "X-Wise-Secret: $SECRET" --data-binary "$BODY"

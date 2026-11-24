@@ -539,6 +539,7 @@ pub(crate) async fn collab_confirm_launch(app: AppHandle, attempt_id: String, fe
 pub(crate) async fn collab_bind_session(app: AppHandle, attempt_id: String, fencing_token: i64, session_id: String) -> CResult<model::AttemptRow> {
     let out = db(&app, move |c| scheduler::bind_session(c, &attempt_id, fencing_token, &session_id)).await?;
     notify(&app, Some(&out.requirement_id));
+    crate::a2a::server::spawn_settle_inbound_requirement(app.clone(), out.requirement_id.clone());
     Ok(out)
 }
 
@@ -552,6 +553,7 @@ pub(crate) async fn collab_finish_attempt(app: AppHandle, input: scheduler::Fini
     let out = db(&app, move |c| scheduler::finish_attempt(c, &input)).await?;
     bridge::remove_attempt_credentials(&out.id);
     notify(&app, Some(&out.requirement_id));
+    crate::a2a::server::spawn_settle_inbound_requirement(app.clone(), out.requirement_id.clone());
     Ok(out)
 }
 
@@ -577,6 +579,7 @@ pub(crate) async fn collab_reconcile(app: AppHandle, input: scheduler::Reconcile
             bridge::remove_attempt_credentials(&a.id);
         }
         notify(&app, Some(&a.requirement_id));
+        crate::a2a::server::spawn_settle_inbound_requirement(app.clone(), a.requirement_id.clone());
     }
     Ok(out)
 }

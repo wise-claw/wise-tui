@@ -51,6 +51,7 @@ export interface WorkflowCapabilityLinkSummary {
   agentIds: string[];
   assistantIds: string[];
   employeeIds: string[];
+  a2aAgentIds: string[];
   skillIds: string[];
   mcpServerIds: string[];
   notifyChannels: string[];
@@ -110,6 +111,7 @@ export function extractGraphCapabilities(graph: WorkflowGraph | null | undefined
   agentIds: string[];
   assistantIds: string[];
   employeeIds: string[];
+  a2aAgentIds: string[];
   skillIds: string[];
   mcpServerIds: string[];
   notifyChannels: string[];
@@ -117,6 +119,7 @@ export function extractGraphCapabilities(graph: WorkflowGraph | null | undefined
   const agentIds = new Set<string>();
   const assistantIds = new Set<string>();
   const employeeIds = new Set<string>();
+  const a2aAgentIds = new Set<string>();
   const skillIds = new Set<string>();
   const mcpServerIds = new Set<string>();
   const notifyChannels = new Set<string>();
@@ -126,6 +129,7 @@ export function extractGraphCapabilities(graph: WorkflowGraph | null | undefined
       agentIds: [],
       assistantIds: [],
       employeeIds: [],
+      a2aAgentIds: [],
       skillIds: [],
       mcpServerIds: [],
       notifyChannels: [],
@@ -138,6 +142,7 @@ export function extractGraphCapabilities(graph: WorkflowGraph | null | undefined
       const parsed = parseWorkflowExecutorRef(rawEmpId);
       if (parsed?.kind === "collab_agent") agentIds.add(parsed.id);
       else if (parsed?.kind === "assistant") assistantIds.add(parsed.id);
+      else if (parsed?.kind === "a2a_agent") a2aAgentIds.add(parsed.id);
       else if (parsed?.kind === "employee") employeeIds.add(parsed.id);
     }
 
@@ -160,6 +165,7 @@ export function extractGraphCapabilities(graph: WorkflowGraph | null | undefined
     agentIds: [...agentIds],
     assistantIds: [...assistantIds],
     employeeIds: [...employeeIds],
+    a2aAgentIds: [...a2aAgentIds],
     skillIds: [...skillIds],
     mcpServerIds: [...mcpServerIds],
     notifyChannels: [...notifyChannels],

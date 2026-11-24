@@ -1,5 +1,5 @@
 use crate::{
-    agent_registry, agents_explorer, app_state_commands, assistants, at_mention_shortcuts, cc_switch_import,
+    a2a, agent_registry, agents_explorer, app_state_commands, assistants, at_mention_shortcuts, cc_switch_import,
     chrome_devtools_monitor, chrome_page_monitor_bridge, stagehand_browse, web_preview, in_app_shortcuts,
     repository_action_shortcuts,
     claude_code_line_edits, claude_code_usage, claude_commands, codex_commands, codex_models, codex_rpc_commands, codex_rpc_disk, deepseek_config, opencode_commands, opencode_acp_commands,
@@ -321,6 +321,7 @@ pub fn run() {
             composer_image_gc::spawn_composer_image_gc_scanner(app.handle().clone());
             crate::acp_idle_reaper::spawn_acp_idle_reaper(app.handle().clone());
             crate::collaboration::bridge::spawn_maintenance(app.handle().clone());
+            crate::a2a::server::spawn_auto_start(app.handle().clone());
             {
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -1330,6 +1331,24 @@ pub fn run() {
             mcp::commands::mcp_delete_server,
             mcp::commands::mcp_test_connection,
             mcp::commands::mcp_supported_transports,
+            a2a::commands::a2a_list_remote_agents,
+            a2a::commands::a2a_list_global_peers,
+            a2a::commands::a2a_discover_remote_agent,
+            a2a::commands::a2a_save_remote_agent,
+            a2a::commands::a2a_delete_remote_agent,
+            a2a::commands::a2a_refresh_remote_agent,
+            a2a::commands::a2a_send_message,
+            a2a::commands::a2a_list_tasks,
+            a2a::commands::a2a_get_task,
+            a2a::commands::a2a_cancel_task,
+            a2a::commands::a2a_clear_finished_tasks,
+            a2a::commands::a2a_list_push_configs,
+            a2a::commands::a2a_get_server_config,
+            a2a::commands::a2a_save_server_config,
+            a2a::commands::a2a_server_status,
+            a2a::commands::a2a_server_start,
+            a2a::commands::a2a_server_stop,
+            a2a::commands::a2a_get_local_agent_cards,
             at_mention_shortcuts::cmd_register_at_mention_shortcuts,
             repository_action_shortcuts::cmd_register_repository_action_shortcuts,
         ])

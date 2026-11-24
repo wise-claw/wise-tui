@@ -77,6 +77,62 @@ fn create_planner_task(
     Ok(id)
 }
 
+fn create_a2a_repository_task(
+    conn: &Connection,
+    req: &RequirementRow,
+    agent_id: &str,
+    binding: &AgentBinding,
+    revision: i64,
+    input: &DispatchIntentInput,
+) -> CResult<()> {
+    let id = new_id("task");
+    let now = now_ms();
+    let mut spec = json!({
+        "a2aTask": true,
+        "goal": req.body,
+        "outputs": [],
+        "verification": { "commands": [] },
+    });
+    if let Some(model) = input.model_override.as_deref() {
+        spec["modelOverride"] = json!(model);
+    }
+    if let Some(engine) = input.engine_override.as_deref() {
+        spec["engineOverride"] = json!(engine);
+    }
+    conn.execute(
+        "INSERT INTO collab_tasks (
+            id, requirement_id, plan_revision, task_key, title, project_id, repository_id, role, kind, state, active,
+            spec_json, spec_hash, executor_agent_id, profile_revision, attempt_budget, queued_at, created_at, updated_at
+         ) VALUES (?1, ?2, 1, 'A2A', ?3, ?4, ?5, 'executor', 'implement', 'ready', 1, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?11)",
+        params![
+            id,
+            req.id,
+            req.title,
+            binding.project_id,
+            binding.repository_id,
+            spec.to_string(),
+            hash_json(&spec),
+            agent_id,
+            revision,
+            req.execution_attempt_budget,
+            now
+        ],
+    )?;
+    conn.execute(
+        "UPDATE collab_requirements SET stage = 'executing', active_plan_revision = 1 WHERE id = ?1",
+        params![req.id],
+    )?;
+    append_event(
+        conn,
+        &req.id,
+        "task.created",
+        json!({ "taskId": id, "agentId": agent_id, "scope": "repository", "via": "a2a" }),
+        Some(&id),
+        None,
+    )?;
+    Ok(())
+}
+
 fn create_global_task(
     conn: &Connection,
     req: &RequirementRow,
@@ -206,7 +262,8 @@ pub fn dispatch_to_agent(
         let agent_id = input.agent_id.trim();
         let (profile, config) = active_config(conn, agent_id)?;
         let bindings = agents::list_bindings(conn, agent_id, false)?;
-        let global = config.scope == "global";
+        let is_a2a = input.origin_session_id.as_deref() == Some("wise-a2a");
+        let global = config.scope == "global" || (is_a2a && bindings.is_empty());
         if global && mode == "plan" {
             return Err(CollabError::invalid("全局智能体支持直接执行或讨论；仓库规划请使用仓库智能体"));
         }
@@ -260,7 +317,7 @@ pub fn dispatch_to_agent(
                     return Err(error);
                 }
                 spawn.append_system_prompt.push_str(&format!(
-                    "\nWise 实时目录：执行 `{cli} --discussion {identity} directory` 查询所有智能体和仓库。名单以服务实时返回为准。使用相同命令前缀的 agent-send（requestId、agentId、content）联系智能体，agent-replies（原 requestId）查询回复。目录可见性不扩大本轮只读权限。\n"
+                    "\nWise 实时目录与 A2A 全局网络：执行 `{cli} --discussion {identity} directory` 查询所有智能体、仓库与 A2A 节点；`{cli} --discussion {identity} a2a-agents` 查看 A2A 互联列表；`{cli} --discussion {identity} a2a-send`（agentId、message）通过标准 A2A 协议联系其他 Wise 智能体或外部 A2A 节点；或用 agent-send（requestId、agentId、content）与 agent-replies（原 requestId）查询回复。目录可见性不扩大本轮只读权限。\n"
                 ));
             }
             let prompt = format!(
@@ -347,10 +404,14 @@ pub fn dispatch_to_agent(
             if global {
                 create_global_task(conn, &req, agent_id, profile.active_revision, input)?;
             } else if let Some(binding) = binding.as_ref() {
-                create_planner_task(conn, &req, agent_id, binding, profile.active_revision, "plan")?;
+                if is_a2a {
+                    create_a2a_repository_task(conn, &req, agent_id, binding, profile.active_revision, input)?;
+                } else {
+                    create_planner_task(conn, &req, agent_id, binding, profile.active_revision, "plan")?;
+                }
             }
             result.requirement_id = Some(id);
-            result.state = if global { "queued" } else { "planning" }.into();
+            result.state = if global || is_a2a { "queued" } else { "planning" }.into();
             result.message = if global {
                 format!("「{}」将在全局工作目录中执行", profile.name)
             } else if mode == "plan" {

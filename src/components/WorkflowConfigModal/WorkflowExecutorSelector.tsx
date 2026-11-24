@@ -6,10 +6,13 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 import { Button, Divider, Dropdown, Segmented, Select, Space, Typography } from "antd";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { EmployeeItem } from "../../types";
+import type { A2aRemoteAgent } from "../../types/a2a";
 import type { AssistantEntry } from "../../types/assistant";
 import type { CollabAgentSummary } from "../../types/collaboration";
+import { listA2aRemoteAgents } from "../../services/a2a";
+import { navigateWiseWorkbench } from "../../services/wiseUiNavigation";
 import {
   buildWorkflowExecutorCatalog,
   type WorkflowExecutorCategoryFilter,
@@ -29,6 +32,7 @@ export interface WorkflowExecutorSelectorProps {
   selectableEmployeeIds?: string[];
   collabAgents?: CollabAgentSummary[];
   assistants?: AssistantEntry[];
+  a2aAgents?: A2aRemoteAgent[];
   onQuickAction?: (action: WorkflowExecutorQuickAction) => void;
   hideLabel?: boolean;
 }
@@ -40,10 +44,27 @@ export function WorkflowExecutorSelector({
   selectableEmployeeIds = [],
   collabAgents = [],
   assistants = [],
+  a2aAgents,
   onQuickAction,
   hideLabel = false,
 }: WorkflowExecutorSelectorProps) {
   const [categoryFilter, setCategoryFilter] = useState<WorkflowExecutorCategoryFilter>("all");
+  const [loadedA2aAgents, setLoadedA2aAgents] = useState<A2aRemoteAgent[]>([]);
+
+  useEffect(() => {
+    if (a2aAgents !== undefined) return;
+    let cancelled = false;
+    void listA2aRemoteAgents(false)
+      .then((rows) => {
+        if (!cancelled && Array.isArray(rows)) setLoadedA2aAgents(rows);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [a2aAgents]);
+
+  const effectiveA2aAgents = a2aAgents ?? loadedA2aAgents;
 
   const catalog = useMemo(
     () =>
@@ -52,10 +73,11 @@ export function WorkflowExecutorSelector({
         selectableEmployeeIds,
         collabAgents,
         assistants,
+        a2aAgents: effectiveA2aAgents,
         selectedId: value,
         categoryFilter,
       }),
-    [employees, selectableEmployeeIds, collabAgents, assistants, value, categoryFilter],
+    [employees, selectableEmployeeIds, collabAgents, assistants, effectiveA2aAgents, value, categoryFilter],
   );
 
   const emptyActionForFilter: { label: string; action: WorkflowExecutorQuickAction; emptyText: string } =
@@ -111,6 +133,12 @@ export function WorkflowExecutorSelector({
                       label: "管理终端列表",
                       onClick: () => onQuickAction("manage-terminals"),
                     },
+                    {
+                      key: "manage-a2a",
+                      icon: <SettingOutlined />,
+                      label: "管理外部 A2A 智能体",
+                      onClick: () => navigateWiseWorkbench("agents", { tab: "a2a" }),
+                    },
                   ],
                 }}
               >
@@ -134,6 +162,9 @@ export function WorkflowExecutorSelector({
             { value: "collab_agent", label: `智能体(${catalog.counts.collabAgent})` },
             { value: "assistant", label: `助手(${catalog.counts.assistant})` },
             { value: "employee", label: `终端(${catalog.counts.employee})` },
+            ...(catalog.counts.a2aAgent > 0 || categoryFilter === "a2a_agent"
+              ? [{ value: "a2a_agent" as const, label: `A2A(${catalog.counts.a2aAgent})` }]
+              : []),
           ]}
         />
       </div>

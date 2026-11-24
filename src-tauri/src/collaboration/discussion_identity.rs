@@ -63,7 +63,22 @@ pub fn command(conn: &Connection, repos: &super::RepoDirectory, agent: &str, cmd
             }).collect::<CResult<Vec<_>>>()?;
             let mut repositories=repos.values().collect::<Vec<_>>();
             repositories.sort_by_key(|r|r.id);
-            Ok(json!({"selfAgentId":agent,"agents":agents,"repositories":repositories}))
+            let actual_port = crate::a2a::server::running_bind_info().map(|(_, p, _)| p);
+            let a2a_peers: Vec<_> = crate::a2a::storage::list_global_a2a_peers(conn, actual_port, true)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|p| p.local_agent_id.as_deref() != Some(agent))
+                .collect();
+            Ok(json!({"selfAgentId":agent,"agents":agents,"repositories":repositories,"a2aPeers":a2a_peers}))
+        }
+        "a2a-agents" => {
+            let actual_port = crate::a2a::server::running_bind_info().map(|(_, p, _)| p);
+            let a2a_peers: Vec<_> = crate::a2a::storage::list_global_a2a_peers(conn, actual_port, true)
+                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?
+                .into_iter()
+                .filter(|p| p.local_agent_id.as_deref() != Some(agent))
+                .collect();
+            Ok(json!({"selfAgentId":agent,"agents":a2a_peers}))
         }
         "agent-send" => {
             let target = required("agentId")?;

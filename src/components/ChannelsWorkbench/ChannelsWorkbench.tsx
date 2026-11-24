@@ -5,6 +5,7 @@ import {
   ClockCircleOutlined,
   CompassOutlined,
   CopyOutlined,
+  DeploymentUnitOutlined,
   GatewayOutlined,
   LinkOutlined,
   ReloadOutlined,
@@ -165,6 +166,13 @@ export const ChannelsWorkbench = memo(function ChannelsWorkbench({
             onClick={() => navigateWiseWorkbench("agents")}
           >
             智能体
+          </Button>
+          <Button
+            size="small"
+            icon={<DeploymentUnitOutlined />}
+            onClick={() => navigateWiseWorkbench("agents", { tab: "a2a" })}
+          >
+            A2A 互联
           </Button>
           {onOpenScheduledTasks ? (
             <Button

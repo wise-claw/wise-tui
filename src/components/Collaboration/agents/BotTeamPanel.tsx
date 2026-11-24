@@ -3,6 +3,9 @@ import { App as AntApp, Button, Divider, Empty, Space, Tag, Typography } from "a
 import { ArrowRightOutlined, ReloadOutlined, SendOutlined, SwapOutlined } from "@ant-design/icons";
 import { IconAgent } from "../../icons/IconAgent";
 import type { BotHandoffEntry, CollabAgentSummary } from "../../../types/collaboration";
+import type { A2aRemoteAgent } from "../../../types/a2a";
+import { listA2aRemoteAgents } from "../../../services/a2a";
+import { navigateWiseWorkbench } from "../../../services/wiseUiNavigation";
 import {
   agentStatusLabel,
   formatCollabError,
@@ -25,18 +28,21 @@ export function BotTeamPanel({
 }) {
   const { message } = AntApp.useApp();
   const [peers, setPeers] = useState<CollabAgentSummary[]>([]);
+  const [remoteA2aAgents, setRemoteA2aAgents] = useState<A2aRemoteAgent[]>([]);
   const [handoffs, setHandoffs] = useState<BotHandoffEntry[]>([]);
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [allAgents, recentHandoffs] = await Promise.all([
+      const [allAgents, recentHandoffs, remotes] = await Promise.all([
         listCollabAgents(false),
         listBotHandoffs(agentId, 30),
+        listA2aRemoteAgents(true).catch(() => [] as A2aRemoteAgent[]),
       ]);
       setPeers(allAgents.filter((a) => a.id !== agentId));
       setHandoffs(recentHandoffs);
+      setRemoteA2aAgents(remotes);
     } catch (e) {
       message.error(formatCollabError(e));
     } finally {
@@ -56,7 +62,7 @@ export function BotTeamPanel({
       </div>
 
       <Typography.Text type="secondary" style={{ display: "block", fontSize: 12, marginBottom: 10 }}>
-        当前智能体可在执行中通过 <code>wise-collab agent-send</code> 自主委派任务，或直接点击下方按钮发起交接。
+        当前智能体可在执行中通过 <code>wise-collab a2a-send</code>（标准 A2A 全局联通）或 <code>agent-send</code> 自主委派任务，也可直接点击下方按钮发起交接。
       </Typography.Text>
 
       {peers.length === 0 ? (
@@ -76,6 +82,7 @@ export function BotTeamPanel({
                     <strong>{peer.name}</strong>
                     <Tag color={st.tone}>{st.label}</Tag>
                     <Tag>{peer.scope === "global" ? "全局" : "仓库"}</Tag>
+                    {peer.status === "enabled" ? <Tag color="geekblue">A2A 联通</Tag> : null}
                   </Space>
                 </div>
                 {peer.description && (
@@ -107,6 +114,38 @@ export function BotTeamPanel({
           })}
         </div>
       )}
+
+      {remoteA2aAgents.length > 0 ? (
+        <>
+          <Divider style={{ margin: "14px 0 10px" }} />
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+            <Typography.Text strong>外部 A2A 互联节点（{remoteA2aAgents.length}）</Typography.Text>
+            <Button
+              size="small"
+              type="link"
+              onClick={() => navigateWiseWorkbench("agents", { tab: "a2a" })}
+            >
+              管理 A2A
+            </Button>
+          </div>
+          <div className="bot-team-list">
+            {remoteA2aAgents.map((remote) => (
+              <div key={remote.id} className="bot-team-card">
+                <div className="bot-team-card__head">
+                  <Space size={6}>
+                    <strong>{remote.name}</strong>
+                    <Tag color="blue">外部 A2A</Tag>
+                    {remote.agentCard?.capabilities?.streaming ? <Tag color="cyan">SSE</Tag> : null}
+                  </Space>
+                </div>
+                {remote.description ? (
+                  <div className="bot-team-card__desc">{remote.description}</div>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </>
+      ) : null}
 
       <Divider style={{ margin: "16px 0 12px" }} />
 

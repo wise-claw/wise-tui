@@ -9,6 +9,7 @@ import {
   mergeAppendSystemPromptParts,
   resolveFeedbackLoopSystemPromptAppend,
 } from "./sessionFeedbackLoopSystemPrompt";
+import { loadGlobalA2aSessionPromptBlock } from "./a2a";
 import { buildFeedbackGlobalRulesSystemPromptBlock } from "../utils/sessionFeedbackGlobalRules";
 import { buildSessionDisplayLanguageSystemPromptBlock } from "../utils/sessionDisplayLanguagePrompt";
 import { loadSessionDisplayLanguageFromStore } from "./sessionDisplayLanguage";
@@ -347,11 +348,12 @@ export async function resolveClaudeSpawnExtrasForSession(params: {
       repositoryPath: params.session.repositoryPath?.trim() || null,
     });
   })();
-  const [base, language, feedbackSettings, globalUltracodeEnabled] = await Promise.all([
+  const [base, language, feedbackSettings, globalUltracodeEnabled, a2aPromptBlock] = await Promise.all([
     basePromise,
     loadSessionDisplayLanguageFromStore(),
     loadSessionFeedbackLoopSettingsFromStore(),
     loadGlobalUltracodeEnabled(),
+    loadGlobalA2aSessionPromptBlock(),
     // 自定义语言条目要先进内存缓存，语言块才解析得出 `custom:<id>`；hydrate 后不再走 IPC。
     ensureCustomReplyLanguagesLoaded().catch(() => []),
   ]);
@@ -361,5 +363,11 @@ export async function resolveClaudeSpawnExtrasForSession(params: {
   result = mergeClaudeReasoningEffortIntoSpawnExtras(result, params.session);
   result = mergeUltracodeIntoSpawnExtras(result, params.session, globalUltracodeEnabled);
   result = mergeMultiRepoWorkspaceIntoSpawnExtras(result, params.session, params.repositories);
+  if (a2aPromptBlock) {
+    result = compactClaudeSpawnCliExtras({
+      ...(result ?? {}),
+      appendSystemPrompt: mergeAppendSystemPromptParts(result?.appendSystemPrompt, a2aPromptBlock),
+    });
+  }
   return result;
 }

@@ -397,6 +397,56 @@ pub fn build_package(
             (None, Vec::new(), Vec::new(), Vec::new(), Vec::new(), None)
         };
     let planning = if task.kind == "plan" { Some(planning_scope(conn, req, repos)?) } else { None };
+    let actual_a2a_port = crate::a2a::server::running_bind_info().map(|(_, p, _)| p);
+    let a2a_peers: Vec<Value> = crate::a2a::storage::list_global_a2a_peers(conn, actual_a2a_port, true)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.local_agent_id.as_deref() != Some(manifest.agent_id.as_str()))
+        .take(20)
+        .map(|a| {
+            let skill_names: Vec<String> = a
+                .skills
+                .iter()
+                .map(|s| s.name.clone())
+                .filter(|s| !s.trim().is_empty())
+                .take(6)
+                .collect();
+            json!({
+                "id": a.local_agent_id.as_deref().unwrap_or(&a.id),
+                "peerId": a.id,
+                "source": a.source,
+                "scope": a.scope,
+                "name": a.name,
+                "description": a.description,
+                "endpointUrl": a.endpoint_url,
+                "skills": skill_names,
+                "streaming": a.streaming,
+            })
+        })
+        .collect();
+    let remote_a2a_agents: Vec<Value> = crate::a2a::storage::list_remote_agents(conn, true)
+        .unwrap_or_default()
+        .into_iter()
+        .take(16)
+        .map(|a| {
+            let skill_names: Vec<String> = a
+                .agent_card
+                .skills
+                .iter()
+                .map(|s| s.name.clone())
+                .filter(|s| !s.trim().is_empty())
+                .take(6)
+                .collect();
+            json!({
+                "id": a.id,
+                "name": a.name,
+                "description": a.description,
+                "endpointUrl": a.endpoint_url,
+                "skills": skill_names,
+                "streaming": a.agent_card.capabilities.streaming,
+            })
+        })
+        .collect();
     let cli = super::bridge::cli_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "wise-collab".into());
 
     Ok(json!({
@@ -432,6 +482,8 @@ pub fn build_package(
         "pendingApprovals": pending_approvals,
         "currentLocalTime": current_local_time,
         "planning": planning,
+        "a2aPeers": a2a_peers,
+        "remoteA2aAgents": remote_a2a_agents,
         "group": super::groups::for_task(conn, task)?,
         "cli": cli,
         "inputManifest": {
@@ -619,6 +671,44 @@ fn format_global_pending_approvals_md(items: &[Value]) -> String {
         .join("\n")
 }
 
+fn format_a2a_peers_md(items: &[Value]) -> String {
+    items
+        .iter()
+        .map(|a| {
+            let id = a["id"].as_str().unwrap_or("");
+            let name = a["name"].as_str().unwrap_or("");
+            let source = a["source"].as_str().unwrap_or("remote");
+            let scope = a["scope"].as_str().unwrap_or("");
+            let badge = match (source, scope) {
+                ("local", "global") => "Wise全局智能体",
+                ("local", _) => "Wise仓库智能体",
+                _ => "外部A2A智能体",
+            };
+            let desc = a["description"].as_str().unwrap_or("").trim();
+            let skills = a["skills"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join("、")
+                })
+                .unwrap_or_default();
+            let skill_note = if skills.is_empty() {
+                String::new()
+            } else {
+                format!("（技能：{skills}）")
+            };
+            if desc.is_empty() {
+                format!("- **{name}** (`{id}` · {badge}){skill_note}")
+            } else {
+                format!("- **{name}** (`{id}` · {badge}){skill_note}：{desc}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn section(out: &mut String, title: &str, body: &str) {
     if body.trim().is_empty() {
         return;
@@ -696,6 +786,13 @@ pub fn build_prompt(pkg: &Value) -> String {
         if let Some(kn) = pkg["knowledge"].as_array().filter(|a| !a.is_empty()) {
             section(&mut out, "已授权共享知识", &format_global_knowledge_md(kn));
         }
+        if let Some(a2a) = pkg["a2aPeers"].as_array().filter(|a| !a.is_empty()) {
+            section(
+                &mut out,
+                "全局 A2A 互联智能体网络（Wise 本地智能体与外部 A2A 节点，可通过标准 A2A 协议跨工作区联通）",
+                &format_a2a_peers_md(a2a),
+            );
+        }
         if let Some(bg) = pkg["backgroundTasks"].as_array().filter(|a| !a.is_empty()) {
             section(
                 &mut out,
@@ -732,6 +829,9 @@ pub fn build_prompt(pkg: &Value) -> String {
 - `{cli} agent-send '{{\"requestId\":\"唯一ID\",\"agentId\":\"目标ID\",\"content\":\"消息\"}}'`：联系目录中的其他智能体\n\
 - `{cli} agent-replies '{{\"requestId\":\"原消息ID\"}}'`：查询所发消息的处理状态与结果\n\
 - `{cli} agent-incoming`：读取当前消息及经服务认证的发送者身份\n\
+- `{cli} a2a-agents`：查看全局 A2A 网络中的所有可用智能体（含 Wise 创建的本地全局/仓库智能体与外部 A2A 智能体）\n\
+- `{cli} a2a-send '{{\"agentId\":\"目标智能体ID或名称\",\"message\":\"任务内容\",\"contextId\":\"可选会话ID\",\"blocking\":true}}'`：通过标准 A2A 协议向任意 Wise 智能体或外部智能体发起跨工作区协作调用\n\
+- `{cli} a2a-task '{{\"taskId\":\"任务ID\",\"refresh\":true}}'` / `{cli} a2a-cancel '{{\"taskId\":\"任务ID\"}}'`：查询或取消 A2A 任务\n\
 - `{cli} resources '{{\"query\":\"…\"}}'` / `{cli} resource '{{\"id\":\"…\"}}'`：检索 / 读取已授权共享知识\n\
 - `{cli} memory '{{\"content\":\"…\",\"scope\":\"agent\"}}'`：保存长期记忆（如用户偏好、常用规范、关键事实；任务成功后自动转为已验证并在后续会话中生效）\n\
 - `{cli} approval-request '{{\"category\":\"external_message\",\"riskLevel\":\"high\",\"title\":\"操作标题\",\"actionSummary\":\"具体影响与内容\",\"payload\":{{}}}}'`：遇到需人工确认的高风险动作时发起审批单，随后停止执行该敏感动作并在回复中告知用户等待审批\n\
@@ -800,6 +900,13 @@ pub fn build_prompt(pkg: &Value) -> String {
     if pkg["memories"].as_array().is_some_and(|a| !a.is_empty()) {
         section(&mut out, "已验证记忆（仅供参考，与仓库现状冲突时以仓库为准）", &pretty(&pkg["memories"]));
     }
+    if let Some(a2a) = pkg["a2aPeers"].as_array().filter(|a| !a.is_empty()) {
+        section(
+            &mut out,
+            "全局 A2A 互联智能体网络（可通过 a2a-send 跨仓库/跨工作区调用其他 Wise 智能体或外部 A2A 节点）",
+            &format_a2a_peers_md(a2a),
+        );
+    }
     if let Some(planning) = pkg.get("planning").filter(|p| !p.is_null()) {
         section(
             &mut out,
@@ -830,6 +937,7 @@ pub fn build_prompt(pkg: &Value) -> String {
 - `{cli} directory`：实时查询 Wise 智能体与仓库目录\n\
 - `{cli} agent-send '{{\"requestId\":\"唯一ID\",\"agentId\":\"目标ID\",\"content\":\"消息\"}}'`：联系目录中的智能体，返回持久化执行记录；请在本轮结束后让对方执行写任务，避免占着工作区租约等待\n\
 - `{cli} agent-replies '{{\"requestId\":\"原消息ID\"}}'`：查询该消息的处理状态与结果；不传 requestId 列出本智能体最近发出的消息，使用返回的 messageId 可跨任务查询\n\
+- `{cli} a2a-agents` / `{cli} a2a-send '{{\"agentId\":\"目标Wise智能体或外部A2A智能体ID/名称\",\"message\":\"…\",\"blocking\":true}}'` / `{cli} a2a-task '{{\"taskId\":\"…\"}}'`：通过标准 A2A 协议跨仓库/跨实例调用任意已启用的 Wise 智能体或外部智能体\n\
 - `{cli} checkpoint '{{\"completed\":[…],\"todo\":[…],\"codeLocation\":{{…}},\"resumeNotes\":\"…\"}}'`：保存检查点（停止或等待前必须保存）\n\
 - `{cli} verify '{{\"command\":\"<声明的验证命令>\"}}'`：由 Wise 执行验证并记录证据（只有它产生的 runId 被交付校验采信）\n\
 - `{cli} resources '{{\"query\":\"…\"}}'` / `{cli} resource '{{\"id\":\"…\"}}'`：检索 / 读取已授权共享知识\n\
@@ -856,14 +964,24 @@ pub fn build_prompt(pkg: &Value) -> String {
         tools.push_str(&format!("- `{cli} plan '<计划 JSON>'`：发布或修订协作计划\n"));
     }
     section(&mut out, "协作工具", &tools);
-    section(
-        &mut out,
-        "结束要求",
-        &format!(
-            "完成前必须提交结构化结果：`{cli} result '{{\"status\":\"succeeded\",\"summary\":\"…\"}}'`（失败用 failed，等待外部条件用 blocked）。\n\
+    if task["spec"]["a2aTask"] == true {
+        section(
+            &mut out,
+            "结束要求（A2A 互联任务）",
+            &format!(
+                "本任务通过标准 A2A 协议委派至本仓库智能体。直接输出完整清晰的最终回答即可自动作为 A2A Artifact 返回给调用方；若需显式标记阻塞或失败，也可调用 `{cli} result '{{\"status\":\"succeeded|failed|blocked\",\"summary\":\"…\"}}'`。"
+            ),
+        );
+    } else {
+        section(
+            &mut out,
+            "结束要求",
+            &format!(
+                "完成前必须提交结构化结果：`{cli} result '{{\"status\":\"succeeded\",\"summary\":\"…\"}}'`（失败用 failed，等待外部条件用 blocked）。\n\
 Wise 以交付校验、受控验证和结构化结果判断任务状态，不依据聊天文字。会话结束即视为本次尝试结束。"
-        ),
-    );
+            ),
+        );
+    }
     out
 }
 
@@ -874,7 +992,7 @@ pub fn build_group_instructions(pkg: &Value) -> String {
         "# 群聊运行上下文\n你是群中的独立智能体。当前用户消息按原文发送，请直接回应消息内容，像正常对话一样回答。不要把消息改写成任务摘要，不要机械复述‘收到群消息’、outputs 或连通性检查。\n\
          你的最终回答原文会自动显示到群里；result.summary 仅用于内部任务状态，不能替代回答。完成前使用 `{cli} result '{{\"status\":\"succeeded\",\"summary\":\"内部状态\"}}'` 提交状态（失败 failed，等待外部条件 blocked），随后正常输出完整回答。\n\
          需要其他成员处理时使用 `{cli} group-send '{{\"requestId\":\"唯一ID\",\"content\":\"消息原文\",\"mentions\":[\"agentId\"],\"mode\":\"discuss\"}}'`；不要无意义互相唤醒。执行写协作前先结束本轮释放写租约，不能占着写租约等待。\n\
-         跨群组或跨项目联系其他智能体使用 `{cli} agent-send`，参数 requestId、agentId、content；通过 `{cli} agent-replies` 配合原 requestId 查询状态和结果。通信最多 8 跳，不要无意义互相唤醒。\n\
+         跨群组或跨项目联系其他智能体可使用 `{cli} a2a-agents` / `{cli} a2a-send`（标准 A2A 全局互联，支持所有已启用 Wise 智能体与外部 A2A 节点），或 `{cli} agent-send`（参数 requestId、agentId、content）配合 `{cli} agent-replies` 查询状态和结果。通信最多 8 跳，不要无意义互相唤醒。\n\
          `{cli} directory` 可实时查询 Wise 智能体与仓库；`{cli} group-context` / `group-messages` 可刷新群员和共享消息；`{cli} context` 可查看完整授权、资源与任务状态；协作工具、检查点、受控验证、资源与记忆能力继续可用。\n\
          仅在群共享工作范围内按授权执行，跨仓库问题通过协作工具沟通。\n本轮模式：{}。discuss 只分析沟通，不修改文件、不启动服务。没有声明交付包时不要求发布交付包。\n\n共享工作范围、成员与消息：\n{}",
         pkg["task"]["spec"]["groupMode"].as_str().unwrap_or("execute"), pretty(&pkg["group"]),

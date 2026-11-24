@@ -1,15 +1,18 @@
 import type { SelectProps } from "antd";
 import type { EmployeeItem } from "../types";
+import type { A2aRemoteAgent } from "../types/a2a";
 import type { AssistantEntry } from "../types/assistant";
 import type { CollabAgentSummary } from "../types/collaboration";
 import { executionEngineDisplayName } from "../constants/sessionExecutionEngine";
 
 export const WORKFLOW_COLLAB_AGENT_PREFIX = "agent:" as const;
 export const WORKFLOW_ASSISTANT_PREFIX = "assistant:" as const;
+export const WORKFLOW_A2A_AGENT_PREFIX = "a2a:" as const;
 
 export type WorkflowExecutorRef =
   | { kind: "collab_agent"; id: string; raw: string }
   | { kind: "assistant"; id: string; raw: string }
+  | { kind: "a2a_agent"; id: string; raw: string }
   | { kind: "employee"; id: string; raw: string };
 
 export function makeCollabAgentExecutorId(agentId: string): string {
@@ -18,6 +21,10 @@ export function makeCollabAgentExecutorId(agentId: string): string {
 
 export function makeAssistantExecutorId(assistantId: string): string {
   return `${WORKFLOW_ASSISTANT_PREFIX}${assistantId.trim()}`;
+}
+
+export function makeA2aAgentExecutorId(remoteAgentId: string): string {
+  return `${WORKFLOW_A2A_AGENT_PREFIX}${remoteAgentId.trim()}`;
 }
 
 export function parseWorkflowExecutorRef(rawId: string | undefined | null): WorkflowExecutorRef | null {
@@ -31,21 +38,31 @@ export function parseWorkflowExecutorRef(rawId: string | undefined | null): Work
     const id = trimmed.slice(WORKFLOW_ASSISTANT_PREFIX.length).trim();
     return id ? { kind: "assistant", id, raw: trimmed } : null;
   }
+  if (trimmed.startsWith(WORKFLOW_A2A_AGENT_PREFIX)) {
+    const id = trimmed.slice(WORKFLOW_A2A_AGENT_PREFIX.length).trim();
+    return id ? { kind: "a2a_agent", id, raw: trimmed } : null;
+  }
   return { kind: "employee", id: trimmed, raw: trimmed };
 }
 
 export function isCollabOrAssistantExecutorId(rawId: string | undefined | null): boolean {
   const parsed = parseWorkflowExecutorRef(rawId);
-  return parsed?.kind === "collab_agent" || parsed?.kind === "assistant";
+  return parsed?.kind === "collab_agent" || parsed?.kind === "assistant" || parsed?.kind === "a2a_agent";
 }
 
-export type WorkflowExecutorCategoryFilter = "all" | "collab_agent" | "assistant" | "employee";
+export type WorkflowExecutorCategoryFilter =
+  | "all"
+  | "collab_agent"
+  | "assistant"
+  | "employee"
+  | "a2a_agent";
 
 export interface BuildWorkflowExecutorCatalogInput {
   employees: EmployeeItem[];
   selectableEmployeeIds?: string[];
   collabAgents?: CollabAgentSummary[];
   assistants?: AssistantEntry[];
+  a2aAgents?: A2aRemoteAgent[];
   selectedId?: string;
   categoryFilter?: WorkflowExecutorCategoryFilter;
 }
@@ -58,6 +75,7 @@ export interface WorkflowExecutorCatalog {
     collabAgent: number;
     assistant: number;
     employee: number;
+    a2aAgent: number;
   };
 }
 
@@ -66,6 +84,7 @@ export function buildWorkflowExecutorCatalog({
   selectableEmployeeIds = [],
   collabAgents = [],
   assistants = [],
+  a2aAgents = [],
   selectedId,
   categoryFilter = "all",
 }: BuildWorkflowExecutorCatalogInput): WorkflowExecutorCatalog {
@@ -85,11 +104,14 @@ export function buildWorkflowExecutorCatalog({
     knownIds.add(value);
     return { value, label: displayName };
   });
-  // Register names for disabled/archived agents too so existing bindings stay human-readable
   for (const agent of collabAgents) {
     const value = makeCollabAgentExecutorId(agent.id);
     if (!nameById[value]) {
       nameById[value] = agent.name;
+    }
+    const localA2aVal = makeA2aAgentExecutorId(`local:${agent.id}`);
+    if (!nameById[localA2aVal]) {
+      nameById[localA2aVal] = agent.name;
     }
   }
 
@@ -112,7 +134,6 @@ export function buildWorkflowExecutorCatalog({
   // 3. 执行终端（数字员工）
   const selectableSet = new Set(selectableEmployeeIds);
   const enabledEmployees = employees.filter((emp) => emp.enabled);
-  // Put monitored/selectable employees first, but still expose all enabled employees
   const sortedEmployees = [...enabledEmployees].sort((a, b) => {
     const aSel = selectableSet.has(a.id) ? 0 : 1;
     const bSel = selectableSet.has(b.id) ? 0 : 1;
@@ -126,6 +147,37 @@ export function buildWorkflowExecutorCatalog({
   for (const emp of employees) {
     if (!nameById[emp.id]) {
       nameById[emp.id] = emp.name;
+    }
+  }
+
+  // 4. A2A 全局互联智能体（当筛选 A2A 时同时包含 Wise 本地 A2A 节点与外部 A2A 智能体）
+  const localA2aOptions = activeAgents
+    .filter((a) => a.status === "enabled")
+    .map((agent) => {
+      const value = makeA2aAgentExecutorId(`local:${agent.id}`);
+      const scopeLabel = agent.scope === "global" ? "全局" : "仓库";
+      nameById[value] = agent.name;
+      knownIds.add(value);
+      return { value, label: `${agent.name}（Wise A2A · ${scopeLabel}）` };
+    });
+  const enabledA2a = a2aAgents.filter((a) => a.enabled);
+  const remoteA2aOptions = enabledA2a.map((remote) => {
+    const value = makeA2aAgentExecutorId(remote.id);
+    const modeTag = remote.agentCard?.capabilities?.streaming ? "SSE" : "RPC";
+    const displayName = `${remote.name}（外部 A2A · ${modeTag}）`;
+    nameById[value] = remote.name;
+    knownIds.add(value);
+    return { value, label: displayName };
+  });
+  const a2aOptions =
+    categoryFilter === "a2a_agent"
+      ? [...localA2aOptions, ...remoteA2aOptions]
+      : remoteA2aOptions;
+  const totalA2aCount = localA2aOptions.length + remoteA2aOptions.length;
+  for (const remote of a2aAgents) {
+    const value = makeA2aAgentExecutorId(remote.id);
+    if (!nameById[value]) {
+      nameById[value] = remote.name;
     }
   }
 
@@ -148,8 +200,16 @@ export function buildWorkflowExecutorCatalog({
       options: employeeOptions,
     });
   }
+  if ((categoryFilter === "all" || categoryFilter === "a2a_agent") && a2aOptions.length > 0) {
+    groups.push({
+      label:
+        categoryFilter === "a2a_agent"
+          ? `A2A 互联智能体（${a2aOptions.length}）`
+          : `外部 A2A 智能体（${a2aOptions.length}）`,
+      options: a2aOptions,
+    });
+  }
 
-  // Keep currently selected legacy/disabled/unknown ID selectable when showing all
   const trimmedSelected = selectedId?.trim();
   if (categoryFilter === "all" && trimmedSelected && !knownIds.has(trimmedSelected)) {
     const parsed = parseWorkflowExecutorRef(trimmedSelected);
@@ -159,7 +219,9 @@ export function buildWorkflowExecutorCatalog({
         ? `智能体（${parsed.id.slice(0, 8)}…）`
         : parsed?.kind === "assistant"
           ? `助手（${parsed.id.slice(0, 8)}…）`
-          : `角色（${trimmedSelected.slice(0, 8)}…）`);
+          : parsed?.kind === "a2a_agent"
+            ? `A2A 智能体（${parsed.id.slice(0, 8)}…）`
+            : `角色（${trimmedSelected.slice(0, 8)}…）`);
     groups.unshift({
       label: "当前绑定",
       options: [{ value: trimmedSelected, label: fallbackLabel }],
@@ -167,7 +229,10 @@ export function buildWorkflowExecutorCatalog({
   }
 
   const defaultExecutorId =
-    employeeOptions[0]?.value ?? agentOptions[0]?.value ?? assistantOptions[0]?.value;
+    employeeOptions[0]?.value ??
+    agentOptions[0]?.value ??
+    assistantOptions[0]?.value ??
+    a2aOptions[0]?.value;
 
   return {
     options: groups,
@@ -177,6 +242,7 @@ export function buildWorkflowExecutorCatalog({
       collabAgent: agentOptions.length,
       assistant: assistantOptions.length,
       employee: employeeOptions.length,
+      a2aAgent: totalA2aCount,
     },
   };
 }

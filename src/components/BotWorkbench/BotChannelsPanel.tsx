@@ -15,6 +15,8 @@ import {
 } from "../../services/collaboration/agentAutomations";
 import { dingtalkStreamGatewayStatus, type DingTalkStreamGatewayStatus } from "../../services/dingtalkStreamGateway";
 import { genericWsStatus, type GenericWsStatus } from "../../services/remoteChannels";
+import { getA2aServerStatus } from "../../services/a2a";
+import type { A2aServerStatus } from "../../types/a2a";
 import { buildWebhookCurlSnippet } from "../../services/collaboration/cronPresets";
 
 export interface BotChannelsPanelProps {
@@ -34,21 +36,24 @@ export const BotChannelsPanel = memo(function BotChannelsPanel({
   const [webhookBaseUrl, setWebhookBaseUrl] = useState<string | null>(null);
   const [dingtalk, setDingtalk] = useState<DingTalkStreamGatewayStatus | null>(null);
   const [ws, setWs] = useState<GenericWsStatus | null>(null);
+  const [a2aStatus, setA2aStatus] = useState<A2aServerStatus | null>(null);
   const [webhookRules, setWebhookRules] = useState<AgentAutomation[]>([]);
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [bridge, dt, generic, allRules] = await Promise.all([
+      const [bridge, dt, generic, a2a, allRules] = await Promise.all([
         getWebhookBridgeInfo().catch(() => null),
         dingtalkStreamGatewayStatus().catch(() => null),
         genericWsStatus().catch(() => null),
+        getA2aServerStatus().catch(() => null),
         listAgentAutomations().catch(() => [] as AgentAutomation[]),
       ]);
       setWebhookBaseUrl(bridge?.baseUrl ?? null);
       setDingtalk(dt);
       setWs(generic);
+      setA2aStatus(a2a);
       setWebhookRules(allRules.filter((r) => r.agentId === agentId && r.triggerKind === "webhook"));
     } finally {
       setLoading(false);
@@ -90,6 +95,34 @@ export const BotChannelsPanel = memo(function BotChannelsPanel({
       </Typography.Text>
 
       <div className="bot-channel-status-grid">
+        <div className="bot-channel-status-card">
+          <div className="bot-channel-status-card__head">
+            <strong>标准 A2A 协议网关</strong>
+            <Tag color={a2aStatus?.running ? "success" : "default"}>
+              {a2aStatus?.running ? "全局已联通" : "按需自启"}
+            </Tag>
+          </div>
+          <div className="bot-channel-status-card__desc">
+            <Space size={4} wrap>
+              <code>{`${a2aStatus?.baseUrl ?? "http://127.0.0.1:9321"}/a2a/agents/${agentId}`}</code>
+              <Button
+                size="small"
+                type="link"
+                icon={<CopyOutlined />}
+                style={{ paddingInline: 2 }}
+                onClick={() =>
+                  void copyText(
+                    `${a2aStatus?.baseUrl ?? "http://127.0.0.1:9321"}/a2a/agents/${agentId}`,
+                    "A2A 端点地址",
+                  )
+                }
+              >
+                复制
+              </Button>
+            </Space>
+          </div>
+        </div>
+
         <div className="bot-channel-status-card">
           <div className="bot-channel-status-card__head">
             <strong>钉钉 Stream 网关</strong>

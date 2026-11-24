@@ -251,21 +251,34 @@ describe("workflowGraphMapping", () => {
           x: 400,
           y: 0,
         },
+        {
+          id: "n-a2a",
+          kind: "material",
+          materialKey: "employee",
+          title: "外部安全扫描",
+          employeeId: "a2a:remote-sec-1",
+          stageTask: "安全扫描",
+          x: 500,
+          y: 0,
+        },
         { id: "end", kind: "end", title: "结束", x: 600, y: 0 },
       ],
       edges: [
         { id: "e1", source: "start", target: "n-agent" },
         { id: "e2", source: "n-agent", target: "n-assistant" },
-        { id: "e3", source: "n-assistant", target: "end" },
+        { id: "e3", source: "n-assistant", target: "n-a2a" },
+        { id: "e4", source: "n-a2a", target: "end" },
       ],
     };
     const graph = canvasSnapshotToWorkflowGraph(snap);
     expect(graph.nodes.find((n) => n.id === "n-agent")?.data.employeeId).toBe("agent:ag-global-1");
     expect(graph.nodes.find((n) => n.id === "n-assistant")?.data.employeeId).toBe("assistant:builtin:reviewer");
+    expect(graph.nodes.find((n) => n.id === "n-a2a")?.data.employeeId).toBe("a2a:remote-sec-1");
 
     const stages = canvasSnapshotToStages(snap, []);
-    expect(stages).toHaveLength(2);
+    expect(stages).toHaveLength(3);
     expect(stages[0].assignees).toEqual([]);
     expect(stages[1].assignees).toEqual([]);
+    expect(stages[2].assignees).toEqual([]);
   });
 });

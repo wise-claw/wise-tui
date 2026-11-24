@@ -75,7 +75,7 @@ pub(crate) fn shutdown_managed_processes(app: &AppHandle) -> ShutdownReport {
         let deepseek = app_for_async.try_state::<DeepseekAcpSessionStore>();
         let codebuddy = app_for_async.try_state::<CodebuddyAcpSessionStore>();
         let stagehand = app_for_async.try_state::<StagehandBrowseState>();
-        let (claude, codex, cursor, opencode, deepseek, codebuddy, stagehand, fcc_server) = tokio::join!(
+        let (claude, codex, cursor, opencode, deepseek, codebuddy, stagehand, fcc_server, _a2a_server) = tokio::join!(
             bounded(claude.as_ref().map(|s| s.kill_all_children())),
             bounded(codex.as_ref().map(|s| s.shutdown_all())),
             bounded(cursor.as_ref().map(|s| s.shutdown_all())),
@@ -84,6 +84,7 @@ pub(crate) fn shutdown_managed_processes(app: &AppHandle) -> ShutdownReport {
             bounded(codebuddy.as_ref().map(|s| s.0.shutdown_all())),
             bounded(stagehand.as_ref().map(|s| s.shutdown_all())),
             bounded(Some(free_claude_code::shutdown_managed_server())),
+            bounded(Some(crate::a2a::server::shutdown_managed_server())),
         );
         ShutdownReport {
             claude,

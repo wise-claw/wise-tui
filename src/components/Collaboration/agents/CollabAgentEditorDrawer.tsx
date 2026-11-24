@@ -40,6 +40,7 @@ import {
 } from "../../../services/collaboration";
 import { BotBlueprintExportModal } from "./BotBlueprintModal";
 import { listMcpServers } from "../../../services/mcp";
+import { getA2aServerStatus } from "../../../services/a2a";
 import { listProjects } from "../../../services/projectState";
 import { loadRepositories, openInFinder } from "../../../services/repository";
 import type { ProjectItem, Repository } from "../../../types";
@@ -93,6 +94,7 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
   const [tab, setTab] = useState("overview");
   const [exportOpen, setExportOpen] = useState(false);
   const [workdir, setWorkdir] = useState<string | null>(null);
+  const [a2aBaseUrl, setA2aBaseUrl] = useState<string>("http://127.0.0.1:9321");
   const { candidates: draftCandidates, loading: draftCandidatesLoading } = useAgentDraftCandidates(
     open && tab === "chat",
   );
@@ -109,6 +111,11 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
     void listMcpServers()
       .then((rows) => setMcpIds(rows.filter((r) => r.enabled).flatMap((r) => [r.id, r.name])))
       .catch(() => setMcpIds([]));
+    void getA2aServerStatus()
+      .then((st) => {
+        if (st?.baseUrl) setA2aBaseUrl(st.baseUrl);
+      })
+      .catch(() => {});
   }, [open]);
 
   useEffect(() => {
@@ -380,6 +387,26 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
                       />
                     </Form.Item>
                   </Space>
+                  <Divider style={{ margin: "12px 0" }} />
+                  <Form.Item
+                    label="A2A 全局联通端点"
+                    extra="启用后自动加入 Wise 全局 A2A 智能体网络，支持跨仓库、跨工作区及外部 A2A 框架标准发现与调用。"
+                  >
+                    <Space direction="vertical" size={4} style={{ width: "100%" }}>
+                      <Typography.Text
+                        style={{ fontSize: 12 }}
+                        copyable={{ text: `${a2aBaseUrl}/a2a/agents/${profile.id}/.well-known/agent-card.json` }}
+                      >
+                        Agent Card：<code>{`${a2aBaseUrl}/a2a/agents/${profile.id}/.well-known/agent-card.json`}</code>
+                      </Typography.Text>
+                      <Typography.Text
+                        style={{ fontSize: 12 }}
+                        copyable={{ text: `${a2aBaseUrl}/a2a/agents/${profile.id}` }}
+                      >
+                        JSON-RPC：<code>{`${a2aBaseUrl}/a2a/agents/${profile.id}`}</code>
+                      </Typography.Text>
+                    </Space>
+                  </Form.Item>
                 </Form>
               ),
             },

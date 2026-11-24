@@ -51,6 +51,8 @@ import {
   combineExecutorPreambleWithDispatchInput,
   resolveWorkflowDispatchExecutor,
 } from "../services/workflowExecutorRuntime";
+import { parseWorkflowExecutorRef } from "../utils/workflowExecutorRef";
+import { formatA2aDuration, formatA2aError, sendA2aMessage } from "../services/a2a";
 import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine";
 import {
   buildTeamWorkerExecutePrompt,
@@ -700,6 +702,144 @@ export function useWorkflowTeamAutomation({
         return false;
       }
       const targetEmployeeName = dispatch.employeeName.trim();
+
+      // Native A2A Remote Agent execution step (`a2a:<remoteAgentId>`)
+      const parsedExecutorRef = parseWorkflowExecutorRef(dispatch.employeeId);
+      if (parsedExecutorRef?.kind === "a2a_agent") {
+        appendSystemMessage(
+          ownerSession.id,
+          `正在通过标准 A2A 协议向智能体「${targetEmployeeName || parsedExecutorRef.id}」派发阶段任务…`,
+        );
+        let a2aOk = false;
+        let outputText = "";
+        try {
+          const a2aRecord = await sendA2aMessage({
+            remoteAgentId: parsedExecutorRef.id,
+            message: dispatch.input,
+            contextId: `wf-${task.id}`,
+            blocking: true,
+          });
+          a2aOk = a2aRecord.state === "completed";
+          outputText =
+            a2aRecord.responseText.trim() ||
+            a2aRecord.errorMessage?.trim() ||
+            `(A2A 状态: ${a2aRecord.state})`;
+          appendSystemMessage(
+            ownerSession.id,
+            [
+              a2aOk ? "外部 A2A 智能体执行完成" : `外部 A2A 智能体返回状态：${a2aRecord.state}`,
+              `- 智能体：${a2aRecord.remoteAgentName || targetEmployeeName || parsedExecutorRef.id}`,
+              `- 耗时：${formatA2aDuration(a2aRecord.durationMs)}`,
+              ...(a2aRecord.artifacts.length > 0
+                ? [`- 交付物数量：${a2aRecord.artifacts.length}`]
+                : []),
+              `- 回复：`,
+              outputText,
+            ].join("\n"),
+          );
+        } catch (a2aErr) {
+          outputText = `A2A 调用失败：${formatA2aError(a2aErr)}`;
+          appendSystemMessage(ownerSession.id, outputText);
+        }
+
+        setWorkflowRuntimeSnapshotsByTaskId((prev) => {
+          const updated = updateSnapshotOutput([...(prev[task.id] ?? [])], outputText);
+          return { ...prev, [task.id]: updated.snapshots };
+        });
+
+        try {
+          const graphItem = await getWorkflowGraph({ workflowId: task.workflowId });
+          const runtimeState = workflowRuntimeStateByTaskIdRef.current[task.id];
+          if (!graphItem?.graph?.nodes?.length || !runtimeState) {
+            return a2aOk;
+          }
+          const nextStep = advanceWorkflowGraph({
+            graph: graphItem.graph,
+            state: runtimeState,
+            startContent: task.content,
+            lastOutput: outputText,
+          });
+          setWorkflowRuntimeStateByTaskId((prev) => ({ ...prev, [task.id]: nextStep.state }));
+          const decisionSnapshot: WorkflowRuntimeStepSnapshot = {
+            id: `${task.id}-a2a-decision-${Date.now()}`,
+            taskId: task.id,
+            phase: "decision",
+            fromNodeId: dispatch.nodeId ?? runtimeState.currentNodeId,
+            toNodeId: nextStep.dispatch?.nodeId ?? nextStep.state.currentNodeId,
+            toNodeName: nextStep.dispatch?.employeeName ?? (nextStep.completed ? "结束" : nextStep.state.currentNodeId),
+            toNodeType: nextStep.dispatch?.nodeType ?? (nextStep.completed ? "end" : undefined),
+            inputPreview: snapshotWorkflowDispatchInput(dispatch.input),
+            outputPreview: snapshotWorkflowAssistantOutput(outputText),
+            createdAt: Date.now(),
+          };
+          let nextDispatchSnapshotId: string | undefined;
+          setWorkflowRuntimeSnapshotsByTaskId((prev) => {
+            const list = [...(prev[task.id] ?? []), decisionSnapshot];
+            if (nextStep.dispatch && !nextStep.completed) {
+              const nextDispatchSnapshot: WorkflowRuntimeStepSnapshot = {
+                id: `${task.id}-dispatch-after-a2a-${Date.now()}`,
+                taskId: task.id,
+                phase: "dispatch",
+                fromNodeId: dispatch.nodeId ?? runtimeState.currentNodeId,
+                toNodeId: nextStep.dispatch.nodeId,
+                toNodeName: nextStep.dispatch.employeeName,
+                toNodeType: nextStep.dispatch.nodeType,
+                inputPreview: snapshotWorkflowDispatchInput(nextStep.dispatch.input),
+                outputPreview: "(待执行)",
+                createdAt: Date.now(),
+              };
+              nextDispatchSnapshotId = nextDispatchSnapshot.id;
+              list.push(nextDispatchSnapshot);
+            }
+            return { ...prev, [task.id]: list };
+          });
+          try {
+            const runtimeEvent = await appendTaskEvent({
+              taskId: task.id,
+              eventType: "workflow_runtime_snapshot",
+              payloadJson: JSON.stringify({ action: "runtime_snapshot", snapshot: decisionSnapshot }),
+            });
+            setWorkflowTaskEventsByTaskId((prev) => ({
+              ...prev,
+              [task.id]: [...(prev[task.id] ?? []), runtimeEvent],
+            }));
+          } catch {
+            /* ignore snapshot persistence error */
+          }
+          if (nextStep.dispatch && !nextStep.completed) {
+            return dispatchTeamStepToEmployeeSession({
+              task,
+              dispatch: {
+                nodeId: nextStep.dispatch.nodeId,
+                employeeId: nextStep.dispatch.employeeId,
+                employeeName: nextStep.dispatch.employeeName,
+                nodeType: nextStep.dispatch.nodeType,
+                input: nextStep.dispatch.input,
+              },
+              previousNodeLabel: dispatch.employeeName,
+              attachExecutorToSnapshotId: nextDispatchSnapshotId,
+            });
+          }
+          if (nextStep.completed) {
+            const endedTask = await endWorkflowTask({
+              taskId: task.id,
+              reason: "到达结束节点自动完成",
+            });
+            setWorkflowTasks((prev) => prev.map((item) => (item.id === endedTask.id ? endedTask : item)));
+            const [events, pendingEmployees] = await Promise.all([
+              listTaskEvents(endedTask.id),
+              listTaskPendingEmployees(endedTask.id),
+            ]);
+            setWorkflowTaskEventsByTaskId((prev) => ({ ...prev, [endedTask.id]: events }));
+            setTaskPendingEmployeesByTaskId((prev) => ({ ...prev, [endedTask.id]: pendingEmployees }));
+          }
+          return a2aOk;
+        } catch (advanceErr) {
+          console.error("Failed to advance workflow after A2A node:", advanceErr);
+          return false;
+        }
+      }
+
       const pendingEmployees = taskPendingEmployeesByTaskIdRef.current[task.id] ?? [];
       const resolvedExecutor = await resolveWorkflowDispatchExecutor({
         dispatch,

@@ -100,6 +100,20 @@ pub enum Step {
     Done(Value),
     Verify(PreparedRun),
     Validate { version_id: String, health_url: Option<String>, requirement_id: String },
+    A2aDiscover { url: String, auth: crate::a2a::client::A2aAuthConfig },
+    A2aSend {
+        remote_agent_id: String,
+        message: String,
+        data: Option<Value>,
+        files: Option<Vec<crate::a2a::client::A2aOutboundFileSpec>>,
+        context_id: Option<String>,
+        task_id: Option<String>,
+        blocking: bool,
+        local_agent_id: Option<String>,
+        metadata: Option<Value>,
+    },
+    A2aTask { task_id: String, refresh: bool },
+    A2aCancel { task_id: String },
 }
 
 fn parse<T: serde::de::DeserializeOwned>(body: &Value) -> CResult<T> {
@@ -237,7 +251,171 @@ pub fn agent_command(
                 .collect::<CResult<Vec<_>>>()?;
             let mut repositories = repos.values().collect::<Vec<_>>();
             repositories.sort_by_key(|repository| repository.id);
-            v(Ok(json!({ "agents": agents, "repositories": repositories })))
+            let actual_port = crate::a2a::server::running_bind_info().map(|(_, p, _)| p);
+            let self_id = authenticated_task.executor_agent_id.as_deref();
+            let a2a_peers: Vec<_> = crate::a2a::storage::list_global_a2a_peers(conn, actual_port, true)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|p| p.local_agent_id.as_deref() != self_id)
+                .collect();
+            let remote_a2a_agents: Vec<Value> = crate::a2a::storage::list_remote_agents(conn, true)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|a| {
+                    json!({
+                        "id": a.id,
+                        "name": a.name,
+                        "description": a.description,
+                        "endpointUrl": a.endpoint_url,
+                        "protocolVersion": a.protocol_version,
+                        "streaming": a.agent_card.capabilities.streaming,
+                        "skills": a.agent_card.skills,
+                    })
+                })
+                .collect();
+            v(Ok(json!({
+                "agents": agents,
+                "repositories": repositories,
+                "a2aPeers": a2a_peers,
+                "remoteA2aAgents": remote_a2a_agents,
+            })))
+        }
+        "a2a-agents" => {
+            super::scheduler::live_attempt(conn, &att.id, fencing, true)?;
+            let actual_port = crate::a2a::server::running_bind_info().map(|(_, p, _)| p);
+            let self_id = authenticated_task.executor_agent_id.as_deref();
+            let peers: Vec<Value> = crate::a2a::storage::list_global_a2a_peers(conn, actual_port, true)
+                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?
+                .into_iter()
+                .filter(|p| p.local_agent_id.as_deref() != self_id)
+                .map(|a| {
+                    json!({
+                        "id": a.id,
+                        "localAgentId": a.local_agent_id,
+                        "source": a.source,
+                        "scope": a.scope,
+                        "engineId": a.engine_id,
+                        "name": a.name,
+                        "description": a.description,
+                        "endpointUrl": a.endpoint_url,
+                        "cardUrl": a.card_url,
+                        "protocolVersion": a.protocol_version,
+                        "streaming": a.streaming,
+                        "skills": a.skills,
+                        "lastStatus": a.status,
+                    })
+                })
+                .collect();
+            v(Ok(json!({ "agents": peers })))
+        }
+        "a2a-discover" => {
+            super::scheduler::live_attempt(conn, &att.id, fencing, true)?;
+            let url = str_arg(body, "url")
+                .ok_or_else(|| CollabError::invalid("缺少 url"))?
+                .to_string();
+            let auth = body
+                .get("auth")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            Ok(Step::A2aDiscover { url, auth })
+        }
+        "a2a-send" => {
+            super::scheduler::live_attempt(conn, &att.id, fencing, false)?;
+            let target_ref = str_arg(body, "agentId")
+                .or_else(|| str_arg(body, "remoteAgentId"))
+                .or_else(|| str_arg(body, "agentName"))
+                .or_else(|| str_arg(body, "url"))
+                .ok_or_else(|| CollabError::invalid("需要 agentId、agentName 或 url"))?;
+            let actual_port = crate::a2a::server::running_bind_info().map(|(_, p, _)| p);
+            let resolved = crate::a2a::storage::resolve_a2a_target(conn, actual_port, target_ref)
+                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?
+                .ok_or_else(|| {
+                    CollabError::new(codes::NOT_FOUND, format!("未找到目标 A2A 智能体：{target_ref}"))
+                })?;
+            if let (Some(sender), Some(target_local)) = (
+                authenticated_task.executor_agent_id.as_deref(),
+                resolved.target_local_agent_id.as_deref(),
+            ) {
+                if sender == target_local {
+                    return Err(CollabError::invalid("不能通过 A2A 调用当前智能体自身，请指定其他目标智能体"));
+                }
+            }
+            if !resolved.enabled {
+                return Err(CollabError::state(format!(
+                    "A2A 智能体「{}」未启用或未开放 A2A 访问",
+                    resolved.name
+                )));
+            }
+            let message = str_arg(body, "message")
+                .or_else(|| str_arg(body, "content"))
+                .unwrap_or("")
+                .to_string();
+            let data = body.get("data").cloned().filter(|v| !v.is_null());
+            let files: Option<Vec<crate::a2a::client::A2aOutboundFileSpec>> = body
+                .get("files")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok());
+            if message.is_empty() && data.is_none() && files.as_ref().map_or(true, Vec::is_empty) {
+                return Err(CollabError::invalid("消息内容（message / data / files）不能为空"));
+            }
+            // Enforce hop-budget across inbound->outbound A2A chains to prevent cross-instance loops.
+            let parent_hop: u32 = conn
+                .query_row(
+                    "SELECT metadata_json FROM a2a_tasks WHERE direction = 'inbound' AND requirement_id = ?1 ORDER BY updated_at DESC LIMIT 1",
+                    rusqlite::params![att.requirement_id],
+                    |r| r.get::<_, String>(0),
+                )
+                .ok()
+                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                .and_then(|m| m.get("wiseHopDepth").and_then(Value::as_u64))
+                .unwrap_or(0) as u32;
+            let next_hop = parent_hop + 1;
+            if next_hop > crate::a2a::protocol::MAX_A2A_HOP_DEPTH {
+                return Err(CollabError::new(
+                    codes::BUDGET_EXHAUSTED,
+                    format!(
+                        "A2A 跨实例通信已达到 {} 跳上限，请结束当前通信链",
+                        crate::a2a::protocol::MAX_A2A_HOP_DEPTH
+                    ),
+                ));
+            }
+            let context_id = str_arg(body, "contextId").map(str::to_string);
+            let task_id = str_arg(body, "taskId").map(str::to_string);
+            let blocking = body.get("blocking").and_then(Value::as_bool).unwrap_or(true);
+            let local_agent_id = authenticated_task.executor_agent_id.clone();
+            let mut metadata = body.get("metadata").cloned().unwrap_or_else(|| json!({}));
+            if metadata.is_object() {
+                metadata["wiseHopDepth"] = json!(next_hop);
+            }
+            Ok(Step::A2aSend {
+                remote_agent_id: resolved.peer_id,
+                message,
+                data,
+                files,
+                context_id,
+                task_id,
+                blocking,
+                local_agent_id,
+                metadata: Some(metadata),
+            })
+        }
+        "a2a-task" => {
+            super::scheduler::live_attempt(conn, &att.id, fencing, true)?;
+            let task_id = str_arg(body, "taskId")
+                .or_else(|| str_arg(body, "id"))
+                .ok_or_else(|| CollabError::invalid("缺少 taskId"))?
+                .to_string();
+            let refresh = body.get("refresh").and_then(Value::as_bool).unwrap_or(true);
+            Ok(Step::A2aTask { task_id, refresh })
+        }
+        "a2a-cancel" => {
+            super::scheduler::live_attempt(conn, &att.id, fencing, false)?;
+            let task_id = str_arg(body, "taskId")
+                .or_else(|| str_arg(body, "id"))
+                .ok_or_else(|| CollabError::invalid("缺少 taskId"))?
+                .to_string();
+            Ok(Step::A2aCancel { task_id })
         }
         "context" => {
             let live = super::scheduler::live_attempt(conn, &att.id, fencing, true)?;
@@ -539,6 +717,55 @@ async fn run_agent_command(app: AppHandle, attempt_id: String, secret: String, c
             let checks = serde_json::to_value(&version)?;
             json!({ "version": checks })
         }
+        Step::A2aDiscover { url, auth } => {
+            let discovered = crate::a2a::client::discover_agent_card(&url, &auth)
+                .await
+                .map_err(|e| CollabError::new(codes::IO_ERROR, e))?;
+            serde_json::to_value(discovered)?
+        }
+        Step::A2aSend {
+            remote_agent_id,
+            message,
+            data,
+            files,
+            context_id,
+            task_id,
+            blocking,
+            local_agent_id,
+            metadata,
+        } => {
+            let rec = crate::a2a::commands::a2a_send_message(
+                app.clone(),
+                crate::a2a::commands::A2aSendMessageInput {
+                    remote_agent_id,
+                    message,
+                    data,
+                    files,
+                    context_id,
+                    task_id,
+                    stream: Some(false),
+                    blocking: Some(blocking),
+                    local_agent_id,
+                    push_notification_config: None,
+                    metadata,
+                },
+            )
+            .await
+            .map_err(|e| CollabError::new(codes::IO_ERROR, e))?;
+            serde_json::to_value(rec)?
+        }
+        Step::A2aTask { task_id, refresh } => {
+            let rec = crate::a2a::commands::a2a_get_task(app.clone(), task_id, Some(refresh))
+                .await
+                .map_err(|e| CollabError::new(codes::IO_ERROR, e))?;
+            serde_json::to_value(rec)?
+        }
+        Step::A2aCancel { task_id } => {
+            let rec = crate::a2a::commands::a2a_cancel_task(app.clone(), task_id)
+                .await
+                .map_err(|e| CollabError::new(codes::IO_ERROR, e))?;
+            serde_json::to_value(rec)?
+        }
     };
     notify(&app, Some(&requirement_id));
     Ok(out)
@@ -566,6 +793,71 @@ async fn handle_discussion(AxumState(inner): AxumState<Inner>, AxumPath(cmd): Ax
     let body = body.map(|Json(v)|v).unwrap_or(json!({}));
     let id = headers.get("x-wise-discussion").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let secret = headers.get("x-wise-secret").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    if matches!(cmd.as_str(), "a2a-send" | "a2a-task" | "a2a-discover") {
+        let app_auth = inner.app.clone();
+        let auth_res = blocking(move || {
+            let db = app_auth.state::<crate::wise_db::WiseDb>();
+            let conn = db.conn();
+            super::discussion_identity::authorize(&conn, &id, &secret)
+        }).await;
+        let agent = match auth_res {
+            Ok(a) => a,
+            Err(e) => return reply(Err(e)),
+        };
+        let async_res: CResult<Value> = match cmd.as_str() {
+            "a2a-discover" => {
+                let Some(url) = str_arg(&body, "url").map(str::to_string) else {
+                    return reply(Err(CollabError::invalid("缺少 url")));
+                };
+                let auth = body.get("auth").cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+                crate::a2a::client::discover_agent_card(&url, &auth)
+                    .await
+                    .map_err(|e| CollabError::new(codes::IO_ERROR, e))
+                    .and_then(|d| Ok(serde_json::to_value(d)?))
+            }
+            "a2a-task" => {
+                let Some(task_id) = str_arg(&body, "taskId").or_else(|| str_arg(&body, "id")).map(str::to_string) else {
+                    return reply(Err(CollabError::invalid("缺少 taskId")));
+                };
+                let refresh = body.get("refresh").and_then(Value::as_bool).unwrap_or(true);
+                crate::a2a::commands::a2a_get_task(inner.app.clone(), task_id, Some(refresh))
+                    .await
+                    .map_err(|e| CollabError::new(codes::IO_ERROR, e))
+                    .and_then(|r| Ok(serde_json::to_value(r)?))
+            }
+            _ => {
+                let Some(target_ref) = str_arg(&body, "agentId")
+                    .or_else(|| str_arg(&body, "remoteAgentId"))
+                    .or_else(|| str_arg(&body, "agentName"))
+                    .or_else(|| str_arg(&body, "url"))
+                    .map(str::to_string)
+                else {
+                    return reply(Err(CollabError::invalid("需要 agentId、agentName 或 url")));
+                };
+                let message = str_arg(&body, "message").or_else(|| str_arg(&body, "content")).unwrap_or("").to_string();
+                let context_id = str_arg(&body, "contextId").map(str::to_string);
+                let task_id = str_arg(&body, "taskId").map(str::to_string);
+                let blocking_flag = body.get("blocking").and_then(Value::as_bool).unwrap_or(true);
+                crate::a2a::commands::a2a_send_message(
+                    inner.app.clone(),
+                    crate::a2a::commands::A2aSendMessageInput {
+                        remote_agent_id: target_ref,
+                        message,
+                        context_id,
+                        task_id,
+                        stream: Some(false),
+                        blocking: Some(blocking_flag),
+                        local_agent_id: Some(agent),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .map_err(|e| CollabError::new(codes::IO_ERROR, e))
+                .and_then(|r| Ok(serde_json::to_value(r)?))
+            }
+        };
+        return reply(async_res);
+    }
     reply(blocking(move || {
         // 先在锁外读取仓库目录，避免持有 WiseDb Mutex 期间执行磁盘 I/O。
         let repos = super::commands::repos_of(&inner.app);
@@ -650,6 +942,175 @@ async fn run_management(app: AppHandle, cmd: String, body: Value) -> CResult<Val
                     .ok_or_else(|| CollabError::new(codes::NOT_FOUND,"MCP 服务不存在"))
             }).await?;
             serde_json::to_value(crate::mcp::transport::test_transport(&server).await)?
+        }
+        "a2a.peers" => {
+            let enabled_only = body.get("enabledOnly").and_then(Value::as_bool).unwrap_or(true);
+            let peers = crate::a2a::commands::a2a_list_global_peers(app.clone(), Some(enabled_only))
+                .await
+                .map_err(storage)?;
+            let status = crate::a2a::server::server_status(&app).await.map_err(storage)?;
+            json!({ "serverStatus": status, "peers": peers })
+        }
+        "a2a.send" => {
+            let target_ref = str_arg(&body, "agentId")
+                .or_else(|| str_arg(&body, "remoteAgentId"))
+                .or_else(|| str_arg(&body, "agentName"))
+                .or_else(|| str_arg(&body, "url"))
+                .ok_or_else(|| CollabError::invalid("需要 agentId、agentName 或 url"))?
+                .to_string();
+            let message = str_arg(&body, "message")
+                .or_else(|| str_arg(&body, "content"))
+                .unwrap_or("")
+                .to_string();
+            let data = body.get("data").cloned().filter(|v| !v.is_null());
+            let files: Option<Vec<crate::a2a::client::A2aOutboundFileSpec>> = body
+                .get("files")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok());
+            let context_id = str_arg(&body, "contextId").map(str::to_string);
+            let task_id = str_arg(&body, "taskId").map(str::to_string);
+            let blocking_flag = body.get("blocking").and_then(Value::as_bool).unwrap_or(true);
+            let local_agent_id = str_arg(&body, "localAgentId").map(str::to_string);
+            let metadata = body.get("metadata").cloned();
+            let rec = crate::a2a::commands::a2a_send_message(
+                app.clone(),
+                crate::a2a::commands::A2aSendMessageInput {
+                    remote_agent_id: target_ref,
+                    message,
+                    data,
+                    files,
+                    context_id,
+                    task_id,
+                    stream: Some(false),
+                    blocking: Some(blocking_flag),
+                    local_agent_id,
+                    push_notification_config: None,
+                    metadata,
+                },
+            )
+            .await
+            .map_err(storage)?;
+            serde_json::to_value(rec)?
+        }
+        "a2a.task" => {
+            let task_id = str_arg(&body, "taskId")
+                .or_else(|| str_arg(&body, "id"))
+                .ok_or_else(|| CollabError::invalid("缺少 taskId"))?
+                .to_string();
+            let refresh = body.get("refresh").and_then(Value::as_bool).unwrap_or(true);
+            let rec = crate::a2a::commands::a2a_get_task(app.clone(), task_id, Some(refresh))
+                .await
+                .map_err(storage)?;
+            serde_json::to_value(rec)?
+        }
+        "a2a.cancel" => {
+            let task_id = str_arg(&body, "taskId")
+                .or_else(|| str_arg(&body, "id"))
+                .ok_or_else(|| CollabError::invalid("缺少 taskId"))?
+                .to_string();
+            let rec = crate::a2a::commands::a2a_cancel_task(app.clone(), task_id)
+                .await
+                .map_err(storage)?;
+            serde_json::to_value(rec)?
+        }
+        "a2a.cards" => {
+            let cards = crate::a2a::commands::a2a_get_local_agent_cards(app.clone())
+                .await
+                .map_err(storage)?;
+            serde_json::to_value(cards)?
+        }
+        "a2a.agents.list" => {
+            let enabled_only = body.get("enabledOnly").and_then(Value::as_bool).unwrap_or(false);
+            let peers = crate::a2a::commands::a2a_list_global_peers(app.clone(), Some(enabled_only))
+                .await
+                .map_err(storage)?;
+            serde_json::to_value(peers)?
+        }
+        "a2a.agents.discover" => {
+            let url = required(&body, "url")?.to_string();
+            let auth = body
+                .get("auth")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let discovered = crate::a2a::client::discover_agent_card(&url, &auth)
+                .await
+                .map_err(storage)?;
+            serde_json::to_value(discovered)?
+        }
+        "a2a.agents.add" => {
+            let url = required(&body, "url")?.to_string();
+            let auth_type = body.get("authType").and_then(Value::as_str).unwrap_or("none").to_string();
+            let auth_header = body.get("authHeader").and_then(Value::as_str).unwrap_or("Authorization").to_string();
+            let auth_token = body.get("authToken").and_then(Value::as_str).unwrap_or("").to_string();
+            let auth = crate::a2a::client::A2aAuthConfig {
+                auth_type: auth_type.clone(),
+                auth_header: auth_header.clone(),
+                auth_token: auth_token.clone(),
+            };
+            let discovered = crate::a2a::client::discover_agent_card(&url, &auth)
+                .await
+                .map_err(storage)?;
+            let custom_name = body.get("name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+            let a = app.clone();
+            let saved = blocking(move || {
+                let db = a.state::<crate::wise_db::WiseDb>();
+                let conn = db.conn();
+                crate::a2a::storage::upsert_remote_agent(
+                    &conn,
+                    &crate::a2a::storage::SaveA2aRemoteAgentInput {
+                        id: None,
+                        name: custom_name.unwrap_or_else(|| discovered.card.name.clone()),
+                        description: discovered.card.description.clone(),
+                        endpoint_url: discovered.endpoint_url,
+                        card_url: discovered.card_url,
+                        protocol_version: Some(discovered.card.protocol_version.clone()),
+                        agent_card: Some(discovered.card),
+                        auth_type: Some(auth_type),
+                        auth_header: Some(auth_header),
+                        auth_token: Some(auth_token),
+                        enabled: Some(true),
+                        last_synced_at: Some(super::util::now_ms()),
+                        last_status: Some("online".into()),
+                        last_error: None,
+                    },
+                )
+                .map_err(storage)
+            })
+            .await?;
+            serde_json::to_value(saved)?
+        }
+        "a2a.agents.remove" => {
+            let agent_id = required(&body, "agentId")?.to_string();
+            let a = app.clone();
+            blocking(move || {
+                let db = a.state::<crate::wise_db::WiseDb>();
+                let conn = db.conn();
+                crate::a2a::storage::delete_remote_agent(&conn, &agent_id).map_err(storage)?;
+                Ok(json!({ "deleted": true }))
+            })
+            .await?
+        }
+        "a2a.tasks.list" => {
+            let direction = body.get("direction").and_then(Value::as_str).map(str::to_string);
+            let remote_agent_id = body.get("remoteAgentId").and_then(Value::as_str).map(str::to_string);
+            let limit = body.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+            let list = crate::a2a::commands::a2a_list_tasks(app.clone(), direction, remote_agent_id, Some(limit))
+                .await
+                .map_err(storage)?;
+            serde_json::to_value(list)?
+        }
+        "a2a.server.status" => {
+            let status = crate::a2a::server::server_status(&app).await.map_err(storage)?;
+            serde_json::to_value(status)?
+        }
+        "a2a.server.start" => {
+            let status = crate::a2a::commands::a2a_server_start(app.clone()).await.map_err(storage)?;
+            serde_json::to_value(status)?
+        }
+        "a2a.server.stop" => {
+            let status = crate::a2a::commands::a2a_server_stop(app.clone()).await.map_err(storage)?;
+            serde_json::to_value(status)?
         }
         _ => {
             let a = app.clone();

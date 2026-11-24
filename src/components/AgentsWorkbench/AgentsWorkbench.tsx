@@ -21,7 +21,9 @@ import {
   ClockCircleOutlined,
   CodeOutlined,
   CompassOutlined,
+  CopyOutlined,
   DeleteOutlined,
+  DeploymentUnitOutlined,
   EditOutlined,
   FolderOpenOutlined,
   MessageOutlined,
@@ -58,6 +60,8 @@ import { CollabAgentEditorDrawer } from "../Collaboration/agents/CollabAgentEdit
 import { BotBlueprintImportModal } from "../Collaboration/agents/BotBlueprintModal";
 import { CollabGroupsHubSection } from "../Collaboration/groups/CollabGroupsHubSection";
 import { CollabResourcesHubSection } from "../Collaboration/resources/CollabResourcesHubSection";
+import { A2aHubSection } from "../A2aHub";
+import { getA2aServerStatus } from "../../services/a2a";
 import { EmployeeConfigModal } from "../EmployeeConfigModal";
 import {
   filterCollabAgents,
@@ -76,7 +80,7 @@ export interface AgentsWorkbenchProps {
   onOpenBot?: (botId?: string) => void;
 }
 
-type AgentsTabKey = "agents" | "groups" | "resources" | "terminals";
+type AgentsTabKey = "agents" | "groups" | "a2a" | "resources" | "terminals";
 
 export const AgentsWorkbench = memo(function AgentsWorkbench({
   repositories,
@@ -99,6 +103,7 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
   const [importing, setImporting] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [a2aConsoleTargetId, setA2aConsoleTargetId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -165,12 +170,16 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
       if (
         intent.tab === "agents" ||
         intent.tab === "groups" ||
+        intent.tab === "a2a" ||
         intent.tab === "resources" ||
         intent.tab === "terminals"
       ) {
         setActiveTab(intent.tab);
       }
-      if (intent.agentId) {
+      if (intent.tab === "a2a" && intent.agentId) {
+        setActiveTab("a2a");
+        setA2aConsoleTargetId(`local:${intent.agentId}`);
+      } else if (intent.agentId) {
         setActiveTab("agents");
         setEditingId(intent.agentId);
       }
@@ -384,6 +393,15 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
               ),
             },
             {
+              value: "a2a",
+              label: (
+                <span className="agents-workbench__tab-label">
+                  <DeploymentUnitOutlined />
+                  <span>A2A 互联</span>
+                </span>
+              ),
+            },
+            {
               value: "resources",
               label: (
                 <span className="agents-workbench__tab-label">
@@ -541,6 +559,23 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
                               仓库
                             </Tag>
                           ) : null}
+                          {agent.status === "enabled" ? (
+                            <Tooltip title="已加入全局 A2A 网络，点击打开 A2A 交互控制台">
+                              <Tag
+                                bordered={false}
+                                color="geekblue"
+                                icon={<DeploymentUnitOutlined />}
+                                style={{ cursor: "pointer", margin: 0 }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setA2aConsoleTargetId(`local:${agent.id}`);
+                                  setActiveTab("a2a");
+                                }}
+                              >
+                                A2A 联通
+                              </Tag>
+                            </Tooltip>
+                          ) : null}
                           {isArchived ? (
                             <Tag bordered={false} color={status.tone}>
                               {status.label}
@@ -654,6 +689,17 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
                             menu={{
                               items: [
                                 {
+                                  key: "copy-a2a-card",
+                                  icon: <CopyOutlined />,
+                                  label: "复制 A2A Card 地址",
+                                },
+                                {
+                                  key: "open-a2a",
+                                  icon: <DeploymentUnitOutlined />,
+                                  label: "通过 A2A 调试调用",
+                                },
+                                { type: "divider" },
+                                {
                                   key: "archive",
                                   icon: <DeleteOutlined />,
                                   label: "归档智能体",
@@ -661,7 +707,23 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
                                 },
                               ],
                               onClick: ({ key }) => {
-                                if (key === "archive") confirmArchive(agent);
+                                if (key === "copy-a2a-card") {
+                                  void getA2aServerStatus()
+                                    .then((st) =>
+                                      navigator.clipboard.writeText(
+                                        `${st.baseUrl}/a2a/agents/${agent.id}/.well-known/agent-card.json`,
+                                      ),
+                                    )
+                                    .then(() =>
+                                      message.success(`已复制「${agent.name}」的 A2A Card 地址`),
+                                    )
+                                    .catch(() => message.error("复制 A2A 地址失败"));
+                                } else if (key === "open-a2a") {
+                                  setA2aConsoleTargetId(`local:${agent.id}`);
+                                  setActiveTab("a2a");
+                                } else if (key === "archive") {
+                                  confirmArchive(agent);
+                                }
                               },
                             }}
                           >
@@ -689,6 +751,16 @@ export const AgentsWorkbench = memo(function AgentsWorkbench({
             <div className="agents-workbench__panel-card">
               <CollabGroupsHubSection />
             </div>
+          </section>
+        ) : null}
+
+        {activeTab === "a2a" ? (
+          <section className="agents-workbench__section" aria-label="A2A 互联">
+            <A2aHubSection
+              localAgents={agents}
+              initialConsoleTargetId={a2aConsoleTargetId}
+              onConsoleTargetConsumed={() => setA2aConsoleTargetId(null)}
+            />
           </section>
         ) : null}
 

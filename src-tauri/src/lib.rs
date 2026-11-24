@@ -1,3 +1,4 @@
+pub mod a2a;
 mod acp_engine;
 mod acp_idle_reaper;
 mod agents_explorer;
@@ -11,7 +12,7 @@ mod ai_usage_multi_source;
 mod child_slot_wait;
 mod cli_probe;
 mod cli_stderr_log;
-mod collaboration;
+pub mod collaboration;
 mod harness_evolution;
 mod verification_runner;
 mod worktree_inbox;

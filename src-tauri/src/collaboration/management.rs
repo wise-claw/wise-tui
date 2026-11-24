@@ -84,17 +84,31 @@ pub const COMMANDS: &[&str] = &[
     "catalog.skills.link",
     "catalog.skills.delete",
     "catalog.skills.export",
+    "a2a.peers",
+    "a2a.send",
+    "a2a.task",
+    "a2a.cancel",
+    "a2a.cards",
+    "a2a.agents.list",
+    "a2a.agents.discover",
+    "a2a.agents.add",
+    "a2a.agents.remove",
+    "a2a.tasks.list",
+    "a2a.server.status",
+    "a2a.server.start",
+    "a2a.server.stop",
 ];
 pub fn help() -> Value {
-    json!({"usage":"wise-collab <agent|group|catalog|repository|project|capabilities|ui> <操作> [子操作] '<JSON>'",
+    json!({"usage":"wise-collab <agent|group|catalog|a2a|repository|project|capabilities|ui> <操作> [子操作] '<JSON>'",
         "payload":"支持 JSON 参数、- 从 stdin 读取、@/path/config.json 从文件读取。输出 {ok,data} / {ok,error}。",
+        "a2aUsage":"全局 A2A 联通：wise a2a peers 查看所有 Wise 本地智能体与外部 A2A 智能体；wise a2a send '{\"agentId\":\"<ID或名称或URL>\",\"message\":\"...\"}' 发起标准 A2A 调用；wise a2a task '{\"taskId\":\"...\"}' 查询任务。",
         "uiUsage":"在 Wise 内置浏览器打开网页：wise open <url>（或 wise web open <url>）；等价管理命令 wise-collab ui open-web '{\"url\":\"https://example.com\",\"focus\":true}'。url 支持 http(s)、裸域名、搜索词与 about:blank。",
         "uiCommands":["ui.open-web"],
         "creation":"agent.create 支持顶层 scope（global / repository，覆盖 config.scope）与 activate（true 时创建后立即发布、检查并启用）；检查未通过时不启用，返回 INVALID_STATE 并在 details 中带 agentId、revision、report。",
         "configuration":"config.set 使用 patch 对 draft 或群 scope 深度合并。skills/mcp set 使用 bindings 数组，add 使用 binding，remove 使用 id/serverId。可传 expectedRowVersion 防止覆盖旧版本。",
         "publication":"智能体配置先保存草稿，再 publish、check、enable。群共享配置直接更新 scopeVersion，既有运行按原有机制停止并重新调度。",
         "taskUsage":"wise-collab --attempt <尝试ID> <任务命令> '<JSON>'",
-        "taskCommands":["agent-incoming","directory","agent-send","agent-replies","approval-request","approval-status","context","messages","plan","checkpoint","verify","artifact","change","retest","change-rejection","result","memory","resources","resource","runtime-resource","runtime-use","runtime-release","group-context","group-messages","group-send"],
+        "taskCommands":["agent-incoming","directory","agent-send","agent-replies","a2a-agents","a2a-discover","a2a-send","a2a-task","a2a-cancel","approval-request","approval-status","context","messages","plan","checkpoint","verify","artifact","change","retest","change-rejection","result","memory","resources","resource","runtime-resource","runtime-use","runtime-release","group-context","group-messages","group-send"],
         "commands": COMMANDS})
 }
 /// `agent.create`：显式 `scope` 覆盖配置范围，`activate` 一步发布、检查并启用。
