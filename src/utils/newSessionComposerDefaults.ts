@@ -6,6 +6,7 @@ import { GEMINI_DEFAULT_MODEL } from "./geminiModel";
 import { QODER_DEFAULT_MODEL } from "./qoderModel";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "./antigravityModel";
 import { DEEPSEEK_DEFAULT_MODEL } from "./deepseekModel";
+import { CODEBUDDY_DEFAULT_MODEL } from "./codebuddyModel";
 import { normalizeClaudeReasoningEffort } from "../constants/claudeReasoningEffort";
 import { normalizeCodexReasoningEffort } from "../constants/codexReasoningEffort";
 import {
@@ -46,6 +47,7 @@ export function engineDefaultComposerModel(engine: SessionExecutionEngine): stri
   if (engine === "qoder") return QODER_DEFAULT_MODEL;
   if (engine === "antigravity") return ANTIGRAVITY_DEFAULT_MODEL;
   if (engine === "deepseek") return DEEPSEEK_DEFAULT_MODEL;
+  if (engine === "codebuddy") return CODEBUDDY_DEFAULT_MODEL;
   return "sonnet";
 }
 

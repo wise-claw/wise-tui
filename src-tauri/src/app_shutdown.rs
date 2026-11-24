@@ -14,7 +14,9 @@ use crate::claude_commands::{ClaudeProcessState, TerminalManager};
 use crate::codex_rpc_commands::CodexRpcSessionStore;
 use crate::cursor_acp_commands::CursorAcpSessionStore;
 use crate::free_claude_code;
-use crate::opencode_acp_commands::{DeepseekAcpSessionStore, OpencodeAcpSessionStore};
+use crate::opencode_acp_commands::{
+    CodebuddyAcpSessionStore, DeepseekAcpSessionStore, OpencodeAcpSessionStore,
+};
 use crate::stagehand_browse::StagehandBrowseState;
 use crate::worktree_preview::WorktreePreviewServerState;
 
@@ -30,6 +32,7 @@ pub(crate) struct ShutdownReport {
     pub cursor: usize,
     pub opencode: usize,
     pub deepseek: usize,
+    pub codebuddy: usize,
     pub stagehand: usize,
     pub chrome_monitors: usize,
     pub worktree_previews: usize,
@@ -44,6 +47,7 @@ impl ShutdownReport {
             + self.cursor
             + self.opencode
             + self.deepseek
+            + self.codebuddy
             + self.stagehand
             + self.chrome_monitors
             + self.worktree_previews
@@ -69,13 +73,15 @@ pub(crate) fn shutdown_managed_processes(app: &AppHandle) -> ShutdownReport {
         let cursor = app_for_async.try_state::<CursorAcpSessionStore>();
         let opencode = app_for_async.try_state::<OpencodeAcpSessionStore>();
         let deepseek = app_for_async.try_state::<DeepseekAcpSessionStore>();
+        let codebuddy = app_for_async.try_state::<CodebuddyAcpSessionStore>();
         let stagehand = app_for_async.try_state::<StagehandBrowseState>();
-        let (claude, codex, cursor, opencode, deepseek, stagehand, fcc_server) = tokio::join!(
+        let (claude, codex, cursor, opencode, deepseek, codebuddy, stagehand, fcc_server) = tokio::join!(
             bounded(claude.as_ref().map(|s| s.kill_all_children())),
             bounded(codex.as_ref().map(|s| s.shutdown_all())),
             bounded(cursor.as_ref().map(|s| s.shutdown_all())),
             bounded(opencode.as_ref().map(|s| s.0.shutdown_all())),
             bounded(deepseek.as_ref().map(|s| s.0.shutdown_all())),
+            bounded(codebuddy.as_ref().map(|s| s.0.shutdown_all())),
             bounded(stagehand.as_ref().map(|s| s.shutdown_all())),
             bounded(Some(free_claude_code::shutdown_managed_server())),
         );
@@ -85,6 +91,7 @@ pub(crate) fn shutdown_managed_processes(app: &AppHandle) -> ShutdownReport {
             cursor,
             opencode,
             deepseek,
+            codebuddy,
             stagehand,
             chrome_monitors,
             worktree_previews,

@@ -38,6 +38,7 @@ import { useAgentRegistryOpencodeAvailable } from "../../hooks/useAgentRegistryO
 import { useAgentRegistryQoderAvailable } from "../../hooks/useAgentRegistryQoderAvailable";
 import { useAgentRegistryAntigravityAvailable } from "../../hooks/useAgentRegistryAntigravityAvailable";
 import { useAgentRegistryDeepseekAvailable } from "../../hooks/useAgentRegistryDeepseekAvailable";
+import { useAgentRegistryCodebuddyAvailable } from "../../hooks/useAgentRegistryCodebuddyAvailable";
 import {
   addCollabMemory,
   controlCollabRequirement,
@@ -235,6 +236,7 @@ function BotActiveStage({
   const qoderAvailable = useAgentRegistryQoderAvailable();
   const antigravityAvailable = useAgentRegistryAntigravityAvailable();
   const deepseekAvailable = useAgentRegistryDeepseekAvailable();
+  const codebuddyAvailable = useAgentRegistryCodebuddyAvailable();
 
   const availableEngines = useMemo(() => {
     const engines: string[] = ["claude"];
@@ -243,11 +245,13 @@ function BotActiveStage({
     if (antigravityAvailable) engines.push("antigravity");
     if (cursorAvailable) engines.push("cursor");
     if (deepseekAvailable) engines.push("deepseek");
+    if (codebuddyAvailable) engines.push("codebuddy");
     if (opencodeAvailable) engines.push("opencode");
     if (qoderAvailable) engines.push("qoder");
     return engines;
   }, [
     antigravityAvailable,
+    codebuddyAvailable,
     codexAvailable,
     cursorAvailable,
     deepseekAvailable,
@@ -1673,6 +1677,7 @@ function BotActiveStage({
                       qoderAvailable={qoderAvailable}
                       antigravityAvailable={antigravityAvailable}
                       deepseekAvailable={deepseekAvailable}
+                      codebuddyAvailable={codebuddyAvailable}
                       engine={session.executionEngine!}
                       onEngineChange={(engine) => {
                         setModelOverride(

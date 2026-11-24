@@ -78,6 +78,7 @@ interface SlashPopoverProps {
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
+  codebuddyAvailable?: boolean;
   /** @ 空查询打开时默认高亮项（配置中心可改）。 */
   atMentionDefaultTarget?: AtMentionDefaultTarget;
   shortcutHints?: Readonly<Record<string, string>>;
@@ -180,6 +181,7 @@ export function SlashPopover({
   qoderAvailable = false,
   antigravityAvailable = false,
   deepseekAvailable = false,
+  codebuddyAvailable = false,
   atMentionDefaultTarget = DEFAULT_AT_MENTION_DEFAULT_TARGET,
   shortcutHints,
   onAtMentionShortcutChange,
@@ -378,6 +380,7 @@ export function SlashPopover({
       qoderAvailable,
       antigravityAvailable,
       deepseekAvailable,
+      codebuddyAvailable,
     );
     const directoryOptions: SlashOption[] = collabAgents
       .filter(agent => agent.status === "enabled" && (!query || `${agent.name} ${agent.id}`.toLowerCase().includes(query.toLowerCase())))
@@ -406,6 +409,7 @@ export function SlashPopover({
     qoderAvailable,
     antigravityAvailable,
     deepseekAvailable,
+    codebuddyAvailable,
   ]);
 
   const slashOptionsTruncated = mode === "slash" && slashFiltered.truncated;

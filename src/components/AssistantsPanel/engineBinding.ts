@@ -38,7 +38,7 @@ export function buildAgentEngineIndex(agents: DetectedAgent[]): Map<string, Dete
 
 export function buildAssistantEngineOptions(agents: DetectedAgent[]): { value: string; label: string }[] {
   const index = buildAgentEngineIndex(agents);
-  const builtins = ["claude", "codex-rpc", "cursor", "deepseek", "gemini", "opencode", "qoder", "antigravity", "codex"] as const;
+  const builtins = ["claude", "codex-rpc", "cursor", "deepseek", "codebuddy", "gemini", "opencode", "qoder", "antigravity", "codex"] as const;
   const options: { value: string; label: string }[] = builtins.map((id) => {
     const agent = index.get(id);
     const state = agent ? (agent.available ? "命令已探测" : "命令不可用") : "未检测到";

@@ -127,6 +127,7 @@ export interface ComposerPlainEditSurfaceProps {
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
+  codebuddyAvailable?: boolean;
   placeholder?: string;
   className?: string;
   autoFocus?: boolean;
@@ -153,6 +154,7 @@ export function ComposerPlainEditSurface({
   qoderAvailable = false,
   antigravityAvailable = false,
   deepseekAvailable = false,
+  codebuddyAvailable = false,
   placeholder = "@ 终端/工作流/文件，/ 命令，Shift+Enter 换行",
   className = "",
   autoFocus = false,
@@ -388,6 +390,7 @@ export function ComposerPlainEditSurface({
           qoderAvailable={qoderAvailable}
           antigravityAvailable={antigravityAvailable}
           deepseekAvailable={deepseekAvailable}
+          codebuddyAvailable={codebuddyAvailable}
           atMentionDefaultTarget={atMentionDefaultTarget}
           shortcutHints={atMentionShortcutHints}
           onAtMentionShortcutChange={(target, chord) =>

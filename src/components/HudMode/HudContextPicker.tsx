@@ -7,12 +7,14 @@ import { useAgentRegistryCursorAvailable } from "../../hooks/useAgentRegistryCur
 import { useAgentRegistryGeminiAvailable } from "../../hooks/useAgentRegistryGeminiAvailable";
 import { useAgentRegistryOpencodeAvailable } from "../../hooks/useAgentRegistryOpencodeAvailable";
 import { useAgentRegistryDeepseekAvailable } from "../../hooks/useAgentRegistryDeepseekAvailable";
+import { useAgentRegistryCodebuddyAvailable } from "../../hooks/useAgentRegistryCodebuddyAvailable";
 import { useAgentRegistryQoderAvailable } from "../../hooks/useAgentRegistryQoderAvailable";
 import { useAgentRegistryAntigravityAvailable } from "../../hooks/useAgentRegistryAntigravityAvailable";
 import { getClaudeModelPickerOptions, type ClaudeModelPickerOptions } from "../../services/claude";
 import {
   getCachedAntigravityModels,
   getCachedClaudeModelPickerOptions,
+  getCachedCodebuddyModels,
   getCachedCodexModels,
   getCachedCursorModels,
   getCachedDeepseekModels,
@@ -22,6 +24,7 @@ import {
   loadExecutionEngineModelLists,
   saveCachedAntigravityModels,
   saveCachedClaudeModelPickerOptions,
+  saveCachedCodebuddyModels,
   saveCachedCodexModels,
   saveCachedCursorModels,
   saveCachedDeepseekModels,
@@ -36,7 +39,9 @@ import { listOpencodeModels, type OpencodeModelListItem } from "../../services/o
 import { listQoderModels, type QoderModelListItem } from "../../services/qoder";
 import { listAntigravityModels, type AntigravityModelListItem } from "../../services/antigravity";
 import { listDeepSeekModels, type DeepSeekModelListItem } from "../../services/deepseek";
+import { listCodeBuddyModels, type CodeBuddyModelListItem } from "../../services/codebuddy";
 import { buildDeepSeekModelPickerOptions } from "../../utils/deepseekModel";
+import { buildCodeBuddyModelPickerOptions } from "../../utils/codebuddyModel";
 import { getClaudeModelProfileStore } from "../../services/claudeModelProfiles";
 import { getCachedModelProfileStore } from "../../stores/modelProfileStoreCache";
 import type { ClaudeModelProfile } from "../../types/claudeModelProfile";
@@ -117,6 +122,7 @@ function isEngineAvailable(
   qoderAvailable: boolean,
   antigravityAvailable: boolean,
   deepseekAvailable: boolean,
+  codebuddyAvailable: boolean,
 ): boolean {
   if (key === "codex" || key === "codex-rpc") return codexAvailable;
   if (key === "cursor") return cursorAvailable;
@@ -125,6 +131,7 @@ function isEngineAvailable(
   if (key === "qoder") return qoderAvailable;
   if (key === "antigravity") return antigravityAvailable;
   if (key === "deepseek") return deepseekAvailable;
+  if (key === "codebuddy") return codebuddyAvailable;
   return true;
 }
 
@@ -171,6 +178,7 @@ interface HudModelListSources {
   qoderModels: readonly QoderModelListItem[];
   antigravityModels: readonly AntigravityModelListItem[];
   deepseekModels: readonly DeepSeekModelListItem[];
+  codebuddyModels: readonly CodeBuddyModelListItem[];
 }
 
 function collectHudModelOptions(
@@ -229,6 +237,12 @@ function collectHudModelOptions(
   if (engine === "deepseek") {
     return ensureHudCurrentModelOption(
       buildDeepSeekModelPickerOptions(sources.deepseekModels),
+      current,
+    );
+  }
+  if (engine === "codebuddy") {
+    return ensureHudCurrentModelOption(
+      buildCodeBuddyModelPickerOptions(sources.codebuddyModels),
       current,
     );
   }
@@ -318,6 +332,9 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
   const [deepseekModels, setDeepseekModels] = useState<readonly DeepSeekModelListItem[]>(
     () => getCachedDeepseekModels() ?? [],
   );
+  const [codebuddyModels, setCodebuddyModels] = useState<readonly CodeBuddyModelListItem[]>(
+    () => getCachedCodebuddyModels() ?? [],
+  );
   const pointerDownTargetRef = useRef<EventTarget | null>(null);
   const engine = optimisticEngine ?? snapshot.engine;
   const sessionModel = optimisticModel ?? snapshot.composerSession?.model ?? "";
@@ -328,6 +345,7 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
   const qoderAvailable = useAgentRegistryQoderAvailable();
   const antigravityAvailable = useAgentRegistryAntigravityAvailable();
   const deepseekAvailable = useAgentRegistryDeepseekAvailable();
+  const codebuddyAvailable = useAgentRegistryCodebuddyAvailable();
   const showTerminalOpen = showRepositoryTerminalOpenMenuItem();
   const terminalActionLabel = repositoryTerminalOpenMenuLabel();
   const terminalIconSrc = repositoryTerminalOpenAppIcon();
@@ -415,6 +433,8 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
         setOpencodeModels(getCachedOpencodeModels() ?? []);
         setQoderModels(getCachedQoderModels() ?? []);
         setAntigravityModels(getCachedAntigravityModels() ?? []);
+        setDeepseekModels(getCachedDeepseekModels() ?? []);
+        setCodebuddyModels(getCachedCodebuddyModels() ?? []);
 
         if (engine === "claude") {
           const picker = await getClaudeModelPickerOptions(repositoryPath);
@@ -486,6 +506,15 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
             void saveCachedDeepseekModels(models);
             setDeepseekModels(models);
           }
+          return;
+        }
+        if (engine === "codebuddy") {
+          const models = await listCodeBuddyModels(repositoryPath);
+          if (cancelled) return;
+          if (models.length > 0) {
+            void saveCachedCodebuddyModels(models);
+            setCodebuddyModels(models);
+          }
         }
       } catch {
         /* 保留已hydrate的缓存列表 */
@@ -508,10 +537,12 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
         qoderModels,
         antigravityModels,
         deepseekModels,
+        codebuddyModels,
       }),
     [
       antigravityModels,
       claudePicker,
+      codebuddyModels,
       codexModels,
       cursorModels,
       deepseekModels,
@@ -540,6 +571,7 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
         qoderAvailable,
         antigravityAvailable,
         deepseekAvailable,
+        codebuddyAvailable,
       );
     }).map((key) => ({
       key,
@@ -558,6 +590,7 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
     qoderAvailable,
     antigravityAvailable,
     deepseekAvailable,
+    codebuddyAvailable,
   ]);
 
   const repoItems = useMemo(

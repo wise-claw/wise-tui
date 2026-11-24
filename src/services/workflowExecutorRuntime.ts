@@ -12,6 +12,7 @@ const VALID_ENGINES = new Set<SessionExecutionEngine>([
   "gemini",
   "cursor",
   "deepseek",
+  "codebuddy",
   "opencode",
   "qoder",
   "antigravity",

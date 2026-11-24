@@ -74,6 +74,11 @@ export function selectDeepseekAvailable(snap: AgentRegistryStoreSnapshot): boole
   return snap.agents.some((agent) => isAgentKind(agent, "deepseek") && agent.available);
 }
 
+export function selectCodebuddyAvailable(snap: AgentRegistryStoreSnapshot): boolean {
+  if (!snap.loaded) return false;
+  return snap.agents.some((agent) => isAgentKind(agent, "codebuddy") && agent.available);
+}
+
 export function selectQoderAvailable(snap: AgentRegistryStoreSnapshot): boolean {
   if (!snap.loaded) return false;
   return snap.agents.some((agent) => isAgentKind(agent, "qoder") && agent.available);

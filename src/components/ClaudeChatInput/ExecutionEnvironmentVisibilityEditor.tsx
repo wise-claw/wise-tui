@@ -83,7 +83,9 @@ export function ExecutionEnvironmentVisibilityEditor({
                   key === "gemini" ||
                   key === "opencode" ||
                   key === "qoder" ||
-                  key === "antigravity" ? (
+                  key === "antigravity" ||
+                  key === "deepseek" ||
+                  key === "codebuddy" ? (
                     <span className="app-claude-connection-kind-menu-item__badge app-claude-connection-kind-menu-item__badge--codex">
                       本地
                     </span>

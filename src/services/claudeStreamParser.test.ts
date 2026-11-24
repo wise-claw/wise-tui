@@ -3,6 +3,7 @@ import {
   describeWriteInputDefect,
   extractCodexResumeSessionIdFromStreamLine,
   extractDeepseekResumeSessionIdFromStreamLine,
+  extractCodebuddyResumeSessionIdFromStreamLine,
   extractOpencodeResumeSessionIdFromStreamLine,
   extractInitSessionIdFromInvocationStdoutLines,
   extractCursorAgentIdFromCompletePayload,
@@ -22,6 +23,7 @@ import {
   parseStreamLineSessionId,
   shouldClearCodexResumeSessionFromStreamLine,
   shouldClearDeepseekResumeSessionFromStreamLine,
+  shouldClearCodebuddyResumeSessionFromStreamLine,
   shouldClearOpencodeResumeSessionFromStreamLine,
   stripClaudeHarnessInjectedStreamText,
 } from "./claudeStreamParser";
@@ -71,6 +73,19 @@ describe("extractPartsFromStreamLine", () => {
     expect(
       shouldClearDeepseekResumeSessionFromStreamLine(
         JSON.stringify({ type: "deepseek_session", sessionId: "" }),
+      ),
+    ).toBe(true);
+    expect(
+      extractCodebuddyResumeSessionIdFromStreamLine(
+        JSON.stringify({
+          type: "codebuddy_session",
+          sessionId: "01a20dbb-1025-733f-999a-594f90603185",
+        }),
+      ),
+    ).toBe("01a20dbb-1025-733f-999a-594f90603185");
+    expect(
+      shouldClearCodebuddyResumeSessionFromStreamLine(
+        JSON.stringify({ type: "codebuddy_session", sessionId: "" }),
       ),
     ).toBe(true);
     expect(

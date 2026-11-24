@@ -106,11 +106,13 @@ impl OpencodeAcpSession {
             .context("Failed to parse session/new result")?;
         self.config_options = parsed.config_options.clone();
         self.acp_session_id = Some(parsed.session_id.clone());
+        // Drain bootstrap notifications emitted during session/new (e.g. config_option_update).
+        while self.transport.poll_notification().is_some() {}
         Ok(parsed.session_id)
     }
 
     /// Attach an existing persisted session using this engine's resume method
-    /// (`session/load` for OpenCode, `session/resume` for DeepSeek Harness).
+    /// (`session/load` for OpenCode / CodeBuddy, `session/resume` for DeepSeek Harness).
     pub async fn session_load(&mut self, session_id: &str) -> Result<String> {
         let params = SessionLoadParams {
             session_id: session_id.to_string(),
@@ -122,7 +124,14 @@ impl OpencodeAcpSession {
             .transport
             .send_request(method, Some(serde_json::to_value(&params)?))
             .await?;
-        let _ = Self::ensure_ok(self.engine, &resp, method)?;
+        let result = Self::ensure_ok(self.engine, &resp, method)?;
+        if let Some(opts) = result.get("configOptions").cloned() {
+            self.config_options = Some(opts);
+        }
+        // Drain historical replay notifications emitted during session/load
+        // (e.g. CodeBuddy replays user/thought/assistant chunks before settling
+        // session/load) so they do not leak into the next turn's live output.
+        while self.transport.poll_notification().is_some() {}
         // load / resume may not echo sessionId; keep the requested one.
         let sid = session_id.to_string();
         self.acp_session_id = Some(sid.clone());

@@ -584,6 +584,7 @@ const ENGINE_ALIASES: Array<{ keys: string[]; engineId: string }> = [
   { keys: ["codex", "gpt-", "openai"], engineId: "codex-rpc" },
   { keys: ["cursor"], engineId: "cursor" },
   { keys: ["deepseek"], engineId: "deepseek" },
+  { keys: ["codebuddy", "workbuddy", "cbc"], engineId: "codebuddy" },
   { keys: ["gemini"], engineId: "gemini" },
   { keys: ["opencode"], engineId: "opencode" },
   { keys: ["qoder"], engineId: "qoder" },

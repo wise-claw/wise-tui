@@ -37,6 +37,8 @@ export function engineDisplayBadge(engineId: string | null | undefined): EngineB
       return { label: "Cursor", short: "CR", color: "#0ea5e9" };
     case "deepseek":
       return { label: "DeepSeek", short: "DS", color: "#2563eb" };
+    case "codebuddy":
+      return { label: "CodeBuddy", short: "CB", color: "#10b981" };
     case "opencode":
       return { label: "OpenCode", short: "OC", color: "#f97316" };
     case "qoder":

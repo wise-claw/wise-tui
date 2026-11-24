@@ -4,6 +4,7 @@ export type SessionExecutionEngine =
   | "codex-rpc"
   | "cursor"
   | "deepseek"
+  | "codebuddy"
   | "gemini"
   | "opencode"
   | "qoder"
@@ -38,6 +39,11 @@ export const SESSION_EXECUTION_ENGINE_LABELS: Record<
     short: "DeepSeek",
     description: "DeepSeek Harness CLI（dsh --profile acp）",
   },
+  codebuddy: {
+    title: "CodeBuddy",
+    short: "CodeBuddy",
+    description: "腾讯 CodeBuddy CLI（codebuddy --acp，与 WorkBuddy 积分互通）",
+  },
   gemini: {
     title: "Gemini CLI",
     short: "Gemini",
@@ -66,6 +72,7 @@ export const SESSION_EXECUTION_ENGINES = [
   "codex-rpc",
   "cursor",
   "deepseek",
+  "codebuddy",
   "gemini",
   "opencode",
   "qoder",
@@ -78,6 +85,7 @@ export const SESSION_EXECUTION_ENGINES_OFFERED = [
   "codex-rpc",
   "cursor",
   "deepseek",
+  "codebuddy",
   "gemini",
   "opencode",
   "qoder",
@@ -92,6 +100,9 @@ export function normalizeSessionExecutionEngine(
   if (normalized === "codex-rpc") return "codex-rpc";
   if (normalized === "cursor") return "cursor";
   if (normalized === "deepseek") return "deepseek";
+  if (normalized === "codebuddy" || normalized === "cbc" || normalized === "workbuddy") {
+    return "codebuddy";
+  }
   if (normalized === "gemini") return "gemini";
   if (normalized === "opencode") return "opencode";
   if (normalized === "qoder") return "qoder";
@@ -106,6 +117,7 @@ export function isSessionExecutionEngine(value: string): value is SessionExecuti
     value === "codex-rpc" ||
     value === "cursor" ||
     value === "deepseek" ||
+    value === "codebuddy" ||
     value === "gemini" ||
     value === "opencode" ||
     value === "qoder" ||

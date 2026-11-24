@@ -61,6 +61,7 @@ import {
 import { useAgentRegistryCodexAvailable } from "./hooks/useAgentRegistryCodexAvailable";
 import { useAgentRegistryCursorAvailable } from "./hooks/useAgentRegistryCursorAvailable";
 import { useAgentRegistryDeepseekAvailable } from "./hooks/useAgentRegistryDeepseekAvailable";
+import { useAgentRegistryCodebuddyAvailable } from "./hooks/useAgentRegistryCodebuddyAvailable";
 import { useAgentRegistryGeminiAvailable } from "./hooks/useAgentRegistryGeminiAvailable";
 import { useAgentRegistryOpencodeAvailable } from "./hooks/useAgentRegistryOpencodeAvailable";
 import { useAgentRegistryQoderAvailable } from "./hooks/useAgentRegistryQoderAvailable";
@@ -463,6 +464,16 @@ export default function App() {
     void import("./services/deepseekAcpControlBridge").then(
       async ({ startDeepseekAcpControlBridge }) => {
         const disposer = await startDeepseekAcpControlBridge();
+        if (disposed) {
+          disposer();
+          return;
+        }
+        stops.push(disposer);
+      },
+    );
+    void import("./services/codebuddyAcpControlBridge").then(
+      async ({ startCodebuddyAcpControlBridge }) => {
+        const disposer = await startCodebuddyAcpControlBridge();
         if (disposed) {
           disposer();
           return;
@@ -1038,6 +1049,7 @@ export default function App() {
   const qoderAvailable = useAgentRegistryQoderAvailable();
   const antigravityAvailable = useAgentRegistryAntigravityAvailable();
   const deepseekAvailable = useAgentRegistryDeepseekAvailable();
+  const codebuddyAvailable = useAgentRegistryCodebuddyAvailable();
 
   const handleUpdateEmployeeExecutionEngine = useCallback(
     async (employeeId: string, engine: import("./types").SessionExecutionEngine) => {
@@ -1580,6 +1592,7 @@ export default function App() {
           qoderAvailable,
           antigravityAvailable,
           deepseekAvailable,
+          codebuddyAvailable,
           createSession,
           executeSession: (workerTabId, prompt, opts) => executeSession(workerTabId, prompt, opts),
           appendSystemMessage,
@@ -1615,6 +1628,7 @@ export default function App() {
       qoderAvailable,
       antigravityAvailable,
       deepseekAvailable,
+      codebuddyAvailable,
       createSession,
       executeSession,
       appendSystemMessage,
@@ -3546,12 +3560,14 @@ export default function App() {
     if (geminiAvailable) engines.push("gemini");
     if (cursorAvailable) engines.push("cursor");
     if (deepseekAvailable) engines.push("deepseek");
+    if (codebuddyAvailable) engines.push("codebuddy");
     if (opencodeAvailable) engines.push("opencode");
     if (qoderAvailable) engines.push("qoder");
     if (antigravityAvailable) engines.push("antigravity");
     return engines;
   }, [
     antigravityAvailable,
+    codebuddyAvailable,
     codexAvailable,
     cursorAvailable,
     deepseekAvailable,
@@ -4145,6 +4161,7 @@ export default function App() {
         qoderAvailable,
         antigravityAvailable,
         deepseekAvailable,
+        codebuddyAvailable,
         onOpenExecutionEnvironment: handleOpenExecutionEnvironment,
         onExecuteSession: handleComposerExecuteWithRepositoryMention,
         onResumeSessionFromMonitorDrawer: resumeSessionFromMonitorDrawer,

@@ -79,6 +79,8 @@ export function getBuiltinInstallCommand(kind: BuiltinInstallableKind): string {
       return "npm install -g @openai/codex";
     case "deepseek":
       return "npm install -g @deepseek-ai/dsh";
+    case "codebuddy":
+      return "npm install -g @tencent-ai/codebuddy-code";
     case "gemini":
       return "npm install -g @google/gemini-cli";
     case "opencode":
@@ -112,6 +114,8 @@ export function getAgentKindLabel(kind: DetectedAgent["kind"]): string {
       return "Codex";
     case "deepseek":
       return "DeepSeek Harness";
+    case "codebuddy":
+      return "CodeBuddy CLI";
     case "gemini":
       return "Gemini";
     case "opencode":

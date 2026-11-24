@@ -61,6 +61,7 @@ import { resolveGeminiResumeSessionId } from "../utils/geminiSessionId";
 import { resolveQoderResumeSessionId } from "../utils/qoderSessionId";
 import { resolveAntigravityResumeSessionId } from "../utils/antigravitySessionId";
 import { resolveDeepseekResumeSessionId } from "../utils/deepseekSessionId";
+import { resolveCodebuddyResumeSessionId } from "../utils/codebuddySessionId";
 import { getCachedModelProfileStore } from "../stores/modelProfileStoreCache";
 import {
   setCodexRpcReasoningEffort,
@@ -759,6 +760,13 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     } catch {
       /* no active deepseek ACP session for this tab */
     }
+    // CodeBuddy ACP: same persistent-process cancel semantics.
+    try {
+      const { interruptCodebuddyAcp } = await import("../services/codebuddyAcp");
+      await interruptCodebuddyAcp(tabSessionId);
+    } catch {
+      /* no active codebuddy ACP session for this tab */
+    }
     // Codex：app-server 子进程在 CodexRpcSessionStore（key 为 tab id）中，
     // 不在 Claude 进程槽位里；先发 `turn/interrupt` 再硬关子进程，确保点「结束」后
     // turn 不再继续输出。非 Codex 会话（store 无匹配）静默跳过。
@@ -948,6 +956,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     runQoderOneshotWithInvocation,
     runAntigravityOneshotWithInvocation,
     runDeepseekOneshotWithInvocation,
+    runCodebuddyOneshotWithInvocation,
     runCursorOneshotWithInvocation,
     invokeClaudeTurn,
   } = useMemo(
@@ -1832,6 +1841,27 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         });
         return;
       }
+      if (resolver?.(session) === "codebuddy") {
+        if (params.forceNewClaudeConversation) {
+          setSessions((prev) =>
+            prev.map((s) => (s.id === tabSessionId ? { ...s, claudeSessionId: null } : s)),
+          );
+          sessionIdMapRef.current.delete(tabSessionId);
+        }
+        const codebuddyResumeSessionId = params.forceNewClaudeConversation
+          ? null
+          : resolveCodebuddyResumeSessionId(session, tabSessionId, sessionIdMapRef.current);
+        await runCodebuddyOneshotWithInvocation({
+          tabSessionId,
+          turnNonce: params.turnNonce,
+          repositoryPath,
+          prompt,
+          modelArg: params.modelArg,
+          codebuddyResumeSessionId,
+          forceNewClaudeConversation: params.forceNewClaudeConversation,
+        });
+        return;
+      }
       if (resolver?.(session) === "gemini") {
         if (params.forceNewClaudeConversation) {
           setSessions((prev) =>
@@ -2000,6 +2030,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       runQoderOneshotWithInvocation,
       runAntigravityOneshotWithInvocation,
       runDeepseekOneshotWithInvocation,
+    runCodebuddyOneshotWithInvocation,
       runCompactTurnAndWait,
     ],
   );
@@ -4807,6 +4838,24 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
                 ? "reject-once"
                 : "allow-once";
           await respondDeepseekAcpPermission(tabSessionId, pr.id, decision);
+          notificationHub.markRequestAnswered(pr.id);
+          notificationHub.clearPermission(ownerSessionId);
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          notificationHub.markRequestFailed(pr.id, msg);
+        }
+        return;
+      }
+      if (cursorEngine === "codebuddy") {
+        try {
+          const { respondCodebuddyAcpPermission } = await import("../services/codebuddyAcp");
+          const decision =
+            response === "allow_always"
+              ? "allow-always"
+              : response === "deny"
+                ? "reject-once"
+                : "allow-once";
+          await respondCodebuddyAcpPermission(tabSessionId, pr.id, decision);
           notificationHub.markRequestAnswered(pr.id);
           notificationHub.clearPermission(ownerSessionId);
         } catch (error) {

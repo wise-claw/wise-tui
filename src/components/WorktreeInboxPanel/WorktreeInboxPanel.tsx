@@ -139,6 +139,7 @@ const ENGINE_OPTIONS: { label: string; value: SessionExecutionEngine }[] = [
   { label: "Claude Code", value: "claude" },
   { label: "Codex RPC", value: "codex-rpc" },
   { label: "DeepSeek", value: "deepseek" },
+  { label: "CodeBuddy", value: "codebuddy" },
   { label: "Cursor", value: "cursor" },
   { label: "OpenCode", value: "opencode" },
 ];

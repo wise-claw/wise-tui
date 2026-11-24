@@ -12,7 +12,9 @@ use tauri::{AppHandle, Manager};
 use tokio::sync::Mutex as TokioMutex;
 
 use crate::cursor_acp_commands::CursorAcpSessionStore;
-use crate::opencode_acp_commands::{AcpSessionStore, DeepseekAcpSessionStore, OpencodeAcpSessionStore};
+use crate::opencode_acp_commands::{
+    AcpSessionStore, CodebuddyAcpSessionStore, DeepseekAcpSessionStore, OpencodeAcpSessionStore,
+};
 
 const SCAN_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -184,6 +186,7 @@ pub(crate) fn spawn_acp_idle_reaper(app: AppHandle) {
         let mut cursor = AcpIdleTracker::default();
         let mut opencode = AcpIdleTracker::default();
         let mut deepseek = AcpIdleTracker::default();
+        let mut codebuddy = AcpIdleTracker::default();
         loop {
             tokio::time::sleep(SCAN_INTERVAL).await;
             if let Some(store) = app.try_state::<CursorAcpSessionStore>() {
@@ -194,6 +197,9 @@ pub(crate) fn spawn_acp_idle_reaper(app: AppHandle) {
             }
             if let Some(store) = app.try_state::<DeepseekAcpSessionStore>() {
                 reap_generic_acp("deepseek", &store.0, &mut deepseek, &policy).await;
+            }
+            if let Some(store) = app.try_state::<CodebuddyAcpSessionStore>() {
+                reap_generic_acp("codebuddy", &store.0, &mut codebuddy, &policy).await;
             }
         }
     });

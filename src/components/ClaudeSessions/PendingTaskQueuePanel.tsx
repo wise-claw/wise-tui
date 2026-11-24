@@ -78,6 +78,7 @@ interface Props {
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
+  codebuddyAvailable?: boolean;
   /** 已预约在本轮 Claude 结束后自动发送队首 */
   deferredSendQueued?: boolean;
   onPin: (id: string) => void;
@@ -119,6 +120,7 @@ export function PendingTaskQueuePanel({
   qoderAvailable = false,
   antigravityAvailable = false,
   deepseekAvailable = false,
+  codebuddyAvailable = false,
   deferredSendQueued = false,
   onPin,
   onRemove,
@@ -369,6 +371,7 @@ export function PendingTaskQueuePanel({
               qoderAvailable={qoderAvailable}
               antigravityAvailable={antigravityAvailable}
               deepseekAvailable={deepseekAvailable}
+              codebuddyAvailable={codebuddyAvailable}
               sessionExecutionEngine={sessionExecutionEngine}
               canSend={editText.trim().length > 0}
               onMessageSend={(plain) => saveEdit(plain)}

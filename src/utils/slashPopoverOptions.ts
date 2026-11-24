@@ -390,6 +390,7 @@ export function getFilteredAtOptions(
   qoderAvailable = false,
   antigravityAvailable = false,
   deepseekAvailable = false,
+  codebuddyAvailable = false,
 ): SlashOption[] {
   const teams: SlashOption[] = teamOptions.map((team) => ({
     type: "team" as const,
@@ -414,6 +415,7 @@ export function getFilteredAtOptions(
     qoderAvailable,
     antigravityAvailable,
     deepseekAvailable,
+    codebuddyAvailable,
   }).map((row) => ({
     type: "execution_engine" as const,
     label: row.title,

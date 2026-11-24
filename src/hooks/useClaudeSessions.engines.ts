@@ -12,6 +12,7 @@ import { executeCodexCode, executeCodexRpcCode, getCodexAuthStatus } from "../se
 import { promptCodexApiKeyLogin } from "../services/codexAuthGuide";
 import { executeOpencodeCode } from "../services/opencode";
 import { executeDeepseekCode } from "../services/deepseek";
+import { executeCodebuddyCode } from "../services/codebuddy";
 import { executeGeminiCode } from "../services/gemini";
 import { executeQoderCode } from "../services/qoder";
 import { executeAntigravityCode } from "../services/antigravity";
@@ -32,6 +33,8 @@ import { resolveAntigravityResumeSessionId } from "../utils/antigravitySessionId
 import { formatAntigravityModelLabel, resolveAntigravityExecModelId } from "../utils/antigravityModel";
 import { formatDeepSeekModelLabel, resolveDeepseekExecModelId } from "../utils/deepseekModel";
 import { resolveDeepseekResumeSessionId } from "../utils/deepseekSessionId";
+import { formatCodeBuddyModelLabel, resolveCodebuddyExecModelId } from "../utils/codebuddyModel";
+import { resolveCodebuddyResumeSessionId } from "../utils/codebuddySessionId";
 import { getCachedModelProfileStore } from "../stores/modelProfileStoreCache";
 import {
   getCodexRpcReasoningEffort,
@@ -931,6 +934,83 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     }
   };
 
+  const runCodebuddyOneshotWithInvocation = async (params: {
+    tabSessionId: string;
+    turnNonce: number;
+    repositoryPath: string;
+    prompt: string;
+    modelArg: string | undefined;
+    codebuddyResumeSessionId?: string | null;
+    forceNewClaudeConversation?: boolean;
+  }) => {
+    const {
+      tabSessionId,
+      turnNonce,
+      repositoryPath,
+      prompt,
+      modelArg,
+      codebuddyResumeSessionId,
+    } = params;
+    const signal = deps.dispatchAbortByTabRef.current.get(tabSessionId)?.signal;
+    const rt = await waitForStreamRuntime(streamRuntimeRef, signal);
+    assertCanSpawn(tabSessionId, signal);
+    notificationHub.invalidateControlRequestsForSession(tabSessionId, "已发起新一轮对话");
+    let detach: (() => void) | null = null;
+    const inv = crypto.randomUUID();
+    if (rt) {
+      detachClaudeInvocationStreamsForTab(tabSessionId);
+      try {
+        detach = await attachClaudeInvocationStream(
+          inv,
+          tabSessionId,
+          rt,
+          turnNonce,
+          () => {
+            claudeInvocationInflightRef.current.delete(inv);
+          },
+          (tabId, bound) => expectedTurnNonceByTabIdRef.current.get(tabId) ?? bound,
+          keepInvocationStreamAfterTurnComplete,
+        );
+        claudeInvocationInflightRef.current.set(inv, { tabId: tabSessionId, detach });
+      } catch (error) {
+        throw streamListenerRegistrationError(error);
+      }
+    }
+    try {
+      assertCanSpawn(tabSessionId, signal);
+    } catch (error) {
+      detach?.();
+      claudeInvocationInflightRef.current.delete(inv);
+      throw error;
+    }
+    const invocationKey = detach ? inv : undefined;
+    const codebuddyModel = resolveCodebuddyExecModelId(modelArg);
+    const codebuddyModelLabel = formatCodeBuddyModelLabel(modelArg);
+    const resumeLabel = codebuddyResumeSessionId?.trim() ? "续接会话" : "新会话";
+    commitSessions((prev) =>
+      appendSystemMessageBySessionId(
+        prev,
+        tabSessionId,
+        `CodeBuddy 执行中（${resumeLabel}，模型：${codebuddyModelLabel}）…`,
+      ),
+    );
+    try {
+      assertCanSpawn(tabSessionId, signal);
+      await executeCodebuddyCode(
+        repositoryPath,
+        applyPageDevelopmentVerificationToPrompt(prompt, "codebuddy"),
+        codebuddyModel,
+        invocationKey,
+        tabSessionId,
+        codebuddyResumeSessionId ?? undefined,
+      );
+    } catch (e) {
+      detach?.();
+      claudeInvocationInflightRef.current.delete(inv);
+      throw e;
+    }
+  };
+
   const runCursorOneshotWithInvocation = async (params: {
     tabSessionId: string;
     turnNonce: number;
@@ -1323,6 +1403,22 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       });
       return;
     }
+    if (engine === "codebuddy") {
+      const codebuddyResumeSessionId =
+        params.forceNewClaudeConversation || !session
+          ? null
+          : resolveCodebuddyResumeSessionId(session, params.tabSessionId, sessionIdMapRef.current);
+      await runCodebuddyOneshotWithInvocation({
+        tabSessionId: params.tabSessionId,
+        turnNonce: params.turnNonce,
+        repositoryPath: effectiveRepositoryPath,
+        prompt: enginePrompt,
+        modelArg: params.modelArg,
+        codebuddyResumeSessionId,
+        forceNewClaudeConversation: params.forceNewClaudeConversation,
+      });
+      return;
+    }
     if (engine === "gemini") {
       const geminiResumeSessionId =
         params.forceNewClaudeConversation || !session
@@ -1387,6 +1483,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     runQoderOneshotWithInvocation,
     runAntigravityOneshotWithInvocation,
     runDeepseekOneshotWithInvocation,
+    runCodebuddyOneshotWithInvocation,
     runCursorOneshotWithInvocation,
     runClaudeStreamingWithInvocation,
     invokeClaudeTurn,

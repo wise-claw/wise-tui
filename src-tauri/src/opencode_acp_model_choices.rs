@@ -200,6 +200,31 @@ mod tests {
     }
 
     #[test]
+    fn reads_codebuddy_config_option_model_choices() {
+        let config_options = json!([
+            {
+                "type": "select",
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "currentValue": "hy4std",
+                "options": [
+                    { "value": "hy4std", "name": "Hy4", "description": "x0.29 credits" },
+                    { "value": "hy4flash-free", "name": "Hy4 flash", "description": "x0.00 credits" },
+                    { "value": "deepseek-v4.1-flash", "name": "DeepSeek-V4.1-Flash", "description": "x0.11 credits" }
+                ]
+            }
+        ]);
+        let choices = extract_model_choices(&config_options);
+        assert_eq!(choices.len(), 3);
+        assert_eq!(choices[0]["id"], "hy4std");
+        assert_eq!(choices[0]["displayName"], "Hy4");
+        assert_eq!(choices[0]["description"], "x0.29 credits");
+        assert_eq!(choices[1]["id"], "hy4flash-free");
+        assert_eq!(choices[1]["description"], "x0.00 credits");
+    }
+
+    #[test]
     fn empty_when_no_catalog() {
         assert!(extract_model_choices(&json!({ "sessionId": "s" })).is_empty());
     }

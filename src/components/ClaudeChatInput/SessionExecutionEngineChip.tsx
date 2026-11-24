@@ -23,6 +23,7 @@ interface PickerSectionProps {
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
+  codebuddyAvailable?: boolean;
   onEngineChange?: (engine: SessionExecutionEngine) => void;
   onOpenExecutionEnvironment?: () => void;
 }
@@ -41,6 +42,7 @@ function isEngineAvailable(
   qoderAvailable: boolean,
   antigravityAvailable: boolean,
   deepseekAvailable: boolean,
+  codebuddyAvailable: boolean,
 ): boolean {
   if (key === "codex" || key === "codex-rpc") return codexAvailable;
   if (key === "cursor") return cursorAvailable;
@@ -49,6 +51,7 @@ function isEngineAvailable(
   if (key === "qoder") return qoderAvailable;
   if (key === "antigravity") return antigravityAvailable;
   if (key === "deepseek") return deepseekAvailable;
+  if (key === "codebuddy") return codebuddyAvailable;
   return true;
 }
 
@@ -69,6 +72,7 @@ export function listInstalledExecutionEngines({
   qoderAvailable = false,
   antigravityAvailable = false,
   deepseekAvailable = false,
+  codebuddyAvailable = false,
   engines,
 }: {
   codexAvailable?: boolean;
@@ -78,6 +82,7 @@ export function listInstalledExecutionEngines({
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
+  codebuddyAvailable?: boolean;
   engines?: readonly SessionExecutionEngine[];
 }): SessionExecutionEngine[] {
   const candidates = engines ?? visibleExecutionEngines(cursorAvailable);
@@ -92,6 +97,7 @@ export function listInstalledExecutionEngines({
       qoderAvailable,
       antigravityAvailable,
       deepseekAvailable,
+      codebuddyAvailable,
     );
   });
 }
@@ -105,6 +111,7 @@ export function buildSessionExecutionEngineMenuItems({
   qoderAvailable = false,
   antigravityAvailable = false,
   deepseekAvailable = false,
+  codebuddyAvailable = false,
   engines,
   hiddenEngines,
 }: PickerSectionProps & {
@@ -119,6 +126,7 @@ export function buildSessionExecutionEngineMenuItems({
     qoderAvailable,
     antigravityAvailable,
     deepseekAvailable,
+    codebuddyAvailable,
     engines,
   });
   return installedEngines
@@ -169,7 +177,7 @@ export function buildSessionExecutionEngineMenuItems({
               {key === "cursor" ? (
                 <span className="app-claude-connection-kind-menu-item__badge app-claude-connection-kind-menu-item__badge--cursor">CLI</span>
               ) : null}
-              {(key === "gemini" || key === "opencode" || key === "qoder" || key === "antigravity") ? (
+              {(key === "gemini" || key === "opencode" || key === "qoder" || key === "antigravity" || key === "deepseek" || key === "codebuddy") ? (
                 <span className="app-claude-connection-kind-menu-item__badge app-claude-connection-kind-menu-item__badge--codex">本地</span>
               ) : null}
             </div>
@@ -199,6 +207,7 @@ export function SessionExecutionEnginePickerSection({
   qoderAvailable = false,
   antigravityAvailable = false,
   deepseekAvailable = false,
+  codebuddyAvailable = false,
   onEngineChange,
   onOpenExecutionEnvironment,
 }: PickerSectionProps) {
@@ -214,6 +223,7 @@ export function SessionExecutionEnginePickerSection({
         qoderAvailable,
         antigravityAvailable,
         deepseekAvailable,
+        codebuddyAvailable,
       }),
     [
       codexAvailable,
@@ -223,6 +233,7 @@ export function SessionExecutionEnginePickerSection({
       qoderAvailable,
       antigravityAvailable,
       deepseekAvailable,
+      codebuddyAvailable,
     ],
   );
   const menuItems = useMemo(
@@ -236,6 +247,7 @@ export function SessionExecutionEnginePickerSection({
         qoderAvailable,
         antigravityAvailable,
         deepseekAvailable,
+        codebuddyAvailable,
         hiddenEngines,
       }),
     [
@@ -246,6 +258,7 @@ export function SessionExecutionEnginePickerSection({
       qoderAvailable,
       antigravityAvailable,
       deepseekAvailable,
+      codebuddyAvailable,
       engine,
       hiddenEngines,
     ],
@@ -295,6 +308,7 @@ export function SessionExecutionEngineChip({
   qoderAvailable = false,
   antigravityAvailable = false,
   deepseekAvailable = false,
+  codebuddyAvailable = false,
   onEngineChange,
   onOpenExecutionEnvironment,
   disabled = false,
@@ -314,6 +328,7 @@ export function SessionExecutionEngineChip({
     qoderAvailable,
     antigravityAvailable,
     deepseekAvailable,
+    codebuddyAvailable,
   );
   const installedEngines = useMemo(
     () =>
@@ -325,6 +340,7 @@ export function SessionExecutionEngineChip({
         qoderAvailable,
         antigravityAvailable,
         deepseekAvailable,
+        codebuddyAvailable,
       }),
     [
       codexAvailable,
@@ -334,6 +350,7 @@ export function SessionExecutionEngineChip({
       qoderAvailable,
       antigravityAvailable,
       deepseekAvailable,
+      codebuddyAvailable,
     ],
   );
 
@@ -348,6 +365,7 @@ export function SessionExecutionEngineChip({
         qoderAvailable,
         antigravityAvailable,
         deepseekAvailable,
+        codebuddyAvailable,
         hiddenEngines,
       }),
     [
@@ -358,6 +376,7 @@ export function SessionExecutionEngineChip({
       qoderAvailable,
       antigravityAvailable,
       deepseekAvailable,
+      codebuddyAvailable,
       engine,
       hiddenEngines,
     ],
@@ -374,7 +393,9 @@ export function SessionExecutionEngineChip({
             ? "未检测到 Qoder CLI；可在下拉菜单中点击「探测」"
             : engine === "antigravity"
               ? "未检测到 Antigravity CLI；可在下拉菜单中点击「探测」"
-              : "未检测到 codex；可在下拉菜单中点击「探测」"
+              : engine === "codebuddy"
+                ? "未检测到 CodeBuddy CLI；可在下拉菜单中点击「探测」"
+                : "未检测到 codex；可在下拉菜单中点击「探测」"
     : `执行引擎：${meta.title}；点击切换`;
 
   const chip = (

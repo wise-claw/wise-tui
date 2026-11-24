@@ -57,6 +57,7 @@ pub enum DetectedAgent {
     Claude(SyntheticAgent),
     Codex(SyntheticAgent),
     DeepSeek(SyntheticAgent),
+    CodeBuddy(SyntheticAgent),
     Gemini(SyntheticAgent),
     OpenCode(SyntheticAgent),
     Qoder(SyntheticAgent),
@@ -295,6 +296,7 @@ impl DetectedAgent {
             DetectedAgent::Claude(agent)
             | DetectedAgent::Codex(agent)
             | DetectedAgent::DeepSeek(agent)
+            | DetectedAgent::CodeBuddy(agent)
             | DetectedAgent::Gemini(agent)
             | DetectedAgent::OpenCode(agent)
             | DetectedAgent::Qoder(agent)
@@ -309,6 +311,7 @@ impl DetectedAgent {
             DetectedAgent::Claude(agent)
             | DetectedAgent::Codex(agent)
             | DetectedAgent::DeepSeek(agent)
+            | DetectedAgent::CodeBuddy(agent)
             | DetectedAgent::Gemini(agent)
             | DetectedAgent::OpenCode(agent)
             | DetectedAgent::Qoder(agent)
@@ -323,6 +326,7 @@ impl DetectedAgent {
             DetectedAgent::Claude(agent)
             | DetectedAgent::Codex(agent)
             | DetectedAgent::DeepSeek(agent)
+            | DetectedAgent::CodeBuddy(agent)
             | DetectedAgent::Gemini(agent)
             | DetectedAgent::OpenCode(agent)
             | DetectedAgent::Qoder(agent)
@@ -337,6 +341,7 @@ impl DetectedAgent {
             DetectedAgent::Claude(agent)
             | DetectedAgent::Codex(agent)
             | DetectedAgent::DeepSeek(agent)
+            | DetectedAgent::CodeBuddy(agent)
             | DetectedAgent::Gemini(agent)
             | DetectedAgent::OpenCode(agent)
             | DetectedAgent::Qoder(agent)
@@ -371,10 +376,11 @@ fn deduplicate_agents(agents: Vec<DetectedAgent>) -> Vec<DetectedAgent> {
 
 async fn detect_builtin_agents(probe: &dyn Probe, db: &Mutex<Connection>) -> Vec<DetectedAgent> {
     let empty_env = HashMap::new();
-    let (claude, codex, deepseek, gemini, opencode, qoder, antigravity, cursor) = tokio::join!(
+    let (claude, codex, deepseek, codebuddy, gemini, opencode, qoder, antigravity, cursor) = tokio::join!(
         probe_builtin("claude", probe, &empty_env),
         probe_builtin("codex", probe, &empty_env),
         probe_builtin("dsh", probe, &empty_env),
+        probe_builtin("codebuddy", probe, &empty_env),
         probe_builtin("gemini", probe, &empty_env),
         probe_builtin("opencode", probe, &empty_env),
         probe_builtin("qodercli", probe, &empty_env),
@@ -389,6 +395,12 @@ async fn detect_builtin_agents(probe: &dyn Probe, db: &Mutex<Connection>) -> Vec
             "DeepSeek Harness",
             "dsh",
             deepseek,
+        )),
+        DetectedAgent::CodeBuddy(synthetic_agent(
+            "codebuddy",
+            "CodeBuddy CLI",
+            "codebuddy",
+            codebuddy,
         )),
         DetectedAgent::Gemini(synthetic_agent("gemini", "Gemini CLI", "gemini", gemini)),
         DetectedAgent::OpenCode(synthetic_agent(
@@ -743,6 +755,7 @@ fn builtin_command_name(kind: &str) -> Option<&'static str> {
         "claude" => Some("claude"),
         "codex" => Some("codex"),
         "deepseek" => Some("dsh"),
+        "codebuddy" => Some("codebuddy"),
         "gemini" => Some("gemini"),
         "opencode" => Some("opencode"),
         "qoder" => Some("qodercli"),
@@ -1021,6 +1034,9 @@ fn parse_builtin_install_kind(kind: &str) -> Result<BuiltinInstallSpec, String> 
         }),
         "deepseek" => Ok(BuiltinInstallSpec {
             npm_package: "@deepseek-ai/dsh",
+        }),
+        "codebuddy" => Ok(BuiltinInstallSpec {
+            npm_package: "@tencent-ai/codebuddy-code",
         }),
         "gemini" => Ok(BuiltinInstallSpec {
             npm_package: "@google/gemini-cli",
@@ -1409,7 +1425,7 @@ pub async fn agent_registry_update_builtin(
 
 fn parse_builtin_uninstall_kind(kind: &str) -> Result<BuiltinInstallSpec, String> {
     match kind.trim().to_lowercase().as_str() {
-        "claude" | "codex" | "deepseek" | "gemini" | "opencode" | "qoder" | "antigravity" => {
+        "claude" | "codex" | "deepseek" | "codebuddy" | "gemini" | "opencode" | "qoder" | "antigravity" => {
             parse_builtin_install_kind(kind)
         }
         "cursor" => Ok(BuiltinInstallSpec {
@@ -1628,6 +1644,7 @@ fn installed_version_from_snapshot(
             (DetectedAgent::Claude(a), "claude")
             | (DetectedAgent::Codex(a), "codex")
             | (DetectedAgent::DeepSeek(a), "deepseek")
+            | (DetectedAgent::CodeBuddy(a), "codebuddy")
             | (DetectedAgent::Gemini(a), "gemini")
             | (DetectedAgent::OpenCode(a), "opencode")
             | (DetectedAgent::Qoder(a), "qoder")
@@ -1798,6 +1815,7 @@ pub async fn agent_registry_check_updates(
         "claude".to_string(),
         "codex".to_string(),
         "deepseek".to_string(),
+        "codebuddy".to_string(),
         "gemini".to_string(),
         "opencode".to_string(),
         "qoder".to_string(),
@@ -1967,6 +1985,12 @@ mod tests {
             parse_builtin_install_kind("deepseek").expect("deepseek"),
             BuiltinInstallSpec {
                 npm_package: "@deepseek-ai/dsh",
+            }
+        );
+        assert_eq!(
+            parse_builtin_install_kind("codebuddy").expect("codebuddy"),
+            BuiltinInstallSpec {
+                npm_package: "@tencent-ai/codebuddy-code",
             }
         );
         assert_eq!(
@@ -2331,12 +2355,13 @@ mod tests {
             .await
             .expect("refresh succeeds");
 
-        assert_eq!(agents.len(), 8);
+        assert_eq!(agents.len(), 9);
         for agent in agents {
             match agent {
                 DetectedAgent::Claude(agent)
                 | DetectedAgent::Codex(agent)
                 | DetectedAgent::DeepSeek(agent)
+                | DetectedAgent::CodeBuddy(agent)
                 | DetectedAgent::Gemini(agent)
                 | DetectedAgent::OpenCode(agent)
                 | DetectedAgent::Qoder(agent)

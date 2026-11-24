@@ -355,6 +355,7 @@ pub fn run() {
         .manage(cursor_acp_commands::CursorAcpSessionStore::default())
         .manage(opencode_acp_commands::OpencodeAcpSessionStore::default())
         .manage(opencode_acp_commands::DeepseekAcpSessionStore::default())
+        .manage(opencode_acp_commands::CodebuddyAcpSessionStore::default())
         .manage(chrome_devtools_monitor::ChromeDevtoolsMonitorState::default())
         .manage(stagehand_browse::StagehandBrowseState::default())
         .manage(crate::worktree_preview::WorktreePreviewServerState::default());
@@ -1315,6 +1316,13 @@ pub fn run() {
             opencode_acp_commands::respond_deepseek_acp_question,
             opencode_acp_commands::respond_deepseek_acp_plan,
             opencode_acp_commands::deepseek_list_models,
+            opencode_acp_commands::execute_codebuddy_acp,
+            opencode_acp_commands::interrupt_codebuddy_acp,
+            opencode_acp_commands::shutdown_codebuddy_acp,
+            opencode_acp_commands::respond_codebuddy_acp_permission,
+            opencode_acp_commands::respond_codebuddy_acp_question,
+            opencode_acp_commands::respond_codebuddy_acp_plan,
+            opencode_acp_commands::codebuddy_list_models,
             deepseek_config::get_deepseek_harness_config,
             deepseek_config::save_deepseek_harness_config,
             mcp::commands::mcp_list_servers,

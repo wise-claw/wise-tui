@@ -150,6 +150,7 @@ export function createSessionActionHandlers(deps: SessionActionHandlersDeps) {
         import("../services/cursorAcp").then(({ shutdownCursorAcp }) => shutdownCursorAcp(sessionId)),
         import("../services/opencodeAcp").then(({ shutdownOpencodeAcp }) => shutdownOpencodeAcp(sessionId)),
         import("../services/deepseekAcp").then(({ shutdownDeepseekAcp }) => shutdownDeepseekAcp(sessionId)),
+        import("../services/codebuddyAcp").then(({ shutdownCodebuddyAcp }) => shutdownCodebuddyAcp(sessionId)),
       ]);
     })().finally(() => {
       if (executionTeardownByTabRef.current.get(sessionId) === pending) {
@@ -307,7 +308,8 @@ export function createSessionActionHandlers(deps: SessionActionHandlersDeps) {
       spawnEngine === "gemini" ||
       spawnEngine === "qoder" ||
       spawnEngine === "antigravity" ||
-      spawnEngine === "deepseek"
+      spawnEngine === "deepseek" ||
+      spawnEngine === "codebuddy"
         ? sessionModelTrimmed
         : spawnEngine === "claude"
           ? sessionModelTrimmed ??

@@ -674,6 +674,9 @@ export function resolveNoReplyFailureMessage(
   if (executionEngine === "deepseek") {
     return "DeepSeek Harness 本轮未产出可见回复。请检查 DeepSeek API Key、模型配置与 dsh CLI。";
   }
+  if (executionEngine === "codebuddy") {
+    return "CodeBuddy 本轮未产出可见回复。请检查 codebuddy 登录状态（与 WorkBuddy 账号互通）、积分余额或模型配置。";
+  }
   return "Claude 未成功完成本轮请求（未产出可见回复）。请检查 Hook 配置与 Claude CLI 权限。";
 }
 

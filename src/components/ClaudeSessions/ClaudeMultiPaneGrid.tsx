@@ -289,6 +289,7 @@ export interface MultiPaneSharedChatProps {
   qoderAvailable: boolean;
   antigravityAvailable: boolean;
   deepseekAvailable: boolean;
+  codebuddyAvailable: boolean;
   onOpenExecutionEnvironment?: () => void;
   onCancelSession: (sessionId: string, opts?: { retractLastUserTurn?: boolean }) => void;
   onRespondToQuestion: (sessionId: string, answers: string[], customAnswer?: string) => void;
@@ -557,6 +558,7 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
         qoderAvailable={shared.qoderAvailable}
         antigravityAvailable={shared.antigravityAvailable}
         deepseekAvailable={shared.deepseekAvailable}
+        codebuddyAvailable={shared.codebuddyAvailable}
         onOpenExecutionEnvironment={shared.onOpenExecutionEnvironment}
         onCancel={onCancel}
         onCancelSessionById={shared.onCancelSession}
@@ -1044,6 +1046,7 @@ const MultiPaneExtraPaneCell = memo(
         qoderAvailable={shared.qoderAvailable}
         antigravityAvailable={shared.antigravityAvailable}
         deepseekAvailable={shared.deepseekAvailable}
+        codebuddyAvailable={shared.codebuddyAvailable}
             onOpenExecutionEnvironment={shared.onOpenExecutionEnvironment}
             onCancel={(opts) => shared.onCancelSession(sessionId, opts)}
             onCancelSessionById={shared.onCancelSession}

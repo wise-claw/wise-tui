@@ -82,6 +82,7 @@ function runner(deps: ClaudeEngineHandlersDeps, engine: string) {
     : engine === "gemini" ? handlers.runGeminiOneshotWithInvocation
     : engine === "qoder" ? handlers.runQoderOneshotWithInvocation
     : engine === "deepseek" ? handlers.runDeepseekOneshotWithInvocation
+    : engine === "codebuddy" ? handlers.runCodebuddyOneshotWithInvocation
     : handlers.runCursorOneshotWithInvocation;
 }
 
@@ -94,6 +95,7 @@ for (const [engine, command, nested] of [
   ["gemini", "execute_gemini_code", false],
   ["qoder", "execute_qoder_code", false],
   ["deepseek", "execute_deepseek_acp", true],
+  ["codebuddy", "execute_codebuddy_acp", true],
 ] as const) {
   test(`${engine} sends the original prompt through the actual transport`, async () => {
     const { deps } = harness();
@@ -136,7 +138,7 @@ test("Claude native control commands reach transport unchanged", async () => {
   for (const meta of deps.claudeInvocationInflightRef.current.values()) meta.detach();
 });
 
-for (const engine of ["claude", "codex", "codex-rpc", "opencode", "gemini", "qoder", "deepseek", "cursor"] as const) {
+for (const engine of ["claude", "codex", "codex-rpc", "opencode", "gemini", "qoder", "deepseek", "codebuddy", "cursor"] as const) {
   test(`${engine} refuses launch and releases partial listeners if event registration fails`, async () => {
     const { deps } = harness();
     failListeners = true;
@@ -383,7 +385,7 @@ test("a spawn configuration error releases all already registered listeners", as
   expect(detached).toHaveBeenCalledTimes(6);
 });
 
-for (const engine of ["codex", "codex-rpc", "opencode", "gemini", "qoder", "deepseek", "cursor"] as const) {
+for (const engine of ["codex", "codex-rpc", "opencode", "gemini", "qoder", "deepseek", "codebuddy", "cursor"] as const) {
   test(`cancelling while ${engine} listeners register prevents process launch and stale UI updates`, async () => {
     const { abort, deps } = harness();
     delayListeners = true;
@@ -395,6 +397,7 @@ for (const engine of ["codex", "codex-rpc", "opencode", "gemini", "qoder", "deep
       : engine === "gemini" ? handlers.runGeminiOneshotWithInvocation
       : engine === "qoder" ? handlers.runQoderOneshotWithInvocation
       : engine === "deepseek" ? handlers.runDeepseekOneshotWithInvocation
+      : engine === "codebuddy" ? handlers.runCodebuddyOneshotWithInvocation
       : handlers.runCursorOneshotWithInvocation;
     const pending = run(input);
     await tick();

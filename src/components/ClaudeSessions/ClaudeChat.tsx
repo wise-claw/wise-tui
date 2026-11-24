@@ -254,6 +254,7 @@ interface Props {
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
+  codebuddyAvailable?: boolean;
   onOpenExecutionEnvironment?: () => void;
   onCancel: (opts?: { retractLastUserTurn?: boolean }) => void;
   /** 取消任意标签会话（如执行环境 worker） */
@@ -437,6 +438,7 @@ export function ClaudeChatInner({
   qoderAvailable = false,
   antigravityAvailable = false,
   deepseekAvailable = false,
+  codebuddyAvailable = false,
   onOpenExecutionEnvironment,
   onCancel,
   onCancelSessionById,
@@ -2185,6 +2187,7 @@ export function ClaudeChatInner({
             qoderAvailable={qoderAvailable}
             antigravityAvailable={antigravityAvailable}
             deepseekAvailable={deepseekAvailable}
+            codebuddyAvailable={codebuddyAvailable}
             deferredSendQueued={deferredSendQueued}
             taskDispatchStateById={taskDispatchStateById}
             onPin={pinTask}
@@ -2276,6 +2279,7 @@ export function ClaudeChatInner({
               qoderAvailable={qoderAvailable}
               antigravityAvailable={antigravityAvailable}
               deepseekAvailable={deepseekAvailable}
+              codebuddyAvailable={codebuddyAvailable}
               onOpenExecutionEnvironment={onOpenExecutionEnvironment}
               onSessionExecutionEngineChange={handleSessionExecutionEngineChange}
               paneIndex={paneIndex}

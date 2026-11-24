@@ -23,6 +23,7 @@ import {
   extractCursorAgentIdFromCompletePayload,
   extractCursorAgentIdFromParsed,
   extractDeepseekResumeSessionIdFromParsed,
+  extractCodebuddyResumeSessionIdFromParsed,
   extractGeminiResumeSessionIdFromParsed,
   extractOpencodeResumeSessionIdFromParsed,
   extractAntigravityResumeSessionIdFromParsed,
@@ -41,6 +42,7 @@ import {
   parseStreamLineSessionIdFromParsed,
   shouldClearCodexResumeSessionFromParsed,
   shouldClearDeepseekResumeSessionFromParsed,
+  shouldClearCodebuddyResumeSessionFromParsed,
   shouldClearGeminiResumeSessionFromParsed,
   shouldClearOpencodeResumeSessionFromParsed,
   shouldClearAntigravityResumeSessionFromParsed,
@@ -576,6 +578,10 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
       onStreamActivity?.(tid);
       setSessions((prev) => mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: null })));
     }
+    if (shouldClearCodebuddyResumeSessionFromParsed(parsed)) {
+      onStreamActivity?.(tid);
+      setSessions((prev) => mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: null })));
+    }
     const codexResumeSessionId = extractCodexResumeSessionIdFromParsed(parsed);
     if (codexResumeSessionId) {
       onStreamActivity?.(tid);
@@ -623,6 +629,14 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
         mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: deepseekResumeSessionId })),
       );
       onClaudeSessionIdAssigned?.(tid, deepseekResumeSessionId);
+    }
+    const codebuddyResumeSessionId = extractCodebuddyResumeSessionIdFromParsed(parsed);
+    if (codebuddyResumeSessionId) {
+      onStreamActivity?.(tid);
+      setSessions((prev) =>
+        mapTargetSession(prev, tid, (s) => ({ ...s, claudeSessionId: codebuddyResumeSessionId })),
+      );
+      onClaudeSessionIdAssigned?.(tid, codebuddyResumeSessionId);
     }
     const cursorAgentId = extractCursorAgentIdFromParsed(parsed);
     if (cursorAgentId) {

@@ -21,6 +21,7 @@ export type ExecutionEnvironmentDispatchDeps = {
   cursorAvailable?: boolean;
   geminiAvailable?: boolean;
   deepseekAvailable?: boolean;
+  codebuddyAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
@@ -63,6 +64,7 @@ function resolveEngineAvailability(deps: ExecutionEnvironmentDispatchDeps) {
     qoderAvailable: deps.qoderAvailable ?? false,
     antigravityAvailable: deps.antigravityAvailable ?? false,
     deepseekAvailable: deps.deepseekAvailable ?? false,
+    codebuddyAvailable: deps.codebuddyAvailable ?? false,
   };
 }
 

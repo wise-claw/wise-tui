@@ -18,6 +18,7 @@ import { shutdownCodexRpc } from "./codexRpc";
 import { executeCursorCode } from "./cursorAgentExecution";
 import { executeOpencodeCode } from "./opencode";
 import { executeDeepseekCode } from "./deepseek";
+import { executeCodebuddyCode } from "./codebuddy";
 import { executeGeminiCode } from "./gemini";
 import { executeQoderCode } from "./qoder";
 import { executeAntigravityCode } from "./antigravity";
@@ -33,7 +34,8 @@ export function supportsSessionEngineOneshotWait(engine: SessionExecutionEngine)
     engine === "gemini" ||
     engine === "qoder" ||
     engine === "antigravity" ||
-    engine === "deepseek"
+    engine === "deepseek" ||
+    engine === "codebuddy"
   );
 }
 
@@ -93,6 +95,9 @@ async function spawnSessionEngineOneshot(input: {
       return;
     case "deepseek":
       await executeDeepseekCode(repositoryPath, prompt, model, invocationKey);
+      return;
+    case "codebuddy":
+      await executeCodebuddyCode(repositoryPath, prompt, model, invocationKey);
       return;
     case "qoder":
       await executeQoderCode(

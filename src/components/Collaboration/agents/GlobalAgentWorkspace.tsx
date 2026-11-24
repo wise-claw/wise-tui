@@ -8,6 +8,7 @@ import { useAgentRegistryOpencodeAvailable } from "../../../hooks/useAgentRegist
 import { useAgentRegistryQoderAvailable } from "../../../hooks/useAgentRegistryQoderAvailable";
 import { useAgentRegistryAntigravityAvailable } from "../../../hooks/useAgentRegistryAntigravityAvailable";
 import { useAgentRegistryDeepseekAvailable } from "../../../hooks/useAgentRegistryDeepseekAvailable";
+import { useAgentRegistryCodebuddyAvailable } from "../../../hooks/useAgentRegistryCodebuddyAvailable";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { App, Alert, Badge, Button, Space, Tooltip } from "antd";
 import {
@@ -107,6 +108,7 @@ function AgentWorkspace({
   const qoderAvailable = useAgentRegistryQoderAvailable();
   const antigravityAvailable = useAgentRegistryAntigravityAvailable();
   const deepseekAvailable = useAgentRegistryDeepseekAvailable();
+  const codebuddyAvailable = useAgentRegistryCodebuddyAvailable();
 
   const [agent, setAgent] = useState<CollabAgentProfile | null>(null);
   const [workspacePath, setWorkspacePath] = useState<string | null>(null);
@@ -836,6 +838,7 @@ function AgentWorkspace({
                       qoderAvailable={qoderAvailable}
                       antigravityAvailable={antigravityAvailable}
                       deepseekAvailable={deepseekAvailable}
+                      codebuddyAvailable={codebuddyAvailable}
                       engine={session.executionEngine!}
                       onEngineChange={(engine) => {
                         setModelOverride(resolveEngineSwitchComposerModel(engine, session.model, session.executionEngine!));

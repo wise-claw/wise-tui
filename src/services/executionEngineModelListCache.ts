@@ -7,6 +7,7 @@ import type { GeminiModelListItem } from "./gemini";
 import type { QoderModelListItem } from "./qoder";
 import type { AntigravityModelListItem } from "./antigravity";
 import type { DeepSeekModelListItem } from "./deepseek";
+import type { CodeBuddyModelListItem } from "./codebuddy";
 import { createLocalModelPreferenceCache } from "./localModelPreferenceCache";
 
 /**
@@ -23,6 +24,7 @@ export type ExecutionEngineModelListKind =
   | "qoder"
   | "antigravity"
   | "deepseek"
+  | "codebuddy"
   | "claude";
 
 const MAX_LIST_ITEMS = 500;
@@ -38,6 +40,7 @@ export interface ExecutionEngineModelLists {
   qoder?: QoderModelListItem[];
   antigravity?: AntigravityModelListItem[];
   deepseek?: DeepSeekModelListItem[];
+  codebuddy?: CodeBuddyModelListItem[];
   claude?: ClaudeModelPickerOptions;
 }
 
@@ -51,6 +54,7 @@ export function executionEngineModelListKind(
   if (engine === "qoder") return "qoder";
   if (engine === "antigravity") return "antigravity";
   if (engine === "deepseek") return "deepseek";
+  if (engine === "codebuddy") return "codebuddy";
   if (engine === "claude") return "claude";
   return null;
 }
@@ -149,6 +153,8 @@ function parseLists(raw: string | null): ExecutionEngineModelLists {
     if (antigravity) next.antigravity = antigravity;
     const deepseek = parseModelList(rec.deepseek) as DeepSeekModelListItem[] | undefined;
     if (deepseek) next.deepseek = deepseek;
+    const codebuddy = parseModelList(rec.codebuddy) as CodeBuddyModelListItem[] | undefined;
+    if (codebuddy) next.codebuddy = codebuddy;
     const claude = parseClaudePicker(rec.claude);
     if (claude) next.claude = claude;
     return next;
@@ -166,6 +172,7 @@ function cloneLists(lists: ExecutionEngineModelLists): ExecutionEngineModelLists
     ...(lists.qoder ? { qoder: lists.qoder.slice() } : {}),
     ...(lists.antigravity ? { antigravity: lists.antigravity.slice() } : {}),
     ...(lists.deepseek ? { deepseek: lists.deepseek.slice() } : {}),
+    ...(lists.codebuddy ? { codebuddy: lists.codebuddy.slice() } : {}),
     ...(lists.claude
       ? {
           claude: {
@@ -222,6 +229,11 @@ export function getCachedDeepseekModels(): DeepSeekModelListItem[] | null {
   return cachedLists.deepseek?.length ? cachedLists.deepseek.slice() : null;
 }
 
+export function getCachedCodebuddyModels(): CodeBuddyModelListItem[] | null {
+  const cachedLists = lists.read();
+  return cachedLists.codebuddy?.length ? cachedLists.codebuddy.slice() : null;
+}
+
 export function getCachedClaudeModelPickerOptions(): ClaudeModelPickerOptions | null {
   const cachedLists = lists.read();
   return cachedLists.claude
@@ -273,6 +285,12 @@ export async function saveCachedDeepseekModels(items: DeepSeekModelListItem[]): 
   const parsed = parseModelList(items) as DeepSeekModelListItem[] | undefined;
   if (!parsed) return;
   await lists.update("deepseek", parsed);
+}
+
+export async function saveCachedCodebuddyModels(items: CodeBuddyModelListItem[]): Promise<void> {
+  const parsed = parseModelList(items) as CodeBuddyModelListItem[] | undefined;
+  if (!parsed) return;
+  await lists.update("codebuddy", parsed);
 }
 
 export async function saveCachedClaudeModelPickerOptions(

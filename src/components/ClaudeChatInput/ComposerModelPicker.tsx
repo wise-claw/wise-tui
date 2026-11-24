@@ -16,6 +16,7 @@ import {
   type DeepseekHarnessConfig,
   type DeepSeekModelListItem,
 } from "../../services/deepseek";
+import { listCodeBuddyModels, type CodeBuddyModelListItem } from "../../services/codebuddy";
 import {
   applyClaudeModelProfile,
   applyClaudeRuntimeModel,
@@ -100,6 +101,12 @@ import {
   isDeepSeekModelId,
 } from "../../utils/deepseekModel";
 import {
+  CODEBUDDY_DEFAULT_MODEL,
+  buildCodeBuddyModelPickerOptions,
+  formatCodeBuddyModelLabel,
+  isCodeBuddyModelId,
+} from "../../utils/codebuddyModel";
+import {
   buildClaudeModelPickerOptions,
   formatClaudeModelLabel,
   isClaudeProfileModelId,
@@ -122,6 +129,7 @@ import {
   getCachedCodexModels,
   getCachedCursorModels,
   getCachedDeepseekModels,
+  getCachedCodebuddyModels,
   getCachedGeminiModels,
   getCachedOpencodeModels,
   getCachedQoderModels,
@@ -131,6 +139,7 @@ import {
   saveCachedCodexModels,
   saveCachedCursorModels,
   saveCachedDeepseekModels,
+  saveCachedCodebuddyModels,
   saveCachedGeminiModels,
   saveCachedOpencodeModels,
   saveCachedQoderModels,
@@ -293,9 +302,10 @@ function ComposerModelPickerImpl({
   const isQoderEngine = sessionExecutionEngine === "qoder";
   const isAntigravityEngine = sessionExecutionEngine === "antigravity";
   const isDeepseekEngine = sessionExecutionEngine === "deepseek";
+  const isCodebuddyEngine = sessionExecutionEngine === "codebuddy";
   const isCodexEngine = sessionExecutionEngine === "codex" || sessionExecutionEngine === "codex-rpc";
   const isClaudeEngine = sessionExecutionEngine === "claude";
-  /** Cursor / OpenCode / Gemini / Qoder / Antigravity / Codex / Claude：Composer 快速选择模型；Codex / Claude 另有「管理档案」入口。 */
+  /** Cursor / OpenCode / Gemini / Qoder / Antigravity / DeepSeek / CodeBuddy / Codex / Claude：Composer 快速选择模型；Codex / Claude 另有「管理档案」入口。 */
   const isSelectOnlyEngine =
     isCursorEngine ||
     isOpencodeEngine ||
@@ -303,6 +313,7 @@ function ComposerModelPickerImpl({
     isQoderEngine ||
     isAntigravityEngine ||
     isDeepseekEngine ||
+    isCodebuddyEngine ||
     isCodexEngine ||
     isClaudeEngine;
   const profileEngine: ModelProfileEngine | null = isCodexEngine
@@ -336,6 +347,9 @@ function ComposerModelPickerImpl({
   );
   const [deepseekModels, setDeepseekModels] = useState<DeepSeekModelListItem[] | null>(
     () => getCachedDeepseekModels(),
+  );
+  const [codebuddyModels, setCodebuddyModels] = useState<CodeBuddyModelListItem[] | null>(
+    () => getCachedCodebuddyModels(),
   );
   const [profileStoreRevision, setProfileStoreRevision] = useState(0);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -446,6 +460,11 @@ function ComposerModelPickerImpl({
       if (cached) setDeepseekModels(cached);
       return;
     }
+    if (isCodebuddyEngine) {
+      const cached = getCachedCodebuddyModels();
+      if (cached) setCodebuddyModels(cached);
+      return;
+    }
     if (isClaudeEngine) {
       const cached = getCachedClaudeModelPickerOptions();
       if (cached) setClaudePicker(cached);
@@ -459,6 +478,7 @@ function ComposerModelPickerImpl({
     isQoderEngine,
     isAntigravityEngine,
     isDeepseekEngine,
+    isCodebuddyEngine,
   ]);
 
   // 只有 Claude 的候选模型依赖仓库配置；Codex 等目录是全局的。
@@ -502,6 +522,13 @@ function ComposerModelPickerImpl({
           getCachedDeepseekModels,
           setDeepseekModels,
         );
+      } else if (isCodebuddyEngine) {
+        await update(
+          () => listCodeBuddyModels(session.repositoryPath),
+          saveCachedCodebuddyModels,
+          getCachedCodebuddyModels,
+          setCodebuddyModels,
+        );
       } else if (isClaudeEngine) {
         await update(() => getClaudeModelPickerOptions(modelCatalogRepositoryPath),
           saveCachedClaudeModelPickerOptions, getCachedClaudeModelPickerOptions, setClaudePicker);
@@ -516,8 +543,10 @@ function ComposerModelPickerImpl({
     isQoderEngine,
     isAntigravityEngine,
     isDeepseekEngine,
+    isCodebuddyEngine,
     isClaudeEngine,
     modelCatalogRepositoryPath,
+    session.repositoryPath,
   ]);
 
   useEffect(() => {
@@ -680,6 +709,28 @@ function ComposerModelPickerImpl({
     session.id,
     session.model,
     deepseekModels,
+    modelDefaultsRevision,
+    syncModelIfNeeded,
+  ]);
+
+  useEffect(() => {
+    if (!isCodebuddyEngine || !modelDefaultsRevision) return;
+    const fromSession = session.model?.trim();
+    if (
+      fromSession &&
+      (fromSession === getCachedExecutionEngineDefaultModel("codebuddy") ||
+        isCodeBuddyModelId(fromSession, codebuddyModels ?? undefined))
+    ) {
+      syncModelIfNeeded(fromSession);
+      return;
+    }
+    const savedDefault = getCachedExecutionEngineDefaultModel("codebuddy")?.trim() || "";
+    syncModelIfNeeded(savedDefault || CODEBUDDY_DEFAULT_MODEL);
+  }, [
+    isCodebuddyEngine,
+    session.id,
+    session.model,
+    codebuddyModels,
     modelDefaultsRevision,
     syncModelIfNeeded,
   ]);
@@ -1004,6 +1055,27 @@ function ComposerModelPickerImpl({
       }
       return opts;
     }
+    if (isCodebuddyEngine) {
+      const opts = buildCodeBuddyModelPickerOptions(codebuddyModels ?? []);
+      const seen = new Set(opts.map((o) => o.value));
+      const push = (value: string, displayName?: string | null, description?: string | null) => {
+        const v = value.trim();
+        if (!v || seen.has(v)) return;
+        seen.add(v);
+        opts.push({ value: v, label: formatCodeBuddyModelLabel(v, displayName, description) });
+      };
+      const sessionModel = session.model?.trim();
+      if (sessionModel && isCodeBuddyModelId(sessionModel, codebuddyModels ?? undefined)) {
+        const known = codebuddyModels?.find((item) => item.id === sessionModel);
+        push(sessionModel, known?.displayName, known?.description);
+      }
+      const currentModel = model.trim();
+      if (currentModel && isCodeBuddyModelId(currentModel, codebuddyModels ?? undefined)) {
+        const known = codebuddyModels?.find((item) => item.id === currentModel);
+        push(currentModel, known?.displayName, known?.description);
+      }
+      return opts;
+    }
     if (isClaudeEngine) {
       // settings.json 配置模型为权威列表；命中配置模型的档案标注公司并携带 profileId。
       return buildClaudeModelPickerOptions({
@@ -1047,6 +1119,7 @@ function ComposerModelPickerImpl({
     isQoderEngine,
     isAntigravityEngine,
     isDeepseekEngine,
+    isCodebuddyEngine,
     isCodexEngine,
     isClaudeEngine,
     cursorModels,
@@ -1055,6 +1128,7 @@ function ComposerModelPickerImpl({
     qoderModels,
     antigravityModels,
     deepseekModels,
+    codebuddyModels,
     codexModels,
     claudePicker,
     profileStoreRevision,
@@ -1191,6 +1265,7 @@ function ComposerModelPickerImpl({
       }
       if (isClaudeEngine) return formatClaudeModelLabel(model);
       if (isDeepseekEngine) return formatDeepSeekModelLabel(model);
+      if (isCodebuddyEngine) return formatCodeBuddyModelLabel(model);
       return model;
     }
     return model;
@@ -1205,6 +1280,7 @@ function ComposerModelPickerImpl({
     isCodexEngine,
     isClaudeEngine,
     isDeepseekEngine,
+    isCodebuddyEngine,
   ]);
 
   const modelDisplayTitle = formatModelProfileDropdownPartsTitle(
@@ -1228,6 +1304,13 @@ function ComposerModelPickerImpl({
     if (isDeepseekEngine) {
       const known = (deepseekModels ?? []).find((item) => item.id === model.trim());
       return { company: "", modelName: formatDeepSeekModelLabel(model, known?.displayName) };
+    }
+    if (isCodebuddyEngine) {
+      const known = (codebuddyModels ?? []).find((item) => item.id === model.trim());
+      return {
+        company: "",
+        modelName: formatCodeBuddyModelLabel(model, known?.displayName, known?.description),
+      };
     }
     const profileStore = getCachedModelProfileStore();
     if (profileEngine && profileStore) {
@@ -1274,6 +1357,8 @@ function ComposerModelPickerImpl({
     isClaudeEngine,
     isDeepseekEngine,
     deepseekModels,
+    isCodebuddyEngine,
+    codebuddyModels,
   ]);
 
   const modelBarTitle = activeProxyRoute?.tooltip ?? modelDisplayTitle;
@@ -1523,7 +1608,9 @@ function ComposerModelPickerImpl({
                 ? "切换 Claude 模型"
                 : isDeepseekEngine
                   ? "切换 DeepSeek 模型"
-                  : "切换 OpenCode 模型";
+                  : isCodebuddyEngine
+                    ? "切换 CodeBuddy 模型"
+                    : "切换 OpenCode 模型";
     const filterPlaceholder = isCursorEngine
       ? "过滤 Cursor 模型…"
       : isGeminiEngine
@@ -1538,7 +1625,9 @@ function ComposerModelPickerImpl({
                 ? "过滤 Claude 模型…"
                 : isDeepseekEngine
                   ? "过滤 DeepSeek 模型…"
-                  : "过滤 OpenCode 模型…";
+                  : isCodebuddyEngine
+                    ? "过滤 CodeBuddy 模型…"
+                    : "过滤 OpenCode 模型…";
     return (
       <div className="app-composer-model-picker">
         <div className="app-composer-model-picker__row">

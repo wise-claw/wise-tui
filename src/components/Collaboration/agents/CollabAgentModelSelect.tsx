@@ -8,6 +8,7 @@ import { listGeminiModels } from "../../../services/gemini";
 import { listQoderModels } from "../../../services/qoder";
 import { listAntigravityModels } from "../../../services/antigravity";
 import { listDeepSeekModels } from "../../../services/deepseek";
+import { listCodeBuddyModels } from "../../../services/codebuddy";
 import { loadExecutionEngineModelLists } from "../../../services/executionEngineModelListCache";
 
 interface Props {
@@ -27,6 +28,7 @@ const loaders: Record<string, () => Promise<ModelItem[]>> = {
   qoder: listQoderModels,
   antigravity: listAntigravityModels,
   deepseek: listDeepSeekModels,
+  codebuddy: listCodeBuddyModels,
 };
 
 /** 与会话共用运行环境模型目录；保留已有及自定义模型 ID。 */
@@ -45,7 +47,7 @@ export function CollabAgentModelSelect({ engine, repositoryPath, value, onChange
         const kind = engine === "codex-rpc" ? "codex" : engine;
         const rows = kind === "claude"
           ? cached.claude?.availableModels.map((id) => ({ id, displayName: id }))
-          : kind === "codex" || kind === "cursor" || kind === "opencode" || kind === "gemini" || kind === "qoder" || kind === "antigravity" || kind === "deepseek"
+          : kind === "codex" || kind === "cursor" || kind === "opencode" || kind === "gemini" || kind === "qoder" || kind === "antigravity" || kind === "deepseek" || kind === "codebuddy"
             ? cached[kind] : [];
         if (active) setItems(rows ?? []);
       } catch { /* 缓存不可用时继续读取运行环境。 */ }

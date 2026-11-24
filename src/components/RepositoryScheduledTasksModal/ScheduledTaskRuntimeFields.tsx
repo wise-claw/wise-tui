@@ -11,6 +11,7 @@ import { listGeminiModels } from "../../services/gemini";
 import { listQoderModels } from "../../services/qoder";
 import { listAntigravityModels } from "../../services/antigravity";
 import { listDeepSeekModels } from "../../services/deepseek";
+import { listCodeBuddyModels } from "../../services/codebuddy";
 
 export function ScheduledTaskRuntimeFields({ form, repositoryPath }: { form: FormInstance; repositoryPath: string }) {
   const rawEngine = Form.useWatch("executionEngine", form) as SessionExecutionEngine | undefined;
@@ -40,7 +41,8 @@ export function ScheduledTaskRuntimeFields({ form, repositoryPath }: { form: For
           : engine === "gemini" ? await listGeminiModels()
           : engine === "qoder" ? await listQoderModels()
           : engine === "antigravity" ? await listAntigravityModels()
-          : engine === "deepseek" ? await listDeepSeekModels() : [];
+          : engine === "deepseek" ? await listDeepSeekModels()
+          : engine === "codebuddy" ? await listCodeBuddyModels(repositoryPath) : [];
         if (items.length) apply(items);
       } catch { /* 保留缓存和自定义模型输入。 */ }
     })().catch(() => {});

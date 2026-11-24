@@ -236,6 +236,7 @@ const GEMINI_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
 const QODER_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
 const ANTIGRAVITY_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
 const DEEPSEEK_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
+const CODEBUDDY_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
 const CURSOR_AGENT_ID_FIELDS = ["agentId", "agent_id"] as const;
 
 export function extractCodexResumeSessionIdFromParsed(obj: unknown): string | null {
@@ -284,6 +285,14 @@ export function extractDeepseekResumeSessionIdFromParsed(obj: unknown): string |
 
 export function shouldClearDeepseekResumeSessionFromParsed(obj: unknown): boolean {
   return shouldClearExternalAgentIdFromParsed(obj, "deepseek_session", DEEPSEEK_SESSION_ID_FIELDS);
+}
+
+export function extractCodebuddyResumeSessionIdFromParsed(obj: unknown): string | null {
+  return extractExternalAgentIdFromParsed(obj, "codebuddy_session", CODEBUDDY_SESSION_ID_FIELDS);
+}
+
+export function shouldClearCodebuddyResumeSessionFromParsed(obj: unknown): boolean {
+  return shouldClearExternalAgentIdFromParsed(obj, "codebuddy_session", CODEBUDDY_SESSION_ID_FIELDS);
 }
 
 export function extractCursorAgentIdFromParsed(obj: unknown): string | null {
@@ -363,6 +372,14 @@ export function extractDeepseekResumeSessionIdFromStreamLine(line: string): stri
 
 export function shouldClearDeepseekResumeSessionFromStreamLine(line: string): boolean {
   return shouldClearDeepseekResumeSessionFromParsed(safeJsonParse(line));
+}
+
+export function extractCodebuddyResumeSessionIdFromStreamLine(line: string): string | null {
+  return extractCodebuddyResumeSessionIdFromParsed(safeJsonParse(line));
+}
+
+export function shouldClearCodebuddyResumeSessionFromStreamLine(line: string): boolean {
+  return shouldClearCodebuddyResumeSessionFromParsed(safeJsonParse(line));
 }
 
 export function extractCursorAgentIdFromStreamLine(line: string): string | null {

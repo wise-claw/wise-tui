@@ -980,6 +980,7 @@ export function AppWorkspaceLayout({
   const qoderAvailable = claudeSessionsProps.qoderAvailable ?? false;
   const antigravityAvailable = claudeSessionsProps.antigravityAvailable ?? false;
   const deepseekAvailable = claudeSessionsProps.deepseekAvailable ?? false;
+  const codebuddyAvailable = claudeSessionsProps.codebuddyAvailable ?? false;
 
   /**
    * 旧布尔派生：本组件保留按 ViewMode 内部派生的旧布尔语义（与 P0 阶段
@@ -2304,6 +2305,7 @@ export function AppWorkspaceLayout({
                 qoderAvailable={qoderAvailable}
                 antigravityAvailable={antigravityAvailable}
                 deepseekAvailable={deepseekAvailable}
+                codebuddyAvailable={codebuddyAvailable}
               />
 
               <DeferredWorkspaceTodoCreateModal />

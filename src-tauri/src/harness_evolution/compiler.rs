@@ -88,6 +88,7 @@ pub(crate) fn validate_compiler_target(spec: &CompilerTargetSpec) -> Result<Comp
         "codex" => "codex",
         "cursor" => "cursor",
         "deepseek" => "deepseek",
+        "codebuddy" => "codebuddy",
         "opencode" => "opencode",
         "gemini" => "gemini",
         "qoder" => "qoder",

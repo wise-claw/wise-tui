@@ -114,6 +114,7 @@ export interface TiptapMentionSuggestions {
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
+  codebuddyAvailable?: boolean;
 }
 
 function collapseWs(value: string): string {
@@ -784,6 +785,7 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, TiptapEditorProps>(({
           qoderAvailable={mentionSuggestions.qoderAvailable ?? false}
           antigravityAvailable={mentionSuggestions.antigravityAvailable ?? false}
           deepseekAvailable={mentionSuggestions.deepseekAvailable ?? false}
+          codebuddyAvailable={mentionSuggestions.codebuddyAvailable ?? false}
           sessionExecutionEngine={mentionSuggestions.sessionExecutionEngine}
           zIndex={12000}
         />

@@ -65,6 +65,10 @@ pub(crate) struct OpencodeAcpSessionStore(pub(crate) AcpSessionStore);
 #[derive(Default, Clone)]
 pub(crate) struct DeepseekAcpSessionStore(pub(crate) AcpSessionStore);
 
+/// Tauri state for the Tencent CodeBuddy engine.
+#[derive(Default, Clone)]
+pub(crate) struct CodebuddyAcpSessionStore(pub(crate) AcpSessionStore);
+
 macro_rules! impl_acp_store_deref {
     ($ty:ty) => {
         impl std::ops::Deref for $ty {
@@ -77,6 +81,7 @@ macro_rules! impl_acp_store_deref {
 }
 impl_acp_store_deref!(OpencodeAcpSessionStore);
 impl_acp_store_deref!(DeepseekAcpSessionStore);
+impl_acp_store_deref!(CodebuddyAcpSessionStore);
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,6 +125,28 @@ pub(crate) struct ExecuteDeepseekAcpParams {
     auto_approve_permissions: bool,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExecuteCodebuddyAcpParams {
+    prompt: String,
+    #[serde(default)]
+    project_path: String,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    invocation_key: Option<String>,
+    #[serde(default)]
+    tab_session_id: Option<String>,
+    /// Previously bound CodeBuddy ACP session id for session/load.
+    #[serde(default)]
+    codebuddy_session_id: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
+    /// When true (default), auto-allow tool permissions.
+    #[serde(default = "default_true")]
+    auto_approve_permissions: bool,
+}
+
 /// Engine-neutral turn parameters shared by every ACP command entry point.
 #[derive(Debug, Clone)]
 pub(crate) struct AcpTurnParams {
@@ -158,6 +185,21 @@ impl From<ExecuteDeepseekAcpParams> for AcpTurnParams {
             tab_session_id: p.tab_session_id,
             resume_session_id: p.deepseek_session_id,
             mode: None,
+            auto_approve_permissions: p.auto_approve_permissions,
+        }
+    }
+}
+
+impl From<ExecuteCodebuddyAcpParams> for AcpTurnParams {
+    fn from(p: ExecuteCodebuddyAcpParams) -> Self {
+        Self {
+            prompt: p.prompt,
+            project_path: p.project_path,
+            model: p.model,
+            invocation_key: p.invocation_key,
+            tab_session_id: p.tab_session_id,
+            resume_session_id: p.codebuddy_session_id,
+            mode: p.mode,
             auto_approve_permissions: p.auto_approve_permissions,
         }
     }
@@ -998,15 +1040,11 @@ pub(crate) async fn respond_deepseek_acp_plan(
     respond_acp_plan(AcpEngine::DeepSeek, app, &store.0, params).await
 }
 
-/// DeepSeek Harness advertises its model catalog through the ACP session config
-/// options, so listing models means starting a throwaway ACP session and reading
-/// the `session/new` result. Failures degrade to an empty list (Composer falls
-/// back to the dsh-configured default model).
-#[tauri::command]
-pub(crate) async fn deepseek_list_models(project_path: Option<String>) -> Result<Vec<Value>, String> {
+/// Shared model-catalog probe for ACP engines that advertise their model catalog
+/// through `session/new` `configOptions` / `models.availableModels`.
+async fn list_acp_models(engine: AcpEngine, project_path: Option<String>) -> Result<Vec<Value>, String> {
     use crate::opencode_acp_model_choices::extract_model_choices;
 
-    let engine = AcpEngine::DeepSeek;
     let binary = match engine.find_binary() {
         Ok(b) => b,
         Err(_) => return Ok(vec![]),
@@ -1035,14 +1073,85 @@ pub(crate) async fn deepseek_list_models(project_path: Option<String>) -> Result
     match tokio::time::timeout(std::time::Duration::from_secs(30), probe).await {
         Ok(Ok(choices)) => Ok(choices),
         Ok(Err(e)) => {
-            eprintln!("[deepseek_acp] list models failed: {e}");
+            eprintln!("[{}_acp] list models failed: {e}", engine.kind());
             Ok(vec![])
         }
         Err(_) => {
-            eprintln!("[deepseek_acp] list models timed out");
+            eprintln!("[{}_acp] list models timed out", engine.kind());
             Ok(vec![])
         }
     }
+}
+
+/// DeepSeek Harness advertises its model catalog through the ACP session config
+/// options, so listing models means starting a throwaway ACP session and reading
+/// the `session/new` result. Failures degrade to an empty list (Composer falls
+/// back to the dsh-configured default model).
+#[tauri::command]
+pub(crate) async fn deepseek_list_models(project_path: Option<String>) -> Result<Vec<Value>, String> {
+    list_acp_models(AcpEngine::DeepSeek, project_path).await
+}
+
+// ---------------------------- CodeBuddy commands ----------------------------
+
+#[tauri::command]
+pub(crate) async fn execute_codebuddy_acp(
+    app: AppHandle,
+    store: tauri::State<'_, CodebuddyAcpSessionStore>,
+    params: ExecuteCodebuddyAcpParams,
+) -> Result<(), String> {
+    execute_acp_turn(AcpEngine::CodeBuddy, app, &store.0, params.into()).await
+}
+
+#[tauri::command]
+pub(crate) async fn interrupt_codebuddy_acp(
+    app: AppHandle,
+    store: tauri::State<'_, CodebuddyAcpSessionStore>,
+    params: InterruptAcpParams,
+) -> Result<(), String> {
+    interrupt_acp(AcpEngine::CodeBuddy, app, &store.0, &params.session_id).await
+}
+
+#[tauri::command]
+pub(crate) async fn shutdown_codebuddy_acp(
+    store: tauri::State<'_, CodebuddyAcpSessionStore>,
+    params: ShutdownAcpParams,
+) -> Result<(), String> {
+    shutdown_acp(&store.0, &params.session_id).await
+}
+
+#[tauri::command]
+pub(crate) async fn respond_codebuddy_acp_permission(
+    app: AppHandle,
+    store: tauri::State<'_, CodebuddyAcpSessionStore>,
+    params: RespondAcpPermissionParams,
+) -> Result<(), String> {
+    respond_acp_permission(AcpEngine::CodeBuddy, app, &store.0, params).await
+}
+
+#[tauri::command]
+pub(crate) async fn respond_codebuddy_acp_question(
+    app: AppHandle,
+    store: tauri::State<'_, CodebuddyAcpSessionStore>,
+    params: RespondAcpQuestionParams,
+) -> Result<(), String> {
+    respond_acp_question(AcpEngine::CodeBuddy, app, &store.0, params).await
+}
+
+#[tauri::command]
+pub(crate) async fn respond_codebuddy_acp_plan(
+    app: AppHandle,
+    store: tauri::State<'_, CodebuddyAcpSessionStore>,
+    params: RespondAcpPlanParams,
+) -> Result<(), String> {
+    respond_acp_plan(AcpEngine::CodeBuddy, app, &store.0, params).await
+}
+
+/// CodeBuddy CLI advertises its model catalog (including WorkBuddy credit-backed models)
+/// through the ACP `session/new` `configOptions` result.
+#[tauri::command]
+pub(crate) async fn codebuddy_list_models(project_path: Option<String>) -> Result<Vec<Value>, String> {
+    list_acp_models(AcpEngine::CodeBuddy, project_path).await
 }
 
 #[cfg(test)]

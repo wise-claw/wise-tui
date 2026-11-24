@@ -134,11 +134,13 @@ export function isExecutionEnvironmentEngineAvailable(
     qoderAvailable: boolean;
     antigravityAvailable?: boolean;
     deepseekAvailable: boolean;
+    codebuddyAvailable?: boolean;
   },
 ): boolean {
   if (engine === "codex" || engine === "codex-rpc") return availability.codexAvailable;
   if (engine === "cursor") return availability.cursorAvailable;
   if (engine === "deepseek") return availability.deepseekAvailable;
+  if (engine === "codebuddy") return availability.codebuddyAvailable ?? false;
   if (engine === "gemini") return availability.geminiAvailable;
   if (engine === "opencode") return availability.opencodeAvailable;
   if (engine === "qoder") return availability.qoderAvailable;
@@ -154,12 +156,14 @@ export function listExecutionEnvironmentEngineMentionOptions(input: {
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
+  codebuddyAvailable?: boolean;
 }): ExecutionEnvironmentEngineMentionOption[] {
   const geminiAvailable = input.geminiAvailable ?? false;
   const opencodeAvailable = input.opencodeAvailable ?? false;
   const qoderAvailable = input.qoderAvailable ?? false;
   const antigravityAvailable = input.antigravityAvailable ?? false;
   const deepseekAvailable = input.deepseekAvailable ?? false;
+  const codebuddyAvailable = input.codebuddyAvailable ?? false;
   const availability = {
     codexAvailable: input.codexAvailable,
     cursorAvailable: input.cursorAvailable,
@@ -168,6 +172,7 @@ export function listExecutionEnvironmentEngineMentionOptions(input: {
     qoderAvailable,
     antigravityAvailable,
     deepseekAvailable,
+    codebuddyAvailable,
   };
   return SESSION_EXECUTION_ENGINES_OFFERED.filter((engine) =>
     isExecutionEnvironmentEngineAvailable(engine, availability),
@@ -290,7 +295,7 @@ export function parseExecutionEnvironmentWorkerRepositoryName(
   if (idx < 0) return null;
   const tail = repositoryName.slice(idx + marker.length).trim();
   if (!tail) return null;
-  const enginePrefix = tail.match(/^(claude|codex-rpc|codex|cursor|deepseek|gemini|opencode|qoder|antigravity):/i);
+  const enginePrefix = tail.match(/^(claude|codex-rpc|codex|cursor|deepseek|codebuddy|gemini|opencode|qoder|antigravity):/i);
   if (enginePrefix) {
     const engine = normalizeSessionExecutionEngine(enginePrefix[1]);
     const label = tail.slice(enginePrefix[0].length).trim();

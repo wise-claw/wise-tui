@@ -193,6 +193,7 @@ const PREFERRED_ENGINE_ORDER = [
   "gemini",
   "cursor",
   "deepseek",
+  "codebuddy",
   "opencode",
   "qoder",
   "antigravity",

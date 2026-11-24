@@ -154,6 +154,7 @@ export type WorkspaceRequirementModalProps = {
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
+  codebuddyAvailable?: boolean;
 };
 
 /**
@@ -173,6 +174,7 @@ export function WorkspaceRequirementModal({
   qoderAvailable,
   antigravityAvailable,
   deepseekAvailable,
+  codebuddyAvailable,
 }: WorkspaceRequirementModalProps) {
   const createOpen = useWorkspaceRequirementCreateModalOpen();
   const createEpoch = useWorkspaceRequirementCreateModalEpoch();
@@ -289,6 +291,7 @@ export function WorkspaceRequirementModal({
       qoderAvailable,
       antigravityAvailable,
       deepseekAvailable,
+      codebuddyAvailable,
     }),
     [
       repositories,
@@ -303,6 +306,7 @@ export function WorkspaceRequirementModal({
       qoderAvailable,
       antigravityAvailable,
       deepseekAvailable,
+      codebuddyAvailable,
     ],
   );
 

@@ -121,6 +121,7 @@ export interface ClaudeSessionsProps {
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
+  codebuddyAvailable?: boolean;
   onOpenExecutionEnvironment?: () => void;
   onExecuteSession: (
     sessionId: string,
@@ -324,6 +325,7 @@ function ClaudeSessionsShell({
   qoderAvailable = false,
   antigravityAvailable = false,
   deepseekAvailable = false,
+  codebuddyAvailable = false,
   onOpenExecutionEnvironment,
   onExecuteSession,
   onResumeSessionFromMonitorDrawer,
@@ -956,6 +958,7 @@ function ClaudeSessionsShell({
           qoderAvailable={qoderAvailable}
           antigravityAvailable={antigravityAvailable}
           deepseekAvailable={deepseekAvailable}
+          codebuddyAvailable={codebuddyAvailable}
           onOpenExecutionEnvironment={onOpenExecutionEnvironment}
           onExecuteSession={onExecuteSession}
           onResumeSessionFromMonitorDrawer={onResumeSessionFromMonitorDrawer}

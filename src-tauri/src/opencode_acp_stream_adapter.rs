@@ -41,7 +41,11 @@ pub fn adapt_acp_notification_to_stream_lines(
         "agent_thought_chunk" | "agent_thought" | "agent_reasoning_chunk" => map_thought_chunk(update),
         "tool_call" => map_tool_call(update, "running"),
         "tool_call_update" => map_tool_call_update(update),
-        "available_commands_update" | "usage_update" | "session_info_update" => vec![],
+        "available_commands_update"
+        | "usage_update"
+        | "session_info_update"
+        | "config_option_update"
+        | "user_message_chunk" => vec![],
         other => {
             if std::env::var(engine.debug_env()).ok().as_deref() == Some("1") {
                 eprintln!("[{}_acp] unhandled sessionUpdate: {other}", engine.kind());
@@ -480,6 +484,7 @@ pub fn emit_acp_complete(
         "acpSessionId": acp_session_id,
         "opencodeSessionId": acp_session_id,
         "deepseekSessionId": acp_session_id,
+        "codebuddySessionId": acp_session_id,
     });
     emit_adapted_stream_payload(
         app,
@@ -765,5 +770,34 @@ mod tests {
         assert!(line.contains(r#""sessionId":"ses_abc""#));
         let ds_line = acp_bind_line(AcpEngine::DeepSeek, "dsh_1");
         assert!(ds_line.contains(r#""type":"deepseek_session""#));
+        let cb_line = acp_bind_line(AcpEngine::CodeBuddy, "cb_1");
+        assert!(cb_line.contains(r#""type":"codebuddy_session""#));
+    }
+
+    #[test]
+    fn ignores_codebuddy_config_option_and_user_replay_chunks() {
+        let cfg = json!({
+            "sessionId": "cb_1",
+            "update": { "sessionUpdate": "config_option_update", "configOptions": [] }
+        });
+        assert!(adapt_acp_notification_to_stream_lines(
+            AcpEngine::CodeBuddy,
+            "session/update",
+            Some(&cfg),
+            "wise-1",
+        )
+        .is_empty());
+
+        let replay = json!({
+            "sessionId": "cb_1",
+            "update": { "sessionUpdate": "user_message_chunk", "content": { "type": "text", "text": "old" } }
+        });
+        assert!(adapt_acp_notification_to_stream_lines(
+            AcpEngine::CodeBuddy,
+            "session/update",
+            Some(&replay),
+            "wise-1",
+        )
+        .is_empty());
     }
 }

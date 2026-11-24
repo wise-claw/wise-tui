@@ -52,6 +52,7 @@ interface Props {
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
+  codebuddyAvailable?: boolean;
   onEngineChange?: (engine: SessionExecutionEngine) => void;
   onOpenExecutionEnvironment?: () => void;
   connectionKind?: ClaudeSessionConnectionKind | null;
@@ -115,6 +116,7 @@ function ComposerRuntimeSettingsTriggerImpl({
   qoderAvailable = false,
   antigravityAvailable = false,
   deepseekAvailable = false,
+  codebuddyAvailable = false,
   onEngineChange,
   onOpenExecutionEnvironment,
   connectionKind,
@@ -212,10 +214,10 @@ function ComposerRuntimeSettingsTriggerImpl({
 
   const showExtraPaneEngines =
     showPaneRuntimePresets &&
-    (codexAvailable || cursorAvailable || geminiAvailable || opencodeAvailable || qoderAvailable || antigravityAvailable || deepseekAvailable);
+    (codexAvailable || cursorAvailable || geminiAvailable || opencodeAvailable || qoderAvailable || antigravityAvailable || deepseekAvailable || codebuddyAvailable);
   const showEngine =
     !showPaneRuntimePresets &&
-    (codexAvailable || cursorAvailable || geminiAvailable || opencodeAvailable || qoderAvailable || antigravityAvailable || deepseekAvailable) &&
+    (codexAvailable || cursorAvailable || geminiAvailable || opencodeAvailable || qoderAvailable || antigravityAvailable || deepseekAvailable || codebuddyAvailable) &&
     Boolean(onEngineChange);
   // Claude Code 统一走长驻会话（全局默认 streaming）；Composer 执行环境菜单不再展示连接方式切换。
   const showConnection = false;
@@ -229,6 +231,8 @@ function ComposerRuntimeSettingsTriggerImpl({
     effectiveEngine === "opencode" ||
     effectiveEngine === "qoder" ||
     effectiveEngine === "antigravity" ||
+    effectiveEngine === "deepseek" ||
+    effectiveEngine === "codebuddy" ||
     (showPaneRuntimePresets &&
       (activePanePreset === "claude-proxy" ||
         isPaneExtraExecutionEngine(effectiveEngine)));
@@ -270,6 +274,7 @@ function ComposerRuntimeSettingsTriggerImpl({
         qoderAvailable,
         antigravityAvailable,
         deepseekAvailable,
+        codebuddyAvailable,
         engines: showPaneRuntimePresets ? PANE_EXTRA_EXECUTION_ENGINES : undefined,
       }),
     [
@@ -280,6 +285,7 @@ function ComposerRuntimeSettingsTriggerImpl({
       qoderAvailable,
       antigravityAvailable,
       deepseekAvailable,
+      codebuddyAvailable,
       showPaneRuntimePresets,
     ],
   );
@@ -306,6 +312,7 @@ function ComposerRuntimeSettingsTriggerImpl({
           qoderAvailable,
           antigravityAvailable,
           deepseekAvailable,
+          codebuddyAvailable,
           engines: PANE_EXTRA_EXECUTION_ENGINES,
           hiddenEngines,
         });
@@ -326,6 +333,7 @@ function ComposerRuntimeSettingsTriggerImpl({
         qoderAvailable,
         antigravityAvailable,
         deepseekAvailable,
+        codebuddyAvailable,
         hiddenEngines,
       });
       if (engineItems?.length) {
@@ -359,6 +367,7 @@ function ComposerRuntimeSettingsTriggerImpl({
     qoderAvailable,
     antigravityAvailable,
     deepseekAvailable,
+    codebuddyAvailable,
     defaultConnectionKind,
     engine,
     hiddenEngines,

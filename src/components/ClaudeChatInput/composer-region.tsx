@@ -335,6 +335,7 @@ interface ComposerInnerProps {
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
+  codebuddyAvailable?: boolean;
   onSessionExecutionEngineChange?: (engine: SessionExecutionEngine) => void;
   onOpenExecutionEnvironment?: () => void;
   /** `retractLastUserTurn`：Esc 撤回刚发时从 transcript 去掉本轮 user/assistant 并杀进程 */
@@ -693,6 +694,7 @@ function ComposerInner({
   qoderAvailable = false,
   antigravityAvailable = false,
   deepseekAvailable = false,
+  codebuddyAvailable = false,
   onSessionExecutionEngineChange,
   onOpenExecutionEnvironment,
   onCancel: _onCancel,
@@ -3833,6 +3835,7 @@ function ComposerInner({
             qoderAvailable={qoderAvailable}
             antigravityAvailable={antigravityAvailable}
             deepseekAvailable={deepseekAvailable}
+            codebuddyAvailable={codebuddyAvailable}
             disabled={isSessionBusy}
             onEngineChange={paneCount > 1 ? undefined : onSessionExecutionEngineChange}
             onOpenExecutionEnvironment={onOpenExecutionEnvironment}
@@ -3916,6 +3919,7 @@ function ComposerInner({
       qoderAvailable,
       antigravityAvailable,
       deepseekAvailable,
+      codebuddyAvailable,
       onSessionExecutionEngineChange,
       onOpenExecutionEnvironment,
       handleComposerModelChange,
@@ -4188,6 +4192,7 @@ function ComposerInner({
                 qoderAvailable={qoderAvailable}
                 antigravityAvailable={antigravityAvailable}
                 deepseekAvailable={deepseekAvailable}
+                codebuddyAvailable={codebuddyAvailable}
                 atMentionDefaultTarget={atMentionDefaultTarget}
                 shortcutHints={atMentionShortcutHints}
                 onAtMentionShortcutChange={(target, chord) =>
@@ -4322,6 +4327,7 @@ export interface ComposerRegionProps {
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
   deepseekAvailable?: boolean;
+  codebuddyAvailable?: boolean;
   onSessionExecutionEngineChange?: (engine: SessionExecutionEngine) => void;
   onOpenExecutionEnvironment?: () => void;
   /** `retractLastUserTurn`：Esc 撤回刚发时从 transcript 去掉本轮 user/assistant 并杀进程 */
