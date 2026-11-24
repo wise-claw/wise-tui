@@ -2071,11 +2071,6 @@ export function AppWorkspaceLayout({
                       </ErrorBoundary>
                     </div>
 
-                    {commandPaletteHasOpenedRef.current ? (
-                      <Suspense fallback={null}>
-                        <LazyCommandPalette {...commandPaletteProps} />
-                      </Suspense>
-                    ) : null}
                     {mcpHubMode ? (
                       <div className="app-mcp-hub-overlay" role="region" aria-label="MCP 管理">
                         <ErrorBoundary type="local" fallbackTitle="MCP 管理面板出错">
@@ -2312,6 +2307,12 @@ export function AppWorkspaceLayout({
               />
 
               <DeferredWorkspaceTodoCreateModal />
+
+              {commandPaletteHasOpenedRef.current ? (
+                <Suspense fallback={null}>
+                  <LazyCommandPalette {...commandPaletteProps} />
+                </Suspense>
+              ) : null}
 
               {progressMonitorHasOpenedRef.current ? (
                 <ErrorBoundary type="local" fallbackTitle="进度监控面板出错">

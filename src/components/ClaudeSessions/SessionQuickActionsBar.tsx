@@ -44,8 +44,6 @@ export interface SessionQuickActionsBarProps {
   extraTrailingSlot?: ReactNode;
   /** 新建会话前的目标仓库选择器。 */
   leadingSlot?: ReactNode;
-  /** 仅渲染紧凑的「快捷」图标触发器（嵌入输入框底栏，收起上方整行悬浮条）。 */
-  compactTriggerOnly?: boolean;
 }
 
 const BUILTIN_ACTION_MENU_ICONS: Partial<Record<SessionQuickActionId, ReactNode>> = {
@@ -117,7 +115,6 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
   commonPhrasesSlot = null,
   extraTrailingSlot = null,
   leadingSlot = null,
-  compactTriggerOnly = false,
 }: SessionQuickActionsBarProps) {
   const { layout, setLayout, resetLayout, persistLayout, catalog, assistantsById } =
     useSessionQuickActionsLayout();
@@ -203,8 +200,7 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
   };
 
   const overflowMenuItems: MenuProps["items"] = useMemo(() => {
-    const menuIds = compactTriggerOnly ? [...primary, ...overflow] : overflow;
-    const items: MenuProps["items"] = menuIds.map((id) => {
+    const items: MenuProps["items"] = overflow.map((id) => {
       const meta = resolveSessionQuickActionMeta(id, catalog);
       if (isAssistantTemplateQuickActionId(id)) {
         const assistant = assistantsById.get(id);
@@ -243,8 +239,6 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
     });
     return items;
   }, [
-    compactTriggerOnly,
-    primary,
     overflow,
     catalog,
     creatingNewSession,
@@ -257,24 +251,6 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
 
   return (
     <>
-      {compactTriggerOnly ? (
-        <Dropdown
-          menu={{ items: overflowMenuItems, className: "app-session-quick-more-menu-inner" }}
-          trigger={["click"]}
-          placement="topLeft"
-          classNames={{ root: "app-session-quick-more-dropdown" }}
-        >
-          <button
-            title="快捷操作（新建会话、常用语与助手）"
-            type="button"
-            className="ant-btn ant-btn-text ant-btn-sm app-claude-composer-quick-btn"
-            aria-haspopup="menu"
-            aria-label="快捷操作"
-          >
-            <AppstoreOutlined style={{ fontSize: 13 }} />
-          </button>
-        </Dropdown>
-      ) : (
       <div className="app-session-quick-actions app-session-quick-actions--dingtalk">
         <div className="app-session-quick-actions__row" role="toolbar" aria-label="会话快捷操作">
           <div className="app-session-quick-actions__primary">
@@ -307,7 +283,6 @@ export const SessionQuickActionsBar = memo(function SessionQuickActionsBar({
           </div>
         </div>
       </div>
-      )}
 
       <SessionQuickActionsCustomizeModal
         open={customizeOpen}

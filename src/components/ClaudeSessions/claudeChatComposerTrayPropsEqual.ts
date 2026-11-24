@@ -66,7 +66,6 @@ export function claudeChatComposerTrayPropsEqual(
   if (prev.employeesForDispatchRoute !== next.employeesForDispatchRoute) return false;
   if (prev.draftBucketKey !== next.draftBucketKey) return false;
   if (prev.compactFooterChrome !== next.compactFooterChrome) return false;
-  if (prev.quickActionsSlot !== next.quickActionsSlot) return false;
   if (prev.globalUltracodeEnabled !== next.globalUltracodeEnabled) return false;
 
   const callbackKeys = [

@@ -108,7 +108,7 @@ export function ComposerClaudeReasoningEffortBadge({
         disabled={disabled}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <ThunderboltOutlined />
+        <ThunderboltOutlined className="app-composer-reasoning-tag__icon" />
         {iconOnly ? null : (
           <span className="app-codex-permission-mode-pill__label">{label}</span>
         )}

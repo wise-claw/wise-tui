@@ -2,20 +2,20 @@
   min-height: 0;
   overflow: hidden;
   overscroll-behavior: contain;
-  padding: 6px 8px;
+  padding: 10px 12px;
 }
 
 .app-workspace-memo-panel__save-status {
+  margin-left: 6px;
   font-size: 11px;
   line-height: 1;
   color: var(--ant-color-text-tertiary);
   white-space: nowrap;
-  padding: 0 4px;
 }
 
 .app-workspace-requirements-panel__status-filter.ant-select {
-  width: 88px;
-  flex: 0 0 88px;
+  width: 78px;
+  flex: 0 0 78px;
 }
 
 .app-workspace-requirements-panel__status-filter.ant-select.ant-select-sm {
@@ -56,16 +56,15 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-left: 6px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1;
-  color: var(--ant-color-text-tertiary);
+  color: var(--ant-color-text-secondary);
   white-space: nowrap;
   cursor: default;
 }
 
 .app-workspace-memo-panel__auto-dispatch-concurrency {
-  width: 52px;
+  width: 48px;
 }
 
 .app-workspace-memo-panel__auto-dispatch-concurrency .ant-input-number-input {
@@ -80,52 +79,123 @@
 .app-workspace-requirements-panel__content {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   height: 100%;
   min-height: 0;
 }
 
-.app-workspace-requirements-panel__pager {
-  position: relative;
+/* 多条需求快速切换条 */
+.app-workspace-requirements-panel__switcher {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   gap: 8px;
-  min-height: 28px;
+  min-width: 0;
 }
 
-.app-workspace-requirements-panel__pager-status {
-  position: absolute;
-  left: 12px;
+.app-workspace-requirements-panel__switcher-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 1px;
+}
+
+.app-workspace-requirements-panel__switcher-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.app-workspace-requirements-panel__pill {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  max-width: 180px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 999px;
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
 }
 
-.app-workspace-requirements-panel__pager .ant-btn {
-  width: 28px;
-  height: 28px;
+.app-workspace-requirements-panel__pill:hover {
+  color: var(--ant-color-text);
+  border-color: var(--ant-color-border);
+  background: var(--ant-color-fill-quaternary);
+}
+
+.app-workspace-requirements-panel__pill--active {
+  color: var(--ant-color-primary);
+  border-color: var(--ant-color-primary-border);
+  background: var(--ant-color-primary-bg);
+  font-weight: 500;
+}
+
+.app-workspace-requirements-panel__pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ant-color-text-quaternary);
+}
+
+.app-workspace-requirements-panel__pill-dot--verifying {
+  background: var(--ant-color-warning);
+}
+
+.app-workspace-requirements-panel__pill-dot--done {
+  background: var(--ant-color-success);
+}
+
+.app-workspace-requirements-panel__pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-workspace-requirements-panel__pager-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.app-workspace-requirements-panel__pager-controls .ant-btn {
+  width: 24px;
+  height: 24px;
   padding: 0;
 }
 
 .app-workspace-requirements-panel__page-indicator {
-  min-width: 56px;
-  color: var(--ant-color-text-secondary);
-  font-size: 12px;
+  min-width: 34px;
+  color: var(--ant-color-text-tertiary);
+  font-size: 11px;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 
 .app-workspace-requirements-more-menu.ant-dropdown-menu {
-  padding: 2px !important;
+  padding: 3px !important;
 }
 
 .app-workspace-requirements-more-menu.ant-dropdown-menu .ant-dropdown-menu-item {
-  min-height: 24px !important;
-  height: 24px !important;
-  padding: 0 6px !important;
+  min-height: 26px !important;
+  height: 26px !important;
+  padding: 0 8px !important;
   font-size: 12px !important;
-  line-height: 22px !important;
+  line-height: 24px !important;
 }
 
 .app-workspace-requirements-more-menu.ant-dropdown-menu .ant-dropdown-menu-item .anticon {
@@ -134,7 +204,7 @@
 }
 
 .app-workspace-requirements-more-menu.ant-dropdown-menu .ant-dropdown-menu-item-divider {
-  margin-block: 1px !important;
+  margin-block: 2px !important;
 }
 
 .app-workspace-requirements-panel__list {
@@ -144,119 +214,89 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-height: 0;
-  border: none;
-  border-radius: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--ant-color-bg-container);
-}
-
-.app-workspace-requirements-panel__section-label {
-  margin: 0;
-  padding: 4px 8px 2px;
-  font-size: 11px;
-  line-height: 1.2;
-  color: var(--ant-color-text-tertiary);
-  background: var(--ant-color-fill-quaternary);
-  border-bottom: 1px solid var(--ant-color-border-secondary);
+  background: transparent;
 }
 
 .app-workspace-requirements-panel__row {
-  display: block;
-  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
   border: 1px solid var(--ant-color-border-secondary);
   border-radius: 10px;
   background: var(--ant-color-bg-container);
-  min-height: 96px;
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--ant-color-text) 5%, transparent);
-}
-
-.app-workspace-requirements-panel__row:last-child {
-  border-bottom: 1px solid var(--ant-color-border-secondary);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--ant-color-text) 4%, transparent);
 }
 
 .app-workspace-requirements-panel__row--done {
-  opacity: 0.72;
+  opacity: 0.78;
 }
 
-.app-workspace-requirements-panel__row--done .app-workspace-requirements-panel__title {
-  text-decoration: line-through;
-  color: var(--ant-color-text-tertiary);
+.app-workspace-requirements-panel__card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
 }
 
-.app-workspace-requirements-panel__check {
-  margin-top: 3px;
-  line-height: 1;
+.app-workspace-requirements-panel__card-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
-.app-workspace-requirements-panel__complete-btn.ant-btn {
-  flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  margin: 0;
-  padding: 0;
-  color: var(--ant-color-primary);
-  border-radius: 4px;
+.app-workspace-requirements-panel__card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
-.app-workspace-requirements-panel__complete-btn.ant-btn:hover {
-  color: var(--ant-color-primary);
-  background: var(--ant-color-primary-bg);
+.app-workspace-requirements-panel__card-actions .ant-btn {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+}
+
+.app-workspace-requirements-panel__card-actions .ant-btn:hover {
+  color: var(--ant-color-text);
 }
 
 .app-workspace-requirements-panel__complete-btn--done.ant-btn {
   color: var(--ant-color-primary);
-  background: var(--ant-color-primary-bg);
-}
-
-.app-workspace-requirements-panel__check .ant-checkbox {
-  top: 0;
 }
 
 .app-workspace-requirements-panel__row-main {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
   width: 100%;
   min-width: 0;
-  padding: 1px 0;
-}
-
-.app-workspace-requirements-panel__title-line {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.app-workspace-requirements-panel__title {
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.35;
-  color: var(--ant-color-text);
-  overflow-wrap: anywhere;
-  min-width: 0;
-  flex: 1;
 }
 
 .app-workspace-requirements-panel__tag {
   margin: 0;
   flex-shrink: 0;
-  line-height: 16px;
-  padding-inline: 4px;
-  font-size: 10px;
+  line-height: 18px;
+  padding-inline: 6px;
+  font-size: 11px;
 }
 
 .app-workspace-requirements-panel__detail.app-markdown {
-  margin-top: 8px;
+  margin: 0;
   padding: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--ant-color-text);
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
@@ -279,13 +319,12 @@
 .app-workspace-requirements-panel__thumbs {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-top: 3px;
+  gap: 6px;
 }
 
 .app-workspace-requirements-panel__thumb {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   object-fit: cover;
   border-radius: 4px;
   border: 1px solid var(--ant-color-border-secondary);
@@ -293,35 +332,11 @@
 }
 
 .app-workspace-requirements-panel__thumb-more {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--ant-color-text-tertiary);
 }
 
-.app-workspace-requirements-panel__row-actions {
-  position: absolute;
-  top: 10px;
-  right: 12px;
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 0;
-  margin-top: 0;
-}
-
-.app-workspace-requirements-panel__row-actions .ant-btn {
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.app-workspace-requirements-panel__row-actions .ant-btn .anticon {
-  font-size: 12px;
-}
-
+/* 弹窗编辑区样式（保留给 WorkspaceRequirementModal） */
 .app-workspace-requirements-panel__edit-hint {
   margin-bottom: 8px !important;
   font-size: 12px;
@@ -351,7 +366,6 @@
 
 .app-workspace-requirements-panel__editor-wrap .app-tiptap-editor {
   min-height: 0;
-  /* 编辑器填满 wrap 可视高度，顶部快捷栏保持固定，只有正文区滚动。 */
   flex: 1 1 auto;
 }
 
@@ -365,7 +379,6 @@
   padding-top: 8px;
 }
 
-/* 需求弹窗内编辑器：去掉双层边框，正文上下留白均衡（编辑态而非阅读态）。 */
 .app-workspace-requirements-edit-modal .app-tiptap-editor {
   border: none;
   border-radius: 0;
@@ -378,12 +391,36 @@
 .app-workspace-requirements-edit-modal .app-tiptap-editor__paper {
   padding: 20px 28px 28px;
 }
+
+/* 执行与验收区 */
 .app-requirement-execution-history {
-  margin-top: 20px;
-  padding: 14px;
+  padding: 12px 14px;
   border: 1px solid var(--ant-color-border-secondary);
   border-radius: 8px;
   background: var(--ant-color-fill-quaternary);
+}
+
+.app-requirement-execution-history--compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.app-requirement-execution-history__compact-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.app-requirement-execution-history__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .app-requirement-execution-history__header,
@@ -395,17 +432,29 @@
   gap: 8px;
 }
 
+.app-requirement-execution-history__meta {
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary);
+}
+
 .app-requirement-execution-history__hint {
   color: var(--ant-color-text-secondary);
   font-size: 12px;
 }
 
+.app-requirement-execution-history__session-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ant-color-text);
+}
+
 .app-requirement-execution-history__list {
   list-style: none;
   padding: 0;
-  margin: 12px 0;
-  max-height: 280px;
+  margin: 10px 0 0;
+  max-height: 240px;
   overflow-y: auto;
+  border-top: 1px solid var(--ant-color-border-secondary);
 }
 
 .app-requirement-execution-history__list > li {
@@ -413,36 +462,60 @@
   border-bottom: 1px solid var(--ant-color-border-secondary);
 }
 
+.app-requirement-execution-history__list > li:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
 .app-requirement-execution-history__list > li > button {
   margin-left: auto;
 }
 
 .app-requirement-execution-timeline-section {
-  margin: 16px 0;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ant-color-border-secondary);
 }
+
+.app-requirement-execution-timeline__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
 .app-requirement-execution-timeline {
   list-style: none;
+  margin: 0;
   padding: 0;
-  max-height: 420px;
+  max-height: 360px;
   overflow-y: auto;
 }
+
 .app-requirement-execution-timeline > li {
-  padding: 12px;
-  margin: 8px 0;
+  padding: 10px 12px;
+  margin: 6px 0;
   border-left: 2px solid var(--ant-color-primary-border);
+  border-radius: 4px;
   background: var(--ant-color-bg-container);
 }
+
 .app-requirement-execution-timeline time,
 .app-requirement-execution-timeline summary {
   font-size: 12px;
   color: var(--ant-color-text-secondary);
 }
+
 .app-requirement-execution-timeline__summary,
 .app-requirement-execution-timeline code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
 .app-requirement-execution-timeline__summary {
+  margin: 6px 0 0;
+  font-size: 12px;
   max-height: 180px;
   overflow-y: auto;
 }

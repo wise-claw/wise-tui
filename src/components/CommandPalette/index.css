@@ -1,7 +1,8 @@
 .app-command-palette-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 9999;
+  /* 高于主布局/全屏编辑器（≤ 900），低于 AntD Select/TreeSelect 下拉浮层（1050）与 message（1010） */
+  z-index: 1000;
   display: flex;
   align-items: flex-start;
   justify-content: center;

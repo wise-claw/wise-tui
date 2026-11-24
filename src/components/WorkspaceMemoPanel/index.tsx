@@ -1,6 +1,6 @@
 import {
   CheckCircleOutlined,
-  CloseCircleOutlined,
+  CloseOutlined,
   DeleteOutlined,
   EditOutlined,
   LeftOutlined,
@@ -9,7 +9,6 @@ import {
   PictureOutlined,
   PlusOutlined,
   RightOutlined,
-  SendOutlined,
   UndoOutlined,
 } from "@ant-design/icons";
 import {
@@ -24,15 +23,14 @@ import {
   Tag,
   message,
 } from "antd";
+import type { MenuProps } from "antd";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { defaultUrlTransform, type UrlTransform } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import { dispatchRequirementToExecutionEnvironment } from "../../constants/pendingTaskQueueEvents";
 import { useWorkspaceRequirementAutoDispatchSetting } from "../../hooks/useWorkspaceRequirementAutoDispatch";
-import {
-  buildRequirementDispatchPayload,
-} from "../../services/workspaceRequirementDispatch";
+import { buildRequirementDispatchPayload } from "../../services/workspaceRequirementDispatch";
 import {
   loadWorkspaceRequirements,
   saveWorkspaceRequirements,
@@ -107,8 +105,8 @@ function requirementRowEqual(prev: RequirementRowProps, next: RequirementRowProp
     prev.onEdit === next.onEdit &&
     prev.onReset === next.onReset &&
     prev.onDelete === next.onDelete &&
-    prev.onDispatch === next.onDispatch
-    && prev.onReject === next.onReject
+    prev.onDispatch === next.onDispatch &&
+    prev.onReject === next.onReject
   );
 }
 
@@ -128,6 +126,11 @@ const RequirementRow = memo(function RequirementRow({
   const dispatching = dispatchingId === item.id;
   const latestExecutionSessionId =
     item.executionSessionIds[item.executionSessionIds.length - 1] ?? null;
+  const canReset =
+    item.status !== "open" ||
+    item.lastDispatchedAt != null ||
+    item.dispatchAttemptCount > 0 ||
+    item.executionSessionIds.length > 0;
   const thumbs = item.imagePaths.slice(0, 3);
   const moreImages = Math.max(0, item.imagePaths.length - thumbs.length);
   const detailMarkdown = useMemo(
@@ -135,18 +138,102 @@ const RequirementRow = memo(function RequirementRow({
     [item.bodyMarkdown, item.description, item.title],
   );
 
+  const moreMenuItems = useMemo<MenuProps["items"]>(() => {
+    const entries: NonNullable<MenuProps["items"]> = [];
+    if (latestExecutionSessionId) {
+      entries.push({
+        key: "open-latest-session",
+        icon: <MessageOutlined />,
+        label: item.executionSessionIds.length > 1 ? "打开最近执行会话" : "打开关联执行会话",
+        onClick: () => openWorkspaceRequirementExecutionSession(latestExecutionSessionId),
+      });
+    }
+    if (canReset) {
+      entries.push({
+        key: "reset",
+        icon: <UndoOutlined />,
+        label: "退回初始态",
+        onClick: () => onReset(item),
+      });
+    }
+    if (entries.length > 0) {
+      entries.push({ type: "divider" });
+    }
+    entries.push({
+      key: "delete",
+      icon: <DeleteOutlined />,
+      label: "删除需求",
+      danger: true,
+      onClick: () => onDelete(item),
+    });
+    return entries;
+  }, [canReset, item, latestExecutionSessionId, onDelete, onReset]);
+
   return (
     <li
       className={`app-workspace-requirements-panel__row${done ? " app-workspace-requirements-panel__row--done" : ""}`}
     >
-      <div className="app-workspace-requirements-panel__row-main">
-        <div className="app-workspace-requirements-panel__title-line" aria-label="需求信息">
+      <div className="app-workspace-requirements-panel__card-header">
+        <div className="app-workspace-requirements-panel__card-meta" aria-label="需求状态">
+          {done ? (
+            <Tag color="success" className="app-workspace-requirements-panel__tag">
+              已完成
+            </Tag>
+          ) : item.status === "verifying" ? (
+            <Tag color="warning" className="app-workspace-requirements-panel__tag">
+              待验证
+            </Tag>
+          ) : (
+            <Tag className="app-workspace-requirements-panel__tag">待办</Tag>
+          )}
           {item.imagePaths.length > 0 ? (
             <Tag icon={<PictureOutlined />} className="app-workspace-requirements-panel__tag">
-              {item.imagePaths.length}
+              {item.imagePaths.length} 张图
             </Tag>
           ) : null}
         </div>
+        <div className="app-workspace-requirements-panel__card-actions">
+          <Button
+            type="text"
+            size="small"
+            icon={<EditOutlined />}
+            onClick={() => onEdit(item)}
+            aria-label="编辑需求"
+          >
+            编辑
+          </Button>
+          {item.status !== "verifying" ? (
+            <Button
+              type="text"
+              size="small"
+              icon={<CheckCircleOutlined />}
+              className={done ? "app-workspace-requirements-panel__complete-btn--done" : undefined}
+              disabled={executionActive}
+              onClick={() => onToggleDone(item)}
+              aria-label={done ? "标记为未完成" : "标记为已完成"}
+            >
+              {done ? "重开" : "完成"}
+            </Button>
+          ) : null}
+          <Dropdown
+            trigger={["click"]}
+            menu={{
+              className: "app-workspace-requirements-more-menu",
+              items: moreMenuItems,
+            }}
+          >
+            <Button
+              type="text"
+              size="small"
+              icon={<MoreOutlined />}
+              aria-label="更多操作"
+              title="更多操作"
+            />
+          </Dropdown>
+        </div>
+      </div>
+
+      <div className="app-workspace-requirements-panel__row-main">
         {detailMarkdown ? (
           <div className="app-workspace-requirements-panel__detail app-markdown">
             <MarkdownBody
@@ -175,99 +262,6 @@ const RequirementRow = memo(function RequirementRow({
           onReject={() => onReject(item)}
         />
       </div>
-      <div className="app-workspace-requirements-panel__row-actions">
-        <Button
-          type="text"
-          size="small"
-          icon={<CheckCircleOutlined />}
-          className={`app-workspace-requirements-panel__complete-btn${done ? " app-workspace-requirements-panel__complete-btn--done" : ""}`}
-          disabled={executionActive}
-          onClick={() => onToggleDone(item)}
-          aria-label={done ? "标记为未完成" : "标记为已完成"}
-          title={done ? "标记为未完成" : "标记为已完成"}
-        />
-        <Button
-          type="text"
-          size="small"
-          icon={<UndoOutlined />}
-          className="app-workspace-requirements-panel__reset-btn"
-          onClick={() => onReset(item)}
-          aria-label="退回初始态"
-          title="退回初始态"
-        />
-        {item.status === "verifying" ? (
-          <Button
-            type="text"
-            size="small"
-            icon={<CloseCircleOutlined />}
-            disabled={executionActive}
-            aria-label="验收失败"
-            title="验收失败并继续执行"
-            onClick={() => onReject(item)}
-          />
-        ) : null}
-        {latestExecutionSessionId ? (
-          item.executionSessionIds.length > 1 ? (
-            <Dropdown
-              trigger={["click"]}
-              menu={{
-                items: item.executionSessionIds.map((sessionId, index) => ({
-                  key: sessionId,
-                  icon: <MessageOutlined />,
-                  label: `会话 ${index + 1}${index === item.executionSessionIds.length - 1 ? "（最近）" : ""}`,
-                  onClick: () => openWorkspaceRequirementExecutionSession(sessionId),
-                })),
-              }}
-            >
-              <Button
-                type="text"
-                size="small"
-                icon={<MessageOutlined />}
-                aria-label={`打开关联执行会话（共 ${item.executionSessionIds.length} 个）`}
-                title={`打开关联执行会话（共 ${item.executionSessionIds.length} 个）`}
-              />
-            </Dropdown>
-          ) : (
-            <Button
-              type="text"
-              size="small"
-              icon={<MessageOutlined />}
-              aria-label="打开关联执行会话"
-              title="打开关联执行会话"
-              onClick={() => openWorkspaceRequirementExecutionSession(latestExecutionSessionId)}
-            />
-          )
-        ) : null}
-        {!done ? (
-          <Button
-            type="text"
-            size="small"
-            icon={<SendOutlined />}
-            loading={dispatching}
-            disabled={dispatching || executionActive}
-            aria-label="派发执行"
-            title="派发到当前执行环境（不占主会话）"
-            onClick={() => onDispatch(item)}
-          />
-        ) : null}
-        <Button
-          type="text"
-          size="small"
-          icon={<EditOutlined />}
-          aria-label="编辑需求"
-          title="编辑需求"
-          onClick={() => onEdit(item)}
-        />
-        <Button
-          type="text"
-          size="small"
-          danger
-          icon={<DeleteOutlined />}
-          aria-label="删除需求"
-          title="删除需求"
-          onClick={() => onDelete(item)}
-        />
-      </div>
     </li>
   );
 }, requirementRowEqual);
@@ -289,8 +283,7 @@ export function WorkspaceMemoPanel() {
     setEnabled: setAutoDispatch,
     concurrency: autoDispatchConcurrency,
     setConcurrency: setAutoDispatchConcurrency,
-  } =
-    useWorkspaceRequirementAutoDispatchSetting();
+  } = useWorkspaceRequirementAutoDispatchSetting();
   const mountedRef = useRef(true);
   const itemsRef = useRef(items);
   itemsRef.current = items;
@@ -564,6 +557,7 @@ export function WorkspaceMemoPanel() {
     const selectedIndex = pagedItems.findIndex((item) => item.id === selectedRequirementId);
     if (selectedIndex >= 0) setCurrentPage(selectedIndex);
   }, [pagedItems, selectedRequirementId]);
+
   const isMacShortcut =
     typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform);
   const closeShortcutLabel = isMacShortcut ? "⌘W" : "Ctrl+W";
@@ -583,28 +577,30 @@ export function WorkspaceMemoPanel() {
               className="app-file-editor-tab app-file-editor-tab--active"
             >
               <span className="app-file-editor-tab-label">需求</span>
+              <span className="app-workspace-memo-panel__save-status">
+                {saving ? "保存中…" : `${openItems.length + verifyingItems.length} 项待办`}
+              </span>
             </div>
           </div>
           <div className="app-file-editor-tab-bar-actions">
-            <Select<WorkspaceRequirementStatusFilter>
-              size="small"
-              value={statusFilter}
-              options={WORKSPACE_REQUIREMENT_STATUS_FILTER_OPTIONS}
-              onChange={setStatusFilter}
-              className="app-workspace-requirements-panel__status-filter"
-              popupClassName="app-workspace-requirements-status-dropdown"
-              aria-label="按需求状态过滤"
-              popupMatchSelectWidth={96}
-              getPopupContainer={() => document.body}
-            />
-            <span className="app-workspace-memo-panel__save-status">
-              {saving ? "保存中…" : `${openItems.length + verifyingItems.length} 项待办`}
-            </span>
+            {items.length > 0 ? (
+              <Select<WorkspaceRequirementStatusFilter>
+                size="small"
+                value={statusFilter}
+                options={WORKSPACE_REQUIREMENT_STATUS_FILTER_OPTIONS}
+                onChange={setStatusFilter}
+                className="app-workspace-requirements-panel__status-filter"
+                popupClassName="app-workspace-requirements-status-dropdown"
+                aria-label="按需求状态过滤"
+                popupMatchSelectWidth={96}
+                getPopupContainer={() => document.body}
+              />
+            ) : null}
             <span
               className="app-workspace-memo-panel__auto-dispatch"
               title={
                 autoDispatch
-                  ? `自动派发已开启：新增/编辑的待办需求会自动派发到当前执行环境；并发上限 ${autoDispatchConcurrency}（按当前运行会话数动态派发）`
+                  ? `自动派发已开启：新增/编辑的待办需求会自动派发到当前执行环境；并发上限 ${autoDispatchConcurrency}`
                   : "开启后新增/编辑的待办需求会自动派发到当前执行环境"
               }
             >
@@ -615,17 +611,21 @@ export function WorkspaceMemoPanel() {
                 aria-label="自动派发"
               />
               <span>自动派发</span>
-              <InputNumber
-                size="small"
-                min={WORKSPACE_REQUIREMENTS_AUTO_DISPATCH_CONCURRENCY_MIN}
-                value={autoDispatchConcurrency}
-                onChange={(value) => {
-                  if (value != null) void setAutoDispatchConcurrency(value);
-                }}
-                className="app-workspace-memo-panel__auto-dispatch-concurrency"
-                aria-label="自动派发并发数"
-              />
-              <span>并发</span>
+              {autoDispatch ? (
+                <>
+                  <InputNumber
+                    size="small"
+                    min={WORKSPACE_REQUIREMENTS_AUTO_DISPATCH_CONCURRENCY_MIN}
+                    value={autoDispatchConcurrency}
+                    onChange={(value) => {
+                      if (value != null) void setAutoDispatchConcurrency(value);
+                    }}
+                    className="app-workspace-memo-panel__auto-dispatch-concurrency"
+                    aria-label="自动派发并发数"
+                  />
+                  <span>并发</span>
+                </>
+              ) : null}
             </span>
             <Button
               type="primary"
@@ -674,12 +674,11 @@ export function WorkspaceMemoPanel() {
             <Button
               type="text"
               size="small"
+              icon={<CloseOutlined />}
               onClick={handleClose}
               title={`关闭（${closeShortcutLabel}）`}
               aria-label={`关闭需求（${closeShortcutLabel}）`}
-            >
-              关闭
-            </Button>
+            />
           </div>
         </div>
       </div>
@@ -702,11 +701,7 @@ export function WorkspaceMemoPanel() {
                 <Button
                   type="primary"
                   icon={items.length === 0 ? <PlusOutlined /> : undefined}
-                  onClick={
-                    items.length === 0
-                      ? openCreate
-                      : () => setStatusFilter("all")
-                  }
+                  onClick={items.length === 0 ? openCreate : () => setStatusFilter("all")}
                   title={items.length === 0 ? `新增需求（${createShortcutLabel}）` : "查看全部需求"}
                   aria-label={items.length === 0 ? `新增需求（${createShortcutLabel}）` : "查看全部需求"}
                 >
@@ -715,40 +710,58 @@ export function WorkspaceMemoPanel() {
               </Empty>
             ) : (
               <>
-                <nav className="app-workspace-requirements-panel__pager" aria-label="需求翻页">
-                  <span className="app-workspace-requirements-panel__pager-status">
-                    {currentItem?.status === "done" ? (
-                      <Tag color="success" className="app-workspace-requirements-panel__tag">已完成</Tag>
-                    ) : currentItem?.status === "verifying" ? (
-                      <Tag color="warning" className="app-workspace-requirements-panel__tag">待验证</Tag>
-                    ) : (
-                      <Tag className="app-workspace-requirements-panel__tag">待办</Tag>
-                    )}
-                  </span>
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<LeftOutlined />}
-                    disabled={currentPage === 0}
-                    onClick={() => setCurrentPage((page) => Math.max(0, page - 1))}
-                    aria-label="上一个需求"
-                    title="上一个需求"
-                  />
-                  <span className="app-workspace-requirements-panel__page-indicator">
-                    {currentPage + 1} / {filteredItemCount}
-                  </span>
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<RightOutlined />}
-                    disabled={currentPage >= filteredItemCount - 1}
-                    onClick={() =>
-                      setCurrentPage((page) => Math.min(filteredItemCount - 1, page + 1))
-                    }
-                    aria-label="下一个需求"
-                    title="下一个需求"
-                  />
-                </nav>
+                {filteredItemCount > 1 ? (
+                  <nav className="app-workspace-requirements-panel__switcher" aria-label="需求切换">
+                    <div className="app-workspace-requirements-panel__switcher-pills" role="tablist">
+                      {pagedItems.map((row, index) => {
+                        const active = index === currentPage;
+                        return (
+                          <button
+                            key={row.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            className={`app-workspace-requirements-panel__pill${
+                              active ? " app-workspace-requirements-panel__pill--active" : ""
+                            }`}
+                            onClick={() => setCurrentPage(index)}
+                            title={row.title}
+                          >
+                            <span
+                              className={`app-workspace-requirements-panel__pill-dot app-workspace-requirements-panel__pill-dot--${row.status}`}
+                            />
+                            <span className="app-workspace-requirements-panel__pill-text">{row.title}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="app-workspace-requirements-panel__pager-controls">
+                      <Button
+                        type="text"
+                        size="small"
+                        icon={<LeftOutlined />}
+                        disabled={currentPage === 0}
+                        onClick={() => setCurrentPage((page) => Math.max(0, page - 1))}
+                        aria-label="上一个需求"
+                        title="上一个需求"
+                      />
+                      <span className="app-workspace-requirements-panel__page-indicator">
+                        {currentPage + 1}/{filteredItemCount}
+                      </span>
+                      <Button
+                        type="text"
+                        size="small"
+                        icon={<RightOutlined />}
+                        disabled={currentPage >= filteredItemCount - 1}
+                        onClick={() =>
+                          setCurrentPage((page) => Math.min(filteredItemCount - 1, page + 1))
+                        }
+                        aria-label="下一个需求"
+                        title="下一个需求"
+                      />
+                    </div>
+                  </nav>
+                ) : null}
                 <ul className="app-workspace-requirements-panel__list">
                   {currentItem ? (
                     <RequirementRow
@@ -762,7 +775,7 @@ export function WorkspaceMemoPanel() {
                       onDispatch={(row) => void handleDispatch(row)}
                       onReject={handleReject}
                     />
-        ) : null}
+                  ) : null}
                 </ul>
               </>
             )}
@@ -778,7 +791,9 @@ export function WorkspaceMemoPanel() {
       >
         <MonitorDrawerSessionComposer
           session={null}
-          resumeContext={{ sessionId: rejectingItem?.executionSessionIds[rejectingItem.executionSessionIds.length - 1] }}
+          resumeContext={{
+            sessionId: rejectingItem?.executionSessionIds[rejectingItem.executionSessionIds.length - 1],
+          }}
           onResumeSession={async ({ sessionId, prompt }) => {
             // 发送动作由会话运行时异步接管，先关闭反馈弹窗，避免弹窗阻塞中栏输入与执行状态刷新。
             setRejectingItem(null);

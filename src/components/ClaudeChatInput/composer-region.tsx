@@ -423,8 +423,6 @@ interface ComposerInnerProps {
    * 不影响 `composerFooterChrome` 的全局配置（中栏依旧按用户偏好显示）。
    * 多屏（`paneCount > 1`）同样强制仅图标，与紧凑模式一致。 */
   compactFooterChrome?: boolean;
-  /** 嵌入底栏左侧图标组的紧凑快捷入口触发器（替代输入框上方独立快捷栏）。 */
-  quickActionsSlot?: ReactNode;
   /** HUD 胶囊：隐藏附件/常用语；仓库与运行时在条左侧，发送/退出走 trailing。 */
   hudChrome?: boolean;
   hudLeadingActions?: ReactNode;
@@ -737,7 +735,6 @@ function ComposerInner({
   paneRuntimeOverride = null,
   onUpdatePaneRuntimeOverride,
   compactFooterChrome = false,
-  quickActionsSlot,
   hudChrome = false,
   hudLeadingActions,
   hudBeforeSendActions,
@@ -3520,8 +3517,7 @@ function ComposerInner({
     const hasLeftIcons =
       composerFooterChrome.showComposerFooterAttachButton ||
       composerFooterChrome.showComposerFooterScreenshotButton ||
-      (composerFooterChrome.showComposerFooterVoiceButton && speechDictation.supported) ||
-      Boolean(quickActionsSlot);
+      (composerFooterChrome.showComposerFooterVoiceButton && speechDictation.supported);
     return (
       <div
         className="app-claude-semi-footer-toolbar-left"
@@ -3661,7 +3657,6 @@ function ComposerInner({
                 </span>
               </Popover>
             ) : null}
-            {quickActionsSlot}
           </span>
         ) : null}
         {hasLeftIcons && !conversationTarget ? (
@@ -3747,7 +3742,6 @@ function ComposerInner({
     speechPrefs.sendMode,
     voiceSettingsPanel,
     compactFooterChrome,
-    quickActionsSlot,
     paneCount,
     repositoryPickerSelect,
     worktreeMode,
@@ -3857,21 +3851,45 @@ function ComposerInner({
             }
           />
         ) : null}
-        {!conversationTarget && composerFooterChrome.showComposerFooterModelPicker ? (
-          <ComposerModelPicker
-            session={session}
-            sessionExecutionEngine={sessionExecutionEngine}
-            // 选择器内部按会话/引擎清理显式选择；保留组件和已加载目录，避免切换时重挂载。
-            model={model}
-            onModelChange={handleComposerModelChange}
-            disabled={isSessionBusy}
-            iconOnly={
-              compactFooterChrome ||
-              composerFooterChrome.composerFooterTriggerDisplayMode === "icon"
-            }
-          />
-        ) : null}
-        {!conversationTarget ? reasoningControl : null}
+        {!conversationTarget && composerFooterChrome.showComposerFooterModelPicker && reasoningControl ? (
+          <div
+            className={`app-composer-model-reasoning-group${
+              reasoningIconOnly ? " app-composer-model-reasoning-group--icon-only" : ""
+            }`}
+          >
+            <ComposerModelPicker
+              session={session}
+              sessionExecutionEngine={sessionExecutionEngine}
+              // 选择器内部按会话/引擎清理显式选择；保留组件和已加载目录，避免切换时重挂载。
+              model={model}
+              onModelChange={handleComposerModelChange}
+              disabled={isSessionBusy}
+              iconOnly={
+                compactFooterChrome ||
+                composerFooterChrome.composerFooterTriggerDisplayMode === "icon"
+              }
+            />
+            {reasoningControl}
+          </div>
+        ) : (
+          <>
+            {!conversationTarget && composerFooterChrome.showComposerFooterModelPicker ? (
+              <ComposerModelPicker
+                session={session}
+                sessionExecutionEngine={sessionExecutionEngine}
+                // 选择器内部按会话/引擎清理显式选择；保留组件和已加载目录，避免切换时重挂载。
+                model={model}
+                onModelChange={handleComposerModelChange}
+                disabled={isSessionBusy}
+                iconOnly={
+                  compactFooterChrome ||
+                  composerFooterChrome.composerFooterTriggerDisplayMode === "icon"
+                }
+              />
+            ) : null}
+            {!conversationTarget ? reasoningControl : null}
+          </>
+        )}
         {menuItem.map(node => isValidElement<{ title?: string; "aria-label"?: string }>(node) && node.key === "send"
           ? cloneElement(node, { title: canSteerSession && isSessionBusy
             ? "排队发送（Enter）；立即发送（Tab）；Shift+Enter 换行"
@@ -4392,8 +4410,6 @@ export interface ComposerRegionProps {
    * 不影响 `composerFooterChrome` 的全局配置（中栏依旧按用户偏好显示）。
    * 多屏（`paneCount > 1`）同样强制仅图标，与紧凑模式一致。 */
   compactFooterChrome?: boolean;
-  /** 嵌入底栏左侧图标组的紧凑快捷入口触发器（替代输入框上方独立快捷栏）。 */
-  quickActionsSlot?: ReactNode;
   /** HUD 胶囊：隐藏附件/常用语；仓库与运行时在条左侧，发送/退出走 trailing。 */
   hudChrome?: boolean;
   hudLeadingActions?: ReactNode;

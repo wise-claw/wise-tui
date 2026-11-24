@@ -205,7 +205,7 @@
   height: 28px;
   min-width: 28px;
   min-height: 28px;
-  margin-left: 3px;
+  margin-left: 6px;
   border-radius: 50%;
   transition:
     background-color var(--wise-motion-fast) var(--wise-ease-out),
@@ -259,8 +259,7 @@
 
 .app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-attach-btn,
 .app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-screenshot-btn,
-.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-voice-btn,
-.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-quick-btn {
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-voice-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -279,8 +278,7 @@
 
 .app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-attach-btn svg,
 .app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-screenshot-btn svg,
-.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-voice-btn svg,
-.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-quick-btn svg {
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-voice-btn svg {
   width: 14px;
   height: 14px;
 }
@@ -290,9 +288,7 @@
 .app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-screenshot-btn:hover,
 .app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-screenshot-btn:focus-visible,
 .app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-voice-btn:hover,
-.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-voice-btn:focus-visible,
-.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-quick-btn:hover,
-.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-quick-btn:focus-visible {
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-voice-btn:focus-visible {
   background: var(--ant-color-fill-tertiary);
   color: var(--ant-color-text);
 }
@@ -1302,9 +1298,19 @@
 .app-claude-composer[data-footer-labels-compact] .app-composer-reasoning-tag {
   width: 24px;
   max-width: 24px;
+  margin-inline: 0;
   gap: 0;
   padding: 0;
   justify-content: center;
   border-color: transparent;
   background: transparent;
+}
+
+.app-claude-composer[data-footer-labels-compact] .app-composer-model-reasoning-group {
+  background: transparent;
+  border-color: transparent;
+}
+
+.app-claude-composer[data-footer-labels-compact] .app-composer-reasoning-tag .app-composer-reasoning-tag__icon {
+  display: inline-flex;
 }

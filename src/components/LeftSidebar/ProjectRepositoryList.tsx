@@ -43,6 +43,7 @@ import {
   type RepositoryReorderUi,
 } from "./repositoryRows";
 import { setWorkspaceQuickActionsPanelContext } from "../../stores/workspaceQuickActionsPanelStore";
+import { LeftSidebarTodosButton } from "./LeftSidebarTodosButton";
 import { WorkspaceSettingsDropdown } from "./WorkspaceSettingsDropdown";
 import { RepositoryWorkspaceSessionTree } from "./RepositoryWorkspaceSessionTree";
 import { projectRepositoryListPropsEqual } from "./projectRepositoryListPropsEqual";
@@ -393,6 +394,7 @@ function ProjectRepositoryListInner({
           className="app-repository-header-actions"
           onClick={(e) => { e.stopPropagation(); }}
         >
+          <LeftSidebarTodosButton onlyWhenHasIncomplete />
           <DeferredHoverTooltip title={filterOpen ? "关闭筛选（Esc）" : "筛选仓库或会话"}>
             <button
               type="button"

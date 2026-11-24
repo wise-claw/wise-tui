@@ -32,7 +32,6 @@ import { ClaudeChatMessagesLiveHost } from "./ClaudeChatMessagesLiveHost";
 import { claudeChatPropsEqual } from "./claudeChatPropsEqual";
 import { getClaudeChatMessageScrollBridge } from "../../stores/claudeChatMessageScrollBridge";
 import { ClaudeChatQuickActionsChrome } from "./ClaudeChatQuickActionsChrome";
-import { FailedSessionsFloat } from "./FailedSessionsFloat";
 import { MultiRepoSessionScopeBar } from "./MultiRepoSessionScopeBar";
 import { composerRegionChunk } from "./ClaudeChatComposerTray";
 import type { CenterView } from "../../stores/paneCenterViewControlStore";
@@ -2031,41 +2030,6 @@ export function ClaudeChatInner({
     hasTerminalPanel ? { label: "终端", value: "terminal" as const } : null,
   ].filter((item): item is NonNullable<typeof item> => item !== null);
 
-  const composerQuickActionsSlot = useMemo(
-    () => (
-      <ClaudeChatQuickActionsChrome
-        key={`${session.id}:${activeWorkspaceFocus}:${activeProject?.id ?? ""}`}
-        compactTriggerOnly
-        repositories={repositories}
-        defaultRepository={sessionRepository ?? undefined}
-        defaultProject={paneIndex === 0 && activeWorkspaceFocus === "project" ? activeProject : null}
-        sessionId={session.id}
-        paneIndex={paneIndex}
-        repositoryPath={session.repositoryPath}
-        repositoryId={sessionRepository?.id ?? null}
-        onCreateNewSession={onCreateNewSession}
-        creatingNewSession={creatingNewSession}
-        onOpenBuiltinAssistant={onOpenBuiltinAssistant}
-        onActivateAssistant={onActivateAssistant}
-        onOpenAssistantsHub={onOpenAssistantsHub}
-      />
-    ),
-    [
-      session.id,
-      session.repositoryPath,
-      activeWorkspaceFocus,
-      activeProject,
-      repositories,
-      sessionRepository,
-      paneIndex,
-      onCreateNewSession,
-      creatingNewSession,
-      onOpenBuiltinAssistant,
-      onActivateAssistant,
-      onOpenAssistantsHub,
-    ],
-  );
-
   return (
     <div
       ref={chatRootRef}
@@ -2256,7 +2220,23 @@ export function ClaudeChatInner({
         className="app-claude-chat-bottom"
         style={sideBySideAux ? { width: `calc(100% - ${auxRailWidth + 9}px)` } : undefined}
       >
-        {!deferHeavySubtree ? <FailedSessionsFloat /> : null}
+        {!deferHeavySubtree ? (
+          <ClaudeChatQuickActionsChrome
+            key={`${session.id}:${activeWorkspaceFocus}:${activeProject?.id ?? ""}`}
+            repositories={repositories}
+            defaultRepository={sessionRepository ?? undefined}
+            defaultProject={paneIndex === 0 && activeWorkspaceFocus === "project" ? activeProject : null}
+            sessionId={session.id}
+            paneIndex={paneIndex}
+            repositoryPath={session.repositoryPath}
+            repositoryId={sessionRepository?.id ?? null}
+            onCreateNewSession={onCreateNewSession}
+            creatingNewSession={creatingNewSession}
+            onOpenBuiltinAssistant={onOpenBuiltinAssistant}
+            onActivateAssistant={onActivateAssistant}
+            onOpenAssistantsHub={onOpenAssistantsHub}
+          />
+        ) : null}
         {!deferHeavySubtree ? (
           <Suspense
             fallback={
@@ -2274,7 +2254,6 @@ export function ClaudeChatInner({
               composerTrayRef={composerTrayRef}
               backgroundInvocationDockEnabled={backgroundInvocationDockEnabled}
               compactFooterChrome={requirementsPaneVisible}
-              quickActionsSlot={composerQuickActionsSlot}
               session={session}
               gitRepositoryPath={gitRepositoryPath}
               repositoryId={sessionRepository?.id ?? null}

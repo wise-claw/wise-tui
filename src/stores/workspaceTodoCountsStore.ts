@@ -4,6 +4,7 @@ import { loadGlobalWorkspaceTodos } from "../services/workspaceTodosStore";
 
 interface WorkspaceTodosChangedDetail {
   incompleteCount?: number;
+  completedCount?: number;
   reloadItems?: boolean;
 }
 
@@ -67,7 +68,20 @@ async function refreshCount(): Promise<void> {
 
 function scheduleRefresh(detail: WorkspaceTodosChangedDetail): void {
   if (typeof detail.incompleteCount === "number") {
-    // 事件只带了 incompleteCount，completedCount 需 reload 才能拿到准确值
+    const nextCompleted =
+      typeof detail.completedCount === "number" ? detail.completedCount : completedCount;
+    loadGeneration += 1;
+    hasLoaded = true;
+    commitCounts(detail.incompleteCount, nextCompleted);
+    if (typeof detail.completedCount === "number") {
+      pendingReload = false;
+      if (refreshDebounce) {
+        clearTimeout(refreshDebounce);
+        refreshDebounce = null;
+      }
+      return;
+    }
+    // 仅携带 incompleteCount 时，延后从持久化层补齐 completedCount（避开防抖落盘窗口）
     pendingReload = true;
     if (refreshDebounce) clearTimeout(refreshDebounce);
     refreshDebounce = setTimeout(() => {
@@ -76,7 +90,7 @@ function scheduleRefresh(detail: WorkspaceTodosChangedDetail): void {
         pendingReload = false;
         void refreshCount();
       }
-    }, 240);
+    }, 600);
     return;
   }
   pendingReload = true;

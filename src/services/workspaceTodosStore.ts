@@ -27,8 +27,10 @@ export async function appendGlobalWorkspaceTodoItem(title: string): Promise<void
   const payload = await loadGlobalWorkspaceTodos();
   const items = [...payload.items, item];
   await saveGlobalWorkspaceTodos(items);
+  const incompleteCount = incompleteWorkspaceTodoCount(items);
   dispatchWorkspaceTodosChanged({
-    incompleteCount: incompleteWorkspaceTodoCount(items),
+    incompleteCount,
+    completedCount: items.length - incompleteCount,
     reloadItems: true,
   });
 }

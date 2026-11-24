@@ -109,6 +109,7 @@ export function useWorkspaceTodos({ enabled = true }: UseWorkspaceTodosInput = {
       return true;
     } catch (error) {
       message.error(persistErrorText(error));
+      dispatchWorkspaceTodosChanged({ reloadItems: true });
       return false;
     }
   }, [enabled]);
@@ -140,12 +141,14 @@ export function useWorkspaceTodos({ enabled = true }: UseWorkspaceTodosInput = {
     (next: WorkspaceTodoItem[]) => {
       if (!enabled) return;
       const incompleteCount = next.reduce((n, item) => (item.completed ? n : n + 1), 0);
+      const completedCount = next.length - incompleteCount;
       startTransition(() => {
         setInternalItems(next);
       });
       schedulePersist(next);
       dispatchWorkspaceTodosChanged({
         incompleteCount,
+        completedCount,
         reloadItems: false,
       });
     },

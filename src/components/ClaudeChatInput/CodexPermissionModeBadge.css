@@ -176,62 +176,108 @@
   color: var(--ant-color-warning);
 }
 
-/* 外置紧凑「推理强度」Tag：与底栏其余胶囊完全同高（24px）同圆角（7px） */
-.app-composer-reasoning-tag {
-  margin-left: 0;
+/* 模型 + 推理强度统一灰色胶囊：将「sonnet ▾」与彩色「高」字包在同一个灰底框内 */
+.app-composer-model-reasoning-group {
+  display: inline-flex;
+  align-items: center;
   height: var(--wise-chip-height);
-  padding: 0 var(--wise-chip-padding-inline);
-  gap: 4px;
   border-radius: var(--wise-chip-radius);
+  background: var(--ant-color-fill-quaternary);
+  border: none;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease;
+}
+
+.app-composer-model-reasoning-group button.app-composer-model-picker__select {
+  height: 100%;
+  border: none;
+  background: transparent;
+  padding: 0 4px 0 var(--wise-chip-padding-inline);
+  border-radius: var(--wise-chip-radius) 0 0 var(--wise-chip-radius);
+}
+
+.app-composer-model-reasoning-group button.app-composer-model-picker__select:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--ant-color-fill-tertiary);
+}
+
+.app-composer-model-reasoning-group button.app-codex-permission-mode-pill.app-composer-reasoning-tag {
+  height: 100%;
+  padding: 0 var(--wise-chip-padding-inline) 0 4px;
+  border-radius: 0 var(--wise-chip-radius) var(--wise-chip-radius) 0;
+}
+
+.app-composer-model-reasoning-group--icon-only {
+  background: transparent;
+  border-color: transparent;
+}
+
+.app-composer-model-reasoning-group--icon-only:hover {
+  border-color: transparent;
+}
+
+.app-composer-model-reasoning-group--icon-only button.app-composer-model-picker__select,
+.app-composer-model-reasoning-group--icon-only button.app-codex-permission-mode-pill.app-composer-reasoning-tag {
+  padding: 0;
+  border-radius: var(--wise-chip-radius);
+}
+
+/* 外置轻量「推理强度」文字触发器：紧跟模型名后直接展示带颜色的档位字（如「高」），点击切换 */
+button.app-codex-permission-mode-pill.app-composer-reasoning-tag {
+  margin-inline: 0;
+  height: var(--wise-chip-height);
+  padding: 0 5px;
+  gap: 0;
+  border-radius: 5px;
   font-size: var(--wise-chip-font-size);
-  font-weight: var(--wise-chip-font-weight);
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
-  background: var(--ant-color-fill-quaternary);
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 92%, transparent);
-  color: var(--wise-chip-color);
+  background: transparent;
+  border: none;
+  color: var(--ant-color-text-tertiary);
   transition:
     background-color 0.14s ease,
-    border-color 0.14s ease,
     color 0.14s ease;
 }
 
-.app-composer-reasoning-tag .anticon {
-  font-size: 11px;
+.app-composer-reasoning-tag__icon {
+  display: none;
+  font-size: 12px;
 }
 
-.app-composer-reasoning-tag:hover:not(:disabled) {
+button.app-codex-permission-mode-pill.app-composer-reasoning-tag:hover:not(:disabled) {
   background: var(--ant-color-fill-tertiary);
-  border-color: var(--ant-color-border);
-  color: var(--wise-chip-color-hover);
+  color: var(--ant-color-text);
 }
 
-.app-composer-reasoning-tag--active {
-  background: color-mix(in srgb, var(--ant-color-primary) 8%, transparent);
-  border-color: color-mix(in srgb, var(--ant-color-primary) 26%, transparent);
+button.app-codex-permission-mode-pill.app-composer-reasoning-tag--active {
+  background: transparent;
   color: var(--ant-color-primary);
 }
 
-.app-composer-reasoning-tag--active:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ant-color-primary) 14%, transparent);
-  border-color: color-mix(in srgb, var(--ant-color-primary) 42%, transparent);
+button.app-codex-permission-mode-pill.app-composer-reasoning-tag--active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ant-color-primary) 10%, transparent);
   color: var(--ant-color-primary);
 }
 
-.app-composer-reasoning-tag--high {
-  background: color-mix(in srgb, var(--ant-color-primary) 11%, transparent);
-  border-color: color-mix(in srgb, var(--ant-color-primary) 34%, transparent);
+button.app-codex-permission-mode-pill.app-composer-reasoning-tag--high {
+  font-weight: 600;
 }
 
-.app-composer-reasoning-tag--icon-only {
+button.app-codex-permission-mode-pill.app-composer-reasoning-tag--icon-only {
   width: 24px;
   height: 24px;
+  margin-inline: 0;
   padding: 0;
-  gap: 0;
   justify-content: center;
-  border-color: transparent;
+  border: none;
   background: transparent;
+}
+
+button.app-codex-permission-mode-pill.app-composer-reasoning-tag--icon-only .app-composer-reasoning-tag__icon {
+  display: inline-flex;
 }
 
 /* 推理强度紧凑下拉菜单：单行列表、精致密度 */

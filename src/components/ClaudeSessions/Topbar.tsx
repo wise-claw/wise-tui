@@ -13,7 +13,7 @@ import { WindowChromeDragUnderlay } from "../shared/WindowChromeDragUnderlay";
 import { IconHud } from "../icons/IconHud";
 import { wiseHudToggle } from "../../services/wiseHud";
 import { useWiseHudModeActive } from "../../stores/wiseHudModeStore";
-import { message, Popover, Segmented, Spin } from "antd";
+import { Dropdown, message, Popover, Segmented, Spin } from "antd";
 import { Suspense, memo, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { useWiseTopbarChromeVisibility } from "../../hooks/useWiseTopbarChromeVisibility";
 import { useRepositoryShortcutHints, withRepositoryShortcutHint } from "../../hooks/useRepositoryShortcutHints";
@@ -38,7 +38,7 @@ import { getOpenAppPreferenceSync, hydrateOpenAppPreference } from "../../servic
 import { useRepositoryRunCommand } from "../../hooks/useRepositoryRunCommand";
 import { resolveChatTopbarContext } from "../../utils/workspaceSelectionState";
 import type { WorkspaceFocus } from "../../utils/workspaceMode";
-import type { PaneCount, PaneSlot } from "../../constants/mainLayoutWidths";
+import { PANE_COUNT_OPTIONS, type PaneCount, type PaneSlot } from "../../constants/mainLayoutWidths";
 import { topbarPropsEqual } from "./topbarPropsEqual";
 import type { CenterView } from "./ClaudeChat";
 import { IconFileTreeExplorer } from "../WorkspaceFileTreeRail/IconFileTreeExplorer";
@@ -105,6 +105,15 @@ function IconTerminal() {
       <rect x="3" y="3" width="18" height="18" rx="2.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
       <path d="M7 9l3 3-3 3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
       <line x1="12" y1="15" x2="16" y2="15" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function IconSplitPane() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden>
+      <rect x="3" y="3" width="18" height="18" rx="2.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M12 3v18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -684,6 +693,48 @@ export const Topbar = memo(function Topbar({
         ) : null}
         {topbarToolsReady && topbarChrome.showOpencodeProxyTopbar ? (
           <OpencodeGoProxyTopbarTrigger />
+        ) : null}
+        {onChangePaneCount ? (
+          <Dropdown
+            trigger={["contextMenu"]}
+            placement="bottomRight"
+            menu={{
+              selectedKeys: [`pane:${paneCount}`],
+              items: PANE_COUNT_OPTIONS.map((count) => ({
+                key: `pane:${count}`,
+                label: count === 1 ? "单屏（⌥⇧K）" : `${count}屏`,
+                disabled: count === paneCount || paneChangeInFlight,
+              })),
+              onClick: ({ key, domEvent }) => {
+                domEvent.stopPropagation();
+                const count = Number(key.slice(5)) as PaneCount;
+                if (PANE_COUNT_OPTIONS.includes(count) && count !== paneCount) {
+                  onChangePaneCount(count);
+                }
+              },
+            }}
+          >
+            <HoverHint
+              title={
+                paneChangeInFlight
+                  ? "分屏切换中…"
+                  : paneCount > 1
+                    ? `当前 ${paneCount} 屏（点击切回单屏，右键选择屏数）`
+                    : "分屏（点击开启双屏，右键选择多屏）"
+              }
+            >
+              <button
+                type="button"
+                className={`app-topbar-btn app-topbar-btn--split-pane${paneCount > 1 ? " active" : ""}`}
+                disabled={paneChangeInFlight}
+                aria-label={paneCount > 1 ? "切回单屏" : "开启分屏"}
+                aria-pressed={paneCount > 1}
+                onClick={() => onChangePaneCount(paneCount > 1 ? 1 : 2)}
+              >
+                <IconSplitPane />
+              </button>
+            </HoverHint>
+          </Dropdown>
         ) : null}
         {onSearch && (
           <TopbarBtn
