@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::validate_claude_skill_name;
@@ -73,6 +74,20 @@ fn validate_skills_source(source: &str) -> Result<String, String> {
     Ok(s.to_string())
 }
 
+fn shared_skills_sh_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(25))
+                .user_agent("WiseDesktop/1.0 (skills.sh search)")
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
 #[tauri::command]
 pub async fn skills_sh_search(q: String, limit: u32) -> Result<SkillsShSearchResponse, String> {
     let q = q.trim().to_string();
@@ -86,11 +101,7 @@ pub async fn skills_sh_search(q: String, limit: u32) -> Result<SkillsShSearchRes
         urlencoding::encode(&q),
         limit
     );
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(25))
-        .user_agent("WiseDesktop/1.0 (skills.sh search)")
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = shared_skills_sh_client()?;
     let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("skills.sh 请求失败: HTTP {}", resp.status()));

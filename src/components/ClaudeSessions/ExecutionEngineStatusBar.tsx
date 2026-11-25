@@ -3,6 +3,7 @@ import type { SessionExecutionEngine } from "../../constants/sessionExecutionEng
 import type { ClaudeSession } from "../../types";
 import { formatSessionTurnElapsed } from "../../utils/sessionTurnTiming";
 import { getLiveEngineRate, subscribeLiveEngineRate } from "../../stores/executionEngineMetricsStore";
+import { useSecondTickNow } from "../../stores/secondTickStore";
 import { EMPTY_ENGINE_QUOTA, readCodexQuota, type EngineQuota, type QuotaWindow } from "../../services/executionEngineQuota";
 import { getClaudeCodeUsageSnapshot } from "../../services/claudeCodeUsage";
 import { formatContextTokenCount } from "../../services/claudeContextBreakdown";
@@ -19,47 +20,11 @@ const time = (stamp: number | null) => stamp ? new Date(stamp).toLocaleTimeStrin
 const resetHint = (window: QuotaWindow | null) => window?.resetsAt ? `重置时间：${new Date(window.resetsAt).toLocaleString("zh-CN")}` : "该执行环境暂未提供此窗口额度";
 
 function SessionTurnTimer({ timing }: { timing: ClaudeSession["turnTiming"] }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!timing || timing.completedAt !== null) return;
-    let timer: number | null = null;
-    const stop = () => {
-      if (timer !== null) {
-        window.clearInterval(timer);
-        timer = null;
-      }
-    };
-    const start = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-        stop();
-        return;
-      }
-      setNow(Date.now());
-      if (timer === null) {
-        timer = window.setInterval(() => setNow(Date.now()), 1000);
-      }
-    };
-    start();
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        stop();
-      } else {
-        start();
-      }
-    };
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", onVisibilityChange);
-    }
-    return () => {
-      stop();
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onVisibilityChange);
-      }
-    };
-  }, [timing?.startedAt, timing?.completedAt]);
   const isRunning = Boolean(timing && timing.completedAt === null);
+  const liveNow = useSecondTickNow(isRunning);
+  const effectiveNow = isRunning ? liveNow : (timing?.completedAt ?? Date.now());
   return <span className={`app-engine-status__duration${isRunning ? " app-engine-status__duration--live" : !timing ? " app-engine-status__item--empty" : ""}`} title="发送消息后开始计时，停止或本轮问答结束时冻结">
-    本次用时 <b>{timing ? formatSessionTurnElapsed((timing.completedAt ?? now) - timing.startedAt) : "—"}</b>
+    本次用时 <b>{timing ? formatSessionTurnElapsed((timing.completedAt ?? effectiveNow) - timing.startedAt) : "—"}</b>
   </span>;
 }
 

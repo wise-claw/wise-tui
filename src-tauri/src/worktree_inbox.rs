@@ -555,7 +555,7 @@ pub(crate) fn list_inbox_tasks(
                  WHERE repository_path = ?1 AND status = ?2
                  ORDER BY updated_at DESC LIMIT ?3"
             );
-            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare_cached(&sql).map_err(|e| e.to_string())?;
             let res = stmt
                 .query_map(params![r, s, safe_limit], map_task_row)
                 .map_err(|e| e.to_string())?
@@ -569,7 +569,7 @@ pub(crate) fn list_inbox_tasks(
                  WHERE repository_path = ?1
                  ORDER BY updated_at DESC LIMIT ?2"
             );
-            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare_cached(&sql).map_err(|e| e.to_string())?;
             let res = stmt
                 .query_map(params![r, safe_limit], map_task_row)
                 .map_err(|e| e.to_string())?
@@ -583,7 +583,7 @@ pub(crate) fn list_inbox_tasks(
                  WHERE status = ?1
                  ORDER BY updated_at DESC LIMIT ?2"
             );
-            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare_cached(&sql).map_err(|e| e.to_string())?;
             let res = stmt
                 .query_map(params![s, safe_limit], map_task_row)
                 .map_err(|e| e.to_string())?
@@ -596,7 +596,7 @@ pub(crate) fn list_inbox_tasks(
                 "SELECT {SELECT_TASK_COLS} FROM worktree_inbox_tasks
                  ORDER BY updated_at DESC LIMIT ?1"
             );
-            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare_cached(&sql).map_err(|e| e.to_string())?;
             let res = stmt
                 .query_map(params![safe_limit], map_task_row)
                 .map_err(|e| e.to_string())?
@@ -619,7 +619,7 @@ pub(crate) fn get_inbox_summary(
 
     let pairs: Vec<(String, i64)> = if let Some(r) = repo {
         let mut stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT status, COUNT(*) FROM worktree_inbox_tasks
                  WHERE repository_path = ?1 GROUP BY status",
             )
@@ -632,7 +632,7 @@ pub(crate) fn get_inbox_summary(
         rows
     } else {
         let mut stmt = conn
-            .prepare("SELECT status, COUNT(*) FROM worktree_inbox_tasks GROUP BY status")
+            .prepare_cached("SELECT status, COUNT(*) FROM worktree_inbox_tasks GROUP BY status")
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))

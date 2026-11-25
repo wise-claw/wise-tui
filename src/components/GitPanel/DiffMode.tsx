@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, memo, type MutableRefObject } from "react";
 import { useDiffModeExpandedDirs } from "./useDiffModeExpandedDirs";
-import { WISE_GIT_SHORTCUT_ACTION, GIT_COMMIT_SHORTCUT_LABEL, GIT_PUSH_SHORTCUT_LABEL, type GitShortcutActionDetail } from "../../constants/gitUiEvents";
+import {
+  WISE_GIT_SHORTCUT_ACTION,
+  GIT_COMMIT_SHORTCUT_LABEL,
+  GIT_PULL_SHORTCUT_LABEL,
+  GIT_PUSH_SHORTCUT_LABEL,
+  GIT_REVIEW_SHORTCUT_LABEL,
+  type GitShortcutActionDetail,
+} from "../../constants/gitUiEvents";
 import { HoverHint } from "../shared/HoverHint";
 import { Button, Input, Modal, message, notification, Popconfirm, Space, Typography } from "antd";
 import {
   ApartmentOutlined,
+  ArrowDownOutlined,
+  AuditOutlined,
   CheckOutlined,
   CloudUploadOutlined,
   HistoryOutlined,
@@ -19,17 +28,19 @@ import { cancelClaudeInvocation } from "../../services/claude";
 import { needsPublishBranch } from "../../services/gitCommitPullPush";
 import { generateGitCommitMessageByAi } from "../../services/gitCommitMessageAi";
 import { gitLog } from "../../services/git";
-import type { GitFileStatus, GitStatusResponse } from "../../types";
+import type { GitFileStatus, GitLogEntry, GitStatusResponse } from "../../types";
 import { normalizeConventionalCommitMessage } from "../../utils/conventionalCommitMessage";
 import { openCodeReviewDrawer } from "../../constants/workflowUiEvents";
 import {
   buildCodeReviewToastContent,
   evaluatePrePushCodeReview,
 } from "../../services/codeReview";
+import { loadCodeReviewSettings } from "../../services/codeReview/codeReviewSettings";
 import { useScrollEndClass } from "../../hooks/useScrollEndClass";
 import { useGitChangesSelection } from "../../hooks/useGitChangesSelection";
 import { LEFT_SIDEBAR_SCROLLING_CLASS } from "../../constants/leftSidebarScrollPerformance";
 import { buildFileTree } from "./fileTree";
+import { formatRelativeTime } from "./gitPanelUtils";
 import { FileRow } from "./FileRow";
 import { FileTreeView } from "./FileTreeView";
 import { GitFileListSection } from "./GitFileListSection";
@@ -113,6 +124,7 @@ function DiffModeInner({
   const [aiSummaryLoading, setAiSummaryLoading] = useState(false);
   const [pushPreparing, setPushPreparing] = useState(false);
   const [commitHistory, setCommitHistory] = useState<string[]>([]);
+  const [latestCommit, setLatestCommit] = useState<GitLogEntry | null>(null);
   const commitMsgRef = useRef(commitMsg);
   const hasChangesRef = useRef(false);
   const commitSubmitLockRef = useRef(false);
@@ -193,8 +205,53 @@ function DiffModeInner({
     relieveSidePanelPriority: true,
   });
   const ahead = status.ahead ?? 0;
+  const behind = status.behind ?? 0;
   hasChangesRef.current = hasChanges;
   const needsPublish = needsPublishBranch(status);
+  const isFullyClean = !hasChanges && Boolean(status.branch) && !needsPublish && ahead === 0;
+
+  useEffect(() => {
+    if (!isFullyClean) {
+      setLatestCommit(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const log = await gitLog(repositoryPath, 1);
+        if (!cancelled) {
+          setLatestCommit(log.entries[0] ?? null);
+        }
+      } catch {
+        if (!cancelled) {
+          setLatestCommit(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isFullyClean, repositoryPath, status.branch, ahead, behind]);
+
+  const handleOpenCodeReview = useCallback(() => {
+    void loadCodeReviewSettings(repositoryPath)
+      .then((settings) => {
+        openCodeReviewDrawer({
+          repositoryPath,
+          executionEngine,
+          autoStart: false,
+          initialScope: settings.defaultScope,
+        });
+      })
+      .catch(() => {
+        openCodeReviewDrawer({
+          repositoryPath,
+          executionEngine,
+          autoStart: false,
+          initialScope: "branch",
+        });
+      });
+  }, [executionEngine, repositoryPath]);
 
   const canCommit = commitMsg.trim().length > 0 && hasChanges && !loading.commit && !loading.commitAndPush;
   const canPush =
@@ -751,7 +808,9 @@ function DiffModeInner({
           <div className="git-diff-mode__clean-card git-diff-mode__clean-card--ahead" role="status">
             <div className="git-diff-mode__clean-card-head">
               <span className="git-diff-mode__clean-card-status">
-                <CheckOutlined className="git-diff-mode__empty-icon" aria-hidden />
+                <span className="git-diff-mode__clean-icon-badge" aria-hidden>
+                  <CheckOutlined className="git-diff-mode__empty-icon" />
+                </span>
                 <span>工作区干净</span>
               </span>
               <span className="git-diff-mode__ahead-pill" title={`本地领先远端 ${ahead} 个提交`}>
@@ -798,16 +857,89 @@ function DiffModeInner({
             </div>
           </div>
         ) : (
-          <div className="git-diff-mode__empty" role="status">
-            <span className="git-diff-mode__empty-main">
-              <CheckOutlined className="git-diff-mode__empty-icon" aria-hidden />
-              <span>工作区干净</span>
-            </span>
-            <GitBranchSwitcher
-              repositoryPath={repositoryPath}
-              branchHint={status.branch}
-              onBranchChanged={onBranchChanged}
-            />
+          <div className="git-diff-mode__clean-card git-diff-mode__empty" role="status">
+            <div className="git-diff-mode__clean-card-head">
+              <span className="git-diff-mode__clean-card-status">
+                <span className="git-diff-mode__clean-icon-badge" aria-hidden>
+                  <CheckOutlined className="git-diff-mode__empty-icon" />
+                </span>
+                <span>工作区干净</span>
+                {behind > 0 ? (
+                  <span className="git-diff-mode__behind-pill" title={`远端有 ${behind} 个新提交可拉取`}>
+                    落后 {behind}
+                  </span>
+                ) : null}
+              </span>
+              <GitBranchSwitcher
+                repositoryPath={repositoryPath}
+                branchHint={status.branch}
+                onBranchChanged={onBranchChanged}
+              />
+            </div>
+            {latestCommit ? (
+              onOpenHistory ? (
+                <button
+                  type="button"
+                  className="git-diff-mode__latest-commit git-diff-mode__latest-commit--clickable"
+                  title={`${latestCommit.sha.slice(0, 7)} · ${latestCommit.summary || "无提交说明"}（点击查看提交历史）`}
+                  onClick={onOpenHistory}
+                >
+                  <span className="git-diff-mode__latest-commit-sha">{latestCommit.sha.slice(0, 7)}</span>
+                  <span className="git-diff-mode__latest-commit-summary">{latestCommit.summary || "无提交说明"}</span>
+                  <span className="git-diff-mode__latest-commit-time">{formatRelativeTime(latestCommit.timestamp)}</span>
+                </button>
+              ) : (
+                <div
+                  className="git-diff-mode__latest-commit"
+                  title={`${latestCommit.sha.slice(0, 7)} · ${latestCommit.summary || "无提交说明"}`}
+                >
+                  <span className="git-diff-mode__latest-commit-sha">{latestCommit.sha.slice(0, 7)}</span>
+                  <span className="git-diff-mode__latest-commit-summary">{latestCommit.summary || "无提交说明"}</span>
+                  <span className="git-diff-mode__latest-commit-time">{formatRelativeTime(latestCommit.timestamp)}</span>
+                </div>
+              )
+            ) : null}
+            <div className="git-diff-mode__quick-actions">
+              {onPull ? (
+                <Button
+                  htmlType="button"
+                  type="text"
+                  size="small"
+                  className={`git-diff-mode__quick-btn${behind > 0 ? " git-diff-mode__quick-btn--primary" : ""}`}
+                  title={behind > 0 ? `拉取远端 ${behind} 个新提交（${GIT_PULL_SHORTCUT_LABEL}）` : `拉取远程更新（${GIT_PULL_SHORTCUT_LABEL}）`}
+                  loading={loading.pull}
+                  disabled={loading.pull || loading.push || loading.fetch}
+                  icon={<ArrowDownOutlined />}
+                  onClick={onPull}
+                >
+                  {loading.pull ? "拉取中" : behind > 0 ? `拉取 ${behind}` : "拉取"}
+                </Button>
+              ) : null}
+              {onOpenHistory ? (
+                <Button
+                  htmlType="button"
+                  type="text"
+                  size="small"
+                  className="git-diff-mode__quick-btn"
+                  title="查看提交历史"
+                  icon={<HistoryOutlined />}
+                  onClick={onOpenHistory}
+                >
+                  历史
+                </Button>
+              ) : null}
+              <Button
+                htmlType="button"
+                type="text"
+                size="small"
+                className="git-diff-mode__quick-btn"
+                title={`代码评审（${GIT_REVIEW_SHORTCUT_LABEL}）`}
+                icon={<AuditOutlined />}
+                onClick={handleOpenCodeReview}
+              >
+                评审
+              </Button>
+            </div>
           </div>
         )
       ) : null}

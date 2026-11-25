@@ -4355,19 +4355,6 @@
   padding-top: 4px;
 }
 
-/* 文件变更卡片与回合用时属于上一轮回复的附属信息，不叠加新消息组的顶部留白。 */
-.app-claude-messages-virtual-row--files-changed.app-claude-messages-virtual-row--group-start,
-.app-claude-messages-virtual-row--turn-duration.app-claude-messages-virtual-row--group-start {
-  padding-top: 0;
-}
-
-.app-claude-turn-duration {
-  padding: 4px 0 0;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--ant-color-text-tertiary);
-}
-
 .app-claude-messages-end-thinking {
   /* 消息行已无头像列（旧 grid 22px 头像 + 8px 间距 = 30px），
      提示行与消息正文同从容器 padding 起左对齐。 */

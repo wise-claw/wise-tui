@@ -226,10 +226,42 @@ export const ScheduledTasksWorkbench = memo(function ScheduledTasksWorkbench({
     };
   }, [refreshAgentCount]);
 
-  // 每 30 秒刷新相对倒计时
+  // 每 30 秒刷新相对倒计时（窗口后台隐藏时停表，回到前台立即补一次）
   useEffect(() => {
-    const timer = window.setInterval(() => setNowTick(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
+    let timer: number | null = null;
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const start = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        stop();
+        return;
+      }
+      if (timer === null) {
+        timer = window.setInterval(() => setNowTick(Date.now()), 30_000);
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        setNowTick(Date.now());
+        start();
+      } else {
+        stop();
+      }
+    };
+    start();
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+    return () => {
+      stop();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+    };
   }, []);
 
   // 同步清理已删除任务的选择态

@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { App as AntApp, Button, Input, Popover, Space, Tag, Tooltip, Typography } from "antd";
@@ -21,6 +21,7 @@ import {
   steerBotBackgroundTask,
 } from "../../services/collaboration/botWorkbench";
 import { openCollabRequirementDetail } from "../../stores/collabUiStore";
+import { useSecondTickNow } from "../../stores/secondTickStore";
 import {
   buildBotDeliverableFollowupPrompt,
   engineDisplayBadge,
@@ -48,21 +49,19 @@ export const BotBackgroundTaskCard = memo(function BotBackgroundTaskCard({
   const [steerOpen, setSteerOpen] = useState(false);
   const [steerText, setSteerText] = useState("");
   const [busyAction, setBusyAction] = useState<"cancel" | "steer" | null>(null);
-  const [nowTick, setNowTick] = useState(() => Date.now());
 
   const engine = engineDisplayBadge(task.engineId);
   const isRunning = task.status === "queued" || task.status === "running";
   const isCompleted = task.status === "completed";
   const isFailed = task.status === "failed";
+  const liveNowTick = useSecondTickNow(isRunning);
 
-  useEffect(() => {
-    if (!isRunning) return;
-    setNowTick(Date.now());
-    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [isRunning]);
-
-  const elapsed = formatBgTaskElapsed(task.createdAt, task.updatedAt, task.status, nowTick);
+  const elapsed = formatBgTaskElapsed(
+    task.createdAt,
+    task.updatedAt,
+    task.status,
+    isRunning ? liveNowTick : Date.now(),
+  );
 
   const handleCancel = async () => {
     setBusyAction("cancel");

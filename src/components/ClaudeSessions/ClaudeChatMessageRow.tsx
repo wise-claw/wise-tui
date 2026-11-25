@@ -145,17 +145,6 @@ function ClaudeChatMessageRowInner({
     return null;
   }
 
-  if (msg.role === "system" && /^用时 \d/.test(msg.content)) {
-    return (
-      <div
-        data-message-id={String(msg.id)}
-        className="app-claude-turn-duration"
-      >
-        {msg.content}
-      </div>
-    );
-  }
-
   const suggestedSlashCommands = useMemo(() => {
     if (streamingThisBubble || msg.role === "user" || dispatchMeta) return [];
     return extractSuggestedSlashCommands(copyText || msg.content || "");

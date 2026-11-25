@@ -800,14 +800,6 @@ pub(crate) async fn execute_codex_rpc(
         }
     }
 
-    // Capture before dispatch; compare the actual worktree at completion so shell edits
-    // are included without guessing from command text. Non-Git projects retain tool summaries.
-    let snapshot_path = params.project_path.clone();
-    let turn_file_baseline = if params.read_only { None } else {
-        tokio::task::spawn_blocking(move || crate::turn_file_snapshot::snapshot(&snapshot_path).ok())
-            .await.ok().flatten()
-    };
-
     // Start the turn.
     // DeepSeek 等模型的 API 不接受 image 内容块时，start_turn 会保留 `附图：@path` 文本，不发 image item。
     let effort = params
@@ -909,7 +901,6 @@ pub(crate) async fn execute_codex_rpc(
         let mut stream_adapt_state = CodexRpcStreamAdaptState::default();
         let mut transcript_writer = None;
         let mut goal_state = CodexGoalLoopState::default();
-        let mut last_goal_turn_id = String::new();
 
         loop {
             use crate::codex_rpc_session::CodexRpcSessionEvent;
@@ -973,28 +964,6 @@ pub(crate) async fn execute_codex_rpc(
                     }
                     completed_cleanly = status.eq_ignore_ascii_case("completed")
                         && thread_id == active_thread_id && turn_id == active_turn_id;
-                    last_goal_turn_id = turn_id.clone();
-                    // 目标模式会连续自动开多个回合；文件变更统一在目标收尾时汇总一次，
-                    // 避免每个回合都重复展示同一批累计变更。
-                    if !goal_mode {
-                        if let Some(baseline) = turn_file_baseline.as_ref() {
-                            let baseline = baseline.clone();
-                            if let Ok(Ok(changes)) = tokio::task::spawn_blocking(move || crate::turn_file_snapshot::changes(&baseline)).await {
-                                if !changes.is_empty() {
-                                    let line = json!({
-                                        "type": "assistant",
-                                        "message": { "role": "assistant", "content": [{
-                                            "type": "tool_use", "id": format!("wise-turn-file-changes-{turn_id}"),
-                                            "name": "wise_turn_file_changes", "status": "completed",
-                                            "input": { "changes": changes }
-                                        }] }
-                                    }).to_string();
-                                    persist_codex_rpc_event_lines(&mut transcript_writer, &project_path_loop, &session_id_loop, std::slice::from_ref(&line));
-                                    emit_adapted_stream_payload(&app_loop, crate::claude_events::CLAUDE_STREAM_EVENT_OUTPUT, &session_id_loop, &line, invocation_key_loop.as_deref());
-                                }
-                            }
-                        }
-                    }
                     if !status.eq_ignore_ascii_case("completed") { success = false; }
                     let failed = status.eq_ignore_ascii_case("failed")
                         || status.eq_ignore_ascii_case("errored")
@@ -1121,46 +1090,6 @@ pub(crate) async fn execute_codex_rpc(
                         _ => {
                             emit_approval_request(&app_loop, &session_id_loop, &request);
                         }
-                    }
-                }
-            }
-        }
-
-        // 目标模式跨多个自动回合，文件变更按整个目标汇总一次，避免重复卡片。
-        if goal_mode && completed_cleanly {
-            if let Some(baseline) = turn_file_baseline.as_ref() {
-                let baseline = baseline.clone();
-                if let Ok(Ok(changes)) =
-                    tokio::task::spawn_blocking(move || crate::turn_file_snapshot::changes(&baseline))
-                        .await
-                {
-                    if !changes.is_empty() {
-                        let line_id = if last_goal_turn_id.is_empty() {
-                            "wise-goal-file-changes".to_string()
-                        } else {
-                            format!("wise-goal-file-changes-{last_goal_turn_id}")
-                        };
-                        let line = json!({
-                            "type": "assistant",
-                            "message": { "role": "assistant", "content": [{
-                                "type": "tool_use", "id": line_id,
-                                "name": "wise_turn_file_changes", "status": "completed",
-                                "input": { "changes": changes }
-                            }] }
-                        }).to_string();
-                        persist_codex_rpc_event_lines(
-                            &mut transcript_writer,
-                            &project_path_loop,
-                            &session_id_loop,
-                            std::slice::from_ref(&line),
-                        );
-                        emit_adapted_stream_payload(
-                            &app_loop,
-                            crate::claude_events::CLAUDE_STREAM_EVENT_OUTPUT,
-                            &session_id_loop,
-                            &line,
-                            invocation_key_loop.as_deref(),
-                        );
                     }
                 }
             }

@@ -59,7 +59,6 @@ mod opencode_acp_transport;
 mod qwen_tts;
 mod wise_image_gen;
 mod wise_video_gen;
-mod turn_file_snapshot;
 mod qoder_binary;
 mod qoder_commands;
 mod qoder_stream_adapter;

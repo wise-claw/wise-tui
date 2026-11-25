@@ -368,7 +368,7 @@ pub(crate) fn list_incident_runs(
                  WHERE repository_path = ?1 AND stage = ?2
                  ORDER BY updated_at DESC LIMIT ?3"
             );
-            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare_cached(&sql).map_err(|e| e.to_string())?;
             let out = stmt
                 .query_map(params![r, s, safe_limit], map_row)
                 .map_err(|e| e.to_string())?
@@ -382,7 +382,7 @@ pub(crate) fn list_incident_runs(
                  WHERE repository_path = ?1
                  ORDER BY updated_at DESC LIMIT ?2"
             );
-            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare_cached(&sql).map_err(|e| e.to_string())?;
             let out = stmt
                 .query_map(params![r, safe_limit], map_row)
                 .map_err(|e| e.to_string())?
@@ -396,7 +396,7 @@ pub(crate) fn list_incident_runs(
                  WHERE stage = ?1
                  ORDER BY updated_at DESC LIMIT ?2"
             );
-            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare_cached(&sql).map_err(|e| e.to_string())?;
             let out = stmt
                 .query_map(params![s, safe_limit], map_row)
                 .map_err(|e| e.to_string())?
@@ -409,7 +409,7 @@ pub(crate) fn list_incident_runs(
                 "SELECT {SELECT_COLS} FROM incident_pipeline_runs
                  ORDER BY updated_at DESC LIMIT ?1"
             );
-            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare_cached(&sql).map_err(|e| e.to_string())?;
             let out = stmt
                 .query_map(params![safe_limit], map_row)
                 .map_err(|e| e.to_string())?
@@ -430,7 +430,7 @@ pub(crate) fn get_incident_summary(
         .filter(|s| !s.is_empty());
     let pairs: Vec<(String, i64)> = if let Some(r) = repo {
         let mut stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT stage, COUNT(*) FROM incident_pipeline_runs
                  WHERE repository_path = ?1 GROUP BY stage",
             )
@@ -443,7 +443,7 @@ pub(crate) fn get_incident_summary(
         rows
     } else {
         let mut stmt = conn
-            .prepare("SELECT stage, COUNT(*) FROM incident_pipeline_runs GROUP BY stage")
+            .prepare_cached("SELECT stage, COUNT(*) FROM incident_pipeline_runs GROUP BY stage")
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))

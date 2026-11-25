@@ -707,19 +707,7 @@ export async function reloadFullDiskTranscriptByKey(params: {
         };
         return appliedSession;
       }
-      // 同一轮磁盘重载时保留内存中尚未落盘的末尾「用时」提示，避免轮询后用时行闪烁消失。
-      const trailingDuration = row.messages[row.messages.length - 1];
-      const diskTrailing = sanitizedDisk[sanitizedDisk.length - 1];
-      const shouldKeepTrailingDuration =
-        trailingDuration?.role === "system" &&
-        typeof trailingDuration.content === "string" &&
-        /^用时 \d/.test(trailingDuration.content) &&
-        !(diskTrailing?.role === "system" && /^用时 \d/.test(String(diskTrailing?.content ?? ""))) &&
-        lastNonSystemMessage(row.messages)?.role === lastNonSystemMessage(sanitizedDisk)?.role &&
-        row.messages.filter((m) => m.role === "user").length === sanitizedDisk.filter((m) => m.role === "user").length;
-      recoveredMessages = shouldKeepTrailingDuration
-        ? [...sanitizedDisk, trailingDuration]
-        : sanitizedDisk;
+      recoveredMessages = sanitizedDisk;
       const previewFromMessages = deriveSessionListPreviewFromMessages(recoveredMessages);
       appliedSession = {
         ...row,

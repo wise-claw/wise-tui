@@ -35,6 +35,8 @@ const SYSTEM_MESSAGE_DISPLAY_NOISE = [
   /^Claude Hook 启动中/,
   // Codex/OpenCode：`执行中（…）`；Cursor Agent/CLI/SDK：`执行中…`
   /执行中(?:[（(]|…|\.\.\.)/,
+  // 历史回合用时汇总提示（已移除，隐藏旧会话残留）
+  /^用时 \d/,
 ];
 
 export function isSystemMessageDisplayNoiseText(text: string): boolean {

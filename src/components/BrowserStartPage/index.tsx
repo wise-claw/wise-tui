@@ -39,6 +39,7 @@ import {
   type BrowserStartPageSettings,
 } from "../../services/browserStartPage";
 import { normalizeWebPreviewInput, webPreviewHostname } from "../../utils/webPreviewUrl";
+import { useSecondTickNow } from "../../stores/secondTickStore";
 import "./BrowserStartPage.css";
 
 interface BrowserStartPageProps {
@@ -62,34 +63,8 @@ function greetingFor(hour: number): string {
 const WEEKDAY_LABELS = ["日", "一", "二", "三", "四", "五", "六"];
 
 const BrowserStartClock = memo(function BrowserStartClock({ isActive }: { isActive: boolean }) {
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (!isActive) return;
-    let timer: number | undefined;
-    const start = () => {
-      if (timer !== undefined) return;
-      setNow(Date.now());
-      timer = window.setInterval(() => setNow(Date.now()), 1000);
-    };
-    const stop = () => {
-      if (timer === undefined) return;
-      window.clearInterval(timer);
-      timer = undefined;
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") start();
-      else stop();
-    };
-    if (document.visibilityState === "visible") start();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      stop();
-    };
-  }, [isActive]);
-
-  const clock = new Date(now);
+  const liveNow = useSecondTickNow(isActive);
+  const clock = new Date(isActive ? liveNow : Date.now());
   return (
     <div className="bsp-clock bsp-reveal" style={{ animationDelay: "60ms" }}>
       <div className="bsp-time">

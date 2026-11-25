@@ -4,6 +4,7 @@
 //! credentials or configuration, so it is safe to run before installing the
 //! `mcp-searxng` adapter.
 
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -75,16 +76,26 @@ fn summarize_payload(payload: &serde_json::Value) -> Result<(usize, usize), Stri
     Ok((results.len(), unresponsive))
 }
 
+fn shared_searxng_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(10))
+                .redirect(reqwest::redirect::Policy::limited(3))
+                .user_agent(concat!("Wise-SearXNG-Probe/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .map_err(|e| format!("无法创建 SearXNG 检测客户端：{e}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
 #[tauri::command]
 pub async fn test_searxng_instance(url: String) -> Result<SearxngProbeResult, String> {
     let base = normalize_base_url(&url)?;
     let search_url = build_search_url(&base)?;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::limited(3))
-        .user_agent(concat!("Wise-SearXNG-Probe/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| format!("无法创建 SearXNG 检测客户端：{e}"))?;
+    let client = shared_searxng_client()?;
 
     let started = Instant::now();
     let response = client

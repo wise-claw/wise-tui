@@ -1,6 +1,7 @@
 //! 标准 A2A (Agent2Agent) HTTP / JSON-RPC 2.0 / SSE 客户端与 Webhook 推送投递器。
 
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -84,20 +85,27 @@ fn is_loopback_url(raw_url: &str) -> bool {
         .is_some_and(|h| h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "[::1]")
 }
 
-fn build_http_client(
-    timeout_secs: u64,
-    url_hint: Option<&str>,
-) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder()
-        .timeout(Duration::from_secs(timeout_secs))
-        .connect_timeout(Duration::from_secs(10))
-        .user_agent(format!("Wise-A2A-Client/{}", env!("CARGO_PKG_VERSION")));
-    if url_hint.is_some_and(is_loopback_url) {
-        builder = builder.no_proxy();
-    }
-    builder
-        .build()
-        .map_err(|e| format!("初始化 HTTP 客户端失败：{e}"))
+fn shared_http_client(url_hint: Option<&str>) -> Result<&'static reqwest::Client, String> {
+    static DEFAULT_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    static LOOPBACK_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    let slot = if url_hint.is_some_and(is_loopback_url) {
+        &LOOPBACK_CLIENT
+    } else {
+        &DEFAULT_CLIENT
+    };
+    slot.get_or_init(|| {
+        let mut builder = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .user_agent(format!("Wise-A2A-Client/{}", env!("CARGO_PKG_VERSION")));
+        if url_hint.is_some_and(is_loopback_url) {
+            builder = builder.no_proxy();
+        }
+        builder
+            .build()
+            .map_err(|e| format!("初始化 HTTP 客户端失败：{e}"))
+    })
+    .as_ref()
+    .map_err(Clone::clone)
 }
 
 fn build_auth_headers(auth: &A2aAuthConfig, hop_depth: Option<u32>) -> Result<HeaderMap, String> {
@@ -247,16 +255,14 @@ pub async fn discover_agent_card(
     auth: &A2aAuthConfig,
 ) -> Result<DiscoveredAgentCard, String> {
     let candidates = candidate_card_urls(raw_url)?;
-    let client = build_http_client(
-        DISCOVERY_TIMEOUT_SECS,
-        candidates.first().map(String::as_str),
-    )?;
+    let client = shared_http_client(candidates.first().map(String::as_str))?;
     let headers = build_auth_headers(auth, None)?;
     let mut errors = Vec::new();
 
     for url in candidates {
         let resp = match client
             .get(&url)
+            .timeout(Duration::from_secs(DISCOVERY_TIMEOUT_SECS))
             .headers(headers.clone())
             .header(ACCEPT, "application/a2a+json, application/json")
             .send()
@@ -419,7 +425,7 @@ async fn post_json_rpc(
     params: Value,
     hop_depth: Option<u32>,
 ) -> Result<Value, String> {
-    let client = build_http_client(RPC_TIMEOUT_SECS, Some(endpoint_url))?;
+    let client = shared_http_client(Some(endpoint_url))?;
     let headers = build_auth_headers(auth, hop_depth)?;
     let req_body = JsonRpcRequest {
         jsonrpc: "2.0".into(),
@@ -430,6 +436,7 @@ async fn post_json_rpc(
 
     let resp = client
         .post(endpoint_url)
+        .timeout(Duration::from_secs(RPC_TIMEOUT_SECS))
         .headers(headers)
         .header(CONTENT_TYPE, "application/json")
         .header(ACCEPT, "application/json")
@@ -582,7 +589,7 @@ where
         metadata,
     };
 
-    let client = build_http_client(STREAM_TIMEOUT_SECS, Some(endpoint_url))?;
+    let client = shared_http_client(Some(endpoint_url))?;
     let headers = build_auth_headers(auth, Some(hop))?;
     let req_body = JsonRpcRequest {
         jsonrpc: "2.0".into(),
@@ -593,6 +600,7 @@ where
 
     let resp = client
         .post(endpoint_url)
+        .timeout(Duration::from_secs(STREAM_TIMEOUT_SECS))
         .headers(headers)
         .header(CONTENT_TYPE, "application/json")
         .header(ACCEPT, "text/event-stream, application/json")
@@ -664,17 +672,31 @@ where
     while let Some(chunk_res) = byte_stream.next().await {
         let bytes = chunk_res.map_err(|e| format!("读取 SSE 流失败：{e}"))?;
         raw_buffer.extend_from_slice(&bytes);
-        while let Some((pos, sep_len)) = find_sse_frame_boundary(&raw_buffer) {
-            let frame_bytes: Vec<u8> = raw_buffer.drain(..pos).collect();
-            raw_buffer.drain(..sep_len);
-            let frame = String::from_utf8_lossy(&frame_bytes);
-            if let Some(data_payload) = parse_sse_frame_data(&frame) {
+        let mut consumed = 0usize;
+        while let Some((rel_pos, sep_len)) = find_sse_frame_boundary(&raw_buffer[consumed..]) {
+            let frame_end = consumed + rel_pos;
+            let data_payload = {
+                let frame = String::from_utf8_lossy(&raw_buffer[consumed..frame_end]);
+                parse_sse_frame_data(&frame)
+            };
+            consumed = frame_end + sep_len;
+            if let Some(data_payload) = data_payload {
                 apply_sse_payload(
                     &data_payload,
                     &mut accumulated_task,
                     &mut streamed_text,
                     &mut on_chunk,
                 )?;
+            }
+        }
+        if consumed > 0 {
+            if consumed == raw_buffer.len() {
+                raw_buffer.clear();
+                if raw_buffer.capacity() > 64 * 1024 {
+                    raw_buffer.shrink_to(16 * 1024);
+                }
+            } else {
+                raw_buffer.drain(..consumed);
             }
         }
     }
@@ -744,17 +766,23 @@ where
 }
 
 fn find_sse_frame_boundary(buf: &[u8]) -> Option<(usize, usize)> {
-    let lf = buf.windows(2).position(|w| w == b"\n\n").map(|p| (p, 2));
-    let crlf = buf
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .map(|p| (p, 4));
-    match (lf, crlf) {
-        (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
-        (Some(a), None) => Some(a),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
+    let mut offset = 0usize;
+    while let Some(rel) = memchr::memchr(b'\n', &buf[offset..]) {
+        let pos = offset + rel;
+        if pos + 1 < buf.len() && buf[pos + 1] == b'\n' {
+            return Some((pos, 2));
+        }
+        if pos > 0
+            && buf[pos - 1] == b'\r'
+            && pos + 2 < buf.len()
+            && buf[pos + 1] == b'\r'
+            && buf[pos + 2] == b'\n'
+        {
+            return Some((pos - 1, 4));
+        }
+        offset = pos + 1;
     }
+    None
 }
 
 fn parse_sse_frame_data(frame: &str) -> Option<String> {
@@ -1035,7 +1063,7 @@ pub async fn deliver_push_notification_webhook(
     cfg: &A2aPushNotificationRecord,
     task: &Task,
 ) -> Result<(), String> {
-    let client = build_http_client(WEBHOOK_TIMEOUT_SECS, Some(&cfg.url))?;
+    let client = shared_http_client(Some(&cfg.url))?;
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     headers.insert(
@@ -1066,6 +1094,7 @@ pub async fn deliver_push_notification_webhook(
 
     let resp = client
         .post(&cfg.url)
+        .timeout(Duration::from_secs(WEBHOOK_TIMEOUT_SECS))
         .headers(headers)
         .json(task)
         .send()

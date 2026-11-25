@@ -120,14 +120,13 @@ describe("stream completion lifecycle", () => {
     }
   });
 
-  test("completed turns append elapsed time exactly once", () => {
+  test("completed turns do not append elapsed time summary messages", () => {
     setSystemTime(new Date(50_001));
     const { deps, runtime } = harness();
     try {
       expect(runtime.handleCompleteForSendTab("tab", { success: true }, 1)).toBe(true);
-      expect(deps.sessionsRef.current[0]!.messages.at(-1)?.content).toBe("用时 50秒");
-      runtime.handleCompleteForSendTab("tab", { success: true }, 1);
-      expect(deps.sessionsRef.current[0]!.messages.filter((message) => message.content.startsWith("用时 "))).toHaveLength(1);
+      expect(deps.sessionsRef.current[0]!.messages.at(-1)?.content).toBe("done");
+      expect(deps.sessionsRef.current[0]!.messages.some((message) => message.content.startsWith("用时 "))).toBe(false);
     } finally { runtime.dispose(); }
   });
 

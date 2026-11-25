@@ -14,10 +14,6 @@ import {
   isToolOnlyUserMessage,
 } from "./claudeChatMessageDisplay";
 import { sessionHadRecentClaudeTurnFailureNotice } from "./claudeSessionTurnFailure";
-import {
-  buildTurnFileChangeSummaryPlacements,
-  type TurnFileChangeEntry,
-} from "./turnFileChangeSummary";
 
 export type ChatMessageListMessageRow = {
   kind: "message";
@@ -41,16 +37,9 @@ export type ChatMessageListThinkingRow = {
   key: "thinking-hint";
 };
 
-export type ChatMessageListFilesChangedRow = {
-  kind: "files-changed-summary";
-  key: string;
-  files: TurnFileChangeEntry[];
-};
-
 export type ChatMessageListRow =
   | ChatMessageListMessageRow
-  | ChatMessageListThinkingRow
-  | ChatMessageListFilesChangedRow;
+  | ChatMessageListThinkingRow;
 
 /**
  * thinking-hint 行常量：引用稳定，供 ChatMessageListVirtualBody 的 element 缓存命中，
@@ -223,43 +212,6 @@ export function coalesceConsecutiveToolActivityRows(
   return out;
 }
 
-function appendFilesChangedSummaryRows(
-  rows: ChatMessageListRow[],
-  foldedMessages: readonly ClaudeMessage[],
-  sessionStatus: ClaudeSession["status"],
-): void {
-  const placements = buildTurnFileChangeSummaryPlacements(foldedMessages, sessionStatus);
-  if (placements.length === 0) return;
-
-  const byAfterIndex = new Map<number, typeof placements>();
-  for (const placement of placements) {
-    const list = byAfterIndex.get(placement.afterOriginalIndex) ?? [];
-    list.push(placement);
-    byAfterIndex.set(placement.afterOriginalIndex, list);
-  }
-
-  // 从后往前插入，避免下标漂移；同一 afterIndex 保持 placements 原序。
-  const sortedAfterIndexes = Array.from(byAfterIndex.keys()).sort((a, b) => b - a);
-  for (const afterIndex of sortedAfterIndexes) {
-    const list = byAfterIndex.get(afterIndex)!;
-    let insertAt = -1;
-    for (let i = 0; i < rows.length; i += 1) {
-      const row = rows[i]!;
-      if (row.kind === "message" && messageRowCoveredIndexes(row).includes(afterIndex)) {
-        insertAt = i + 1;
-        break;
-      }
-    }
-    if (insertAt < 0) continue;
-    const summaryRows: ChatMessageListFilesChangedRow[] = list.map((p) => ({
-      kind: "files-changed-summary",
-      key: p.key,
-      files: p.files,
-    }));
-    rows.splice(insertAt, 0, ...summaryRows);
-  }
-}
-
 /** 从已 fold 的消息构建列表行（不再次 fold）。 */
 export function buildChatMessageListRowsFromFolded(
   foldedMessages: readonly ClaudeMessage[],
@@ -273,7 +225,6 @@ export function buildChatMessageListRowsFromFolded(
   }
 
   const coalesced = coalesceConsecutiveToolActivityRows(rows);
-  appendFilesChangedSummaryRows(coalesced, foldedMessages, options.sessionStatus);
 
   if (options.showListEndThinkingHint) {
     coalesced.push(THINKING_HINT_ROW);
@@ -443,12 +394,6 @@ export function tryPatchChatMessageListRowsTail(
       prefixRows.push(row);
       continue;
     }
-    if (row.kind === "files-changed-summary") {
-      // 保留已完成轮次的修改总结（位于末条 message 之前）。
-      if (passedLastMessageSlot) return null;
-      prefixRows.push(row);
-      continue;
-    }
   }
 
   let renderableBeforeLast = 0;
@@ -467,8 +412,6 @@ export function tryPatchChatMessageListRowsTail(
   const patched = lastRow ? [...prefixRows, lastRow] : [...prefixRows];
   // 末条若为仅工具活动，与前缀末尾工具组再合并。
   const nextRows = coalesceConsecutiveToolActivityRows(patched);
-  // 流式 tail-patch 不重算末轮 files-changed；仅当 status 变 idle 时全量重建会补上。
-  // 历史轮次摘要已在 prefixRows 中保留。
   if (options.showListEndThinkingHint) {
     nextRows.push(THINKING_HINT_ROW);
   }
@@ -498,10 +441,6 @@ function tryPatchRowsAfterFoldAppend(
     const prefixRows: ChatMessageListRow[] = [];
     for (const row of prevRows) {
       if (row.kind === "thinking-hint") continue;
-      if (row.kind === "files-changed-summary") {
-        prefixRows.push(row);
-        continue;
-      }
       if (row.kind === "message") {
         const covered = messageRowCoveredIndexes(row);
         if (covered.some((idx) => idx >= prevFolded.length)) return null;
@@ -530,10 +469,6 @@ function tryPatchRowsAfterFoldAppend(
       prefixRows.push(row);
       continue;
     }
-    if (row.kind === "files-changed-summary") {
-      // 仅保留落在未变更前缀内的摘要；后缀摘要由全量路径补。
-      continue;
-    }
   }
 
   const suffix: ChatMessageListRow[] = [];
@@ -542,9 +477,6 @@ function tryPatchRowsAfterFoldAppend(
     if (row) suffix.push(row);
   }
   const nextRows = coalesceConsecutiveToolActivityRows([...prefixRows, ...suffix]);
-  // The suffix rebuild discarded summary rows above. Restore completed turns even
-  // while a later turn is streaming; only the active turn remains deferred.
-  appendFilesChangedSummaryRows(nextRows, nextFolded, options.sessionStatus);
   if (options.showListEndThinkingHint) {
     nextRows.push(THINKING_HINT_ROW);
   }

@@ -108,7 +108,7 @@ pub fn list_remote_agents(
     } else {
         format!("SELECT {REMOTE_AGENT_COLS} FROM a2a_remote_agents ORDER BY updated_at DESC")
     };
-    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare_cached(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], row_to_remote_agent)
         .map_err(|e| e.to_string())?
@@ -399,12 +399,12 @@ impl A2aTaskRecord {
         self.to_protocol_task_opts(history_length, true)
     }
 
-    pub fn to_protocol_task_opts(
-        &self,
+    pub fn into_protocol_task_opts(
+        self,
         history_length: Option<u32>,
         include_artifacts: bool,
     ) -> Task {
-        let mut history = self.messages.clone();
+        let mut history = self.messages;
         if let Some(limit) = history_length {
             let limit = limit as usize;
             if history.len() > limit {
@@ -413,13 +413,13 @@ impl A2aTaskRecord {
         }
         let status_msg = if !self.response_text.trim().is_empty() {
             Some(Message::agent_text(
-                self.response_text.clone(),
+                self.response_text,
                 Some(self.context_id.clone()),
                 Some(self.id.clone()),
             ))
-        } else if let Some(err) = self.error_message.as_deref().filter(|s| !s.trim().is_empty()) {
+        } else if let Some(err) = self.error_message.filter(|s| !s.trim().is_empty()) {
             Some(Message::agent_text(
-                err.to_string(),
+                err,
                 Some(self.context_id.clone()),
                 Some(self.id.clone()),
             ))
@@ -430,15 +430,15 @@ impl A2aTaskRecord {
             .map(|dt| dt.to_rfc3339());
         Task {
             kind: "task".into(),
-            id: self.id.clone(),
-            context_id: self.context_id.clone(),
+            id: self.id,
+            context_id: self.context_id,
             status: TaskStatus {
                 state: self.state,
                 message: status_msg,
                 timestamp: ts,
             },
             artifacts: if include_artifacts {
-                self.artifacts.clone()
+                self.artifacts
             } else {
                 Vec::new()
             },
@@ -446,9 +446,18 @@ impl A2aTaskRecord {
             metadata: if self.metadata.is_null() {
                 None
             } else {
-                Some(self.metadata.clone())
+                Some(self.metadata)
             },
         }
+    }
+
+    pub fn to_protocol_task_opts(
+        &self,
+        history_length: Option<u32>,
+        include_artifacts: bool,
+    ) -> Task {
+        self.clone()
+            .into_protocol_task_opts(history_length, include_artifacts)
     }
 }
 
@@ -548,7 +557,7 @@ pub fn list_task_records(
 ) -> Result<Vec<A2aTaskRecord>, String> {
     let limit = limit.clamp(1, 200) as i64;
     let mut stmt = conn
-        .prepare(&format!(
+        .prepare_cached(&format!(
             "SELECT {TASK_COLS} FROM a2a_tasks
              WHERE (?1 IS NULL OR direction = ?1)
                AND (?2 IS NULL OR remote_agent_id = ?2)
@@ -588,7 +597,7 @@ pub fn list_inbound_protocol_tasks(
         .filter(|s| !s.is_empty());
 
     let mut stmt = conn
-        .prepare(&format!(
+        .prepare_cached(&format!(
             "SELECT {TASK_COLS} FROM a2a_tasks
              WHERE direction = 'inbound'
                AND (?1 IS NULL OR local_agent_id = ?1)
@@ -623,7 +632,7 @@ pub fn list_inbound_protocol_tasks(
         .into_iter()
         .skip(offset)
         .take(page_size as usize)
-        .map(|r| r.to_protocol_task_opts(params.history_length, include_artifacts))
+        .map(|r| r.into_protocol_task_opts(params.history_length, include_artifacts))
         .collect();
     let next_offset = offset + page_items.len();
     let next_page_token = if (next_offset as u32) < total_size {
@@ -666,7 +675,7 @@ pub fn find_inbound_task_ids_for_requirement(
     requirement_id: &str,
 ) -> Result<Vec<String>, String> {
     let mut stmt = conn
-        .prepare("SELECT id FROM a2a_tasks WHERE direction = 'inbound' AND requirement_id = ?1")
+        .prepare_cached("SELECT id FROM a2a_tasks WHERE direction = 'inbound' AND requirement_id = ?1")
         .map_err(|e| e.to_string())?;
     let ids = stmt
         .query_map(params![requirement_id], |r| r.get::<_, String>(0))
@@ -935,7 +944,7 @@ pub fn sync_inbound_task_from_collab(
     }
 
     // Sync any published Wise collaboration artifacts (`collab_artifact_versions`) as structured A2A DataParts.
-    if let Ok(mut stmt) = conn.prepare(
+    if let Ok(mut stmt) = conn.prepare_cached(
         "SELECT v.id, a.name, a.kind, v.version, v.commit_sha, v.endpoint, v.contract_json
          FROM collab_artifact_versions v
          JOIN collab_artifacts a ON a.id = v.artifact_id
@@ -1133,7 +1142,7 @@ pub fn list_push_notification_configs(
     task_id: &str,
 ) -> Result<Vec<A2aPushNotificationRecord>, String> {
     let mut stmt = conn
-        .prepare(&format!(
+        .prepare_cached(&format!(
             "SELECT {PUSH_COLS} FROM a2a_push_notification_configs WHERE task_id = ?1 ORDER BY created_at ASC"
         ))
         .map_err(|e| e.to_string())?;
