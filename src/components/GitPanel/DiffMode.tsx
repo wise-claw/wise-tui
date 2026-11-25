@@ -28,7 +28,7 @@ import { cancelClaudeInvocation } from "../../services/claude";
 import { needsPublishBranch } from "../../services/gitCommitPullPush";
 import { generateGitCommitMessageByAi } from "../../services/gitCommitMessageAi";
 import { gitLog } from "../../services/git";
-import type { GitFileStatus, GitLogEntry, GitStatusResponse } from "../../types";
+import type { GitFileStatus, GitStatusResponse } from "../../types";
 import { normalizeConventionalCommitMessage } from "../../utils/conventionalCommitMessage";
 import { openCodeReviewDrawer } from "../../constants/workflowUiEvents";
 import {
@@ -40,7 +40,6 @@ import { useScrollEndClass } from "../../hooks/useScrollEndClass";
 import { useGitChangesSelection } from "../../hooks/useGitChangesSelection";
 import { LEFT_SIDEBAR_SCROLLING_CLASS } from "../../constants/leftSidebarScrollPerformance";
 import { buildFileTree } from "./fileTree";
-import { formatRelativeTime } from "./gitPanelUtils";
 import { FileRow } from "./FileRow";
 import { FileTreeView } from "./FileTreeView";
 import { GitFileListSection } from "./GitFileListSection";
@@ -124,7 +123,6 @@ function DiffModeInner({
   const [aiSummaryLoading, setAiSummaryLoading] = useState(false);
   const [pushPreparing, setPushPreparing] = useState(false);
   const [commitHistory, setCommitHistory] = useState<string[]>([]);
-  const [latestCommit, setLatestCommit] = useState<GitLogEntry | null>(null);
   const commitMsgRef = useRef(commitMsg);
   const hasChangesRef = useRef(false);
   const commitSubmitLockRef = useRef(false);
@@ -208,30 +206,6 @@ function DiffModeInner({
   const behind = status.behind ?? 0;
   hasChangesRef.current = hasChanges;
   const needsPublish = needsPublishBranch(status);
-  const isFullyClean = !hasChanges && Boolean(status.branch) && !needsPublish && ahead === 0;
-
-  useEffect(() => {
-    if (!isFullyClean) {
-      setLatestCommit(null);
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const log = await gitLog(repositoryPath, 1);
-        if (!cancelled) {
-          setLatestCommit(log.entries[0] ?? null);
-        }
-      } catch {
-        if (!cancelled) {
-          setLatestCommit(null);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [isFullyClean, repositoryPath, status.branch, ahead, behind]);
 
   const handleOpenCodeReview = useCallback(() => {
     void loadCodeReviewSettings(repositoryPath)
@@ -905,33 +879,7 @@ function DiffModeInner({
                   </span>
                   <span>远端有新提交可拉取</span>
                 </div>
-              ) : latestCommit ? (
-                onOpenHistory ? (
-                  <button
-                    type="button"
-                    className="git-diff-mode__latest-commit git-diff-mode__latest-commit--clickable"
-                    title={`${latestCommit.sha.slice(0, 7)} · ${latestCommit.summary || "无提交说明"}（点击查看提交历史）`}
-                    onClick={onOpenHistory}
-                  >
-                    <span className="git-diff-mode__latest-commit-sha">{latestCommit.sha.slice(0, 7)}</span>
-                    <span className="git-diff-mode__latest-commit-dot" aria-hidden>·</span>
-                    <span className="git-diff-mode__latest-commit-summary">{latestCommit.summary || "无提交说明"}</span>
-                    <span className="git-diff-mode__latest-commit-time">{formatRelativeTime(latestCommit.timestamp)}</span>
-                  </button>
-                ) : (
-                  <div
-                    className="git-diff-mode__latest-commit"
-                    title={`${latestCommit.sha.slice(0, 7)} · ${latestCommit.summary || "无提交说明"}`}
-                  >
-                    <span className="git-diff-mode__latest-commit-sha">{latestCommit.sha.slice(0, 7)}</span>
-                    <span className="git-diff-mode__latest-commit-dot" aria-hidden>·</span>
-                    <span className="git-diff-mode__latest-commit-summary">{latestCommit.summary || "无提交说明"}</span>
-                    <span className="git-diff-mode__latest-commit-time">{formatRelativeTime(latestCommit.timestamp)}</span>
-                  </div>
-                )
-              ) : (
-                <div className="git-diff-mode__empty-subtitle">暂无未提交更改</div>
-              )}
+              ) : null}
             </div>
             <div className="git-diff-mode__empty-branch-pill">
               <GitBranchSwitcher
