@@ -32,7 +32,7 @@
   padding: 2px 8px 4px 16px;
   font-size: var(--app-sidebar-list-secondary-size, 12px);
   line-height: 1.3;
-  color: var(--ant-color-text-quaternary);
+  color: var(--ant-color-text-tertiary);
 }
 
 /* 对齐工作区导航子行：简洁胶囊圆角、26px 舒适行高 */
@@ -285,7 +285,7 @@
 
 .app-workspace-session-tree__time {
   grid-area: stack;
-  color: var(--ant-color-text-quaternary);
+  color: color-mix(in srgb, var(--ant-color-text-tertiary) 86%, var(--ant-color-text-quaternary));
   font-size: var(--app-sidebar-list-secondary-size, 12px);
   font-variant-numeric: tabular-nums;
   line-height: 14px;
@@ -352,9 +352,10 @@
   border: none;
   border-radius: 0;
   background: transparent;
-  color: var(--ant-color-text-secondary);
+  color: var(--ant-color-text-tertiary);
   font: inherit;
   font-size: var(--app-sidebar-list-secondary-size, 12px);
+  font-weight: 500;
   line-height: 22px;
   white-space: nowrap;
   text-align: left;
@@ -362,39 +363,41 @@
 }
 
 .app-workspace-session-tree__more:hover {
-  color: var(--ant-color-text);
-  background: color-mix(in srgb, var(--ant-color-fill-secondary) 72%, transparent);
+  color: var(--ant-color-primary);
+  background: var(--wise-row-hover-bg);
 }
 
 .app-repository-new-session-btn {
   flex: 0 0 auto;
   opacity: 0;
   margin-left: 0;
-  width: 16px !important;
-  min-width: 16px !important;
-  height: 16px !important;
+  width: 20px !important;
+  min-width: 20px !important;
+  height: 20px !important;
+  border-radius: 5px !important;
   transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
 }
 
 .app-repository-new-session-btn svg {
-  width: 12px !important;
-  height: 12px !important;
+  width: 13px !important;
+  height: 13px !important;
 }
 
-/* 仓库快捷入口紧跟名称，群组、会话和分屏保持紧凑。 */
+/* 仓库快捷入口紧跟名称，与表头按钮统一 20px 命中热区。 */
 .app-repository-quick-actions {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  gap: 0;
+  gap: 2px;
 }
 
 .app-left-sidebar .app-repository-quick-actions .app-repository-header-btn {
-  flex: 0 0 16px;
-  width: 16px !important;
-  min-width: 16px !important;
-  height: 16px !important;
+  flex: 0 0 20px;
+  width: 20px !important;
+  min-width: 20px !important;
+  height: 20px !important;
   padding: 0;
+  border-radius: 5px !important;
 }
 
 .app-left-sidebar .app-repository-quick-actions .app-repository-header-btn svg {

@@ -1,4 +1,4 @@
-/* 左栏统一视觉体系：延续清透中性淡灰底色 + 洁净白模块表头 + 浮起白卡，靠微对比与纵深拉开左右层次。 */
+/* 左栏统一视觉体系：纯净中性浅灰底色 + 实色白表头 + 锐利白卡，确保高清晰度与专注度。 */
 .app-left-sidebar {
   --app-sidebar-list-font-size: 13px;
   --app-sidebar-list-row-min-height: 28px;
@@ -7,45 +7,45 @@
   --sidebar-topbar-surface: var(--wise-surface-rail);
   --sidebar-header-height: var(--wise-subbar-height, 32px);
   --sidebar-header-surface: #ffffff;
-  --sidebar-header-title-color: #1f2329;
-  --sidebar-header-bottom-line: #e5e8ee;
-  --sidebar-header-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  --sidebar-header-title-color: #111827;
+  --sidebar-header-bottom-line: #e3e7ee;
+  --sidebar-header-shadow: none;
   --sidebar-content-surface: var(--wise-surface-rail);
   --app-workspace-rail-left-bg: var(--sidebar-surface);
   --app-workspace-rail-left-tint: linear-gradient(transparent, transparent);
   --app-workspace-rail-left-fallback: var(--sidebar-surface);
-  --sidebar-hairline: #e5e8ee;
-  --sidebar-section-line: #e1e4eb;
-  --sidebar-rail-edge-shadow: inset -6px 0 10px -10px rgba(15, 23, 42, 0.085);
-  --sidebar-hover: rgba(15, 23, 42, 0.045);
-  --sidebar-selected: rgba(15, 23, 42, 0.075);
+  --sidebar-hairline: #e3e7ee;
+  --sidebar-section-line: #dfe3eb;
+  --sidebar-rail-edge-shadow: none;
+  --sidebar-hover: rgba(17, 24, 39, 0.045);
+  --sidebar-selected: rgba(47, 94, 245, 0.08);
   --sidebar-elevated-card: #ffffff;
-  --sidebar-elevated-border: rgba(15, 23, 42, 0.085);
-  --sidebar-elevated-shadow: 0 1px 2px rgba(15, 23, 42, 0.045), 0 2px 6px -3px rgba(15, 23, 42, 0.05);
-  --sidebar-segment-track: #f1f3f6;
-  --sidebar-segment-track-border: rgba(15, 23, 42, 0.055);
-  --sidebar-collapsed-pill-bg: rgba(255, 255, 255, 0.85);
+  --sidebar-elevated-border: #dce1ea;
+  --sidebar-elevated-shadow: 0 1px 2px rgba(17, 24, 39, 0.045);
+  --sidebar-segment-track: #eef0f4;
+  --sidebar-segment-track-border: rgba(17, 24, 39, 0.06);
+  --sidebar-collapsed-pill-bg: #ffffff;
 }
 
 :root[data-wise-theme="dark"] .app-left-sidebar {
-  --sidebar-surface: #16171a;
-  --sidebar-topbar-surface: #16171a;
-  --sidebar-header-surface: #1f2127;
-  --sidebar-header-title-color: rgba(244, 246, 250, 0.92);
-  --sidebar-header-bottom-line: rgba(255, 255, 255, 0.075);
-  --sidebar-header-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 1px 3px rgba(0, 0, 0, 0.28);
-  --sidebar-content-surface: #16171a;
-  --sidebar-hairline: rgba(255, 255, 255, 0.075);
-  --sidebar-section-line: rgba(255, 255, 255, 0.09);
-  --sidebar-rail-edge-shadow: inset -8px 0 14px -12px rgba(0, 0, 0, 0.42);
+  --sidebar-surface: #15181f;
+  --sidebar-topbar-surface: #15181f;
+  --sidebar-header-surface: #1d212b;
+  --sidebar-header-title-color: rgba(245, 247, 250, 0.94);
+  --sidebar-header-bottom-line: rgba(255, 255, 255, 0.08);
+  --sidebar-header-shadow: none;
+  --sidebar-content-surface: #15181f;
+  --sidebar-hairline: rgba(255, 255, 255, 0.08);
+  --sidebar-section-line: rgba(255, 255, 255, 0.095);
+  --sidebar-rail-edge-shadow: none;
   --sidebar-hover: rgba(255, 255, 255, 0.055);
-  --sidebar-selected: rgba(255, 255, 255, 0.095);
+  --sidebar-selected: rgba(108, 146, 255, 0.14);
   --sidebar-elevated-card: var(--ant-color-bg-elevated);
   --sidebar-elevated-border: var(--ant-color-border);
-  --sidebar-elevated-shadow: 0 1px 3px rgba(0, 0, 0, 0.36);
+  --sidebar-elevated-shadow: 0 1px 2px rgba(0, 0, 0, 0.34);
   --sidebar-segment-track: rgba(0, 0, 0, 0.28);
   --sidebar-segment-track-border: rgba(255, 255, 255, 0.06);
-  --sidebar-collapsed-pill-bg: rgba(255, 255, 255, 0.05);
+  --sidebar-collapsed-pill-bg: rgba(255, 255, 255, 0.055);
 }
 
 /* 整体侧栏壳体：清透淡灰表面 + 右缘极轻纵深，让右侧纯白主画布自然浮出 */
@@ -266,12 +266,12 @@
   padding: 0 4px 0 1px;
   margin-inline: 1px;
   border-radius: 5px;
-  background: color-mix(in srgb, var(--ant-color-warning) 10%, transparent);
+  background: transparent;
   transition: background-color var(--wise-motion-fast, 0.12s) ease;
 }
 
 .app-left-sidebar .git-panel-header-right .git-sync-count-btn-wrap:has(.sync-count):hover {
-  background: color-mix(in srgb, var(--ant-color-warning) 18%, transparent);
+  background: var(--sidebar-hover);
 }
 
 .app-left-sidebar .git-panel-header-right .git-sync-count-btn-wrap:has(.sync-count) .ant-btn.ant-btn-sm {
@@ -534,8 +534,8 @@
   background: var(--sidebar-elevated-card);
   color: var(--ant-color-text);
   box-shadow:
-    inset 0 0 0 1px var(--sidebar-elevated-border),
-    var(--sidebar-elevated-shadow);
+    inset 0 0 0 1px color-mix(in srgb, var(--ant-color-primary) 24%, var(--sidebar-elevated-border)),
+    0 1px 2px rgba(17, 24, 39, 0.04);
 }
 
 .app-left-sidebar .app-workspace-session-tree__row--active::before {
@@ -544,7 +544,7 @@
   left: 3px;
   top: 5px;
   bottom: 5px;
-  width: 2.5px;
+  width: 3px;
   border-radius: 999px;
   background: var(--ant-color-primary);
   display: block;

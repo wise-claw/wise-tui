@@ -4237,7 +4237,7 @@
   /* 不用 layout/paint contain：在 flex 子项上会算成极窄宽度，中文会逐字竖排 */
 }
 
-/* 仅空会话使用弹性布局，保留正常消息流的滚动计算。 */
+/* 仅空会话使用弹性布局，保持纯净锐利画布，避免光晕/底纹分散注意力。 */
 .app-claude-messages--empty {
   display: flex;
   flex-direction: column;
@@ -9392,8 +9392,9 @@ button.app-message-part-header:disabled:hover {
   position: relative;
   z-index: 1;
   border-color: var(--wise-chip-border);
-  background: var(--wise-chip-bg);
+  background: transparent;
   color: var(--wise-chip-color);
+  box-shadow: none;
 }
 
 .app-session-quick-pill--new-session.app-session-quick-pill--loading {
@@ -9407,8 +9408,9 @@ button.app-message-part-header:disabled:hover {
 
 .app-session-quick-pill--new-session:hover:not(:disabled) {
   color: var(--ant-color-primary);
-  border-color: color-mix(in srgb, var(--ant-color-primary) 40%, var(--ant-color-border));
-  background: color-mix(in srgb, var(--ant-color-primary) 7%, var(--wise-chip-bg));
+  border-color: color-mix(in srgb, var(--ant-color-primary) 42%, var(--ant-color-border));
+  background: var(--wise-chip-bg-hover);
+  box-shadow: none;
 }
 
 .app-session-quick-pill:active:not(:disabled) {
@@ -11545,20 +11547,29 @@ button.app-message-part-header:disabled:hover {
   place-items: center;
   width: 60px;
   height: 60px;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
   border: 1px solid var(--ant-color-border-secondary);
   border-radius: 16px;
   background: var(--ant-color-bg-elevated);
-  box-shadow: var(--wise-elevation-2);
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.05), 0 4px 10px -4px rgba(17, 24, 39, 0.08);
+  transition: transform var(--wise-motion-base) var(--wise-ease-spring), border-color var(--wise-motion-fast) var(--wise-ease-out);
 }
 .app-claude-messages-empty__brand::before,
 .app-claude-messages-empty__brand::after {
   content: none;
 }
-.app-claude-messages-empty__brand img { width: 40px; height: 40px; object-fit: contain; }
+.app-claude-messages-empty__brand:hover {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 36%, var(--ant-color-border));
+  transform: translateY(-1px);
+}
+.app-claude-messages-empty__brand img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
 .app-claude-messages-empty__eyebrow {
-  margin: 0 0 6px;
-  color: var(--ant-color-text-tertiary);
+  margin: 0 0 8px;
+  color: var(--ant-color-primary);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.16em;
@@ -11566,11 +11577,11 @@ button.app-message-part-header:disabled:hover {
 }
 .app-claude-messages-empty__heading {
   margin: 0;
+  font-size: 25px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.025em;
   color: var(--ant-color-text);
-  font-size: 24px;
-  font-weight: 600;
-  line-height: 1.32;
-  letter-spacing: -0.02em;
 }
 
 .app-claude-messages-empty__context-row {
@@ -11584,11 +11595,11 @@ button.app-message-part-header:disabled:hover {
   align-items: center;
   gap: 6px;
   max-width: min(460px, 100%);
-  height: 28px;
+  height: 29px;
   padding: 0 12px;
-  border: 1px solid var(--wise-chip-border);
+  border: 1px solid var(--ant-color-border);
   border-radius: 999px;
-  background: var(--wise-chip-bg-subtle);
+  background: var(--wise-surface-rail);
   color: var(--ant-color-text-secondary);
   font: inherit;
   font-size: 12px;
@@ -11597,13 +11608,12 @@ button.app-message-part-header:disabled:hover {
   transition:
     border-color var(--wise-motion-fast) var(--wise-ease-out),
     background-color var(--wise-motion-fast) var(--wise-ease-out),
-    color var(--wise-motion-fast) var(--wise-ease-out),
-    box-shadow var(--wise-motion-fast) var(--wise-ease-out);
+    color var(--wise-motion-fast) var(--wise-ease-out);
 }
 
 .app-claude-messages-empty__context-chip:hover:not(:disabled),
 .app-claude-messages-empty__context-chip:focus-visible:not(:disabled) {
-  border-color: color-mix(in srgb, var(--ant-color-primary) 42%, var(--ant-color-border));
+  border-color: color-mix(in srgb, var(--ant-color-primary) 52%, var(--ant-color-border));
   background: var(--ant-color-bg-container);
   color: var(--ant-color-text);
   outline: none;
@@ -11641,9 +11651,9 @@ button.app-message-part-header:disabled:hover {
 .app-claude-messages-empty__context-copy {
   font-size: 11px;
   color: var(--ant-color-text-tertiary);
-  opacity: 0.45;
+  opacity: 0.65;
   flex-shrink: 0;
-  transition: opacity var(--wise-motion-fast) var(--wise-ease-out);
+  transition: opacity var(--wise-motion-fast) var(--wise-ease-out), color var(--wise-motion-fast) var(--wise-ease-out);
 }
 
 .app-claude-messages-empty__context-chip:hover:not(:disabled) .app-claude-messages-empty__context-copy {
@@ -11655,8 +11665,8 @@ button.app-message-part-header:disabled:hover {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
-  gap: 10px;
-  width: min(560px, 100%);
+  gap: 11px;
+  width: min(576px, 100%);
   margin-top: 22px;
   text-align: left;
 }
@@ -11668,19 +11678,20 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-claude-messages-empty__starter {
+  --starter-accent: var(--ant-color-primary);
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 12px;
   flex: 1 1 auto;
   width: 100%;
   height: 100%;
-  min-height: 62px;
+  min-height: 64px;
   padding: 11px 32px 11px 12px;
   box-sizing: border-box;
-  border: 1px solid var(--wise-chip-border);
+  border: 1px solid var(--ant-color-border);
   border-radius: 12px;
   background: var(--ant-color-bg-elevated);
-  box-shadow: var(--wise-elevation-1);
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04);
   color: var(--ant-color-text);
   font: inherit;
   text-align: left;
@@ -11692,11 +11703,24 @@ button.app-message-part-header:disabled:hover {
     transform var(--wise-motion-fast) var(--wise-ease-out);
 }
 
+.app-claude-messages-empty__starter:has(.app-claude-messages-empty__starter-icon--architecture) {
+  --starter-accent: #2f5ef5;
+}
+.app-claude-messages-empty__starter:has(.app-claude-messages-empty__starter-icon--review) {
+  --starter-accent: #16a34a;
+}
+.app-claude-messages-empty__starter:has(.app-claude-messages-empty__starter-icon--debug) {
+  --starter-accent: #d97706;
+}
+.app-claude-messages-empty__starter:has(.app-claude-messages-empty__starter-icon--plan) {
+  --starter-accent: #7c3aed;
+}
+
 .app-claude-messages-empty__starter:hover,
 .app-claude-messages-empty__starter:focus-visible {
-  border-color: color-mix(in srgb, var(--ant-color-primary) 38%, var(--ant-color-border));
-  background: color-mix(in srgb, var(--ant-color-primary) 2.5%, var(--ant-color-bg-elevated));
-  box-shadow: var(--wise-elevation-2);
+  border-color: color-mix(in srgb, var(--starter-accent) 55%, var(--ant-color-border));
+  background: color-mix(in srgb, var(--starter-accent) 3%, var(--ant-color-bg-elevated));
+  box-shadow: 0 3px 10px -4px rgba(17, 24, 39, 0.1);
   transform: translateY(-1px);
   outline: none;
 }
@@ -11710,42 +11734,65 @@ button.app-message-part-header:disabled:hover {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  font-size: 14px;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  font-size: 16px;
   border: 1px solid transparent;
   box-sizing: border-box;
+  transition: transform var(--wise-motion-base) var(--wise-ease-spring);
+}
+
+.app-claude-messages-empty__starter:hover .app-claude-messages-empty__starter-icon {
+  transform: scale(1.06);
 }
 
 .app-claude-messages-empty__starter-icon--architecture {
-  color: var(--ant-color-primary);
-  background: color-mix(in srgb, var(--ant-color-primary) 8%, var(--ant-color-bg-container));
-  border-color: color-mix(in srgb, var(--ant-color-primary) 16%, transparent);
+  color: #2f5ef5;
+  background: rgba(47, 94, 245, 0.08);
+  border-color: rgba(47, 94, 245, 0.18);
 }
 
 .app-claude-messages-empty__starter-icon--review {
-  color: var(--ant-color-success);
-  background: color-mix(in srgb, var(--ant-color-success) 8%, var(--ant-color-bg-container));
-  border-color: color-mix(in srgb, var(--ant-color-success) 16%, transparent);
+  color: #15803d;
+  background: rgba(22, 163, 74, 0.08);
+  border-color: rgba(22, 163, 74, 0.18);
 }
 
 .app-claude-messages-empty__starter-icon--debug {
-  color: var(--ant-color-warning);
-  background: color-mix(in srgb, var(--ant-color-warning) 9%, var(--ant-color-bg-container));
-  border-color: color-mix(in srgb, var(--ant-color-warning) 18%, transparent);
+  color: #c25e0a;
+  background: rgba(217, 119, 6, 0.09);
+  border-color: rgba(217, 119, 6, 0.2);
 }
 
 .app-claude-messages-empty__starter-icon--plan {
-  color: #6d40c7;
-  background: color-mix(in srgb, #6d40c7 8%, var(--ant-color-bg-container));
-  border-color: color-mix(in srgb, #6d40c7 16%, transparent);
+  color: #7c3aed;
+  background: rgba(124, 58, 237, 0.08);
+  border-color: rgba(124, 58, 237, 0.18);
+}
+
+:root[data-wise-theme="dark"] .app-claude-messages-empty__starter-icon--architecture {
+  color: #82a4ff;
+  background: rgba(108, 146, 255, 0.14);
+  border-color: rgba(108, 146, 255, 0.26);
+}
+
+:root[data-wise-theme="dark"] .app-claude-messages-empty__starter-icon--review {
+  color: #34d399;
+  background: rgba(52, 211, 153, 0.14);
+  border-color: rgba(52, 211, 153, 0.26);
+}
+
+:root[data-wise-theme="dark"] .app-claude-messages-empty__starter-icon--debug {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.26);
 }
 
 :root[data-wise-theme="dark"] .app-claude-messages-empty__starter-icon--plan {
-  color: #b37feb;
-  background: rgba(179, 127, 235, 0.14);
-  border-color: rgba(179, 127, 235, 0.24);
+  color: #c4b5fd;
+  background: rgba(167, 139, 250, 0.14);
+  border-color: rgba(167, 139, 250, 0.26);
 }
 
 .app-claude-messages-empty__starter-copy {
@@ -11791,7 +11838,7 @@ button.app-message-part-header:disabled:hover {
   background: transparent;
   color: var(--ant-color-text-tertiary);
   font-size: 12px;
-  opacity: 0;
+  opacity: 0.36;
   cursor: pointer;
   transition:
     opacity var(--wise-motion-fast) var(--wise-ease-out),
@@ -11801,7 +11848,7 @@ button.app-message-part-header:disabled:hover {
 
 .app-claude-messages-empty__starter-wrap:hover .app-claude-messages-empty__starter-send,
 .app-claude-messages-empty__starter-wrap:focus-within .app-claude-messages-empty__starter-send {
-  opacity: 0.85;
+  opacity: 0.92;
 }
 
 .app-claude-messages-empty__starter-send:hover,
@@ -11868,10 +11915,10 @@ button.app-message-part-header:disabled:hover {
   min-width: 26px;
   height: 20px;
   padding: 0 6px;
-  border: 1px solid var(--wise-chip-border);
+  border: 1px solid var(--ant-color-border);
   border-radius: 5px;
-  background: var(--wise-chip-bg-subtle);
-  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--ant-color-text) 6%, transparent);
+  background: var(--ant-color-bg-container);
+  box-shadow: 0 1px 0 var(--ant-color-border-secondary);
   font-family: var(--ant-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 10.5px;
   font-weight: 500;

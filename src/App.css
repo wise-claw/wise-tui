@@ -54,25 +54,32 @@
   --wise-font-size-xl: 17px;    /* 标题 */
   --wise-line-height-base: 1.55;
   --wise-line-height-tight: 1.35;
-  /* ── 清透中性白灰表面体系：侧栏淡灰 / 主阅读区洁净白 / 内凹微灰 / 浮起白卡 ── */
+  /* ── 清透雾蓝灰表面体系：侧栏雾蓝灰 / 主阅读区洁净白 / 内凹微冷灰 / 浮起白卡 ── */
+  --wise-accent-secondary: #7c5cff;
+  --wise-accent-gradient: linear-gradient(135deg, #3b63f6 0%, #6d5dfc 100%);
+  --wise-accent-soft-gradient: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--ant-color-primary) 11%, transparent) 0%,
+    color-mix(in srgb, var(--wise-accent-secondary) 9%, transparent) 100%
+  );
   --wise-surface-rail: var(--ant-color-bg-layout);
   --wise-surface-canvas: var(--ant-color-bg-container);
   --wise-surface-recessed: color-mix(in srgb, var(--ant-color-bg-layout) 68%, var(--ant-color-bg-container));
   --wise-surface-elevated: var(--ant-color-bg-elevated);
-  --wise-rail-divider: #dfe3ea;
+  --wise-rail-divider: #dfe4f0;
   --app-workspace-stage-bg: var(--wise-surface-canvas);
   /* 卡片/浮层与画布之间的发丝描边 */
   --wise-hairline: var(--ant-color-border-secondary);
-  --wise-card-shadow: 0 1px 2px color-mix(in srgb, var(--ant-color-text) 4%, transparent),
-    0 6px 18px -10px color-mix(in srgb, var(--ant-color-text) 10%, transparent);
-  --app-workspace-glass-blur: blur(12px) saturate(110%);
+  --wise-card-shadow: 0 1px 2px color-mix(in srgb, var(--ant-color-text) 4.5%, transparent),
+    0 8px 20px -10px color-mix(in srgb, var(--ant-color-primary) 10%, rgba(24, 39, 75, 0.09));
+  --app-workspace-glass-blur: blur(12px) saturate(118%);
   --app-workspace-glass-base: var(--wise-surface-elevated);
   --app-workspace-glass-border: var(--ant-color-border-secondary);
   --app-workspace-glass-inset-glow: none;
   --app-workspace-glass-shadow: var(--wise-elevation-2);
-  --app-workspace-active-glow: 0 0 0 1px color-mix(in srgb, var(--ant-color-primary) 24%, transparent);
+  --app-workspace-active-glow: 0 0 0 1px color-mix(in srgb, var(--ant-color-primary) 26%, transparent);
   --app-workspace-rail-left-tint: linear-gradient(transparent, transparent);
-  /* 左栏统一铺底：克制中性灰，不带蓝味，让主画布纯白与浮起卡片层次分明 */
+  /* 左栏统一铺底：清透雾蓝灰，让主画布纯白与浮起卡片层次分明 */
   --app-workspace-rail-left-bg: var(--wise-surface-rail);
   --app-workspace-rail-right-tint: linear-gradient(transparent, transparent);
   /* 左/右栏收起展开：统一时长与缓动 */
@@ -110,19 +117,19 @@
   --wise-chip-gap: 5px;
   --wise-chip-font-size: 11.5px;
   --wise-chip-font-weight: 500;
-  --wise-chip-border: color-mix(in srgb, var(--ant-color-border) 78%, var(--ant-color-border-secondary));
-  --wise-chip-border-hover: var(--ant-color-border);
+  --wise-chip-border: color-mix(in srgb, var(--ant-color-border) 80%, var(--ant-color-border-secondary));
+  --wise-chip-border-hover: color-mix(in srgb, var(--ant-color-primary) 32%, var(--ant-color-border));
   --wise-chip-bg: var(--ant-color-bg-container);
   --wise-chip-bg-subtle: color-mix(in srgb, var(--wise-surface-recessed) 78%, var(--ant-color-bg-container));
   --wise-chip-bg-hover: var(--ant-color-fill-tertiary);
   --wise-chip-color: var(--ant-color-text-secondary);
   --wise-chip-color-hover: var(--ant-color-text);
 
-  /* ═══ 层级（elevation）：1 贴地卡片 → 4 浮层（清透中性阴影） ═══ */
-  --wise-elevation-1: 0 1px 2px rgba(31, 35, 40, 0.045);
-  --wise-elevation-2: 0 1px 3px rgba(31, 35, 40, 0.05), 0 4px 12px -4px rgba(31, 35, 40, 0.065);
-  --wise-elevation-3: 0 2px 6px rgba(31, 35, 40, 0.05), 0 10px 28px -8px rgba(31, 35, 40, 0.10);
-  --wise-elevation-4: 0 4px 12px rgba(31, 35, 40, 0.06), 0 20px 48px -12px rgba(31, 35, 40, 0.16);
+  /* ═══ 层级（elevation）：收紧投影半径，保持界面干净利落 ═══ */
+  --wise-elevation-1: 0 1px 2px rgba(17, 24, 39, 0.045);
+  --wise-elevation-2: 0 1px 2px rgba(17, 24, 39, 0.05), 0 4px 10px -4px rgba(17, 24, 39, 0.065);
+  --wise-elevation-3: 0 2px 6px rgba(17, 24, 39, 0.055), 0 10px 24px -8px rgba(17, 24, 39, 0.10);
+  --wise-elevation-4: 0 4px 10px rgba(17, 24, 39, 0.065), 0 18px 40px -12px rgba(17, 24, 39, 0.15);
 
   /* ═══ 高光基色 ═══ */
   --wise-glass-highlight-faint: color-mix(in srgb, #ffffff 6%, transparent);
@@ -137,28 +144,30 @@
   --wise-ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
 
   /* ═══ 焦点环：键盘可达性统一表达 ═══ */
-  --wise-focus-ring: 0 0 0 2px color-mix(in srgb, var(--ant-color-primary) 26%, transparent);
+  --wise-focus-ring: 0 0 0 2px color-mix(in srgb, var(--ant-color-primary) 28%, transparent);
   --wise-focus-ring-inset: inset 0 0 0 1px var(--ant-color-primary);
 
   /* ═══ 可交互行的三态底色（侧栏、列表、Hub 卡片共用）═══ */
-  --wise-row-hover-bg: rgba(31, 35, 40, 0.045);
-  --wise-row-active-bg: rgba(31, 35, 40, 0.075);
-  --wise-row-selected-bg: color-mix(in srgb, var(--ant-color-primary) 8.5%, var(--ant-color-bg-container));
-  --wise-row-selected-border: color-mix(in srgb, var(--ant-color-primary) 24%, transparent);
+  --wise-row-hover-bg: rgba(30, 41, 78, 0.048);
+  --wise-row-active-bg: rgba(30, 41, 78, 0.08);
+  --wise-row-selected-bg: color-mix(in srgb, var(--ant-color-primary) 9.5%, var(--ant-color-bg-container));
+  --wise-row-selected-border: color-mix(in srgb, var(--ant-color-primary) 28%, transparent);
 
   /* 工作区会话与文件树共用的清透中性导航底色。 */
-  --wise-navigation-accent: #76808b;
-  --wise-navigation-hover-bg: rgba(31, 35, 40, 0.045);
-  --wise-navigation-selected-bg: rgba(31, 35, 40, 0.075);
+  --wise-navigation-accent: #64748b;
+  --wise-navigation-hover-bg: rgba(30, 41, 78, 0.048);
+  --wise-navigation-selected-bg: rgba(30, 41, 78, 0.08);
 }
 
 :root[data-wise-theme="dark"],
 :root[data-wise-theme="dark"] .ant-app {
-  --wise-surface-rail: #16171a;
+  --wise-accent-secondary: #9b82ff;
+  --wise-accent-gradient: linear-gradient(135deg, #5b82ff 0%, #8c6eff 100%);
+  --wise-surface-rail: #141720;
   --wise-surface-canvas: var(--ant-color-bg-container);
-  --wise-surface-recessed: #222429;
+  --wise-surface-recessed: #1f2331;
   --wise-surface-elevated: var(--ant-color-bg-elevated);
-  --wise-rail-divider: #2c303a;
+  --wise-rail-divider: #262c3d;
   --wise-navigation-accent: #9ea5b0;
   --wise-navigation-hover-bg: rgba(255, 255, 255, 0.055);
   --wise-navigation-selected-bg: rgba(255, 255, 255, 0.095);

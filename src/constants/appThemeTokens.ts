@@ -46,54 +46,54 @@ interface ThemePalette {
 }
 
 const LIGHT_PALETTE: ThemePalette = {
-  // 护眼克制钴蓝：略降饱和度，焦点清晰且长时间看不刺眼
-  primary: "#2b64c9",
-  info: "#2b64c9",
-  success: "#1f7a4c",
-  warning: "#b35c0e",
-  error: "#c93b3b",
-  // 清透中性白灰阶梯：侧栏淡灰 #f5f6f7 → 右侧主阅读区洁净白 #ffffff → 浮层白 #ffffff，干净利落不发黄发脏
-  bgLayout: "#f5f6f7",
+  // 明快利落的皇家蓝：焦点清晰、高对比，避免灰蒙感
+  primary: "#2f5ef5",
+  info: "#2563eb",
+  success: "#16a34a",
+  warning: "#d97706",
+  error: "#dc2626",
+  // 极简通透中性浅灰阶梯：侧栏干净浅灰 #f6f7f9 → 右侧主阅读区纯白 #ffffff，无泛蓝发糊感
+  bgLayout: "#f6f7f9",
   bgContainer: "#ffffff",
   bgElevated: "#ffffff",
-  siderBg: "#f5f6f7",
-  // 干净发丝描边：边界规整清晰，无杂色干扰
-  border: "#dfe2e6",
-  borderSecondary: "#eceef1",
-  split: "#eceef1",
-  // 扎实清晰的墨色层级：正文深墨不发灰，次级与辅助文字同样利落易读
-  text: "#0f1115",
-  textSecondary: "#383d45",
-  textTertiary: "#5a616c",
-  textQuaternary: "#828994",
-  // 清透中性微填充：hover 与按压反馈克制干净
-  fillSecondary: "rgba(15, 17, 21, 0.075)",
-  fillTertiary: "rgba(15, 17, 21, 0.045)",
-  fillQuaternary: "rgba(15, 17, 21, 0.025)",
+  siderBg: "#f6f7f9",
+  // 利落发丝描边：边界清晰锐利
+  border: "#d8dde6",
+  borderSecondary: "#e6e9ef",
+  split: "#e6e9ef",
+  // 高清晰度深墨文字层级：正文与次级信息均扎实锐利，保障专注阅读
+  text: "#111827",
+  textSecondary: "#374151",
+  textTertiary: "#5b6472",
+  textQuaternary: "#8b94a3",
+  // 干净利落的交互微填充
+  fillSecondary: "rgba(17, 24, 39, 0.07)",
+  fillTertiary: "rgba(17, 24, 39, 0.04)",
+  fillQuaternary: "rgba(17, 24, 39, 0.022)",
 };
 
 const DARK_PALETTE: ThemePalette = {
-  // 深炭底上的柔和钴蓝，保证可读性且避免荧光刺眼
-  primary: "#6c9ef0",
-  info: "#6c9ef0",
-  success: "#4cad68",
-  warning: "#d49b3b",
-  error: "#e06c65",
-  // 洁净深炭层级：铺底 #121315 → 侧栏 #16171a → 主画布 #1b1c20 → 浮层 #23252a
-  bgLayout: "#121315",
-  bgContainer: "#1b1c20",
-  bgElevated: "#23252a",
-  siderBg: "#16171a",
-  border: "#32353d",
-  borderSecondary: "#262930",
-  split: "#262930",
-  // 清晰浅白文字：高辨识度且不刺眼
-  text: "rgba(244, 245, 247, 0.95)",
-  textSecondary: "rgba(222, 226, 232, 0.78)",
-  textTertiary: "rgba(176, 182, 192, 0.76)",
-  textQuaternary: "rgba(148, 155, 166, 0.52)",
+  // 深色底上的利落皇家蓝：高辨识度不发虚
+  primary: "#6c92ff",
+  info: "#6c92ff",
+  success: "#34d399",
+  warning: "#f59e0b",
+  error: "#f87171",
+  // 干净深炭层级：铺底 #111318 → 侧栏 #15181f → 主画布 #1a1d24 → 浮层 #222630
+  bgLayout: "#111318",
+  bgContainer: "#1a1d24",
+  bgElevated: "#222630",
+  siderBg: "#15181f",
+  border: "#303644",
+  borderSecondary: "#242934",
+  split: "#242934",
+  // 高清晰度浅白文字
+  text: "rgba(245, 247, 250, 0.96)",
+  textSecondary: "rgba(220, 225, 235, 0.82)",
+  textTertiary: "rgba(168, 176, 190, 0.78)",
+  textQuaternary: "rgba(136, 145, 160, 0.54)",
   fillSecondary: "rgba(255, 255, 255, 0.085)",
-  fillTertiary: "rgba(255, 255, 255, 0.052)",
+  fillTertiary: "rgba(255, 255, 255, 0.05)",
   fillQuaternary: "rgba(255, 255, 255, 0.028)",
 };
 
@@ -121,17 +121,16 @@ function sharedShapeTokens() {
 function shadowTokens(dark: boolean) {
   if (dark) {
     return {
-      // 深色下用「微描边贴地 + 柔和环境」两层，保留浮层边缘清晰度
-      boxShadow: "0 1px 2px rgba(0, 0, 0, 0.45), 0 8px 24px -8px rgba(0, 0, 0, 0.65)",
-      boxShadowSecondary: "0 2px 8px rgba(0, 0, 0, 0.48), 0 18px 44px -14px rgba(0, 0, 0, 0.78)",
+      boxShadow: "0 1px 2px rgba(0, 0, 0, 0.45), 0 6px 18px -6px rgba(0, 0, 0, 0.62)",
+      boxShadowSecondary: "0 2px 6px rgba(0, 0, 0, 0.48), 0 14px 36px -12px rgba(0, 0, 0, 0.75)",
       boxShadowTertiary: "0 1px 2px rgba(0, 0, 0, 0.42)",
     } as const;
   }
   return {
-    // 浅色下用极轻 1px 接触阴影定形，再叠克制弥散阴影，呈现清透悬浮层次
-    boxShadow: "0 1px 2px rgba(31, 35, 40, 0.04), 0 6px 20px -8px rgba(31, 35, 40, 0.09)",
-    boxShadowSecondary: "0 2px 6px rgba(31, 35, 40, 0.05), 0 16px 40px -14px rgba(31, 35, 40, 0.13)",
-    boxShadowTertiary: "0 1px 2px rgba(31, 35, 40, 0.035)",
+    // 收紧扩散半径：利落贴地阴影，杜绝发糊发脏
+    boxShadow: "0 1px 2px rgba(17, 24, 39, 0.05), 0 4px 12px -4px rgba(17, 24, 39, 0.07)",
+    boxShadowSecondary: "0 2px 6px rgba(17, 24, 39, 0.06), 0 12px 28px -10px rgba(17, 24, 39, 0.10)",
+    boxShadowTertiary: "0 1px 2px rgba(17, 24, 39, 0.04)",
   } as const;
 }
 

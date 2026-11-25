@@ -113,13 +113,13 @@
   font-weight: 500;
 }
 
-/* 悬浮指令输入卡：14px 柔和圆角 + 精密发丝边框 + 轻浮投影，聚焦时呈现清透光环 */
+/* 悬浮指令输入卡：14px 柔和圆角 + 锐利描边 + 收敛贴地阴影 */
 .app-claude-semi-chat-input-wrap .semi-aiChatInput {
   padding: 12px 14px 10px;
   border-radius: 14px;
   background: var(--ant-color-bg-elevated);
-  border: 1px solid color-mix(in srgb, var(--ant-color-border) 88%, var(--ant-color-border-secondary));
-  box-shadow: var(--wise-elevation-2);
+  border: 1px solid var(--ant-color-border);
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04), 0 4px 12px -6px rgba(17, 24, 39, 0.07);
   transition:
     border-color var(--wise-motion-base) var(--wise-ease-out),
     box-shadow var(--wise-motion-base) var(--wise-ease-out);
@@ -129,15 +129,12 @@
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput:hover {
-  border-color: color-mix(in srgb, var(--ant-color-text) 20%, var(--ant-color-border));
-  box-shadow: var(--wise-elevation-2);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 34%, var(--ant-color-border));
 }
 
 .app-claude-semi-chat-input-wrap:focus-within .semi-aiChatInput {
-  border-color: color-mix(in srgb, var(--ant-color-primary) 55%, var(--ant-color-border));
-  box-shadow:
-    0 0 0 3px color-mix(in srgb, var(--ant-color-primary) 11%, transparent),
-    var(--wise-elevation-2);
+  border-color: var(--ant-color-primary);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--ant-color-primary) 13%, transparent);
 }
 
 /* 编辑区至少 1 行、最多约 3 行（超出由 Semi 自带的 overflow:auto 滚动） */
@@ -228,22 +225,25 @@
   height: 14px;
 }
 
-/* 发送按钮：圆形主色实体按钮，悬停微亮、按下微收 */
+/* 发送按钮：品牌蓝紫渐变圆形按钮，悬停微亮浮起、按下微收 */
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-send:not(.semi-aiChatInput-footer-action-send-disabled) {
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--ant-color-primary) 28%, transparent);
+  background: var(--wise-accent-gradient, var(--ant-color-primary));
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ant-color-primary) 34%, transparent);
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-send:hover:not(.semi-aiChatInput-footer-action-send-disabled) {
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--ant-color-primary) 36%, transparent);
+  filter: brightness(1.06);
+  transform: translateY(-0.5px);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--ant-color-primary) 44%, transparent);
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-send:active:not(.semi-aiChatInput-footer-action-send-disabled) {
   transform: scale(0.94);
 }
 
-/* 禁用态采用克制中性灰底与柔和箭头，比发虚浅蓝更显高级感 */
+/* 禁用态采用柔和微冷灰底与清晰箭头 */
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-send-disabled {
-  background: var(--ant-color-fill-secondary);
+  background: color-mix(in srgb, var(--ant-color-primary) 7%, var(--ant-color-fill-secondary));
   color: var(--ant-color-text-quaternary);
   opacity: 1;
   box-shadow: none;

@@ -1,7 +1,7 @@
 .app-composer-model-picker {
   display: inline-flex;
   align-items: center;
-  max-width: min(260px, 44vw);
+  max-width: min(320px, 48vw);
 }
 
 .app-composer-model-picker__row {
@@ -16,7 +16,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: min(232px, 38vw);
+  max-width: min(296px, 44vw);
   height: var(--wise-chip-height);
   padding: 0 8px;
   margin: 0;

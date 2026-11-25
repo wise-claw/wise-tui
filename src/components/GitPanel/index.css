@@ -579,13 +579,20 @@
 .git-diff-mode__empty-brand {
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
-  border: 1px solid var(--sidebar-elevated-border, var(--ant-color-border-secondary));
-  border-radius: 13px;
-  background: var(--sidebar-elevated-card, var(--ant-color-bg-elevated));
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.055), 0 1px 2px rgba(15, 23, 42, 0.035);
+  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 22%, var(--sidebar-elevated-border, var(--ant-color-border-secondary)));
+  border-radius: 14px;
+  background: linear-gradient(
+    145deg,
+    var(--sidebar-elevated-card, var(--ant-color-bg-elevated)) 0%,
+    color-mix(in srgb, var(--ant-color-primary) 8%, var(--sidebar-elevated-card, var(--ant-color-bg-elevated))) 100%
+  );
+  box-shadow:
+    0 3px 12px -4px color-mix(in srgb, var(--ant-color-primary) 24%, rgba(24, 39, 75, 0.08)),
+    0 1px 2px rgba(24, 39, 75, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
   color: var(--ant-color-primary);
 }
 
@@ -733,30 +740,33 @@
 .git-diff-mode__quick-btn.ant-btn {
   flex: 0 0 auto;
   min-width: 0;
-  height: 22px !important;
-  padding: 0 6px !important;
-  gap: 3px !important;
-  border-radius: 5px !important;
-  border: none !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  color: var(--ant-color-text-tertiary) !important;
+  height: 24px !important;
+  padding: 0 8px !important;
+  gap: 4px !important;
+  border-radius: 6px !important;
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 85%, transparent) !important;
+  background: color-mix(in srgb, var(--sidebar-elevated-card, var(--ant-color-bg-elevated)) 78%, transparent) !important;
+  box-shadow: 0 1px 2px rgba(24, 39, 75, 0.03) !important;
+  color: var(--ant-color-text-secondary) !important;
   font-size: 11.5px !important;
-  font-weight: 400 !important;
+  font-weight: 500 !important;
   transition:
     background-color var(--wise-motion-fast, 0.12s) ease,
+    border-color var(--wise-motion-fast, 0.12s) ease,
     color var(--wise-motion-fast, 0.12s) ease !important;
 }
 
 .git-diff-mode__quick-btn.ant-btn .ant-btn-icon {
   margin-inline-end: 0 !important;
   font-size: 11px;
-  color: inherit;
+  color: var(--ant-color-primary);
+  opacity: 0.85;
 }
 
 .git-diff-mode__quick-btn.ant-btn:hover:not(:disabled) {
-  background: var(--sidebar-hover, var(--ant-color-fill-tertiary)) !important;
-  color: var(--ant-color-text) !important;
+  background: var(--sidebar-elevated-card, var(--ant-color-bg-elevated)) !important;
+  border-color: color-mix(in srgb, var(--ant-color-primary) 34%, var(--ant-color-border)) !important;
+  color: var(--ant-color-primary) !important;
 }
 
 .git-diff-mode__quick-btn--primary.ant-btn {
@@ -1487,7 +1497,7 @@
   line-height: 21px;
   border: none !important;
   border-radius: 5px !important;
-  background: color-mix(in srgb, var(--ant-color-primary) 10%, transparent) !important;
+  background: transparent !important;
   box-shadow: none !important;
   color: var(--ant-color-primary);
 }
@@ -1521,7 +1531,7 @@
 .git-commit-card__footer .git-push-btn.ant-btn-text:hover:not(:disabled),
 .git-commit-card__footer .git-push-btn.ant-btn-text:focus:not(:disabled) {
   color: var(--ant-color-primary-hover, var(--ant-color-primary)) !important;
-  background: color-mix(in srgb, var(--ant-color-primary) 16%, transparent) !important;
+  background: var(--wise-row-hover-bg) !important;
 }
 
 .git-commit-card__footer .git-push-btn.ant-btn-text:disabled {

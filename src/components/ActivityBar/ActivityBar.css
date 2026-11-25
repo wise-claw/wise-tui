@@ -11,14 +11,14 @@
   justify-content: space-between;
   padding: 0 0 10px;
   box-sizing: border-box;
-  background: color-mix(in srgb, var(--wise-surface-rail) 88%, var(--ant-color-fill-tertiary));
+  background: #f1f3f6;
   border-right: 1px solid var(--wise-rail-divider, var(--ant-color-border-secondary));
   user-select: none;
   -webkit-user-select: none;
 }
 
 :root[data-wise-theme="dark"] .app-activity-bar {
-  background: #121316;
+  background: #111318;
   border-right-color: var(--wise-rail-divider, rgba(255, 255, 255, 0.08));
 }
 
@@ -77,14 +77,17 @@
     background-color var(--wise-motion-fast, 0.12s) var(--wise-ease-out, ease),
     color var(--wise-motion-fast, 0.12s) var(--wise-ease-out, ease),
     border-color var(--wise-motion-fast, 0.12s) var(--wise-ease-out, ease),
-    box-shadow var(--wise-motion-fast, 0.12s) var(--wise-ease-out, ease),
     transform var(--wise-motion-fast, 0.12s) var(--wise-ease-out, ease);
   -webkit-app-region: no-drag;
 }
 
 .app-activity-bar__btn:hover {
-  background: var(--wise-row-hover-bg);
+  background: rgba(17, 24, 39, 0.055);
   color: var(--ant-color-text);
+}
+
+:root[data-wise-theme="dark"] .app-activity-bar__btn:hover {
+  background: rgba(255, 255, 255, 0.065);
 }
 
 .app-activity-bar__btn:active {
@@ -92,34 +95,35 @@
 }
 
 .app-activity-bar__btn--active {
-  background: color-mix(in srgb, var(--ant-color-primary) 11%, transparent);
-  border-color: transparent;
+  background: #ffffff;
+  border-color: color-mix(in srgb, var(--ant-color-primary) 26%, var(--ant-color-border-secondary));
   color: var(--ant-color-primary);
-  box-shadow: none;
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.06);
 }
 
 .app-activity-bar__btn--active:hover {
-  background: color-mix(in srgb, var(--ant-color-primary) 15%, transparent);
+  background: #ffffff;
   color: var(--ant-color-primary);
 }
 
 :root[data-wise-theme="dark"] .app-activity-bar__btn--active {
-  background: color-mix(in srgb, var(--ant-color-primary) 18%, transparent);
-  border-color: transparent;
+  background: color-mix(in srgb, var(--ant-color-primary) 18%, #1a1d24);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 38%, transparent);
+  box-shadow: none;
 }
 
 :root[data-wise-theme="dark"] .app-activity-bar__btn--active:hover {
-  background: color-mix(in srgb, var(--ant-color-primary) 24%, transparent);
+  background: color-mix(in srgb, var(--ant-color-primary) 24%, #1a1d24);
 }
 
 .app-activity-bar__btn--active::before {
   content: "";
   position: absolute;
   left: -6px;
-  top: 8px;
-  bottom: 8px;
-  width: 2.5px;
-  border-radius: 0 2px 2px 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
   background: var(--ant-color-primary);
 }
 
