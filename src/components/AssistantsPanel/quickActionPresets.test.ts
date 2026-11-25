@@ -68,9 +68,9 @@ describe("quickActionPresets helpers", () => {
     expect(
       pickPreferredDefaultEngineId([
         makeAgent({ id: "custom:foo", backend: "custom", kind: "custom", command: "foo", available: true }),
-        makeAgent({ id: "gemini", backend: "gemini", kind: "gemini", command: "gemini", available: true }),
+        makeAgent({ id: "opencode", backend: "opencode", kind: "opencode", command: "opencode", available: true }),
       ]),
-    ).toBe("gemini");
+    ).toBe("opencode");
   });
 
   test("buildUniqueQuickActionName avoids collisions cleanly", () => {

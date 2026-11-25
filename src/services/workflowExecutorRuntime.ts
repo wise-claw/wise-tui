@@ -9,7 +9,6 @@ import { resolveTeamDispatchTargetEmployee } from "./workflowGraphHelpers";
 const VALID_ENGINES = new Set<SessionExecutionEngine>([
   "claude",
   "codex-rpc",
-  "gemini",
   "cursor",
   "deepseek",
   "codebuddy",

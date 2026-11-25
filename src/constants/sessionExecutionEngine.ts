@@ -5,7 +5,6 @@ export type SessionExecutionEngine =
   | "cursor"
   | "deepseek"
   | "codebuddy"
-  | "gemini"
   | "opencode"
   | "qoder"
   | "antigravity";
@@ -44,11 +43,6 @@ export const SESSION_EXECUTION_ENGINE_LABELS: Record<
     short: "CodeBuddy",
     description: "腾讯 CodeBuddy CLI（codebuddy --acp，与 WorkBuddy 积分互通）",
   },
-  gemini: {
-    title: "Gemini CLI",
-    short: "Gemini",
-    description: "Google Gemini CLI（gemini）",
-  },
   opencode: {
     title: "OpenCode",
     short: "OpenCode",
@@ -73,7 +67,6 @@ export const SESSION_EXECUTION_ENGINES = [
   "cursor",
   "deepseek",
   "codebuddy",
-  "gemini",
   "opencode",
   "qoder",
   "antigravity",
@@ -86,7 +79,6 @@ export const SESSION_EXECUTION_ENGINES_OFFERED = [
   "cursor",
   "deepseek",
   "codebuddy",
-  "gemini",
   "opencode",
   "qoder",
   "antigravity",
@@ -103,7 +95,6 @@ export function normalizeSessionExecutionEngine(
   if (normalized === "codebuddy" || normalized === "cbc" || normalized === "workbuddy") {
     return "codebuddy";
   }
-  if (normalized === "gemini") return "gemini";
   if (normalized === "opencode") return "opencode";
   if (normalized === "qoder") return "qoder";
   if (normalized === "antigravity" || normalized === "agy") return "antigravity";
@@ -118,7 +109,6 @@ export function isSessionExecutionEngine(value: string): value is SessionExecuti
     value === "cursor" ||
     value === "deepseek" ||
     value === "codebuddy" ||
-    value === "gemini" ||
     value === "opencode" ||
     value === "qoder" ||
     value === "antigravity"

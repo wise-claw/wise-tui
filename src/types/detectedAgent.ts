@@ -8,7 +8,6 @@ export type DetectedAgentKind =
   | "codex"
   | "deepseek"
   | "codebuddy"
-  | "gemini"
   | "opencode"
   | "qoder"
   | "antigravity"
@@ -32,7 +31,6 @@ type KindFields = {
   codex: { command: "codex" };
   deepseek: { command: "dsh" };
   codebuddy: { command: "codebuddy" };
-  gemini: { command: "gemini" };
   opencode: { command: "opencode" };
   qoder: { command: "qodercli" };
   antigravity: { command: "agy" };

@@ -385,7 +385,6 @@ export function getFilteredAtOptions(
   hideEmployeesInAtMode = false,
   codexAvailable = true,
   cursorAvailable = true,
-  geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
   antigravityAvailable = false,
@@ -410,7 +409,6 @@ export function getFilteredAtOptions(
   const executionEngines: SlashOption[] = listExecutionEnvironmentEngineMentionOptions({
     codexAvailable,
     cursorAvailable,
-    geminiAvailable,
     opencodeAvailable,
     qoderAvailable,
     antigravityAvailable,

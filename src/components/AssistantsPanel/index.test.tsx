@@ -55,7 +55,7 @@ mock.module("../../services/assistants", () => ({
       name: "润色助手",
       description: "来自扩展",
       avatarColor: null,
-      engineId: "gemini",
+      engineId: "opencode",
       model: null,
       systemPrompt: null,
       extensionId: "writer-kit",

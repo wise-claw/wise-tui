@@ -7,7 +7,6 @@ import { getClaudeModelPickerOptions } from "../../services/claude";
 import { listCodexModels } from "../../services/codex";
 import { listCursorModels } from "../../services/cursorAgent";
 import { listOpencodeModels } from "../../services/opencode";
-import { listGeminiModels } from "../../services/gemini";
 import { listQoderModels } from "../../services/qoder";
 import { listAntigravityModels } from "../../services/antigravity";
 import { listDeepSeekModels } from "../../services/deepseek";
@@ -38,7 +37,6 @@ export function ScheduledTaskRuntimeFields({ form, repositoryPath }: { form: For
           : engine === "codex" || engine === "codex-rpc" ? await listCodexModels()
           : engine === "cursor" ? await listCursorModels()
           : engine === "opencode" ? await listOpencodeModels()
-          : engine === "gemini" ? await listGeminiModels()
           : engine === "qoder" ? await listQoderModels()
           : engine === "antigravity" ? await listAntigravityModels()
           : engine === "deepseek" ? await listDeepSeekModels()

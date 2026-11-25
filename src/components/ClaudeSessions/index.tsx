@@ -116,7 +116,6 @@ export interface ClaudeSessionsProps {
   ) => void | Promise<void>;
   codexAvailable?: boolean;
   cursorAvailable?: boolean;
-  geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
@@ -320,7 +319,6 @@ function ClaudeSessionsShell({
   onUpdateEmployeeExecutionEngine,
   codexAvailable = true,
   cursorAvailable = true,
-  geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
   antigravityAvailable = false,
@@ -953,7 +951,6 @@ function ClaudeSessionsShell({
           onUpdateEmployeeExecutionEngine={onUpdateEmployeeExecutionEngine}
           codexAvailable={codexAvailable}
           cursorAvailable={cursorAvailable}
-          geminiAvailable={geminiAvailable}
           opencodeAvailable={opencodeAvailable}
           qoderAvailable={qoderAvailable}
           antigravityAvailable={antigravityAvailable}

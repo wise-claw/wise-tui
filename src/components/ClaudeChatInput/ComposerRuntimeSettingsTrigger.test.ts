@@ -8,7 +8,6 @@ describe("composer runtime settings menu items", () => {
       engine: "claude",
       codexAvailable: true,
       cursorAvailable: true,
-      geminiAvailable: true,
       opencodeAvailable: true,
       qoderAvailable: true,
     });
@@ -25,7 +24,6 @@ describe("composer runtime settings menu items", () => {
       engine: "claude",
       codexAvailable: true,
       cursorAvailable: false,
-      geminiAvailable: false,
       opencodeAvailable: false,
     });
     expect(engineItems).toHaveLength(2);
@@ -37,7 +35,6 @@ describe("composer runtime settings menu items", () => {
       engine: "claude",
       codexAvailable: false,
       cursorAvailable: false,
-      geminiAvailable: false,
       opencodeAvailable: false,
     });
     expect(engineItems).toHaveLength(1);
@@ -49,10 +46,9 @@ describe("composer runtime settings menu items", () => {
       engine: "claude",
       codexAvailable: true,
       cursorAvailable: true,
-      geminiAvailable: true,
       opencodeAvailable: true,
       antigravityAvailable: true,
-      hiddenEngines: new Set(["cursor", "gemini", "opencode"]),
+      hiddenEngines: new Set(["cursor", "opencode"]),
     });
     expect(engineItems?.map((item) => item?.key)).toEqual(["claude", "codex-rpc", "antigravity"]);
   });

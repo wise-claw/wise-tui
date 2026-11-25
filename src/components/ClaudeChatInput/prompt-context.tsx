@@ -77,13 +77,20 @@ export async function migratePromptContextSessionKey(fromSessionId: string, toSe
   }
   const fromKey = STORAGE_PREFIX + fromId;
   const toKey = STORAGE_PREFIX + toId;
+  const cached = recentDrafts.get(fromId);
   const raw = await getAppSetting(fromKey);
+  if (cached) {
+    rememberDraft(toId, cached);
+    recentDrafts.delete(fromId);
+    await setAppSetting(toKey, JSON.stringify(normalizeStore(cached)));
+    if (raw !== null && raw !== undefined) {
+      await deleteAppSetting(fromKey);
+    }
+    return;
+  }
   if (raw) {
     await setAppSetting(toKey, raw);
     await deleteAppSetting(fromKey);
-    const cached = recentDrafts.get(fromId);
-    if (cached) rememberDraft(toId, cached);
-    recentDrafts.delete(fromId);
   }
 }
 

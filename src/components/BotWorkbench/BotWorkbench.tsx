@@ -33,7 +33,6 @@ import {
 import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { useAgentRegistryCodexAvailable } from "../../hooks/useAgentRegistryCodexAvailable";
 import { useAgentRegistryCursorAvailable } from "../../hooks/useAgentRegistryCursorAvailable";
-import { useAgentRegistryGeminiAvailable } from "../../hooks/useAgentRegistryGeminiAvailable";
 import { useAgentRegistryOpencodeAvailable } from "../../hooks/useAgentRegistryOpencodeAvailable";
 import { useAgentRegistryQoderAvailable } from "../../hooks/useAgentRegistryQoderAvailable";
 import { useAgentRegistryAntigravityAvailable } from "../../hooks/useAgentRegistryAntigravityAvailable";
@@ -231,7 +230,6 @@ function BotActiveStage({
   const { message } = App.useApp();
   const codexAvailable = useAgentRegistryCodexAvailable();
   const cursorAvailable = useAgentRegistryCursorAvailable();
-  const geminiAvailable = useAgentRegistryGeminiAvailable();
   const opencodeAvailable = useAgentRegistryOpencodeAvailable();
   const qoderAvailable = useAgentRegistryQoderAvailable();
   const antigravityAvailable = useAgentRegistryAntigravityAvailable();
@@ -241,7 +239,6 @@ function BotActiveStage({
   const availableEngines = useMemo(() => {
     const engines: string[] = ["claude"];
     if (codexAvailable) engines.push("codex-rpc");
-    if (geminiAvailable) engines.push("gemini");
     if (antigravityAvailable) engines.push("antigravity");
     if (cursorAvailable) engines.push("cursor");
     if (deepseekAvailable) engines.push("deepseek");
@@ -255,7 +252,6 @@ function BotActiveStage({
     codexAvailable,
     cursorAvailable,
     deepseekAvailable,
-    geminiAvailable,
     opencodeAvailable,
     qoderAvailable,
   ]);
@@ -1672,7 +1668,6 @@ function BotActiveStage({
                     <ComposerRuntimeSettingsTrigger
                       codexAvailable={codexAvailable}
                       cursorAvailable={cursorAvailable}
-                      geminiAvailable={geminiAvailable}
                       opencodeAvailable={opencodeAvailable}
                       qoderAvailable={qoderAvailable}
                       antigravityAvailable={antigravityAvailable}

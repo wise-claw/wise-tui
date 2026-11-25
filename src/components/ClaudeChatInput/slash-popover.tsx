@@ -32,6 +32,7 @@ import {
   removeAtTriggerFromPlain,
   replaceSlashCommandLine,
 } from "./composer-plain-utils";
+import { isImeComposingKeyEvent } from "./composerImeGuard";
 import {
   hasExecutionEnvironmentMention,
   stripExecutionEnvironmentMention,
@@ -73,7 +74,6 @@ interface SlashPopoverProps {
   hideEmployeesInAtMode?: boolean;
   codexAvailable?: boolean;
   cursorAvailable?: boolean;
-  geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
@@ -176,7 +176,6 @@ export function SlashPopover({
   hideEmployeesInAtMode = false,
   codexAvailable = true,
   cursorAvailable = true,
-  geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
   antigravityAvailable = false,
@@ -375,7 +374,6 @@ export function SlashPopover({
       hideEmployeesInAtMode,
       codexAvailable,
       cursorAvailable,
-      geminiAvailable,
       opencodeAvailable,
       qoderAvailable,
       antigravityAvailable,
@@ -404,7 +402,6 @@ export function SlashPopover({
     hideEmployeesInAtMode,
     codexAvailable,
     cursorAvailable,
-    geminiAvailable,
     opencodeAvailable,
     qoderAvailable,
     antigravityAvailable,
@@ -529,6 +526,7 @@ export function SlashPopover({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (recordingTarget) return;
+      if (isImeComposingKeyEvent(e)) return;
       const root = surfaceRef.current?.anchorEl?.();
       const target = e.target as Node | null;
       const active = document.activeElement;
@@ -536,22 +534,26 @@ export function SlashPopover({
       const focusIsWithinSurface = Boolean(active && root?.contains(active));
       if (!root || (!eventComesFromSurface && !focusIsWithinSurface)) return;
 
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onDismiss();
+        return;
+      }
+
       if (e.key === "Tab" && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
-        if (options.length > 0) {
-          handleSelect(options[selectedIndexRef.current]);
+        const selected = options[selectedIndexRef.current];
+        if (selected) {
+          handleSelect(selected);
         }
         return;
       }
 
       if (options.length === 0) return;
 
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onDismiss();
-      } else if (e.key === "ArrowDown") {
+      if (e.key === "ArrowDown") {
         e.preventDefault();
         e.stopPropagation();
         setSelectedIndex((i) => Math.min(i + 1, options.length - 1));
@@ -562,7 +564,10 @@ export function SlashPopover({
       } else if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
-        handleSelect(options[selectedIndexRef.current]);
+        const selected = options[selectedIndexRef.current];
+        if (selected) {
+          handleSelect(selected);
+        }
       }
     };
 

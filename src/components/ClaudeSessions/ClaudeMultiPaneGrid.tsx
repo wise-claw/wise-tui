@@ -284,7 +284,6 @@ export interface MultiPaneSharedChatProps {
   ) => void | Promise<void>;
   codexAvailable: boolean;
   cursorAvailable: boolean;
-  geminiAvailable: boolean;
   opencodeAvailable: boolean;
   qoderAvailable: boolean;
   antigravityAvailable: boolean;
@@ -553,7 +552,6 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
         onUpdateEmployeeExecutionEngine={shared.onUpdateEmployeeExecutionEngine}
         codexAvailable={shared.codexAvailable}
         cursorAvailable={shared.cursorAvailable}
-        geminiAvailable={shared.geminiAvailable}
         opencodeAvailable={shared.opencodeAvailable}
         qoderAvailable={shared.qoderAvailable}
         antigravityAvailable={shared.antigravityAvailable}
@@ -1041,7 +1039,6 @@ const MultiPaneExtraPaneCell = memo(
             onUpdateEmployeeExecutionEngine={shared.onUpdateEmployeeExecutionEngine}
             codexAvailable={shared.codexAvailable}
         cursorAvailable={shared.cursorAvailable}
-        geminiAvailable={shared.geminiAvailable}
         opencodeAvailable={shared.opencodeAvailable}
         qoderAvailable={shared.qoderAvailable}
         antigravityAvailable={shared.antigravityAvailable}

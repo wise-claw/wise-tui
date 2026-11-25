@@ -29,8 +29,6 @@ export function engineDisplayBadge(engineId: string | null | undefined): EngineB
     case "codex":
     case "codex-rpc":
       return { label: "Codex", short: "CX", color: "#10a37f" };
-    case "gemini":
-      return { label: "Gemini", short: "GM", color: "#4285f4" };
     case "antigravity":
       return { label: "Antigravity", short: "AG", color: "#6366f1" };
     case "cursor":

@@ -58,7 +58,7 @@ export const BotBackgroundTasksPanel = memo(function BotBackgroundTasksPanel({
       <Typography.Text type="secondary" style={{ display: "block", fontSize: 12, marginBottom: 10 }}>
         {runningCount > 0
           ? `当前有 ${runningCount} 项后台任务正在异步推进，完成后成果会自动回传至对话。`
-          : "可将多引擎任务（Claude Code / Codex / Gemini / Antigravity）或搭档任务派发到后台异步执行。"}
+          : "可将多引擎任务（Claude Code / Codex / Antigravity）或搭档任务派发到后台异步执行。"}
       </Typography.Text>
 
       {filtered.length === 0 ? (

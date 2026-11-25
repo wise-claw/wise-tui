@@ -249,7 +249,6 @@ interface Props {
   ) => void | Promise<void>;
   codexAvailable?: boolean;
   cursorAvailable?: boolean;
-  geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
@@ -433,7 +432,6 @@ export function ClaudeChatInner({
   onUpdateEmployeeExecutionEngine,
   codexAvailable = true,
   cursorAvailable = true,
-  geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
   antigravityAvailable = false,
@@ -2182,7 +2180,6 @@ export function ClaudeChatInner({
             sessionExecutionEngine={sessionExecutionEngine}
             codexAvailable={codexAvailable}
             cursorAvailable={cursorAvailable}
-            geminiAvailable={geminiAvailable}
             opencodeAvailable={opencodeAvailable}
             qoderAvailable={qoderAvailable}
             antigravityAvailable={antigravityAvailable}
@@ -2274,7 +2271,6 @@ export function ClaudeChatInner({
               sessionExecutionEngine={sessionExecutionEngine}
               codexAvailable={codexAvailable}
               cursorAvailable={cursorAvailable}
-              geminiAvailable={geminiAvailable}
               opencodeAvailable={opencodeAvailable}
               qoderAvailable={qoderAvailable}
               antigravityAvailable={antigravityAvailable}

@@ -18,7 +18,6 @@ interface PickerSectionProps {
   engine: SessionExecutionEngine;
   codexAvailable?: boolean;
   cursorAvailable?: boolean;
-  geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
@@ -37,7 +36,6 @@ function isEngineAvailable(
   key: SessionExecutionEngine,
   codexAvailable: boolean,
   cursorAvailable: boolean,
-  geminiAvailable: boolean,
   opencodeAvailable: boolean,
   qoderAvailable: boolean,
   antigravityAvailable: boolean,
@@ -46,7 +44,6 @@ function isEngineAvailable(
 ): boolean {
   if (key === "codex" || key === "codex-rpc") return codexAvailable;
   if (key === "cursor") return cursorAvailable;
-  if (key === "gemini") return geminiAvailable;
   if (key === "opencode") return opencodeAvailable;
   if (key === "qoder") return qoderAvailable;
   if (key === "antigravity") return antigravityAvailable;
@@ -67,7 +64,6 @@ function visibleExecutionEngines(
 export function listInstalledExecutionEngines({
   codexAvailable = true,
   cursorAvailable = true,
-  geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
   antigravityAvailable = false,
@@ -77,7 +73,6 @@ export function listInstalledExecutionEngines({
 }: {
   codexAvailable?: boolean;
   cursorAvailable?: boolean;
-  geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
@@ -92,7 +87,6 @@ export function listInstalledExecutionEngines({
       key,
       codexAvailable,
       cursorAvailable,
-      geminiAvailable,
       opencodeAvailable,
       qoderAvailable,
       antigravityAvailable,
@@ -106,7 +100,6 @@ export function buildSessionExecutionEngineMenuItems({
   engine,
   codexAvailable = true,
   cursorAvailable = true,
-  geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
   antigravityAvailable = false,
@@ -121,7 +114,6 @@ export function buildSessionExecutionEngineMenuItems({
   const installedEngines = listInstalledExecutionEngines({
     codexAvailable,
     cursorAvailable,
-    geminiAvailable,
     opencodeAvailable,
     qoderAvailable,
     antigravityAvailable,
@@ -177,7 +169,7 @@ export function buildSessionExecutionEngineMenuItems({
               {key === "cursor" ? (
                 <span className="app-claude-connection-kind-menu-item__badge app-claude-connection-kind-menu-item__badge--cursor">CLI</span>
               ) : null}
-              {(key === "gemini" || key === "opencode" || key === "qoder" || key === "antigravity" || key === "deepseek" || key === "codebuddy") ? (
+              {(key === "opencode" || key === "qoder" || key === "antigravity" || key === "deepseek" || key === "codebuddy") ? (
                 <span className="app-claude-connection-kind-menu-item__badge app-claude-connection-kind-menu-item__badge--codex">本地</span>
               ) : null}
             </div>
@@ -202,7 +194,6 @@ export function SessionExecutionEnginePickerSection({
   engine,
   codexAvailable = true,
   cursorAvailable = true,
-  geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
   antigravityAvailable = false,
@@ -218,7 +209,6 @@ export function SessionExecutionEnginePickerSection({
       listInstalledExecutionEngines({
         codexAvailable,
         cursorAvailable,
-        geminiAvailable,
         opencodeAvailable,
         qoderAvailable,
         antigravityAvailable,
@@ -228,7 +218,6 @@ export function SessionExecutionEnginePickerSection({
     [
       codexAvailable,
       cursorAvailable,
-      geminiAvailable,
       opencodeAvailable,
       qoderAvailable,
       antigravityAvailable,
@@ -242,7 +231,6 @@ export function SessionExecutionEnginePickerSection({
         engine,
         codexAvailable,
         cursorAvailable,
-        geminiAvailable,
         opencodeAvailable,
         qoderAvailable,
         antigravityAvailable,
@@ -253,7 +241,6 @@ export function SessionExecutionEnginePickerSection({
     [
       codexAvailable,
       cursorAvailable,
-      geminiAvailable,
       opencodeAvailable,
       qoderAvailable,
       antigravityAvailable,
@@ -303,7 +290,6 @@ export function SessionExecutionEngineChip({
   engine,
   codexAvailable = true,
   cursorAvailable = true,
-  geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
   antigravityAvailable = false,
@@ -323,7 +309,6 @@ export function SessionExecutionEngineChip({
     engine,
     codexAvailable,
     cursorAvailable,
-    geminiAvailable,
     opencodeAvailable,
     qoderAvailable,
     antigravityAvailable,
@@ -335,7 +320,6 @@ export function SessionExecutionEngineChip({
       listInstalledExecutionEngines({
         codexAvailable,
         cursorAvailable,
-        geminiAvailable,
         opencodeAvailable,
         qoderAvailable,
         antigravityAvailable,
@@ -345,7 +329,6 @@ export function SessionExecutionEngineChip({
     [
       codexAvailable,
       cursorAvailable,
-      geminiAvailable,
       opencodeAvailable,
       qoderAvailable,
       antigravityAvailable,
@@ -360,7 +343,6 @@ export function SessionExecutionEngineChip({
         engine,
         codexAvailable,
         cursorAvailable,
-        geminiAvailable,
         opencodeAvailable,
         qoderAvailable,
         antigravityAvailable,
@@ -371,7 +353,6 @@ export function SessionExecutionEngineChip({
     [
       codexAvailable,
       cursorAvailable,
-      geminiAvailable,
       opencodeAvailable,
       qoderAvailable,
       antigravityAvailable,
@@ -385,10 +366,8 @@ export function SessionExecutionEngineChip({
   const chipTooltip = !engineReady
     ? engine === "cursor"
       ? "Cursor 未就绪；请安装 agent 并 login / 配置 API Key"
-      : engine === "gemini"
-        ? "未检测到 Gemini CLI；可在下拉菜单中点击「探测」"
-        : engine === "opencode"
-          ? "未检测到 OpenCode；可在下拉菜单中点击「探测」"
+      : engine === "opencode"
+        ? "未检测到 OpenCode；可在下拉菜单中点击「探测」"
           : engine === "qoder"
             ? "未检测到 Qoder CLI；可在下拉菜单中点击「探测」"
             : engine === "antigravity"

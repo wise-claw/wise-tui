@@ -21,7 +21,7 @@ test("Codex uses the Wise tab id; unsupported transports stay disabled", () => {
   for (const engine of ["codex", "codex-rpc"] as const) {
     expect(resolveSessionSteeringTarget(engine, session, "oneshot")).toEqual({ transport: "codex", sessionId: "wise-tab" });
   }
-  for (const engine of ["cursor", "opencode", "deepseek", "qoder", "gemini"] as const) {
+  for (const engine of ["cursor", "opencode", "deepseek", "qoder"] as const) {
     expect(resolveSessionSteeringTarget(engine, session, "streaming")).toBeNull();
   }
 });

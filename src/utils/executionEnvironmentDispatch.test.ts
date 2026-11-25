@@ -55,12 +55,6 @@ describe("parseExecutionEnvironmentDispatch", () => {
     expect(plan?.cleanedPrompt).toBe("重构接口层");
   });
 
-  test("parses @Gemini CLI mention", () => {
-    const plan = parseExecutionEnvironmentDispatch("@Gemini CLI 生成测试用例");
-    expect(plan?.executionEngine).toBe("gemini");
-    expect(plan?.cleanedPrompt).toBe("生成测试用例");
-  });
-
   test("parses @OpenCode mention", () => {
     const plan = parseExecutionEnvironmentDispatch("@OpenCode 重构模块");
     expect(plan?.executionEngine).toBe("opencode");
@@ -144,14 +138,12 @@ describe("listExecutionEnvironmentEngineMentionOptions", () => {
     const rows = listExecutionEnvironmentEngineMentionOptions({
       codexAvailable: true,
       cursorAvailable: false,
-      geminiAvailable: true,
       opencodeAvailable: true,
       qoderAvailable: true,
     });
     expect(rows.map((r) => r.engine)).toEqual([
       "claude",
       "codex-rpc",
-      "gemini",
       "opencode",
       "qoder",
     ]);

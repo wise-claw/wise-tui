@@ -109,7 +109,6 @@ export interface TiptapMentionSuggestions {
   /** @ 终端可用的执行引擎（与会话输入框一致）；缺省时仅展示 Claude。 */
   codexAvailable?: boolean;
   cursorAvailable?: boolean;
-  geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
@@ -780,7 +779,6 @@ export const TiptapEditor = forwardRef<TiptapEditorHandle, TiptapEditorProps>(({
           teamOptions={mentionSuggestions.teams ?? []}
           codexAvailable={mentionSuggestions.codexAvailable ?? false}
           cursorAvailable={mentionSuggestions.cursorAvailable ?? false}
-          geminiAvailable={mentionSuggestions.geminiAvailable ?? false}
           opencodeAvailable={mentionSuggestions.opencodeAvailable ?? false}
           qoderAvailable={mentionSuggestions.qoderAvailable ?? false}
           antigravityAvailable={mentionSuggestions.antigravityAvailable ?? false}

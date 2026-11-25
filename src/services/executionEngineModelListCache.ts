@@ -3,7 +3,6 @@ import type { ClaudeModelPickerOptions } from "./claude";
 import type { CodexModelListItem } from "./codex";
 import type { CursorModelListItem } from "./cursorAgent";
 import type { OpencodeModelListItem } from "./opencode";
-import type { GeminiModelListItem } from "./gemini";
 import type { QoderModelListItem } from "./qoder";
 import type { AntigravityModelListItem } from "./antigravity";
 import type { DeepSeekModelListItem } from "./deepseek";
@@ -20,7 +19,6 @@ export type ExecutionEngineModelListKind =
   | "cursor"
   | "codex"
   | "opencode"
-  | "gemini"
   | "qoder"
   | "antigravity"
   | "deepseek"
@@ -36,7 +34,6 @@ export interface ExecutionEngineModelLists {
   cursor?: CursorModelListItem[];
   codex?: CodexModelListItem[];
   opencode?: OpencodeModelListItem[];
-  gemini?: GeminiModelListItem[];
   qoder?: QoderModelListItem[];
   antigravity?: AntigravityModelListItem[];
   deepseek?: DeepSeekModelListItem[];
@@ -50,7 +47,6 @@ export function executionEngineModelListKind(
   if (engine === "cursor") return "cursor";
   if (engine === "codex" || engine === "codex-rpc") return "codex";
   if (engine === "opencode") return "opencode";
-  if (engine === "gemini") return "gemini";
   if (engine === "qoder") return "qoder";
   if (engine === "antigravity") return "antigravity";
   if (engine === "deepseek") return "deepseek";
@@ -145,8 +141,6 @@ function parseLists(raw: string | null): ExecutionEngineModelLists {
     if (codex) next.codex = codex;
     const opencode = parseModelList(rec.opencode) as OpencodeModelListItem[] | undefined;
     if (opencode) next.opencode = opencode;
-    const gemini = parseModelList(rec.gemini) as GeminiModelListItem[] | undefined;
-    if (gemini) next.gemini = gemini;
     const qoder = parseModelList(rec.qoder) as QoderModelListItem[] | undefined;
     if (qoder) next.qoder = qoder;
     const antigravity = parseModelList(rec.antigravity) as AntigravityModelListItem[] | undefined;
@@ -168,7 +162,6 @@ function cloneLists(lists: ExecutionEngineModelLists): ExecutionEngineModelLists
     ...(lists.cursor ? { cursor: lists.cursor.slice() } : {}),
     ...(lists.codex ? { codex: lists.codex.slice() } : {}),
     ...(lists.opencode ? { opencode: lists.opencode.slice() } : {}),
-    ...(lists.gemini ? { gemini: lists.gemini.slice() } : {}),
     ...(lists.qoder ? { qoder: lists.qoder.slice() } : {}),
     ...(lists.antigravity ? { antigravity: lists.antigravity.slice() } : {}),
     ...(lists.deepseek ? { deepseek: lists.deepseek.slice() } : {}),
@@ -207,11 +200,6 @@ export function getCachedCodexModels(): CodexModelListItem[] | null {
 export function getCachedOpencodeModels(): OpencodeModelListItem[] | null {
   const cachedLists = lists.read();
   return cachedLists.opencode?.length ? cachedLists.opencode.slice() : null;
-}
-
-export function getCachedGeminiModels(): GeminiModelListItem[] | null {
-  const cachedLists = lists.read();
-  return cachedLists.gemini?.length ? cachedLists.gemini.slice() : null;
 }
 
 export function getCachedQoderModels(): QoderModelListItem[] | null {
@@ -261,12 +249,6 @@ export async function saveCachedOpencodeModels(items: OpencodeModelListItem[]): 
   const parsed = parseModelList(items) as OpencodeModelListItem[] | undefined;
   if (!parsed) return;
   await lists.update("opencode", parsed);
-}
-
-export async function saveCachedGeminiModels(items: GeminiModelListItem[]): Promise<void> {
-  const parsed = parseModelList(items) as GeminiModelListItem[] | undefined;
-  if (!parsed) return;
-  await lists.update("gemini", parsed);
 }
 
 export async function saveCachedQoderModels(items: QoderModelListItem[]): Promise<void> {

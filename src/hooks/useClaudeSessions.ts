@@ -57,7 +57,6 @@ import { resolveClaudeExecModelId } from "../utils/claudeModel";
 import { resolveCodexProfileModelFromStore } from "../utils/codexModel";
 import { resolveCodexResumeSessionId } from "../utils/codexSessionId";
 import { resolveOpencodeResumeSessionId } from "../utils/opencodeSessionId";
-import { resolveGeminiResumeSessionId } from "../utils/geminiSessionId";
 import { resolveQoderResumeSessionId } from "../utils/qoderSessionId";
 import { resolveAntigravityResumeSessionId } from "../utils/antigravitySessionId";
 import { resolveDeepseekResumeSessionId } from "../utils/deepseekSessionId";
@@ -673,9 +672,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
             ? "Cursor 长时间无可见输出。请点「结束」后重试，或检查 API Key / agent login 与网络连接。"
             : engine === "codex" || engine === "codex-rpc"
               ? "Codex 子进程长时间无可见输出。请点「结束」后重试。"
-              : engine === "gemini"
-                ? "Gemini CLI 子进程长时间无可见输出。请点「结束」后重试，或检查 Google 登录状态 / GEMINI_API_KEY 与网络代理配置。"
-                : "Claude 子进程长时间无可见输出。请点「结束」后重试；若反复出现，可暂时关闭 Cockpit 助手 MCP 或在终端用 stream-json 自检。";
+              : "Claude 子进程长时间无可见输出。请点「结束」后重试；若反复出现，可暂时关闭 Cockpit 助手 MCP 或在终端用 stream-json 自检。";
         commitSessions((prev) =>
           appendSystemMessageBySessionId(
             prev.map((s) =>
@@ -952,7 +949,6 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
   const {
     runCodexRpcOneshotWithInvocation,
     runOpencodeOneshotWithInvocation,
-    runGeminiOneshotWithInvocation,
     runQoderOneshotWithInvocation,
     runAntigravityOneshotWithInvocation,
     runDeepseekOneshotWithInvocation,
@@ -1862,27 +1858,6 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         });
         return;
       }
-      if (resolver?.(session) === "gemini") {
-        if (params.forceNewClaudeConversation) {
-          setSessions((prev) =>
-            prev.map((s) => (s.id === tabSessionId ? { ...s, claudeSessionId: null } : s)),
-          );
-          sessionIdMapRef.current.delete(tabSessionId);
-        }
-        const geminiResumeSessionId = params.forceNewClaudeConversation
-          ? null
-          : resolveGeminiResumeSessionId(session, tabSessionId, sessionIdMapRef.current);
-        await runGeminiOneshotWithInvocation({
-          tabSessionId,
-          turnNonce: params.turnNonce,
-          repositoryPath,
-          prompt,
-          modelArg: params.modelArg,
-          geminiResumeSessionId,
-          forceNewClaudeConversation: params.forceNewClaudeConversation,
-        });
-        return;
-      }
       if (resolver?.(session) === "qoder") {
         if (params.forceNewClaudeConversation) {
           setSessions((prev) =>
@@ -2026,7 +2001,6 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       runCodexRpcOneshotWithInvocation,
       runCursorOneshotWithInvocation,
       runOpencodeOneshotWithInvocation,
-      runGeminiOneshotWithInvocation,
       runQoderOneshotWithInvocation,
       runAntigravityOneshotWithInvocation,
       runDeepseekOneshotWithInvocation,

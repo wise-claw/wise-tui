@@ -59,7 +59,7 @@ test("due AI task creates an independent session with saved environment/model an
   expect(execute).toHaveBeenCalledTimes(1);
 });
 test("all supported environments pass their model to session creation", async () => {
-  for (const executionEngine of ["claude", "codex", "codex-rpc", "cursor", "deepseek", "gemini", "opencode", "qoder"] as const) {
+  for (const executionEngine of ["claude", "codex", "codex-rpc", "cursor", "deepseek", "opencode", "qoder"] as const) {
     database.set("/a", [task({ executionEngine, model: "custom-model" })]);
     await runScheduledTaskTick(params);
     expect(create.mock.calls.at(-1)![2]).toMatchObject({ initialExecutionEngine: executionEngine, initialModel: "custom-model" });
@@ -93,13 +93,6 @@ test("busy workflow dispatch retries", async () => {
 test("missing workflow is recorded as skipped", async () => {
   database.set("/a", [task({ workflowId: "deleted" })]); await runScheduledTaskTick(params);
   expect(result().lastExecuteKind).toBe("skipped"); expect(create).not.toHaveBeenCalled();
-});
-test("Gemini scheduled task creates and executes an independent session", async () => {
-  database.set("/a", [task({ executionEngine: "gemini", model: "gemini-2.5-pro" })]);
-  await runScheduledTaskTick(params);
-  expect(create.mock.calls[0]![2]).toMatchObject({ initialExecutionEngine: "gemini", initialModel: "gemini-2.5-pro" });
-  expect(execute).toHaveBeenCalledWith("worker", "检查项目");
-  expect(result().lastExecuteKind).toBe("ok");
 });
 test("disabled and future tasks do not run", async () => {
   database.set("/a", [task({ enabled: false }), task({ id: "future", lastScheduledSlotAt: Date.now() + 60_000 })]);

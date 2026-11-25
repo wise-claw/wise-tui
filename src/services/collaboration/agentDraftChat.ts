@@ -585,7 +585,6 @@ const ENGINE_ALIASES: Array<{ keys: string[]; engineId: string }> = [
   { keys: ["cursor"], engineId: "cursor" },
   { keys: ["deepseek"], engineId: "deepseek" },
   { keys: ["codebuddy", "workbuddy", "cbc"], engineId: "codebuddy" },
-  { keys: ["gemini"], engineId: "gemini" },
   { keys: ["opencode"], engineId: "opencode" },
   { keys: ["qoder"], engineId: "qoder" },
   { keys: ["antigravity", "agy"], engineId: "antigravity" },

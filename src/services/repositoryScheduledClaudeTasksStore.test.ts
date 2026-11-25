@@ -9,7 +9,7 @@ const { readRepositoryScheduledClaudeTasks, writeRepositoryScheduledClaudeTasks,
 const task: RepositoryScheduledClaudeTask = { id: "job", title: "巡检", cronExpression: "0 9 * * *", contentMarkdown: "检查项目", employeeId: null, enabled: true, createdAt: 100, updatedAt: 100 };
 beforeEach(() => database.clear());
 test("execution environment and model survive serialization for every supported environment", async () => {
-  for (const executionEngine of ["claude", "codex", "codex-rpc", "cursor", "deepseek", "gemini", "opencode", "qoder"] as const) {
+  for (const executionEngine of ["claude", "codex", "codex-rpc", "cursor", "deepseek", "opencode", "qoder"] as const) {
     const original = { ...task, executionEngine, model: "provider/model-id" };
     await writeRepositoryScheduledClaudeTasks("/project", [original]);
     expect(await readRepositoryScheduledClaudeTasks("/project")).toEqual([original]);

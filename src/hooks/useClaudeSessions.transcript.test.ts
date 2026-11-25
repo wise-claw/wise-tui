@@ -1579,13 +1579,13 @@ describe("reloadFullDiskTranscriptByKey optional sync", () => {
     await f.reload();
     const cached = f.session;
     const candidates = resolveDiskTranscriptCandidates(cached, f.state.engine);
-    f.state.engine = "gemini";
+    f.state.engine = "qoder";
     expect(resolveDiskTranscriptCandidates(cached, f.state.engine)).toEqual(candidates);
     expect(f.session).toBe(cached);
     await f.reload();
     expect(f.load).toHaveBeenCalledTimes(2);
     expect(f.session.messages).not.toBe(cached.messages);
-    expect(f.cache.get(f.session)?.engine).toBe("gemini");
+    expect(f.cache.get(f.session)?.engine).toBe("qoder");
     await f.reload();
     expect(f.load).toHaveBeenCalledTimes(2);
   });

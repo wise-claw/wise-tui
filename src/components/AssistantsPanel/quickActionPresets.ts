@@ -183,14 +183,12 @@ export const MODEL_CANDIDATES: { value: string; label: string }[] = [
   { value: "claude-haiku-4-5", label: "claude-haiku-4-5（极速轻量）" },
   { value: "gpt-5.4", label: "gpt-5.4（Codex / OpenAI）" },
   { value: "o3", label: "o3（深度推理）" },
-  { value: "gemini-2.5-pro", label: "gemini-2.5-pro（Gemini）" },
   { value: "deepseek-chat", label: "deepseek-chat（DeepSeek）" },
 ];
 
 const PREFERRED_ENGINE_ORDER = [
   "claude",
   "codex-rpc",
-  "gemini",
   "cursor",
   "deepseek",
   "codebuddy",

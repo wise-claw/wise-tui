@@ -228,7 +228,7 @@ pub fn dispatch_to_agent(
             return Err(CollabError::invalid("派发内容不能为空"));
         }
         if let Some(engine) = input.engine_override.as_deref() {
-            if !matches!(engine, "claude" | "codex" | "codex-rpc" | "cursor" | "deepseek" | "codebuddy" | "gemini" | "opencode" | "qoder" | "antigravity") {
+            if !matches!(engine, "claude" | "codex" | "codex-rpc" | "cursor" | "deepseek" | "codebuddy" | "opencode" | "qoder" | "antigravity") {
                 return Err(CollabError::invalid("未知执行环境"));
             }
         }

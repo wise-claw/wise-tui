@@ -22,7 +22,7 @@ const invoke = mock(async (cmd: string, args?: Record<string, unknown>) => {
     return undefined;
   }
   queueMicrotask(() => {
-    if (cmd === "execute_codex_code" || cmd === "execute_codex_rpc" || cmd === "execute_gemini_code") {
+    if (cmd === "execute_codex_code" || cmd === "execute_codex_rpc") {
       listeners.get(`claude-output:invocation:${invocationKey}`)?.({
         payload: JSON.stringify({
           type: "assistant",
@@ -73,31 +73,6 @@ describe("sessionEngineInvocation", () => {
     releaseListen = null;
     releaseSpawn = null;
     hangCancellation = false;
-  });
-
-  it("reports gemini as supported for oneshot wait", () => {
-    expect(supportsSessionEngineOneshotWait("gemini")).toBe(true);
-    expect(supportsSessionEngineOneshotWait("codex")).toBe(true);
-  });
-
-  it("spawns gemini oneshot and resolves on complete event", async () => {
-    const result = await executeSessionEngineAndWait({
-      executionEngine: "gemini",
-      repositoryPath: "/tmp/repo",
-      prompt: "hello",
-      model: "gemini-2.5-pro",
-      timeoutMs: 5_000,
-    });
-    expect(invoke.mock.calls.some((call) => call[0] === "execute_gemini_code")).toBe(true);
-    const geminiCall = invoke.mock.calls.find((call) => call[0] === "execute_gemini_code");
-    expect(geminiCall?.[1]).toMatchObject({
-      projectPath: "/tmp/repo",
-      prompt: "hello",
-      model: "gemini-2.5-pro",
-      forceNewSession: true,
-    });
-    expect(result.success).toBe(true);
-    expect(result.outputLines.some((line) => line.includes("fix: polish"))).toBe(true);
   });
 
   it("spawns codex oneshot and resolves on complete event", async () => {

@@ -72,6 +72,7 @@ import { SlashPopover } from "./slash-popover";
 import { composerTokenHighlightExtensions } from "./composerTokenHighlightExtension";
 import { syncComposerHighlightMarksOnEditor } from "./composerTokenHighlight";
 import { shouldSkipStaleComposerSetContent } from "./composerSetContentGuard";
+import { isActiveImeCompositionEvent, isImeComposingKeyEvent } from "./composerImeGuard";
 import { debounce } from "../../utils/debounce";
 import { useAtMentionDefaultTarget } from "../../hooks/useAtMentionDefaultTarget";
 import { useAtMentionShortcuts } from "../../hooks/useAtMentionShortcuts";
@@ -330,7 +331,6 @@ interface ComposerInnerProps {
   sessionExecutionEngine?: SessionExecutionEngine;
   codexAvailable?: boolean;
   cursorAvailable?: boolean;
-  geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
@@ -689,7 +689,6 @@ function ComposerInner({
   sessionExecutionEngine = "claude",
   codexAvailable = true,
   cursorAvailable = true,
-  geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
   antigravityAvailable = false,
@@ -816,6 +815,8 @@ function ComposerInner({
   const pendingSetContentRef = useRef(0);
   /** clearComposerSurfaceSync 进行中：Tiptap 的 onContentChange 不应回流改 React 状态，否则会被 setContent("") 异步清空回调污染。 */
   const composerResettingRef = useRef(false);
+  /** macOS WKWebView 输入法组合态及刚结束时间戳，用于拦截候选确认时的误发送。 */
+  const imeCompositionStateRef = useRef({ composing: false, lastCompositionEndAt: 0 });
   const cursorRef = useRef(0);
   /** @ / 指令触发锚点矩形缓存：按 (mode, triggerStart) 复用，避免 @query 逐字符扩展时每键 getBoundingClientRect 强制回流。 */
   const triggerRectCacheRef = useRef<{ key: string; rect: DOMRect | null } | null>(null);
@@ -1140,14 +1141,30 @@ function ComposerInner({
     let composing = false;
     const onCompositionStart = () => {
       composing = true;
+      imeCompositionStateRef.current.composing = true;
       markComposerComposing(true);
     };
     const onCompositionEnd = () => {
       composing = false;
+      imeCompositionStateRef.current.composing = false;
+      imeCompositionStateRef.current.lastCompositionEndAt = Date.now();
       markComposerComposing(false);
+    };
+    const onImeEnterKeyDownCapture = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.shiftKey) return;
+      if (isActiveImeCompositionEvent(event, imeCompositionStateRef.current.composing)) {
+        // 组合态内只阻断传播不 preventDefault，避免破坏 macOS 原生输入法候选确认。
+        event.stopPropagation();
+        return;
+      }
+      if (isImeComposingKeyEvent(event, imeCompositionStateRef.current)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
     };
     shell.addEventListener("compositionstart", onCompositionStart);
     shell.addEventListener("compositionend", onCompositionEnd);
+    shell.addEventListener("keydown", onImeEnterKeyDownCapture, true);
     shell.addEventListener("focusin", onFocusIn);
     shell.addEventListener("focusout", onFocusOut);
     shell.addEventListener("keydown", onComposerInput);
@@ -1155,6 +1172,8 @@ function ComposerInner({
     return () => {
       shell.removeEventListener("compositionstart", onCompositionStart);
       shell.removeEventListener("compositionend", onCompositionEnd);
+      shell.removeEventListener("keydown", onImeEnterKeyDownCapture, true);
+      imeCompositionStateRef.current.composing = false;
       // 切仓库/会话可能在候选态卸载编辑器，不能把全局让路状态留在 composing。
       if (composing) clearComposerInteraction();
       shell.removeEventListener("focusin", onFocusIn);
@@ -1334,6 +1353,7 @@ function ComposerInner({
   /** 在实际渲染的输入区域捕获，避免依赖 WebView 的 activeElement 或旧 DOM 监听器。 */
   const handleComposerTabCapture = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Tab") return;
+    if (isImeComposingKeyEvent(event.nativeEvent, imeCompositionStateRef.current)) return;
     const livePlain = readSemiEditorPlain(aiChatRef.current?.getEditor?.());
     handleComposerTabKeyDown(event.nativeEvent, {
       root: event.currentTarget,
@@ -1962,12 +1982,17 @@ function ComposerInner({
       // Semi Foundation.handleSend 读的是 Tiptap doc（pending 阶段仍空），
       // 用户已经显式按 Enter，强制把 React 文本刷回权威并放行 pending 计数。
       // 注意：speechFlushed 时闭包里的 prompt 是整理前的旧值，不能用它回写覆盖刚插入的整理文本。
-      const reactDisplayPlain = speechFlushed ? postFlushPlain : promptToDisplayPlain(prompt);
-      if (reactDisplayPlain) lastEditorPlainRef.current = reactDisplayPlain;
+      const hadPendingSetContent = pendingSetContentRef.current > 0;
+      const reactDisplayPlain = speechFlushed ? postFlushPlain : promptToDisplayPlain(promptRef.current);
+      if (speechFlushed) {
+        if (postFlushPlain) lastEditorPlainRef.current = postFlushPlain;
+      } else if ((hadPendingSetContent || !lastEditorPlainRef.current) && reactDisplayPlain) {
+        lastEditorPlainRef.current = reactDisplayPlain;
+      }
       pendingSetContentRef.current = 0;
       // 不在 resetting 期（resetting 期 clearComposerSurfaceSync 已持有锁）
       if (!composerResettingRef.current) {
-        syncCanSendComposer(reactDisplayPlain || lastEditorPlainRef.current);
+        syncCanSendComposer(lastEditorPlainRef.current || reactDisplayPlain);
       }
 
       clearSpeechIdleAutoSendTimer();
@@ -1976,16 +2001,18 @@ function ComposerInner({
         ? postFlushPlain || lastEditorPlainRef.current
         : plainFromEditor !== undefined
           ? plainFromEditor
-          : lastEditorPlainRef.current || promptToDisplayPlain(prompt);
+          : lastEditorPlainRef.current || promptToDisplayPlain(promptRef.current);
       const codeSelectionRefs = extractComposerCodeSelectionRefs(aiChatRef.current?.getEditor?.());
       const expandedPlain = expandComposerCodeSelectionRefs(effectivePlain, codeSelectionRefs);
       const promptSnap: Prompt = singleTextPrompt(expandedPlain);
+      const currentImages = imagesRef.current;
+      const currentContextItems = contextItemsRef.current;
       const logicalSnap = normalizeComposerPlainMain(
         promptToLogicalPlainString(promptSnap),
-        images.length > 0,
+        currentImages.length > 0,
       );
-      const contextSnap = contextItems.map((c) => ({ ...c }));
-      const imagesSnap = dedupeComposerImages(images.map((img) => ({ ...img })));
+      const contextSnap = currentContextItems.map((c) => ({ ...c }));
+      const imagesSnap = dedupeComposerImages(currentImages.map((img) => ({ ...img })));
       const hasSnapPayload =
         logicalSnap.trim().length > 0 ||
         imagesSnap.length > 0 ||
@@ -2548,6 +2575,17 @@ function ComposerInner({
           return;
         }
 
+        // 非 Claude 引擎：排队前同样改写或拦截斜杠命令，避免把 Claude 专用命令透传给其他引擎。
+        if (!isClaudeEngine && outbound.trim().startsWith("/")) {
+          const prepared = prepareSlashCommandOutboundForEngine(outbound, sessionExecutionEngine);
+          if (prepared.blockMessage) {
+            onAppendUserMessage?.(session.id, logicalSnap.trim());
+            onAppendSystemMessage?.(session.id, prepared.blockMessage);
+            return;
+          }
+          outbound = prepared.outbound;
+        }
+
         const execPlanBusy = parseExecutionEnvironmentDispatch(logicalSnap);
         if (execPlanBusy && onDispatchExecutionEnvironment) {
           onTrackSendFlow?.({
@@ -2743,7 +2781,6 @@ function ComposerInner({
       if (!isClaudeEngine && outbound.trim().startsWith("/")) {
         const prepared = prepareSlashCommandOutboundForEngine(outbound, sessionExecutionEngine);
         if (prepared.blockMessage) {
-          clearComposerSurfaceSync(logicalSnap.trim());
           onAppendUserMessage?.(session.id, logicalSnap.trim());
           onAppendSystemMessage?.(session.id, prepared.blockMessage);
           return;
@@ -3830,7 +3867,6 @@ function ComposerInner({
             codexPersistentControl={codexPersistentControl}
             codexAvailable={codexAvailable}
             cursorAvailable={cursorAvailable}
-            geminiAvailable={geminiAvailable}
             opencodeAvailable={opencodeAvailable}
             qoderAvailable={qoderAvailable}
             antigravityAvailable={antigravityAvailable}
@@ -3914,7 +3950,6 @@ function ComposerInner({
       sessionExecutionEngine,
       codexAvailable,
       cursorAvailable,
-      geminiAvailable,
       opencodeAvailable,
       qoderAvailable,
       antigravityAvailable,
@@ -4187,7 +4222,6 @@ function ComposerInner({
                 hideEmployeesInAtMode={hideEmployeesInAtMode}
                 codexAvailable={codexAvailable}
                 cursorAvailable={cursorAvailable}
-                geminiAvailable={geminiAvailable}
                 opencodeAvailable={opencodeAvailable}
                 qoderAvailable={qoderAvailable}
                 antigravityAvailable={antigravityAvailable}
@@ -4241,15 +4275,15 @@ function ComposerInner({
                   canSend={canSendComposer && !conversationTarget?.disabled}
                   onMessageSend={(msg) => {
                     const tiptapPlain = contentsToPlain((msg.inputContents ?? []) as Content[]);
-                    // 兜底：Tiptap 与 React 在 pending setContent 期间不一致。
-                    // 优先用 lastEditorPlainRef（handleSend 入口已把 React prompt 刷回这里），
-                    // 避免发出"用户没看到的空白"或漏发刚键入的字符。
-                    const reactPlain = lastEditorPlainRef.current || promptToDisplayPlain(prompt);
+                    // 兜底：仅在 pending setContent 期间或 Tiptap 为空时才以 React/lastEditorPlainRef 兜底；
+                    // 正常编辑态下（pending===0 且 Tiptap 非空）编辑器正文是权威来源，避免被防抖前的旧 React 状态覆盖。
+                    const reactPlain = lastEditorPlainRef.current || promptToDisplayPlain(promptRef.current);
                     const normalizedTiptap = normalizeComposerEditorPlain(tiptapPlain);
                     const normalizedReact = normalizeComposerEditorPlain(reactPlain);
-                    const plain = normalizedTiptap === normalizedReact || !normalizedReact
-                      ? tiptapPlain
-                      : reactPlain;
+                    const plain =
+                      pendingSetContentRef.current > 0
+                        ? (normalizedTiptap === normalizedReact || !normalizedReact ? tiptapPlain : reactPlain)
+                        : (normalizedTiptap ? tiptapPlain : reactPlain);
                     void handleSendRef.current(plain);
                   }}
                   onContentChange={applySemiContentChange}
@@ -4322,7 +4356,6 @@ export interface ComposerRegionProps {
   sessionExecutionEngine?: SessionExecutionEngine;
   codexAvailable?: boolean;
   cursorAvailable?: boolean;
-  geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;

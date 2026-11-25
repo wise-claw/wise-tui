@@ -90,7 +90,6 @@ pub(crate) fn validate_compiler_target(spec: &CompilerTargetSpec) -> Result<Comp
         "deepseek" => "deepseek",
         "codebuddy" => "codebuddy",
         "opencode" => "opencode",
-        "gemini" => "gemini",
         "qoder" => "qoder",
         "antigravity" => "antigravity",
         other => return Err(format!("不支持的编译目标引擎: {other}")),

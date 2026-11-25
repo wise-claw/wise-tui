@@ -41,13 +41,13 @@ const unavailableCodex: DetectedAgent<"codex"> = {
   failureReason: "binary not found",
 };
 
-const availableGemini: DetectedAgent<"gemini"> = {
-  id: "gemini",
-  name: "Gemini CLI",
-  kind: "gemini",
+const availableOpencode: DetectedAgent<"opencode"> = {
+  id: "opencode",
+  name: "OpenCode",
+  kind: "opencode",
   available: true,
-  backend: "gemini",
-  command: "gemini",
+  backend: "opencode",
+  command: "opencode",
   detectedAt: "2026-05-17T00:00:00.000Z",
 };
 
@@ -66,7 +66,7 @@ const detectedCustom: DetectedAgent<"custom"> = {
 const assistants = [
   assistant("builtin.reviewer", "claude"),
   assistant("custom.writer", "codex"),
-  assistant("extension.polish", "gemini"),
+  assistant("extension.polish", "opencode"),
 ];
 
 describe("assistant engine binding presentation", () => {
@@ -115,9 +115,9 @@ describe("assistant engine binding presentation", () => {
   });
 
   test("distinguishes connected engines from detected custom commands", () => {
-    const index = buildAgentEngineIndex([availableGemini, detectedCustom]);
-    expect(resolveAssistantEngineBinding(assistant("builtin.gemini", "gemini"), index)).toMatchObject({
-      label: "Gemini CLI 就绪",
+    const index = buildAgentEngineIndex([availableOpencode, detectedCustom]);
+    expect(resolveAssistantEngineBinding(assistant("builtin.opencode", "opencode"), index)).toMatchObject({
+      label: "OpenCode 就绪",
       tone: "success",
     });
     expect(resolveAssistantEngineBinding(assistant("custom.remote", "custom:remote"), index)).toMatchObject({
@@ -130,7 +130,7 @@ describe("assistant engine binding presentation", () => {
       tone: "warning",
     });
     expect(summarizeAssistantEngineBindings([
-      assistant("builtin.gemini", "gemini"),
+      assistant("builtin.opencode", "opencode"),
       assistant("custom.remote", "custom:remote"),
     ], index)).toEqual({ available: 1, unavailable: 0, undetected: 1 });
   });

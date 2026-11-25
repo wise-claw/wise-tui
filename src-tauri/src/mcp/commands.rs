@@ -85,7 +85,7 @@ pub fn mcp_supported_transports(arg: EngineIdArg) -> Result<Vec<TransportKind>, 
     let set: &[TransportKind] = match arg.engine_id.as_str() {
         "claude" => &[TransportKind::Stdio, TransportKind::Sse, TransportKind::Http,
                      TransportKind::StreamableHttp],
-        "codex" | "gemini" | "custom" => &[TransportKind::Stdio],
+        "codex" | "custom" => &[TransportKind::Stdio],
         _ => return Err(format!("unknown engine '{}'", arg.engine_id)),
     };
     Ok(set.to_vec())

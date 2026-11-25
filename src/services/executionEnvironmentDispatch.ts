@@ -19,7 +19,6 @@ export type ExecutionEnvironmentDispatchDeps = {
   getSessions: () => ClaudeSession[];
   codexAvailable?: boolean;
   cursorAvailable?: boolean;
-  geminiAvailable?: boolean;
   deepseekAvailable?: boolean;
   codebuddyAvailable?: boolean;
   opencodeAvailable?: boolean;
@@ -59,7 +58,6 @@ function resolveEngineAvailability(deps: ExecutionEnvironmentDispatchDeps) {
   return {
     codexAvailable: deps.codexAvailable ?? true,
     cursorAvailable: deps.cursorAvailable ?? true,
-    geminiAvailable: deps.geminiAvailable ?? false,
     opencodeAvailable: deps.opencodeAvailable ?? false,
     qoderAvailable: deps.qoderAvailable ?? false,
     antigravityAvailable: deps.antigravityAvailable ?? false,

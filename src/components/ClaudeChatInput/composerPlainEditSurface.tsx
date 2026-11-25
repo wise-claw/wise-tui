@@ -20,6 +20,7 @@ import {
   PASTE_TRIGGER_SUPPRESS_MS,
 } from "./composer-plain-utils";
 import { shouldSkipStaleComposerSetContent } from "./composerSetContentGuard";
+import { isActiveImeCompositionEvent, isImeComposingKeyEvent } from "./composerImeGuard";
 import { syncComposerHighlightMarksOnEditor } from "./composerTokenHighlight";
 import {
   focusComposerAtPlainOffset,
@@ -122,7 +123,6 @@ export interface ComposerPlainEditSurfaceProps {
   sessionExecutionEngine?: SessionExecutionEngine;
   codexAvailable?: boolean;
   cursorAvailable?: boolean;
-  geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
@@ -149,7 +149,6 @@ export function ComposerPlainEditSurface({
   sessionExecutionEngine,
   codexAvailable = true,
   cursorAvailable = true,
-  geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
   antigravityAvailable = false,
@@ -166,7 +165,7 @@ export function ComposerPlainEditSurface({
   const aiChatRef = useRef<InstanceType<typeof AIChatInputType> | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
   const plainSurfaceRef = useRef<ComposerPlainSurface | null>(null);
-  const lastEditorPlainRef = useRef("");
+  const lastEditorPlainRef = useRef(normalizeComposerEditorPlain(value));
   const cursorRef = useRef(0);
   const ignoreNextContentSyncRef = useRef(false);
   const skipContentSyncRemainingRef = useRef(0);
@@ -198,6 +197,26 @@ export function ComposerPlainEditSurface({
   useEffect(() => {
     const el = shellRef.current;
     if (!el) return;
+    let composing = false;
+    let lastCompositionEndAt = 0;
+    const onCompositionStart = () => {
+      composing = true;
+    };
+    const onCompositionEnd = () => {
+      composing = false;
+      lastCompositionEndAt = Date.now();
+    };
+    const onKeyDownCapture = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.shiftKey) return;
+      if (isActiveImeCompositionEvent(event, composing)) {
+        event.stopPropagation();
+        return;
+      }
+      if (isImeComposingKeyEvent(event, { composing, lastCompositionEndAt })) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
     // 纯文本粘贴整块内容不应触发 @ / 指令弹出；capture 阶段先于 Tiptap 消费事件，只设窗口不拦截。
     // 用户已在主动 @ / 指令补全中（如输入 `@src/` 想粘贴补全路径）时保留 trigger，让 detect 扩展 query。
     const onPasteCapture = (event: ClipboardEvent) => {
@@ -210,8 +229,16 @@ export function ComposerPlainEditSurface({
         prev.mode === null && prev.query === "" ? prev : { mode: null, query: "", rect: null },
       );
     };
+    el.addEventListener("compositionstart", onCompositionStart);
+    el.addEventListener("compositionend", onCompositionEnd);
+    el.addEventListener("keydown", onKeyDownCapture, true);
     el.addEventListener("paste", onPasteCapture, true);
-    return () => el.removeEventListener("paste", onPasteCapture, true);
+    return () => {
+      el.removeEventListener("compositionstart", onCompositionStart);
+      el.removeEventListener("compositionend", onCompositionEnd);
+      el.removeEventListener("keydown", onKeyDownCapture, true);
+      el.removeEventListener("paste", onPasteCapture, true);
+    };
   }, []);
 
   useEffect(() => {
@@ -256,11 +283,9 @@ export function ComposerPlainEditSurface({
       return resolveAtSlashTriggerAnchorRect(aiChatRef.current, shellRef.current, plain, cursor);
     },
     getPlain: () => {
-      const live = lastEditorPlainRef.current;
-      if (live) return live;
-      const fromEditor = readSemiEditorPlain(aiChatRef.current?.getEditor?.());
-      if (fromEditor) return fromEditor;
-      return value;
+      const ed = aiChatRef.current?.getEditor?.();
+      if (ed) return readSemiEditorPlain(ed);
+      return lastEditorPlainRef.current;
     },
     getCursor: () => {
       const rawEd = aiChatRef.current?.getEditor?.();
@@ -385,7 +410,6 @@ export function ComposerPlainEditSurface({
           teamOptions={teamMentions}
           codexAvailable={codexAvailable}
           cursorAvailable={cursorAvailable}
-          geminiAvailable={geminiAvailable}
           opencodeAvailable={opencodeAvailable}
           qoderAvailable={qoderAvailable}
           antigravityAvailable={antigravityAvailable}

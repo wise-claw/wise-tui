@@ -38,7 +38,6 @@ export function claudeChatComposerTrayPropsEqual(
   if (prev.sessionExecutionEngine !== next.sessionExecutionEngine) return false;
   if (prev.codexAvailable !== next.codexAvailable) return false;
   if (prev.cursorAvailable !== next.cursorAvailable) return false;
-  if (prev.geminiAvailable !== next.geminiAvailable) return false;
   if (prev.opencodeAvailable !== next.opencodeAvailable) return false;
   if (prev.qoderAvailable !== next.qoderAvailable) return false;
   if (prev.antigravityAvailable !== next.antigravityAvailable) return false;

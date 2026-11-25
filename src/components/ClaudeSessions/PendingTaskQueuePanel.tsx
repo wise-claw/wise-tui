@@ -73,7 +73,6 @@ interface Props {
   sessionExecutionEngine?: SessionExecutionEngine;
   codexAvailable?: boolean;
   cursorAvailable?: boolean;
-  geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
@@ -115,7 +114,6 @@ export function PendingTaskQueuePanel({
   sessionExecutionEngine,
   codexAvailable = true,
   cursorAvailable = true,
-  geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
   antigravityAvailable = false,
@@ -366,7 +364,6 @@ export function PendingTaskQueuePanel({
               teamMentions={teamMentions}
               codexAvailable={codexAvailable}
               cursorAvailable={cursorAvailable}
-              geminiAvailable={geminiAvailable}
               opencodeAvailable={opencodeAvailable}
               qoderAvailable={qoderAvailable}
               antigravityAvailable={antigravityAvailable}

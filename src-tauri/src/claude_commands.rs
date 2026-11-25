@@ -2005,29 +2005,6 @@ async fn spawn_claude_process(
                 if let Some(candidate) = extract_structured_verdict_candidate(&json) {
                     structured_verdict = Some(candidate);
                 }
-
-                if connection_mode_stdout == ClaudeConnectionMode::Streaming {
-                    if let Some(turn_ok) = streaming_turn_success_from_result(&json) {
-                        let sid_for_turn = real_session_id
-                            .as_deref()
-                            .or(line_sid.as_deref())
-                            .unwrap_or("unknown");
-                        let turn_verdict = extract_structured_verdict_candidate(&json);
-                        if emit_streaming_turn_complete_events(
-                            &app_clone,
-                            &registry_clone,
-                            sid_for_turn,
-                            turn_ok,
-                            turn_verdict,
-                            active_invocation_key.as_deref(),
-                            active_suppress_shared,
-                        ) {
-                            streaming_turn_complete_sent = true;
-                            // 不在 turn complete 后重置 suppress：续答/下一轮 stdout 仍只走 invocation/session 通道，
-                            // 避免多屏并行时全局通道把后续行串到别的窗格。
-                        }
-                    }
-                }
             }
 
             let sid = real_session_id.as_deref().unwrap_or("unknown");
@@ -2041,8 +2018,12 @@ async fn spawn_claude_process(
                 active_suppress_shared,
             );
 
-            // Oneshot：在 stdout 行已转发后再发 result complete，避免前端先收到 success=false 而助手正文尚未入库。
-            if connection_mode_stdout == ClaudeConnectionMode::Oneshot && !streaming_turn_complete_sent {
+            // Streaming / Oneshot：必须在 result stdout 行已转发后再发 turn complete，
+            // 避免前端先收到 complete 结束回合而助手正文、usage 统计或 result 错误尚未入库。
+            if (connection_mode_stdout == ClaudeConnectionMode::Streaming
+                || connection_mode_stdout == ClaudeConnectionMode::Oneshot)
+                && !streaming_turn_complete_sent
+            {
                 if let Some(json) = parsed_line_json.as_ref() {
                     if let Some(turn_ok) = streaming_turn_success_from_result(&json) {
                         let line_sid = extract_claude_session_id_from_stream_json(&json);
@@ -2061,6 +2042,8 @@ async fn spawn_claude_process(
                             active_suppress_shared,
                         ) {
                             streaming_turn_complete_sent = true;
+                            // 不在 turn complete 后重置 suppress：续答/下一轮 stdout 仍只走 invocation/session 通道，
+                            // 避免多屏并行时全局通道把后续行串到别的窗格。
                         }
                     }
                 }
@@ -2095,6 +2078,8 @@ async fn spawn_claude_process(
             loop {
                 match lines.next_line().await {
                     Ok(Some(line)) => {
+                        let mut pending_turn_complete: Option<(bool, Option<serde_json::Value>)> =
+                            None;
                         // 常驻流式后续轮次仅关心 control_request 与 result 行；
                         // 其余高频 token delta / tool_result 跳过全量 serde_json::Value DOM 解析。
                         if line.contains("control_request") || line.contains("\"result\"") {
@@ -2106,17 +2091,8 @@ async fn spawn_claude_process(
                                 )
                                 .await;
                                 if let Some(turn_ok) = streaming_turn_success_from_result(&json) {
-                                    let sid_for_turn = real_session_id.as_deref().unwrap_or("unknown");
                                     let turn_verdict = extract_structured_verdict_candidate(&json);
-                                    let _ = emit_streaming_turn_complete_events(
-                                        &app_clone,
-                                        &registry_clone,
-                                        sid_for_turn,
-                                        turn_ok,
-                                        turn_verdict,
-                                        active_invocation_key.as_deref(),
-                                        active_suppress_shared,
-                                    );
+                                    pending_turn_complete = Some((turn_ok, turn_verdict));
                                 }
                             }
                         }
@@ -2129,6 +2105,17 @@ async fn spawn_claude_process(
                             active_invocation_key.as_deref(),
                             active_suppress_shared,
                         );
+                        if let Some((turn_ok, turn_verdict)) = pending_turn_complete {
+                            let _ = emit_streaming_turn_complete_events(
+                                &app_clone,
+                                &registry_clone,
+                                sid,
+                                turn_ok,
+                                turn_verdict,
+                                active_invocation_key.as_deref(),
+                                active_suppress_shared,
+                            );
+                        }
                     }
                     Ok(None) => {
                         tokio::time::sleep(std::time::Duration::from_millis(250)).await;

@@ -137,7 +137,7 @@ describe("botWorkbenchHelpers", () => {
   test("partitions background tasks into active, delivered, and failed/cancelled", () => {
     const tasks = [
       makeBgTask({ id: "bg-1", status: "running", engineId: "codex-rpc" }),
-      makeBgTask({ id: "bg-2", status: "queued", engineId: "gemini" }),
+      makeBgTask({ id: "bg-2", status: "queued", engineId: "opencode" }),
       makeBgTask({ id: "bg-3", status: "completed", engineId: "claude" }),
       makeBgTask({ id: "bg-4", status: "failed", engineId: "antigravity" }),
       makeBgTask({ id: "bg-5", status: "cancelled", engineId: "cursor" }),

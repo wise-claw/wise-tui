@@ -122,7 +122,6 @@ export interface ClaudeSessionsChatHostProps {
   ) => void | Promise<void>;
   codexAvailable?: boolean;
   cursorAvailable?: boolean;
-  geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
@@ -279,7 +278,6 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
   onUpdateEmployeeExecutionEngine,
   codexAvailable = true,
   cursorAvailable = true,
-  geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
   antigravityAvailable = false,
@@ -617,7 +615,6 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
     onUpdateEmployeeExecutionEngine,
     codexAvailable,
     cursorAvailable,
-    geminiAvailable,
     opencodeAvailable,
     qoderAvailable,
     antigravityAvailable,
@@ -807,7 +804,6 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
           onUpdateEmployeeExecutionEngine={onUpdateEmployeeExecutionEngine}
           codexAvailable={codexAvailable}
           cursorAvailable={cursorAvailable}
-          geminiAvailable={geminiAvailable}
           opencodeAvailable={opencodeAvailable}
           qoderAvailable={qoderAvailable}
           antigravityAvailable={antigravityAvailable}

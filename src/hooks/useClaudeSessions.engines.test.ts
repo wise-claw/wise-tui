@@ -64,14 +64,6 @@ function harness() {
 }
 const params = { tabSessionId: "tab", turnNonce: 1, invokeConc: null, repositoryPath: "/tmp/repo", prompt: "hello", modelArg: undefined, resumeClaudeSid: null };
 
-test("Gemini turn dispatches through execute_gemini_code instead of Claude", async () => {
-  const { deps } = harness();
-  deps.claudeSessionsOptionsRef.current = { resolveExecutionEngineRef: { current: () => "gemini" } };
-  await createClaudeEngineHandlers(deps).invokeClaudeTurn(params);
-  expect(invoke.mock.calls.some(([command]) => command === "execute_gemini_code")).toBe(true);
-  expect(invoke.mock.calls.some(([command]) => command === "execute_claude_code")).toBe(false);
-  for (const meta of deps.claudeInvocationInflightRef.current.values()) meta.detach();
-});
 
 function runner(deps: ClaudeEngineHandlersDeps, engine: string) {
   const handlers = createClaudeEngineHandlers(deps);
@@ -79,7 +71,6 @@ function runner(deps: ClaudeEngineHandlersDeps, engine: string) {
     : engine === "codex" ? handlers.runCodexOneshotWithInvocation
     : engine === "codex-rpc" ? handlers.runCodexRpcOneshotWithInvocation
     : engine === "opencode" ? handlers.runOpencodeOneshotWithInvocation
-    : engine === "gemini" ? handlers.runGeminiOneshotWithInvocation
     : engine === "qoder" ? handlers.runQoderOneshotWithInvocation
     : engine === "deepseek" ? handlers.runDeepseekOneshotWithInvocation
     : engine === "codebuddy" ? handlers.runCodebuddyOneshotWithInvocation
@@ -92,7 +83,6 @@ for (const [engine, command, nested] of [
   ["codex-rpc", "execute_codex_rpc", true],
   ["cursor", "execute_cursor_acp", true],
   ["opencode", "execute_opencode_acp", true],
-  ["gemini", "execute_gemini_code", false],
   ["qoder", "execute_qoder_code", false],
   ["deepseek", "execute_deepseek_acp", true],
   ["codebuddy", "execute_codebuddy_acp", true],
@@ -138,7 +128,7 @@ test("Claude native control commands reach transport unchanged", async () => {
   for (const meta of deps.claudeInvocationInflightRef.current.values()) meta.detach();
 });
 
-for (const engine of ["claude", "codex", "codex-rpc", "opencode", "gemini", "qoder", "deepseek", "codebuddy", "cursor"] as const) {
+for (const engine of ["claude", "codex", "codex-rpc", "opencode", "qoder", "deepseek", "codebuddy", "cursor"] as const) {
   test(`${engine} refuses launch and releases partial listeners if event registration fails`, async () => {
     const { deps } = harness();
     failListeners = true;
@@ -385,7 +375,7 @@ test("a spawn configuration error releases all already registered listeners", as
   expect(detached).toHaveBeenCalledTimes(6);
 });
 
-for (const engine of ["codex", "codex-rpc", "opencode", "gemini", "qoder", "deepseek", "codebuddy", "cursor"] as const) {
+for (const engine of ["codex", "codex-rpc", "opencode", "qoder", "deepseek", "codebuddy", "cursor"] as const) {
   test(`cancelling while ${engine} listeners register prevents process launch and stale UI updates`, async () => {
     const { abort, deps } = harness();
     delayListeners = true;
@@ -394,7 +384,6 @@ for (const engine of ["codex", "codex-rpc", "opencode", "gemini", "qoder", "deep
     const run = engine === "codex" ? handlers.runCodexOneshotWithInvocation
       : engine === "codex-rpc" ? handlers.runCodexRpcOneshotWithInvocation
       : engine === "opencode" ? handlers.runOpencodeOneshotWithInvocation
-      : engine === "gemini" ? handlers.runGeminiOneshotWithInvocation
       : engine === "qoder" ? handlers.runQoderOneshotWithInvocation
       : engine === "deepseek" ? handlers.runDeepseekOneshotWithInvocation
       : engine === "codebuddy" ? handlers.runCodebuddyOneshotWithInvocation

@@ -137,7 +137,7 @@ describe("agentRegistryStore latest versions", () => {
   test("publishLatestVersions with empty list is a no-op (does not clear existing entries)", () => {
     publishLatestVersions([
       {
-        kind: "gemini",
+        kind: "opencode",
         installed: "0.1.0",
         latest: "0.2.0",
         upgradable: true,
@@ -148,7 +148,7 @@ describe("agentRegistryStore latest versions", () => {
     publishLatestVersions([]);
     // 空数组不应清空已存在的 latestByKind。
     expect(
-      selectLatestForKind(getAgentRegistrySnapshot(), "gemini")?.upgradable,
+      selectLatestForKind(getAgentRegistrySnapshot(), "opencode")?.upgradable,
     ).toBe(true);
   });
 });

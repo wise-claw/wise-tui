@@ -11,6 +11,8 @@ const WRITE_FAIL_TOAST_COOLDOWN_MS = 14_000;
 
 export function usePendingTaskQueue(sessionId: string, repositoryPath: string) {
   const [tasks, setTasks] = useState<PendingExecutionTask[]>([]);
+  /** 与 tasks 同步的镜像：持久化副作用在 setTasks 外读取它，避免 React StrictMode/并发模式重入或卸载跳过。 */
+  const tasksRef = useRef<PendingExecutionTask[]>([]);
   const inFlightReloadRef = useRef(false);
   const reloadSeqRef = useRef(0);
   const mountedRef = useRef(true);
@@ -75,6 +77,7 @@ export function usePendingTaskQueue(sessionId: string, repositoryPath: string) {
       if (epochBeforeRead !== mutationEpochRef.current) {
         return;
       }
+      tasksRef.current = rows;
       setTasks(rows);
     } finally {
       if (seq === reloadSeqRef.current) {
@@ -87,6 +90,7 @@ export function usePendingTaskQueue(sessionId: string, repositoryPath: string) {
     // 切会话时立刻清空，避免短暂保留上一会话队列被新会话 gate flush 误派发。
     // 不重置 persistChain：上一会话尚未完成的写入必须继续落到旧 key。
     bumpMutationEpoch();
+    tasksRef.current = [];
     setTasks([]);
     inFlightReloadRef.current = false;
     void reload();
@@ -105,6 +109,7 @@ export function usePendingTaskQueue(sessionId: string, repositoryPath: string) {
   const persist = useCallback(
     (next: PendingExecutionTask[]) => {
       bumpMutationEpoch();
+      tasksRef.current = next;
       setTasks(next);
       enqueueWrite(next, sessionId, repositoryPath);
     },
@@ -116,13 +121,10 @@ export function usePendingTaskQueue(sessionId: string, repositoryPath: string) {
       bumpMutationEpoch();
       const id = `ptq_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
       const row: PendingExecutionTask = { ...task, id, createdAt: Date.now() };
-      const writeSessionId = sessionId;
-      const writeRepositoryPath = repositoryPath;
-      setTasks((prev) => {
-        const next = [...prev, row];
-        enqueueWrite(next, writeSessionId, writeRepositoryPath);
-        return next;
-      });
+      const next = [...tasksRef.current, row];
+      tasksRef.current = next;
+      setTasks(next);
+      enqueueWrite(next, sessionId, repositoryPath);
       return row;
     },
     [bumpMutationEpoch, enqueueWrite, sessionId, repositoryPath],
@@ -136,30 +138,25 @@ export function usePendingTaskQueue(sessionId: string, repositoryPath: string) {
   const removeTask = useCallback(
     (id: string) => {
       bumpMutationEpoch();
-      const writeSessionId = sessionId;
-      const writeRepositoryPath = repositoryPath;
-      setTasks((prev) => {
-        const next = prev.filter((t) => t.id !== id);
-        enqueueWrite(next, writeSessionId, writeRepositoryPath);
-        return next;
-      });
+      const next = tasksRef.current.filter((t) => t.id !== id);
+      tasksRef.current = next;
+      setTasks(next);
+      enqueueWrite(next, sessionId, repositoryPath);
     },
     [bumpMutationEpoch, enqueueWrite, sessionId, repositoryPath],
   );
 
   const pinTask = useCallback(
     (id: string) => {
+      const prev = tasksRef.current;
+      const idx = prev.findIndex((t) => t.id === id);
+      if (idx <= 0) return;
       bumpMutationEpoch();
-      const writeSessionId = sessionId;
-      const writeRepositoryPath = repositoryPath;
-      setTasks((prev) => {
-        const idx = prev.findIndex((t) => t.id === id);
-        if (idx <= 0) return prev;
-        const item = prev[idx]!;
-        const next = [item, ...prev.slice(0, idx), ...prev.slice(idx + 1)];
-        enqueueWrite(next, writeSessionId, writeRepositoryPath);
-        return next;
-      });
+      const item = prev[idx]!;
+      const next = [item, ...prev.slice(0, idx), ...prev.slice(idx + 1)];
+      tasksRef.current = next;
+      setTasks(next);
+      enqueueWrite(next, sessionId, repositoryPath);
     },
     [bumpMutationEpoch, enqueueWrite, sessionId, repositoryPath],
   );
@@ -180,13 +177,10 @@ export function usePendingTaskQueue(sessionId: string, repositoryPath: string) {
       >,
     ) => {
       bumpMutationEpoch();
-      const writeSessionId = sessionId;
-      const writeRepositoryPath = repositoryPath;
-      setTasks((prev) => {
-        const next = prev.map((t) => (t.id === id ? { ...t, ...fields } : t));
-        enqueueWrite(next, writeSessionId, writeRepositoryPath);
-        return next;
-      });
+      const next = tasksRef.current.map((t) => (t.id === id ? { ...t, ...fields } : t));
+      tasksRef.current = next;
+      setTasks(next);
+      enqueueWrite(next, sessionId, repositoryPath);
     },
     [bumpMutationEpoch, enqueueWrite, sessionId, repositoryPath],
   );

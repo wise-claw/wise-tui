@@ -662,9 +662,6 @@ export function resolveNoReplyFailureMessage(
   if (executionEngine === "opencode") {
     return "OpenCode 本轮未产出可见回复。请检查 provider 凭据、模型配置与 OpenCode CLI。";
   }
-  if (executionEngine === "gemini") {
-    return "Gemini CLI 本轮未产出可见回复。请检查 Google 登录状态（gemini）、GEMINI_API_KEY 或模型配置。";
-  }
   if (executionEngine === "qoder") {
     return "Qoder CLI 本轮未产出可见回复。请检查凭据、模型配置与 Qoder CLI。";
   }

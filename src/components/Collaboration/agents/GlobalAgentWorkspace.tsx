@@ -3,7 +3,6 @@ import { WindowChromeDragUnderlay } from "../../shared/WindowChromeDragUnderlay"
 import { resetOverlayDragCursorOnInteractiveHover } from "../../../services/windowChromeDrag";
 import { useAgentRegistryCodexAvailable } from "../../../hooks/useAgentRegistryCodexAvailable";
 import { useAgentRegistryCursorAvailable } from "../../../hooks/useAgentRegistryCursorAvailable";
-import { useAgentRegistryGeminiAvailable } from "../../../hooks/useAgentRegistryGeminiAvailable";
 import { useAgentRegistryOpencodeAvailable } from "../../../hooks/useAgentRegistryOpencodeAvailable";
 import { useAgentRegistryQoderAvailable } from "../../../hooks/useAgentRegistryQoderAvailable";
 import { useAgentRegistryAntigravityAvailable } from "../../../hooks/useAgentRegistryAntigravityAvailable";
@@ -103,7 +102,6 @@ function AgentWorkspace({
   const { message } = App.useApp();
   const codexAvailable = useAgentRegistryCodexAvailable();
   const cursorAvailable = useAgentRegistryCursorAvailable();
-  const geminiAvailable = useAgentRegistryGeminiAvailable();
   const opencodeAvailable = useAgentRegistryOpencodeAvailable();
   const qoderAvailable = useAgentRegistryQoderAvailable();
   const antigravityAvailable = useAgentRegistryAntigravityAvailable();
@@ -833,7 +831,6 @@ function AgentWorkspace({
                     <ComposerRuntimeSettingsTrigger
                       codexAvailable={codexAvailable}
                       cursorAvailable={cursorAvailable}
-                      geminiAvailable={geminiAvailable}
                       opencodeAvailable={opencodeAvailable}
                       qoderAvailable={qoderAvailable}
                       antigravityAvailable={antigravityAvailable}

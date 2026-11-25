@@ -4,7 +4,6 @@ import { listen } from "@tauri-apps/api/event";
 import { useHudOverlaySelectOpen } from "../../hooks/useHudOverlaySelectOpen";
 import { useAgentRegistryCodexAvailable } from "../../hooks/useAgentRegistryCodexAvailable";
 import { useAgentRegistryCursorAvailable } from "../../hooks/useAgentRegistryCursorAvailable";
-import { useAgentRegistryGeminiAvailable } from "../../hooks/useAgentRegistryGeminiAvailable";
 import { useAgentRegistryOpencodeAvailable } from "../../hooks/useAgentRegistryOpencodeAvailable";
 import { useAgentRegistryDeepseekAvailable } from "../../hooks/useAgentRegistryDeepseekAvailable";
 import { useAgentRegistryCodebuddyAvailable } from "../../hooks/useAgentRegistryCodebuddyAvailable";
@@ -18,7 +17,6 @@ import {
   getCachedCodexModels,
   getCachedCursorModels,
   getCachedDeepseekModels,
-  getCachedGeminiModels,
   getCachedOpencodeModels,
   getCachedQoderModels,
   loadExecutionEngineModelLists,
@@ -28,13 +26,11 @@ import {
   saveCachedCodexModels,
   saveCachedCursorModels,
   saveCachedDeepseekModels,
-  saveCachedGeminiModels,
   saveCachedOpencodeModels,
   saveCachedQoderModels,
 } from "../../services/executionEngineModelListCache";
 import { listCodexModels, type CodexModelListItem } from "../../services/codex";
 import { listCursorModels, type CursorModelListItem } from "../../services/cursorAgent";
-import { listGeminiModels, type GeminiModelListItem } from "../../services/gemini";
 import { listOpencodeModels, type OpencodeModelListItem } from "../../services/opencode";
 import { listQoderModels, type QoderModelListItem } from "../../services/qoder";
 import { listAntigravityModels, type AntigravityModelListItem } from "../../services/antigravity";
@@ -71,7 +67,6 @@ import {
 import { buildClaudeModelPickerOptions } from "../../utils/claudeModel";
 import { buildCodexModelPickerOptions } from "../../utils/codexModel";
 import { buildCursorModelPickerOptions } from "../../utils/cursorModel";
-import { buildGeminiModelPickerOptions } from "../../utils/geminiModel";
 import { buildOpencodeModelPickerOptions } from "../../utils/opencodeModel";
 import { buildQoderModelPickerOptions } from "../../utils/qoderModel";
 import { buildAntigravityModelPickerOptions } from "../../utils/antigravityModel";
@@ -117,7 +112,6 @@ function isEngineAvailable(
   key: SessionExecutionEngine,
   codexAvailable: boolean,
   cursorAvailable: boolean,
-  geminiAvailable: boolean,
   opencodeAvailable: boolean,
   qoderAvailable: boolean,
   antigravityAvailable: boolean,
@@ -126,7 +120,6 @@ function isEngineAvailable(
 ): boolean {
   if (key === "codex" || key === "codex-rpc") return codexAvailable;
   if (key === "cursor") return cursorAvailable;
-  if (key === "gemini") return geminiAvailable;
   if (key === "opencode") return opencodeAvailable;
   if (key === "qoder") return qoderAvailable;
   if (key === "antigravity") return antigravityAvailable;
@@ -173,7 +166,6 @@ interface HudModelListSources {
   profiles: readonly ClaudeModelProfile[];
   codexModels: readonly CodexModelListItem[];
   cursorModels: readonly CursorModelListItem[];
-  geminiModels: readonly GeminiModelListItem[];
   opencodeModels: readonly OpencodeModelListItem[];
   qoderModels: readonly QoderModelListItem[];
   antigravityModels: readonly AntigravityModelListItem[];
@@ -213,12 +205,6 @@ function collectHudModelOptions(
   if (engine === "opencode") {
     return ensureHudCurrentModelOption(
       buildOpencodeModelPickerOptions(sources.opencodeModels),
-      current,
-    );
-  }
-  if (engine === "gemini") {
-    return ensureHudCurrentModelOption(
-      buildGeminiModelPickerOptions(sources.geminiModels),
       current,
     );
   }
@@ -320,9 +306,6 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
   const [opencodeModels, setOpencodeModels] = useState<readonly OpencodeModelListItem[]>(
     () => getCachedOpencodeModels() ?? [],
   );
-  const [geminiModels, setGeminiModels] = useState<readonly GeminiModelListItem[]>(
-    () => getCachedGeminiModels() ?? [],
-  );
   const [qoderModels, setQoderModels] = useState<readonly QoderModelListItem[]>(
     () => getCachedQoderModels() ?? [],
   );
@@ -340,7 +323,6 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
   const sessionModel = optimisticModel ?? snapshot.composerSession?.model ?? "";
   const codexAvailable = useAgentRegistryCodexAvailable();
   const cursorAvailable = useAgentRegistryCursorAvailable();
-  const geminiAvailable = useAgentRegistryGeminiAvailable();
   const opencodeAvailable = useAgentRegistryOpencodeAvailable();
   const qoderAvailable = useAgentRegistryQoderAvailable();
   const antigravityAvailable = useAgentRegistryAntigravityAvailable();
@@ -429,7 +411,6 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
         setClaudePicker(getCachedClaudeModelPickerOptions());
         setCodexModels(getCachedCodexModels() ?? []);
         setCursorModels(getCachedCursorModels() ?? []);
-        setGeminiModels(getCachedGeminiModels() ?? []);
         setOpencodeModels(getCachedOpencodeModels() ?? []);
         setQoderModels(getCachedQoderModels() ?? []);
         setAntigravityModels(getCachedAntigravityModels() ?? []);
@@ -469,15 +450,6 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
           if (models.length > 0) {
             void saveCachedOpencodeModels(models);
             setOpencodeModels(models);
-          }
-          return;
-        }
-        if (engine === "gemini") {
-          const models = await listGeminiModels();
-          if (cancelled) return;
-          if (models.length > 0) {
-            void saveCachedGeminiModels(models);
-            setGeminiModels(models);
           }
           return;
         }
@@ -532,7 +504,6 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
         profiles,
         codexModels,
         cursorModels,
-        geminiModels,
         opencodeModels,
         qoderModels,
         antigravityModels,
@@ -547,7 +518,6 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
       cursorModels,
       deepseekModels,
       engine,
-      geminiModels,
       opencodeModels,
       profiles,
       qoderModels,
@@ -566,7 +536,6 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
         key,
         codexAvailable,
         cursorAvailable,
-        geminiAvailable,
         opencodeAvailable,
         qoderAvailable,
         antigravityAvailable,
@@ -585,7 +554,6 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
     snapshot.busy,
     codexAvailable,
     cursorAvailable,
-    geminiAvailable,
     opencodeAvailable,
     qoderAvailable,
     antigravityAvailable,

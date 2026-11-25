@@ -975,7 +975,6 @@ export function AppWorkspaceLayout({
   /** 需求编辑器 `@` 终端选项：复用 AppImpl 已探测的结果，避免在 Layout 重复订阅 6 个 registry hook。 */
   const codexAvailable = claudeSessionsProps.codexAvailable ?? false;
   const cursorAvailable = claudeSessionsProps.cursorAvailable ?? false;
-  const geminiAvailable = claudeSessionsProps.geminiAvailable ?? false;
   const opencodeAvailable = claudeSessionsProps.opencodeAvailable ?? false;
   const qoderAvailable = claudeSessionsProps.qoderAvailable ?? false;
   const antigravityAvailable = claudeSessionsProps.antigravityAvailable ?? false;
@@ -2300,7 +2299,6 @@ export function AppWorkspaceLayout({
                 sessionExecutionEngine={requirementModalExecutionEngine}
                 codexAvailable={codexAvailable}
                 cursorAvailable={cursorAvailable}
-                geminiAvailable={geminiAvailable}
                 opencodeAvailable={opencodeAvailable}
                 qoderAvailable={qoderAvailable}
                 antigravityAvailable={antigravityAvailable}

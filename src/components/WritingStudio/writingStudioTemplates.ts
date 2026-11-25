@@ -416,10 +416,10 @@ export function resolveStepEngine(
     1 | 2 | 3 | 4,
     readonly import("../../constants/sessionExecutionEngine").SessionExecutionEngine[]
   > = {
-    1: ["gemini", "codex-rpc", "claude"],
-    2: ["codex-rpc", "claude", "gemini"],
-    3: ["claude", "codex-rpc", "gemini"],
-    4: ["claude", "codex-rpc", "gemini"],
+    1: ["codex-rpc", "claude"],
+    2: ["codex-rpc", "claude"],
+    3: ["claude", "codex-rpc"],
+    4: ["claude", "codex-rpc"],
   };
   for (const candidate of preferredOrder[step]) {
     if (availableEngines.includes(candidate)) {

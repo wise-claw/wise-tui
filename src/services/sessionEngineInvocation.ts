@@ -19,7 +19,6 @@ import { executeCursorCode } from "./cursorAgentExecution";
 import { executeOpencodeCode } from "./opencode";
 import { executeDeepseekCode } from "./deepseek";
 import { executeCodebuddyCode } from "./codebuddy";
-import { executeGeminiCode } from "./gemini";
 import { executeQoderCode } from "./qoder";
 import { executeAntigravityCode } from "./antigravity";
 
@@ -31,7 +30,6 @@ export function supportsSessionEngineOneshotWait(engine: SessionExecutionEngine)
     engine === "codex-rpc" ||
     engine === "cursor" ||
     engine === "opencode" ||
-    engine === "gemini" ||
     engine === "qoder" ||
     engine === "antigravity" ||
     engine === "deepseek" ||
@@ -129,17 +127,6 @@ async function spawnSessionEngineOneshot(input: {
         model,
         invocationKey,
         "oneshot",
-        undefined,
-        undefined,
-        true,
-      );
-      return;
-    case "gemini":
-      await executeGeminiCode(
-        repositoryPath,
-        prompt,
-        model,
-        invocationKey,
         undefined,
         undefined,
         true,

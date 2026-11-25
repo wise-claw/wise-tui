@@ -32,10 +32,10 @@ describe("execution tools context", () => {
   test("follows the focused extra pane, including its repository scope", () => {
     const extraSession = { ...session, id: "extra", repositoryPath: "/repo/other", executionEngine: "claude" as const };
     const input = { ...base, sessions: [session, extraSession], paneCount: 2,
-      extraPanes: [{ sessionId: "extra", repositoryId: 2, executionEngine: "gemini" as const }],
+      extraPanes: [{ sessionId: "extra", repositoryId: 2, executionEngine: "qoder" as const }],
       repositories: [repository, { ...repository, id: 2, path: "/repo/other" }],
     };
-    expect(resolveExecutionToolsContext({ ...input, focusedPaneIndex: 1 })).toEqual({ engine: "gemini", repositoryPath: "/repo/other" });
+    expect(resolveExecutionToolsContext({ ...input, focusedPaneIndex: 1 })).toEqual({ engine: "qoder", repositoryPath: "/repo/other" });
     expect(resolveExecutionToolsContext({ ...input, focusedPaneIndex: 0 }).engine).toBe("claude");
   });
 

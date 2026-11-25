@@ -232,7 +232,6 @@ function streamPartIdFromBlock(block: Record<string, unknown>): string | undefin
  */
 const CODEX_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
 const OPENCODE_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
-const GEMINI_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
 const QODER_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
 const ANTIGRAVITY_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
 const DEEPSEEK_SESSION_ID_FIELDS = ["sessionId", "session_id"] as const;
@@ -253,14 +252,6 @@ export function extractOpencodeResumeSessionIdFromParsed(obj: unknown): string |
 
 export function shouldClearOpencodeResumeSessionFromParsed(obj: unknown): boolean {
   return shouldClearExternalAgentIdFromParsed(obj, "opencode_session", OPENCODE_SESSION_ID_FIELDS);
-}
-
-export function extractGeminiResumeSessionIdFromParsed(obj: unknown): string | null {
-  return extractExternalAgentIdFromParsed(obj, "gemini_session", GEMINI_SESSION_ID_FIELDS);
-}
-
-export function shouldClearGeminiResumeSessionFromParsed(obj: unknown): boolean {
-  return shouldClearExternalAgentIdFromParsed(obj, "gemini_session", GEMINI_SESSION_ID_FIELDS);
 }
 
 export function extractQoderResumeSessionIdFromParsed(obj: unknown): string | null {
@@ -340,14 +331,6 @@ export function extractOpencodeResumeSessionIdFromStreamLine(line: string): stri
 
 export function shouldClearOpencodeResumeSessionFromStreamLine(line: string): boolean {
   return shouldClearOpencodeResumeSessionFromParsed(safeJsonParse(line));
-}
-
-export function extractGeminiResumeSessionIdFromStreamLine(line: string): string | null {
-  return extractGeminiResumeSessionIdFromParsed(safeJsonParse(line));
-}
-
-export function shouldClearGeminiResumeSessionFromStreamLine(line: string): boolean {
-  return shouldClearGeminiResumeSessionFromParsed(safeJsonParse(line));
 }
 
 export function extractQoderResumeSessionIdFromStreamLine(line: string): string | null {

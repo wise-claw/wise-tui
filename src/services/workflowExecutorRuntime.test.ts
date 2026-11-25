@@ -12,7 +12,6 @@ describe("workflowExecutorRuntime", () => {
     expect(resolveWorkflowExecutorEngine("claude")).toBe("claude");
     expect(resolveWorkflowExecutorEngine("codex")).toBe("codex-rpc");
     expect(resolveWorkflowExecutorEngine("codex-rpc")).toBe("codex-rpc");
-    expect(resolveWorkflowExecutorEngine("gemini")).toBe("gemini");
     expect(resolveWorkflowExecutorEngine("unknown-engine")).toBeUndefined();
     expect(resolveWorkflowExecutorEngine("")).toBeUndefined();
   });

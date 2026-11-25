@@ -201,8 +201,8 @@ export function buildWiseCapabilityHubCatalog(
       category: "hub-tool",
       categoryLabel: CAPABILITY_HUB_CATEGORY_LABELS["hub-tool"],
       title: "执行环境注册表",
-      subtitle: "检测与配置 Claude、Codex、Gemini、Cursor、DeepSeek、CodeBuddy、OpenCode、Qoder、Antigravity",
-      keywords: ["engine", "cli", "claude", "codex", "gemini", "cursor", "deepseek", "codebuddy", "workbuddy", "antigravity", "执行环境"],
+      subtitle: "检测与配置 Claude、Codex、Cursor、DeepSeek、CodeBuddy、OpenCode、Qoder、Antigravity",
+      keywords: ["engine", "cli", "claude", "codex", "cursor", "deepseek", "codebuddy", "workbuddy", "antigravity", "执行环境"],
       primaryAction: { kind: "author", pane: "engine-registry" },
     },
     {

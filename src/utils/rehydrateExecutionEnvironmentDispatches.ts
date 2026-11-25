@@ -23,7 +23,6 @@ function executionEngineFromDispatchMeta(meta: DispatchRecordMeta): SessionExecu
   if (label.includes(SESSION_EXECUTION_ENGINE_LABELS.qoder.title)) return "qoder";
   if (label.includes(SESSION_EXECUTION_ENGINE_LABELS.antigravity.title)) return "antigravity";
   if (label.includes(SESSION_EXECUTION_ENGINE_LABELS.opencode.title)) return "opencode";
-  if (label.includes(SESSION_EXECUTION_ENGINE_LABELS.gemini.title)) return "gemini";
   if (label.includes(SESSION_EXECUTION_ENGINE_LABELS.deepseek.title)) return "deepseek";
   if (label.includes(SESSION_EXECUTION_ENGINE_LABELS.codebuddy.title)) return "codebuddy";
   if (label.includes(SESSION_EXECUTION_ENGINE_LABELS.codex.title)) return "codex";

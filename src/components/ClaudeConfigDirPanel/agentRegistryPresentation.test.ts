@@ -106,7 +106,6 @@ describe("agent registry presentation helpers", () => {
     expect(getBuiltinUninstallCommand("cursor")).toBe("清除 Cursor API Key（本地 app_settings）");
     expect(getAgentKindLabel("claude")).toBe("Claude");
     expect(getAgentKindLabel("codex")).toBe("Codex");
-    expect(getAgentKindLabel("gemini")).toBe("Gemini");
     expect(getAgentKindLabel("opencode")).toBe("OpenCode");
     expect(getAgentKindLabel("qoder")).toBe("Qoder CLI");
     expect(getAgentKindLabel("antigravity")).toBe("Antigravity CLI");

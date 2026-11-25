@@ -20,14 +20,6 @@ const samples = {
     kind: "codex",
     command: "codex",
   },
-  gemini: {
-    ...base,
-    id: "gemini",
-    name: "Gemini CLI",
-    backend: "gemini",
-    kind: "gemini",
-    command: "gemini",
-  },
   opencode: {
     ...base,
     id: "opencode",

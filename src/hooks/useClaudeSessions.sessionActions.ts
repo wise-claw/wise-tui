@@ -305,7 +305,6 @@ export function createSessionActionHandlers(deps: SessionActionHandlersDeps) {
       spawnEngine === "cursor" ||
       spawnEngine === "codex" ||
       spawnEngine === "codex-rpc" ||
-      spawnEngine === "gemini" ||
       spawnEngine === "qoder" ||
       spawnEngine === "antigravity" ||
       spawnEngine === "deepseek" ||

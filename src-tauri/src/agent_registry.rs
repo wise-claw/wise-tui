@@ -58,7 +58,6 @@ pub enum DetectedAgent {
     Codex(SyntheticAgent),
     DeepSeek(SyntheticAgent),
     CodeBuddy(SyntheticAgent),
-    Gemini(SyntheticAgent),
     OpenCode(SyntheticAgent),
     Qoder(SyntheticAgent),
     Antigravity(SyntheticAgent),
@@ -297,7 +296,6 @@ impl DetectedAgent {
             | DetectedAgent::Codex(agent)
             | DetectedAgent::DeepSeek(agent)
             | DetectedAgent::CodeBuddy(agent)
-            | DetectedAgent::Gemini(agent)
             | DetectedAgent::OpenCode(agent)
             | DetectedAgent::Qoder(agent)
             | DetectedAgent::Antigravity(agent)
@@ -312,7 +310,6 @@ impl DetectedAgent {
             | DetectedAgent::Codex(agent)
             | DetectedAgent::DeepSeek(agent)
             | DetectedAgent::CodeBuddy(agent)
-            | DetectedAgent::Gemini(agent)
             | DetectedAgent::OpenCode(agent)
             | DetectedAgent::Qoder(agent)
             | DetectedAgent::Antigravity(agent)
@@ -327,7 +324,6 @@ impl DetectedAgent {
             | DetectedAgent::Codex(agent)
             | DetectedAgent::DeepSeek(agent)
             | DetectedAgent::CodeBuddy(agent)
-            | DetectedAgent::Gemini(agent)
             | DetectedAgent::OpenCode(agent)
             | DetectedAgent::Qoder(agent)
             | DetectedAgent::Antigravity(agent)
@@ -342,7 +338,6 @@ impl DetectedAgent {
             | DetectedAgent::Codex(agent)
             | DetectedAgent::DeepSeek(agent)
             | DetectedAgent::CodeBuddy(agent)
-            | DetectedAgent::Gemini(agent)
             | DetectedAgent::OpenCode(agent)
             | DetectedAgent::Qoder(agent)
             | DetectedAgent::Antigravity(agent)
@@ -376,12 +371,11 @@ fn deduplicate_agents(agents: Vec<DetectedAgent>) -> Vec<DetectedAgent> {
 
 async fn detect_builtin_agents(probe: &dyn Probe, db: &Mutex<Connection>) -> Vec<DetectedAgent> {
     let empty_env = HashMap::new();
-    let (claude, codex, deepseek, codebuddy, gemini, opencode, qoder, antigravity, cursor) = tokio::join!(
+    let (claude, codex, deepseek, codebuddy, opencode, qoder, antigravity, cursor) = tokio::join!(
         probe_builtin("claude", probe, &empty_env),
         probe_builtin("codex", probe, &empty_env),
         probe_builtin("dsh", probe, &empty_env),
         probe_builtin("codebuddy", probe, &empty_env),
-        probe_builtin("gemini", probe, &empty_env),
         probe_builtin("opencode", probe, &empty_env),
         probe_builtin("qodercli", probe, &empty_env),
         probe_builtin("agy", probe, &empty_env),
@@ -402,7 +396,6 @@ async fn detect_builtin_agents(probe: &dyn Probe, db: &Mutex<Connection>) -> Vec
             "codebuddy",
             codebuddy,
         )),
-        DetectedAgent::Gemini(synthetic_agent("gemini", "Gemini CLI", "gemini", gemini)),
         DetectedAgent::OpenCode(synthetic_agent(
             "opencode",
             "OpenCode",
@@ -756,7 +749,6 @@ fn builtin_command_name(kind: &str) -> Option<&'static str> {
         "codex" => Some("codex"),
         "deepseek" => Some("dsh"),
         "codebuddy" => Some("codebuddy"),
-        "gemini" => Some("gemini"),
         "opencode" => Some("opencode"),
         "qoder" => Some("qodercli"),
         "antigravity" => Some("agy"),
@@ -1037,9 +1029,6 @@ fn parse_builtin_install_kind(kind: &str) -> Result<BuiltinInstallSpec, String> 
         }),
         "codebuddy" => Ok(BuiltinInstallSpec {
             npm_package: "@tencent-ai/codebuddy-code",
-        }),
-        "gemini" => Ok(BuiltinInstallSpec {
-            npm_package: "@google/gemini-cli",
         }),
         "opencode" => Ok(BuiltinInstallSpec {
             npm_package: "opencode-ai",
@@ -1425,7 +1414,7 @@ pub async fn agent_registry_update_builtin(
 
 fn parse_builtin_uninstall_kind(kind: &str) -> Result<BuiltinInstallSpec, String> {
     match kind.trim().to_lowercase().as_str() {
-        "claude" | "codex" | "deepseek" | "codebuddy" | "gemini" | "opencode" | "qoder" | "antigravity" => {
+        "claude" | "codex" | "deepseek" | "codebuddy" | "opencode" | "qoder" | "antigravity" => {
             parse_builtin_install_kind(kind)
         }
         "cursor" => Ok(BuiltinInstallSpec {
@@ -1594,7 +1583,7 @@ pub async fn agent_registry_delete_custom(
 // 设计要点:
 // - cursor 走 SDK bridge 不查 npm,直接返回 `manual = true` + `latest = None`。
 // - custom agents 同理标 `manual = true`。
-// - 内置 4 个 kind(claude/codex/gemini/opencode)命中 npm registry `dist-tags.latest`。
+// - 内置 npm kind(claude/codex/deepseek/codebuddy/opencode/qoder)命中 npm registry `dist-tags.latest`。
 // - 缓存 5min TTL,模块级 `OnceLock<RwLock<HashMap<kind, (checked_at, info)>>>`,
 //   不依赖 `app.manage(...)`,无新增状态注入。
 // - `installed` 实时从 registry snapshot 取(避免用户刚装/更新完还显示旧值)。
@@ -1602,7 +1591,7 @@ pub async fn agent_registry_delete_custom(
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LatestVersionInfo {
-    /// "claude" | "codex" | "gemini" | "opencode" | "cursor" | "custom:<id>"
+    /// "claude" | "codex" | "deepseek" | "codebuddy" | "opencode" | "qoder" | "antigravity" | "cursor" | "custom:<id>"
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub installed: Option<String>,
@@ -1645,7 +1634,6 @@ fn installed_version_from_snapshot(
             | (DetectedAgent::Codex(a), "codex")
             | (DetectedAgent::DeepSeek(a), "deepseek")
             | (DetectedAgent::CodeBuddy(a), "codebuddy")
-            | (DetectedAgent::Gemini(a), "gemini")
             | (DetectedAgent::OpenCode(a), "opencode")
             | (DetectedAgent::Qoder(a), "qoder")
             | (DetectedAgent::Antigravity(a), "antigravity")
@@ -1816,7 +1804,6 @@ pub async fn agent_registry_check_updates(
         "codex".to_string(),
         "deepseek".to_string(),
         "codebuddy".to_string(),
-        "gemini".to_string(),
         "opencode".to_string(),
         "qoder".to_string(),
         "antigravity".to_string(),
@@ -1991,12 +1978,6 @@ mod tests {
             parse_builtin_install_kind("codebuddy").expect("codebuddy"),
             BuiltinInstallSpec {
                 npm_package: "@tencent-ai/codebuddy-code",
-            }
-        );
-        assert_eq!(
-            parse_builtin_install_kind("gemini").expect("gemini"),
-            BuiltinInstallSpec {
-                npm_package: "@google/gemini-cli",
             }
         );
         assert_eq!(
@@ -2355,14 +2336,13 @@ mod tests {
             .await
             .expect("refresh succeeds");
 
-        assert_eq!(agents.len(), 9);
+        assert_eq!(agents.len(), 8);
         for agent in agents {
             match agent {
                 DetectedAgent::Claude(agent)
                 | DetectedAgent::Codex(agent)
                 | DetectedAgent::DeepSeek(agent)
                 | DetectedAgent::CodeBuddy(agent)
-                | DetectedAgent::Gemini(agent)
                 | DetectedAgent::OpenCode(agent)
                 | DetectedAgent::Qoder(agent)
                 | DetectedAgent::Antigravity(agent)

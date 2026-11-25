@@ -47,7 +47,6 @@ interface Props {
   engine: SessionExecutionEngine;
   codexAvailable?: boolean;
   cursorAvailable?: boolean;
-  geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
@@ -111,7 +110,6 @@ function ComposerRuntimeSettingsTriggerImpl({
   codexPersistentControl,
   codexAvailable = true,
   cursorAvailable = true,
-  geminiAvailable = false,
   opencodeAvailable = false,
   qoderAvailable = false,
   antigravityAvailable = false,
@@ -214,10 +212,10 @@ function ComposerRuntimeSettingsTriggerImpl({
 
   const showExtraPaneEngines =
     showPaneRuntimePresets &&
-    (codexAvailable || cursorAvailable || geminiAvailable || opencodeAvailable || qoderAvailable || antigravityAvailable || deepseekAvailable || codebuddyAvailable);
+    (codexAvailable || cursorAvailable || opencodeAvailable || qoderAvailable || antigravityAvailable || deepseekAvailable || codebuddyAvailable);
   const showEngine =
     !showPaneRuntimePresets &&
-    (codexAvailable || cursorAvailable || geminiAvailable || opencodeAvailable || qoderAvailable || antigravityAvailable || deepseekAvailable || codebuddyAvailable) &&
+    (codexAvailable || cursorAvailable || opencodeAvailable || qoderAvailable || antigravityAvailable || deepseekAvailable || codebuddyAvailable) &&
     Boolean(onEngineChange);
   // Claude Code 统一走长驻会话（全局默认 streaming）；Composer 执行环境菜单不再展示连接方式切换。
   const showConnection = false;
@@ -227,7 +225,6 @@ function ComposerRuntimeSettingsTriggerImpl({
   const hasActiveOverride =
     effectiveEngine === "codex" ||
     effectiveEngine === "cursor" ||
-    effectiveEngine === "gemini" ||
     effectiveEngine === "opencode" ||
     effectiveEngine === "qoder" ||
     effectiveEngine === "antigravity" ||
@@ -269,7 +266,6 @@ function ComposerRuntimeSettingsTriggerImpl({
       listInstalledExecutionEngines({
         codexAvailable,
         cursorAvailable,
-        geminiAvailable,
         opencodeAvailable,
         qoderAvailable,
         antigravityAvailable,
@@ -280,7 +276,6 @@ function ComposerRuntimeSettingsTriggerImpl({
     [
       codexAvailable,
       cursorAvailable,
-      geminiAvailable,
       opencodeAvailable,
       qoderAvailable,
       antigravityAvailable,
@@ -307,7 +302,6 @@ function ComposerRuntimeSettingsTriggerImpl({
           engine: paneMenuSelection.highlightExtraEngine ?? "claude",
           codexAvailable,
           cursorAvailable,
-          geminiAvailable,
           opencodeAvailable,
           qoderAvailable,
           antigravityAvailable,
@@ -328,7 +322,6 @@ function ComposerRuntimeSettingsTriggerImpl({
         engine,
         codexAvailable,
         cursorAvailable,
-        geminiAvailable,
         opencodeAvailable,
         qoderAvailable,
         antigravityAvailable,
@@ -362,7 +355,6 @@ function ComposerRuntimeSettingsTriggerImpl({
   }, [
     codexAvailable,
     cursorAvailable,
-    geminiAvailable,
     opencodeAvailable,
     qoderAvailable,
     antigravityAvailable,

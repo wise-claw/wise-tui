@@ -149,7 +149,6 @@ export type WorkspaceRequirementModalProps = {
   /** @ 终端可用的执行引擎（与会话输入框同款，缺省仅展示 Claude）。 */
   codexAvailable?: boolean;
   cursorAvailable?: boolean;
-  geminiAvailable?: boolean;
   opencodeAvailable?: boolean;
   qoderAvailable?: boolean;
   antigravityAvailable?: boolean;
@@ -169,7 +168,6 @@ export function WorkspaceRequirementModal({
   sessionExecutionEngine,
   codexAvailable,
   cursorAvailable,
-  geminiAvailable,
   opencodeAvailable,
   qoderAvailable,
   antigravityAvailable,
@@ -286,7 +284,6 @@ export function WorkspaceRequirementModal({
       sessionExecutionEngine,
       codexAvailable,
       cursorAvailable,
-      geminiAvailable,
       opencodeAvailable,
       qoderAvailable,
       antigravityAvailable,
@@ -301,7 +298,6 @@ export function WorkspaceRequirementModal({
       sessionExecutionEngine,
       codexAvailable,
       cursorAvailable,
-      geminiAvailable,
       opencodeAvailable,
       qoderAvailable,
       antigravityAvailable,

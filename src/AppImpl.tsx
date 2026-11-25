@@ -62,7 +62,6 @@ import { useAgentRegistryCodexAvailable } from "./hooks/useAgentRegistryCodexAva
 import { useAgentRegistryCursorAvailable } from "./hooks/useAgentRegistryCursorAvailable";
 import { useAgentRegistryDeepseekAvailable } from "./hooks/useAgentRegistryDeepseekAvailable";
 import { useAgentRegistryCodebuddyAvailable } from "./hooks/useAgentRegistryCodebuddyAvailable";
-import { useAgentRegistryGeminiAvailable } from "./hooks/useAgentRegistryGeminiAvailable";
 import { useAgentRegistryOpencodeAvailable } from "./hooks/useAgentRegistryOpencodeAvailable";
 import { useAgentRegistryQoderAvailable } from "./hooks/useAgentRegistryQoderAvailable";
 import { useAgentRegistryAntigravityAvailable } from "./hooks/useAgentRegistryAntigravityAvailable";
@@ -1044,7 +1043,6 @@ export default function App() {
 
   const codexAvailable = useAgentRegistryCodexAvailable();
   const cursorAvailable = useAgentRegistryCursorAvailable();
-  const geminiAvailable = useAgentRegistryGeminiAvailable();
   const opencodeAvailable = useAgentRegistryOpencodeAvailable();
   const qoderAvailable = useAgentRegistryQoderAvailable();
   const antigravityAvailable = useAgentRegistryAntigravityAvailable();
@@ -1587,7 +1585,6 @@ export default function App() {
           getSessions: () => sessionsLatestRef.current,
           codexAvailable,
           cursorAvailable,
-          geminiAvailable,
           opencodeAvailable,
           qoderAvailable,
           antigravityAvailable,
@@ -1623,7 +1620,6 @@ export default function App() {
       activeSessionId,
       codexAvailable,
       cursorAvailable,
-      geminiAvailable,
       opencodeAvailable,
       qoderAvailable,
       antigravityAvailable,
@@ -3557,7 +3553,6 @@ export default function App() {
   const writingAvailableEngines = useMemo<SessionExecutionEngine[]>(() => {
     const engines: SessionExecutionEngine[] = ["claude"];
     if (codexAvailable) engines.push("codex-rpc");
-    if (geminiAvailable) engines.push("gemini");
     if (cursorAvailable) engines.push("cursor");
     if (deepseekAvailable) engines.push("deepseek");
     if (codebuddyAvailable) engines.push("codebuddy");
@@ -3571,7 +3566,6 @@ export default function App() {
     codexAvailable,
     cursorAvailable,
     deepseekAvailable,
-    geminiAvailable,
     opencodeAvailable,
     qoderAvailable,
   ]);
@@ -4156,7 +4150,6 @@ export default function App() {
         onUpdateEmployeeExecutionEngine: handleUpdateEmployeeExecutionEngine,
         codexAvailable,
         cursorAvailable,
-        geminiAvailable,
         opencodeAvailable,
         qoderAvailable,
         antigravityAvailable,

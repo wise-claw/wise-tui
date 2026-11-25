@@ -80,7 +80,6 @@ export function ExecutionEnvironmentVisibilityEditor({
                   ) : null}
                   {key === "codex" ||
                   key === "codex-rpc" ||
-                  key === "gemini" ||
                   key === "opencode" ||
                   key === "qoder" ||
                   key === "antigravity" ||
