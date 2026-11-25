@@ -4,6 +4,7 @@ import {
   DingdingOutlined,
   GatewayOutlined,
   InboxOutlined,
+  LinkOutlined,
   MessageOutlined,
   ReloadOutlined,
   SendOutlined,
@@ -20,20 +21,39 @@ import {
   dingtalkStreamGatewayStop,
   type DingTalkStreamGatewayStatus,
 } from "../../services/dingtalkStreamGateway";
-import { genericWsStatus, type GenericWsStatus } from "../../services/remoteChannels";
+import {
+  genericWsStatus,
+  loadFeishuConfig,
+  loadGenericWsConfig,
+  loadTelegramConfig,
+  loadWecomConfig,
+  type GenericWsStatus,
+} from "../../services/remoteChannels";
+import { getWebhookBridgeInfo } from "../../services/collaboration/agentAutomations";
 import { startAdaptiveInterval } from "../../utils/adaptivePoll";
 import { FeishuChannelBody } from "./FeishuChannelBody";
 import { WecomChannelBody } from "./WecomChannelBody";
 import { TelegramChannelBody } from "./TelegramChannelBody";
 import { GenericWebSocketChannelBody } from "./GenericWebSocketChannelBody";
+import { LocalWebhookChannelBody } from "./LocalWebhookChannelBody";
 import { CollabInboxChannelBody } from "../Collaboration/channel/CollabInboxChannelBody";
 import "./index.css";
 
-export type ChannelKey = "collab" | "dingtalk" | "feishu" | "wecom" | "telegram" | "websocket";
+export type ChannelKey =
+  | "collab"
+  | "dingtalk"
+  | "feishu"
+  | "wecom"
+  | "telegram"
+  | "websocket"
+  | "webhook";
 
 export interface ChannelsPanelProps {
   requestedChannelKey?: ChannelKey | null;
   requestedChannelNonce?: number;
+  refreshNonce?: number;
+  onStatusSnapshotDirty?: () => void;
+  onOpenScheduledTasks?: () => void;
 }
 
 interface ChannelDefinition {
@@ -49,11 +69,15 @@ const CHANNELS: ChannelDefinition[] = [
   { key: "wecom", title: "企业微信", icon: <SendOutlined /> },
   { key: "telegram", title: "Telegram", icon: <ApiOutlined /> },
   { key: "websocket", title: "通用 WebSocket", icon: <CloudServerOutlined /> },
+  { key: "webhook", title: "本地 Webhook", icon: <LinkOutlined /> },
 ];
 
 export function ChannelsPanel({
   requestedChannelKey = null,
   requestedChannelNonce = 0,
+  refreshNonce = 0,
+  onStatusSnapshotDirty,
+  onOpenScheduledTasks,
 }: ChannelsPanelProps = {}) {
   const [activeKey, setActiveKey] = useState<ChannelKey>(requestedChannelKey ?? "dingtalk");
 
@@ -63,18 +87,19 @@ export function ChannelsPanel({
     }
   }, [requestedChannelKey, requestedChannelNonce]);
 
-  // 钉钉沿用原有 Stream 网关状态
+  // 钉钉 Stream 网关状态
   const [dingTalkConfigured, setDingTalkConfigured] = useState(false);
   const [streamRunning, setStreamRunning] = useState(false);
   const [streamStatus, setStreamStatus] = useState<DingTalkStreamGatewayStatus | null>(null);
   const [streamBusy, setStreamBusy] = useState(false);
 
-  // 其它渠道的「已配置」状态来自各自 Body 回调
+  // 其它渠道的「已配置」状态（挂载时预加载，之后由各自 Body 回调实时同步）
   const [feishuConfigured, setFeishuConfigured] = useState(false);
   const [wecomConfigured, setWecomConfigured] = useState(false);
   const [telegramConfigured, setTelegramConfigured] = useState(false);
   const [wsConfigured, setWsConfigured] = useState(false);
   const [wsStatus, setWsStatus] = useState<GenericWsStatus>({ running: false, phase: "stopped" });
+  const [webhookReady, setWebhookReady] = useState(false);
   const dingtalkRefreshSequenceRef = useRef(0);
 
   const refreshDingtalk = useCallback(async () => {
@@ -97,28 +122,42 @@ export function ChannelsPanel({
     setStreamStatus(status);
   }, []);
 
+  const refreshAllChannelMeta = useCallback(async () => {
+    const [feishu, wecom, telegram, wsCfg, wsLive, bridge] = await Promise.all([
+      loadFeishuConfig().catch(() => null),
+      loadWecomConfig().catch(() => null),
+      loadTelegramConfig().catch(() => null),
+      loadGenericWsConfig().catch(() => null),
+      genericWsStatus().catch(() => null),
+      getWebhookBridgeInfo().catch(() => null),
+    ]);
+    setFeishuConfigured(Boolean(feishu?.webhookUrl?.trim()));
+    setWecomConfigured(Boolean(wecom?.webhookUrl?.trim()));
+    setTelegramConfigured(Boolean(telegram?.botToken?.trim()));
+    setWsConfigured(Boolean(wsCfg?.url?.trim()));
+    if (wsLive) setWsStatus(wsLive);
+    setWebhookReady(Boolean(bridge?.baseUrl?.trim()));
+  }, []);
+
+  useEffect(() => {
+    void refreshAllChannelMeta();
+    void refreshDingtalk();
+  }, [refreshAllChannelMeta, refreshDingtalk, refreshNonce]);
+
   useEffect(() => {
     if (activeKey !== "dingtalk") return;
     void refreshDingtalk();
     return startAdaptiveInterval(refreshDingtalk, 5000, 20000);
   }, [activeKey, refreshDingtalk]);
 
-  // 初次进入页面时主动同步一次通用 WS 真实状态（避免事件流尚未抵达时显示 stopped）
-  useEffect(() => {
-    let cancelled = false;
-    void genericWsStatus()
-      .then((s) => {
-        if (!cancelled) setWsStatus(s);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const handleToggleDingTalk = useCallback(
     async (next: boolean) => {
-      if (!dingTalkConfigured) return;
+      if (next && !dingTalkConfigured) {
+        const cfg = await loadDingTalkEnterpriseBotConfig().catch(() => null);
+        const ready = Boolean(cfg?.appKey?.trim() && cfg.appSecret?.trim() && cfg.robotCode?.trim());
+        if (!ready) return;
+        setDingTalkConfigured(true);
+      }
       setStreamBusy(true);
       try {
         if (next) {
@@ -127,18 +166,78 @@ export function ChannelsPanel({
           await dingtalkStreamGatewayStop();
         }
         await refreshDingtalk();
+        onStatusSnapshotDirty?.();
       } catch (err) {
         await refreshDingtalk();
+        onStatusSnapshotDirty?.();
         void message.error(err instanceof Error ? err.message : "钉钉远程入口切换失败");
       } finally {
         setStreamBusy(false);
       }
     },
-    [dingTalkConfigured, refreshDingtalk],
+    [dingTalkConfigured, onStatusSnapshotDirty, refreshDingtalk],
+  );
+
+  const handleDingTalkConfigChange = useCallback(
+    (configured: boolean) => {
+      setDingTalkConfigured(configured);
+      void refreshDingtalk();
+      onStatusSnapshotDirty?.();
+    },
+    [onStatusSnapshotDirty, refreshDingtalk],
+  );
+
+  const handleFeishuConfiguredChange = useCallback(
+    (configured: boolean) => {
+      setFeishuConfigured(configured);
+      onStatusSnapshotDirty?.();
+    },
+    [onStatusSnapshotDirty],
+  );
+
+  const handleWecomConfiguredChange = useCallback(
+    (configured: boolean) => {
+      setWecomConfigured(configured);
+      onStatusSnapshotDirty?.();
+    },
+    [onStatusSnapshotDirty],
+  );
+
+  const handleTelegramConfiguredChange = useCallback(
+    (configured: boolean) => {
+      setTelegramConfigured(configured);
+      onStatusSnapshotDirty?.();
+    },
+    [onStatusSnapshotDirty],
+  );
+
+  const handleWsConfiguredChange = useCallback(
+    (configured: boolean) => {
+      setWsConfigured(configured);
+      onStatusSnapshotDirty?.();
+    },
+    [onStatusSnapshotDirty],
+  );
+
+  const handleWsStatusChange = useCallback(
+    (next: GenericWsStatus) => {
+      setWsStatus(next);
+      onStatusSnapshotDirty?.();
+    },
+    [onStatusSnapshotDirty],
+  );
+
+  const handleWebhookConfiguredChange = useCallback(
+    (ready: boolean) => {
+      setWebhookReady(ready);
+    },
+    [],
   );
 
   const cardMeta = useCallback(
-    (channel: ChannelDefinition): { label: string; configured: boolean; running?: boolean } => {
+    (
+      channel: ChannelDefinition,
+    ): { label: string; configured: boolean; running?: boolean; hasError?: boolean } => {
       switch (channel.key) {
         case "collab":
           return { configured: true, label: "多仓库协作通知与投递" };
@@ -146,6 +245,7 @@ export function ChannelsPanel({
           return {
             configured: dingTalkConfigured,
             running: streamRunning,
+            hasError: Boolean(streamStatus?.lastError && !streamRunning),
             label: dingtalkRowMeta({ configured: dingTalkConfigured, status: streamStatus }),
           };
         case "feishu":
@@ -167,7 +267,14 @@ export function ChannelsPanel({
           return {
             configured: wsConfigured,
             running: wsStatus.running,
-            label: wsConfigured ? `${wsConfigured ? "已配置" : "未配置"} · ${phaseLabel(wsStatus.phase)}` : "未配置",
+            hasError: Boolean(wsStatus.lastError && !wsStatus.running),
+            label: wsConfigured ? `已配置 · ${phaseLabel(wsStatus.phase)}` : "未配置",
+          };
+        case "webhook":
+          return {
+            configured: webhookReady,
+            running: webhookReady,
+            label: webhookReady ? "本地 HTTP 桥接已就绪" : "待启动",
           };
       }
     },
@@ -177,8 +284,10 @@ export function ChannelsPanel({
       streamRunning,
       streamStatus,
       telegramConfigured,
+      webhookReady,
       wecomConfigured,
       wsConfigured,
+      wsStatus.lastError,
       wsStatus.phase,
       wsStatus.running,
     ],
@@ -196,6 +305,13 @@ export function ChannelsPanel({
           {CHANNELS.map((channel) => {
             const meta = cardMeta(channel);
             const isActive = activeKey === channel.key;
+            const statusClass = meta.hasError
+              ? " app-channels-hub__status--error"
+              : meta.running
+                ? " app-channels-hub__status--running"
+                : meta.configured
+                  ? " app-channels-hub__status--ready"
+                  : "";
             return (
               <button
                 title={`${channel.title}：${meta.label}`}
@@ -210,7 +326,7 @@ export function ChannelsPanel({
                 </span>
                 <span className="app-channels-hub__card-title">{channel.title}</span>
                 <span
-                  className={`app-channels-hub__status${meta.configured ? " app-channels-hub__status--ready" : ""}${meta.running ? " app-channels-hub__status--running" : ""}`}
+                  className={`app-channels-hub__status${statusClass}`}
                   title={meta.label}
                   aria-label={meta.label}
                 />
@@ -221,7 +337,14 @@ export function ChannelsPanel({
 
         <div className="app-channels-hub__detail">
           {activeKey === "collab" ? (
-            <CollabInboxChannelBody />
+            <CollabInboxChannelBody
+              externalConfigured={{
+                feishu: feishuConfigured,
+                wecom: wecomConfigured,
+                telegram: telegramConfigured,
+              }}
+              onNavigateChannel={(target) => setActiveKey(target)}
+            />
           ) : activeKey === "dingtalk" ? (
             <DingtalkChannelBody
               dingTalkConfigured={dingTalkConfigured}
@@ -229,17 +352,24 @@ export function ChannelsPanel({
               streamBusy={streamBusy}
               onRefreshStatus={refreshDingtalk}
               onToggleDingTalk={handleToggleDingTalk}
+              onConfigChange={handleDingTalkConfigChange}
             />
           ) : activeKey === "feishu" ? (
-            <FeishuChannelBody onConfiguredChange={setFeishuConfigured} />
+            <FeishuChannelBody onConfiguredChange={handleFeishuConfiguredChange} />
           ) : activeKey === "wecom" ? (
-            <WecomChannelBody onConfiguredChange={setWecomConfigured} />
+            <WecomChannelBody onConfiguredChange={handleWecomConfiguredChange} />
           ) : activeKey === "telegram" ? (
-            <TelegramChannelBody onConfiguredChange={setTelegramConfigured} />
+            <TelegramChannelBody onConfiguredChange={handleTelegramConfiguredChange} />
           ) : activeKey === "websocket" ? (
             <GenericWebSocketChannelBody
-              onConfiguredChange={setWsConfigured}
-              onStatusChange={setWsStatus}
+              onConfiguredChange={handleWsConfiguredChange}
+              onStatusChange={handleWsStatusChange}
+            />
+          ) : activeKey === "webhook" ? (
+            <LocalWebhookChannelBody
+              onConfiguredChange={handleWebhookConfiguredChange}
+              onStatusChange={onStatusSnapshotDirty}
+              onOpenScheduledTasks={onOpenScheduledTasks}
             />
           ) : (
             <Empty
@@ -260,6 +390,7 @@ interface DingtalkChannelBodyProps {
   streamBusy: boolean;
   onRefreshStatus: () => void | Promise<void>;
   onToggleDingTalk: (next: boolean) => void | Promise<void>;
+  onConfigChange: (configured: boolean) => void;
 }
 
 function formatStatusTime(value?: string | null): string {
@@ -299,6 +430,7 @@ function DingtalkChannelBody({
   streamBusy,
   onRefreshStatus,
   onToggleDingTalk,
+  onConfigChange,
 }: DingtalkChannelBodyProps) {
   const status: DingTalkStreamGatewayStatus = streamStatus ?? { running: false, phase: "stopped" };
   return (
@@ -311,28 +443,31 @@ function DingtalkChannelBody({
           <Tag color={status.running ? "success" : status.lastError ? "error" : "default"}>
             {phaseLabel(status.phase)}
           </Tag>
-        <Space wrap className="app-channels-panel__ops-actions">
-          <Button
-            type="primary"
-            size="small"
-            loading={streamBusy}
-            disabled={!dingTalkConfigured || status.running}
-            onClick={() => void onToggleDingTalk(true)}
-          >
-            启动
-          </Button>
-          <Button
-            size="small"
-            loading={streamBusy}
-            disabled={!status.running}
-            onClick={() => void onToggleDingTalk(false)}
-          >
-            停止
-          </Button>
-          <Button title="刷新" size="small" icon={<ReloadOutlined />} onClick={() => void onRefreshStatus()}>
-            刷新
-          </Button>
-        </Space>
+          <Tag color="blue" bordered={false}>
+            双向长连接
+          </Tag>
+          <Space wrap className="app-channels-panel__ops-actions">
+            <Button
+              type="primary"
+              size="small"
+              loading={streamBusy}
+              disabled={!dingTalkConfigured || status.running}
+              onClick={() => void onToggleDingTalk(true)}
+            >
+              启动
+            </Button>
+            <Button
+              size="small"
+              loading={streamBusy}
+              disabled={!status.running}
+              onClick={() => void onToggleDingTalk(false)}
+            >
+              停止
+            </Button>
+            <Button title="刷新" size="small" icon={<ReloadOutlined />} onClick={() => void onRefreshStatus()}>
+              刷新
+            </Button>
+          </Space>
         </div>
         {status.lastError ? (
           <Typography.Text type="danger" className="app-channels-panel__error">
@@ -341,17 +476,17 @@ function DingtalkChannelBody({
         ) : null}
         {dingTalkConfigured ? null : (
           <Typography.Text className="app-channels-panel__hint">
-            先保存 AppKey / AppSecret / robotCode 后再启动。
+            填写 AppKey、AppSecret 与 robotCode 后，可直接点击下方「保存并启动网关」一步接入。
           </Typography.Text>
         )}
 
         <details className="app-channels-panel__connection-details">
           <summary>连接详情</summary>
-        <div className="app-channels-panel__metrics">
-          <span>连接：{formatStatusTime(status.connectedAt)}</span>
-          <span>入站：{formatStatusTime(status.lastInboundAt)}</span>
-          <span>错误：{formatStatusTime(status.lastErrorAt)}</span>
-        </div>
+          <div className="app-channels-panel__metrics">
+            <span>连接：{formatStatusTime(status.connectedAt)}</span>
+            <span>入站：{formatStatusTime(status.lastInboundAt)}</span>
+            <span>错误：{formatStatusTime(status.lastErrorAt)}</span>
+          </div>
         </details>
       </div>
       <Tabs
@@ -361,7 +496,14 @@ function DingtalkChannelBody({
           {
             key: "config",
             label: "配置",
-            children: <DingTalkEnterpriseBotPopoverBody compact />,
+            children: (
+              <DingTalkEnterpriseBotPopoverBody
+                compact
+                streamRunning={status.running}
+                onConfigChange={onConfigChange}
+                onSaveAndStart={() => onToggleDingTalk(true)}
+              />
+            ),
           },
           {
             key: "debug",
@@ -372,6 +514,11 @@ function DingtalkChannelBody({
             key: "push",
             label: "中继",
             children: <DingTalkEnterpriseBotPopoverBody compact initialSection="push" />,
+          },
+          {
+            key: "docs",
+            label: "指南与指令",
+            children: <DingTalkEnterpriseBotPopoverBody compact initialSection="docs" />,
           },
         ]}
       />

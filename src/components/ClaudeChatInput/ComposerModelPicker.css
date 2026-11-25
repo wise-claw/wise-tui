@@ -11,17 +11,18 @@
   min-width: 0;
 }
 
-.app-composer-model-picker__select {
+/* 双类选择器 (0,2,0) 覆盖 Semi `.semi-aiChatInput-footer-action button { padding: 0; border: 0 }` (0,1,1) */
+.app-composer-model-picker .app-composer-model-picker__select {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   max-width: min(232px, 38vw);
   height: var(--wise-chip-height);
-  padding: 0 var(--wise-chip-padding-inline);
+  padding: 0 8px;
   margin: 0;
-  /* 与底栏权限 / 本地 / 引擎 / 推理强度同一套统一胶囊几何与浅底质感 */
-  border: 1px solid var(--wise-chip-border);
-  background: var(--wise-chip-bg-subtle);
+  /* 与底栏权限 / 本地 / 引擎统一为无边框轻触发器，避免输入卡内框中框 */
+  border: 1px solid transparent;
+  background: transparent;
   cursor: pointer;
   font-family: inherit;
   line-height: 1;
@@ -35,8 +36,8 @@
 
 .app-composer-model-picker__select:hover:not(:disabled) {
   color: var(--wise-chip-color-hover);
-  border-color: var(--wise-chip-border-hover);
-  background: var(--wise-chip-bg-hover);
+  border-color: transparent;
+  background: var(--wise-row-hover-bg);
 }
 
 .app-composer-model-picker__select:hover:not(:disabled) .app-composer-model-picker-bar-label__model {
@@ -57,7 +58,7 @@
   opacity: 1;
 }
 
-.app-composer-model-picker__select--icon-only {
+.app-composer-model-picker .app-composer-model-picker__select--icon-only {
   width: 24px;
   max-width: 24px;
   gap: 0;

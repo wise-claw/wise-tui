@@ -646,8 +646,8 @@
   align-items: center;
   padding: 1px 7px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--ant-color-success) 14%, transparent);
-  color: var(--ant-color-success-text, var(--ant-color-success));
+  background: color-mix(in srgb, var(--ant-color-primary) 12%, transparent);
+  color: var(--ant-color-primary);
   font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -666,16 +666,16 @@
   height: 26px !important;
   padding: 0 10px !important;
   border-radius: 7px !important;
-  background: color-mix(in srgb, var(--ant-color-success) 13%, var(--ant-color-bg-container)) !important;
-  border: 1px solid color-mix(in srgb, var(--ant-color-success) 30%, transparent) !important;
-  color: var(--ant-color-success-text, var(--ant-color-success)) !important;
+  background: color-mix(in srgb, var(--ant-color-primary) 10%, var(--ant-color-bg-container)) !important;
+  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 26%, transparent) !important;
+  color: var(--ant-color-primary) !important;
   font-size: 12px !important;
   font-weight: 600 !important;
 }
 
 .git-diff-mode__clean-push-btn.ant-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ant-color-success) 20%, var(--ant-color-bg-container)) !important;
-  border-color: color-mix(in srgb, var(--ant-color-success) 48%, transparent) !important;
+  background: color-mix(in srgb, var(--ant-color-primary) 16%, var(--ant-color-bg-container)) !important;
+  border-color: color-mix(in srgb, var(--ant-color-primary) 42%, transparent) !important;
 }
 
 .git-diff-mode__clean-history-btn.ant-btn {
@@ -1365,9 +1365,9 @@
   line-height: 21px;
   border: none !important;
   border-radius: 5px !important;
-  background: color-mix(in srgb, var(--ant-color-success) 9%, transparent) !important;
+  background: color-mix(in srgb, var(--ant-color-primary) 10%, transparent) !important;
   box-shadow: none !important;
-  color: var(--ant-color-success);
+  color: var(--ant-color-primary);
 }
 
 .git-commit-card__footer .git-push-cancel-btn.ant-btn-text {
@@ -1398,8 +1398,8 @@
 
 .git-commit-card__footer .git-push-btn.ant-btn-text:hover:not(:disabled),
 .git-commit-card__footer .git-push-btn.ant-btn-text:focus:not(:disabled) {
-  color: var(--ant-color-success) !important;
-  background: color-mix(in srgb, var(--ant-color-success) 16%, transparent) !important;
+  color: var(--ant-color-primary-hover, var(--ant-color-primary)) !important;
+  background: color-mix(in srgb, var(--ant-color-primary) 16%, transparent) !important;
 }
 
 .git-commit-card__footer .git-push-btn.ant-btn-text:disabled {

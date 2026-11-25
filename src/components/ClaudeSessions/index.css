@@ -9368,6 +9368,7 @@ button.app-message-part-header:disabled:hover {
   border-radius: var(--wise-chip-radius);
   background: var(--wise-chip-bg);
   color: var(--wise-chip-color);
+  font-family: inherit;
   font-size: var(--wise-chip-font-size);
   font-weight: var(--wise-chip-font-weight);
   line-height: 1.2;
@@ -9384,28 +9385,6 @@ button.app-message-part-header:disabled:hover {
     border-color var(--wise-motion-fast) var(--wise-ease-out);
 }
 
-.app-session-quick-pill--new-session {
-  position: relative;
-  z-index: 1;
-  border-color: color-mix(in srgb, var(--ant-color-primary) 24%, var(--ant-color-border-secondary));
-  background: color-mix(in srgb, var(--ant-color-primary) 6%, var(--wise-surface-elevated));
-  color: var(--ant-color-primary);
-}
-
-.app-session-quick-pill--new-session.app-session-quick-pill--loading {
-  cursor: wait;
-  opacity: 0.82;
-}
-
-.app-session-quick-pill--new-session.app-session-quick-pill--loading .app-session-quick-pill__label {
-  color: var(--ant-color-text-tertiary);
-}
-
-.app-session-quick-pill--new-session:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--ant-color-primary) 48%, var(--ant-color-border));
-  background: color-mix(in srgb, var(--ant-color-primary) 12%, var(--ant-color-bg-container));
-}
-
 .app-session-quick-pill:disabled,
 .app-session-quick-pill--loading {
   cursor: wait;
@@ -9420,6 +9399,29 @@ button.app-message-part-header:disabled:hover {
 
 .app-session-quick-pill:hover:not(:disabled) .app-session-quick-pill__label {
   color: inherit;
+}
+
+.app-session-quick-pill--new-session {
+  position: relative;
+  z-index: 1;
+  border-color: var(--wise-chip-border);
+  background: var(--wise-chip-bg);
+  color: var(--wise-chip-color);
+}
+
+.app-session-quick-pill--new-session.app-session-quick-pill--loading {
+  cursor: wait;
+  opacity: 0.82;
+}
+
+.app-session-quick-pill--new-session.app-session-quick-pill--loading .app-session-quick-pill__label {
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-session-quick-pill--new-session:hover:not(:disabled) {
+  color: var(--ant-color-primary);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 40%, var(--ant-color-border));
+  background: color-mix(in srgb, var(--ant-color-primary) 7%, var(--wise-chip-bg));
 }
 
 .app-session-quick-pill:active:not(:disabled) {

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { DINGTALK_ENTERPRISE_BOT_APP_SETTINGS_KEY } from "../constants/dingtalkEnterpriseBot";
-import { getAppSettingJson, setAppSettingJson } from "./appSettingsStore";
+import { deleteAppSetting, getAppSettingJson, setAppSettingJson } from "./appSettingsStore";
 
 export interface DingTalkEnterpriseBotStoredConfig {
   appKey: string;
@@ -16,6 +16,10 @@ export async function loadDingTalkEnterpriseBotConfig(): Promise<DingTalkEnterpr
 
 export async function saveDingTalkEnterpriseBotConfig(config: DingTalkEnterpriseBotStoredConfig): Promise<void> {
   await setAppSettingJson(DINGTALK_ENTERPRISE_BOT_APP_SETTINGS_KEY, config);
+}
+
+export async function clearDingTalkEnterpriseBotConfig(): Promise<void> {
+  await deleteAppSetting(DINGTALK_ENTERPRISE_BOT_APP_SETTINGS_KEY);
 }
 
 export interface DingTalkOtoBatchSendResult {

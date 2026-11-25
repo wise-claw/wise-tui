@@ -1162,22 +1162,23 @@
   transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
 }
 
-.app-composer-runtime-settings-btn--with-engine {
+/* 双类选择器 (0,2,0) 覆盖 Semi `.semi-aiChatInput-footer-action button { padding: 0; border: 0 }` (0,1,1) */
+.app-composer-runtime-settings-btn.app-composer-runtime-settings-btn--with-engine {
   width: auto;
   max-width: 164px;
   height: var(--wise-chip-height);
   gap: 5px;
-  padding: 0 var(--wise-chip-padding-inline);
-  border: 1px solid var(--wise-chip-border);
-  background: var(--wise-chip-bg-subtle);
+  padding: 0 8px;
+  border: 1px solid transparent;
+  background: transparent;
   font-family: inherit;
   color: var(--wise-chip-color);
 }
 
 .app-composer-runtime-settings-btn--with-engine.app-composer-runtime-settings-btn--active {
   color: var(--ant-color-primary);
-  border-color: color-mix(in srgb, var(--ant-color-primary) 26%, var(--ant-color-border-secondary));
-  background: color-mix(in srgb, var(--ant-color-primary) 7%, var(--ant-color-bg-container));
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ant-color-primary) 10%, transparent);
 }
 
 .app-composer-runtime-settings-btn--with-engine svg {
@@ -1243,17 +1244,17 @@
 
 .app-composer-runtime-settings-btn:hover:not(:disabled) {
   color: var(--wise-chip-color-hover);
-  background: var(--wise-chip-bg-hover);
+  background: var(--wise-row-hover-bg);
 }
 
 .app-composer-runtime-settings-btn--with-engine:hover:not(:disabled) {
-  border-color: var(--wise-chip-border-hover);
-  background: var(--wise-chip-bg-hover);
+  border-color: transparent;
+  background: var(--wise-row-hover-bg);
 }
 
 .app-composer-runtime-settings-btn--with-engine.app-composer-runtime-settings-btn--active:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--ant-color-primary) 44%, var(--ant-color-border));
-  background: color-mix(in srgb, var(--ant-color-primary) 12%, var(--ant-color-bg-container));
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ant-color-primary) 15%, transparent);
   color: var(--ant-color-primary);
 }
 

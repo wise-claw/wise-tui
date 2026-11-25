@@ -3,11 +3,11 @@
   align-items: center;
   gap: 5px;
   margin-left: 0;
-  padding: 0 var(--wise-chip-padding-inline);
+  padding: 0 8px;
   height: var(--wise-chip-height);
   border-radius: var(--wise-chip-radius);
-  border: 1px solid var(--wise-chip-border);
-  background: var(--wise-chip-bg-subtle);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--wise-chip-color);
   font-size: var(--wise-chip-font-size);
   font-weight: var(--wise-chip-font-weight);
@@ -44,7 +44,7 @@
 
 .app-codex-permission-mode-pill--icon-only:hover:not(:disabled) {
   color: var(--ant-color-text);
-  background: var(--ant-color-fill-tertiary);
+  background: var(--wise-row-hover-bg);
   border-color: transparent;
 }
 
@@ -62,8 +62,8 @@
 
 .app-codex-permission-mode-pill:hover:not(:disabled) {
   color: var(--wise-chip-color-hover);
-  border-color: var(--ant-color-border);
-  background: var(--ant-color-fill-tertiary);
+  border-color: transparent;
+  background: var(--wise-row-hover-bg);
 }
 
 /* 危险档（完全访问）：克制琥珀微底，清晰警示而不刺眼 */
@@ -176,14 +176,14 @@
   color: var(--ant-color-warning);
 }
 
-/* 模型 + 推理强度统一灰色胶囊：将「sonnet ▾」与彩色「高」字包在同一个灰底框内 */
+/* 模型 + 推理强度统一无边框轻胶囊，消除输入卡内嵌套边框噪音 */
 .app-composer-model-reasoning-group {
   display: inline-flex;
   align-items: center;
   height: var(--wise-chip-height);
   border-radius: var(--wise-chip-radius);
-  background: var(--wise-chip-bg-subtle);
-  border: 1px solid var(--wise-chip-border);
+  background: transparent;
+  border: 1px solid transparent;
   flex-shrink: 0;
   transition:
     background-color 0.14s ease,
@@ -191,14 +191,15 @@
 }
 
 .app-composer-model-reasoning-group:hover {
-  border-color: var(--wise-chip-border-hover);
+  background: var(--wise-row-hover-bg);
+  border-color: transparent;
 }
 
 .app-composer-model-reasoning-group button.app-composer-model-picker__select {
   height: 100%;
   border: none;
   background: transparent;
-  padding: 0 4px 0 var(--wise-chip-padding-inline);
+  padding: 0 4px 0 8px;
   border-radius: var(--wise-chip-radius) 0 0 var(--wise-chip-radius);
 }
 

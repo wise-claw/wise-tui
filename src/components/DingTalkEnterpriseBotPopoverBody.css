@@ -147,19 +147,19 @@
   font-weight: 500;
 }
 
-.app-dingtalk-ebot-popover__actions .ant-btn-primary {
+.app-dingtalk-ebot-popover__actions .ant-btn-primary:not(:disabled):not(.ant-btn-disabled) {
   background: var(--ant-color-primary) !important;
   border-color: var(--ant-color-primary) !important;
   box-shadow: none !important;
 }
 
-.app-dingtalk-ebot-popover__actions .ant-btn-primary:hover {
+.app-dingtalk-ebot-popover__actions .ant-btn-primary:not(:disabled):not(.ant-btn-disabled):hover {
   background: var(--ant-color-primary-hover) !important;
   border-color: var(--ant-color-primary-hover) !important;
 }
 
 /* 实色测试按钮 */
-.app-dingtalk-ebot-popover .ant-btn-background-ghost.ant-btn-primary {
+.app-dingtalk-ebot-popover .ant-btn-background-ghost.ant-btn-primary:not(:disabled):not(.ant-btn-disabled) {
   background: color-mix(in srgb, var(--ant-color-primary-bg) 40%, transparent) !important;
   border-color: var(--ant-color-primary) !important;
   color: var(--ant-color-primary) !important;
@@ -167,7 +167,7 @@
   box-shadow: none !important;
 }
 
-.app-dingtalk-ebot-popover .ant-btn-background-ghost.ant-btn-primary:hover {
+.app-dingtalk-ebot-popover .ant-btn-background-ghost.ant-btn-primary:not(:disabled):not(.ant-btn-disabled):hover {
   background: color-mix(in srgb, var(--ant-color-primary-bg) 75%, transparent) !important;
   border-color: var(--ant-color-primary-hover) !important;
   color: var(--ant-color-primary-hover) !important;
@@ -213,4 +213,45 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.5px;
+}
+
+.app-dingtalk-ebot-popover--docs {
+  display: flex !important;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.app-dingtalk-ebot-popover--docs .app-dingtalk-ebot-popover__field-guide {
+  display: block;
+}
+
+.app-dingtalk-ebot-popover__quick-commands {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.app-dingtalk-ebot-popover__command-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.app-dingtalk-ebot-popover__command-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 45%, transparent);
+}
+
+.app-dingtalk-ebot-popover__command-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
 }

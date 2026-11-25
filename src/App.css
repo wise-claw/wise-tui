@@ -358,9 +358,17 @@ body {
   opacity: 1;
 }
 
-.app-main-layout.ant-layout > .app-main-layout-resize-handle:hover::after,
+.app-main-layout.ant-layout > .app-main-layout-resize-handle:hover::after {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--ant-color-primary) 52%, transparent),
+    color-mix(in srgb, var(--ant-color-primary) 52%, transparent)
+  );
+  background-size: 1.5px 100%;
+}
+
 .app-main-layout.ant-layout > .app-main-layout-resize-handle--dragging::after {
   background-image: linear-gradient(var(--ant-color-primary), var(--ant-color-primary));
+  background-size: 1.5px 100%;
 }
 
 .app-main-layout.ant-layout > .app-left-sidebar.ant-layout-sider:not(.app-left-sidebar--parked) {

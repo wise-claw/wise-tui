@@ -29,6 +29,7 @@ const VALID_CHANNEL_TABS = new Set<ChannelKey>([
   "wecom",
   "telegram",
   "websocket",
+  "webhook",
 ]);
 
 export interface ChannelsWorkbenchProps {
@@ -44,12 +45,21 @@ export const ChannelsWorkbench = memo(function ChannelsWorkbench({
   const [wsRunning, setWsRunning] = useState(false);
   const [outboundCount, setOutboundCount] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const [requestedChannel, setRequestedChannel] = useState<{ key: ChannelKey; nonce: number } | null>(null);
   const channelNonceRef = useRef(0);
 
-  const refreshStatus = useCallback(async () => {
+  const selectChannel = useCallback((key: ChannelKey) => {
+    channelNonceRef.current += 1;
+    setRequestedChannel({ key, nonce: channelNonceRef.current });
+  }, []);
+
+  const refreshStatus = useCallback(async (syncChildren = false) => {
     setRefreshing(true);
     try {
+      if (syncChildren) {
+        setRefreshNonce((prev) => prev + 1);
+      }
       const snap = await loadWiseChannelStatusSnapshot().catch(() => null);
       if (!snap) return;
       setWebhookBaseUrl(snap.webhookBaseUrl);
@@ -67,7 +77,7 @@ export const ChannelsWorkbench = memo(function ChannelsWorkbench({
   }, []);
 
   useEffect(() => {
-    void refreshStatus();
+    void refreshStatus(false);
   }, [refreshStatus]);
 
   useEffect(() => {
@@ -77,16 +87,12 @@ export const ChannelsWorkbench = memo(function ChannelsWorkbench({
       const intent = consumeWorkbenchNavigationIntent("channels", peeked.id);
       if (!intent) return;
       if (intent.tab && VALID_CHANNEL_TABS.has(intent.tab as ChannelKey)) {
-        channelNonceRef.current += 1;
-        setRequestedChannel({
-          key: intent.tab as ChannelKey,
-          nonce: channelNonceRef.current,
-        });
+        selectChannel(intent.tab as ChannelKey);
       }
     };
     applyPendingIntent();
     return subscribeWorkbenchNavigationIntent(applyPendingIntent);
-  }, []);
+  }, [selectChannel]);
 
   const handleCopyWebhookBase = useCallback(() => {
     if (!webhookBaseUrl) return;
@@ -108,27 +114,56 @@ export const ChannelsWorkbench = memo(function ChannelsWorkbench({
               远程入口
             </Typography.Title>
             <div className="channels-workbench__stats">
-              <Tag color={dingtalkRunning ? "success" : "default"} bordered={false}>
-                钉钉网关：{dingtalkRunning ? "已连接" : "未运行"}
-              </Tag>
-              <Tag color={wsRunning ? "success" : "default"} bordered={false}>
-                WebSocket：{wsRunning ? "已连接" : "未运行"}
-              </Tag>
-              <Tag color={outboundCount > 0 ? "blue" : "default"} bordered={false}>
-                推送通道：{outboundCount} 已配置
-              </Tag>
+              <button
+                type="button"
+                className="channels-workbench__stat-btn"
+                onClick={() => selectChannel("dingtalk")}
+              >
+                <Tag color={dingtalkRunning ? "success" : "default"} bordered={false}>
+                  钉钉网关：{dingtalkRunning ? "已连接" : "未运行"}
+                </Tag>
+              </button>
+              <button
+                type="button"
+                className="channels-workbench__stat-btn"
+                onClick={() => selectChannel("websocket")}
+              >
+                <Tag color={wsRunning ? "success" : "default"} bordered={false}>
+                  WebSocket：{wsRunning ? "已连接" : "未运行"}
+                </Tag>
+              </button>
+              <button
+                type="button"
+                className="channels-workbench__stat-btn"
+                onClick={() => selectChannel("feishu")}
+              >
+                <Tag color={outboundCount > 0 ? "blue" : "default"} bordered={false}>
+                  推送通道：{outboundCount} 已配置
+                </Tag>
+              </button>
               {webhookBaseUrl ? (
-                <Tooltip title={`本地 HTTP Webhook 桥接：${webhookBaseUrl}`}>
-                  <button
-                    type="button"
-                    className="channels-workbench__webhook-pill"
-                    onClick={handleCopyWebhookBase}
-                  >
-                    <LinkOutlined />
-                    <span>Webhook 桥接已就绪</span>
-                    <CopyOutlined />
-                  </button>
-                </Tooltip>
+                <Space size={4}>
+                  <Tooltip title="查看本地 Webhook 桥接与触发器列表">
+                    <button
+                      type="button"
+                      className="channels-workbench__webhook-pill"
+                      onClick={() => selectChannel("webhook")}
+                    >
+                      <LinkOutlined />
+                      <span>Webhook 桥接已就绪</span>
+                    </button>
+                  </Tooltip>
+                  <Tooltip title={`复制基地址：${webhookBaseUrl}`}>
+                    <button
+                      type="button"
+                      className="channels-workbench__webhook-copy"
+                      aria-label="复制本地 Webhook 桥接地址"
+                      onClick={handleCopyWebhookBase}
+                    >
+                      <CopyOutlined />
+                    </button>
+                  </Tooltip>
+                </Space>
               ) : null}
             </div>
           </div>
@@ -142,7 +177,7 @@ export const ChannelsWorkbench = memo(function ChannelsWorkbench({
             size="small"
             icon={<ReloadOutlined />}
             loading={refreshing}
-            onClick={() => void refreshStatus()}
+            onClick={() => void refreshStatus(true)}
           >
             刷新状态
           </Button>
@@ -191,6 +226,9 @@ export const ChannelsWorkbench = memo(function ChannelsWorkbench({
           <ChannelsPanel
             requestedChannelKey={requestedChannel?.key ?? null}
             requestedChannelNonce={requestedChannel?.nonce ?? 0}
+            refreshNonce={refreshNonce}
+            onStatusSnapshotDirty={() => void refreshStatus(false)}
+            onOpenScheduledTasks={onOpenScheduledTasks}
           />
         </div>
       </main>

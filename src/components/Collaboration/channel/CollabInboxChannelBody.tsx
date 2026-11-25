@@ -45,8 +45,16 @@ function channelDeliveryTag(entry: CollabInboxEntry) {
   return <Tag color="success">已送达</Tag>;
 }
 
+export interface CollabInboxChannelBodyProps {
+  externalConfigured?: Partial<Record<"feishu" | "wecom" | "telegram", boolean>>;
+  onNavigateChannel?: (channel: "feishu" | "wecom" | "telegram") => void;
+}
+
 /** 协作收件箱：所有需要用户处理的协作通知，含渠道投递状态、已读处理与失败重投。 */
-export function CollabInboxChannelBody() {
+export function CollabInboxChannelBody({
+  externalConfigured,
+  onNavigateChannel,
+}: CollabInboxChannelBodyProps = {}) {
   const { message } = AntApp.useApp();
   const settings = useCollabChannelSettings();
   const [filter, setFilter] = useState<"unread" | "all">("unread");
@@ -128,6 +136,11 @@ export function CollabInboxChannelBody() {
   };
 
   const unreadIds = entries.filter((e) => !e.read).map((e) => e.message.id);
+  const selectedExternal = settings.external;
+  const externalMissing =
+    selectedExternal !== "none" &&
+    externalConfigured !== undefined &&
+    externalConfigured[selectedExternal] === false;
 
   return (
     <div className="app-channels-panel__body collab-inbox">
@@ -157,6 +170,23 @@ export function CollabInboxChannelBody() {
               onChange={(v) => void save({ external: v })}
             />
           </label>
+          {externalMissing ? (
+            <Space size={4}>
+              <Tag color="warning" bordered={false}>
+                {COLLAB_EXTERNAL_CHANNEL_LABELS[selectedExternal]}尚未配置
+              </Tag>
+              {onNavigateChannel ? (
+                <Button
+                  size="small"
+                  type="link"
+                  style={{ paddingInline: 2 }}
+                  onClick={() => onNavigateChannel(selectedExternal)}
+                >
+                  去配置
+                </Button>
+              ) : null}
+            </Space>
+          ) : null}
         </Space>
         <Checkbox.Group
           className="collab-inbox__types"

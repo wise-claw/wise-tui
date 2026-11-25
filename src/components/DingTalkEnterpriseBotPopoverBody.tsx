@@ -1,7 +1,9 @@
-import { Button, Collapse, Divider, Input, Space, Typography, message } from "antd";
+import { Alert, Button, Collapse, Divider, Input, Popconfirm, Space, Typography, message } from "antd";
+import { CopyOutlined, DeleteOutlined, PoweroffOutlined } from "@ant-design/icons";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { openExternalUrl } from "../services/openExternal";
 import {
+  clearDingTalkEnterpriseBotConfig,
   dingtalkEnterpriseBotOtoSendMarkdown,
   dingtalkEnterpriseBotPing,
   loadDingTalkEnterpriseBotConfig,
@@ -23,6 +25,12 @@ const DOC_DINGTALK_STREAM_PUSH = "https://open.dingtalk.com/document/orgapp/deve
 /** 机器人接收消息（事件字段说明） */
 const DOC_ROBOT_RECEIVE_MESSAGE = "https://developers.dingtalk.com/document/orgapp/robot-receive-message";
 
+const QUICK_COMMAND_EXAMPLES = [
+  { command: "查询仓库", desc: "返回当前 Wise 已添加仓库的 Markdown 列表" },
+  { command: "新建会话", desc: "为默认仓库新建空白执行会话（可附带仓库名，如「新建会话 my-app」）" },
+  { command: "切换仓库 my-app", desc: "跨项目匹配仓库名并自动切换侧栏与绑定执行会话" },
+] as const;
+
 function FieldGuide({ children }: { children: ReactNode }) {
   return <div className="app-dingtalk-ebot-popover__field-guide">{children}</div>;
 }
@@ -32,6 +40,9 @@ export type DingTalkEnterpriseBotSection = "config" | "debug" | "push" | "docs";
 export interface DingTalkEnterpriseBotPopoverBodyProps {
   compact?: boolean;
   initialSection?: DingTalkEnterpriseBotSection;
+  streamRunning?: boolean;
+  onConfigChange?: (configured: boolean) => void;
+  onSaveAndStart?: () => void | Promise<void>;
 }
 
 function buildDingTalkAutomationIngestSampleBody(dingTalkUserIdPlaceholder: string): string {
@@ -50,6 +61,9 @@ function buildDingTalkAutomationIngestSampleBody(dingTalkUserIdPlaceholder: stri
 export function DingTalkEnterpriseBotPopoverBody({
   compact = false,
   initialSection = "config",
+  streamRunning = false,
+  onConfigChange,
+  onSaveAndStart,
 }: DingTalkEnterpriseBotPopoverBodyProps) {
   const loadedRef = useRef<DingTalkEnterpriseBotStoredConfig | null>(null);
   const [appKey, setAppKey] = useState("");
@@ -65,6 +79,7 @@ export function DingTalkEnterpriseBotPopoverBody({
   const [pushWsUrl, setPushWsUrl] = useState("");
   const [pushBearerToken, setPushBearerToken] = useState("");
   const [pushBusy, setPushBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   useEffect(() => {
     void (async () => {
@@ -89,20 +104,25 @@ export function DingTalkEnterpriseBotPopoverBody({
     });
   }, [hydrated, defaultUserId, testUserId]);
 
-  const handleSave = useCallback(async () => {
+  const effectiveSecret =
+    appSecretInput.trim().length > 0 ? appSecretInput.trim() : loadedRef.current?.appSecret?.trim() ?? "";
+  const canSave = Boolean(appKey.trim() && effectiveSecret && robotCode.trim());
+  const hasStoredConfig = Boolean(loadedRef.current?.appKey?.trim());
+
+  const persistConfig = useCallback(async (): Promise<boolean> => {
     const secret =
       appSecretInput.trim().length > 0 ? appSecretInput.trim() : loadedRef.current?.appSecret?.trim() ?? "";
     if (!appKey.trim()) {
       message.warning("请填写 AppKey");
-      return;
+      return false;
     }
     if (!secret) {
       message.warning("请填写 AppSecret，或沿用已保存密钥（本次不改密钥时留空）");
-      return;
+      return false;
     }
     if (!robotCode.trim()) {
       message.warning("请填写 robotCode");
-      return;
+      return false;
     }
     const next: DingTalkEnterpriseBotStoredConfig = {
       appKey: appKey.trim(),
@@ -110,17 +130,72 @@ export function DingTalkEnterpriseBotPopoverBody({
       robotCode: robotCode.trim(),
       defaultUserId: defaultUserId.trim() || undefined,
     };
+    await saveDingTalkEnterpriseBotConfig(next);
+    loadedRef.current = next;
+    setAppSecretInput("");
+    if (defaultUserId.trim() && !testUserId.trim()) {
+      setTestUserId(defaultUserId.trim());
+    }
+    onConfigChange?.(true);
+    return true;
+  }, [appKey, appSecretInput, defaultUserId, onConfigChange, robotCode, testUserId]);
+
+  const handleSave = useCallback(async () => {
     setLoading(true);
+    setFeedback(null);
     try {
-      await saveDingTalkEnterpriseBotConfig(next);
-      loadedRef.current = next;
-      setAppSecretInput("");
+      const saved = await persistConfig();
+      if (saved) {
+        setFeedback({ type: "success", text: "钉钉配置已保存" });
+        void message.success("钉钉配置已保存");
+      }
     } catch (e) {
-      message.error(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      setFeedback({ type: "error", text: msg });
+      void message.error(msg);
     } finally {
       setLoading(false);
     }
-  }, [appKey, appSecretInput, defaultUserId, robotCode]);
+  }, [persistConfig]);
+
+  const handleSaveAndStart = useCallback(async () => {
+    setLoading(true);
+    setFeedback(null);
+    try {
+      const saved = await persistConfig();
+      if (!saved) return;
+      await onSaveAndStart?.();
+      setFeedback({ type: "success", text: "配置已保存，正在连接钉钉 Stream 网关" });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setFeedback({ type: "error", text: msg });
+      void message.error(msg);
+    } finally {
+      setLoading(false);
+    }
+  }, [onSaveAndStart, persistConfig]);
+
+  const handleClear = useCallback(async () => {
+    setLoading(true);
+    setFeedback(null);
+    try {
+      await clearDingTalkEnterpriseBotConfig();
+      loadedRef.current = null;
+      setAppKey("");
+      setAppSecretInput("");
+      setRobotCode("");
+      setDefaultUserId("");
+      setTestUserId("");
+      onConfigChange?.(false);
+      void message.success("已清空钉钉配置");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setFeedback({ type: "error", text: msg });
+      void message.error(msg);
+    } finally {
+      setLoading(false);
+    }
+  }, [onConfigChange]);
 
   const handlePing = useCallback(async () => {
     const secret =
@@ -130,10 +205,15 @@ export function DingTalkEnterpriseBotPopoverBody({
       return;
     }
     setLoading(true);
+    setFeedback(null);
     try {
       await dingtalkEnterpriseBotPing(appKey, secret);
+      setFeedback({ type: "success", text: "凭证校验通过（Access Token 获取成功）" });
+      void message.success("钉钉凭证校验通过");
     } catch (e) {
-      message.error(typeof e === "string" ? e : e instanceof Error ? e.message : "连接失败");
+      const msg = typeof e === "string" ? e : e instanceof Error ? e.message : "连接失败";
+      setFeedback({ type: "error", text: msg });
+      void message.error(msg);
     } finally {
       setLoading(false);
     }
@@ -152,6 +232,7 @@ export function DingTalkEnterpriseBotPopoverBody({
       return;
     }
     setLoading(true);
+    setFeedback(null);
     try {
       const r = await dingtalkEnterpriseBotOtoSendMarkdown({
         appKey,
@@ -162,10 +243,17 @@ export function DingTalkEnterpriseBotPopoverBody({
         text: testText.trim() || " ",
       });
       if (r.invalidStaffIdList?.length) {
-        message.warning(`无效 userid: ${r.invalidStaffIdList.join(", ")}`);
+        const warn = `无效 userid: ${r.invalidStaffIdList.join(", ")}`;
+        setFeedback({ type: "error", text: warn });
+        void message.warning(warn);
+      } else {
+        setFeedback({ type: "success", text: `测试消息已发送至 ${uid}` });
+        void message.success("测试消息已发送到钉钉");
       }
     } catch (e) {
-      message.error(typeof e === "string" ? e : e instanceof Error ? e.message : "发送失败");
+      const msg = typeof e === "string" ? e : e instanceof Error ? e.message : "发送失败";
+      setFeedback({ type: "error", text: msg });
+      void message.error(msg);
     } finally {
       setLoading(false);
     }
@@ -178,6 +266,7 @@ export function DingTalkEnterpriseBotPopoverBody({
       return;
     }
     setLoading(true);
+    setFeedback(null);
     try {
       const sid =
         typeof globalThis.crypto?.randomUUID === "function"
@@ -190,8 +279,12 @@ export function DingTalkEnterpriseBotPopoverBody({
         source: "dingtalk",
         title: "钉钉联调",
       });
+      setFeedback({ type: "success", text: "已推送模拟入站消息到 Wise 主窗" });
+      void message.success("已推送到 Wise");
     } catch (e) {
-      message.error(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      setFeedback({ type: "error", text: msg });
+      void message.error(msg);
     } finally {
       setLoading(false);
     }
@@ -204,10 +297,15 @@ export function DingTalkEnterpriseBotPopoverBody({
       return;
     }
     setPushBusy(true);
+    setFeedback(null);
     try {
       await wisePushStart(u, pushBearerToken.trim() || null);
+      setFeedback({ type: "success", text: "已启动云端推送中继连接" });
+      void message.success("云端中继已启动");
     } catch (e) {
-      message.error(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      setFeedback({ type: "error", text: msg });
+      void message.error(msg);
     } finally {
       setPushBusy(false);
     }
@@ -215,12 +313,26 @@ export function DingTalkEnterpriseBotPopoverBody({
 
   const handleWisePushStop = useCallback(async () => {
     setPushBusy(true);
+    setFeedback(null);
     try {
       await wisePushStop();
+      setFeedback({ type: "success", text: "已停止云端推送中继连接" });
+      void message.success("云端中继已停止");
     } catch (e) {
-      message.error(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      setFeedback({ type: "error", text: msg });
+      void message.error(msg);
     } finally {
       setPushBusy(false);
+    }
+  }, []);
+
+  const handleCopyCommand = useCallback(async (cmd: string) => {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      void message.success(`已复制指令「${cmd}」`);
+    } catch {
+      void message.error("复制失败");
     }
   }, []);
 
@@ -299,14 +411,14 @@ export function DingTalkEnterpriseBotPopoverBody({
           </p>
           <ul className="app-dingtalk-ebot-popover__bullet-list">
             <li>
-              <strong>内嵌 Stream 网关（个人/小团队）</strong>：见下方「内嵌钉钉 Stream 网关」—— Wise 用已保存的 AppKey / AppSecret 主动连钉钉
-              Stream，收机器人文本后自动入库并驱动 Claude（无需公网服务器）。
+              <strong>内嵌 Stream 网关（个人/小团队）</strong>：Wise 用已保存的 AppKey / AppSecret 主动连钉钉
+              Stream，收机器人文本后自动入库并驱动执行（无需公网服务器）。
             </li>
             <li>
-              <strong>自建 WebSocket 中继</strong>：钉钉 HTTP/Stream 进你的云网关后，向本机 Wise 的 WS 客户端推送一行 JSON（见「可选：连接云端推送」）。
+              <strong>自建 WebSocket 中继</strong>：钉钉 HTTP/Stream 进你的云网关后，向本机 Wise 的 WS 客户端推送一行 JSON（见「中继」页签）。
             </li>
             <li>
-              <strong>联调</strong>：用「模拟网关入站」调用 <Typography.Text code>wise_notification_ingest</Typography.Text> 验证流程。
+              <strong>联调</strong>：用「联调」页签的模拟入站调用 <Typography.Text code>wise_notification_ingest</Typography.Text> 验证流程。
             </li>
           </ul>
         </div>
@@ -314,56 +426,50 @@ export function DingTalkEnterpriseBotPopoverBody({
     },
     {
       key: "gateway",
-      label: "网关入站：用 JSON 驱动 Claude 并发回钉钉",
+      label: "网关入站：用 JSON 驱动执行并发回钉钉",
       children: (
         <div className="app-dingtalk-ebot-popover__field-guide">
           <p>
             服务端收到钉钉用户消息后，调用 Wise 的{" "}
             <Typography.Text code>wise_notification_ingest</Typography.Text>，将{" "}
-            <Typography.Text code>body</Typography.Text> 设为整段 JSON 字符串（示例见下）。字段合法时主窗即会执行；入库用于未读与去重（带{" "}
-            <Typography.Text code>serverMsgId</Typography.Text> 且重复时仍会为自动化派发事件）。桌面端对多条自动化请求<strong>排队串行</strong>处理：上一条（含走
-            Claude 的回合完全结束）完成后才会执行下一条。
+            <Typography.Text code>body</Typography.Text> 设为整段 JSON 字符串（示例见下）。桌面端对多条自动化请求<strong>排队串行</strong>处理。
           </p>
           <pre className="app-dingtalk-ebot-popover__json-sample">{gatewayJsonSample}</pre>
           <p>
             省略 <Typography.Text code>repositoryName</Typography.Text> 时，使用侧栏<strong>当前选中仓库</strong>；若当前项目下仅有一个仓库，也会默认该仓库。
           </p>
-          <p>
-            主窗会为匹配到的仓库打开/绑定<strong>主会话标签</strong>并执行 <Typography.Text code>prompt</Typography.Text>；处理过程中会显示全局
-            loading。回发钉钉规则：<Typography.Text code>dingTalkUserId</Typography.Text> 单聊 Markdown；若本轮相对入站前新增的助手气泡数<strong>不超过
-            2</strong>，则<strong>每条新助手气泡</strong>一旦有可见正文就立即发一条（不必等整轮结束）；若超过 <strong>2</strong> 条，则运行中不在钉钉侧逐条刷屏，仅在
-            <strong>本轮结束后发最后一条</strong>助手总结（取最后一条助手气泡的合并可见正文，经去噪后全文发出；会话尚未写入时再用流式缓冲兜底，并与流式预览取长避免空回执）。整轮结束后关闭 loading。
-          </p>
-          <p>
-            <strong>不入 Claude 的快捷指令</strong>（主窗在启动 Claude 前识别；可带行首 <Typography.Text code>@机器人</Typography.Text>、
-            <Typography.Text code>请</Typography.Text>/<Typography.Text code>一下</Typography.Text> 等短前缀/尾缀，全文不宜过长）：
-          </p>
-          <ul className="app-dingtalk-ebot-popover__bullet-list">
-            <li>
-              <Typography.Text code>查询仓库</Typography.Text>、<Typography.Text code>查看仓库</Typography.Text>、
-              <Typography.Text code>仓库列表</Typography.Text>、<Typography.Text code>列出仓库</Typography.Text>
-              等 → 返回当前 Wise 已添加仓库的 Markdown 列表。
-            </li>
-            <li>
-              <Typography.Text code>新建会话</Typography.Text> / <Typography.Text code>新开会话</Typography.Text> /{" "}
-              <Typography.Text code>创建会话</Typography.Text> / <Typography.Text code>新建标签</Typography.Text>
-              ：可带仓库名（同「切换仓库」写法）；仅命令时依赖侧栏默认仓库或 JSON 的{" "}
-              <Typography.Text code>repositoryName</Typography.Text>；带名时在<strong>全部仓库</strong>中匹配。→
-              新建空白 Repo 执行会话、绑定到该仓库并打开，钉钉回复「消息已处理完成」，不启动 Claude。
-            </li>
-            <li>
-              <Typography.Text code>切换仓库</Typography.Text> / <Typography.Text code>换仓库</Typography.Text> /{" "}
-              <Typography.Text code>切换到 xxx</Typography.Text>
-              ：可 <Typography.Text code>切换仓库 my-app</Typography.Text>、<Typography.Text code>请换仓库：my-app</Typography.Text>；或首行仅命令、
-              <strong>次行写仓库名</strong>（与钉钉里 @ 机器人后换行常见）；也可仅用命令并在 JSON 填{" "}
-              <Typography.Text code>repositoryName</Typography.Text>。行首 <Typography.Text code>@机器人</Typography.Text> 后可无空格。
-              → 在<strong>全部已添加仓库</strong>中匹配名称（可跨项目），自动选中并切换侧栏项目、打开/绑定 Repo 执行会话，并钉钉回复「消息已处理完成」。
-            </li>
-          </ul>
         </div>
       ),
     },
   ];
+
+  const quickCommandsBlock = (
+    <div className="app-dingtalk-ebot-popover__quick-commands">
+      <Typography.Text strong className="app-dingtalk-ebot-popover__section-title">
+        钉钉快捷指令（不触发模型推理，即时响应）
+      </Typography.Text>
+      <div className="app-dingtalk-ebot-popover__command-list">
+        {QUICK_COMMAND_EXAMPLES.map((item) => (
+          <div key={item.command} className="app-dingtalk-ebot-popover__command-item">
+            <div className="app-dingtalk-ebot-popover__command-meta">
+              <Typography.Text code>{item.command}</Typography.Text>
+              <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
+                {item.desc}
+              </Typography.Text>
+            </div>
+            <Button
+              size="small"
+              type="text"
+              icon={<CopyOutlined />}
+              onClick={() => void handleCopyCommand(item.command)}
+            >
+              复制
+            </Button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 
   const debugBlock = (
     <div className="app-dingtalk-ebot-popover__advanced-block">
@@ -383,6 +489,7 @@ export function DingTalkEnterpriseBotPopoverBody({
       <FieldGuide>
         字段合法时主窗会聚焦并执行。<Typography.Text code>dingTalkUserId</Typography.Text> 需要和测试发送的 userid 一致。
       </FieldGuide>
+      {feedback ? <Alert type={feedback.type} showIcon message={feedback.text} /> : null}
     </div>
   );
 
@@ -415,6 +522,7 @@ export function DingTalkEnterpriseBotPopoverBody({
           停止连接
         </Button>
       </Space>
+      {feedback ? <Alert type={feedback.type} showIcon message={feedback.text} /> : null}
       <pre className="app-dingtalk-ebot-popover__json-sample">
         {`{"conversationId":"dingtalk-inbound","messageId":"钉钉消息唯一id","body":"{\\"wiseAutomation\\":\\"dingtalk:v1\\",\\"dingTalkUserId\\":\\"userid\\",\\"prompt\\":\\"用户原文\\"}"}`}
       </pre>
@@ -437,11 +545,8 @@ export function DingTalkEnterpriseBotPopoverBody({
       label: "配置文档",
       children: (
         <>
+          {quickCommandsBlock}
           <Collapse size="small" bordered={false} className="app-dingtalk-ebot-popover__collapse" items={guideItems} />
-          <FieldGuide>
-            入站 body 示例：
-            <pre className="app-dingtalk-ebot-popover__json-sample">{gatewayJsonSample}</pre>
-          </FieldGuide>
         </>
       ),
     },
@@ -492,6 +597,20 @@ export function DingTalkEnterpriseBotPopoverBody({
   );
 
   if (compact && initialSection !== "config") {
+    if (initialSection === "docs") {
+      return (
+        <div className={`${rootClassName} app-dingtalk-ebot-popover--docs`}>
+          {quickCommandsBlock}
+          <Collapse
+            size="small"
+            bordered={false}
+            defaultActiveKey={["steps"]}
+            className="app-dingtalk-ebot-popover__collapse"
+            items={guideItems}
+          />
+        </div>
+      );
+    }
     return (
       <div className={rootClassName}>
         {initialSection === "push" ? (
@@ -584,13 +703,45 @@ export function DingTalkEnterpriseBotPopoverBody({
       </div>
 
       <Space wrap className="app-dingtalk-ebot-popover__actions">
-        <Button type="primary" size="small" loading={loading} onClick={() => void handleSave()}>
+        {compact && onSaveAndStart && !streamRunning ? (
+          <Button
+            type="primary"
+            size="small"
+            icon={<PoweroffOutlined />}
+            loading={loading}
+            disabled={!canSave}
+            onClick={() => void handleSaveAndStart()}
+          >
+            保存并启动网关
+          </Button>
+        ) : null}
+        <Button
+          type={compact && onSaveAndStart && !streamRunning ? "default" : "primary"}
+          size="small"
+          loading={loading}
+          onClick={() => void handleSave()}
+        >
           保存配置
         </Button>
         <Button size="small" loading={loading} onClick={() => void handlePing()}>
           测试连接
         </Button>
+        {hasStoredConfig ? (
+          <Popconfirm
+            title="清空钉钉配置？"
+            description="清空后需重新填写 AppKey、AppSecret 与 robotCode。"
+            okText="确认清空"
+            cancelText="取消"
+            onConfirm={() => void handleClear()}
+          >
+            <Button size="small" danger type="text" icon={<DeleteOutlined />} loading={loading}>
+              清空配置
+            </Button>
+          </Popconfirm>
+        ) : null}
       </Space>
+
+      {feedback ? <Alert type={feedback.type} showIcon message={feedback.text} /> : null}
 
       {compact ? (
         <Collapse

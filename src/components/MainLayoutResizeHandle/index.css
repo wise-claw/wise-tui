@@ -37,23 +37,25 @@
 }
 
 .app-main-layout-resize-handle:hover::after {
-  background-image: linear-gradient(var(--ant-color-primary), var(--ant-color-primary));
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--ant-color-primary) 52%, transparent),
+    color-mix(in srgb, var(--ant-color-primary) 52%, transparent)
+  );
   opacity: 1;
-  /* hover 时视觉上稍微变粗，更"邀请"用户来拖。 */
-  background-size: 2px 100%;
+  background-size: 1.5px 100%;
 }
 
-/* hover 时在中点浮出一个握把：1px 线条本身太隐蔽，用户不知道这里能拖。 */
+/* hover 时在中点浮出一个克制握把，提示可拖动而不过度抢眼。 */
 .app-main-layout-resize-handle::before {
   content: "";
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 4px;
-  height: 26px;
+  width: 3px;
+  height: 22px;
   transform: translate(-50%, -50%);
   border-radius: var(--wise-radius-pill);
-  background: var(--ant-color-primary);
+  background: color-mix(in srgb, var(--ant-color-primary) 82%, transparent);
   opacity: 0;
   pointer-events: none;
   transition:
@@ -61,10 +63,14 @@
     height var(--wise-motion-base) var(--wise-ease-out);
 }
 
-.app-main-layout-resize-handle:hover::before,
+.app-main-layout-resize-handle:hover::before {
+  opacity: 0.72;
+  height: 28px;
+}
+
 .app-main-layout-resize-handle--dragging::before {
-  opacity: 0.9;
-  height: 38px;
+  opacity: 0.92;
+  height: 32px;
 }
 
 .app-main-layout-resize-handle:active,
@@ -75,7 +81,7 @@
 .app-main-layout-resize-handle--dragging::after {
   background-image: linear-gradient(var(--ant-color-primary), var(--ant-color-primary));
   opacity: 1;
-  background-size: 2px 100%;
+  background-size: 1.5px 100%;
 }
 
 /* 拖动期间给 body 强制 grabbing 光标，避免拖出 handle 区域后丢失反馈。 */

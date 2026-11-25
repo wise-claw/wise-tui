@@ -72,6 +72,18 @@
   line-height: 20px;
 }
 
+.channels-workbench__stat-btn {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.channels-workbench__stat-btn:hover .ant-tag {
+  filter: brightness(0.96);
+}
+
 .channels-workbench__webhook-pill {
   display: inline-flex;
   align-items: center;
@@ -88,6 +100,25 @@
 
 .channels-workbench__webhook-pill:hover {
   background: color-mix(in srgb, var(--ant-color-primary) 12%, transparent);
+}
+
+.channels-workbench__webhook-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 26%, transparent);
+  background: color-mix(in srgb, var(--ant-color-primary) 7%, transparent);
+  color: var(--ant-color-primary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.channels-workbench__webhook-copy:hover {
+  background: color-mix(in srgb, var(--ant-color-primary) 14%, transparent);
 }
 
 .channels-workbench__body {

@@ -71,6 +71,13 @@ mock.module("@tauri-apps/api/event", () => ({
   listen: mock(async () => () => undefined),
 }));
 
+mock.module("../../services/collaboration/agentAutomations", () => ({
+  getWebhookBridgeInfo: mock(async () => ({ port: 19283, baseUrl: null })),
+  listAgentAutomations: mock(async () => []),
+  rotateAgentAutomationWebhook: mock(async () => ({})),
+  runAgentAutomation: mock(async () => null),
+}));
+
 describe("ChannelsPanel", () => {
   test("renders the channel list with DingTalk expanded by default", () => {
     const html = renderToStaticMarkup(<ChannelsPanel />);
@@ -83,10 +90,20 @@ describe("ChannelsPanel", () => {
     expect(html).toContain("企业微信");
     expect(html).toContain("Telegram");
     expect(html).toContain("通用 WebSocket");
+    expect(html).toContain("本地 Webhook");
     expect(html).toContain('data-stub="dingtalk-config"');
     expect(html).toContain('data-compact="true"');
     expect(html).toContain('data-section="config"');
     expect(html).toContain("联调");
     expect(html).toContain("中继");
+    expect(html).toContain("指南与指令");
+  });
+
+  test("renders local webhook channel view when requested", () => {
+    const html = renderToStaticMarkup(<ChannelsPanel requestedChannelKey="webhook" />);
+
+    expect(html).toContain("本地 HTTP Webhook 桥接");
+    expect(html).toContain("已配置的 Webhook 触发器");
+    expect(html).toContain("快速调用示例（curl）");
   });
 });
