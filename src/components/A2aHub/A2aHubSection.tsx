@@ -2,7 +2,6 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
   App,
-  Badge,
   Button,
   Descriptions,
   Drawer,
@@ -30,6 +29,7 @@ import {
   EditOutlined,
   EyeOutlined,
   FileTextOutlined,
+  HistoryOutlined,
   MessageOutlined,
   PlayCircleOutlined,
   PlusOutlined,
@@ -633,35 +633,45 @@ export const A2aHubSection = memo(function A2aHubSection({
       ) : null}
 
       {/* 1. Local A2A Server Card */}
-      <section className="a2a-hub__server-card" aria-label="本地 A2A 服务端">
-        <div className="a2a-hub__server-head">
-          <div>
-            <div className="a2a-hub__server-title-row">
-              <CloudServerOutlined style={{ color: "var(--ant-color-primary)" }} />
-              <span className="a2a-hub__server-title">本地 A2A 服务端</span>
-              <Badge
-                status={serverStatus?.running ? "processing" : "default"}
-                text={serverStatus?.running ? "运行中" : "未启动"}
-              />
-              <Tag color="blue" variant="filled">
+      <section className="a2a-hub__panel" aria-label="本地 A2A 服务端">
+        <div className="a2a-hub__panel-head">
+          <div className="a2a-hub__panel-head-main">
+            <div className="a2a-hub__title-row">
+              <span className="a2a-hub__section-icon">
+                <CloudServerOutlined />
+              </span>
+              <span className="a2a-hub__panel-title">本地 A2A 服务端</span>
+              <span
+                className={`a2a-hub__status-pill ${
+                  serverStatus?.running
+                    ? "a2a-hub__status-pill--running"
+                    : "a2a-hub__status-pill--stopped"
+                }`}
+              >
+                <span className="a2a-hub__status-dot" />
+                <span>{serverStatus?.running ? "运行中" : "未启动"}</span>
+              </span>
+              <span className="a2a-hub__count-pill">
+                已暴露 {serverStatus?.exposedAgentCount ?? 0} 个本地智能体
+              </span>
+            </div>
+            <p className="a2a-hub__panel-desc">
+              对外发布标准 Agent Card（<code className="a2a-hub__code">/.well-known/agent-card.json</code>）、JSON-RPC 2.0（<code className="a2a-hub__code">/a2a</code>）与 HTTP+JSON REST（<code className="a2a-hub__code">/v1</code>）双协议接口，支持多轮会话、文件/JSON 富载荷与异步 Webhook 推送。
+            </p>
+            <div className="a2a-hub__meta-chips">
+              <span className="a2a-hub__meta-chip a2a-hub__meta-chip--accent">
                 JSON-RPC 2.0 + HTTP/REST + SSE
-              </Tag>
-              <Tag color="cyan" variant="filled">
-                Push Webhook
-              </Tag>
-              <Tag variant="filled">已暴露 {serverStatus?.exposedAgentCount ?? 0} 个本地智能体</Tag>
+              </span>
+              <span className="a2a-hub__meta-chip">Push Webhook</span>
               {serverStatus?.authMode && serverStatus.authMode !== "none" ? (
-                <Tag color="gold" variant="filled">
+                <span className="a2a-hub__meta-chip a2a-hub__meta-chip--warn">
                   {a2aAuthLabel(serverStatus.authMode)}
-                </Tag>
+                </span>
               ) : null}
             </div>
-            <p className="a2a-hub__server-desc">
-              对外发布标准 Agent Card（<code>/.well-known/agent-card.json</code>）、JSON-RPC 2.0（<code>/a2a</code>）与 HTTP+JSON REST（<code>/v1</code>）双协议接口，支持多轮会话、文件/JSON 富载荷与异步 Webhook 推送。
-            </p>
           </div>
 
-          <Space size={8} wrap>
+          <div className="a2a-hub__panel-head-actions">
             <Button
               size="small"
               icon={<FileTextOutlined />}
@@ -686,7 +696,7 @@ export const A2aHubSection = memo(function A2aHubSection({
             >
               {serverStatus?.running ? "停止服务" : "启动服务"}
             </Button>
-          </Space>
+          </div>
         </div>
 
         {serverStatus?.lastError ? (
@@ -695,39 +705,60 @@ export const A2aHubSection = memo(function A2aHubSection({
 
         {serverStatus ? (
           <div className="a2a-hub__endpoints">
-            <div className="a2a-hub__endpoint-item">
-              <span className="a2a-hub__endpoint-label">Agent Card：</span>
-              <span className="a2a-hub__endpoint-code">{serverStatus.cardUrl}</span>
-              <Button
-                size="small"
-                type="text"
-                icon={<CopyOutlined />}
-                aria-label="复制 Agent Card 地址"
-                onClick={() => handleCopy(serverStatus.cardUrl, "Agent Card 地址")}
-              />
+            <div className="a2a-hub__endpoint-tile">
+              <div className="a2a-hub__endpoint-head">
+                <span className="a2a-hub__endpoint-label">Agent Card</span>
+                <Tooltip title="复制 Agent Card 地址">
+                  <Button
+                    size="small"
+                    type="text"
+                    className="a2a-hub__endpoint-copy"
+                    icon={<CopyOutlined />}
+                    aria-label="复制 Agent Card 地址"
+                    onClick={() => handleCopy(serverStatus.cardUrl, "Agent Card 地址")}
+                  />
+                </Tooltip>
+              </div>
+              <span className="a2a-hub__endpoint-code" title={serverStatus.cardUrl}>
+                {serverStatus.cardUrl}
+              </span>
             </div>
-            <div className="a2a-hub__endpoint-item">
-              <span className="a2a-hub__endpoint-label">JSON-RPC：</span>
-              <span className="a2a-hub__endpoint-code">{serverStatus.rpcUrl}</span>
-              <Button
-                size="small"
-                type="text"
-                icon={<CopyOutlined />}
-                aria-label="复制 JSON-RPC 端点"
-                onClick={() => handleCopy(serverStatus.rpcUrl, "JSON-RPC 端点")}
-              />
+            <div className="a2a-hub__endpoint-tile">
+              <div className="a2a-hub__endpoint-head">
+                <span className="a2a-hub__endpoint-label">JSON-RPC</span>
+                <Tooltip title="复制 JSON-RPC 端点">
+                  <Button
+                    size="small"
+                    type="text"
+                    className="a2a-hub__endpoint-copy"
+                    icon={<CopyOutlined />}
+                    aria-label="复制 JSON-RPC 端点"
+                    onClick={() => handleCopy(serverStatus.rpcUrl, "JSON-RPC 端点")}
+                  />
+                </Tooltip>
+              </div>
+              <span className="a2a-hub__endpoint-code" title={serverStatus.rpcUrl}>
+                {serverStatus.rpcUrl}
+              </span>
             </div>
             {serverStatus.restUrl ? (
-              <div className="a2a-hub__endpoint-item">
-                <span className="a2a-hub__endpoint-label">REST API：</span>
-                <span className="a2a-hub__endpoint-code">{serverStatus.restUrl}</span>
-                <Button
-                  size="small"
-                  type="text"
-                  icon={<CopyOutlined />}
-                  aria-label="复制 REST 端点"
-                  onClick={() => handleCopy(serverStatus.restUrl, "REST 端点")}
-                />
+              <div className="a2a-hub__endpoint-tile">
+                <div className="a2a-hub__endpoint-head">
+                  <span className="a2a-hub__endpoint-label">REST API</span>
+                  <Tooltip title="复制 REST 端点">
+                    <Button
+                      size="small"
+                      type="text"
+                      className="a2a-hub__endpoint-copy"
+                      icon={<CopyOutlined />}
+                      aria-label="复制 REST 端点"
+                      onClick={() => handleCopy(serverStatus.restUrl, "REST 端点")}
+                    />
+                  </Tooltip>
+                </div>
+                <span className="a2a-hub__endpoint-code" title={serverStatus.restUrl}>
+                  {serverStatus.restUrl}
+                </span>
               </div>
             ) : null}
           </div>
@@ -735,30 +766,33 @@ export const A2aHubSection = memo(function A2aHubSection({
       </section>
 
       {/* 2. Wise Local Agents A2A Global Interconnection Bus */}
-      <section aria-label="Wise 本地智能体 A2A 节点">
-        <div className="a2a-hub__section-head">
-          <div className="a2a-hub__section-title">
-            <CodeOutlined />
-            <span>Wise 本地智能体 A2A 节点</span>
-            <Badge
-              count={activeLocalAgents.length}
-              showZero
-              size="small"
-              color="var(--ant-color-fill-secondary)"
-              style={{ color: "var(--ant-color-text-secondary)", boxShadow: "none" }}
-            />
+      <section className="a2a-hub__panel" aria-label="Wise 本地智能体 A2A 节点">
+        <div className="a2a-hub__panel-head">
+          <div className="a2a-hub__panel-head-main">
+            <div className="a2a-hub__title-row">
+              <span className="a2a-hub__section-icon">
+                <CodeOutlined />
+              </span>
+              <span className="a2a-hub__panel-title">Wise 本地智能体 A2A 节点</span>
+              <span className="a2a-hub__count-pill">{activeLocalAgents.length}</span>
+            </div>
+            <p className="a2a-hub__panel-desc">
+              Wise 中创建的智能体（全局 / 仓库）默认自动注册到全局 A2A 网络，支持跨工作区、跨仓库及 CLI（<code className="a2a-hub__code">wise a2a send</code>）标准联通。
+            </p>
           </div>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            Wise 中创建的智能体（全局 / 仓库）默认自动注册到全局 A2A 网络，支持跨工作区、跨仓库及 CLI（<code>wise a2a send</code>）标准联通
-          </Typography.Text>
         </div>
 
         {activeLocalAgents.length === 0 ? (
           <div className="a2a-hub__empty">
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="尚未在 Wise 中创建智能体。新建启用后将自动分配专属 A2A Agent Card 与 JSON-RPC 端点，实现全局联通。"
-            />
+            <span className="a2a-hub__empty-icon">
+              <CodeOutlined />
+            </span>
+            <div className="a2a-hub__empty-body">
+              <span className="a2a-hub__empty-title">尚未在 Wise 中创建智能体</span>
+              <p className="a2a-hub__empty-desc">
+                通过右上角「新建智能体」创建并启用后，将自动分配专属 A2A Agent Card 与 JSON-RPC 端点，实现全局联通。
+              </p>
+            </div>
           </div>
         ) : (
           <div className="a2a-hub__grid">
@@ -770,6 +804,10 @@ export const A2aHubSection = memo(function A2aHubSection({
                 <article key={local.id} className="a2a-hub__agent-card">
                   <div className="a2a-hub__agent-head">
                     <div className="a2a-hub__agent-identity">
+                      <span
+                        className="a2a-hub__agent-dot"
+                        style={{ background: local.avatarColor ?? "var(--ant-color-primary)" }}
+                      />
                       <span className="a2a-hub__agent-name">{local.name}</span>
                       <Tag color={exposed ? "success" : "default"} variant="filled">
                         {exposed ? "A2A 已联通" : local.status === "enabled" ? "未暴露" : "未启用"}
@@ -832,20 +870,18 @@ export const A2aHubSection = memo(function A2aHubSection({
       </section>
 
       {/* 3. External A2A Agents Directory */}
-      <section aria-label="外部 A2A 智能体目录">
-        <div className="a2a-hub__section-head">
-          <div className="a2a-hub__section-title">
-            <ApiOutlined />
-            <span>外部 A2A 智能体目录</span>
-            <Badge
-              count={remoteAgents.length}
-              showZero
-              size="small"
-              color="var(--ant-color-fill-secondary)"
-              style={{ color: "var(--ant-color-text-secondary)", boxShadow: "none" }}
-            />
+      <section className="a2a-hub__panel" aria-label="外部 A2A 智能体目录">
+        <div className="a2a-hub__panel-head a2a-hub__panel-head--center">
+          <div className="a2a-hub__panel-head-main">
+            <div className="a2a-hub__title-row">
+              <span className="a2a-hub__section-icon">
+                <ApiOutlined />
+              </span>
+              <span className="a2a-hub__panel-title">外部 A2A 智能体目录</span>
+              <span className="a2a-hub__count-pill">{remoteAgents.length}</span>
+            </div>
           </div>
-          <Space size={8}>
+          <div className="a2a-hub__panel-head-actions">
             <Button
               size="small"
               icon={<ReloadOutlined />}
@@ -865,27 +901,20 @@ export const A2aHubSection = memo(function A2aHubSection({
             >
               发现并添加外部智能体
             </Button>
-          </Space>
+          </div>
         </div>
 
         {remoteAgents.length === 0 && !loading ? (
           <div className="a2a-hub__empty">
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="尚未接入外部 A2A 智能体。添加后，不仅可在控制台调试，还可在「工作流编排」节点执行角色及本地智能体 wise-collab a2a-send 中直接调用。"
-            >
-              <Button
-                size="small"
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => {
-                  setEditingAgent(null);
-                  setAgentModalOpen(true);
-                }}
-              >
-                发现并添加外部智能体
-              </Button>
-            </Empty>
+            <span className="a2a-hub__empty-icon">
+              <ApiOutlined />
+            </span>
+            <div className="a2a-hub__empty-body">
+              <span className="a2a-hub__empty-title">尚未接入外部 A2A 智能体</span>
+              <p className="a2a-hub__empty-desc">
+                添加后不仅可在控制台调试，还可在「工作流编排」节点执行角色及本地智能体 <code className="a2a-hub__code">wise-collab a2a-send</code> 中直接调用。
+              </p>
+            </div>
           </div>
         ) : (
           <div className="a2a-hub__grid">
@@ -946,14 +975,12 @@ export const A2aHubSection = memo(function A2aHubSection({
                   {skills.length > 0 ? (
                     <div className="a2a-hub__skills">
                       {skills.slice(0, 5).map((s) => (
-                        <Tag key={s.id} variant="filled" style={{ margin: 0 }}>
+                        <Tag key={s.id} variant="filled">
                           {s.name || s.id}
                         </Tag>
                       ))}
                       {skills.length > 5 ? (
-                        <Tag variant="filled" style={{ margin: 0 }}>
-                          +{skills.length - 5}
-                        </Tag>
+                        <Tag variant="filled">+{skills.length - 5}</Tag>
                       ) : null}
                     </div>
                   ) : null}
@@ -1027,27 +1054,26 @@ export const A2aHubSection = memo(function A2aHubSection({
         )}
       </section>
 
-      {/* 3. Unified A2A Tasks Ledger */}
-      <section aria-label="A2A 协作任务记录">
-        <div className="a2a-hub__section-head">
-          <div className="a2a-hub__section-title">
-            <span>A2A 协作任务记录</span>
-            <Badge
-              count={filteredTasks.length}
-              showZero
-              size="small"
-              color="var(--ant-color-fill-secondary)"
-              style={{ color: "var(--ant-color-text-secondary)", boxShadow: "none" }}
-            />
+      {/* 4. Unified A2A Tasks Ledger */}
+      <section className="a2a-hub__panel" aria-label="A2A 协作任务记录">
+        <div className="a2a-hub__panel-head a2a-hub__panel-head--center">
+          <div className="a2a-hub__panel-head-main">
+            <div className="a2a-hub__title-row">
+              <span className="a2a-hub__section-icon">
+                <HistoryOutlined />
+              </span>
+              <span className="a2a-hub__panel-title">A2A 协作任务记录</span>
+              <span className="a2a-hub__count-pill">{filteredTasks.length}</span>
+            </div>
           </div>
-          <Space size={8} wrap>
+          <div className="a2a-hub__panel-head-actions">
             <Input.Search
               size="small"
               allowClear
               placeholder="搜索任务、Context ID 或内容"
               value={taskQuery}
               onChange={(e) => setTaskQuery(e.target.value)}
-              style={{ width: 210 }}
+              style={{ width: 200 }}
             />
             <Segmented<DirectionFilter>
               size="small"
@@ -1082,22 +1108,24 @@ export const A2aHubSection = memo(function A2aHubSection({
                 </Button>
               </Popconfirm>
             ) : null}
-          </Space>
+          </div>
         </div>
 
-        <Table<A2aTaskRecord>
-          rowKey="id"
-          size="small"
-          columns={taskColumns}
-          dataSource={filteredTasks}
-          loading={loading}
-          pagination={{ pageSize: 8, hideOnSinglePage: true }}
-          locale={{
-            emptyText: (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无 A2A 协作任务记录" />
-            ),
-          }}
-        />
+        <div className="a2a-hub__table-wrap">
+          <Table<A2aTaskRecord>
+            rowKey="id"
+            size="small"
+            columns={taskColumns}
+            dataSource={filteredTasks}
+            loading={loading}
+            pagination={{ pageSize: 8, hideOnSinglePage: true }}
+            locale={{
+              emptyText: (
+                <div className="a2a-hub__table-empty">暂无 A2A 协作任务记录</div>
+              ),
+            }}
+          />
+        </div>
       </section>
 
       {/* Modals & Drawers */}
@@ -1189,7 +1217,7 @@ export const A2aHubSection = memo(function A2aHubSection({
                   ) : (
                     <Space direction="vertical" size={12} style={{ width: "100%" }}>
                       {cardsPreview.agents.map((item) => (
-                        <div key={item.agentId} className="a2a-hub__server-card">
+                        <div key={item.agentId} className="a2a-hub__subcard">
                           <div
                             style={{
                               display: "flex",

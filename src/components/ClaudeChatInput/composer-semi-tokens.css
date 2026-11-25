@@ -115,10 +115,10 @@
 
 /* 悬浮指令输入卡：14px 柔和圆角 + 精密发丝边框 + 轻浮投影，聚焦时呈现清透光环 */
 .app-claude-semi-chat-input-wrap .semi-aiChatInput {
-  padding: 12px 14px 9px;
+  padding: 12px 14px 10px;
   border-radius: 14px;
   background: var(--ant-color-bg-elevated);
-  border: 1px solid var(--ant-color-border);
+  border: 1px solid color-mix(in srgb, var(--ant-color-border) 88%, var(--ant-color-border-secondary));
   box-shadow: var(--wise-elevation-2);
   transition:
     border-color var(--wise-motion-base) var(--wise-ease-out),
@@ -129,14 +129,14 @@
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput:hover {
-  border-color: color-mix(in srgb, var(--ant-color-text) 24%, var(--ant-color-border));
+  border-color: color-mix(in srgb, var(--ant-color-text) 20%, var(--ant-color-border));
   box-shadow: var(--wise-elevation-2);
 }
 
 .app-claude-semi-chat-input-wrap:focus-within .semi-aiChatInput {
-  border-color: color-mix(in srgb, var(--ant-color-primary) 58%, var(--ant-color-border));
+  border-color: color-mix(in srgb, var(--ant-color-primary) 55%, var(--ant-color-border));
   box-shadow:
-    0 0 0 3px color-mix(in srgb, var(--ant-color-primary) 12%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--ant-color-primary) 11%, transparent),
     var(--wise-elevation-2);
 }
 
@@ -151,7 +151,7 @@
   );
 }
 
-/* 空态占位段落撑满一行，避免 placeholder 被裁切 */
+/* 空态占位段落撑满一行，避免 placeholder 被裁切，并柔化占位符墨色区分于正文 */
 .app-claude-semi-chat-input-wrap
   .semi-aiChatInput-editor-content
   .tiptap
@@ -159,6 +159,15 @@
   min-height: calc(
     var(--app-semi-ai-chat-editor-min-lines) * var(--app-semi-ai-chat-editor-line-px)
   );
+  font-weight: 400;
+}
+
+.app-claude-semi-chat-input-wrap
+  .semi-aiChatInput-editor-content
+  .tiptap
+  p.is-editor-empty:first-child::before {
+  color: var(--ant-color-text-quaternary);
+  font-size: 13.5px;
   font-weight: 400;
 }
 
@@ -273,7 +282,14 @@
   color: var(--ant-color-text-secondary);
   transition:
     background-color var(--wise-motion-fast, 0.14s) ease,
-    color var(--wise-motion-fast, 0.14s) ease;
+    color var(--wise-motion-fast, 0.14s) ease,
+    transform var(--wise-motion-fast, 0.14s) ease;
+}
+
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-attach-btn:active,
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-screenshot-btn:active,
+.app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-voice-btn:active {
+  transform: scale(0.94);
 }
 
 .app-claude-semi-footer-toolbar-left .ant-btn.app-claude-composer-attach-btn svg,
@@ -1148,14 +1164,20 @@
 
 .app-composer-runtime-settings-btn--with-engine {
   width: auto;
-  max-width: 160px;
+  max-width: 164px;
   height: var(--wise-chip-height);
-  gap: 4px;
+  gap: 5px;
   padding: 0 var(--wise-chip-padding-inline);
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 92%, transparent);
-  background: var(--ant-color-fill-quaternary);
+  border: 1px solid var(--wise-chip-border);
+  background: var(--wise-chip-bg-subtle);
   font-family: inherit;
   color: var(--wise-chip-color);
+}
+
+.app-composer-runtime-settings-btn--with-engine.app-composer-runtime-settings-btn--active {
+  color: var(--ant-color-primary);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 26%, var(--ant-color-border-secondary));
+  background: color-mix(in srgb, var(--ant-color-primary) 7%, var(--ant-color-bg-container));
 }
 
 .app-composer-runtime-settings-btn--with-engine svg {
@@ -1200,7 +1222,7 @@
 }
 
 .app-composer-runtime-settings-btn--proxy-route.app-composer-runtime-settings-btn--with-engine {
-  padding-right: 4px;
+  padding-right: 5px;
 }
 
 .app-composer-runtime-settings-btn__proxy-badge {
@@ -1221,12 +1243,18 @@
 
 .app-composer-runtime-settings-btn:hover:not(:disabled) {
   color: var(--wise-chip-color-hover);
-  background: var(--ant-color-fill-tertiary);
+  background: var(--wise-chip-bg-hover);
 }
 
 .app-composer-runtime-settings-btn--with-engine:hover:not(:disabled) {
-  border-color: var(--ant-color-border);
-  background: var(--ant-color-fill-tertiary);
+  border-color: var(--wise-chip-border-hover);
+  background: var(--wise-chip-bg-hover);
+}
+
+.app-composer-runtime-settings-btn--with-engine.app-composer-runtime-settings-btn--active:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 44%, var(--ant-color-border));
+  background: color-mix(in srgb, var(--ant-color-primary) 12%, var(--ant-color-bg-container));
+  color: var(--ant-color-primary);
 }
 
 .app-composer-runtime-settings-btn:focus-visible {

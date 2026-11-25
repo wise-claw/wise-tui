@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import { App, Alert, Button, Dropdown, Input, Modal, Popover, Space, Tag, Tooltip, Typography } from "antd";
 import type { MenuProps } from "antd";
@@ -2139,70 +2140,117 @@ export const BotWorkbench = memo(function BotWorkbench({
           />
         ) : (
           <div className="bot-workbench-onboarding">
-            <div className="bot-workbench-onboarding__hero">
-              <div className="bot-workbench-onboarding__avatars">
-                <BotAvatar style="pixel" color="#f59e0b" size={48} />
-                <BotAvatar style="blob" color="#6366f1" size={48} />
-                <BotAvatar style="mascot" color="#ec4899" size={48} />
-              </div>
-              <Typography.Title level={3} style={{ margin: "14px 0 6px" }}>
-                组建你的 24×7 AI Bot 搭档团队
-              </Typography.Title>
-              <Typography.Paragraph type="secondary" style={{ maxWidth: 560, margin: "0 auto 18px" }}>
-                融合 Grok Bot 自主协作与 Ekko Studio 多引擎后台编排：每位 Bot 拥有独立工作区、长期记忆、
-                后台并行任务回传、高风险人工审批门禁、技能沉淀与 Cron / Webhook 自动化。
-              </Typography.Paragraph>
-              <Space size={8} wrap>
-                <Button
-                  type="primary"
-                  icon={<TeamOutlined />}
-                  loading={provisioningStarterTeam}
-                  onClick={() => void handleProvisionStarterTeam()}
-                >
-                  一键组建 3 搭档团队（发布 + 研究 + 写作）
-                </Button>
-                <Button icon={<PlusOutlined />} onClick={() => setCreating(true)}>
-                  自定义新建 BOT
-                </Button>
-                <Button icon={<UploadOutlined />} onClick={() => setImporting(true)}>
-                  从蓝图 JSON 导入
-                </Button>
-              </Space>
-            </div>
-
-            <div className="bot-preset-grid">
-              {GLOBAL_BOT_TEMPLATES.map((tpl) => (
-                <article key={tpl.id} className="bot-preset-card">
-                  <div className="bot-preset-card__head">
-                    <BotAvatar
-                      style={tpl.avatarStyle ?? "mascot"}
-                      color={tpl.avatarColor}
-                      size={38}
-                    />
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div className="bot-preset-card__title-row">
-                        <strong>{tpl.label}</strong>
-                        <Tag bordered={false} color="blue" style={{ marginInlineEnd: 0 }}>
-                          {tpl.badge}
-                        </Tag>
-                      </div>
-                    </div>
-                  </div>
-                  <p className="bot-preset-card__desc">{tpl.description}</p>
-                  <div className="bot-preset-card__footer">
+            <div className="bot-workbench-onboarding__inner">
+              <div className="bot-workbench-onboarding__hero">
+                <div className="bot-workbench-onboarding__avatars" aria-hidden="true">
+                  <span
+                    className="bot-workbench-onboarding__avatar-badge"
+                    style={{ "--bot-accent": "#f59e0b" } as CSSProperties}
+                  >
+                    <BotAvatar style="pixel" color="#f59e0b" size={28} />
+                  </span>
+                  <span
+                    className="bot-workbench-onboarding__avatar-badge bot-workbench-onboarding__avatar-badge--center"
+                    style={{ "--bot-accent": "#6366f1" } as CSSProperties}
+                  >
+                    <BotAvatar style="blob" color="#6366f1" size={32} />
+                  </span>
+                  <span
+                    className="bot-workbench-onboarding__avatar-badge"
+                    style={{ "--bot-accent": "#ec4899" } as CSSProperties}
+                  >
+                    <BotAvatar style="mascot" color="#ec4899" size={28} />
+                  </span>
+                </div>
+                <h2 className="bot-workbench-onboarding__title">
+                  组建你的 24×7 AI Bot 搭档团队
+                </h2>
+                <p className="bot-workbench-onboarding__subtitle">
+                  每位 Bot 拥有独立工作区、长期记忆与技能沉淀，支持多引擎后台并行、人工审批把关及定时 / Webhook 自动触发。
+                </p>
+                <div className="bot-workbench-onboarding__actions">
+                  <Tooltip title="一键创建并置顶「发布搭档 / 研究搭档 / 写作搭档」">
                     <Button
-                      size="small"
                       type="primary"
-                      ghost
-                      loading={provisioningTemplateId === tpl.id}
-                      disabled={provisioningTemplateId != null && provisioningTemplateId !== tpl.id}
-                      onClick={() => void handleQuickCreateFromTemplate(tpl)}
+                      icon={<TeamOutlined />}
+                      loading={provisioningStarterTeam}
+                      onClick={() => void handleProvisionStarterTeam()}
                     >
-                      一键创建并启用
+                      一键组建初始团队
                     </Button>
+                  </Tooltip>
+                  <Button icon={<PlusOutlined />} onClick={() => setCreating(true)}>
+                    自定义新建
+                  </Button>
+                  <Button icon={<UploadOutlined />} onClick={() => setImporting(true)}>
+                    导入蓝图
+                  </Button>
+                </div>
+              </div>
+
+              <section className="bot-workbench-onboarding__section" aria-label="预设搭档模板">
+                <div className="bot-workbench-onboarding__section-head">
+                  <div className="bot-workbench-onboarding__section-title">
+                    <span>预设搭档模板</span>
+                    <span className="bot-workbench-onboarding__section-count">
+                      {GLOBAL_BOT_TEMPLATES.length}
+                    </span>
                   </div>
-                </article>
-              ))}
+                  <span className="bot-workbench-onboarding__section-hint">
+                    开箱即用，创建后可随时调整人设与自动化
+                  </span>
+                </div>
+
+                <div className="bot-preset-grid">
+                  {GLOBAL_BOT_TEMPLATES.map((tpl) => {
+                    const metaHint = tpl.suggestedRoutine
+                      ? tpl.suggestedRoutine.triggerKind === "webhook"
+                        ? "含 Webhook 模板"
+                        : "含定时巡检模板"
+                      : tpl.approvalPolicy.mode === "strict"
+                        ? "严格审批把关"
+                        : "支持后台并行";
+                    return (
+                      <article
+                        key={tpl.id}
+                        className="bot-preset-card bot-preset-card--compact"
+                        style={{ "--bot-accent": tpl.avatarColor } as CSSProperties}
+                      >
+                        <div className="bot-preset-card__head">
+                          <div className="bot-preset-card__avatar">
+                            <BotAvatar
+                              style={tpl.avatarStyle ?? "mascot"}
+                              color={tpl.avatarColor}
+                              size={22}
+                            />
+                          </div>
+                          <div className="bot-preset-card__identity">
+                            <div className="bot-preset-card__title">{tpl.label}</div>
+                            <div className="bot-preset-card__badge" title={`${tpl.badge} · ${metaHint}`}>
+                              <span className="bot-preset-card__badge-dot" aria-hidden="true" />
+                              <span>
+                                {tpl.badge} · {metaHint}
+                              </span>
+                            </div>
+                          </div>
+                          <Button
+                            size="small"
+                            className="bot-preset-card__action-btn"
+                            loading={provisioningTemplateId === tpl.id}
+                            disabled={provisioningTemplateId != null && provisioningTemplateId !== tpl.id}
+                            onClick={() => void handleQuickCreateFromTemplate(tpl)}
+                          >
+                            创建并启用
+                          </Button>
+                        </div>
+                        <p className="bot-preset-card__desc" title={tpl.description}>
+                          {tpl.description}
+                        </p>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
             </div>
           </div>
         )}
@@ -2216,37 +2264,52 @@ export const BotWorkbench = memo(function BotWorkbench({
         title="从预设角色模板快速创建 Bot 搭档"
       >
         <div className="bot-preset-grid bot-preset-grid--modal">
-          {GLOBAL_BOT_TEMPLATES.map((tpl) => (
-            <article key={tpl.id} className="bot-preset-card">
-              <div className="bot-preset-card__head">
-                <BotAvatar
-                  style={tpl.avatarStyle ?? "mascot"}
-                  color={tpl.avatarColor}
-                  size={36}
-                />
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="bot-preset-card__title-row">
-                    <strong>{tpl.label}</strong>
-                    <Tag bordered={false} color="blue" style={{ marginInlineEnd: 0 }}>
-                      {tpl.badge}
-                    </Tag>
+          {GLOBAL_BOT_TEMPLATES.map((tpl) => {
+            const metaHint = tpl.suggestedRoutine
+              ? tpl.suggestedRoutine.triggerKind === "webhook"
+                ? "含 Webhook 模板"
+                : "含定时巡检模板"
+              : tpl.approvalPolicy.mode === "strict"
+                ? "严格审批把关"
+                : "支持后台并行";
+            return (
+              <article
+                key={tpl.id}
+                className="bot-preset-card"
+                style={{ "--bot-accent": tpl.avatarColor } as CSSProperties}
+              >
+                <div className="bot-preset-card__head">
+                  <div className="bot-preset-card__avatar">
+                    <BotAvatar
+                      style={tpl.avatarStyle ?? "mascot"}
+                      color={tpl.avatarColor}
+                      size={26}
+                    />
+                  </div>
+                  <div className="bot-preset-card__identity">
+                    <div className="bot-preset-card__title">{tpl.label}</div>
+                    <div className="bot-preset-card__badge">
+                      <span className="bot-preset-card__badge-dot" aria-hidden="true" />
+                      <span>{tpl.badge}</span>
+                    </div>
                   </div>
                 </div>
-              </div>
-              <p className="bot-preset-card__desc">{tpl.description}</p>
-              <div className="bot-preset-card__footer">
-                <Button
-                  size="small"
-                  type="primary"
-                  loading={provisioningTemplateId === tpl.id}
-                  disabled={provisioningTemplateId != null && provisioningTemplateId !== tpl.id}
-                  onClick={() => void handleQuickCreateFromTemplate(tpl)}
-                >
-                  立即创建
-                </Button>
-              </div>
-            </article>
-          ))}
+                <p className="bot-preset-card__desc">{tpl.description}</p>
+                <div className="bot-preset-card__footer">
+                  <span className="bot-preset-card__meta">{metaHint}</span>
+                  <Button
+                    size="small"
+                    className="bot-preset-card__action-btn"
+                    loading={provisioningTemplateId === tpl.id}
+                    disabled={provisioningTemplateId != null && provisioningTemplateId !== tpl.id}
+                    onClick={() => void handleQuickCreateFromTemplate(tpl)}
+                  >
+                    立即创建
+                  </Button>
+                </div>
+              </article>
+            );
+          })}
         </div>
       </Modal>
 

@@ -177,11 +177,15 @@
 }
 
 .app-workspace-session-status__fill--completed {
-  fill: var(--ant-color-success);
+  fill: color-mix(in srgb, var(--ant-color-success) 16%, transparent);
+  stroke: color-mix(in srgb, var(--ant-color-success) 48%, transparent);
+  stroke-width: 1;
 }
 
 .app-workspace-session-status__fill--error {
-  fill: var(--ant-color-error);
+  fill: color-mix(in srgb, var(--ant-color-error) 16%, transparent);
+  stroke: color-mix(in srgb, var(--ant-color-error) 48%, transparent);
+  stroke-width: 1;
 }
 
 /* 中性占位不参与 fill-pop 动画：滚动复用行时不应反复弹跳。 */
@@ -191,8 +195,8 @@
 }
 
 .app-workspace-session-status__check {
-  stroke: #fff;
-  stroke-width: 1.85;
+  stroke: var(--ant-color-success);
+  stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-dasharray: 14;
@@ -201,8 +205,8 @@
 }
 
 .app-workspace-session-status__cross {
-  stroke: #fff;
-  stroke-width: 1.85;
+  stroke: var(--ant-color-error);
+  stroke-width: 1.75;
   stroke-linecap: round;
   stroke-dasharray: 12;
   stroke-dashoffset: 12;

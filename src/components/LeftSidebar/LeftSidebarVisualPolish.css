@@ -980,3 +980,76 @@
   gap: 0;
   padding-left: 0;
 }
+
+/* ── 左侧文件树与工作区列表视觉统一：对齐 7px 边距、6px 圆角、搜索框材质与浮起白卡选中态 ── */
+.app-left-sidebar .app-left-sidebar-bottom-tab-content .git-files-explorer-search {
+  padding: 6px 7px 4px;
+  border-bottom: none;
+}
+
+.app-left-sidebar .app-left-sidebar-bottom-tab-content .git-files-explorer-search .git-files-explorer-search-field.ant-input-affix-wrapper,
+.app-left-sidebar .app-left-sidebar-bottom-tab-content .git-files-explorer-search .ant-input-affix-wrapper {
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 8px;
+  border-radius: 7px;
+  background: var(--sidebar-elevated-card);
+  border-color: var(--sidebar-elevated-border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
+}
+
+.app-left-sidebar .repo-tree-node,
+.app-left-sidebar .repo-tree-virtual-list__row > .repo-tree-node,
+.app-left-sidebar .repo-search-result-row {
+  width: calc(100% - 14px);
+  margin-inline: 7px;
+  border-radius: 6px;
+}
+
+.app-left-sidebar .repo-tree-node:hover,
+.app-left-sidebar .repo-tree-node--pointer-hover,
+.app-left-sidebar .repo-tree-virtual-list__row:hover > .repo-tree-node,
+.app-left-sidebar .repo-tree-virtual-list__row--pointer-hover > .repo-tree-node,
+.app-left-sidebar .repo-search-result-row:hover {
+  background: var(--sidebar-hover);
+}
+
+.app-left-sidebar .repo-tree-node--selected,
+.app-left-sidebar .repo-tree-node--selected:hover,
+.app-left-sidebar .repo-tree-node--selected.repo-tree-node--pointer-hover,
+.app-left-sidebar .repo-tree-virtual-list__row--selected > .repo-tree-node,
+.app-left-sidebar .repo-tree-virtual-list__row--selected:hover > .repo-tree-node,
+.app-left-sidebar .repo-search-result-row--selected,
+.app-left-sidebar .repo-search-result-row--selected:hover {
+  background: var(--sidebar-elevated-card);
+  color: var(--ant-color-text);
+  box-shadow:
+    inset 0 0 0 1px var(--sidebar-elevated-border),
+    var(--sidebar-elevated-shadow);
+}
+
+.app-left-sidebar .repo-tree-node--selected .repo-tree-node-name,
+.app-left-sidebar .repo-tree-virtual-list__row--selected .repo-tree-node-name,
+.app-left-sidebar .repo-tree-node--selected .repo-tree-file-name,
+.app-left-sidebar .repo-tree-virtual-list__row--selected .repo-tree-file-name {
+  color: var(--ant-color-text);
+  font-weight: 600;
+}
+
+/* ── 文件树表头操作按钮：与工作区表头统一圆角与图标体量 ── */
+.app-left-sidebar .git-files-explorer-actions {
+  gap: 1px;
+}
+
+.app-left-sidebar .git-files-explorer-actions .ant-btn {
+  width: 20px !important;
+  min-width: 20px !important;
+  height: 20px !important;
+  border-radius: 5px !important;
+}
+
+.app-left-sidebar .git-files-explorer-actions .ant-btn .explorer-toolbar-codicon,
+.app-left-sidebar .git-files-explorer-actions .ant-btn .anticon.explorer-toolbar-codicon,
+.app-left-sidebar .git-files-explorer-actions .ant-btn .codicon {
+  font-size: 14px !important;
+}

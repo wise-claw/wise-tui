@@ -103,15 +103,17 @@
   --wise-radius-xl: 14px;
   --wise-radius-pill: 999px;
 
-  /* ═══ 控件胶囊（chip）：底栏 / 快捷条统一几何 ═══ */
-  --wise-chip-height: 24px;
+  /* ═══ 控件胶囊（chip）：底栏 / 快捷条统一几何与材质 ═══ */
+  --wise-chip-height: 26px;
   --wise-chip-radius: 7px;
-  --wise-chip-padding-inline: 8px;
+  --wise-chip-padding-inline: 9px;
   --wise-chip-gap: 5px;
   --wise-chip-font-size: 11.5px;
   --wise-chip-font-weight: 500;
-  --wise-chip-border: var(--ant-color-border-secondary);
+  --wise-chip-border: color-mix(in srgb, var(--ant-color-border) 78%, var(--ant-color-border-secondary));
+  --wise-chip-border-hover: var(--ant-color-border);
   --wise-chip-bg: var(--ant-color-bg-container);
+  --wise-chip-bg-subtle: color-mix(in srgb, var(--wise-surface-recessed) 78%, var(--ant-color-bg-container));
   --wise-chip-bg-hover: var(--ant-color-fill-tertiary);
   --wise-chip-color: var(--ant-color-text-secondary);
   --wise-chip-color-hover: var(--ant-color-text);
@@ -160,7 +162,10 @@
   --wise-navigation-accent: #9ea5b0;
   --wise-navigation-hover-bg: rgba(255, 255, 255, 0.055);
   --wise-navigation-selected-bg: rgba(255, 255, 255, 0.095);
-  --wise-chip-bg: rgba(255, 255, 255, 0.032);
+  --wise-chip-bg: rgba(255, 255, 255, 0.035);
+  --wise-chip-bg-subtle: rgba(255, 255, 255, 0.045);
+  --wise-chip-border: rgba(255, 255, 255, 0.095);
+  --wise-chip-border-hover: rgba(255, 255, 255, 0.16);
 }
 
 /* ═══════════════════════════════════════════════
@@ -5522,8 +5527,9 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
    胶囊行上方 = .app-claude-chat-bottom padding-top(6px) + quick-actions padding-top(2px) = 8px；
    胶囊行下方 = quick-actions padding-bottom(2px) + bottom gap(4px) + input-area padding-top(2px) = 8px。 */
 .app-claude-chat .app-claude-chat-bottom {
-  padding: 6px 16px 16px;
-  box-shadow: 0 -1px 0 color-mix(in srgb, var(--ant-color-border-secondary) 65%, transparent);
+  padding: 8px var(--wise-reading-gutter-x, clamp(16px, 2vw, 28px)) 12px;
+  border-top: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 65%, transparent);
+  box-shadow: none;
 }
 .app-claude-chat .app-claude-input-area {
   padding: 2px 0 0;

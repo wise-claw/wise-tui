@@ -3,7 +3,6 @@ import {
   App as AntApp,
   Button,
   Dropdown,
-  Empty,
   Input,
   Popover,
   Space,
@@ -23,6 +22,7 @@ import {
   PushpinFilled,
   PushpinOutlined,
   ReloadOutlined,
+  RobotOutlined,
   SafetyOutlined,
   SearchOutlined,
   SettingOutlined,
@@ -253,7 +253,7 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
           onClick={onCreateNew}
         >
           <PlusOutlined />
-          <span>新建 BOT 角色</span>
+          <span>新建 Bot 角色</span>
         </button>
         <div className="bot-roster-sidebar__header-icons">
           {(roster.length > 3 || searchOpen || Boolean(query)) && (
@@ -349,16 +349,29 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
       <div className="bot-roster-sidebar__scroll">
         {filtered.length === 0 ? (
           <div className="bot-roster-sidebar__empty">
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={roster.length === 0 ? "还没有 BOT 搭档" : "没有匹配的 BOT"}
-            >
-              {roster.length === 0 && (
-                <Button size="small" type="primary" icon={<PlusOutlined />} onClick={onOpenTemplates}>
-                  挑选预设搭档
-                </Button>
-              )}
-            </Empty>
+            <div className="bot-roster-sidebar__empty-icon" aria-hidden="true">
+              <RobotOutlined />
+            </div>
+            <div className="bot-roster-sidebar__empty-title">
+              {roster.length === 0 ? "还没有 Bot 搭档" : "没有匹配的 Bot"}
+            </div>
+            <p className="bot-roster-sidebar__empty-hint">
+              {roster.length === 0
+                ? "在右侧挑选预设模板，或点击上方新建自定义角色"
+                : "试试调整关键词或切换状态筛选"}
+            </p>
+            {roster.length > 0 && (query || filter !== "all") && (
+              <Button
+                size="small"
+                type="link"
+                onClick={() => {
+                  setQuery("");
+                  setFilter("all");
+                }}
+              >
+                清除筛选
+              </Button>
+            )}
           </div>
         ) : (
           <>

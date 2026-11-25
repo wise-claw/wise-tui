@@ -165,7 +165,7 @@ describe("Bot Workbench UI components", () => {
       </AntdApp>,
     );
 
-    expect(html).toContain("新建 BOT 角色");
+    expect(html).toContain("新建 Bot 角色");
     expect(html).toContain("1 项操作等待你确认（值守巡检）");
     expect(html).toContain("发布搭档");
     expect(html).toContain("bot-roster-pinned-grid");

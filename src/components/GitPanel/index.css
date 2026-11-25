@@ -3026,24 +3026,24 @@ button.git-files-explorer-title.git-files-explorer-title--toggle:hover .git-file
 }
 
 .repo-tree-git-letter--M {
-  color: #e2c08d;
+  color: color-mix(in srgb, var(--ant-color-warning) 86%, var(--ant-color-text-secondary));
 }
 
 .repo-tree-git-letter--dirty {
-  color: #e2c08d;
+  color: color-mix(in srgb, var(--ant-color-warning) 90%, var(--ant-color-text-secondary));
   opacity: 0.96;
 }
 
 .repo-tree-git-letter--editor-dirty {
-  box-shadow: inset 0 -1px 0 color-mix(in srgb, #e2c08d 55%, transparent);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--ant-color-warning) 55%, transparent);
 }
 
 .repo-tree-git-letter--A {
-  color: #73c991;
+  color: color-mix(in srgb, var(--ant-color-success) 84%, var(--ant-color-text-secondary));
 }
 
 .repo-tree-git-letter--D {
-  color: #f85149;
+  color: color-mix(in srgb, var(--ant-color-error) 84%, var(--ant-color-text-secondary));
 }
 
 .repo-tree-git-letter--R,
@@ -3059,21 +3059,21 @@ button.git-files-explorer-title.git-files-explorer-title--toggle:hover .git-file
   margin-left: auto;
   margin-right: 2px;
   border-radius: 50%;
-  background: #e2c08d;
-  opacity: 0.92;
+  background: color-mix(in srgb, var(--ant-color-warning) 82%, var(--ant-color-text-tertiary));
+  opacity: 0.9;
 }
 
 /* 目录圆点着色——跟随聚合状态 */
 .repo-tree-git-dot--status-a {
-  background: #73c991;
+  background: color-mix(in srgb, var(--ant-color-success) 82%, var(--ant-color-text-tertiary));
 }
 
 .repo-tree-git-dot--status-m {
-  background: #e2c08d;
+  background: color-mix(in srgb, var(--ant-color-warning) 82%, var(--ant-color-text-tertiary));
 }
 
 .repo-tree-git-dot--status-d {
-  background: #f85149;
+  background: color-mix(in srgb, var(--ant-color-error) 82%, var(--ant-color-text-tertiary));
 }
 
 .repo-tree-git-dot--status-r,

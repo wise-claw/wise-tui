@@ -549,16 +549,16 @@
 }
 
 .app-chat-topbar-git-stats {
-  border: 0;
-  background: transparent;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--wise-chip-bg-subtle);
   border-radius: 6px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
   gap: 2px;
-  height: 24px;
-  padding: 0 6px;
+  height: 22px;
+  padding: 0 7px;
   font-size: 11px;
   font-weight: 500;
   line-height: 1;
@@ -566,12 +566,16 @@
   white-space: nowrap;
   transition:
     background-color var(--wise-motion-fast) var(--wise-ease-out),
+    border-color var(--wise-motion-fast) var(--wise-ease-out),
     box-shadow var(--wise-motion-fast) var(--wise-ease-out);
   -webkit-app-region: no-drag;
 }
 
 .app-chat-topbar-git-stats:hover,
-.app-chat-topbar-git-stats--open { background: var(--wise-row-hover-bg); }
+.app-chat-topbar-git-stats--open {
+  background: var(--wise-row-hover-bg);
+  border-color: var(--wise-chip-border-hover);
+}
 .app-chat-topbar-git-stats:focus-visible { outline: 2px solid var(--ant-color-primary); outline-offset: -1px; }
 
 .app-chat-topbar-git-stats__add { color: var(--ant-color-success, #52c41a); }
@@ -11496,6 +11500,9 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-topbar-session-title {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
   min-width: 0;
   max-width: 300px;
   overflow: hidden;
@@ -11503,12 +11510,13 @@ button.app-message-part-header:disabled:hover {
   white-space: nowrap;
   border: none;
   border-radius: 7px;
-  padding: 4px 8px;
+  padding: 0 8px;
   background: transparent;
   color: var(--ant-color-text);
   font: inherit;
   font-size: 13px;
   font-weight: 500;
+  line-height: 1;
   cursor: pointer;
   transition: background-color var(--wise-motion-fast) var(--wise-ease-out);
   -webkit-app-region: no-drag;
@@ -11534,9 +11542,9 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-claude-messages-empty__title {
-  margin: 12px 0 0;
-  color: var(--ant-color-text-secondary);
-  font-size: 13.5px;
+  margin: 8px 0 0;
+  color: var(--ant-color-text-tertiary);
+  font-size: 13px;
   font-weight: 400;
   line-height: 1.55;
 }
@@ -11546,21 +11554,21 @@ button.app-message-part-header:disabled:hover {
   isolation: isolate;
   display: grid;
   place-items: center;
-  width: 64px;
-  height: 64px;
-  margin-bottom: 18px;
+  width: 60px;
+  height: 60px;
+  margin-bottom: 16px;
   border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 18px;
-  background: var(--wise-surface-recessed);
+  border-radius: 16px;
+  background: var(--ant-color-bg-elevated);
   box-shadow: var(--wise-elevation-2);
 }
 .app-claude-messages-empty__brand::before,
 .app-claude-messages-empty__brand::after {
   content: none;
 }
-.app-claude-messages-empty__brand img { width: 42px; height: 42px; object-fit: contain; }
+.app-claude-messages-empty__brand img { width: 40px; height: 40px; object-fit: contain; }
 .app-claude-messages-empty__eyebrow {
-  margin: 0 0 8px;
+  margin: 0 0 6px;
   color: var(--ant-color-text-tertiary);
   font-size: 11px;
   font-weight: 600;
@@ -11587,19 +11595,21 @@ button.app-message-part-header:disabled:hover {
   align-items: center;
   gap: 6px;
   max-width: min(460px, 100%);
-  padding: 4px 11px;
-  border: 1px solid var(--ant-color-border-secondary);
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--wise-chip-border);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 72%, var(--ant-color-bg-container));
+  background: var(--wise-chip-bg-subtle);
   color: var(--ant-color-text-secondary);
   font: inherit;
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 1;
   cursor: pointer;
   transition:
     border-color var(--wise-motion-fast) var(--wise-ease-out),
     background-color var(--wise-motion-fast) var(--wise-ease-out),
-    color var(--wise-motion-fast) var(--wise-ease-out);
+    color var(--wise-motion-fast) var(--wise-ease-out),
+    box-shadow var(--wise-motion-fast) var(--wise-ease-out);
 }
 
 .app-claude-messages-empty__context-chip:hover:not(:disabled),
@@ -11671,17 +11681,17 @@ button.app-message-part-header:disabled:hover {
 .app-claude-messages-empty__starter {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
   flex: 1 1 auto;
   width: 100%;
   height: 100%;
-  min-height: 60px;
+  min-height: 62px;
   padding: 11px 32px 11px 12px;
   box-sizing: border-box;
-  border: 1px solid var(--ant-color-border-secondary);
+  border: 1px solid var(--wise-chip-border);
   border-radius: 12px;
-  background: var(--ant-color-bg-container);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--ant-color-text) 3%, transparent);
+  background: var(--ant-color-bg-elevated);
+  box-shadow: var(--wise-elevation-1);
   color: var(--ant-color-text);
   font: inherit;
   text-align: left;
@@ -11695,9 +11705,9 @@ button.app-message-part-header:disabled:hover {
 
 .app-claude-messages-empty__starter:hover,
 .app-claude-messages-empty__starter:focus-visible {
-  border-color: color-mix(in srgb, var(--ant-color-primary) 45%, var(--ant-color-border));
-  background: color-mix(in srgb, var(--ant-color-primary) 3%, var(--ant-color-bg-container));
-  box-shadow: var(--wise-elevation-1);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 38%, var(--ant-color-border));
+  background: color-mix(in srgb, var(--ant-color-primary) 2.5%, var(--ant-color-bg-elevated));
+  box-shadow: var(--wise-elevation-2);
   transform: translateY(-1px);
   outline: none;
 }
@@ -11711,35 +11721,42 @@ button.app-message-part-header:disabled:hover {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
   font-size: 14px;
+  border: 1px solid transparent;
+  box-sizing: border-box;
 }
 
 .app-claude-messages-empty__starter-icon--architecture {
   color: var(--ant-color-primary);
-  background: color-mix(in srgb, var(--ant-color-primary) 11%, transparent);
+  background: color-mix(in srgb, var(--ant-color-primary) 8%, var(--ant-color-bg-container));
+  border-color: color-mix(in srgb, var(--ant-color-primary) 16%, transparent);
 }
 
 .app-claude-messages-empty__starter-icon--review {
   color: var(--ant-color-success);
-  background: color-mix(in srgb, var(--ant-color-success) 12%, transparent);
+  background: color-mix(in srgb, var(--ant-color-success) 8%, var(--ant-color-bg-container));
+  border-color: color-mix(in srgb, var(--ant-color-success) 16%, transparent);
 }
 
 .app-claude-messages-empty__starter-icon--debug {
   color: var(--ant-color-warning);
-  background: color-mix(in srgb, var(--ant-color-warning) 13%, transparent);
+  background: color-mix(in srgb, var(--ant-color-warning) 9%, var(--ant-color-bg-container));
+  border-color: color-mix(in srgb, var(--ant-color-warning) 18%, transparent);
 }
 
 .app-claude-messages-empty__starter-icon--plan {
-  color: #722ed1;
-  background: color-mix(in srgb, #722ed1 11%, transparent);
+  color: #6d40c7;
+  background: color-mix(in srgb, #6d40c7 8%, var(--ant-color-bg-container));
+  border-color: color-mix(in srgb, #6d40c7 16%, transparent);
 }
 
 :root[data-wise-theme="dark"] .app-claude-messages-empty__starter-icon--plan {
   color: #b37feb;
-  background: rgba(179, 127, 235, 0.16);
+  background: rgba(179, 127, 235, 0.14);
+  border-color: rgba(179, 127, 235, 0.24);
 }
 
 .app-claude-messages-empty__starter-copy {
@@ -11859,16 +11876,18 @@ button.app-message-part-header:disabled:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  height: 21px;
+  min-width: 26px;
+  height: 20px;
   padding: 0 6px;
-  border: 1px solid var(--ant-color-border-secondary);
+  border: 1px solid var(--wise-chip-border);
   border-radius: 5px;
-  background: var(--ant-color-fill-quaternary);
-  box-shadow: 0 1px 1px color-mix(in srgb, var(--ant-color-text) 3%, transparent);
-  font: inherit;
-  font-size: 11px;
+  background: var(--wise-chip-bg-subtle);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--ant-color-text) 6%, transparent);
+  font-family: var(--ant-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10.5px;
+  font-weight: 500;
   line-height: 1;
+  color: var(--ant-color-text-secondary);
 }
 
 @media (max-width: 680px) {
@@ -11898,11 +11917,13 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-claude-messages-empty__shortcut-link {
+  position: relative;
+  margin-left: 2px;
+  padding: 3px 8px 3px 12px;
   border: 0;
-  padding: 3px 6px;
   border-radius: 6px;
   background: transparent;
-  color: inherit;
+  color: var(--ant-color-text-secondary);
   font: inherit;
   cursor: pointer;
   transition:
@@ -11910,10 +11931,21 @@ button.app-message-part-header:disabled:hover {
     color var(--wise-motion-fast) var(--wise-ease-out);
 }
 
+.app-claude-messages-empty__shortcut-link::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 1px;
+  height: 11px;
+  transform: translateY(-50%);
+  background: var(--ant-color-border-secondary);
+}
+
 .app-claude-messages-empty__shortcut-link:hover,
 .app-claude-messages-empty__shortcut-link:focus-visible {
   background: var(--wise-row-hover-bg);
-  color: var(--ant-color-text);
+  color: var(--ant-color-primary);
   outline: none;
 }
 
