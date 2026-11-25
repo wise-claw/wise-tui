@@ -556,103 +556,185 @@
   pointer-events: none;
 }
 
-/* 无变更时收紧为单行紧凑状态条，避免空态占满侧栏垂直空间 */
+/* 无变更时的紧凑美化卡片：状态 + 分支 + 最近提交 + 快捷操作 */
 .git-diff-mode__empty {
   flex: 0 0 auto;
   min-height: 0;
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 5px 10px 7px;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--ant-color-text-tertiary);
-}
-
-.git-diff-mode__empty-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.git-diff-mode__empty-main > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.git-diff-mode__empty-history-link {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  gap: 4px;
-  padding: 1px 7px;
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 999px;
-  background: var(--ant-color-bg-container);
-  color: var(--ant-color-text-secondary);
-  font: inherit;
-  font-size: 11px;
-  line-height: 1.45;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    border-color var(--wise-motion-fast, 0.12s) ease,
-    color var(--wise-motion-fast, 0.12s) ease,
-    background-color var(--wise-motion-fast, 0.12s) ease;
-}
-
-.git-diff-mode__empty-history-link:hover,
-.git-diff-mode__empty-history-link:focus-visible {
-  border-color: color-mix(in srgb, var(--ant-color-primary) 42%, var(--ant-color-border));
-  color: var(--ant-color-primary);
-  outline: none;
 }
 
 .git-diff-mode__clean-card {
-  margin: 10px 10px 8px;
-  padding: 9px 10px;
+  margin: 8px 8px 6px;
+  padding: 9px 10px 8px;
   border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 10px;
+  border-radius: 9px;
   background: var(--ant-color-bg-container);
   box-shadow: var(--wise-elevation-1);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
 }
 
 .git-diff-mode__clean-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
 }
 
 .git-diff-mode__clean-card-status {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  min-width: 0;
   font-size: 12.5px;
   font-weight: 500;
   color: var(--ant-color-text);
+  white-space: nowrap;
+}
+
+.git-diff-mode__clean-icon-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ant-color-success) 14%, transparent);
+}
+
+.git-diff-mode__clean-icon-badge .git-diff-mode__empty-icon {
+  font-size: 10px;
+}
+
+.git-diff-mode__ahead-pill,
+.git-diff-mode__behind-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+  white-space: nowrap;
 }
 
 .git-diff-mode__ahead-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
-  border-radius: 999px;
   background: color-mix(in srgb, var(--ant-color-primary) 12%, transparent);
   color: var(--ant-color-primary);
+}
+
+.git-diff-mode__behind-pill {
+  background: color-mix(in srgb, var(--ant-color-info) 12%, transparent);
+  color: var(--ant-color-info);
+}
+
+.git-diff-mode__latest-commit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 7px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 60%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 75%, transparent);
+  color: var(--ant-color-text-secondary);
+  font: inherit;
   font-size: 11px;
-  font-weight: 600;
+  line-height: 1.4;
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.git-diff-mode__latest-commit--clickable {
+  cursor: pointer;
+  transition:
+    background-color var(--wise-motion-fast, 0.12s) ease,
+    border-color var(--wise-motion-fast, 0.12s) ease,
+    color var(--wise-motion-fast, 0.12s) ease;
+}
+
+.git-diff-mode__latest-commit--clickable:hover,
+.git-diff-mode__latest-commit--clickable:focus-visible {
+  background: var(--ant-color-fill-tertiary);
+  border-color: color-mix(in srgb, var(--ant-color-border) 85%, transparent);
+  color: var(--ant-color-text);
+  outline: none;
+}
+
+.git-diff-mode__latest-commit-sha {
+  flex: 0 0 auto;
+  font-family: var(--ant-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10px;
+  color: var(--ant-color-text-tertiary);
   font-variant-numeric: tabular-nums;
-  line-height: 16px;
+}
+
+.git-diff-mode__latest-commit-summary {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.git-diff-mode__latest-commit-time {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--ant-color-text-quaternary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.git-diff-mode__quick-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.git-diff-mode__quick-btn.ant-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 25px !important;
+  padding: 0 6px !important;
+  gap: 4px !important;
+  border-radius: 6px !important;
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 85%, transparent) !important;
+  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 65%, var(--ant-color-bg-container)) !important;
+  color: var(--ant-color-text-secondary) !important;
+  font-size: 11.5px !important;
+  font-weight: 500 !important;
+  transition:
+    background-color var(--wise-motion-fast, 0.12s) ease,
+    border-color var(--wise-motion-fast, 0.12s) ease,
+    color var(--wise-motion-fast, 0.12s) ease !important;
+}
+
+.git-diff-mode__quick-btn.ant-btn .ant-btn-icon {
+  margin-inline-end: 0 !important;
+  font-size: 11.5px;
+}
+
+.git-diff-mode__quick-btn.ant-btn:hover:not(:disabled) {
+  background: var(--ant-color-fill-tertiary) !important;
+  border-color: color-mix(in srgb, var(--ant-color-primary) 34%, var(--ant-color-border)) !important;
+  color: var(--ant-color-text) !important;
+}
+
+.git-diff-mode__quick-btn--primary.ant-btn {
+  background: color-mix(in srgb, var(--ant-color-primary) 10%, var(--ant-color-bg-container)) !important;
+  border-color: color-mix(in srgb, var(--ant-color-primary) 28%, transparent) !important;
+  color: var(--ant-color-primary) !important;
+  font-weight: 600 !important;
+}
+
+.git-diff-mode__quick-btn--primary.ant-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ant-color-primary) 16%, var(--ant-color-bg-container)) !important;
+  border-color: color-mix(in srgb, var(--ant-color-primary) 44%, transparent) !important;
+  color: var(--ant-color-primary) !important;
 }
 
 .git-diff-mode__clean-card-actions {
@@ -744,7 +826,9 @@
 
 .app-git-panel--multi .git-diff-mode__empty {
   flex: none;
-  padding: 6px 12px;
+  margin: 4px 8px 8px;
+  padding: 8px 9px 7px;
+  box-shadow: none;
 }
 
 /* 多仓库卡片内保持同样的紧凑提示条外观 */

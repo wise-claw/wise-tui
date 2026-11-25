@@ -782,6 +782,7 @@ function GitRepoSectionInner({
                 commitDraftHandleRef={commitDraftHandleRef}
                 onOpenFile={handleOpenRepoFile}
                 onBranchChanged={() => void loadStatus({ silent: true })}
+                onOpenHistory={onOpenHistory}
                 onDismissError={handleDismissError}
               />
             )

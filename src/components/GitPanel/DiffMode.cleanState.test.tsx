@@ -105,12 +105,14 @@ test("工作区干净且有待推送提交时隐藏无效提交框，展示待�
   expect(historyOpened).toBe(1);
 });
 
-test("工作区完全干净且无待推送时收紧为单行状态与分支切换器，不重复展示提交历史按钮", async () => {
+test("工作区完全干净且无待推送时展示美化状态卡片与快捷操作入口", async () => {
+  let pulled = 0;
+  let historyOpened = 0;
   await act(async () =>
     root.render(
       <DiffMode
         repositoryPath="/tmp/wise-tui"
-        status={makeStatus({ ahead: 0 })}
+        status={makeStatus({ ahead: 0, behind: 2 })}
         loading={{}}
         errors={{}}
         onStage={noop}
@@ -121,16 +123,30 @@ test("工作区完全干净且无待推送时收紧为单行状态与分支切�
         onDiscardAll={noop}
         onCommit={noop}
         onCommitAndPush={noop}
-        onOpenHistory={noop}
+        onPull={() => { pulled += 1; }}
+        onOpenHistory={() => { historyOpened += 1; }}
       />,
     ),
   );
 
   expect(container.querySelector(".git-commit-card")).toBeNull();
   expect(container.querySelector(".git-diff-mode__head")).toBeNull();
-  expect(container.querySelector(".git-diff-mode__empty")?.textContent).toContain("工作区干净");
-  expect(container.querySelector(".git-diff-mode__empty")?.textContent).toContain("main");
-  expect(container.querySelector(".git-diff-mode__empty-history-link")).toBeNull();
+  const card = container.querySelector(".git-diff-mode__clean-card.git-diff-mode__empty");
+  expect(card).toBeTruthy();
+  expect(card?.textContent).toContain("工作区干净");
+  expect(card?.textContent).toContain("main");
+  expect(card?.textContent).toContain("落后 2");
+
+  const quickButtons = Array.from(container.querySelectorAll<HTMLButtonElement>(".git-diff-mode__quick-btn"));
+  expect(quickButtons.map((btn) => btn.textContent?.trim())).toEqual(["拉取 2", "历史", "评审"]);
+  expect(quickButtons[0]?.className).toContain("git-diff-mode__quick-btn--primary");
+
+  await act(async () => {
+    quickButtons[0]?.click();
+    quickButtons[1]?.click();
+  });
+  expect(pulled).toBe(1);
+  expect(historyOpened).toBe(1);
 });
 
 test("存在未提交变更时立即展示完整提交卡片", async () => {
