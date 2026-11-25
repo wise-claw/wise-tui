@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   App,
@@ -12,7 +12,13 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { CodeOutlined, PaperClipOutlined, PlusOutlined, SendOutlined } from "@ant-design/icons";
+import {
+  CodeOutlined,
+  PaperClipOutlined,
+  PlusOutlined,
+  SendOutlined,
+  StopOutlined,
+} from "@ant-design/icons";
 import type {
   A2aConsoleTarget,
   A2aMessage,
@@ -22,6 +28,7 @@ import type {
 } from "../../types/a2a";
 import {
   a2aTaskStateMeta,
+  cancelA2aTask,
   extractTextFromA2aMessage,
   formatA2aDuration,
   formatA2aError,
@@ -41,6 +48,7 @@ interface ConsoleEntry {
 
 export interface A2aConsoleInitialSession {
   contextId: string;
+  taskId?: string;
   messages: A2aMessage[];
 }
 
@@ -61,6 +69,9 @@ export function A2aConsoleDrawer({
 }: A2aConsoleDrawerProps) {
   const { message } = App.useApp();
   const [contextId, setContextId] = useState<string>("");
+  const [pendingTaskId, setPendingTaskId] = useState<string | null>(null);
+  const [activeLocalTaskId, setActiveLocalTaskId] = useState<string | null>(null);
+  const [canceling, setCanceling] = useState(false);
   const [useStream, setUseStream] = useState<boolean>(true);
   const [inputText, setInputText] = useState("");
   const [jsonDataText, setJsonDataText] = useState("");
@@ -68,6 +79,7 @@ export function A2aConsoleDrawer({
   const [sending, setSending] = useState(false);
   const [entries, setEntries] = useState<ConsoleEntry[]>([]);
   const [liveBuffer, setLiveBuffer] = useState<string>("");
+  const liveBufferRef = useRef<string>("");
   const [liveState, setLiveState] = useState<A2aTaskState | null>(null);
   const [lastTask, setLastTask] = useState<A2aTaskRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -76,6 +88,7 @@ export function A2aConsoleDrawer({
     if (!open || !agent) return;
     if (initialSession && initialSession.contextId) {
       setContextId(initialSession.contextId);
+      setPendingTaskId(initialSession.taskId || null);
       setEntries(
         initialSession.messages.map((m, idx) => ({
           id: m.messageId || `hist-${idx}`,
@@ -85,11 +98,15 @@ export function A2aConsoleDrawer({
       );
     } else {
       setContextId(`ctx-${Date.now().toString(36)}`);
+      setPendingTaskId(null);
       setEntries([]);
     }
     setUseStream(Boolean(agent.streaming ?? agent.agentCard?.capabilities?.streaming));
+    liveBufferRef.current = "";
     setLiveBuffer("");
     setLiveState(null);
+    setActiveLocalTaskId(null);
+    setCanceling(false);
     setLastTask(null);
     setError(null);
     setInputText("");
@@ -103,12 +120,18 @@ export function A2aConsoleDrawer({
     let unlisten: (() => void) | undefined;
     void onA2aTaskEvent((ev) => {
       if (disposed || ev.remoteAgentId !== agent.id) return;
+      if (ev.kind === "outbound-started" && ev.localTaskId) {
+        setActiveLocalTaskId(ev.localTaskId);
+      }
       if (ev.kind === "stream-chunk" && ev.chunk) {
         if (ev.chunk.state) setLiveState(ev.chunk.state);
         if (ev.chunk.textDelta) {
-          setLiveBuffer((prev) =>
-            prev ? `${prev}\n${ev.chunk?.textDelta ?? ""}` : ev.chunk?.textDelta ?? "",
-          );
+          const delta = ev.chunk.textDelta;
+          setLiveBuffer((prev) => {
+            const next = prev ? `${prev}\n${delta}` : delta;
+            liveBufferRef.current = next;
+            return next;
+          });
         }
       }
     })
@@ -125,12 +148,28 @@ export function A2aConsoleDrawer({
 
   const handleNewSession = useCallback(() => {
     setContextId(`ctx-${Date.now().toString(36)}`);
+    setPendingTaskId(null);
     setEntries([]);
+    liveBufferRef.current = "";
     setLiveBuffer("");
     setLiveState(null);
     setLastTask(null);
     setError(null);
   }, []);
+
+  const handleCancelActive = useCallback(async () => {
+    if (!activeLocalTaskId || canceling) return;
+    setCanceling(true);
+    try {
+      await cancelA2aTask(activeLocalTaskId);
+      message.info("已发送取消任务请求");
+      onTaskUpdated();
+    } catch (e) {
+      message.error(formatA2aError(e));
+    } finally {
+      setCanceling(false);
+    }
+  }, [activeLocalTaskId, canceling, message, onTaskUpdated]);
 
   const handleSend = useCallback(async () => {
     if (!agent) return;
@@ -166,6 +205,8 @@ export function A2aConsoleDrawer({
 
     setError(null);
     setSending(true);
+    setActiveLocalTaskId(null);
+    liveBufferRef.current = "";
     setLiveBuffer("");
     setLiveState("working");
     setEntries((prev) => [
@@ -183,11 +224,17 @@ export function A2aConsoleDrawer({
         data: parsedData,
         files,
         contextId: contextId || undefined,
+        taskId: pendingTaskId || undefined,
         stream: useStream,
         blocking: true,
       });
       setLastTask(record);
       if (record.contextId) setContextId(record.contextId);
+      if (record.state === "input-required" || record.state === "auth-required") {
+        setPendingTaskId(record.remoteTaskId || record.id);
+      } else {
+        setPendingTaskId(null);
+      }
       setEntries((prev) => [
         ...prev,
         {
@@ -195,7 +242,8 @@ export function A2aConsoleDrawer({
           role: "agent",
           text:
             record.responseText ||
-            liveBuffer ||
+            record.errorMessage ||
+            liveBufferRef.current ||
             `（任务状态：${a2aTaskStateMeta(record.state).label}）`,
           state: record.state,
           taskId: record.remoteTaskId || record.id,
@@ -203,6 +251,7 @@ export function A2aConsoleDrawer({
           durationMs: record.durationMs,
         },
       ]);
+      liveBufferRef.current = "";
       setLiveBuffer("");
       setLiveState(null);
       onTaskUpdated();
@@ -210,11 +259,13 @@ export function A2aConsoleDrawer({
       const msg = formatA2aError(e);
       setError(msg);
       message.error(msg);
+      liveBufferRef.current = "";
       setLiveBuffer("");
       setLiveState(null);
       onTaskUpdated();
     } finally {
       setSending(false);
+      setActiveLocalTaskId(null);
     }
   }, [
     agent,
@@ -222,9 +273,9 @@ export function A2aConsoleDrawer({
     filePathOrUri,
     inputText,
     jsonDataText,
-    liveBuffer,
     message,
     onTaskUpdated,
+    pendingTaskId,
     useStream,
   ]);
 
@@ -266,11 +317,16 @@ export function A2aConsoleDrawer({
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               端点：<code>{agent.endpointUrl}</code>
             </Typography.Text>
-            <Space size={4}>
+            <Space size={4} wrap>
               <Tag color={agent.source === "local" ? "geekblue" : "blue"} variant="filled">
                 {agent.source === "local" ? "Wise 本地智能体" : "外部 A2A 节点"}
               </Tag>
               <Tag variant="filled">Context: {contextId}</Tag>
+              {pendingTaskId ? (
+                <Tag color="warning" variant="filled">
+                  续接任务: {pendingTaskId.slice(0, 14)}
+                </Tag>
+              ) : null}
             </Space>
           </div>
 
@@ -378,7 +434,17 @@ export function A2aConsoleDrawer({
             ]}
           />
 
-          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+            {sending && activeLocalTaskId ? (
+              <Button
+                danger
+                icon={<StopOutlined />}
+                loading={canceling}
+                onClick={() => void handleCancelActive()}
+              >
+                取消任务
+              </Button>
+            ) : null}
             <Button
               type="primary"
               icon={<SendOutlined />}
@@ -386,7 +452,9 @@ export function A2aConsoleDrawer({
               disabled={!canSend}
               onClick={() => void handleSend()}
             >
-              发送 ({useStream ? "message/stream" : "message/send"})
+              {pendingTaskId
+                ? "补充回复"
+                : `发送 (${useStream ? "message/stream" : "message/send"})`}
             </Button>
           </div>
 

@@ -706,9 +706,11 @@ export function useWorkflowTeamAutomation({
       // Native A2A Remote Agent execution step (`a2a:<remoteAgentId>`)
       const parsedExecutorRef = parseWorkflowExecutorRef(dispatch.employeeId);
       if (parsedExecutorRef?.kind === "a2a_agent") {
+        const isLocalA2aPeer = parsedExecutorRef.id.startsWith("local:");
+        const a2aPeerKindLabel = isLocalA2aPeer ? "Wise A2A 智能体" : "外部 A2A 智能体";
         appendSystemMessage(
           ownerSession.id,
-          `正在通过标准 A2A 协议向智能体「${targetEmployeeName || parsedExecutorRef.id}」派发阶段任务…`,
+          `正在通过标准 A2A 协议向${a2aPeerKindLabel}「${targetEmployeeName || parsedExecutorRef.id}」派发阶段任务…`,
         );
         let a2aOk = false;
         let outputText = "";
@@ -727,7 +729,9 @@ export function useWorkflowTeamAutomation({
           appendSystemMessage(
             ownerSession.id,
             [
-              a2aOk ? "外部 A2A 智能体执行完成" : `外部 A2A 智能体返回状态：${a2aRecord.state}`,
+              a2aOk
+                ? `${a2aPeerKindLabel}执行完成`
+                : `${a2aPeerKindLabel}返回状态：${a2aRecord.state}`,
               `- 智能体：${a2aRecord.remoteAgentName || targetEmployeeName || parsedExecutorRef.id}`,
               `- 耗时：${formatA2aDuration(a2aRecord.durationMs)}`,
               ...(a2aRecord.artifacts.length > 0

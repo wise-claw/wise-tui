@@ -1179,7 +1179,7 @@ pub fn list_bot_handoffs(conn: &Connection, agent_id: &str, limit: usize) -> CRe
         "SELECT i.request_id,
                 CASE WHEN i.agent_id = ?1 THEN 'incoming' ELSE 'outgoing' END AS direction,
                 CASE WHEN i.agent_id = ?1
-                     THEN CASE WHEN i.origin_session_id = 'wise-discussion' THEN i.origin_message_id ELSE t.executor_agent_id END
+                     THEN CASE WHEN i.origin_session_id IN ('wise-discussion', 'wise-bot-handoff') THEN i.origin_message_id ELSE t.executor_agent_id END
                      ELSE i.agent_id
                 END AS peer_id,
                 i.requirement_id,
@@ -1189,8 +1189,8 @@ pub fn list_bot_handoffs(conn: &Connection, agent_id: &str, limit: usize) -> CRe
          FROM agent_dispatch_intents i
          LEFT JOIN collab_tasks t ON t.id = i.origin_message_id
          LEFT JOIN collab_requirements r ON r.id = i.requirement_id
-         WHERE i.origin_session_id IN ('wise-peer', 'wise-discussion')
-           AND (i.agent_id = ?1 OR t.executor_agent_id = ?1 OR (i.origin_session_id = 'wise-discussion' AND i.origin_message_id = ?1))
+         WHERE i.origin_session_id IN ('wise-peer', 'wise-discussion', 'wise-bot-handoff')
+           AND (i.agent_id = ?1 OR t.executor_agent_id = ?1 OR (i.origin_session_id IN ('wise-discussion', 'wise-bot-handoff') AND i.origin_message_id = ?1))
          ORDER BY i.created_at DESC
          LIMIT ?2",
     )?;
@@ -1531,7 +1531,11 @@ pub fn list_bot_roster(conn: &Connection, include_archived: bool) -> CResult<Vec
 
         let mut latest_activity_at = profile.updated_at;
         let mut latest_preview = String::new();
+        let mut has_runtime_activity = false;
         if let Some((preview, ts)) = latest_thread {
+            if !preview.trim().is_empty() {
+                has_runtime_activity = true;
+            }
             if ts >= latest_activity_at || latest_preview.is_empty() {
                 latest_activity_at = latest_activity_at.max(ts);
                 if !preview.trim().is_empty() {
@@ -1540,6 +1544,7 @@ pub fn list_bot_roster(conn: &Connection, include_archived: bool) -> CResult<Vec
             }
         }
         if let Some((title, status, ts)) = latest_bg {
+            has_runtime_activity = true;
             if ts >= latest_activity_at {
                 latest_activity_at = ts;
                 latest_preview = match status.as_str() {
@@ -1563,7 +1568,11 @@ pub fn list_bot_roster(conn: &Connection, include_archived: bool) -> CResult<Vec
         }
 
         let has_unread = pending_approval_count > 0
-            || (latest_activity_at > prefs.last_read_at && prefs.last_read_at > 0);
+            || if prefs.last_read_at > 0 {
+                latest_activity_at > prefs.last_read_at
+            } else {
+                has_runtime_activity
+            };
 
         out.push(BotRosterItem {
             agent: agent_json,

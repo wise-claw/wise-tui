@@ -903,6 +903,32 @@ async fn handle_rpc_agent(
     handle_rpc_inner(state, Some(agent_id), headers, body).await
 }
 
+fn is_stream_stop_state(state: TaskState) -> bool {
+    state.is_terminal() || matches!(state, TaskState::InputRequired | TaskState::AuthRequired)
+}
+
+fn sse_status_message(rec: &A2aTaskRecord) -> Option<Message> {
+    if !rec.response_text.trim().is_empty() {
+        Some(Message::agent_text(
+            rec.response_text.clone(),
+            Some(rec.context_id.clone()),
+            Some(rec.id.clone()),
+        ))
+    } else if let Some(err) = rec
+        .error_message
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        Some(Message::agent_text(
+            err.to_string(),
+            Some(rec.context_id.clone()),
+            Some(rec.id.clone()),
+        ))
+    } else {
+        None
+    }
+}
+
 async fn execute_send_and_maybe_wait(
     backend: &Arc<dyn A2aBackend>,
     target_agent_id: Option<String>,
@@ -920,13 +946,13 @@ async fn execute_send_and_maybe_wait(
         .dispatch_inbound_message(target_agent_id, params, hop_depth)
         .await?;
 
-    if blocking && !rec.state.is_terminal() {
+    if blocking && !is_stream_stop_state(rec.state) {
         let deadline = Instant::now() + BLOCKING_WAIT_CAP;
         while Instant::now() < deadline {
             tokio::time::sleep(POLL_INTERVAL).await;
             if let Ok(Some(updated)) = backend.get_task_record(&rec.id).await {
                 rec = updated;
-                if rec.state.is_terminal() || rec.state == TaskState::InputRequired {
+                if is_stream_stop_state(rec.state) {
                     break;
                 }
             }
@@ -1584,6 +1610,56 @@ async fn handle_rest_delete_push_config(
     }
 }
 
+async fn handle_rest_agent_get_task(
+    state: AxumState<ServerState>,
+    AxumPath((_agent_id, task_id)): AxumPath<(String, String)>,
+    headers: HeaderMap,
+    query: AxumQuery<HashMap<String, String>>,
+) -> Response {
+    handle_rest_get_task(state, AxumPath(task_id), headers, query).await
+}
+
+async fn handle_rest_agent_task_action(
+    state: AxumState<ServerState>,
+    AxumPath((_agent_id, task_and_action)): AxumPath<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    handle_rest_task_action(state, AxumPath(task_and_action), headers).await
+}
+
+async fn handle_rest_agent_create_push_config(
+    state: AxumState<ServerState>,
+    AxumPath((_agent_id, task_id)): AxumPath<(String, String)>,
+    headers: HeaderMap,
+    body: Json<Value>,
+) -> Response {
+    handle_rest_create_push_config(state, AxumPath(task_id), headers, body).await
+}
+
+async fn handle_rest_agent_list_push_configs(
+    state: AxumState<ServerState>,
+    AxumPath((_agent_id, task_id)): AxumPath<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    handle_rest_list_push_configs(state, AxumPath(task_id), headers).await
+}
+
+async fn handle_rest_agent_get_push_config(
+    state: AxumState<ServerState>,
+    AxumPath((_agent_id, task_id, config_id)): AxumPath<(String, String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    handle_rest_get_push_config(state, AxumPath((task_id, config_id)), headers).await
+}
+
+async fn handle_rest_agent_delete_push_config(
+    state: AxumState<ServerState>,
+    AxumPath((_agent_id, task_id, config_id)): AxumPath<(String, String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    handle_rest_delete_push_config(state, AxumPath((task_id, config_id)), headers).await
+}
+
 // ── SSE Event Builder ──
 
 fn wrap_sse_payload(rpc_id: Option<&Value>, event_val: Value) -> Option<String> {
@@ -1612,23 +1688,13 @@ fn build_task_sse_response(
     }
 
     let mut initial_events = Vec::new();
+    let initial_stop = is_stream_stop_state(initial.state);
     let first_status = TaskStatusUpdateEvent {
         kind: "status-update".into(),
         task_id: initial.id.clone(),
         context_id: initial.context_id.clone(),
-        status: TaskStatus::now(
-            initial.state,
-            if !initial.response_text.is_empty() {
-                Some(Message::agent_text(
-                    initial.response_text.clone(),
-                    Some(initial.context_id.clone()),
-                    Some(initial.id.clone()),
-                ))
-            } else {
-                None
-            },
-        ),
-        is_final: initial.state.is_terminal(),
+        status: TaskStatus::now(initial.state, sse_status_message(&initial)),
+        is_final: initial_stop,
         metadata: None,
     };
     let mut emitted_artifacts = 0usize;
@@ -1664,7 +1730,7 @@ fn build_task_sse_response(
         context_id: initial.context_id,
         last_state: Some(initial.state),
         emitted_artifacts,
-        done: initial.state.is_terminal(),
+        done: initial_stop,
         deadline: Instant::now() + STREAM_WAIT_CAP,
         pending_events: initial_events,
     };
@@ -1706,29 +1772,18 @@ fn build_task_sse_response(
                 st.emitted_artifacts = rec.artifacts.len();
             }
             let state_changed = st.last_state != Some(rec.state);
-            if state_changed || rec.state.is_terminal() {
+            let should_stop = is_stream_stop_state(rec.state);
+            if state_changed || should_stop {
                 st.last_state = Some(rec.state);
-                let is_final = rec.state.is_terminal();
-                if is_final {
+                if should_stop {
                     st.done = true;
                 }
                 let ev = TaskStatusUpdateEvent {
                     kind: "status-update".into(),
                     task_id: st.task_id.clone(),
                     context_id: st.context_id.clone(),
-                    status: TaskStatus::now(
-                        rec.state,
-                        if !rec.response_text.is_empty() {
-                            Some(Message::agent_text(
-                                rec.response_text.clone(),
-                                Some(st.context_id.clone()),
-                                Some(st.task_id.clone()),
-                            ))
-                        } else {
-                            None
-                        },
-                    ),
-                    is_final,
+                    status: TaskStatus::now(rec.state, sse_status_message(&rec)),
+                    is_final: should_stop,
                     metadata: None,
                 };
                 if let Some(json_str) = wrap_sse_payload(
@@ -1804,6 +1859,18 @@ pub fn build_router(backend: Arc<dyn A2aBackend>) -> Router {
         .route(
             "/a2a/agents/{agent_id}/v1/tasks",
             get(handle_rest_agent_list_tasks),
+        )
+        .route(
+            "/a2a/agents/{agent_id}/v1/tasks/{task_id}",
+            get(handle_rest_agent_get_task).post(handle_rest_agent_task_action),
+        )
+        .route(
+            "/a2a/agents/{agent_id}/v1/tasks/{task_id}/pushNotificationConfigs",
+            post(handle_rest_agent_create_push_config).get(handle_rest_agent_list_push_configs),
+        )
+        .route(
+            "/a2a/agents/{agent_id}/v1/tasks/{task_id}/pushNotificationConfigs/{config_id}",
+            get(handle_rest_agent_get_push_config).delete(handle_rest_agent_delete_push_config),
         )
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn(cors_and_a2a_headers))

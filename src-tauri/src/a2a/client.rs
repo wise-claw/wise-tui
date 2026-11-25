@@ -658,20 +658,16 @@ where
         metadata: None,
     };
     let mut streamed_text = String::new();
-    let mut buffer = String::new();
+    let mut raw_buffer: Vec<u8> = Vec::new();
     let mut byte_stream = resp.bytes_stream();
 
     while let Some(chunk_res) = byte_stream.next().await {
         let bytes = chunk_res.map_err(|e| format!("读取 SSE 流失败：{e}"))?;
-        buffer.push_str(&String::from_utf8_lossy(&bytes));
-        while let Some(pos) = buffer.find("\n\n").or_else(|| buffer.find("\r\n\r\n")) {
-            let sep_len = if buffer[pos..].starts_with("\r\n\r\n") {
-                4
-            } else {
-                2
-            };
-            let frame = buffer[..pos].to_string();
-            buffer.drain(..pos + sep_len);
+        raw_buffer.extend_from_slice(&bytes);
+        while let Some((pos, sep_len)) = find_sse_frame_boundary(&raw_buffer) {
+            let frame_bytes: Vec<u8> = raw_buffer.drain(..pos).collect();
+            raw_buffer.drain(..sep_len);
+            let frame = String::from_utf8_lossy(&frame_bytes);
             if let Some(data_payload) = parse_sse_frame_data(&frame) {
                 apply_sse_payload(
                     &data_payload,
@@ -682,14 +678,17 @@ where
             }
         }
     }
-    if !buffer.trim().is_empty() {
-        if let Some(data_payload) = parse_sse_frame_data(&buffer) {
-            apply_sse_payload(
-                &data_payload,
-                &mut accumulated_task,
-                &mut streamed_text,
-                &mut on_chunk,
-            )?;
+    if !raw_buffer.is_empty() {
+        let trailing = String::from_utf8_lossy(&raw_buffer);
+        if !trailing.trim().is_empty() {
+            if let Some(data_payload) = parse_sse_frame_data(&trailing) {
+                apply_sse_payload(
+                    &data_payload,
+                    &mut accumulated_task,
+                    &mut streamed_text,
+                    &mut on_chunk,
+                )?;
+            }
         }
     }
 
@@ -742,6 +741,20 @@ where
         on_chunk,
     )
     .await
+}
+
+fn find_sse_frame_boundary(buf: &[u8]) -> Option<(usize, usize)> {
+    let lf = buf.windows(2).position(|w| w == b"\n\n").map(|p| (p, 2));
+    let crlf = buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|p| (p, 4));
+    match (lf, crlf) {
+        (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
 }
 
 fn parse_sse_frame_data(frame: &str) -> Option<String> {
@@ -1063,4 +1076,39 @@ pub async fn deliver_push_notification_webhook(
         return Err(format!("Webhook 返回 HTTP {}", resp.status().as_u16()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_sse_frame_boundary_picks_earliest_delimiter() {
+        let mixed = b"data: {\"a\":1}\r\n\r\ndata: {\"b\":2}\n\n";
+        let (pos, sep_len) = find_sse_frame_boundary(mixed).expect("should find CRLF boundary first");
+        assert_eq!(pos, "data: {\"a\":1}".len());
+        assert_eq!(sep_len, 4);
+
+        let lf_first = b"data: hello\n\ndata: world\r\n\r\n";
+        let (pos2, sep_len2) = find_sse_frame_boundary(lf_first).expect("should find LF boundary first");
+        assert_eq!(pos2, "data: hello".len());
+        assert_eq!(sep_len2, 2);
+    }
+
+    #[test]
+    fn sse_byte_buffer_preserves_split_multibyte_utf8() {
+        let full = "data: {\"text\":\"中文流式回复测试\"}\n\n".as_bytes();
+        // Split right in the middle of a 3-byte Chinese UTF-8 character.
+        let split_at = 18;
+        let mut raw_buf = Vec::new();
+        raw_buf.extend_from_slice(&full[..split_at]);
+        assert!(find_sse_frame_boundary(&raw_buf).is_none());
+
+        raw_buf.extend_from_slice(&full[split_at..]);
+        let (pos, sep_len) = find_sse_frame_boundary(&raw_buf).expect("complete frame");
+        let frame_bytes: Vec<u8> = raw_buf.drain(..pos).collect();
+        raw_buf.drain(..sep_len);
+        let decoded = String::from_utf8(frame_bytes).expect("valid utf-8 without replacement chars");
+        assert!(decoded.contains("中文流式回复测试"));
+    }
 }

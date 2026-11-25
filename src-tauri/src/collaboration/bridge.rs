@@ -386,7 +386,8 @@ pub fn agent_command(
             let local_agent_id = authenticated_task.executor_agent_id.clone();
             let mut metadata = body.get("metadata").cloned().unwrap_or_else(|| json!({}));
             if metadata.is_object() {
-                metadata["wiseHopDepth"] = json!(next_hop);
+                // Pass parent_hop so `a2a_send_message` increments it exactly once to `parent_hop + 1`.
+                metadata["wiseHopDepth"] = json!(parent_hop);
             }
             Ok(Step::A2aSend {
                 remote_agent_id: resolved.peer_id,
@@ -793,7 +794,7 @@ async fn handle_discussion(AxumState(inner): AxumState<Inner>, AxumPath(cmd): Ax
     let body = body.map(|Json(v)|v).unwrap_or(json!({}));
     let id = headers.get("x-wise-discussion").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let secret = headers.get("x-wise-secret").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    if matches!(cmd.as_str(), "a2a-send" | "a2a-task" | "a2a-discover") {
+    if matches!(cmd.as_str(), "a2a-send" | "a2a-task" | "a2a-cancel" | "a2a-discover") {
         let app_auth = inner.app.clone();
         let auth_res = blocking(move || {
             let db = app_auth.state::<crate::wise_db::WiseDb>();
@@ -825,6 +826,15 @@ async fn handle_discussion(AxumState(inner): AxumState<Inner>, AxumPath(cmd): Ax
                     .map_err(|e| CollabError::new(codes::IO_ERROR, e))
                     .and_then(|r| Ok(serde_json::to_value(r)?))
             }
+            "a2a-cancel" => {
+                let Some(task_id) = str_arg(&body, "taskId").or_else(|| str_arg(&body, "id")).map(str::to_string) else {
+                    return reply(Err(CollabError::invalid("缺少 taskId")));
+                };
+                crate::a2a::commands::a2a_cancel_task(inner.app.clone(), task_id)
+                    .await
+                    .map_err(|e| CollabError::new(codes::IO_ERROR, e))
+                    .and_then(|r| Ok(serde_json::to_value(r)?))
+            }
             _ => {
                 let Some(target_ref) = str_arg(&body, "agentId")
                     .or_else(|| str_arg(&body, "remoteAgentId"))
@@ -835,19 +845,28 @@ async fn handle_discussion(AxumState(inner): AxumState<Inner>, AxumPath(cmd): Ax
                     return reply(Err(CollabError::invalid("需要 agentId、agentName 或 url")));
                 };
                 let message = str_arg(&body, "message").or_else(|| str_arg(&body, "content")).unwrap_or("").to_string();
+                let data = body.get("data").cloned().filter(|v| !v.is_null());
+                let files: Option<Vec<crate::a2a::client::A2aOutboundFileSpec>> = body
+                    .get("files")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value(v).ok());
                 let context_id = str_arg(&body, "contextId").map(str::to_string);
                 let task_id = str_arg(&body, "taskId").map(str::to_string);
                 let blocking_flag = body.get("blocking").and_then(Value::as_bool).unwrap_or(true);
+                let metadata = body.get("metadata").cloned();
                 crate::a2a::commands::a2a_send_message(
                     inner.app.clone(),
                     crate::a2a::commands::A2aSendMessageInput {
                         remote_agent_id: target_ref,
                         message,
+                        data,
+                        files,
                         context_id,
                         task_id,
                         stream: Some(false),
                         blocking: Some(blocking_flag),
                         local_agent_id: Some(agent),
+                        metadata,
                         ..Default::default()
                     },
                 )

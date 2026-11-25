@@ -605,6 +605,7 @@ function BotActiveStage({
         });
         if (decision.kind === "error") throw new Error(decision.message);
         const targetId = decision.kind === "dispatch" ? decision.agentId : agentId;
+        const isPeerHandoff = decision.kind === "dispatch" && targetId !== agentId;
 
         let targetThreadId: string | undefined;
         if (targetId === agentId) {
@@ -613,6 +614,8 @@ function BotActiveStage({
 
         await dispatchCollabIntent({
           requestId: newCollabRequestId("bot"),
+          originSessionId: isPeerHandoff ? "wise-bot-handoff" : undefined,
+          originMessageId: isPeerHandoff ? agentId : undefined,
           agentId: targetId,
           mode: "execute",
           body: decision.kind === "dispatch" ? decision.body : body.trim(),
@@ -620,7 +623,7 @@ function BotActiveStage({
           engineOverride: targetId === agentId ? engineOverride : undefined,
           threadId: targetThreadId,
         });
-        if (targetId !== agentId) message.success("已交接给所选搭档 Bot");
+        if (isPeerHandoff) message.success("已交接给所选搭档 Bot");
         await reload();
         onRosterChanged();
       } catch (e) {
@@ -640,7 +643,7 @@ function BotActiveStage({
       const ops: Promise<unknown>[] = [];
       if (timeline.activeAttempt) {
         ops.push(requestCollabStop(timeline.activeAttempt.id, "user_stopped").catch(() => undefined));
-        if (timeline.activeAttempt.sessionId) {
+        if (timeline.activeAttempt.sessionId && session.executionEngine === "claude") {
           ops.push(cancelClaudeExecution(timeline.activeAttempt.sessionId).catch(() => undefined));
         }
       }
@@ -659,7 +662,7 @@ function BotActiveStage({
     } finally {
       setStopping(false);
     }
-  }, [message, reload, stopping, timeline.activeAttempt, timeline.activeRun]);
+  }, [message, reload, session.executionEngine, stopping, timeline.activeAttempt, timeline.activeRun]);
 
   const handleEnableAgent = useCallback(async () => {
     if (!agent || enabling) return;
@@ -2070,6 +2073,24 @@ export const BotWorkbench = memo(function BotWorkbench({
     () => roster.find((item) => item.agent.id === selectedBotId) ?? null,
     [roster, selectedBotId],
   );
+
+  useEffect(() => {
+    if (!active || !selectedBotId || !selectedRosterItem?.hasUnread) return;
+    const needsReadSync =
+      selectedRosterItem.lastReadAt === 0 ||
+      selectedRosterItem.latestActivityAt > selectedRosterItem.lastReadAt;
+    if (!needsReadSync) return;
+    void markBotRead(selectedBotId)
+      .then(() => void loadRoster())
+      .catch(() => {});
+  }, [
+    active,
+    loadRoster,
+    selectedBotId,
+    selectedRosterItem?.hasUnread,
+    selectedRosterItem?.lastReadAt,
+    selectedRosterItem?.latestActivityAt,
+  ]);
 
   const sharingBotName = useMemo(
     () => roster.find((item) => item.agent.id === sharingBotId)?.agent.name,

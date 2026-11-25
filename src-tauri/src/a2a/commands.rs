@@ -404,7 +404,22 @@ pub(crate) async fn a2a_send_message(
                 ));
             }
             updated.artifacts = outcome.task.artifacts.clone();
-            updated.error_message = None;
+            updated.error_message = if matches!(updated.state, TaskState::Failed | TaskState::Rejected) {
+                outcome
+                    .task
+                    .status
+                    .message
+                    .as_ref()
+                    .map(|m| extract_text_from_parts(&m.parts))
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| {
+                        (!outcome.response_text.trim().is_empty())
+                            .then(|| outcome.response_text.clone())
+                    })
+                    .or_else(|| Some(format!("远端 A2A 任务状态： {}", updated.state.as_str())))
+            } else {
+                None
+            };
             updated.duration_ms = Some(elapsed_ms);
             updated.updated_at = finished_at;
 
@@ -547,6 +562,22 @@ pub(crate) async fn a2a_get_task(
                 if !outcome.task.artifacts.is_empty() {
                     updated.artifacts = outcome.task.artifacts;
                 }
+                if matches!(updated.state, TaskState::Failed | TaskState::Rejected) {
+                    updated.error_message = outcome
+                        .task
+                        .status
+                        .message
+                        .as_ref()
+                        .map(|m| extract_text_from_parts(&m.parts))
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| {
+                            (!updated.response_text.trim().is_empty())
+                                .then(|| updated.response_text.clone())
+                        })
+                        .or(updated.error_message);
+                } else if updated.state == TaskState::Completed {
+                    updated.error_message = None;
+                }
                 updated.updated_at = chrono::Utc::now().timestamp_millis();
                 if updated.state.is_terminal() && updated.duration_ms.is_none() {
                     updated.duration_ms = Some((updated.updated_at - updated.created_at).max(0));
@@ -640,7 +671,11 @@ pub(crate) async fn a2a_save_server_config(
     let was_running = server::running_bind_info().is_some();
     let saved = with_db(&app, move |conn| storage::save_server_config(conn, config)).await?;
     if was_running {
-        let _ = server::start_server(app.clone()).await?;
+        if saved.enabled {
+            let _ = server::start_server(app.clone()).await?;
+        } else {
+            let _ = server::stop_server(app.clone()).await?;
+        }
     }
     Ok(saved)
 }

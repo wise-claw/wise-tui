@@ -409,12 +409,20 @@ export function useCollaborationExecutionBridge({
 
     let unlisten: UnlistenFn | null = null;
     let claimSoon: number | null = null;
+    let watchSoon: number | null = null;
     const scheduleClaim = () => {
       if (claimSoon != null) return;
       claimSoon = window.setTimeout(() => {
         claimSoon = null;
         void claimTick();
       }, 80);
+    };
+    const scheduleWatch = () => {
+      if (watchSoon != null) return;
+      watchSoon = window.setTimeout(() => {
+        watchSoon = null;
+        void watchTick();
+      }, 30);
     };
 
     registerCollabDiscussionHandler(async (req) => {
@@ -455,7 +463,14 @@ export function useCollaborationExecutionBridge({
       if (!disposed) void claimTick();
     });
     void onCollabChanged((rid) => {
-      for (const t of tracked.values()) if (rid == null || rid === t.requirementId) t.lastHeartbeatAt = 0;
+      let touchedTracked = false;
+      for (const t of tracked.values()) {
+        if (rid == null || rid === t.requirementId) {
+          t.lastHeartbeatAt = 0;
+          touchedTracked = true;
+        }
+      }
+      if (touchedTracked) scheduleWatch();
       scheduleClaim();
     }).then((fn) => {
       if (disposed) fn();
@@ -469,6 +484,7 @@ export function useCollaborationExecutionBridge({
       cancelUnifiedTimer(watchTimer);
       cancelUnifiedTimer(claimTimer);
       if (claimSoon != null) window.clearTimeout(claimSoon);
+      if (watchSoon != null) window.clearTimeout(watchSoon);
       unlisten?.();
     };
   }, [cancelSessionRef, closeSessionRef, createSessionRef, executeSessionRef, tabsHydrated]);

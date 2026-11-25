@@ -157,6 +157,7 @@ export const A2aHubSection = memo(function A2aHubSection({
         ev.kind === "inbound-created" ||
         ev.kind === "inbound-updated" ||
         ev.kind === "inbound-canceled" ||
+        ev.kind === "outbound-started" ||
         ev.kind === "outbound-finished" ||
         ev.kind === "outbound-failed"
       ) {
@@ -333,12 +334,27 @@ export const A2aHubSection = memo(function A2aHubSection({
     }
   }, [effectiveBaseUrl, initialConsoleTargetId, localAgents, onConsoleTargetConsumed, remoteAgents]);
 
+  const canContinueTask = useCallback(
+    (rec: A2aTaskRecord): boolean => {
+      if (rec.direction !== "outbound" || !rec.remoteAgentId) return false;
+      if (rec.remoteAgentId.startsWith("local:")) {
+        return localAgents.some((a) => `local:${a.id}` === rec.remoteAgentId);
+      }
+      return remoteAgents.some((a) => a.id === rec.remoteAgentId);
+    },
+    [localAgents, remoteAgents],
+  );
+
   const handleContinueSession = useCallback(
     (task: A2aTaskRecord) => {
       if (!task.remoteAgentId) {
         message.warning("该任务没有关联目标智能体，无法直接发起续聊");
         return;
       }
+      const resumeTaskId =
+        task.state === "input-required" || task.state === "auth-required"
+          ? task.remoteTaskId || undefined
+          : undefined;
       if (task.remoteAgentId.startsWith("local:")) {
         const localId = task.remoteAgentId.slice(6);
         const localFound = localAgents.find((a) => a.id === localId);
@@ -349,6 +365,7 @@ export const A2aHubSection = memo(function A2aHubSection({
         setDetailTask(null);
         setConsoleInitialSession({
           contextId: task.contextId,
+          taskId: resumeTaskId,
           messages: task.messages,
         });
         setConsoleAgent(buildLocalAgentA2aTarget(localFound, effectiveBaseUrl));
@@ -362,6 +379,7 @@ export const A2aHubSection = memo(function A2aHubSection({
       setDetailTask(null);
       setConsoleInitialSession({
         contextId: task.contextId,
+        taskId: resumeTaskId,
         messages: task.messages,
       });
       setConsoleAgent(target);
@@ -544,14 +562,7 @@ export const A2aHubSection = memo(function A2aHubSection({
         render: (_, rec) => {
           const stateMeta = a2aTaskStateMeta(rec.state);
           const isBusy = busyTaskId === rec.id;
-          const canContinue =
-            rec.direction === "outbound" &&
-            Boolean(
-              rec.remoteAgentId &&
-                ((rec.remoteAgentId.startsWith("local:") &&
-                  localAgents.some((a) => `local:${a.id}` === rec.remoteAgentId)) ||
-                  remoteAgents.some((a) => a.id === rec.remoteAgentId)),
-            );
+          const canContinue = canContinueTask(rec);
           return (
             <Space size={2}>
               <Tooltip title="查看消息历史与交付物">
@@ -604,7 +615,7 @@ export const A2aHubSection = memo(function A2aHubSection({
         },
       },
     ],
-    [busyTaskId, handleCancelTask, handleContinueSession, handleRefreshTask, localAgents, remoteAgents],
+    [busyTaskId, canContinueTask, handleCancelTask, handleContinueSession, handleRefreshTask],
   );
 
   const integrationSnippets = useMemo(() => {
@@ -1359,10 +1370,7 @@ export const A2aHubSection = memo(function A2aHubSection({
         styles={{ wrapper: { width: 580 } }}
         onClose={() => setDetailTask(null)}
         extra={
-          detailTask &&
-          detailTask.direction === "outbound" &&
-          detailTask.remoteAgentId &&
-          remoteAgents.some((a) => a.id === detailTask.remoteAgentId) ? (
+          detailTask && canContinueTask(detailTask) ? (
             <Button
               size="small"
               type="primary"
