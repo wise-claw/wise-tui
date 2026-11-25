@@ -569,7 +569,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 6px;
   padding: 20px 14px;
   text-align: center;
   overflow-y: auto;
@@ -627,28 +627,23 @@
   align-items: center;
   justify-content: center;
   max-width: 100%;
-  padding: 1px 10px;
-  border: 1px solid var(--sidebar-elevated-border, var(--ant-color-border-secondary));
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--sidebar-elevated-card, var(--ant-color-bg-container)) 88%, transparent);
-  transition: border-color var(--wise-motion-fast, 0.12s) ease, background-color var(--wise-motion-fast, 0.12s) ease;
-}
-
-.git-diff-mode__empty-branch-pill:hover {
-  border-color: color-mix(in srgb, var(--ant-color-primary) 36%, var(--ant-color-border));
-  background: var(--sidebar-elevated-card, var(--ant-color-bg-container));
+  padding: 0;
+  border: none;
+  background: transparent;
 }
 
 .git-diff-mode__empty-branch-pill .git-branch-switcher-trigger.ant-btn {
   height: 22px;
-  padding-inline: 2px !important;
-  color: var(--ant-color-text);
+  padding-inline: 6px !important;
+  border-radius: 5px;
+  color: var(--ant-color-text-tertiary);
   font-size: 11.5px;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .git-diff-mode__empty-branch-pill .git-branch-switcher-trigger.ant-btn:hover {
-  background: transparent !important;
+  color: var(--ant-color-text);
+  background: var(--sidebar-hover, var(--ant-color-fill-tertiary)) !important;
 }
 
 .git-diff-mode__clean-card {
@@ -720,36 +715,34 @@
   color: var(--ant-color-info);
 }
 
-/* 统一浮起操作栏：收拢为一块精致白底圆角条，内部无多余边框 */
+/* 弱化文字型快捷操作：无外框、无底色，低对比度展示，悬停轻高亮 */
 .git-diff-mode__quick-actions {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  width: 100%;
-  max-width: 214px;
-  margin-top: 4px;
-  padding: 3px;
-  box-sizing: border-box;
-  border: 1px solid var(--sidebar-elevated-border, var(--ant-color-border-secondary));
-  border-radius: 10px;
-  background: var(--sidebar-elevated-card, var(--ant-color-bg-container));
-  box-shadow: var(--sidebar-elevated-shadow, 0 1px 2px rgba(15, 23, 42, 0.04));
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 2px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
 }
 
 .git-diff-mode__quick-btn.ant-btn {
-  flex: 1 1 0;
+  flex: 0 0 auto;
   min-width: 0;
-  height: 26px !important;
+  height: 22px !important;
   padding: 0 6px !important;
-  gap: 4px !important;
-  border-radius: 7px !important;
+  gap: 3px !important;
+  border-radius: 5px !important;
   border: none !important;
   background: transparent !important;
   box-shadow: none !important;
-  color: var(--ant-color-text-secondary) !important;
+  color: var(--ant-color-text-tertiary) !important;
   font-size: 11.5px !important;
-  font-weight: 500 !important;
+  font-weight: 400 !important;
   transition:
     background-color var(--wise-motion-fast, 0.12s) ease,
     color var(--wise-motion-fast, 0.12s) ease !important;
@@ -757,19 +750,8 @@
 
 .git-diff-mode__quick-btn.ant-btn .ant-btn-icon {
   margin-inline-end: 0 !important;
-  font-size: 11.5px;
-}
-
-.git-diff-mode__quick-btn--pull.ant-btn .ant-btn-icon {
-  color: var(--ant-color-primary);
-}
-
-.git-diff-mode__quick-btn--history.ant-btn .ant-btn-icon {
-  color: var(--ant-color-text-tertiary);
-}
-
-.git-diff-mode__quick-btn--review.ant-btn .ant-btn-icon {
-  color: var(--ant-color-success);
+  font-size: 11px;
+  color: inherit;
 }
 
 .git-diff-mode__quick-btn.ant-btn:hover:not(:disabled) {
@@ -778,13 +760,13 @@
 }
 
 .git-diff-mode__quick-btn--primary.ant-btn {
-  background: color-mix(in srgb, var(--ant-color-primary) 11%, transparent) !important;
+  background: transparent !important;
   color: var(--ant-color-primary) !important;
-  font-weight: 600 !important;
+  font-weight: 500 !important;
 }
 
 .git-diff-mode__quick-btn--primary.ant-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ant-color-primary) 17%, transparent) !important;
+  background: color-mix(in srgb, var(--ant-color-primary) 10%, transparent) !important;
   color: var(--ant-color-primary) !important;
 }
 
