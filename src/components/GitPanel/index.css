@@ -556,7 +556,7 @@
   pointer-events: none;
 }
 
-/* 无变更时的居中 Hero 视图：浮起图标块 + 状态文案 + 分支胶囊 + 快捷操作 */
+/* 无变更时的居中 Hero 视图：浮起图标块 + 标题与无框副文案 + 分支胶囊 + 统一操作条 */
 .git-diff-mode__empty {
   flex: 0 0 auto;
   min-height: 0;
@@ -569,8 +569,8 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 16px 14px 14px;
+  gap: 10px;
+  padding: 20px 14px;
   text-align: center;
   overflow-y: auto;
   box-sizing: border-box;
@@ -579,14 +579,13 @@
 .git-diff-mode__empty-brand {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   flex-shrink: 0;
-  margin-bottom: 2px;
   border: 1px solid var(--sidebar-elevated-border, var(--ant-color-border-secondary));
   border-radius: 13px;
   background: var(--sidebar-elevated-card, var(--ant-color-bg-elevated));
-  box-shadow: var(--wise-elevation-2, 0 2px 8px rgba(15, 23, 42, 0.06));
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.055), 0 1px 2px rgba(15, 23, 42, 0.035);
   color: var(--ant-color-primary);
 }
 
@@ -594,10 +593,20 @@
   display: block;
 }
 
+.git-diff-mode__empty-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  max-width: 220px;
+  min-width: 0;
+}
+
 .git-diff-mode__empty-heading {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.35;
   letter-spacing: -0.01em;
   color: var(--ant-color-text);
 }
@@ -618,19 +627,28 @@
   align-items: center;
   justify-content: center;
   max-width: 100%;
-  margin-top: 1px;
-  padding: 1px 8px;
+  padding: 1px 10px;
   border: 1px solid var(--sidebar-elevated-border, var(--ant-color-border-secondary));
   border-radius: 999px;
+  background: color-mix(in srgb, var(--sidebar-elevated-card, var(--ant-color-bg-container)) 88%, transparent);
+  transition: border-color var(--wise-motion-fast, 0.12s) ease, background-color var(--wise-motion-fast, 0.12s) ease;
+}
+
+.git-diff-mode__empty-branch-pill:hover {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 36%, var(--ant-color-border));
   background: var(--sidebar-elevated-card, var(--ant-color-bg-container));
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
 
 .git-diff-mode__empty-branch-pill .git-branch-switcher-trigger.ant-btn {
   height: 22px;
   padding-inline: 2px !important;
   color: var(--ant-color-text);
+  font-size: 11.5px;
   font-weight: 500;
+}
+
+.git-diff-mode__empty-branch-pill .git-branch-switcher-trigger.ant-btn:hover {
+  background: transparent !important;
 }
 
 .git-diff-mode__clean-card {
@@ -702,22 +720,23 @@
   color: var(--ant-color-info);
 }
 
+/* 最近提交以无框轻文案呈现，避免与下方胶囊及操作条形成多层堆叠边框 */
 .git-diff-mode__latest-commit {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  width: 100%;
-  max-width: 236px;
+  justify-content: center;
+  gap: 4px;
+  max-width: 100%;
   min-width: 0;
-  padding: 4px 8px;
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 70%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--sidebar-elevated-card, var(--ant-color-bg-container)) 72%, transparent);
-  color: var(--ant-color-text-secondary);
+  padding: 2px 7px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
   font: inherit;
   font-size: 11px;
-  line-height: 1.4;
-  text-align: left;
+  line-height: 1.45;
+  text-align: center;
   box-sizing: border-box;
 }
 
@@ -725,28 +744,32 @@
   cursor: pointer;
   transition:
     background-color var(--wise-motion-fast, 0.12s) ease,
-    border-color var(--wise-motion-fast, 0.12s) ease,
     color var(--wise-motion-fast, 0.12s) ease;
 }
 
 .git-diff-mode__latest-commit--clickable:hover,
 .git-diff-mode__latest-commit--clickable:focus-visible {
-  background: var(--sidebar-elevated-card, var(--ant-color-bg-container));
-  border-color: color-mix(in srgb, var(--ant-color-primary) 34%, var(--ant-color-border));
-  color: var(--ant-color-text);
+  background: var(--sidebar-hover, var(--ant-color-fill-tertiary));
+  color: var(--ant-color-text-secondary);
   outline: none;
 }
 
 .git-diff-mode__latest-commit-sha {
   flex: 0 0 auto;
   font-family: var(--ant-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 10px;
-  color: var(--ant-color-text-tertiary);
+  font-size: 10.5px;
+  color: var(--ant-color-text-quaternary);
   font-variant-numeric: tabular-nums;
 }
 
+.git-diff-mode__latest-commit-dot {
+  flex: 0 0 auto;
+  color: var(--ant-color-text-quaternary);
+  opacity: 0.7;
+}
+
 .git-diff-mode__latest-commit-summary {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -755,40 +778,45 @@
 
 .git-diff-mode__latest-commit-time {
   flex: 0 0 auto;
-  font-size: 10px;
+  font-size: 10.5px;
   color: var(--ant-color-text-quaternary);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
+/* 统一浮起操作栏：收拢为一块精致白底圆角条，内部无多余边框 */
 .git-diff-mode__quick-actions {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 2px;
   width: 100%;
-  max-width: 236px;
-  margin-top: 2px;
+  max-width: 214px;
+  margin-top: 4px;
+  padding: 3px;
+  box-sizing: border-box;
+  border: 1px solid var(--sidebar-elevated-border, var(--ant-color-border-secondary));
+  border-radius: 10px;
+  background: var(--sidebar-elevated-card, var(--ant-color-bg-container));
+  box-shadow: var(--sidebar-elevated-shadow, 0 1px 2px rgba(15, 23, 42, 0.04));
 }
 
 .git-diff-mode__quick-btn.ant-btn {
   flex: 1 1 0;
   min-width: 0;
-  height: 27px !important;
+  height: 26px !important;
   padding: 0 6px !important;
   gap: 4px !important;
-  border-radius: 8px !important;
-  border: 1px solid var(--sidebar-elevated-border, var(--ant-color-border-secondary)) !important;
-  background: var(--sidebar-elevated-card, var(--ant-color-bg-container)) !important;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
+  border-radius: 7px !important;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
   color: var(--ant-color-text-secondary) !important;
   font-size: 11.5px !important;
   font-weight: 500 !important;
   transition:
     background-color var(--wise-motion-fast, 0.12s) ease,
-    border-color var(--wise-motion-fast, 0.12s) ease,
-    color var(--wise-motion-fast, 0.12s) ease,
-    box-shadow var(--wise-motion-fast, 0.12s) ease !important;
+    color var(--wise-motion-fast, 0.12s) ease !important;
 }
 
 .git-diff-mode__quick-btn.ant-btn .ant-btn-icon {
@@ -796,23 +824,31 @@
   font-size: 11.5px;
 }
 
+.git-diff-mode__quick-btn--pull.ant-btn .ant-btn-icon {
+  color: var(--ant-color-primary);
+}
+
+.git-diff-mode__quick-btn--history.ant-btn .ant-btn-icon {
+  color: var(--ant-color-text-tertiary);
+}
+
+.git-diff-mode__quick-btn--review.ant-btn .ant-btn-icon {
+  color: var(--ant-color-success);
+}
+
 .git-diff-mode__quick-btn.ant-btn:hover:not(:disabled) {
-  background: var(--sidebar-elevated-card, var(--ant-color-bg-container)) !important;
-  border-color: color-mix(in srgb, var(--ant-color-primary) 42%, var(--ant-color-border)) !important;
+  background: var(--sidebar-hover, var(--ant-color-fill-tertiary)) !important;
   color: var(--ant-color-text) !important;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06) !important;
 }
 
 .git-diff-mode__quick-btn--primary.ant-btn {
-  background: color-mix(in srgb, var(--ant-color-primary) 10%, var(--sidebar-elevated-card, var(--ant-color-bg-container))) !important;
-  border-color: color-mix(in srgb, var(--ant-color-primary) 32%, transparent) !important;
+  background: color-mix(in srgb, var(--ant-color-primary) 11%, transparent) !important;
   color: var(--ant-color-primary) !important;
   font-weight: 600 !important;
 }
 
 .git-diff-mode__quick-btn--primary.ant-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ant-color-primary) 16%, var(--sidebar-elevated-card, var(--ant-color-bg-container))) !important;
-  border-color: color-mix(in srgb, var(--ant-color-primary) 48%, transparent) !important;
+  background: color-mix(in srgb, var(--ant-color-primary) 17%, transparent) !important;
   color: var(--ant-color-primary) !important;
 }
 

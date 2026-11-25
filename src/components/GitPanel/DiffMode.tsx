@@ -862,8 +862,8 @@ function DiffModeInner({
               <svg
                 className="git-diff-mode__empty-brand-svg"
                 viewBox="0 0 28 28"
-                width="26"
-                height="26"
+                width="22"
+                height="22"
                 fill="none"
               >
                 <circle cx="8.5" cy="7.5" r="2.5" stroke="currentColor" strokeWidth="1.9" />
@@ -896,39 +896,43 @@ function DiffModeInner({
                 />
               </svg>
             </div>
-            <div className="git-diff-mode__empty-heading">工作区干净</div>
-            {behind > 0 ? (
-              <div className="git-diff-mode__empty-subtitle git-diff-mode__empty-subtitle--behind">
-                <span className="git-diff-mode__behind-pill" title={`远端有 ${behind} 个新提交可拉取`}>
-                  落后 {behind}
-                </span>
-                <span>远端有新提交可拉取</span>
-              </div>
-            ) : latestCommit ? (
-              onOpenHistory ? (
-                <button
-                  type="button"
-                  className="git-diff-mode__latest-commit git-diff-mode__latest-commit--clickable"
-                  title={`${latestCommit.sha.slice(0, 7)} · ${latestCommit.summary || "无提交说明"}（点击查看提交历史）`}
-                  onClick={onOpenHistory}
-                >
-                  <span className="git-diff-mode__latest-commit-sha">{latestCommit.sha.slice(0, 7)}</span>
-                  <span className="git-diff-mode__latest-commit-summary">{latestCommit.summary || "无提交说明"}</span>
-                  <span className="git-diff-mode__latest-commit-time">{formatRelativeTime(latestCommit.timestamp)}</span>
-                </button>
-              ) : (
-                <div
-                  className="git-diff-mode__latest-commit"
-                  title={`${latestCommit.sha.slice(0, 7)} · ${latestCommit.summary || "无提交说明"}`}
-                >
-                  <span className="git-diff-mode__latest-commit-sha">{latestCommit.sha.slice(0, 7)}</span>
-                  <span className="git-diff-mode__latest-commit-summary">{latestCommit.summary || "无提交说明"}</span>
-                  <span className="git-diff-mode__latest-commit-time">{formatRelativeTime(latestCommit.timestamp)}</span>
+            <div className="git-diff-mode__empty-header">
+              <div className="git-diff-mode__empty-heading">工作区干净</div>
+              {behind > 0 ? (
+                <div className="git-diff-mode__empty-subtitle git-diff-mode__empty-subtitle--behind">
+                  <span className="git-diff-mode__behind-pill" title={`远端有 ${behind} 个新提交可拉取`}>
+                    落后 {behind}
+                  </span>
+                  <span>远端有新提交可拉取</span>
                 </div>
-              )
-            ) : (
-              <div className="git-diff-mode__empty-subtitle">暂无未提交更改</div>
-            )}
+              ) : latestCommit ? (
+                onOpenHistory ? (
+                  <button
+                    type="button"
+                    className="git-diff-mode__latest-commit git-diff-mode__latest-commit--clickable"
+                    title={`${latestCommit.sha.slice(0, 7)} · ${latestCommit.summary || "无提交说明"}（点击查看提交历史）`}
+                    onClick={onOpenHistory}
+                  >
+                    <span className="git-diff-mode__latest-commit-sha">{latestCommit.sha.slice(0, 7)}</span>
+                    <span className="git-diff-mode__latest-commit-dot" aria-hidden>·</span>
+                    <span className="git-diff-mode__latest-commit-summary">{latestCommit.summary || "无提交说明"}</span>
+                    <span className="git-diff-mode__latest-commit-time">{formatRelativeTime(latestCommit.timestamp)}</span>
+                  </button>
+                ) : (
+                  <div
+                    className="git-diff-mode__latest-commit"
+                    title={`${latestCommit.sha.slice(0, 7)} · ${latestCommit.summary || "无提交说明"}`}
+                  >
+                    <span className="git-diff-mode__latest-commit-sha">{latestCommit.sha.slice(0, 7)}</span>
+                    <span className="git-diff-mode__latest-commit-dot" aria-hidden>·</span>
+                    <span className="git-diff-mode__latest-commit-summary">{latestCommit.summary || "无提交说明"}</span>
+                    <span className="git-diff-mode__latest-commit-time">{formatRelativeTime(latestCommit.timestamp)}</span>
+                  </div>
+                )
+              ) : (
+                <div className="git-diff-mode__empty-subtitle">暂无未提交更改</div>
+              )}
+            </div>
             <div className="git-diff-mode__empty-branch-pill">
               <GitBranchSwitcher
                 repositoryPath={repositoryPath}
@@ -942,7 +946,7 @@ function DiffModeInner({
                   htmlType="button"
                   type="text"
                   size="small"
-                  className={`git-diff-mode__quick-btn${behind > 0 ? " git-diff-mode__quick-btn--primary" : ""}`}
+                  className={`git-diff-mode__quick-btn git-diff-mode__quick-btn--pull${behind > 0 ? " git-diff-mode__quick-btn--primary" : ""}`}
                   title={behind > 0 ? `拉取远端 ${behind} 个新提交（${GIT_PULL_SHORTCUT_LABEL}）` : `拉取远程更新（${GIT_PULL_SHORTCUT_LABEL}）`}
                   loading={loading.pull}
                   disabled={loading.pull || loading.push || loading.fetch}
@@ -957,7 +961,7 @@ function DiffModeInner({
                   htmlType="button"
                   type="text"
                   size="small"
-                  className="git-diff-mode__quick-btn"
+                  className="git-diff-mode__quick-btn git-diff-mode__quick-btn--history"
                   title="查看提交历史"
                   icon={<HistoryOutlined />}
                   onClick={onOpenHistory}
@@ -969,7 +973,7 @@ function DiffModeInner({
                 htmlType="button"
                 type="text"
                 size="small"
-                className="git-diff-mode__quick-btn"
+                className="git-diff-mode__quick-btn git-diff-mode__quick-btn--review"
                 title={`代码评审（${GIT_REVIEW_SHORTCUT_LABEL}）`}
                 icon={<AuditOutlined />}
                 onClick={handleOpenCodeReview}
