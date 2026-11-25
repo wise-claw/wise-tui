@@ -857,26 +857,54 @@ function DiffModeInner({
             </div>
           </div>
         ) : (
-          <div className="git-diff-mode__clean-card git-diff-mode__empty" role="status">
-            <div className="git-diff-mode__clean-card-head">
-              <span className="git-diff-mode__clean-card-status">
-                <span className="git-diff-mode__clean-icon-badge" aria-hidden>
-                  <CheckOutlined className="git-diff-mode__empty-icon" />
-                </span>
-                <span>工作区干净</span>
-                {behind > 0 ? (
-                  <span className="git-diff-mode__behind-pill" title={`远端有 ${behind} 个新提交可拉取`}>
-                    落后 {behind}
-                  </span>
-                ) : null}
-              </span>
-              <GitBranchSwitcher
-                repositoryPath={repositoryPath}
-                branchHint={status.branch}
-                onBranchChanged={onBranchChanged}
-              />
+          <div className="git-diff-mode__empty git-diff-mode__empty--hero" role="status">
+            <div className="git-diff-mode__empty-brand" aria-hidden>
+              <svg
+                className="git-diff-mode__empty-brand-svg"
+                viewBox="0 0 28 28"
+                width="26"
+                height="26"
+                fill="none"
+              >
+                <circle cx="8.5" cy="7.5" r="2.5" stroke="currentColor" strokeWidth="1.9" />
+                <circle cx="8.5" cy="20.5" r="2.5" stroke="currentColor" strokeWidth="1.9" />
+                <path
+                  d="M8.5 10V18"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M19.5 10V11.5C19.5 13.7091 17.7091 15.5 15.5 15.5H8.5"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <circle
+                  cx="19.5"
+                  cy="7.5"
+                  r="4.2"
+                  fill="var(--ant-color-success, #52c41a)"
+                />
+                <path
+                  d="M17.6 7.55L18.95 8.9L21.5 6.35"
+                  stroke="#ffffff"
+                  strokeWidth="1.65"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
             </div>
-            {latestCommit ? (
+            <div className="git-diff-mode__empty-heading">工作区干净</div>
+            {behind > 0 ? (
+              <div className="git-diff-mode__empty-subtitle git-diff-mode__empty-subtitle--behind">
+                <span className="git-diff-mode__behind-pill" title={`远端有 ${behind} 个新提交可拉取`}>
+                  落后 {behind}
+                </span>
+                <span>远端有新提交可拉取</span>
+              </div>
+            ) : latestCommit ? (
               onOpenHistory ? (
                 <button
                   type="button"
@@ -898,7 +926,16 @@ function DiffModeInner({
                   <span className="git-diff-mode__latest-commit-time">{formatRelativeTime(latestCommit.timestamp)}</span>
                 </div>
               )
-            ) : null}
+            ) : (
+              <div className="git-diff-mode__empty-subtitle">暂无未提交更改</div>
+            )}
+            <div className="git-diff-mode__empty-branch-pill">
+              <GitBranchSwitcher
+                repositoryPath={repositoryPath}
+                branchHint={status.branch}
+                onBranchChanged={onBranchChanged}
+              />
+            </div>
             <div className="git-diff-mode__quick-actions">
               {onPull ? (
                 <Button

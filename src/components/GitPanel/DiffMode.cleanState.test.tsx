@@ -105,7 +105,7 @@ test("工作区干净且有待推送提交时隐藏无效提交框，展示待�
   expect(historyOpened).toBe(1);
 });
 
-test("工作区完全干净且无待推送时展示美化状态卡片与快捷操作入口", async () => {
+test("工作区完全干净且无待推送时展示居中图标 Hero 与快捷操作入口", async () => {
   let pulled = 0;
   let historyOpened = 0;
   await act(async () =>
@@ -131,11 +131,12 @@ test("工作区完全干净且无待推送时展示美化状态卡片与快捷�
 
   expect(container.querySelector(".git-commit-card")).toBeNull();
   expect(container.querySelector(".git-diff-mode__head")).toBeNull();
-  const card = container.querySelector(".git-diff-mode__clean-card.git-diff-mode__empty");
-  expect(card).toBeTruthy();
-  expect(card?.textContent).toContain("工作区干净");
-  expect(card?.textContent).toContain("main");
-  expect(card?.textContent).toContain("落后 2");
+  const hero = container.querySelector(".git-diff-mode__empty.git-diff-mode__empty--hero");
+  expect(hero).toBeTruthy();
+  expect(hero?.querySelector(".git-diff-mode__empty-brand")).toBeTruthy();
+  expect(hero?.textContent).toContain("工作区干净");
+  expect(hero?.textContent).toContain("main");
+  expect(hero?.textContent).toContain("落后 2");
 
   const quickButtons = Array.from(container.querySelectorAll<HTMLButtonElement>(".git-diff-mode__quick-btn"));
   expect(quickButtons.map((btn) => btn.textContent?.trim())).toEqual(["拉取 2", "历史", "评审"]);
