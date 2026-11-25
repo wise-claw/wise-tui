@@ -184,24 +184,35 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   flex: 1;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 28px 18px 40px;
-  text-align: center;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 12px 4px 20px;
 }
 
-.bot-roster-sidebar__empty-icon {
-  width: 40px;
-  height: 40px;
+.bot-roster-sidebar__empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 20px 14px 16px;
   border-radius: 12px;
   border: 1px solid var(--ant-color-border-secondary);
   background: var(--ant-color-bg-container);
+  box-shadow: var(--wise-elevation-1);
+}
+
+.bot-roster-sidebar__empty-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--wise-surface-rail);
   color: var(--ant-color-text-tertiary);
   font-size: 18px;
   display: grid;
   place-items: center;
   margin-bottom: 12px;
-  box-shadow: var(--wise-elevation-1);
 }
 
 :root[data-wise-theme="dark"] .bot-roster-sidebar__empty-icon {
@@ -210,17 +221,56 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
 }
 
 .bot-roster-sidebar__empty-title {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ant-color-text-secondary);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ant-color-text);
   line-height: 1.4;
 }
 
 .bot-roster-sidebar__empty-hint {
-  margin: 6px 0 0;
-  max-width: 196px;
+  margin: 5px 0 0;
+  max-width: 210px;
   font-size: 11.5px;
   line-height: 1.55;
+  color: var(--ant-color-text-tertiary);
+}
+
+.bot-roster-sidebar__empty-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  margin-top: 14px;
+}
+
+.bot-roster-sidebar__empty-actions .ant-btn {
+  height: 30px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+
+.bot-roster-sidebar__empty-guide {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+}
+
+.bot-roster-sidebar__empty-guide-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ant-color-text-secondary);
+  margin-bottom: 6px;
+}
+
+.bot-roster-sidebar__empty-guide-list {
+  margin: 0;
+  padding-left: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  line-height: 1.5;
   color: var(--ant-color-text-tertiary);
 }
 

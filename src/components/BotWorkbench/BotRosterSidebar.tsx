@@ -22,7 +22,6 @@ import {
   PushpinFilled,
   PushpinOutlined,
   ReloadOutlined,
-  RobotOutlined,
   SafetyOutlined,
   SearchOutlined,
   SettingOutlined,
@@ -349,28 +348,66 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
       <div className="bot-roster-sidebar__scroll">
         {filtered.length === 0 ? (
           <div className="bot-roster-sidebar__empty">
-            <div className="bot-roster-sidebar__empty-icon" aria-hidden="true">
-              <RobotOutlined />
+            <div className="bot-roster-sidebar__empty-card">
+              <div className="bot-roster-sidebar__empty-icon" aria-hidden="true">
+                {roster.length === 0 ? (
+                  <BotAvatar style="mascot" color="#2f5ef5" size={34} />
+                ) : (
+                  <SearchOutlined />
+                )}
+              </div>
+              <div className="bot-roster-sidebar__empty-title">
+                {roster.length === 0 ? "还没有 Bot 搭档" : "没有匹配的 Bot"}
+              </div>
+              <p className="bot-roster-sidebar__empty-hint">
+                {roster.length === 0
+                  ? "创建后将在此集中管理对话、后台任务与待审批动态"
+                  : "试试调整关键词或切换状态筛选"}
+              </p>
+              {roster.length === 0 ? (
+                <div className="bot-roster-sidebar__empty-actions">
+                  <Button
+                    type="primary"
+                    size="small"
+                    block
+                    icon={<PlusOutlined />}
+                    onClick={onCreateNew}
+                  >
+                    新建自定义角色
+                  </Button>
+                  <Button
+                    size="small"
+                    block
+                    icon={<UploadOutlined />}
+                    onClick={onImportBlueprint}
+                  >
+                    导入蓝图
+                  </Button>
+                </div>
+              ) : (
+                (query || filter !== "all") && (
+                  <Button
+                    size="small"
+                    type="link"
+                    onClick={() => {
+                      setQuery("");
+                      setFilter("all");
+                    }}
+                  >
+                    清除筛选
+                  </Button>
+                )
+              )}
             </div>
-            <div className="bot-roster-sidebar__empty-title">
-              {roster.length === 0 ? "还没有 Bot 搭档" : "没有匹配的 Bot"}
-            </div>
-            <p className="bot-roster-sidebar__empty-hint">
-              {roster.length === 0
-                ? "在右侧挑选预设模板，或点击上方新建自定义角色"
-                : "试试调整关键词或切换状态筛选"}
-            </p>
-            {roster.length > 0 && (query || filter !== "all") && (
-              <Button
-                size="small"
-                type="link"
-                onClick={() => {
-                  setQuery("");
-                  setFilter("all");
-                }}
-              >
-                清除筛选
-              </Button>
+            {roster.length === 0 && (
+              <div className="bot-roster-sidebar__empty-guide">
+                <div className="bot-roster-sidebar__empty-guide-title">快速上手</div>
+                <ul className="bot-roster-sidebar__empty-guide-list">
+                  <li>在右侧模板中一键创建并启用</li>
+                  <li>支持独立工作区与长期记忆沉淀</li>
+                  <li>后台并行执行，关键操作审批把关</li>
+                </ul>
+              </div>
             )}
           </div>
         ) : (
