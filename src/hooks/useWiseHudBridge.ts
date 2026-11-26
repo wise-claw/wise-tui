@@ -209,6 +209,15 @@ export function useWiseHudBridge({
   }, [buildSnapshot]);
 
   const publishSoon = useCallback(() => {
+    // HUD 未激活时不构建/序列化快照，避免后台空转 JSON.stringify 与跨 WebView IPC。
+    // HUD 打开时会通过 WISE_HUD_ACTIVE_EVENT / WISE_HUD_REQUEST_STATE_EVENT 立即触发 publishNow。
+    if (!getWiseHudModeActive()) {
+      if (publishTimer.current) {
+        clearTimeout(publishTimer.current);
+        publishTimer.current = null;
+      }
+      return;
+    }
     if (publishTimer.current) clearTimeout(publishTimer.current);
     publishTimer.current = setTimeout(() => {
       publishTimer.current = null;

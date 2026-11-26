@@ -262,22 +262,20 @@ pub fn run() {
                     if event.state() != ShortcutState::Pressed {
                         return;
                     }
-                    let Some(win) = app_handle.get_webview_window("mascot") else {
-                        return;
-                    };
-                    match win.is_visible() {
-                        Ok(true) => {
-                            let _ = wise_mascot::wise_mascot_hide(
-                                app_handle.clone(),
-                                app_handle.state::<WiseDb>(),
-                            );
-                        }
-                        _ => {
-                            let _ = wise_mascot::wise_mascot_show(
-                                app_handle.clone(),
-                                app_handle.state::<WiseDb>(),
-                            );
-                        }
+                    let visible = app_handle
+                        .get_webview_window("mascot")
+                        .and_then(|win| win.is_visible().ok())
+                        .unwrap_or(false);
+                    if visible {
+                        let _ = wise_mascot::wise_mascot_hide(
+                            app_handle.clone(),
+                            app_handle.state::<WiseDb>(),
+                        );
+                    } else {
+                        let _ = wise_mascot::wise_mascot_show(
+                            app_handle.clone(),
+                            app_handle.state::<WiseDb>(),
+                        );
                     }
                 })
                 .map_err(|e| e.to_string())?;
@@ -335,15 +333,6 @@ pub fn run() {
 
             #[cfg(target_os = "macos")]
             crate::macos_webview_wake_recovery::register_macos_webview_wake_recovery(app.handle());
-
-            #[cfg(target_os = "macos")]
-            if let Some(w) = app.handle().get_webview_window("mascot") {
-                let _ = w.set_always_on_top(true);
-            }
-            if let Some(w) = app.handle().get_webview_window(wise_hud::HUD_WINDOW_LABEL) {
-                let _ = w.set_always_on_top(true);
-                let _ = w.set_skip_taskbar(true);
-            }
 
             Ok(())
         })

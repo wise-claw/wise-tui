@@ -1,7 +1,7 @@
 //! Hermes 风格 HUD：无边框置顶胶囊输入条，主工作区窗口让出桌面。
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::main_window;
 use crate::wise_db::WiseDb;
@@ -199,7 +199,31 @@ fn is_hud_window_label(label: &str) -> bool {
 
 fn hud_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     app.get_webview_window(HUD_WINDOW_LABEL)
-        .ok_or_else(|| "hud 窗口未注册（检查 tauri.conf.json）".to_string())
+        .ok_or_else(|| "hud 窗口尚未创建".to_string())
+}
+
+/// 按需创建 HUD 窗口，避免未使用 HUD 时启动期常驻加载 Ant Design 的独立 WKWebView 进程。
+fn ensure_hud_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    if let Some(existing) = app.get_webview_window(HUD_WINDOW_LABEL) {
+        return Ok(existing);
+    }
+    let win = WebviewWindowBuilder::new(app, HUD_WINDOW_LABEL, WebviewUrl::App("hud.html".into()))
+        .title("Wise HUD")
+        .inner_size(DEFAULT_HUD_WIDTH, DEFAULT_HUD_HEIGHT)
+        .min_inner_size(MIN_HUD_WIDTH, 56.0)
+        .max_inner_size(DEFAULT_HUD_WIDTH, 800.0)
+        .resizable(true)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .visible(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .focused(false)
+        .maximizable(false)
+        .build()
+        .map_err(|e| format!("创建 hud 窗口失败: {e}"))?;
+    Ok(win)
 }
 
 fn emit_active(app: &AppHandle, active: bool) {
@@ -439,7 +463,7 @@ pub fn hud_is_focused(app: &AppHandle) -> bool {
 }
 
 pub fn hud_enter(app: &AppHandle, db: &WiseDb) -> Result<(), String> {
-    let hud = hud_window(app)?;
+    let hud = ensure_hud_window(app)?;
     let _ = hud.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
     apply_saved_or_default_bounds(&hud, db)?;
     let _ = hud.set_always_on_top(true);
@@ -474,7 +498,7 @@ pub fn hud_snap_to_cursor(app: &AppHandle, db: &WiseDb) -> Result<(), String> {
     if !hud_is_visible(app) {
         hud_enter(app, db)?;
     }
-    let hud = hud_window(app)?;
+    let hud = ensure_hud_window(app)?;
     let size = hud.outer_size().map_err(|e| e.to_string())?;
     let cursor = hud.cursor_position().map_err(|e| e.to_string())?;
     let x = cursor.x.round() as i32 - (size.width as i32 / 2);
@@ -519,8 +543,9 @@ pub fn wise_hud_snap_to_cursor(app: AppHandle, db: State<WiseDb>) -> Result<(), 
 pub fn wise_hud_reset_layout(app: AppHandle, db: State<WiseDb>) -> Result<(), String> {
     let _ = db.delete_setting(HUD_BOUNDS_SETTING_KEY);
     let _ = db.delete_setting(HUD_DETAILS_HEIGHT_SETTING_KEY);
-    let hud = hud_window(&app)?;
-    place_hud_default(&hud)?;
+    if let Ok(hud) = hud_window(&app) {
+        place_hud_default(&hud)?;
+    }
     Ok(())
 }
 
@@ -550,7 +575,9 @@ pub fn wise_focus_composer_surface(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub fn wise_hud_set_overlay_height(app: AppHandle, height: f64) -> Result<(), String> {
-    let hud = hud_window(&app)?;
+    let Ok(hud) = hud_window(&app) else {
+        return Ok(());
+    };
     hud_set_overlay_height(&hud, height)
 }
 

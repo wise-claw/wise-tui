@@ -1,11 +1,13 @@
 //! 独立屏幕顶部灵动岛通知，生命周期与 HUD 输入模式无关。
 use serde::Serialize;
 use crate::wise_db::WiseDb;
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 
 const COMPLETION_WINDOW_LABEL: &str = "dynamic-island";
 const COMPLETION_EVENT: &str = "wise-island-session-complete";
+const ISLAND_WINDOW_FOCUS: bool = false;
+const ISLAND_WINDOW_FOCUSABLE: bool = false;
 
 #[derive(Default)]
 pub struct IslandCompletionDelivery {
@@ -35,9 +37,30 @@ fn island_top_position(left: i32, top: i32, screen_width: u32, window_width: u32
     (left + ((screen_width as i32 - window_width as i32) / 2).max(0), top + (8.0 * scale).round() as i32)
 }
 
+/// 按需创建灵动岛窗口，避免无完成通知时启动期常驻独立 WKWebView 进程。
+fn ensure_completion_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    if let Some(existing) = app.get_webview_window(COMPLETION_WINDOW_LABEL) {
+        return Ok(existing);
+    }
+    WebviewWindowBuilder::new(app, COMPLETION_WINDOW_LABEL, WebviewUrl::App("island.html".into()))
+        .title("Wise 灵动岛")
+        .inner_size(384.0, 96.0)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .visible(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .focused(ISLAND_WINDOW_FOCUS)
+        .focusable(ISLAND_WINDOW_FOCUSABLE)
+        .maximizable(false)
+        .build()
+        .map_err(|e| format!("创建完成通知窗口失败: {e}"))
+}
+
 fn show_completion_window(app: &AppHandle) -> Result<(), String> {
-    let win = app.get_webview_window(COMPLETION_WINDOW_LABEL)
-        .ok_or("完成通知窗口未初始化")?;
+    let win = ensure_completion_window(app)?;
     if !win.is_visible().unwrap_or(false) {
         win.set_size(LogicalSize::new(384.0, 96.0)).map_err(|e| e.to_string())?;
         if let Some(monitor) = win.primary_monitor().map_err(|e| e.to_string())? {
@@ -100,10 +123,15 @@ pub fn wise_island_notify_completion(
         delivery.pending.drain(..drop_count);
     }
     delivery.revision += 1;
-    if !delivery.ready { return Ok(()); }
+    if !delivery.ready {
+        drop(delivery);
+        // 首次有完成通知时再懒创建窗口；前端挂载完成后会调 wise_island_completion_ready 领取 pending。
+        let _ = ensure_completion_window(&app)?;
+        return Ok(());
+    }
     show_completion_window(&app)?;
     let batch = IslandCompletionBatch { items: delivery.pending.clone(), revision: delivery.revision };
-    app.get_webview_window(COMPLETION_WINDOW_LABEL).ok_or("完成通知窗口未初始化")?
+    ensure_completion_window(&app)?
         .emit(COMPLETION_EVENT, batch).map_err(|e| e.to_string())?;
     delivery.pending.clear();
     Ok(())
@@ -147,11 +175,13 @@ mod completion_delivery_tests {
 
     #[test]
     fn island_window_never_takes_keyboard_focus() {
+        assert!(!ISLAND_WINDOW_FOCUS);
+        assert!(!ISLAND_WINDOW_FOCUSABLE);
+        // 灵动岛改为按需懒创建，不应在 tauri.conf.json 中静态预创建独立 WebView。
         let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        let island = config["app"]["windows"].as_array().unwrap().iter()
-            .find(|window| window["label"] == COMPLETION_WINDOW_LABEL).unwrap();
-        assert_eq!(island["focus"], false);
-        assert_eq!(island["focusable"], false);
+        let static_island = config["app"]["windows"].as_array().unwrap().iter()
+            .find(|window| window["label"] == COMPLETION_WINDOW_LABEL);
+        assert!(static_island.is_none());
     }
 
     #[test]

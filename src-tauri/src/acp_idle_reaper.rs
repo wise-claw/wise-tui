@@ -187,8 +187,10 @@ pub(crate) fn spawn_acp_idle_reaper(app: AppHandle) {
         let mut opencode = AcpIdleTracker::default();
         let mut deepseek = AcpIdleTracker::default();
         let mut codebuddy = AcpIdleTracker::default();
+        let mut tick_count: u64 = 0;
         loop {
             tokio::time::sleep(SCAN_INTERVAL).await;
+            tick_count = tick_count.wrapping_add(1);
             if let Some(store) = app.try_state::<CursorAcpSessionStore>() {
                 reap_cursor_acp(&store, &mut cursor, &policy).await;
             }
@@ -200,6 +202,20 @@ pub(crate) fn spawn_acp_idle_reaper(app: AppHandle) {
             }
             if let Some(store) = app.try_state::<CodebuddyAcpSessionStore>() {
                 reap_generic_acp("codebuddy", &store.0, &mut codebuddy, &policy).await;
+            }
+            if let Some(sherpa) = app.try_state::<crate::sherpa_sensevoice::SherpaSenseVoiceState>()
+            {
+                sherpa.evict_idle_recognizer(Duration::from_secs(10 * 60));
+            }
+            // 每 10 分钟执行一次轻量 WAL PASSIVE checkpoint 与 SQLite 页缓存收缩。
+            if tick_count % 10 == 0 {
+                let app_for_db = app.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Some(db) = app_for_db.try_state::<crate::wise_db::WiseDb>() {
+                        let _ = db.periodic_memory_maintenance();
+                    }
+                })
+                .await;
             }
         }
     });

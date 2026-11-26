@@ -29,7 +29,6 @@ pub fn emit_adapted_stream_payload<P: serde::Serialize>(
     payload: &P,
     invocation_key: Option<&str>,
 ) {
-    use tauri::Emitter;
     use tauri::Manager;
     // Invocation routing is needed only while the turn is live. Ordinary
     // completion must release it too, not just cancel_claude_invocation.
@@ -45,13 +44,21 @@ pub fn emit_adapted_stream_payload<P: serde::Serialize>(
         }
     }
     if !session_id.is_empty() {
-        let _ = app.emit(&session_event(base, session_id), payload);
+        crate::main_window::emit_to_main_workspace_windows(
+            app,
+            &session_event(base, session_id),
+            payload,
+        );
     }
     if invocation_key.is_none() {
-        let _ = app.emit(base, payload);
+        crate::main_window::emit_to_main_workspace_windows(app, base, payload);
     }
     if let Some(inv) = invocation_key {
-        let _ = app.emit(&invocation_event(base, inv), payload);
+        crate::main_window::emit_to_main_workspace_windows(
+            app,
+            &invocation_event(base, inv),
+            payload,
+        );
     }
 }
 

@@ -393,6 +393,26 @@ pub fn emit_to_primary_main_workspace_window<S: serde::Serialize + Clone>(
     let _ = app.emit(event, payload);
 }
 
+/// 向全部主工作区窗口（`main` 与 `main-dock-*`）派发事件，跳过 mascot / hud / dynamic-island 等辅助 WebView，
+/// 避免高频流式输出被序列化并广播到非工作区进程。
+pub fn emit_to_main_workspace_windows<S: serde::Serialize + Clone>(
+    app: &AppHandle,
+    event: &str,
+    payload: S,
+) {
+    let mut sent = false;
+    for (label, _) in app.windows() {
+        if !is_main_workspace_window_label(&label) {
+            continue;
+        }
+        let _ = app.emit_to(&label, event, payload.clone());
+        sent = true;
+    }
+    if !sent {
+        let _ = app.emit(event, payload);
+    }
+}
+
 pub fn open_main_workspace_window(
     app: &AppHandle,
     repository_id: Option<i64>,
@@ -607,27 +627,11 @@ pub fn wise_toggle_window_fullscreen(window: tauri::Window) -> Result<(), String
     Ok(())
 }
 
-// TODO(debug): 全屏快捷键问题定位用临时诊断，验证后移除。
-pub fn fs_debug_log(msg: &str) {
-    use std::io::Write;
-    let Ok(home) = std::env::var("HOME") else {
-        return;
-    };
-    let path = format!("{home}/.wise/fs-debug.log");
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0);
-        let _ = writeln!(file, "[{ts}] {msg}");
-    }
-}
+/// 保留命令签名兼容；临时全屏磁盘诊断日志已停用，避免主线程同步写盘与日志文件持续增长。
+pub fn fs_debug_log(_msg: &str) {}
 
-// TODO(debug): 临时诊断命令，验证后移除。
 #[tauri::command]
-pub fn wise_fs_debug_log(msg: String) {
-    fs_debug_log(&format!("FE: {msg}"));
-}
+pub fn wise_fs_debug_log(_msg: String) {}
 
 #[cfg(target_os = "macos")]
 fn fullscreen_by_label() -> &'static std::sync::Mutex<std::collections::HashMap<String, bool>> {

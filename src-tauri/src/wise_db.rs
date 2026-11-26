@@ -472,14 +472,24 @@ impl WiseDb {
              PRAGMA synchronous = NORMAL;
              PRAGMA foreign_keys = ON;
              PRAGMA busy_timeout = 5000;
-             PRAGMA mmap_size = 268435456;
-             PRAGMA cache_size = -65536;
+             PRAGMA mmap_size = 67108864;
+             PRAGMA cache_size = -16384;
              PRAGMA temp_store = MEMORY;",
         )
         .map_err(|e| e.to_string())?;
         conn.set_prepared_statement_cache_capacity(128);
         run_migrations(&conn)?;
         Ok(Self(Mutex::new(conn)))
+    }
+
+    /// 定期触发轻量的 WAL PASSIVE checkpoint 与页缓存收缩，防止长运行后 SQLite 占用的 RSS 与 WAL 文件持续膨胀。
+    pub(crate) fn periodic_memory_maintenance(&self) -> Result<(), String> {
+        let g = self.conn();
+        g.execute_batch(
+            "PRAGMA wal_checkpoint(PASSIVE);
+             PRAGMA shrink_memory;",
+        )
+        .map_err(|e| e.to_string())
     }
 
     pub fn unread_total(&self) -> Result<i64, String> {
@@ -2393,6 +2403,14 @@ mod tests {
             )
             .expect("setting count query succeeds");
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn periodic_memory_maintenance_succeeds_on_open_connection() {
+        let conn = Connection::open_in_memory().expect("in-memory sqlite opens");
+        let db = WiseDb(Mutex::new(conn));
+        db.periodic_memory_maintenance()
+            .expect("periodic memory maintenance succeeds");
     }
 
     #[test]

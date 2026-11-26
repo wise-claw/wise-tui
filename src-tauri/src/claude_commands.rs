@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use tauri::Emitter;
 use tauri::Manager;
 
 pub(crate) mod attachments;
@@ -1521,15 +1520,15 @@ fn emit_claude_stdout_line(
 ) {
     let base = CLAUDE_STREAM_EVENT_OUTPUT;
     if connection_mode == ClaudeConnectionMode::Streaming && session_channel_sid_valid(sid) {
-        let _ = app.emit(&session_event(base, sid), line);
+        crate::main_window::emit_to_main_workspace_windows(app, &session_event(base, sid), line);
     } else if !suppress_shared_stdout && session_channel_sid_valid(sid) {
-        let _ = app.emit(&session_event(base, sid), line);
+        crate::main_window::emit_to_main_workspace_windows(app, &session_event(base, sid), line);
     }
     if !suppress_shared_stdout {
-        let _ = app.emit(base, line);
+        crate::main_window::emit_to_main_workspace_windows(app, base, line);
     }
     if let Some(inv) = invocation_key {
-        let _ = app.emit(&invocation_event(base, inv), line);
+        crate::main_window::emit_to_main_workspace_windows(app, &invocation_event(base, inv), line);
     }
 }
 
@@ -1543,15 +1542,19 @@ fn emit_claude_complete_payload(
 ) {
     let base = CLAUDE_STREAM_EVENT_COMPLETE;
     if connection_mode == ClaudeConnectionMode::Streaming && session_channel_sid_valid(sid) {
-        let _ = app.emit(&session_event(base, sid), payload);
+        crate::main_window::emit_to_main_workspace_windows(app, &session_event(base, sid), payload);
     } else if !suppress_shared_stdout && session_channel_sid_valid(sid) {
-        let _ = app.emit(&session_event(base, sid), payload);
+        crate::main_window::emit_to_main_workspace_windows(app, &session_event(base, sid), payload);
     }
     if !suppress_shared_stdout {
-        let _ = app.emit(base, payload);
+        crate::main_window::emit_to_main_workspace_windows(app, base, payload);
     }
     if let Some(inv) = invocation_key {
-        let _ = app.emit(&invocation_event(base, inv), payload);
+        crate::main_window::emit_to_main_workspace_windows(
+            app,
+            &invocation_event(base, inv),
+            payload,
+        );
     }
 }
 
@@ -2286,11 +2289,23 @@ async fn spawn_claude_process(
             }
             let sid = "unknown";
             if !suppress_shared_stderr {
-                let _ = app_stderr.emit(&session_event(CLAUDE_STREAM_EVENT_ERROR, sid), &line);
-                let _ = app_stderr.emit(CLAUDE_STREAM_EVENT_ERROR, &line);
+                crate::main_window::emit_to_main_workspace_windows(
+                    &app_stderr,
+                    &session_event(CLAUDE_STREAM_EVENT_ERROR, sid),
+                    &line,
+                );
+                crate::main_window::emit_to_main_workspace_windows(
+                    &app_stderr,
+                    CLAUDE_STREAM_EVENT_ERROR,
+                    &line,
+                );
             }
             if let Some(inv) = invocation_key_stderr.as_deref() {
-                let _ = app_stderr.emit(&invocation_event(CLAUDE_STREAM_EVENT_ERROR, inv), &line);
+                crate::main_window::emit_to_main_workspace_windows(
+                    &app_stderr,
+                    &invocation_event(CLAUDE_STREAM_EVENT_ERROR, inv),
+                    &line,
+                );
             }
         }
     });
@@ -2540,11 +2555,16 @@ pub(crate) async fn cancel_claude_execution(
         success: false,
         structured_verdict: None,
     };
-    let _ = app.emit(
+    crate::main_window::emit_to_main_workspace_windows(
+        &app,
         &session_event(CLAUDE_STREAM_EVENT_COMPLETE, &session_id),
         &complete_payload,
     );
-    let _ = app.emit(CLAUDE_STREAM_EVENT_COMPLETE, &complete_payload);
+    crate::main_window::emit_to_main_workspace_windows(
+        &app,
+        CLAUDE_STREAM_EVENT_COMPLETE,
+        &complete_payload,
+    );
 
     // Clean up registry
     registry.remove(&session_id);
@@ -2589,12 +2609,14 @@ pub(crate) async fn cancel_claude_invocation(
             success: false,
             structured_verdict: None,
         };
-        let _ = app.emit(
+        crate::main_window::emit_to_main_workspace_windows(
+            &app,
             &invocation_event(CLAUDE_STREAM_EVENT_COMPLETE, inv),
             &complete_payload,
         );
         if let Some(sid) = tab_session_id {
-            let _ = app.emit(
+            crate::main_window::emit_to_main_workspace_windows(
+                &app,
                 &session_event(CLAUDE_STREAM_EVENT_COMPLETE, &sid),
                 &complete_payload,
             );
@@ -2867,11 +2889,16 @@ pub(crate) async fn close_streaming_session(
         success: false,
         structured_verdict: None,
     };
-    let _ = app.emit(
+    crate::main_window::emit_to_main_workspace_windows(
+        &app,
         &session_event(CLAUDE_STREAM_EVENT_COMPLETE, &sid),
         &complete_payload,
     );
-    let _ = app.emit(CLAUDE_STREAM_EVENT_COMPLETE, &complete_payload);
+    crate::main_window::emit_to_main_workspace_windows(
+        &app,
+        CLAUDE_STREAM_EVENT_COMPLETE,
+        &complete_payload,
+    );
     registry.remove(&sid);
 
     Ok(())

@@ -4,7 +4,7 @@ use serde::Deserialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::wise_db::{WiseDb, WiseMessageListItem};
 
@@ -212,11 +212,32 @@ pub(crate) fn process_inbound_ingest(
     Ok(total)
 }
 
+/// 按需创建 mascot 窗口，避免未开启桌面宠物时启动期常驻独立 WKWebView 进程。
+fn ensure_mascot_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    if let Some(existing) = app.get_webview_window("mascot") {
+        return Ok(existing);
+    }
+    let builder = WebviewWindowBuilder::new(app, "mascot", WebviewUrl::App("mascot.html".into()))
+        .title("Wise Pet")
+        .inner_size(110.0, 130.0)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .visible(false)
+        .skip_taskbar(true)
+        .always_on_top(true);
+    builder
+        .build()
+        .map_err(|e| format!("创建 mascot 窗口失败: {e}"))
+}
+
 /// 显示 mascot 窗口并刷新未读（供 invoke 与快捷键共用）。
 pub fn mascot_show_window(app: &AppHandle, db: &WiseDb) -> Result<(), String> {
-    let w = app
-        .get_webview_window("mascot")
-        .ok_or_else(|| "mascot 窗口未注册（检查 tauri.conf.json）".to_string())?;
+    let created = app.get_webview_window("mascot").is_none();
+    let w = ensure_mascot_window(app)?;
+    if created {
+        let _ = apply_mascot_position_from_db(app, db);
+    }
     #[cfg(target_os = "macos")]
     {
         let _ = w.set_always_on_top(true);
@@ -229,9 +250,8 @@ pub fn mascot_show_window(app: &AppHandle, db: &WiseDb) -> Result<(), String> {
     Ok(())
 }
 
-/// 启动时恢复位置；若上次为显示状态则再次 show 并推送未读。
+/// 启动时仅在上次为显示状态时创建并恢复 mascot 窗口，避免空闲常驻 WKWebView。
 pub fn restore_mascot_on_launch(app: &AppHandle, db: &WiseDb) -> Result<(), String> {
-    apply_mascot_position_from_db(app, db)?;
     if db.mascot_visible_pref()? {
         mascot_show_window(app, db)?;
     }
@@ -245,10 +265,12 @@ pub fn wise_mascot_show(app: AppHandle, db: State<WiseDb>) -> Result<(), String>
 
 #[tauri::command]
 pub fn wise_mascot_hide(app: AppHandle, db: State<WiseDb>) -> Result<(), String> {
-    let w = app
-        .get_webview_window("mascot")
-        .ok_or_else(|| "mascot 窗口未注册".to_string())?;
-    w.hide().map_err(|e| e.to_string())?;
+    if let Some(w) = app.get_webview_window("mascot") {
+        // 销毁窗口以立即回收独立 WKWebView 进程；下次显示时按需重建并恢复位置。
+        if w.destroy().is_err() {
+            let _ = w.hide();
+        }
+    }
     db.set_mascot_visible_pref(false)?;
     Ok(())
 }

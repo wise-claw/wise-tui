@@ -7,7 +7,6 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::Emitter;
 use tauri_plugin_opener::OpenerExt;
 
 fn user_claude_agents_dir() -> Result<PathBuf, String> {
@@ -802,8 +801,11 @@ pub(crate) fn start_git_watcher(
                                         .map(|mut g| g.drain().collect())
                                         .unwrap_or_default();
                                     for repo in repos {
-                                        let _ = app_h
-                                            .emit("git-changed", GitChangedPayload { path: repo });
+                                        crate::main_window::emit_to_main_workspace_windows(
+                                            &app_h,
+                                            "git-changed",
+                                            GitChangedPayload { path: repo },
+                                        );
                                     }
                                     timer_arc.store(false, Ordering::SeqCst);
                                 });

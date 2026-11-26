@@ -67,6 +67,7 @@ struct CachedRecognizer {
     lang: String,
     provider: String,
     inner: OfflineRecognizer,
+    last_used_at: Instant,
 }
 
 const MAX_SPEECH_BUFFER_SAMPLES: usize = (SAMPLE_RATE as usize) * 60;
@@ -98,6 +99,33 @@ impl Default for SherpaSenseVoiceState {
             download_in_progress: AtomicBool::new(false),
             download_cancel_requested: AtomicBool::new(false),
         }
+    }
+}
+
+impl SherpaSenseVoiceState {
+    /// 无活跃听写会话且识别器空闲超过 `idle_ttl` 时释放 ONNX 模型（约 200–350 MB RSS），
+    /// 下次听写时按需重新加载。
+    pub(crate) fn evict_idle_recognizer(&self, idle_ttl: std::time::Duration) -> bool {
+        let has_active_sessions = self
+            .sessions
+            .lock()
+            .map(|guard| !guard.is_empty())
+            .unwrap_or(true);
+        if has_active_sessions {
+            return false;
+        }
+        let Ok(mut guard) = self.recognizer.lock() else {
+            return false;
+        };
+        let should_evict = guard
+            .as_ref()
+            .is_some_and(|cached| cached.last_used_at.elapsed() >= idle_ttl);
+        if should_evict {
+            *guard = None;
+            eprintln!("[sherpa-sensevoice] evicted idle ONNX recognizer to reclaim memory");
+            return true;
+        }
+        false
     }
 }
 
@@ -290,8 +318,9 @@ fn ensure_recognizer(state: &SherpaSenseVoiceState, lang: &str) -> Result<(), St
         .recognizer
         .lock()
         .map_err(|_| "SenseVoice 识别器锁失败".to_string())?;
-    if let Some(cached) = guard.as_ref() {
+    if let Some(cached) = guard.as_mut() {
         if cached.lang == mapped {
+            cached.last_used_at = Instant::now();
             return Ok(());
         }
     }
@@ -304,6 +333,7 @@ fn ensure_recognizer(state: &SherpaSenseVoiceState, lang: &str) -> Result<(), St
         lang: mapped,
         provider,
         inner,
+        last_used_at: Instant::now(),
     });
     Ok(())
 }
@@ -840,84 +870,92 @@ pub fn composer_sherpa_cancel_download_models(
     Ok(())
 }
 
-/// 开始 SenseVoice 模拟流式听写。
+/// 开始 SenseVoice 模拟流式听写（放到 blocking 线程池加载 ONNX，避免阻塞 IPC 主线程）。
 #[tauri::command]
-pub fn composer_sherpa_speech_start(
+pub async fn composer_sherpa_speech_start(
     app: AppHandle,
-    state: State<'_, SherpaSenseVoiceState>,
     lang: Option<String>,
 ) -> Result<StreamingSpeechStartResponse, String> {
-    let lang = lang.unwrap_or_else(|| "auto".to_string());
-    if !sherpa_sensevoice_models_installed()? {
-        return Err("SenseVoice 模型未安装，请先在语音菜单中下载。".to_string());
-    }
-    ensure_recognizer(state.inner(), &lang)?;
+    crate::blocking_ipc::run_blocking("composer_sherpa_speech_start", move || {
+        let state = app.state::<SherpaSenseVoiceState>();
+        let lang = lang.unwrap_or_else(|| "auto".to_string());
+        if !sherpa_sensevoice_models_installed()? {
+            return Err("SenseVoice 模型未安装，请先在语音菜单中下载。".to_string());
+        }
+        ensure_recognizer(state.inner(), &lang)?;
 
-    let model_dir = sherpa_sensevoice_model_dir()?;
-    let vad = create_vad(&silero_vad_path(&model_dir))?;
-    let session_id = uuid::Uuid::new_v4().to_string();
+        let model_dir = sherpa_sensevoice_model_dir()?;
+        let vad = create_vad(&silero_vad_path(&model_dir))?;
+        let session_id = uuid::Uuid::new_v4().to_string();
 
-    let mut sessions = state
-        .sessions
-        .lock()
-        .map_err(|_| "SenseVoice 会话锁失败".to_string())?;
-    let now = Instant::now();
-    // 清理异常中断/未显式 finish 的陈旧听写会话，防止 VAD 与音频缓冲常驻内存。
-    sessions.retain(|_, s| now.duration_since(s.last_activity_at) < std::time::Duration::from_secs(600));
-    while sessions.len() >= MAX_ACTIVE_SHERPA_SESSIONS {
-        let oldest = sessions
-            .iter()
-            .min_by_key(|(_, s)| s.last_activity_at)
-            .map(|(k, _)| k.clone());
-        let Some(k) = oldest else { break };
-        sessions.remove(&k);
-    }
-    sessions.insert(
-        session_id.clone(),
-        SherpaSpeechSession {
-            lang,
-            vad,
-            buffer: Vec::new(),
-            offset: 0,
-            speech_started: false,
-            last_interim_at: now,
-            last_activity_at: now,
-            committed_text: String::new(),
-        },
-    );
+        let mut sessions = state
+            .sessions
+            .lock()
+            .map_err(|_| "SenseVoice 会话锁失败".to_string())?;
+        let now = Instant::now();
+        // 清理异常中断/未显式 finish 的陈旧听写会话，防止 VAD 与音频缓冲常驻内存。
+        sessions.retain(|_, s| now.duration_since(s.last_activity_at) < std::time::Duration::from_secs(600));
+        while sessions.len() >= MAX_ACTIVE_SHERPA_SESSIONS {
+            let oldest = sessions
+                .iter()
+                .min_by_key(|(_, s)| s.last_activity_at)
+                .map(|(k, _)| k.clone());
+            let Some(k) = oldest else { break };
+            sessions.remove(&k);
+        }
+        sessions.insert(
+            session_id.clone(),
+            SherpaSpeechSession {
+                lang,
+                vad,
+                buffer: Vec::new(),
+                offset: 0,
+                speech_started: false,
+                last_interim_at: now,
+                last_activity_at: now,
+                committed_text: String::new(),
+            },
+        );
 
-    let _ = app;
-    Ok(StreamingSpeechStartResponse {
-        session_id,
-        sample_rate: SAMPLE_RATE as f64,
+        Ok(StreamingSpeechStartResponse {
+            session_id,
+            sample_rate: SAMPLE_RATE as f64,
+        })
     })
+    .await
 }
 
-/// 追加 float32 PCM（little-endian base64）到 SenseVoice 会话。
+/// 追加 float32 PCM（little-endian base64）到 SenseVoice 会话（异步化避免 ONNX 推理阻塞 IPC）。
 #[tauri::command]
-pub fn composer_sherpa_speech_append_pcm(
+pub async fn composer_sherpa_speech_append_pcm(
     app: AppHandle,
-    state: State<'_, SherpaSenseVoiceState>,
     session_id: String,
     pcm_base64: String,
 ) -> Result<(), String> {
-    let session_id = session_id.trim().to_string();
-    if session_id.is_empty() {
-        return Err("sessionId 无效".to_string());
-    }
-    let samples = decode_pcm_f32_base64(&pcm_base64)?;
-    process_session_audio(&app, state.inner(), &session_id, &samples)
+    crate::blocking_ipc::run_blocking("composer_sherpa_speech_append_pcm", move || {
+        let session_id = session_id.trim().to_string();
+        if session_id.is_empty() {
+            return Err("sessionId 无效".to_string());
+        }
+        let state = app.state::<SherpaSenseVoiceState>();
+        let samples = decode_pcm_f32_base64(&pcm_base64)?;
+        process_session_audio(&app, state.inner(), &session_id, &samples)
+    })
+    .await
 }
 
 /// 结束音频输入并推送 final 转写。
 #[tauri::command]
-pub fn composer_sherpa_speech_finish(
+pub async fn composer_sherpa_speech_finish(
     app: AppHandle,
-    state: State<'_, SherpaSenseVoiceState>,
     session_id: String,
 ) -> Result<(), String> {
-    let session_id = session_id.trim().to_string();
-    finish_session(&app, state.inner(), &session_id)
+    crate::blocking_ipc::run_blocking("composer_sherpa_speech_finish", move || {
+        let state = app.state::<SherpaSenseVoiceState>();
+        let session_id = session_id.trim().to_string();
+        finish_session(&app, state.inner(), &session_id)
+    })
+    .await
 }
 
 /// 取消 SenseVoice 会话。

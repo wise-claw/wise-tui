@@ -860,6 +860,20 @@ function PanelLoadingFallback() {
   );
 }
 
+/** 隐藏态全宽工作台冻结屏障：保留已访问页面的内存状态，但 parked 期间跳过一切重渲染；切入/切出时仍正常放行。 */
+const FreezeWhenParked = memo(
+  function FreezeWhenParked({
+    parked: _parked,
+    children,
+  }: {
+    parked: boolean;
+    children: ReactNode;
+  }) {
+    return <>{children}</>;
+  },
+  (prev, next) => prev.parked && next.parked,
+);
+
 export function AppWorkspaceLayout({
   activeRepositoryPath,
   dark,
@@ -2160,20 +2174,22 @@ export function AppWorkspaceLayout({
                     <div
                       className={`app-full-width-main app-bot-workspace-layer${!botMode ? " app-workspace-layer--parked" : ""}`}
                     >
-                      <ErrorBoundary type="local" fallbackTitle="Bot 搭档工作台出错">
-                        <Suspense fallback={<PanelLoadingFallback />}>
-                          <LazyBotWorkbench
-                            repositories={authorPanelProps.automationPanelProps.repositories}
-                            requestedBotId={requestedBotId}
-                            active={botMode}
-                            browserOpenRequest={botBrowserOpenRequest}
-                            workflowTemplates={authorPanelProps.workflowConfigProps?.templates}
-                            workflowGraphsByWorkflowId={workflowsWorkbenchRuntimeProps?.workflowGraphsByWorkflowId}
-                            onOpenScheduledTasks={activityBarProps.onSelectScheduledTasks}
-                            onOpenChannels={activityBarProps.onSelectChannels}
-                          />
-                        </Suspense>
-                      </ErrorBoundary>
+                      <FreezeWhenParked parked={!botMode}>
+                        <ErrorBoundary type="local" fallbackTitle="Bot 搭档工作台出错">
+                          <Suspense fallback={<PanelLoadingFallback />}>
+                            <LazyBotWorkbench
+                              repositories={authorPanelProps.automationPanelProps.repositories}
+                              requestedBotId={requestedBotId}
+                              active={botMode}
+                              browserOpenRequest={botBrowserOpenRequest}
+                              workflowTemplates={authorPanelProps.workflowConfigProps?.templates}
+                              workflowGraphsByWorkflowId={workflowsWorkbenchRuntimeProps?.workflowGraphsByWorkflowId}
+                              onOpenScheduledTasks={activityBarProps.onSelectScheduledTasks}
+                              onOpenChannels={activityBarProps.onSelectChannels}
+                            />
+                          </Suspense>
+                        </ErrorBoundary>
+                      </FreezeWhenParked>
                     </div>
                   ) : null}
 
@@ -2181,18 +2197,20 @@ export function AppWorkspaceLayout({
                     <div
                       className={`app-full-width-main app-agents-workspace-layer${!agentsMode ? " app-workspace-layer--parked" : ""}`}
                     >
-                      <ErrorBoundary type="local" fallbackTitle="智能体工作台出错">
-                        <Suspense fallback={<PanelLoadingFallback />}>
-                          <LazyAgentsWorkbench
-                            repositories={authorPanelProps.automationPanelProps.repositories}
-                            employeeConfigProps={authorPanelProps.employeeConfigProps}
-                            workflowTemplates={authorPanelProps.workflowConfigProps?.templates}
-                            workflowGraphsByWorkflowId={workflowsWorkbenchRuntimeProps?.workflowGraphsByWorkflowId}
-                            onEnterChat={activityBarProps.onSelectChat}
-                            onOpenBot={onOpenBotInStudio}
-                          />
-                        </Suspense>
-                      </ErrorBoundary>
+                      <FreezeWhenParked parked={!agentsMode}>
+                        <ErrorBoundary type="local" fallbackTitle="智能体工作台出错">
+                          <Suspense fallback={<PanelLoadingFallback />}>
+                            <LazyAgentsWorkbench
+                              repositories={authorPanelProps.automationPanelProps.repositories}
+                              employeeConfigProps={authorPanelProps.employeeConfigProps}
+                              workflowTemplates={authorPanelProps.workflowConfigProps?.templates}
+                              workflowGraphsByWorkflowId={workflowsWorkbenchRuntimeProps?.workflowGraphsByWorkflowId}
+                              onEnterChat={activityBarProps.onSelectChat}
+                              onOpenBot={onOpenBotInStudio}
+                            />
+                          </Suspense>
+                        </ErrorBoundary>
+                      </FreezeWhenParked>
                     </div>
                   ) : null}
 
@@ -2200,17 +2218,19 @@ export function AppWorkspaceLayout({
                     <div
                       className={`app-full-width-main app-workflows-workspace-layer${!workflowsMode ? " app-workspace-layer--parked" : ""}`}
                     >
-                      <ErrorBoundary type="local" fallbackTitle="工作流工作台出错">
-                        <Suspense fallback={<PanelLoadingFallback />}>
-                          <LazyWorkflowsWorkbench
-                            workflowConfigProps={authorPanelProps.workflowConfigProps}
-                            repositories={authorPanelProps.automationPanelProps.repositories}
-                            activeRepositoryId={authorPanelProps.automationPanelProps.activeRepositoryId}
-                            repositoryPath={authorPanelProps.repositoryPath}
-                            {...workflowsWorkbenchRuntimeProps}
-                          />
-                        </Suspense>
-                      </ErrorBoundary>
+                      <FreezeWhenParked parked={!workflowsMode}>
+                        <ErrorBoundary type="local" fallbackTitle="工作流工作台出错">
+                          <Suspense fallback={<PanelLoadingFallback />}>
+                            <LazyWorkflowsWorkbench
+                              workflowConfigProps={authorPanelProps.workflowConfigProps}
+                              repositories={authorPanelProps.automationPanelProps.repositories}
+                              activeRepositoryId={authorPanelProps.automationPanelProps.activeRepositoryId}
+                              repositoryPath={authorPanelProps.repositoryPath}
+                              {...workflowsWorkbenchRuntimeProps}
+                            />
+                          </Suspense>
+                        </ErrorBoundary>
+                      </FreezeWhenParked>
                     </div>
                   ) : null}
 
@@ -2218,11 +2238,13 @@ export function AppWorkspaceLayout({
                     <div
                       className={`app-full-width-main app-scheduled-tasks-workspace-layer${!scheduledTasksMode ? " app-workspace-layer--parked" : ""}`}
                     >
-                      <ErrorBoundary type="local" fallbackTitle="定时任务工作台出错">
-                        <Suspense fallback={<PanelLoadingFallback />}>
-                          <LazyScheduledTasksWorkbench {...scheduledTasksWorkbenchProps} />
-                        </Suspense>
-                      </ErrorBoundary>
+                      <FreezeWhenParked parked={!scheduledTasksMode}>
+                        <ErrorBoundary type="local" fallbackTitle="定时任务工作台出错">
+                          <Suspense fallback={<PanelLoadingFallback />}>
+                            <LazyScheduledTasksWorkbench {...scheduledTasksWorkbenchProps} />
+                          </Suspense>
+                        </ErrorBoundary>
+                      </FreezeWhenParked>
                     </div>
                   ) : null}
 
@@ -2230,13 +2252,15 @@ export function AppWorkspaceLayout({
                     <div
                       className={`app-full-width-main app-channels-workspace-layer${!channelsMode ? " app-workspace-layer--parked" : ""}`}
                     >
-                      <ErrorBoundary type="local" fallbackTitle="远程入口工作台出错">
-                        <Suspense fallback={<PanelLoadingFallback />}>
-                          <LazyChannelsWorkbench
-                            onOpenScheduledTasks={activityBarProps.onSelectScheduledTasks}
-                          />
-                        </Suspense>
-                      </ErrorBoundary>
+                      <FreezeWhenParked parked={!channelsMode}>
+                        <ErrorBoundary type="local" fallbackTitle="远程入口工作台出错">
+                          <Suspense fallback={<PanelLoadingFallback />}>
+                            <LazyChannelsWorkbench
+                              onOpenScheduledTasks={activityBarProps.onSelectScheduledTasks}
+                            />
+                          </Suspense>
+                        </ErrorBoundary>
+                      </FreezeWhenParked>
                     </div>
                   ) : null}
 
@@ -2244,11 +2268,13 @@ export function AppWorkspaceLayout({
                     <div
                       className={`app-full-width-main app-writing-workspace-layer${!writingMode ? " app-workspace-layer--parked" : ""}`}
                     >
-                      <ErrorBoundary type="local" fallbackTitle="写作工坊出错">
-                        <Suspense fallback={<PanelLoadingFallback />}>
-                          <LazyWritingStudio {...writingStudioProps} />
-                        </Suspense>
-                      </ErrorBoundary>
+                      <FreezeWhenParked parked={!writingMode}>
+                        <ErrorBoundary type="local" fallbackTitle="写作工坊出错">
+                          <Suspense fallback={<PanelLoadingFallback />}>
+                            <LazyWritingStudio {...writingStudioProps} />
+                          </Suspense>
+                        </ErrorBoundary>
+                      </FreezeWhenParked>
                     </div>
                   ) : null}
 
@@ -2256,11 +2282,13 @@ export function AppWorkspaceLayout({
                     <div
                       className={`app-full-width-main app-author-workspace-layer${!authorMode ? " app-workspace-layer--parked" : ""}`}
                     >
-                      <ErrorBoundary type="local" fallbackTitle="协同设计开发面板出错">
-                        <Suspense fallback={<PanelLoadingFallback />}>
-                          <LazyAuthorPanel {...authorPanelProps} configLayerActive={authorMode} />
-                        </Suspense>
-                      </ErrorBoundary>
+                      <FreezeWhenParked parked={!authorMode}>
+                        <ErrorBoundary type="local" fallbackTitle="协同设计开发面板出错">
+                          <Suspense fallback={<PanelLoadingFallback />}>
+                            <LazyAuthorPanel {...authorPanelProps} configLayerActive={authorMode} />
+                          </Suspense>
+                        </ErrorBoundary>
+                      </FreezeWhenParked>
                     </div>
                   ) : null}
                   <DeferredGlobalAgentWorkspace parked={authorMode || missionControlMode || fullWidthStudioMode} />

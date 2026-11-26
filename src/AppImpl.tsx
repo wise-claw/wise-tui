@@ -151,8 +151,6 @@ import { bindWorkspaceRequirementExecutionSession } from "./services/workspaceRe
 import { toggleWorkspaceQuickActionsPanel } from "./stores/workspaceQuickActionsPanelStore";
 import { reloadAppWindow } from "./services/window";
 import { toggleMainWindowFullscreen } from "./services/mainWindowLayout";
-// TODO(debug): 全屏快捷键临时诊断用，验证后移除。
-import { invoke } from "@tauri-apps/api/core";
 import {
   getCurrentMainWorkspaceWindowLabel,
   isPrimaryMainWorkspaceWindowLabel,
@@ -3218,12 +3216,6 @@ export default function App() {
       );
     }
     function handleCapture(e: KeyboardEvent) {
-      // TODO(debug): 全屏快捷键临时诊断，验证后移除。
-      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-        void invoke("wise_fs_debug_log", {
-          msg: `capture prevented=${e.defaultPrevented} hasFocus=${document.hasFocus()} target=${(e.target as Element)?.tagName ?? "?"}`,
-        }).catch(() => {});
-      }
       if (!isFullscreenToggleKey(e)) return;
       const target = e.target;
       if (target instanceof Element) {
@@ -3643,6 +3635,337 @@ export default function App() {
     ],
   );
 
+  const handleCloseCapabilityHub = useCallback(() => {
+    setCapabilityHubOpen(false);
+  }, []);
+
+  const handleCreateWorkspaceRequest = useCallback(() => {
+    setWorkspaceCreateRequest((value) => value + 1);
+  }, []);
+
+  const handleAddStandaloneRepoRequest = useCallback(() => {
+    setStandaloneRepoAddRequest((value) => value + 1);
+  }, []);
+
+  const handleToggleSidebar = useCallback(() => {
+    setCollapsed((c) => !c);
+  }, []);
+
+  const handleOpenTaskDetail = useCallback((taskId: string) => {
+    setMonitorDrawerTarget({ type: "task", taskId });
+  }, []);
+
+  const handleCockpitActiveAssistantIdChange = useCallback((assistantId: string | null) => {
+    setCockpitActiveAssistantId(assistantId);
+    if (assistantId) setCockpitResumeAssistantId(assistantId);
+  }, []);
+
+  const handleClearCockpitInitialAssistant = useCallback(() => {
+    setCockpitSurfaceInitialAssistantId(null);
+  }, []);
+
+  const handleCloseCommandPalette = useCallback(() => {
+    setSearchOpen(false);
+    setSearchRepositoryPathOverride(undefined);
+  }, []);
+
+  const handleOpenCommandPaletteFile = useCallback(
+    (relativePath: string, options?: { line?: number | null }) => {
+      // 多屏 per-pane 搜索时用 override 仓库；ref 取值避免 onClose 同周期清空后 closure 过期。
+      const overridePath = searchRepositoryPathOverrideRef.current;
+      const targetRepo = overridePath
+        ? repositories.find((r) => r.path === overridePath) ?? activeRepository
+        : activeRepository;
+      if (!targetRepo) return;
+      openRepositoryFileByEvent({
+        repositoryId: targetRepo.id,
+        repositoryPath: targetRepo.path,
+        relativePath,
+        line: options?.line ?? null,
+      });
+    },
+    [activeRepository, openRepositoryFileByEvent, repositories],
+  );
+
+  const handleCloseHistoryTranscriptDrawer = useCallback(() => {
+    setInspectorHistorySessionId(null);
+  }, []);
+
+  const handleCloseProgressMonitorDrawer = useCallback(() => {
+    setMonitorDrawerTarget(null);
+  }, []);
+
+  const handleOpenOmcBatchFromMonitorDrawer = useCallback(
+    (input: Parameters<typeof handleOpenOmcBatchInvocationDetail>[0]) => {
+      handleOpenOmcBatchInvocationDetail(input);
+      setMonitorDrawerTarget(null);
+    },
+    [handleOpenOmcBatchInvocationDetail],
+  );
+
+  const handleJumpToSessionFromMonitorDrawer = useCallback(
+    (sessionId: string) => {
+      jumpToSessionWithRepository(sessionId);
+      setMonitorDrawerTarget(null);
+    },
+    [jumpToSessionWithRepository],
+  );
+
+  const handleOpenCodeReviewFile = useCallback(
+    (
+      relativePath: string,
+      options?: { line?: number | null; repositoryPath?: string | null; fileRootPath?: string | null },
+    ) => {
+      const repoPath =
+        options?.repositoryPath?.trim() ||
+        options?.fileRootPath?.trim() ||
+        activeRepository?.path?.trim() ||
+        "";
+      const repo =
+        repositories.find((item) => item.path === repoPath) ?? activeRepository ?? null;
+      if (!repo || !repoPath) {
+        message.warning("请先选择仓库");
+        return;
+      }
+      openRepositoryFileByEvent({
+        repositoryId: repo.id,
+        repositoryPath: repo.path,
+        relativePath,
+        line: options?.line ?? null,
+      });
+    },
+    [activeRepository, openRepositoryFileByEvent, repositories],
+  );
+
+  const scheduledTasksWorkbenchProps = useMemo(
+    () => ({
+      repositories,
+      activeRepositoryId,
+      workflowTemplates,
+      onRunDirectoryTaskNow: handleRunDirectoryScheduledTaskNow,
+      onOpenSessionInChat: jumpToSessionLeavingMcpHub,
+    }),
+    [
+      activeRepositoryId,
+      handleRunDirectoryScheduledTaskNow,
+      jumpToSessionLeavingMcpHub,
+      repositories,
+      workflowTemplates,
+    ],
+  );
+
+  const workflowsWorkbenchRuntimeProps = useMemo(
+    () => ({
+      workflowTasks,
+      workflowGraphsByWorkflowId,
+      workflowGraphStatusByWorkflowId,
+      workflowRuntimeSnapshotsByTaskId,
+      onRunWorkflowNow: handleRunWorkflowNow,
+      onOpenSessionInChat: jumpToSessionLeavingMcpHub,
+    }),
+    [
+      handleRunWorkflowNow,
+      jumpToSessionLeavingMcpHub,
+      workflowGraphStatusByWorkflowId,
+      workflowGraphsByWorkflowId,
+      workflowRuntimeSnapshotsByTaskId,
+      workflowTasks,
+    ],
+  );
+
+  const writingStudioProps = useMemo(() => {
+    const repo = activeRepository ?? repositories[0];
+    return {
+      canDispatchToAi: Boolean(repo),
+      activeRepositoryPath: repo?.path ?? null,
+      activeRepositoryName: repo?.name ?? null,
+      availableEngines: writingAvailableEngines,
+      defaultEngine: defaultToolsEngine,
+      onRunWritingTask: handleRunWritingTask,
+      onCancelWritingTask: cancelSession,
+      onOpenSessionInChat: jumpToSessionLeavingMcpHub,
+    };
+  }, [
+    activeRepository,
+    cancelSession,
+    defaultToolsEngine,
+    handleRunWritingTask,
+    jumpToSessionLeavingMcpHub,
+    repositories,
+    writingAvailableEngines,
+  ]);
+
+  const capabilityHubProps = useMemo(
+    () => ({
+      open: capabilityHubOpen,
+      initialQuery: capabilityHubInitialQuery,
+      repositories,
+      activeRepositoryId,
+      workflowTemplates,
+      workflowGraphStatusByWorkflowId,
+      workflowTasks,
+      onClose: handleCloseCapabilityHub,
+    }),
+    [
+      activeRepositoryId,
+      capabilityHubInitialQuery,
+      capabilityHubOpen,
+      handleCloseCapabilityHub,
+      repositories,
+      workflowGraphStatusByWorkflowId,
+      workflowTasks,
+      workflowTemplates,
+    ],
+  );
+
+  const cockpitOnboardingProps = useMemo(
+    () => ({
+      onCreateWorkspace: handleCreateWorkspaceRequest,
+      onImportStandaloneRepo: handleAddStandaloneRepoRequest,
+    }),
+    [handleAddStandaloneRepoRequest, handleCreateWorkspaceRequest],
+  );
+
+  const workspaceWelcomeProps = useMemo(
+    () => ({
+      onAddWorkspace: handleCreateWorkspaceRequest,
+      onAddStandaloneRepo: handleAddStandaloneRepoRequest,
+    }),
+    [handleAddStandaloneRepoRequest, handleCreateWorkspaceRequest],
+  );
+
+  const commandPaletteProps = useMemo(() => {
+    const overrideRepo = searchRepositoryPathOverride
+      ? repositories.find((r) => r.path === searchRepositoryPathOverride)
+      : undefined;
+    return {
+      open: searchOpen,
+      onClose: handleCloseCommandPalette,
+      repositoryPath: searchRepositoryPathOverride ?? activeRepository?.path,
+      repositoryName: searchRepositoryPathOverride
+        ? overrideRepo?.name
+        : activeRepository?.name,
+      repositoryId: searchRepositoryPathOverride
+        ? (overrideRepo?.id ?? null)
+        : (activeRepository?.id ?? null),
+      searchMode,
+      initialScopeDir: searchInitialScopeDir,
+      onSearchModeChange: setSearchMode,
+      onOpenInApp: handleOpenCommandPaletteFile,
+    };
+  }, [
+    activeRepository?.id,
+    activeRepository?.name,
+    activeRepository?.path,
+    handleCloseCommandPalette,
+    handleOpenCommandPaletteFile,
+    repositories,
+    searchInitialScopeDir,
+    searchMode,
+    searchOpen,
+    searchRepositoryPathOverride,
+  ]);
+
+  const mcpHubProps = useMemo(
+    () => ({
+      repositoryPath: authorPanelRepositoryPath,
+      onClose: viewMode.back,
+    }),
+    [authorPanelRepositoryPath, viewMode.back],
+  );
+
+  const skillsHubProps = useMemo(
+    () => ({
+      repositoryPath: authorPanelRepositoryPath,
+      onClose: viewMode.back,
+    }),
+    [authorPanelRepositoryPath, viewMode.back],
+  );
+
+  const historyTranscriptDrawerProps = useMemo(
+    () => ({
+      open: inspectorHistorySessionId !== null,
+      sessionId: inspectorHistorySessionId,
+      onClose: handleCloseHistoryTranscriptDrawer,
+      transcriptSourceSessions: sessions,
+      onReloadFullDiskTranscript: reloadFullDiskTranscript,
+      onLoadMoreTranscriptFromDisk: loadMoreTranscriptFromDisk,
+      onCompactSessionHistory: compactSessionHistory,
+      onCancelSession: cancelSession,
+      onOpenTaskDetail: handleOpenTaskDetail,
+      onOpenHistorySessionInInspector: handleOpenHistorySessionInInspector,
+      onRestoreSession: handleRestoreHistorySessionAsMain,
+      canRestoreSession: canRestoreHistorySessionForDrawer,
+      onResumeSession: resumeSessionFromMonitorDrawer,
+    }),
+    [
+      canRestoreHistorySessionForDrawer,
+      cancelSession,
+      compactSessionHistory,
+      handleCloseHistoryTranscriptDrawer,
+      handleOpenHistorySessionInInspector,
+      handleOpenTaskDetail,
+      handleRestoreHistorySessionAsMain,
+      inspectorHistorySessionId,
+      loadMoreTranscriptFromDisk,
+      reloadFullDiskTranscript,
+      resumeSessionFromMonitorDrawer,
+      sessions,
+    ],
+  );
+
+  const progressMonitorDrawerProps = useMemo(
+    () => ({
+      open: monitorDrawerTarget != null,
+      target: monitorDrawerTarget,
+      onClose: handleCloseProgressMonitorDrawer,
+      employeeItems: employeeMonitorItems,
+      teamItems: teamMonitorItems,
+      workflowTasks,
+      workflowTaskEventsByTaskId,
+      workflowRuntimeSnapshotsByTaskId,
+      taskPendingEmployeesByTaskId,
+      sessions: monitorPanelSessionsMerged,
+      transcriptSourceSessions: sessions,
+      employees,
+      workflowTemplates,
+      workflowGraphsByWorkflowId,
+      onOpenOmcBatchInvocationDetail: handleOpenOmcBatchFromMonitorDrawer,
+      onCancelOmcDirectBatchInvocation: handleCancelOmcDirectBatchInvocation,
+      onJumpToSession: handleJumpToSessionFromMonitorDrawer,
+      onReloadFullDiskTranscript: reloadFullDiskTranscript,
+      onLoadMoreTranscriptFromDisk: loadMoreTranscriptFromDisk,
+      onCompactSessionHistory: compactSessionHistory,
+      onCancelSession: cancelSession,
+      onOpenTaskDetail: handleOpenTaskDetail,
+      onResumeSession: resumeSessionFromMonitorDrawer,
+    }),
+    [
+      cancelSession,
+      compactSessionHistory,
+      employeeMonitorItems,
+      employees,
+      handleCancelOmcDirectBatchInvocation,
+      handleCloseProgressMonitorDrawer,
+      handleJumpToSessionFromMonitorDrawer,
+      handleOpenOmcBatchFromMonitorDrawer,
+      handleOpenTaskDetail,
+      loadMoreTranscriptFromDisk,
+      monitorDrawerTarget,
+      monitorPanelSessionsMerged,
+      reloadFullDiskTranscript,
+      resumeSessionFromMonitorDrawer,
+      sessions,
+      taskPendingEmployeesByTaskId,
+      teamMonitorItems,
+      workflowGraphsByWorkflowId,
+      workflowRuntimeSnapshotsByTaskId,
+      workflowTaskEventsByTaskId,
+      workflowTasks,
+      workflowTemplates,
+    ],
+  );
+
   return (
     <>
     <Suspense
@@ -3656,41 +3979,10 @@ export default function App() {
       onCloseCockpit={exitCockpit}
       activityBarProps={activityBarProps}
       onOpenBotInStudio={handleOpenBotInStudio}
-      scheduledTasksWorkbenchProps={{
-        repositories,
-        activeRepositoryId,
-        workflowTemplates,
-        onRunDirectoryTaskNow: handleRunDirectoryScheduledTaskNow,
-        onOpenSessionInChat: jumpToSessionLeavingMcpHub,
-      }}
-      workflowsWorkbenchRuntimeProps={{
-        workflowTasks,
-        workflowGraphsByWorkflowId,
-        workflowGraphStatusByWorkflowId,
-        workflowRuntimeSnapshotsByTaskId,
-        onRunWorkflowNow: handleRunWorkflowNow,
-        onOpenSessionInChat: jumpToSessionLeavingMcpHub,
-      }}
-      writingStudioProps={{
-        canDispatchToAi: Boolean(activeRepository ?? repositories[0]),
-        activeRepositoryPath: (activeRepository ?? repositories[0])?.path ?? null,
-        activeRepositoryName: (activeRepository ?? repositories[0])?.name ?? null,
-        availableEngines: writingAvailableEngines,
-        defaultEngine: defaultToolsEngine,
-        onRunWritingTask: handleRunWritingTask,
-        onCancelWritingTask: cancelSession,
-        onOpenSessionInChat: jumpToSessionLeavingMcpHub,
-      }}
-      capabilityHubProps={{
-        open: capabilityHubOpen,
-        initialQuery: capabilityHubInitialQuery,
-        repositories,
-        activeRepositoryId,
-        workflowTemplates,
-        workflowGraphStatusByWorkflowId,
-        workflowTasks,
-        onClose: () => setCapabilityHubOpen(false),
-      }}
+      scheduledTasksWorkbenchProps={scheduledTasksWorkbenchProps}
+      workflowsWorkbenchRuntimeProps={workflowsWorkbenchRuntimeProps}
+      writingStudioProps={writingStudioProps}
+      capabilityHubProps={capabilityHubProps}
       effectiveRightCollapsed={effectiveRightCollapsed}
       mainLayoutContentRef={mainLayoutContentRef}
       mainLayoutLeftWidthPx={mainLayoutLeftWidthPx}
@@ -4204,7 +4496,7 @@ export default function App() {
         onPaneSessionSelect: handlePaneSessionSelect,
         onPaneProjectNewSession: handlePaneProjectNewSession,
         onNewPaneSession: handleNewPaneSession,
-        onToggleSidebar: () => setCollapsed((c) => !c),
+        onToggleSidebar: handleToggleSidebar,
         onToggleTerminal: handleToggleTerminal,
         onCollapseTerminal: handleCollapseTerminal,
         onCloseTerminalPanel: handleCloseTerminalPanel,
@@ -4231,23 +4523,15 @@ export default function App() {
         workflowTemplates,
         workflowGraphsByWorkflowId,
         workflowGraphStatusByWorkflowId,
-        onOpenTaskDetail: (taskId) => {
-          setMonitorDrawerTarget({ type: "task", taskId });
-        },
+        onOpenTaskDetail: handleOpenTaskDetail,
         resolveTaskListOmcInvokeConcurrency,
         onDecideWorkflowTask: handleDecideWorkflowTask,
         onStopSessionConversationTask: handleStopSessionConversationTask,
       }}
       cockpitEmpty={projects.length === 0 && floatingRepositories.length === 0}
-      cockpitOnboardingProps={{
-        onCreateWorkspace: () => setWorkspaceCreateRequest((value) => value + 1),
-        onImportStandaloneRepo: () => setStandaloneRepoAddRequest((value) => value + 1),
-      }}
+      cockpitOnboardingProps={cockpitOnboardingProps}
       workspaceWelcomeFullscreen={workspaceWelcomeFullscreen}
-      workspaceWelcomeProps={{
-        onAddWorkspace: () => setWorkspaceCreateRequest((value) => value + 1),
-        onAddStandaloneRepo: () => setStandaloneRepoAddRequest((value) => value + 1),
-      }}
+      workspaceWelcomeProps={workspaceWelcomeProps}
       cockpitSurfaceActiveProjectId={activeProjectId ?? null}
       cockpitSurfaceActiveProjectName={activeProject?.name ?? null}
       cockpitSurfaceActiveRepositoryPath={activeRepository?.path ?? null}
@@ -4261,100 +4545,13 @@ export default function App() {
       scheduledTasksOverlay={scheduledTasksOverlay}
       onCloseScheduledTasksOverlay={closeScheduledTasksOverlay}
       scheduledTasksOverlayWorkflowTemplates={workflowTemplates}
-      onCockpitActiveAssistantIdChange={(assistantId) => {
-        setCockpitActiveAssistantId(assistantId);
-        if (assistantId) setCockpitResumeAssistantId(assistantId);
-      }}
-      onClearCockpitInitialAssistant={() => setCockpitSurfaceInitialAssistantId(null)}
-      commandPaletteProps={{
-        open: searchOpen,
-        onClose: () => {
-          setSearchOpen(false);
-          setSearchRepositoryPathOverride(undefined);
-        },
-        repositoryPath: searchRepositoryPathOverride ?? activeRepository?.path,
-        repositoryName: searchRepositoryPathOverride
-          ? repositories.find((r) => r.path === searchRepositoryPathOverride)?.name
-          : activeRepository?.name,
-        repositoryId: searchRepositoryPathOverride
-          ? (repositories.find((r) => r.path === searchRepositoryPathOverride)?.id ?? null)
-          : (activeRepository?.id ?? null),
-        searchMode,
-        initialScopeDir: searchInitialScopeDir,
-        onSearchModeChange: setSearchMode,
-        onOpenInApp: (relativePath, options) => {
-          // 多屏 per-pane 搜索时用 override 仓库；ref 取值避免 onClose 同周期清空后 closure 过期。
-          const overridePath = searchRepositoryPathOverrideRef.current;
-          const targetRepo = overridePath
-            ? repositories.find((r) => r.path === overridePath) ?? activeRepository
-            : activeRepository;
-          if (!targetRepo) return;
-          openRepositoryFileByEvent({
-            repositoryId: targetRepo.id,
-            repositoryPath: targetRepo.path,
-            relativePath,
-            line: options?.line ?? null,
-          });
-        },
-      }}
-      mcpHubProps={{
-        repositoryPath: authorPanelRepositoryPath,
-        onClose: () => viewMode.back(),
-      }}
-      skillsHubProps={{
-        repositoryPath: authorPanelRepositoryPath,
-        onClose: () => viewMode.back(),
-      }}
-      historyTranscriptDrawerProps={{
-        open: inspectorHistorySessionId !== null,
-        sessionId: inspectorHistorySessionId,
-        onClose: () => setInspectorHistorySessionId(null),
-        transcriptSourceSessions: sessions,
-        onReloadFullDiskTranscript: reloadFullDiskTranscript,
-        onLoadMoreTranscriptFromDisk: loadMoreTranscriptFromDisk,
-        onCompactSessionHistory: compactSessionHistory,
-        onCancelSession: cancelSession,
-        onOpenTaskDetail: (taskId) => {
-          setMonitorDrawerTarget({ type: "task", taskId });
-        },
-        onOpenHistorySessionInInspector: handleOpenHistorySessionInInspector,
-        onRestoreSession: handleRestoreHistorySessionAsMain,
-        canRestoreSession: canRestoreHistorySessionForDrawer,
-        onResumeSession: resumeSessionFromMonitorDrawer,
-      }}
-      progressMonitorDrawerProps={{
-        open: monitorDrawerTarget != null,
-        target: monitorDrawerTarget,
-        onClose: () => setMonitorDrawerTarget(null),
-        employeeItems: employeeMonitorItems,
-        teamItems: teamMonitorItems,
-        workflowTasks,
-        workflowTaskEventsByTaskId,
-        workflowRuntimeSnapshotsByTaskId,
-        taskPendingEmployeesByTaskId,
-        sessions: monitorPanelSessionsMerged,
-        transcriptSourceSessions: sessions,
-        employees,
-        workflowTemplates,
-        workflowGraphsByWorkflowId,
-        onOpenOmcBatchInvocationDetail: (input) => {
-          handleOpenOmcBatchInvocationDetail(input);
-          setMonitorDrawerTarget(null);
-        },
-        onCancelOmcDirectBatchInvocation: handleCancelOmcDirectBatchInvocation,
-        onJumpToSession: (sessionId) => {
-          jumpToSessionWithRepository(sessionId);
-          setMonitorDrawerTarget(null);
-        },
-        onReloadFullDiskTranscript: reloadFullDiskTranscript,
-        onLoadMoreTranscriptFromDisk: loadMoreTranscriptFromDisk,
-        onCompactSessionHistory: compactSessionHistory,
-        onCancelSession: cancelSession,
-        onOpenTaskDetail: (taskId) => {
-          setMonitorDrawerTarget({ type: "task", taskId });
-        },
-        onResumeSession: resumeSessionFromMonitorDrawer,
-      }}
+      onCockpitActiveAssistantIdChange={handleCockpitActiveAssistantIdChange}
+      onClearCockpitInitialAssistant={handleClearCockpitInitialAssistant}
+      commandPaletteProps={commandPaletteProps}
+      mcpHubProps={mcpHubProps}
+      skillsHubProps={skillsHubProps}
+      historyTranscriptDrawerProps={historyTranscriptDrawerProps}
+      progressMonitorDrawerProps={progressMonitorDrawerProps}
     />
     </Suspense>
     <RepositoryRunCommandModalHost repositories={repositories} />
@@ -4367,25 +4564,7 @@ export default function App() {
       defaultRepositoryPath={activeRepository?.path ?? null}
       defaultRepositoryName={activeRepository?.name ?? null}
       defaultExecutionEngine={activeRepository?.executionEngine ?? null}
-      onOpenFile={(relativePath, options) => {
-        const repoPath =
-          options?.repositoryPath?.trim() ||
-          options?.fileRootPath?.trim() ||
-          activeRepository?.path?.trim() ||
-          "";
-        const repo =
-          repositories.find((item) => item.path === repoPath) ?? activeRepository ?? null;
-        if (!repo || !repoPath) {
-          message.warning("请先选择仓库");
-          return;
-        }
-        openRepositoryFileByEvent({
-          repositoryId: repo.id,
-          repositoryPath: repo.path,
-          relativePath,
-          line: options?.line ?? null,
-        });
-      }}
+      onOpenFile={handleOpenCodeReviewFile}
     />
     <CodexApprovalOverlay />
     <CollabUiHost />

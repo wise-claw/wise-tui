@@ -142,11 +142,70 @@ pub struct ClaudeLlmProxyStatus {
     pub configured_upstream: Option<String>,
 }
 
+/// 内存驻留压缩记录：请求/响应体预览经 zstd 压缩后通常缩小 80–90%，
+/// 将 200 条 × 1MB 峰值内存从 ~200MB/引擎压降至 ~20–30MB，对外接口完全一致。
+struct StoredProxyRecord {
+    meta: ClaudeLlmProxyRecord,
+    request_body_zstd: Vec<u8>,
+    response_body_zstd: Vec<u8>,
+}
+
+fn compress_preview_zstd(text: &str) -> Vec<u8> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    use std::io::Write;
+    let Ok(mut encoder) = zstd::stream::write::Encoder::new(Vec::new(), 1) else {
+        return text.as_bytes().to_vec();
+    };
+    if encoder.write_all(text.as_bytes()).is_err() {
+        return text.as_bytes().to_vec();
+    }
+    encoder
+        .finish()
+        .unwrap_or_else(|_| text.as_bytes().to_vec())
+}
+
+fn decompress_preview_zstd(compressed: &[u8]) -> String {
+    if compressed.is_empty() {
+        return String::new();
+    }
+    use std::io::Read;
+    let Ok(decoder) = zstd::stream::read::Decoder::new(compressed) else {
+        return String::from_utf8_lossy(compressed).into_owned();
+    };
+    let mut limited = decoder.take((MAX_BODY_CAPTURE.saturating_add(4096)) as u64);
+    let mut out = Vec::new();
+    match limited.read_to_end(&mut out) {
+        Ok(_) => String::from_utf8_lossy(&out).into_owned(),
+        Err(_) => String::from_utf8_lossy(compressed).into_owned(),
+    }
+}
+
+impl StoredProxyRecord {
+    fn from_record(mut record: ClaudeLlmProxyRecord) -> Self {
+        let req = std::mem::take(&mut record.request_body_preview);
+        let resp = std::mem::take(&mut record.response_body_preview);
+        Self {
+            meta: record,
+            request_body_zstd: compress_preview_zstd(&req),
+            response_body_zstd: compress_preview_zstd(&resp),
+        }
+    }
+
+    fn to_record(&self) -> ClaudeLlmProxyRecord {
+        let mut rec = self.meta.clone();
+        rec.request_body_preview = decompress_preview_zstd(&self.request_body_zstd);
+        rec.response_body_preview = decompress_preview_zstd(&self.response_body_zstd);
+        rec
+    }
+}
+
 struct ProxyInner {
     engine: String,
     port: u16,
     upstream: Mutex<String>,
-    records: Mutex<VecDeque<ClaudeLlmProxyRecord>>,
+    records: Mutex<VecDeque<StoredProxyRecord>>,
     client: reqwest::Client,
 }
 
@@ -506,14 +565,14 @@ fn preview_body(raw: &[u8], truncated: &mut bool) -> String {
 }
 
 fn push_record(inner: &ProxyInner, app: &AppHandle, record: ClaudeLlmProxyRecord) {
-    {
-        let mut q = inner.records.lock().unwrap_or_else(|e| e.into_inner());
-        q.push_front(record.clone());
-        while q.len() > MAX_RECORDS {
-            q.pop_back();
-        }
+    // 仅定向推送主工作区窗口，避免向 mascot / hud / dynamic-island 等次级 WebView 广播大体积 JSON。
+    let _ = app.emit_to("main", CLAUDE_LLM_PROXY_RECORD_EVENT, &record);
+    let stored = StoredProxyRecord::from_record(record);
+    let mut q = inner.records.lock().unwrap_or_else(|e| e.into_inner());
+    q.push_front(stored);
+    while q.len() > MAX_RECORDS {
+        q.pop_back();
     }
-    let _ = app.emit(CLAUDE_LLM_PROXY_RECORD_EVENT, &record);
 }
 
 fn parse_request_line(first_line: &str) -> Option<(Method, String)> {
@@ -811,17 +870,18 @@ async fn handle_proxy_connection(
             .windows(b"\"stream\":true".len())
             .any(|w| w == b"\"stream\":true");
 
-    let mut req = inner.client.request(method.clone(), &upstream_url);
-    req = req.headers(header_map);
-    if !body.is_empty() {
-        req = req.body(body.clone());
-    }
-
     let mut req_truncated = false;
     let request_preview = preview_body(&body, &mut req_truncated);
     let request_bytes = body.len() as u64;
     let display_path = request_target_display_path(&path);
     let skip_record = is_proxy_noise_request(&method, &path);
+
+    // 先完成预览与长度统计，再将 body 直接 move 进上游请求，消除最高 32MB 请求体的整块克隆。
+    let mut req = inner.client.request(method.clone(), &upstream_url);
+    req = req.headers(header_map);
+    if !body.is_empty() {
+        req = req.body(body);
+    }
 
     let resp = match req.send().await {
         Ok(r) => r,
@@ -887,6 +947,8 @@ async fn handle_proxy_connection(
     let mut status_line_written = false;
     let mut first_byte_ms: Option<u64> = None;
     let mut ttft_ms: Option<u64> = None;
+    let mut sse_scan_offset: usize = 0;
+    const SSE_SCAN_OVERLAP_BYTES: usize = 64;
 
     while let Some(chunk) = stream.next().await {
         let chunk = match chunk {
@@ -914,10 +976,18 @@ async fn handle_proxy_connection(
         } else {
             resp_truncated = true;
         }
-        if ttft_ms.is_none() {
-            if is_streaming_resp && sse_capture_has_first_token(&capture) {
+        if ttft_ms.is_none() && is_streaming_resp {
+            // 增量滑动窗口扫描（仅扫描新到达部分 + 64B 跨块重叠），避免每 chunk 从头全量扫描 capture。
+            let scan_start = sse_scan_offset.saturating_sub(SSE_SCAN_OVERLAP_BYTES);
+            let slice_to_scan = if scan_start < capture.len() {
+                &capture[scan_start..]
+            } else {
+                &chunk[..]
+            };
+            if sse_capture_has_first_token(slice_to_scan) {
                 ttft_ms = Some(started.elapsed().as_millis() as u64);
             }
+            sse_scan_offset = capture.len();
         }
         total_response_bytes += chunk.len() as u64;
 
@@ -1345,7 +1415,7 @@ pub(crate) fn list_claude_llm_proxy_records(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
-        .cloned()
+        .map(StoredProxyRecord::to_record)
         .collect();
     Ok(records)
 }
