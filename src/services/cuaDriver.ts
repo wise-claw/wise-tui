@@ -43,7 +43,7 @@ export async function testCuaDriverConnection(executablePath: string): Promise<M
   if (!command) throw new Error("请先安装桌面控制驱动");
   const result = await testMcpConnectionDraft({
     name: "cua-driver",
-    transport: { type: "stdio", command, args: ["mcp", "--claude-code-computer-use-compat"] },
+    transport: { type: "stdio", command, args: ["mcp"] },
   });
   if (result.ok && !result.tools?.some((tool) => tool.name === "get_window_state")) {
     return { ok: false, error: "MCP 已响应，但未发现窗口快照工具。请检查驱动版本和启动参数。" };
@@ -127,8 +127,8 @@ export async function ensureCuaDriverComputerUseMcp(executablePath: string, repo
 }
 
 /**
- * 向 Claude Code 用户范围注册 stdio MCP：`绝对路径 mcp --claude-code-computer-use-compat`
- *（与 Cua 文档中 Claude Code 兼容模式一致，便于截图 + 坐标 / SOM 工作流）。
+ * 向 Claude Code 用户范围注册 stdio MCP：`绝对路径 mcp`
+ *（上游 cua-driver 已移除废弃的 `--claude-code-computer-use-compat` 参数）。
  */
 export async function registerCuaDriverComputerUseMcp(executablePath: string): Promise<void> {
   const cmd = executablePath.trim();
@@ -140,7 +140,7 @@ export async function registerCuaDriverComputerUseMcp(executablePath: string): P
     repositoryPath: null,
     url: null,
     command: cmd,
-    args: ["mcp", "--claude-code-computer-use-compat"],
+    args: ["mcp"],
     headers: null,
     envPairs: null,
   });

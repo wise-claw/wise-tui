@@ -26,7 +26,7 @@ describe("desktop-control connection diagnostics", () => {
     probe = spyOn(mcp, "testMcpConnectionDraft").mockResolvedValue({ ok: true, tools: [{ name: "get_window_state" }, { name: "click" }] });
     expect((await testCuaDriverConnection(" /Applications/CuaDriver.app/Contents/MacOS/cua-driver ")).ok).toBe(true);
     expect(probe).toHaveBeenCalledWith({ name: "cua-driver", transport: {
-      type: "stdio", command: "/Applications/CuaDriver.app/Contents/MacOS/cua-driver", args: ["mcp", "--claude-code-computer-use-compat"],
+      type: "stdio", command: "/Applications/CuaDriver.app/Contents/MacOS/cua-driver", args: ["mcp"],
     } });
   });
 

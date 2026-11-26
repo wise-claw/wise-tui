@@ -1,4 +1,4 @@
-import { Alert, App, Button } from "antd";
+import { Alert, App, Button, Input, Segmented, Select, Switch, Tag } from "antd";
 import { useCallback, useEffect, useState } from "react";
 import {
   getComputerUseMcpRegistration,
@@ -13,6 +13,23 @@ import {
   type CuaPermissionStatus,
   type ComputerUseMcpRegistrationState,
 } from "../../services/cuaDriver";
+import {
+  DEFAULT_COMPUTER_USE_CONFIG,
+  deleteComputerUseSkill,
+  ensureHybridComputerUseSetup,
+  getComputerUseConfig,
+  getComputerUseGatewayStatus,
+  getHybridComputerUseMcpRegistration,
+  listComputerUseSkills,
+  saveComputerUseConfig,
+  setComputerUseSkillStatus,
+  stopComputerUseGateway,
+  type ComputerUseConfig,
+  type ComputerUseGatewayStatus,
+  type ComputerUseMode,
+  type ComputerUseSkillRecord,
+  type GroundingProvider,
+} from "../../services/computerUse";
 import { getClaudeMcpStatus } from "../../services/claude";
 import "../shared/AutomationSettings.css";
 import "./index.css";
@@ -20,7 +37,7 @@ import "./index.css";
 interface Props {
   repositoryPath?: string | null;
   onClose?: () => void;
-  /** 为 false 时不拉取 cua-driver 状态（例如父级未展示）。 */
+  /** 为 false 时不拉取状态（例如父级未展示）。 */
   active?: boolean;
   /** 安装或注册成功后调用，用于刷新 MCP 列表。 */
   onRefreshMcpList: () => void | Promise<void>;
@@ -36,8 +53,14 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
   const [permissionError, setPermissionError] = useState<string | null>(null);
   const [permissionBusy, setPermissionBusy] = useState(false);
   const [registration, setRegistration] = useState<ComputerUseMcpRegistrationState | null>(null);
+  const [hybridRegistration, setHybridRegistration] = useState<ComputerUseMcpRegistrationState | null>(null);
   const [connectionBusy, setConnectionBusy] = useState(false);
   const [connection, setConnection] = useState<{ ok: boolean; tools?: number; error?: string } | null>(null);
+
+  const [config, setConfig] = useState<ComputerUseConfig>(DEFAULT_COMPUTER_USE_CONFIG);
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [gatewayStatus, setGatewayStatus] = useState<ComputerUseGatewayStatus | null>(null);
+  const [skills, setSkills] = useState<ComputerUseSkillRecord[]>([]);
 
   const checkConnection = useCallback(async () => {
     setConnectionBusy(true);
@@ -65,19 +88,26 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
     }
   }, []);
 
-  const refreshCuaDriverStatus = useCallback(async () => {
+  const refreshAllStatus = useCallback(async () => {
     setCuaDriverStatusLoading(true);
     setConnection(null);
     setPermissions(null);
     setPermissionError(null);
     try {
-      const [status, mcp] = await Promise.all([
+      const [status, mcp, cfg, gw, skillList] = await Promise.all([
         getCuaDriverStatus(),
         getClaudeMcpStatus(repositoryPath ?? null).catch(() => null),
+        getComputerUseConfig().catch(() => DEFAULT_COMPUTER_USE_CONFIG),
+        getComputerUseGatewayStatus().catch(() => null),
+        listComputerUseSkills().catch(() => []),
       ]);
       setCuaDriverStatus(status);
       setDriverError(null);
       setRegistration(mcp ? getComputerUseMcpRegistration(mcp).state : null);
+      setHybridRegistration(mcp ? getHybridComputerUseMcpRegistration(mcp).state : null);
+      setConfig(cfg);
+      setGatewayStatus(gw);
+      setSkills(skillList);
     } catch (error) {
       setDriverError(error instanceof Error ? error.message : String(error));
       message.error(error instanceof Error ? error.message : String(error));
@@ -88,8 +118,28 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
 
   useEffect(() => {
     if (!active) return;
-    void refreshCuaDriverStatus();
-  }, [active, refreshCuaDriverStatus]);
+    void refreshAllStatus();
+  }, [active, refreshAllStatus]);
+
+  const persistConfig = useCallback(
+    async (next: ComputerUseConfig) => {
+      setSavingConfig(true);
+      try {
+        const saved = await saveComputerUseConfig(next);
+        setConfig(saved);
+        if (saved.mode === "cua_only") {
+          const gw = await stopComputerUseGateway().catch(() => null);
+          if (gw) setGatewayStatus(gw);
+        }
+        message.success("桌面控制配置已保存。");
+      } catch (e) {
+        message.error(e instanceof Error ? e.message : String(e));
+      } finally {
+        setSavingConfig(false);
+      }
+    },
+    [message],
+  );
 
   const handleComputerUseOneClick = useCallback(async () => {
     setCuaDriverBusy(true);
@@ -119,16 +169,24 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
         });
         return;
       }
-      await ensureCuaDriverComputerUseMcp(exe, repositoryPath);
-      setRegistration("configured");
+      if (config.mode === "hybrid") {
+        const gw = await ensureHybridComputerUseSetup(exe, repositoryPath);
+        setGatewayStatus(gw);
+        setRegistration("configured");
+        setHybridRegistration("configured");
+        message.success("智能混合桌面控制已启用（R0-R4 路由 + 批量执行 + S4 技能进化），新建会话生效。");
+      } else {
+        await ensureCuaDriverComputerUseMcp(exe, repositoryPath);
+        setRegistration("configured");
+        message.success("桌面控制驱动接入已启用，新建 Agent 会话后生效。");
+      }
       await onRefreshMcpList();
-      message.success("桌面控制接入已启用，新建 Agent 会话后生效。");
     } catch (e) {
       message.error(e instanceof Error ? e.message : String(e));
     } finally {
       setCuaDriverBusy(false);
     }
-  }, [message, modal, repositoryPath, onRefreshMcpList]);
+  }, [config.mode, message, modal, repositoryPath, onRefreshMcpList]);
 
   const runUpdateCuaDriver = useCallback(async () => {
     setCuaDriverBusy(true);
@@ -170,68 +228,288 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
     });
   }, [cuaDriverStatus?.installed, cuaDriverStatus?.platformMacos, modal, runUpdateCuaDriver]);
 
+  const handleSkillStatusToggle = useCallback(
+    async (skill: ComputerUseSkillRecord, nextStatus: ComputerUseSkillRecord["status"]) => {
+      try {
+        await setComputerUseSkillStatus(skill.id, nextStatus);
+        const [nextSkills, gw] = await Promise.all([
+          listComputerUseSkills(),
+          getComputerUseGatewayStatus().catch(() => null),
+        ]);
+        setSkills(nextSkills);
+        if (gw) setGatewayStatus(gw);
+      } catch (e) {
+        message.error(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [message],
+  );
+
+  const handleDeleteSkill = useCallback(
+    async (skill: ComputerUseSkillRecord) => {
+      try {
+        await deleteComputerUseSkill(skill.id);
+        const [nextSkills, gw] = await Promise.all([
+          listComputerUseSkills(),
+          getComputerUseGatewayStatus().catch(() => null),
+        ]);
+        setSkills(nextSkills);
+        if (gw) setGatewayStatus(gw);
+        message.success(`已移除技能「${skill.displayName}」`);
+      } catch (e) {
+        message.error(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [message],
+  );
+
   if (!active) return null;
 
-  const commandPreview =
-    cuaDriverStatus?.resolvedPath?.trim() != null && cuaDriverStatus.resolvedPath.trim().length > 0
-      ? `${cuaDriverStatus.resolvedPath.trim()} mcp --claude-code-computer-use-compat`
-      : "安装后注册为 stdio：cua-driver · mcp --claude-code-computer-use-compat";
+  const isHybrid = config.mode === "hybrid";
+  const commandPreview = isHybrid
+    ? gatewayStatus?.running && gatewayStatus.url
+      ? `Streamable HTTP: ${gatewayStatus.url} · 底层驱动: ${cuaDriverStatus?.resolvedPath?.trim() || "cua-driver"} mcp`
+      : "启用后自动启动内置 Rust 混合网关（R0-R4 路由 + 批量执行 + S4 技能）并同步路由 Skill"
+    : cuaDriverStatus?.resolvedPath?.trim()
+      ? `${cuaDriverStatus.resolvedPath.trim()} mcp`
+      : "安装后注册为 stdio：cua-driver mcp";
 
-  const busy = cuaDriverBusy || permissionBusy || connectionBusy || cuaDriverStatusLoading;
+  const busy = cuaDriverBusy || permissionBusy || connectionBusy || cuaDriverStatusLoading || savingConfig;
   const denied = permissions?.accessibility === false || permissions?.screenRecording === false;
   const captureFailed = permissions?.screenRecordingCapturable === false || permissions?.directCaptureStatus === "failed";
-  const ready = registration === "configured" && connection?.ok && permissions?.accessibility === true && permissions?.screenRecording === true && !captureFailed;
-  const status = driverError ? "状态未知" : !cuaDriverStatus ? "检查中…"
-    : !cuaDriverStatus.platformMacos ? "当前环境不可用"
-      : !cuaDriverStatus.installed ? "待安装"
-        : registration == null ? "接入状态未知"
-          : registration === "disabled" ? "已禁用"
-            : registration === "invalid" ? "配置异常"
-              : registration === "missing" ? "待接入"
-                : denied ? "需要授权"
-                  : captureFailed ? "屏幕捕获不可用"
-                    : connection?.ok === false ? "连接异常"
-                      : ready ? "已就绪" : connection?.ok ? "已连通" : "已接入";
-  const note = registration === "invalid" ? "请在 MCP Hub 修复已有接入配置。"
-    : registration === "disabled" ? "启用已有接入后即可继续使用。"
-    : cuaDriverStatus?.platformMacos === false ? "请在 macOS 桌面端使用。"
-    : denied || captureFailed ? "请在高级设置中检查系统权限。"
-    : connection?.ok === false || permissionError ? "检查未通过，详情见高级设置。"
-      : "让 Agent 操作本机应用。";
+  const effectiveConfigured = isHybrid
+    ? registration === "configured" && hybridRegistration === "configured" && gatewayStatus?.running === true
+    : registration === "configured";
+  const ready =
+    effectiveConfigured &&
+    connection?.ok &&
+    permissions?.accessibility === true &&
+    permissions?.screenRecording === true &&
+    !captureFailed;
+
+  const status = driverError
+    ? "状态未知"
+    : !cuaDriverStatus
+      ? "检查中…"
+      : !cuaDriverStatus.platformMacos
+        ? "当前环境不可用"
+        : !cuaDriverStatus.installed
+          ? "待安装"
+          : registration == null
+            ? "接入状态未知"
+            : registration === "disabled"
+              ? "已禁用"
+              : registration === "invalid"
+                ? "配置异常"
+                : !effectiveConfigured
+                  ? "待接入"
+                  : denied
+                    ? "需要授权"
+                    : captureFailed
+                      ? "屏幕捕获不可用"
+                      : connection?.ok === false
+                        ? "连接异常"
+                        : ready
+                          ? "已就绪"
+                          : connection?.ok
+                            ? "已连通"
+                            : "已接入";
+
+  const activeSkillCount = gatewayStatus?.activeSkillCount ?? 0;
+  const staleSkillCount = gatewayStatus?.staleSkillCount ?? 0;
+  const note =
+    registration === "invalid"
+      ? "请在 MCP Hub 修复已有接入配置。"
+      : registration === "disabled"
+        ? "启用已有接入后即可继续使用。"
+        : cuaDriverStatus?.platformMacos === false
+          ? "请在 macOS 桌面端使用。"
+          : denied || captureFailed
+            ? "请在高级设置中检查系统权限。"
+            : connection?.ok === false || permissionError
+              ? "检查未通过，详情见高级设置。"
+              : isHybrid
+                ? `智能混合模式（R0-R4 路由 · 批量执行 · 已沉淀 ${activeSkillCount} 个技能${staleSkillCount > 0 ? ` · ${staleSkillCount} 个待重演` : ""}）。`
+                : "直连驱动模式（仅 Cua 后台操控）。";
 
   return (
-    <section className={`app-automation-settings app-computer-use-mcp-section${onClose ? " app-automation-settings--popover" : ""}`} aria-label="桌面控制设置">
+    <section
+      className={`app-automation-settings app-computer-use-mcp-section${onClose ? " app-automation-settings--popover" : ""}`}
+      aria-label="桌面控制设置"
+    >
       <header className="app-automation-settings__header">
         <h2 className="app-automation-settings__title">{onClose ? "桌面控制设置" : "桌面控制"}</h2>
-        <span className={`app-automation-settings__status${ready ? " is-ready" : ""}`} role="status">{status}</span>
+        <span className={`app-automation-settings__status${ready ? " is-ready" : ""}`} role="status">
+          {status}
+        </span>
       </header>
       <p className="app-automation-settings__note">{note}</p>
       <details className="app-automation-settings__advanced">
         <summary>高级设置</summary>
         <div className="app-automation-settings__fields">
-          <p className="app-automation-settings__note">接入：Claude Code · {cuaDriverStatus?.versionLine || "版本未知"}</p>
-          <pre className="app-automation-settings__code">{commandPreview}</pre>
           <div className="app-automation-settings__actions">
-            <Button size="small" disabled={busy} onClick={() => void refreshCuaDriverStatus()}>刷新状态</Button>
+            <Segmented
+              size="small"
+              value={config.mode}
+              disabled={busy}
+              options={[
+                { label: "智能混合（推荐）", value: "hybrid" },
+                { label: "仅 Cua 驱动", value: "cua_only" },
+              ]}
+              onChange={(val) => {
+                const nextMode = val as ComputerUseMode;
+                void persistConfig({ ...config, mode: nextMode });
+              }}
+            />
+          </div>
+
+          <p className="app-automation-settings__note">
+            驱动：{cuaDriverStatus?.versionLine || "版本未知"}
+            {isHybrid ? ` · 路由 Skill：${gatewayStatus?.routerSkillInstalled ? "已同步" : "未同步"}` : ""}
+          </p>
+          <pre className="app-automation-settings__code">{commandPreview}</pre>
+
+          <div className="app-automation-settings__actions">
+            <Button size="small" disabled={busy} onClick={() => void refreshAllStatus()}>
+              刷新状态
+            </Button>
             {cuaDriverStatus?.platformMacos && cuaDriverStatus.installed ? (
               <>
-                <Button size="small" disabled={busy} onClick={() => void checkConnection()}>连接自检</Button>
-                <Button size="small" disabled={busy} onClick={() => void refreshPermissions()}>权限自检</Button>
-                <Button size="small" disabled={busy} onClick={handleUpdateCuaDriver}>更新驱动</Button>
+                <Button size="small" disabled={busy} onClick={() => void checkConnection()}>
+                  连接自检
+                </Button>
+                <Button size="small" disabled={busy} onClick={() => void refreshPermissions()}>
+                  权限自检
+                </Button>
+                <Button size="small" disabled={busy} onClick={handleUpdateCuaDriver}>
+                  更新驱动
+                </Button>
               </>
             ) : null}
           </div>
+
           {cuaDriverStatus?.platformMacos ? (
             <div className="app-automation-settings__actions">
-              <Button size="small" onClick={() => void macosOpenPrivacyPane("accessibility").catch((e) => message.warning(String(e)))}>辅助功能授权</Button>
-              <Button size="small" onClick={() => void macosOpenPrivacyPane("screenCapture").catch((e) => message.warning(String(e)))}>屏幕录制授权</Button>
+              <Button
+                size="small"
+                onClick={() => void macosOpenPrivacyPane("accessibility").catch((e) => message.warning(String(e)))}
+              >
+                辅助功能授权
+              </Button>
+              <Button
+                size="small"
+                onClick={() => void macosOpenPrivacyPane("screenCapture").catch((e) => message.warning(String(e)))}
+              >
+                屏幕录制授权
+              </Button>
             </div>
           ) : null}
+
+          {isHybrid ? (
+            <div className="app-automation-settings__fields">
+              <p className="app-automation-settings__note">R4 视觉定位兜底（AX 树缺失时按需触发）</p>
+              <Select
+                size="small"
+                value={config.grounding.provider}
+                style={{ width: "100%" }}
+                options={[
+                  { label: "OpenAI 兼容（本地 Ollama / MLX / vLLM / 云端）", value: "openai_compat" },
+                  { label: "Anthropic Vision", value: "anthropic" },
+                  { label: "仅 AX 树（关闭视觉定位）", value: "disabled" },
+                ]}
+                onChange={(provider: GroundingProvider) =>
+                  setConfig((prev) => ({ ...prev, grounding: { ...prev.grounding, provider } }))
+                }
+              />
+              {config.grounding.provider !== "disabled" ? (
+                <>
+                  <Input
+                    size="small"
+                    placeholder="Base URL，如 http://localhost:11434/v1"
+                    value={config.grounding.baseUrl}
+                    onChange={(e) =>
+                      setConfig((prev) => ({ ...prev, grounding: { ...prev.grounding, baseUrl: e.target.value } }))
+                    }
+                  />
+                  <Input
+                    size="small"
+                    placeholder="视觉模型，如 mai-ui:8b 或 ui-tars-1.5-7b"
+                    value={config.grounding.model}
+                    onChange={(e) =>
+                      setConfig((prev) => ({ ...prev, grounding: { ...prev.grounding, model: e.target.value } }))
+                    }
+                  />
+                  <Input.Password
+                    size="small"
+                    placeholder="API Key（本地 Ollama 可留空）"
+                    value={config.grounding.apiKey}
+                    onChange={(e) =>
+                      setConfig((prev) => ({ ...prev, grounding: { ...prev.grounding, apiKey: e.target.value } }))
+                    }
+                  />
+                </>
+              ) : null}
+              <div className="app-automation-settings__actions">
+                <span className="app-automation-settings__note">
+                  动作后自动校验（L3）
+                  <Switch
+                    size="small"
+                    style={{ marginLeft: 6 }}
+                    checked={config.microReflection}
+                    onChange={(checked) => setConfig((prev) => ({ ...prev, microReflection: checked }))}
+                  />
+                </span>
+                <span className="app-automation-settings__note">
+                  网页优先 DOM（R1）
+                  <Switch
+                    size="small"
+                    style={{ marginLeft: 6 }}
+                    checked={config.preferBrowserDomRoute}
+                    onChange={(checked) => setConfig((prev) => ({ ...prev, preferBrowserDomRoute: checked }))}
+                  />
+                </span>
+                <Button size="small" loading={savingConfig} onClick={() => void persistConfig(config)}>
+                  保存配置
+                </Button>
+              </div>
+
+              {skills.length > 0 ? (
+                <div className="app-automation-settings__fields">
+                  <p className="app-automation-settings__note">S4 已沉淀应用技能（{skills.length}）</p>
+                  {skills.slice(0, 6).map((skill) => (
+                    <div key={skill.id} className="app-automation-settings__actions">
+                      <Tag color={skill.status === "active" ? "green" : skill.status === "stale" ? "orange" : "default"}>
+                        {skill.status}
+                      </Tag>
+                      <span className="app-automation-settings__note">
+                        {skill.displayName}（成功 {skill.successCount} / 失败 {skill.failureCount}）
+                      </span>
+                      {skill.status === "stale" || skill.status === "disabled" ? (
+                        <Button size="small" type="link" onClick={() => void handleSkillStatusToggle(skill, "active")}>
+                          恢复
+                        </Button>
+                      ) : (
+                        <Button size="small" type="link" onClick={() => void handleSkillStatusToggle(skill, "disabled")}>
+                          停用
+                        </Button>
+                      )}
+                      <Button size="small" type="link" danger onClick={() => void handleDeleteSkill(skill)}>
+                        删除
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           {permissions ? (
             <div className="app-automation-settings__fields" aria-live="polite">
               <p className="app-automation-settings__note">
-                辅助功能：{permissions.accessibility === true ? "已授权" : permissions.accessibility === false ? "未授权" : "未知"} ·
-                屏幕录制：{permissions.screenRecording === true ? "已授权" : permissions.screenRecording === false ? "未授权" : "未知"}
+                辅助功能：
+                {permissions.accessibility === true ? "已授权" : permissions.accessibility === false ? "未授权" : "未知"} ·
+                屏幕录制：
+                {permissions.screenRecording === true ? "已授权" : permissions.screenRecording === false ? "未授权" : "未知"}
               </p>
               <p className="app-automation-settings__note">{permissions.hint}</p>
               {permissions.bundleId ? <p className="app-automation-settings__note">权限身份：{permissions.bundleId}</p> : null}
@@ -239,21 +517,49 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
           ) : null}
           {permissionError ? <Alert type="warning" showIcon title="权限状态未知" description={permissionError} /> : null}
           {driverError ? <Alert type="warning" showIcon title="驱动状态未知" description={driverError} /> : null}
-          {connection ? <Alert type={connection.ok ? "success" : "warning"} showIcon
-            title={connection.ok ? `已连通 · ${connection.tools ?? 0} 个工具` : "连接自检失败"}
-            description={connection.ok ? "已完成握手与工具发现。实际操作仍需读取目标窗口并验证结果。" : connection.error} /> : null}
+          {connection ? (
+            <Alert
+              type={connection.ok ? "success" : "warning"}
+              showIcon
+              title={connection.ok ? `已连通 · ${connection.tools ?? 0} 个工具` : "连接自检失败"}
+              description={connection.ok ? "已完成握手与工具发现。实际操作仍需读取目标窗口并验证结果。" : connection.error}
+            />
+          ) : null}
           <p className="app-automation-settings__note">{cuaDriverStatus?.hint}</p>
         </div>
       </details>
       <footer className="app-automation-settings__footer">
-        {onClose ? <Button size="small" type="text" onClick={onClose}>关闭</Button> : <span />}
-        <Button size="small" type="primary" loading={cuaDriverBusy || permissionBusy || connectionBusy}
+        {onClose ? (
+          <Button size="small" type="text" onClick={onClose}>
+            关闭
+          </Button>
+        ) : (
+          <span />
+        )}
+        <Button
+          size="small"
+          type="primary"
+          loading={cuaDriverBusy || permissionBusy || connectionBusy}
           disabled={busy || cuaDriverStatus?.platformMacos !== true}
           onClick={() => {
-            if (cuaDriverStatus?.installed && registration === "configured") void Promise.all([checkConnection(), refreshPermissions()]);
-            else void handleComputerUseOneClick();
-          }}>
-          {!cuaDriverStatus?.installed ? "一键安装" : registration === "configured" ? "检查状态" : registration === "disabled" ? "启用接入" : registration === "invalid" ? "检查接入" : "接入 Agent"}
+            if (cuaDriverStatus?.installed && effectiveConfigured) {
+              void Promise.all([checkConnection(), refreshPermissions()]);
+            } else {
+              void handleComputerUseOneClick();
+            }
+          }}
+        >
+          {!cuaDriverStatus?.installed
+            ? "一键安装"
+            : effectiveConfigured
+              ? "检查状态"
+              : registration === "disabled"
+                ? "启用接入"
+                : registration === "invalid"
+                  ? "检查接入"
+                  : isHybrid
+                    ? "启用混合模式"
+                    : "接入 Agent"}
         </Button>
       </footer>
     </section>

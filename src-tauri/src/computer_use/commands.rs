@@ -1,0 +1,102 @@
+//! Tauri IPC commands for Wise Hybrid Computer Use.
+
+use crate::computer_use::gateway::ComputerUseGatewayState;
+use crate::computer_use::store::{
+    delete_skill, list_distillation_candidates, list_skills, list_trajectories, load_config,
+    save_config, set_skill_status, sync_router_skill,
+};
+use crate::computer_use::{
+    ComputerUseConfig, ComputerUseGatewayStatus, ComputerUseSkillRecord,
+    ComputerUseTrajectoryRecord, DistillationCandidate,
+};
+use crate::wise_db::WiseDb;
+use tauri::{AppHandle, State};
+
+#[tauri::command]
+pub fn computer_use_get_config(db: State<'_, WiseDb>) -> Result<ComputerUseConfig, String> {
+    load_config(&db)
+}
+
+#[tauri::command]
+pub fn computer_use_save_config(
+    db: State<'_, WiseDb>,
+    config: ComputerUseConfig,
+) -> Result<ComputerUseConfig, String> {
+    let saved = save_config(&db, config)?;
+    let _ = sync_router_skill(saved.prefer_browser_dom_route);
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn computer_use_gateway_status(
+    db: State<'_, WiseDb>,
+    gateway: State<'_, ComputerUseGatewayState>,
+) -> Result<ComputerUseGatewayStatus, String> {
+    Ok(gateway.snapshot(&db))
+}
+
+#[tauri::command]
+pub async fn computer_use_gateway_start(
+    app: AppHandle,
+    db: State<'_, WiseDb>,
+    gateway: State<'_, ComputerUseGatewayState>,
+) -> Result<ComputerUseGatewayStatus, String> {
+    let config = load_config(&db).unwrap_or_default();
+    let _ = sync_router_skill(config.prefer_browser_dom_route);
+    gateway.ensure_started(&app).await?;
+    Ok(gateway.snapshot(&db))
+}
+
+#[tauri::command]
+pub fn computer_use_gateway_stop(
+    db: State<'_, WiseDb>,
+    gateway: State<'_, ComputerUseGatewayState>,
+) -> Result<ComputerUseGatewayStatus, String> {
+    gateway.stop();
+    Ok(gateway.snapshot(&db))
+}
+
+#[tauri::command]
+pub fn computer_use_sync_router_skill(db: State<'_, WiseDb>) -> Result<String, String> {
+    let config = load_config(&db).unwrap_or_default();
+    let path = sync_router_skill(config.prefer_browser_dom_route)?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn computer_use_list_skills(
+    db: State<'_, WiseDb>,
+    app_bundle_id: Option<String>,
+) -> Result<Vec<ComputerUseSkillRecord>, String> {
+    list_skills(&db, app_bundle_id.as_deref())
+}
+
+#[tauri::command]
+pub fn computer_use_set_skill_status(
+    db: State<'_, WiseDb>,
+    skill_id: String,
+    status: String,
+) -> Result<ComputerUseSkillRecord, String> {
+    set_skill_status(&db, &skill_id, &status)
+}
+
+#[tauri::command]
+pub fn computer_use_delete_skill(db: State<'_, WiseDb>, skill_id: String) -> Result<(), String> {
+    delete_skill(&db, &skill_id)
+}
+
+#[tauri::command]
+pub fn computer_use_list_trajectories(
+    db: State<'_, WiseDb>,
+    limit: Option<i64>,
+) -> Result<Vec<ComputerUseTrajectoryRecord>, String> {
+    list_trajectories(&db, limit.unwrap_or(50))
+}
+
+#[tauri::command]
+pub fn computer_use_list_distillation_candidates(
+    db: State<'_, WiseDb>,
+    limit: Option<i64>,
+) -> Result<Vec<DistillationCandidate>, String> {
+    list_distillation_candidates(&db, limit.unwrap_or(20))
+}

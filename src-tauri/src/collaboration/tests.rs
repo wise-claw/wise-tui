@@ -3120,9 +3120,17 @@ fn bot_blueprint_export_strips_secrets_and_import_restores_skills_and_paused_rou
 
 #[test]
 fn bot_roster_prefs_and_background_task_deliverable_lifecycle() {
-    let (c, repos) = setup();
-    let parent_id = enabled_global_agent(&c, "发布搭档");
-    let worker_id = enabled_global_agent(&c, "评审搭档");
+    let env = setup();
+    let c = &env.conn;
+    let repos = &env.repos;
+    let make_global = |name: &str| {
+        let mut cfg = AgentConfig::default();
+        cfg.scope = "global".into();
+        cfg.run_policy.isolation = "best_effort".into();
+        enabled_agent_with(c, name, &[], cfg)
+    };
+    let parent_id = make_global("发布搭档");
+    let worker_id = make_global("评审搭档");
 
     // 1. Update roster preferences (pinning, avatar style, role badge, bound repository)
     let prefs = super::bot_workbench::update_bot_roster_prefs(
@@ -3237,10 +3245,9 @@ fn bot_roster_prefs_and_background_task_deliverable_lifecycle() {
     assert_eq!(cancelled.status, "cancelled");
 
     // 6. Claiming a foreground task for a Bot with bound_repository_id mounts repo path in add_dirs and prompt
-    let fg = dispatch(
-        &c,
-        &repos,
-        DispatchIntentInput {
+    let fg = requirements::dispatch_to_agent(
+        c,
+        &DispatchIntentInput {
             request_id: "fg-bound-repo-1".into(),
             agent_id: parent_id.clone(),
             mode: "execute".into(),
@@ -3248,10 +3255,12 @@ fn bot_roster_prefs_and_background_task_deliverable_lifecycle() {
             thread_id: Some(thread.id.clone()),
             ..Default::default()
         },
+        repos,
+        &env.matrix,
     )
     .unwrap();
     assert!(fg.requirement_id.is_some());
-    let claimed = claim_one(&c, &repos);
+    let claimed = claim(&env);
     assert!(
         claimed.spawn.add_dirs.iter().any(|dir| dir == &repos.get(&1).unwrap().path),
         "bound repository path should be mounted in spawn.add_dirs"
@@ -3266,10 +3275,10 @@ fn bot_roster_prefs_and_background_task_deliverable_lifecycle() {
     );
 
     // 7. Bridge CLI bg-dispatch & bg-list work from a running global Bot attempt
-    let att = model::load_attempt(&c, &claimed.attempt.id).unwrap();
-    let step = bridge::agent_command(
-        &c,
-        &repos,
+    let att = model::load_attempt(c, &claimed.attempt.id).unwrap();
+    let step = agent_command(
+        c,
+        repos,
         &att,
         "bg-dispatch",
         &json!({
@@ -3280,14 +3289,14 @@ fn bot_roster_prefs_and_background_task_deliverable_lifecycle() {
         }),
     )
     .unwrap();
-    let bridge::Step::Done(dispatched_val) = step else {
+    let Step::Done(dispatched_val) = step else {
         panic!("expected Step::Done from bg-dispatch");
     };
     assert_eq!(dispatched_val["title"].as_str(), Some("整理发布清单"));
     assert_eq!(dispatched_val["engineId"].as_str(), Some("codex-rpc"));
 
-    let list_step = bridge::agent_command(&c, &repos, &att, "bg-list", &json!({})).unwrap();
-    let bridge::Step::Done(list_val) = list_step else {
+    let list_step = agent_command(c, repos, &att, "bg-list", &json!({})).unwrap();
+    let Step::Done(list_val) = list_step else {
         panic!("expected Step::Done from bg-list");
     };
     assert!(list_val.as_array().unwrap().len() >= 2);

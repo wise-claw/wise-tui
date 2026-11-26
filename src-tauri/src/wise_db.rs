@@ -91,6 +91,7 @@ const MIGRATION_074: &str = include_str!("../migrations/074_bot_studio_orchestra
 const MIGRATION_075: &str = include_str!("../migrations/075_a2a_protocol.sql");
 const MIGRATION_076: &str = include_str!("../migrations/076_a2a_enhancements.sql");
 const MIGRATION_077: &str = include_str!("../migrations/077_performance_indexes_v2.sql");
+const MIGRATION_078: &str = include_str!("../migrations/078_computer_use_hybrid.sql");
 const PLATFORM_SPLIT_PROMPT_SEED_JSON: &str =
     include_str!("../migrations/005_platform_split_prompt_seed.json");
 
@@ -352,6 +353,7 @@ const MIGRATIONS: &[Migration] = &[
     Migration { name: "075_a2a_protocol", action: MigrationAction::Sql(MIGRATION_075) },
     Migration { name: "076_a2a_enhancements", action: MigrationAction::Sql(MIGRATION_076) },
     Migration { name: "077_performance_indexes_v2", action: MigrationAction::Sql(MIGRATION_077) },
+    Migration { name: "078_computer_use_hybrid", action: MigrationAction::Sql(MIGRATION_078) },
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -2175,6 +2177,7 @@ mod tests {
                 "075_a2a_protocol",
                 "076_a2a_enhancements",
                 "077_performance_indexes_v2",
+                "078_computer_use_hybrid",
             ]
         );
     }

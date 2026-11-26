@@ -84,6 +84,7 @@ mod opencode_acp_types;
 mod opencode_go_proxy;
 mod fcc_traces;
 mod free_claude_code;
+mod computer_use;
 mod cua_driver;
 mod dingtalk_enterprise_bot;
 mod dingtalk_stream_gateway;

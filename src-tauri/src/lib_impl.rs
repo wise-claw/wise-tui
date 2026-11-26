@@ -6,7 +6,7 @@ use crate::{
     antigravity_commands, qoder_commands, qwen_tts, wise_image_gen, wise_video_gen, claude_config_dir,
     claude_llm_proxy, claude_model_profiles,
     cursor_agent, cursor_acp_commands, cursor_disk, fcc_traces, free_claude_code, opencode_go_proxy,
-    code_review_commands, cua_driver, dingtalk_enterprise_bot, dingtalk_stream_gateway, extensions, git_commands,
+    code_review_commands, computer_use, cua_driver, dingtalk_enterprise_bot, dingtalk_stream_gateway, extensions, git_commands,
     main_window, mcp, my_extensions, native_cli_sessions,
     openspec_bootstrap, project_relative_files, remote_channels, repository_files, searxng, skills, skills_sh, system_resource,
     composer_image_gc, wise_data_cleanup, wise_db, wise_hud, wise_island, wise_mascot, wise_paths, wise_push,
@@ -348,6 +348,7 @@ pub fn run() {
         .manage(opencode_acp_commands::CodebuddyAcpSessionStore::default())
         .manage(chrome_devtools_monitor::ChromeDevtoolsMonitorState::default())
         .manage(stagehand_browse::StagehandBrowseState::default())
+        .manage(computer_use::gateway::ComputerUseGatewayState::default())
         .manage(crate::worktree_preview::WorktreePreviewServerState::default());
     #[cfg(target_os = "macos")]
     let builder = builder.manage(crate::macos_speech_stream::MacosStreamingSpeechState::default());
@@ -1072,6 +1073,17 @@ pub fn run() {
             cua_driver::check_cua_driver_permissions,
             cua_driver::install_cua_driver,
             cua_driver::macos_open_privacy_pane,
+            computer_use::commands::computer_use_get_config,
+            computer_use::commands::computer_use_save_config,
+            computer_use::commands::computer_use_gateway_status,
+            computer_use::commands::computer_use_gateway_start,
+            computer_use::commands::computer_use_gateway_stop,
+            computer_use::commands::computer_use_sync_router_skill,
+            computer_use::commands::computer_use_list_skills,
+            computer_use::commands::computer_use_set_skill_status,
+            computer_use::commands::computer_use_delete_skill,
+            computer_use::commands::computer_use_list_trajectories,
+            computer_use::commands::computer_use_list_distillation_candidates,
             #[cfg(target_os = "macos")]
             crate::macos_microphone::macos_request_microphone_access,
             #[cfg(target_os = "macos")]

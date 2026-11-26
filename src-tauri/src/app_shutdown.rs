@@ -66,6 +66,9 @@ pub(crate) fn shutdown_managed_processes(app: &AppHandle) -> ShutdownReport {
         .try_state::<WorktreePreviewServerState>()
         .map(|s| s.shutdown_all())
         .unwrap_or(0);
+    if let Some(gw) = app.try_state::<crate::computer_use::gateway::ComputerUseGatewayState>() {
+        gw.stop();
+    }
     let app_for_async = app.clone();
     let mut report = tauri::async_runtime::block_on(async move {
         let claude = app_for_async.try_state::<ClaudeProcessState>();
