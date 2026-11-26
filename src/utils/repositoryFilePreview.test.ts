@@ -47,6 +47,32 @@ describe("monacoLanguageFromRepositoryPath", () => {
     expect(monacoLanguageFromRepositoryPath("foo.xyz")).toBe("plaintext");
     expect(monacoLanguageFromRepositoryPath("src/main.ts")).toBe("typescript");
   });
+
+  test("maps Java / JVM / YAML / XML / backend config files to valid Monaco languages", () => {
+    expect(monacoLanguageFromRepositoryPath("src/main/java/com/acme/App.java")).toBe("java");
+    expect(monacoLanguageFromRepositoryPath("src/main/kotlin/com/acme/App.kt")).toBe("kotlin");
+    expect(monacoLanguageFromRepositoryPath("build.gradle.kts")).toBe("kotlin");
+    expect(monacoLanguageFromRepositoryPath("build.gradle")).toBe("java");
+    expect(monacoLanguageFromRepositoryPath("Jenkinsfile")).toBe("java");
+    expect(monacoLanguageFromRepositoryPath("src/main/scala/Main.scala")).toBe("scala");
+    expect(monacoLanguageFromRepositoryPath("src/main/resources/application.yaml")).toBe("yaml");
+    expect(monacoLanguageFromRepositoryPath("src/main/resources/application-prod.yml")).toBe("yaml");
+    expect(monacoLanguageFromRepositoryPath("pom.xml")).toBe("xml");
+    expect(monacoLanguageFromRepositoryPath("src/main/resources/mapper/UserMapper.xml")).toBe("xml");
+    expect(monacoLanguageFromRepositoryPath("schema/order.xsd")).toBe("xml");
+    expect(monacoLanguageFromRepositoryPath("web/index.jsp")).toBe("xml");
+    expect(monacoLanguageFromRepositoryPath("src/main/resources/application.properties")).toBe("ini");
+    expect(monacoLanguageFromRepositoryPath("Cargo.toml")).toBe("ini");
+    expect(monacoLanguageFromRepositoryPath(".env.production")).toBe("ini");
+    expect(monacoLanguageFromRepositoryPath("api/user.proto")).toBe("protobuf");
+    expect(monacoLanguageFromRepositoryPath("schema/user.graphql")).toBe("graphql");
+    expect(monacoLanguageFromRepositoryPath("db/migration/V1__init.sql")).toBe("sql");
+    expect(monacoLanguageFromRepositoryPath("Dockerfile.prod")).toBe("dockerfile");
+    expect(monacoLanguageFromRepositoryPath("infra/main.tf")).toBe("hcl");
+    expect(monacoLanguageFromRepositoryPath("scripts/deploy.rb")).toBe("ruby");
+    expect(monacoLanguageFromRepositoryPath("src/Program.cs")).toBe("csharp");
+    expect(monacoLanguageFromRepositoryPath("native/bridge.hpp")).toBe("cpp");
+  });
 });
 
 

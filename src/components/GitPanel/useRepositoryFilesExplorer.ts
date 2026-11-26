@@ -16,12 +16,16 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { safeUnlisten } from "../../utils/safeTauriUnlisten";
 import { isTauriIpcAlive } from "../../utils/tauriEnv";
 import {
+  EXPLORER_SEARCH_BACKEND_LIMIT,
   createRepositoryDirectory,
   createRepositoryFile,
   deleteRepositoryEntry,
   listRepositoryExplorerChildren,
+  listRepositoryExplorerChildrenCompact,
+  listRepositoryExplorerSubtree,
   renameRepositoryEntry,
   searchRepositoryFiles,
+  type CompactDirListing,
   type RepositoryExplorerEntry,
 } from "../../services/repositoryFiles";
 import { openInFinder, openWorkspaceIn } from "../../services/repository";
@@ -198,6 +202,7 @@ export function useRepositoryFilesExplorer({
   const [pendingLoadDirs, setPendingLoadDirs] = useState<ReadonlySet<string>>(() => new Set());
   const [childrenMapRevision, setChildrenMapRevision] = useState(0);
   const [searchResultRows, setSearchResultRows] = useState<ExplorerSearchResultRow[]>([]);
+  const [searchTruncated, setSearchTruncated] = useState(false);
   const [searchPending, setSearchPending] = useState(false);
   const [expandState, dispatchExpand] = useReducer(
     reduceRepositoryExplorerExpandState,
@@ -346,9 +351,17 @@ export function useRepositoryFilesExplorer({
       loadInFlightRef.current.add(normalizedDir);
       setLoadingDirPath(normalizedDir);
       try {
-        const children = normalizeExplorerEntries(
-          await listRepositoryExplorerChildren(requestPath, normalizedDir),
-        );
+        let children: RepositoryExplorerEntry[];
+        let compactDirs: CompactDirListing[] = [];
+        try {
+          const compact = await listRepositoryExplorerChildrenCompact(requestPath, normalizedDir);
+          children = normalizeExplorerEntries(compact.entries);
+          compactDirs = compact.compactDirs ?? [];
+        } catch {
+          children = normalizeExplorerEntries(
+            await listRepositoryExplorerChildren(requestPath, normalizedDir),
+          );
+        }
         const applyResult = isRootDir
           ? shouldApplyExplorerLoadResult({
               requestGeneration,
@@ -365,6 +378,12 @@ export function useRepositoryFilesExplorer({
         }
         commitLoadedChildrenByDir((prev) => {
           prev.set(normalizedDir, children);
+          for (const extra of compactDirs) {
+            const extraKey = explorerDirKey(extra.dir);
+            if (extraKey && !prev.has(extraKey)) {
+              prev.set(extraKey, normalizeExplorerEntries(extra.entries));
+            }
+          }
           return prev;
         });
         loadInFlightRef.current.delete(normalizedDir);
@@ -597,10 +616,24 @@ export function useRepositoryFilesExplorer({
     } else {
       void (async () => {
         try {
-          const children = await ensureRepositoryExplorerRootChildren(path);
+          let children: RepositoryExplorerEntry[];
+          let compactDirs: CompactDirListing[] = [];
+          try {
+            const compact = await listRepositoryExplorerChildrenCompact(path, "");
+            children = normalizeExplorerEntries(compact.entries);
+            compactDirs = compact.compactDirs ?? [];
+          } catch {
+            children = await ensureRepositoryExplorerRootChildren(path);
+          }
           if (!canApplyRootLoad()) return;
           setCachedRepositoryExplorerRootChildren(path, children);
-          const initial = new Map([["", children]]);
+          const initial = new Map<string, RepositoryExplorerEntry[]>([["", children]]);
+          for (const extra of compactDirs) {
+            const extraKey = explorerDirKey(extra.dir);
+            if (extraKey) {
+              initial.set(extraKey, normalizeExplorerEntries(extra.entries));
+            }
+          }
           loadedChildrenByDirRef.current = initial;
           setLoadedChildrenByDir(initial);
           setChildrenMapRevision((revision) => revision + 1);
@@ -644,6 +677,7 @@ export function useRepositoryFilesExplorer({
       normalizedQuery.length < MIN_EXPLORER_SEARCH_QUERY_LEN
     ) {
       setSearchResultRows([]);
+      setSearchTruncated(false);
       setSearchPending(false);
       return;
     }
@@ -656,9 +690,11 @@ export function useRepositoryFilesExplorer({
           return;
         }
         setSearchResultRows(searchEntriesToRows(entries));
+        setSearchTruncated(entries.length >= EXPLORER_SEARCH_BACKEND_LIMIT);
       } catch {
         if (!cancelled) {
           setSearchResultRows([]);
+          setSearchTruncated(false);
         }
       } finally {
         if (!cancelled) {
@@ -838,6 +874,7 @@ export function useRepositoryFilesExplorer({
             .then((entries) => {
               if (repositoryPathRef.current.trim() === requestPath) {
                 setSearchResultRows(searchEntriesToRows(entries));
+                setSearchTruncated(entries.length >= EXPLORER_SEARCH_BACKEND_LIMIT);
               }
             })
             .catch(() => {});
@@ -924,6 +961,69 @@ export function useRepositoryFilesExplorer({
     dispatchExpand({ type: "collapseAll" });
   }, []);
 
+  const handleExpandSubtree = useCallback(
+    async (dirPath: string) => {
+      const normalizedDir = explorerDirKey(dirPath);
+      const requestPath = repositoryPathRef.current.trim();
+      if (!requestPath || !normalizedDir) {
+        return;
+      }
+      setPendingLoadDirs((prev) => addPendingLoadDir(prev, normalizedDir));
+      try {
+        const listings = await listRepositoryExplorerSubtree(requestPath, normalizedDir);
+        if (
+          !shouldApplyExplorerChildLoadResult({
+            requestRepositoryPath: requestPath,
+            currentRepositoryPath: repositoryPathRef.current.trim(),
+          })
+        ) {
+          return;
+        }
+        const expandedKeys: string[] = [];
+        commitLoadedChildrenByDir((prev) => {
+          for (const listing of listings) {
+            const key = explorerDirKey(listing.dir);
+            prev.set(key, normalizeExplorerEntries(listing.entries));
+            if (key) {
+              expandedKeys.push(key);
+            }
+          }
+          return prev;
+        });
+        dispatchExpand({ type: "expandMany", dirs: expandedKeys });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        message.error(`展开子目录失败：${msg}`);
+      } finally {
+        setPendingLoadDirs((prev) => removePendingLoadDir(prev, normalizedDir));
+      }
+    },
+    [commitLoadedChildrenByDir],
+  );
+
+  const handleCollapseSubtree = useCallback((dirPath: string) => {
+    const normalizedDir = explorerDirKey(dirPath);
+    if (!normalizedDir) {
+      return;
+    }
+    dispatchExpand({ type: "pruneSubtree", rootPath: normalizedDir });
+  }, []);
+
+  const handleToggleDirRecursive = useCallback(
+    (dirPath: string) => {
+      const normalizedDir = explorerDirKey(dirPath);
+      if (!normalizedDir) {
+        return;
+      }
+      if (expandedDirsRef.current.has(normalizedDir)) {
+        handleCollapseSubtree(normalizedDir);
+      } else {
+        void handleExpandSubtree(normalizedDir);
+      }
+    },
+    [handleCollapseSubtree, handleExpandSubtree],
+  );
+
   const handleExplorerContextMenu = useCallback((event: MouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     if (target.closest("[data-repo-inline-create], [data-repo-inline-rename]")) {
@@ -1001,6 +1101,14 @@ export function useRepositoryFilesExplorer({
       setSelected({ path: normalized, isDir });
     },
     [expandAncestorsForDir, loadDirWithAncestors],
+  );
+
+  const handleRevealSearchDir = useCallback(
+    (dirPath: string) => {
+      onClearExplorerSearch?.();
+      void revealExplorerPath(dirPath, true);
+    },
+    [onClearExplorerSearch, revealExplorerPath],
   );
 
   useEffect(() => {
@@ -1196,6 +1304,27 @@ export function useRepositoryFilesExplorer({
           });
         },
       },
+      ...(snap.isDir && snap.path
+        ? [
+            { type: "divider" as const },
+            {
+              key: "expand-subtree",
+              label: "展开所有子目录",
+              onClick: () => {
+                close();
+                void handleExpandSubtree(snap.path);
+              },
+            },
+            {
+              key: "collapse-subtree",
+              label: "收起所有子目录",
+              onClick: () => {
+                close();
+                handleCollapseSubtree(snap.path);
+              },
+            },
+          ]
+        : []),
       { type: "divider" },
       {
         key: "search-file",
@@ -1246,7 +1375,14 @@ export function useRepositoryFilesExplorer({
       { type: "divider" },
       ...standardItems,
     ];
-  }, [explorerCtx, repositoryPath, openInlineCreate, startInlineRename]);
+  }, [
+    explorerCtx,
+    repositoryPath,
+    openInlineCreate,
+    startInlineRename,
+    handleExpandSubtree,
+    handleCollapseSubtree,
+  ]);
 
   const cancelInlineCreate = useCallback(() => {
     setInlineCreate(null);
@@ -1467,11 +1603,15 @@ export function useRepositoryFilesExplorer({
     filteredTree,
     childrenMapRevision,
     searchResultRows,
-    explorerSearchTruncated: false,
+    explorerSearchTruncated: searchTruncated,
     explorerSearchTooShort,
     explorerSearchPending,
     explorerContextMenuItems,
     handleToggleDir,
+    handleToggleDirRecursive,
+    handleExpandSubtree,
+    handleCollapseSubtree,
+    handleRevealSearchDir,
     expandEpoch,
     lastExpandPath,
     handleRefresh,

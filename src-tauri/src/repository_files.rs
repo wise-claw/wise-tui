@@ -1,6 +1,6 @@
 use crate::project_workspace_paths::expand_tilde_in_path;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BinaryHeap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Component, Path, PathBuf};
@@ -67,6 +67,20 @@ pub(crate) struct RepositoryExplorerEntry {
     is_dir: bool,
 }
 
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CompactDirListing {
+    dir: String,
+    entries: Vec<RepositoryExplorerEntry>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RepositoryExplorerCompactChildren {
+    entries: Vec<RepositoryExplorerEntry>,
+    compact_dirs: Vec<CompactDirListing>,
+}
+
 fn searchable_walk_entry(
     entry: &walkdir::DirEntry,
     root_path: &Path,
@@ -87,17 +101,197 @@ fn searchable_walk_entry(
     Some((rel, is_dir))
 }
 
-fn score_repository_search_match(base_l: &str, rel_l: &str, q: &str) -> Option<u8> {
-    if !rel_l.contains(q) && !base_l.contains(q) {
-        return None;
+/// Pre-parsed query representation so we avoid re-allocating per walked entry.
+struct ParsedFileSearchQuery {
+    raw: String,
+    /// Java package style: dots turned into slashes when query has `.` and no `/`.
+    dot_as_slash: Option<String>,
+    /// Multi-segment slash query (e.g. `order/OrderService` skipping middle dirs).
+    slash_segments: Vec<String>,
+    /// Multi-token whitespace query (e.g. `order service`).
+    space_tokens: Vec<String>,
+    /// Lowercase chars for subsequence / CamelCase matching on filename.
+    chars: Vec<char>,
+}
+
+impl ParsedFileSearchQuery {
+    fn new(q: &str) -> Self {
+        let dot_as_slash = if q.contains('.') && !q.contains('/') {
+            let converted = q.replace('.', "/");
+            if converted.contains('/') {
+                Some(converted)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let slash_segments: Vec<String> = if q.contains('/') {
+            q.split('/')
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let space_tokens: Vec<String> = if q.contains(char::is_whitespace) {
+            q.split_whitespace().map(|s| s.to_string()).collect()
+        } else {
+            Vec::new()
+        };
+        let chars: Vec<char> = q.chars().collect();
+        Self {
+            raw: q.to_string(),
+            dot_as_slash,
+            slash_segments,
+            space_tokens,
+            chars,
+        }
     }
-    Some(if base_l.starts_with(q) {
-        0u8
-    } else if base_l.contains(q) {
-        1u8
-    } else {
-        2u8
-    })
+}
+
+/// Ordered cross-level path segment match: each segment must appear in `rel_l` in order,
+/// allowing arbitrary intermediate directories (e.g. `src/main/java/com/...`) in between.
+fn matches_ordered_segments(rel_l: &str, segments: &[String]) -> bool {
+    let mut cursor = 0usize;
+    for seg in segments {
+        let Some(pos) = rel_l[cursor..].find(seg.as_str()) else {
+            return false;
+        };
+        cursor += pos + seg.len();
+    }
+    true
+}
+
+/// Subsequence match on filename (e.g. `osi` -> `orderserviceimpl.java`),
+/// returning true if all query chars appear in order in `base_l`.
+fn matches_filename_subsequence(base_l: &str, q_chars: &[char]) -> bool {
+    if q_chars.len() < 2 || q_chars.len() > base_l.len() {
+        return false;
+    }
+    let mut qi = 0usize;
+    for ch in base_l.chars() {
+        if ch == q_chars[qi] {
+            qi += 1;
+            if qi == q_chars.len() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Check if query matches CamelCase / word-boundary initials of the original filename
+/// (e.g. `osi` -> `OrderServiceImpl.java` or `order_service_impl.rs`).
+fn matches_filename_initials(base_orig: &str, q_chars: &[char]) -> bool {
+    if q_chars.len() < 2 {
+        return false;
+    }
+    let mut qi = 0usize;
+    let mut prev_sep = true;
+    let mut prev_lower = false;
+    for ch in base_orig.chars() {
+        if ch == '_' || ch == '-' || ch == '.' || ch == ' ' {
+            prev_sep = true;
+            prev_lower = false;
+            continue;
+        }
+        let is_boundary = prev_sep || (prev_lower && ch.is_uppercase());
+        if is_boundary {
+            if let Some(lc) = ch.to_lowercase().next() {
+                if lc == q_chars[qi] {
+                    qi += 1;
+                    if qi == q_chars.len() {
+                        return true;
+                    }
+                }
+            }
+        }
+        prev_sep = false;
+        prev_lower = ch.is_lowercase();
+    }
+    false
+}
+
+fn score_repository_search_match(
+    base_orig: &str,
+    base_l: &str,
+    rel_l: &str,
+    parsed: &ParsedFileSearchQuery,
+) -> Option<u8> {
+    let q = parsed.raw.as_str();
+    if base_l == q {
+        return Some(0);
+    }
+    if base_l.starts_with(q) {
+        return Some(1);
+    }
+    if base_l.contains(q) {
+        return Some(2);
+    }
+    if rel_l.contains(q) {
+        return Some(3);
+    }
+    // Java package dot notation: e.g. `com.acme.order.OrderService` -> `com/acme/order/orderservice`
+    if let Some(ref dot_q) = parsed.dot_as_slash {
+        if rel_l.contains(dot_q.as_str()) {
+            return Some(3);
+        }
+        let dot_segs: Vec<&str> = dot_q.split('/').filter(|s| !s.is_empty()).collect();
+        if dot_segs.len() >= 2 {
+            let mut cursor = 0usize;
+            let mut all_ok = true;
+            for seg in &dot_segs {
+                if let Some(pos) = rel_l[cursor..].find(*seg) {
+                    cursor += pos + seg.len();
+                } else {
+                    all_ok = false;
+                    break;
+                }
+            }
+            if all_ok {
+                let last_in_base = dot_segs.last().is_some_and(|last| base_l.contains(*last));
+                return Some(if last_in_base { 4 } else { 5 });
+            }
+        }
+    }
+    // Multi-segment cross-level path: e.g. `order/OrderService` skipping `src/main/java/com/...`
+    if parsed.slash_segments.len() >= 2 && matches_ordered_segments(rel_l, &parsed.slash_segments) {
+        let last_in_base = parsed
+            .slash_segments
+            .last()
+            .is_some_and(|last| base_l.contains(last.as_str()));
+        return Some(if last_in_base { 4 } else { 5 });
+    }
+    // Multi-token whitespace query: e.g. `order service`
+    if parsed.space_tokens.len() >= 2
+        && parsed
+            .space_tokens
+            .iter()
+            .all(|tok| rel_l.contains(tok.as_str()))
+    {
+        let last_in_base = parsed
+            .space_tokens
+            .last()
+            .is_some_and(|last| base_l.contains(last.as_str()));
+        return Some(if last_in_base { 4 } else { 5 });
+    }
+    // CamelCase / word-boundary initials on filename: e.g. `OSI` -> `OrderServiceImpl.java`
+    if !q.contains('/')
+        && !q.contains(char::is_whitespace)
+        && matches_filename_initials(base_orig, &parsed.chars)
+    {
+        return Some(6);
+    }
+    // General filename subsequence fallback for non-slash queries (length >= 3 to avoid noise)
+    if parsed.chars.len() >= 3
+        && !q.contains('/')
+        && !q.contains(char::is_whitespace)
+        && matches_filename_subsequence(base_l, &parsed.chars)
+    {
+        return Some(7);
+    }
+    None
 }
 
 fn sort_repository_search_results(entries: &mut [RepositoryExplorerEntry]) {
@@ -108,7 +302,35 @@ fn sort_repository_search_results(entries: &mut [RepositoryExplorerEntry]) {
     });
 }
 
-/// Fast in-process file/directory search for @ mentions (no shell spawn).
+/// Ranking key for bounded top-K heap in `search_repository_files_blocking`.
+/// Lower rank = better match: smaller score, then shorter path, then files/dirs tie-break.
+#[derive(Eq, PartialEq)]
+struct SearchCandidate {
+    score: u8,
+    path_len: usize,
+    is_file: bool,
+    path: String,
+    is_dir: bool,
+}
+
+impl Ord for SearchCandidate {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // Max-heap pops the WORST item first so we can keep the K BEST items.
+        self.score
+            .cmp(&other.score)
+            .then_with(|| self.path_len.cmp(&other.path_len))
+            .then_with(|| self.is_file.cmp(&other.is_file))
+            .then_with(|| self.path.cmp(&other.path))
+    }
+}
+
+impl PartialOrd for SearchCandidate {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Fast in-process file/directory search for @ mentions and explorer search (no shell spawn).
 ///
 /// WalkDir 是纯同步 IO，放在 `spawn_blocking` 中执行以免阻塞 tokio 运行时。
 #[tauri::command]
@@ -128,8 +350,8 @@ fn search_repository_files_blocking(
     query: String,
     relative_dir: String,
 ) -> Result<Vec<RepositoryExplorerEntry>, String> {
-    const MAX_RESULTS: usize = 50;
-    const MAX_MATCH_COLLECT: usize = 150;
+    const MAX_RESULTS: usize = 200;
+    const MAX_EMPTY_QUERY_RESULTS: usize = 50;
     const MAX_SCAN_ENTRIES: usize = 300_000;
 
     let root_path = PathBuf::from(&root);
@@ -145,10 +367,11 @@ fn search_repository_files_blocking(
         return Err(format!("搜索目录不存在或不是目录：{relative_dir}"));
     }
 
-    // 规范化查询串：trim 空白 + 小写 + 去掉所有前导 `/`，把 `/core/index` / `///core/index`
+    // 规范化查询串：trim 空白 + 反斜杠转正斜杠 + 小写 + 去掉所有前导 `/`，把 `/core/index` / `///core/index`
     // 当作 `core/index` 处理，与仓库相对路径（前缀统一为 `dir/...`，不以 `/` 开头）对齐。
     let q = query
         .trim()
+        .replace('\\', "/")
         .trim_start_matches('/')
         .to_lowercase();
     let mut scanned: usize = 0;
@@ -177,14 +400,16 @@ fn search_repository_files_blocking(
                 continue;
             };
             out.push(RepositoryExplorerEntry { path, is_dir });
-            if out.len() >= MAX_RESULTS {
+            if out.len() >= MAX_EMPTY_QUERY_RESULTS {
                 break;
             }
         }
         sort_repository_search_results(&mut out);
         Ok(out)
     } else {
-        let mut scored: Vec<(u8, String, bool)> = Vec::new();
+        let parsed = ParsedFileSearchQuery::new(&q);
+        // 有界最大堆：遍历完整目录树（不受深度或早期目录命中数量截断），始终保留评分最高的 MAX_RESULTS 项。
+        let mut heap: BinaryHeap<SearchCandidate> = BinaryHeap::with_capacity(MAX_RESULTS + 1);
         for entry in walker.filter_map(|e| e.ok()) {
             scanned += 1;
             if scanned > MAX_SCAN_ENTRIES {
@@ -193,25 +418,37 @@ fn search_repository_files_blocking(
             let Some((rel, is_dir)) = searchable_walk_entry(&entry, &root_path) else {
                 continue;
             };
+            let base_orig = rel.rsplit('/').next().unwrap_or(&rel);
             let rel_l = rel.to_lowercase();
             let base_l = rel_l.rsplit('/').next().unwrap_or(&rel_l);
-            let Some(score) = score_repository_search_match(base_l, &rel_l, &q) else {
+            let Some(score) = score_repository_search_match(base_orig, base_l, &rel_l, &parsed)
+            else {
                 continue;
             };
-            scored.push((score, rel, is_dir));
-            if scored.len() >= MAX_MATCH_COLLECT {
-                break;
+            let candidate = SearchCandidate {
+                score,
+                path_len: rel.len(),
+                is_file: !is_dir,
+                path: rel,
+                is_dir,
+            };
+            if heap.len() < MAX_RESULTS {
+                heap.push(candidate);
+            } else if let Some(worst) = heap.peek() {
+                if candidate < *worst {
+                    heap.pop();
+                    heap.push(candidate);
+                }
             }
         }
-        scored.sort_by(|a, b| {
-            a.0.cmp(&b.0)
-                .then_with(|| a.1.len().cmp(&b.1.len()))
-                .then_with(|| b.2.cmp(&a.2))
-        });
-        scored.truncate(MAX_RESULTS);
-        Ok(scored
+        let mut sorted: Vec<SearchCandidate> = heap.into_vec();
+        sorted.sort();
+        Ok(sorted
             .into_iter()
-            .map(|(_, path, is_dir)| RepositoryExplorerEntry { path, is_dir })
+            .map(|c| RepositoryExplorerEntry {
+                path: c.path,
+                is_dir: c.is_dir,
+            })
             .collect())
     }
 }
@@ -633,6 +870,135 @@ fn list_repository_explorer_children_blocking(
     Ok(out)
 }
 
+/// Fast single-child directory probe: reads at most 2 visible entries from `dir_path`.
+/// Returns `Some(only_child_entry)` iff the directory contains exactly one visible entry and it is a directory.
+fn peek_single_child_dir(dir_path: &Path, dir_rel: &str) -> Option<RepositoryExplorerEntry> {
+    let read_dir = fs::read_dir(dir_path).ok()?;
+    let mut only_dir: Option<String> = None;
+    for entry in read_dir {
+        let entry = entry.ok()?;
+        let file_type = entry.file_type().ok()?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.is_empty() || name == "." || name == ".." {
+            continue;
+        }
+        let is_dir = file_type.is_dir();
+        if is_dir && should_hide_explorer_dir(&name) {
+            continue;
+        }
+        if !is_dir {
+            return None;
+        }
+        if only_dir.is_some() {
+            return None;
+        }
+        only_dir = Some(name);
+    }
+    let child_name = only_dir?;
+    let child_rel = if dir_rel.is_empty() {
+        child_name
+    } else {
+        format!("{dir_rel}/{child_name}")
+    };
+    Some(RepositoryExplorerEntry {
+        path: child_rel,
+        is_dir: true,
+    })
+}
+
+/// List immediate children of one directory AND pre-peek single-child directory chains
+/// (e.g. `src/main/java/com/example/app`) so Java-style deep packages collapse in one IPC round-trip.
+#[tauri::command]
+pub(crate) async fn list_repository_explorer_children_compact(
+    root: String,
+    relative_dir: String,
+) -> Result<RepositoryExplorerCompactChildren, String> {
+    crate::blocking_ipc::run_blocking("list_repository_explorer_children_compact", move || {
+        list_repository_explorer_children_compact_blocking(root, relative_dir)
+    })
+    .await
+}
+
+fn list_repository_explorer_children_compact_blocking(
+    root: String,
+    relative_dir: String,
+) -> Result<RepositoryExplorerCompactChildren, String> {
+    const MAX_COMPACT_CHAIN_DEPTH: usize = 32;
+    const MAX_DIRS_TO_PEEK: usize = 64;
+
+    let entries = list_repository_explorer_children_blocking(root.clone(), relative_dir.clone())?;
+    let root_path = expand_tilde_in_path(&root);
+    let mut compact_dirs: Vec<CompactDirListing> = Vec::new();
+
+    let dir_entries: Vec<&RepositoryExplorerEntry> = entries.iter().filter(|e| e.is_dir).collect();
+    if dir_entries.len() <= MAX_DIRS_TO_PEEK {
+        for dir_entry in dir_entries {
+            let mut current_rel = dir_entry.path.clone();
+            for _ in 0..MAX_COMPACT_CHAIN_DEPTH {
+                let Ok(current_path) = explorer_join_dir(&root_path, &current_rel) else {
+                    break;
+                };
+                let Some(only_child) = peek_single_child_dir(&current_path, &current_rel) else {
+                    break;
+                };
+                let next_rel = only_child.path.clone();
+                compact_dirs.push(CompactDirListing {
+                    dir: current_rel,
+                    entries: vec![only_child],
+                });
+                current_rel = next_rel;
+            }
+        }
+    }
+
+    Ok(RepositoryExplorerCompactChildren {
+        entries,
+        compact_dirs,
+    })
+}
+
+/// List a bounded subtree of directories under `relative_dir` in BFS order for recursive expand.
+#[tauri::command]
+pub(crate) async fn list_repository_explorer_subtree(
+    root: String,
+    relative_dir: String,
+) -> Result<Vec<CompactDirListing>, String> {
+    crate::blocking_ipc::run_blocking("list_repository_explorer_subtree", move || {
+        list_repository_explorer_subtree_blocking(root, relative_dir)
+    })
+    .await
+}
+
+fn list_repository_explorer_subtree_blocking(
+    root: String,
+    relative_dir: String,
+) -> Result<Vec<CompactDirListing>, String> {
+    const MAX_SUBTREE_DIRS: usize = 200;
+    const MAX_SUBTREE_DEPTH: usize = 32;
+
+    let normalized_start = relative_dir.trim().trim_matches('/').to_string();
+    let mut queue: VecDeque<(String, usize)> = VecDeque::new();
+    queue.push_back((normalized_start, 0));
+    let mut listings: Vec<CompactDirListing> = Vec::new();
+
+    while let Some((dir, depth)) = queue.pop_front() {
+        if listings.len() >= MAX_SUBTREE_DIRS {
+            break;
+        }
+        let entries = list_repository_explorer_children_blocking(root.clone(), dir.clone())?;
+        if depth < MAX_SUBTREE_DEPTH {
+            for entry in &entries {
+                if entry.is_dir && listings.len() + queue.len() < MAX_SUBTREE_DIRS {
+                    queue.push_back((entry.path.clone(), depth + 1));
+                }
+            }
+        }
+        listings.push(CompactDirListing { dir, entries });
+    }
+
+    Ok(listings)
+}
+
 /// List files and directories (including empty folders) for explorer tree UI.
 #[tauri::command]
 pub(crate) async fn list_repository_explorer_entries(
@@ -968,6 +1334,86 @@ mod repository_search_tests {
 
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn search_repository_files_finds_deep_java_files_despite_many_shallow_matches() {
+        let root = std::env::temp_dir().join("wise-repo-search-deep-java-test");
+        let _ = fs::remove_dir_all(&root);
+        // Create 200+ decoy files under a shallow `order/` dir to ensure we never break early.
+        fs::create_dir_all(root.join("aaa-order-decoy")).unwrap();
+        for i in 0..220 {
+            fs::write(root.join(format!("aaa-order-decoy/item_{i:03}.txt")), "x").unwrap();
+        }
+        // Deep 11-level Java package path
+        let deep_dir = root.join("zzz-module/src/main/java/com/acme/platform/domain/order/service/impl");
+        fs::create_dir_all(&deep_dir).unwrap();
+        fs::write(deep_dir.join("OrderServiceImpl.java"), "class OrderServiceImpl {}").unwrap();
+        fs::write(deep_dir.join("Order.java"), "class Order {}").unwrap();
+
+        // Exact filename match in deep dir must rank ahead of 220 shallow path-substring decoys.
+        let results = search_repository_files_blocking(
+            root.to_string_lossy().to_string(),
+            "Order.java".into(),
+            String::new(),
+        )
+        .expect("deep exact search");
+        assert_eq!(
+            results.first().map(|e| e.path.as_str()),
+            Some("zzz-module/src/main/java/com/acme/platform/domain/order/service/impl/Order.java"),
+            "deep exact file must rank first: {results:?}",
+        );
+
+        // Even searching `order` must surface `Order.java` and `OrderServiceImpl.java` ahead of path-only decoys.
+        let broad = search_repository_files_blocking(
+            root.to_string_lossy().to_string(),
+            "order".into(),
+            String::new(),
+        )
+        .expect("broad order search");
+        assert!(
+            broad.iter().take(5).any(|e| e.path.ends_with("/Order.java")),
+            "deep Order.java must not be drowned out by 220 shallow decoys: {:?}",
+            broad.iter().take(10).collect::<Vec<_>>(),
+        );
+
+        // Cross-level slash query skipping `src/main/java/com/acme/...`
+        let cross_level = search_repository_files_blocking(
+            root.to_string_lossy().to_string(),
+            "zzz-module/OrderServiceImpl".into(),
+            String::new(),
+        )
+        .expect("cross-level search");
+        assert!(
+            cross_level.iter().any(|e| e.path.ends_with("OrderServiceImpl.java")),
+            "expected cross-level match: {cross_level:?}",
+        );
+
+        // Java package dot query
+        let java_pkg = search_repository_files_blocking(
+            root.to_string_lossy().to_string(),
+            "com.acme.platform.OrderServiceImpl".into(),
+            String::new(),
+        )
+        .expect("java dot query");
+        assert!(
+            java_pkg.iter().any(|e| e.path.ends_with("OrderServiceImpl.java")),
+            "expected java dot package match: {java_pkg:?}",
+        );
+
+        // CamelCase initials query `OSI` -> `OrderServiceImpl.java`
+        let camel = search_repository_files_blocking(
+            root.to_string_lossy().to_string(),
+            "OSI".into(),
+            String::new(),
+        )
+        .expect("camelCase initials query");
+        assert!(
+            camel.iter().any(|e| e.path.ends_with("OrderServiceImpl.java")),
+            "expected CamelCase match for OSI: {camel:?}",
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }
 
 #[cfg(test)]
@@ -1149,6 +1595,62 @@ mod explorer_children_tests {
         fs::create_dir_all(root.join(".cursor/commands")).unwrap();
         let joined = explorer_join_dir(&root, ".cursor/commands").unwrap();
         assert!(assert_joined_path_under_repo(&root, &joined).is_ok());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn compact_children_peeks_single_dir_java_package_chain() {
+        let root = std::env::temp_dir().join("wise-explorer-compact-chain-test");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src/main/java/com/acme/order")).unwrap();
+        fs::write(root.join("src/main/java/com/acme/order/App.java"), "").unwrap();
+        fs::write(root.join("src/main/java/com/acme/order/Order.java"), "").unwrap();
+        fs::write(root.join("pom.xml"), "<project/>").unwrap();
+
+        let res = list_repository_explorer_children_compact_blocking(
+            root.to_string_lossy().to_string(),
+            String::new(),
+        )
+        .expect("compact root");
+
+        assert_eq!(res.entries.len(), 2);
+        let chain_dirs: Vec<&str> = res.compact_dirs.iter().map(|d| d.dir.as_str()).collect();
+        assert_eq!(
+            chain_dirs,
+            vec![
+                "src",
+                "src/main",
+                "src/main/java",
+                "src/main/java/com",
+                "src/main/java/com/acme",
+            ],
+            "expected full single-child dir chain pre-peeked: {chain_dirs:?}",
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn subtree_listing_loads_nested_java_dirs_in_one_call() {
+        let root = std::env::temp_dir().join("wise-explorer-subtree-test");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src/main/java/com/acme/controller")).unwrap();
+        fs::create_dir_all(root.join("src/main/java/com/acme/service")).unwrap();
+        fs::write(root.join("src/main/java/com/acme/controller/A.java"), "").unwrap();
+        fs::write(root.join("src/main/java/com/acme/service/B.java"), "").unwrap();
+
+        let listings = list_repository_explorer_subtree_blocking(
+            root.to_string_lossy().to_string(),
+            "src".to_string(),
+        )
+        .expect("subtree");
+
+        let dirs: Vec<&str> = listings.iter().map(|l| l.dir.as_str()).collect();
+        assert!(dirs.contains(&"src"));
+        assert!(dirs.contains(&"src/main/java/com/acme"));
+        assert!(dirs.contains(&"src/main/java/com/acme/controller"));
+        assert!(dirs.contains(&"src/main/java/com/acme/service"));
+
         let _ = fs::remove_dir_all(&root);
     }
 }

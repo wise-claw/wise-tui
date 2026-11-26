@@ -11,6 +11,7 @@ export interface ExplorerSearchResultListProps {
   selectedPath: string | null;
   onSelect: (path: string, isDir: boolean) => void;
   onOpenFile?: (path: string, options?: GitPanelOpenFileOptions) => void;
+  onRevealDir?: (dirPath: string) => void;
 }
 
 function ExplorerSearchResultRowItem({
@@ -18,19 +19,22 @@ function ExplorerSearchResultRowItem({
   selected,
   onSelect,
   onOpenFile,
+  onRevealDir,
 }: {
   row: ExplorerSearchResultRow;
   selected: boolean;
   onSelect: ExplorerSearchResultListProps["onSelect"];
   onOpenFile?: ExplorerSearchResultListProps["onOpenFile"];
+  onRevealDir?: ExplorerSearchResultListProps["onRevealDir"];
 }) {
   const { getFileStatus, getDirStatus, isEditorDirty } = useRepositoryExplorerGitStatus();
   const gitStatus = row.isDir ? null : getFileStatus(row.path);
   const dirStatus = row.isDir ? getDirStatus(row.path) : null;
   const editorDirty = !row.isDir && isEditorDirty(row.path);
+  const clickable = (!row.isDir && Boolean(onOpenFile)) || (row.isDir && Boolean(onRevealDir));
   return (
     <div
-      className={`repo-search-result-row${selected ? " repo-search-result-row--selected" : ""}${row.isDir ? " repo-search-result-row--dir" : ""}${!row.isDir && onOpenFile ? " repo-search-result-row--file--clickable" : ""}`}
+      className={`repo-search-result-row${selected ? " repo-search-result-row--selected" : ""}${row.isDir ? " repo-search-result-row--dir" : ""}${clickable ? " repo-search-result-row--file--clickable" : ""}`}
       data-repo-path={row.path}
       data-repo-is-dir={row.isDir ? "1" : "0"}
       title={row.path}
@@ -38,8 +42,10 @@ function ExplorerSearchResultRowItem({
       tabIndex={-1}
       onClick={() => {
         onSelect(row.path, row.isDir);
-        if (!row.isDir) {
-          onOpenFile?.(row.path);
+        if (row.isDir) {
+          onRevealDir?.(row.path);
+        } else {
+          onOpenFile?.(row.path, { fromFileTree: true });
         }
       }}
     >
@@ -53,7 +59,12 @@ function ExplorerSearchResultRowItem({
         <ExplorerTreeFileIcon fileName={row.name} className="repo-search-result-row-icon repo-search-result-row-icon--file" />
       )}
       <span className="repo-search-result-row-text">
-        <span className={`repo-search-result-row-name${gitStatus ? ` repo-search-result-row-name--status-${gitStatus.toLowerCase()}` : ""}${dirStatus ? ` repo-search-result-row-name--status-${dirStatus.toLowerCase()}` : ""}${!gitStatus && !dirStatus && editorDirty ? " repo-search-result-row-name--editor-dirty" : ""}`}>{row.path}</span>
+        <span className={`repo-search-result-row-name${gitStatus ? ` repo-search-result-row-name--status-${gitStatus.toLowerCase()}` : ""}${dirStatus ? ` repo-search-result-row-name--status-${dirStatus.toLowerCase()}` : ""}${!gitStatus && !dirStatus && editorDirty ? " repo-search-result-row-name--editor-dirty" : ""}`}>
+          {row.name}
+        </span>
+        {row.parentPath ? (
+          <span className="repo-search-result-row-parent">{row.parentPath}</span>
+        ) : null}
       </span>
       {row.isDir ? (
         <RepoTreeGitDirDecoration status={dirStatus} />
@@ -72,6 +83,7 @@ export function ExplorerSearchResultList({
   selectedPath,
   onSelect,
   onOpenFile,
+  onRevealDir,
 }: ExplorerSearchResultListProps) {
   return (
     <div
@@ -86,6 +98,7 @@ export function ExplorerSearchResultList({
           selected={selectedPath === row.path}
           onSelect={onSelect}
           onOpenFile={onOpenFile}
+          onRevealDir={onRevealDir}
         />
       ))}
     </div>

@@ -1,7 +1,7 @@
 import { explorerDirKey } from "./repositoryExplorerDirKey";
 
-/** Avoid restoring hundreds of expanded paths (no auto child-load on mount). */
-export const MAX_RESTORED_EXPLORER_EXPANDED_DIRS = 48;
+/** Avoid restoring thousands of expanded paths (no auto child-load on mount). Raised for deep Java package trees. */
+export const MAX_RESTORED_EXPLORER_EXPANDED_DIRS = 200;
 
 function isSafeExplorerRelativePath(path: string): boolean {
   const trimmed = path.trim();

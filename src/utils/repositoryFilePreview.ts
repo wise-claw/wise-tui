@@ -1,66 +1,150 @@
-const MONACO_SUPPORTED_EXTENSIONS = new Set([
-  "md",
-  "markdown",
-  "txt",
-  "log",
-  "js",
-  "mjs",
-  "cjs",
-  "jsx",
-  "ts",
-  "mts",
-  "cts",
-  "tsx",
-  "py",
-  "sh",
-  "bash",
-  "zsh",
-  "json",
-  "jsonc",
-  "yml",
-  "yaml",
-  "toml",
-  "ini",
-  "cfg",
-  "conf",
-  "xml",
-  "svg",
-  "sql",
-  "css",
-  "less",
-  "scss",
-  "html",
-  "vue",
-  "rs",
-  "go",
-  "java",
-  "kt",
-  "swift",
-  "c",
-  "h",
-  "cpp",
-  "cc",
-  "hpp",
-  "cs",
-  "php",
-  "rb",
-  "pl",
-  "r",
-]);
+/**
+ * 扩展名 → Monaco 内置语言 ID 映射。
+ * 仅映射到 `monaco-editor/esm/vs/basic-languages` 或内置 language worker 真实存在的语言 ID，
+ * 避免返回 `kt`/`rb`/`cs`/`toml` 等无效 ID 导致回退为无高亮文本。
+ */
+const MONACO_LANGUAGE_BY_EXTENSION: Record<string, string> = {
+  // 文档与文本
+  md: "markdown",
+  markdown: "markdown",
+  mdx: "markdown",
+  txt: "plaintext",
+  log: "plaintext",
 
-const MONACO_SUPPORTED_FILENAMES = new Set([
-  "dockerfile",
-  "makefile",
-  ".gitignore",
-  ".gitattributes",
-  ".npmrc",
-  ".editorconfig",
-  ".env",
-  ".env.example",
-  "readme",
-  "license",
-  "changelog",
-]);
+  // 前端 / JS / TS
+  js: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
+  jsx: "javascript",
+  ts: "typescript",
+  mts: "typescript",
+  cts: "typescript",
+  tsx: "typescript",
+  json: "json",
+  jsonc: "json",
+  json5: "json",
+  css: "css",
+  less: "less",
+  scss: "scss",
+  html: "html",
+  htm: "html",
+  vue: "html",
+  vm: "html",
+  vtl: "html",
+
+  // Java / JVM 生态
+  java: "java",
+  kt: "kotlin",
+  kts: "kotlin",
+  scala: "scala",
+  sbt: "scala",
+  groovy: "java",
+  gradle: "java",
+  ftl: "freemarker2",
+  ftlh: "freemarker2",
+  ftlx: "freemarker2",
+
+  // YAML / XML / 后端配置文件
+  yml: "yaml",
+  yaml: "yaml",
+  xml: "xml",
+  svg: "xml",
+  xsd: "xml",
+  xsl: "xml",
+  xslt: "xml",
+  wsdl: "xml",
+  pom: "xml",
+  fxml: "xml",
+  plist: "xml",
+  jrxml: "xml",
+  tld: "xml",
+  jsp: "xml",
+  jspx: "xml",
+  csproj: "xml",
+  vbproj: "xml",
+  props: "xml",
+  targets: "xml",
+  iml: "xml",
+  properties: "ini",
+  ini: "ini",
+  cfg: "ini",
+  conf: "ini",
+  cnf: "ini",
+  toml: "ini",
+  env: "ini",
+
+  // 数据库 / 接口 IDL
+  sql: "sql",
+  ddl: "sql",
+  dml: "sql",
+  cql: "sql",
+  psql: "sql",
+  hql: "sql",
+  proto: "protobuf",
+  thrift: "protobuf",
+  graphql: "graphql",
+  gql: "graphql",
+
+  // 后端与系统语言
+  go: "go",
+  rs: "rust",
+  py: "python",
+  pyi: "python",
+  pyw: "python",
+  rb: "ruby",
+  php: "php",
+  cs: "csharp",
+  c: "c",
+  h: "cpp",
+  cpp: "cpp",
+  cc: "cpp",
+  cxx: "cpp",
+  hpp: "cpp",
+  hh: "cpp",
+  hxx: "cpp",
+  swift: "swift",
+  dart: "dart",
+  lua: "lua",
+  pl: "perl",
+  pm: "perl",
+  r: "r",
+  ex: "elixir",
+  exs: "elixir",
+
+  // 脚本 / 运维 / 容器 / IaC
+  sh: "shell",
+  bash: "shell",
+  zsh: "shell",
+  fish: "shell",
+  ps1: "powershell",
+  psm1: "powershell",
+  psd1: "powershell",
+  bat: "bat",
+  cmd: "bat",
+  dockerfile: "dockerfile",
+  tf: "hcl",
+  tfvars: "hcl",
+  hcl: "hcl",
+};
+
+const MONACO_LANGUAGE_BY_FILENAME: Record<string, string> = {
+  dockerfile: "dockerfile",
+  makefile: "shell",
+  gnumakefile: "shell",
+  jenkinsfile: "java",
+  ".env": "ini",
+  ".editorconfig": "ini",
+  ".gitconfig": "ini",
+  ".npmrc": "ini",
+  ".classpath": "xml",
+  ".project": "xml",
+  ".gitignore": "plaintext",
+  ".gitattributes": "plaintext",
+  ".dockerignore": "plaintext",
+  readme: "plaintext",
+  license: "plaintext",
+  changelog: "plaintext",
+};
 
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif"]);
 
@@ -212,34 +296,19 @@ export function isMonacoSupportedFilePath(path: string): boolean {
 export function monacoLanguageFromRepositoryPath(path: string | null): string {
   if (!path) return "plaintext";
   const fileName = getPathName(path);
+  if (!fileName) return "plaintext";
   if (fileName === ".env" || fileName.startsWith(".env.")) {
-    return "plaintext";
+    return "ini";
   }
-  if (["dockerfile", "makefile"].includes(fileName)) {
-    return fileName === "dockerfile" ? "dockerfile" : "makefile";
+  if (fileName === "dockerfile" || fileName.startsWith("dockerfile.")) {
+    return "dockerfile";
   }
-  if (MONACO_SUPPORTED_FILENAMES.has(fileName)) {
-    return "plaintext";
+  if (fileName in MONACO_LANGUAGE_BY_FILENAME) {
+    return MONACO_LANGUAGE_BY_FILENAME[fileName]!;
   }
   const ext = getPathExt(path);
-  if (["md", "markdown"].includes(ext)) return "markdown";
-  if (["js", "mjs", "cjs", "jsx"].includes(ext)) return "javascript";
-  if (["ts", "mts", "cts", "tsx"].includes(ext)) return "typescript";
-  if (ext === "py") return "python";
-  if (["sh", "bash", "zsh"].includes(ext)) return "shell";
-  if (["json", "jsonc"].includes(ext)) return "json";
-  if (["yml", "yaml"].includes(ext)) return "yaml";
-  if (ext === "toml") return "toml";
-  if (["ini", "cfg", "conf"].includes(ext)) return "ini";
-  if (ext === "xml" || ext === "svg") return "xml";
-  if (ext === "sql") return "sql";
-  if (["css", "less", "scss"].includes(ext)) return "css";
-  if (ext === "html" || ext === "htm") return "html";
-  if (ext === "vue") return "html";
-  if (ext === "rs") return "rust";
-  if (ext === "go") return "go";
-  if (MONACO_SUPPORTED_EXTENSIONS.has(ext)) {
-    return ext;
+  if (ext && ext in MONACO_LANGUAGE_BY_EXTENSION) {
+    return MONACO_LANGUAGE_BY_EXTENSION[ext]!;
   }
   return "plaintext";
 }

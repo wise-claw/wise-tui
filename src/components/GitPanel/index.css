@@ -243,14 +243,30 @@
 .repo-search-result-row-text {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 2px 0;
   font-size: 12px;
-  line-height: 18px;
-  overflow-wrap: break-word;
-  word-break: break-all;
+  line-height: 16px;
 }
 
 .repo-search-result-row-name {
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repo-search-result-row-parent {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--ant-color-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
 }
 
 .repo-search-result-row-name--status-a {
@@ -2433,7 +2449,7 @@ button.git-section-header__title:focus-visible {
 .git-files-explorer-scroll-region {
   flex: 1 1 0;
   min-height: 0;
-  overflow-x: hidden;
+  overflow-x: auto;
   overflow-y: auto;
 }
 
@@ -2969,7 +2985,7 @@ button.git-files-explorer-title.git-files-explorer-title--toggle:hover .git-file
 .repo-tree-list {
   --repo-tree-indent-step: 16px;
   padding: 2px 0 8px;
-  overflow-x: hidden;
+  overflow-x: visible;
 }
 
 .repo-tree-virtual-list {
@@ -3133,6 +3149,32 @@ button.git-files-explorer-title.git-files-explorer-title--toggle:hover .git-file
   font-weight: 500;
   color: var(--ant-color-text);
   margin-left: 6px;
+}
+
+.repo-tree-compact-path {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+}
+
+.repo-tree-compact-segment-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.repo-tree-compact-segment {
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+.repo-tree-compact-segment:hover {
+  text-decoration: underline;
+}
+
+.repo-tree-compact-sep {
+  color: var(--ant-color-text-quaternary);
+  margin: 0 1px;
+  user-select: none;
 }
 
 .repo-tree-node--dir.repo-tree-node--expanded .repo-tree-node-name {

@@ -17,6 +17,7 @@ import { flattenRepositoryTreeRows, type FlatRepositoryTreeRow } from "./reposit
 import { REPOSITORY_TREE_ROW_HEIGHT_PX } from "./repositoryTreeLayout";
 import { RepositoryVirtualTreeList } from "./RepositoryVirtualTreeList";
 import { MIN_EXPLORER_SEARCH_QUERY_LEN } from "./fileTree";
+import { EXPLORER_SEARCH_BACKEND_LIMIT } from "../../services/repositoryFiles";
 import type { GitPanelOpenFileOptions } from "./types";
 import { useRepositoryFilesExplorer } from "./useRepositoryFilesExplorer";
 import { useExplorerTreeDrop } from "./useExplorerTreeDrop";
@@ -189,6 +190,7 @@ export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
   const treeActions = useMemo(
     () => ({
       onToggleDir: explorer.handleToggleDir,
+      onToggleDirRecursive: explorer.handleToggleDirRecursive,
       onSelectNode: explorer.handleSelectNode,
       onHoverNode: setRowHoverPath,
       onOpenFile,
@@ -198,6 +200,7 @@ export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
     }),
     [
       explorer.handleToggleDir,
+      explorer.handleToggleDirRecursive,
       explorer.handleSelectNode,
       explorer.handleInlineValueChange,
       explorer.handleInlineCommit,
@@ -212,6 +215,11 @@ export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
       const row = flatTreeRows[i];
       if (row.kind === "file" || row.kind === "dir") {
         map.set(row.node.path, i);
+        if (row.kind === "dir" && row.compactNodes) {
+          for (const seg of row.compactNodes) {
+            map.set(seg.path, i);
+          }
+        }
       }
     }
     return map;
@@ -280,6 +288,7 @@ export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
           selectedPath={explorer.selected?.path ?? null}
           onSelect={explorer.handleSelectNode}
           onOpenFile={onOpenFile}
+          onRevealDir={explorer.handleRevealSearchDir}
         />
       </div>
     )
@@ -425,7 +434,7 @@ export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
             ) : null}
             {searchActive && explorer.explorerSearchTruncated ? (
               <div className="git-files-explorer-stale-hint" aria-live="polite">
-                匹配结果过多，仅显示前 500 项，请细化关键词
+                匹配结果过多，仅显示前 {EXPLORER_SEARCH_BACKEND_LIMIT} 项，请细化关键词
               </div>
             ) : null}
             {treeBody}

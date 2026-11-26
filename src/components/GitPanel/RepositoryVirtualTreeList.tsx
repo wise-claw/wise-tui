@@ -83,9 +83,36 @@ function RepositoryVirtualTreeListInner({
   const totalHeight = rows.length * rowHeight;
   const slice = rows.slice(range.start, range.end);
 
+  // 为深层级目录树计算横向最小宽度，使超长包名/深缩进可通过横向滚动完整查看而不被永久截断。
+  const contentMinWidthPx = (() => {
+    let maxWidth = 0;
+    for (let i = range.start; i < range.end; i += 1) {
+      const row = rows[i];
+      if (!row) continue;
+      let labelLen = 0;
+      if (row.kind === "dir") {
+        labelLen =
+          row.compactNodes && row.compactNodes.length > 1
+            ? row.compactNodes.reduce((sum, seg) => sum + seg.name.length, 0) +
+              (row.compactNodes.length - 1) * 2
+            : row.node.name.length;
+      } else if (row.kind === "file") {
+        labelLen = row.node.name.length;
+      }
+      const estimated = repositoryTreeDepthIndentPx(row.depth) + 56 + labelLen * 7.6;
+      if (estimated > maxWidth) {
+        maxWidth = estimated;
+      }
+    }
+    return maxWidth > 0 ? Math.ceil(maxWidth) : undefined;
+  })();
+
   return (
     <div className="repo-tree-virtual-list" aria-rowcount={rows.length}>
-      <div className="repo-tree-virtual-list__spacer" style={{ height: totalHeight }}>
+      <div
+        className="repo-tree-virtual-list__spacer"
+        style={{ height: totalHeight, minWidth: contentMinWidthPx }}
+      >
         {slice.map((row, index) => {
           const top = (range.start + index) * rowHeight;
           const path = "node" in row ? row.node.path : null;
@@ -105,6 +132,7 @@ function RepositoryVirtualTreeListInner({
               {row.kind === "dir" ? (
                 <RepositoryTreeDirRow
                   node={row.node}
+                  compactNodes={row.compactNodes}
                   depth={row.depth}
                   isExpanded={row.isExpanded}
                   selectedPath={selectedPath}

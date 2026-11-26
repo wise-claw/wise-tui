@@ -44,6 +44,7 @@ import {
   resolveClaudeProjectSkillDisplayPath,
 } from "../../utils/claudeProjectSkillPath";
 import { mergeClaudeSkillsForPanel } from "../../utils/omcPluginDetect";
+import { monacoLanguageFromRepositoryPath } from "../../utils/repositoryFilePreview";
 import { WISE_MONACO_EDITOR_OPTIONS } from "../../utils/wiseMonacoEditorOptions";
 import { LazyMonacoEditor } from "../LazyMonacoEditor";
 
@@ -66,32 +67,6 @@ function formatBytes(n: number | null): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function monacoLanguageFromPath(path: string | null): string {
-  if (!path) return "plaintext";
-
-  const normalized = path.replace(/\\/g, "/");
-  const fileName = normalized.split("/").pop()?.toLowerCase() ?? "";
-  const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
-
-  if (["dockerfile", "makefile"].includes(fileName)) {
-    return fileName === "dockerfile" ? "dockerfile" : "makefile";
-  }
-
-  if (["md", "markdown"].includes(ext)) return "markdown";
-  if (["js", "mjs", "cjs", "jsx"].includes(ext)) return "javascript";
-  if (["ts", "mts", "cts", "tsx"].includes(ext)) return "typescript";
-  if (ext === "py") return "python";
-  if (["sh", "bash", "zsh"].includes(ext)) return "shell";
-  if (["json", "jsonc"].includes(ext)) return "json";
-  if (["yml", "yaml"].includes(ext)) return "yaml";
-  if (["toml"].includes(ext)) return "toml";
-  if (["ini", "cfg", "conf"].includes(ext)) return "ini";
-  if (["xml"].includes(ext)) return "xml";
-  if (["sql"].includes(ext)) return "sql";
-
-  return "plaintext";
 }
 
 /** `~/.claude/plugins/cache/.../包根` 下某技能的目录绝对路径（与打开目录一致）。 */
@@ -902,7 +877,7 @@ export function ProjectSkillsPanel({
 
   const drawerBusy = filesLoading || (!selectedIsDir && editLoading);
 
-  const selectedMonacoLanguage = useMemo(() => monacoLanguageFromPath(selectedPath), [selectedPath]);
+  const selectedMonacoLanguage = useMemo(() => monacoLanguageFromRepositoryPath(selectedPath), [selectedPath]);
 
   return (
     <div className="app-repository-skills">

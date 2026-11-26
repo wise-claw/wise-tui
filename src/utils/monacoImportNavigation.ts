@@ -55,11 +55,54 @@ interface PathAliasConfig {
   baseUrl?: string;
 }
 
+/** 匹配 Java / Kotlin 全限定类名（如 `com.example.service.UserService`）。 */
+const JVM_FQCN_RE = /^[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*\.[A-Z][A-Za-z0-9_$]*$/;
+
+/**
+ * 将 Java/Kotlin `import com.foo.Bar` 转为仓库内候选路径（优先匹配当前模块 source root）。
+ */
+export function resolveJvmImportCandidates(fromRelativePath: string, fqcn: string): string[] {
+  const trimmed = fqcn.trim();
+  if (!JVM_FQCN_RE.test(trimmed)) return [];
+  const normalizedFrom = fromRelativePath.replace(/\\/g, "/");
+  const relClassPath = trimmed.replace(/\./g, "/");
+  const isKotlin = /\.kts?$/i.test(normalizedFrom);
+  const extensions = isKotlin ? [".kt", ".java"] : [".java", ".kt"];
+
+  const sourceRoots: string[] = [];
+  const rootMatch = normalizedFrom.match(/^(.*\bsrc\/(?:main|test)\/(?:java|kotlin))\//);
+  if (rootMatch?.[1]) {
+    sourceRoots.push(rootMatch[1]);
+    const modulePrefix = rootMatch[1].replace(/\/src\/(?:main|test)\/(?:java|kotlin)$/, "");
+    if (modulePrefix && modulePrefix !== rootMatch[1]) {
+      sourceRoots.push(
+        `${modulePrefix}/src/main/java`,
+        `${modulePrefix}/src/main/kotlin`,
+        `${modulePrefix}/src/test/java`,
+        `${modulePrefix}/src/test/kotlin`,
+      );
+    }
+  }
+  sourceRoots.push("src/main/java", "src/main/kotlin", "src/test/java", "src/test/kotlin", "src");
+
+  const out: string[] = [];
+  for (const root of Array.from(new Set(sourceRoots))) {
+    for (const ext of extensions) {
+      out.push(`${root}/${relClassPath}${ext}`);
+    }
+  }
+  return out;
+}
+
 function buildSpecifierCandidates(
   fromRelativePath: string,
   specifier: string,
   aliasConfig: PathAliasConfig | null,
 ): string[] {
+  if (JVM_FQCN_RE.test(specifier.trim())) {
+    return resolveJvmImportCandidates(fromRelativePath, specifier);
+  }
+
   const alias = resolvePathAliasImportCandidates(specifier, {
     paths: aliasConfig?.paths,
     baseUrl: aliasConfig?.baseUrl,
@@ -134,6 +177,10 @@ const IMPORT_SPECIFIER_RE =
 const DYNAMIC_IMPORT_SPECIFIER_RE =
   /\b(?:import|require)\s*\(\s*(["'])([^"']+)\1\s*\)/g;
 
+/** Java / Kotlin import 语句（支持 import static，跳过通配符 `.*`） */
+const JVM_IMPORT_SPECIFIER_RE =
+  /^[ \t]*import\s+(?:static\s+)?([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*\.[A-Z][A-Za-z0-9_$]*)(?:\.[A-Za-z0-9_$]+)?[ \t]*;?[ \t]*$/gm;
+
 /**
  * 从文本中 offset 计算出 Monaco 的 {line, column}。
  */
@@ -168,8 +215,27 @@ function pushImportLink(result: ImportLink[], text: string, match: RegExpExecArr
   });
 }
 
+function pushJvmImportLink(result: ImportLink[], text: string, match: RegExpExecArray): void {
+  const specifier = match[1]!;
+  const specInMatch = match[0].indexOf(specifier);
+  if (specInMatch < 0) return;
+  const specOffset = match.index + specInMatch;
+  const specEnd = specOffset + specifier.length;
+  const start = offsetToPosition(text, specOffset);
+  const end = offsetToPosition(text, specEnd);
+  result.push({
+    range: {
+      startLineNumber: start.line,
+      startColumn: start.column,
+      endLineNumber: end.line,
+      endColumn: end.column,
+    },
+    specifier,
+  });
+}
+
 /**
- * 扫描文本，找出所有 import/export / 动态 import() 路径字符串的位置与内容。
+ * 扫描文本，找出所有 import/export / 动态 import() / Java & Kotlin import 的位置与内容。
  * 导出供单测；生产路径同样走此函数。
  */
 export function findImportLinks(text: string): ImportLink[] {
@@ -182,6 +248,10 @@ export function findImportLinks(text: string): ImportLink[] {
   DYNAMIC_IMPORT_SPECIFIER_RE.lastIndex = 0;
   while ((match = DYNAMIC_IMPORT_SPECIFIER_RE.exec(text)) !== null) {
     pushImportLink(result, text, match);
+  }
+  JVM_IMPORT_SPECIFIER_RE.lastIndex = 0;
+  while ((match = JVM_IMPORT_SPECIFIER_RE.exec(text)) !== null) {
+    pushJvmImportLink(result, text, match);
   }
   return result;
 }
@@ -385,7 +455,19 @@ export function registerImportNavigation(
         "html",
         "java",
         "kotlin",
+        "scala",
+        "yaml",
+        "xml",
+        "ini",
+        "sql",
+        "protobuf",
+        "graphql",
+        "go",
+        "rust",
+        "python",
         "csharp",
+        "dockerfile",
+        "markdown",
         "plaintext",
       ]),
     );

@@ -10,6 +10,12 @@ export type FlatRepositoryTreeRow =
       kind: "dir";
       key: string;
       node: RepositoryFileTreeNode;
+      /**
+       * Compact folder chain (VS Code / IntelliJ style): when a directory has only a single
+       * child directory (e.g. `src -> main -> java -> com -> acme`), all segments are folded
+       * into one row with `node` pointing to the leaf directory of the chain.
+       */
+      compactNodes?: readonly RepositoryFileTreeNode[];
       depth: number;
       isExpanded: boolean;
     }
@@ -52,9 +58,12 @@ export function flattenRepositoryTreeRows(input: {
   loadingDirKeys: ReadonlySet<string>;
   inlineCreate: ExplorerInlineCreateState | null;
   inlineRename?: ExplorerInlineRenameState | null;
+  /** Fold single-child directory chains into a single row (default: true). */
+  compactFolders?: boolean;
 }): FlatRepositoryTreeRow[] {
   const rows: FlatRepositoryTreeRow[] = [];
   const inlineRename = input.inlineRename ?? null;
+  const compactFolders = input.compactFolders ?? true;
 
   const walk = (nodes: readonly RepositoryFileTreeNode[], depth: number): void => {
     for (const node of nodes) {
@@ -78,36 +87,58 @@ export function flattenRepositoryTreeRows(input: {
         continue;
       }
 
-      const nodeDirKey = explorerDirKey(node.path);
-      const isExpanded = input.expandedDirs.has(nodeDirKey);
+      // Compact single-child directory chains (e.g. `src/main/java/com/acme`) into one row,
+      // stopping before any directory targeted by inline-create or inline-rename.
+      let tail = node;
+      let compactNodes: RepositoryFileTreeNode[] | undefined;
+      if (compactFolders) {
+        while (
+          tail.isDir &&
+          Array.isArray(tail.children) &&
+          tail.children.length === 1 &&
+          tail.children[0]!.isDir &&
+          input.inlineCreate?.parentDir !== tail.path &&
+          inlineRename?.path !== tail.children[0]!.path
+        ) {
+          if (!compactNodes) {
+            compactNodes = [tail];
+          }
+          tail = tail.children[0]!;
+          compactNodes.push(tail);
+        }
+      }
+
+      const tailDirKey = explorerDirKey(tail.path);
+      const isExpanded = input.expandedDirs.has(tailDirKey);
       rows.push({
         kind: "dir",
-        key: node.path,
-        node,
+        key: tail.path,
+        node: tail,
+        compactNodes,
         depth,
         isExpanded,
       });
 
-      const showInlineHere = input.inlineCreate != null && input.inlineCreate.parentDir === node.path;
+      const showInlineHere = input.inlineCreate != null && input.inlineCreate.parentDir === tail.path;
       if (!isExpanded && !showInlineHere) {
         continue;
       }
 
-      const childNodes = node.children;
-      const isLoadingChildren = input.loadingDirKeys.has(nodeDirKey) && childNodes === undefined;
+      const childNodes = tail.children;
+      const isLoadingChildren = input.loadingDirKeys.has(tailDirKey) && childNodes === undefined;
       if (isLoadingChildren) {
         rows.push({
           kind: "loading",
-          key: `${node.path}::loading`,
+          key: `${tail.path}::loading`,
           depth: depth + 1,
-          parentPath: node.path,
+          parentPath: tail.path,
         });
       } else if (isExpanded && Array.isArray(childNodes) && childNodes.length === 0) {
         rows.push({
           kind: "empty-dir",
-          key: `${node.path}::empty`,
+          key: `${tail.path}::empty`,
           depth: depth + 1,
-          parentPath: node.path,
+          parentPath: tail.path,
         });
       } else {
         walk(childNodes ?? [], depth + 1);
@@ -116,9 +147,9 @@ export function flattenRepositoryTreeRows(input: {
       if (showInlineHere && input.inlineCreate) {
         rows.push({
           kind: "inline-create",
-          key: `${node.path}::inline`,
+          key: `${tail.path}::inline`,
           depth: depth + 1,
-          parentPath: node.path,
+          parentPath: tail.path,
           inline: input.inlineCreate,
         });
       }

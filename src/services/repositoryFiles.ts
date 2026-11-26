@@ -11,6 +11,19 @@ export interface RepositoryExplorerEntry {
   isDir: boolean;
 }
 
+export interface CompactDirListing {
+  dir: string;
+  entries: RepositoryExplorerEntry[];
+}
+
+export interface RepositoryExplorerCompactChildren {
+  entries: RepositoryExplorerEntry[];
+  compactDirs: CompactDirListing[];
+}
+
+/** Backend max search hits returned by `search_repository_files`. */
+export const EXPLORER_SEARCH_BACKEND_LIMIT = 200;
+
 export interface RepositoryFileContentMatch {
   path: string;
   line: number;
@@ -94,6 +107,41 @@ export async function listRepositoryExplorerChildren(
   return trackAsyncOperation(
     "加载目录",
     invoke<RepositoryExplorerEntry[]>("list_repository_explorer_children", {
+      root: repositoryRoot,
+      relativeDir,
+    }),
+    REPO_EXPLORER_LIST_TIMEOUT_MS,
+  );
+}
+
+/**
+ * List immediate children of one directory AND pre-peek single-child directory chains
+ * (e.g. Java `src/main/java/com/example/app`) in a single IPC call.
+ */
+export async function listRepositoryExplorerChildrenCompact(
+  repositoryRoot: string,
+  relativeDir = "",
+): Promise<RepositoryExplorerCompactChildren> {
+  return trackAsyncOperation(
+    "加载目录",
+    invoke<RepositoryExplorerCompactChildren>("list_repository_explorer_children_compact", {
+      root: repositoryRoot,
+      relativeDir,
+    }),
+    REPO_EXPLORER_LIST_TIMEOUT_MS,
+  );
+}
+
+/**
+ * List a bounded subtree under `relativeDir` in BFS order (for recursive expand in deep projects).
+ */
+export async function listRepositoryExplorerSubtree(
+  repositoryRoot: string,
+  relativeDir = "",
+): Promise<CompactDirListing[]> {
+  return trackAsyncOperation(
+    "展开子目录",
+    invoke<CompactDirListing[]>("list_repository_explorer_subtree", {
       root: repositoryRoot,
       relativeDir,
     }),

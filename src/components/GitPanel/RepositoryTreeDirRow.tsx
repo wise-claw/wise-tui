@@ -14,6 +14,7 @@ import type { RepositoryFileTreeNode } from "./types";
 
 export interface RepositoryTreeDirRowProps {
   node: RepositoryFileTreeNode;
+  compactNodes?: readonly RepositoryFileTreeNode[];
   depth: number;
   isExpanded: boolean;
   selectedPath: string | null;
@@ -23,29 +24,41 @@ export interface RepositoryTreeDirRowProps {
 
 function RepositoryTreeDirRowInner({
   node,
+  compactNodes,
   depth,
   isExpanded,
   selectedPath,
   hoverPath,
   gitStatusRevision: _gitStatusRevision,
 }: RepositoryTreeDirRowProps) {
-  const { onToggleDir, onSelectNode, onHoverNode } = useRepositoryExplorerTreeActions();
+  const { onToggleDir, onToggleDirRecursive, onSelectNode, onHoverNode } =
+    useRepositoryExplorerTreeActions();
   const { getDirStatus } = useRepositoryExplorerGitStatus();
   const depthIndentPx = repositoryTreeDepthIndentPx(depth);
   const isSelected = selectedPath === node.path;
   const isPointerHover = hoverPath === node.path && !isSelected;
   const dirStatus = getDirStatus(node.path);
+  const hasCompactChain = Boolean(compactNodes && compactNodes.length > 1);
+  const folderIconName = hasCompactChain ? compactNodes![0]!.name : node.name;
 
-  const activateDir = useCallback(() => {
-    onSelectNode(node.path, true);
-    onToggleDir(node.path);
-  }, [node.path, onSelectNode, onToggleDir]);
+  const activateDir = useCallback(
+    (recursive = false) => {
+      onSelectNode(node.path, true);
+      if (recursive && onToggleDirRecursive) {
+        onToggleDirRecursive(node.path);
+      } else {
+        onToggleDir(node.path);
+      }
+    },
+    [node.path, onSelectNode, onToggleDir, onToggleDirRecursive],
+  );
 
   return (
     <div
       className={`repo-tree-node repo-tree-node--dir${isSelected ? " repo-tree-node--selected" : ""}${isPointerHover ? " repo-tree-node--pointer-hover" : ""}${isExpanded ? " repo-tree-node--expanded" : ""}${dirStatus ? ` repo-tree-node--dir--status-${dirStatus.toLowerCase()}` : ""}`}
       data-repo-path={node.path}
       data-repo-is-dir="1"
+      title={node.path}
       role="treeitem"
       tabIndex={0}
       aria-expanded={isExpanded}
@@ -58,11 +71,11 @@ function RepositoryTreeDirRowInner({
         setWiseRepositoryFileDragData(e.dataTransfer, node.path, { isDir: true });
       }}
       onDragEnd={disableHtml5Drag}
-      onClick={activateDir}
+      onClick={(event) => activateDir(event.altKey)}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          activateDir();
+          activateDir(event.altKey);
         }
       }}
     >
@@ -74,14 +87,52 @@ function RepositoryTreeDirRowInner({
         <ExplorerTreeChevron />
       </span>
       <ExplorerTreeFolderIcon
-        name={node.name}
+        name={folderIconName}
         expanded={isExpanded}
         className="repo-tree-node-icon repo-tree-node-icon--dir"
       />
-      <span className={`repo-tree-node-name${dirStatus ? ` repo-tree-node-name--status-${dirStatus.toLowerCase()}` : ""}`}>{node.name}</span>
+      {hasCompactChain ? (
+        <span
+          className={`repo-tree-node-name repo-tree-compact-path${dirStatus ? ` repo-tree-node-name--status-${dirStatus.toLowerCase()}` : ""}`}
+        >
+          {compactNodes!.map((seg, idx) => (
+            <span key={seg.path} className="repo-tree-compact-segment-wrap">
+              {idx > 0 ? (
+                <span className="repo-tree-compact-sep" aria-hidden>
+                  /
+                </span>
+              ) : null}
+              <span
+                className="repo-tree-compact-segment"
+                data-repo-path={seg.path}
+                data-repo-is-dir="1"
+                title={seg.path}
+              >
+                {seg.name}
+              </span>
+            </span>
+          ))}
+        </span>
+      ) : (
+        <span className={`repo-tree-node-name${dirStatus ? ` repo-tree-node-name--status-${dirStatus.toLowerCase()}` : ""}`}>
+          {node.name}
+        </span>
+      )}
       <RepoTreeGitDirDecoration status={dirStatus} />
     </div>
   );
+}
+
+function compactNodesEqual(
+  prev?: readonly RepositoryFileTreeNode[],
+  next?: readonly RepositoryFileTreeNode[],
+): boolean {
+  if (prev === next) return true;
+  if (!prev || !next || prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i += 1) {
+    if (prev[i]!.path !== next[i]!.path) return false;
+  }
+  return true;
 }
 
 function dirRowMemoCompare(prev: Readonly<RepositoryTreeDirRowProps>, next: Readonly<RepositoryTreeDirRowProps>): boolean {
@@ -91,6 +142,7 @@ function dirRowMemoCompare(prev: Readonly<RepositoryTreeDirRowProps>, next: Read
       return false;
     }
   }
+  if (!compactNodesEqual(prev.compactNodes, next.compactNodes)) return false;
   if (prev.depth !== next.depth) return false;
   if (prev.isExpanded !== next.isExpanded) return false;
   if (prev.gitStatusRevision !== next.gitStatusRevision) return false;

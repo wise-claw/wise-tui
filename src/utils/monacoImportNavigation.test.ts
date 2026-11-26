@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { findImportLinks, findLoosePathLinks } from "./monacoImportNavigation";
+import {
+  findImportLinks,
+  findLoosePathLinks,
+  resolveJvmImportCandidates,
+} from "./monacoImportNavigation";
 
 describe("findLoosePathLinks — 裸路径/@ 路径识别", () => {
   test("识别 @<path> 形式的 mention", () => {
@@ -100,5 +104,28 @@ describe("findImportLinks — 静态 / 动态 import", () => {
   test("识别静态 from 路径", () => {
     const links = findImportLinks('import x from "./foo.ts";');
     expect(links).toContainEqual(expect.objectContaining({ specifier: "./foo.ts" }));
+  });
+
+  test("识别 Java / Kotlin import 语句（含 import static，跳过通配符）", () => {
+    const text = [
+      "package com.acme.app;",
+      "import com.acme.service.UserService;",
+      "import static com.acme.util.AssertUtil.notNull;",
+      "import java.util.*;",
+    ].join("\n");
+    const links = findImportLinks(text);
+    const specs = links.map((l) => l.specifier);
+    expect(specs).toContain("com.acme.service.UserService");
+    expect(specs).toContain("com.acme.util.AssertUtil");
+    expect(specs).not.toContain("java.util.*");
+  });
+
+  test("将 Java / Kotlin 全限定类名解析为当前模块及默认 source root 候选路径", () => {
+    const candidates = resolveJvmImportCandidates(
+      "order-service/src/main/java/com/acme/order/OrderController.java",
+      "com.acme.order.OrderService",
+    );
+    expect(candidates[0]).toBe("order-service/src/main/java/com/acme/order/OrderService.java");
+    expect(candidates).toContain("src/main/java/com/acme/order/OrderService.java");
   });
 });

@@ -15,6 +15,7 @@ export type RepositoryExplorerExpandAction =
   | { type: "replace"; dirs: Set<string> }
   | { type: "collapseAll" }
   | { type: "expandAncestors"; parentDir: string }
+  | { type: "expandMany"; dirs: readonly string[] }
   | { type: "pruneSubtree"; rootPath: string }
   | { type: "renameDir"; fromPath: string; toPath: string };
 
@@ -96,6 +97,25 @@ export function reduceRepositoryExplorerExpandState(
         return state;
       }
       return { dirs, epoch: state.epoch + 1, lastPath: action.parentDir };
+    }
+    case "expandMany": {
+      if (action.dirs.length === 0) {
+        return state;
+      }
+      let next = state.dirs;
+      let lastPath = state.lastPath;
+      for (const dir of action.dirs) {
+        if (!dir) continue;
+        const merged = mergeExpandedAncestorDirs(next, dir);
+        if (merged !== next) {
+          next = merged;
+          lastPath = dir;
+        }
+      }
+      if (next === state.dirs || next.size === state.dirs.size) {
+        return state;
+      }
+      return { dirs: next, epoch: state.epoch + 1, lastPath };
     }
     case "pruneSubtree": {
       const dirs = pruneExpandedSubtree(state.dirs, action.rootPath);

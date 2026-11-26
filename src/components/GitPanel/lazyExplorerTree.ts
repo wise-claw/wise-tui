@@ -135,8 +135,8 @@ export function pruneLoadedChildrenMap(
   return next;
 }
 
-/** 懒加载目录缓存上限；保留根目录 `""`，按 Map 插入顺序淘汰最旧分支。 */
-export const MAX_LOADED_EXPLORER_DIRS = 72;
+/** 懒加载目录缓存上限；保留根目录 `""`，按 Map 插入顺序淘汰最旧分支。Java 等深层级项目目录数较多，适当放宽上限避免过早淘汰。 */
+export const MAX_LOADED_EXPLORER_DIRS = 500;
 
 export function capLoadedChildrenMap(
   loadedByDir: ReadonlyMap<string, RepositoryExplorerEntry[]>,

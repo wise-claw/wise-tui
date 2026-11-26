@@ -721,6 +721,81 @@ export function resolveScopePackageCandidates(specifier: string): string[] {
   );
 }
 
+/** 裸路径点击放行的常见源码与后端配置文件后缀（不污染 TS 依赖图的 MODEL_SOURCE_EXTENSIONS）。 */
+const CLICKABLE_PATH_EXTENSIONS = new Set([
+  ...MODEL_SOURCE_EXTENSIONS,
+  "java",
+  "kt",
+  "kts",
+  "scala",
+  "sbt",
+  "groovy",
+  "gradle",
+  "ftl",
+  "ftlh",
+  "ftlx",
+  "yml",
+  "yaml",
+  "xml",
+  "xsd",
+  "xsl",
+  "xslt",
+  "wsdl",
+  "pom",
+  "fxml",
+  "plist",
+  "jrxml",
+  "tld",
+  "jsp",
+  "jspx",
+  "properties",
+  "ini",
+  "cfg",
+  "conf",
+  "cnf",
+  "toml",
+  "env",
+  "sql",
+  "ddl",
+  "dml",
+  "proto",
+  "thrift",
+  "graphql",
+  "gql",
+  "go",
+  "rs",
+  "py",
+  "rb",
+  "php",
+  "cs",
+  "c",
+  "h",
+  "cpp",
+  "cc",
+  "cxx",
+  "hpp",
+  "swift",
+  "dart",
+  "lua",
+  "sh",
+  "bash",
+  "zsh",
+  "ps1",
+  "bat",
+  "cmd",
+  "tf",
+  "tfvars",
+  "hcl",
+  "dockerfile",
+  "md",
+  "markdown",
+  "mdx",
+  "txt",
+  "html",
+  "htm",
+  "svg",
+]);
+
 /** 路由/页面目录点击：优先 React/TSX 入口，再试 ts/js/vue。 */
 const PATH_CLICK_INDEX_EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".vue"] as const;
 
@@ -770,7 +845,7 @@ export function resolvePathClickCandidates(fromRelativePath: string, rawToken: s
   for (const baseTarget of baseTargets) {
     const ext = getPathExtension(baseTarget);
     if (ext.length > 0) {
-      if (MODEL_SOURCE_EXTENSIONS.has(ext)) out.push(baseTarget);
+      if (CLICKABLE_PATH_EXTENSIONS.has(ext)) out.push(baseTarget);
       if (["js", "mjs", "cjs"].includes(ext)) {
         const withoutExt = baseTarget.slice(0, -(ext.length + 1));
         out.push(

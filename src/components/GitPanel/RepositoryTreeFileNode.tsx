@@ -42,6 +42,7 @@ function RepositoryTreeFileNodeInner({
       className={`repo-tree-node repo-tree-node--file${onOpenFile ? " repo-tree-node--file--clickable" : ""}${isSelected ? " repo-tree-node--selected" : ""}${isPointerHover ? " repo-tree-node--pointer-hover" : ""}`}
       data-repo-path={node.path}
       data-repo-is-dir="0"
+      title={node.path}
       onPointerDown={enableHtml5DragOnPrimaryPointerDown}
       onPointerUp={disableHtml5Drag}
       onPointerCancel={disableHtml5Drag}
