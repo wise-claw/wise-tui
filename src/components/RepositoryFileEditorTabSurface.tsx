@@ -34,11 +34,13 @@ import { scheduleMonacoLargeFileContentInjection } from "../utils/monacoLargeFil
 import { runWhenIdle } from "../utils/deferIdle";
 import { resolveMonacoIdleDeferTimeoutMs } from "../utils/uiWorkDefer";
 import { MonacoSelectionChatToolbar } from "./MonacoSelectionChatToolbar";
+import { MonacoJavaNavPicker } from "./MonacoJavaNavPicker";
 import { useGitRepositoryExplorerStatus } from "../hooks/useGitRepositoryExplorerStatus";
 import { useMonacoCodeReviewFindingDecorations } from "../hooks/useMonacoCodeReviewFindingDecorations";
 import { useMonacoGitModifiedLineDecorations } from "../hooks/useMonacoGitModifiedLineDecorations";
 import { useMonacoGitBlameAnnotations } from "../hooks/useMonacoGitBlameAnnotations";
 import { useMonacoGitBlameGutter, MONACO_GIT_BLAME_GUTTER_WIDTH_PX } from "../hooks/useMonacoGitBlameGutter";
+import { useMonacoJavaSupport } from "../hooks/useMonacoJavaSupport";
 import {
   isGitBlameGutterEnabled,
   isGitBlameInlineEnabled,
@@ -853,9 +855,47 @@ function RepositoryFileEditorTabSurface({
     // layout + reveal；否则每次按键编辑都会触发 editor.layout() 造成输入卡顿。
   }, [isActive, tab.relativePath, tab.focusLine, tab.diffOriginal, hugeFile]);
 
-  // ── import/export 路径 Ctrl/Cmd+Click 导航 ──
+  // ── Java 高亮（接口名 / 参数 / 方法 / 注解）、装订线 I↓/I↑ 图标与自由跳转 ──
+  const javaRepoPath = tab.rootPath || repositoryPath || "";
+  const javaSupportActive = Boolean(
+    isActive &&
+      language === "java" &&
+      !largeFile &&
+      tab.diffOriginal === undefined &&
+      !tab.documentPreview &&
+      !tab.webPreview &&
+      !canvasPreview &&
+      !mdPreview,
+  );
+  const handleJavaNavigateToTarget = useCallback(
+    (targetRelativePath: string, line?: number | null) => {
+      if (onOpenRepositoryFile) {
+        onOpenRepositoryFile(targetRelativePath, {
+          fileRootPath: javaRepoPath || undefined,
+          line: line ?? null,
+        });
+        return;
+      }
+      onNavigateToFile?.(targetRelativePath);
+    },
+    [javaRepoPath, onNavigateToFile, onOpenRepositoryFile],
+  );
+  const {
+    pickerState: javaNavPickerState,
+    handlePickerSelect: handleJavaNavPickerSelect,
+    closePicker: closeJavaNavPicker,
+  } = useMonacoJavaSupport({
+    editor: javaSupportActive ? (monacoEditorSurface?.editor ?? null) : null,
+    monaco: javaSupportActive ? (monacoEditorSurface?.monaco ?? null) : null,
+    repositoryPath: javaRepoPath || null,
+    relativePath: tab.relativePath,
+    enabled: javaSupportActive,
+    onNavigateToTarget: handleJavaNavigateToTarget,
+  });
+
+  // ── import/export 路径 Ctrl/Cmd+Click 导航（Java 已由 useMonacoJavaSupport 接管） ──
   useEffect(() => {
-    if (!monacoEditorSurface || tab.diffOriginal !== undefined || !isActive) return;
+    if (!monacoEditorSurface || tab.diffOriginal !== undefined || !isActive || javaSupportActive) return;
     if (!repositoryPath || !onNavigateToFile) return;
     const { editor, monaco } = monacoEditorSurface;
     const disposable = registerImportNavigation(monaco, editor, {
@@ -864,7 +904,7 @@ function RepositoryFileEditorTabSurface({
       onNavigate: onNavigateToFile,
     });
     return () => disposable.dispose();
-  }, [monacoEditorSurface, repositoryPath, tab.relativePath, tab.diffOriginal, isActive, onNavigateToFile]);
+  }, [monacoEditorSurface, repositoryPath, tab.relativePath, tab.diffOriginal, isActive, javaSupportActive, onNavigateToFile]);
 
   if (tab.diffOriginal !== undefined) {
     return (
@@ -986,6 +1026,13 @@ function RepositoryFileEditorTabSurface({
             relativePath={tab.relativePath}
             language={language}
             sessionId={activeSessionId}
+          />
+        ) : null}
+        {javaSupportActive && javaNavPickerState ? (
+          <MonacoJavaNavPicker
+            state={javaNavPickerState}
+            onSelect={handleJavaNavPickerSelect}
+            onClose={closeJavaNavPicker}
           />
         ) : null}
         {!modeToggleInTabBar && isCanvasFile && isActive && !canvasPreview ? canvasModeToggle : null}

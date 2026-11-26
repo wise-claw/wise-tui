@@ -1596,6 +1596,7 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
 }
 
 .app-file-editor-monaco-wrap {
+  position: relative;
   height: 100%;
   min-height: 0;
   display: flex;
@@ -1606,6 +1607,267 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   height: 100%;
   flex: 1 1 auto;
   min-height: 0;
+}
+
+/* ── Java 语义高亮（接口名 / 类名 / 类型引用 / 方法 / 参数 / 注解 / 字段） ── */
+.app-file-editor-monaco .wise-java-tok-interface-decl {
+  color: #136f63 !important;
+  font-weight: 600;
+}
+.app-file-editor-monaco .wise-java-tok-class-decl {
+  color: #1f4e79 !important;
+  font-weight: 600;
+}
+.app-file-editor-monaco .wise-java-tok-type-ref {
+  color: #1e6091 !important;
+}
+.app-file-editor-monaco .wise-java-tok-method-decl {
+  color: #00627a !important;
+  font-weight: 500;
+}
+.app-file-editor-monaco .wise-java-tok-method-call {
+  color: #0b5394 !important;
+}
+.app-file-editor-monaco .wise-java-tok-parameter {
+  color: #9a4b00 !important;
+}
+.app-file-editor-monaco .wise-java-tok-annotation {
+  color: #8c7200 !important;
+}
+.app-file-editor-monaco .wise-java-tok-field-ref {
+  color: #6b2fb3 !important;
+}
+
+:root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-tok-interface-decl {
+  color: #4ec9b0 !important;
+  font-weight: 600;
+}
+:root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-tok-class-decl {
+  color: #56b6c2 !important;
+  font-weight: 600;
+}
+:root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-tok-type-ref {
+  color: #4ec9b0 !important;
+}
+:root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-tok-method-decl {
+  color: #56a8f5 !important;
+  font-weight: 500;
+}
+:root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-tok-method-call {
+  color: #6cb6ff !important;
+}
+:root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-tok-parameter {
+  color: #e5a468 !important;
+}
+:root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-tok-annotation {
+  color: #d2b74a !important;
+}
+:root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-tok-field-ref {
+  color: #c586c0 !important;
+}
+
+/* ── Java 装订线跳转图标（仿 IntelliJ IDEA I↓ / I↑ / M↓） ── */
+.app-file-editor-monaco .wise-java-glyph {
+  cursor: pointer;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 16px 16px;
+  opacity: 0.92;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+.app-file-editor-monaco .wise-java-glyph:hover {
+  opacity: 1;
+  transform: scale(1.1);
+}
+.app-file-editor-monaco .wise-java-glyph--impl {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='16' viewBox='0 0 18 16'%3E%3Ccircle cx='6.5' cy='8' r='5.5' fill='%232e9d5b' fill-opacity='0.14' stroke='%232e9d5b' stroke-width='1.2'/%3E%3Ctext x='6.5' y='11' text-anchor='middle' font-family='ui-sans-serif,system-ui,sans-serif' font-size='8' font-weight='700' fill='%231e7e46'%3EI%3C/text%3E%3Cpath d='M14.2 4.5v6.5m0 0l-2-2m2 2l2-2' stroke='%232e9d5b' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E");
+}
+.app-file-editor-monaco .wise-java-glyph--super {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='16' viewBox='0 0 18 16'%3E%3Ccircle cx='6.5' cy='8' r='5.5' fill='%232b7de9' fill-opacity='0.14' stroke='%232b7de9' stroke-width='1.2'/%3E%3Ctext x='6.5' y='11' text-anchor='middle' font-family='ui-sans-serif,system-ui,sans-serif' font-size='8' font-weight='700' fill='%231b63c7'%3EI%3C/text%3E%3Cpath d='M14.2 11.5V5m0 0l-2 2m2-2l2 2' stroke='%232b7de9' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E");
+}
+.app-file-editor-monaco .wise-java-glyph--mapper {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='16' viewBox='0 0 18 16'%3E%3Ccircle cx='6.5' cy='8' r='5.5' fill='%238b5cf6' fill-opacity='0.14' stroke='%238b5cf6' stroke-width='1.2'/%3E%3Ctext x='6.5' y='10.8' text-anchor='middle' font-family='ui-sans-serif,system-ui,sans-serif' font-size='7' font-weight='700' fill='%236d28d9'%3EM%3C/text%3E%3Cpath d='M14.2 4.5v6.5m0 0l-2-2m2 2l2-2' stroke='%238b5cf6' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E");
+}
+:root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-glyph--impl {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='16' viewBox='0 0 18 16'%3E%3Ccircle cx='6.5' cy='8' r='5.5' fill='%234ec978' fill-opacity='0.18' stroke='%234ec978' stroke-width='1.2'/%3E%3Ctext x='6.5' y='11' text-anchor='middle' font-family='ui-sans-serif,system-ui,sans-serif' font-size='8' font-weight='700' fill='%2357d983'%3EI%3C/text%3E%3Cpath d='M14.2 4.5v6.5m0 0l-2-2m2 2l2-2' stroke='%2357d983' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E");
+}
+:root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-glyph--super {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='16' viewBox='0 0 18 16'%3E%3Ccircle cx='6.5' cy='8' r='5.5' fill='%2356a8f5' fill-opacity='0.18' stroke='%2356a8f5' stroke-width='1.2'/%3E%3Ctext x='6.5' y='11' text-anchor='middle' font-family='ui-sans-serif,system-ui,sans-serif' font-size='8' font-weight='700' fill='%236cb6ff'%3EI%3C/text%3E%3Cpath d='M14.2 11.5V5m0 0l-2 2m2-2l2 2' stroke='%236cb6ff' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E");
+}
+:root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-glyph--mapper {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='16' viewBox='0 0 18 16'%3E%3Ccircle cx='6.5' cy='8' r='5.5' fill='%23b392f0' fill-opacity='0.2' stroke='%23b392f0' stroke-width='1.2'/%3E%3Ctext x='6.5' y='10.8' text-anchor='middle' font-family='ui-sans-serif,system-ui,sans-serif' font-size='7' font-weight='700' fill='%23c8adff'%3EM%3C/text%3E%3Cpath d='M14.2 4.5v6.5m0 0l-2-2m2 2l2-2' stroke='%23c8adff' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E");
+}
+
+/* ── Java 多目标跳转悬浮选择器 ── */
+.wise-java-nav-picker {
+  position: absolute;
+  z-index: 40;
+  width: 380px;
+  max-width: calc(100% - 24px);
+  border-radius: 10px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--wise-surface-elevated, var(--ant-color-bg-elevated));
+  box-shadow: var(--wise-elevation-3);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.wise-java-nav-picker__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  background: var(--wise-surface-rail);
+}
+
+.wise-java-nav-picker__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wise-java-nav-picker__count {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.wise-java-nav-picker__list {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wise-java-nav-picker__item {
+  width: 100%;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  padding: 6px 8px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: background-color 0.1s ease;
+}
+
+.wise-java-nav-picker__item:hover,
+.wise-java-nav-picker__item--active {
+  background: var(--wise-row-selected-bg);
+}
+
+.wise-java-nav-picker__item-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wise-java-nav-picker__badge {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 17px;
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text-secondary);
+}
+
+.wise-java-nav-picker__badge--implementation {
+  background: rgba(46, 157, 91, 0.14);
+  color: #1e7e46;
+}
+.wise-java-nav-picker__badge--interface {
+  background: rgba(19, 111, 99, 0.14);
+  color: #136f63;
+}
+.wise-java-nav-picker__badge--controller {
+  background: rgba(43, 125, 233, 0.14);
+  color: #1b63c7;
+}
+.wise-java-nav-picker__badge--service {
+  background: rgba(0, 98, 122, 0.14);
+  color: #00627a;
+}
+.wise-java-nav-picker__badge--mapper {
+  background: rgba(139, 92, 246, 0.14);
+  color: #6d28d9;
+}
+.wise-java-nav-picker__badge--mapper-xml {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+}
+
+:root[data-wise-theme="dark"] .wise-java-nav-picker__badge--implementation {
+  color: #57d983;
+}
+:root[data-wise-theme="dark"] .wise-java-nav-picker__badge--interface {
+  color: #4ec9b0;
+}
+:root[data-wise-theme="dark"] .wise-java-nav-picker__badge--controller {
+  color: #6cb6ff;
+}
+:root[data-wise-theme="dark"] .wise-java-nav-picker__badge--service {
+  color: #56b6c2;
+}
+:root[data-wise-theme="dark"] .wise-java-nav-picker__badge--mapper {
+  color: #c8adff;
+}
+:root[data-wise-theme="dark"] .wise-java-nav-picker__badge--mapper-xml {
+  color: #f5b971;
+}
+
+.wise-java-nav-picker__item-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ant-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wise-java-nav-picker__item-line {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 11px;
+  font-family: "SF Mono", "Fira Code", "Consolas", monospace;
+  color: var(--ant-color-text-tertiary);
+}
+
+.wise-java-nav-picker__item-preview {
+  font-size: 11px;
+  font-family: "SF Mono", "Fira Code", "Consolas", monospace;
+  color: var(--ant-color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wise-java-nav-picker__item-path {
+  font-size: 10.5px;
+  color: var(--ant-color-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wise-java-nav-picker__footer {
+  padding: 4px 10px;
+  border-top: 1px solid var(--ant-color-border-secondary);
+  font-size: 10.5px;
+  color: var(--ant-color-text-tertiary);
+  background: var(--wise-surface-rail);
 }
 
 .app-file-editor-external-banner {
