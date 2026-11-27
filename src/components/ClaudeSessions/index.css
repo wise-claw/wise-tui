@@ -11489,8 +11489,6 @@ button.app-message-part-header:disabled:hover {
   min-width: 0;
   max-width: 300px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   border: none;
   border-radius: 7px;
   padding: 0 8px;
@@ -11505,6 +11503,14 @@ button.app-message-part-header:disabled:hover {
   -webkit-app-region: no-drag;
 }
 
+.app-topbar-session-title__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.4;
+}
+
 .app-topbar-session-title:hover,
 .app-topbar-session-title:focus-visible {
   background: var(--wise-row-hover-bg);
@@ -11512,6 +11518,7 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-topbar-session-title__edit-icon {
+  flex-shrink: 0;
   margin-left: 5px;
   font-size: 11px;
   color: var(--ant-color-text-tertiary);

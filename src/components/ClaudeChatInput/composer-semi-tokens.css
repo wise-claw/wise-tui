@@ -207,10 +207,10 @@
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-button {
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  min-height: 24px;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
   margin-left: 6px;
   border-radius: 50%;
   transition:
@@ -221,8 +221,8 @@
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-button svg {
-  width: 13px;
-  height: 13px;
+  width: 11px;
+  height: 11px;
 }
 
 /* 发送按钮：品牌蓝紫渐变圆形按钮，悬停微亮浮起、按下微收 */
@@ -250,22 +250,22 @@
   cursor: not-allowed;
 }
 
-/* 运行中结束态：红色圆形停止按钮，替代空输入时的禁用发送按钮 */
+/* 运行中结束态：浅红底圆形停止按钮 + 红色方形停止图标，替代空输入时的禁用发送按钮 */
 .app-claude-semi-chat-input-wrap
   .semi-aiChatInput-footer-action-button.app-claude-semi-footer-action-stop {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  min-height: 24px;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
   padding: 0;
-  border: 0;
-  background: var(--ant-color-error);
-  color: #fff;
+  border: 1px solid color-mix(in srgb, var(--ant-color-error) 28%, transparent);
+  background: color-mix(in srgb, var(--ant-color-error) 12%, transparent);
+  color: var(--ant-color-error);
   cursor: pointer;
-  box-shadow: 0 2px 6px color-mix(in srgb, var(--ant-color-error) 30%, transparent);
+  box-shadow: none;
 }
 
 .app-claude-semi-chat-input-wrap
@@ -277,15 +277,16 @@
 
 .app-claude-semi-chat-input-wrap
   .semi-aiChatInput-footer-action-button.app-claude-semi-footer-action-stop:hover {
-  background: var(--ant-color-error-hover, var(--ant-color-error));
-  filter: brightness(1.04);
+  background: color-mix(in srgb, var(--ant-color-error) 18%, transparent);
+  border-color: color-mix(in srgb, var(--ant-color-error) 42%, transparent);
+  color: var(--ant-color-error-hover, var(--ant-color-error));
   transform: translateY(-0.5px);
-  box-shadow: 0 3px 10px color-mix(in srgb, var(--ant-color-error) 40%, transparent);
 }
 
 .app-claude-semi-chat-input-wrap
   .semi-aiChatInput-footer-action-button.app-claude-semi-footer-action-stop:active {
-  background: var(--ant-color-error-active, var(--ant-color-error));
+  background: color-mix(in srgb, var(--ant-color-error) 24%, transparent);
+  color: var(--ant-color-error-active, var(--ant-color-error));
   transform: scale(0.94);
 }
 
@@ -1223,7 +1224,7 @@
 .app-composer-runtime-settings-btn--with-engine.app-composer-runtime-settings-btn--active {
   color: var(--ant-color-primary);
   border-color: transparent;
-  background: color-mix(in srgb, var(--ant-color-primary) 10%, transparent);
+  background: transparent;
 }
 
 .app-composer-runtime-settings-btn--with-engine svg {
@@ -1299,7 +1300,7 @@
 
 .app-composer-runtime-settings-btn--with-engine.app-composer-runtime-settings-btn--active:hover:not(:disabled) {
   border-color: transparent;
-  background: color-mix(in srgb, var(--ant-color-primary) 15%, transparent);
+  background: var(--wise-row-hover-bg);
   color: var(--ant-color-primary);
 }
 

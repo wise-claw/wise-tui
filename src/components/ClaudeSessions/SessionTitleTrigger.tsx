@@ -24,7 +24,7 @@ export function SessionTitleTrigger({ session }: { session: ClaudeSession }) {
   return <>
     <button type="button" className="app-topbar-session-title" title={`${title}（点击重命名）`}
       aria-label={`重命名会话：${title}`} onClick={() => setEditing({ key, title })}>
-      <span>{title}</span>
+      <span className="app-topbar-session-title__text">{title}</span>
       <EditOutlined className="app-topbar-session-title__edit-icon" aria-hidden />
     </button>
     <Modal title="重命名会话" open={Boolean(editing)} destroyOnHidden okText="保存" cancelText="取消"

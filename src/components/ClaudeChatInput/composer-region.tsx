@@ -3951,7 +3951,7 @@ function ComposerInner({
                   onClick={() => _onCancel()}
                 >
                   <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <rect x="6" y="6" width="12" height="12" rx="2.5" />
+                    <rect x="4" y="4" width="16" height="16" rx="3" />
                   </svg>
                 </button>
               </HoverHint>
