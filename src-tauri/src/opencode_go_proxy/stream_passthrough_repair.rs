@@ -37,19 +37,6 @@ pub fn repair_passthrough_sse_chunk(chunk: &str, state: &mut PassthroughRepairSt
     out
 }
 
-/// 流结束时刷出仍留在行缓冲中的尾部（若有）。
-#[cfg(test)]
-pub fn repair_passthrough_sse_finalize(state: &mut PassthroughRepairState) -> String {
-    let mut out = String::new();
-    let tail = state.pending_line_buffer.trim_end_matches('\r').to_string();
-    state.pending_line_buffer.clear();
-    if !tail.is_empty() {
-        process_repair_sse_line(&tail, state, &mut out);
-    }
-    flush_pending_sse_event(state, &mut out);
-    out
-}
-
 #[cfg(test)]
 fn flush_pending_sse_event(state: &mut PassthroughRepairState, out: &mut String) {
     if state.pending_data_lines.is_empty() {

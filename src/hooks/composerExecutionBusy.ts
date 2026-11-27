@@ -67,3 +67,16 @@ export function shouldShowStopButton(
 ): boolean {
   return busy.isBusy && hasOnCancel;
 }
+
+/**
+ * 右侧发送按钮位是否切换为红色结束态：
+ * 会话运行中且支持取消，同时当前输入区无可发送内容时，展示为红色结束按钮；
+ * 当用户输入了排队/插队内容时切回发送态。
+ */
+export function shouldShowActionStopButton(
+  busy: ComposerBusyResult,
+  hasOnCancel: boolean,
+  canSend: boolean,
+): boolean {
+  return shouldShowStopButton(busy, hasOnCancel) && !canSend;
+}

@@ -4397,7 +4397,7 @@
 }
 
 .app-claude-messages--scrolling .app-status-text-shimmer {
-  animation-play-state: paused, paused;
+  animation-play-state: paused;
 }
 
 .app-claude-messages--scrolling .app-claude-messages .app-message-part--tool .app-message-part-header:hover:not(:disabled),
@@ -5929,10 +5929,10 @@
   letter-spacing: 0.01em;
 }
 
-/* 执行中 / 思考中：主色高亮带快速扫过并伴随呼吸，强化“正在运行”的既视感 */
+/* 执行中 / 思考中：克制的低饱和扫光，保持文字清晰可读且节奏平稳 */
 :root {
-  --wise-run-cycle: 1.8s;
-  --wise-run-ease: cubic-bezier(0.37, 0, 0.63, 1);
+  --wise-run-cycle: 2.2s;
+  --wise-run-ease: cubic-bezier(0.4, 0, 0.2, 1);
   --wise-run-ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
@@ -5940,23 +5940,21 @@
   color: transparent;
   background-image: linear-gradient(
     90deg,
-    var(--ant-color-text-tertiary) 0%,
-    var(--ant-color-text-secondary) 38%,
-    color-mix(in srgb, var(--ant-color-primary) 62%, var(--ant-color-text-secondary)) 50%,
-    var(--ant-color-text-secondary) 62%,
-    var(--ant-color-text-tertiary) 100%
+    var(--ant-color-text-secondary) 0%,
+    var(--ant-color-text-secondary) 36%,
+    color-mix(in srgb, var(--ant-color-primary) 42%, var(--ant-color-text)) 50%,
+    var(--ant-color-text-secondary) 64%,
+    var(--ant-color-text-secondary) 100%
   );
-  background-size: 200% 100%;
+  background-size: 260% 100%;
   background-position: 100% 0;
   -webkit-background-clip: text;
   background-clip: text;
-  animation:
-    app-status-text-shimmer var(--wise-run-cycle) var(--wise-run-ease) infinite,
-    app-status-text-breathe var(--wise-run-cycle) var(--wise-run-ease) infinite;
+  animation: app-status-text-shimmer var(--wise-run-cycle) var(--wise-run-ease) infinite;
 }
 
 @keyframes app-status-text-shimmer {
-  /* 100% → -100%：高亮带从左扫到右 */
+  /* 100% → -100%：柔和高亮从左向右平缓扫过 */
   0% {
     background-position: 100% 0;
   }
@@ -5965,24 +5963,18 @@
   }
 }
 
-@keyframes app-status-text-breathe {
-  0%, 100% { opacity: 0.8; }
-  50% { opacity: 1; }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .app-status-text-shimmer {
-    color: var(--ant-color-text-tertiary);
+    color: var(--ant-color-text-secondary);
     background-image: none;
     -webkit-background-clip: border-box;
     background-clip: border-box;
-    opacity: 1;
     animation: none;
   }
 }
 
 .app-claude-messages--scrolling .app-status-text-shimmer {
-  animation-play-state: paused, paused;
+  animation-play-state: paused;
 }
 
 .app-message-parts__tool-group-summary__diff {
@@ -12084,30 +12076,48 @@ button.app-message-part-header:disabled:hover {
   letter-spacing: 0;
 }
 .app-tool-latest-activity__pulse {
+  position: relative;
   flex: 0 0 5px;
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--ant-color-primary);
+  background: color-mix(in srgb, var(--ant-color-primary) 88%, var(--ant-color-bg-container));
   animation: app-tool-latest-pulse var(--wise-run-cycle) var(--wise-run-ease) infinite;
 }
+.app-tool-latest-activity__pulse::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--ant-color-primary);
+  pointer-events: none;
+  animation: app-tool-latest-pulse-ring var(--wise-run-cycle) var(--wise-run-ease-out) infinite;
+}
 @keyframes app-tool-latest-pulse {
-  0%, 100% { opacity: .45; transform: scale(.85); }
-  50% { opacity: .95; transform: scale(1); }
+  0%, 100% { opacity: 0.65; }
+  50% { opacity: 1; }
+}
+@keyframes app-tool-latest-pulse-ring {
+  0% { transform: scale(1); opacity: 0.36; }
+  70%, 100% { transform: scale(2.6); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .app-tool-latest-activity, .app-tool-latest-activity__pulse { animation: none; }
+  .app-tool-latest-activity,
+  .app-tool-latest-activity__pulse,
+  .app-tool-latest-activity__pulse::after { animation: none; }
+  .app-tool-latest-activity__pulse::after { opacity: 0; }
 }
-.app-claude-messages--scrolling .app-tool-latest-activity__pulse { animation-play-state: paused; }
+.app-claude-messages--scrolling .app-tool-latest-activity__pulse,
+.app-claude-messages--scrolling .app-tool-latest-activity__pulse::after { animation-play-state: paused; }
 
-/* 工具运行中：旋转指示 + 行内扫光；完成时旧状态翻滚退出、新状态翻滚进入。 */
+/* 工具运行中：细腻旋转指示 + 底部极细流光轨；完成时旧状态翻滚退出、新状态翻滚进入。 */
 .app-tool-group-spinner {
   flex: 0 0 10px;
   width: 10px;
   height: 10px;
   align-self: center;
   border-radius: 50%;
-  border: 1.5px solid color-mix(in srgb, var(--ant-color-primary) 25%, transparent);
+  border: 1.5px solid color-mix(in srgb, var(--ant-color-primary) 18%, transparent);
   border-top-color: var(--ant-color-primary);
   animation: app-tool-spin 0.9s linear infinite;
 }
@@ -12158,34 +12168,41 @@ button.app-message-part-header:disabled:hover {
 .app-tool-latest-activity--running {
   position: relative;
   overflow: hidden;
+  border-radius: 6px;
   color: var(--ant-color-text-secondary);
-  animation: app-tool-activity-in 260ms var(--wise-run-ease-out) both;
+  animation: app-tool-activity-in 240ms var(--wise-run-ease-out) both;
 }
 .app-tool-latest-activity--running::after {
   content: "";
   position: absolute;
-  inset: 0;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 999px;
   pointer-events: none;
   background: linear-gradient(
-    100deg,
-    transparent 25%,
-    color-mix(in srgb, var(--ant-color-primary) 10%, transparent) 50%,
-    transparent 75%
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--ant-color-primary) 46%, transparent) 50%,
+    transparent 100%
   );
   transform: translateX(-100%);
-  animation: app-tool-sweep var(--wise-run-cycle) var(--wise-run-ease) infinite;
+  animation: app-tool-hairline-glide var(--wise-run-cycle) var(--wise-run-ease) infinite;
 }
 .app-tool-latest-activity--running .app-tool-latest-activity__icon {
-  color: var(--ant-color-primary);
-  animation: app-tool-icon-bob var(--wise-run-cycle) var(--wise-run-ease) infinite;
+  color: color-mix(in srgb, var(--ant-color-primary) 82%, var(--ant-color-text-secondary));
+  animation: app-tool-icon-breathe var(--wise-run-cycle) var(--wise-run-ease) infinite;
 }
-@keyframes app-tool-sweep {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(100%); }
+@keyframes app-tool-hairline-glide {
+  0% { transform: translateX(-100%); opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { transform: translateX(100%); opacity: 0; }
 }
-@keyframes app-tool-icon-bob {
-  0%, 100% { transform: translateY(0); opacity: .8; }
-  50% { transform: translateY(-1px); opacity: 1; }
+@keyframes app-tool-icon-breathe {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
 }
 @keyframes app-tool-activity-in {
   from { opacity: 0; transform: translateY(3px); }
@@ -12196,21 +12213,25 @@ button.app-message-part-header:disabled:hover {
   position: relative;
   overflow: hidden;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--ant-color-primary) 6%, transparent);
+  background: color-mix(in srgb, var(--ant-color-primary) 3%, transparent);
 }
 .app-message-part--tool-running > .app-message-part-tool-head::after {
   content: "";
   position: absolute;
-  inset: 0;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 999px;
   pointer-events: none;
   background: linear-gradient(
-    100deg,
-    transparent 25%,
-    color-mix(in srgb, var(--ant-color-primary) 10%, transparent) 50%,
-    transparent 75%
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--ant-color-primary) 46%, transparent) 50%,
+    transparent 100%
   );
   transform: translateX(-100%);
-  animation: app-tool-sweep var(--wise-run-cycle) var(--wise-run-ease) infinite;
+  animation: app-tool-hairline-glide var(--wise-run-cycle) var(--wise-run-ease) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -12224,6 +12245,10 @@ button.app-message-part-header:disabled:hover {
   .app-tool-status-roll,
   .app-message-part--tool-running > .app-message-part-tool-head::after {
     animation: none;
+  }
+  .app-tool-latest-activity--running::after,
+  .app-message-part--tool-running > .app-message-part-tool-head::after {
+    opacity: 0;
   }
   .app-tool-latest-activity__roll-exit { display: none; }
 }

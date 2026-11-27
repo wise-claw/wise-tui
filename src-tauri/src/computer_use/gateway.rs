@@ -1,21 +1,27 @@
 //! Pure Rust Streamable HTTP MCP Gateway for Wise Hybrid Computer Use.
 //!
-//! Exposes 5 high-cohesion MCP tools over local Streamable HTTP protected by
-//! a per-session random token:
-//!   - `desktop_inspect`
-//!   - `desktop_act_batch`
-//!   - `desktop_locate_visual`
-//!   - `desktop_list_skills`
-//!   - `desktop_record_skill`
+//! Features:
+//! - Stable persisted port (`43829` preferred) & bearer token in SQLite so `~/.claude.json` never goes stale across restarts
+//! - Automatic background boot on Wise startup when Hybrid mode is active
+//! - Persistent `cua-driver mcp` warm pipe integration (~1-2ms tool dispatch)
+//! - Complete typed MCP tool schemas (`desktop_windows`, `desktop_inspect`, `desktop_act_batch`,
+//!   `desktop_zoom`, `desktop_browser`, `desktop_verify`, `desktop_list_skills`, `desktop_record_skill`)
 
 use crate::computer_use::executor::{
-    desktop_inspect, execute_act_batch, locate_visual_in_window, BatchActionRequest, InspectRequest,
+    desktop_browser, desktop_inspect, desktop_run_script, desktop_verify, desktop_windows,
+    desktop_zoom, execute_act_batch, locate_visual_in_window, BatchActionRequest, BrowserRequest,
+    InspectRequest, RunScriptRequest, VerifyRequest, WindowsRequest, ZoomRequest,
 };
+use crate::computer_use::mcp_client::shutdown_cua_mcp_persistent;
 use crate::computer_use::store::{
-    list_skills, load_config, router_skill_path, skill_counts, upsert_evolved_skill,
-    RecordSkillInput,
+    has_saved_gateway_credentials, list_skills, load_config, load_or_init_gateway_credentials,
+    router_skill_path, save_gateway_credentials, skill_counts, sync_router_skill_with_config,
+    upsert_evolved_skill, RecordSkillInput,
 };
-use crate::computer_use::ComputerUseGatewayStatus;
+use crate::computer_use::{
+    ComputerUseGatewayStatus, ComputerUseMode, GroundingProvider, PersistedGatewayCredentials,
+};
+use crate::cua_driver::{ensure_cua_daemon_running, resolve_cua_driver_executable_cached};
 use crate::wise_db::WiseDb;
 use axum::extract::State as AxumState;
 use axum::http::{header, HeaderMap, StatusCode};
@@ -28,7 +34,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
 
-const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
+const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 
 struct RunningGateway {
     url: String,
@@ -80,15 +86,39 @@ impl ComputerUseGatewayState {
             }
         }
 
-        let bind_addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
-        let listener = tokio::net::TcpListener::bind(bind_addr)
-            .await
-            .map_err(|e| format!("无法绑定桌面控制 MCP 网关本地端口：{e}"))?;
+        let db = app.state::<WiseDb>();
+        let creds = load_or_init_gateway_credentials(&db)?;
+
+        // Bind saved preferred port first so `~/.claude.json` URL never drifts across Wise restarts;
+        // fall back to OS-assigned port and persist it only if the saved port is occupied by another app.
+        let listener = match tokio::net::TcpListener::bind(SocketAddr::from((
+            Ipv4Addr::LOCALHOST,
+            creds.port,
+        )))
+        .await
+        {
+            Ok(l) => l,
+            Err(_) => tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+                .await
+                .map_err(|e| format!("无法绑定桌面控制 MCP 网关本地端口：{e}"))?,
+        };
+
         let addr = listener
             .local_addr()
             .map_err(|e| format!("无法读取网关监听地址：{e}"))?;
-        let url = format!("http://localhost:{}/mcp", addr.port());
-        let auth_token = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+        let actual_port = addr.port();
+        if actual_port != creds.port {
+            let _ = save_gateway_credentials(
+                &db,
+                &PersistedGatewayCredentials {
+                    port: actual_port,
+                    auth_token: creds.auth_token.clone(),
+                },
+            );
+        }
+
+        let url = format!("http://localhost:{actual_port}/mcp");
+        let auth_token = creds.auth_token;
 
         let (tx, rx) = oneshot::channel::<()>();
         let ctx = GatewayContext {
@@ -132,11 +162,48 @@ impl ComputerUseGatewayState {
                 let _ = tx.send(());
             }
         }
+        tauri::async_runtime::spawn(async {
+            shutdown_cua_mcp_persistent().await;
+        });
     }
 }
 
+/// Automatically boots the Wise Computer Use HTTP MCP gateway on app startup when Hybrid mode is active
+/// so existing `wise-computer-use` registrations in Claude Code stay live across restarts.
+pub fn spawn_auto_start(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let should_boot = {
+            let Some(db) = app.try_state::<WiseDb>() else {
+                return;
+            };
+            let cfg = load_config(&db).unwrap_or_default();
+            if cfg.mode != ComputerUseMode::Hybrid {
+                return;
+            }
+            let _ = sync_router_skill_with_config(&cfg);
+            has_saved_gateway_credentials(&db)
+        };
+
+        let bin = resolve_cua_driver_executable_cached().await;
+        if !should_boot && bin.is_none() {
+            return;
+        }
+        if let Some(ref exe) = bin {
+            let _ = ensure_cua_daemon_running(exe).await;
+        }
+        if let Some(gw) = app.try_state::<ComputerUseGatewayState>() {
+            if let Err(err) = gw.ensure_started(&app).await {
+                eprintln!("[computer-use-gateway] auto-start skipped: {err}");
+            }
+        }
+    });
+}
+
 async fn handle_health() -> impl IntoResponse {
-    (StatusCode::OK, Json(json!({ "ok": true, "service": "wise-computer-use" })))
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "service": "wise-computer-use", "version": "2.2.0" })),
+    )
 }
 
 fn is_authorized(headers: &HeaderMap, expected: &str) -> bool {
@@ -147,6 +214,21 @@ fn is_authorized(headers: &HeaderMap, expected: &str) -> bool {
         return false;
     };
     token == expected
+}
+
+fn extract_header_session(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get("mcp-session-id").and_then(|v| v.to_str().ok())?;
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(48)
+        .collect();
+    if cleaned.is_empty() || cleaned == "default" {
+        None
+    } else {
+        Some(format!("wise-{cleaned}"))
+    }
 }
 
 async fn handle_mcp_rpc(
@@ -169,6 +251,7 @@ async fn handle_mcp_rpc(
     let id = body.get("id").cloned();
     let method = body.get("method").and_then(Value::as_str).unwrap_or("");
     let params = body.get("params").cloned().unwrap_or_else(|| json!({}));
+    let header_session = extract_header_session(&headers);
 
     if method == "notifications/initialized" || method.starts_with("notifications/") {
         return StatusCode::ACCEPTED.into_response();
@@ -179,11 +262,16 @@ async fn handle_mcp_rpc(
         "initialize" => Ok(json!({
             "protocolVersion": MCP_PROTOCOL_VERSION,
             "capabilities": { "tools": { "listChanged": false } },
-            "serverInfo": { "name": "wise-computer-use", "version": "1.0.0" }
+            "serverInfo": { "name": "wise-computer-use", "version": "2.2.0" }
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": mcp_tool_definitions() })),
-        "tools/call" => handle_tool_call(&ctx.app, &params).await,
+        "tools/list" => {
+            let db = ctx.app.state::<WiseDb>();
+            let cfg = load_config(&db).unwrap_or_default();
+            let include_visual = cfg.grounding.provider != GroundingProvider::Disabled;
+            Ok(json!({ "tools": mcp_tool_definitions_with_options(include_visual) }))
+        }
+        "tools/call" => handle_tool_call(&ctx.app, &params, header_session).await,
         other => Err((-32601, format!("Method not found: {other}"))),
     };
 
@@ -198,15 +286,65 @@ async fn handle_mcp_rpc(
     (StatusCode::OK, Json(payload)).into_response()
 }
 
-fn tool_text_result(value: Value, is_error: bool) -> Value {
+fn take_inline_image_from_object(obj: &mut serde_json::Map<String, Value>) -> Option<(String, &'static str)> {
+    for key in ["screenshot", "screenshot_base64", "image_base64", "image"] {
+        if let Some(val) = obj.remove(key) {
+            if let Some(raw) = val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                let (mime, cleaned) = if let Some(rest) = raw.strip_prefix("data:image/jpeg;base64,") {
+                    ("image/jpeg", rest.trim())
+                } else if let Some(rest) = raw.strip_prefix("data:image/png;base64,") {
+                    ("image/png", rest.trim())
+                } else if let Some(rest) = raw.strip_prefix("data:image/webp;base64,") {
+                    ("image/webp", rest.trim())
+                } else if raw.starts_with("/9j/") {
+                    ("image/jpeg", raw)
+                } else {
+                    ("image/png", raw)
+                };
+                if !cleaned.is_empty() {
+                    return Some((cleaned.to_string(), mime));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Serializes a tool result into MCP multimodal `content` blocks:
+/// strips any bulky base64 screenshot from the JSON text block and emits it as a native MCP
+/// `{ "type": "image", "data": ..., "mimeType": ... }` block so multimodal models see it directly
+/// without exploding text token counts.
+pub fn tool_mcp_result(mut value: Value, is_error: bool) -> Value {
+    let mut extracted_image: Option<(String, &'static str)> = None;
+    if let Some(obj) = value.as_object_mut() {
+        extracted_image = take_inline_image_from_object(obj);
+        if extracted_image.is_none() {
+            if let Some(sc) = obj.get_mut("structuredContent").and_then(Value::as_object_mut) {
+                extracted_image = take_inline_image_from_object(sc);
+            }
+        }
+    }
+
     let text = serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
+    let mut content = vec![json!({ "type": "text", "text": text })];
+    if let Some((data, mime_type)) = extracted_image {
+        content.push(json!({
+            "type": "image",
+            "data": data,
+            "mimeType": mime_type
+        }));
+    }
     json!({
-        "content": [{ "type": "text", "text": text }],
+        "content": content,
         "isError": is_error
     })
 }
 
-async fn handle_tool_call(app: &AppHandle, params: &Value) -> Result<Value, (i32, String)> {
+async fn handle_tool_call(
+    app: &AppHandle,
+    params: &Value,
+    header_session: Option<String>,
+) -> Result<Value, (i32, String)> {
     let tool_name = params
         .get("name")
         .and_then(Value::as_str)
@@ -216,15 +354,70 @@ async fn handle_tool_call(app: &AppHandle, params: &Value) -> Result<Value, (i32
     let config = load_config(&db).unwrap_or_default();
 
     let outcome: Result<Value, String> = match tool_name {
+        "desktop_windows" => match serde_json::from_value::<WindowsRequest>(args) {
+            Ok(mut req) => {
+                if req.session.is_none() {
+                    req.session = header_session;
+                }
+                desktop_windows(&req).await
+            }
+            Err(e) => Err(format!("desktop_windows 参数无效：{e}")),
+        },
         "desktop_inspect" => match serde_json::from_value::<InspectRequest>(args) {
-            Ok(req) => desktop_inspect(&req).await,
+            Ok(mut req) => {
+                if req.session.is_none() {
+                    req.session = header_session;
+                }
+                desktop_inspect(&config, &req).await
+            }
             Err(e) => Err(format!("desktop_inspect 参数无效：{e}")),
         },
         "desktop_act_batch" => match serde_json::from_value::<BatchActionRequest>(args) {
-            Ok(req) => execute_act_batch(&db, &config, req)
-                .await
-                .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+            Ok(mut req) => {
+                if req.session.is_none() {
+                    req.session = header_session;
+                }
+                execute_act_batch(&db, &config, req)
+                    .await
+                    .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+            }
             Err(e) => Err(format!("desktop_act_batch 参数无效：{e}")),
+        },
+        "desktop_run_script" => match serde_json::from_value::<RunScriptRequest>(args) {
+            Ok(mut req) => {
+                if req.session.is_none() {
+                    req.session = header_session;
+                }
+                desktop_run_script(&db, &config, &req).await
+            }
+            Err(e) => Err(format!("desktop_run_script 参数无效：{e}")),
+        },
+        "desktop_zoom" => match serde_json::from_value::<ZoomRequest>(args) {
+            Ok(mut req) => {
+                if req.session.is_none() {
+                    req.session = header_session;
+                }
+                desktop_zoom(&req).await
+            }
+            Err(e) => Err(format!("desktop_zoom 参数无效：{e}")),
+        },
+        "desktop_browser" => match serde_json::from_value::<BrowserRequest>(args) {
+            Ok(mut req) => {
+                if req.session.is_none() {
+                    req.session = header_session;
+                }
+                desktop_browser(&req).await
+            }
+            Err(e) => Err(format!("desktop_browser 参数无效：{e}")),
+        },
+        "desktop_verify" => match serde_json::from_value::<VerifyRequest>(args) {
+            Ok(mut req) => {
+                if req.session.is_none() {
+                    req.session = header_session;
+                }
+                desktop_verify(&req).await
+            }
+            Err(e) => Err(format!("desktop_verify 参数无效：{e}")),
         },
         "desktop_locate_visual" => {
             let target = args
@@ -316,56 +509,241 @@ async fn handle_tool_call(app: &AppHandle, params: &Value) -> Result<Value, (i32
     };
 
     match outcome {
-        Ok(val) => Ok(tool_text_result(val, false)),
-        Err(err) => Ok(tool_text_result(json!({ "error": err }), true)),
+        Ok(val) => Ok(tool_mcp_result(val, false)),
+        Err(err) => Ok(tool_mcp_result(json!({ "error": err }), true)),
     }
 }
 
-pub fn mcp_tool_definitions() -> Value {
-    json!([
-        {
-            "name": "desktop_inspect",
-            "description": "R3 AX-first window inspection via cua-driver. Returns compact Accessibility Tree by default (includeScreenshot=false) to minimize latency and tokens.",
+fn batch_step_item_schema() -> Value {
+    let mut props = serde_json::Map::new();
+    props.insert(
+        "action".into(),
+        json!({
+            "type": "string",
+            "enum": [
+                "set_value", "paste", "invoke_menu", "click", "double_click",
+                "right_click", "type", "press", "hotkey", "scroll", "drag",
+                "sleep", "wait_for", "assert_state"
+            ]
+        }),
+    );
+    props.insert("elementToken".into(), json!({ "type": "string", "description": "Snapshot token e.g. s0000002a:14" }));
+    props.insert("role".into(), json!({ "type": "string", "description": "Semantic AX role (button, textfield, menuitem, checkbox, ...)" }));
+    props.insert("name".into(), json!({ "type": "string", "description": "Control label/title for zero-snapshot targeting" }));
+    props.insert("nth".into(), json!({ "type": "integer", "description": "0-based match index when multiple elements share role+name" }));
+    props.insert("x".into(), json!({ "type": "integer" }));
+    props.insert("y".into(), json!({ "type": "integer" }));
+    props.insert("fromZoom".into(), json!({ "type": "boolean", "description": "True when (x,y) were measured on the latest desktop_zoom crop" }));
+    props.insert("value".into(), json!({ "type": "string", "description": "Target value for set_value" }));
+    props.insert("text".into(), json!({ "type": "string", "description": "Text for type or paste" }));
+    props.insert("replace".into(), json!({ "type": "boolean", "description": "Select-all before paste" }));
+    props.insert("restoreClipboard".into(), json!({ "type": "boolean", "default": true }));
+    props.insert("submit".into(), json!({ "type": "boolean", "description": "Press Return after type/paste" }));
+    props.insert("key".into(), json!({ "type": "string", "description": "Key name for press (return, tab, escape, space, ...)" }));
+    props.insert("keys".into(), json!({ "type": "array", "items": { "type": "string" }, "description": "Key chord for hotkey e.g. [\"cmd\", \"s\"]" }));
+    props.insert("modifiers".into(), json!({ "type": "array", "items": { "type": "string" } }));
+    props.insert("direction".into(), json!({ "type": "string", "enum": ["up", "down", "left", "right"] }));
+    props.insert("amount".into(), json!({ "type": "integer", "description": "Scroll wheel notches (1..50)" }));
+    props.insert("by".into(), json!({ "type": "string", "enum": ["line", "page"] }));
+    props.insert("path".into(), json!({ "type": "array", "items": { "type": "string" }, "description": "Menu bar path for invoke_menu" }));
+    props.insert("fromX".into(), json!({ "type": "number" }));
+    props.insert("fromY".into(), json!({ "type": "number" }));
+    props.insert("toX".into(), json!({ "type": "number" }));
+    props.insert("toY".into(), json!({ "type": "number" }));
+    props.insert("ms".into(), json!({ "type": "integer" }));
+    props.insert("textContains".into(), json!({ "type": "string" }));
+    props.insert("textNotContains".into(), json!({ "type": "string" }));
+    props.insert("valueContains".into(), json!({ "type": "string" }));
+    props.insert("gone".into(), json!({ "type": "boolean" }));
+    props.insert("captureId".into(), json!({ "type": "string", "description": "Source screenshot capture_id for DPI-safe pixel actions (auto-inherited from latest desktop_inspect screenshot when omitted)" }));
+    props.insert("deliveryMode".into(), json!({ "type": "string", "enum": ["background", "foreground"], "description": "Optional delivery override; use \"foreground\" when background injection fails with off_space_or_ax_unresolved" }));
+    props.insert("timeoutMs".into(), json!({ "type": "integer" }));
+
+    json!({
+        "type": "object",
+        "required": ["action"],
+        "properties": Value::Object(props)
+    })
+}
+
+pub fn mcp_tool_definitions_with_options(include_visual_grounding: bool) -> Value {
+    let step_item_schema = batch_step_item_schema();
+    let mut tools = vec![
+        json!({
+            "name": "desktop_windows",
+            "description": "Discover or manage macOS apps and windows WITHOUT stealing foreground focus. Actions: `list_windows` (default), `list_apps`, `launch_app` (hidden background launch with FocusRestoreGuard — NEVER use shell `open -a`), `set_window_frame`, `invoke_menu` (native AXMenuBar path).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "pid": { "type": "integer", "description": "Optional target process ID" },
-                    "windowId": { "type": "integer", "description": "Optional target window ID" },
-                    "query": { "type": "string", "description": "Optional control filter query" },
-                    "includeScreenshot": { "type": "boolean", "default": false }
+                    "action": {
+                        "type": "string",
+                        "enum": ["list_windows", "list_apps", "launch_app", "set_window_frame", "invoke_menu"],
+                        "default": "list_windows"
+                    },
+                    "app": { "type": "string", "description": "App name substring or bundle identifier (e.g. com.apple.finder)" },
+                    "bundleId": { "type": "string" },
+                    "pid": { "type": "integer" },
+                    "windowId": { "type": "integer" },
+                    "onScreenOnly": { "type": "boolean" },
+                    "urls": { "type": "array", "items": { "type": "string" }, "description": "Optional files/URLs to open via launch_app" },
+                    "menuPath": { "type": "array", "items": { "type": "string" }, "description": "Menu path for invoke_menu, e.g. [\"File\", \"Save As...\"]" },
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "width": { "type": "number" },
+                    "height": { "type": "number" }
                 }
             }
-        },
-        {
+        }),
+        json!({
+            "name": "desktop_inspect",
+            "description": "Fast AX-first window snapshot with persistent `element_token`s (`<snapshot_id>:<N>`). Auto-resolves `(pid, windowId)` from `app`/`windowTitle`. Pass `since:\"latest\"` on re-reads for compact `+`/`~`/`-` diffs; pass `parseVisualRegions:true` for system OCR/icon coordinates on Canvas/non-AX windows; set `includeScreenshot:true` only when visual inspection is required.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "pid": { "type": "integer" },
+                    "windowId": { "type": "integer" },
+                    "app": { "type": "string", "description": "App name or bundle ID (auto-resolves pid & windowId)" },
+                    "windowTitle": { "type": "string", "description": "Optional window title substring" },
+                    "launchIfNeeded": { "type": "boolean", "default": false },
+                    "query": { "type": "string", "description": "Case-insensitive AX filter query" },
+                    "since": { "type": "string", "description": "Pass \"latest\" or prior snapshot_id for fast diff reads" },
+                    "maxElements": { "type": "integer", "default": 250 },
+                    "maxDepth": { "type": "integer" },
+                    "treeFormat": { "type": "string", "enum": ["markdown", "elements", "both"] },
+                    "parseVisualRegions": { "type": "boolean", "default": false, "description": "Extract text/icon coordinates via optional perception extension if installed" },
+                    "includeScreenshot": { "type": "boolean", "default": false, "description": "Returned as a native MCP multimodal image block" },
+                    "includeAccessibilityTree": { "type": "boolean", "description": "Set false with includeScreenshot:true to inspect pixels without invalidating current elementTokens" },
+                    "maxDimension": { "type": "integer", "description": "Optional screenshot long-edge cap (defaults to 1280)" }
+                }
+            }
+        }),
+        json!({
             "name": "desktop_act_batch",
-            "description": "Code-as-Action atomic batch executor with L3 Micro-Reflection state verification and automatic R4 visual retry. Batches click/visual_click/type/press/scroll/wait_for/assert_state into one round-trip.",
+            "description": "Compiled single-round-trip `cua-driver run_steps` batch executor over a persistent warm MCP pipe (~1ms IPC) with stale-token self-healing and incremental `observe` diff. Supports `set_value`, `paste` (verified atomic clipboard paste for CJK/code/rich editors), `invoke_menu`, `click`, `double_click`, `right_click`, `type`, `press`, `hotkey`, `scroll`, `drag`, `wait_for`, `assert_state`.",
             "inputSchema": {
                 "type": "object",
                 "required": ["steps"],
                 "properties": {
                     "appBundleId": { "type": "string" },
+                    "app": { "type": "string", "description": "Default app name or bundle ID when pid/windowId omitted" },
+                    "window": { "type": "string", "description": "Optional window title substring" },
                     "goal": { "type": "string" },
                     "pid": { "type": "integer" },
                     "windowId": { "type": "integer" },
                     "skillName": { "type": "string", "description": "Optional S4 skill slug for circuit-breaker telemetry" },
-                    "steps": { "type": "array", "items": { "type": "object" } }
+                    "foregroundFallback": { "type": "boolean", "description": "Allow single-step foreground fallback when background input is rejected (e.g. off_space_or_ax_unresolved)" },
+                    "delayMs": { "type": "integer", "description": "Optional pause between steps (0..2000ms)" },
+                    "steps": {
+                        "type": "array",
+                        "items": step_item_schema
+                    }
                 }
             }
-        },
-        {
+        }),
+        json!({
+            "name": "desktop_run_script",
+            "description": "Executes sandboxed JavaScript directly inside `cua-driver` (`run_script`) to collapse loops (scroll-until-found), conditional popups, and multi-row form fills into 1 MCP round-trip.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["script"],
+                "properties": {
+                    "script": { "type": "string", "description": "Sandboxed JS routine operating on the cua API" },
+                    "appBundleId": { "type": "string" },
+                    "app": { "type": "string" },
+                    "windowTitle": { "type": "string" },
+                    "goal": { "type": "string" },
+                    "pid": { "type": "integer" },
+                    "windowId": { "type": "integer" },
+                    "timeoutMs": { "type": "integer", "default": 20000 }
+                }
+            }
+        }),
+        json!({
+            "name": "desktop_zoom",
+            "description": "Captures a crisp <=500px cropped region `(x1, y1)-(x2, y2)` returned as a native MCP multimodal image block. Follow up with `click` or `type` setting `fromZoom: true` in `desktop_act_batch` for exact sub-pixel back-projection.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["x1", "y1", "x2", "y2"],
+                "properties": {
+                    "pid": { "type": "integer" },
+                    "windowId": { "type": "integer" },
+                    "app": { "type": "string" },
+                    "windowTitle": { "type": "string" },
+                    "x1": { "type": "number" },
+                    "y1": { "type": "number" },
+                    "x2": { "type": "number" },
+                    "y2": { "type": "number" }
+                }
+            }
+        }),
+        json!({
+            "name": "desktop_browser",
+            "description": "Background-safe typed Chromium/Electron page bridge (`semantic_v2` outline + action `refs`, auto-preparing when needed and defaulting to non-activating `dom_event` clicks on macOS). Actions: `state`, `prepare`, `navigate`, `click`, `type`, `select`, `dialog`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["state", "prepare", "navigate", "click", "type", "select", "dialog"],
+                        "default": "state"
+                    },
+                    "pid": { "type": "integer" },
+                    "windowId": { "type": "integer" },
+                    "app": { "type": "string" },
+                    "targetId": { "type": "string" },
+                    "tabId": { "type": "string" },
+                    "ref": { "type": "string" },
+                    "url": { "type": "string" },
+                    "text": { "type": "string" },
+                    "value": { "type": "string", "description": "Option value for action=select" },
+                    "label": { "type": "string", "description": "Visible option label for action=select" },
+                    "index": { "type": "integer", "description": "0-based option index for action=select" },
+                    "replace": { "type": "boolean" },
+                    "query": { "type": "string" },
+                    "scopeRef": { "type": "string" },
+                    "continuation": { "type": "string" },
+                    "includeScreenshot": { "type": "boolean", "default": false },
+                    "dialogId": { "type": "string" },
+                    "dialogAction": { "type": "string", "enum": ["accept", "dismiss"] },
+                    "promptText": { "type": "string" },
+                    "profileName": { "type": "string" }
+                }
+            }
+        }),
+        json!({
+            "name": "desktop_verify",
+            "description": "Deterministic postcondition verifier (`verify_state`). Evaluates 1..8 structured element/window predicates (`satisfied` / `unsatisfied` / `unknown`) without guessing.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["expect"],
+                "properties": {
+                    "pid": { "type": "integer" },
+                    "windowId": { "type": "integer" },
+                    "app": { "type": "string" },
+                    "windowTitle": { "type": "string" },
+                    "expect": { "type": "array", "items": { "type": "object" } },
+                    "includeScreenshot": { "type": "boolean", "default": false }
+                }
+            }
+        }),
+    ];
+    if include_visual_grounding {
+        tools.push(json!({
             "name": "desktop_locate_visual",
-            "description": "R4 dedicated visual grounding. Captures target window and queries the configured lightweight VLM (e.g. local MAI-UI-8B / UI-TARS) for exact pixel coordinates.",
+            "description": "Optional cloud VLM visual grounding when explicitly configured.",
             "inputSchema": {
                 "type": "object",
                 "required": ["target"],
                 "properties": {
-                    "target": { "type": "string", "description": "Visual description of the UI control" },
+                    "target": { "type": "string" },
                     "pid": { "type": "integer" },
                     "windowId": { "type": "integer" }
                 }
             }
-        },
-        {
+        }));
+    }
+    tools.extend([
+        json!({
             "name": "desktop_list_skills",
             "description": "R2 S4 Evolved App Skills lookup. Lists active/stale evolved desktop skills before attempting raw UI clicks.",
             "inputSchema": {
@@ -374,8 +752,8 @@ pub fn mcp_tool_definitions() -> Value {
                     "appBundleId": { "type": "string" }
                 }
             }
-        },
-        {
+        }),
+        json!({
             "name": "desktop_record_skill",
             "description": "S4 Skill Evolution. Distills a verified multi-step workflow into a reusable SKILL.md + optional script under ~/.wise/computer-use/skills and mirrors it to ~/.claude/skills.",
             "inputSchema": {
@@ -392,8 +770,9 @@ pub fn mcp_tool_definitions() -> Value {
                     "trajectoryId": { "type": "string" }
                 }
             }
-        }
-    ])
+        }),
+    ]);
+    Value::Array(tools)
 }
 
 #[cfg(test)]
@@ -401,33 +780,91 @@ mod tests {
     use super::*;
 
     #[test]
-    fn exposes_five_hybrid_mcp_tools() {
-        let tools = mcp_tool_definitions();
-        let names: Vec<&str> = tools
-            .as_array()
-            .unwrap()
+    fn exposes_cohesive_mcp_tools_with_explicit_step_schema_and_no_local_vlm_by_default() {
+        let tools = mcp_tool_definitions_with_options(false);
+        let arr = tools.as_array().unwrap();
+        let names: Vec<&str> = arr
             .iter()
             .filter_map(|t| t.get("name").and_then(Value::as_str))
             .collect();
         assert_eq!(
             names,
             vec![
+                "desktop_windows",
                 "desktop_inspect",
                 "desktop_act_batch",
-                "desktop_locate_visual",
+                "desktop_run_script",
+                "desktop_zoom",
+                "desktop_browser",
+                "desktop_verify",
                 "desktop_list_skills",
                 "desktop_record_skill",
             ]
         );
+
+        let batch_tool = arr
+            .iter()
+            .find(|t| t["name"] == "desktop_act_batch")
+            .unwrap();
+        let action_enum = batch_tool
+            .pointer("/inputSchema/properties/steps/items/properties/action/enum")
+            .and_then(Value::as_array)
+            .unwrap();
+        assert!(action_enum.iter().any(|v| v == "paste"));
+        assert!(action_enum.iter().any(|v| v == "set_value"));
+        assert!(action_enum.iter().any(|v| v == "invoke_menu"));
+        assert!(batch_tool
+            .pointer("/inputSchema/properties/steps/items/properties/captureId")
+            .is_some());
+
+        let browser_tool = arr
+            .iter()
+            .find(|t| t["name"] == "desktop_browser")
+            .unwrap();
+        let browser_actions = browser_tool
+            .pointer("/inputSchema/properties/action/enum")
+            .and_then(Value::as_array)
+            .unwrap();
+        assert!(browser_actions.iter().any(|v| v == "select"));
+
+        let with_visual = mcp_tool_definitions_with_options(true);
+        let visual_names: Vec<&str> = with_visual
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.get("name").and_then(Value::as_str))
+            .collect();
+        assert!(visual_names.contains(&"desktop_locate_visual"));
     }
 
     #[test]
-    fn bearer_authorization_rejects_missing_or_mismatched_tokens() {
+    fn tool_mcp_result_emits_native_multimodal_image_block_and_strips_base64_from_text() {
+        let payload = json!({
+            "snapshot_id": "s0000003c",
+            "screenshot": "data:image/png;base64,iVBORw0KGgo=",
+            "width": 1280
+        });
+        let res = tool_mcp_result(payload, false);
+        let content = res["content"].as_array().unwrap();
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[0]["type"], "text");
+        assert!(!content[0]["text"].as_str().unwrap().contains("iVBORw0KGgo="));
+        assert_eq!(content[1]["type"], "image");
+        assert_eq!(content[1]["mimeType"], "image/png");
+        assert_eq!(content[1]["data"], "iVBORw0KGgo=");
+    }
+
+    #[test]
+    fn bearer_authorization_and_session_header_parsing_work() {
         let mut headers = HeaderMap::new();
         assert!(!is_authorized(&headers, "secret-token"));
         headers.insert(header::AUTHORIZATION, "Bearer wrong".parse().unwrap());
         assert!(!is_authorized(&headers, "secret-token"));
         headers.insert(header::AUTHORIZATION, "Bearer secret-token".parse().unwrap());
         assert!(is_authorized(&headers, "secret-token"));
+
+        assert_eq!(extract_header_session(&headers), None);
+        headers.insert("mcp-session-id", "agent-42!".parse().unwrap());
+        assert_eq!(extract_header_session(&headers).as_deref(), Some("wise-agent-42"));
     }
 }

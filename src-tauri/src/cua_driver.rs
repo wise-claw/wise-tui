@@ -4,12 +4,16 @@ use serde::Serialize;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 const INSTALL_SCRIPT_URL: &str =
     "https://raw.githubusercontent.com/trycua/cua/main/libs/cua-driver/scripts/install.sh";
+const BUNDLE_APP: &str = "/Applications/CuaDriver.app";
 const BUNDLE_BINARY: &str = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver";
+
+static CACHED_CUA_BINARY: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,13 +81,14 @@ pub async fn check_cua_driver_permissions() -> Result<CuaPermissionStatus, Strin
     if !is_macos() {
         return Err("当前桌面控制驱动仅在 macOS 提供权限自检".into());
     }
-    let bin = tokio::task::spawn_blocking(resolve_cua_driver_executable)
+    let bin = resolve_cua_driver_executable_cached()
         .await
-        .map_err(|e| format!("检测驱动被中断：{e}"))?
         .ok_or_else(|| "请先安装桌面控制驱动".to_string())?;
+    // Ensure background daemon is alive so `permissions status --json` reads CuaDriver.app's real TCC grants instead of `unknown`.
+    let _ = ensure_cua_daemon_running(&bin).await;
     let out = tokio::time::timeout(
         Duration::from_secs(6),
-        tokio::process::Command::new(bin)
+        tokio::process::Command::new(&bin)
             .kill_on_drop(true)
             .args(["permissions", "status", "--json"])
             .output(),
@@ -165,6 +170,102 @@ pub fn resolve_cua_driver_executable() -> Option<PathBuf> {
         }
     }
     None
+}
+
+pub fn invalidate_cua_driver_executable_cache() {
+    if let Some(lock) = CACHED_CUA_BINARY.get() {
+        if let Ok(mut guard) = lock.lock() {
+            *guard = None;
+        }
+    }
+}
+
+/// Fast cached resolver that avoids spawning `/usr/bin/which` on every single tool invocation.
+pub async fn resolve_cua_driver_executable_cached() -> Option<PathBuf> {
+    if !is_macos() {
+        return None;
+    }
+    let cell = CACHED_CUA_BINARY.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cell.lock() {
+        if let Some(cached) = guard.as_ref() {
+            if file_executable(cached) {
+                return Some(cached.clone());
+            }
+        }
+    }
+    let resolved = tokio::task::spawn_blocking(resolve_cua_driver_executable)
+        .await
+        .ok()
+        .flatten();
+    if let Some(ref path) = resolved {
+        if let Ok(mut guard) = cell.lock() {
+            *guard = Some(path.clone());
+        }
+    }
+    resolved
+}
+
+pub fn default_cua_socket_path() -> Option<PathBuf> {
+    dirs::home_dir().map(|h| h.join("Library/Caches/cua-driver/cua-driver.sock"))
+}
+
+async fn is_cua_daemon_responsive(bin: &Path) -> bool {
+    if let Some(sock) = default_cua_socket_path() {
+        if !sock.exists() {
+            return false;
+        }
+    }
+    matches!(
+        tokio::time::timeout(
+            Duration::from_millis(1200),
+            tokio::process::Command::new(bin)
+                .kill_on_drop(true)
+                .arg("status")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status(),
+        )
+        .await,
+        Ok(Ok(st)) if st.success()
+    )
+}
+
+/// Starts the CuaDriver background daemon without stealing foreground focus (`open -n -g -a CuaDriver --args serve`)
+/// so TCC attributes Accessibility & Screen Recording to `com.trycua.driver`, falling back to detached `<bin> serve`.
+pub async fn ensure_cua_daemon_running(bin: &Path) -> Result<(), String> {
+    if !is_macos() {
+        return Err("cua-driver 守护进程仅支持 macOS".to_string());
+    }
+    if is_cua_daemon_responsive(bin).await {
+        return Ok(());
+    }
+
+    let bundle_dir = Path::new(BUNDLE_APP);
+    if bundle_dir.exists() {
+        let _ = tokio::process::Command::new("/usr/bin/open")
+            .args(["-n", "-g", "-a", BUNDLE_APP, "--args", "serve"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await;
+    } else {
+        let _ = Command::new(bin)
+            .arg("serve")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
+
+    let deadline = Instant::now() + Duration::from_millis(3_000);
+    while Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        if is_cua_daemon_responsive(bin).await {
+            return Ok(());
+        }
+    }
+    Err("未能启动 CuaDriver 后台守护进程，请执行 `cua-driver status` 或重新检查安装状态。".to_string())
 }
 
 fn parse_version_output(out: &std::process::Output) -> Option<String> {
@@ -286,6 +387,7 @@ pub async fn install_cua_driver() -> Result<String, String> {
         }
     );
     if out.status.success() {
+        invalidate_cua_driver_executable_cache();
         Ok(combined.trim().to_string())
     } else {
         Err(format!(

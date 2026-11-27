@@ -34,6 +34,15 @@ function mcpData(item: Partial<ClaudeMcpItem> | null = {}): ClaudeMcpStatusRespo
 }
 
 describe("hybrid computer-use MCP registration", () => {
+  test("defaults visual grounding to disabled without local model endpoints", () => {
+    expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.grounding.provider).toBe("disabled");
+    expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.grounding.baseUrl).toBe("");
+    expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.grounding.model).toBe("");
+    expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.incrementalDiffReads).toBe(true);
+    expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.autoVisualRegionsOnEmptyAx).toBe(true);
+    expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.allowForegroundFallback).toBe(false);
+  });
+
   test("detects configured, disabled, invalid, and missing states", () => {
     expect(computerUse.getHybridComputerUseMcpRegistration(mcpData()).state).toBe("configured");
     expect(computerUse.getHybridComputerUseMcpRegistration(mcpData({ enabled: false })).state).toBe("disabled");

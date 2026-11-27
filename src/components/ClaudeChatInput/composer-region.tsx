@@ -150,6 +150,7 @@ import {
   useComposerExecutionBusy,
 } from "../../hooks/useComposerExecutionBusy";
 import {
+  shouldShowActionStopButton,
   shouldShowStopButton,
 } from "../../hooks/composerExecutionBusy";
 import {
@@ -1337,6 +1338,12 @@ function ComposerInner({
     pendingExecutionTaskCount,
   });
   const isSessionBusy = composerBusy.isBusy;
+  const canSendAction = canSendComposer && !conversationTarget?.disabled;
+  const showActionStopButton = shouldShowActionStopButton(
+    composerBusy,
+    Boolean(_onCancel),
+    canSendAction,
+  );
   const { persistent: codexPersistent, pending: codexPersistentPending, setPersistent: setCodexPersistent } =
     useCodexPersistentSession(session.id, isCodexEngineFamily);
   const steeringTarget = useMemo(
@@ -3734,7 +3741,7 @@ function ComposerInner({
           />
         ) : null}
         {repositoryPickerSelect}
-        {shouldShowStopButton(composerBusy, Boolean(_onCancel)) ? (
+        {shouldShowStopButton(composerBusy, Boolean(_onCancel)) && !showActionStopButton ? (
           <HoverHint title="结束当前运行（会话消息区内 Esc）" placement="top">
             <Button
               type="text"
@@ -3754,6 +3761,7 @@ function ComposerInner({
     backgroundContextCompactInFlight,
     composerFooterChrome,
     composerBusy,
+    showActionStopButton,
     dualPaneRepositoryPicker,
     handleFileAttach,
     handleScreenshot,
@@ -3929,18 +3937,43 @@ function ComposerInner({
             {!conversationTarget ? reasoningControl : null}
           </>
         )}
-        {menuItem.map(node => isValidElement<{ title?: string; "aria-label"?: string }>(node) && node.key === "send"
-          ? cloneElement(node, { title: canSteerSession && isSessionBusy
-            ? "排队发送（Enter）；立即发送（Tab）；Shift+Enter 换行"
-            : sessionExecutionEngine === "codex" || sessionExecutionEngine === "codex-rpc"
-              ? "发送（Enter / Tab）；Shift+Enter 换行"
-              : "发送（Enter）；Shift+Enter 换行", "aria-label": "发送消息（Enter）" }) : node)}
+        {menuItem.map((node) => {
+          if (!(isValidElement<{ title?: string; "aria-label"?: string }>(node) && node.key === "send")) {
+            return node;
+          }
+          if (showActionStopButton) {
+            return (
+              <HoverHint key="stop" title="结束当前运行（会话消息区内 Esc）" placement="top">
+                <button
+                  type="button"
+                  className="semi-aiChatInput-footer-action-button app-claude-semi-footer-action-stop"
+                  aria-label="结束当前运行"
+                  onClick={() => _onCancel()}
+                >
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <rect x="6" y="6" width="12" height="12" rx="2.5" />
+                  </svg>
+                </button>
+              </HoverHint>
+            );
+          }
+          return cloneElement(node, {
+            title: canSteerSession && isSessionBusy
+              ? "排队发送（Enter）；立即发送（Tab）；Shift+Enter 换行"
+              : sessionExecutionEngine === "codex" || sessionExecutionEngine === "codex-rpc"
+                ? "发送（Enter / Tab）；Shift+Enter 换行"
+                : "发送（Enter）；Shift+Enter 换行",
+            "aria-label": "发送消息（Enter）",
+          });
+        })}
           </>
         )}
       </div>
     ),
     [
       isSessionBusy,
+      showActionStopButton,
+      _onCancel,
       canSteerSession,
       codexPersistentControl,
       reasoningControl,
@@ -4268,11 +4301,11 @@ function ComposerInner({
                   generating={
                     // 固定 false：Semi foundation.handleSend 在 generating=true 时直接 return，会拦截 Enter，
                     // 导致 running/pending/compact 期间无法把新消息入队（排队接力）。
-                    // 停止入口改由独立「结束」按钮（shouldShowStopButton）承担；onStopGenerate 仅作语义占位。
+                    // 运行中空输入时右侧发送位直接切换为红色结束态（showActionStopButton）；有输入时保留左侧「结束」兜底。
                     false
                   }
                   onStopGenerate={() => _onCancel()}
-                  canSend={canSendComposer && !conversationTarget?.disabled}
+                  canSend={canSendAction}
                   onMessageSend={(msg) => {
                     const tiptapPlain = contentsToPlain((msg.inputContents ?? []) as Content[]);
                     // 兜底：仅在 pending setContent 期间或 Tiptap 为空时才以 React/lastEditorPlainRef 兜底；

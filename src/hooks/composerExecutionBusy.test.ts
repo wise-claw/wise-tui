@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   computeComposerExecutionBusy,
+  shouldShowActionStopButton,
   shouldShowStopButton,
   type ComposerExecutionBusyInput,
 } from "./composerExecutionBusy";
@@ -118,5 +119,27 @@ describe("shouldShowStopButton", () => {
 
   test("busy=true 且 hasOnCancel=true 时显示", () => {
     expect(shouldShowStopButton(busy, true)).toBe(true);
+  });
+});
+
+describe("shouldShowActionStopButton", () => {
+  const busy = { isBusy: true, source: "status" as const };
+  const idle = { isBusy: false, source: "none" as const };
+
+  test("空闲时不切换为红色结束态", () => {
+    expect(shouldShowActionStopButton(idle, true, false)).toBe(false);
+    expect(shouldShowActionStopButton(idle, true, true)).toBe(false);
+  });
+
+  test("运行中、无输入且支持取消时，右侧发送按钮切换为红色结束态", () => {
+    expect(shouldShowActionStopButton(busy, true, false)).toBe(true);
+  });
+
+  test("运行中但已输入可发送内容时，保持发送态供排队或插队发送", () => {
+    expect(shouldShowActionStopButton(busy, true, true)).toBe(false);
+  });
+
+  test("运行中但父组件未传 onCancel 时不切换为结束态", () => {
+    expect(shouldShowActionStopButton(busy, false, false)).toBe(false);
   });
 });

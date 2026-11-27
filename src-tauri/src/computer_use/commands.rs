@@ -2,13 +2,14 @@
 
 use crate::computer_use::gateway::ComputerUseGatewayState;
 use crate::computer_use::store::{
-    delete_skill, list_distillation_candidates, list_skills, list_trajectories, load_config,
-    save_config, set_skill_status, sync_router_skill,
+    delete_skill, distill_trajectory_to_skill, list_distillation_candidates, list_skills,
+    list_trajectories, load_config, save_config, set_skill_status, sync_router_skill_with_config,
 };
 use crate::computer_use::{
     ComputerUseConfig, ComputerUseGatewayStatus, ComputerUseSkillRecord,
     ComputerUseTrajectoryRecord, DistillationCandidate,
 };
+use crate::cua_driver::{ensure_cua_daemon_running, resolve_cua_driver_executable_cached};
 use crate::wise_db::WiseDb;
 use tauri::{AppHandle, State};
 
@@ -23,7 +24,7 @@ pub fn computer_use_save_config(
     config: ComputerUseConfig,
 ) -> Result<ComputerUseConfig, String> {
     let saved = save_config(&db, config)?;
-    let _ = sync_router_skill(saved.prefer_browser_dom_route);
+    let _ = sync_router_skill_with_config(&saved);
     Ok(saved)
 }
 
@@ -42,7 +43,11 @@ pub async fn computer_use_gateway_start(
     gateway: State<'_, ComputerUseGatewayState>,
 ) -> Result<ComputerUseGatewayStatus, String> {
     let config = load_config(&db).unwrap_or_default();
-    let _ = sync_router_skill(config.prefer_browser_dom_route);
+    let _ = sync_router_skill_with_config(&config);
+    // Pre-warm CuaDriver background daemon so first desktop tool call has zero cold-start latency.
+    if let Some(bin) = resolve_cua_driver_executable_cached().await {
+        let _ = ensure_cua_daemon_running(&bin).await;
+    }
     gateway.ensure_started(&app).await?;
     Ok(gateway.snapshot(&db))
 }
@@ -59,7 +64,7 @@ pub fn computer_use_gateway_stop(
 #[tauri::command]
 pub fn computer_use_sync_router_skill(db: State<'_, WiseDb>) -> Result<String, String> {
     let config = load_config(&db).unwrap_or_default();
-    let path = sync_router_skill(config.prefer_browser_dom_route)?;
+    let path = sync_router_skill_with_config(&config)?;
     Ok(path.to_string_lossy().to_string())
 }
 
@@ -99,4 +104,13 @@ pub fn computer_use_list_distillation_candidates(
     limit: Option<i64>,
 ) -> Result<Vec<DistillationCandidate>, String> {
     list_distillation_candidates(&db, limit.unwrap_or(20))
+}
+
+#[tauri::command]
+pub fn computer_use_distill_trajectory(
+    db: State<'_, WiseDb>,
+    trajectory_id: String,
+    skill_name: Option<String>,
+) -> Result<ComputerUseSkillRecord, String> {
+    distill_trajectory_to_skill(&db, &trajectory_id, skill_name.as_deref())
 }

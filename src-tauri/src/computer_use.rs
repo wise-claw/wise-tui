@@ -1,5 +1,5 @@
 //! Wise Computer Use Hybrid Engine:
-//! - Global 5-tier routing (R0 Code/CLI -> R1 Browser DOM -> R2 S4 Evolved Skills -> R3 Cua AX Batch -> R4 Visual Grounding)
+//! - Global 4-tier routing (R0 Code/CLI -> R1 Browser DOM -> R2 S4 Evolved Skills -> R3 Cua AX Batch + main-agent screenshot fallback)
 //! - Code-as-Action atomic batch execution with L3 Micro-Reflection state verification
 //! - Skill-native Agent S4 evolution backed by SQLite telemetry & automatic circuit breaking
 //! - Pure Rust Streamable HTTP MCP Gateway
@@ -8,13 +8,25 @@ pub mod commands;
 pub mod executor;
 pub mod gateway;
 pub mod grounding;
+pub mod mcp_client;
 pub mod store;
+pub mod vision_ocr;
 
 use serde::{Deserialize, Serialize};
 
 pub const CONFIG_SETTING_KEY: &str = "computer_use:config:v1";
+pub const GATEWAY_CREDENTIALS_SETTING_KEY: &str = "computer_use:gateway_endpoint:v1";
+pub const PREFERRED_GATEWAY_PORT: u16 = 43829;
 pub const ROUTER_SKILL_NAME: &str = "wise-computer-use-router";
 pub const DEFAULT_CIRCUIT_BREAKER_THRESHOLD: i64 = 2;
+pub const DEFAULT_CUA_SESSION_NAME: &str = "wise-cu";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedGatewayCredentials {
+    pub port: u16,
+    pub auth_token: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -39,7 +51,7 @@ pub enum GroundingProvider {
 
 impl Default for GroundingProvider {
     fn default() -> Self {
-        Self::OpenaiCompat
+        Self::Disabled
     }
 }
 
@@ -48,9 +60,9 @@ impl Default for GroundingProvider {
 pub struct VisualGroundingConfig {
     #[serde(default)]
     pub provider: GroundingProvider,
-    #[serde(default = "default_grounding_base_url")]
+    #[serde(default)]
     pub base_url: String,
-    #[serde(default = "default_grounding_model")]
+    #[serde(default)]
     pub model: String,
     #[serde(default)]
     pub api_key: String,
@@ -58,14 +70,6 @@ pub struct VisualGroundingConfig {
     pub normalized_1000: bool,
     #[serde(default = "default_grounding_timeout_ms")]
     pub timeout_ms: u64,
-}
-
-fn default_grounding_base_url() -> String {
-    "http://localhost:11434/v1".to_string()
-}
-
-fn default_grounding_model() -> String {
-    "mai-ui:8b".to_string()
 }
 
 fn default_true() -> bool {
@@ -83,9 +87,9 @@ fn default_circuit_breaker_threshold() -> i64 {
 impl Default for VisualGroundingConfig {
     fn default() -> Self {
         Self {
-            provider: GroundingProvider::OpenaiCompat,
-            base_url: default_grounding_base_url(),
-            model: default_grounding_model(),
+            provider: GroundingProvider::Disabled,
+            base_url: String::new(),
+            model: String::new(),
             api_key: String::new(),
             normalized_1000: true,
             timeout_ms: default_grounding_timeout_ms(),
@@ -106,6 +110,15 @@ pub struct ComputerUseConfig {
     pub circuit_breaker_threshold: i64,
     #[serde(default = "default_true")]
     pub prefer_browser_dom_route: bool,
+    /// 使用 `since: "latest"` 增量读取窗口 AX 树变化，显著降低多轮快照耗时与 Token 消耗。
+    #[serde(default = "default_true")]
+    pub incremental_diff_reads: bool,
+    /// 当目标窗口 AX 树缺失或为空（如 Canvas/自绘界面）时，自动调用系统级 `parse_visual_regions` 提取文字与图标区域坐标（无需本地大模型）。
+    #[serde(default = "default_true")]
+    pub auto_visual_regions_on_empty_ax: bool,
+    /// 默认关闭以严格保持后台无感操控；开启后当后台注入被目标框架拒绝时允许单步短暂切到前台完成动作并立即恢复原应用焦点。
+    #[serde(default)]
+    pub allow_foreground_fallback: bool,
     #[serde(default)]
     pub grounding: VisualGroundingConfig,
 }
@@ -118,6 +131,9 @@ impl Default for ComputerUseConfig {
             record_trajectories: true,
             circuit_breaker_threshold: DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
             prefer_browser_dom_route: true,
+            incremental_diff_reads: true,
+            auto_visual_regions_on_empty_ax: true,
+            allow_foreground_fallback: false,
             grounding: VisualGroundingConfig::default(),
         }
     }
@@ -129,6 +145,17 @@ impl ComputerUseConfig {
         self.grounding.model = self.grounding.model.trim().to_string();
         self.grounding.api_key = self.grounding.api_key.trim().to_string();
         self.grounding.timeout_ms = self.grounding.timeout_ms.clamp(1_500, 60_000);
+        // Clean up legacy auto-populated local Ollama defaults so desktop control never probes local models.
+        let is_legacy_local_default = self.grounding.provider == GroundingProvider::OpenaiCompat
+            && self.grounding.api_key.is_empty()
+            && (self.grounding.base_url.eq_ignore_ascii_case("http://localhost:11434/v1")
+                || self.grounding.base_url.eq_ignore_ascii_case("http://127.0.0.1:11434/v1"))
+            && self.grounding.model.eq_ignore_ascii_case("mai-ui:8b");
+        if is_legacy_local_default {
+            self.grounding.provider = GroundingProvider::Disabled;
+            self.grounding.base_url.clear();
+            self.grounding.model.clear();
+        }
         self.circuit_breaker_threshold = self.circuit_breaker_threshold.clamp(1, 10);
         self
     }
@@ -191,4 +218,33 @@ pub struct DistillationCandidate {
     pub avg_steps: f64,
     pub avg_duration_ms: i64,
     pub latest_trajectory_id: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_disables_visual_grounding_and_clears_legacy_local_ollama_defaults() {
+        let def = ComputerUseConfig::default();
+        assert_eq!(def.grounding.provider, GroundingProvider::Disabled);
+        assert!(def.grounding.base_url.is_empty());
+        assert!(def.grounding.model.is_empty());
+
+        let legacy = ComputerUseConfig {
+            grounding: VisualGroundingConfig {
+                provider: GroundingProvider::OpenaiCompat,
+                base_url: "http://localhost:11434/v1/".to_string(),
+                model: "mai-ui:8b".to_string(),
+                api_key: String::new(),
+                normalized_1000: true,
+                timeout_ms: 12_000,
+            },
+            ..ComputerUseConfig::default()
+        }
+        .sanitized();
+        assert_eq!(legacy.grounding.provider, GroundingProvider::Disabled);
+        assert!(legacy.grounding.base_url.is_empty());
+        assert!(legacy.grounding.model.is_empty());
+    }
 }

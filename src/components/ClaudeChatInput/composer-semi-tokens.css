@@ -207,10 +207,10 @@
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-button {
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
   margin-left: 6px;
   border-radius: 50%;
   transition:
@@ -221,8 +221,8 @@
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-button svg {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
 }
 
 /* 发送按钮：品牌蓝紫渐变圆形按钮，悬停微亮浮起、按下微收 */
@@ -248,6 +248,51 @@
   opacity: 1;
   box-shadow: none;
   cursor: not-allowed;
+}
+
+/* 运行中结束态：红色圆形停止按钮，替代空输入时的禁用发送按钮 */
+.app-claude-semi-chat-input-wrap
+  .semi-aiChatInput-footer-action-button.app-claude-semi-footer-action-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: var(--ant-color-error);
+  color: #fff;
+  cursor: pointer;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--ant-color-error) 30%, transparent);
+}
+
+.app-claude-semi-chat-input-wrap
+  .semi-aiChatInput-footer-action-button.app-claude-semi-footer-action-stop
+  svg {
+  width: 12px;
+  height: 12px;
+}
+
+.app-claude-semi-chat-input-wrap
+  .semi-aiChatInput-footer-action-button.app-claude-semi-footer-action-stop:hover {
+  background: var(--ant-color-error-hover, var(--ant-color-error));
+  filter: brightness(1.04);
+  transform: translateY(-0.5px);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--ant-color-error) 40%, transparent);
+}
+
+.app-claude-semi-chat-input-wrap
+  .semi-aiChatInput-footer-action-button.app-claude-semi-footer-action-stop:active {
+  background: var(--ant-color-error-active, var(--ant-color-error));
+  transform: scale(0.94);
+}
+
+.app-claude-semi-chat-input-wrap
+  .semi-aiChatInput-footer-action-button.app-claude-semi-footer-action-stop:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ant-color-error) 45%, transparent);
+  outline-offset: 2px;
 }
 
 /* 左侧输入工具图标组（+ / 截屏 / 语音）：统一 26×26 无边框透明图标按钮，悬停轻底反馈 */

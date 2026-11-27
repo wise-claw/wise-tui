@@ -33,7 +33,7 @@ pub async fn locate_element_visual(
     image_height: u32,
 ) -> Result<GroundingPoint, String> {
     if config.provider == GroundingProvider::Disabled {
-        return Err("视觉定位（R4）当前已关闭，请在桌面控制高级设置中启用。".to_string());
+        return Err("独立视觉定位未启用，请使用 desktop_inspect(includeScreenshot=true) 获取窗口截图并由当前模型直接定位坐标。".to_string());
     }
     let base_url = config.base_url.trim().trim_end_matches('/');
     if base_url.is_empty() {

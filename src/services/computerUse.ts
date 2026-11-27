@@ -26,6 +26,9 @@ export interface ComputerUseConfig {
   recordTrajectories: boolean;
   circuitBreakerThreshold: number;
   preferBrowserDomRoute: boolean;
+  incrementalDiffReads: boolean;
+  autoVisualRegionsOnEmptyAx: boolean;
+  allowForegroundFallback: boolean;
   grounding: VisualGroundingConfig;
 }
 
@@ -88,10 +91,13 @@ export const DEFAULT_COMPUTER_USE_CONFIG: ComputerUseConfig = {
   recordTrajectories: true,
   circuitBreakerThreshold: 2,
   preferBrowserDomRoute: true,
+  incrementalDiffReads: true,
+  autoVisualRegionsOnEmptyAx: true,
+  allowForegroundFallback: false,
   grounding: {
-    provider: "openai_compat",
-    baseUrl: "http://localhost:11434/v1",
-    model: "mai-ui:8b",
+    provider: "disabled",
+    baseUrl: "",
+    model: "",
     apiKey: "",
     normalized1000: true,
     timeoutMs: 12_000,
@@ -111,7 +117,15 @@ const BROWSER_GATEWAY_STATUS: ComputerUseGatewayStatus = {
 
 export async function getComputerUseConfig(): Promise<ComputerUseConfig> {
   if (!isTauri()) return DEFAULT_COMPUTER_USE_CONFIG;
-  return invoke<ComputerUseConfig>("computer_use_get_config");
+  const loaded = await invoke<Partial<ComputerUseConfig>>("computer_use_get_config");
+  return {
+    ...DEFAULT_COMPUTER_USE_CONFIG,
+    ...loaded,
+    grounding: {
+      ...DEFAULT_COMPUTER_USE_CONFIG.grounding,
+      ...(loaded.grounding ?? {}),
+    },
+  };
 }
 
 export async function saveComputerUseConfig(config: ComputerUseConfig): Promise<ComputerUseConfig> {
@@ -164,6 +178,16 @@ export async function listComputerUseDistillationCandidates(limit = 20): Promise
   return invoke<DistillationCandidate[]>("computer_use_list_distillation_candidates", { limit });
 }
 
+export async function distillComputerUseTrajectory(
+  trajectoryId: string,
+  skillName?: string | null,
+): Promise<ComputerUseSkillRecord> {
+  return invoke<ComputerUseSkillRecord>("computer_use_distill_trajectory", {
+    trajectoryId,
+    skillName: skillName?.trim() || null,
+  });
+}
+
 function itemLooksLikeHybridComputerUseMcp(item: ClaudeMcpItem): boolean {
   return item.name.trim() === WISE_COMPUTER_USE_MCP_NAME;
 }
@@ -197,7 +221,7 @@ export function getHybridComputerUseMcpRegistration(data: ClaudeMcpStatusRespons
 /**
  * 一键完成混合 Computer Use（方案 C）接入：
  * 1. 确保底层 cua-driver 已启用（修复废弃 compat 参数）；
- * 2. 启动 Rust 内置 Streamable HTTP MCP 网关并同步 R0-R4 路由 Skill；
+ * 2. 启动 Rust 内置 Streamable HTTP MCP 网关并同步 R0-R3 路由 Skill；
  * 3. 在 Claude Code 用户范围注册/刷新 `wise-computer-use` HTTP MCP（含随机 Bearer Token）。
  */
 export async function ensureHybridComputerUseSetup(

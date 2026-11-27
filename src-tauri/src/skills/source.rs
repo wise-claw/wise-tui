@@ -180,7 +180,7 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn count_skill_subdirs_recognizes_SKILL_md() {
+    fn count_skill_subdirs_recognizes_skill_md() {
         let dir = tempdir().unwrap();
         fs::create_dir(dir.path().join("foo")).unwrap();
         fs::write(dir.path().join("foo").join("SKILL.md"), "x").unwrap();

@@ -330,6 +330,7 @@ pub fn run() {
             }
             claude_llm_proxy::bootstrap_from_db(app.handle());
             opencode_go_proxy::bootstrap_from_db(app.handle());
+            computer_use::gateway::spawn_auto_start(app.handle().clone());
 
             #[cfg(target_os = "macos")]
             crate::macos_webview_wake_recovery::register_macos_webview_wake_recovery(app.handle());
@@ -1084,6 +1085,7 @@ pub fn run() {
             computer_use::commands::computer_use_delete_skill,
             computer_use::commands::computer_use_list_trajectories,
             computer_use::commands::computer_use_list_distillation_candidates,
+            computer_use::commands::computer_use_distill_trajectory,
             #[cfg(target_os = "macos")]
             crate::macos_microphone::macos_request_microphone_access,
             #[cfg(target_os = "macos")]

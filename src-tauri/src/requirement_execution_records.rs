@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn refuses_to_overwrite_corrupt_history() {
-        let mut conn = Connection::open_in_memory().unwrap();
+        let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )

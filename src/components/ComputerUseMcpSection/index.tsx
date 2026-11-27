@@ -1,4 +1,4 @@
-import { Alert, App, Button, Input, Segmented, Select, Switch, Tag } from "antd";
+import { Alert, App, Button, Segmented, Switch, Tag } from "antd";
 import { useCallback, useEffect, useState } from "react";
 import {
   getComputerUseMcpRegistration,
@@ -16,10 +16,12 @@ import {
 import {
   DEFAULT_COMPUTER_USE_CONFIG,
   deleteComputerUseSkill,
+  distillComputerUseTrajectory,
   ensureHybridComputerUseSetup,
   getComputerUseConfig,
   getComputerUseGatewayStatus,
   getHybridComputerUseMcpRegistration,
+  listComputerUseDistillationCandidates,
   listComputerUseSkills,
   saveComputerUseConfig,
   setComputerUseSkillStatus,
@@ -28,7 +30,7 @@ import {
   type ComputerUseGatewayStatus,
   type ComputerUseMode,
   type ComputerUseSkillRecord,
-  type GroundingProvider,
+  type DistillationCandidate,
 } from "../../services/computerUse";
 import { getClaudeMcpStatus } from "../../services/claude";
 import "../shared/AutomationSettings.css";
@@ -61,6 +63,8 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
   const [savingConfig, setSavingConfig] = useState(false);
   const [gatewayStatus, setGatewayStatus] = useState<ComputerUseGatewayStatus | null>(null);
   const [skills, setSkills] = useState<ComputerUseSkillRecord[]>([]);
+  const [candidates, setCandidates] = useState<DistillationCandidate[]>([]);
+  const [distillingId, setDistillingId] = useState<string | null>(null);
 
   const checkConnection = useCallback(async () => {
     setConnectionBusy(true);
@@ -94,12 +98,13 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
     setPermissions(null);
     setPermissionError(null);
     try {
-      const [status, mcp, cfg, gw, skillList] = await Promise.all([
+      const [status, mcp, cfg, gw, skillList, candidateList] = await Promise.all([
         getCuaDriverStatus(),
         getClaudeMcpStatus(repositoryPath ?? null).catch(() => null),
         getComputerUseConfig().catch(() => DEFAULT_COMPUTER_USE_CONFIG),
         getComputerUseGatewayStatus().catch(() => null),
         listComputerUseSkills().catch(() => []),
+        listComputerUseDistillationCandidates(5).catch(() => []),
       ]);
       setCuaDriverStatus(status);
       setDriverError(null);
@@ -108,6 +113,7 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
       setConfig(cfg);
       setGatewayStatus(gw);
       setSkills(skillList);
+      setCandidates(candidateList);
     } catch (error) {
       setDriverError(error instanceof Error ? error.message : String(error));
       message.error(error instanceof Error ? error.message : String(error));
@@ -124,6 +130,7 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
   const persistConfig = useCallback(
     async (next: ComputerUseConfig) => {
       setSavingConfig(true);
+      setConfig(next);
       try {
         const saved = await saveComputerUseConfig(next);
         setConfig(saved);
@@ -133,6 +140,8 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
         }
         message.success("桌面控制配置已保存。");
       } catch (e) {
+        const fallback = await getComputerUseConfig().catch(() => DEFAULT_COMPUTER_USE_CONFIG);
+        setConfig(fallback);
         message.error(e instanceof Error ? e.message : String(e));
       } finally {
         setSavingConfig(false);
@@ -174,7 +183,7 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
         setGatewayStatus(gw);
         setRegistration("configured");
         setHybridRegistration("configured");
-        message.success("智能混合桌面控制已启用（R0-R4 路由 + 批量执行 + S4 技能进化），新建会话生效。");
+        message.success("智能混合桌面控制已启用（R0-R3 路由 + 批量执行 + S4 技能进化），新建会话生效。");
       } else {
         await ensureCuaDriverComputerUseMcp(exe, repositoryPath);
         setRegistration("configured");
@@ -263,13 +272,36 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
     [message],
   );
 
+  const handleDistillCandidate = useCallback(
+    async (cand: DistillationCandidate) => {
+      setDistillingId(cand.latestTrajectoryId);
+      try {
+        const created = await distillComputerUseTrajectory(cand.latestTrajectoryId);
+        const [nextSkills, nextCandidates, gw] = await Promise.all([
+          listComputerUseSkills().catch(() => []),
+          listComputerUseDistillationCandidates(5).catch(() => []),
+          getComputerUseGatewayStatus().catch(() => null),
+        ]);
+        setSkills(nextSkills);
+        setCandidates(nextCandidates);
+        if (gw) setGatewayStatus(gw);
+        message.success(`已沉淀为可复用技能「${created.displayName}」`);
+      } catch (e) {
+        message.error(e instanceof Error ? e.message : String(e));
+      } finally {
+        setDistillingId(null);
+      }
+    },
+    [message],
+  );
+
   if (!active) return null;
 
   const isHybrid = config.mode === "hybrid";
   const commandPreview = isHybrid
     ? gatewayStatus?.running && gatewayStatus.url
       ? `Streamable HTTP: ${gatewayStatus.url} · 底层驱动: ${cuaDriverStatus?.resolvedPath?.trim() || "cua-driver"} mcp`
-      : "启用后自动启动内置 Rust 混合网关（R0-R4 路由 + 批量执行 + S4 技能）并同步路由 Skill"
+      : "启用后自动启动内置 Rust 混合网关（R0-R3 路由 + 批量执行 + S4 技能）并同步路由 Skill"
     : cuaDriverStatus?.resolvedPath?.trim()
       ? `${cuaDriverStatus.resolvedPath.trim()} mcp`
       : "安装后注册为 stdio：cua-driver mcp";
@@ -317,6 +349,7 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
 
   const activeSkillCount = gatewayStatus?.activeSkillCount ?? 0;
   const staleSkillCount = gatewayStatus?.staleSkillCount ?? 0;
+  const candidateTrajectoryCount = gatewayStatus?.candidateTrajectoryCount ?? 0;
   const note =
     registration === "invalid"
       ? "请在 MCP Hub 修复已有接入配置。"
@@ -329,7 +362,7 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
             : connection?.ok === false || permissionError
               ? "检查未通过，详情见高级设置。"
               : isHybrid
-                ? `智能混合模式（R0-R4 路由 · 批量执行 · 已沉淀 ${activeSkillCount} 个技能${staleSkillCount > 0 ? ` · ${staleSkillCount} 个待重演` : ""}）。`
+                ? `智能混合模式（原生批量执行 · 增量快照 · 已沉淀 ${activeSkillCount} 个技能${staleSkillCount > 0 ? ` · ${staleSkillCount} 个待重演` : ""}${candidateTrajectoryCount > 0 ? ` · ${candidateTrajectoryCount} 条可提炼轨迹` : ""}）。`
                 : "直连驱动模式（仅 Cua 后台操控）。";
 
   return (
@@ -407,71 +440,74 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
 
           {isHybrid ? (
             <div className="app-automation-settings__fields">
-              <p className="app-automation-settings__note">R4 视觉定位兜底（AX 树缺失时按需触发）</p>
-              <Select
-                size="small"
-                value={config.grounding.provider}
-                style={{ width: "100%" }}
-                options={[
-                  { label: "OpenAI 兼容（本地 Ollama / MLX / vLLM / 云端）", value: "openai_compat" },
-                  { label: "Anthropic Vision", value: "anthropic" },
-                  { label: "仅 AX 树（关闭视觉定位）", value: "disabled" },
-                ]}
-                onChange={(provider: GroundingProvider) =>
-                  setConfig((prev) => ({ ...prev, grounding: { ...prev.grounding, provider } }))
-                }
-              />
-              {config.grounding.provider !== "disabled" ? (
-                <>
-                  <Input
-                    size="small"
-                    placeholder="Base URL，如 http://localhost:11434/v1"
-                    value={config.grounding.baseUrl}
-                    onChange={(e) =>
-                      setConfig((prev) => ({ ...prev, grounding: { ...prev.grounding, baseUrl: e.target.value } }))
-                    }
-                  />
-                  <Input
-                    size="small"
-                    placeholder="视觉模型，如 mai-ui:8b 或 ui-tars-1.5-7b"
-                    value={config.grounding.model}
-                    onChange={(e) =>
-                      setConfig((prev) => ({ ...prev, grounding: { ...prev.grounding, model: e.target.value } }))
-                    }
-                  />
-                  <Input.Password
-                    size="small"
-                    placeholder="API Key（本地 Ollama 可留空）"
-                    value={config.grounding.apiKey}
-                    onChange={(e) =>
-                      setConfig((prev) => ({ ...prev, grounding: { ...prev.grounding, apiKey: e.target.value } }))
-                    }
-                  />
-                </>
-              ) : null}
-              <div className="app-automation-settings__actions">
-                <span className="app-automation-settings__note">
-                  动作后自动校验（L3）
-                  <Switch
-                    size="small"
-                    style={{ marginLeft: 6 }}
-                    checked={config.microReflection}
-                    onChange={(checked) => setConfig((prev) => ({ ...prev, microReflection: checked }))}
-                  />
-                </span>
-                <span className="app-automation-settings__note">
-                  网页优先 DOM（R1）
-                  <Switch
-                    size="small"
-                    style={{ marginLeft: 6 }}
-                    checked={config.preferBrowserDomRoute}
-                    onChange={(checked) => setConfig((prev) => ({ ...prev, preferBrowserDomRoute: checked }))}
-                  />
-                </span>
-                <Button size="small" loading={savingConfig} onClick={() => void persistConfig(config)}>
-                  保存配置
-                </Button>
+              <div className="app-automation-settings__row">
+                <span>增量快照加速（Diff）</span>
+                <Switch
+                  size="small"
+                  disabled={busy}
+                  checked={config.incrementalDiffReads}
+                  onChange={(checked) => void persistConfig({ ...config, incrementalDiffReads: checked })}
+                />
               </div>
+              <div className="app-automation-settings__row">
+                <span>自绘界面系统 OCR 识别</span>
+                <Switch
+                  size="small"
+                  disabled={busy}
+                  checked={config.autoVisualRegionsOnEmptyAx}
+                  onChange={(checked) => void persistConfig({ ...config, autoVisualRegionsOnEmptyAx: checked })}
+                />
+              </div>
+              <div className="app-automation-settings__row">
+                <span>动作后自动校验（L3）</span>
+                <Switch
+                  size="small"
+                  disabled={busy}
+                  checked={config.microReflection}
+                  onChange={(checked) => void persistConfig({ ...config, microReflection: checked })}
+                />
+              </div>
+              <div className="app-automation-settings__row">
+                <span>网页优先 DOM（R1）</span>
+                <Switch
+                  size="small"
+                  disabled={busy}
+                  checked={config.preferBrowserDomRoute}
+                  onChange={(checked) => void persistConfig({ ...config, preferBrowserDomRoute: checked })}
+                />
+              </div>
+              <div className="app-automation-settings__row">
+                <span>后台受阻时短暂前台兜底</span>
+                <Switch
+                  size="small"
+                  disabled={busy}
+                  checked={config.allowForegroundFallback}
+                  onChange={(checked) => void persistConfig({ ...config, allowForegroundFallback: checked })}
+                />
+              </div>
+
+              {candidates.length > 0 ? (
+                <div className="app-automation-settings__fields">
+                  <p className="app-automation-settings__note">待沉淀高频轨迹（{candidates.length}）</p>
+                  {candidates.slice(0, 4).map((cand) => (
+                    <div key={cand.latestTrajectoryId} className="app-automation-settings__row">
+                      <span className="app-automation-settings__note">
+                        {cand.sampleGoal || cand.appBundleId || "多步桌面流程"}（成功 {cand.runCount} 次 · 均耗{" "}
+                        {cand.avgDurationMs}ms）
+                      </span>
+                      <Button
+                        size="small"
+                        type="link"
+                        loading={distillingId === cand.latestTrajectoryId}
+                        disabled={busy || distillingId !== null}
+                        onClick={() => void handleDistillCandidate(cand)}
+                      >
+                        一键沉淀
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
 
               {skills.length > 0 ? (
                 <div className="app-automation-settings__fields">
@@ -482,7 +518,8 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
                         {skill.status}
                       </Tag>
                       <span className="app-automation-settings__note">
-                        {skill.displayName}（成功 {skill.successCount} / 失败 {skill.failureCount}）
+                        {skill.displayName}（成功 {skill.successCount} / 失败 {skill.failureCount}
+                        {skill.avgDurationMs > 0 ? ` · 均耗 ${skill.avgDurationMs}ms` : ""}）
                       </span>
                       {skill.status === "stale" || skill.status === "disabled" ? (
                         <Button size="small" type="link" onClick={() => void handleSkillStatusToggle(skill, "active")}>
