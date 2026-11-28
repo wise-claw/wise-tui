@@ -453,6 +453,13 @@ impl ClaudeSessionRegistry {
         }
     }
 
+    fn is_running(&self, session_id: &str) -> bool {
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions
+            .get(session_id)
+            .is_some_and(|info| info.status == "running")
+    }
+
     fn remove(&self, session_id: &str) {
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         sessions.remove(session_id);
@@ -2176,10 +2183,19 @@ async fn spawn_claude_process(
 
         let sid = real_session_id.as_deref().unwrap_or("unknown");
 
-        // 长驻 streaming：单轮 result 已发过 turn complete；子进程已退出则清理 stdin / registry。
+        // 长驻 streaming：若子进程在后续轮次进行中（registry 仍为 running）意外退出，
+        // 必须补发 complete(success=false) 解锁前端，不能因首轮已发过 turn complete 而静默返回。
+        let streaming_followup_turn_interrupted = connection_mode_stdout
+            == ClaudeConnectionMode::Streaming
+            && streaming_turn_complete_sent
+            && real_session_id.is_some()
+            && registry_clone.is_running(sid);
+
+        // 长驻 streaming：单轮 result 已发过 turn complete 且当前无进行中后续轮次；子进程已退出则清理 stdin / registry。
         if (connection_mode_stdout == ClaudeConnectionMode::Streaming
             || connection_mode_stdout == ClaudeConnectionMode::Oneshot)
             && streaming_turn_complete_sent
+            && !streaming_followup_turn_interrupted
         {
             if real_session_id.is_some() {
                 registry_clone.remove(sid);
@@ -2832,17 +2848,32 @@ pub(crate) async fn send_user_message_to_session(
             sid
         ));
     };
-    let mut sin = handle.lock().await;
-    if steer == Some(true) {
-        // Do not resurrect an idle/dead turn on a stale composer busy flag.
-        if !registry.list().iter().any(|row| row.session_id == sid && row.status == "running") {
-            return Err("当前 Claude 轮次已结束，瞬时消息未发送，请用 Enter 提交。".to_string());
+    let write_result = {
+        let mut sin = handle.lock().await;
+        if steer == Some(true) {
+            // Do not resurrect an idle/dead turn on a stale composer busy flag.
+            if !registry.is_running(&sid) {
+                return Err("当前 Claude 轮次已结束，瞬时消息未发送，请用 Enter 提交。".to_string());
+            }
+            write_streaming_input_payload(&mut sin, &build_streaming_steering_message(&prompt)).await
+        } else {
+            let res = write_streaming_user_message_to_stdin(&mut sin, &prompt).await;
+            if res.is_ok() {
+                registry.mark_running(&sid);
+            }
+            res
         }
-        write_streaming_input_payload(&mut sin, &build_streaming_steering_message(&prompt)).await
-    } else {
-        registry.mark_running(&sid);
-        write_streaming_user_message_to_stdin(&mut sin, &prompt).await
+    };
+    if let Err(err) = write_result {
+        // stdin 写入失败（如 broken pipe）时立即摘除死句柄，确保下一轮自动重连。
+        process_state
+            .claude_stdin_by_session
+            .lock()
+            .await
+            .remove(&sid);
+        return Err(err);
     }
+    Ok(())
 }
 
 /// 关闭 streaming 会话：终止子进程、释放 stdin 映射，并广播终态。

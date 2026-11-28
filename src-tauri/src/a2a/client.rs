@@ -24,7 +24,9 @@ use super::storage::A2aPushNotificationRecord;
 const DISCOVERY_TIMEOUT_SECS: u64 = 15;
 const RPC_TIMEOUT_SECS: u64 = 210;
 const STREAM_TIMEOUT_SECS: u64 = 300;
+const STREAM_IDLE_TIMEOUT_SECS: u64 = 120;
 const WEBHOOK_TIMEOUT_SECS: u64 = 15;
+const MAX_SSE_FRAME_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_OUTBOUND_FILE_BYTES: u64 = 10 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -96,6 +98,9 @@ fn shared_http_client(url_hint: Option<&str>) -> Result<&'static reqwest::Client
     slot.get_or_init(|| {
         let mut builder = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
+            .pool_idle_timeout(Duration::from_secs(45))
+            .pool_max_idle_per_host(8)
+            .tcp_keepalive(Duration::from_secs(30))
             .user_agent(format!("Wise-A2A-Client/{}", env!("CARGO_PKG_VERSION")));
         if url_hint.is_some_and(is_loopback_url) {
             builder = builder.no_proxy();
@@ -260,25 +265,43 @@ pub async fn discover_agent_card(
     let mut errors = Vec::new();
 
     for url in candidates {
-        let resp = match client
-            .get(&url)
-            .timeout(Duration::from_secs(DISCOVERY_TIMEOUT_SECS))
-            .headers(headers.clone())
-            .header(ACCEPT, "application/a2a+json, application/json")
-            .send()
-            .await
-        {
-            Ok(r) => r,
-            Err(e) => {
-                errors.push(format!("{url}: {e}"));
-                continue;
+        let mut resp_opt = None;
+        for attempt in 0..2 {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(250)).await;
             }
-        };
-        let status = resp.status();
-        if !status.is_success() {
-            errors.push(format!("{url}: HTTP {}", status.as_u16()));
-            continue;
+            match client
+                .get(&url)
+                .timeout(Duration::from_secs(DISCOVERY_TIMEOUT_SECS))
+                .headers(headers.clone())
+                .header(ACCEPT, "application/a2a+json, application/json")
+                .send()
+                .await
+            {
+                Ok(r) => {
+                    let status = r.status();
+                    if status.is_success() {
+                        resp_opt = Some(r);
+                        break;
+                    }
+                    if is_retryable_http_status(status) && attempt == 0 {
+                        continue;
+                    }
+                    errors.push(format!("{url}: HTTP {}", status.as_u16()));
+                    break;
+                }
+                Err(e) => {
+                    if (e.is_connect() || e.is_timeout()) && attempt == 0 {
+                        continue;
+                    }
+                    errors.push(format!("{url}: {e}"));
+                    break;
+                }
+            }
         }
+        let Some(resp) = resp_opt else {
+            continue;
+        };
         let body = match resp.text().await {
             Ok(t) => t,
             Err(e) => {
@@ -418,6 +441,23 @@ fn extract_hop_depth(metadata: Option<&Value>) -> u32 {
         .unwrap_or(1) as u32
 }
 
+fn is_retryable_http_status(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 408 | 429 | 502 | 503 | 504)
+}
+
+fn is_idempotent_rpc_method(method: &str) -> bool {
+    matches!(
+        method,
+        "tasks/get"
+            | "tasks/list"
+            | "tasks/cancel"
+            | "tasks/pushNotificationConfig/get"
+            | "tasks/pushNotificationConfig/list"
+            | "tasks/pushNotificationConfig/delete"
+            | "agent/getAuthenticatedExtendedCard"
+    )
+}
+
 async fn post_json_rpc(
     endpoint_url: &str,
     auth: &A2aAuthConfig,
@@ -433,44 +473,75 @@ async fn post_json_rpc(
         method: method.into(),
         params,
     };
+    let retry_delays_ms: [u64; 3] = [0, 200, 600];
+    let idempotent = is_idempotent_rpc_method(method);
+    let mut last_err = String::new();
 
-    let resp = client
-        .post(endpoint_url)
-        .timeout(Duration::from_secs(RPC_TIMEOUT_SECS))
-        .headers(headers)
-        .header(CONTENT_TYPE, "application/json")
-        .header(ACCEPT, "application/json")
-        .json(&req_body)
-        .send()
-        .await
-        .map_err(|e| format!("A2A 请求失败 ({method}): {e}"))?;
-
-    let status = resp.status();
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| format!("读取 A2A 响应失败：{e}"))?;
-
-    if !status.is_success() {
-        if let Ok(rpc_err) = serde_json::from_str::<JsonRpcResponse>(&text) {
-            if let Some(err) = rpc_err.error {
-                return Err(format!("A2A 错误 [{}]: {}", err.code, err.message));
-            }
+    for (attempt, delay_ms) in retry_delays_ms.iter().enumerate() {
+        if *delay_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
         }
-        return Err(format!(
-            "A2A HTTP 错误 {}：{}",
-            status.as_u16(),
-            text.chars().take(400).collect::<String>()
-        ));
+        let resp = match client
+            .post(endpoint_url)
+            .timeout(Duration::from_secs(RPC_TIMEOUT_SECS))
+            .headers(headers.clone())
+            .header(CONTENT_TYPE, "application/json")
+            .header(ACCEPT, "application/json")
+            .json(&req_body)
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = format!("A2A 请求失败 ({method}): {e}");
+                let can_retry = e.is_connect() || (idempotent && (e.is_timeout() || e.is_request()));
+                if can_retry && attempt + 1 < retry_delays_ms.len() {
+                    continue;
+                }
+                return Err(last_err);
+            }
+        };
+
+        let status = resp.status();
+        let text = match resp.text().await {
+            Ok(t) => t,
+            Err(e) => {
+                last_err = format!("读取 A2A 响应失败：{e}");
+                if idempotent && attempt + 1 < retry_delays_ms.len() {
+                    continue;
+                }
+                return Err(last_err);
+            }
+        };
+
+        if !status.is_success() {
+            if is_retryable_http_status(status) && idempotent && attempt + 1 < retry_delays_ms.len() {
+                last_err = format!("A2A HTTP 错误 {}", status.as_u16());
+                continue;
+            }
+            if let Ok(rpc_err) = serde_json::from_str::<JsonRpcResponse>(&text) {
+                if let Some(err) = rpc_err.error {
+                    return Err(format!("A2A 错误 [{}]: {}", err.code, err.message));
+                }
+            }
+            return Err(format!(
+                "A2A HTTP 错误 {}：{}",
+                status.as_u16(),
+                text.chars().take(400).collect::<String>()
+            ));
+        }
+
+        let rpc: JsonRpcResponse = serde_json::from_str(&text)
+            .map_err(|e| format!("解析 A2A JSON-RPC 响应失败：{e}"))?;
+        if let Some(err) = rpc.error {
+            return Err(format!("A2A 错误 [{}]: {}", err.code, err.message));
+        }
+        return rpc
+            .result
+            .ok_or_else(|| "A2A JSON-RPC 响应缺少 result 字段".into());
     }
 
-    let rpc: JsonRpcResponse = serde_json::from_str(&text)
-        .map_err(|e| format!("解析 A2A JSON-RPC 响应失败：{e}"))?;
-    if let Some(err) = rpc.error {
-        return Err(format!("A2A 错误 [{}]: {}", err.code, err.message));
-    }
-    rpc.result
-        .ok_or_else(|| "A2A JSON-RPC 响应缺少 result 字段".into())
+    Err(last_err)
 }
 
 /// Sends a standard A2A `message/send` JSON-RPC 2.0 request with rich parts.
@@ -598,16 +669,37 @@ where
         params: serde_json::to_value(&params).map_err(|e| e.to_string())?,
     };
 
-    let resp = client
-        .post(endpoint_url)
-        .timeout(Duration::from_secs(STREAM_TIMEOUT_SECS))
-        .headers(headers)
-        .header(CONTENT_TYPE, "application/json")
-        .header(ACCEPT, "text/event-stream, application/json")
-        .json(&req_body)
-        .send()
-        .await
-        .map_err(|e| format!("A2A 流式请求失败：{e}"))?;
+    let connect_retry_delays_ms: [u64; 3] = [0, 200, 600];
+    let mut resp_opt = None;
+    let mut last_connect_err = String::new();
+    for (attempt, delay_ms) in connect_retry_delays_ms.iter().enumerate() {
+        if *delay_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
+        }
+        match client
+            .post(endpoint_url)
+            .timeout(Duration::from_secs(STREAM_TIMEOUT_SECS))
+            .headers(headers.clone())
+            .header(CONTENT_TYPE, "application/json")
+            .header(ACCEPT, "text/event-stream, application/json")
+            .json(&req_body)
+            .send()
+            .await
+        {
+            Ok(r) => {
+                resp_opt = Some(r);
+                break;
+            }
+            Err(e) => {
+                last_connect_err = format!("A2A 流式请求失败：{e}");
+                if e.is_connect() && attempt + 1 < connect_retry_delays_ms.len() {
+                    continue;
+                }
+                return Err(last_connect_err);
+            }
+        }
+    }
+    let resp = resp_opt.ok_or(last_connect_err)?;
 
     let status = resp.status();
     let content_type = resp
@@ -656,6 +748,7 @@ where
         });
     }
 
+    let initial_fallback_id = fallback_task_id.clone();
     let mut accumulated_task = Task {
         kind: "task".into(),
         id: fallback_task_id,
@@ -669,8 +762,41 @@ where
     let mut raw_buffer: Vec<u8> = Vec::new();
     let mut byte_stream = resp.bytes_stream();
 
-    while let Some(chunk_res) = byte_stream.next().await {
-        let bytes = chunk_res.map_err(|e| format!("读取 SSE 流失败：{e}"))?;
+    loop {
+        let next_chunk = tokio::time::timeout(
+            Duration::from_secs(STREAM_IDLE_TIMEOUT_SECS),
+            byte_stream.next(),
+        )
+        .await;
+        let bytes = match next_chunk {
+            Ok(Some(Ok(b))) => b,
+            Ok(None) => break,
+            Ok(Some(Err(e))) => {
+                let stream_err = format!("读取 SSE 流失败：{e}");
+                if accumulated_task.id != initial_fallback_id
+                    && !accumulated_task.status.state.is_terminal()
+                {
+                    if let Ok(recovered) = get_task(endpoint_url, auth, &accumulated_task.id, Some(20)).await {
+                        return Ok(recovered);
+                    }
+                }
+                return Err(stream_err);
+            }
+            Err(_) => {
+                let stream_err = format!("A2A SSE 流空闲超时（超过 {STREAM_IDLE_TIMEOUT_SECS}s 无数据）");
+                if accumulated_task.id != initial_fallback_id
+                    && !accumulated_task.status.state.is_terminal()
+                {
+                    if let Ok(recovered) = get_task(endpoint_url, auth, &accumulated_task.id, Some(20)).await {
+                        return Ok(recovered);
+                    }
+                }
+                return Err(stream_err);
+            }
+        };
+        if raw_buffer.len().saturating_add(bytes.len()) > MAX_SSE_FRAME_BYTES {
+            return Err("A2A SSE 单帧缓冲超过 16MB 安全上限，已中止连接".into());
+        }
         raw_buffer.extend_from_slice(&bytes);
         let mut consumed = 0usize;
         while let Some((rel_pos, sep_len)) = find_sse_frame_boundary(&raw_buffer[consumed..]) {
@@ -1058,7 +1184,8 @@ pub async fn delete_remote_push_notification_config(
     Ok(())
 }
 
-/// Delivers a standard A2A Push Notification HTTP POST to a registered callback webhook URL.
+/// Delivers a standard A2A Push Notification HTTP POST to a registered callback webhook URL
+/// with bounded exponential-backoff retries on transient network or 5xx/429 failures.
 pub async fn deliver_push_notification_webhook(
     cfg: &A2aPushNotificationRecord,
     task: &Task,
@@ -1092,19 +1219,43 @@ pub async fn deliver_push_notification_webhook(
         }
     }
 
-    let resp = client
-        .post(&cfg.url)
-        .timeout(Duration::from_secs(WEBHOOK_TIMEOUT_SECS))
-        .headers(headers)
-        .json(task)
-        .send()
-        .await
-        .map_err(|e| format!("Webhook 请求失败：{e}"))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("Webhook 返回 HTTP {}", resp.status().as_u16()));
+    let retry_delays_ms: [u64; 3] = [0, 400, 1200];
+    let mut last_err = String::new();
+    for (attempt, delay_ms) in retry_delays_ms.iter().enumerate() {
+        if *delay_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
+        }
+        match client
+            .post(&cfg.url)
+            .timeout(Duration::from_secs(WEBHOOK_TIMEOUT_SECS))
+            .headers(headers.clone())
+            .json(task)
+            .send()
+            .await
+        {
+            Ok(resp) => {
+                let status = resp.status();
+                if status.is_success() {
+                    return Ok(());
+                }
+                last_err = format!("Webhook 返回 HTTP {}", status.as_u16());
+                if (is_retryable_http_status(status) || status.is_server_error())
+                    && attempt + 1 < retry_delays_ms.len()
+                {
+                    continue;
+                }
+                return Err(last_err);
+            }
+            Err(e) => {
+                last_err = format!("Webhook 请求失败：{e}");
+                if attempt + 1 < retry_delays_ms.len() {
+                    continue;
+                }
+                return Err(last_err);
+            }
+        }
     }
-    Ok(())
+    Err(last_err)
 }
 
 #[cfg(test)]

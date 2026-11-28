@@ -1744,6 +1744,22 @@ fn extract_deliverable_files(markdown: &str) -> Vec<String> {
     found
 }
 
+const MAX_BG_TASK_DEPTH: i64 = 6;
+const MAX_ACTIVE_BG_TASKS_PER_PARENT: i64 = 16;
+
+fn find_background_task_by_child_requirement(
+    conn: &Connection,
+    child_requirement_id: &str,
+) -> CResult<Option<BotBackgroundTask>> {
+    conn.query_row(
+        &format!("SELECT {BG_TASK_COLS} FROM bot_background_tasks WHERE child_requirement_id = ?1 ORDER BY created_at ASC LIMIT 1"),
+        params![child_requirement_id],
+        map_bg_task_row,
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
 pub fn dispatch_background_task(
     conn: &Connection,
     input: &DispatchBackgroundTaskInput,
@@ -1814,6 +1830,42 @@ pub fn dispatch_background_task(
             .map(|k| format!("bgt:{}:{k}", parent.id))
             .unwrap_or_else(|| format!("bgt:{bg_id}"));
 
+        let parent_req_id = input
+            .parent_requirement_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        // Enforce recursion depth & per-parent active cap only for non-replayed dispatches.
+        let already_dispatched: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_dispatch_intents WHERE request_id = ?1)",
+            params![req_key],
+            |r| r.get(0),
+        )?;
+        if !already_dispatched {
+            if let Some(ref preq) = parent_req_id {
+                let depth = super::bridge::cross_channel_hop_depth(conn, preq, MAX_BG_TASK_DEPTH)?;
+                if depth >= MAX_BG_TASK_DEPTH {
+                    return Err(CollabError::new(
+                        codes::BUDGET_EXHAUSTED,
+                        format!("后台任务级联委派已达 {MAX_BG_TASK_DEPTH} 层上限，已阻止继续嵌套以防循环"),
+                    ));
+                }
+            }
+            let active_for_parent: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM bot_background_tasks WHERE parent_agent_id = ?1 AND status IN ('queued', 'running')",
+                params![parent.id],
+                |r| r.get(0),
+            )?;
+            if active_for_parent >= MAX_ACTIVE_BG_TASKS_PER_PARENT {
+                return Err(CollabError::new(
+                    codes::BUDGET_EXHAUSTED,
+                    format!("当前智能体在途后台任务已达上限（{MAX_ACTIVE_BG_TASKS_PER_PARENT} 个），请等待部分完成或取消后再派发"),
+                ));
+            }
+        }
+
         let full_body = format!(
             "【后台委派任务 · 来自「{}」】\n任务标题：{}\n\n{}{}\n\n完成后请直接输出结构化中文成果摘要（包含关键结论、检查项或产物路径），系统将自动回传至主对话。",
             parent.name, title, prompt, repo_note
@@ -1837,15 +1889,18 @@ pub fn dispatch_background_task(
             &matrix,
         )?;
 
+        // Idempotent replay: return the existing background task row instead of creating a duplicate.
+        if dispatched.replayed {
+            if let Some(child_req) = dispatched.requirement_id.as_deref() {
+                if let Some(existing) = find_background_task_by_child_requirement(conn, child_req)? {
+                    return Ok(existing);
+                }
+            }
+        }
+
         let now = now_ms();
         let parent_thread_id = input
             .parent_thread_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        let parent_req_id = input
-            .parent_requirement_id
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -1896,6 +1951,20 @@ pub fn mark_background_task_running_for_requirement(
         "UPDATE bot_background_tasks
          SET status = 'running', updated_at = ?2
          WHERE child_requirement_id = ?1 AND status = 'queued'",
+        params![requirement_id, now],
+    )?;
+    Ok(())
+}
+
+pub fn requeue_background_task_for_requirement(
+    conn: &Connection,
+    requirement_id: &str,
+) -> CResult<()> {
+    let now = now_ms();
+    conn.execute(
+        "UPDATE bot_background_tasks
+         SET status = 'queued', updated_at = ?2
+         WHERE child_requirement_id = ?1 AND status = 'running' AND delivered_at IS NULL",
         params![requirement_id, now],
     )?;
     Ok(())

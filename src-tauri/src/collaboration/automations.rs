@@ -585,7 +585,8 @@ pub fn tick(c: &Connection, repos: &RepoDirectory) -> CResult<usize> {
                     let mut last_cursor: Option<i64> = None;
                     for (cursor, id, name, body, automated) in events {
                         if !automated && name == rule.event_name {
-                            let payload = serde_json::from_str(&body)?;
+                            let payload = serde_json::from_str(&body)
+                                .unwrap_or_else(|_| json!({ "raw": body }));
                             fire(c, &rule, &format!("event:{id}"), Some(&payload), repos)?;
                             fired += 1;
                         }

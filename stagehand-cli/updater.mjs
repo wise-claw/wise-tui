@@ -74,3 +74,20 @@ export async function prepareRuntime(dir, { enabled = true, force = false, regis
     return result;
   } finally { await release(); }
 }
+
+/**
+ * Fast, non-blocking runtime registration for hot startup paths.
+ * Registers the current PID immediately and returns whether an async update check is due.
+ */
+export async function registerRuntimeHolder(dir, { enabled = true, now = Date.now() } = {}) {
+  const holders = path.join(dir, ".runtime-users");
+  await mkdir(holders, { recursive: true });
+  await writeFile(path.join(holders, String(process.pid)), "", { mode: 0o600 }).catch(() => {});
+  if (!enabled) return { updateDue: false };
+  const statePath = path.join(dir, "update-state.json");
+  const state = await readJson(statePath).catch(() => ({}));
+  const updateDue = !Number.isFinite(state.checkedAt)
+    || now < state.checkedAt
+    || now - state.checkedAt >= UPDATE_INTERVAL_MS;
+  return { updateDue };
+}

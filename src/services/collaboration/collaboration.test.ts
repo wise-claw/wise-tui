@@ -396,4 +396,15 @@ test("restored idle UI cannot settle a host process that is still running", asyn
   expect(collabRecoveryObservation({ engineId: "claude", status: "idle", nativeChecked: true, nativeStatus: "idle", hasReportedResult: true })).toBe("idle");
   expect(collabRecoveryObservation({ engineId: "claude", status: null, nativeChecked: true, hasReportedResult: false })).toBe("missing");
   expect(collabRecoveryObservation({ engineId: "codex-rpc", status: "idle", nativeChecked: false, hasReportedResult: false })).toBeNull();
+  expect(collabRecoveryObservation({ engineId: "codex-rpc", status: null, nativeChecked: false, hasReportedResult: false })).toBe("missing");
+  expect(collabRecoveryObservation({ engineId: "codex-rpc", status: "idle", nativeChecked: false, hasReportedResult: false, attemptState: "lost" })).toBe("missing");
+  expect(collabRecoveryObservation({ engineId: "antigravity", status: "idle", nativeChecked: false, hasReportedResult: false, attemptState: "stop_pending" })).toBe("missing");
+});
+
+test("collabClaimBurstLimit reserves A2A burst slots up to the hard cap", async () => {
+  const { collabClaimBurstLimit } = await import("./executionBridge");
+  expect(collabClaimBurstLimit(1)).toBe(5);
+  expect(collabClaimBurstLimit(4)).toBe(8);
+  expect(collabClaimBurstLimit(14)).toBe(16);
+  expect(collabClaimBurstLimit(0)).toBe(5);
 });

@@ -2,9 +2,9 @@
 
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
@@ -16,6 +16,8 @@ use crate::rpc_background_tasks::RpcBackgroundTasks;
 use crate::acp_engine::AcpEngine;
 use crate::opencode_acp_types::{JsonRpcId, JsonRpcMessage};
 
+const MAX_STDERR_TAIL_LINES: usize = 20;
+
 /// Manages an ACP agent subprocess over stdio (NDJSON JSON-RPC 2.0).
 pub struct OpencodeAcpTransport {
     child: Child,
@@ -25,6 +27,8 @@ pub struct OpencodeAcpTransport {
     notification_rx: mpsc::Receiver<(String, Option<Value>)>,
     server_request_rx: mpsc::Receiver<(JsonRpcId, String, Option<Value>)>,
     pending_requests: PendingRequestMap<JsonRpcId, JsonRpcMessage>,
+    reader_closed: Arc<AtomicBool>,
+    stderr_tail: Arc<std::sync::Mutex<VecDeque<String>>>,
     next_id: AtomicU64,
     tasks: RpcBackgroundTasks,
 }
@@ -83,6 +87,10 @@ impl OpencodeAcpTransport {
             .ok_or_else(|| anyhow!("Failed to take {} acp stdout", engine.display_name()))?;
 
         let pending_requests = Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let reader_closed = Arc::new(AtomicBool::new(false));
+        let stderr_tail = Arc::new(std::sync::Mutex::new(VecDeque::with_capacity(
+            MAX_STDERR_TAIL_LINES,
+        )));
         let (notification_tx, notification_rx) = mpsc::channel::<(String, Option<Value>)>(512);
         let (server_request_tx, server_request_rx) =
             mpsc::channel::<(JsonRpcId, String, Option<Value>)>(128);
@@ -91,10 +99,21 @@ impl OpencodeAcpTransport {
         if let Some(stderr) = child.stderr.take() {
             let debug_env = engine.debug_env();
             let debug_prefix = format!("[{}_acp:stderr]", engine.kind());
+            let stderr_tail_for_task = Arc::clone(&stderr_tail);
             tasks.spawn(async move {
                 let reader = BufReader::new(stderr);
                 let mut lines = reader.lines();
                 while let Ok(Some(line)) = lines.next_line().await {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        let mut tail = stderr_tail_for_task
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        if tail.len() >= MAX_STDERR_TAIL_LINES {
+                            tail.pop_front();
+                        }
+                        tail.push_back(trimmed.chars().take(400).collect());
+                    }
                     if std::env::var(debug_env).ok().as_deref() == Some("1") {
                         eprintln!("{debug_prefix} {line}");
                     }
@@ -103,6 +122,7 @@ impl OpencodeAcpTransport {
         }
 
         let pending_for_reader = Arc::clone(&pending_requests);
+        let reader_closed_for_task = Arc::clone(&reader_closed);
         let reader_engine = engine;
         tasks.spawn(async move {
             let reader = BufReader::new(stdout);
@@ -127,6 +147,7 @@ impl OpencodeAcpTransport {
                     Err(_) => break,
                 }
             }
+            reader_closed_for_task.store(true, Ordering::Release);
             pending_for_reader.lock().unwrap_or_else(|e| e.into_inner()).clear();
         });
 
@@ -138,6 +159,8 @@ impl OpencodeAcpTransport {
             notification_rx,
             server_request_rx,
             pending_requests,
+            reader_closed,
+            stderr_tail,
             next_id: AtomicU64::new(1),
             tasks,
         })
@@ -318,7 +341,38 @@ impl OpencodeAcpTransport {
     }
 
     pub fn is_child_exited(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(Some(_)))
+        self.reader_closed.load(Ordering::Acquire)
+            || matches!(self.child.try_wait(), Ok(Some(_)))
+    }
+
+    pub fn recent_stderr_summary(&self) -> Option<String> {
+        let tail = self.stderr_tail.lock().unwrap_or_else(|e| e.into_inner());
+        if tail.is_empty() {
+            return None;
+        }
+        let joined = tail
+            .iter()
+            .rev()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("\n");
+        let trimmed = joined.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.chars().take(600).collect())
+        }
+    }
+
+    pub fn clear_stderr_tail(&self) {
+        self.stderr_tail
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
 }
@@ -388,6 +442,8 @@ mod request_lifecycle_tests {
             notification_rx: mpsc::channel(1).1,
             server_request_rx: mpsc::channel(1).1,
             pending_requests: Arc::default(),
+            reader_closed: Arc::new(AtomicBool::new(false)),
+            stderr_tail: Arc::new(std::sync::Mutex::new(VecDeque::new())),
             next_id: AtomicU64::new(1),
             tasks: RpcBackgroundTasks::default(),
         };

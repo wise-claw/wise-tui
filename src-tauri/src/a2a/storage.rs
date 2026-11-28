@@ -572,6 +572,53 @@ pub fn list_task_records(
     Ok(rows)
 }
 
+/// Lists non-terminal A2A tasks ordered oldest-first so maintenance reconciliation never starves older pending tasks.
+pub fn list_non_terminal_task_records(
+    conn: &Connection,
+    direction: Option<&str>,
+    limit: usize,
+) -> Result<Vec<A2aTaskRecord>, String> {
+    let limit = limit.clamp(1, 500) as i64;
+    let mut stmt = conn
+        .prepare_cached(&format!(
+            "SELECT {TASK_COLS} FROM a2a_tasks
+             WHERE state NOT IN ('completed', 'canceled', 'failed', 'rejected')
+               AND (?1 IS NULL OR direction = ?1)
+             ORDER BY updated_at ASC LIMIT ?2"
+        ))
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![direction, limit], row_to_task)
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
+/// Fails orphaned outbound A2A tasks that never received a remote task ID (e.g. app crash or kill mid-request).
+pub fn reconcile_orphaned_outbound_tasks(
+    conn: &Connection,
+    max_age_ms: i64,
+) -> Result<usize, String> {
+    let now = now_ms();
+    let cutoff = now.saturating_sub(max_age_ms.max(0));
+    let updated = conn
+        .execute(
+            "UPDATE a2a_tasks
+             SET state = 'failed',
+                 error_message = COALESCE(error_message, '出站 A2A 请求中断或应用重启，未收到远端任务确认'),
+                 duration_ms = COALESCE(duration_ms, MAX(0, ?1 - created_at)),
+                 updated_at = ?1
+             WHERE direction = 'outbound'
+               AND state IN ('submitted', 'working')
+               AND (remote_task_id IS NULL OR trim(remote_task_id) = '')
+               AND updated_at <= ?2",
+            params![now, cutoff],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(updated)
+}
+
 /// Paginated `tasks/list` query for inbound A2A server requests.
 pub fn list_inbound_protocol_tasks(
     conn: &Connection,
@@ -754,6 +801,16 @@ pub fn sync_inbound_task_from_collab(
         .map_err(|e| e.to_string())?;
 
     let Some((business_status, control_status)) = req_row else {
+        if !rec.state.is_terminal() {
+            let now = now_ms();
+            rec.state = TaskState::Failed;
+            rec.error_message = Some("关联的协作需求不存在或已被清理".into());
+            rec.updated_at = now;
+            if rec.duration_ms.is_none() {
+                rec.duration_ms = Some((now - rec.created_at).max(0));
+            }
+            rec = save_task_record(conn, &rec)?;
+        }
         return Ok(Some(rec));
     };
 

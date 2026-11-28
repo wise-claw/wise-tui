@@ -11,10 +11,10 @@
 //!   - 以及按本地智能体的 `/a2a/agents/{agent_id}/v1/...` 对等路由
 //! - CORS 预检（`OPTIONS`）与 `A2A-Version` 标准响应头
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -32,7 +32,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::oneshot;
+use tokio::sync::{broadcast, oneshot, OwnedSemaphorePermit, Semaphore};
 
 use super::protocol::{
     build_hub_agent_card, build_local_agent_card, AgentCard,
@@ -50,7 +50,65 @@ const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_INBOUND_FILE_BYTES: usize = 10 * 1024 * 1024;
 const BLOCKING_WAIT_CAP: Duration = Duration::from_secs(180);
 const STREAM_WAIT_CAP: Duration = Duration::from_secs(180);
-const POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// Fallback poll interval when waiting on an inbound A2A task; normal updates wake immediately via broadcast.
+const FALLBACK_POLL_INTERVAL: Duration = Duration::from_secs(2);
+const MAX_CONCURRENT_WAITERS: usize = 64;
+const MAX_CONCURRENT_WEBHOOKS: usize = 16;
+const MAX_CONSECUTIVE_SSE_DB_ERRORS: u8 = 5;
+const SERVER_STOP_WAIT_CAP: Duration = Duration::from_secs(2);
+const ORPHANED_OUTBOUND_MAX_AGE_MS: i64 = 10 * 60 * 1000;
+const ERR_SERVER_OVERLOADED: i64 = -32000;
+
+static ACTIVE_WAITER_SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
+static WEBHOOK_SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
+
+fn waiter_semaphore() -> Arc<Semaphore> {
+    ACTIVE_WAITER_SEMAPHORE
+        .get_or_init(|| Arc::new(Semaphore::new(MAX_CONCURRENT_WAITERS)))
+        .clone()
+}
+
+fn webhook_semaphore() -> Arc<Semaphore> {
+    WEBHOOK_SEMAPHORE
+        .get_or_init(|| Arc::new(Semaphore::new(MAX_CONCURRENT_WEBHOOKS)))
+        .clone()
+}
+
+static INBOUND_TASK_NOTIFY: OnceLock<broadcast::Sender<String>> = OnceLock::new();
+
+fn inbound_notify_tx() -> &'static broadcast::Sender<String> {
+    INBOUND_TASK_NOTIFY.get_or_init(|| broadcast::channel(256).0)
+}
+
+pub(crate) fn notify_inbound_task_updated(task_id: &str) {
+    let _ = inbound_notify_tx().send(task_id.to_string());
+}
+
+async fn wait_for_task_update(
+    rx: &mut broadcast::Receiver<String>,
+    task_id: &str,
+    deadline: Instant,
+) {
+    let now = Instant::now();
+    if now >= deadline {
+        return;
+    }
+    let wait_for = FALLBACK_POLL_INTERVAL.min(deadline.saturating_duration_since(now));
+    let _ = tokio::time::timeout(wait_for, async {
+        loop {
+            match rx.recv().await {
+                Ok(updated_id) if updated_id == task_id => break,
+                Ok(_) => continue,
+                Err(broadcast::error::RecvError::Lagged(_)) => break,
+                Err(broadcast::error::RecvError::Closed) => {
+                    tokio::time::sleep(wait_for).await;
+                    break;
+                }
+            }
+        }
+    })
+    .await;
+}
 
 pub const A2A_TASK_EVENT: &str = "wise-a2a-task-event";
 
@@ -114,6 +172,25 @@ pub trait A2aBackend: Send + Sync + 'static {
 
 // ── Inbound File & Data Materialization Helper ──
 
+fn sanitize_path_segment(raw: &str, fallback: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('_').trim();
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.chars().take(80).collect()
+    }
+}
+
 fn sanitize_filename(raw: &str, idx: usize) -> String {
     let cleaned: String = raw
         .chars()
@@ -139,9 +216,10 @@ fn materialize_inbound_parts(
 ) -> Result<(String, Vec<String>), String> {
     let mut text_blocks = Vec::new();
     let mut saved_attachments = Vec::new();
+    let safe_task_dir = sanitize_path_segment(task_id, "task");
     let base_dir: Option<PathBuf> = crate::wise_paths::wise_dir()
         .ok()
-        .map(|d| d.join("a2a").join("inbound-files").join(task_id));
+        .map(|d| d.join("a2a").join("inbound-files").join(safe_task_dir));
 
     for (idx, part) in parts.iter().enumerate() {
         match part {
@@ -369,9 +447,15 @@ impl A2aBackend for TauriA2aBackend {
                 None
             };
 
-            let req_nonce = uuid::Uuid::new_v4().simple().to_string();
+            let clean_msg_id = params.message.message_id.trim();
+            let request_id = if !clean_msg_id.is_empty() {
+                format!("a2a:msg:{resolved_agent_id}:{clean_msg_id}")
+            } else {
+                let req_nonce = uuid::Uuid::new_v4().simple().to_string();
+                format!("a2a:{task_id}:{req_nonce}")
+            };
             let dispatch_input = crate::collaboration::requirements::DispatchIntentInput {
-                request_id: format!("a2a:{task_id}:{req_nonce}"),
+                request_id,
                 origin_session_id: Some("wise-a2a".into()),
                 origin_message_id: Some(params.message.message_id.clone()),
                 agent_id: resolved_agent_id.clone(),
@@ -394,6 +478,19 @@ impl A2aBackend for TauriA2aBackend {
                 &matrix,
             )
             .map_err(|e| (ERR_INTERNAL_ERROR, e.message))?;
+
+            // Idempotent replay by messageId: return the existing inbound A2A task record instead of duplicating work.
+            if dispatched.replayed {
+                if let Some(req_id) = dispatched.requirement_id.as_deref() {
+                    if let Ok(ids) = storage::find_inbound_task_ids_for_requirement(&conn, req_id) {
+                        if let Some(existing_id) = ids.first() {
+                            if let Ok(Some(synced)) = storage::sync_inbound_task_from_collab(&conn, existing_id) {
+                                return Ok(synced);
+                            }
+                        }
+                    }
+                }
+            }
 
             let mut msg = params.message.clone();
             msg.context_id = Some(context_id.clone());
@@ -537,6 +634,7 @@ impl A2aBackend for TauriA2aBackend {
         .await
         .map_err(|e| (ERR_INTERNAL_ERROR, format!("取消 A2A 任务异常：{e}")))??;
 
+        notify_inbound_task_updated(&saved.id);
         // Fire push notifications for canceled task asynchronously.
         spawn_push_notifications_for_task(self.app.clone(), saved.id.clone());
         Ok(saved)
@@ -633,8 +731,16 @@ impl A2aBackend for TauriA2aBackend {
     }
 }
 
+fn task_snapshot_changed(prev: &A2aTaskRecord, next: &A2aTaskRecord) -> bool {
+    prev.state != next.state
+        || prev.response_text != next.response_text
+        || prev.artifacts.len() != next.artifacts.len()
+        || prev.error_message != next.error_message
+}
+
 /// Called from `collaboration/commands.rs` whenever an attempt binds or finishes:
-/// immediately updates any linked inbound A2A task, emits UI events, and fires Push Notification webhooks!
+/// immediately updates any linked inbound A2A task, wakes blocking/SSE waiters, emits UI events,
+/// and fires Push Notification webhooks when the task state or output actually changed.
 pub fn spawn_settle_inbound_requirement(app: AppHandle, requirement_id: String) {
     tauri::async_runtime::spawn(async move {
         let app_db = app.clone();
@@ -646,8 +752,15 @@ pub fn spawn_settle_inbound_requirement(app: AppHandle, requirement_id: String) 
                 .unwrap_or_default();
             let mut out = Vec::new();
             for tid in ids {
+                let prev = storage::get_task_record(&conn, &tid).ok().flatten();
                 if let Ok(Some(rec)) = storage::sync_inbound_task_from_collab(&conn, &tid) {
-                    out.push(rec);
+                    let changed = prev
+                        .as_ref()
+                        .map(|p| task_snapshot_changed(p, &rec))
+                        .unwrap_or(true);
+                    if changed {
+                        out.push(rec);
+                    }
                 }
             }
             out
@@ -656,6 +769,7 @@ pub fn spawn_settle_inbound_requirement(app: AppHandle, requirement_id: String) 
         .unwrap_or_default();
 
         for rec in settled_tasks {
+            notify_inbound_task_updated(&rec.id);
             let _ = app.emit(
                 A2A_TASK_EVENT,
                 json!({
@@ -666,6 +780,60 @@ pub fn spawn_settle_inbound_requirement(app: AppHandle, requirement_id: String) 
             );
             spawn_push_notifications_for_task(app.clone(), rec.id);
         }
+    });
+}
+
+/// Periodic reconciliation sweep called from `maintenance_tick`: settles any non-terminal inbound
+/// A2A tasks (without starvation from recent completed tasks) and fails stale orphaned outbound tasks.
+pub fn spawn_settle_pending_inbound_tasks(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let app_db = app.clone();
+        let changed_tasks: Vec<A2aTaskRecord> = tokio::task::spawn_blocking(move || {
+            let db = app_db.state::<crate::wise_db::WiseDb>();
+            let conn = db.conn();
+            let _ = storage::reconcile_orphaned_outbound_tasks(&conn, ORPHANED_OUTBOUND_MAX_AGE_MS);
+            let pending = storage::list_non_terminal_task_records(&conn, Some("inbound"), 200)
+                .unwrap_or_default();
+            let mut out = Vec::new();
+            for prev in pending {
+                if let Ok(Some(synced)) = storage::sync_inbound_task_from_collab(&conn, &prev.id) {
+                    if task_snapshot_changed(&prev, &synced) {
+                        out.push(synced);
+                    }
+                }
+            }
+            out
+        })
+        .await
+        .unwrap_or_default();
+
+        for rec in changed_tasks {
+            notify_inbound_task_updated(&rec.id);
+            let _ = app.emit(
+                A2A_TASK_EVENT,
+                json!({
+                    "kind": "inbound-updated",
+                    "taskId": rec.id,
+                    "state": rec.state,
+                }),
+            );
+            spawn_push_notifications_for_task(app.clone(), rec.id);
+        }
+    });
+}
+
+/// Startup reconciliation sweep: fails any orphaned outbound tasks left without a remote task ID
+/// by a previous crashed/killed process and reconciles pending inbound tasks.
+pub fn spawn_reconcile_orphaned_tasks_on_startup(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let app_db = app.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let db = app_db.state::<crate::wise_db::WiseDb>();
+            let conn = db.conn();
+            let _ = storage::reconcile_orphaned_outbound_tasks(&conn, 0);
+        })
+        .await;
+        spawn_settle_pending_inbound_tasks(app);
     });
 }
 
@@ -693,6 +861,7 @@ pub fn spawn_push_notifications_for_task(app: AppHandle, task_id: String) {
         };
 
         for cfg in cfgs {
+            let _permit = webhook_semaphore().acquire_owned().await.ok();
             let res = super::client::deliver_push_notification_webhook(&cfg, &proto_task).await;
             let app_rec = app.clone();
             let cid = cfg.id.clone();
@@ -787,7 +956,18 @@ fn a2a_json_response(card: &AgentCard) -> Response {
 }
 
 async fn check_auth(backend: &dyn A2aBackend, headers: &HeaderMap) -> Result<(), Response> {
-    let cfg = backend.server_config().await.unwrap_or_default();
+    let cfg = match backend.server_config().await {
+        Ok(c) => c,
+        Err(_) => {
+            let body = JsonRpcResponse::err(
+                Value::Null,
+                ERR_INTERNAL_ERROR,
+                "A2A server configuration temporarily unavailable",
+                None,
+            );
+            return Err((StatusCode::SERVICE_UNAVAILABLE, Json(body)).into_response());
+        }
+    };
     let expected = cfg.auth_token.trim();
     if cfg.auth_mode == "none" || expected.is_empty() {
         return Ok(());
@@ -829,12 +1009,33 @@ async fn check_auth(backend: &dyn A2aBackend, headers: &HeaderMap) -> Result<(),
     Ok(())
 }
 
-async fn handle_health() -> Json<Value> {
-    Json(json!({
-        "ok": true,
-        "service": "wise-a2a",
-        "protocolVersion": A2A_PROTOCOL_VERSION,
-    }))
+async fn handle_health(AxumState(state): AxumState<ServerState>) -> Response {
+    let active_waiters = MAX_CONCURRENT_WAITERS.saturating_sub(waiter_semaphore().available_permits());
+    let uptime_ms = running_bind_info()
+        .map(|(_, _, started_at)| (chrono::Utc::now().timestamp_millis() - started_at).max(0));
+    match state.backend.server_config().await {
+        Ok(_) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "service": "wise-a2a",
+                "protocolVersion": A2A_PROTOCOL_VERSION,
+                "uptimeMs": uptime_ms,
+                "activeWaiters": active_waiters,
+            })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "ok": false,
+                "service": "wise-a2a",
+                "protocolVersion": A2A_PROTOCOL_VERSION,
+                "error": e,
+            })),
+        )
+            .into_response(),
+    }
 }
 
 async fn handle_hub_agent_card(AxumState(state): AxumState<ServerState>) -> Response {
@@ -942,6 +1143,21 @@ async fn execute_send_and_maybe_wait(
         .unwrap_or(false);
     let history_len = params.configuration.as_ref().and_then(|c| c.history_length);
 
+    let _waiter_permit = if blocking {
+        match waiter_semaphore().try_acquire_owned() {
+            Ok(p) => Some(p),
+            Err(_) => {
+                return Err((
+                    ERR_SERVER_OVERLOADED,
+                    "A2A 服务当前并发等待连接已满，请稍后重试或改用异步查询".into(),
+                ));
+            }
+        }
+    } else {
+        None
+    };
+
+    let mut notify_rx = inbound_notify_tx().subscribe();
     let mut rec = backend
         .dispatch_inbound_message(target_agent_id, params, hop_depth)
         .await?;
@@ -949,7 +1165,7 @@ async fn execute_send_and_maybe_wait(
     if blocking && !is_stream_stop_state(rec.state) {
         let deadline = Instant::now() + BLOCKING_WAIT_CAP;
         while Instant::now() < deadline {
-            tokio::time::sleep(POLL_INTERVAL).await;
+            wait_for_task_update(&mut notify_rx, &rec.id, deadline).await;
             if let Ok(Some(updated)) = backend.get_task_record(&rec.id).await {
                 rec = updated;
                 if is_stream_stop_state(rec.state) {
@@ -1052,12 +1268,13 @@ async fn handle_rpc_inner(
                 }
             };
             let hop = parse_inbound_hop(&headers, params.metadata.as_ref());
+            let notify_rx = inbound_notify_tx().subscribe();
             match state
                 .backend
                 .dispatch_inbound_message(target_agent_id, params, hop)
                 .await
             {
-                Ok(rec) => build_task_sse_response(state.backend, Some(req_id), rec),
+                Ok(rec) => build_task_sse_response(state.backend, Some(req_id), rec, notify_rx),
                 Err((code, msg)) => (
                     StatusCode::OK,
                     Json(JsonRpcResponse::err(req_id, code, msg, None)),
@@ -1189,8 +1406,9 @@ async fn handle_rpc_inner(
                 )
                     .into_response();
             };
+            let notify_rx = inbound_notify_tx().subscribe();
             match state.backend.get_task_record(task_id).await {
-                Ok(Some(rec)) => build_task_sse_response(state.backend, Some(req_id), rec),
+                Ok(Some(rec)) => build_task_sse_response(state.backend, Some(req_id), rec, notify_rx),
                 Ok(None) => (
                     StatusCode::OK,
                     Json(JsonRpcResponse::err(
@@ -1398,6 +1616,7 @@ fn rest_error(code: i64, msg: String) -> Response {
         ERR_TASK_NOT_CANCELABLE => StatusCode::CONFLICT,
         ERR_INVALID_PARAMS | ERR_INVALID_REQUEST | ERR_PARSE_ERROR => StatusCode::BAD_REQUEST,
         ERR_HOP_LIMIT_EXCEEDED => StatusCode::LOOP_DETECTED,
+        ERR_SERVER_OVERLOADED => StatusCode::SERVICE_UNAVAILABLE,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, Json(json!({ "error": { "code": code, "message": msg } }))).into_response()
@@ -1449,12 +1668,13 @@ async fn handle_rest_send_inner(
     }
     let hop = parse_inbound_hop(&headers, params.metadata.as_ref());
     if stream {
+        let notify_rx = inbound_notify_tx().subscribe();
         match state
             .backend
             .dispatch_inbound_message(target_agent_id, params, hop)
             .await
         {
-            Ok(rec) => build_task_sse_response(state.backend, None, rec),
+            Ok(rec) => build_task_sse_response(state.backend, None, rec, notify_rx),
             Err((code, msg)) => rest_error(code, msg),
         }
     } else {
@@ -1526,8 +1746,9 @@ async fn handle_rest_task_action(
         };
     }
     if let Some(task_id) = task_and_action.strip_suffix(":subscribe") {
+        let notify_rx = inbound_notify_tx().subscribe();
         return match state.backend.get_task_record(task_id).await {
-            Ok(Some(rec)) => build_task_sse_response(state.backend, None, rec),
+            Ok(Some(rec)) => build_task_sse_response(state.backend, None, rec, notify_rx),
             Ok(None) => rest_error(ERR_TASK_NOT_FOUND, format!("Task not found: {task_id}")),
             Err(e) => rest_error(ERR_INTERNAL_ERROR, e),
         };
@@ -1674,7 +1895,24 @@ fn build_task_sse_response(
     backend: Arc<dyn A2aBackend>,
     rpc_id: Option<Value>,
     initial: A2aTaskRecord,
+    notify_rx: broadcast::Receiver<String>,
 ) -> Response {
+    let Ok(permit) = waiter_semaphore().try_acquire_owned() else {
+        let mut res = (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "error": {
+                    "code": ERR_SERVER_OVERLOADED,
+                    "message": "A2A 流式订阅连接数已达上限，请稍后重试",
+                }
+            })),
+        )
+            .into_response();
+        res.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+        return res;
+    };
+
     struct StreamLoop {
         backend: Arc<dyn A2aBackend>,
         rpc_id: Option<Value>,
@@ -1684,10 +1922,13 @@ fn build_task_sse_response(
         emitted_artifacts: usize,
         done: bool,
         deadline: Instant,
-        pending_events: Vec<Result<SseEvent, Infallible>>,
+        notify_rx: broadcast::Receiver<String>,
+        consecutive_db_errors: u8,
+        pending_events: VecDeque<Result<SseEvent, Infallible>>,
+        _permit: OwnedSemaphorePermit,
     }
 
-    let mut initial_events = Vec::new();
+    let mut initial_events = VecDeque::new();
     let initial_stop = is_stream_stop_state(initial.state);
     let first_status = TaskStatusUpdateEvent {
         kind: "status-update".into(),
@@ -1712,7 +1953,7 @@ fn build_task_sse_response(
             rpc_id.as_ref(),
             serde_json::to_value(ev).unwrap_or(Value::Null),
         ) {
-            initial_events.push(Ok(SseEvent::default().data(json_str)));
+            initial_events.push_back(Ok(SseEvent::default().data(json_str)));
             emitted_artifacts += 1;
         }
     }
@@ -1720,7 +1961,7 @@ fn build_task_sse_response(
         rpc_id.as_ref(),
         serde_json::to_value(first_status).unwrap_or(Value::Null),
     ) {
-        initial_events.push(Ok(SseEvent::default().data(json_str)));
+        initial_events.push_back(Ok(SseEvent::default().data(json_str)));
     }
 
     let loop_state = StreamLoop {
@@ -1732,24 +1973,70 @@ fn build_task_sse_response(
         emitted_artifacts,
         done: initial_stop,
         deadline: Instant::now() + STREAM_WAIT_CAP,
+        notify_rx,
+        consecutive_db_errors: 0,
         pending_events: initial_events,
+        _permit: permit,
     };
 
     let stream = futures_util::stream::unfold(loop_state, |mut st| async move {
-        if !st.pending_events.is_empty() {
-            let ev = st.pending_events.remove(0);
+        if let Some(ev) = st.pending_events.pop_front() {
             return Some((ev, st));
         }
-        if st.done || Instant::now() >= st.deadline {
+        if st.done {
             return None;
         }
         loop {
-            tokio::time::sleep(POLL_INTERVAL).await;
+            wait_for_task_update(&mut st.notify_rx, &st.task_id, st.deadline).await;
             if Instant::now() >= st.deadline {
+                st.done = true;
+                let timeout_ev = TaskStatusUpdateEvent {
+                    kind: "status-update".into(),
+                    task_id: st.task_id.clone(),
+                    context_id: st.context_id.clone(),
+                    status: TaskStatus::now(st.last_state.unwrap_or(TaskState::Working), None),
+                    is_final: false,
+                    metadata: Some(json!({ "streamTimeout": true, "resumable": true })),
+                };
+                if let Some(json_str) = wrap_sse_payload(
+                    st.rpc_id.as_ref(),
+                    serde_json::to_value(timeout_ev).unwrap_or(Value::Null),
+                ) {
+                    return Some((Ok(SseEvent::default().data(json_str)), st));
+                }
                 return None;
             }
-            let Ok(Some(rec)) = st.backend.get_task_record(&st.task_id).await else {
-                return None;
+            let rec = match st.backend.get_task_record(&st.task_id).await {
+                Ok(Some(rec)) => {
+                    st.consecutive_db_errors = 0;
+                    rec
+                }
+                Ok(None) => return None,
+                Err(_) => {
+                    st.consecutive_db_errors = st.consecutive_db_errors.saturating_add(1);
+                    if st.consecutive_db_errors >= MAX_CONSECUTIVE_SSE_DB_ERRORS {
+                        st.done = true;
+                        let err_ev = TaskStatusUpdateEvent {
+                            kind: "status-update".into(),
+                            task_id: st.task_id.clone(),
+                            context_id: st.context_id.clone(),
+                            status: TaskStatus::now(
+                                st.last_state.unwrap_or(TaskState::Working),
+                                None,
+                            ),
+                            is_final: false,
+                            metadata: Some(json!({ "transientError": true, "resumable": true })),
+                        };
+                        if let Some(json_str) = wrap_sse_payload(
+                            st.rpc_id.as_ref(),
+                            serde_json::to_value(err_ev).unwrap_or(Value::Null),
+                        ) {
+                            return Some((Ok(SseEvent::default().data(json_str)), st));
+                        }
+                        return None;
+                    }
+                    continue;
+                }
             };
             if rec.artifacts.len() > st.emitted_artifacts {
                 for art in rec.artifacts.iter().skip(st.emitted_artifacts) {
@@ -1766,7 +2053,7 @@ fn build_task_sse_response(
                         st.rpc_id.as_ref(),
                         serde_json::to_value(ev).unwrap_or(Value::Null),
                     ) {
-                        st.pending_events.push(Ok(SseEvent::default().data(json_str)));
+                        st.pending_events.push_back(Ok(SseEvent::default().data(json_str)));
                     }
                 }
                 st.emitted_artifacts = rec.artifacts.len();
@@ -1790,11 +2077,10 @@ fn build_task_sse_response(
                     st.rpc_id.as_ref(),
                     serde_json::to_value(ev).unwrap_or(Value::Null),
                 ) {
-                    st.pending_events.push(Ok(SseEvent::default().data(json_str)));
+                    st.pending_events.push_back(Ok(SseEvent::default().data(json_str)));
                 }
             }
-            if !st.pending_events.is_empty() {
-                let ev = st.pending_events.remove(0);
+            if let Some(ev) = st.pending_events.pop_front() {
                 return Some((ev, st));
             }
         }
@@ -1884,6 +2170,7 @@ struct RunningServer {
     port: u16,
     started_at: i64,
     shutdown_tx: Option<oneshot::Sender<()>>,
+    done_rx: Option<oneshot::Receiver<()>>,
 }
 
 static SERVER_HANDLE: Mutex<Option<RunningServer>> = Mutex::new(None);
@@ -1903,12 +2190,30 @@ pub fn running_bind_info() -> Option<(String, u16, i64)> {
         .and_then(|g| g.as_ref().map(|r| (r.host.clone(), r.port, r.started_at)))
 }
 
+async fn stop_server_inner_async() -> usize {
+    let taken = SERVER_HANDLE.lock().ok().and_then(|mut g| g.take());
+    let Some(mut running) = taken else {
+        return 0;
+    };
+    if let Some(tx) = running.shutdown_tx.take() {
+        let _ = tx.send(());
+    }
+    if let Some(done_rx) = running.done_rx.take() {
+        let _ = tokio::time::timeout(SERVER_STOP_WAIT_CAP, done_rx).await;
+    }
+    1
+}
+
 async fn start_server_internal(
     app: AppHandle,
     allow_port_fallback: bool,
+    force_restart: bool,
 ) -> Result<A2aServerStatus, String> {
     let _guard = SERVER_LOCK.lock().await;
-    stop_server_inner();
+    if !force_restart && running_bind_info().is_some() {
+        return server_status(&app).await;
+    }
+    stop_server_inner_async().await;
 
     let app_for_cfg = app.clone();
     let cfg = tokio::task::spawn_blocking(move || {
@@ -1952,6 +2257,7 @@ async fn start_server_internal(
     let backend: Arc<dyn A2aBackend> = Arc::new(TauriA2aBackend::new(app.clone(), actual_port));
     let router = build_router(backend);
     let (tx, rx) = oneshot::channel::<()>();
+    let (done_tx, done_rx) = oneshot::channel::<()>();
 
     if let Ok(mut g) = SERVER_HANDLE.lock() {
         *g = Some(RunningServer {
@@ -1959,6 +2265,7 @@ async fn start_server_internal(
             port: actual_port,
             started_at,
             shutdown_tx: Some(tx),
+            done_rx: Some(done_rx),
         });
     }
     set_last_error(None);
@@ -1977,13 +2284,14 @@ async fn start_server_internal(
                 *g = None;
             }
         }
+        let _ = done_tx.send(());
     });
 
     server_status(&app).await
 }
 
 pub async fn start_server(app: AppHandle) -> Result<A2aServerStatus, String> {
-    start_server_internal(app, false).await
+    start_server_internal(app, false, true).await
 }
 
 /// Ensures the local A2A server is running (starting it with port fallback if needed) and returns its bound port.
@@ -1991,30 +2299,19 @@ pub async fn ensure_running(app: &AppHandle) -> Result<u16, String> {
     if let Some((_, port, _)) = running_bind_info() {
         return Ok(port);
     }
-    let status = start_server_internal(app.clone(), true).await?;
+    let status = start_server_internal(app.clone(), true, false).await?;
     Ok(status.port)
-}
-
-fn stop_server_inner() -> usize {
-    if let Ok(mut g) = SERVER_HANDLE.lock() {
-        if let Some(mut running) = g.take() {
-            if let Some(tx) = running.shutdown_tx.take() {
-                let _ = tx.send(());
-            }
-            return 1;
-        }
-    }
-    0
 }
 
 pub async fn stop_server(app: AppHandle) -> Result<A2aServerStatus, String> {
     let _guard = SERVER_LOCK.lock().await;
-    stop_server_inner();
+    stop_server_inner_async().await;
     server_status(&app).await
 }
 
 pub async fn shutdown_managed_server() -> usize {
-    stop_server_inner()
+    let _guard = SERVER_LOCK.lock().await;
+    stop_server_inner_async().await
 }
 
 pub async fn server_status(app: &AppHandle) -> Result<A2aServerStatus, String> {
@@ -2052,8 +2349,9 @@ pub async fn server_status(app: &AppHandle) -> Result<A2aServerStatus, String> {
     })
 }
 
-/// Auto-starts the local A2A server on app launch if configured (`auto_start == true`).
+/// Auto-starts the local A2A server on app launch if configured (`auto_start == true`) and reconciles orphaned tasks.
 pub fn spawn_auto_start(app: AppHandle) {
+    spawn_reconcile_orphaned_tasks_on_startup(app.clone());
     tauri::async_runtime::spawn(async move {
         let app_for_cfg = app.clone();
         let should_start = tokio::task::spawn_blocking(move || {
@@ -2067,7 +2365,7 @@ pub fn spawn_auto_start(app: AppHandle) {
         .unwrap_or(false);
 
         if should_start {
-            if let Err(e) = start_server_internal(app, true).await {
+            if let Err(e) = start_server_internal(app, true, false).await {
                 eprintln!("[wise-a2a] auto-start failed: {e}");
             }
         }

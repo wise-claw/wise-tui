@@ -799,15 +799,32 @@ pub(crate) async fn collab_mark_inbox_read(app: AppHandle, message_ids: Vec<Stri
 // ── 后台维护 ──
 
 pub(crate) async fn maintenance_tick(app: AppHandle) -> CResult<()> {
-    let (expired, stale, triggered) = db_repos(&app, |c, repos| {
+    let (expired, stale, triggered, should_heal_a2a, active_attempt_ids) = db_repos(&app, |c, repos| {
         let expired = scheduler::expire_leases(c)?;
         let stale = super::artifacts::stale_health_versions(c, super::artifacts::HEALTH_TTL_MS)?;
         scheduler::evaluate_all(c)?;
         super::events::compact_outbox(c)?;
         let triggered = super::automations::tick(c, repos)?;
-        Ok((expired, stale, triggered))
+        let a2a_enabled = crate::a2a::storage::load_server_config(c)
+            .map(|cfg| cfg.enabled)
+            .unwrap_or(false);
+        let mut stmt = c.prepare(
+            "SELECT id FROM collab_attempts WHERE state IN ('claimed', 'running', 'stop_requested', 'stop_pending', 'lost')",
+        )?;
+        let active_ids: std::collections::HashSet<String> = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .filter_map(Result::ok)
+            .collect();
+        Ok((expired, stale, triggered, a2a_enabled, active_ids))
     })
     .await?;
+    bridge::prune_stale_attempt_credentials(&active_attempt_ids);
+    // Self-heal the local A2A HTTP bus if it is enabled in config but stopped/crashed.
+    if should_heal_a2a && crate::a2a::server::running_bind_info().is_none() {
+        if let Err(e) = crate::a2a::server::ensure_running(&app).await {
+            eprintln!("[wise-a2a] maintenance self-heal failed: {e}");
+        }
+    }
     let mut touched: Vec<String> = Vec::new();
     for v in stale {
         let Some(url) = v.health_url.clone().filter(|u| verification::is_http_url(u)) else { continue };
@@ -820,6 +837,8 @@ pub(crate) async fn maintenance_tick(app: AppHandle) -> CResult<()> {
         .await?;
         touched.push(rid);
     }
+    // Reconcile any non-terminal inbound A2A tasks that may have settled via lease expiry or evaluation.
+    crate::a2a::server::spawn_settle_pending_inbound_tasks(app.clone());
     if !expired.is_empty() || !touched.is_empty() || triggered > 0 {
         notify(&app, None);
     }

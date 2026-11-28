@@ -628,6 +628,10 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     }
   }, []);
 
+  const cancelHostExecutionForTabRef = useRef<
+    (tabSessionId: string, realSessionId: string | null) => Promise<void>
+  >(async () => {});
+
   const scheduleStreamStallTimer = useCallback(
     (tabId: string) => {
       clearStreamStallTimer(tabId);
@@ -669,10 +673,28 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         }
         const stallMessage =
           engine === "cursor"
-            ? "Cursor 长时间无可见输出。请点「结束」后重试，或检查 API Key / agent login 与网络连接。"
+            ? "Cursor 长时间无可见输出，已自动中止本轮。请直接重试，或检查 API Key / agent login 与网络连接。"
             : engine === "codex" || engine === "codex-rpc"
-              ? "Codex 子进程长时间无可见输出。请点「结束」后重试。"
-              : "Claude 子进程长时间无可见输出。请点「结束」后重试；若反复出现，可暂时关闭 Cockpit 助手 MCP 或在终端用 stream-json 自检。";
+              ? "Codex 子进程长时间无可见输出，已自动中止本轮。请直接重试。"
+              : engine === "codebuddy"
+                ? "CodeBuddy 长时间无可见输出，已自动中止本轮。请直接重试，或检查登录状态与积分余额。"
+                : engine === "opencode"
+                  ? "OpenCode 长时间无可见输出，已自动中止本轮。请直接重试，或检查 provider 凭据与模型配置。"
+                  : engine === "deepseek"
+                    ? "DeepSeek Harness 长时间无可见输出，已自动中止本轮。请直接重试，或检查 DeepSeek API Key 与网络。"
+                    : engine === "qoder"
+                      ? "Qoder CLI 长时间无可见输出，已自动中止本轮。请直接重试。"
+                      : engine === "antigravity"
+                        ? "Antigravity CLI 长时间无可见输出，已自动中止本轮。请直接重试。"
+                        : "Claude 子进程长时间无可见输出，已自动中止本轮。请直接重试；若反复出现，可暂时关闭 Cockpit 助手 MCP 或在终端用 stream-json 自检。";
+        // 清理期待 nonce 并主动中止宿主侧执行，释放后端 busy 锁，避免用户直接重试时撞上「该会话已有进行中的回合」。
+        expectedTurnNonceByTabIdRef.current.delete(session.id);
+        const realSid =
+          session.claudeSessionId?.trim() ?? sessionIdMapRef.current.get(session.id)?.trim() ?? null;
+        if (realSid) {
+          expectedTurnNonceByTabIdRef.current.delete(realSid);
+        }
+        void cancelHostExecutionForTabRef.current(session.id, realSid);
         commitSessions((prev) =>
           appendSystemMessageBySessionId(
             prev.map((s) =>
@@ -691,7 +713,12 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       const engine: SessionExecutionEngine =
         session && engineResolver ? engineResolver(session) : "claude";
       const stallMs =
-        engine === "cursor"
+        engine === "cursor" ||
+        engine === "codebuddy" ||
+        engine === "opencode" ||
+        engine === "deepseek" ||
+        engine === "qoder" ||
+        engine === "antigravity"
           ? CURSOR_STREAM_STALL_MS
           : engine === "codex" || engine === "codex-rpc"
             ? CODEX_STREAM_STALL_MS
@@ -787,6 +814,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       }
     }
   }, []);
+  cancelHostExecutionForTabRef.current = cancelHostExecutionForTab;
 
   const detachClaudeInvocationsForSessionKey = useCallback((closedId: string) => {
     const victim = sessionsRef.current.find((s) => s.id === closedId);

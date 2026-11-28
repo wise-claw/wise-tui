@@ -1188,6 +1188,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       );
     } catch (e) {
       detach?.();
+      claudeInvocationInflightRef.current.delete(inv);
       deleteStreamingProcessEntry(
         streamingProcessByTabRef.current,
         streamingProcessActivityByTabRef.current,

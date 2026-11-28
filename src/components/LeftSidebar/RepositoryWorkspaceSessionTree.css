@@ -71,19 +71,19 @@
 }
 
 .app-workspace-session-tree__row--active {
-  background: var(--ant-color-bg-container);
-  color: var(--ant-color-text);
+  background: transparent;
+  color: var(--ant-color-primary);
   font-weight: 500;
-  box-shadow: var(--wise-elevation-1);
+  box-shadow: none;
 }
 
 .app-workspace-session-tree__row--active:hover {
-  background: var(--ant-color-bg-container);
-  color: var(--ant-color-text);
+  background: var(--wise-row-hover-bg);
+  color: var(--ant-color-primary);
 }
 
 .app-workspace-session-tree__row--active .app-workspace-session-tree__title {
-  color: var(--ant-color-text);
+  color: var(--ant-color-primary);
   font-weight: 600;
 }
 

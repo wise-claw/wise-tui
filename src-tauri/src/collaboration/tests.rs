@@ -3301,3 +3301,568 @@ fn bot_roster_prefs_and_background_task_deliverable_lifecycle() {
     };
     assert!(list_val.as_array().unwrap().len() >= 2);
 }
+
+#[test]
+fn bot_high_availability_idempotency_retry_reconcile_parallel_and_depth_guard() {
+    let env = setup();
+    let c = &env.conn;
+    let repos = &env.repos;
+    let make_global = |name: &str, budget: i64| {
+        let mut cfg = AgentConfig::default();
+        cfg.scope = "global".into();
+        cfg.run_policy.isolation = "best_effort".into();
+        cfg.run_policy.execution_attempt_budget = budget;
+        enabled_agent_with(c, name, &[], cfg)
+    };
+    let bot_a = make_global("总管搭档", 2);
+    let bot_b = make_global("执行搭档", 2);
+
+    // 1. Idempotent dispatch_background_task replay does NOT create duplicate rows
+    let bg1 = super::bot_workbench::dispatch_background_task(
+        c,
+        &super::bot_workbench::DispatchBackgroundTaskInput {
+            parent_agent_id: bot_a.clone(),
+            title: "幂等检查".into(),
+            prompt: "检查服务健康状态".into(),
+            worker_agent_id: Some(bot_b.clone()),
+            engine_id: Some("codex-rpc".into()),
+            request_id: Some("idem-ha-1".into()),
+            ..Default::default()
+        },
+        repos,
+    )
+    .unwrap();
+    let bg1_replay = super::bot_workbench::dispatch_background_task(
+        c,
+        &super::bot_workbench::DispatchBackgroundTaskInput {
+            parent_agent_id: bot_a.clone(),
+            title: "幂等检查".into(),
+            prompt: "检查服务健康状态".into(),
+            worker_agent_id: Some(bot_b.clone()),
+            engine_id: Some("codex-rpc".into()),
+            request_id: Some("idem-ha-1".into()),
+            ..Default::default()
+        },
+        repos,
+    )
+    .unwrap();
+    assert_eq!(bg1.id, bg1_replay.id);
+    let bg_count: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM bot_background_tasks WHERE child_requirement_id = ?1",
+            params![bg1.child_requirement_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(bg_count, 1, "idempotent replay must not insert duplicate background tasks");
+
+    // 2. Transient failure retries without prematurely settling as failed; retry success delivers cleanly
+    let attempt1 = claim(&env);
+    assert_eq!(
+        super::bot_workbench::get_background_task(c, &bg1.id).unwrap().status,
+        "running"
+    );
+    scheduler::finish_attempt(
+        c,
+        &FinishInput {
+            attempt_id: attempt1.attempt.id.clone(),
+            fencing_token: attempt1.attempt.fencing_token,
+            outcome: "error".into(),
+            message: Some("临时网络抖动".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let after_transient_fail = super::bot_workbench::get_background_task(c, &bg1.id).unwrap();
+    assert_eq!(after_transient_fail.status, "queued", "retryable failure returns task to queued");
+    assert!(after_transient_fail.delivered_at.is_none(), "must not set delivered_at before terminal state");
+
+    let attempt2 = claim(&env);
+    assert_eq!(attempt2.task.id, attempt1.task.id);
+    scheduler::finish_attempt(
+        c,
+        &FinishInput {
+            attempt_id: attempt2.attempt.id.clone(),
+            fencing_token: attempt2.attempt.fencing_token,
+            outcome: "completed".into(),
+            reply: Some("重试成功：所有服务健康".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let after_retry_ok = super::bot_workbench::get_background_task(c, &bg1.id).unwrap();
+    assert_eq!(after_retry_ok.status, "completed");
+    assert!(after_retry_ok.delivered_at.is_some());
+    assert!(after_retry_ok.result_markdown.contains("所有服务健康"));
+
+    // 3. Reported failure (`outcome=completed`, `reported.status=failed`) settles as failed, NOT completed
+    let bot_single_budget = make_global("单次预算搭档", 1);
+    let bg_fail = super::bot_workbench::dispatch_background_task(
+        c,
+        &super::bot_workbench::DispatchBackgroundTaskInput {
+            parent_agent_id: bot_a.clone(),
+            title: "显式失败任务".into(),
+            prompt: "执行失败场景".into(),
+            worker_agent_id: Some(bot_single_budget.clone()),
+            ..Default::default()
+        },
+        repos,
+    )
+    .unwrap();
+    let fail_claim = claim(&env);
+    run(&env, &fail_claim, "result", json!({ "status": "failed", "summary": "缺少部署权限" }));
+    scheduler::finish_attempt(
+        c,
+        &FinishInput {
+            attempt_id: fail_claim.attempt.id.clone(),
+            fencing_token: fail_claim.attempt.fencing_token,
+            outcome: "completed".into(),
+            reply: Some("无法完成，权限不足".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let settled_fail = super::bot_workbench::get_background_task(c, &bg_fail.id).unwrap();
+    assert_eq!(settled_fail.status, "failed", "reported failure must not be marked completed");
+    assert!(settled_fail.delivered_at.is_some());
+
+    // 4. Crash/restart recovery (`reconcile` with observed=missing) settles background task cleanly
+    let bg_crash = super::bot_workbench::dispatch_background_task(
+        c,
+        &super::bot_workbench::DispatchBackgroundTaskInput {
+            parent_agent_id: bot_a.clone(),
+            title: "崩溃恢复任务".into(),
+            prompt: "模拟进程失联".into(),
+            worker_agent_id: Some(bot_single_budget.clone()),
+            ..Default::default()
+        },
+        repos,
+    )
+    .unwrap();
+    let crash_claim = claim(&env);
+    c.execute(
+        "UPDATE collab_attempts SET lease_expiry = 0 WHERE id = ?1",
+        params![crash_claim.attempt.id],
+    )
+    .unwrap();
+    scheduler::expire_leases(c).unwrap();
+    scheduler::reconcile(
+        c,
+        &scheduler::ReconcileInput {
+            dispatch_key: crash_claim.attempt.dispatch_key.clone(),
+            observed: "missing".into(),
+            session_id: crash_claim.attempt.session_id.clone(),
+        },
+    )
+    .unwrap();
+    let settled_crash = super::bot_workbench::get_background_task(c, &bg_crash.id).unwrap();
+    assert_eq!(settled_crash.status, "failed", "reconciled lost task must settle instead of hanging in running");
+    assert!(settled_crash.delivered_at.is_some());
+
+    // 5. Parallel multi-bot + foreground execution: bot_a foreground + 2 parallel background tasks claim concurrently
+    requirements::dispatch_to_agent(
+        c,
+        &DispatchIntentInput {
+            request_id: "fg-parallel-ha".into(),
+            agent_id: bot_a.clone(),
+            mode: "execute".into(),
+            body: "主对话任务".into(),
+            ..Default::default()
+        },
+        repos,
+        &env.matrix,
+    )
+    .unwrap();
+    let _p1 = super::bot_workbench::dispatch_background_task(
+        c,
+        &super::bot_workbench::DispatchBackgroundTaskInput {
+            parent_agent_id: bot_a.clone(),
+            title: "并行子任务 1".into(),
+            prompt: "子任务 1".into(),
+            worker_agent_id: Some(bot_a.clone()),
+            ..Default::default()
+        },
+        repos,
+    )
+    .unwrap();
+    let _p2 = super::bot_workbench::dispatch_background_task(
+        c,
+        &super::bot_workbench::DispatchBackgroundTaskInput {
+            parent_agent_id: bot_a.clone(),
+            title: "并行子任务 2".into(),
+            prompt: "子任务 2".into(),
+            worker_agent_id: Some(bot_b.clone()),
+            ..Default::default()
+        },
+        repos,
+    )
+    .unwrap();
+    let c1 = claim(&env);
+    let c2 = claim(&env);
+    let c3 = claim(&env);
+    assert_ne!(c1.attempt.id, c2.attempt.id);
+    assert_ne!(c2.attempt.id, c3.attempt.id);
+    for active in [&c1, &c2, &c3] {
+        scheduler::finish_attempt(
+            c,
+            &FinishInput {
+                attempt_id: active.attempt.id.clone(),
+                fencing_token: active.attempt.fencing_token,
+                outcome: "completed".into(),
+                reply: Some("并行完成".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+
+    // 6. Multi-bot recursive bg-dispatch chain is capped at MAX_BG_TASK_DEPTH (6) to prevent fork bombs
+    let mut parent_req: Option<String> = None;
+    for depth in 0..6 {
+        let sender = if depth % 2 == 0 { &bot_a } else { &bot_b };
+        let receiver = if depth % 2 == 0 { &bot_b } else { &bot_a };
+        let step = super::bot_workbench::dispatch_background_task(
+            c,
+            &super::bot_workbench::DispatchBackgroundTaskInput {
+                parent_agent_id: sender.clone(),
+                parent_requirement_id: parent_req.clone(),
+                title: format!("级联任务 {depth}"),
+                prompt: format!("深度 {depth}"),
+                worker_agent_id: Some(receiver.clone()),
+                ..Default::default()
+            },
+            repos,
+        )
+        .unwrap();
+        parent_req = step.child_requirement_id;
+    }
+    let overflow = super::bot_workbench::dispatch_background_task(
+        c,
+        &super::bot_workbench::DispatchBackgroundTaskInput {
+            parent_agent_id: bot_a.clone(),
+            parent_requirement_id: parent_req,
+            title: "超限级联".into(),
+            prompt: "应被拒绝".into(),
+            worker_agent_id: Some(bot_b.clone()),
+            ..Default::default()
+        },
+        repos,
+    )
+    .unwrap_err();
+    assert_eq!(overflow.code, codes::BUDGET_EXHAUSTED);
+}
+
+#[test]
+fn a2a_inbound_burst_slots_prevent_blocking_deadlock() {
+    let env = setup();
+    let c = &env.conn;
+    let repos = &env.repos;
+    let make_global = |name: &str| {
+        let mut cfg = AgentConfig::default();
+        cfg.scope = "global".into();
+        cfg.run_policy.isolation = "best_effort".into();
+        enabled_agent_with(c, name, &[], cfg)
+    };
+    let bot_a = make_global("主责 Bot A");
+    let bot_b = make_global("协同 Bot B");
+    let bot_c = make_global("入站 A2A Bot C");
+
+    requirements::dispatch_to_agent(
+        c,
+        &DispatchIntentInput {
+            request_id: "normal-slot-1".into(),
+            agent_id: bot_a.clone(),
+            mode: "execute".into(),
+            body: "普通任务 1".into(),
+            ..Default::default()
+        },
+        repos,
+        &env.matrix,
+    )
+    .unwrap();
+    requirements::dispatch_to_agent(
+        c,
+        &DispatchIntentInput {
+            request_id: "normal-slot-2".into(),
+            agent_id: bot_b.clone(),
+            mode: "execute".into(),
+            body: "普通任务 2".into(),
+            ..Default::default()
+        },
+        repos,
+        &env.matrix,
+    )
+    .unwrap();
+
+    let first = try_claim_limit(&env, 1).expect("first normal task claims the sole normal slot");
+    assert!(
+        try_claim_limit(&env, 1).is_none(),
+        "second normal task must wait when global_limit=1 is saturated"
+    );
+
+    let a2a_req = requirements::dispatch_to_agent(
+        c,
+        &DispatchIntentInput {
+            request_id: "a2a-inbound-burst-1".into(),
+            origin_session_id: Some("wise-a2a".into()),
+            agent_id: bot_c.clone(),
+            mode: "execute".into(),
+            body: "来自远端的阻塞 A2A 请求".into(),
+            ..Default::default()
+        },
+        repos,
+        &env.matrix,
+    )
+    .unwrap()
+    .requirement_id
+    .unwrap();
+
+    let burst = try_claim_limit(&env, 1)
+        .expect("inbound A2A task must claim a reserved burst slot to prevent blocking deadlock");
+    assert_eq!(burst.requirement_id, a2a_req);
+    assert!(
+        try_claim_limit(&env, 1).is_none(),
+        "pending normal task must not consume A2A burst slots"
+    );
+    let _ = first;
+}
+
+#[test]
+fn cross_channel_bg_dispatch_and_peer_send_share_hop_budget() {
+    let env = setup();
+    let c = &env.conn;
+    let repos = &env.repos;
+    let make_global = |name: &str| {
+        let mut cfg = AgentConfig::default();
+        cfg.scope = "global".into();
+        cfg.run_policy.isolation = "best_effort".into();
+        enabled_agent_with(c, name, &[], cfg)
+    };
+    let bot_a = make_global("跳数 Bot A");
+    let bot_b = make_global("跳数 Bot B");
+
+    let root_req = requirements::dispatch_to_agent(
+        c,
+        &DispatchIntentInput {
+            request_id: "cross-hop-root".into(),
+            agent_id: bot_a.clone(),
+            mode: "execute".into(),
+            body: "根任务".into(),
+            ..Default::default()
+        },
+        repos,
+        &env.matrix,
+    )
+    .unwrap()
+    .requirement_id
+    .unwrap();
+
+    // 5 hops via bg-dispatch: root(0) -> bg1(1) -> bg2(2) -> bg3(3) -> bg4(4) -> bg5(5)
+    let mut current_req = root_req;
+    let mut current_agent = bot_a.clone();
+    for depth in 1..=5 {
+        let next_agent = if current_agent == bot_a { bot_b.clone() } else { bot_a.clone() };
+        let step = super::bot_workbench::dispatch_background_task(
+            c,
+            &super::bot_workbench::DispatchBackgroundTaskInput {
+                parent_agent_id: current_agent.clone(),
+                parent_requirement_id: Some(current_req.clone()),
+                title: format!("后台跳数 {depth}"),
+                prompt: format!("第 {depth} 跳"),
+                worker_agent_id: Some(next_agent.clone()),
+                ..Default::default()
+            },
+            repos,
+        )
+        .unwrap();
+        current_req = step.child_requirement_id.unwrap();
+        current_agent = next_agent;
+    }
+
+    // 3 more hops via agent-send: 5 -> 6 -> 7 -> 8 (all allowed since depth < 8 before send)
+    for hop in 6..=8 {
+        let next_agent = if current_agent == bot_a { bot_b.clone() } else { bot_a.clone() };
+        let task = model::list_tasks(c, &current_req, true).unwrap().pop().unwrap();
+        let claimed = claim_task(&env, &task.id);
+        let sent = run(
+            &env,
+            &claimed,
+            "agent-send",
+            json!({
+                "requestId": format!("peer-hop-{hop}"),
+                "agentId": next_agent,
+                "content": format!("跨通道第 {hop} 跳")
+            }),
+        );
+        finish(&env, &claimed, "stopped");
+        current_req = sent["requirementId"].as_str().unwrap().to_string();
+        current_agent = next_agent;
+    }
+
+    // At depth 8, another agent-send must be rejected by the shared 8-hop budget.
+    let final_target = if current_agent == bot_a { bot_b.clone() } else { bot_a.clone() };
+    let task8 = model::list_tasks(c, &current_req, true).unwrap().pop().unwrap();
+    let claimed8 = claim_task(&env, &task8.id);
+    let err = run_err(
+        &env,
+        &claimed8,
+        "agent-send",
+        json!({
+            "requestId": "peer-hop-overflow",
+            "agentId": final_target,
+            "content": "应触发跨通道 8 跳上限"
+        }),
+    );
+    assert_eq!(err.code, codes::BUDGET_EXHAUSTED);
+
+    // Symmetrically, bg-dispatch from an already-deep peer chain must also be rejected (>= MAX_BG_TASK_DEPTH = 6).
+    let bg_err = run_err(
+        &env,
+        &claimed8,
+        "bg-dispatch",
+        json!({
+            "title": "跨通道后台超限",
+            "prompt": "应触发统一跨通道深度上限",
+            "workerAgentId": final_target
+        }),
+    );
+    assert_eq!(bg_err.code, codes::BUDGET_EXHAUSTED);
+}
+
+#[test]
+fn poison_pill_tasks_and_malformed_automation_events_do_not_block_healthy_bots() {
+    let env = setup();
+    let c = &env.conn;
+    let repos = &env.repos;
+    let make_global = |name: &str| {
+        let mut cfg = AgentConfig::default();
+        cfg.scope = "global".into();
+        cfg.run_policy.isolation = "best_effort".into();
+        enabled_agent_with(c, name, &[], cfg)
+    };
+    let bot_poison = make_global("异常配置 Bot");
+    let bot_healthy = make_global("健康 Bot");
+
+    // 1. Poison-pill task in claim_next() (missing profile revision) must be skipped instead of starving healthy bots
+    let poison_req = requirements::dispatch_to_agent(
+        c,
+        &DispatchIntentInput {
+            request_id: "poison-task-1".into(),
+            agent_id: bot_poison.clone(),
+            mode: "execute".into(),
+            body: "异常任务".into(),
+            ..Default::default()
+        },
+        repos,
+        &env.matrix,
+    )
+    .unwrap()
+    .requirement_id
+    .unwrap();
+    let healthy_req = requirements::dispatch_to_agent(
+        c,
+        &DispatchIntentInput {
+            request_id: "healthy-task-1".into(),
+            agent_id: bot_healthy.clone(),
+            mode: "execute".into(),
+            body: "健康任务".into(),
+            ..Default::default()
+        },
+        repos,
+        &env.matrix,
+    )
+    .unwrap()
+    .requirement_id
+    .unwrap();
+
+    // Corrupt poison task's profile_revision so runtime::resolve_with_engine returns Err
+    c.execute(
+        "UPDATE collab_tasks SET profile_revision = 999 WHERE requirement_id = ?1",
+        params![poison_req],
+    )
+    .unwrap();
+
+    let outcome = scheduler::claim_next(
+        c,
+        &ClaimInput {
+            lease_owner: "test".into(),
+            global_limit: Some(4),
+            ..Default::default()
+        },
+        repos,
+        &env.matrix,
+    )
+    .unwrap();
+    let claimed = outcome
+        .claimed
+        .expect("healthy bot task must still be claimed when an earlier task is a poison pill");
+    assert_eq!(claimed.requirement_id, healthy_req);
+    assert!(
+        outcome.skipped.iter().any(|s| s["requirementId"] == poison_req),
+        "poison task should be recorded in skipped blockers"
+    );
+
+    // 2. Poison-pill requirement in evaluate_all() must not prevent other requirements from being evaluated
+    let healthy_cancel = requirements::dispatch_to_agent(
+        c,
+        &DispatchIntentInput {
+            request_id: "healthy-cancel-eval".into(),
+            agent_id: bot_healthy.clone(),
+            mode: "execute".into(),
+            body: "待取消健康需求".into(),
+            ..Default::default()
+        },
+        repos,
+        &env.matrix,
+    )
+    .unwrap()
+    .requirement_id
+    .unwrap();
+    // Corrupt poison task with a broken groupId reference so evaluate_requirement/task_blockers or dependency fails
+    let poison_task_id: String = c
+        .query_row(
+            "SELECT id FROM collab_tasks WHERE requirement_id = ?1 LIMIT 1",
+            params![poison_req],
+            |r| r.get(0),
+        )
+        .unwrap();
+    c.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
+    c.execute(
+        "INSERT INTO collab_dependencies (id, requirement_id, plan_revision, task_id, producer_task_id, gate_kind, created_at)
+         VALUES ('dep-broken', ?1, 1, ?2, 'non-existent-producer-task', 'task_succeeded', 0)",
+        params![poison_req, poison_task_id],
+    )
+    .unwrap();
+    c.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+    c.execute(
+        "UPDATE collab_requirements SET control_status = 'cancelling' WHERE id = ?1",
+        params![healthy_cancel],
+    )
+    .unwrap();
+
+    scheduler::evaluate_all(c).expect("evaluate_all must isolate per-requirement errors");
+    assert_eq!(
+        model::load_requirement(c, &healthy_cancel).unwrap().control_status,
+        "cancelled",
+        "healthy requirement must still be evaluated despite broken sibling requirement"
+    );
+
+    // 3. Malformed JSON in agent_automation_events must not roll back automations::tick()
+    let rule = super::automations::save(c, &global_rule(&bot_healthy, "event")).unwrap();
+    let now = super::util::now_ms();
+    c.execute(
+        "INSERT INTO agent_automation_events (id, name, payload_json, requirement_id, created_at)
+         VALUES ('evt-malformed-1', 'report.ready', '{not-valid-json', NULL, ?1)",
+        params![now],
+    )
+    .unwrap();
+    let triggered = super::automations::tick(c, repos)
+        .expect("malformed event JSON must fall back to raw payload instead of failing tick");
+    assert_eq!(triggered, 1);
+    let updated_rule = super::automations::list(c)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == rule.id)
+        .unwrap();
+    assert!(updated_rule.last_run.unwrap()["requirementId"].is_string());
+}

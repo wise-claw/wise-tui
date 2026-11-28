@@ -252,4 +252,12 @@ impl OpencodeAcpSession {
     pub fn is_dead(&mut self) -> bool {
         self.transport.is_child_exited()
     }
+
+    pub fn recent_stderr_summary(&self) -> Option<String> {
+        self.transport.recent_stderr_summary()
+    }
+
+    pub fn clear_stderr_tail(&self) {
+        self.transport.clear_stderr_tail();
+    }
 }

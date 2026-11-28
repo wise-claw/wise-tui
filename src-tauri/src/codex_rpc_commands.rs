@@ -1074,8 +1074,37 @@ pub(crate) async fn execute_codex_rpc(
                     }
                 }
                 CodexRpcSessionEvent::Disconnected => {
-                    // Channel closed — subprocess likely exited.
+                    // Channel closed — subprocess likely exited unexpectedly.
                     success = false;
+                    let session_store = app_loop.state::<CodexRpcSessionStore>();
+                    let explicitly_stopped = session_store.closing.load(Ordering::Acquire)
+                        || session_store.cancelled.lock().await.contains(&session_id_loop);
+                    if !explicitly_stopped {
+                        let line = json!({
+                            "type": "assistant",
+                            "message": {
+                                "role": "assistant",
+                                "content": [{
+                                    "type": "text",
+                                    "text": "Codex app-server 连接意外断开，未能完成本轮回复。已重置连接，请重试。"
+                                }]
+                            }
+                        })
+                        .to_string();
+                        persist_codex_rpc_event_lines(
+                            &mut transcript_writer,
+                            &project_path_loop,
+                            &session_id_loop,
+                            std::slice::from_ref(&line),
+                        );
+                        emit_adapted_stream_payload(
+                            &app_loop,
+                            crate::claude_events::CLAUDE_STREAM_EVENT_OUTPUT,
+                            &session_id_loop,
+                            &line,
+                            invocation_key_loop.as_deref(),
+                        );
+                    }
                     break;
                 }
                 CodexRpcSessionEvent::ServerRequest(request) => {

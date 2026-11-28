@@ -69,11 +69,18 @@ export function observeCollabSession(
   return "idle";
 }
 
+export const COLLAB_A2A_BURST_SLOTS = 4;
+export const COLLAB_GLOBAL_LIMIT_HARD_CAP = 16;
+
 export interface CollabClaimGate {
   enabled: boolean;
   inFlight: boolean;
   activeLocal: number;
   globalLimit: number;
+}
+
+export function collabClaimBurstLimit(globalLimit: number): number {
+  return Math.min(COLLAB_GLOBAL_LIMIT_HARD_CAP, Math.max(1, globalLimit) + COLLAB_A2A_BURST_SLOTS);
 }
 
 export function shouldClaimCollabTask(gate: CollabClaimGate): boolean {
@@ -93,7 +100,7 @@ export function isCollabAttemptRevoked(code: string): boolean {
 /** A restored UI tab can be idle before the host registry is loaded; only host evidence settles it. */
 export function collabRecoveryObservation(input: {
   engineId: string; status: CollabObservedSessionStatus | null; nativeChecked: boolean;
-  nativeStatus?: string | null; hasReportedResult: boolean;
+  nativeStatus?: string | null; hasReportedResult: boolean; attemptState?: string | null;
 }): "running" | "idle" | "missing" | null {
   if (input.engineId === "claude") {
     if (!input.nativeChecked) return null;
@@ -103,6 +110,12 @@ export function collabRecoveryObservation(input: {
   }
   if (input.status === "running" || input.status === "connecting") return "running";
   if (input.hasReportedResult || input.status === "completed" || input.status === "error" || input.status === "cancelled") return "idle";
+  // Non-Claude engines have no separate host registry: if the session tab is completely gone
+  // after hydration, or its lease already expired (`lost` / `stop_pending`) while the tab is idle,
+  // mark it missing so the workspace lock and concurrency slot are recovered instead of leaking forever.
+  if (input.status == null || input.attemptState === "lost" || input.attemptState === "stop_pending") {
+    return "missing";
+  }
   return null;
 }
 

@@ -6,6 +6,7 @@ import {
   beginSessionTurnWithUserPrompt,
   extractLastAssistantPlainText,
   extractLatestAssistantPlainText,
+  finalizeSessionAfterComplete,
   resolveNoReplyFailureMessage,
   setSessionRunningWithUserPrompt,
 } from "./claudeSessionState";
@@ -398,5 +399,58 @@ describe("extractLastAssistantPlainText", () => {
   test("returns empty when no assistant exists", () => {
     const base = session([{ role: "user", content: "你好", timestamp: 1 }]);
     expect(extractLastAssistantPlainText(base)).toBe("");
+  });
+});
+
+describe("finalizeSessionAfterComplete", () => {
+  test("appends no-reply failure hint for each failed turn instead of suppressing after first failure", () => {
+    const firstTurn = session([
+      { role: "user", content: "你好", timestamp: 1 },
+    ]);
+    const afterFirstFail = finalizeSessionAfterComplete({
+      sessions: [firstTurn],
+      targetId: "tab-1",
+      success: false,
+      noAssistantReply: true,
+      executionEngine: "codebuddy",
+    });
+    const firstHints = afterFirstFail[0]!.messages.filter(
+      (m) => m.role === "system" && m.content.includes("未产出可见回复"),
+    );
+    expect(firstHints).toHaveLength(1);
+
+    // Calling complete again for the same turn should not duplicate the hint.
+    const afterDupComplete = finalizeSessionAfterComplete({
+      sessions: afterFirstFail,
+      targetId: "tab-1",
+      success: false,
+      noAssistantReply: true,
+      executionEngine: "codebuddy",
+    });
+    const dupHints = afterDupComplete[0]!.messages.filter(
+      (m) => m.role === "system" && m.content.includes("未产出可见回复"),
+    );
+    expect(dupHints).toHaveLength(1);
+
+    // A subsequent user turn that also fails silently must still show the hint.
+    const secondTurn: ClaudeSession = {
+      ...afterFirstFail[0]!,
+      status: "running",
+      messages: [
+        ...afterFirstFail[0]!.messages,
+        { role: "user", content: "你好", timestamp: 3 },
+      ],
+    };
+    const afterSecondFail = finalizeSessionAfterComplete({
+      sessions: [secondTurn],
+      targetId: "tab-1",
+      success: false,
+      noAssistantReply: true,
+      executionEngine: "codebuddy",
+    });
+    const secondHints = afterSecondFail[0]!.messages.filter(
+      (m) => m.role === "system" && m.content.includes("未产出可见回复"),
+    );
+    expect(secondHints).toHaveLength(2);
   });
 });

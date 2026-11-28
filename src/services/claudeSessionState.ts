@@ -699,10 +699,21 @@ export function finalizeSessionAfterComplete(params: {
     if (!matches(session)) return session;
     const isUserCancelled = session.status === "cancelled";
     const noReplyFailureMessage = resolveNoReplyFailureMessage(executionEngine, isUserCancelled);
+    // 仅在「当前回合（最后一条非工具用户消息之后）」去重，避免更早轮次失败过一次就永久吞掉后续轮次的失败提示。
+    let lastUserIdx = -1;
+    for (let i = session.messages.length - 1; i >= 0; i -= 1) {
+      const m = session.messages[i]!;
+      if (m.role === "user" && !isToolOnlyUserMessage(m)) {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    const currentTurnMessages =
+      lastUserIdx >= 0 ? session.messages.slice(lastUserIdx + 1) : session.messages;
     const shouldAppendNoReplyFailure =
       !success &&
       noAssistantReply &&
-      !session.messages.some(
+      !currentTurnMessages.some(
         (message) =>
           message.role === "system" &&
           (typeof message.content === "string" ? message.content : "").includes(

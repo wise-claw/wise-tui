@@ -39,7 +39,7 @@ export async function browserPages(session) {
   return await (typeof context?.pages === "function" ? context.pages() : context?.pages ?? []);
 }
 
-const pageKey = (page) => page?.pageId ?? page;
+export const pageKey = (page) => page?.pageId ?? page;
 
 export async function pageUrl(page) {
   return (typeof page?.url === "function" ? await page.url() : page?.url) ?? null;
@@ -95,6 +95,7 @@ export const TAB_TARGET_METHODS = new Set([
   "highlight", "get", "is", "evaluate", "runCode", "viewport", "assert", "expect",
   "mouseClick", "mouseHover", "mouseScroll", "mouseDrag", "waitLoad", "waitSelector",
   "waitTimeout", "clipboardRead", "clipboardWrite", "webmcpTools", "webmcpInvoke",
+  "batch",
 ]);
 
 export async function closePage(session, target) {

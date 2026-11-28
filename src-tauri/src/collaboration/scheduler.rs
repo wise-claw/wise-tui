@@ -17,6 +17,9 @@ use super::{RepoDirectory, RepoInfo};
 
 pub const LEASE_MS: i64 = 120_000;
 pub const DEFAULT_GLOBAL_LIMIT: i64 = 4;
+/// Extra concurrency slots reserved strictly for inbound A2A tasks (`wise-a2a`)
+/// so synchronous/blocking local `a2a-send` chains cannot deadlock when normal slots are full.
+pub const A2A_BURST_SLOTS: i64 = 4;
 const ACTIVE_ATTEMPT_STATES: &str = "('claimed', 'running', 'stop_requested', 'stop_pending', 'lost')";
 
 #[derive(Debug, Clone, Serialize)]
@@ -359,11 +362,13 @@ pub fn claim_next(
     tx(conn, |conn| {
         expire_leases(conn)?;
         let limit = input.global_limit.unwrap_or(DEFAULT_GLOBAL_LIMIT).clamp(1, 16);
+        let burst_limit = (limit + A2A_BURST_SLOTS).min(16);
         let global_active = count_active_attempts(conn, None)?;
         let mut skipped = Vec::new();
-        if global_active >= limit {
+        if global_active >= burst_limit {
             return Ok(ClaimOutcome { claimed: None, skipped, global_active, global_limit: limit });
         }
+        let burst_only = global_active >= limit;
         let owner = if input.lease_owner.trim().is_empty() { "wise-main" } else { input.lease_owner.trim() };
         for task in model::ready_tasks(conn)? {
             if input.requirement_id.as_deref().is_some_and(|r| r != task.requirement_id) {
@@ -372,15 +377,34 @@ pub fn claim_next(
             if input.task_id.as_deref().is_some_and(|t| t != task.id) {
                 continue;
             }
-            let req = model::load_requirement(conn, &task.requirement_id)?;
             let skip = |skipped: &mut Vec<Value>, blockers: Vec<Blocker>| {
                 skipped.push(json!({ "taskId": task.id, "requirementId": task.requirement_id, "blockers": blockers }));
             };
+            let req = match model::load_requirement(conn, &task.requirement_id) {
+                Ok(r) => r,
+                Err(e) => {
+                    skip(&mut skipped, vec![Blocker::new(&e.code, e.message).decision()]);
+                    continue;
+                }
+            };
+            if burst_only {
+                let is_a2a_inbound = task.spec["a2aTask"] == true
+                    || req.origin_session_id.as_deref() == Some("wise-a2a");
+                if !is_a2a_inbound {
+                    continue;
+                }
+            }
             if count_active_attempts(conn, Some(&req.id))? >= req.max_concurrent_attempts {
                 skip(&mut skipped, vec![Blocker::new(codes::BUDGET_EXHAUSTED, format!("需求并发上限 {}", req.max_concurrent_attempts))]);
                 continue;
             }
-            let blockers = task_blockers(conn, &req, &task)?;
+            let blockers = match task_blockers(conn, &req, &task) {
+                Ok(b) => b,
+                Err(e) => {
+                    skip(&mut skipped, vec![Blocker::new(&e.code, e.message).decision()]);
+                    continue;
+                }
+            };
             if !blockers.is_empty() {
                 skip(&mut skipped, blockers);
                 continue;
@@ -391,7 +415,7 @@ pub fn claim_next(
                 Err(e) => { skip(&mut skipped, vec![Blocker::new(&e.code, e.message).decision()]); continue; }
             };
             let mut manifest = match task.executor_agent_id.as_deref() {
-                Some(agent_id) => runtime::resolve_with_engine(
+                Some(agent_id) => match runtime::resolve_with_engine(
                     conn,
                     &ResolveInput {
                         group_id: task.spec["groupId"].as_str(),
@@ -405,7 +429,13 @@ pub fn claim_next(
                     },
                     matrix,
                     if task.spec["globalAgent"] == true { task.spec["engineOverride"].as_str() } else { None },
-                )?,
+                ) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        skip(&mut skipped, vec![Blocker::new(&e.code, e.message).decision()]);
+                        continue;
+                    }
+                },
                 None => EffectiveConfigManifest {
                     engine_id: "claude".into(),
                     repository_id: task.repository_id,
@@ -1039,13 +1069,6 @@ pub fn finish_attempt(conn: &Connection, input: &FinishInput) -> CResult<Attempt
         if let Some(reply) = input.reply.as_deref().filter(|text| !text.trim().is_empty()) {
             conn.execute("UPDATE collab_attempts SET result_json = json_set(COALESCE(result_json, '{}'), '$.reply', ?2) WHERE id = ?1", params![att.id, reply])?;
         }
-        let _ = super::bot_workbench::settle_background_task_for_requirement(
-            conn,
-            &att.requirement_id,
-            &input.outcome,
-            input.reply.as_deref(),
-            input.message.as_deref(),
-        );
         model::load_attempt(conn, &att.id)
     })
 }
@@ -1279,6 +1302,45 @@ pub(crate) fn finish_locked(
                 .with_id(format!("msg-succeeded-{}", att.id)),
         )?;
     }
+    // Settle or requeue any linked Bot background task strictly from the authoritative task state,
+    // covering finish_attempt, reconcile (crash recovery), confirm_launch, and automatic retries.
+    match next_state {
+        "succeeded" => {
+            let summary_fallback = effective_reported
+                .as_ref()
+                .and_then(|r| r.get("summary"))
+                .and_then(Value::as_str);
+            let _ = super::bot_workbench::settle_background_task_for_requirement(
+                conn,
+                &req.id,
+                "completed",
+                reply.or(summary_fallback),
+                message,
+            );
+        }
+        "cancelled" => {
+            let _ = super::bot_workbench::settle_background_task_for_requirement(
+                conn,
+                &req.id,
+                "stopped",
+                reply,
+                message,
+            );
+        }
+        "failed" => {
+            let _ = super::bot_workbench::settle_background_task_for_requirement(
+                conn,
+                &req.id,
+                "error",
+                reply,
+                failure_reason.as_deref().or(message),
+            );
+        }
+        "ready" => {
+            let _ = super::bot_workbench::requeue_background_task_for_requirement(conn, &req.id);
+        }
+        _ => {}
+    }
     mark_task_inbox_processed(conn, &task.id)?;
     evaluate_requirement(conn, &req.id)?;
     Ok(())
@@ -1397,6 +1459,13 @@ pub fn evaluate_requirement(conn: &Connection, requirement_id: &str) -> CResult<
                 params![req.id, now],
             )?;
             super::runtime_resources::release_for_requirement(conn, &req.id)?;
+            let _ = super::bot_workbench::settle_background_task_for_requirement(
+                conn,
+                &req.id,
+                "stopped",
+                None,
+                Some("后台任务已取消"),
+            );
             append_event(conn, &req.id, "requirement.cancelled", json!({}), None, None)?;
             return Ok(());
         }
@@ -1543,7 +1612,9 @@ pub fn evaluate_all(conn: &Connection) -> CResult<()> {
         rows
     };
     for id in ids {
-        tx(conn, |conn| evaluate_requirement(conn, &id))?;
+        if let Err(err) = tx(conn, |conn| evaluate_requirement(conn, &id)) {
+            eprintln!("[collab] evaluate_requirement failed for {id}: {}", err.message);
+        }
     }
     Ok(())
 }

@@ -7,6 +7,7 @@ import {
   claimCollabTask,
   COLLAB_CLAIM_INTERVAL_MS,
   COLLAB_HEARTBEAT_INTERVAL_MS,
+  collabClaimBurstLimit,
   collabLeaseOwner,
   collabManifestEngineId,
   collabSpawnNeedsMcpMaterialize,
@@ -47,6 +48,7 @@ const WATCH_INTERVAL_MS = 2_000;
 const LAUNCH_GRACE_MS = 120_000;
 const STOP_CONFIRM_MS = 20_000;
 const MCP_MATERIALIZE_TIMEOUT_MS = 8_000;
+const SESSION_CREATE_TIMEOUT_MS = 20_000;
 
 interface TrackedAttempt {
   attemptId: string;
@@ -155,6 +157,7 @@ export function useCollaborationExecutionBridge({
       }
       tracked.delete(t.attemptId);
       releaseCollabSessionBinding(t.sessionId);
+      scheduleClaim();
     };
 
     const launch = async (claimed: CollabClaimedTask) => {
@@ -189,13 +192,32 @@ export function useCollaborationExecutionBridge({
       if (!launchCheck.proceed) return;
       let sessionId: string;
       try {
-        sessionId = await createSessionRef.current(repoPath, claimed.sessionName, {
+        let timedOut = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const createPromise = createSessionRef.current(repoPath, claimed.sessionName, {
           skipActivate: true,
           ...(typeof claimed.task.spec?.groupId === "string" ? { isSide: true, groupExecution: { groupId: claimed.task.spec.groupId, agentId: claimed.task.executorAgentId ?? "" } } : {}),
           connectionKind: "streaming",
           initialModel: claimed.spawn.model?.trim() || undefined,
           initialExecutionEngine: isSessionExecutionEngine(engine) ? engine : undefined,
         });
+        // If session creation resolves after timeout, immediately close the orphan session.
+        void createPromise.then((lateId) => {
+          if (timedOut && lateId) void closeSessionRef.current(lateId);
+        }).catch(() => undefined);
+        try {
+          sessionId = await Promise.race([
+            createPromise,
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => {
+                timedOut = true;
+                reject(new Error(`创建会话超时（>${SESSION_CREATE_TIMEOUT_MS / 1000}s）`));
+              }, SESSION_CREATE_TIMEOUT_MS);
+            }),
+          ]);
+        } finally {
+          if (timer != null) clearTimeout(timer);
+        }
       } catch (e) {
         await failBeforeSession(`创建会话失败：${e instanceof Error ? e.message : String(e)}`);
         return;
@@ -245,16 +267,20 @@ export function useCollaborationExecutionBridge({
     const claimTick = async () => {
       if (disposed || !initialized) return;
       const settings = getCollabAutomationSettings();
+      // Reserve up to +4 burst slots for Rust-authorized inbound A2A tasks so blocking local
+      // `a2a-send` chains cannot deadlock when normal slots are occupied by waiting callers.
+      const burstLimit = collabClaimBurstLimit(settings.globalLimit);
       const gate = {
         enabled: !settings.paused && !isGlobalAutomationPaused(),
         inFlight: claimInFlightRef.current,
         activeLocal: tracked.size,
-        globalLimit: settings.globalLimit,
+        globalLimit: burstLimit,
       };
       if (!shouldClaimCollabTask(gate)) return;
       claimInFlightRef.current = true;
       try {
-        for (let i = 0; i < 4 && !disposed; i += 1) {
+        const maxClaims = Math.max(1, burstLimit - tracked.size);
+        for (let i = 0; i < maxClaims && !disposed; i += 1) {
           const outcome = await claimCollabTask({ leaseOwner, globalLimit: settings.globalLimit, knownMcpServerIds: null });
           if (!outcome.claimed) break;
           const claimed = outcome.claimed;
@@ -267,7 +293,7 @@ export function useCollaborationExecutionBridge({
                 outcome: "error", message: `启动失败：${normalizeCollabError(e).message}` }).catch(() => undefined);
             }
           } finally { launching.delete(claimed.attempt.id); }
-          if (tracked.size >= settings.globalLimit) break;
+          if (tracked.size >= burstLimit) break;
         }
       } catch (e) {
         console.warn("[collab] claim failed", e);
@@ -333,6 +359,10 @@ export function useCollaborationExecutionBridge({
               cancelSessionRef.current(t.sessionId);
               tracked.delete(t.attemptId);
               releaseCollabSessionBinding(t.sessionId);
+            } else {
+              // Retry transient heartbeat failures quickly (5s) instead of waiting a full interval
+              // and risking false lease expiry.
+              t.lastHeartbeatAt = now - COLLAB_HEARTBEAT_INTERVAL_MS + 5_000;
             }
           }
         }
@@ -367,6 +397,7 @@ export function useCollaborationExecutionBridge({
           status: sessionStatus(att.sessionId), nativeChecked,
           nativeStatus: native.find((s) => s.session_id === nativeId)?.status,
           hasReportedResult: att.reported != null,
+          attemptState: att.state,
         });
         if (observed == null) continue;
         try {

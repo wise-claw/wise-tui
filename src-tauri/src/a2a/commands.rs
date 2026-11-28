@@ -341,18 +341,18 @@ pub(crate) async fn a2a_send_message(
         }),
     );
 
-    let outcome_res = if use_stream {
+    let mut outcome_res = if use_stream {
         let app_emit = app.clone();
         let rec_id_emit = local_record_id.clone();
         let remote_id_emit = target.peer_id.clone();
         client::stream_parts(
             &target.endpoint_url,
             &auth,
-            parts,
+            parts.clone(),
             Some(&ctx_id),
             input.task_id.as_deref(),
             input.push_notification_config.clone(),
-            Some(effective_meta),
+            Some(effective_meta.clone()),
             move |chunk| {
                 let _ = app_emit.emit(
                     A2A_TASK_EVENT,
@@ -370,15 +370,75 @@ pub(crate) async fn a2a_send_message(
         client::send_parts(
             &target.endpoint_url,
             &auth,
-            parts,
+            parts.clone(),
             Some(&ctx_id),
             input.task_id.as_deref(),
             blocking,
             input.push_notification_config.clone(),
-            Some(effective_meta),
+            Some(effective_meta.clone()),
         )
         .await
     };
+
+    // If a local A2A bus call failed at TCP connect (e.g. local server restarted on a new port), re-ensure and retry once.
+    if let Err(ref first_err) = outcome_res {
+        if target.source == "local"
+            && (first_err.contains("error sending request")
+                || first_err.contains("tcp connect error")
+                || first_err.contains("Connection refused")
+                || first_err.contains("connection refused")
+                || first_err.contains("connection closed before message completed"))
+        {
+            if let Ok(rebound_port) = server::ensure_running(&app).await {
+                let target_ref_re = target.peer_id.clone();
+                if let Ok(Some(refreshed)) = with_db(&app, move |conn| {
+                    storage::resolve_a2a_target(conn, Some(rebound_port), &target_ref_re)
+                })
+                .await
+                {
+                    let retry_auth = auth_from_target(&refreshed);
+                    outcome_res = if use_stream {
+                        let app_emit = app.clone();
+                        let rec_id_emit = local_record_id.clone();
+                        let remote_id_emit = refreshed.peer_id.clone();
+                        client::stream_parts(
+                            &refreshed.endpoint_url,
+                            &retry_auth,
+                            parts,
+                            Some(&ctx_id),
+                            input.task_id.as_deref(),
+                            input.push_notification_config.clone(),
+                            Some(effective_meta),
+                            move |chunk| {
+                                let _ = app_emit.emit(
+                                    A2A_TASK_EVENT,
+                                    json!({
+                                        "kind": "stream-chunk",
+                                        "localTaskId": rec_id_emit,
+                                        "remoteAgentId": remote_id_emit,
+                                        "chunk": chunk,
+                                    }),
+                                );
+                            },
+                        )
+                        .await
+                    } else {
+                        client::send_parts(
+                            &refreshed.endpoint_url,
+                            &retry_auth,
+                            parts,
+                            Some(&ctx_id),
+                            input.task_id.as_deref(),
+                            blocking,
+                            input.push_notification_config.clone(),
+                            Some(effective_meta),
+                        )
+                        .await
+                    };
+                }
+            }
+        }
+    }
 
     let finished_at = chrono::Utc::now().timestamp_millis();
     let elapsed_ms = (finished_at - now).max(0);
@@ -668,14 +728,28 @@ pub(crate) async fn a2a_save_server_config(
     app: AppHandle,
     config: A2aServerConfig,
 ) -> Result<A2aServerConfig, String> {
-    let was_running = server::running_bind_info().is_some();
-    let saved = with_db(&app, move |conn| storage::save_server_config(conn, config)).await?;
-    if was_running {
-        if saved.enabled {
+    let running_info = server::running_bind_info();
+    let (prev_host, prev_port, saved) = with_db(&app, move |conn| {
+        let prev = storage::load_server_config(conn)?;
+        let saved = storage::save_server_config(conn, config)?;
+        Ok((prev.host, prev.port, saved))
+    })
+    .await?;
+    match (running_info, saved.enabled) {
+        (Some(_), true) => {
+            // Auth, exposed agents, default agent, and public URL are loaded dynamically per request;
+            // only restart the HTTP listener when host or port actually changed to avoid dropping live connections.
+            if prev_host != saved.host || prev_port != saved.port {
+                let _ = server::start_server(app.clone()).await?;
+            }
+        }
+        (None, true) => {
             let _ = server::start_server(app.clone()).await?;
-        } else {
+        }
+        (Some(_), false) => {
             let _ = server::stop_server(app.clone()).await?;
         }
+        (None, false) => {}
     }
     Ok(saved)
 }

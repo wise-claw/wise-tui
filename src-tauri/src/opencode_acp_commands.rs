@@ -279,23 +279,53 @@ fn request_id_key(id: &JsonRpcId) -> String {
     }
 }
 
+fn format_acp_closed_error(engine_name: &str, stderr_summary: Option<&str>) -> String {
+    match stderr_summary.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(detail) => format!(
+            "{engine_name} ACP 子进程意外退出，未能完成本轮回复（{detail}）。已重置会话连接，请重试。"
+        ),
+        None => format!(
+            "{engine_name} ACP 子进程意外退出，未能完成本轮回复。已重置会话连接，请重试。"
+        ),
+    }
+}
+
+async fn evict_and_shutdown_session(store: &AcpSessionStore, tab_session_id: &str) {
+    let removed = {
+        let mut sessions = store.sessions.lock().await;
+        sessions.remove(tab_session_id)
+    };
+    if let Some(arc) = removed {
+        let mut guard = arc.lock().await;
+        let _ = guard.shutdown().await;
+    }
+}
+
 async fn get_or_create_session(
     engine: AcpEngine,
     store: &AcpSessionStore,
     tab_session_id: &str,
     project_path: &str,
     resume_id: Option<&str>,
-) -> Result<Arc<TokioMutex<OpencodeAcpSession>>, String> {
-    // Reuse healthy session.
-    {
-        let sessions = store.sessions.lock().await;
-        if let Some(existing) = sessions.get(tab_session_id) {
+) -> Result<(Arc<TokioMutex<OpencodeAcpSession>>, bool), String> {
+    // Reuse healthy session; evict and shut down any dead/broken entry first.
+    let stale_session = {
+        let mut sessions = store.sessions.lock().await;
+        if let Some(existing) = sessions.get(tab_session_id).cloned() {
             let mut guard = existing.lock().await;
             if !guard.is_dead() && guard.acp_session_id.is_some() {
                 drop(guard);
-                return Ok(existing.clone());
+                return Ok((existing, true));
             }
+            drop(guard);
+            sessions.remove(tab_session_id)
+        } else {
+            None
         }
+    };
+    if let Some(stale) = stale_session {
+        let mut guard = stale.lock().await;
+        let _ = guard.shutdown().await;
     }
 
     let agent = engine.find_binary()?;
@@ -331,7 +361,7 @@ async fn get_or_create_session(
         let mut sessions = store.sessions.lock().await;
         sessions.insert(tab_session_id.to_string(), arc.clone());
     }
-    Ok(arc)
+    Ok((arc, false))
 }
 
 /// One non-blocking message read from the ACP session.
@@ -366,6 +396,44 @@ async fn pump_acp_message(session_arc: &Arc<TokioMutex<OpencodeAcpSession>>) -> 
         AcpPump::Request(req)
     } else {
         AcpPump::Idle
+    }
+}
+
+async fn configure_and_begin_acp_prompt(
+    engine: AcpEngine,
+    session_arc: &Arc<TokioMutex<OpencodeAcpSession>>,
+    session_id: &str,
+    mode: Option<&str>,
+    model: Option<&str>,
+    prompt: &str,
+) -> Result<(String, crate::pending_rpc_request::PendingResponse<JsonRpcId, JsonRpcMessage>), String> {
+    let mut guard = session_arc.lock().await;
+    guard.clear_stderr_tail();
+    if let Some(mode) = mode.map(str::trim).filter(|s| !s.is_empty()) {
+        let _ = guard.set_config_option("mode", mode).await;
+    }
+    if let Err(e) = guard.set_model_if_needed(model).await {
+        eprintln!(
+            "[{}_acp] set model failed (non-fatal): {e}",
+            engine.kind()
+        );
+    }
+    let acp_session_id = guard
+        .acp_session_id
+        .clone()
+        .unwrap_or_else(|| session_id.to_string());
+    match guard.begin_prompt(prompt).await {
+        Ok((_id, rx)) => Ok((acp_session_id, rx)),
+        Err(e) => {
+            let stderr_suffix = guard
+                .recent_stderr_summary()
+                .map(|s| format!("（{s}）"))
+                .unwrap_or_default();
+            Err(format!(
+                "{} ACP prompt 失败: {e}{stderr_suffix}",
+                engine.display_name()
+            ))
+        }
     }
 }
 
@@ -430,7 +498,7 @@ async fn execute_acp_turn(
     }
 
     let resume = params.resume_session_id.as_deref();
-    let session_arc = match get_or_create_session(
+    let (mut session_arc, reused) = match get_or_create_session(
         engine,
         store,
         &session_id,
@@ -470,22 +538,87 @@ async fn execute_acp_turn(
         }
     };
 
-    // Configure model/mode + emit bind/init + persist user turn.
-    let acp_session_id = {
-        let mut guard = session_arc.lock().await;
-        if let Some(mode) = params.mode.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            let _ = guard.set_config_option("mode", mode).await;
+    // Configure model/mode and send prompt. If a reused session fails to accept
+    // the prompt (e.g. broken pipe / child exited right after liveness check),
+    // evict it and retry once with a freshly bootstrapped session.
+    let (acp_session_id, prompt_rx) = match configure_and_begin_acp_prompt(
+        engine,
+        &session_arc,
+        &session_id,
+        params.mode.as_deref(),
+        params.model.as_deref(),
+        trimmed_prompt,
+    )
+    .await
+    {
+        Ok(ok) => ok,
+        Err(first_err) => {
+            evict_and_shutdown_session(store, &session_id).await;
+            let retry_res = if reused {
+                eprintln!(
+                    "[{}_acp] reused session prompt failed ({first_err}); recreating session once",
+                    engine.kind()
+                );
+                match get_or_create_session(
+                    engine,
+                    store,
+                    &session_id,
+                    &params.project_path,
+                    resume,
+                )
+                .await
+                {
+                    Ok((fresh_arc, _)) => {
+                        session_arc = fresh_arc;
+                        configure_and_begin_acp_prompt(
+                            engine,
+                            &session_arc,
+                            &session_id,
+                            params.mode.as_deref(),
+                            params.model.as_deref(),
+                            trimmed_prompt,
+                        )
+                        .await
+                    }
+                    Err(recreate_err) => Err(recreate_err),
+                }
+            } else {
+                Err(first_err)
+            };
+
+            match retry_res {
+                Ok(ok) => ok,
+                Err(msg) => {
+                    evict_and_shutdown_session(store, &session_id).await;
+                    store.busy.lock().await.remove(&session_id);
+                    if !store.sessions.lock().await.contains_key(&session_id) {
+                        store.turn_epoch.lock().await.remove(&session_id);
+                    }
+                    emit_and_persist(
+                        &app,
+                        &params.project_path,
+                        &session_id,
+                        &json!({
+                            "type": "assistant",
+                            "message": { "role": "assistant", "content": [{ "type": "text", "text": &msg }] }
+                        })
+                        .to_string(),
+                        invocation_key.as_deref(),
+                    );
+                    let registry = app.state::<ClaudeSessionRegistry>();
+                    registry.mark_completed(&session_id, false);
+                    emit_acp_complete(
+                        engine,
+                        &app,
+                        invocation_key.as_deref(),
+                        &session_id,
+                        false,
+                        None,
+                    );
+                    return Err(msg);
+                }
+            }
         }
-        if let Err(e) = guard.set_model_if_needed(params.model.as_deref()).await {
-            eprintln!(
-                "[{}_acp] set model failed (non-fatal): {e}",
-                engine.kind()
-            );
-        }
-        guard
-            .acp_session_id
-            .clone()
-            .unwrap_or_else(|| session_id.clone())
     };
 
     emit_and_persist(
@@ -505,39 +638,6 @@ async fn execute_acp_turn(
 
     let user_line = build_cursor_user_turn_line(trimmed_prompt, None);
     persist_line(&params.project_path, &session_id, &user_line);
-
-    let prompt_rx = {
-        let mut guard = session_arc.lock().await;
-        match guard.begin_prompt(trimmed_prompt).await {
-            Ok((_id, rx)) => rx,
-            Err(e) => {
-                store.busy.lock().await.remove(&session_id);
-                let msg = format!("{} ACP prompt 失败: {e}", engine.display_name());
-                emit_and_persist(
-                    &app,
-                    &params.project_path,
-                    &session_id,
-                    &json!({
-                        "type": "assistant",
-                        "message": { "role": "assistant", "content": [{ "type": "text", "text": &msg }] }
-                    })
-                    .to_string(),
-                    invocation_key.as_deref(),
-                );
-                let registry = app.state::<ClaudeSessionRegistry>();
-                registry.mark_completed(&session_id, false);
-                emit_acp_complete(
-                    engine,
-                    &app,
-                    invocation_key.as_deref(),
-                    &session_id,
-                    false,
-                    Some(&acp_session_id),
-                );
-                return Err(msg);
-            }
-        }
-    };
 
     // Dispatch/oneshot calls carry no tab session id: the ACP process must be
     // torn down after the turn instead of lingering for reuse.
@@ -559,6 +659,8 @@ async fn execute_acp_turn(
 
     tokio::spawn(async move {
         let mut success = true;
+        let mut emitted_visible_output = false;
+        let mut transport_broken = false;
         let mut prompt_rx = prompt_rx;
         let mut transcript_writer =
             crate::cursor_disk::CursorTranscriptWriter::open(&project_path_loop, &session_id_loop)
@@ -586,6 +688,7 @@ async fn execute_acp_turn(
                             &session_id_loop,
                         );
                         if !lines.is_empty() {
+                            emitted_visible_output = true;
                             if let Some(writer) = transcript_writer.as_mut() {
                                 if let Err(e) = writer.append_lines(&lines) {
                                     eprintln!("[acp] transcript append failed (tab={session_id_loop}): {e}");
@@ -656,6 +759,30 @@ async fn execute_acp_turn(
                                 .unwrap_or("end_turn");
                             if stop == "cancelled" || stop == "refusal" {
                                 success = false;
+                                if stop == "refusal" && !emitted_visible_output {
+                                    let text = format!(
+                                        "{} 拒绝了本轮请求（stopReason: refusal）。",
+                                        engine.display_name()
+                                    );
+                                    let line = json!({
+                                        "type": "assistant",
+                                        "message": { "role": "assistant", "content": [{ "type": "text", "text": text }] }
+                                    })
+                                    .to_string();
+                                    if let Some(writer) = transcript_writer.as_mut() {
+                                        if let Err(e) = writer.append_line(&line) {
+                                            eprintln!("[acp] transcript append failed (tab={session_id_loop}): {e}");
+                                        }
+                                    } else {
+                                        persist_line(&project_path_loop, &session_id_loop, &line);
+                                    }
+                                    emit_opencode_acp_output_line(
+                                        &app_loop,
+                                        &session_id_loop,
+                                        &line,
+                                        invocation_key_loop.as_deref(),
+                                    );
+                                }
                             }
                         }
                         _ => {
@@ -667,6 +794,34 @@ async fn execute_acp_turn(
                 Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
                 Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
                     success = false;
+                    transport_broken = true;
+                    let still_current_on_close = {
+                        let epochs = store_loop.turn_epoch.lock().await;
+                        epochs.get(&session_id_loop).copied().unwrap_or(0) == turn_epoch
+                    };
+                    if still_current_on_close {
+                        let stderr_summary = session_arc_loop.lock().await.recent_stderr_summary();
+                        let text =
+                            format_acp_closed_error(engine.display_name(), stderr_summary.as_deref());
+                        let line = json!({
+                            "type": "assistant",
+                            "message": { "role": "assistant", "content": [{ "type": "text", "text": text }] }
+                        })
+                        .to_string();
+                        if let Some(writer) = transcript_writer.as_mut() {
+                            if let Err(e) = writer.append_line(&line) {
+                                eprintln!("[acp] transcript append failed (tab={session_id_loop}): {e}");
+                            }
+                        } else {
+                            persist_line(&project_path_loop, &session_id_loop, &line);
+                        }
+                        emit_opencode_acp_output_line(
+                            &app_loop,
+                            &session_id_loop,
+                            &line,
+                            invocation_key_loop.as_deref(),
+                        );
+                    }
                     break;
                 }
             }
@@ -676,7 +831,7 @@ async fn execute_acp_turn(
             }
         }
 
-        {
+        let session_dead = {
             let still_current = {
                 let epochs = store_loop.turn_epoch.lock().await;
                 epochs.get(&session_id_loop).copied().unwrap_or(0) == turn_epoch
@@ -704,7 +859,8 @@ async fn execute_acp_turn(
             }
             let mut guard = session_arc_loop.lock().await;
             guard.mark_prompt_done();
-        }
+            transport_broken || guard.is_dead()
+        };
         store_loop.busy.lock().await.remove(&session_id_loop);
 
         let registry = app_loop.state::<ClaudeSessionRegistry>();
@@ -718,12 +874,27 @@ async fn execute_acp_turn(
             Some(&acp_sid_loop),
         );
 
-        if !persistent_tab {
+        if !persistent_tab || session_dead {
             forget_permission_requests(&store_loop, &session_id_loop).await;
-            store_loop.sessions.lock().await.remove(&session_id_loop);
-            store_loop.turn_epoch.lock().await.remove(&session_id_loop);
-            let mut guard = session_arc_loop.lock().await;
-            let _ = guard.shutdown().await;
+            let removed_same = {
+                let mut sessions = store_loop.sessions.lock().await;
+                let is_same = sessions
+                    .get(&session_id_loop)
+                    .is_some_and(|current| Arc::ptr_eq(current, &session_arc_loop));
+                if is_same {
+                    sessions.remove(&session_id_loop);
+                    true
+                } else {
+                    false
+                }
+            };
+            if !persistent_tab {
+                store_loop.turn_epoch.lock().await.remove(&session_id_loop);
+            }
+            if !persistent_tab || removed_same {
+                let mut guard = session_arc_loop.lock().await;
+                let _ = guard.shutdown().await;
+            }
         }
     });
 
@@ -1174,5 +1345,17 @@ mod tests {
             params: Value::Null,
         });
         assert!(req.must_drain_before_settlement());
+    }
+
+    #[test]
+    fn closed_error_includes_stderr_detail_when_available() {
+        let with_detail = format_acp_closed_error("CodeBuddy", Some("quota exceeded"));
+        assert!(with_detail.contains("CodeBuddy"));
+        assert!(with_detail.contains("quota exceeded"));
+        assert!(with_detail.contains("已重置会话连接"));
+
+        let without_detail = format_acp_closed_error("CodeBuddy", Some("   "));
+        assert!(without_detail.contains("CodeBuddy"));
+        assert!(!without_detail.contains("（"));
     }
 }

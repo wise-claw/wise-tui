@@ -174,7 +174,14 @@ function streamLineNeedsHubWhileHidden(line: string): boolean {
 }
 
 function streamLineMayInit(line: string): boolean {
-  return line.includes('"init"') || line.includes("system.init");
+  return (
+    line.includes('"init"') ||
+    line.includes("system.init") ||
+    line.includes("_session\"") ||
+    line.includes("cursor_agent") ||
+    line.includes("thread_status_changed") ||
+    line.includes("thread_name_updated")
+  );
 }
 
 let hiddenUiFlushHandler: (() => void) | null = null;
@@ -437,11 +444,19 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     const stableTabId = session.id;
     const repo = session.repositoryPath?.trim() ?? "";
     const tidTrim = tid.trim();
+    const engine = resolveSessionExecutionEngine?.(session) ?? session.executionEngine ?? "claude";
+    const tabKeyedDiskEngine =
+      engine === "cursor" ||
+      engine === "codebuddy" ||
+      engine === "opencode" ||
+      engine === "deepseek" ||
+      engine === "codex-rpc";
     const ccid =
       session.claudeSessionId?.trim() ||
       sessionIdMapRef.current.get(stableTabId)?.trim() ||
       sessionIdMapRef.current.get(tidTrim)?.trim() ||
-      (looksLikeClaudeUuid(tidTrim) ? tidTrim : "");
+      (looksLikeClaudeUuid(tidTrim) ? tidTrim : "") ||
+      (tabKeyedDiskEngine ? stableTabId : "");
     if (!repo || !ccid) return;
     void reloadTranscriptFromDisk({ tabId: stableTabId, repositoryPath: repo, claudeSessionId: ccid });
   }
@@ -1043,7 +1058,12 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
       (uiSuccess ||
         (noAssistantReply &&
           session != null &&
-          (isTerminalWorkerWiseTab(session) || executionEngine === "cursor")));
+          (isTerminalWorkerWiseTab(session) ||
+            executionEngine === "cursor" ||
+            executionEngine === "codebuddy" ||
+            executionEngine === "opencode" ||
+            executionEngine === "deepseek" ||
+            executionEngine === "codex-rpc")));
     if (shouldTryDiskReload) {
       const latestTurnHasAssistant =
         sessionAfterFlush != null &&

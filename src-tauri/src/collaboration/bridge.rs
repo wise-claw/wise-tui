@@ -72,6 +72,84 @@ pub fn remove_attempt_credentials(attempt_id: &str) {
     }
 }
 
+/// Removes orphaned `~/.wise/collab/attempts/*.json` credential files whose attempts are no longer active.
+pub fn prune_stale_attempt_credentials(active_attempt_ids: &std::collections::HashSet<String>) {
+    let Some(dir) = collab_dir().map(|d| d.join("attempts")) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !active_attempt_ids.contains(stem) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Computes the unified ancestor hop depth for a requirement across all bot-to-bot channels:
+/// `wise-peer` (`agent-send`), `bot_background_tasks` (`bg-dispatch`), and inbound `a2a_tasks`
+/// (`wiseHopDepth`), so mixing channels cannot reset or bypass recursion/loop budgets.
+pub(crate) fn cross_channel_hop_depth(
+    conn: &Connection,
+    requirement_id: &str,
+    max_cap: i64,
+) -> CResult<i64> {
+    let cap = max_cap.clamp(1, 32);
+    let mut stmt = conn.prepare(
+        "WITH RECURSIVE ancestors(requirement_id, depth) AS (
+            SELECT ?1, 0
+            UNION ALL
+            SELECT edges.parent_req, a.depth + 1
+            FROM ancestors a
+            JOIN (
+                SELECT i.requirement_id AS child_req, t.requirement_id AS parent_req
+                FROM agent_dispatch_intents i
+                JOIN collab_tasks t ON t.id = i.origin_message_id
+                WHERE i.origin_session_id = 'wise-peer'
+                UNION
+                SELECT b.child_requirement_id AS child_req, COALESCE(b.parent_requirement_id, '__bg_root__') AS parent_req
+                FROM bot_background_tasks b
+                WHERE b.child_requirement_id IS NOT NULL
+            ) edges ON edges.child_req = a.requirement_id
+            WHERE a.depth < ?2
+        )
+        SELECT a.requirement_id, MAX(a.depth) AS max_depth
+        FROM ancestors a
+        GROUP BY a.requirement_id",
+    )?;
+    let rows: Vec<(String, i64)> = stmt
+        .query_map(rusqlite::params![requirement_id, cap], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut best = 0i64;
+    for (anc_req, local_depth) in rows {
+        let a2a_hop = if anc_req == "__bg_root__" {
+            0
+        } else {
+            conn.query_row(
+                "SELECT metadata_json FROM a2a_tasks WHERE direction = 'inbound' AND requirement_id = ?1 ORDER BY updated_at DESC LIMIT 1",
+                rusqlite::params![anc_req],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|m| m.get("wiseHopDepth").and_then(Value::as_i64))
+            .unwrap_or(0)
+        };
+        best = best.max(local_depth.saturating_add(a2a_hop));
+    }
+    Ok(best)
+}
+
 pub(super) fn cli_script(dir: &std::path::Path) -> String {
     let dir = dir.to_string_lossy().replace('\'', "'\\''");
     include_str!("collab_cli.sh").replace("@HELP@", &super::management::help().to_string()).replace("@DIR@", &dir)
@@ -217,16 +295,9 @@ pub fn agent_command(
             if target == sender { return Err(CollabError::invalid("请指定其他智能体")); }
             let request = str_arg(body, "requestId").ok_or_else(|| CollabError::invalid("需要 requestId"))?;
             let content = str_arg(body, "content").ok_or_else(|| CollabError::invalid("消息不能为空"))?;
-            // Persist lineage separately from the message text so descendants cannot reset the hop budget.
-            let depth: i64 = conn.query_row(
-                "WITH RECURSIVE ancestors(requirement_id, depth) AS (
-                    SELECT ?1, 0 UNION ALL
-                    SELECT t.requirement_id, a.depth + 1 FROM ancestors a
-                    JOIN agent_dispatch_intents i ON i.requirement_id=a.requirement_id AND i.origin_session_id='wise-peer'
-                    JOIN collab_tasks t ON t.id=i.origin_message_id WHERE a.depth < 8
-                ) SELECT MAX(depth) FROM ancestors",
-                rusqlite::params![att.requirement_id], |row| row.get(0),
-            )?;
+            // Persist lineage separately from the message text and trace across peer + background-task + A2A chains
+            // so mixing channels cannot reset the 8-hop budget.
+            let depth = cross_channel_hop_depth(conn, &att.requirement_id, 8)?;
             if depth >= 8 { return Err(CollabError::new(codes::BUDGET_EXHAUSTED, "智能体通信已达到 8 跳上限，请结束当前通信链")); }
             let input = super::requirements::DispatchIntentInput {
                 origin_session_id: Some("wise-peer".into()),
@@ -359,18 +430,14 @@ pub fn agent_command(
             if message.is_empty() && data.is_none() && files.as_ref().map_or(true, Vec::is_empty) {
                 return Err(CollabError::invalid("消息内容（message / data / files）不能为空"));
             }
-            // Enforce hop-budget across inbound->outbound A2A chains to prevent cross-instance loops.
-            let parent_hop: u32 = conn
-                .query_row(
-                    "SELECT metadata_json FROM a2a_tasks WHERE direction = 'inbound' AND requirement_id = ?1 ORDER BY updated_at DESC LIMIT 1",
-                    rusqlite::params![att.requirement_id],
-                    |r| r.get::<_, String>(0),
-                )
-                .ok()
-                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-                .and_then(|m| m.get("wiseHopDepth").and_then(Value::as_u64))
-                .unwrap_or(0) as u32;
-            let next_hop = parent_hop + 1;
+            // Enforce hop-budget across peer + bg-dispatch + A2A chains to prevent cross-channel/cross-instance loops.
+            let parent_hop: u32 = cross_channel_hop_depth(
+                conn,
+                &att.requirement_id,
+                crate::a2a::protocol::MAX_A2A_HOP_DEPTH as i64,
+            )?
+            .max(0) as u32;
+            let next_hop = parent_hop.saturating_add(1);
             if next_hop > crate::a2a::protocol::MAX_A2A_HOP_DEPTH {
                 return Err(CollabError::new(
                     codes::BUDGET_EXHAUSTED,
@@ -1228,11 +1295,21 @@ pub async fn ensure_started(app: AppHandle) -> Result<u16, String> {
         &dir.join("bridge.json"),
         &json!({ "port": port, "pid": std::process::id(), "startedAt": super::util::now_ms() }).to_string(),
     )?;
+    // Sweep orphaned discussion credential files from prior process runs (in-memory IDENTITIES starts empty).
+    let discussions_dir = dir.join("discussions");
+    if let Ok(entries) = std::fs::read_dir(&discussions_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
     install_cli()?;
     Ok(port)
 }
 
-/// Background maintenance: lease expiry, health TTL rechecks, requirement evaluation.
+/// Background maintenance: bridge self-healing, lease expiry, health TTL rechecks, requirement evaluation.
 pub fn spawn_maintenance(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         if let Err(e) = ensure_started(app.clone()).await {
@@ -1240,6 +1317,11 @@ pub fn spawn_maintenance(app: AppHandle) {
         }
         loop {
             tokio::time::sleep(Duration::from_secs(30)).await;
+            if port().is_none() {
+                if let Err(e) = ensure_started(app.clone()).await {
+                    eprintln!("[collab_bridge] self-heal restart failed: {e}");
+                }
+            }
             if let Err(e) = super::commands::maintenance_tick(app.clone()).await {
                 eprintln!("[collab_maintenance] {e}");
             }

@@ -29,14 +29,16 @@ export const WISE_BROWSE_HELP = `Usage: wise browse <command> [args]
 常用:
   <页面命令> --tab <pageId|index>  指定标签并执行，适合多个 Agent 共用浏览器
   open <url|站点名>
+  snapshot [--interactive] [--filter 关键词] [--include-iframes]
+  click <@e1|selector>
+  fill <@e1|selector> <value> [--enter]
+  batch '<JSON数组>' | --file steps.json [--continue-on-fail]
+  screenshot [--full] [--path FILE]
+  get <field> [@e1|selector]
   act <instruction>
   extract <instruction> [--schema JSON]
   observe <instruction>
-  snapshot
-  screenshot [--full] [--path FILE]
-  click <selector>
-  fill <selector> <value> [--enter]
-  get <field> [selector]
+  mcp（以 stdio MCP Server 模式运行）
   update（更新运行时；请先停止浏览器）
   status
   stop
@@ -182,8 +184,22 @@ export function summarizeBrowseResult(method, result, page = null) {
         result && typeof result === "object" && typeof result.path === "string" ? result.path : "";
       return path ? `截图已保存 ${path}` : "已截图";
     }
-    case "snapshot":
-      return "已获取页面快照";
+    case "snapshot": {
+      const count = result && typeof result === "object" && Number.isFinite(Number(result.refCount))
+        ? Number(result.refCount)
+        : null;
+      return count != null ? `已获取页面快照（${count} 个可引用元素）` : "已获取页面快照";
+    }
+    case "batch": {
+      if (result && typeof result === "object") {
+        const done = Number(result.completed) || 0;
+        const total = Number(result.total) || 0;
+        return result.ok === false
+          ? `批量执行中断（完成 ${done}/${total}）：${result.error || "步骤失败"}`
+          : `批量执行完成（${done}/${total} 步）`;
+      }
+      return "已执行批量操作";
+    }
     case "start":
       return "浏览器已启动";
     case "stop":
@@ -371,6 +387,9 @@ export function parseWiseBrowseArgv(rawArgv) {
   if (argv[0] === "--daemon" || argv[0] === "daemon") {
     return { kind: "daemon" };
   }
+  if (argv[0] === "--mcp" || argv[0] === "mcp") {
+    return { kind: "mcp" };
+  }
 
   try {
     // Preserve the optional external browse CLI's own flag semantics.
@@ -501,7 +520,28 @@ function parseCommand(argv) {
       });
     }
     case "snapshot":
-      return rpc("snapshot", { filter: asString(flags.filter) || undefined });
+      return rpc("snapshot", {
+        filter: asString(flags.filter) || undefined,
+        interactive: flags.interactive === true || flags.i === true,
+        includeIframes: flags["include-iframes"] === true || flags.includeIframes === true,
+        maxNodes: flags["max-nodes"] != null && flags["max-nodes"] !== true ? asNumber(flags["max-nodes"]) : undefined,
+      });
+    case "batch": {
+      const file = asString(flags.file || "").trim();
+      const raw = file ? undefined : joinInstruction(rest);
+      if (!file && !raw) {
+        throw new Error("batch 需要 JSON 步骤数组或 --file，例如 wise browse batch '[{\"fill\":\"@e1\",\"value\":\"Wise\"},{\"click\":\"@e2\"}]'");
+      }
+      const steps = raw ? asJson(raw, "batch steps") : undefined;
+      if (steps !== undefined && !Array.isArray(steps)) {
+        throw new Error("batch 步骤必须是 JSON 数组");
+      }
+      return rpc("batch", {
+        steps,
+        file: file || undefined,
+        stopOnFail: flags["continue-on-fail"] === true ? false : true,
+      });
+    }
     case "screenshot":
       return rpc("screenshot", {
         fullPage: flags.full === true || flags.fullPage === true || flags["full-page"] === true,

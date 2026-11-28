@@ -254,7 +254,7 @@ fn attach_qoder_child_io(
     let session_id_stdout = ctx.session_id.clone();
     let invocation_key_stdout = ctx.invocation_key.clone();
     let stdout_error_writer = stdout_error_message.clone();
-    tokio::spawn(async move {
+    let stdout_handle = tokio::spawn(async move {
         let reader = BufReader::new(stdout);
         let mut lines = reader.lines();
         let mut mapper = QoderStdoutMapper::default();
@@ -286,7 +286,7 @@ fn attach_qoder_child_io(
     let app_stderr = ctx.app.clone();
     let session_id_stderr = ctx.session_id.clone();
     let invocation_key_stderr = ctx.invocation_key.clone();
-    tokio::spawn(async move {
+    let stderr_handle = tokio::spawn(async move {
         let reader = BufReader::new(stderr);
         let mut lines = reader.lines();
         while let Ok(Some(line)) = lines.next_line().await {
@@ -318,6 +318,8 @@ fn attach_qoder_child_io(
     tokio::spawn(async move {
         // 不可在持有 wait_child 锁时 await child.wait：否则 cancel_* 无法抢锁 kill。
         let exit_status = wait_child_slot_exit_status(&wait_child_wait).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), stdout_handle).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), stderr_handle).await;
 
         if let Some(inv) = invocation_key_wait.as_deref().filter(|s| !s.is_empty()) {
             active_child_by_invocation.lock().await.remove(inv);
