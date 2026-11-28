@@ -95,6 +95,7 @@ mod git_commands;
 mod code_review_commands;
 mod open_code_review;
 mod open_code_review_setup;
+mod session_title_ai;
 #[cfg(target_os = "macos")]
 mod macos_microphone;
 #[cfg(target_os = "macos")]

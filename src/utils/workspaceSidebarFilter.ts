@@ -2,7 +2,7 @@ import type { ClaudeSession, Repository } from "../types";
 import type { CollabAgentSummary } from "../types/collaboration";
 import { normalizeRepositoryPathKey } from "./repositoryMainSessionBinding";
 import { getSessionPreview } from "../components/ProgressMonitorPanel/historySessionDrawerChrome";
-import { sidebarSessionPreferenceKey } from "../stores/sidebarSessionPreferencesStore";
+import { resolveSidebarSessionTitle, sidebarSessionPreferenceKey, type SidebarSessionPreference } from "../stores/sidebarSessionPreferencesStore";
 
 export function normalizeWorkspaceSidebarFilterQuery(query: string): string {
   return query.trim().toLowerCase();
@@ -29,11 +29,11 @@ export function matchesWorkspaceSidebarSession(
   session: ClaudeSession,
   repositoryPath: string,
   normalizedQuery: string,
-  preferences: Record<string, { title?: string } | undefined>,
+  preferences: Record<string, Pick<SidebarSessionPreference, "title" | "autoTitle"> | undefined>,
 ): boolean {
   if (!normalizedQuery) return true;
   const key = sidebarSessionPreferenceKey(repositoryPath, session);
-  const title = (preferences[key]?.title || getSessionPreview(session) || "").toLowerCase();
+  const title = resolveSidebarSessionTitle(preferences[key], getSessionPreview(session) || "").toLowerCase();
   if (title.includes(normalizedQuery)) return true;
   return false;
 }
@@ -51,7 +51,7 @@ export function filterWorkspaceSidebarItems(input: {
   repositories: readonly Repository[];
   sessions: readonly ClaudeSession[];
   agents: readonly CollabAgentSummary[];
-  sessionPreferences: Record<string, { title?: string } | undefined>;
+  sessionPreferences: Record<string, Pick<SidebarSessionPreference, "title" | "autoTitle"> | undefined>;
 }): WorkspaceSidebarFilterResult {
   const normalized = normalizeWorkspaceSidebarFilterQuery(input.query);
   if (!normalized) {

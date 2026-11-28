@@ -1,6 +1,6 @@
 import { buildWorkspaceSidebarTreeRows } from "./repositoryWorkspaceTree";
 import { getSessionPreview } from "../components/ClaudeSessions/claudeChatHelpers";
-import { sidebarSessionPreferenceKey, type SidebarSessionPreference } from "../stores/sidebarSessionPreferencesStore";
+import { resolveSidebarSessionTitle, sidebarSessionPreferenceKey, type SidebarSessionPreference } from "../stores/sidebarSessionPreferencesStore";
 import { normalizeRepositoryPathKey } from "./repositoryMainSessionBinding";
 import type { ClaudeSession } from "../types";
 import type { PaneSlot } from "../constants/mainLayoutWidths";
@@ -21,7 +21,7 @@ export function buildPaneSessionOptions(
       .map(({ item: session }) => ({
         value: session.id,
         repositoryPath,
-        label: preferences[sidebarSessionPreferenceKey(repositoryPath, session)]?.title || getSessionPreview(session),
+        label: resolveSidebarSessionTitle(preferences[sidebarSessionPreferenceKey(repositoryPath, session)], getSessionPreview(session)),
         disabled: bound.has(session.id),
       }));
   });

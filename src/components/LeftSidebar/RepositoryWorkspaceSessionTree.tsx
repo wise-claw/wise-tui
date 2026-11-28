@@ -14,7 +14,7 @@ import {
   PushpinOutlined,
   StopOutlined,
 } from "@ant-design/icons";
-import { sidebarSessionPreferenceKey, updateSidebarSessionPreference, useSidebarSessionPreferences } from "../../stores/sidebarSessionPreferencesStore";
+import { resolveSidebarSessionTitle, sidebarSessionPreferenceKey, updateSidebarSessionPreference, useSidebarSessionPreferences } from "../../stores/sidebarSessionPreferencesStore";
 import type {
   ClaudeSession,
   EmployeeMonitorItem,
@@ -138,7 +138,7 @@ const WorkspaceSessionHistoryRow = memo(function WorkspaceSessionHistoryRow({
   session: ClaudeSession;
   repositoryPath: string;
   isActive: boolean;
-  rowPreference: { pinned?: boolean; title?: string } | undefined;
+  rowPreference: { pinned?: boolean; title?: string; autoTitle?: string } | undefined;
   onRename: (value: { key: string; title: string }) => void;
   onDistillSkill: (target: { session: ClaudeSession; title: string }) => void;
   onSaveMemory: (target: { session: ClaudeSession; title: string }) => void;
@@ -148,7 +148,7 @@ const WorkspaceSessionHistoryRow = memo(function WorkspaceSessionHistoryRow({
   useMinuteTick();
   const preferenceKey = sidebarSessionPreferenceKey(repositoryPath, session);
   const preference = rowPreference;
-  const title = preference?.title || getSessionPreview(session);
+  const title = resolveSidebarSessionTitle(preference, getSessionPreview(session));
   const updatedAt = workspaceSidebarSessionUpdatedAt(session);
   const running = session.status === "running" || session.status === "connecting";
   const openSession = () => activateSession(session.id, props);

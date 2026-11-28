@@ -13,9 +13,11 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -90,6 +92,58 @@ fn snapshot_from(
     }
 }
 
+const MAX_PENDING_EXTENSION_CMDS: usize = 32;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtensionCommandRequest {
+    id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tab_url: Option<String>,
+    method: String,
+    #[serde(default)]
+    params: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EnqueueExtensionCommandPayload {
+    #[serde(default)]
+    tab_url: Option<String>,
+    method: String,
+    #[serde(default)]
+    params: serde_json::Value,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtensionCommandReply {
+    id: String,
+    ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    result: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+pub(crate) fn is_allowed_extension_cdp_method(method: &str) -> bool {
+    matches!(
+        method.trim(),
+        "Accessibility.getFullAXTree"
+            | "Page.captureScreenshot"
+            | "Page.navigate"
+            | "Page.reload"
+            | "Runtime.evaluate"
+            | "DOM.getDocument"
+            | "DOM.querySelector"
+            | "Input.dispatchMouseEvent"
+            | "Input.dispatchKeyEvent"
+            | "Input.insertText"
+    )
+}
+
 #[derive(Clone)]
 struct BridgeInner {
     app: AppHandle,
@@ -97,6 +151,9 @@ struct BridgeInner {
     /// Single active extension monitor.
     active: Arc<Mutex<Option<ActiveExtensionMonitor>>>,
     reload_token: Arc<Mutex<u64>>,
+    /// Pending CDP commands queued for the Chrome extension to execute on a logged-in tab.
+    cmd_queue: Arc<Mutex<VecDeque<ExtensionCommandRequest>>>,
+    cmd_waiters: Arc<Mutex<HashMap<String, oneshot::Sender<ExtensionCommandReply>>>>,
 }
 
 struct RunningBridge {
@@ -548,6 +605,124 @@ async fn post_requirement(
     }
 }
 
+async fn post_extension_cmd(
+    AxumState(inner): AxumState<BridgeInner>,
+    Json(payload): Json<EnqueueExtensionCommandPayload>,
+) -> Response {
+    let method = payload.method.trim().to_string();
+    if !is_allowed_extension_cdp_method(&method) {
+        return with_cors(
+            (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "ok": false,
+                    "error": format!("CDP method not allowed via extension bridge: {method}")
+                })),
+            )
+                .into_response(),
+        );
+    }
+    let id = Uuid::new_v4().to_string();
+    let (tx, rx) = oneshot::channel::<ExtensionCommandReply>();
+    let req = ExtensionCommandRequest {
+        id: id.clone(),
+        tab_url: payload.tab_url.filter(|s| !s.trim().is_empty()),
+        method,
+        params: if payload.params.is_null() {
+            serde_json::json!({})
+        } else {
+            payload.params
+        },
+    };
+    {
+        let Ok(mut q) = inner.cmd_queue.lock() else {
+            return with_cors(
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "ok": false, "error": "command queue lock poisoned" })),
+                )
+                    .into_response(),
+            );
+        };
+        if q.len() >= MAX_PENDING_EXTENSION_CMDS {
+            return with_cors(
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(serde_json::json!({ "ok": false, "error": "extension command queue full" })),
+                )
+                    .into_response(),
+            );
+        }
+        q.push_back(req);
+    }
+    if let Ok(mut waiters) = inner.cmd_waiters.lock() {
+        waiters.insert(id.clone(), tx);
+    }
+    let wait_ms = payload.timeout_ms.unwrap_or(15_000).clamp(1_000, 30_000);
+    match tokio::time::timeout(Duration::from_millis(wait_ms), rx).await {
+        Ok(Ok(reply)) => with_cors(Json(reply).into_response()),
+        Ok(Err(_)) => with_cors(
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "ok": false, "error": "extension bridge channel closed" })),
+            )
+                .into_response(),
+        ),
+        Err(_) => {
+            if let Ok(mut waiters) = inner.cmd_waiters.lock() {
+                waiters.remove(&id);
+            }
+            if let Ok(mut q) = inner.cmd_queue.lock() {
+                q.retain(|item| item.id != id);
+            }
+            with_cors(
+                (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    Json(serde_json::json!({
+                        "ok": false,
+                        "error": "等待 Chrome 扩展执行命令超时，请确认已安装并启用 Wise 页面监控扩展"
+                    })),
+                )
+                    .into_response(),
+            )
+        }
+    }
+}
+
+async fn get_next_extension_cmd(AxumState(inner): AxumState<BridgeInner>) -> Response {
+    let next = inner
+        .cmd_queue
+        .lock()
+        .ok()
+        .and_then(|mut q| q.pop_front());
+    match next {
+        Some(cmd) => with_cors(Json(serde_json::json!({ "pending": true, "command": cmd })).into_response()),
+        None => with_cors(Json(serde_json::json!({ "pending": false })).into_response()),
+    }
+}
+
+async fn post_extension_cmd_result(
+    AxumState(inner): AxumState<BridgeInner>,
+    Json(reply): Json<ExtensionCommandReply>,
+) -> Response {
+    let sender = inner
+        .cmd_waiters
+        .lock()
+        .ok()
+        .and_then(|mut waiters| waiters.remove(reply.id.trim()));
+    if let Some(tx) = sender {
+        let _ = tx.send(reply);
+        return with_cors(Json(serde_json::json!({ "ok": true })).into_response());
+    }
+    with_cors(
+        (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "ok": false, "error": "command waiter not found or timed out" })),
+        )
+            .into_response(),
+    )
+}
+
 async fn bind_listener(preferred: u16) -> Result<(tokio::net::TcpListener, u16), String> {
     for offset in 0u16..=16 {
         let port = preferred.saturating_add(offset);
@@ -576,11 +751,15 @@ pub async fn ensure_started(app: AppHandle) -> Result<u16, String> {
     let (listener, port) = bind_listener(DEFAULT_BRIDGE_PORT).await?;
     let active = Arc::new(Mutex::new(None::<ActiveExtensionMonitor>));
     let reload_token = Arc::new(Mutex::new(0u64));
+    let cmd_queue = Arc::new(Mutex::new(VecDeque::new()));
+    let cmd_waiters = Arc::new(Mutex::new(HashMap::new()));
     let inner = BridgeInner {
         app,
         port,
         active: active.clone(),
         reload_token: reload_token.clone(),
+        cmd_queue,
+        cmd_waiters,
     };
 
     let router = Router::new()
@@ -599,6 +778,18 @@ pub async fn ensure_started(app: AppHandle) -> Result<u16, String> {
         .route(
             "/v1/requirements",
             post(post_requirement).options(options_ok),
+        )
+        .route(
+            "/v1/extension-cmd",
+            post(post_extension_cmd).options(options_ok),
+        )
+        .route(
+            "/v1/extension-cmd/next",
+            get(get_next_extension_cmd).options(options_ok),
+        )
+        .route(
+            "/v1/extension-cmd/result",
+            post(post_extension_cmd_result).options(options_ok),
         )
         .layer(DefaultBodyLimit::max(MAX_SELECTION_BODY_BYTES))
         .with_state(inner);

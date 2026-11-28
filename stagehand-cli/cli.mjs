@@ -14,10 +14,13 @@ import net from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { prepareRuntime } from "./updater.mjs";
+import { prepareRuntime, registerRuntimeHolder } from "./updater.mjs";
 import { requestSocket, acquireProcessLock, isProcessAlive } from "./ipc.mjs";
-import { browserContext, browserPages, currentPage, selectPage, switchPage, closePage, pageUrl, normalizeCdpUrl, pointerAction, setViewport, finiteNumber, createSerialExecutor, executeOnTab, TAB_TARGET_METHODS, closeBrowserSession, browserSessionHealth } from "./runtime.mjs";
+import { browserContext, browserPages, currentPage, selectPage, switchPage, closePage, pageKey, pageUrl, normalizeCdpUrl, pointerAction, setViewport, finiteNumber, createSerialExecutor, executeOnTab, TAB_TARGET_METHODS, closeBrowserSession, browserSessionHealth } from "./runtime.mjs";
 import { parseWiseBrowseArgv, WISE_BROWSE_HELP, formatCliOutput, resolveBrowseUrl } from "./argv.mjs";
+import { buildRefSnapshot, collectDomFallbackSnapshot, createRefRegistry, normalizeXPathSelector, parseRefToken } from "./refs.mjs";
+import { createDiagnosticsStore } from "./diagnostics.mjs";
+import { DOM_TO_MARKDOWN_FN, SOM_INJECT_FN, SOM_CLEANUP_SCRIPT, normalizeMarkdown } from "./content.mjs";
 import {
   evaluateCompare,
   evaluateState,
@@ -37,6 +40,12 @@ import {
 
 /** @type {null | { kind: "v3" | "v4"; stagehand: any; browser?: any; pageIndex: number; model?: string }} */
 let session = null;
+const refRegistry = createRefRegistry();
+const diagnostics = createDiagnosticsStore();
+const DIAG_ACTION_METHODS = new Set([
+  "open", "reload", "back", "forward", "click", "fill", "select", "type", "press", "batch", "act",
+]);
+const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 
 function send(payload) {
   process.stdout.write(`${JSON.stringify(payload)}\n`);
@@ -58,7 +67,20 @@ async function importStagehand() {
     // Only update the writable user installation, never repository or bundled resources.
     if (existsSync(path.join(dir, ".wise-managed"))) {
       const config = await loadCliConfig();
-      await prepareRuntime(dir, { enabled: config.autoUpdate !== false, register: true });
+      // Register holder immediately without blocking the first command on network updates.
+      const { updateDue } = await registerRuntimeHolder(dir, { enabled: config.autoUpdate !== false }).catch(() => ({ updateDue: false }));
+      if (updateDue) {
+        try {
+          const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "update", "--background"], {
+            detached: true,
+            stdio: "ignore",
+            cwd: dir,
+          });
+          child.unref();
+        } catch {
+          // background update is best-effort
+        }
+      }
     }
     runtimePrepared = true;
   }
@@ -81,9 +103,17 @@ async function listPages() {
   return browserPages(session);
 }
 
-function locator(page, target) {
-  if (!target) throw new Error("缺少目标选择器");
-  if (typeof page.locator === "function") return page.locator(String(target));
+async function resolveTargetSelector(page, target) {
+  if (!target) throw new Error("缺少目标选择器或元素引用（如 @e1）");
+  const raw = String(target);
+  if (!parseRefToken(raw)) return raw;
+  const url = await pageUrl(page).catch(() => null);
+  return refRegistry.resolve(pageKey(page), raw, url).selector;
+}
+
+async function resolveLocator(page, target) {
+  const selector = await resolveTargetSelector(page, target);
+  if (typeof page.locator === "function") return page.locator(selector);
   throw new Error("当前 Stagehand page 不支持 locator");
 }
 
@@ -150,12 +180,20 @@ async function startSession(params = {}) {
         if (userDataDir) launchOpts.userDataDir = userDataDir;
         browser = await mod.localBrowser.launch(launchOpts);
       }
-      const createOpts = { browser };
+      const createOpts = {
+        browser,
+        selfHeal: params.selfHeal !== false,
+      };
       if (model) {
         createOpts.model = modelApiKey ? { modelName: model, apiKey: modelApiKey } : model;
+        if (params.cache !== false) createOpts.cache = params.cache ?? true;
+      }
+      if (params.domSettleTimeoutMs != null) {
+        createOpts.domSettleTimeoutMs = finiteNumber(params.domSettleTimeoutMs, "domSettleTimeoutMs", { min: 0 });
       }
       stagehand = await mod.Stagehand.create(createOpts);
       session = { kind: "v4", stagehand, browser, pageIndex: 0, model, env, persistAuth, authProfile, userDataDir, releaseProfile };
+      await diagnostics.installOnContext(browserContext(session)).catch(() => {});
       if (!(await listPages()).length) await selectPage(session, await browserContext(session).newPage());
       await hydrateAuthIfNeeded(env, authProfile);
       return { kind: "v4", env, persistAuth, authProfile, userDataDir: userDataDir || null };
@@ -183,6 +221,7 @@ async function startSession(params = {}) {
     stagehand = new Stagehand(ctor);
     await stagehand.init();
     session = { kind: "v3", stagehand, pageIndex: 0, model, env, persistAuth, authProfile, userDataDir, releaseProfile };
+    await diagnostics.installOnContext(browserContext(session)).catch(() => {});
     await hydrateAuthIfNeeded(env, authProfile);
     return { kind: "v3", env: ctor.env, persistAuth, authProfile, userDataDir: userDataDir || null };
   } catch (error) {
@@ -196,6 +235,8 @@ async function startSession(params = {}) {
 async function stopSession() {
   const current = session;
   session = null;
+  refRegistry.clear();
+  diagnostics.clear();
   if (!current) return { stopped: false };
   await closeBrowserSession(current);
   await current.releaseProfile?.();
@@ -206,13 +247,55 @@ async function screenshot(params = {}) {
   const page = await activePage();
   const dir = process.env.STAGEHAND_SCREENSHOT_DIR || path.join(process.cwd(), "screenshots");
   await mkdir(dir, { recursive: true });
+  const isJpeg = params.format === "jpeg" || params.format === "jpg";
+  const ext = isJpeg ? "jpg" : "png";
   const filePath = params.path
     ? String(params.path)
-    : path.join(dir, `${Date.now()}-${randomUUID().slice(0, 8)}.png`);
+    : path.join(dir, `${Date.now()}-${randomUUID().slice(0, 8)}.${ext}`);
   await mkdir(path.dirname(path.resolve(filePath)), { recursive: true });
-  const options = { path: filePath, fullPage: Boolean(params.fullPage) };
-  const result = await callFirst(page, ["screenshot", "takeScreenshot"], [options]);
-  return { path: filePath, result: ArrayBuffer.isView(result) ? { byteLength: result.byteLength } : result ?? null };
+  const options = {
+    path: filePath,
+    fullPage: Boolean(params.fullPage),
+    ...(isJpeg ? { type: "jpeg", quality: Number.isFinite(Number(params.quality)) ? Math.min(100, Math.max(10, Number(params.quality))) : 75 } : {}),
+  };
+  let marks = null;
+  if (params.som && typeof page.evaluate === "function") {
+    try {
+      const rawMarks = await page.evaluate(`(${SOM_INJECT_FN})(${JSON.stringify({ maxMarks: params.maxMarks })})`);
+      if (Array.isArray(rawMarks) && rawMarks.length > 0) {
+        const refs = {};
+        for (const m of rawMarks) {
+          if (!m?.ref || !m?.xpath) continue;
+          refs[m.ref] = {
+            ref: m.ref,
+            selector: normalizeXPathSelector(m.xpath),
+            role: m.role || "",
+            name: m.name || "",
+            encodedId: `som-${m.ref}`,
+          };
+        }
+        const url = await pageUrl(page).catch(() => null);
+        refRegistry.set(pageKey(page), url, refs);
+        marks = rawMarks.map(({ ref, role, name, box }) => ({ ref, role, name, box }));
+      }
+    } catch {
+      // best-effort SoM overlay
+    }
+  }
+  let result;
+  try {
+    result = await callFirst(page, ["screenshot", "takeScreenshot"], [options]);
+  } finally {
+    if (params.som && typeof page.evaluate === "function") {
+      await page.evaluate(SOM_CLEANUP_SCRIPT).catch(() => {});
+    }
+  }
+  return {
+    path: filePath,
+    ...(isJpeg ? { format: "jpeg" } : {}),
+    ...(marks ? { som: true, refCount: marks.length, marks } : {}),
+    result: ArrayBuffer.isView(result) ? { byteLength: result.byteLength } : result ?? null,
+  };
 }
 
 async function extractData(params) {
@@ -234,14 +317,42 @@ async function extractData(params) {
 
 async function snapshot(params = {}) {
   const page = await activePage();
+  const url = await pageUrl(page).catch(() => null);
+  const refOpts = {
+    interactive: params.interactive === true,
+    filter: typeof params.filter === "string" ? params.filter : undefined,
+    maxNodes: params.maxNodes,
+  };
   if (typeof page.snapshot === "function") {
-    return await page.snapshot(params);
+    const raw = await page.snapshot(
+      params.includeIframes ? { includeIframes: true } : undefined,
+    );
+    if (raw && typeof raw === "object" && typeof raw.formattedTree === "string") {
+      const built = buildRefSnapshot(raw, refOpts);
+      refRegistry.set(pageKey(page), url, built.refs);
+      return {
+        tree: built.tree,
+        refCount: built.refCount,
+        truncated: built.truncated,
+        url,
+      };
+    }
+    return raw;
+  }
+  if (typeof page.evaluate === "function") {
+    const built = await collectDomFallbackSnapshot(page, refOpts);
+    refRegistry.set(pageKey(page), url, built.refs);
+    return {
+      tree: built.tree,
+      refCount: built.refCount,
+      truncated: built.truncated,
+      url,
+    };
   }
   if (session?.stagehand?.observe) {
-    const observed = await session.stagehand.observe(
+    return await session.stagehand.observe(
       params.filter ? `find actionable elements matching ${params.filter}` : "find all actionable elements",
     );
-    return observed;
   }
   const html = await callFirst(page, ["content", "html"], []);
   return { html: typeof html === "string" ? html.slice(0, 80_000) : html };
@@ -257,8 +368,8 @@ async function getField(params) {
   if (field === "title") {
     return { value: await callFirst(page, ["title"], []) };
   }
-  if (target) {
-    const loc = locator(page, target);
+  if (target && field !== "markdown") {
+    const loc = await resolveLocator(page, target);
     if (field === "text") return { value: await callFirst(loc, ["innerText", "textContent", "text"], []) };
     if (field === "html") return { value: await callFirst(loc, ["innerHTML", "html"], []) };
     if (field === "value") return { value: await callFirst(loc, ["inputValue", "value"], []) };
@@ -271,8 +382,13 @@ async function getField(params) {
     };
   }
   if (field === "markdown") {
-    const text = await page.evaluate?.(() => document.body?.innerText ?? "").catch(() => "");
-    return { value: text };
+    const selector = target ? await resolveTargetSelector(page, target) : "";
+    const raw = await page.evaluate?.(`(${DOM_TO_MARKDOWN_FN})(${JSON.stringify({ selector })})`).catch(() => null);
+    if (typeof raw === "string" && raw.trim()) {
+      return { value: normalizeMarkdown(raw) };
+    }
+    const fallback = await page.evaluate?.(() => document.body?.innerText ?? "").catch(() => "");
+    return { value: normalizeMarkdown(fallback) };
   }
   throw new Error(`不支持的 get 字段：${field}`);
 }
@@ -375,21 +491,31 @@ async function dispatch(method, params = {}) {
       const page = await activePage();
       const url = String(params.url ?? "").trim();
       if (!url) throw new Error("url 不能为空");
+      refRegistry.invalidate(pageKey(page));
       return await callFirst(page, ["goto", "open"], [url, params.waitUntil ? { waitUntil: params.waitUntil } : undefined]);
     }
-    case "reload":
-      return await callFirst(await activePage(), ["reload"], []);
-    case "back":
-      return await callFirst(await activePage(), ["goBack", "back"], []);
-    case "forward":
-      return await callFirst(await activePage(), ["goForward", "forward"], []);
+    case "reload": {
+      const page = await activePage();
+      refRegistry.invalidate(pageKey(page));
+      return await callFirst(page, ["reload"], []);
+    }
+    case "back": {
+      const page = await activePage();
+      refRegistry.invalidate(pageKey(page));
+      return await callFirst(page, ["goBack", "back"], []);
+    }
+    case "forward": {
+      const page = await activePage();
+      refRegistry.invalidate(pageKey(page));
+      return await callFirst(page, ["goForward", "forward"], []);
+    }
     case "click":
-      return await callFirst(locator(await activePage(), params.target), ["click"], []);
+      return await callFirst(await resolveLocator(await activePage(), params.target), ["click"], []);
     case "fill": {
-      const loc = locator(await activePage(), params.target);
+      const page = await activePage();
+      const loc = await resolveLocator(page, params.target);
       const result = await callFirst(loc, ["fill"], [String(params.value ?? "")]);
       if (params.pressEnter) {
-        const page = await activePage();
         await callFirst(page, ["keyPress", "keyboardPress", "press"], ["Enter"]).catch(async () => {
           await loc.press?.("Enter");
         });
@@ -397,20 +523,20 @@ async function dispatch(method, params = {}) {
       return result;
     }
     case "select":
-      return await callFirst(locator(await activePage(), params.target), ["selectOption", "select"], [String(params.value ?? "")]);
+      return await callFirst(await resolveLocator(await activePage(), params.target), ["selectOption", "select"], [String(params.value ?? "")]);
     case "type": {
       const page = await activePage();
       if (params.target) {
-        return await callFirst(locator(page, params.target), ["type"], [String(params.text ?? ""), params.delay ? { delay: params.delay } : undefined]);
+        return await callFirst(await resolveLocator(page, params.target), ["type"], [String(params.text ?? ""), params.delay ? { delay: params.delay } : undefined]);
       }
       return await callFirst(page, ["type", "keyboardType"], [String(params.text ?? "")]);
     }
     case "press":
       return await callFirst(await activePage(), ["keyPress", "press", "keyboardPress"], [String(params.key ?? "Enter")]);
     case "upload":
-      return await callFirst(locator(await activePage(), params.target), ["setInputFiles", "upload"], [String(params.file ?? "")]);
+      return await callFirst(await resolveLocator(await activePage(), params.target), ["setInputFiles", "upload"], [String(params.file ?? "")]);
     case "highlight": {
-      const loc = locator(await activePage(), params.target);
+      const loc = await resolveLocator(await activePage(), params.target);
       if (typeof loc.highlight === "function") return await loc.highlight(params);
       await loc.evaluate?.((el) => {
         el.style.outline = "3px solid #ff4d4f";
@@ -425,7 +551,7 @@ async function dispatch(method, params = {}) {
     case "get":
       return await getField(params);
     case "is": {
-      const loc = locator(await activePage(), params.target);
+      const loc = await resolveLocator(await activePage(), params.target);
       if (params.state === "checked") return { value: await callFirst(loc, ["isChecked"], []) };
       return { value: await callFirst(loc, ["isVisible", "visible"], []) };
     }
@@ -433,6 +559,8 @@ async function dispatch(method, params = {}) {
       return await runAssert(params);
     case "expect":
       return await runExpect(params);
+    case "batch":
+      return await runBatch(params);
     case "evaluate": {
       const page = await activePage();
       const expression = String(params.expression ?? "");
@@ -452,6 +580,15 @@ async function dispatch(method, params = {}) {
       return await screenshot(params);
     case "snapshot":
       return await snapshot(params);
+    case "diagnostics": {
+      const page = await activePage();
+      const key = pageKey(page);
+      await diagnostics.ensurePage(page, key);
+      await diagnostics.drainPage(page, key);
+      return diagnostics.getSummary(key, { clear: Boolean(params.clear) });
+    }
+    case "trace":
+      return await collectTrace(params);
     case "waitLoad": {
       const page = await activePage();
       const state = params.state || "load";
@@ -461,7 +598,8 @@ async function dispatch(method, params = {}) {
     }
     case "waitSelector": {
       const page = await activePage();
-      return await callFirst(page, ["waitForSelector"], [String(params.target), { state: params.state || "visible", timeout: params.timeout }]);
+      const selector = await resolveTargetSelector(page, params.target);
+      return await callFirst(page, ["waitForSelector"], [selector, { state: params.state || "visible", timeout: params.timeout }]);
     }
     case "waitTimeout": {
       const ms = finiteNumber(params.ms ?? 1000, "ms", { min: 0 });
@@ -493,8 +631,14 @@ async function dispatch(method, params = {}) {
     }
     case "tabSwitch":
       return await switchPage(session, params.targetId);
-    case "tabClose":
-      return await closePage(session, params.targetId);
+    case "tabClose": {
+      const closed = await closePage(session, params.targetId);
+      if (closed?.pageId != null) {
+        refRegistry.invalidate(closed.pageId);
+        diagnostics.invalidate(closed.pageId);
+      }
+      return closed;
+    }
     case "clipboardRead": {
       const context = browserContext(session);
       if (context?.clipboard?.read) return await context.clipboard.read();
@@ -559,6 +703,143 @@ async function dispatch(method, params = {}) {
   }
 }
 
+function normalizeBatchStep(rawStep, index) {
+  if (!rawStep || typeof rawStep !== "object" || Array.isArray(rawStep)) {
+    throw new Error(`batch 第 ${index + 1} 步必须是对象`);
+  }
+  if (typeof rawStep.action === "string" && rawStep.action.trim()) {
+    const { action, ...rest } = rawStep;
+    const key = action.trim();
+    if (key === "wait") {
+      if (rest.target || rest.selector) return { method: "waitSelector", params: { target: rest.target || rest.selector, state: rest.state, timeout: rest.timeout ?? rest.ms } };
+      if (rest.state && !rest.ms) return { method: "waitLoad", params: { state: rest.state, timeout: rest.timeout } };
+      return { method: "waitTimeout", params: { ms: rest.ms ?? 1000 } };
+    }
+    if (key === "fill") return { method: "fill", params: { ...rest, pressEnter: Boolean(rest.pressEnter ?? rest.enter) } };
+    return { method: key, params: rest };
+  }
+  if (rawStep.open != null) return { method: "open", params: { url: resolveBrowseUrl(String(rawStep.open)) || String(rawStep.open), waitUntil: rawStep.waitUntil } };
+  if (rawStep.click != null) return { method: "click", params: { target: String(rawStep.click) } };
+  if (rawStep.fill != null) return { method: "fill", params: { target: String(rawStep.fill), value: String(rawStep.value ?? ""), pressEnter: Boolean(rawStep.pressEnter ?? rawStep.enter) } };
+  if (rawStep.select != null) return { method: "select", params: { target: String(rawStep.select), value: String(rawStep.value ?? "") } };
+  if (rawStep.type != null) return { method: "type", params: { text: String(rawStep.type), target: rawStep.target ? String(rawStep.target) : undefined, delay: rawStep.delay } };
+  if (rawStep.press != null) return { method: "press", params: { key: String(rawStep.press) } };
+  if (rawStep.waitSelector != null) return { method: "waitSelector", params: { target: String(rawStep.waitSelector), state: rawStep.state, timeout: rawStep.timeout } };
+  if (rawStep.waitLoad != null) return { method: "waitLoad", params: { state: typeof rawStep.waitLoad === "string" ? rawStep.waitLoad : "load", timeout: rawStep.timeout } };
+  if (rawStep.wait != null) {
+    if (typeof rawStep.wait === "number") return { method: "waitTimeout", params: { ms: rawStep.wait } };
+    if (typeof rawStep.wait === "string") return { method: "waitSelector", params: { target: rawStep.wait, state: rawStep.state, timeout: rawStep.timeout } };
+  }
+  if (rawStep.snapshot != null) return { method: "snapshot", params: typeof rawStep.snapshot === "object" ? rawStep.snapshot : { interactive: rawStep.interactive === true, filter: rawStep.filter } };
+  if (rawStep.screenshot != null) return { method: "screenshot", params: typeof rawStep.screenshot === "object" ? rawStep.screenshot : { fullPage: Boolean(rawStep.fullPage), path: rawStep.path } };
+  if (rawStep.get != null) return { method: "get", params: { field: String(rawStep.get), target: rawStep.target ? String(rawStep.target) : undefined } };
+  if (rawStep.assert != null) return { method: "assert", params: typeof rawStep.assert === "object" ? rawStep.assert : { field: "text", op: "contains", value: String(rawStep.assert) } };
+  if (rawStep.expect != null) return { method: "expect", params: { instruction: String(rawStep.expect) } };
+  if (rawStep.act != null) return { method: "act", params: { instruction: String(rawStep.act) } };
+  if (rawStep.evaluate != null) return { method: "evaluate", params: { expression: String(rawStep.evaluate) } };
+  throw new Error(`batch 第 ${index + 1} 步缺少可识别的动作字段`);
+}
+
+async function runBatch(params = {}) {
+  let rawSteps = params.steps;
+  if (!Array.isArray(rawSteps) && params.file) {
+    const raw = await readFile(String(params.file), "utf8");
+    const parsed = JSON.parse(raw);
+    rawSteps = Array.isArray(parsed) ? parsed : parsed?.steps;
+  }
+  if (!Array.isArray(rawSteps) || rawSteps.length === 0) {
+    throw new Error("batch 需要非空的步骤数组");
+  }
+  const stopOnFail = params.stopOnFail !== false;
+  const startedAll = Date.now();
+  const results = [];
+  let completed = 0;
+  let failedError = null;
+  let failedStep = null;
+
+  for (let i = 0; i < rawSteps.length; i += 1) {
+    const stepStarted = Date.now();
+    let spec;
+    try {
+      spec = normalizeBatchStep(rawSteps[i], i);
+      if (spec.method === "batch" || spec.method === "start" || spec.method === "stop") {
+        throw new Error(`batch 不支持嵌套执行 ${spec.method}`);
+      }
+      const data = await dispatch(spec.method, spec.params);
+      const failed = (spec.method === "assert" || spec.method === "expect") && isAssertionFailure(data);
+      const entry = {
+        index: i,
+        action: spec.method,
+        ok: !failed,
+        durationMs: Date.now() - stepStarted,
+        data: serializeResult(data),
+      };
+      results.push(entry);
+      if (failed) {
+        failedError = data?.message || data?.reason || "断言失败";
+        failedStep = i;
+        if (stopOnFail) break;
+      } else {
+        completed += 1;
+      }
+    } catch (error) {
+      const message = String(error?.message ?? error);
+      results.push({
+        index: i,
+        action: spec?.method ?? "unknown",
+        ok: false,
+        durationMs: Date.now() - stepStarted,
+        error: message,
+      });
+      failedError = message;
+      failedStep = i;
+      if (stopOnFail) break;
+    }
+  }
+
+  let tracePath = null;
+  if (failedError != null && params.traceOnFail === true) {
+    const traced = await collectTrace({ fullPage: true }).catch(() => null);
+    tracePath = traced?.tracePath ?? null;
+  }
+  return {
+    ok: failedError == null,
+    completed,
+    total: rawSteps.length,
+    durationMs: Date.now() - startedAll,
+    ...(failedError != null ? { failedStep, error: failedError } : {}),
+    ...(tracePath ? { tracePath } : {}),
+    results,
+  };
+}
+
+async function collectTrace(params = {}) {
+  const page = await activePage();
+  const key = pageKey(page);
+  const traceDir = params.dir ? path.resolve(String(params.dir)) : path.join(automationDir(), "traces");
+  await mkdir(traceDir, { recursive: true });
+  const stamp = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 6)}`;
+  const shotPath = path.join(traceDir, `${stamp}.jpg`);
+  const shot = await screenshot({ path: shotPath, fullPage: Boolean(params.fullPage), format: "jpeg", quality: 75 }).catch(() => null);
+  const snap = await snapshot({ interactive: true }).catch(() => null);
+  await diagnostics.ensurePage(page, key).catch(() => {});
+  await diagnostics.drainPage(page, key).catch(() => {});
+  const diag = diagnostics.getSummary(key);
+  const url = await pageUrl(page).catch(() => null);
+  const title = await callFirst(page, ["title"], []).catch(() => null);
+  const bundle = {
+    at: new Date().toISOString(),
+    url,
+    title,
+    screenshotPath: shot?.path ?? null,
+    snapshot: snap ? { refCount: snap.refCount ?? 0, tree: snap.tree ?? null } : null,
+    diagnostics: diag,
+  };
+  const tracePath = path.join(traceDir, `${stamp}.trace.json`);
+  await writeFile(tracePath, `${JSON.stringify(bundle, null, 2)}\n`, "utf8");
+  return { tracePath, screenshotPath: bundle.screenshotPath, url, title, errorCount: diag.errorCount };
+}
+
 function serializeResult(result) {
   try {
     return JSON.parse(JSON.stringify(result ?? null));
@@ -567,12 +848,81 @@ function serializeResult(result) {
   }
 }
 
+async function lightweightPageMeta() {
+  if (!session) return null;
+  const page = await activePage().catch(() => null);
+  if (!page) return null;
+  return {
+    running: true,
+    pageId: page.pageId ?? null,
+    pageIndex: session.pageIndex,
+    url: await pageUrl(page).catch(() => null),
+    title: await callFirst(page, ["title"], []).catch(() => null),
+  };
+}
+
+async function ensureSessionInDaemon(method, targetTab) {
+  const health = await browserSessionHealth(session);
+  if (health.running) return;
+  if (targetTab !== undefined) {
+    throw new Error("目标标签所在的浏览器未运行，请先打开浏览器并用 tab list 获取当前 pageId");
+  }
+  const config = await loadCliConfig();
+  await startSession({
+    env: config.env ?? "local",
+    headed: config.headed !== false,
+    persistAuth: config.persistAuth !== false,
+    authProfile: config.authProfile || "default",
+    model: config.model || undefined,
+    modelApiKey: config.modelApiKey || undefined,
+    browserbaseApiKey: config.browserbaseApiKey || undefined,
+    browserbaseProjectId: config.browserbaseProjectId || undefined,
+    cdpUrl: config.cdpUrl || undefined,
+  });
+  const defaultUrl = resolveBrowseUrl(String(config.url ?? "").trim());
+  if (defaultUrl && method !== "open" && method !== "start") {
+    await dispatch("open", { url: defaultUrl }).catch(() => {});
+  }
+}
+
 async function handleRpc(method, params) {
-  const { targetTab, ...commandParams } = params;
+  const { targetTab, _cliMeta, ...commandParams } = params;
   if (targetTab !== undefined && !TAB_TARGET_METHODS.has(method) && method !== "status") {
     throw new Error("此命令不支持指定标签");
   }
-  return serializeResult(await executeOnTab(session, targetTab, () => dispatch(method, commandParams)));
+  if (_cliMeta?.autoStart) {
+    await ensureSessionInDaemon(method, targetTab);
+  }
+  const trackDiag = DIAG_ACTION_METHODS.has(method);
+  let diagBeforeSeq = 0;
+  const result = serializeResult(await executeOnTab(session, targetTab, async () => {
+    if (trackDiag && session) {
+      const prePage = await activePage().catch(() => null);
+      if (prePage) await diagnostics.ensurePage(prePage, pageKey(prePage));
+      diagBeforeSeq = diagnostics.cursor();
+    }
+    const out = await dispatch(method, commandParams);
+    if (trackDiag && session) {
+      const postPage = await activePage().catch(() => null);
+      if (postPage) {
+        const key = pageKey(postPage);
+        await diagnostics.drainPage(postPage, key);
+      }
+    }
+    return out;
+  }));
+  if (_cliMeta?.includePageMeta && method !== "status" && method !== "stop" && method !== "ping") {
+    const pageMeta = await lightweightPageMeta().catch(() => null);
+    if (trackDiag && pageMeta && session) {
+      const postPage = await activePage().catch(() => null);
+      if (postPage) {
+        const delta = diagnostics.deltaErrorsSince(pageKey(postPage), diagBeforeSeq);
+        if (delta) pageMeta.diagnostics = delta;
+      }
+    }
+    return { _envelope: true, result, pageMeta };
+  }
+  return result;
 }
 
 const executeRpc = createSerialExecutor();
@@ -862,6 +1212,28 @@ async function callDaemon(method, params, timeoutMs = 180_000) {
   return requestSocket(socket, { id: 1, method, params: params ?? {} }, timeoutMs);
 }
 
+async function callDaemonSingleTrip(method, params, { autoStart = false, includePageMeta = false, timeoutMs = 180_000 } = {}) {
+  let socket;
+  try {
+    socket = await connectSocket();
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ECONNREFUSED" || !isPidAlive(await readDaemonPid())) {
+      await ensureDaemon();
+      socket = await connectSocket();
+    } else {
+      throw error;
+    }
+  }
+  const wireParams = (autoStart || includePageMeta)
+    ? { ...(params ?? {}), _cliMeta: { autoStart, includePageMeta } }
+    : (params ?? {});
+  const reply = await requestSocket(socket, { id: 1, method, params: wireParams }, timeoutMs);
+  if (reply && typeof reply === "object" && reply._envelope === true) {
+    return { result: reply.result, pageMeta: reply.pageMeta ?? null };
+  }
+  return { result: reply, pageMeta: null };
+}
+
 async function daemonReachable() {
   try {
     const socket = await connectSocket(400);
@@ -930,6 +1302,15 @@ async function runDaemonServer() {
   // Only the lock owner may remove a stale endpoint.
   await unlink(sock).catch((error) => { if (error.code !== "ENOENT") throw error; });
   let closing = false;
+  let lastActivityAt = Date.now();
+  const config = await loadCliConfig();
+  const envIdle = process.env.WISE_BROWSE_IDLE_MS != null ? Number(process.env.WISE_BROWSE_IDLE_MS) : NaN;
+  const cfgIdle = config.idleTimeoutMs != null ? Number(config.idleTimeoutMs) : NaN;
+  const idleTimeoutMs = Number.isFinite(envIdle)
+    ? Math.max(0, envIdle)
+    : Number.isFinite(cfgIdle)
+      ? Math.max(0, cfgIdle)
+      : DEFAULT_IDLE_TIMEOUT_MS;
   const server = net.createServer((socket) => {
     // A CLI can time out or exit while its command is still in the serial queue.
     socket.on("error", () => {});
@@ -937,7 +1318,9 @@ async function runDaemonServer() {
     socket.once("close", () => rl.close());
     rl.on("line", (line) => {
       if (closing) { socket.end(); return; }
+      lastActivityAt = Date.now();
       handleStdinLine(line, (payload) => {
+        lastActivityAt = Date.now();
         if (socket.destroyed || socket.writableEnded) return;
         try {
           socket.write(`${JSON.stringify(payload)}\n`);
@@ -947,13 +1330,29 @@ async function runDaemonServer() {
       });
     });
   });
+  let idleTimer = null;
   try {
     await new Promise((resolve, reject) => {
       server.listen(sock, resolve);
       server.once("error", reject);
     });
     await writeFile(pidPath(), `${process.pid}\n`, "utf8");
+    if (idleTimeoutMs > 0) {
+      const checkEvery = Math.max(1000, Math.min(30_000, Math.floor(idleTimeoutMs / 2)));
+      idleTimer = setInterval(() => {
+        if (closing || !session) return;
+        if (Date.now() - lastActivityAt >= idleTimeoutMs) {
+          void executeRpc(() => {
+            if (session && Date.now() - lastActivityAt >= idleTimeoutMs) {
+              return stopSession();
+            }
+          }).catch(() => {});
+        }
+      }, checkEvery);
+      idleTimer.unref?.();
+    }
   } catch (error) {
+    if (idleTimer) clearInterval(idleTimer);
     server.close();
     await release();
     throw error;
@@ -961,6 +1360,7 @@ async function runDaemonServer() {
   const shutdown = async () => {
     if (closing) return;
     closing = true;
+    if (idleTimer) clearInterval(idleTimer);
     await executeRpc(() => stopSession()).catch(() => {});
     try {
       server.close();
@@ -1271,11 +1671,18 @@ async function runInitCli(parsed) {
 }
 
 async function runCli(argv) {
-  if (argv.length === 1 && argv[0] === "update") {
+  if (argv[0] === "update" && (argv.length === 1 || (argv.length === 2 && argv[1] === "--background"))) {
     const dir = path.dirname(fileURLToPath(import.meta.url));
-    if (!existsSync(path.join(dir, ".wise-managed"))) throw new Error("请先通过 Wise 安装浏览器运行时");
-    const result = await prepareRuntime(dir, { force: true });
-    process.stdout.write(`${JSON.stringify(result)}\n`);
+    const background = argv[1] === "--background";
+    if (!existsSync(path.join(dir, ".wise-managed"))) {
+      if (background) return;
+      throw new Error("请先通过 Wise 安装浏览器运行时");
+    }
+    const result = await prepareRuntime(dir, { enabled: true, force: !background }).catch((error) => {
+      if (background) return null;
+      throw error;
+    });
+    if (!background) process.stdout.write(`${JSON.stringify(result)}\n`);
     return;
   }
   const parsed = parseWiseBrowseArgv(argv);
@@ -1285,6 +1692,11 @@ async function runCli(argv) {
   }
   if (parsed.kind === "daemon") {
     await runDaemonServer();
+    return;
+  }
+  if (parsed.kind === "mcp") {
+    const { runMcpServer } = await import("./mcp.mjs");
+    await runMcpServer({ callDaemonSingleTrip, daemonReachable, readDaemonPid, isPidAlive });
     return;
   }
   if (parsed.kind === "error") {
@@ -1342,21 +1754,24 @@ async function runCli(argv) {
     process.stdout.write(`${JSON.stringify({ pong: true, hasSession: false }, null, 2)}\n`);
     return;
   }
-  await ensureDaemon();
-  await ensureSession(parsed);
   const waitMs =
     parsed.method === "authWait"
       ? Math.max(180_000, Number(parsed.params?.timeout ?? 180_000) + 15_000)
       : 180_000;
-  const result = await callDaemon(parsed.method, parsed.params, waitMs);
-  let page = null;
-  if (parsed.method === "status" && result && typeof result === "object") {
-    page = result;
-  } else if (parsed.method !== "stop" && parsed.method !== "ping") {
-    page = await callDaemon("status", parsed.params.targetTab === undefined ? {} : { targetTab: parsed.params.targetTab }).catch(() => null);
-  }
+  const wantsPageMeta = parsed.method !== "status" && parsed.method !== "stop" && parsed.method !== "ping";
+  const { result, pageMeta } = await callDaemonSingleTrip(parsed.method, parsed.params, {
+    autoStart: parsed.needsSession,
+    includePageMeta: wantsPageMeta,
+    timeoutMs: waitMs,
+  });
+  const page = parsed.method === "status" && result && typeof result === "object"
+    ? result
+    : pageMeta;
   process.stdout.write(`${JSON.stringify(formatCliOutput(parsed.method, result, page), null, 2)}\n`);
   if ((parsed.method === "assert" || parsed.method === "expect") && isAssertionFailure(result)) {
+    process.exitCode = 1;
+  }
+  if (parsed.method === "batch" && result && typeof result === "object" && result.ok === false) {
     process.exitCode = 1;
   }
   if (parsed.method === "stop") {

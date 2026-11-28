@@ -2,14 +2,19 @@ import { useState } from "react";
 import { Input, Modal, message } from "antd";
 import { EditOutlined } from "@ant-design/icons";
 import type { ClaudeSession } from "../../types";
-import { sidebarSessionPreferenceKey, updateSidebarSessionPreference, useSidebarSessionPreferences } from "../../stores/sidebarSessionPreferencesStore";
+import {
+  resolveSidebarSessionTitle,
+  sidebarSessionPreferenceKey,
+  updateSidebarSessionPreference,
+  useSidebarSessionPreferences,
+} from "../../stores/sidebarSessionPreferencesStore";
 import { getSessionPreview } from "./claudeChatHelpers";
 
 /** 第一屏标题与侧栏共享别名，编辑时固定目标，避免切会话后误改。 */
 export function SessionTitleTrigger({ session }: { session: ClaudeSession }) {
   const preferences = useSidebarSessionPreferences();
   const key = sidebarSessionPreferenceKey(session.repositoryPath, session);
-  const title = preferences[key]?.title || getSessionPreview(session);
+  const title = resolveSidebarSessionTitle(preferences[key], getSessionPreview(session));
   const [editing, setEditing] = useState<{ key: string; title: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const save = async () => {

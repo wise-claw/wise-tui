@@ -5,6 +5,7 @@ import type { PaneCount, PaneSlot } from "../../constants/mainLayoutWidths";
 import { markPaneActive } from "../../stores/activePaneIndexStore";
 import { useClaudeSessionsStructureSnapshot } from "../../stores/claudeSessionsLiveStore";
 import {
+  resolveSidebarSessionTitle,
   sidebarSessionPreferenceKey,
   useSidebarSessionPreferences,
   type SidebarSessionPreference,
@@ -87,9 +88,10 @@ export function buildCollapsedTopbarSessionOptions(input: {
     currentSessionId &&
     !filtered.some((option) => option.value === currentSessionId)
   ) {
-    const fallbackLabel =
-      preferences[sidebarSessionPreferenceKey(targetRepositoryPath, currentSession)]?.title ||
-      getSessionPreview(currentSession);
+    const fallbackLabel = resolveSidebarSessionTitle(
+      preferences[sidebarSessionPreferenceKey(targetRepositoryPath, currentSession)],
+      getSessionPreview(currentSession),
+    );
     return [
       {
         value: currentSessionId,

@@ -485,6 +485,77 @@ async function pollOnce() {
         }
       : { connected: false, attachedTabs: 0, port: bridgePort },
   });
+  await drainExtensionCommands();
+}
+
+const ALLOWED_REMOTE_CDP_METHODS = new Set([
+  "Accessibility.getFullAXTree",
+  "Page.captureScreenshot",
+  "Page.navigate",
+  "Page.reload",
+  "Runtime.evaluate",
+  "DOM.getDocument",
+  "DOM.querySelector",
+  "Input.dispatchMouseEvent",
+  "Input.dispatchKeyEvent",
+  "Input.insertText",
+]);
+
+let drainingCommands = false;
+
+async function resolveCommandTabId(tabUrl) {
+  if (tabUrl) {
+    for (const [tabId, meta] of attachedTabs) {
+      if (meta?.url && urlMatches(meta.url, tabUrl)) return tabId;
+    }
+    const tabs = await chrome.tabs.query({});
+    const match = tabs.find((t) => t.id != null && t.url && urlMatches(t.url, tabUrl));
+    if (match?.id != null) {
+      await attachTab(match.id, activeMonitor?.sessionId || "extension-cmd", match.url || tabUrl);
+      return match.id;
+    }
+  }
+  const firstAttached = attachedTabs.keys().next().value;
+  if (firstAttached != null) return firstAttached;
+  const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (activeTab?.id != null) {
+    await attachTab(activeTab.id, activeMonitor?.sessionId || "extension-cmd", activeTab.url || "");
+    return activeTab.id;
+  }
+  throw new Error("未找到可附着的 Chrome 标签页");
+}
+
+async function drainExtensionCommands() {
+  if (drainingCommands) return;
+  drainingCommands = true;
+  try {
+    for (let i = 0; i < 16; i += 1) {
+      const res = await fetch(`http://127.0.0.1:${bridgePort}/v1/extension-cmd/next`).catch(() => null);
+      if (!res || !res.ok) break;
+      const data = await res.json().catch(() => null);
+      if (!data?.pending || !data.command?.id) break;
+      const cmd = data.command;
+      let reply;
+      try {
+        const method = String(cmd.method || "").trim();
+        if (!ALLOWED_REMOTE_CDP_METHODS.has(method)) {
+          throw new Error(`不允许的 CDP 方法：${method}`);
+        }
+        const tabId = await resolveCommandTabId(cmd.tabUrl);
+        const result = await chrome.debugger.sendCommand({ tabId }, method, cmd.params || {});
+        reply = { id: cmd.id, ok: true, result: result ?? null };
+      } catch (err) {
+        reply = { id: cmd.id, ok: false, error: String(err?.message || err) };
+      }
+      await fetch(`http://127.0.0.1:${bridgePort}/v1/extension-cmd/result`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(reply),
+      }).catch(() => {});
+    }
+  } finally {
+    drainingCommands = false;
+  }
 }
 
 chrome.alarms.create(POLL_ALARM, { periodInMinutes: 0.05 }); // ~3s

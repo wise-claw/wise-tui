@@ -858,6 +858,7 @@ pub fn run() {
             crate::open_code_review::open_code_review_cancel,
             crate::open_code_review_setup::open_code_review_setup_sources,
             crate::open_code_review_setup::open_code_review_setup,
+            crate::session_title_ai::generate_session_title,
             git_commands::git_status,
             git_commands::git_status_summary,
             git_commands::git_commit_message_context,

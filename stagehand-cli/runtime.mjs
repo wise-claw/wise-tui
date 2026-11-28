@@ -95,7 +95,7 @@ export const TAB_TARGET_METHODS = new Set([
   "highlight", "get", "is", "evaluate", "runCode", "viewport", "assert", "expect",
   "mouseClick", "mouseHover", "mouseScroll", "mouseDrag", "waitLoad", "waitSelector",
   "waitTimeout", "clipboardRead", "clipboardWrite", "webmcpTools", "webmcpInvoke",
-  "batch",
+  "batch", "diagnostics", "trace",
 ]);
 
 export async function closePage(session, target) {
@@ -177,5 +177,35 @@ export function createSerialExecutor() {
     const result = pending.then(operation);
     pending = result.catch(() => {});
     return result;
+  };
+}
+
+/**
+ * Per-tab concurrency scheduler: commands targeting distinct explicit tabs can
+ * overlap while same-tab commands remain strictly FIFO and global session
+ * operations acquire an exclusive barrier across all lanes.
+ */
+export function createTabScheduler() {
+  const lanes = new Map();
+  let globalBarrier = Promise.resolve();
+
+  return (laneKey, operation, { exclusive = false } = {}) => {
+    if (exclusive || laneKey == null) {
+      const allPending = Promise.allSettled([globalBarrier, ...lanes.values()]);
+      const run = allPending.then(operation);
+      const settled = run.catch(() => {});
+      globalBarrier = settled;
+      for (const key of lanes.keys()) lanes.set(key, settled);
+      return run;
+    }
+    const key = String(laneKey);
+    const prev = lanes.get(key) ?? Promise.resolve();
+    const run = Promise.allSettled([globalBarrier, prev]).then(operation);
+    const settled = run.catch(() => {});
+    lanes.set(key, settled);
+    settled.finally(() => {
+      if (lanes.get(key) === settled) lanes.delete(key);
+    });
+    return run;
   };
 }

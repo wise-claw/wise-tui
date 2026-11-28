@@ -32,8 +32,10 @@ export const WISE_BROWSE_HELP = `Usage: wise browse <command> [args]
   snapshot [--interactive] [--filter 关键词] [--include-iframes]
   click <@e1|selector>
   fill <@e1|selector> <value> [--enter]
-  batch '<JSON数组>' | --file steps.json [--continue-on-fail]
-  screenshot [--full] [--path FILE]
+  batch '<JSON数组>' | --file steps.json [--continue-on-fail] [--trace-on-fail]
+  screenshot [--full] [--som] [--jpeg] [--path FILE]
+  diagnostics [--clear]（查看当前页 JS 异常、console 报错与 4xx/5xx 请求）
+  trace [--dir DIR]（一键打包当前页截图 + A11y 快照 + 异常诊断）
   get <field> [@e1|selector]
   act <instruction>
   extract <instruction> [--schema JSON]
@@ -200,6 +202,14 @@ export function summarizeBrowseResult(method, result, page = null) {
       }
       return "已执行批量操作";
     }
+    case "diagnostics": {
+      const errors = result && typeof result === "object" ? Number(result.errorCount) || 0 : 0;
+      return errors > 0 ? `检测到 ${errors} 条页面异常/失败请求` : "当前页面无异常报错";
+    }
+    case "trace": {
+      const p = result && typeof result === "object" && typeof result.tracePath === "string" ? result.tracePath : "";
+      return p ? `已保存现场 Trace：${p}` : "已保存现场 Trace";
+    }
     case "start":
       return "浏览器已启动";
     case "stop":
@@ -289,12 +299,16 @@ export function formatCliOutput(method, result, page = null) {
       result && typeof result === "object" && !Array.isArray(result) ? { ...result } : { result };
     return { summary, ...base };
   }
-  return {
+  const out = {
     summary,
     url: typeof page?.url === "string" ? page.url : null,
     title: typeof page?.title === "string" ? page.title : null,
     data: result ?? null,
   };
+  if (page && typeof page === "object" && page.diagnostics) {
+    out.diagnostics = page.diagnostics;
+  }
+  return out;
 }
 
 /**
@@ -540,11 +554,19 @@ function parseCommand(argv) {
         steps,
         file: file || undefined,
         stopOnFail: flags["continue-on-fail"] === true ? false : true,
+        traceOnFail: flags["trace-on-fail"] === true || flags.traceOnFail === true,
       });
     }
+    case "diagnostics":
+      return rpc("diagnostics", { clear: flags.clear === true });
+    case "trace":
+      return rpc("trace", { dir: asString(flags.dir) || undefined, fullPage: flags.full === true });
     case "screenshot":
       return rpc("screenshot", {
         fullPage: flags.full === true || flags.fullPage === true || flags["full-page"] === true,
+        som: flags.som === true,
+        format: flags.jpeg === true || flags.jpg === true || asString(flags.format).toLowerCase() === "jpeg" ? "jpeg" : undefined,
+        quality: flags.quality != null && flags.quality !== true ? asNumber(flags.quality) : undefined,
         path: asString(flags.path) || undefined,
       });
     case "click": {

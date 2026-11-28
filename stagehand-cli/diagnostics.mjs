@@ -1,0 +1,309 @@
+/**
+ * Lightweight runtime diagnostics (console errors, uncaught JS exceptions,
+ * and 4xx/5xx or failed fetch/XHR requests) attached to browser automation sessions.
+ *
+ * Works across local, CDP, and Browserbase sessions without extra CDP ports.
+ */
+
+const MAX_PAGE_BUFFER = 100;
+const DEFAULT_MAX_EVENTS = 80;
+
+/**
+ * Idempotent init script injected into documents to capture page errors,
+ * unhandled promise rejections, and failed/4xx/5xx fetch & XHR calls.
+ */
+export const DIAGNOSTICS_INIT_SCRIPT = `(function () {
+  try {
+    if (window.__wiseDiagInstalled) return;
+    window.__wiseDiagInstalled = true;
+    var buf = [];
+    var MAX = ${MAX_PAGE_BUFFER};
+    var push = function (ev) {
+      try {
+        buf.push(ev);
+        if (buf.length > MAX) buf.splice(0, buf.length - MAX);
+      } catch (e) {}
+    };
+    window.__wiseDiagDrain = function () {
+      var out = buf.slice();
+      buf.length = 0;
+      return out;
+    };
+    window.addEventListener("error", function (ev) {
+      try {
+        var msg = (ev && ev.message) || "Script error";
+        var src = (ev && ev.filename) || "";
+        var line = (ev && ev.lineno) || 0;
+        push({
+          kind: "page-error",
+          message: src ? (msg + " at " + src + ":" + line) : String(msg),
+          url: src || location.href,
+          ts: Date.now()
+        });
+      } catch (e) {}
+    });
+    window.addEventListener("unhandledrejection", function (ev) {
+      try {
+        var r = ev && ev.reason;
+        var msg = r && r.message ? r.message : String(r || "Unhandled rejection");
+        push({
+          kind: "page-error",
+          message: "UnhandledRejection: " + msg.slice(0, 300),
+          url: location.href,
+          ts: Date.now()
+        });
+      } catch (e) {}
+    });
+    if (typeof window.fetch === "function") {
+      var origFetch = window.fetch;
+      window.fetch = function (input, init) {
+        var started = Date.now();
+        var reqUrl = typeof input === "string" ? input : (input && input.url) || "";
+        var method = ((init && init.method) || (input && input.method) || "GET").toUpperCase();
+        return origFetch.apply(this, arguments).then(function (resp) {
+          if (resp && resp.status >= 400) {
+            push({
+              kind: "network-http",
+              method: method,
+              url: String(resp.url || reqUrl).slice(0, 300),
+              status: resp.status,
+              durationMs: Date.now() - started,
+              ts: Date.now()
+            });
+          }
+          return resp;
+        }, function (err) {
+          push({
+            kind: "network-failed",
+            method: method,
+            url: String(reqUrl).slice(0, 300),
+            message: String((err && err.message) || err || "fetch failed").slice(0, 200),
+            durationMs: Date.now() - started,
+            ts: Date.now()
+          });
+          throw err;
+        });
+      };
+    }
+    if (typeof window.XMLHttpRequest === "function") {
+      var origOpen = XMLHttpRequest.prototype.open;
+      var origSend = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.open = function (method, url) {
+        this.__wiseMethod = String(method || "GET").toUpperCase();
+        this.__wiseUrl = String(url || "");
+        return origOpen.apply(this, arguments);
+      };
+      XMLHttpRequest.prototype.send = function () {
+        var xhr = this;
+        var started = Date.now();
+        xhr.addEventListener("loadend", function () {
+          try {
+            if (xhr.status >= 400) {
+              push({
+                kind: "network-http",
+                method: xhr.__wiseMethod || "GET",
+                url: String(xhr.responseURL || xhr.__wiseUrl || "").slice(0, 300),
+                status: xhr.status,
+                durationMs: Date.now() - started,
+                ts: Date.now()
+              });
+            }
+          } catch (e) {}
+        });
+        xhr.addEventListener("error", function () {
+          try {
+            push({
+              kind: "network-failed",
+              method: xhr.__wiseMethod || "GET",
+              url: String(xhr.__wiseUrl || "").slice(0, 300),
+              message: "XHR network error",
+              durationMs: Date.now() - started,
+              ts: Date.now()
+            });
+          } catch (e) {}
+        });
+        return origSend.apply(this, arguments);
+      };
+    }
+    var origConsoleErr = console.error;
+    if (typeof origConsoleErr === "function") {
+      console.error = function () {
+        try {
+          var parts = [];
+          for (var i = 0; i < arguments.length; i++) {
+            var a = arguments[i];
+            parts.push(typeof a === "string" ? a : (a && a.message) ? a.message : String(a));
+          }
+          push({
+            kind: "console-error",
+            source: "shim",
+            message: parts.join(" ").slice(0, 300),
+            ts: Date.now()
+          });
+        } catch (e) {}
+        return origConsoleErr.apply(this, arguments);
+      };
+    }
+  } catch (e) {}
+})();`;
+
+function formatConsoleEvent(event) {
+  const type = String(event?.type?.() ?? event?.type ?? event?.params?.type ?? "").toLowerCase();
+  if (type !== "error" && type !== "assert" && type !== "warning") return null;
+  let message = "";
+  if (typeof event?.text === "function") {
+    message = String(event.text() ?? "");
+  } else if (typeof event?.text === "string") {
+    message = event.text;
+  } else if (Array.isArray(event?.params?.args)) {
+    message = event.params.args
+      .map((a) => a?.description ?? a?.value ?? "")
+      .filter(Boolean)
+      .join(" ");
+  }
+  message = message.replace(/\s+/g, " ").trim().slice(0, 300);
+  if (!message) return null;
+  return {
+    kind: type === "warning" ? "console-warning" : "console-error",
+    source: "cdp",
+    message,
+    ts: Date.now(),
+  };
+}
+
+/**
+ * Summarize an array of diagnostic events into structured buckets.
+ * @param {Array<any>} events
+ */
+export function summarizeDiagnostics(events) {
+  const consoleErrors = [];
+  const consoleWarnings = [];
+  const pageErrors = [];
+  const failedRequests = [];
+
+  for (const ev of events) {
+    if (!ev || typeof ev !== "object") continue;
+    if (ev.kind === "console-error") {
+      consoleErrors.push(ev.message);
+    } else if (ev.kind === "console-warning") {
+      consoleWarnings.push(ev.message);
+    } else if (ev.kind === "page-error") {
+      pageErrors.push(ev.message);
+    } else if (ev.kind === "network-http") {
+      failedRequests.push(`${ev.method || "GET"} ${ev.url || ""} -> ${ev.status}`);
+    } else if (ev.kind === "network-failed") {
+      failedRequests.push(`${ev.method || "GET"} ${ev.url || ""} -> ${ev.message || "failed"}`);
+    }
+  }
+
+  return {
+    consoleErrors,
+    consoleWarnings,
+    pageErrors,
+    failedRequests,
+    errorCount: consoleErrors.length + pageErrors.length + failedRequests.length,
+    total: consoleErrors.length + consoleWarnings.length + pageErrors.length + failedRequests.length,
+  };
+}
+
+/**
+ * Per-page ring buffer diagnostics store.
+ */
+export function createDiagnosticsStore({ maxEventsPerPage = DEFAULT_MAX_EVENTS } = {}) {
+  let seq = 0;
+  /** @type {Map<unknown, Array<any>>} */
+  const eventsByPage = new Map();
+  /** @type {Set<unknown>} */
+  const consoleAttachedPages = new Set();
+
+  function record(key, ev) {
+    if (!ev || typeof ev !== "object") return;
+    const list = eventsByPage.get(key) ?? [];
+    seq += 1;
+    list.push({ ...ev, seq });
+    if (list.length > maxEventsPerPage) {
+      list.splice(0, list.length - maxEventsPerPage);
+    }
+    eventsByPage.set(key, list);
+  }
+
+  return {
+    async installOnContext(context) {
+      if (typeof context?.addInitScript === "function") {
+        await context.addInitScript(DIAGNOSTICS_INIT_SCRIPT).catch(() => {});
+      }
+    },
+
+    async ensurePage(page, key) {
+      if (!page) return;
+      if (!consoleAttachedPages.has(key) && typeof page.on === "function") {
+        consoleAttachedPages.add(key);
+        try {
+          page.on("console", (ev) => {
+            const formatted = formatConsoleEvent(ev);
+            if (formatted) record(key, formatted);
+          });
+        } catch {
+          consoleAttachedPages.delete(key);
+        }
+      }
+      if (typeof page.evaluate === "function") {
+        await page.evaluate(DIAGNOSTICS_INIT_SCRIPT).catch(() => {});
+      }
+    },
+
+    async drainPage(page, key) {
+      if (!page || typeof page.evaluate !== "function") return;
+      const hasNativeConsole = consoleAttachedPages.has(key);
+      const drained = await page
+        .evaluate("typeof window.__wiseDiagDrain === 'function' ? window.__wiseDiagDrain() : []")
+        .catch(() => []);
+      if (!Array.isArray(drained)) return;
+      for (const ev of drained) {
+        // Avoid duplicating console.error if native page.on('console') is already capturing it.
+        if (hasNativeConsole && ev?.kind === "console-error" && ev?.source === "shim") continue;
+        record(key, ev);
+      }
+    },
+
+    cursor() {
+      return seq;
+    },
+
+    /**
+     * Return only errors/failures recorded after `afterSeq`, or `null` if none occurred.
+     */
+    deltaErrorsSince(key, afterSeq) {
+      const list = eventsByPage.get(key);
+      if (!list || list.length === 0) return null;
+      const fresh = list.filter((ev) => ev.seq > afterSeq);
+      if (fresh.length === 0) return null;
+      const summary = summarizeDiagnostics(fresh);
+      if (summary.errorCount === 0) return null;
+      const out = {};
+      if (summary.pageErrors.length) out.pageErrors = summary.pageErrors;
+      if (summary.consoleErrors.length) out.consoleErrors = summary.consoleErrors;
+      if (summary.failedRequests.length) out.failedRequests = summary.failedRequests;
+      return out;
+    },
+
+    getSummary(key, { clear = false } = {}) {
+      const list = eventsByPage.get(key) ?? [];
+      const summary = summarizeDiagnostics(list);
+      if (clear) eventsByPage.set(key, []);
+      return summary;
+    },
+
+    record,
+
+    invalidate(key) {
+      eventsByPage.delete(key);
+      consoleAttachedPages.delete(key);
+    },
+
+    clear() {
+      eventsByPage.clear();
+      consoleAttachedPages.clear();
+    },
+  };
+}

@@ -69,6 +69,10 @@ const BROWSE_ROOT_COMMANDS: &[&str] = &[
     "accept",
     "report",
     "init",
+    "batch",
+    "mcp",
+    "diagnostics",
+    "trace",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +107,7 @@ pub struct StagehandBrowseConfig {
     pub persist_auth: Option<bool>,
     pub auth_profile: Option<String>,
     pub auto_update: Option<bool>,
+    pub idle_timeout_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -524,7 +529,7 @@ fn sync_user_sidecar(app: &AppHandle) -> Result<PathBuf, String> {
     let src = source_sidecar_scripts(app)?;
     let dest = user_sidecar_dir()?;
     std::fs::create_dir_all(&dest).map_err(|e| format!("无法创建 {}：{e}", dest.display()))?;
-    for name in ["cli.mjs", "argv.mjs", "assert.mjs", "auth.mjs", "runtime.mjs", "ipc.mjs", "updater.mjs", "package.json"] {
+    for name in ["cli.mjs", "argv.mjs", "assert.mjs", "auth.mjs", "runtime.mjs", "ipc.mjs", "updater.mjs", "refs.mjs", "diagnostics.mjs", "content.mjs", "mcp.mjs", "package.json"] {
         let from = src.join(name);
         if from.is_file() {
             copy_file(&from, &dest.join(name))?;
@@ -1129,9 +1134,58 @@ fn wise_browse_command(args: &[&str]) -> Result<Command, String> {
     Ok(cmd)
 }
 
+#[cfg(unix)]
+fn daemon_socket_path() -> Result<PathBuf, String> {
+    Ok(automation_dir()?.join("daemon.sock"))
+}
+
+#[cfg(unix)]
+async fn call_daemon_unix_socket(
+    method: &str,
+    params: Value,
+    max_wait: Duration,
+) -> Result<Option<Value>, String> {
+    let sock = daemon_socket_path()?;
+    if !sock.exists() {
+        return Ok(None);
+    }
+    let stream = match timeout(Duration::from_millis(800), tokio::net::UnixStream::connect(&sock)).await {
+        Ok(Ok(s)) => s,
+        Ok(Err(_)) | Err(_) => return Ok(None),
+    };
+    let (reader_half, mut writer_half) = stream.into_split();
+    let mut payload = json!({ "id": 1, "method": method, "params": params }).to_string();
+    payload.push('\n');
+    if let Err(e) = writer_half.write_all(payload.as_bytes()).await {
+        return Err(format!("写入浏览器守护进程失败：{e}"));
+    }
+    let _ = writer_half.flush().await;
+    let mut reader = BufReader::new(reader_half);
+    let mut line = String::new();
+    match timeout(max_wait, reader.read_line(&mut line)).await {
+        Ok(Ok(0)) => Ok(None),
+        Ok(Ok(_)) => {
+            let parsed: Value = serde_json::from_str(line.trim())
+                .map_err(|e| format!("解析守护进程响应失败：{e}"))?;
+            if parsed.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                Ok(Some(parsed.get("result").cloned().unwrap_or(Value::Null)))
+            } else {
+                let err = parsed
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("守护进程返回错误");
+                Err(err.to_string())
+            }
+        }
+        Ok(Err(e)) => Err(format!("读取守护进程响应失败：{e}")),
+        Err(_) => Err("连接浏览器守护进程超时".into()),
+    }
+}
+
 #[tauri::command]
 pub async fn stagehand_browse_daemon_status() -> Result<Value, String> {
-    let Some(_) = find_wise_browse_binary() else {
+    let cli_available = find_wise_browse_binary().is_some();
+    if !cli_available {
         return Ok(json!({
             "running": false,
             "cliAvailable": false,
@@ -1139,7 +1193,31 @@ pub async fn stagehand_browse_daemon_status() -> Result<Value, String> {
             "title": null,
             "pageCount": 0
         }));
-    };
+    }
+    // Unix 平台直接通过 UnixSocket 查询守护进程，避免每次轮询冷启动 Node/Bun 子进程。
+    #[cfg(unix)]
+    {
+        match call_daemon_unix_socket("status", json!({}), Duration::from_secs(4)).await {
+            Ok(Some(mut value)) => {
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("cliAvailable".into(), json!(true));
+                }
+                return Ok(value);
+            }
+            Ok(None) => {
+                return Ok(json!({
+                    "running": false,
+                    "cliAvailable": true,
+                    "url": null,
+                    "title": null,
+                    "pageCount": 0
+                }));
+            }
+            Err(_) => {
+                // 回退到 CLI 探活
+            }
+        }
+    }
     let cmd = wise_browse_command(&["status"])?;
     let result = run_output(cmd, Duration::from_secs(8)).await?;
     let stdout = result.stdout.trim();
@@ -1163,6 +1241,12 @@ pub async fn stagehand_browse_daemon_status() -> Result<Value, String> {
 
 #[tauri::command]
 pub async fn stagehand_browse_daemon_stop() -> Result<Value, String> {
+    #[cfg(unix)]
+    {
+        if let Ok(Some(value)) = call_daemon_unix_socket("stop", json!({}), Duration::from_secs(12)).await {
+            return Ok(value);
+        }
+    }
     let cmd = wise_browse_command(&["stop"])?;
     let result = run_output(cmd, Duration::from_secs(20)).await?;
     if !result.ok {

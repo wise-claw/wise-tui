@@ -27,7 +27,10 @@ Programmatic form: `wise-collab ui open-web '{"url":"https://example.com","focus
 ## Workflow
 
 1. Confirm the goal (open a site, click, extract, **assert**, or **accept** a page).
-2. Run one CLI command, read JSON stdout (`summary`, `passed`, `reportPath`), then continue.
+2. Prefer **deterministic `@ref` flow** (no extra LLM key, faster and more stable than CSS selectors or `act`):
+   - Run `wise browse snapshot --interactive` to get compact `@e1`, `@e2` element refs.
+   - Use `@eN` directly in `click`, `fill`, `select`, `type`, `get`, `assert`, or `batch`.
+   - When filling forms or running multiple steps, combine them into one `wise browse batch '[...]'` call.
 3. Prefer deterministic `assert` for tests. Use `expect` / `accept` for natural-language acceptance.
 4. After navigation or a failed check, `wise browse screenshot --full` or rely on suite `screenshotOnFail`.
 
@@ -35,10 +38,17 @@ Programmatic form: `wise-collab ui open-web '{"url":"https://example.com","focus
 
 ```bash
 wise browse open https://www.google.com
+wise browse snapshot --interactive
+wise browse click @e3
+wise browse fill @e2 "Wise" --enter
+wise browse batch '[{"fill":"@e2","value":"Wise"},{"click":"@e3"},{"wait":300}]' --trace-on-fail
 wise browse act "click the first search result"
 wise browse extract "extract the page title"
+wise browse get markdown
+wise browse diagnostics [--clear]
+wise browse trace --full
 wise browse assert title contains Google
-wise browse assert visible css=input[name=q]
+wise browse assert visible @e3
 wise browse expect "页面有搜索框"
 wise browse accept --url https://www.google.com --check "title contains Google" --check "visible css=input[name=q]"
 wise browse accept --init login.accept.json
@@ -47,11 +57,12 @@ wise browse report
 wise browse auth wait
 wise browse auth save
 wise browse auth status
-wise browse snapshot
 wise browse screenshot --full
+wise browse screenshot --som --jpeg --quality 75
 wise browse status
 wise browse get title --tab page-id
 wise browse fill '#name' 'Wise' --tab page-id
+wise browse mcp   # stdio MCP Server mode
 wise browse help
 ```
 

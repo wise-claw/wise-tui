@@ -11,6 +11,7 @@ import { bootstrapAppTheme, startSystemThemeWatch } from "./stores/appThemeStore
 import { bootstrapTerminalThemeStore } from "./stores/terminalThemeStore";
 import { bootstrapShowThinkingMessages } from "./stores/showThinkingMessagesStore";
 import { startTerminalThemeSync } from "./services/terminalThemeSync";
+import { startSessionAutoTitleSidecar } from "./services/sessionAutoTitleSidecar";
 import { prefetchModule } from "./utils/prefetchModule";
 import { listenForScreenshotOcrStatus } from "./services/screenshotOcrStatus";
 
@@ -39,6 +40,8 @@ bootstrapTerminalThemeStore();
 startTerminalThemeSync();
 // 思考卡片默认隐藏：React 挂载前灌入持久化值，避免首帧闪出思考过程。
 bootstrapShowThinkingMessages();
+// 异步轻模型旁路：会话首轮完成后静默提炼核心标题并持久化（不额外创建 CLI 会话）。
+startSessionAutoTitleSidecar();
 
 /** 与 App / AppImpl 解析并行预拉工作区首屏 chunk，缩短壳体出现后的等待。 */
 prefetchModule(() => import("./components/AppWorkspaceLayout.lazy"), "AppWorkspaceLayout.lazy");
