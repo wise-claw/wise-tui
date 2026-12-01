@@ -320,3 +320,34 @@ describe("文档预览 tab（PDF / Word / Excel）", () => {
     expect(isFileEditorTabDirty(sheetTab(), "pending")).toBe(false);
   });
 });
+
+describe("分支代码对比 tab", () => {
+  const compareTab = () =>
+    makeTab({
+      relativePath: "wise-branch-compare://%2Frepo",
+      content: "",
+      originalContent: "",
+      branchCompare: {
+        repositoryPath: "/repo",
+        repositoryName: "wise-tui",
+        baseRef: "main",
+        headRef: "feat/compare",
+        mode: "three-dot",
+      },
+    });
+
+  test("磁盘刷新跳过分支对比 tab", () => {
+    const decision = planEditorTabRefresh({
+      tab: compareTab(),
+      effectiveContent: "",
+      diskContent: "irrelevant",
+      isSaving: false,
+    });
+    expect(decision).toEqual({ kind: "skip", reason: "branch-compare" });
+  });
+
+  test("分支对比 tab 永不判脏", () => {
+    expect(isFileEditorTabDirty(compareTab())).toBe(false);
+    expect(isFileEditorTabDirty(compareTab(), "pending")).toBe(false);
+  });
+});

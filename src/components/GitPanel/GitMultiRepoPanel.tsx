@@ -26,6 +26,7 @@ import {
 import { GitMultiRepoLazySection } from "./GitMultiRepoLazySection";
 import { GitRepoSection } from "./GitRepoSection";
 import { GitWorkspaceCommitPush } from "./GitWorkspaceCommitPush";
+import { createBranchCompareTabPath } from "../../utils/branchCompareTab";
 import type { GitPanelOpenFileOptions } from "./types";
 
 interface Props {
@@ -323,6 +324,15 @@ export function GitMultiRepoPanel({
               executionEngine={moreMenuRepository.executionEngine}
               historyActive={historyDrawerOpen}
               onOpenHistory={() => openHistoryForRepository(moreMenuRepository.path)}
+              onOpenBranchCompare={
+                onOpenFile
+                  ? () =>
+                      onOpenFile(createBranchCompareTabPath(moreMenuRepository.path), {
+                        fileRootPath: moreMenuRepository.path,
+                        branchCompare: { repositoryName: moreMenuRepository.name },
+                      })
+                  : undefined
+              }
               onOpenInBrowser={handleOpenActiveRepoInBrowser}
               openingBrowser={openingRemote}
             />

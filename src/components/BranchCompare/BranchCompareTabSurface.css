@@ -1,0 +1,1007 @@
+/* ===== Branch Compare Tab Surface (Clean PR-style Split/Unified Diff) ===== */
+
+.bc-surface {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  background: var(--ant-color-bg-layout, #f7f8fa);
+  color: var(--ant-color-text);
+  overflow: hidden;
+}
+
+/* ── Top Toolbar (Simplified & Focused) ── */
+
+.bc-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  background: var(--ant-color-bg-container, #ffffff);
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  flex-shrink: 0;
+  min-height: 40px;
+}
+
+.bc-toolbar__left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.bc-branch-pair {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bc-branch-select {
+  min-width: 148px;
+  max-width: 248px;
+}
+
+.bc-branch-select-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.bc-branch-select-prefix {
+  font-size: 11px;
+  color: var(--ant-color-text-tertiary);
+  flex-shrink: 0;
+}
+
+.bc-branch-select-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bc-branch-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bc-branch-option__icon {
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary);
+  flex-shrink: 0;
+}
+
+.bc-branch-option__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bc-branch-option__tag {
+  margin-left: auto;
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 16px;
+  border-radius: 4px;
+  background: var(--ant-color-primary-bg);
+  color: var(--ant-color-primary);
+  flex-shrink: 0;
+}
+
+.bc-swap-btn {
+  width: 24px !important;
+  height: 24px !important;
+  padding: 0 !important;
+  color: var(--ant-color-text-secondary) !important;
+  flex-shrink: 0;
+}
+
+.bc-swap-btn:hover {
+  color: var(--ant-color-primary) !important;
+}
+
+.bc-toolbar__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.bc-total-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.bc-stat-add {
+  color: var(--ant-color-success, #2da44e);
+}
+
+.bc-stat-del {
+  color: var(--ant-color-error, #cf222e);
+}
+
+.bc-reviewed-pill {
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-fill-quaternary);
+  color: var(--ant-color-text-secondary);
+  border-radius: 12px;
+  padding: 1px 9px;
+  font-size: 12px;
+  line-height: 20px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.bc-reviewed-pill:hover {
+  border-color: var(--ant-color-primary-border);
+  color: var(--ant-color-primary);
+}
+
+.bc-reviewed-pill--active {
+  border-color: var(--ant-color-primary-border);
+  background: var(--ant-color-primary-bg);
+  color: var(--ant-color-primary);
+  font-weight: 500;
+}
+
+.bc-layout-segmented {
+  font-size: 12px;
+}
+
+.bc-icon-btn {
+  width: 24px !important;
+  height: 24px !important;
+  padding: 0 !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.bc-options-btn {
+  position: relative;
+}
+
+.bc-options-btn--modified::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ant-color-primary);
+}
+
+.bc-options-popover {
+  width: 244px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 2px 0;
+}
+
+.bc-options-popover__group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bc-options-popover__label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ant-color-text);
+}
+
+.bc-options-popover__hint {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ant-color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.bc-options-popover__desc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ant-color-text-tertiary);
+}
+
+.bc-options-popover__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--ant-color-text);
+}
+
+.bc-options-popover__footer {
+  padding-top: 8px;
+  border-top: 1px solid var(--ant-color-border-secondary);
+}
+
+.bc-step-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bc-step-nav__index {
+  font-size: 11px;
+  color: var(--ant-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  min-width: 34px;
+  text-align: center;
+}
+
+/* ── Main Split Workspace ── */
+
+.bc-workspace {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+/* ── Left Changed File Tree ── */
+
+.bc-sidebar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--ant-color-bg-container, #ffffff);
+  overflow: hidden;
+}
+
+.bc-file-tree {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.bc-file-tree__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8px 6px 10px;
+  flex-shrink: 0;
+}
+
+.bc-file-tree__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bc-file-tree__count {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--ant-color-fill-secondary);
+  color: var(--ant-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.bc-file-tree__header-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bc-file-tree__search {
+  padding: 0 8px 8px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  flex-shrink: 0;
+}
+
+.bc-file-tree__filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  flex-shrink: 0;
+}
+
+.bc-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 1px solid transparent;
+  background: var(--ant-color-fill-quaternary);
+  color: var(--ant-color-text-secondary);
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+  line-height: 18px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.bc-filter-pill:hover {
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text);
+}
+
+.bc-filter-pill--active {
+  background: var(--ant-color-primary-bg);
+  border-color: var(--ant-color-primary-border);
+  color: var(--ant-color-primary);
+  font-weight: 500;
+}
+
+.bc-filter-pill__count {
+  font-size: 10px;
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+}
+
+.bc-file-tree__body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px 4px;
+}
+
+.bc-file-tree__empty {
+  padding: 24px 8px;
+}
+
+.bc-tree-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.bc-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 26px;
+  padding-right: 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ant-color-text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.bc-tree-row:hover {
+  background: var(--ant-color-fill-tertiary);
+}
+
+.bc-tree-row--dir {
+  color: var(--ant-color-text-secondary);
+}
+
+.bc-tree-row--active {
+  background: var(--ant-color-primary-bg) !important;
+  color: var(--ant-color-primary);
+  font-weight: 500;
+}
+
+.bc-tree-row--viewed:not(.bc-tree-row--active) {
+  color: var(--ant-color-text-tertiary);
+}
+
+.bc-tree-row--flat {
+  padding-left: 8px;
+  min-height: 32px;
+}
+
+.bc-tree-flat-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 0;
+  line-height: 1.25;
+}
+
+.bc-tree-dir-hint {
+  font-size: 10px;
+  color: var(--ant-color-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bc-tree-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  font-size: 11px;
+  color: var(--ant-color-text-tertiary);
+  transition: transform 0.14s ease;
+  flex-shrink: 0;
+}
+
+.bc-tree-chevron--expanded {
+  transform: rotate(90deg);
+}
+
+.bc-tree-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.bc-tree-icon .explorer-tree-material-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.bc-tree-label {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bc-tree-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.bc-tree-viewed-icon {
+  font-size: 11px;
+  color: var(--ant-color-success, #52c41a);
+}
+
+.bc-tree-status {
+  font-size: 11px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  width: 12px;
+  text-align: center;
+}
+
+/* ── Clean Resize Splitter ── */
+
+.bc-splitter {
+  position: relative;
+  width: 1px;
+  flex-shrink: 0;
+  background: var(--ant-color-border-secondary);
+  z-index: 3;
+}
+
+.bc-splitter--resizable {
+  width: 5px;
+  margin-left: -2px;
+  margin-right: -2px;
+  background: transparent;
+  cursor: col-resize;
+}
+
+.bc-splitter--resizable::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--ant-color-border-secondary);
+  transition: background 0.15s ease;
+}
+
+.bc-splitter--resizable:hover::after {
+  background: var(--ant-color-primary);
+  width: 2px;
+}
+
+/* ── Right Diff Stream ── */
+
+.bc-diff-stream {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px 12px 32px;
+  position: relative;
+}
+
+.bc-center-state {
+  height: 100%;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--ant-color-text-secondary);
+  font-size: 13px;
+}
+
+.bc-stream-refreshing {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+  padding: 4px 10px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  background: var(--ant-color-bg-container);
+  border: 1px solid var(--ant-color-border-secondary);
+}
+
+.bc-diff-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ── Diff Card (overflow: clip preserves sticky card headers!) ── */
+
+.bc-diff-card {
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 8px;
+  background: var(--ant-color-bg-container, #ffffff);
+  overflow: clip;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.bc-diff-card--active {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 42%, var(--ant-color-border-secondary));
+  box-shadow: 0 1px 6px -2px color-mix(in srgb, var(--ant-color-primary) 18%, transparent);
+}
+
+.bc-diff-card__header {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 90%, var(--ant-color-bg-container));
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  border-top-left-radius: 7px;
+  border-top-right-radius: 7px;
+  min-height: 36px;
+}
+
+.bc-diff-card--collapsed .bc-diff-card__header {
+  border-bottom: none;
+  border-radius: 7px;
+}
+
+.bc-diff-card__header-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.bc-diff-card__collapse-btn {
+  border: none;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.bc-diff-card__collapse-btn:hover {
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text);
+}
+
+.bc-status-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 500;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.bc-status-tag--mod {
+  background: color-mix(in srgb, #faad14 16%, transparent);
+  color: color-mix(in srgb, #d48806 88%, var(--ant-color-text));
+}
+
+.bc-status-tag--add {
+  background: color-mix(in srgb, #52c41a 16%, transparent);
+  color: color-mix(in srgb, #389e0d 88%, var(--ant-color-text));
+}
+
+.bc-status-tag--del {
+  background: color-mix(in srgb, #ff4d4f 15%, transparent);
+  color: color-mix(in srgb, #cf1322 88%, var(--ant-color-text));
+}
+
+.bc-status-tag--ren {
+  background: color-mix(in srgb, #1677ff 14%, transparent);
+  color: var(--ant-color-primary);
+}
+
+.bc-diff-card__path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: var(--ant-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bc-diff-card__old-path {
+  color: var(--ant-color-text-tertiary);
+  text-decoration: line-through;
+}
+
+.bc-diff-card__rename-arrow {
+  color: var(--ant-color-text-quaternary);
+}
+
+.bc-diff-card__icon-btn {
+  border: none;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0.65;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+.bc-diff-card__header:hover .bc-diff-card__icon-btn,
+.bc-diff-card__icon-btn:focus-visible {
+  opacity: 1;
+}
+
+.bc-diff-card__icon-btn:hover {
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text);
+}
+
+.bc-diff-card__header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.bc-diff-card__stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.bc-diff-card__binary-badge {
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--ant-color-fill-secondary);
+  color: var(--ant-color-text-secondary);
+}
+
+.bc-diff-card__icon-action {
+  width: 24px !important;
+  height: 24px !important;
+  padding: 0 !important;
+  color: var(--ant-color-text-secondary) !important;
+}
+
+.bc-diff-card__viewed-checkbox {
+  font-size: 12px;
+  user-select: none;
+}
+
+/* ── Diff Card Body & Code Table ── */
+
+.bc-diff-card__body {
+  background: var(--ant-color-bg-container, #ffffff);
+  border-bottom-left-radius: 7px;
+  border-bottom-right-radius: 7px;
+}
+
+.bc-diff-card__placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px 16px;
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.bc-diff-card__placeholder--error {
+  color: var(--ant-color-error);
+}
+
+.bc-diff-card__large-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bc-diff-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.bc-diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-family: "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.bc-col-ln {
+  width: 46px;
+}
+
+.bc-col-sign {
+  width: 18px;
+}
+
+.bc-col-code-split {
+  width: calc(50% - 64px);
+}
+
+.bc-col-code-unified {
+  width: calc(100% - 110px);
+}
+
+.bc-ln {
+  padding: 0 8px 0 6px;
+  text-align: right;
+  vertical-align: top;
+  user-select: none;
+  color: var(--ant-color-text-quaternary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  background: transparent;
+}
+
+.bc-ln--right {
+  border-left: 1px solid var(--ant-color-border-secondary);
+}
+
+.bc-sign {
+  padding: 0;
+  text-align: center;
+  vertical-align: top;
+  user-select: none;
+  font-weight: 600;
+}
+
+.bc-code {
+  padding: 0 10px 0 2px;
+  vertical-align: top;
+  white-space: pre;
+  overflow-x: hidden;
+  text-overflow: clip;
+}
+
+.bc-diff-card__body--wrap .bc-code {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.bc-code-text {
+  display: inline;
+  color: var(--ant-color-text);
+  background: transparent;
+}
+
+/* Diff line semantic tinting (Light Theme) */
+.bc-ln--add,
+.bc-sign--add {
+  background: rgba(46, 160, 67, 0.14);
+  color: #1f7a38;
+}
+
+.bc-code--add {
+  background: rgba(46, 160, 67, 0.1);
+}
+
+.bc-ln--delete,
+.bc-sign--delete {
+  background: rgba(248, 81, 73, 0.14);
+  color: #c92a2a;
+}
+
+.bc-code--delete {
+  background: rgba(248, 81, 73, 0.09);
+}
+
+.bc-ln--empty,
+.bc-sign--empty,
+.bc-code--empty {
+  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 70%, transparent);
+}
+
+.bc-inline-add {
+  background: rgba(46, 160, 67, 0.34);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+.bc-inline-del {
+  background: rgba(248, 81, 73, 0.32);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+/* Dark Theme Diff Tinting */
+:root[data-wise-theme="dark"] .bc-ln--add,
+:root[data-wise-theme="dark"] .bc-sign--add {
+  background: rgba(46, 160, 67, 0.22);
+  color: #7ee787;
+}
+
+:root[data-wise-theme="dark"] .bc-code--add {
+  background: rgba(46, 160, 67, 0.15);
+}
+
+:root[data-wise-theme="dark"] .bc-ln--delete,
+:root[data-wise-theme="dark"] .bc-sign--delete {
+  background: rgba(248, 81, 73, 0.22);
+  color: #ffa198;
+}
+
+:root[data-wise-theme="dark"] .bc-code--delete {
+  background: rgba(248, 81, 73, 0.14);
+}
+
+:root[data-wise-theme="dark"] .bc-inline-add {
+  background: rgba(63, 185, 80, 0.42);
+}
+
+:root[data-wise-theme="dark"] .bc-inline-del {
+  background: rgba(248, 81, 73, 0.42);
+}
+
+/* ── Expand Context Gap Row ── */
+
+.bc-diff-gap-row {
+  border-top: 1px solid var(--ant-color-border-secondary);
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+}
+
+.bc-diff-gap-cell {
+  padding: 0;
+  background: color-mix(in srgb, var(--ant-color-fill-tertiary) 68%, var(--ant-color-bg-container));
+}
+
+.bc-diff-gap-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  height: 26px;
+}
+
+.bc-diff-gap-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: var(--ant-color-text-secondary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 11px;
+  line-height: 20px;
+  padding: 1px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.bc-diff-gap-btn:hover {
+  color: var(--ant-color-primary);
+  background: var(--ant-color-primary-bg);
+}
+
+/* ── Syntax Highlighting inside Branch Compare ── */
+
+.bc-code-text .hljs-comment,
+.bc-code-text .hljs-quote {
+  color: var(--ant-color-text-tertiary);
+  font-style: italic;
+}
+
+.bc-code-text .hljs-keyword,
+.bc-code-text .hljs-selector-tag,
+.bc-code-text .hljs-literal,
+.bc-code-text .hljs-section,
+.bc-code-text .hljs-link {
+  color: color-mix(in srgb, var(--ant-color-primary) 88%, #8250df);
+}
+
+.bc-code-text .hljs-string,
+.bc-code-text .hljs-regexp,
+.bc-code-text .hljs-attribute {
+  color: color-mix(in srgb, var(--ant-color-success) 82%, var(--ant-color-text));
+}
+
+.bc-code-text .hljs-number,
+.bc-code-text .hljs-meta {
+  color: color-mix(in srgb, var(--ant-color-warning) 85%, var(--ant-color-text));
+}
+
+.bc-code-text .hljs-title,
+.bc-code-text .hljs-type,
+.bc-code-text .hljs-built_in,
+.bc-code-text .hljs-name,
+.bc-code-text .hljs-selector-class,
+.bc-code-text .hljs-selector-id {
+  color: color-mix(in srgb, var(--ant-color-info) 85%, #0550ae);
+}
+
+.bc-code-text .hljs-variable,
+.bc-code-text .hljs-template-variable,
+.bc-code-text .hljs-params,
+.bc-code-text .hljs-property {
+  color: var(--ant-color-text);
+}
+
+.bc-code-text .hljs-symbol,
+.bc-code-text .hljs-bullet {
+  color: color-mix(in srgb, var(--ant-color-error) 78%, var(--ant-color-text));
+}

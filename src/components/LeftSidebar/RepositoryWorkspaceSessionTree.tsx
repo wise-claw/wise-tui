@@ -2,6 +2,7 @@ import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo,
 import { Dropdown, Input, Modal, message } from "antd";
 import {
   BookOutlined,
+  BorderOuterOutlined,
   CopyOutlined,
   DatabaseOutlined,
   EditOutlined,
@@ -14,6 +15,7 @@ import {
   PushpinOutlined,
   StopOutlined,
 } from "@ant-design/icons";
+import { openFloatingSession } from "../../stores/floatingSessionStore";
 import { resolveSidebarSessionTitle, sidebarSessionPreferenceKey, updateSidebarSessionPreference, useSidebarSessionPreferences } from "../../stores/sidebarSessionPreferencesStore";
 import type {
   ClaudeSession,
@@ -159,6 +161,8 @@ const WorkspaceSessionHistoryRow = memo(function WorkspaceSessionHistoryRow({
         .catch(() => message.error("保存置顶状态失败"));
     } else if (key === "rename") {
       onRename({ key: preferenceKey, title });
+    } else if (key === "open-floating") {
+      openFloatingSession({ sessionId: session.id });
     } else if (key === "inspect") {
       props.onHistoryDrawerSessionIdChange?.(session.id);
     } else if (key === "cancel") {
@@ -204,6 +208,7 @@ const WorkspaceSessionHistoryRow = memo(function WorkspaceSessionHistoryRow({
           menu={{
             items: withPointerActivateMenuItems([
               { key: "pin", icon: preference?.pinned ? <PushpinFilled /> : <PushpinOutlined />, label: preference?.pinned ? "取消置顶" : "置顶" },
+              { key: "open-floating", icon: <BorderOuterOutlined />, label: "在浮窗中打开" },
               { key: "rename", icon: <EditOutlined />, label: "重命名" },
               ...(props.onHistoryDrawerSessionIdChange ? [{ key: "inspect", icon: <EyeOutlined />, label: "查看完整记录" }] : []),
               ...(running && props.onCancelSessionFromMonitor ? [{ key: "cancel", icon: <StopOutlined />, label: "停止运行", danger: true }] : []),

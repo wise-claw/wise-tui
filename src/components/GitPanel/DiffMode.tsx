@@ -14,6 +14,7 @@ import {
   ApartmentOutlined,
   ArrowDownOutlined,
   AuditOutlined,
+  BranchesOutlined,
   CheckOutlined,
   CloudUploadOutlined,
   HistoryOutlined,
@@ -91,6 +92,7 @@ interface DiffModeProps {
   onOpenFile?: (path: string, options?: GitPanelOpenFileOptions) => void;
   onBranchChanged?: () => void;
   onOpenHistory?: () => void;
+  onOpenBranchCompare?: (opts?: { baseRef?: string; headRef?: string }) => void;
   /** 用户主动关闭某个 error banner；key 与 errors 字典的键一致（如 "commit"）。 */
   onDismissError?: (key: string) => void;
 }
@@ -114,6 +116,7 @@ function DiffModeInner({
   onOpenFile,
   onBranchChanged,
   onOpenHistory,
+  onOpenBranchCompare,
   onDismissError,
 }: DiffModeProps) {
   const { stagedPath, unstagedPath } = useGitChangesSelection(repositoryPath);
@@ -732,6 +735,7 @@ function DiffModeInner({
                 repositoryPath={repositoryPath}
                 branchHint={status.branch}
                 onBranchChanged={onBranchChanged}
+                onCompareWithBranch={onOpenBranchCompare}
               />
               {hasChanges ? (
                 <span className="git-view-toggle">
@@ -886,6 +890,7 @@ function DiffModeInner({
                 repositoryPath={repositoryPath}
                 branchHint={status.branch}
                 onBranchChanged={onBranchChanged}
+                onCompareWithBranch={onOpenBranchCompare}
               />
             </div>
             <div className="git-diff-mode__quick-actions">
@@ -915,6 +920,19 @@ function DiffModeInner({
                   onClick={onOpenHistory}
                 >
                   历史
+                </Button>
+              ) : null}
+              {onOpenBranchCompare ? (
+                <Button
+                  htmlType="button"
+                  type="text"
+                  size="small"
+                  className="git-diff-mode__quick-btn git-diff-mode__quick-btn--compare"
+                  title="对比两个分支的代码变更"
+                  icon={<BranchesOutlined />}
+                  onClick={() => onOpenBranchCompare()}
+                >
+                  对比
                 </Button>
               ) : null}
               <Button

@@ -73,6 +73,12 @@ import {
   destroyWebPreview,
   reloadWebPreview,
 } from "../services/webPreviewRuntime";
+import {
+  createBranchCompareTabPath,
+  isBranchCompareTabPath,
+  type BranchCompareDiffMode,
+  type BranchCompareTabState,
+} from "../utils/branchCompareTab";
 
 /** 外部变更触发磁盘重读的合并节流间隔（毫秒）。git-changed、窗口聚焦、轮询共用。 */
 const EDITOR_EXTERNAL_REFRESH_THROTTLE_MS = 300;
@@ -140,6 +146,11 @@ export interface FileEditorTab {
    * relativePath 即打开时归一化后的 URL（同 URL 重复打开聚焦既有 tab）。
    */
   webPreview?: WebPreviewTabState;
+  /**
+   * 分支代码对比标签页：只读多文件 PR 风格对比视图，不参与磁盘刷新与保存。
+   * relativePath 为 `wise-branch-compare://<encodedRepo>`，同仓库复用同一 tab。
+   */
+  branchCompare?: BranchCompareTabState;
 }
 
 /**
@@ -152,7 +163,7 @@ export interface FileEditorTab {
  * - clear-external-flag：磁盘又变回与 originalContent 一致，清除旧标记。
  */
 export type EditorTabRefreshDecision =
-  | { kind: "skip"; reason: "loading" | "diff" | "saving" | "released" | "document" | "web" }
+  | { kind: "skip"; reason: "loading" | "diff" | "saving" | "released" | "document" | "web" | "branch-compare" }
   | { kind: "unchanged" }
   | { kind: "reload-clean"; disk: string }
   | { kind: "mark-external-changed" }
@@ -174,6 +185,8 @@ export function planEditorTabRefresh(args: {
   if (tab.documentPreview) return { kind: "skip", reason: "document" };
   // 网页预览 tab 渲染远程页面，与磁盘无关。
   if (tab.webPreview) return { kind: "skip", reason: "web" };
+  // 分支对比 tab 对比 Git 历史提交，与工作区单文件磁盘刷新无关。
+  if (tab.branchCompare) return { kind: "skip", reason: "branch-compare" };
   if (isSaving) return { kind: "skip", reason: "saving" };
   // 正文已释放：originalContent 为空，不能走普通对比；由 fingerprint 路径或激活重读处理。
   if (tab.contentReleased) return { kind: "skip", reason: "released" };
@@ -215,12 +228,12 @@ export function mergeEditorRefreshScope(
 export function isFileEditorTabDirty(
   tab: Pick<
     FileEditorTab,
-    "content" | "originalContent" | "contentReleased" | "documentPreview" | "webPreview"
+    "content" | "originalContent" | "contentReleased" | "documentPreview" | "webPreview" | "branchCompare"
   >,
   pending?: string,
 ): boolean {
-  // 文档预览 / 网页预览 tab 只读，正文恒为空串，永远不算脏。
-  if (tab.documentPreview || tab.webPreview) return false;
+  // 文档预览 / 网页预览 / 分支对比 tab 只读，正文恒为空串，永远不算脏。
+  if (tab.documentPreview || tab.webPreview || tab.branchCompare) return false;
   if (tab.contentReleased) return false;
   const effective = pending ?? tab.content;
   if (effective === tab.originalContent) return false;
@@ -1317,8 +1330,104 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     [paneIndex, updatePaneTabs],
   );
 
+  /**
+   * 分支代码对比：在文件面板标签条内直接开 tab（与文件 / 网页标签页同一交互模型）。
+   * 同一仓库复用既有分支对比 tab；若显式传入 baseRef / headRef 则同步更新对比目标。
+   */
+  const openBranchCompareTab = useCallback(
+    (options?: {
+      repositoryPath?: string;
+      repositoryName?: string;
+      baseRef?: string;
+      headRef?: string;
+      mode?: BranchCompareDiffMode;
+    }) => {
+      const rootPath = (options?.repositoryPath?.trim() || repositoryPath?.trim() || "");
+      if (!rootPath) {
+        missingFileRootMessage();
+        return;
+      }
+      const tabPath = createBranchCompareTabPath(rootPath);
+      requestPaneCenterView(paneIndex, "files");
+      const existing = fileEditorTabsRef.current
+        .get(paneIndex)
+        ?.find((t) => t.relativePath === tabPath && t.branchCompare);
+      if (existing?.branchCompare) {
+        const nextBase = options?.baseRef?.trim();
+        const nextHead = options?.headRef?.trim();
+        const nextMode = options?.mode;
+        if (nextBase || nextHead || nextMode) {
+          updatePaneTabs(paneIndex, (prev) =>
+            prev.map((t) =>
+              t.relativePath === tabPath && t.branchCompare
+                ? {
+                    ...t,
+                    branchCompare: {
+                      ...t.branchCompare,
+                      repositoryName: options?.repositoryName ?? t.branchCompare.repositoryName,
+                      baseRef: nextBase ?? t.branchCompare.baseRef,
+                      headRef: nextHead ?? t.branchCompare.headRef,
+                      mode: nextMode ?? t.branchCompare.mode,
+                    },
+                  }
+                : t,
+            ),
+          );
+        }
+        updatePaneActivePath(paneIndex, () => tabPath);
+        return;
+      }
+      const slot: FileEditorTab = {
+        relativePath: tabPath,
+        rootPath,
+        content: "",
+        originalContent: "",
+        loading: false,
+        focusLine: null,
+        branchCompare: {
+          repositoryPath: rootPath,
+          repositoryName: options?.repositoryName,
+          baseRef: options?.baseRef?.trim() ?? "",
+          headRef: options?.headRef?.trim() ?? "",
+          mode: options?.mode ?? "three-dot",
+        },
+      };
+      updatePaneTabs(paneIndex, (prev) => [...prev, slot]);
+      updatePaneActivePath(paneIndex, () => tabPath);
+    },
+    [paneIndex, repositoryPath, updatePaneActivePath, updatePaneTabs],
+  );
+
+  const updateBranchCompareTab = useCallback(
+    (relativePath: string, patch: Partial<BranchCompareTabState>) => {
+      updatePaneTabs(paneIndex, (prev) => {
+        const idx = prev.findIndex((t) => t.relativePath === relativePath && t.branchCompare);
+        if (idx < 0) return prev;
+        const tab = prev[idx]!;
+        const current = tab.branchCompare!;
+        const keys = Object.keys(patch) as Array<keyof BranchCompareTabState>;
+        if (!keys.some((key) => current[key] !== patch[key])) return prev;
+        const next = [...prev];
+        next[idx] = { ...tab, branchCompare: { ...current, ...patch } };
+        return next;
+      });
+    },
+    [paneIndex, updatePaneTabs],
+  );
+
   const openRepositoryFile = useCallback(
     (relativePath: string, opts?: GitPanelOpenFileOptions) => {
+      // 分支代码对比 tab（来自 Git 工具栏 / 分支切换器 / 编辑器顶栏）
+      if (isBranchCompareTabPath(relativePath) || opts?.branchCompare) {
+        openBranchCompareTab({
+          repositoryPath: opts?.fileRootPath?.trim() || repositoryPath?.trim() || "",
+          repositoryName: opts?.branchCompare?.repositoryName,
+          baseRef: opts?.branchCompare?.baseRef,
+          headRef: opts?.branchCompare?.headRef,
+          mode: opts?.branchCompare?.mode,
+        });
+        return;
+      }
       // 显式 http(s) / 新标签页地址 → 网页预览 tab（文件树 / Git 面板不会产出 URL，
       // 此分支服务于「打开网页」菜单 / 标签条入口、命令式 openFile(url) 等）。
       if (isWebPreviewUrl(relativePath)) {
@@ -1364,7 +1473,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
       }
       void loadEditorFile(relativePath, opts);
     },
-    [openWebPreviewTab, openRepositoryDocumentTab, paneIndex, loadEditorFile, loadCommitCompareDiffFile, loadCommitDiffFile, loadGitDiffFile, openRepositoryBinaryPreview, openRepositoryExternalFile, requestPaneCenterView],
+    [openBranchCompareTab, openWebPreviewTab, openRepositoryDocumentTab, paneIndex, loadEditorFile, loadCommitCompareDiffFile, loadCommitDiffFile, loadGitDiffFile, openRepositoryBinaryPreview, openRepositoryExternalFile, requestPaneCenterView, repositoryPath],
   );
 
   const closeFileEditorPanel = useCallback(() => {
@@ -1456,8 +1565,8 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     if (!tab || tab.loading) {
       return;
     }
-    // 文档预览 / 网页预览 tab 只读：content 恒为空串，绝不能落到写入路径上。
-    if (tab.documentPreview || tab.webPreview) {
+    // 文档预览 / 网页预览 / 分支对比 tab 只读：content 恒为空串，绝不能落到写入路径上。
+    if (tab.documentPreview || tab.webPreview || tab.branchCompare) {
       return;
     }
     const saveKey = pendingKey(paneIndex, fileEditorActivePath);
@@ -1599,6 +1708,8 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
           if (tab.documentPreview) return false;
           // 网页预览 tab 渲染远程页面，与磁盘无关。
           if (tab.webPreview) return false;
+          // 分支对比 tab 对比 Git 提交，与工作区磁盘刷新无关。
+          if (tab.branchCompare) return false;
           if (savingPathsRef.current.has(tab.relativePath)) return false;
           if (repoPath && tab.rootPath.trim() !== repoPath) return false;
           return true;
@@ -1802,6 +1913,13 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         });
         return;
       }
+      // 分支对比 tab：递增 refreshNonce 触发分支列表与差异重新拉取。
+      if (tab.branchCompare) {
+        updateBranchCompareTab(relativePath, {
+          refreshNonce: (tab.branchCompare.refreshNonce ?? 0) + 1,
+        });
+        return;
+      }
       const rootPath = tab.rootPath.trim();
       if (!rootPath) {
         missingFileRootMessage();
@@ -1872,7 +1990,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         message.error(`重新加载失败：${relativePath}`);
       }
     },
-    [applyExternalDiskContent, loadRepositoryDocumentTab, paneIndex, updatePaneTabs, updateWebPreviewTab],
+    [applyExternalDiskContent, loadRepositoryDocumentTab, paneIndex, updateBranchCompareTab, updatePaneTabs, updateWebPreviewTab],
   );
   reloadEditorTabFromDiskRef.current = reloadEditorTabFromDisk;
 
@@ -2062,6 +2180,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     fileEditorActivePath,
     fileEditorTabs,
     mdPreviewByPath,
+    openBranchCompareTab,
     openRepositoryFile,
     openWebPreviewTab,
     refreshOpenEditorTabsFromDisk,
@@ -2070,6 +2189,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     saveEditor,
     setEditorTabMdPreview,
     setFileEditorActivePath,
+    updateBranchCompareTab,
     updateFileEditorTabContent,
     updateWebPreviewTab,
   };

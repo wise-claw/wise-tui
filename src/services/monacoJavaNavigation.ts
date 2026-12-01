@@ -1909,13 +1909,13 @@ export async function resolveJavaHoverAtPosition(args: {
 
   // 6) 字段 / 参数 / 局部变量 / 类型引用
   const ident = extractIdentifierAtColumn(lineContent, column);
-  const word = ident?.word ?? "";
-  if (!word) return null;
+  if (!ident) return null;
+  const { word } = ident;
   const wordRange: IRange = {
     startLineNumber: lineNumber,
-    startColumn: ident!.start + 1,
+    startColumn: ident.startColumn,
     endLineNumber: lineNumber,
-    endColumn: ident!.end + 1,
+    endColumn: ident.endColumn,
   };
 
   const { enclosingMethod } = findJavaEnclosingContext(analysis, lineNumber);

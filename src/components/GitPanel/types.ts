@@ -1,10 +1,18 @@
 import type { GitFileStatus } from "../../types";
+import type { BranchCompareDiffMode } from "../../utils/branchCompareTab";
 
 /** Passed when opening a file from the Git changes list so the editor can show the built-in diff. */
 export type GitPanelOpenFileOptions = {
   fromGitChanges?: "staged" | "unstaged";
   fromCommit?: { sha: string };
   fromCommitCompare?: { baseSha: string; headSha: string };
+  /** 打开两个分支的代码对比标签页（复用右侧文件面板标签体系）。 */
+  branchCompare?: {
+    baseRef?: string;
+    headRef?: string;
+    mode?: BranchCompareDiffMode;
+    repositoryName?: string;
+  };
   line?: number | null;
   column?: number | null;
   /** 每次显式代码跳转递增/时间戳，确保重复跳到同一行也能再次定位与高亮闪光。 */

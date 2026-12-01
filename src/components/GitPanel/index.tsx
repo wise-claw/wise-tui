@@ -49,6 +49,7 @@ import { hasUnstagedFilesUnderDirectory, GIT_STATUS_BACKGROUND_REFRESH_MS, GIT_W
 import { startGitPanelPush, type GitCommitDraftHandle } from "./promptGitCommitMessage";
 import { GitMultiRepoPanel } from "./GitMultiRepoPanel";
 import type { GitPanelRepositoryEntry } from "../../utils/workspaceRepositoryTreeSelect";
+import { createBranchCompareTabPath } from "../../utils/branchCompareTab";
 import type { GitPanelOpenFileOptions } from "./types";
 import "./index.css";
 
@@ -159,6 +160,20 @@ function GitSingleRepoPanel({
       });
     },
     [onOpenFile, repositoryPath],
+  );
+
+  const handleOpenBranchCompare = useCallback(
+    (opts?: { baseRef?: string; headRef?: string }) => {
+      if (!repositoryPath || !onOpenFile) return;
+      handleOpenRepoFile(createBranchCompareTabPath(repositoryPath), {
+        branchCompare: {
+          repositoryName,
+          baseRef: opts?.baseRef,
+          headRef: opts?.headRef,
+        },
+      });
+    },
+    [handleOpenRepoFile, onOpenFile, repositoryName, repositoryPath],
   );
 
   const loadStatus = useCallback(async (opts?: { silent?: boolean; force?: boolean }) => {
@@ -582,6 +597,7 @@ function GitSingleRepoPanel({
             executionEngine={executionEngine}
             historyActive={historyDrawerOpen}
             onOpenHistory={() => setHistoryDrawerOpen(true)}
+            onOpenBranchCompare={onOpenFile ? () => handleOpenBranchCompare() : undefined}
             onOpenInBrowser={handleOpenRemoteInBrowser}
             openingBrowser={openingRemote}
             onFlowOperationDone={() => void loadStatus({ silent: true })}
@@ -623,6 +639,7 @@ function GitSingleRepoPanel({
               onOpenFile={handleOpenRepoFile}
               onBranchChanged={() => void loadStatus({ silent: true })}
               onOpenHistory={() => setHistoryDrawerOpen(true)}
+              onOpenBranchCompare={onOpenFile ? handleOpenBranchCompare : undefined}
               onDismissError={handleDismissError}
             />
           )

@@ -10,15 +10,17 @@ afterEach(() => {
   clearCodeReviewFindings("/repo");
 });
 
-test("toolbar exposes history, browser, and code review without a More menu", () => {
+test("toolbar exposes history, branch compare, browser, and code review without a More menu", () => {
   const html = renderToStaticMarkup(
     <GitPanelMoreMenu
       repositoryPath="/repo"
       onOpenHistory={() => {}}
+      onOpenBranchCompare={() => {}}
       onOpenInBrowser={() => {}}
     />,
   );
   expect(html).toContain('aria-label="提交历史"');
+  expect(html).toContain('aria-label="分支对比"');
   expect(html).toContain('aria-label="在浏览器中打开仓库"');
   expect(html).toContain('aria-label="代码评审"');
   expect(html).not.toContain('aria-label="更多 Git 操作"');

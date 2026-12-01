@@ -54,6 +54,7 @@ import {
   workingTreeNeedsCommitMessage,
 } from "./gitPanelUtils";
 import { startGitPanelPush, type GitCommitDraftHandle } from "./promptGitCommitMessage";
+import { createBranchCompareTabPath } from "../../utils/branchCompareTab";
 import type { GitPanelOpenFileOptions } from "./types";
 
 export interface GitRepoSectionEntry {
@@ -177,6 +178,20 @@ function GitRepoSectionInner({
       });
     },
     [onOpenFile, repositoryPath],
+  );
+
+  const handleOpenBranchCompare = useCallback(
+    (opts?: { baseRef?: string; headRef?: string }) => {
+      if (!repositoryPath || !onOpenFile) return;
+      handleOpenRepoFile(createBranchCompareTabPath(repositoryPath), {
+        branchCompare: {
+          repositoryName: entry.name,
+          baseRef: opts?.baseRef,
+          headRef: opts?.headRef,
+        },
+      });
+    },
+    [entry.name, handleOpenRepoFile, onOpenFile, repositoryPath],
   );
 
   useEffect(() => {
@@ -741,6 +756,7 @@ function GitRepoSectionInner({
             repositoryName={entry.name}
             executionEngine={entry.executionEngine}
             onOpenHistory={onOpenHistory}
+            onOpenBranchCompare={onOpenFile ? () => handleOpenBranchCompare() : undefined}
             onOpenInBrowser={handleOpenRemoteInBrowser}
             openingBrowser={openingRemote}
           />
@@ -783,6 +799,7 @@ function GitRepoSectionInner({
                 onOpenFile={handleOpenRepoFile}
                 onBranchChanged={() => void loadStatus({ silent: true })}
                 onOpenHistory={onOpenHistory}
+                onOpenBranchCompare={onOpenFile ? handleOpenBranchCompare : undefined}
                 onDismissError={handleDismissError}
               />
             )

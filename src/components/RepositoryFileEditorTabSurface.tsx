@@ -63,6 +63,7 @@ import { RepositoryCanvasPreview } from "./RepositoryCanvasPreview";
 import { RepositoryDocumentPreview } from "./RepositoryDocumentPreview";
 import { WebPageTabSurface } from "./WebPageTabSurface";
 import type { WebPreviewTabState } from "../utils/webPreviewUrl";
+import type { BranchCompareTabState } from "../utils/branchCompareTab";
 import { usePersistentDomScroll } from "../hooks/usePersistentDomScroll";
 import {
   fileEditorViewStateKey,
@@ -78,6 +79,9 @@ const MonacoEditor = lazyWithRetry(() =>
 
 const LazyGitBlameCommitModal = lazyWithRetry(() =>
   import("./GitBlameCommitModal").then((m) => ({ default: m.GitBlameCommitModal })),
+);
+const LazyBranchCompareTabSurface = lazyWithRetry(() =>
+  import("./BranchCompare").then((m) => ({ default: m.BranchCompareTabSurface })),
 );
 
 export interface RepositoryFileEditorTabSurfaceProps {
@@ -109,6 +113,8 @@ export interface RepositoryFileEditorTabSurfaceProps {
   onOpenWebPage?: (url: string) => void;
   /** 网页预览 tab 状态回写（hook 内 useCallback，引用稳定）。 */
   onWebPreviewChange?: (relativePath: string, patch: Partial<WebPreviewTabState>) => void;
+  /** 分支对比 tab 状态回写（hook 内 useCallback，引用稳定）。 */
+  onBranchCompareChange?: (relativePath: string, patch: Partial<BranchCompareTabState>) => void;
   /** 行内 Git 追溯 → 提交详情弹窗内打开变更文件（commit diff）。 */
   onOpenRepositoryFile?: (relativePath: string, options?: GitPanelOpenFileOptions) => void;
 }
@@ -137,6 +143,7 @@ export function repositoryFileEditorTabSurfacePropsEqual(
     prev.onNavigateToFile !== next.onNavigateToFile ||
     prev.onOpenWebPage !== next.onOpenWebPage ||
     prev.onWebPreviewChange !== next.onWebPreviewChange ||
+    prev.onBranchCompareChange !== next.onBranchCompareChange ||
     prev.onOpenRepositoryFile !== next.onOpenRepositoryFile
   ) {
     return false;
@@ -169,7 +176,14 @@ export function repositoryFileEditorTabSurfacePropsEqual(
     a.webPreview?.canGoBack !== b.webPreview?.canGoBack ||
     a.webPreview?.canGoForward !== b.webPreview?.canGoForward ||
     a.webPreview?.zoom !== b.webPreview?.zoom ||
-    a.webPreview?.error !== b.webPreview?.error
+    a.webPreview?.error !== b.webPreview?.error ||
+    // 分支对比状态：仓库 / 分支 / 模式 / 刷新令牌变化都需要重渲染。
+    a.branchCompare?.repositoryPath !== b.branchCompare?.repositoryPath ||
+    a.branchCompare?.repositoryName !== b.branchCompare?.repositoryName ||
+    a.branchCompare?.baseRef !== b.branchCompare?.baseRef ||
+    a.branchCompare?.headRef !== b.branchCompare?.headRef ||
+    a.branchCompare?.mode !== b.branchCompare?.mode ||
+    (a.branchCompare?.refreshNonce ?? 0) !== (b.branchCompare?.refreshNonce ?? 0)
   ) {
     return false;
   }
@@ -296,6 +310,7 @@ function RepositoryFileEditorTabSurface({
   onNavigateToFile,
   onOpenWebPage,
   onWebPreviewChange,
+  onBranchCompareChange,
   onOpenRepositoryFile,
 }: RepositoryFileEditorTabSurfaceProps) {
   const viewStateKey = fileEditorViewStateKey({
@@ -458,6 +473,7 @@ function RepositoryFileEditorTabSurface({
       tab.diffOriginal === undefined &&
       !tab.documentPreview &&
       !tab.webPreview &&
+      !tab.branchCompare &&
       !canvasPreview &&
       !mdPreview &&
       blameRepoPath &&
@@ -907,6 +923,7 @@ function RepositoryFileEditorTabSurface({
       tab.diffOriginal === undefined &&
       !tab.documentPreview &&
       !tab.webPreview &&
+      !tab.branchCompare &&
       !canvasPreview &&
       !mdPreview,
   );
@@ -958,6 +975,7 @@ function RepositoryFileEditorTabSurface({
       tab.diffOriginal === undefined &&
       !tab.documentPreview &&
       !tab.webPreview &&
+      !tab.branchCompare &&
       !canvasPreview &&
       !mdPreview,
   );
@@ -1081,6 +1099,32 @@ function RepositoryFileEditorTabSurface({
           onStateChange={onWebPreviewChange}
           onOpenUrl={onOpenWebPage}
         />
+      </div>
+    );
+  }
+
+  // 分支代码对比 tab：多文件 PR 风格分栏/单栏差异视图，常驻保活保留已选分支与已查看状态。
+  if (tab.branchCompare) {
+    return (
+      <div
+        className={`app-file-editor-tab-surface${isActive ? " app-file-editor-tab-surface--active" : ""}`}
+        aria-hidden={!isActive}
+      >
+        <Suspense
+          fallback={
+            <div className="app-file-editor-loading">
+              <Spin size="small" />
+            </div>
+          }
+        >
+          <LazyBranchCompareTabSurface
+            relativePath={tab.relativePath}
+            state={tab.branchCompare}
+            isActive={isActive}
+            onStateChange={onBranchCompareChange}
+            onOpenRepositoryFile={onOpenRepositoryFile}
+          />
+        </Suspense>
       </div>
     );
   }

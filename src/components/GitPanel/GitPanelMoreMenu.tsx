@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { Button, message } from "antd";
-import { AuditOutlined, GlobalOutlined, HistoryOutlined } from "@ant-design/icons";
+import { AuditOutlined, BranchesOutlined, GlobalOutlined, HistoryOutlined } from "@ant-design/icons";
 import { GIT_REVIEW_SHORTCUT_LABEL } from "../../constants/gitUiEvents";
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import { openCodeReviewDrawer } from "../../constants/workflowUiEvents";
@@ -17,6 +17,7 @@ interface GitPanelMoreMenuProps {
   executionEngine?: SessionExecutionEngine | string | null;
   historyActive?: boolean;
   onOpenHistory?: () => void;
+  onOpenBranchCompare?: () => void;
   onOpenInBrowser?: () => void;
   openingBrowser?: boolean;
   onFlowOperationDone?: () => void;
@@ -31,6 +32,7 @@ export function GitPanelMoreMenu({
   executionEngine,
   historyActive = false,
   onOpenHistory,
+  onOpenBranchCompare,
   onOpenInBrowser,
   openingBrowser = false,
   onOpenCodeReview,
@@ -81,6 +83,17 @@ export function GitPanelMoreMenu({
           className={`git-panel-more-btn${historyActive ? " git-panel-more-btn--active" : ""}`}
           icon={<HistoryOutlined />}
           onClick={onOpenHistory}
+        />
+      ) : null}
+      {onOpenBranchCompare ? (
+        <Button
+          type="text"
+          size="small"
+          title="分支代码对比"
+          aria-label="分支对比"
+          className="git-panel-more-btn"
+          icon={<BranchesOutlined />}
+          onClick={onOpenBranchCompare}
         />
       ) : null}
       {onOpenInBrowser ? (

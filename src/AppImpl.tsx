@@ -1,5 +1,10 @@
 import { OPEN_SELECTION_IN_SPLIT } from "./services/messageSelectionActions";
 import {
+  migrateFloatingSessionId,
+  toggleFloatingSession,
+  useFloatingSessionId,
+} from "./stores/floatingSessionStore";
+import {
   Suspense,
   useCallback,
   useEffect,
@@ -1117,6 +1122,7 @@ export default function App() {
       // 走 markSessionTabMigrated：同步写 extraPanesLatestRef，避免 effect 727
       // （清理已不存在的 session 引用）在迁移瞬态误清 companion slot。
       migrateCollabSessionBindings(fromTabId, toClaudeSessionId);
+      migrateFloatingSessionId(fromTabId, toClaudeSessionId);
       markSessionTabMigratedRef.current(fromTabId, toClaudeSessionId);
       migrateRepositoryMainSessionBindingTabIdsRef.current(fromTabId, toClaudeSessionId);
       void migratePromptContextSessionKey(fromTabId, toClaudeSessionId);
@@ -1128,10 +1134,20 @@ export default function App() {
     [],
   );
 
+  const floatingSessionId = useFloatingSessionId();
+
   const companionSessionIds = useMemo(() => {
-    if (paneCount <= 1) return [];
-    return extraPanes.map((p) => p.sessionId).filter((id): id is string => Boolean(id));
-  }, [paneCount, extraPanes]);
+    const ids = new Set<string>();
+    if (paneCount > 1) {
+      for (const pane of extraPanes) {
+        if (pane.sessionId) ids.add(pane.sessionId);
+      }
+    }
+    if (floatingSessionId) {
+      ids.add(floatingSessionId);
+    }
+    return [...ids];
+  }, [paneCount, extraPanes, floatingSessionId]);
 
   const {
     sessions,
@@ -3135,6 +3151,18 @@ export default function App() {
         toggleWorkspaceQuickActionsPanel();
         return;
       }
+      // ⌥F / Alt+F：打开或关闭独立浮窗会话
+      if (
+        e.altKey &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        (e.code === "KeyF" || e.key === "f" || e.key === "F")
+      ) {
+        e.preventDefault();
+        toggleFloatingSession();
+        return;
+      }
       // ⌘⇧K / Ctrl+Shift+K：打开或关闭 Wise 能力指挥台。
       if (mod && e.shiftKey && !e.altKey && (e.code === "KeyK" || e.key === "k" || e.key === "K")) {
         e.preventDefault();
@@ -3604,6 +3632,17 @@ export default function App() {
       return sessionId;
     },
     [activeRepository, closeSession, createSession, executeSession, repositories],
+  );
+
+  const handleCreateFloatingSession = useCallback(
+    async (repository: Repository): Promise<string | null> => {
+      return createSession(
+        repository.path,
+        repositorySessionTabDisplayName(repository),
+        { skipActivate: true },
+      );
+    },
+    [createSession],
   );
 
   const handleActivityBarSelectSettings = useCallback(() => {
@@ -4569,6 +4608,7 @@ export default function App() {
       skillsHubProps={skillsHubProps}
       historyTranscriptDrawerProps={historyTranscriptDrawerProps}
       progressMonitorDrawerProps={progressMonitorDrawerProps}
+      onCreateFloatingSession={handleCreateFloatingSession}
     />
     </Suspense>
     <RepositoryRunCommandModalHost repositories={repositories} />

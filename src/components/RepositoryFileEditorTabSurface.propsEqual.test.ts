@@ -156,4 +156,47 @@ describe("repositoryFileEditorTabSurfacePropsEqual", () => {
     });
     expect(repositoryFileEditorTabSurfacePropsEqual(prev, next)).toBe(false);
   });
+
+  test("branchCompare tab 状态不变保持 memo，分支/模式/刷新变化触发更新", () => {
+    const branchCompare = {
+      repositoryPath: "/repo",
+      repositoryName: "wise-tui",
+      baseRef: "main",
+      headRef: "feat/compare",
+      mode: "three-dot" as const,
+      refreshNonce: 0,
+    };
+    const base = makeTab({
+      relativePath: "wise-branch-compare://%2Frepo",
+      rootPath: "/repo",
+      content: "",
+      originalContent: "",
+      branchCompare,
+    });
+    const prev = makeProps({ tab: base });
+    const same = makeProps({
+      tab: { ...base, branchCompare: { ...branchCompare } },
+      onTabContentChange: prev.onTabContentChange,
+      onCloseTab: prev.onCloseTab,
+      onReloadTab: prev.onReloadTab,
+      onMdPreviewRequestedChange: prev.onMdPreviewRequestedChange,
+    });
+    expect(repositoryFileEditorTabSurfacePropsEqual(prev, same)).toBe(true);
+
+    for (const patch of [
+      { baseRef: "develop" },
+      { headRef: "feat/other" },
+      { mode: "two-dot" as const },
+      { refreshNonce: 1 },
+    ]) {
+      const changed = makeProps({
+        tab: { ...base, branchCompare: { ...branchCompare, ...patch } },
+        onTabContentChange: prev.onTabContentChange,
+        onCloseTab: prev.onCloseTab,
+        onReloadTab: prev.onReloadTab,
+        onMdPreviewRequestedChange: prev.onMdPreviewRequestedChange,
+      });
+      expect(repositoryFileEditorTabSurfacePropsEqual(prev, changed)).toBe(false);
+    }
+  });
 });

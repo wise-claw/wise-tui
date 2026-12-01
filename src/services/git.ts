@@ -21,6 +21,7 @@ import type {
   GitGraphResponse,
   GitCommitDetailResponse,
   GitCompareCommitsResponse,
+  GitCompareBranchesResponse,
   GitBlameFileResponse,
   GitBranchEntry,
   GitWorktreeEntry,
@@ -201,6 +202,20 @@ export async function gitCompareCommits(
   headSha: string,
 ): Promise<GitCompareCommitsResponse> {
   return invoke<GitCompareCommitsResponse>("git_compare_commits", { path, baseSha, headSha });
+}
+
+export async function gitCompareBranches(
+  path: string,
+  baseRef: string,
+  headRef: string,
+  mode: "three-dot" | "two-dot" = "three-dot",
+): Promise<GitCompareBranchesResponse> {
+  return invoke<GitCompareBranchesResponse>("git_compare_branches", {
+    path,
+    baseRef,
+    headRef,
+    mode,
+  });
 }
 
 export async function gitCreateTag(

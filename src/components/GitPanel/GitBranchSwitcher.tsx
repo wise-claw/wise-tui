@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { DeleteOutlined } from "@ant-design/icons";
+import { DeleteOutlined, SwapOutlined } from "@ant-design/icons";
 import { Button, Checkbox, Empty, Input, Modal, Popconfirm, Popover, Select, Spin, message } from "antd";
 import { gitCheckoutBranch, gitCreateBranch, gitDeleteBranch, gitListBranches, gitStatus } from "../../services/git";
 import type { GitBranchEntry } from "../../types";
@@ -20,6 +20,8 @@ export interface GitBranchSwitcherProps {
   repositoryPath: string;
   branchHint?: string | null;
   onBranchChanged?: () => void;
+  /** 点击分支行上的「与当前分支对比」或顶栏「对比分支」按钮时触发。 */
+  onCompareWithBranch?: (opts?: { baseRef?: string; headRef?: string }) => void;
   className?: string;
 }
 
@@ -27,6 +29,7 @@ export function GitBranchSwitcher({
   repositoryPath,
   branchHint,
   onBranchChanged,
+  onCompareWithBranch,
   className,
 }: GitBranchSwitcherProps) {
   const [activeBranch, setActiveBranch] = useState<string>(branchHint?.trim() || "-");
@@ -235,13 +238,32 @@ export function GitBranchSwitcher({
           onClick={stopPopoverPointerBubble}
         >
           <div className="app-claude-branch-popover__controls">
-            <Input
-              size="small"
-              placeholder="搜索分支..."
-              className="app-claude-branch-popover__search-input"
-              value={branchQuery}
-              onChange={(event) => setBranchQuery(event.target.value)}
-            />
+            <div className="app-claude-branch-popover__search-row">
+              <Input
+                size="small"
+                placeholder="搜索分支..."
+                className="app-claude-branch-popover__search-input"
+                value={branchQuery}
+                onChange={(event) => setBranchQuery(event.target.value)}
+              />
+              {onCompareWithBranch ? (
+                <Button
+                  size="small"
+                  type="default"
+                  className="app-claude-branch-popover__compare-open-btn"
+                  icon={<SwapOutlined />}
+                  title="打开分支代码对比"
+                  onMouseDown={stopPopoverPointerBubble}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setBranchPopoverOpen(false);
+                    onCompareWithBranch();
+                  }}
+                >
+                  对比
+                </Button>
+              ) : null}
+            </div>
             <div className="app-claude-branch-popover__section-title">创建分支</div>
             <div className="app-claude-branch-popover__create-inline-row">
               <Input
@@ -321,6 +343,25 @@ export function GitBranchSwitcher({
                             {formatRelativeTime(item.lastCommitTimestamp)}
                           </span>
                         </button>
+                        {!item.isCurrent && onCompareWithBranch ? (
+                          <Button
+                            type="text"
+                            size="small"
+                            className="app-claude-branch-popover__item-compare"
+                            icon={<SwapOutlined />}
+                            aria-label={`与分支 ${item.name} 对比`}
+                            title={`以 ${item.name} 为基准对比当前分支`}
+                            onMouseDown={stopPopoverPointerBubble}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setBranchPopoverOpen(false);
+                              onCompareWithBranch({
+                                baseRef: item.name,
+                                headRef: activeBranch !== "-" && activeBranch !== "(detached)" ? activeBranch : undefined,
+                              });
+                            }}
+                          />
+                        ) : null}
                         {!item.isCurrent ? (
                           <Popconfirm
                             title={`删除本地分支「${item.name}」？`}
@@ -357,19 +398,39 @@ export function GitBranchSwitcher({
                   <>
                     <div className="app-claude-branch-popover__section-title">远程分支</div>
                     {remoteBranches.map((item) => (
-                      <button
-                        key={`remote-${item.name}`}
-                        type="button"
-                        className={`app-claude-branch-popover__item ${item.isCurrent ? "app-claude-branch-popover__item--active" : ""}`}
-                        title={item.name}
-                        onClick={() => void handleCheckoutBranch(item.name)}
-                        disabled={branchActionLoading}
-                      >
-                        <span className="app-claude-branch-popover__item-name" title={item.name}>{item.name}</span>
-                        <span className="app-claude-branch-popover__item-meta">
-                          {formatRelativeTime(item.lastCommitTimestamp)}
-                        </span>
-                      </button>
+                      <div key={`remote-${item.name}`} className="app-claude-branch-popover__item-wrap">
+                        <button
+                          type="button"
+                          className={`app-claude-branch-popover__item ${item.isCurrent ? "app-claude-branch-popover__item--active" : ""}`}
+                          title={item.name}
+                          onClick={() => void handleCheckoutBranch(item.name)}
+                          disabled={branchActionLoading}
+                        >
+                          <span className="app-claude-branch-popover__item-name" title={item.name}>{item.name}</span>
+                          <span className="app-claude-branch-popover__item-meta">
+                            {formatRelativeTime(item.lastCommitTimestamp)}
+                          </span>
+                        </button>
+                        {onCompareWithBranch ? (
+                          <Button
+                            type="text"
+                            size="small"
+                            className="app-claude-branch-popover__item-compare"
+                            icon={<SwapOutlined />}
+                            aria-label={`与远程分支 ${item.name} 对比`}
+                            title={`以 ${item.name} 为基准对比当前分支`}
+                            onMouseDown={stopPopoverPointerBubble}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setBranchPopoverOpen(false);
+                              onCompareWithBranch({
+                                baseRef: item.name,
+                                headRef: activeBranch !== "-" && activeBranch !== "(detached)" ? activeBranch : undefined,
+                              });
+                            }}
+                          />
+                        ) : null}
+                      </div>
                     ))}
                   </>
                 )}

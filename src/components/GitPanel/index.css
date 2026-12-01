@@ -1766,6 +1766,38 @@
   min-width: 0;
 }
 
+.app-claude-branch-popover__search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.app-claude-branch-popover__search-row .app-claude-branch-popover__search-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.app-claude-branch-popover__compare-open-btn {
+  flex-shrink: 0;
+  font-size: 11px !important;
+  padding: 0 8px !important;
+}
+
+.app-claude-branch-popover__item-compare.ant-btn {
+  flex-shrink: 0;
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--ant-color-text-quaternary);
+  transition: color 0.15s ease;
+}
+
+.app-claude-branch-popover__item-compare.ant-btn:hover {
+  color: var(--ant-color-primary) !important;
+  background: color-mix(in srgb, var(--ant-color-primary) 10%, transparent) !important;
+}
+
 .app-claude-branch-popover__item-delete.ant-btn {
   flex-shrink: 0;
   width: 22px;

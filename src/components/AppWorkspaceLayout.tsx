@@ -70,6 +70,7 @@ import { requestExplorerFocus } from "../constants/explorerUiEvents";
 import { writePendingExplorerReveal } from "../utils/pendingExplorerReveal";
 import { resolveExplorerRevealTargetForOpen } from "../utils/explorerRevealTarget";
 import type { WebPreviewTabState } from "../utils/webPreviewUrl";
+import type { BranchCompareTabState } from "../utils/branchCompareTab";
 import { useRepositoryFileEditor } from "../hooks/useRepositoryFileEditor";
 import { useWorkspaceFileTreeRail } from "../hooks/useWorkspaceFileTreeRail";
 import { hydrateOpenAppPreference } from "../services/openAppPreference";
@@ -102,6 +103,8 @@ import type { ScheduledTasksWorkbenchProps } from "./ScheduledTasksWorkbench/Sch
 import type { WorkflowsWorkbenchProps } from "./WorkflowsWorkbench/WorkflowsWorkbench";
 import type { WritingStudioProps } from "./WritingStudio/WritingStudio";
 import type { WiseCapabilityHubModalProps } from "./WiseCapabilityHub/WiseCapabilityHubModal";
+import { FloatingSessionHost } from "./FloatingSession";
+import type { Repository } from "../types";
 /** 与 AppWorkspaceLayout 求值并行预拉取首屏关键子 chunk。 */
 const leftSidebarChunk = import("./LeftSidebar");
 const claudeSessionsChunk = import("./ClaudeSessions");
@@ -249,6 +252,10 @@ interface RepositoryFileEditorPanelContextValue {
   onOpenWebPage?: (url: string) => void;
   /** 网页预览 tab 状态回写。 */
   onWebPreviewChange?: (relativePath: string, patch: Partial<WebPreviewTabState>) => void;
+  /** 打开分支代码对比 tab（标签条按钮）。 */
+  onOpenBranchCompare?: () => void;
+  /** 分支对比 tab 状态回写。 */
+  onBranchCompareChange?: (relativePath: string, patch: Partial<BranchCompareTabState>) => void;
 }
 
 const RepositoryFileEditorVisibilityContext = createContext(false);
@@ -346,6 +353,7 @@ const PaneEditorHost = memo(function PaneEditorHost({
     fileEditorActivePath,
     fileEditorTabs,
     mdPreviewByPath,
+    openBranchCompareTab,
     openRepositoryFile,
     openWebPreviewTab,
     reloadEditorTabFromDisk,
@@ -353,6 +361,7 @@ const PaneEditorHost = memo(function PaneEditorHost({
     saveEditor,
     setEditorTabMdPreview,
     setFileEditorActivePath,
+    updateBranchCompareTab,
     updateFileEditorTabContent,
     updateWebPreviewTab,
   } = useRepositoryFileEditor({ repositoryPath: repositoryPath ?? null, paneIndex });
@@ -400,6 +409,8 @@ const PaneEditorHost = memo(function PaneEditorHost({
       onTabContentChange: updateFileEditorTabContent,
       onOpenWebPage: openWebPreviewTab,
       onWebPreviewChange: updateWebPreviewTab,
+      onOpenBranchCompare: () => openBranchCompareTab(),
+      onBranchCompareChange: updateBranchCompareTab,
       preview: repositoryBinaryPreview,
       // web 预览 tab 的 rootPath 为空串：用 || 回退到 pane 仓库，避免空串顶掉
       // 其它文件 tab 依赖的 repositoryPath（TS 环境 / git 装饰）。
@@ -421,9 +432,11 @@ const PaneEditorHost = memo(function PaneEditorHost({
     closeFileEditorPanel,
     closeRepositoryBinaryPreview,
     closeFileEditorTab,
+    openBranchCompareTab,
     openWebPreviewTab,
     reloadEditorTabFromDisk,
     saveEditor,
+    updateBranchCompareTab,
     updateFileEditorTabContent,
     updateWebPreviewTab,
     repositoryBinaryPreview,
@@ -687,6 +700,8 @@ const ConnectedRepositoryFileEditorPanel = memo(function ConnectedRepositoryFile
     onTabContentChange,
     onOpenWebPage,
     onWebPreviewChange,
+    onOpenBranchCompare,
+    onBranchCompareChange,
     repositoryPath,
     saving,
     tabs,
@@ -718,6 +733,8 @@ const ConnectedRepositoryFileEditorPanel = memo(function ConnectedRepositoryFile
           onRevealInExplorer={revealInExplorer ?? undefined}
           onOpenWebPage={onOpenWebPage}
           onWebPreviewChange={onWebPreviewChange}
+          onOpenBranchCompare={onOpenBranchCompare}
+          onBranchCompareChange={onBranchCompareChange}
           onOpenRepositoryFile={openFile}
         />
       </Suspense>
@@ -850,6 +867,7 @@ export interface AppWorkspaceLayoutProps {
   onRightWidthChange: (widthPx: number) => void;
   onConsumeRepositoryFileOpenRequest: () => void;
   repositoryFileOpenRequest?: OpenRepositoryFileDetail | null;
+  onCreateFloatingSession?: (repository: Repository) => Promise<string | null>;
 }
 
 function PanelLoadingFallback() {
@@ -923,6 +941,7 @@ export function AppWorkspaceLayout({
   onRightWidthChange: _onRightWidthChange,
   onConsumeRepositoryFileOpenRequest,
   repositoryFileOpenRequest,
+  onCreateFloatingSession,
 }: AppWorkspaceLayoutProps) {
   const themeConfig = useMemo(() => buildAppThemeConfig(dark), [dark]);
   const claudeSessionsRef = useRef(claudeSessionsProps.sessions);
@@ -2364,6 +2383,52 @@ export function AppWorkspaceLayout({
                     <LazyWiseCapabilityHubModal {...capabilityHubProps} />
                   </Suspense>
                 </ErrorBoundary>
+              ) : null}
+
+              {onCreateFloatingSession ? (
+                <FloatingSessionHost
+                  sessions={claudeSessionsProps.sessions}
+                  repositories={claudeSessionsProps.repositories ?? []}
+                  projects={claudeSessionsProps.projects ?? []}
+                  activeRepository={claudeSessionsProps.activeRepository}
+                  repositoryMainBindings={claudeSessionsProps.repositoryMainBindings}
+                  employees={claudeSessionsProps.employees}
+                  mentionEmployees={claudeSessionsProps.mentionEmployees}
+                  workflowTemplates={claudeSessionsProps.workflowTemplates}
+                  workflowGraphStatusByWorkflowId={claudeSessionsProps.workflowGraphStatusByWorkflowId}
+                  codexAvailable={claudeSessionsProps.codexAvailable}
+                  cursorAvailable={claudeSessionsProps.cursorAvailable}
+                  opencodeAvailable={claudeSessionsProps.opencodeAvailable}
+                  qoderAvailable={claudeSessionsProps.qoderAvailable}
+                  antigravityAvailable={claudeSessionsProps.antigravityAvailable}
+                  deepseekAvailable={claudeSessionsProps.deepseekAvailable}
+                  codebuddyAvailable={claudeSessionsProps.codebuddyAvailable}
+                  onCreateFloatingSession={onCreateFloatingSession}
+                  onExecuteSession={claudeSessionsProps.onExecuteSession}
+                  onCancelSession={claudeSessionsProps.onCancelSession}
+                  onUpdateSessionModel={claudeSessionsProps.onUpdateSessionModel}
+                  onUpdateSessionConnectionKind={claudeSessionsProps.onUpdateSessionConnectionKind}
+                  onUpdateSessionUltracode={claudeSessionsProps.onUpdateSessionUltracode}
+                  onUpdateSessionCodexReasoningEffort={claudeSessionsProps.onUpdateSessionCodexReasoningEffort}
+                  onUpdateSessionClaudeReasoningEffort={claudeSessionsProps.onUpdateSessionClaudeReasoningEffort}
+                  onUpdateSessionExecutionEngine={claudeSessionsProps.onUpdateSessionExecutionEngine}
+                  onOpenExecutionEnvironment={claudeSessionsProps.onOpenExecutionEnvironment}
+                  onRespondToQuestion={claudeSessionsProps.onRespondToQuestion}
+                  onDismissQuestion={claudeSessionsProps.onDismissQuestion}
+                  onRespondToPermission={claudeSessionsProps.onRespondToPermission}
+                  onToggleTodo={claudeSessionsProps.onToggleTodo}
+                  onClearFollowups={claudeSessionsProps.onClearFollowups}
+                  onClearRevertItems={claudeSessionsProps.onClearRevertItems}
+                  onSendFollowup={claudeSessionsProps.onSendFollowup}
+                  onRestoreRevert={claudeSessionsProps.onRestoreRevert}
+                  onAppendSystemMessage={claudeSessionsProps.onAppendSystemMessage}
+                  onAppendUserMessage={claudeSessionsProps.onAppendUserMessage}
+                  onCompactSessionHistory={claudeSessionsProps.onCompactSessionHistory}
+                  onClearSessionHistory={claudeSessionsProps.onClearSessionHistory}
+                  onSwitchMainSession={claudeSessionsProps.onSwitchSession}
+                  onOpenTaskDetail={claudeSessionsProps.onOpenTaskDetail}
+                  onOpenHistorySessionInInspector={claudeSessionsProps.onOpenHistorySessionInInspector}
+                />
               ) : null}
 
             </AntdApp>

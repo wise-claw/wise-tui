@@ -135,6 +135,36 @@ pub(crate) struct GitCompareCommitsResponse {
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct GitBranchCompareFile {
+    path: String,
+    old_path: Option<String>,
+    status: String,
+    additions: usize,
+    deletions: usize,
+    is_binary: bool,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GitCompareBranchesResponse {
+    base_ref: String,
+    head_ref: String,
+    mode: String,
+    base_sha: String,
+    head_sha: String,
+    effective_base_sha: String,
+    merge_base_sha: Option<String>,
+    base_summary: String,
+    head_summary: String,
+    ahead_count: usize,
+    behind_count: usize,
+    total_additions: usize,
+    total_deletions: usize,
+    files: Vec<GitBranchCompareFile>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct GitBlameLineEntry {
     line: u32,
     sha: String,
@@ -1760,6 +1790,198 @@ pub(crate) async fn git_compare_commits(
 ) -> Result<GitCompareCommitsResponse, String> {
     run_git_blocking("git_compare_commits", move || {
         git_compare_commits_blocking(path, base_sha, head_sha)
+    })
+    .await
+}
+
+fn parse_numstat_z(repo_path: &str, base_sha: &str, head_sha: &str) -> HashMap<String, (usize, usize, bool)> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo_path)
+        .args([
+            "-c",
+            "core.quotepath=false",
+            "diff",
+            "-M",
+            "--numstat",
+            "-z",
+            base_sha,
+            head_sha,
+        ])
+        .env("LC_ALL", "C")
+        .output();
+    let Ok(output) = output else {
+        return HashMap::new();
+    };
+    if !output.status.success() {
+        return HashMap::new();
+    }
+    let tokens: Vec<String> = output
+        .stdout
+        .split(|b| *b == 0)
+        .map(|slice| String::from_utf8_lossy(slice).to_string())
+        .collect();
+    let mut map = HashMap::new();
+    let mut idx = 0usize;
+    while idx < tokens.len() {
+        let entry = &tokens[idx];
+        idx += 1;
+        if entry.is_empty() {
+            continue;
+        }
+        let mut parts = entry.splitn(3, '\t');
+        let adds_str = parts.next().unwrap_or("0");
+        let dels_str = parts.next().unwrap_or("0");
+        let rest_path = parts.next().unwrap_or("");
+        let is_binary = adds_str == "-" || dels_str == "-";
+        let adds = if is_binary { 0 } else { adds_str.parse().unwrap_or(0) };
+        let dels = if is_binary { 0 } else { dels_str.parse().unwrap_or(0) };
+
+        let key_path = if rest_path.is_empty() {
+            // Rename/copy under `-z`: `adds\tdels\t\0old_path\0new_path\0`
+            let _old_path = tokens.get(idx).cloned().unwrap_or_default();
+            let new_path = tokens.get(idx + 1).cloned().unwrap_or_default();
+            idx += 2;
+            new_path
+        } else {
+            rest_path.to_string()
+        };
+        if !key_path.is_empty() {
+            map.insert(key_path, (adds, dels, is_binary));
+        }
+    }
+    map
+}
+
+fn git_compare_branches_blocking(
+    path: String,
+    base_ref: String,
+    head_ref: String,
+    mode: Option<String>,
+) -> Result<GitCompareBranchesResponse, String> {
+    let base_ref_trimmed = base_ref.trim().to_string();
+    let head_ref_trimmed = head_ref.trim().to_string();
+    if base_ref_trimmed.is_empty() || head_ref_trimmed.is_empty() {
+        return Err("请选择基准分支和对比分支".to_string());
+    }
+    let normalized_mode = match mode.as_deref().map(str::trim) {
+        Some("two-dot") => "two-dot".to_string(),
+        _ => "three-dot".to_string(),
+    };
+
+    let repo = open_repo(&path)?;
+    let base = find_peeled_commit(&repo, &base_ref_trimmed)?;
+    let head = find_peeled_commit(&repo, &head_ref_trimmed)?;
+    let base_oid = base.id();
+    let head_oid = head.id();
+
+    let merge_base_oid = repo.merge_base(base_oid, head_oid).ok();
+    let (ahead_count, behind_count) = repo
+        .graph_ahead_behind(head_oid, base_oid)
+        .unwrap_or((0, 0));
+
+    let effective_base = if normalized_mode == "three-dot" {
+        if let Some(mb_oid) = merge_base_oid {
+            repo.find_commit(mb_oid).unwrap_or_else(|_| base.clone())
+        } else {
+            base.clone()
+        }
+    } else {
+        base.clone()
+    };
+
+    let effective_base_sha = effective_base.id().to_string();
+    let head_sha = head_oid.to_string();
+    let base_tree = effective_base.tree().map_err(|e| e.to_string())?;
+    let head_tree = head.tree().map_err(|e| e.to_string())?;
+
+    let mut diff = repo
+        .diff_tree_to_tree(Some(&base_tree), Some(&head_tree), None)
+        .map_err(|e| e.to_string())?;
+    let mut find_opts = git2::DiffFindOptions::new();
+    find_opts.renames(true);
+    let _ = diff.find_similar(Some(&mut find_opts));
+
+    let line_stats = parse_numstat_z(&path, &effective_base_sha, &head_sha);
+
+    let mut files = Vec::new();
+    let mut total_additions = 0usize;
+    let mut total_deletions = 0usize;
+
+    diff.foreach(
+        &mut |delta, _| {
+            let new_p = delta
+                .new_file()
+                .path()
+                .map(|p| p.to_string_lossy().to_string());
+            let old_p = delta
+                .old_file()
+                .path()
+                .map(|p| p.to_string_lossy().to_string());
+            let path_val = new_p
+                .clone()
+                .or_else(|| old_p.clone())
+                .unwrap_or_default();
+            if path_val.is_empty() {
+                return true;
+            }
+            let status_str = delta_status_label(delta.status()).to_string();
+            let old_path = match (&old_p, &new_p) {
+                (Some(o), Some(n)) if o != n => Some(o.clone()),
+                _ => None,
+            };
+            let (additions, deletions, stat_binary) = line_stats
+                .get(&path_val)
+                .copied()
+                .unwrap_or((0, 0, false));
+            let is_binary = stat_binary || delta.old_file().is_binary() || delta.new_file().is_binary();
+            total_additions += additions;
+            total_deletions += deletions;
+            files.push(GitBranchCompareFile {
+                path: path_val,
+                old_path,
+                status: status_str,
+                additions,
+                deletions,
+                is_binary,
+            });
+            true
+        },
+        None,
+        None,
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+
+    files.sort_by(|left, right| left.path.cmp(&right.path));
+
+    Ok(GitCompareBranchesResponse {
+        base_ref: base_ref_trimmed,
+        head_ref: head_ref_trimmed,
+        mode: normalized_mode,
+        base_sha: base_oid.to_string(),
+        head_sha,
+        effective_base_sha,
+        merge_base_sha: merge_base_oid.map(|oid| oid.to_string()),
+        base_summary: base.summary().unwrap_or("").to_string(),
+        head_summary: head.summary().unwrap_or("").to_string(),
+        ahead_count,
+        behind_count,
+        total_additions,
+        total_deletions,
+        files,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn git_compare_branches(
+    path: String,
+    base_ref: String,
+    head_ref: String,
+    mode: Option<String>,
+) -> Result<GitCompareBranchesResponse, String> {
+    run_git_blocking("git_compare_branches", move || {
+        git_compare_branches_blocking(path, base_ref, head_ref, mode)
     })
     .await
 }
@@ -3581,5 +3803,89 @@ mod repository_acquire_tests {
             derive_folder_name_from_git_url("git@github.com:org/wise.git"),
             "wise"
         );
+    }
+}
+
+#[cfg(test)]
+mod branch_compare_tests {
+    use super::*;
+    use std::fs;
+    use std::path::Path;
+
+    fn run_git_test(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .expect("git command");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn compare_branches_supports_three_dot_and_two_dot_and_renames() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let path_str = root.to_string_lossy().to_string();
+
+        run_git_test(root, &["init", "-b", "main"]);
+        run_git_test(root, &["config", "user.name", "Test"]);
+        run_git_test(root, &["config", "user.email", "test@example.com"]);
+
+        fs::write(root.join("common.txt"), "line1\nline2\n").unwrap();
+        fs::write(root.join("to_rename.txt"), "alpha\nbeta\ngamma\n").unwrap();
+        run_git_test(root, &["add", "."]);
+        run_git_test(root, &["commit", "-m", "initial"]);
+
+        // Create feature branch and make changes + rename
+        run_git_test(root, &["checkout", "-b", "feature/diff"]);
+        fs::write(root.join("common.txt"), "line1\nline2-edited\nline3\n").unwrap();
+        fs::write(root.join("added.txt"), "hello\nworld\n").unwrap();
+        fs::rename(root.join("to_rename.txt"), root.join("renamed.txt")).unwrap();
+        run_git_test(root, &["add", "."]);
+        run_git_test(root, &["commit", "-m", "feature changes"]);
+
+        // Advance main independently so main and feature diverge
+        run_git_test(root, &["checkout", "main"]);
+        fs::write(root.join("main_only.txt"), "only on main\n").unwrap();
+        run_git_test(root, &["add", "."]);
+        run_git_test(root, &["commit", "-m", "main advances"]);
+
+        // Three-dot (PR diff): should ONLY include feature/diff's changes, NOT main_only.txt
+        let three_dot = git_compare_branches_blocking(
+            path_str.clone(),
+            "main".to_string(),
+            "feature/diff".to_string(),
+            Some("three-dot".to_string()),
+        )
+        .expect("three-dot compare");
+
+        assert_eq!(three_dot.mode, "three-dot");
+        assert_eq!(three_dot.ahead_count, 1);
+        assert_eq!(three_dot.behind_count, 1);
+        assert!(three_dot.merge_base_sha.is_some());
+        assert!(three_dot.files.iter().all(|f| f.path != "main_only.txt"));
+        assert!(three_dot.files.iter().any(|f| f.path == "added.txt" && f.status == "A" && f.additions == 2));
+        assert!(three_dot.files.iter().any(|f| f.path == "common.txt" && f.status == "M" && f.additions == 2 && f.deletions == 1));
+        assert!(three_dot.files.iter().any(|f| f.path == "renamed.txt" && f.old_path.as_deref() == Some("to_rename.txt") && f.status == "R"));
+
+        // Two-dot (direct tip diff): should ALSO show main_only.txt as deleted in feature/diff
+        let two_dot = git_compare_branches_blocking(
+            path_str,
+            "main".to_string(),
+            "feature/diff".to_string(),
+            Some("two-dot".to_string()),
+        )
+        .expect("two-dot compare");
+
+        assert_eq!(two_dot.mode, "two-dot");
+        assert_eq!(two_dot.effective_base_sha, two_dot.base_sha);
+        assert!(two_dot.files.iter().any(|f| f.path == "main_only.txt" && f.status == "D"));
     }
 }

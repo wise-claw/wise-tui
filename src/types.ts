@@ -594,6 +594,32 @@ export interface GitCompareCommitsResponse {
   files: GitCommitFileChange[];
 }
 
+export interface GitBranchCompareFile {
+  path: string;
+  oldPath?: string | null;
+  status: string;
+  additions: number;
+  deletions: number;
+  isBinary: boolean;
+}
+
+export interface GitCompareBranchesResponse {
+  baseRef: string;
+  headRef: string;
+  mode: "three-dot" | "two-dot";
+  baseSha: string;
+  headSha: string;
+  effectiveBaseSha: string;
+  mergeBaseSha: string | null;
+  baseSummary: string;
+  headSummary: string;
+  aheadCount: number;
+  behindCount: number;
+  totalAdditions: number;
+  totalDeletions: number;
+  files: GitBranchCompareFile[];
+}
+
 export interface GitBlameLineEntry {
   line: number;
   sha: string;
