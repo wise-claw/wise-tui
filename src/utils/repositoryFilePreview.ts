@@ -28,7 +28,7 @@ const MONACO_LANGUAGE_BY_EXTENSION: Record<string, string> = {
   scss: "scss",
   html: "html",
   htm: "html",
-  vue: "html",
+  vue: "vue",
   vm: "html",
   vtl: "html",
 

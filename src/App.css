@@ -1278,41 +1278,18 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
   overflow: hidden;
 }
 
-/* 全屏展示：脱离中栏 flex，fixed 铺满整窗（盖住左栏/顶栏），Esc 或右上按钮退出。
- * z-index 取 900：高于应用内布局层（左栏 1、分隔条、待办浮层 ≤ 10），
- * 仍低于 antd 弹层（弹窗/下拉/气泡 1000+），全屏里打开的下拉与弹窗不会被压在下面。 */
+/* 全屏展示：在当前会话主区（.app-claude-chat-main）内铺满，覆盖左侧消息区与底部输入处理栏，
+ * 保留左侧工作区/文件树边栏与顶栏；⌘B / Ctrl+B、Esc 或右上按钮切换。
+ * z-index 取 1050：高于会话区内浮层（待执行队列 1000、通知停靠 10、分隔条 4、右栏 3）；
+ * `.app-claude-chat-main` 自身带 `contain: layout style` 隔离层叠上下文，不会压住挂在 body 的 antd 弹窗/下拉。 */
 .app-file-editor-panel--fullscreen {
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: 900;
+  z-index: 1050;
   box-sizing: border-box;
   min-height: 0;
   border-bottom: 0;
   border-radius: 0;
-}
-
-/* 全屏后标签栏就是整窗最顶行，而 macOS 叠加标题栏的红绿灯浮在内容之上，
- * 会把第一个标签的文件名盖住。这里沿用左栏顶栏 / 文件树轨道 / cockpit 头部的同一套
- * 安全区写法，只给标签条加左侧留白（不垫高整行，与 VS Code 的标题栏标签条一致）。
- * 常态不生效：此时标签栏在中栏内，红绿灯压的是左栏顶栏。 */
-@media (display-mode: window-controls-overlay) {
-  .app-file-editor-panel--fullscreen .app-file-editor-tabs-scroll {
-    padding-left: max(14px, calc(env(titlebar-area-x, 0px) + env(titlebar-area-width, 0px) + 12px));
-  }
-}
-
-html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-tabs-scroll {
-  padding-left: max(84px, calc(env(titlebar-area-x, 0px) + env(titlebar-area-width, 0px) + 8px));
-}
-
-/* 兜底：`contain: paint` / `contain: layout`（会话区性能护栏）会把祖先变成 fixed 的包含块，
- * 使「全屏」只铺满中栏而盖不住整个窗口。主路径已由面板 portal 到 .ant-app 解决；
- * 这里覆盖 portal 目标缺失（非标准挂载）时的原地渲染路径。 */
-.app-main-layout:has(.app-file-editor-panel--fullscreen) .app-claude-chat-body,
-.app-main-layout:has(.app-file-editor-panel--fullscreen) .app-claude-chat-main,
-.app-main-layout:has(.app-file-editor-panel--fullscreen) .app-claude-chat-workbench,
-.app-main-layout:has(.app-file-editor-panel--fullscreen) .app-claude-chat-center-pane {
-  contain: none;
 }
 
 .app-file-editor-header {
@@ -1697,12 +1674,238 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
 :root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-glyph--mapper {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='16' viewBox='0 0 18 16'%3E%3Ccircle cx='6.5' cy='8' r='5.5' fill='%23b392f0' fill-opacity='0.2' stroke='%23b392f0' stroke-width='1.2'/%3E%3Ctext x='6.5' y='10.8' text-anchor='middle' font-family='ui-sans-serif,system-ui,sans-serif' font-size='7' font-weight='700' fill='%23c8adff'%3EM%3C/text%3E%3Cpath d='M14.2 4.5v6.5m0 0l-2-2m2 2l2-2' stroke='%23c8adff' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E");
 }
+.app-file-editor-monaco .wise-java-glyph--subclass {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='16' viewBox='0 0 18 16'%3E%3Ccircle cx='6.5' cy='8' r='5.5' fill='%232e9d5b' fill-opacity='0.14' stroke='%232e9d5b' stroke-width='1.2'/%3E%3Ctext x='6.5' y='11' text-anchor='middle' font-family='ui-sans-serif,system-ui,sans-serif' font-size='8' font-weight='700' fill='%231e7e46'%3EC%3C/text%3E%3Cpath d='M14.2 4.5v6.5m0 0l-2-2m2 2l2-2' stroke='%232e9d5b' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E");
+}
+:root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-glyph--subclass {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='16' viewBox='0 0 18 16'%3E%3Ccircle cx='6.5' cy='8' r='5.5' fill='%234ec978' fill-opacity='0.18' stroke='%234ec978' stroke-width='1.2'/%3E%3Ctext x='6.5' y='11' text-anchor='middle' font-family='ui-sans-serif,system-ui,sans-serif' font-size='8' font-weight='700' fill='%2357d983'%3EC%3C/text%3E%3Cpath d='M14.2 4.5v6.5m0 0l-2-2m2 2l2-2' stroke='%2357d983' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E");
+}
+
+/* ── Java 按住 Cmd/Ctrl 悬停单符号激活链接（无常驻下划线） ── */
+.app-file-editor-monaco .wise-java-cmd-hover-link {
+  text-decoration: underline !important;
+  text-underline-offset: 2px;
+  color: #1677ff !important;
+}
+.app-file-editor-monaco .wise-java-cmd-hover-link--impl {
+  color: #1e7e46 !important;
+}
+:root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-cmd-hover-link {
+  color: #58a6ff !important;
+}
+:root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-cmd-hover-link--impl {
+  color: #57d983 !important;
+}
+.app-file-editor-monaco .wise-java-cmd-hover-active .view-lines,
+.app-file-editor-monaco .wise-java-cmd-hover-active .view-line {
+  cursor: pointer !important;
+}
+
+/* ── Java 跳转落点短暂闪光高亮（仿 IDEA 跳转反馈） ── */
+@keyframes wise-java-jump-flash {
+  0% {
+    background-color: rgba(22, 119, 255, 0.22);
+  }
+  100% {
+    background-color: rgba(22, 119, 255, 0);
+  }
+}
+.app-file-editor-monaco .wise-java-jump-flash-line {
+  animation: wise-java-jump-flash 0.75s ease-out forwards;
+}
+:root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-jump-flash-line {
+  animation-name: wise-java-jump-flash-dark;
+}
+@keyframes wise-java-jump-flash-dark {
+  0% {
+    background-color: rgba(88, 166, 255, 0.24);
+  }
+  100% {
+    background-color: rgba(88, 166, 255, 0);
+  }
+}
+
+/* ── Java 顶部 IDEA 风格导航面包屑栏 ── */
+.wise-java-breadcrumb-bar {
+  flex: 0 0 auto;
+  height: 27px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  background: var(--wise-surface-rail, var(--ant-color-bg-layout));
+  font-size: 11.5px;
+  user-select: none;
+  overflow: hidden;
+}
+.wise-java-breadcrumb-bar__nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.wise-java-breadcrumb-bar__icon-btn {
+  width: 21px;
+  height: 20px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ant-color-text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.wise-java-breadcrumb-bar__icon-btn:hover:not(:disabled) {
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text);
+}
+.wise-java-breadcrumb-bar__icon-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+.wise-java-breadcrumb-bar__trail {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.wise-java-breadcrumb-bar__seg--muted {
+  color: var(--ant-color-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 190px;
+}
+.wise-java-breadcrumb-bar__sep {
+  color: var(--ant-color-text-quaternary);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.wise-java-breadcrumb-bar__crumb {
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  padding: 1px 5px;
+  color: var(--ant-color-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background-color 0.12s ease;
+}
+.wise-java-breadcrumb-bar__crumb:hover {
+  background: var(--ant-color-fill-tertiary);
+}
+.wise-java-breadcrumb-bar__crumb--method {
+  font-weight: 400;
+  color: var(--ant-color-text-secondary);
+}
+.wise-java-breadcrumb-bar__actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.wise-java-breadcrumb-bar__action-btn {
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  padding: 2px 6px;
+  color: var(--ant-color-text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.wise-java-breadcrumb-bar__action-btn:hover {
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text);
+}
+
+/* ── IDEA 风格符号小圆标（C / I / E / R / @ / m / f） ── */
+.wise-java-sym-badge {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+.wise-java-sym-badge--class {
+  background: rgba(43, 125, 233, 0.16);
+  color: #1b63c7;
+}
+.wise-java-sym-badge--interface {
+  background: rgba(46, 157, 91, 0.16);
+  color: #1e7e46;
+}
+.wise-java-sym-badge--enum {
+  background: rgba(217, 119, 6, 0.16);
+  color: #b45309;
+}
+.wise-java-sym-badge--record {
+  background: rgba(19, 111, 99, 0.16);
+  color: #136f63;
+}
+.wise-java-sym-badge--annotation {
+  background: rgba(140, 114, 0, 0.16);
+  color: #8c7200;
+}
+.wise-java-sym-badge--method {
+  background: rgba(214, 51, 108, 0.14);
+  color: #be185d;
+}
+.wise-java-sym-badge--field {
+  background: rgba(107, 47, 179, 0.15);
+  color: #6b2fb3;
+}
+:root[data-wise-theme="dark"] .wise-java-sym-badge--class {
+  color: #6cb6ff;
+}
+:root[data-wise-theme="dark"] .wise-java-sym-badge--interface {
+  color: #57d983;
+}
+:root[data-wise-theme="dark"] .wise-java-sym-badge--enum {
+  color: #f5b971;
+}
+:root[data-wise-theme="dark"] .wise-java-sym-badge--record {
+  color: #4ec9b0;
+}
+:root[data-wise-theme="dark"] .wise-java-sym-badge--annotation {
+  color: #d2b74a;
+}
+:root[data-wise-theme="dark"] .wise-java-sym-badge--method {
+  color: #f472b6;
+}
+:root[data-wise-theme="dark"] .wise-java-sym-badge--field {
+  color: #c586c0;
+}
 
 /* ── Java 多目标跳转悬浮选择器 ── */
 .wise-java-nav-picker {
   position: absolute;
   z-index: 40;
-  width: 380px;
+  width: 420px;
   max-width: calc(100% - 24px);
   border-radius: 10px;
   border: 1px solid var(--ant-color-border-secondary);
@@ -1711,6 +1914,204 @@ html.app-host-macos-chrome .app-file-editor-panel--fullscreen .app-file-editor-t
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+.wise-java-nav-picker__search {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+}
+.wise-java-nav-picker__input {
+  width: 100%;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text);
+  outline: none;
+}
+.wise-java-nav-picker__input:focus {
+  border-color: var(--ant-color-primary);
+}
+.wise-java-nav-picker__tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  overflow-x: auto;
+}
+.wise-java-nav-picker__tab {
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  padding: 2px 7px;
+  font-size: 11px;
+  color: var(--ant-color-text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.wise-java-nav-picker__tab:hover {
+  background: var(--ant-color-fill-tertiary);
+}
+.wise-java-nav-picker__tab--active {
+  background: var(--wise-row-selected-bg);
+  color: var(--ant-color-text);
+  font-weight: 600;
+}
+.wise-java-nav-picker__tab-count {
+  font-size: 10px;
+  opacity: 0.7;
+}
+.wise-java-nav-picker__empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary);
+}
+
+/* ── IDEA 文件结构大纲（⌘F12）与转到类（⌘O）浮窗 ── */
+.wise-java-quick-popup {
+  position: absolute;
+  top: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  width: 480px;
+  max-width: calc(100% - 28px);
+  border-radius: 10px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--wise-surface-elevated, var(--ant-color-bg-elevated));
+  box-shadow: var(--wise-elevation-3);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.wise-java-quick-popup__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  background: var(--wise-surface-rail);
+}
+.wise-java-quick-popup__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+.wise-java-quick-popup__shortcut {
+  font-size: 10.5px;
+  color: var(--ant-color-text-tertiary);
+  font-family: "SF Mono", "Fira Code", "Consolas", monospace;
+}
+.wise-java-quick-popup__search {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+}
+.wise-java-quick-popup__input {
+  width: 100%;
+  border: 1px solid var(--ant-color-border);
+  border-radius: 6px;
+  padding: 5px 9px;
+  font-size: 12.5px;
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text);
+  outline: none;
+}
+.wise-java-quick-popup__input:focus {
+  border-color: var(--ant-color-primary);
+}
+.wise-java-quick-popup__list {
+  max-height: 310px;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.wise-java-quick-popup__item {
+  width: 100%;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  padding: 5px 8px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  min-width: 0;
+  transition: background-color 0.08s ease;
+}
+.wise-java-quick-popup__item--indented {
+  padding-left: 20px;
+}
+.wise-java-quick-popup__item:hover,
+.wise-java-quick-popup__item--active {
+  background: var(--wise-row-selected-bg);
+}
+.wise-java-quick-popup__name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ant-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wise-java-quick-popup__override {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  color: #2b7de9;
+}
+.wise-java-quick-popup__detail {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--ant-color-text-tertiary);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wise-java-quick-popup__pkg {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--ant-color-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wise-java-quick-popup__module {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text-secondary);
+}
+.wise-java-quick-popup__line {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-family: "SF Mono", "Fira Code", "Consolas", monospace;
+  color: var(--ant-color-text-tertiary);
+}
+.wise-java-quick-popup__empty {
+  padding: 22px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary);
+}
+.wise-java-quick-popup__footer {
+  padding: 4px 10px;
+  border-top: 1px solid var(--ant-color-border-secondary);
+  font-size: 10.5px;
+  color: var(--ant-color-text-tertiary);
+  background: var(--wise-surface-rail);
 }
 
 .wise-java-nav-picker__header {

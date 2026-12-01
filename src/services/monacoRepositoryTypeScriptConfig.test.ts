@@ -3,6 +3,7 @@ import {
   extractTypeScriptReferencePaths,
   mapTsconfigCompilerOptionsToMonaco,
   parseRepositoryTsconfigJson,
+  parseViteConfigAliasPaths,
 } from "./monacoRepositoryTypeScriptConfig";
 
 describe("monacoRepositoryTypeScriptConfig", () => {
@@ -43,5 +44,33 @@ describe("monacoRepositoryTypeScriptConfig", () => {
     expect(
       extractTypeScriptReferencePaths(`/// <reference path="globals.d.ts" />\n/// <reference path="compatibility/index.d.ts" />`),
     ).toEqual(["globals.d.ts", "compatibility/index.d.ts"]);
+  });
+
+  test("extracts resolve.alias mappings from vite.config.ts (object and array styles)", () => {
+    const arrayStyle = parseViteConfigAliasPaths(`
+      export default defineConfig({
+        resolve: {
+          alias: [
+            { find: /\\@\\//, replacement: pathResolve('src') + '/' },
+            { find: '#', replacement: pathResolve('types') },
+          ]
+        }
+      })
+    `);
+    expect(arrayStyle["@/*"]).toEqual(["src/*"]);
+    expect(arrayStyle["#/*"]).toEqual(["types/*"]);
+
+    const objectStyle = parseViteConfigAliasPaths(`
+      export default defineConfig({
+        resolve: {
+          alias: {
+            '@': fileURLToPath(new URL('./src', import.meta.url)),
+            '~': resolve(__dirname, 'src/shared'),
+          }
+        }
+      })
+    `);
+    expect(objectStyle["@/*"]).toEqual(["src/*"]);
+    expect(objectStyle["~/*"]).toEqual(["src/shared/*"]);
   });
 });

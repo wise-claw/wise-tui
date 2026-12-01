@@ -1237,8 +1237,8 @@
 
 .app-composer-runtime-settings-btn--with-engine.app-composer-runtime-settings-btn--active {
   color: var(--ant-color-primary);
-  border-color: color-mix(in srgb, var(--ant-color-primary) 16%, transparent);
-  background: color-mix(in srgb, var(--ant-color-primary) 6.5%, transparent);
+  border-color: transparent;
+  background: transparent;
 }
 
 .app-composer-runtime-settings-btn--with-engine svg {
@@ -1313,8 +1313,8 @@
 }
 
 .app-composer-runtime-settings-btn--with-engine.app-composer-runtime-settings-btn--active:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--ant-color-primary) 28%, transparent);
-  background: color-mix(in srgb, var(--ant-color-primary) 11%, transparent);
+  border-color: transparent;
+  background: var(--wise-row-hover-bg);
   color: var(--ant-color-primary);
 }
 
@@ -1359,7 +1359,8 @@
   padding-bottom: 4px !important;
 }
 
-/* 多屏底栏按完整内容的实际宽度收起，测量不受 flex 压缩及文字省略影响。 */
+/* 底栏按可用宽度逐档收起（完整 → 收起左侧权限/本地文字 → 收起引擎文字 → 全图标紧凑 → 极窄双行折行），
+ * 测量阶段脱离 flex 压缩以获取真实所需宽度。 */
 .app-claude-sessions__multi-panes .app-composer-runtime-settings-btn--with-engine,
 .app-claude-sessions__multi-panes .app-composer-model-picker,
 .app-claude-sessions__multi-panes .app-composer-model-picker__select {
@@ -1373,18 +1374,95 @@
   flex: none;
 }
 
-.app-claude-composer[data-footer-labels-compact] .app-composer-runtime-settings-btn__engine-label,
-.app-claude-composer[data-footer-labels-compact] .app-composer-runtime-settings-btn__proxy-badge,
-.app-claude-composer[data-footer-labels-compact] .app-composer-runtime-settings-btn__chevron,
-.app-claude-composer[data-footer-labels-compact] .app-composer-model-picker-bar-label,
-.app-claude-composer[data-footer-labels-compact] .app-composer-model-picker__chevron,
-.app-claude-composer[data-footer-labels-compact] .app-composer-reasoning-tag .app-codex-permission-mode-pill__label {
+/* 第 1 档（left / engine / all / wrap）：先收起左侧权限与本地/Worktree 胶囊文字，保留右侧引擎、模型与推理强度 */
+.app-claude-composer[data-footer-labels-compact] .app-claude-semi-footer-toolbar-left .app-codex-permission-mode-pill__label,
+.app-claude-composer[data-footer-labels-compact] .app-composer-worktree-pill__label,
+.app-claude-composer[data-footer-labels-compact] .app-composer-worktree-inbox-badge__label {
   display: none;
 }
 
-.app-claude-composer[data-footer-labels-compact] .app-composer-runtime-settings-btn--with-engine,
-.app-claude-composer[data-footer-labels-compact] .app-composer-model-picker__select,
-.app-claude-composer[data-footer-labels-compact] .app-composer-reasoning-tag {
+.app-claude-composer[data-footer-labels-compact] .app-claude-semi-footer-toolbar-left .app-codex-permission-mode-pill,
+.app-claude-composer[data-footer-labels-compact] .app-composer-worktree-pill {
+  width: 24px;
+  height: 24px;
+  margin-left: 0;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+  border-color: transparent;
+  border-radius: var(--wise-chip-radius);
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-claude-composer[data-footer-labels-compact] .app-claude-semi-footer-toolbar-left .app-codex-permission-mode-pill .anticon,
+.app-claude-composer[data-footer-labels-compact] .app-composer-worktree-pill .anticon {
+  font-size: 14px;
+}
+
+.app-claude-composer[data-footer-labels-compact] .app-claude-semi-footer-toolbar-left .app-codex-permission-mode-pill:hover:not(:disabled),
+.app-claude-composer[data-footer-labels-compact] .app-composer-worktree-pill:hover:not(:disabled) {
+  color: var(--ant-color-text);
+  background: var(--wise-row-hover-bg);
+  border-color: transparent;
+}
+
+.app-claude-composer[data-footer-labels-compact] .app-claude-semi-footer-toolbar-left .app-codex-permission-mode-pill--danger {
+  color: var(--ant-color-warning-text);
+  border-color: transparent;
+  background: transparent;
+}
+
+.app-claude-composer[data-footer-labels-compact] .app-claude-semi-footer-toolbar-left .app-codex-permission-mode-pill--danger:hover:not(:disabled) {
+  color: var(--ant-color-warning);
+  background: color-mix(in srgb, var(--ant-color-warning) 10%, transparent);
+  border-color: transparent;
+}
+
+.app-claude-composer[data-footer-labels-compact] .app-composer-worktree-pill--active {
+  color: var(--ant-color-primary);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ant-color-primary) 10%, transparent);
+}
+
+.app-claude-composer[data-footer-labels-compact] .app-composer-worktree-pill--active:hover:not(:disabled) {
+  color: var(--ant-color-primary);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ant-color-primary) 16%, transparent);
+}
+
+.app-claude-composer[data-footer-labels-compact] .app-composer-worktree-inbox-badge {
+  padding: 0 5px;
+}
+
+/* 第 2 档（engine / all / wrap）：再收起执行引擎标签，保留模型与推理强度 */
+.app-claude-composer:is(
+    [data-footer-labels-compact="engine"],
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  .app-composer-runtime-settings-btn__engine-label,
+.app-claude-composer:is(
+    [data-footer-labels-compact="engine"],
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  .app-composer-runtime-settings-btn__proxy-badge,
+.app-claude-composer:is(
+    [data-footer-labels-compact="engine"],
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  .app-composer-runtime-settings-btn__chevron {
+  display: none;
+}
+
+.app-claude-composer:is(
+    [data-footer-labels-compact="engine"],
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  .app-composer-runtime-settings-btn.app-composer-runtime-settings-btn--with-engine {
   width: 24px;
   max-width: 24px;
   margin-inline: 0;
@@ -1395,11 +1473,112 @@
   background: transparent;
 }
 
-.app-claude-composer[data-footer-labels-compact] .app-composer-model-reasoning-group {
+/* 第 3 档（all / wrap）：收起模型与推理强度文字并略收紧间距 */
+.app-claude-composer:is(
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  .app-composer-model-picker-bar-label,
+.app-claude-composer:is(
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  .app-composer-model-picker__chevron,
+.app-claude-composer:is(
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  .app-composer-reasoning-tag
+  .app-codex-permission-mode-pill__label {
+  display: none;
+}
+
+.app-claude-composer:is(
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  .app-composer-model-picker
+  .app-composer-model-picker__select,
+.app-claude-composer:is(
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  button.app-codex-permission-mode-pill.app-composer-reasoning-tag {
+  width: 24px;
+  max-width: 24px;
+  margin-inline: 0;
+  gap: 0;
+  padding: 0;
+  justify-content: center;
+  border-color: transparent;
+  border-radius: var(--wise-chip-radius);
+  background: transparent;
+}
+
+.app-claude-composer:is(
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  .app-composer-model-reasoning-group {
   background: transparent;
   border-color: transparent;
 }
 
-.app-claude-composer[data-footer-labels-compact] .app-composer-reasoning-tag .app-composer-reasoning-tag__icon {
+.app-claude-composer:is(
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  .app-composer-reasoning-tag
+  .app-composer-reasoning-tag__icon {
   display: inline-flex;
+}
+
+.app-claude-composer:is(
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  .semi-aiChatInput-footer {
+  column-gap: 4px;
+}
+
+.app-claude-composer:is(
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  .app-claude-semi-footer-toolbar-left,
+.app-claude-composer:is(
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  .app-claude-semi-footer-toolbar-right {
+  gap: 3px;
+  column-gap: 3px;
+}
+
+.app-claude-composer:is(
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  .semi-aiChatInput-footer-action-button {
+  margin-left: 2px;
+}
+
+/* 第 4 档（wrap）：极窄宽度下仍超出单行时自然折为两行，避免截断或溢出 */
+.app-claude-composer[data-footer-labels-compact="wrap"] .semi-aiChatInput-footer {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.app-claude-composer[data-footer-labels-compact="wrap"] .semi-aiChatInput-footer-configure {
+  flex: 1 1 auto;
+}
+
+.app-claude-composer[data-footer-labels-compact="wrap"] .semi-aiChatInput-footer-action {
+  margin-left: auto;
+}
+
+.app-claude-composer[data-footer-labels-compact="wrap"] .app-claude-semi-footer-toolbar-left,
+.app-claude-composer[data-footer-labels-compact="wrap"] .app-claude-semi-footer-toolbar-right {
+  flex-wrap: wrap;
+  row-gap: 4px;
 }

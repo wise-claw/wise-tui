@@ -66,17 +66,17 @@
   background: var(--wise-row-hover-bg);
 }
 
-/* 危险档（完全访问）：克制琥珀微底，清晰警示而不刺眼 */
+/* 危险档（完全访问）：仅保留警示色图标与文字，无胶囊底色与描边 */
 .app-codex-permission-mode-pill--danger {
   color: var(--ant-color-warning);
-  border-color: color-mix(in srgb, var(--ant-color-warning) 26%, transparent);
-  background: color-mix(in srgb, var(--ant-color-warning) 8%, transparent);
+  border-color: transparent;
+  background: transparent;
 }
 
 .app-codex-permission-mode-pill--danger:hover:not(:disabled) {
   color: var(--ant-color-warning);
-  border-color: color-mix(in srgb, var(--ant-color-warning) 44%, transparent);
-  background: color-mix(in srgb, var(--ant-color-warning) 14%, transparent);
+  border-color: transparent;
+  background: var(--wise-row-hover-bg);
 }
 
 .app-codex-permission-mode-pill:disabled {

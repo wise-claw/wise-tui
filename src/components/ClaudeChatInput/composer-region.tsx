@@ -748,9 +748,22 @@ function ComposerInner({
   const composerFooterChrome = useWiseComposerFooterChromeVisibility();
   /** 含题卡/待办/底栏等整块输入 chrome，用于 Esc 命中判定（仅 shellRef 会漏掉模型选择、停止等） */
   const composerEscapeRootRef = useRef<HTMLDivElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const aiChatRef = useRef<InstanceType<typeof AIChatInput> | null>(null);
+  /** Semi Tiptap 在首帧 commit 时会 emit onContentChange；延迟挂载 AIChatInput 避免「未挂载就 setState」。 */
+  const semiEditorReadyRef = useRef(false);
+  const [semiEditorReady, setSemiEditorReady] = useState(false);
+  useEffect(() => {
+    semiEditorReadyRef.current = true;
+    setSemiEditorReady(true);
+    return () => {
+      semiEditorReadyRef.current = false;
+      setSemiEditorReady(false);
+    };
+  }, []);
   useLayoutEffect(() => {
     const root = composerEscapeRootRef.current;
-    if (!root || paneCount <= 1) return;
+    if (!root || hudChrome) return;
     let measureRaf: number | null = null;
     const measureNow = () => {
       measureRaf = null;
@@ -761,15 +774,27 @@ function ComposerInner({
       measureRaf = window.requestAnimationFrame(measureNow);
     };
     measureNow();
-    const resizeObserver = new ResizeObserver(scheduleMeasure);
+    let lastObservedWidth = Math.round(root.getBoundingClientRect().width);
+    const resizeObserver = new ResizeObserver((entries) => {
+      const nextWidth = Math.round(
+        entries[0]?.contentRect.width ?? root.getBoundingClientRect().width,
+      );
+      if (nextWidth === lastObservedWidth) return;
+      lastObservedWidth = nextWidth;
+      scheduleMeasure();
+    });
     resizeObserver.observe(root);
-    // 编辑器延迟挂载、模型/环境名称和工具按钮变化时也重新测量；
-    // 跳过编辑器正文（.ProseMirror / .semi-aiChatInput-editor）内的打字变更，避免每次击键同步回流。
+    // 编辑器延迟挂载、模型/环境/权限名称和工具按钮变化时也重新测量；
+    // 跳过编辑器正文、语音波形气泡及底栏外面板变更，避免打字或状态动画触发同步回流。
     const mutationObserver = new MutationObserver((records) => {
+      const footer = root.querySelector(".semi-aiChatInput-footer");
       for (let i = 0; i < records.length; i += 1) {
         const target = records[i]!.target;
         const el = target instanceof Element ? target : target.parentElement;
-        if (el?.closest(".ProseMirror, .semi-aiChatInput-editor")) {
+        if (el?.closest(".ProseMirror, .semi-aiChatInput-editor, .app-voice-bubble")) {
+          continue;
+        }
+        if (footer && el && !el.closest(".semi-aiChatInput-footer") && !el.contains(footer)) {
           continue;
         }
         scheduleMeasure();
@@ -785,20 +810,7 @@ function ComposerInner({
       mutationObserver.disconnect();
       root.removeAttribute("data-footer-labels-compact");
     };
-  }, [paneCount]);
-  const shellRef = useRef<HTMLDivElement>(null);
-  const aiChatRef = useRef<InstanceType<typeof AIChatInput> | null>(null);
-  /** Semi Tiptap 在首帧 commit 时会 emit onContentChange；延迟挂载 AIChatInput 避免「未挂载就 setState」。 */
-  const semiEditorReadyRef = useRef(false);
-  const [semiEditorReady, setSemiEditorReady] = useState(false);
-  useEffect(() => {
-    semiEditorReadyRef.current = true;
-    setSemiEditorReady(true);
-    return () => {
-      semiEditorReadyRef.current = false;
-      setSemiEditorReady(false);
-    };
-  }, []);
+  }, [hudChrome, paneCount, semiEditorReady]);
   const plainSurfaceRef = useRef<ComposerPlainSurface | null>(null);
   const lastEditorPlainRef = useRef("");
   const ignoreNextContentSyncRef = useRef(false);

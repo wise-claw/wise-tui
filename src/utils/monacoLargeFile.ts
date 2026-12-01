@@ -238,6 +238,7 @@ export function resolveWiseMonacoEditorOptionsFromLength(
     hover: { enabled: false },
     renderLineHighlight: "none",
     matchBrackets: "never",
+    linkedEditing: false,
     bracketPairColorization: { enabled: false },
     unicodeHighlight: {
       ambiguousCharacters: false,

@@ -1,24 +1,27 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
-  JavaNavigationTarget,
-  JavaNavigationTargetKind,
-} from "../services/monacoJavaNavigation";
+  CodeNavigationTarget,
+  CodeNavigationTargetKind,
+} from "../services/monacoFrontendNavigation";
 
-export interface MonacoJavaNavPickerState {
+export interface MonacoCodeNavPickerState {
   headerTitle: string;
-  targets: JavaNavigationTarget[];
+  targets: CodeNavigationTarget[];
   /** 相对 `.app-file-editor-monaco-wrap` 的锚点坐标（px）。 */
   top: number;
   left: number;
 }
 
-interface MonacoJavaNavPickerProps {
-  state: MonacoJavaNavPickerState | null;
-  onSelect: (target: JavaNavigationTarget) => void;
+/** 保持 Java 调用方类型兼容。 */
+export type MonacoJavaNavPickerState = MonacoCodeNavPickerState;
+
+interface MonacoCodeNavPickerProps {
+  state: MonacoCodeNavPickerState | null;
+  onSelect: (target: CodeNavigationTarget) => void;
   onClose: () => void;
 }
 
-const KIND_LABELS: Record<JavaNavigationTargetKind, string> = {
+const KIND_LABELS: Record<CodeNavigationTargetKind, string> = {
   implementation: "实现",
   interface: "接口",
   superclass: "父类",
@@ -27,16 +30,80 @@ const KIND_LABELS: Record<JavaNavigationTargetKind, string> = {
   mapper: "Mapper",
   "mapper-xml": "XML",
   definition: "定义",
-  usage: "调用",
+  usage: "引用",
+  component: "组件",
+  hook: "Hook",
+  function: "函数",
+  type: "类型",
+  prop: "Prop",
+  emit: "事件",
+  style: "样式",
+  file: "文件",
 };
 
-export function MonacoJavaNavPicker({ state, onSelect, onClose }: MonacoJavaNavPickerProps) {
+type KindFilter = "all" | CodeNavigationTargetKind;
+
+export function MonacoCodeNavPicker({ state, onSelect, onClose }: MonacoCodeNavPickerProps) {
   const [activeIndex, setActiveIndex] = useState(0);
+  const [query, setQuery] = useState("");
+  const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setActiveIndex(0);
+    setQuery("");
+    setKindFilter("all");
+    if (state) {
+      window.requestAnimationFrame(() => {
+        inputRef.current?.focus();
+      });
+    }
   }, [state]);
+
+  const kindTabs = useMemo(() => {
+    if (!state) return [];
+    const counts = new Map<JavaNavigationTargetKind, number>();
+    for (const t of state.targets) {
+      counts.set(t.kind, (counts.get(t.kind) ?? 0) + 1);
+    }
+    if (counts.size <= 1) return [];
+    return [
+      { key: "all" as KindFilter, label: "全部", count: state.targets.length },
+      ...Array.from(counts.entries()).map(([kind, count]) => ({
+        key: kind as KindFilter,
+        label: KIND_LABELS[kind],
+        count,
+      })),
+    ];
+  }, [state]);
+
+  const filteredTargets = useMemo(() => {
+    if (!state) return [];
+    const q = query.trim().toLowerCase();
+    return state.targets.filter((target) => {
+      if (kindFilter !== "all" && target.kind !== kindFilter) return false;
+      if (!q) return true;
+      return (
+        target.title.toLowerCase().includes(q) ||
+        target.detail.toLowerCase().includes(q) ||
+        (target.preview?.toLowerCase().includes(q) ?? false) ||
+        KIND_LABELS[target.kind].toLowerCase().includes(q)
+      );
+    });
+  }, [state, query, kindFilter]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [query, kindFilter]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const activeEl = list.querySelector<HTMLElement>(".wise-java-nav-picker__item--active");
+    activeEl?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, filteredTargets.length]);
 
   useEffect(() => {
     if (!state) return;
@@ -51,19 +118,31 @@ export function MonacoJavaNavPicker({ state, onSelect, onClose }: MonacoJavaNavP
       if (event.key === "ArrowDown") {
         event.preventDefault();
         event.stopPropagation();
-        setActiveIndex((prev) => (prev + 1) % state.targets.length);
+        if (filteredTargets.length > 0) {
+          setActiveIndex((prev) => (prev + 1) % filteredTargets.length);
+        }
         return;
       }
       if (event.key === "ArrowUp") {
         event.preventDefault();
         event.stopPropagation();
-        setActiveIndex((prev) => (prev - 1 + state.targets.length) % state.targets.length);
+        if (filteredTargets.length > 0) {
+          setActiveIndex((prev) => (prev - 1 + filteredTargets.length) % filteredTargets.length);
+        }
+        return;
+      }
+      if (event.key === "Tab" && kindTabs.length > 1) {
+        event.preventDefault();
+        event.stopPropagation();
+        const curIdx = kindTabs.findIndex((t) => t.key === kindFilter);
+        const nextIdx = (curIdx + (event.shiftKey ? -1 : 1) + kindTabs.length) % kindTabs.length;
+        setKindFilter(kindTabs[nextIdx]!.key);
         return;
       }
       if (event.key === "Enter") {
         event.preventDefault();
         event.stopPropagation();
-        const target = state.targets[activeIndex];
+        const target = filteredTargets[activeIndex];
         if (target) onSelect(target);
       }
     };
@@ -81,7 +160,7 @@ export function MonacoJavaNavPicker({ state, onSelect, onClose }: MonacoJavaNavP
       window.removeEventListener("keydown", handleKeyDown, true);
       window.removeEventListener("mousedown", handlePointerDown, true);
     };
-  }, [state, activeIndex, onSelect, onClose]);
+  }, [state, filteredTargets, activeIndex, kindTabs, kindFilter, onSelect, onClose]);
 
   if (!state || state.targets.length === 0) return null;
 
@@ -98,41 +177,82 @@ export function MonacoJavaNavPicker({ state, onSelect, onClose }: MonacoJavaNavP
     >
       <div className="wise-java-nav-picker__header">
         <span className="wise-java-nav-picker__title">{state.headerTitle}</span>
-        <span className="wise-java-nav-picker__count">{state.targets.length} 个目标</span>
+        <span className="wise-java-nav-picker__count">
+          {filteredTargets.length === state.targets.length
+            ? `${state.targets.length} 个目标`
+            : `${filteredTargets.length} / ${state.targets.length}`}
+        </span>
       </div>
-      <div className="wise-java-nav-picker__list">
-        {state.targets.map((target, index) => {
-          const active = index === activeIndex;
-          return (
+      {state.targets.length > 2 ? (
+        <div className="wise-java-nav-picker__search">
+          <input
+            ref={inputRef}
+            type="text"
+            className="wise-java-nav-picker__input"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="输入类名 / 路径 / 代码片段筛选…"
+            aria-label="筛选跳转目标"
+          />
+        </div>
+      ) : null}
+      {kindTabs.length > 1 ? (
+        <div className="wise-java-nav-picker__tabs" role="tablist">
+          {kindTabs.map((tab) => (
             <button
-              key={`${target.path}:${target.line}:${target.kind}`}
+              key={tab.key}
               type="button"
-              role="option"
-              aria-selected={active}
-              className={`wise-java-nav-picker__item${active ? " wise-java-nav-picker__item--active" : ""}`}
-              onMouseEnter={() => setActiveIndex(index)}
-              onClick={() => onSelect(target)}
+              role="tab"
+              aria-selected={kindFilter === tab.key}
+              className={`wise-java-nav-picker__tab${kindFilter === tab.key ? " wise-java-nav-picker__tab--active" : ""}`}
+              onClick={() => setKindFilter(tab.key)}
             >
-              <div className="wise-java-nav-picker__item-main">
-                <span className={`wise-java-nav-picker__badge wise-java-nav-picker__badge--${target.kind}`}>
-                  {KIND_LABELS[target.kind]}
-                </span>
-                <span className="wise-java-nav-picker__item-title">{target.title}</span>
-                <span className="wise-java-nav-picker__item-line">:{target.line}</span>
-              </div>
-              {target.preview ? (
-                <div className="wise-java-nav-picker__item-preview">{target.preview}</div>
-              ) : null}
-              {target.detail ? (
-                <div className="wise-java-nav-picker__item-path">{target.detail}</div>
-              ) : null}
+              {tab.label}
+              <span className="wise-java-nav-picker__tab-count">{tab.count}</span>
             </button>
-          );
-        })}
+          ))}
+        </div>
+      ) : null}
+      <div ref={listRef} className="wise-java-nav-picker__list">
+        {filteredTargets.length === 0 ? (
+          <div className="wise-java-nav-picker__empty">无匹配项</div>
+        ) : (
+          filteredTargets.map((target, index) => {
+            const active = index === activeIndex;
+            return (
+              <button
+                key={`${target.path}:${target.line}:${target.kind}`}
+                type="button"
+                role="option"
+                aria-selected={active}
+                className={`wise-java-nav-picker__item${active ? " wise-java-nav-picker__item--active" : ""}`}
+                onMouseEnter={() => setActiveIndex(index)}
+                onClick={() => onSelect(target)}
+              >
+                <div className="wise-java-nav-picker__item-main">
+                  <span className={`wise-java-nav-picker__badge wise-java-nav-picker__badge--${target.kind}`}>
+                    {KIND_LABELS[target.kind]}
+                  </span>
+                  <span className="wise-java-nav-picker__item-title">{target.title}</span>
+                  <span className="wise-java-nav-picker__item-line">:{target.line}</span>
+                </div>
+                {target.preview ? (
+                  <div className="wise-java-nav-picker__item-preview">{target.preview}</div>
+                ) : null}
+                {target.detail ? (
+                  <div className="wise-java-nav-picker__item-path">{target.detail}</div>
+                ) : null}
+              </button>
+            );
+          })
+        )}
       </div>
       <div className="wise-java-nav-picker__footer">
-        ↑↓ 选择 · Enter 跳转 · Esc 关闭
+        ↑↓ 选择 · Enter 跳转{kindTabs.length > 1 ? " · Tab 切换分类" : ""} · Esc 关闭
       </div>
     </div>
   );
 }
+
+/** 兼容导出：Java 与 Vue/TSX/TS 共用同一套多目标跳转选择器。 */
+export const MonacoJavaNavPicker = MonacoCodeNavPicker;

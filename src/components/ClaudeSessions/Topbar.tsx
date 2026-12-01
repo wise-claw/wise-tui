@@ -429,8 +429,6 @@ export const Topbar = memo(function Topbar({
         activeWorkspaceFocus={activeWorkspaceFocus}
         repositories={repositories}
         gitStats={gitStats}
-        collapsed={collapsed}
-        onToggleSidebar={onToggleSidebar}
         paneIndex={paneIndex}
       />
     ) : null;

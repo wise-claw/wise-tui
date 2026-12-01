@@ -21,15 +21,32 @@ export interface JavaImportEntry {
   range: IRange;
 }
 
+export interface JavaStaticImportEntry {
+  ownerFqcn: string;
+  ownerSimpleName: string;
+  memberName: string;
+  range: IRange;
+}
+
+export interface JavaAnnotationRef {
+  simpleName: string;
+  rawName: string;
+  range: IRange;
+}
+
 export interface JavaTypeDeclaration {
   kind: JavaTypeKind;
   role: JavaComponentRole;
   name: string;
   nameRange: IRange;
   lineNumber: number;
+  bodyEndLineNumber: number;
   extendsTypes: string[];
   implementsTypes: string[];
   annotations: string[];
+  modifiers: string[];
+  javadoc?: string;
+  headerSignature?: string;
   bodyStartOffset: number;
   bodyEndOffset: number;
 }
@@ -38,14 +55,21 @@ export interface JavaFieldDeclaration {
   ownerTypeName: string;
   name: string;
   typeName: string;
+  typeText: string;
   nameRange: IRange;
   typeRange: IRange;
   lineNumber: number;
+  modifiers: string[];
+  annotations: string[];
+  genericTypeArgs: string[];
+  javadoc?: string;
+  signature: string;
 }
 
 export interface JavaMethodParameter {
   name: string;
   typeName: string;
+  typeText?: string;
   nameRange: IRange;
   typeRange: IRange;
 }
@@ -57,10 +81,23 @@ export interface JavaMethodDeclaration {
   name: string;
   nameRange: IRange;
   lineNumber: number;
+  bodyEndLineNumber: number | null;
   isOverride: boolean;
+  returnTypeName: string | null;
+  returnTypeText: string | null;
+  modifiers: string[];
+  annotations: string[];
+  signature: string;
+  javadoc?: string;
   parameters: JavaMethodParameter[];
   bodyStartOffset: number | null;
   bodyEndOffset: number | null;
+}
+
+export interface JavaChainedReceiverCall {
+  baseReceiverName: string | null;
+  baseReceiverTypeName: string | null;
+  baseMethodName: string;
 }
 
 export interface JavaMethodCall {
@@ -70,12 +107,35 @@ export interface JavaMethodCall {
   receiverTypeName: string | null;
   ownerTypeName: string | null;
   ownerMethodName: string | null;
+  argCount?: number;
+  isMethodRef?: boolean;
+  chainedReceiverCall?: JavaChainedReceiverCall;
+}
+
+export interface JavaMemberAccess {
+  memberName: string;
+  nameRange: IRange;
+  receiverName: string;
+  receiverTypeName: string | null;
+  ownerTypeName: string | null;
+  ownerMethodName: string | null;
+}
+
+export interface JavaEnumConstant {
+  ownerTypeName: string;
+  name: string;
+  nameRange: IRange;
+  lineNumber: number;
 }
 
 export interface JavaLocalVarDeclaration {
   name: string;
   typeName: string;
   nameRange: IRange;
+  lineNumber: number;
+  ownerMethodName: string | null;
+  scopeStartLineNumber: number;
+  scopeEndLineNumber: number;
   scopeStartOffset: number;
   scopeEndOffset: number;
 }
@@ -98,10 +158,15 @@ export interface JavaFileAnalysis {
   imports: JavaImportEntry[];
   importBySimpleName: Map<string, string>;
   wildcardImportPackages: string[];
+  staticImports: JavaStaticImportEntry[];
+  staticWildcardImportFqcns: string[];
+  annotationRefs: JavaAnnotationRef[];
   types: JavaTypeDeclaration[];
   fields: JavaFieldDeclaration[];
+  enumConstants: JavaEnumConstant[];
   methods: JavaMethodDeclaration[];
   methodCalls: JavaMethodCall[];
+  memberAccesses: JavaMemberAccess[];
   localVars: JavaLocalVarDeclaration[];
   highlights: JavaHighlightToken[];
 }
@@ -111,6 +176,12 @@ interface RawToken {
   value: string;
   start: number;
   end: number;
+}
+
+interface JavadocBlockInfo {
+  summary: string;
+  endOffset: number;
+  endLineNumber: number;
 }
 
 const JAVA_KEYWORDS = new Set([
@@ -291,15 +362,82 @@ function isIdentPart(ch: string): boolean {
   );
 }
 
+function extractJavadocSummary(block: string): string | undefined {
+  const inner = block.replace(/^\/\*\*/, "").replace(/\*\/$/, "");
+  const lines = inner.split(/\r?\n/);
+  const parts: string[] = [];
+  for (const raw of lines) {
+    const cleaned = raw.trim().replace(/^\*+\s?/, "").trim();
+    if (!cleaned) {
+      if (parts.length > 0) break;
+      continue;
+    }
+    if (cleaned.startsWith("@")) break;
+    parts.push(cleaned);
+    if (parts.length >= 3) break;
+  }
+  const joined = parts.join(" ").replace(/\s+/g, " ").trim();
+  return joined ? joined.slice(0, 220) : undefined;
+}
+
+function findPrecedingJavadoc(
+  javadocBlocks: readonly JavadocBlockInfo[],
+  targetLine: number,
+  maxLineGap = 6,
+): string | undefined {
+  let best: JavadocBlockInfo | undefined;
+  for (const block of javadocBlocks) {
+    if (block.endLineNumber >= targetLine) break;
+    if (targetLine - block.endLineNumber <= maxLineGap) {
+      best = block;
+    }
+  }
+  return best?.summary;
+}
+
+function countCallArguments(
+  tokens: readonly RawToken[],
+  openParenIdx: number,
+  closeParenIdx: number,
+): number {
+  if (closeParenIdx <= openParenIdx + 1) return 0;
+  let commas = 0;
+  let paren = 0;
+  let angle = 0;
+  let brace = 0;
+  let bracket = 0;
+  for (let i = openParenIdx + 1; i < closeParenIdx; i++) {
+    const tok = tokens[i]!;
+    if (tok.type !== "symbol") continue;
+    if (tok.value === "(") paren += 1;
+    else if (tok.value === ")") paren = Math.max(0, paren - 1);
+    else if (tok.value === "{") brace += 1;
+    else if (tok.value === "}") brace = Math.max(0, brace - 1);
+    else if (tok.value === "[") bracket += 1;
+    else if (tok.value === "]") bracket = Math.max(0, bracket - 1);
+    else if (paren === 0 && brace === 0 && bracket === 0 && tok.value === "<") angle += 1;
+    else if (paren === 0 && brace === 0 && bracket === 0 && tok.value === ">") angle = Math.max(0, angle - 1);
+    else if (paren === 0 && brace === 0 && bracket === 0 && angle === 0 && tok.value === ",") {
+      commas += 1;
+    }
+  }
+  return commas + 1;
+}
+
 /**
- * 词法扫描：跳过注释与字符串字面量，同时收集 Javadoc 中的 `@param <name>` 位置供参数高亮。
+ * 词法扫描：跳过注释与字符串字面量，同时收集 Javadoc 中的 `@param <name>` 与摘要供高亮和悬停提示。
  */
 function tokenizeJava(
   text: string,
   lineIndex: LineIndex,
-): { tokens: RawToken[]; javadocParams: Array<{ name: string; range: IRange }> } {
+): {
+  tokens: RawToken[];
+  javadocParams: Array<{ name: string; range: IRange }>;
+  javadocBlocks: JavadocBlockInfo[];
+} {
   const tokens: RawToken[] = [];
   const javadocParams: Array<{ name: string; range: IRange }> = [];
+  const javadocBlocks: JavadocBlockInfo[] = [];
   const len = text.length;
   let i = 0;
 
@@ -330,6 +468,14 @@ function tokenizeJava(
       const commentEnd = Math.min(len, i + 2);
       if (isJavadoc) {
         const block = text.slice(commentStart, commentEnd);
+        const summary = extractJavadocSummary(block);
+        if (summary) {
+          javadocBlocks.push({
+            summary,
+            endOffset: commentEnd,
+            endLineNumber: lineIndex.offsetToPos(commentEnd).lineNumber,
+          });
+        }
         const paramRe = /@param[ \t]+([A-Za-z_$][A-Za-z0-9_$]*)/g;
         let m: RegExpExecArray | null;
         while ((m = paramRe.exec(block)) !== null) {
@@ -445,7 +591,7 @@ function tokenizeJava(
     i += 1;
   }
 
-  return { tokens, javadocParams };
+  return { tokens, javadocParams, javadocBlocks };
 }
 
 /** 跳过匹配括号 `(...)` / `<...>` / `[...]` / `{...}`，返回右括号索引，找不到返回 -1。 */
@@ -677,16 +823,21 @@ function parseParameterList(
  */
 export function analyzeJavaSource(text: string): JavaFileAnalysis {
   const lineIndex = new LineIndex(text);
-  const { tokens, javadocParams } = tokenizeJava(text, lineIndex);
+  const { tokens, javadocParams, javadocBlocks } = tokenizeJava(text, lineIndex);
 
   let packageName: string | null = null;
   const imports: JavaImportEntry[] = [];
   const importBySimpleName = new Map<string, string>();
   const wildcardImportPackages: string[] = [];
+  const staticImports: JavaStaticImportEntry[] = [];
+  const staticWildcardImportFqcns: string[] = [];
+  const annotationRefs: JavaAnnotationRef[] = [];
   const types: JavaTypeDeclaration[] = [];
   const fields: JavaFieldDeclaration[] = [];
+  const enumConstants: JavaEnumConstant[] = [];
   const methods: JavaMethodDeclaration[] = [];
   const methodCalls: JavaMethodCall[] = [];
+  const memberAccesses: JavaMemberAccess[] = [];
   const localVars: JavaLocalVarDeclaration[] = [];
   const highlights: JavaHighlightToken[] = [];
 
@@ -694,9 +845,15 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i]!;
     if (tok.type === "annotation") {
+      const range = lineIndex.range(tok.start, tok.end);
       highlights.push({
         kind: "annotation",
-        range: lineIndex.range(tok.start, tok.end),
+        range,
+      });
+      annotationRefs.push({
+        simpleName: simpleAnnotationName(tok.value),
+        rawName: tok.value,
+        range,
       });
       continue;
     }
@@ -741,23 +898,35 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
       if (startTok && parts.length > 0) {
         const fqcn = parts.join(".");
         const simpleName = parts[parts.length - 1]!;
+        const range = lineIndex.range(startTok.start, endOffset);
         imports.push({
           fqcn,
           simpleName,
           isStatic,
           isWildcard,
-          range: lineIndex.range(startTok.start, endOffset),
+          range,
         });
         if (isWildcard) {
-          wildcardImportPackages.push(fqcn);
+          if (isStatic) {
+            staticWildcardImportFqcns.push(fqcn);
+          } else {
+            wildcardImportPackages.push(fqcn);
+          }
         } else if (!isStatic) {
           importBySimpleName.set(simpleName, fqcn);
         } else if (parts.length >= 2) {
-          // import static com.foo.Bar.baz -> 记录 Bar
+          // import static com.foo.Bar.baz -> 记录 Bar 与静态成员 baz
           const ownerSimple = parts[parts.length - 2]!;
+          const ownerFqcn = parts.slice(0, -1).join(".");
           if (PASCAL_TYPE_RE.test(ownerSimple)) {
-            importBySimpleName.set(ownerSimple, parts.slice(0, -1).join("."));
+            importBySimpleName.set(ownerSimple, ownerFqcn);
           }
+          staticImports.push({
+            ownerFqcn,
+            ownerSimpleName: ownerSimple,
+            memberName: simpleName,
+            range,
+          });
         }
       }
       i = j;
@@ -775,6 +944,7 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
   const typeDeclNameOffsets = new Set<number>();
 
   let pendingAnnotations: string[] = [];
+  let pendingModifiers: string[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i]!;
     if (tok.type === "annotation") {
@@ -783,6 +953,7 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
       continue;
     }
     if (tok.type === "word" && MODIFIER_KEYWORDS.has(tok.value)) {
+      pendingModifiers.push(tok.value);
       continue;
     }
     if (
@@ -800,15 +971,21 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
         const closeBraceIdx = braceIdx < tokens.length ? findMatchingClose(tokens, braceIdx, "{", "}") : -1;
         if (closeBraceIdx > braceIdx) {
           const nameRange = lineIndex.range(nameTok.start, nameTok.end);
+          const bodyEndLineNumber = lineIndex.offsetToPos(tokens[closeBraceIdx]!.end).lineNumber;
+          const mods = [...pendingModifiers];
           const decl: JavaTypeDeclaration = {
             kind: "annotation",
             role: "annotation",
             name: nameTok.value,
             nameRange,
             lineNumber: nameRange.startLineNumber,
+            bodyEndLineNumber,
             extendsTypes: [],
             implementsTypes: [],
             annotations: [...pendingAnnotations],
+            modifiers: mods,
+            javadoc: findPrecedingJavadoc(javadocBlocks, nameRange.startLineNumber),
+            headerSignature: `${mods.length ? `${mods.join(" ")} ` : ""}@interface ${nameTok.value}`,
             bodyStartOffset: tokens[braceIdx]!.start,
             bodyEndOffset: tokens[closeBraceIdx]!.end,
           };
@@ -819,6 +996,7 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
         }
       }
       pendingAnnotations = [];
+      pendingModifiers = [];
       continue;
     }
 
@@ -832,12 +1010,14 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
       // 排除 `Foo.class`
       if (tok.value === "class" && tokens[i - 1]?.type === "symbol" && tokens[i - 1]?.value === ".") {
         pendingAnnotations = [];
+        pendingModifiers = [];
         continue;
       }
       const kind = tok.value as JavaTypeKind;
       const nameTok = tokens[i + 1];
       if (!nameTok || nameTok.type !== "word" || JAVA_KEYWORDS.has(nameTok.value)) {
         pendingAnnotations = [];
+        pendingModifiers = [];
         continue;
       }
       let cursor = i + 2;
@@ -861,11 +1041,13 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
       }
       if (braceIdx < 0 || braceIdx >= tokens.length) {
         pendingAnnotations = [];
+        pendingModifiers = [];
         continue;
       }
       const closeBraceIdx = findMatchingClose(tokens, braceIdx, "{", "}");
       if (closeBraceIdx < 0) {
         pendingAnnotations = [];
+        pendingModifiers = [];
         continue;
       }
 
@@ -905,16 +1087,29 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
       }
 
       const nameRange = lineIndex.range(nameTok.start, nameTok.end);
+      const bodyEndLineNumber = lineIndex.offsetToPos(tokens[closeBraceIdx]!.end).lineNumber;
       const role = inferJavaRole(kind, nameTok.value, pendingAnnotations, extendsTypes, implementsTypes);
+      const mods = [...pendingModifiers];
+      const headerPieces = [
+        ...mods,
+        kind,
+        nameTok.value,
+        ...(extendsTypes.length > 0 ? [`extends ${extendsTypes.join(", ")}`] : []),
+        ...(implementsTypes.length > 0 ? [`implements ${implementsTypes.join(", ")}`] : []),
+      ];
       const decl: JavaTypeDeclaration = {
         kind,
         role,
         name: nameTok.value,
         nameRange,
         lineNumber: nameRange.startLineNumber,
+        bodyEndLineNumber,
         extendsTypes,
         implementsTypes,
         annotations: [...pendingAnnotations],
+        modifiers: mods,
+        javadoc: findPrecedingJavadoc(javadocBlocks, nameRange.startLineNumber),
+        headerSignature: headerPieces.join(" "),
         bodyStartOffset: tokens[braceIdx]!.start,
         bodyEndOffset: tokens[closeBraceIdx]!.end,
       };
@@ -926,11 +1121,13 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
         range: nameRange,
       });
       pendingAnnotations = [];
+      pendingModifiers = [];
       continue;
     }
 
     if (tok.type === "symbol" && (tok.value === ";" || tok.value === "{" || tok.value === "}")) {
       pendingAnnotations = [];
+      pendingModifiers = [];
     }
   }
 
@@ -947,6 +1144,60 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
     let i = scope.openBraceTokenIdx + 1;
     const endIdx = scope.closeBraceTokenIdx;
     let memberAnnotations: string[] = [];
+    let memberModifiers: string[] = [];
+
+    // 枚举常量扫描（enum 体开头，直到 `;` 或 `}`）
+    if (owner.kind === "enum") {
+      let ei = i;
+      while (ei < endIdx) {
+        const et = tokens[ei]!;
+        if (et.type === "symbol" && et.value === ";") {
+          i = ei + 1;
+          break;
+        }
+        if (et.type === "annotation") {
+          ei = skipAnnotation(tokens, ei);
+          continue;
+        }
+        if (et.type === "word" && !JAVA_KEYWORDS.has(et.value)) {
+          const nextTok = tokens[ei + 1];
+          if (
+            !nextTok ||
+            (nextTok.type === "symbol" &&
+              (nextTok.value === "," || nextTok.value === ";" || nextTok.value === "(" || nextTok.value === "{" || nextTok.value === "}"))
+          ) {
+            const nameRange = lineIndex.range(et.start, et.end);
+            enumConstants.push({
+              ownerTypeName: owner.name,
+              name: et.value,
+              nameRange,
+              lineNumber: nameRange.startLineNumber,
+            });
+            ei += 1;
+            if (tokens[ei]?.type === "symbol" && tokens[ei]?.value === "(") {
+              const closeP = findMatchingClose(tokens, ei, "(", ")");
+              if (closeP > ei && closeP < endIdx) ei = closeP + 1;
+            }
+            if (tokens[ei]?.type === "symbol" && tokens[ei]?.value === "{") {
+              const closeB = findMatchingClose(tokens, ei, "{", "}");
+              if (closeB > ei && closeB < endIdx) ei = closeB + 1;
+            }
+            if (tokens[ei]?.type === "symbol" && tokens[ei]?.value === ",") {
+              ei += 1;
+              continue;
+            }
+            if (tokens[ei]?.type === "symbol" && tokens[ei]?.value === ";") {
+              i = ei + 1;
+              break;
+            }
+            continue;
+          }
+          // Not an enum constant (reached fields/methods)
+          break;
+        }
+        ei += 1;
+      }
+    }
 
     while (i < endIdx) {
       const tok = tokens[i]!;
@@ -954,6 +1205,7 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
       // 跳过空分号
       if (tok.type === "symbol" && tok.value === ";") {
         memberAnnotations = [];
+        memberModifiers = [];
         i += 1;
         continue;
       }
@@ -972,6 +1224,7 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
         if (nested) {
           i = nested.closeBraceTokenIdx + 1;
           memberAnnotations = [];
+          memberModifiers = [];
           continue;
         }
       }
@@ -981,6 +1234,7 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
         const close = findMatchingClose(tokens, i, "{", "}");
         i = close > i ? close + 1 : i + 1;
         memberAnnotations = [];
+        memberModifiers = [];
         continue;
       }
 
@@ -991,8 +1245,9 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
         continue;
       }
 
-      // 跳过修饰符
+      // 收集修饰符
       if (tok.type === "word" && MODIFIER_KEYWORDS.has(tok.value)) {
+        memberModifiers.push(tok.value);
         i += 1;
         continue;
       }
@@ -1013,6 +1268,7 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
       let prevWordTok: RawToken | null = null;
       let parenIdx = -1;
       let fieldEndIdx = -1;
+      const memberGenericArgs: string[] = [];
 
       while (cursor < endIdx) {
         const ct = tokens[cursor]!;
@@ -1027,6 +1283,7 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
               const gt = tokens[g]!;
               if (gt.type === "word" && PASCAL_TYPE_RE.test(gt.value) && !JAVA_KEYWORDS.has(gt.value)) {
                 highlights.push({ kind: "type-ref", range: lineIndex.range(gt.start, gt.end) });
+                memberGenericArgs.push(gt.value);
               }
             }
             cursor = close + 1;
@@ -1107,6 +1364,7 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
 
             let bodyStartOffset: number | null = null;
             let bodyEndOffset: number | null = null;
+            let bodyEndLineNumber: number | null = null;
             let nextIdx = afterParen + 1;
 
             if (tokens[afterParen]?.type === "symbol" && tokens[afterParen]?.value === "{") {
@@ -1114,12 +1372,25 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
               if (bodyClose > afterParen && bodyClose < endIdx) {
                 bodyStartOffset = tokens[afterParen]!.start;
                 bodyEndOffset = tokens[bodyClose]!.end;
+                bodyEndLineNumber = lineIndex.offsetToPos(bodyEndOffset).lineNumber;
                 nextIdx = bodyClose + 1;
               }
             }
 
             const nameRange = lineIndex.range(prevWordTok.start, prevWordTok.end);
             if (!isConstructor) {
+              const returnTypeText = lastTypeTok
+                ? text.slice(lastTypeTok.start, prevWordTok.start).replace(/\s+/g, " ").trim()
+                : null;
+              const rawParamsText = text
+                .slice(tokens[parenIdx]!.start, tokens[closeParen]!.end)
+                .replace(/\s+/g, " ")
+                .trim();
+              const sigParts = [
+                ...memberModifiers,
+                ...(returnTypeText ? [returnTypeText] : []),
+                `${prevWordTok.value}${rawParamsText}`,
+              ];
               methods.push({
                 ownerTypeName: owner.name,
                 ownerTypeKind: owner.kind,
@@ -1127,7 +1398,14 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
                 name: prevWordTok.value,
                 nameRange,
                 lineNumber: nameRange.startLineNumber,
+                bodyEndLineNumber,
                 isOverride: memberAnnotations.includes("Override"),
+                returnTypeName: lastTypeTok?.value ?? null,
+                returnTypeText,
+                modifiers: [...memberModifiers],
+                annotations: [...memberAnnotations],
+                signature: sigParts.join(" "),
+                javadoc: findPrecedingJavadoc(javadocBlocks, nameRange.startLineNumber),
                 parameters: params,
                 bodyStartOffset,
                 bodyEndOffset,
@@ -1137,6 +1415,7 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
             }
 
             memberAnnotations = [];
+            memberModifiers = [];
             i = nextIdx;
             continue;
           }
@@ -1149,13 +1428,21 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
         const fieldName = prevWordTok.value;
         const nameRange = lineIndex.range(prevWordTok.start, prevWordTok.end);
         const typeRange = lineIndex.range(lastTypeTok.start, lastTypeTok.end);
+        const typeText = text.slice(lastTypeTok.start, prevWordTok.start).replace(/\s+/g, " ").trim() || typeName;
+        const sigParts = [...memberModifiers, typeText, fieldName];
         fields.push({
           ownerTypeName: owner.name,
           name: fieldName,
           typeName,
+          typeText,
           nameRange,
           typeRange,
           lineNumber: nameRange.startLineNumber,
+          modifiers: [...memberModifiers],
+          annotations: [...memberAnnotations],
+          genericTypeArgs: memberGenericArgs,
+          javadoc: findPrecedingJavadoc(javadocBlocks, nameRange.startLineNumber),
+          signature: sigParts.join(" "),
         });
         ownerFieldMap.set(fieldName, typeName);
         if (PASCAL_TYPE_RE.test(typeName) && !JAVA_KEYWORDS.has(typeName)) {
@@ -1177,6 +1464,7 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
           semi += 1;
         }
         memberAnnotations = [];
+        memberModifiers = [];
         i = semi;
         continue;
       }
@@ -1184,6 +1472,7 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
       // 兜底推进，防止死循环
       i = Math.max(memberStart + 1, cursor + 1);
       memberAnnotations = [];
+      memberModifiers = [];
     }
   }
 
@@ -1192,11 +1481,32 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
     highlights.push({ kind: "parameter", range: jp.range });
   }
 
-  // 5) 扫描方法体内部：局部变量声明、参数引用高亮、字段引用高亮、方法调用、类型引用
+  // 5) 扫描方法体内部：局部变量声明、参数引用高亮、字段引用高亮、方法调用、方法引用、成员访问、类型引用
+  const resolveReceiverType = (
+    recvName: string,
+    ownerTypeName: string,
+    paramMap: Map<string, string>,
+    localVarMap: Map<string, string>,
+    ownerFields: Map<string, string>,
+  ): string | null => {
+    if (recvName === "this") return ownerTypeName;
+    if (recvName === "super") {
+      const ownerDecl = types.find((t) => t.name === ownerTypeName);
+      return ownerDecl?.extendsTypes[0] ?? null;
+    }
+    if (paramMap.has(recvName)) return paramMap.get(recvName)!;
+    if (localVarMap.has(recvName)) return localVarMap.get(recvName)!;
+    if (ownerFields.has(recvName)) return ownerFields.get(recvName)!;
+    if (PASCAL_TYPE_RE.test(recvName)) return recvName;
+    return null;
+  };
+
   for (const method of methods) {
     if (method.bodyStartOffset === null || method.bodyEndOffset === null) continue;
     const bodyStart = method.bodyStartOffset;
     const bodyEnd = method.bodyEndOffset;
+    const scopeStartLine = method.lineNumber;
+    const scopeEndLine = method.bodyEndLineNumber ?? lineIndex.offsetToPos(bodyEnd).lineNumber;
 
     const paramMap = new Map<string, string>();
     for (const p of method.parameters) {
@@ -1214,13 +1524,15 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
       const prev = tokens[i - 1];
       const next = tokens[i + 1];
       const isAfterDot = prev?.type === "symbol" && prev.value === ".";
+      const isAfterMethodRef = prev?.type === "symbol" && prev.value === "::";
 
-      // 局部变量声明模式：`TypeName varName =` 或 `TypeName<...> varName =` 或 `for (TypeName varName :`
+      // 局部变量声明模式：`TypeName varName =` / `var varName = new TypeName(...)` / `for (TypeName varName :` / `catch (Ex e)`
       if (
         tok.type === "word" &&
         !isAfterDot &&
-        !JAVA_KEYWORDS.has(tok.value) &&
-        (PASCAL_TYPE_RE.test(tok.value) || PRIMITIVE_TYPES.has(tok.value))
+        !isAfterMethodRef &&
+        ((!JAVA_KEYWORDS.has(tok.value) && (PASCAL_TYPE_RE.test(tok.value) || PRIMITIVE_TYPES.has(tok.value))) ||
+          tok.value === "var")
       ) {
         let afterType = i + 1;
         if (tokens[afterType]?.type === "symbol" && tokens[afterType]?.value === "<") {
@@ -1242,20 +1554,69 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
           !JAVA_KEYWORDS.has(varTok.value) &&
           !PASCAL_TYPE_RE.test(varTok.value) &&
           afterVar?.type === "symbol" &&
-          (afterVar.value === "=" || afterVar.value === ";" || afterVar.value === ":")
+          (afterVar.value === "=" || afterVar.value === ";" || afterVar.value === ":" || afterVar.value === ")")
         ) {
-          localVarMap.set(varTok.value, tok.value);
+          let inferredType = tok.value;
+          if (inferredType === "var" && afterVar.value === "=") {
+            // 简单推断 `var x = new Foo(...)` 或 `var x = Foo.of(...)`
+            const rhs0 = tokens[afterType + 2];
+            const rhs1 = tokens[afterType + 3];
+            if (rhs0?.type === "word" && rhs0.value === "new" && rhs1?.type === "word" && PASCAL_TYPE_RE.test(rhs1.value)) {
+              inferredType = rhs1.value;
+            } else if (rhs0?.type === "word" && PASCAL_TYPE_RE.test(rhs0.value)) {
+              inferredType = rhs0.value;
+            }
+          }
+          localVarMap.set(varTok.value, inferredType);
+          const varRange = lineIndex.range(varTok.start, varTok.end);
           localVars.push({
             name: varTok.value,
-            typeName: tok.value,
-            nameRange: lineIndex.range(varTok.start, varTok.end),
+            typeName: inferredType,
+            nameRange: varRange,
+            lineNumber: varRange.startLineNumber,
+            ownerMethodName: method.name,
+            scopeStartLineNumber: scopeStartLine,
+            scopeEndLineNumber: scopeEndLine,
             scopeStartOffset: bodyStart,
             scopeEndOffset: bodyEnd,
           });
         }
       }
 
-      // 方法调用：`receiver.foo(...)` 或 `foo(...)`
+      // 方法引用：`Foo::bar` / `service::createLoginLog` / `this::validate`
+      if (
+        isAfterMethodRef &&
+        tok.type === "word" &&
+        !JAVA_KEYWORDS.has(tok.value)
+      ) {
+        const recvTok = tokens[i - 2];
+        let receiverName: string | null = null;
+        let receiverTypeName: string | null = null;
+        if (recvTok?.type === "word") {
+          receiverName = recvTok.value;
+          receiverTypeName = resolveReceiverType(
+            receiverName,
+            method.ownerTypeName,
+            paramMap,
+            localVarMap,
+            ownerFields,
+          );
+        }
+        const callRange = lineIndex.range(tok.start, tok.end);
+        methodCalls.push({
+          methodName: tok.value,
+          nameRange: callRange,
+          receiverName,
+          receiverTypeName,
+          ownerTypeName: method.ownerTypeName,
+          ownerMethodName: method.name,
+          isMethodRef: true,
+        });
+        highlights.push({ kind: "method-call", range: callRange });
+        continue;
+      }
+
+      // 方法调用：`receiver.foo(...)` / `receiver.getBar(...).baz(...)` / `foo(...)`
       if (
         tok.type === "word" &&
         !CONTROL_FLOW_KEYWORDS.has(tok.value) &&
@@ -1267,25 +1628,20 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
       ) {
         let receiverName: string | null = null;
         let receiverTypeName: string | null = null;
+        let chainedReceiverCall: JavaChainedReceiverCall | undefined;
 
         if (isAfterDot) {
           const recvTok = tokens[i - 2];
           if (recvTok?.type === "word") {
             receiverName = recvTok.value;
-            if (receiverName === "this") {
-              receiverTypeName = method.ownerTypeName;
-            } else if (receiverName === "super") {
-              const ownerDecl = types.find((t) => t.name === method.ownerTypeName);
-              receiverTypeName = ownerDecl?.extendsTypes[0] ?? null;
-            } else if (paramMap.has(receiverName)) {
-              receiverTypeName = paramMap.get(receiverName)!;
-            } else if (localVarMap.has(receiverName)) {
-              receiverTypeName = localVarMap.get(receiverName)!;
-            } else if (ownerFields.has(receiverName)) {
-              receiverTypeName = ownerFields.get(receiverName)!;
-            } else if (PASCAL_TYPE_RE.test(receiverName)) {
-              receiverTypeName = receiverName;
-            } else if (receiverName === "INSTANCE") {
+            receiverTypeName = resolveReceiverType(
+              receiverName,
+              method.ownerTypeName,
+              paramMap,
+              localVarMap,
+              ownerFields,
+            );
+            if (!receiverTypeName && receiverName === "INSTANCE") {
               // MapStruct 常见模式：CodegenConvert.INSTANCE.convert(...)
               const dotBefore = tokens[i - 3];
               const classBefore = tokens[i - 4];
@@ -1299,11 +1655,59 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
                 receiverTypeName = classBefore.value;
               }
             }
+          } else if (recvTok?.type === "symbol" && recvTok.value === ")") {
+            // 链式调用：`service.getLoginLog(id).getUserId()` 或 `getService().create(...)`
+            // 反向找匹配的 `(`
+            let depth = 0;
+            let openIdx = -1;
+            for (let k = i - 2; k >= 0; k--) {
+              const kt = tokens[k]!;
+              if (kt.start <= bodyStart) break;
+              if (kt.type === "symbol") {
+                if (kt.value === ")") depth += 1;
+                else if (kt.value === "(") {
+                  depth -= 1;
+                  if (depth === 0) {
+                    openIdx = k;
+                    break;
+                  }
+                }
+              }
+            }
+            const baseMethodTok = openIdx > 0 ? tokens[openIdx - 1] : undefined;
+            if (baseMethodTok?.type === "word" && !JAVA_KEYWORDS.has(baseMethodTok.value)) {
+              const beforeBase = tokens[openIdx - 2];
+              if (beforeBase?.type === "word" && beforeBase.value === "new" && PASCAL_TYPE_RE.test(baseMethodTok.value)) {
+                // `new Foo(...).bar()`
+                receiverName = `new ${baseMethodTok.value}()`;
+                receiverTypeName = baseMethodTok.value;
+              } else if (beforeBase?.type === "symbol" && beforeBase.value === ".") {
+                const baseRecvTok = tokens[openIdx - 3];
+                const baseRecvName = baseRecvTok?.type === "word" ? baseRecvTok.value : null;
+                const baseRecvType = baseRecvName
+                  ? resolveReceiverType(baseRecvName, method.ownerTypeName, paramMap, localVarMap, ownerFields)
+                  : null;
+                chainedReceiverCall = {
+                  baseReceiverName: baseRecvName,
+                  baseReceiverTypeName: baseRecvType,
+                  baseMethodName: baseMethodTok.value,
+                };
+              } else {
+                // 同类方法链式调用 `getService().create(...)`
+                chainedReceiverCall = {
+                  baseReceiverName: "this",
+                  baseReceiverTypeName: method.ownerTypeName,
+                  baseMethodName: baseMethodTok.value,
+                };
+              }
+            }
           }
         } else {
           receiverTypeName = method.ownerTypeName;
         }
 
+        const closeParen = findMatchingClose(tokens, i + 1, "(", ")");
+        const argCount = closeParen > i + 1 ? countCallArguments(tokens, i + 1, closeParen) : undefined;
         const callRange = lineIndex.range(tok.start, tok.end);
         methodCalls.push({
           methodName: tok.value,
@@ -1312,9 +1716,41 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
           receiverTypeName,
           ownerTypeName: method.ownerTypeName,
           ownerMethodName: method.name,
+          argCount,
+          chainedReceiverCall,
         });
         highlights.push({ kind: "method-call", range: callRange });
         continue;
+      }
+
+      // 静态/成员常量访问：`UserTypeEnum.ADMIN`、`Constants.KEY`、`dto.userId`（非方法调用）
+      if (
+        isAfterDot &&
+        tok.type === "word" &&
+        !JAVA_KEYWORDS.has(tok.value) &&
+        tok.value !== "class" &&
+        !(next?.type === "symbol" && next.value === "(")
+      ) {
+        const recvTok = tokens[i - 2];
+        if (recvTok?.type === "word") {
+          const receiverTypeName = resolveReceiverType(
+            recvTok.value,
+            method.ownerTypeName,
+            paramMap,
+            localVarMap,
+            ownerFields,
+          );
+          if (receiverTypeName) {
+            memberAccesses.push({
+              memberName: tok.value,
+              nameRange: lineIndex.range(tok.start, tok.end),
+              receiverName: recvTok.value,
+              receiverTypeName,
+              ownerTypeName: method.ownerTypeName,
+              ownerMethodName: method.name,
+            });
+          }
+        }
       }
 
       // 参数引用高亮（排除 `.paramName` 属性访问与方法调用名）
@@ -1379,10 +1815,15 @@ export function analyzeJavaSource(text: string): JavaFileAnalysis {
     imports,
     importBySimpleName,
     wildcardImportPackages,
+    staticImports,
+    staticWildcardImportFqcns,
+    annotationRefs,
     types,
     fields,
+    enumConstants,
     methods,
     methodCalls,
+    memberAccesses,
     localVars,
     highlights: dedupedHighlights,
   };
@@ -1433,6 +1874,175 @@ export function findJavaImportAtPosition(
 }
 
 /**
+ * 在解析结果中按行列查找命中的注解（`@Service` / `@MyCustomAnnotation`）。
+ */
+export function findJavaAnnotationAtPosition(
+  analysis: JavaFileAnalysis,
+  lineNumber: number,
+  column: number,
+): JavaAnnotationRef | undefined {
+  return analysis.annotationRefs.find((a) => isPositionInRange(a.range, lineNumber, column));
+}
+
+/**
+ * 在解析结果中按行列查找命中的静态/成员常量访问（`UserTypeEnum.ADMIN` / `dto.id`）。
+ */
+export function findJavaMemberAccessAtPosition(
+  analysis: JavaFileAnalysis,
+  lineNumber: number,
+  column: number,
+): JavaMemberAccess | undefined {
+  return analysis.memberAccesses.find((m) => isPositionInRange(m.nameRange, lineNumber, column));
+}
+
+/**
+ * 获取指定行所在的嵌套类型与方法上下文（供 IDEA 风格面包屑导航栏与作用域解析使用）。
+ */
+export function findJavaEnclosingContext(
+  analysis: JavaFileAnalysis,
+  lineNumber: number,
+): {
+  enclosingType: JavaTypeDeclaration | null;
+  enclosingMethod: JavaMethodDeclaration | null;
+} {
+  // 最内层匹配的类型（嵌套类优先）
+  let enclosingType: JavaTypeDeclaration | null = null;
+  for (const t of analysis.types) {
+    if (lineNumber >= t.lineNumber && lineNumber <= t.bodyEndLineNumber) {
+      if (!enclosingType || t.lineNumber >= enclosingType.lineNumber) {
+        enclosingType = t;
+      }
+    }
+  }
+
+  let enclosingMethod: JavaMethodDeclaration | null = null;
+  for (const m of analysis.methods) {
+    const endLine = m.bodyEndLineNumber ?? m.lineNumber;
+    if (lineNumber >= m.lineNumber && lineNumber <= endLine) {
+      enclosingMethod = m;
+      break;
+    }
+  }
+
+  return { enclosingType, enclosingMethod };
+}
+
+export interface JavaNavigableSpan {
+  range: IRange;
+  kind:
+    | "import"
+    | "method-call"
+    | "method-decl"
+    | "type-decl"
+    | "type-ref"
+    | "annotation"
+    | "member-access"
+    | "field"
+    | "parameter"
+    | "local-var";
+  label: string;
+}
+
+/**
+ * 供 Cmd/Ctrl+Hover 使用：精确判定光标位置是否为可跳转符号并返回单 token range。
+ * 不使用全局 LinkProvider 常驻下划线，仅在按住 Cmd/Ctrl 悬停时高亮当前符号。
+ */
+export function findJavaNavigableSpanAtPosition(
+  analysis: JavaFileAnalysis,
+  lineContent: string,
+  lineNumber: number,
+  column: number,
+): JavaNavigableSpan | null {
+  const imp = findJavaImportAtPosition(analysis, lineNumber, column);
+  if (imp && !imp.isWildcard) {
+    return { range: imp.range, kind: "import", label: imp.simpleName };
+  }
+
+  const call = findJavaMethodCallAtPosition(analysis, lineNumber, column);
+  if (call) {
+    return { range: call.nameRange, kind: "method-call", label: call.methodName };
+  }
+
+  const mDecl = findJavaMethodDeclAtPosition(analysis, lineNumber, column);
+  if (mDecl) {
+    return { range: mDecl.nameRange, kind: "method-decl", label: mDecl.name };
+  }
+
+  const tDecl = findJavaTypeDeclAtPosition(analysis, lineNumber, column);
+  if (tDecl) {
+    return { range: tDecl.nameRange, kind: "type-decl", label: tDecl.name };
+  }
+
+  const anno = findJavaAnnotationAtPosition(analysis, lineNumber, column);
+  if (anno) {
+    return { range: anno.range, kind: "annotation", label: anno.simpleName };
+  }
+
+  const member = findJavaMemberAccessAtPosition(analysis, lineNumber, column);
+  if (member) {
+    return { range: member.nameRange, kind: "member-access", label: `${member.receiverTypeName ?? member.receiverName}.${member.memberName}` };
+  }
+
+  // 字段声明名
+  const fDecl = analysis.fields.find((f) => isPositionInRange(f.nameRange, lineNumber, column));
+  if (fDecl) {
+    return { range: fDecl.nameRange, kind: "field", label: fDecl.name };
+  }
+
+  // 常规词提取（类型引用、字段引用、参数引用、局部变量引用、静态导入成员）
+  const idx = column - 1;
+  if (idx < 0 || idx > lineContent.length) return null;
+  let start = idx;
+  if (start === lineContent.length || !/[A-Za-z0-9_$]/.test(lineContent[start]!)) {
+    if (start > 0 && /[A-Za-z0-9_$]/.test(lineContent[start - 1]!)) {
+      start -= 1;
+    } else {
+      return null;
+    }
+  }
+  let end = start;
+  while (start > 0 && /[A-Za-z0-9_$]/.test(lineContent[start - 1]!)) start -= 1;
+  while (end < lineContent.length && /[A-Za-z0-9_$]/.test(lineContent[end]!)) end += 1;
+  const word = lineContent.slice(start, end);
+  if (!word || JAVA_KEYWORDS.has(word)) return null;
+
+  const wordRange: IRange = {
+    startLineNumber: lineNumber,
+    startColumn: start + 1,
+    endLineNumber: lineNumber,
+    endColumn: end + 1,
+  };
+
+  const { enclosingMethod } = findJavaEnclosingContext(analysis, lineNumber);
+  if (enclosingMethod) {
+    if (enclosingMethod.parameters.some((p) => p.name === word)) {
+      return { range: wordRange, kind: "parameter", label: word };
+    }
+    if (
+      analysis.localVars.some(
+        (v) => v.name === word && lineNumber >= v.scopeStartLineNumber && lineNumber <= v.scopeEndLineNumber,
+      )
+    ) {
+      return { range: wordRange, kind: "local-var", label: word };
+    }
+  }
+
+  if (analysis.fields.some((f) => f.name === word)) {
+    return { range: wordRange, kind: "field", label: word };
+  }
+
+  if (analysis.staticImports.some((si) => si.memberName === word)) {
+    return { range: wordRange, kind: "member-access", label: word };
+  }
+
+  if (PASCAL_TYPE_RE.test(word) && !/^[A-Z0-9_$]+$/.test(word)) {
+    return { range: wordRange, kind: "type-ref", label: word };
+  }
+
+  return null;
+}
+
+/**
  * 判断 (lineNumber, column) 是否落在 range 内（含右端点，对齐 Monaco 点击语义）。
  */
 export function isPositionInRange(range: IRange, lineNumber: number, column: number): boolean {
@@ -1458,6 +2068,30 @@ export function findJavaMethodLineInSource(
     if (exact) return exact.lineNumber;
   }
   return matches[0]!.lineNumber;
+}
+
+/**
+ * 在给定 Java 文件内容中定位指定成员（方法、字段或枚举常量）的声明行号。
+ */
+export function findJavaMemberLineInSource(
+  source: string,
+  memberName: string,
+  preferredParamCount?: number,
+): number | null {
+  const analysis = analyzeJavaSource(source);
+  const methodMatches = analysis.methods.filter((m) => m.name === memberName);
+  if (methodMatches.length > 0) {
+    if (preferredParamCount !== undefined) {
+      const exact = methodMatches.find((m) => m.parameters.length === preferredParamCount);
+      if (exact) return exact.lineNumber;
+    }
+    return methodMatches[0]!.lineNumber;
+  }
+  const enumConst = analysis.enumConstants.find((e) => e.name === memberName);
+  if (enumConst) return enumConst.lineNumber;
+  const field = analysis.fields.find((f) => f.name === memberName);
+  if (field) return field.lineNumber;
+  return null;
 }
 
 /**

@@ -60,6 +60,8 @@ import {
 } from "../stores/gitBlameInlineStore";
 import type { GitPanelOpenFileOptions } from "./GitPanel/types";
 import { lazyWithRetry } from "../utils/lazyWithRetry";
+import { getActivePaneIndex } from "../stores/activePaneIndexStore";
+import { isKeyShortcutCaptureListening } from "../utils/keyShortcutCaptureLock";
 
 // 追溯详情 / 文件级 Blame 复用 Git Graph 的重型面板，按需加载。
 const LazyGitBlameCommitModal = lazyWithRetry(() =>
@@ -83,6 +85,17 @@ function fileEditorRevealShortcutLabel(): string {
     ? "⌥L"
     : "Alt+L";
 }
+
+function fileEditorFullscreenShortcutLabel(): string {
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform)
+    ? "⌘B"
+    : "Ctrl+B";
+}
+
+const MODAL_OR_DRAWER_OPEN_SELECTOR =
+  '.ant-modal-wrap:not([style*="display: none"]), .ant-drawer-open, [role="dialog"][aria-modal="true"]';
+const WORKSPACE_OVERLAY_SELECTOR =
+  ":scope > .app-mcp-hub-overlay, :scope > .app-skills-hub-overlay, :scope > .app-scheduled-tasks-overlay";
 
 /** 文档预览标签页的类型图标（只读预览，与可编辑文本 tab 视觉区分）。 */
 function documentTabIcon(kind: RepositoryDocumentKind) {
@@ -109,6 +122,9 @@ function documentTabIcon(kind: RepositoryDocumentKind) {
 function isEscapeOwnedByNestedLayer(target: EventTarget | null): boolean {
   if (typeof document === "undefined") return false;
   if (document.querySelector(".monaco-editor .suggest-widget.visible, .monaco-editor .find-widget.visible")) {
+    return true;
+  }
+  if (document.querySelector(".wise-java-nav-picker, .wise-java-quick-popup")) {
     return true;
   }
   if (document.querySelector(".ant-modal-wrap")) return true;
@@ -325,17 +341,25 @@ export function RepositoryFileEditorPanel({
     [blameRepoPathFor],
   );
   /**
-   * 全屏展示：面板 fixed 铺满整窗（盖住左栏/顶栏），Esc 或按钮退出。
-   * 仅靠 fixed 还不够——会话区祖先带 `contain: paint / layout`（性能护栏），
-   * 会把 fixed 的包含块压成中栏那一块，所以真全屏时把面板 portal 到 `.ant-app`
-   * （与应用同层，逃出 contain；同时继承 antd cssVar 的 --ant-* 令牌）。
-   * 找不到 `.ant-app` 时退回原地渲染，由 CSS 里的 contain 解除规则兜底。
+   * 全屏展示：仅覆盖当前会话的左侧对话与输入处理栏（即铺满 `.app-claude-chat-main`），
+   * 保留左侧工作区/文件树边栏与顶栏；⌘B / Ctrl+B（焦点不在文件面板内也生效）、Esc 或按钮切换。
+   * 面板原本挂在 `.app-claude-chat-aux-rail`（右侧栏）内，展开时 portal 到 `.app-claude-chat-main`
+   * 作为直接子节点，以 `position: absolute; inset: 0` 完整覆盖消息区与底部输入栏。
+   * 找不到 `.app-claude-chat-main` 时退回原地渲染。
    */
   const [fullscreen, setFullscreen] = useState(false);
   const [fullscreenHost, setFullscreenHost] = useState<HTMLElement | null>(null);
 
   const enterFullscreen = useCallback(() => {
-    const host = panelRef.current?.closest<HTMLElement>(".ant-app") ?? null;
+    const panel = panelRef.current;
+    const host = panel?.closest<HTMLElement>(".app-claude-chat-main") ?? null;
+    if (host && panel) {
+      const active = document.activeElement;
+      // 焦点原本落在即将被遮住的会话区/输入框内时主动失焦，避免全屏后按键误输入到背后输入框。
+      if (active instanceof HTMLElement && host.contains(active) && !panel.contains(active)) {
+        active.blur();
+      }
+    }
     setFullscreenHost(host);
     setFullscreen(true);
   }, []);
@@ -344,6 +368,14 @@ export function RepositoryFileEditorPanel({
     setFullscreen(false);
     setFullscreenHost(null);
   }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (fullscreen) {
+      exitFullscreen();
+    } else {
+      enterFullscreen();
+    }
+  }, [fullscreen, enterFullscreen, exitFullscreen]);
 
   useEffect(() => {
     if (!fullscreen) return;
@@ -361,6 +393,50 @@ export function RepositoryFileEditorPanel({
     window.addEventListener("keydown", handleEscape, true);
     return () => window.removeEventListener("keydown", handleEscape, true);
   }, [fullscreen, exitFullscreen]);
+
+  // ⌘B / Ctrl+B：切换文件面板全屏覆盖当前会话栏；焦点不在文件编辑器内同样生效。
+  useEffect(() => {
+    if (tabs.length === 0) return;
+    const handleToggleFullscreenShortcut = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod || event.shiftKey || event.altKey) return;
+      if (event.repeat || event.isComposing || event.defaultPrevented) return;
+      if (event.key !== "b" && event.key !== "B" && event.code !== "KeyB") return;
+      if (isKeyShortcutCaptureListening()) return;
+      const panel = panelRef.current;
+      if (!panel) return;
+      if (panel.closest(".app-workspace-layer--parked")) return;
+      const chatWithRightPane = panel.closest(".app-main-chat-with-right-pane");
+      if (chatWithRightPane?.querySelector(WORKSPACE_OVERLAY_SELECTOR)) return;
+      if (document.querySelector(MODAL_OR_DRAWER_OPEN_SELECTOR)) return;
+
+      const targetEl = event.target instanceof Element ? event.target : null;
+      const activeEl = document.activeElement instanceof Element ? document.activeElement : null;
+      const contextEl = targetEl ?? activeEl;
+      // 富文本编辑器保留加粗（⌘B/Ctrl+B）、截图编辑器独占键盘；终端内保留 Ctrl+B（tmux / 光标左移）。
+      if (contextEl?.closest(".app-tiptap-editor, .screenshot-editor")) return;
+      if (event.ctrlKey && !event.metaKey && contextEl?.closest(".terminal-panel")) return;
+
+      if (!isKeyboardEventInsidePanel(panel, event)) {
+        const chatMain = panel.closest<HTMLElement>(".app-claude-chat-main");
+        const eventChatMain =
+          targetEl?.closest<HTMLElement>(".app-claude-chat-main") ??
+          activeEl?.closest<HTMLElement>(".app-claude-chat-main") ??
+          null;
+        if (eventChatMain) {
+          if (chatMain && eventChatMain !== chatMain) return;
+        } else if (paneIndex !== (getActivePaneIndex() ?? 0)) {
+          return;
+        }
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+      toggleFullscreen();
+    };
+    window.addEventListener("keydown", handleToggleFullscreenShortcut, { capture: true });
+    return () => window.removeEventListener("keydown", handleToggleFullscreenShortcut, { capture: true });
+  }, [paneIndex, tabs.length, toggleFullscreen]);
 
   useEffect(() => {
     if (tabs.length === 0) exitFullscreen();
@@ -535,6 +611,7 @@ export function RepositoryFileEditorPanel({
   );
 
   const revealShortcutLabel = fileEditorRevealShortcutLabel();
+  const fullscreenShortcutLabel = fileEditorFullscreenShortcutLabel();
 
   const buildTabContextMenuItems = useCallback(
     (tab: FileEditorTab): MenuProps["items"] => {
@@ -789,14 +866,20 @@ export function RepositoryFileEditorPanel({
                 onClick={onClosePanel}
               />
             </HoverHint>
-            <HoverHint title={fullscreen ? "退出全屏（Esc）" : "全屏铺满整窗（Esc 退出）"}>
+            <HoverHint
+              title={
+                fullscreen
+                  ? `退出全屏（${fullscreenShortcutLabel} / Esc）`
+                  : `全屏覆盖会话栏（${fullscreenShortcutLabel}，Esc 退出）`
+              }
+            >
               <Button
                 type="text"
                 size="small"
                 icon={fullscreen ? <CompressOutlined /> : <ExpandOutlined />}
                 aria-label={fullscreen ? "退出全屏" : "全屏"}
                 aria-pressed={fullscreen}
-                onClick={fullscreen ? exitFullscreen : enterFullscreen}
+                onClick={toggleFullscreen}
               />
             </HoverHint>
           </div>
@@ -866,6 +949,6 @@ export function RepositoryFileEditorPanel({
     </div>
   );
 
-  // 真全屏时挂到 .ant-app：逃出会话区的 contain 包含块，才铺得满整个窗口。
-  return fullscreen && fullscreenHost ? createPortal(panel, fullscreenHost) : panel;
+  // 全屏时挂到当前会话主区 `.app-claude-chat-main`：覆盖左侧消息与输入栏，保留左侧边栏与顶栏。
+  return fullscreen && fullscreenHost?.isConnected ? createPortal(panel, fullscreenHost) : panel;
 }

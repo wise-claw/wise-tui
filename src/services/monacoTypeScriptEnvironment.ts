@@ -95,6 +95,11 @@ const RESOLVABLE_SOURCE_EXTENSIONS = Array.from(MODEL_SOURCE_EXTENSIONS).map((ex
 export const RESOLVABLE_INDEX_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx"] as const;
 const COMMON_AMBIENT_MODULES = ["react/jsx-runtime"];
 const VITE_CLIENT_AMBIENT_TYPES = [
+  "declare module '*.vue' {",
+  "  import type { DefineComponent } from 'vue';",
+  "  const component: DefineComponent<Record<string, unknown>, Record<string, unknown>, unknown>;",
+  "  export default component;",
+  "}",
   "declare module '*.css';",
   "declare module '*.scss';",
   "declare module '*.sass';",
@@ -180,6 +185,30 @@ export function monacoUriForRepositoryPath(relativePath: string, repositoryPath?
     .map((segment) => encodeURIComponent(segment))
     .join("/");
   return `file:///wise-repositories/${repositoryKey}/${encoded}`;
+}
+
+/**
+ * 将 `monacoUriForRepositoryPath` 生成的 URI 反解回仓库相对路径；
+ * 非当前仓库 URI 时返回 null。
+ */
+export function parseRepositoryRelativePathFromMonacoUri(
+  uriString: string,
+  repositoryPath?: string | null,
+): string | null {
+  const expectedPrefix = `file:///wise-repositories/${repositoryPath ? stableHash(repositoryPath) : "current"}/`;
+  if (!uriString.startsWith(expectedPrefix)) return null;
+  const rest = uriString.slice(expectedPrefix.length);
+  if (!rest) return null;
+  try {
+    return normalizeRepositoryRelativePath(
+      rest
+        .split("/")
+        .map((segment) => decodeURIComponent(segment))
+        .join("/"),
+    );
+  } catch {
+    return null;
+  }
 }
 
 export function configureWiseMonacoTypeScript(monaco: MonacoApi): void {
@@ -310,7 +339,13 @@ export async function syncMonacoRepositoryTypeScriptModels({
             content: buildMonacoLargeModuleStub(dependency.relativePath),
             modelRelativePath: dependency.modelRelativePath,
           }
-        : dependency;
+        : getPathExtension(dependency.relativePath) === "vue"
+          ? {
+              relativePath: dependency.relativePath,
+              content: buildMonacoVueModuleStub(dependency.relativePath),
+              modelRelativePath: dependency.modelRelativePath,
+            }
+          : dependency;
       registerRepositorySource(monaco, repositoryPath, dependencySource, touched);
       if (
         !shouldSkipMonacoTypeScriptModelSync(dependency.content.length) &&
@@ -595,6 +630,15 @@ export function buildMonacoLargeModuleStub(_relativePath: string): string {
   return [
     "// Wise: type stub for large module (omitted from Monaco dependency graph)",
     "export default {} as import(\"react\").ComponentType<Record<string, unknown>>;",
+  ].join("\n");
+}
+
+/** `.vue` SFC 作为 TS 依赖图节点时注入合法 TS stub，避免原始 `<template>` HTML 污染 TS worker。 */
+export function buildMonacoVueModuleStub(_relativePath: string): string {
+  return [
+    "// Wise: Vue SFC module stub for Monaco TypeScript worker",
+    "const component: Record<string, unknown> = {};",
+    "export default component;",
   ].join("\n");
 }
 

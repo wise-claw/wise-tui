@@ -111,6 +111,19 @@ function IconHudStop() {
   );
 }
 
+function IconHudClose() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 function HudGitActions({
   repositoryPath,
   executionEngine,
@@ -230,13 +243,13 @@ function HudRunStatusChip({
   runStatus,
   detailsVisible,
   disabled,
-  onOpen,
+  onToggle,
 }: {
   runningCount: number;
   runStatus: WiseHudRunStatus;
   detailsVisible: boolean;
   disabled?: boolean;
-  onOpen: () => void;
+  onToggle: () => void;
 }) {
   const label =
     runStatus === "running"
@@ -247,7 +260,7 @@ function HudRunStatusChip({
   const title = disabled
     ? label
     : detailsVisible
-      ? label
+      ? `${label}，点击收起会话详情`
       : `${label}，点击打开会话详情`;
   return (
     <button
@@ -259,7 +272,7 @@ function HudRunStatusChip({
       disabled={disabled}
       onClick={() => {
         if (disabled) return;
-        if (!detailsVisible) onOpen();
+        onToggle();
       }}
     >
       {runStatus === "running" ? (
@@ -707,50 +720,55 @@ export function HudComposerBar({
         <div
           className={`app-hud-session-details${detailsLeaving ? " app-hud-session-details--leaving" : ""}`}
         >
-          <div
-            title="拖动调整会话详情高度"
-            className="app-hud-session-details__resize-handle"
-            role="separator"
-            aria-label="拖动调整会话详情高度"
-            aria-orientation="horizontal"
-            onPointerDown={handleDetailsResizeStart}
-          >
-            <span aria-hidden />
-          </div>
-          <div className="app-hud-session-details__toolbar">
-            <label className="app-hud-session-details__persistent" onPointerDown={suppressEditorAutofocus}>
-              <Switch
-                size="small"
-                aria-label="常驻会话详情"
-                checked={persistentDetailsEnabled}
-                loading={savingPersistentDetails}
-                disabled={!onPersistentDetailsChange}
-                onChange={(enabled) => {
-                  if (!onPersistentDetailsChange || savingPersistentDetails) return;
-                  setSavingPersistentDetails(true);
-                  void onPersistentDetailsChange(enabled)
-                    .catch(() => message.error("保存常驻设置失败，请重试"))
-                    .finally(() => setSavingPersistentDetails(false));
-                }}
-              />
-              <span>常驻</span>
-            </label>
-            <HudSessionPicker
-              tabs={snapshot.sessionTabs}
-              activeSessionId={snapshot.sessionId}
-              onPointerDown={suppressEditorAutofocus}
-            />
-            <button
-              type="button"
-              className="app-hud-session-details__close"
-              aria-label="关闭会话详情"
-              title="关闭详情（Esc）"
-              onClick={() => {
-                closeSessionDetails();
-              }}
+          <div className="app-hud-session-details__header">
+            <div
+              title="拖动调整会话详情高度"
+              className="app-hud-session-details__resize-handle"
+              role="separator"
+              aria-label="拖动调整会话详情高度"
+              aria-orientation="horizontal"
+              onPointerDown={handleDetailsResizeStart}
             >
-              ×
-            </button>
+              <span aria-hidden />
+            </div>
+            <div className="app-hud-session-details__toolbar">
+              <HudSessionPicker
+                tabs={snapshot.sessionTabs}
+                activeSessionId={snapshot.sessionId}
+                onPointerDown={suppressEditorAutofocus}
+              />
+              <div className="app-hud-session-details__actions">
+                <label className="app-hud-session-details__persistent" onPointerDown={suppressEditorAutofocus}>
+                  <Switch
+                    size="small"
+                    aria-label="常驻会话详情"
+                    checked={persistentDetailsEnabled}
+                    loading={savingPersistentDetails}
+                    disabled={!onPersistentDetailsChange}
+                    onChange={(enabled) => {
+                      if (!onPersistentDetailsChange || savingPersistentDetails) return;
+                      setSavingPersistentDetails(true);
+                      void onPersistentDetailsChange(enabled)
+                        .catch(() => message.error("保存常驻设置失败，请重试"))
+                        .finally(() => setSavingPersistentDetails(false));
+                    }}
+                  />
+                  <span>常驻</span>
+                </label>
+                <span className="app-hud-session-details__divider" aria-hidden />
+                <button
+                  type="button"
+                  className="app-hud-session-details__close"
+                  aria-label="关闭会话详情"
+                  title="关闭详情（Esc）"
+                  onClick={() => {
+                    closeSessionDetails();
+                  }}
+                >
+                  <IconHudClose />
+                </button>
+              </div>
+            </div>
           </div>
           {session ? (
             <ClaudeSessionMessagesColumn
@@ -763,7 +781,7 @@ export function HudComposerBar({
           )}
         </div>
       ) : null}
-      <div className={`app-hud-bar${running ? " app-hud-bar--running" : ""}`}>
+      <div className={`app-hud-bar${running ? " app-hud-bar--running" : ""}${detailsVisible ? " app-hud-bar--details-open" : ""}`}>
         <div
           className="app-hud-bar-drag"
           data-tauri-drag-region
@@ -775,12 +793,17 @@ export function HudComposerBar({
             <HudNewSessionButton disabled={snapshot.activeRepositoryId == null} />
             <HudQuickActionsPicker snapshot={snapshot} onOverlayWantedChange={setQuickActionsOverlayWanted} />
           </div>
+          <span className="app-hud-bar-divider" aria-hidden />
           <HudRunStatusChip
             runningCount={snapshot.runningCount}
             runStatus={snapshot.runStatus}
             detailsVisible={detailsVisible}
             disabled={!session}
-            onOpen={() => {
+            onToggle={() => {
+              if (detailsVisible) {
+                closeSessionDetails();
+                return;
+              }
               cancelDetailsLeave();
               setDetailsDismissed(false);
               setDetailsOpen(true);
@@ -823,6 +846,7 @@ export function HudComposerBar({
               hudTrailingActions={
                 <>
                   {snapshot.canCancel ? <HudStopButton /> : null}
+                  <span className="app-hud-bar-divider" aria-hidden />
                   <HudExitButton />
                 </>
               }
@@ -835,6 +859,7 @@ export function HudComposerBar({
           <>
             <div className="app-hud-empty-hint">选择仓库后可新建会话</div>
             {contextPicker}
+            <span className="app-hud-bar-divider" aria-hidden />
             <HudExitButton />
           </>
         )}

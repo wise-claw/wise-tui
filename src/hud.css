@@ -1,5 +1,81 @@
 /* HUD 独立窗口：透明底，胶囊本身带阴影。 */
 
+/* HUD 窗口不引入 App.css，在此补齐聊天区与浮层消费的 --wise-* 设计令牌，
+   确保用户消息底色、圆角、阴影、悬停态与主工作区在浅/深色下保持一致。 */
+:root,
+.ant-app {
+  --wise-font-size-2xs: 10px;
+  --wise-font-size-xs: 11px;
+  --wise-font-size-sm: 12px;
+  --wise-font-size-base: 13px;
+  --wise-font-size-lg: 15px;
+  --wise-line-height-base: 1.55;
+  --wise-line-height-tight: 1.35;
+  --wise-radius-xs: 4px;
+  --wise-radius-sm: 6px;
+  --wise-radius-md: 8px;
+  --wise-radius-lg: 10px;
+  --wise-radius-xl: 14px;
+  --wise-radius-pill: 999px;
+  --wise-accent-secondary: #7c5cff;
+  --wise-surface-rail: var(--ant-color-bg-layout, #f6f7f9);
+  --wise-surface-canvas: var(--ant-color-bg-container, #ffffff);
+  --wise-surface-recessed: color-mix(in srgb, var(--ant-color-bg-layout, #f6f7f9) 72%, var(--ant-color-bg-container, #ffffff));
+  --wise-surface-elevated: var(--ant-color-bg-elevated, #ffffff);
+  --wise-hairline: var(--ant-color-border-secondary, #e6e9ef);
+  --wise-elevation-1: 0 1px 2px rgba(17, 24, 39, 0.045);
+  --wise-elevation-2: 0 1px 2px rgba(17, 24, 39, 0.05), 0 4px 10px -4px rgba(17, 24, 39, 0.065);
+  --wise-elevation-3: 0 2px 6px rgba(17, 24, 39, 0.06), 0 12px 28px -8px rgba(17, 24, 39, 0.12);
+  --wise-card-shadow: 0 1px 2px rgba(17, 24, 39, 0.045), 0 8px 20px -10px rgba(24, 39, 75, 0.09);
+  --wise-motion-fast: 0.12s;
+  --wise-motion-base: 0.16s;
+  --wise-motion-slow: 0.24s;
+  --wise-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --wise-ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --wise-focus-ring: 0 0 0 2px color-mix(in srgb, var(--ant-color-primary, #2f5ef5) 28%, transparent);
+  --wise-row-hover-bg: rgba(30, 41, 78, 0.048);
+  --wise-row-active-bg: rgba(30, 41, 78, 0.08);
+  --wise-row-selected-bg: color-mix(in srgb, var(--ant-color-primary, #2f5ef5) 9.5%, var(--ant-color-bg-container, #ffffff));
+  --wise-row-selected-border: color-mix(in srgb, var(--ant-color-primary, #2f5ef5) 28%, transparent);
+  --wise-chip-height: 26px;
+  --wise-chip-radius: 7px;
+  --wise-chip-padding-inline: 9px;
+  --wise-chip-gap: 5px;
+  --wise-chip-font-size: 11.5px;
+  --wise-chip-font-weight: 500;
+  --wise-chip-border: color-mix(in srgb, var(--ant-color-border, #d8dde6) 80%, var(--ant-color-border-secondary, #e6e9ef));
+  --wise-chip-border-hover: color-mix(in srgb, var(--ant-color-primary, #2f5ef5) 32%, var(--ant-color-border, #d8dde6));
+  --wise-chip-bg: var(--ant-color-bg-container, #ffffff);
+  --wise-chip-bg-subtle: color-mix(in srgb, var(--wise-surface-recessed) 78%, var(--ant-color-bg-container, #ffffff));
+  --wise-chip-bg-hover: var(--ant-color-fill-tertiary, rgba(17, 24, 39, 0.04));
+  --wise-chip-color: var(--ant-color-text-secondary, #374151);
+  --wise-chip-color-hover: var(--ant-color-text, #111827);
+  --wise-reading-max-width: none;
+  --wise-reading-gutter-x: 14px;
+}
+
+:root[data-wise-theme="dark"],
+:root[data-wise-theme="dark"] .ant-app {
+  --wise-accent-secondary: #9b82ff;
+  --wise-surface-rail: #141720;
+  --wise-surface-canvas: var(--ant-color-bg-container, #1a1d24);
+  --wise-surface-recessed: #222634;
+  --wise-surface-elevated: var(--ant-color-bg-elevated, #222630);
+  --wise-hairline: var(--ant-color-border-secondary, #242934);
+  --wise-elevation-1: 0 1px 2px rgba(0, 0, 0, 0.36);
+  --wise-elevation-2: 0 2px 8px rgba(0, 0, 0, 0.44);
+  --wise-elevation-3: 0 6px 22px rgba(0, 0, 0, 0.54);
+  --wise-row-hover-bg: rgba(255, 255, 255, 0.055);
+  --wise-row-active-bg: rgba(255, 255, 255, 0.09);
+  --wise-row-selected-bg: color-mix(in srgb, var(--ant-color-primary, #6c92ff) 16%, transparent);
+  --wise-row-selected-border: color-mix(in srgb, var(--ant-color-primary, #6c92ff) 38%, transparent);
+  --wise-chip-bg: rgba(255, 255, 255, 0.035);
+  --wise-chip-bg-subtle: rgba(255, 255, 255, 0.045);
+  --wise-chip-bg-hover: rgba(255, 255, 255, 0.08);
+  --wise-chip-border: rgba(255, 255, 255, 0.095);
+  --wise-chip-border-hover: rgba(255, 255, 255, 0.16);
+}
+
 html,
 body,
 #root,

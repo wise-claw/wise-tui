@@ -112,7 +112,9 @@ export function ComposerWorktreeModeToggle({
           onClick={() => onToggle(!enabled)}
         >
           {enabled ? <BranchesOutlined /> : <FolderOutlined />}
-          {iconOnly ? null : <span>{enabled ? "Worktree" : "本地"}</span>}
+          {iconOnly ? null : (
+            <span className="app-composer-worktree-pill__label">{enabled ? "Worktree" : "本地"}</span>
+          )}
         </button>
       </HoverHint>
 
@@ -132,7 +134,12 @@ export function ComposerWorktreeModeToggle({
             aria-label="打开异步验收收件箱"
           >
             <InboxOutlined />
-            <span>{pendingReview > 0 ? `待验收 ${pendingReview}` : `运行 ${runningCount}`}</span>
+            <span>
+              <span className="app-composer-worktree-inbox-badge__label">
+                {pendingReview > 0 ? "待验收 " : "运行 "}
+              </span>
+              {pendingReview > 0 ? pendingReview : runningCount}
+            </span>
           </button>
         </HoverHint>
       ) : null}

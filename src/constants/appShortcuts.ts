@@ -58,6 +58,7 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
       { keys: "⌘⇧K · Ctrl+Shift+K", description: "打开 Wise 能力指挥台：全景查看并一键直达所有工作台、Bot、智能体、工作流、定时任务、远程通道与工具。" },
       { keys: "⌘⇧N · Ctrl+Shift+N", description: "新建 Wise 主窗口。" },
       { keys: "⌘S · Ctrl+S", description: "文件编辑器内保存当前文件。" },
+      { keys: "⌘B · Ctrl+B", description: "文件编辑器打开时：切换全屏覆盖当前会话栏（保留左侧边栏与顶栏；焦点不在文件内也生效，Esc 也可退出）。" },
       { keys: "⌘I · Ctrl+I", description: "会话输入框内上传图片或文件。" },
       { keys: "Enter · Shift+Enter · Tab", description: "会话输入框内：Enter 发送或排队，Shift+Enter 换行；支持即时发送的 Codex 会话可用 Tab 立即发送。" },
       { keys: "⌘⇧C · Ctrl+Shift+C", description: "提交当前仓库：复用 Git 草稿，未填写时 AI 生成提交信息；主窗口和 HUD 输入框内也可使用。" },

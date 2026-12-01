@@ -6,6 +6,9 @@ export type GitPanelOpenFileOptions = {
   fromCommit?: { sha: string };
   fromCommitCompare?: { baseSha: string; headSha: string };
   line?: number | null;
+  column?: number | null;
+  /** 每次显式代码跳转递增/时间戳，确保重复跳到同一行也能再次定位与高亮闪光。 */
+  focusNonce?: number;
   /** Absolute root for read/write; defaults to hook `repositoryPath` (active repo). */
   fileRootPath?: string;
   /** 来自侧栏文件树点击；配合默认配置决定文件在会话屏内还是会话右侧打开。 */

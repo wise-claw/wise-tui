@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
   analyzeJavaSource,
+  findJavaEnclosingContext,
+  findJavaMemberLineInSource,
   findJavaMethodCallAtPosition,
   findJavaMethodDeclAtPosition,
   findJavaMethodLineInSource,
+  findJavaNavigableSpanAtPosition,
   findJavaTypeLineInSource,
   findMyBatisXmlStatementLine,
 } from "./javaCodeAnalysis";
@@ -199,5 +202,88 @@ describe("analyzeJavaSource", () => {
   </select>
 </mapper>`;
     expect(findMyBatisXmlStatementLine(xml, "selectByTableName")).toBe(3);
+  });
+
+  test("extracts Javadoc, return types, chained calls, method refs, enum constants, and enclosing context", () => {
+    const src = `package cn.demo.sys;
+
+import static cn.demo.sys.DemoConstants.DEFAULT_ID;
+import org.springframework.stereotype.Service;
+
+/**
+ * 登录日志服务实现
+ * @author demo
+ */
+@Service
+public class LoginLogFacade {
+    private LoginLogService loginLogService;
+
+    /**
+     * 读取用户编号
+     */
+    public Long readUserId(Long id) {
+        var req = new LoginLogReq();
+        Long uid = loginLogService.getLoginLog(id).getUserId();
+        Runnable r = loginLogService::flush;
+        Integer kind = UserTypeEnum.ADMIN.getCode();
+        return uid != null ? uid : DEFAULT_ID;
+    }
+}
+`;
+    const analysis = analyzeJavaSource(src);
+    expect(analysis.types[0]?.javadoc).toBe("登录日志服务实现");
+    expect(analysis.methods[0]?.javadoc).toBe("读取用户编号");
+    expect(analysis.methods[0]?.returnTypeName).toBe("Long");
+    expect(analysis.methods[0]?.bodyEndLineNumber).toBe(23);
+    expect(analysis.staticImports).toHaveLength(1);
+    expect(analysis.staticImports[0]?.memberName).toBe("DEFAULT_ID");
+    expect(analysis.localVars.find((v) => v.name === "req")?.typeName).toBe("LoginLogReq");
+
+    // Chained call: loginLogService.getLoginLog(id).getUserId()
+    const chained = analysis.methodCalls.find((c) => c.methodName === "getUserId");
+    expect(chained?.chainedReceiverCall).toEqual({
+      baseReceiverName: "loginLogService",
+      baseReceiverTypeName: "LoginLogService",
+      baseMethodName: "getLoginLog",
+    });
+
+    // Method reference: loginLogService::flush
+    const methodRef = analysis.methodCalls.find((c) => c.methodName === "flush");
+    expect(methodRef?.isMethodRef).toBe(true);
+    expect(methodRef?.receiverTypeName).toBe("LoginLogService");
+
+    // Member access: UserTypeEnum.ADMIN
+    const enumAccess = analysis.memberAccesses.find((m) => m.memberName === "ADMIN");
+    expect(enumAccess?.receiverTypeName).toBe("UserTypeEnum");
+
+    // Enclosing context for breadcrumb bar
+    const ctx = findJavaEnclosingContext(analysis, 19);
+    expect(ctx.enclosingType?.name).toBe("LoginLogFacade");
+    expect(ctx.enclosingMethod?.name).toBe("readUserId");
+
+    // Navigable span for Cmd+Hover (method call vs keyword)
+    const lines = src.split("\n");
+    const callLine = lines[18]!; // line 19
+    const callSpan = findJavaNavigableSpanAtPosition(
+      analysis,
+      callLine,
+      19,
+      callLine.indexOf("getUserId") + 2,
+    );
+    expect(callSpan?.kind).toBe("method-call");
+    expect(callSpan?.label).toBe("getUserId");
+
+    const kwLine = lines[21]!; // return ...
+    const kwSpan = findJavaNavigableSpanAtPosition(analysis, kwLine, 22, kwLine.indexOf("return") + 2);
+    expect(kwSpan).toBeNull();
+
+    // Enum constant line lookup
+    const enumSrc = `package cn.demo.sys;
+public enum UserTypeEnum {
+    MEMBER(1),
+    ADMIN(2);
+    private final int code;
+}`;
+    expect(findJavaMemberLineInSource(enumSrc, "ADMIN")).toBe(4);
   });
 });

@@ -56,18 +56,33 @@ export function writeLeftRequirementsPanelCollapsedToStorage(collapsed: boolean)
   }
 }
 
+function getStorage(): Storage | null {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      return window.localStorage;
+    }
+    if (typeof globalThis.localStorage !== "undefined" && globalThis.localStorage) {
+      return globalThis.localStorage;
+    }
+  } catch {
+    /* ignore restricted storage */
+  }
+  return null;
+}
+
 export type LeftBottomTab = "git" | "files";
 
 export function readLeftBottomTabFromStorage(): LeftBottomTab {
-  if (typeof window === "undefined") return "git";
-  const stored = window.localStorage.getItem(LEFT_BOTTOM_TAB_KEY);
-  if (stored === "files") return "files";
-  return "git";
+  const storage = getStorage();
+  if (!storage) return "files";
+  const stored = storage.getItem(LEFT_BOTTOM_TAB_KEY);
+  if (stored === "git") return "git";
+  return "files";
 }
 
 export function writeLeftBottomTabToStorage(tab: LeftBottomTab): void {
   try {
-    window.localStorage.setItem(LEFT_BOTTOM_TAB_KEY, tab);
+    getStorage()?.setItem(LEFT_BOTTOM_TAB_KEY, tab);
   } catch {
     /* ignore quota / private mode */
   }

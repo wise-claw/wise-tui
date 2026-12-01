@@ -19,6 +19,8 @@ import {
 } from "../services/monacoTypeScriptEnvironment";
 import { installMonacoTrackpadSelectionGuard } from "../utils/monacoTrackpadSelectionGuard";
 import { ensureWiseMonacoThemes, wiseMonacoThemeName } from "../utils/monacoTheme";
+import { ensureWiseMonacoVueLanguage } from "../utils/monacoVueLanguage";
+import { isFrontendSupportedPath } from "../utils/frontendCodeAnalysis";
 import {
   monacoEditorOptionsBucket,
   MONACO_LARGE_FILE_CHAR_THRESHOLD,
@@ -35,12 +37,17 @@ import { runWhenIdle } from "../utils/deferIdle";
 import { resolveMonacoIdleDeferTimeoutMs } from "../utils/uiWorkDefer";
 import { MonacoSelectionChatToolbar } from "./MonacoSelectionChatToolbar";
 import { MonacoJavaNavPicker } from "./MonacoJavaNavPicker";
+import { MonacoJavaQuickPopup } from "./MonacoJavaQuickPopup";
+import { JavaEditorBreadcrumbBar } from "./JavaEditorBreadcrumbBar";
+import { FrontendEditorBreadcrumbBar } from "./FrontendEditorBreadcrumbBar";
+import { MonacoFrontendQuickPopup } from "./MonacoFrontendQuickPopup";
 import { useGitRepositoryExplorerStatus } from "../hooks/useGitRepositoryExplorerStatus";
 import { useMonacoCodeReviewFindingDecorations } from "../hooks/useMonacoCodeReviewFindingDecorations";
 import { useMonacoGitModifiedLineDecorations } from "../hooks/useMonacoGitModifiedLineDecorations";
 import { useMonacoGitBlameAnnotations } from "../hooks/useMonacoGitBlameAnnotations";
 import { useMonacoGitBlameGutter, MONACO_GIT_BLAME_GUTTER_WIDTH_PX } from "../hooks/useMonacoGitBlameGutter";
 import { useMonacoJavaSupport } from "../hooks/useMonacoJavaSupport";
+import { useMonacoFrontendSupport } from "../hooks/useMonacoFrontendSupport";
 import {
   isGitBlameGutterEnabled,
   isGitBlameInlineEnabled,
@@ -141,6 +148,8 @@ export function repositoryFileEditorTabSurfacePropsEqual(
     a.rootPath !== b.rootPath ||
     a.loading !== b.loading ||
     a.focusLine !== b.focusLine ||
+    a.focusColumn !== b.focusColumn ||
+    a.focusNonce !== b.focusNonce ||
     a.gitDiffSection !== b.gitDiffSection ||
     a.gitCommitSha !== b.gitCommitSha ||
     a.externalChanged !== b.externalChanged ||
@@ -182,7 +191,9 @@ function normalizeEditorLine(value: number | null | undefined): number | null {
 
 function editorLineFocusKey(tab: FileEditorTab): string | null {
   const line = normalizeEditorLine(tab.focusLine);
-  return line == null ? null : `${tab.relativePath}:${line}`;
+  if (line == null) return null;
+  const nonce = tab.focusNonce != null ? `#${tab.focusNonce}` : "";
+  return `${tab.relativePath}:${line}${nonce}`;
 }
 
 function hasPendingEditorLineFocus(
@@ -216,18 +227,50 @@ function revealEditorLineFocus(
 ): boolean {
   const line = normalizeEditorLine(tab.focusLine);
   if (line == null) return false;
-  const focusKey = `${tab.relativePath}:${line}`;
-  if (lastAppliedFocusRef.current === focusKey) return false;
-  const lineCount = Math.max(1, editor.getModel()?.getLineCount() ?? 1);
+  const focusKey = editorLineFocusKey(tab);
+  if (!focusKey || lastAppliedFocusRef.current === focusKey) return false;
+  const model = editor.getModel();
+  const lineCount = Math.max(1, model?.getLineCount() ?? 1);
   const targetLine = Math.min(Math.max(1, line), lineCount);
-  editor.setPosition({ lineNumber: targetLine, column: 1 });
-  const lineMaxColumn = Math.max(1, editor.getModel()?.getLineMaxColumn(targetLine) ?? 1);
-  editor.setSelection({
-    startLineNumber: targetLine,
-    startColumn: 1,
-    endLineNumber: targetLine,
-    endColumn: lineMaxColumn,
-  });
+
+  if (tab.focusNonce != null || tab.focusColumn != null) {
+    // 代码跳转：光标干净落到目标符号/首非空列，不做整行蓝底选中，用短暂闪光高亮提示落点
+    const col =
+      tab.focusColumn && tab.focusColumn > 0
+        ? tab.focusColumn
+        : Math.max(1, model?.getLineFirstNonWhitespaceColumn(targetLine) ?? 1);
+    editor.setPosition({ lineNumber: targetLine, column: col });
+    try {
+      const flash = editor.createDecorationsCollection([
+        {
+          range: {
+            startLineNumber: targetLine,
+            startColumn: 1,
+            endLineNumber: targetLine,
+            endColumn: 1,
+          },
+          options: {
+            isWholeLine: true,
+            className: "wise-java-jump-flash-line",
+          },
+        },
+      ]);
+      window.setTimeout(() => {
+        flash.clear();
+      }, 750);
+    } catch {
+      // 安全降级
+    }
+  } else {
+    editor.setPosition({ lineNumber: targetLine, column: 1 });
+    const lineMaxColumn = Math.max(1, model?.getLineMaxColumn(targetLine) ?? 1);
+    editor.setSelection({
+      startLineNumber: targetLine,
+      startColumn: 1,
+      endLineNumber: targetLine,
+      endColumn: lineMaxColumn,
+    });
+  }
   editor.revealLineInCenter(targetLine);
   if (shouldFocus) {
     editor.focus();
@@ -853,9 +896,9 @@ function RepositoryFileEditorTabSurface({
     return () => window.cancelAnimationFrame(frame);
     // 依赖不含 tab.content：仅在激活态切换、文件切换、聚焦行、diff 模式变化时
     // layout + reveal；否则每次按键编辑都会触发 editor.layout() 造成输入卡顿。
-  }, [isActive, tab.relativePath, tab.focusLine, tab.diffOriginal, hugeFile]);
+  }, [isActive, tab.relativePath, tab.focusLine, tab.focusNonce, tab.diffOriginal, hugeFile]);
 
-  // ── Java 高亮（接口名 / 参数 / 方法 / 注解）、装订线 I↓/I↑ 图标与自由跳转 ──
+  // ── Java IDEA 级语义高亮、按住 Cmd/Ctrl 悬停跳转、快速文档、装订线图标、历史回退、结构大纲与类搜索 ──
   const javaRepoPath = tab.rootPath || repositoryPath || "";
   const javaSupportActive = Boolean(
     isActive &&
@@ -868,11 +911,13 @@ function RepositoryFileEditorTabSurface({
       !mdPreview,
   );
   const handleJavaNavigateToTarget = useCallback(
-    (targetRelativePath: string, line?: number | null) => {
+    (targetRelativePath: string, line?: number | null, column?: number | null) => {
       if (onOpenRepositoryFile) {
         onOpenRepositoryFile(targetRelativePath, {
           fileRootPath: javaRepoPath || undefined,
           line: line ?? null,
+          column: column ?? null,
+          focusNonce: Date.now() + Math.random(),
         });
         return;
       }
@@ -884,7 +929,19 @@ function RepositoryFileEditorTabSurface({
     pickerState: javaNavPickerState,
     handlePickerSelect: handleJavaNavPickerSelect,
     closePicker: closeJavaNavPicker,
+    quickPopupMode: javaQuickPopupMode,
+    openQuickPopup: openJavaQuickPopup,
+    closeQuickPopup: closeJavaQuickPopup,
+    analysis: javaAnalysis,
+    enclosingType: javaEnclosingType,
+    enclosingMethod: javaEnclosingMethod,
+    currentLine: javaCurrentLine,
+    jumpToLocalLine: jumpToJavaLocalLine,
+    jumpToRemoteFile: jumpToJavaRemoteFile,
+    navigateBack: navigateJavaBack,
+    navigateForward: navigateJavaForward,
   } = useMonacoJavaSupport({
+    paneIndex,
     editor: javaSupportActive ? (monacoEditorSurface?.editor ?? null) : null,
     monaco: javaSupportActive ? (monacoEditorSurface?.monaco ?? null) : null,
     repositoryPath: javaRepoPath || null,
@@ -893,9 +950,53 @@ function RepositoryFileEditorTabSurface({
     onNavigateToTarget: handleJavaNavigateToTarget,
   });
 
-  // ── import/export 路径 Ctrl/Cmd+Click 导航（Java 已由 useMonacoJavaSupport 接管） ──
+  // ── Vue / TSX / TS / JSX / JS VS Code & WebStorm 级语义高亮、无噪音 Cmd 悬停跳转、补全、大纲与面包屑 ──
+  const frontendSupportActive = Boolean(
+    isActive &&
+      isFrontendSupportedPath(tab.relativePath) &&
+      !largeFile &&
+      tab.diffOriginal === undefined &&
+      !tab.documentPreview &&
+      !tab.webPreview &&
+      !canvasPreview &&
+      !mdPreview,
+  );
+  const {
+    pickerState: frontendNavPickerState,
+    handlePickerSelect: handleFrontendNavPickerSelect,
+    closePicker: closeFrontendNavPicker,
+    quickPopupMode: frontendQuickPopupMode,
+    openQuickPopup: openFrontendQuickPopup,
+    closeQuickPopup: closeFrontendQuickPopup,
+    analysis: frontendAnalysis,
+    enclosingBlock: frontendEnclosingBlock,
+    enclosingDecl: frontendEnclosingDecl,
+    currentLine: frontendCurrentLine,
+    jumpToLocalLine: jumpToFrontendLocalLine,
+    jumpToRemoteFile: jumpToFrontendRemoteFile,
+    navigateBack: navigateFrontendBack,
+    navigateForward: navigateFrontendForward,
+  } = useMonacoFrontendSupport({
+    paneIndex,
+    editor: frontendSupportActive ? (monacoEditorSurface?.editor ?? null) : null,
+    monaco: frontendSupportActive ? (monacoEditorSurface?.monaco ?? null) : null,
+    repositoryPath: javaRepoPath || null,
+    relativePath: tab.relativePath,
+    enabled: frontendSupportActive,
+    onNavigateToTarget: handleJavaNavigateToTarget,
+  });
+
+  // ── import/export 路径 Ctrl/Cmd+Click 导航（Java 与 Vue/TSX/TS 已分别由专用 hook 接管） ──
   useEffect(() => {
-    if (!monacoEditorSurface || tab.diffOriginal !== undefined || !isActive || javaSupportActive) return;
+    if (
+      !monacoEditorSurface ||
+      tab.diffOriginal !== undefined ||
+      !isActive ||
+      javaSupportActive ||
+      frontendSupportActive
+    ) {
+      return;
+    }
     if (!repositoryPath || !onNavigateToFile) return;
     const { editor, monaco } = monacoEditorSurface;
     const disposable = registerImportNavigation(monaco, editor, {
@@ -904,7 +1005,16 @@ function RepositoryFileEditorTabSurface({
       onNavigate: onNavigateToFile,
     });
     return () => disposable.dispose();
-  }, [monacoEditorSurface, repositoryPath, tab.relativePath, tab.diffOriginal, isActive, javaSupportActive, onNavigateToFile]);
+  }, [
+    monacoEditorSurface,
+    repositoryPath,
+    tab.relativePath,
+    tab.diffOriginal,
+    isActive,
+    javaSupportActive,
+    frontendSupportActive,
+    onNavigateToFile,
+  ]);
 
   if (tab.diffOriginal !== undefined) {
     return (
@@ -1028,11 +1138,64 @@ function RepositoryFileEditorTabSurface({
             sessionId={activeSessionId}
           />
         ) : null}
+        {javaSupportActive ? (
+          <JavaEditorBreadcrumbBar
+            paneIndex={paneIndex}
+            relativePath={tab.relativePath}
+            packageName={javaAnalysis?.packageName ?? null}
+            enclosingType={javaEnclosingType}
+            enclosingMethod={javaEnclosingMethod}
+            onNavigateBack={navigateJavaBack}
+            onNavigateForward={navigateJavaForward}
+            onOpenStructure={() => openJavaQuickPopup("structure")}
+            onOpenGoToClass={() => openJavaQuickPopup("go-to-class")}
+          />
+        ) : frontendSupportActive ? (
+          <FrontendEditorBreadcrumbBar
+            paneIndex={paneIndex}
+            relativePath={tab.relativePath}
+            enclosingBlock={frontendEnclosingBlock}
+            enclosingDecl={frontendEnclosingDecl}
+            onNavigateBack={navigateFrontendBack}
+            onNavigateForward={navigateFrontendForward}
+            onOpenStructure={() => openFrontendQuickPopup("structure")}
+            onOpenGoToFile={() => openFrontendQuickPopup("go-to-file")}
+          />
+        ) : null}
         {javaSupportActive && javaNavPickerState ? (
           <MonacoJavaNavPicker
             state={javaNavPickerState}
             onSelect={handleJavaNavPickerSelect}
             onClose={closeJavaNavPicker}
+          />
+        ) : frontendSupportActive && frontendNavPickerState ? (
+          <MonacoJavaNavPicker
+            state={frontendNavPickerState}
+            onSelect={handleFrontendNavPickerSelect}
+            onClose={closeFrontendNavPicker}
+          />
+        ) : null}
+        {javaSupportActive && javaQuickPopupMode ? (
+          <MonacoJavaQuickPopup
+            mode={javaQuickPopupMode}
+            repositoryPath={javaRepoPath || null}
+            relativePath={tab.relativePath}
+            analysis={javaAnalysis}
+            currentLine={javaCurrentLine}
+            onSelectLocalLine={jumpToJavaLocalLine}
+            onSelectRemoteFile={jumpToJavaRemoteFile}
+            onClose={closeJavaQuickPopup}
+          />
+        ) : frontendSupportActive && frontendQuickPopupMode ? (
+          <MonacoFrontendQuickPopup
+            mode={frontendQuickPopupMode}
+            repositoryPath={javaRepoPath || null}
+            relativePath={tab.relativePath}
+            analysis={frontendAnalysis}
+            currentLine={frontendCurrentLine}
+            onSelectLocalLine={jumpToFrontendLocalLine}
+            onSelectRemoteFile={jumpToFrontendRemoteFile}
+            onClose={closeFrontendQuickPopup}
           />
         ) : null}
         {!modeToggleInTabBar && isCanvasFile && isActive && !canvasPreview ? canvasModeToggle : null}
@@ -1139,6 +1302,7 @@ function RepositoryFileEditorTabSurface({
                     : { value: tab.content })}
                 beforeMount={(monaco) => {
                   ensureWiseMonacoThemes(monaco);
+                  ensureWiseMonacoVueLanguage(monaco);
                   configureWiseMonacoTypeScript(monaco);
                   // large/huge：跳过 tsconfig/types 扫描，显著缩短首开。
                   if (

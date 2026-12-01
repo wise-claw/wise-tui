@@ -1,7 +1,6 @@
 import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Popover, Spin } from "antd";
-import { requestGitPanelFocus } from "../../constants/gitPanelEvents";
 import { markPaneActive } from "../../stores/activePaneIndexStore";
 import { refreshGitRepositoryStats, type GitRepositoryStats } from "../../stores/gitRepositoryStatsStore";
 import {
@@ -33,6 +32,8 @@ const TOPBAR_GIT_POPOVER_OVERLAY_SELECTOR = [
   ".ant-popover",
   ".ant-select-dropdown",
   ".ant-popconfirm",
+  ".ant-notification",
+  ".ant-message",
 ].join(", ");
 
 const OPEN_INNER_OVERLAY_SELECTOR = [
@@ -216,8 +217,6 @@ export interface TopbarGitStatsTriggerProps {
   activeWorkspaceFocus?: WorkspaceFocus;
   repositories: readonly Repository[];
   gitStats: GitRepositoryStats;
-  collapsed?: boolean;
-  onToggleSidebar?: () => void;
   paneIndex: number;
 }
 
@@ -229,11 +228,8 @@ export function TopbarGitStatsTrigger({
   activeWorkspaceFocus = "repository",
   repositories,
   gitStats,
-  collapsed = false,
-  onToggleSidebar,
   paneIndex,
 }: TopbarGitStatsTriggerProps) {
-  const usePopover = Boolean(collapsed || !onToggleSidebar);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const wasOpenRef = useRef(false);
@@ -241,12 +237,6 @@ export function TopbarGitStatsTrigger({
   const closePopover = useCallback(() => {
     setPopoverOpen(false);
   }, []);
-
-  useEffect(() => {
-    if (!usePopover && popoverOpen) {
-      setPopoverOpen(false);
-    }
-  }, [popoverOpen, usePopover]);
 
   useEffect(() => {
     setPopoverOpen(false);
@@ -285,19 +275,11 @@ export function TopbarGitStatsTrigger({
       type="button"
       className={`app-chat-topbar-git-stats${popoverOpen ? " app-chat-topbar-git-stats--open" : ""}`}
       aria-label={`Git 变更合计，新增 ${gitStats.additions} 行，删除 ${gitStats.deletions} 行`}
-      aria-haspopup={usePopover ? "dialog" : undefined}
-      aria-expanded={usePopover ? popoverOpen : undefined}
-      title={
-        usePopover
-          ? "查看并操作 Git 变更（含已暂存和未暂存）"
-          : "查看 Git 变更（含已暂存和未暂存）"
-      }
+      aria-haspopup="dialog"
+      aria-expanded={popoverOpen}
+      title="查看并操作 Git 变更（含已暂存和未暂存）"
       onClick={() => {
-        if (usePopover) {
-          setPopoverOpen((open) => !open);
-          return;
-        }
-        requestGitPanelFocus(repositoryPath);
+        setPopoverOpen((open) => !open);
       }}
     >
       <span className="app-chat-topbar-git-stats__add">+{gitStats.additions}</span>
@@ -305,10 +287,6 @@ export function TopbarGitStatsTrigger({
       <span className="app-chat-topbar-git-stats__del">−{gitStats.deletions}</span>
     </button>
   );
-
-  if (!usePopover) {
-    return button;
-  }
 
   return (
     <Popover

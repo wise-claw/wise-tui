@@ -32,7 +32,15 @@ export function buildWiseMonacoThemeData(dark: boolean): MonacoThemeDefinition {
     return {
       base: "vs-dark",
       inherit: true,
-      rules: [],
+      rules: [
+        { token: "tag.sfc.vue", foreground: "569cd6", fontStyle: "bold" },
+        { token: "type.identifier.tag.vue", foreground: "4ec9b0" },
+        { token: "keyword.directive.vue", foreground: "c586c0" },
+        { token: "keyword.directive.event.vue", foreground: "dcdcaa" },
+        { token: "keyword.directive.bind.vue", foreground: "9cdcfe" },
+        { token: "keyword.directive.slot.vue", foreground: "c586c0" },
+        { token: "delimiter.mustache.vue", foreground: "ffd700" },
+      ],
       colors: {
         "editor.background": palette.bgContainer,
         "editor.foreground": "#eef0f4",
@@ -56,7 +64,15 @@ export function buildWiseMonacoThemeData(dark: boolean): MonacoThemeDefinition {
   return {
     base: "vs",
     inherit: true,
-    rules: [],
+    rules: [
+      { token: "tag.sfc.vue", foreground: "005cc5", fontStyle: "bold" },
+      { token: "type.identifier.tag.vue", foreground: "136f63", fontStyle: "bold" },
+      { token: "keyword.directive.vue", foreground: "8b3dff" },
+      { token: "keyword.directive.event.vue", foreground: "9a4b00" },
+      { token: "keyword.directive.bind.vue", foreground: "0b5394" },
+      { token: "keyword.directive.slot.vue", foreground: "7c3aed" },
+      { token: "delimiter.mustache.vue", foreground: "b45309", fontStyle: "bold" },
+    ],
     colors: {
       "editor.background": palette.bgContainer,
       "editor.foreground": palette.text,

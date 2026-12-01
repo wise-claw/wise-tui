@@ -41,7 +41,7 @@ export const LeftSidebarBottomTabPanes = memo(function LeftSidebarBottomTabPanes
   if (!panelsReady) {
     return (
       <div className="app-left-sidebar-bottom-tab-content app-left-sidebar-bottom-tab-content--loading">
-        {showGit ? gitPane : filesPane}
+        {showFiles ? filesPane : gitPane}
       </div>
     );
   }

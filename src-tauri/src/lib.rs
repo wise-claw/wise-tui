@@ -120,6 +120,7 @@ mod searxng;
 mod project_relative_files;
 mod project_workspace_paths;
 mod repository_files;
+mod java_index;
 mod finder_import;
 mod skills_sh;
 mod skills;

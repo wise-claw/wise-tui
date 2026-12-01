@@ -10,9 +10,21 @@ export interface HudSessionPickerProps {
   onPointerDown?: () => void;
 }
 
+function sessionStatusTone(status: WiseHudSessionTab["status"]): "running" | "completed" | "error" | "idle" {
+  if (status === "running" || status === "connecting") return "running";
+  if (status === "completed") return "completed";
+  if (status === "error") return "error";
+  return "idle";
+}
+
 function HudSessionOptionLabel({ tab }: { tab: WiseHudSessionTab }) {
+  const tone = sessionStatusTone(tab.status);
   return (
     <span className="app-hud-session-option">
+      <span
+        className={`app-hud-session-option__dot app-hud-session-option__dot--${tone}`}
+        aria-hidden
+      />
       <span className="app-hud-session-option__title">{tab.title}</span>
       <span className="app-hud-session-option__time">
         {tab.timeLabel || formatWorkspaceSidebarRelativeTime(tab.updatedAt)}
@@ -35,6 +47,7 @@ export function HudSessionPicker({
     <div className="app-hud-session-picker" onPointerDown={onPointerDown}>
       <Select
         size="small"
+        variant="borderless"
         className="app-hud-session-picker__select"
         classNames={{ popup: { root: "app-hud-session-picker-dropdown" } }}
         value={activeId}
@@ -48,7 +61,7 @@ export function HudSessionPicker({
           void wiseHudSelectSession(next);
         }}
         getPopupContainer={hudSelectPopupContainer}
-        popupMatchSelectWidth
+        popupMatchSelectWidth={false}
         listHeight={220}
         aria-label="切换会话"
       />

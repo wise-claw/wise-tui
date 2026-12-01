@@ -3,6 +3,7 @@ import { listProjectRelativeDirectory, readProjectRelativeFile } from "./project
 export interface ParsedTsconfigShape {
   compilerOptions?: Record<string, unknown>;
   extends?: string;
+  references?: Array<{ path?: string }>;
 }
 
 export interface RepositoryTypeScriptProfile {
@@ -10,7 +11,18 @@ export interface RepositoryTypeScriptProfile {
   typePackages: string[];
 }
 
-const TSCONFIG_CANDIDATES = ["tsconfig.json", "jsconfig.json"];
+const TSCONFIG_CANDIDATES = [
+  "tsconfig.json",
+  "tsconfig.app.json",
+  "tsconfig.web.json",
+  "jsconfig.json",
+];
+const VITE_CONFIG_CANDIDATES = [
+  "vite.config.ts",
+  "vite.config.mts",
+  "vite.config.js",
+  "vite.config.mjs",
+];
 const MAX_NODE_TYPE_REFERENCE_FILES = 64;
 const MAX_NODE_TYPE_FILE_BYTES = 512 * 1024;
 const MAX_REPOSITORY_PROFILE_CACHE_ENTRIES = 32;
@@ -92,13 +104,143 @@ export function parseRepositoryTsconfigJson(source: string): ParsedTsconfigShape
   }
 }
 
+/**
+ * 从 `vite.config.{ts,mts,js,mjs}` 提取常见 `resolve.alias` 映射并转为 tsconfig `paths` 形态。
+ *
+ * 支持：
+ * - 对象写法：`'@': path.resolve(__dirname, 'src')` / `'@': resolve('src')` / `'@': '/src'`
+ * - 数组写法：`{ find: '@', replacement: pathResolve('src') }` / `{ find: /^@\//, replacement: ... }`
+ */
+export function parseViteConfigAliasPaths(source: string): Record<string, string[]> {
+  const paths: Record<string, string[]> = {};
+  const addAlias = (rawFind: string, rawTarget: string) => {
+    const find = rawFind.trim();
+    let target = rawTarget.trim().replace(/\\/g, "/").replace(/^\.?\//, "").replace(/\/+$/, "");
+    if (!find || !target) return;
+    // 兼容 `src` / `src/components` / `types`
+    if (find.endsWith("/")) {
+      const key = `${find}*`;
+      const val = `${target}/*`;
+      if (!paths[key]) paths[key] = [];
+      if (!paths[key]!.includes(val)) paths[key]!.push(val);
+    } else {
+      const starKey = `${find}/*`;
+      const starVal = `${target}/*`;
+      if (!paths[starKey]) paths[starKey] = [];
+      if (!paths[starKey]!.includes(starVal)) paths[starKey]!.push(starVal);
+      if (!paths[find]) paths[find] = [];
+      if (!paths[find]!.includes(target)) paths[find]!.push(target);
+    }
+  };
+
+  // 1) 数组写法：{ find: '@' | /^@\// | /\@\//, replacement: pathResolve('src') + '/' | resolve(__dirname, 'src') | 'src' }
+  const arrayItemRe =
+    /find\s*:\s*(?:["']([^"']+)["']|\/((?:\\.|[^/])+?)\/[a-z]*)\s*,\s*replacement\s*:\s*(?:[A-Za-z_$.]+\s*\([^)]*?["']([^"']+)["'][^)]*\)|["']([^"']+)["'])/g;
+  let match: RegExpExecArray | null;
+  while ((match = arrayItemRe.exec(source)) !== null) {
+    const findRaw = (match[1] ?? match[2] ?? "")
+      .replace(/^\^/, "")
+      .replace(/\\([/@~#.-])/g, "$1");
+    const targetRaw = match[3] ?? match[4] ?? "";
+    addAlias(findRaw, targetRaw);
+  }
+
+  // 2) 对象写法：alias: { '@': resolve(__dirname, 'src'), '~': fileURLToPath(new URL('./src', import.meta.url)) }
+  const aliasBlockMatch = source.match(/\balias\s*:\s*\{([\s\S]{0,1800}?)\}/);
+  if (aliasBlockMatch?.[1]) {
+    const block = aliasBlockMatch[1];
+    const entryRe =
+      /["']([^"']+)["']\s*:\s*(?:[A-Za-z_$.]+\s*\([^)]*?["']([^"']+)["'][^)]*\)|["']([^"']+)["'])/g;
+    while ((match = entryRe.exec(block)) !== null) {
+      const findRaw = match[1] ?? "";
+      const targetRaw = match[2] ?? match[3] ?? "";
+      addAlias(findRaw, targetRaw);
+    }
+  }
+
+  return paths;
+}
+
+async function loadMergedTsconfig(
+  repositoryPath: string,
+  configRelativePath: string,
+  depth = 0,
+): Promise<Record<string, unknown> | null> {
+  if (depth > 3) return null;
+  let raw: string;
+  try {
+    raw = await readProjectRelativeFile(repositoryPath, configRelativePath);
+  } catch {
+    return null;
+  }
+  const parsed = parseRepositoryTsconfigJson(raw);
+  let merged: Record<string, unknown> = {};
+
+  if (typeof parsed.extends === "string" && parsed.extends.trim().startsWith(".")) {
+    const parentDir = dirname(configRelativePath);
+    let extendsRel = normalizePosixPath(
+      parentDir ? `${parentDir}/${parsed.extends.trim()}` : parsed.extends.trim(),
+    );
+    if (!extendsRel.endsWith(".json")) extendsRel = `${extendsRel}.json`;
+    const baseOptions = await loadMergedTsconfig(repositoryPath, extendsRel, depth + 1);
+    if (baseOptions) {
+      merged = { ...baseOptions };
+    }
+  }
+
+  if (parsed.compilerOptions && typeof parsed.compilerOptions === "object") {
+    merged = {
+      ...merged,
+      ...parsed.compilerOptions,
+    };
+  }
+
+  // 若顶层 tsconfig 仅作为 solution references 容器（如 Vite 模板的 tsconfig.json → tsconfig.app.json），
+  // 自动向下读取首选子引用（优先非 node 配置）。
+  if (
+    (!merged.paths || Object.keys(merged).length === 0) &&
+    Array.isArray(parsed.references) &&
+    parsed.references.length > 0 &&
+    depth < 2
+  ) {
+    const refPaths = parsed.references
+      .map((r) => (typeof r?.path === "string" ? r.path.trim() : ""))
+      .filter(Boolean)
+      .sort((a, b) => {
+        const score = (p: string) =>
+          /app|web|src|client/i.test(p) ? 0 : /node/i.test(p) ? 2 : 1;
+        return score(a) - score(b);
+      });
+    const parentDir = dirname(configRelativePath);
+    for (const ref of refPaths.slice(0, 2)) {
+      let refRel = normalizePosixPath(parentDir ? `${parentDir}/${ref}` : ref);
+      if (!refRel.endsWith(".json")) refRel = `${refRel}.json`;
+      const refOptions = await loadMergedTsconfig(repositoryPath, refRel, depth + 1);
+      if (refOptions && Object.keys(refOptions).length > 0) {
+        merged = {
+          ...refOptions,
+          ...merged,
+          ...(refOptions.paths && !merged.paths ? { paths: refOptions.paths } : {}),
+          ...(refOptions.baseUrl && !merged.baseUrl ? { baseUrl: refOptions.baseUrl } : {}),
+        };
+        break;
+      }
+    }
+  }
+
+  return merged;
+}
+
 export async function loadRepositoryTypeScriptProfile(
   repositoryPath: string,
+  subProjectDir = "",
 ): Promise<RepositoryTypeScriptProfile> {
-  const cached = CONFIGURED_REPOSITORY_PROFILES.get(repositoryPath);
+  const normalizedSubDir = normalizePosixPath(subProjectDir);
+  const cacheKey = normalizedSubDir ? `${repositoryPath}::${normalizedSubDir}` : repositoryPath;
+  const cached = CONFIGURED_REPOSITORY_PROFILES.get(cacheKey);
   if (cached) {
-    CONFIGURED_REPOSITORY_PROFILES.delete(repositoryPath);
-    CONFIGURED_REPOSITORY_PROFILES.set(repositoryPath, cached);
+    CONFIGURED_REPOSITORY_PROFILES.delete(cacheKey);
+    CONFIGURED_REPOSITORY_PROFILES.set(cacheKey, cached);
     return cached;
   }
 
@@ -107,20 +249,40 @@ export async function loadRepositoryTypeScriptProfile(
     typePackages: [],
   };
 
+  const prefix = normalizedSubDir ? `${normalizedSubDir}/` : "";
+
   for (const candidate of TSCONFIG_CANDIDATES) {
-    try {
-      const raw = await readProjectRelativeFile(repositoryPath, candidate);
-      const parsed = parseRepositoryTsconfigJson(raw);
-      if (parsed.compilerOptions && typeof parsed.compilerOptions === "object") {
-        profile.compilerOptions = parsed.compilerOptions;
-      }
-      const types = parsed.compilerOptions?.types;
+    const merged = await loadMergedTsconfig(repositoryPath, `${prefix}${candidate}`);
+    if (merged) {
+      profile.compilerOptions = merged;
+      const types = merged.types;
       if (Array.isArray(types)) {
         profile.typePackages = types.filter((item): item is string => typeof item === "string");
       }
       break;
+    }
+  }
+
+  // 补充解析 vite.config.{ts,mts,js,mjs} 的 resolve.alias，覆盖未写入 tsconfig.paths 的别名
+  for (const viteCandidate of VITE_CONFIG_CANDIDATES) {
+    try {
+      const viteSource = await readProjectRelativeFile(repositoryPath, `${prefix}${viteCandidate}`);
+      const vitePaths = parseViteConfigAliasPaths(viteSource);
+      if (Object.keys(vitePaths).length > 0) {
+        const existingPaths =
+          profile.compilerOptions.paths &&
+          typeof profile.compilerOptions.paths === "object" &&
+          !Array.isArray(profile.compilerOptions.paths)
+            ? (profile.compilerOptions.paths as Record<string, string[]>)
+            : {};
+        profile.compilerOptions = {
+          ...profile.compilerOptions,
+          paths: { ...vitePaths, ...existingPaths },
+        };
+      }
+      break;
     } catch {
-      // try next candidate
+      // try next vite config
     }
   }
 
@@ -128,7 +290,7 @@ export async function loadRepositoryTypeScriptProfile(
     profile.typePackages = await inferRepositoryTypePackages(repositoryPath);
   }
 
-  CONFIGURED_REPOSITORY_PROFILES.set(repositoryPath, profile);
+  CONFIGURED_REPOSITORY_PROFILES.set(cacheKey, profile);
   while (CONFIGURED_REPOSITORY_PROFILES.size > MAX_REPOSITORY_PROFILE_CACHE_ENTRIES) {
     const oldest = CONFIGURED_REPOSITORY_PROFILES.keys().next().value;
     if (oldest === undefined) break;

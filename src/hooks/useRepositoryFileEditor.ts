@@ -53,6 +53,8 @@ import { startAdaptiveInterval } from "../utils/adaptivePoll";
 import { setRepositoryEditorDirtyPaths } from "../stores/repositoryEditorDirtyPathsStore";
 import { requestPaneCenterView } from "../stores/paneCenterViewControlStore";
 import { refreshGitRepositoryUi } from "../services/gitRepositoryUiRefresh";
+import { invalidateJavaWorkspaceIndex } from "../services/javaWorkspaceIndex";
+import { clearJavaNavigationFileCache } from "../services/monacoJavaNavigation";
 import {
   loadMarkdownDefaultOpenModeFromStore,
   WISE_MARKDOWN_DEFAULT_OPEN_MODE_CHANGED,
@@ -105,6 +107,8 @@ export interface FileEditorTab {
   originalContent: string;
   loading: boolean;
   focusLine?: number | null;
+  focusColumn?: number | null;
+  focusNonce?: number;
   /** Displayed with Monaco diff when present. */
   diffOriginal?: string;
   /** Git changes source; staged diffs are read-only. */
@@ -747,7 +751,13 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         updatePaneTabs(paneIndex, (prev) =>
           prev.map((tab) =>
             tab.relativePath === relativePath
-              ? { ...tab, focusLine: options?.line ?? null, rootPath }
+              ? {
+                  ...tab,
+                  focusLine: options?.line ?? null,
+                  focusColumn: options?.column ?? null,
+                  focusNonce: options?.focusNonce ?? tab.focusNonce,
+                  rootPath,
+                }
               : tab,
           ),
         );
@@ -768,6 +778,8 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
           originalContent: "",
           loading: true,
           focusLine: options?.line ?? null,
+          focusColumn: options?.column ?? null,
+          focusNonce: options?.focusNonce,
         };
         if (i >= 0) {
           const next = [...prev];
@@ -1461,6 +1473,10 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         ),
       );
       refreshGitRepositoryUi(rootPath);
+      if (/\.(?:java|kt|xml)$/i.test(fileEditorActivePath)) {
+        clearJavaNavigationFileCache();
+        void invalidateJavaWorkspaceIndex(rootPath);
+      }
     } catch (error) {
       console.error("Failed to save file:", error);
       message.error(`保存失败：${fileEditorActivePath}`);
