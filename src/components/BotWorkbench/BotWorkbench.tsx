@@ -14,16 +14,19 @@ import {
   BookOutlined,
   BulbOutlined,
   CheckOutlined,
+  ClockCircleOutlined,
   CloseOutlined,
   CopyOutlined,
   DownOutlined,
   FormOutlined,
+  GatewayOutlined,
   LinkOutlined,
   MoreOutlined,
   PlayCircleOutlined,
   PlusOutlined,
   RadarChartOutlined,
   ReloadOutlined,
+  SafetyOutlined,
   SaveOutlined,
   ScheduleOutlined,
   TeamOutlined,
@@ -178,6 +181,63 @@ function deriveBotThreadTitle(text?: string): string {
     .trim();
   if (!cleaned) return "新对话";
   return cleaned.length > 24 ? `${cleaned.slice(0, 24)}…` : cleaned;
+}
+
+const STARTER_TEAM_TEMPLATE_IDS = ["launch-partner", "research-scout", "writing-partner"] as const;
+const STARTER_TEAM_TEMPLATE_ID_SET = new Set<string>(STARTER_TEAM_TEMPLATE_IDS);
+
+interface BotTemplateCapabilityChip {
+  key: string;
+  label: string;
+  title: string;
+  tone: "routine" | "webhook" | "guard" | "parallel";
+}
+
+function getTemplateCapabilityChips(tpl: GlobalBotTemplate): BotTemplateCapabilityChip[] {
+  const chips: BotTemplateCapabilityChip[] = [];
+  if (tpl.suggestedRoutine) {
+    if (tpl.suggestedRoutine.triggerKind === "webhook") {
+      chips.push({
+        key: "webhook",
+        label: "Webhook 触发",
+        title: tpl.suggestedRoutine.name,
+        tone: "webhook",
+      });
+    } else {
+      const scheduleSuffix = tpl.suggestedRoutine.scheduleExpr
+        ? `（${tpl.suggestedRoutine.scheduleExpr}）`
+        : "";
+      chips.push({
+        key: "routine",
+        label: "定时巡检",
+        title: `${tpl.suggestedRoutine.name}${scheduleSuffix}`,
+        tone: "routine",
+      });
+    }
+  }
+  if (tpl.approvalPolicy.mode === "strict") {
+    chips.push({
+      key: "guard",
+      label: "严格审批",
+      title: "高风险动作或对外提交前暂停并请求人工审批",
+      tone: "guard",
+    });
+  } else {
+    chips.push({
+      key: "parallel",
+      label: "后台并行",
+      title: "支持将独立子任务异步派发到后台多引擎并行处理",
+      tone: "parallel",
+    });
+  }
+  return chips;
+}
+
+function renderTemplateCapabilityIcon(tone: BotTemplateCapabilityChip["tone"]) {
+  if (tone === "webhook") return <GatewayOutlined />;
+  if (tone === "routine") return <ClockCircleOutlined />;
+  if (tone === "guard") return <SafetyOutlined />;
+  return <ThunderboltOutlined />;
 }
 
 export interface BotWorkbenchProps {
@@ -2023,8 +2083,7 @@ export const BotWorkbench = memo(function BotWorkbench({
   );
 
   const handleProvisionStarterTeam = useCallback(async () => {
-    const starterIds = ["launch-partner", "research-scout", "writing-partner"];
-    const starterTemplates = starterIds
+    const starterTemplates = STARTER_TEAM_TEMPLATE_IDS
       .map((id) => GLOBAL_BOT_TEMPLATES.find((t) => t.id === id))
       .filter((t): t is GlobalBotTemplate => Boolean(t));
     if (starterTemplates.length === 0) return;
@@ -2165,7 +2224,7 @@ export const BotWorkbench = memo(function BotWorkbench({
               <div className="bot-workbench-onboarding__hero">
                 <div className="bot-workbench-onboarding__avatars" aria-hidden="true">
                   <span
-                    className="bot-workbench-onboarding__avatar-badge"
+                    className="bot-workbench-onboarding__avatar-badge bot-workbench-onboarding__avatar-badge--left"
                     style={{ "--bot-accent": "#f59e0b" } as CSSProperties}
                   >
                     <BotAvatar style="pixel" color="#f59e0b" size={28} />
@@ -2174,25 +2233,27 @@ export const BotWorkbench = memo(function BotWorkbench({
                     className="bot-workbench-onboarding__avatar-badge bot-workbench-onboarding__avatar-badge--center"
                     style={{ "--bot-accent": "#6366f1" } as CSSProperties}
                   >
-                    <BotAvatar style="blob" color="#6366f1" size={32} />
+                    <BotAvatar style="blob" color="#6366f1" size={34} />
                   </span>
                   <span
-                    className="bot-workbench-onboarding__avatar-badge"
+                    className="bot-workbench-onboarding__avatar-badge bot-workbench-onboarding__avatar-badge--right"
                     style={{ "--bot-accent": "#ec4899" } as CSSProperties}
                   >
                     <BotAvatar style="mascot" color="#ec4899" size={28} />
                   </span>
                 </div>
                 <h2 className="bot-workbench-onboarding__title">
-                  组建你的 24×7 AI Bot 搭档团队
+                  组建你的 <span className="bot-workbench-onboarding__title-num">24×7</span> AI Bot 搭档团队
                 </h2>
                 <p className="bot-workbench-onboarding__subtitle">
-                  每位 Bot 拥有独立工作区、长期记忆与技能沉淀，支持多引擎后台并行、人工审批把关及定时 / Webhook 自动触发。
+                  每位 Bot 拥有独立工作区、长期记忆与技能沉淀，支持多引擎后台并行、人工审批把关及{" "}
+                  <span className="bot-workbench-onboarding__nowrap">定时 / Webhook</span> 自动触发。
                 </p>
                 <div className="bot-workbench-onboarding__actions">
                   <Tooltip title="一键创建并置顶「发布搭档 / 研究搭档 / 写作搭档」">
                     <Button
                       type="primary"
+                      className="bot-workbench-onboarding__primary-btn"
                       icon={<TeamOutlined />}
                       loading={provisioningStarterTeam}
                       onClick={() => void handleProvisionStarterTeam()}
@@ -2200,10 +2261,18 @@ export const BotWorkbench = memo(function BotWorkbench({
                       一键组建初始团队
                     </Button>
                   </Tooltip>
-                  <Button icon={<PlusOutlined />} onClick={() => setCreating(true)}>
+                  <Button
+                    className="bot-workbench-onboarding__secondary-btn"
+                    icon={<PlusOutlined />}
+                    onClick={() => setCreating(true)}
+                  >
                     自定义新建
                   </Button>
-                  <Button icon={<UploadOutlined />} onClick={() => setImporting(true)}>
+                  <Button
+                    className="bot-workbench-onboarding__secondary-btn"
+                    icon={<UploadOutlined />}
+                    onClick={() => setImporting(true)}
+                  >
                     导入蓝图
                   </Button>
                 </div>
@@ -2224,13 +2293,8 @@ export const BotWorkbench = memo(function BotWorkbench({
 
                 <div className="bot-preset-grid">
                   {GLOBAL_BOT_TEMPLATES.map((tpl) => {
-                    const metaHint = tpl.suggestedRoutine
-                      ? tpl.suggestedRoutine.triggerKind === "webhook"
-                        ? "含 Webhook 模板"
-                        : "含定时巡检模板"
-                      : tpl.approvalPolicy.mode === "strict"
-                        ? "严格审批把关"
-                        : "支持后台并行";
+                    const isStarter = STARTER_TEAM_TEMPLATE_ID_SET.has(tpl.id);
+                    const chips = getTemplateCapabilityChips(tpl);
                     return (
                       <article
                         key={tpl.id}
@@ -2242,16 +2306,24 @@ export const BotWorkbench = memo(function BotWorkbench({
                             <BotAvatar
                               style={tpl.avatarStyle ?? "mascot"}
                               color={tpl.avatarColor}
-                              size={22}
+                              size={24}
                             />
                           </div>
                           <div className="bot-preset-card__identity">
-                            <div className="bot-preset-card__title">{tpl.label}</div>
-                            <div className="bot-preset-card__badge" title={`${tpl.badge} · ${metaHint}`}>
+                            <div className="bot-preset-card__title-row">
+                              <span className="bot-preset-card__title">{tpl.label}</span>
+                              {isStarter && (
+                                <span
+                                  className="bot-preset-card__starter-tag"
+                                  title="包含在「一键组建初始团队」中"
+                                >
+                                  初始团队
+                                </span>
+                              )}
+                            </div>
+                            <div className="bot-preset-card__badge" title={tpl.badge}>
                               <span className="bot-preset-card__badge-dot" aria-hidden="true" />
-                              <span>
-                                {tpl.badge} · {metaHint}
-                              </span>
+                              <span>{tpl.badge}</span>
                             </div>
                           </div>
                           <Button
@@ -2267,6 +2339,18 @@ export const BotWorkbench = memo(function BotWorkbench({
                         <p className="bot-preset-card__desc" title={tpl.description}>
                           {tpl.description}
                         </p>
+                        <div className="bot-preset-card__chips">
+                          {chips.map((chip) => (
+                            <span
+                              key={chip.key}
+                              title={chip.title}
+                              className={`bot-preset-card__chip bot-preset-card__chip--${chip.tone}`}
+                            >
+                              {renderTemplateCapabilityIcon(chip.tone)}
+                              <span>{chip.label}</span>
+                            </span>
+                          ))}
+                        </div>
                       </article>
                     );
                   })}
@@ -2286,13 +2370,8 @@ export const BotWorkbench = memo(function BotWorkbench({
       >
         <div className="bot-preset-grid bot-preset-grid--modal">
           {GLOBAL_BOT_TEMPLATES.map((tpl) => {
-            const metaHint = tpl.suggestedRoutine
-              ? tpl.suggestedRoutine.triggerKind === "webhook"
-                ? "含 Webhook 模板"
-                : "含定时巡检模板"
-              : tpl.approvalPolicy.mode === "strict"
-                ? "严格审批把关"
-                : "支持后台并行";
+            const isStarter = STARTER_TEAM_TEMPLATE_ID_SET.has(tpl.id);
+            const chips = getTemplateCapabilityChips(tpl);
             return (
               <article
                 key={tpl.id}
@@ -2308,7 +2387,12 @@ export const BotWorkbench = memo(function BotWorkbench({
                     />
                   </div>
                   <div className="bot-preset-card__identity">
-                    <div className="bot-preset-card__title">{tpl.label}</div>
+                    <div className="bot-preset-card__title-row">
+                      <span className="bot-preset-card__title">{tpl.label}</span>
+                      {isStarter && (
+                        <span className="bot-preset-card__starter-tag">初始团队</span>
+                      )}
+                    </div>
                     <div className="bot-preset-card__badge">
                       <span className="bot-preset-card__badge-dot" aria-hidden="true" />
                       <span>{tpl.badge}</span>
@@ -2317,7 +2401,18 @@ export const BotWorkbench = memo(function BotWorkbench({
                 </div>
                 <p className="bot-preset-card__desc">{tpl.description}</p>
                 <div className="bot-preset-card__footer">
-                  <span className="bot-preset-card__meta">{metaHint}</span>
+                  <div className="bot-preset-card__chips">
+                    {chips.map((chip) => (
+                      <span
+                        key={chip.key}
+                        title={chip.title}
+                        className={`bot-preset-card__chip bot-preset-card__chip--${chip.tone}`}
+                      >
+                        {renderTemplateCapabilityIcon(chip.tone)}
+                        <span>{chip.label}</span>
+                      </span>
+                    ))}
+                  </div>
                   <Button
                     size="small"
                     className="bot-preset-card__action-btn"

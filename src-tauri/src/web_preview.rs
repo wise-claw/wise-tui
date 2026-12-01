@@ -90,13 +90,31 @@ fn history_flags(label: &str) -> (bool, bool) {
         .unwrap_or((false, false))
 }
 
+/// 校验本地 HTML 文件 URL：仅允许指向实际存在的 `.html` / `.htm` 普通文件，
+/// 阻止通过 `file://` 读取 `/etc/passwd` 或任意非 HTML 本地文件。
+fn is_allowed_local_html_file_url(url: &Url) -> bool {
+    if url.scheme() != "file" {
+        return false;
+    }
+    let Ok(path) = url.to_file_path() else {
+        return false;
+    };
+    let ext_ok = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.eq_ignore_ascii_case("html") || s.eq_ignore_ascii_case("htm"))
+        .unwrap_or(false);
+    ext_ok && path.is_file()
+}
+
 fn parse_http_url(raw: &str) -> Result<Url, String> {
     let parsed = Url::parse(raw.trim()).map_err(|_| "无效的 URL".to_string())?;
     match parsed.scheme() {
         "http" | "https" => Ok(parsed),
         // 新标签页起始地址；fragment 用于前端区分多个 blank tab。
         "about" if parsed.path() == "blank" => Ok(parsed),
-        _ => Err("仅支持 http / https 或 about:blank 地址".to_string()),
+        "file" if is_allowed_local_html_file_url(&parsed) => Ok(parsed),
+        _ => Err("仅支持 http / https、about:blank 或本地 .html 文件地址".to_string()),
     }
 }
 
@@ -202,6 +220,7 @@ pub fn web_preview_create(
     let new_window_app = app.clone();
     let new_window_label = label.clone();
     let new_window_window = window_label.clone();
+    let allow_local_html = parsed.scheme() == "file";
 
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed))
         .background_color(if dark {
@@ -211,8 +230,9 @@ pub fn web_preview_create(
         })
         .devtools(cfg!(debug_assertions))
         .on_navigation(move |url| {
-            // 只允许 http(s)/about 导航，阻断 file:// / tauri:// / asset:// / javascript: 等。
-            let scheme_ok = matches!(url.scheme(), "http" | "https" | "about");
+            // 远程网页只允许 http(s)/about；本地 HTML 预览页额外允许同为 .html/.htm 的本地文件导航。
+            let scheme_ok = matches!(url.scheme(), "http" | "https" | "about")
+                || (allow_local_html && is_allowed_local_html_file_url(url));
             if !scheme_ok {
                 return false;
             }
@@ -561,8 +581,16 @@ mod tests {
         assert!(parse_http_url("about:blank#wabc-1").is_ok());
         assert!(parse_http_url("about:srcdoc").is_err());
         assert!(parse_http_url("file:///etc/passwd").is_err());
+        assert!(parse_http_url("file:///nonexistent-wise-preview.html").is_err());
         assert!(parse_http_url("javascript:alert(1)").is_err());
         assert!(parse_http_url("tauri://localhost").is_err());
         assert!(parse_http_url("not a url").is_err());
+
+        let tmp_path = std::env::temp_dir().join("wise-web-preview-local-test.html");
+        let _ = std::fs::write(&tmp_path, "<!doctype html><title>ok</title>");
+        if let Ok(file_url) = Url::from_file_path(&tmp_path) {
+            assert!(parse_http_url(file_url.as_str()).is_ok());
+        }
+        let _ = std::fs::remove_file(&tmp_path);
     }
 }

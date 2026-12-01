@@ -147,19 +147,20 @@
 }
 
 .app-repository-number {
-  flex: 0 0 12px;
-  color: var(--ant-color-text-tertiary);
-  font-size: 11px;
+  flex: 0 0 14px;
+  color: var(--ant-color-text-quaternary);
+  font-size: 10.5px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   line-height: 1;
   text-align: center;
 }
-.app-repository-item--repo-active .app-repository-number { color: var(--ant-color-primary); }
+.app-repository-item--repo-active .app-repository-number { color: var(--ant-color-primary); font-weight: 600; }
 
-/* 序号、展开箭头和文件夹保持紧凑，同时保留箭头的点击区域。 */
+/* 序号、展开箭头和文件夹保持紧凑，左侧保留 5px 呼吸边距避免贴紧激活白卡边缘。 */
 .app-left-sidebar .app-repository-list .app-repository-item--repo:has(> .app-repository-number) {
-  gap: 0;
-  padding-left: 0;
+  gap: 1px;
+  padding-left: 5px;
 }
 
 .app-workspace-todo-hint-pill {

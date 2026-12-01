@@ -33,6 +33,35 @@ export function isWebPreviewBlankUrl(url: string): boolean {
   return value === WEB_PREVIEW_NEW_TAB_URL || value.startsWith(`${WEB_PREVIEW_NEW_TAB_URL}#`);
 }
 
+/** 是否为指向本地 `.html` / `.htm` 文件的 `file://` 地址。 */
+export function isLocalHtmlFileUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!/^file:\/\//i.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "file:" && /\.html?$/i.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+/** 将仓库根目录与相对路径拼装为可供内部浏览器打开的 `file://` HTML URL。 */
+export function localHtmlPathToFileUrl(rootPath: string, relativePath: string): string | null {
+  const root = rootPath.trim();
+  const rel = relativePath.trim();
+  if (!root || !rel || !/\.html?$/i.test(rel)) return null;
+  const cleanRoot = root.replace(/\\/g, "/").replace(/\/+$/, "");
+  const cleanRel = rel.replace(/\\/g, "/").replace(/^\/+/, "");
+  const joined = `${cleanRoot}/${cleanRel}`;
+  const isWinDrive = /^[a-zA-Z]:\//.test(joined);
+  const segments = joined.split("/").map((seg, idx) => {
+    if (isWinDrive && idx === 0) return seg;
+    return encodeURIComponent(seg);
+  });
+  const encodedPath = isWinDrive ? `/${segments.join("/")}` : segments.join("/");
+  return `file://${encodedPath.startsWith("/") ? encodedPath : `/${encodedPath}`}`;
+}
+
 /** 每次开新标签页生成独立地址：tab 以 relativePath 键控状态，blank 也需唯一。 */
 export function createWebPreviewNewTabUrl(): string {
   return `${WEB_PREVIEW_NEW_TAB_URL}#${createWebPreviewTabId()}`;
@@ -54,7 +83,8 @@ export function createWebPreviewTabId(): string {
 
 /** 是否为可路由到 web tab 的地址（openRepositoryFile 用它分流）。 */
 export function isWebPreviewUrl(value: string): boolean {
-  return /^https?:\/\//i.test(value.trim()) || isWebPreviewBlankUrl(value);
+  const trimmed = value.trim();
+  return /^https?:\/\//i.test(trimmed) || isWebPreviewBlankUrl(trimmed) || isLocalHtmlFileUrl(trimmed);
 }
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "0.0.0.0", "[::1]"]);
@@ -109,7 +139,12 @@ export function normalizeWebPreviewInput(raw: string): string | null {
 
 export function webPreviewHostname(url: string): string {
   try {
-    return new URL(url).hostname || url;
+    const parsed = new URL(url);
+    if (parsed.protocol === "file:") {
+      const seg = parsed.pathname.split("/").filter(Boolean).pop();
+      return seg ? decodeURIComponent(seg) : url;
+    }
+    return parsed.hostname || url;
   } catch {
     return url;
   }

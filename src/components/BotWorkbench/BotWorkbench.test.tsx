@@ -174,6 +174,32 @@ describe("Bot Workbench UI components", () => {
     expect(html).toContain("launch-project");
   });
 
+  test("BotRosterSidebar empty state renders tonal secondary CTA and numbered 3-step guide", () => {
+    const html = renderToStaticMarkup(
+      <AntdApp>
+        <BotRosterSidebar
+          roster={[]}
+          selectedBotId={null}
+          repositories={[]}
+          loading={false}
+          onSelectBot={() => {}}
+          onCreateNew={() => {}}
+          onOpenTemplates={() => {}}
+          onImportBlueprint={() => {}}
+          onConfigureBot={() => {}}
+          onShareBot={() => {}}
+          onRefresh={() => {}}
+        />
+      </AntdApp>,
+    );
+
+    expect(html).toContain("还没有 Bot 搭档");
+    expect(html).toContain("bot-roster-sidebar__empty-btn--tonal");
+    expect(html).toContain("bot-roster-sidebar__empty-steps");
+    expect(html).toContain("3 步开启");
+    expect(html).toContain("创建并选择 Bot 后可关联本地项目目录");
+  });
+
   test("BotFloatingHeader renders BOT tag, centered floating pill with background task count, and Share button", () => {
     const item = makeRosterItem({
       id: "bot-launch",

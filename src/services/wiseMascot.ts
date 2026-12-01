@@ -1,6 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { SESSION_NOTIFICATION_UI_EVENT_OPEN_PANEL } from "../constants/workflowUiEvents";
+import {
+  WISE_MASCOT_CANCEL_SESSION_EVENT,
+  WISE_MASCOT_REQUEST_STATE_EVENT,
+  WISE_MASCOT_RESPOND_PERMISSION_EVENT,
+  WISE_MASCOT_RESPOND_QUESTION_EVENT,
+  WISE_MASCOT_SUBMIT_PROMPT_EVENT,
+  type WiseMascotPermissionResponse,
+} from "../utils/wiseMascotSessionSnapshot";
+import type { WisePetState } from "../components/MascotPet/WisePetSprite";
+
+export type { WisePetState };
 
 export type WiseNotificationSource =
   | "claude"
@@ -9,7 +20,14 @@ export type WiseNotificationSource =
   | "permission"
   | "unknown";
 
-export type WisePetState = "idle" | "working" | "permission";
+/** 通知 mascot 窗口切换萌宠表情状态（如 done 庆祝、error 警示或 sleep 休眠）。 */
+export async function wiseMascotSetState(state: WisePetState): Promise<void> {
+  try {
+    await emit("wise-mascot-state", { state });
+  } catch {
+    /* mascot 窗口未启动时 emit 会失败，不影响主流程 */
+  }
+}
 
 /**
  * 通知入库 + 表情联动：调用方一行调用即可同时入库并通知 mascot 窗口切到对应表情。
@@ -22,11 +40,14 @@ export async function wiseNotificationIngestWithPet(
     serverMsgId?: string | null;
     source?: WiseNotificationSource | null;
     title?: string | null;
+    /** 可选显式指定桌宠状态（例如任务成功完成时触发 `done` 庆祝态）。 */
+    petState?: WisePetState;
   },
   options?: WiseNotificationIngestOptions,
 ): Promise<number> {
   const total = await wiseNotificationIngest(payload, options);
-  const nextState: WisePetState = payload.source === "permission" ? "permission" : "working";
+  const nextState: WisePetState =
+    payload.petState ?? (payload.source === "permission" ? "permission" : "working");
   void emit("wise-mascot-state", { state: nextState }).catch(() => {
     /* mascot 窗口未启动时 emit 会失败，不影响主流程 */
   });
@@ -41,8 +62,81 @@ export async function wiseMascotHide(): Promise<void> {
   return invoke("wise_mascot_hide");
 }
 
+export async function wiseMascotIsVisible(): Promise<boolean> {
+  try {
+    return await invoke<boolean>("wise_mascot_is_visible");
+  } catch {
+    return false;
+  }
+}
+
 export async function wiseMascotSavePosition(x: number, y: number): Promise<void> {
   return invoke("wise_mascot_save_position", { x, y });
+}
+
+export async function wiseMascotSetWindowSize(width: number, height: number): Promise<void> {
+  return invoke("wise_mascot_set_window_size", { width, height });
+}
+
+export async function wiseMascotOpenSession(sessionId: string): Promise<void> {
+  return invoke("wise_mascot_open_session", { sessionId });
+}
+
+export async function wiseMascotOpenNotifications(): Promise<void> {
+  return invoke("wise_mascot_open_notifications");
+}
+
+export async function wiseMascotNewSession(): Promise<void> {
+  return invoke("wise_mascot_new_session");
+}
+
+export async function wiseMascotRequestSessionState(): Promise<void> {
+  try {
+    await emit(WISE_MASCOT_REQUEST_STATE_EVENT, {});
+  } catch {
+    /* 主窗口未就绪时忽略 */
+  }
+}
+
+export async function wiseMascotCancelSession(sessionId: string): Promise<void> {
+  const id = sessionId.trim();
+  if (!id) return;
+  await emit(WISE_MASCOT_CANCEL_SESSION_EVENT, { sessionId: id });
+}
+
+export async function wiseMascotRespondPermission(
+  sessionId: string,
+  response: WiseMascotPermissionResponse,
+): Promise<void> {
+  const id = sessionId.trim();
+  if (!id) return;
+  await emit(WISE_MASCOT_RESPOND_PERMISSION_EVENT, { sessionId: id, response });
+}
+
+export async function wiseMascotRespondQuestion(
+  sessionId: string,
+  answers: string[],
+  customAnswer?: string,
+): Promise<void> {
+  const id = sessionId.trim();
+  if (!id) return;
+  await emit(WISE_MASCOT_RESPOND_QUESTION_EVENT, {
+    sessionId: id,
+    answers,
+    customAnswer: customAnswer?.trim() || undefined,
+  });
+}
+
+export async function wiseMascotSubmitPrompt(
+  text: string,
+  sessionId?: string | null,
+): Promise<void> {
+  const trimmed = text.trim();
+  if (!trimmed) return;
+  await emit(WISE_MASCOT_SUBMIT_PROMPT_EVENT, {
+    sessionId: sessionId?.trim() || undefined,
+    text: trimmed,
+  });
 }
 
 export async function wiseNotificationUnreadTotal(): Promise<number> {

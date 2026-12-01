@@ -44,6 +44,7 @@ import {
 import type { RepositoryDocumentKind } from "../utils/repositoryDocumentPreview";
 import {
   isWebPreviewBlankUrl,
+  localHtmlPathToFileUrl,
   webPreviewTabLabel,
   WEB_PREVIEW_NEW_TAB_URL,
   type WebPreviewTabState,
@@ -290,6 +291,12 @@ export function RepositoryFileEditorPanel({
     }
     return null;
   }, [activeTab, mdPreviewByPath, onMdPreviewTabChange, resolveTabCanvasRequested, setTabCanvasRequested]);
+  const activeHtmlBrowserUrl = useMemo(() => {
+    if (!activeTab || activeTab.loading || activeTab.webPreview || !onOpenWebPage) return null;
+    if (!isHtmlCanvasPath(activeTab.relativePath)) return null;
+    const rootPath = activeTab.rootPath || repositoryPath || "";
+    return localHtmlPathToFileUrl(rootPath, activeTab.relativePath);
+  }, [activeTab, onOpenWebPage, repositoryPath]);
   /**
    * Git 追溯相关叠层：
    * - `blameFileTarget` 整文件 Blame（改动人 / 时间 / 逐行提交）
@@ -558,7 +565,21 @@ export function RepositoryFileEditorPanel({
           },
         ];
       }
+      const htmlFileUrl =
+        onOpenWebPage && isHtmlCanvasPath(tab.relativePath)
+          ? localHtmlPathToFileUrl(tab.rootPath || repositoryPath || "", tab.relativePath)
+          : null;
       return [
+        ...(htmlFileUrl
+          ? [
+              {
+                key: "open-html-in-browser",
+                label: "在内部浏览器打开",
+                icon: <GlobalOutlined />,
+                onClick: () => onOpenWebPage?.(htmlFileUrl),
+              },
+            ]
+          : []),
         {
           key: "reveal-in-explorer",
           label: `在文件树中定位（${revealShortcutLabel}）`,
@@ -574,7 +595,7 @@ export function RepositoryFileEditorPanel({
         },
       ];
     },
-    [blameRepoPathFor, onRevealInExplorer, onReloadTab, openFileBlame, revealShortcutLabel, revealTab],
+    [blameRepoPathFor, onOpenWebPage, onRevealInExplorer, onReloadTab, openFileBlame, repositoryPath, revealShortcutLabel, revealTab],
   );
 
   /** 切换 tab：立即切激活路径；文件树定位防抖，避免连切时展开/滚动挤占首帧。 */
@@ -656,6 +677,19 @@ export function RepositoryFileEditorPanel({
                 {activeTabViewModeToggle}
                 <span className="app-file-editor-tab-bar-sep" aria-hidden />
               </>
+            ) : null}
+            {activeHtmlBrowserUrl && onOpenWebPage ? (
+              <HoverHint title="在内部浏览器中打开此 HTML 文件">
+                <Button
+                  type="default"
+                  size="small"
+                  icon={<GlobalOutlined />}
+                  aria-label="在内部浏览器打开"
+                  onClick={() => onOpenWebPage(activeHtmlBrowserUrl)}
+                >
+                  内部浏览器打开
+                </Button>
+              </HoverHint>
             ) : null}
             {onOpenWebPage ? (
               <HoverHint title="打开网页（新标签页）">

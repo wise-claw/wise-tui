@@ -2591,6 +2591,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
             serverMsgId: `complete-err-${nonce}`,
             source: "claude",
             title: session?.repositoryName ?? session?.id ?? "Claude",
+            petState: "error",
           }).catch(() => {
             /* 通知失败不影响会话 UI */
           });
@@ -2608,6 +2609,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
           serverMsgId: `complete-${nonce}`,
           source: "claude",
           title: session?.repositoryName ?? session?.id ?? "Claude",
+          petState: "done",
         }).catch(() => {
           /* 通知失败不影响会话 UI */
         });

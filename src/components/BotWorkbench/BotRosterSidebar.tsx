@@ -351,7 +351,7 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
             <div className="bot-roster-sidebar__empty-card">
               <div className="bot-roster-sidebar__empty-icon" aria-hidden="true">
                 {roster.length === 0 ? (
-                  <BotAvatar style="mascot" color="#2f5ef5" size={34} />
+                  <BotAvatar style="mascot" color="#3b63f6" size={30} />
                 ) : (
                   <SearchOutlined />
                 )}
@@ -361,15 +361,15 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
               </div>
               <p className="bot-roster-sidebar__empty-hint">
                 {roster.length === 0
-                  ? "创建后将在此集中管理对话、后台任务与待审批动态"
+                  ? "创建后将在此统一管理对话、后台任务与待审批动态"
                   : "试试调整关键词或切换状态筛选"}
               </p>
               {roster.length === 0 ? (
                 <div className="bot-roster-sidebar__empty-actions">
                   <Button
-                    type="primary"
                     size="small"
                     block
+                    className="bot-roster-sidebar__empty-btn bot-roster-sidebar__empty-btn--tonal"
                     icon={<PlusOutlined />}
                     onClick={onCreateNew}
                   >
@@ -378,6 +378,7 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
                   <Button
                     size="small"
                     block
+                    className="bot-roster-sidebar__empty-btn"
                     icon={<UploadOutlined />}
                     onClick={onImportBlueprint}
                   >
@@ -401,12 +402,24 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
             </div>
             {roster.length === 0 && (
               <div className="bot-roster-sidebar__empty-guide">
-                <div className="bot-roster-sidebar__empty-guide-title">快速上手</div>
-                <ul className="bot-roster-sidebar__empty-guide-list">
-                  <li>在右侧模板中一键创建并启用</li>
-                  <li>支持独立工作区与长期记忆沉淀</li>
-                  <li>后台并行执行，关键操作审批把关</li>
-                </ul>
+                <div className="bot-roster-sidebar__empty-guide-head">
+                  <span className="bot-roster-sidebar__empty-guide-title">快速上手</span>
+                  <span className="bot-roster-sidebar__empty-guide-sub">3 步开启</span>
+                </div>
+                <ol className="bot-roster-sidebar__empty-steps">
+                  <li>
+                    <span className="bot-roster-sidebar__empty-step-num" aria-hidden="true">1</span>
+                    <span>从右侧模板一键创建或组建团队</span>
+                  </li>
+                  <li>
+                    <span className="bot-roster-sidebar__empty-step-num" aria-hidden="true">2</span>
+                    <span>独立工作区沉淀长期记忆与技能</span>
+                  </li>
+                  <li>
+                    <span className="bot-roster-sidebar__empty-step-num" aria-hidden="true">3</span>
+                    <span>后台并行执行，关键操作审批把关</span>
+                  </li>
+                </ol>
               </div>
             )}
           </div>
@@ -602,22 +615,40 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
             type="button"
             className="bot-roster-sidebar__workspace-btn"
             disabled={!selectedItem}
-            title={boundRepo ? `当前关联项目：${boundRepo.path}` : "点击关联本地项目目录"}
+            title={
+              !selectedItem
+                ? "创建并选择 Bot 后可关联本地项目目录"
+                : boundRepo
+                  ? `当前关联项目：${boundRepo.path}`
+                  : "点击关联本地项目目录"
+            }
           >
             <FolderOutlined />
             <span>{boundRepo ? boundRepo.name : "独立 Bot 工作区"}</span>
           </button>
         </Popover>
 
-        <Space size={2}>
+        <Space size={2} className="bot-roster-sidebar__footer-actions">
           {onOpenScheduledTasks && (
             <Tooltip title="全局定时任务工作台">
-              <Button size="small" type="text" icon={<ClockCircleOutlined />} onClick={onOpenScheduledTasks} />
+              <Button
+                size="small"
+                type="text"
+                className="bot-roster-sidebar__footer-icon-btn"
+                icon={<ClockCircleOutlined />}
+                onClick={onOpenScheduledTasks}
+              />
             </Tooltip>
           )}
           {onOpenChannels && (
             <Tooltip title="远程入口（钉钉 / 飞书 / Webhook）">
-              <Button size="small" type="text" icon={<GatewayOutlined />} onClick={onOpenChannels} />
+              <Button
+                size="small"
+                type="text"
+                className="bot-roster-sidebar__footer-icon-btn"
+                icon={<GatewayOutlined />}
+                onClick={onOpenChannels}
+              />
             </Tooltip>
           )}
         </Space>

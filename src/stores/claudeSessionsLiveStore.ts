@@ -273,11 +273,18 @@ export function useExecutedSessionIds(): ReadonlySet<string> {
 
 type SessionStatusListener = (previous: ReadonlyMap<string, ClaudeSession>, next: readonly ClaudeSession[]) => void;
 const statusListeners = new Set<SessionStatusListener>();
+const backgroundLiveListeners = new Set<() => void>();
 
 /** 状态提交同步通知，不受 React 合帧、隐藏窗口或流式 UI 节流影响。 */
 export function subscribeClaudeSessionStatusChanges(listener: SessionStatusListener): () => void {
   statusListeners.add(listener);
   return () => { statusListeners.delete(listener); };
+}
+
+/** 轻量跨窗桥接订阅（如桌面萌宠）：仅在提交快照变化时触发，不受主窗口隐藏冻结影响，且不走 React startTransition。 */
+export function subscribeClaudeSessionsBackgroundLive(listener: () => void): () => void {
+  backgroundLiveListeners.add(listener);
+  return () => { backgroundLiveListeners.delete(listener); };
 }
 
 export function publishClaudeSessions(next: ClaudeSession[]): void {
@@ -298,6 +305,7 @@ export function publishClaudeSessions(next: ClaudeSession[]): void {
   const nextById = new Map<string, ClaudeSession>();
   const checkStatusListeners = statusListeners.size > 0;
   let statusChanged = false;
+  let anySessionChanged = false;
   for (const session of committed) {
     if (session.status === "running" || session.status === "connecting") {
       executedSessionIds.add(session.id);
@@ -305,6 +313,7 @@ export function publishClaudeSessions(next: ClaudeSession[]): void {
     nextById.set(session.id, session);
     const prevSession = prevById.get(session.id);
     if (prevSession !== session) {
+      anySessionChanged = true;
       queueSessionLiveNotification(session.id);
       if (checkStatusListeners && prevSession?.status !== session.status) {
         statusChanged = true;
@@ -316,6 +325,12 @@ export function publishClaudeSessions(next: ClaudeSession[]): void {
     for (const listener of statusListeners) {
       try { listener(prevById, committed); }
       catch (error) { console.error("[Sessions] 状态监听失败", error); }
+    }
+  }
+  if (anySessionChanged && backgroundLiveListeners.size > 0) {
+    for (const listener of backgroundLiveListeners) {
+      try { listener(); }
+      catch (error) { console.error("[Sessions] 后台桥接监听失败", error); }
     }
   }
 

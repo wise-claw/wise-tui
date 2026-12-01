@@ -84,6 +84,7 @@ import { useRepoPanelPlacementDefault } from "./hooks/useRepoPanelPlacementDefau
 import type { PaneCount, PaneSlot } from "./constants/mainLayoutWidths";
 import { useClaudeSessions, type ClaudeTurnCompletePayload } from "./hooks/useClaudeSessions";
 import { useWiseHudBridge } from "./hooks/useWiseHudBridge";
+import { useWiseMascotBridge } from "./hooks/useWiseMascotBridge";
 import { useRepositoryList } from "./hooks/useRepositoryList";
 import { openRepositoryRemoteInBrowser } from "./services/openRepositoryRemote";
 import { openInFinder } from "./services/repository";
@@ -2326,6 +2327,22 @@ export default function App() {
     addFloatingRepositoryFromPath: async (folderPath) => {
       await handleAddFloatingRepository("frontend", undefined, undefined, folderPath);
     },
+  });
+
+  useWiseMascotBridge({
+    sessions,
+    activeSessionId,
+    activeRepository,
+    selectSession: (sessionId) => {
+      hudSelectSessionRef.current(sessionId);
+    },
+    cancelSession,
+    executeSession: handleComposerExecuteWithRepositoryMention,
+    createNewSession: (repository) => {
+      void hudCreateNewSessionRef.current(repository);
+    },
+    respondToPermission,
+    respondToQuestion,
   });
 
   const fileEditorRootPath = useMemo(() => {

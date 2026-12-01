@@ -212,6 +212,9 @@ pub(crate) fn process_inbound_ingest(
     Ok(total)
 }
 
+const MASCOT_DEFAULT_WIDTH: f64 = 196.0;
+const MASCOT_DEFAULT_HEIGHT: f64 = 144.0;
+
 /// 按需创建 mascot 窗口，避免未开启桌面宠物时启动期常驻独立 WKWebView 进程。
 fn ensure_mascot_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     if let Some(existing) = app.get_webview_window("mascot") {
@@ -219,10 +222,11 @@ fn ensure_mascot_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     }
     let builder = WebviewWindowBuilder::new(app, "mascot", WebviewUrl::App("mascot.html".into()))
         .title("Wise Pet")
-        .inner_size(110.0, 130.0)
+        .inner_size(MASCOT_DEFAULT_WIDTH, MASCOT_DEFAULT_HEIGHT)
         .resizable(false)
         .decorations(false)
         .transparent(true)
+        .shadow(false)
         .visible(false)
         .skip_taskbar(true)
         .always_on_top(true);
@@ -241,12 +245,18 @@ pub fn mascot_show_window(app: &AppHandle, db: &WiseDb) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let _ = w.set_always_on_top(true);
+        let _ = w.set_shadow(false);
     }
     let _ = w.unminimize();
     w.show().map_err(|e| e.to_string())?;
     let _ = w.set_focus();
     db.set_mascot_visible_pref(true)?;
     emit_unread(app, db)?;
+    crate::main_window::emit_to_primary_main_workspace_window(
+        app,
+        "wise-mascot-visibility",
+        serde_json::json!({ "visible": true }),
+    );
     Ok(())
 }
 
@@ -272,7 +282,18 @@ pub fn wise_mascot_hide(app: AppHandle, db: State<WiseDb>) -> Result<(), String>
         }
     }
     db.set_mascot_visible_pref(false)?;
+    crate::main_window::emit_to_primary_main_workspace_window(
+        &app,
+        "wise-mascot-visibility",
+        serde_json::json!({ "visible": false }),
+    );
     Ok(())
+}
+
+#[tauri::command]
+pub fn wise_mascot_is_visible(app: AppHandle) -> bool {
+    app.get_webview_window("mascot")
+        .is_some_and(|w| w.is_visible().unwrap_or(false))
 }
 
 #[tauri::command]
@@ -338,6 +359,151 @@ pub fn wise_main_window_focus(app: AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     app.show().map_err(|e| e.to_string())?;
     crate::main_window::focus_main_workspace_window(&app)
+}
+
+/// 聚焦主工作区窗口并直接切换到指定会话（供萌宠联动跳转使用）。
+#[tauri::command]
+pub fn wise_mascot_open_session(app: AppHandle, session_id: String) -> Result<(), String> {
+    let id = session_id.trim();
+    if id.is_empty() {
+        return wise_main_window_focus(app);
+    }
+    #[cfg(target_os = "macos")]
+    let _ = app.show();
+    let _ = crate::main_window::focus_main_workspace_window(&app);
+    crate::main_window::emit_to_primary_main_workspace_window(
+        &app,
+        "wise-mascot-select-session",
+        serde_json::json!({ "sessionId": id }),
+    );
+    Ok(())
+}
+
+/// 聚焦主工作区窗口并打开通知面板（供萌宠未读徽章点击使用）。
+#[tauri::command]
+pub fn wise_mascot_open_notifications(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let _ = app.show();
+    let _ = crate::main_window::focus_main_workspace_window(&app);
+    crate::main_window::emit_to_primary_main_workspace_window(
+        &app,
+        "wise-mascot-open-notifications",
+        serde_json::json!({}),
+    );
+    Ok(())
+}
+
+/// 聚焦主工作区窗口并在当前仓库发起新建会话（供萌宠联动卡片快捷新建使用）。
+#[tauri::command]
+pub fn wise_mascot_new_session(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let _ = app.show();
+    let _ = crate::main_window::focus_main_workspace_window(&app);
+    crate::main_window::emit_to_primary_main_workspace_window(
+        &app,
+        "wise-mascot-new-session",
+        serde_json::json!({}),
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn mascot_apply_window_size_macos(
+    w: &WebviewWindow,
+    clamped_w: f64,
+    clamped_h: f64,
+) -> Result<(), String> {
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+    let Ok(ptr) = w.ns_window() else {
+        return w
+            .set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+                clamped_w, clamped_h,
+            )))
+            .map_err(|e| e.to_string());
+    };
+    if ptr.is_null() {
+        return w
+            .set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+                clamped_w, clamped_h,
+            )))
+            .map_err(|e| e.to_string());
+    }
+
+    let obj = ptr as *const AnyObject;
+    let frame: NSRect = objc2::msg_send![obj, frame];
+    if (frame.size.width - clamped_w).abs() < 0.5 && (frame.size.height - clamped_h).abs() < 0.5 {
+        return Ok(());
+    }
+
+    // 保持顶部水平中心锚定（云鸮本体位置不跳动），向下/两侧平滑延展，并约束在屏幕可见区内。
+    let center_x = frame.origin.x + frame.size.width * 0.5;
+    let top_y = frame.origin.y + frame.size.height;
+    let mut new_x = center_x - clamped_w * 0.5;
+    let mut new_y = top_y - clamped_h;
+
+    let screen: *const AnyObject = objc2::msg_send![obj, screen];
+    if !screen.is_null() {
+        let visible: NSRect = objc2::msg_send![screen, visibleFrame];
+        let min_x = visible.origin.x + 8.0;
+        let max_x = (visible.origin.x + visible.size.width - clamped_w - 8.0).max(min_x);
+        let min_y = visible.origin.y + 8.0;
+        let max_y = (visible.origin.y + visible.size.height - clamped_h - 8.0).max(min_y);
+        new_x = new_x.clamp(min_x, max_x);
+        new_y = new_y.clamp(min_y, max_y);
+    }
+
+    let new_frame = NSRect {
+        origin: NSPoint { x: new_x, y: new_y },
+        size: NSSize {
+            width: clamped_w,
+            height: clamped_h,
+        },
+    };
+    let _: () = objc2::msg_send![obj, setFrame: new_frame, display: true, animate: false];
+    Ok(())
+}
+
+/// 按需调整萌宠窗口逻辑尺寸（展开/收起交互卡片与菜单时保持顶部中心锚点不跳动）。
+#[tauri::command]
+pub fn wise_mascot_set_window_size(
+    app: AppHandle,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let Some(w) = app.get_webview_window("mascot") else {
+        return Ok(());
+    };
+    let clamped_w = width.clamp(120.0, 320.0);
+    let clamped_h = height.clamp(120.0, 520.0);
+
+    #[cfg(target_os = "macos")]
+    {
+        if objc2::MainThreadMarker::new().is_some() {
+            return unsafe { mascot_apply_window_size_macos(&w, clamped_w, clamped_h) };
+        }
+        let w_clone = w.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        w.clone()
+            .run_on_main_thread(move || {
+                let res = unsafe { mascot_apply_window_size_macos(&w_clone, clamped_w, clamped_h) };
+                let _ = tx.send(res);
+            })
+            .map_err(|e| e.to_string())?;
+        return rx
+            .recv()
+            .unwrap_or_else(|_| Err("mascot 主线程未响应".to_string()));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        w.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+            clamped_w, clamped_h,
+        )))
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
 }
 
 pub fn apply_mascot_position_from_db(app: &AppHandle, db: &WiseDb) -> Result<(), String> {

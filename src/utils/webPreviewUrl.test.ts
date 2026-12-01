@@ -3,8 +3,10 @@ import {
   clampWebPreviewZoom,
   createWebPreviewNewTabUrl,
   createWebPreviewTabId,
+  isLocalHtmlFileUrl,
   isWebPreviewBlankUrl,
   isWebPreviewUrl,
+  localHtmlPathToFileUrl,
   normalizeWebPreviewInput,
   webPreviewHostname,
   webPreviewSearchUrl,
@@ -124,7 +126,7 @@ describe("webPreviewHostname / webPreviewTabLabel", () => {
     expect(webPreviewHostname("not a url")).toBe("not a url");
   });
 
-  test("标签名优先标题，回退主机名", () => {
+  test("标签名优先标题，回退主机名或本地 HTML 文件名", () => {
     expect(webPreviewTabLabel({ title: "Example 标题", url: "https://a.dev/x" })).toBe(
       "Example 标题",
     );
@@ -132,5 +134,20 @@ describe("webPreviewHostname / webPreviewTabLabel", () => {
     expect(webPreviewTabLabel({ title: "", url: "https://a.dev/x" })).toBe("a.dev");
     expect(webPreviewTabLabel({ title: "", url: "about:blank#wabc-1" })).toBe("新标签页");
     expect(webPreviewTabLabel({ title: "Example", url: "about:blank" })).toBe("Example");
+    expect(webPreviewTabLabel({ title: "", url: "file:///Users/demo/wise-mascot-showcase.html" })).toBe(
+      "wise-mascot-showcase.html",
+    );
+  });
+});
+
+describe("local HTML file URL support", () => {
+  test("仅识别 .html / .htm 本地文件地址，继续拒绝任意 file://", () => {
+    const fileUrl = localHtmlPathToFileUrl("/Users/sjl/wise-tui", "design/wise-mascot-showcase.html");
+    expect(fileUrl).toBe("file:///Users/sjl/wise-tui/design/wise-mascot-showcase.html");
+    expect(isLocalHtmlFileUrl(fileUrl!)).toBe(true);
+    expect(isWebPreviewUrl(fileUrl!)).toBe(true);
+    expect(normalizeWebPreviewInput(fileUrl!)).toBe(fileUrl);
+    expect(localHtmlPathToFileUrl("/Users/sjl/wise-tui", "src/index.ts")).toBeNull();
+    expect(isLocalHtmlFileUrl("file:///etc/passwd")).toBe(false);
   });
 });
