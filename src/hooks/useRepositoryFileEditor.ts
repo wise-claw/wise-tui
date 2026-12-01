@@ -340,6 +340,9 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
   fileEditorTabsRef.current = fileEditorTabsByPane;
   const fileEditorActivePathRef = useRef<Map<number, string | null>>(new Map());
   fileEditorActivePathRef.current = fileEditorActivePathByPane;
+  /** per-pane MRU 激活历史栈（最新激活的文件在末尾），用于关闭当前 tab 时回到之前打开的文件。 */
+  const fileEditorActiveHistoryRef = useRef<Map<number, string[]>>(new Map());
+  const reloadEditorTabFromDiskRef = useRef<((relativePath: string) => Promise<void>) | null>(null);
   const fileEditorTabs = fileEditorTabsByPane.get(paneIndex) ?? [];
   const fileEditorActivePath = fileEditorActivePathByPane.get(paneIndex) ?? null;
 
@@ -389,6 +392,22 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
   );
   const updatePaneActivePath = useCallback(
     (paneIdx: number, updater: (prev: string | null) => string | null) => {
+      const prevFromRef = fileEditorActivePathRef.current.get(paneIdx) ?? null;
+      const nextFromRef = updater(prevFromRef);
+      if (nextFromRef !== prevFromRef) {
+        const nextActiveMap = new Map(fileEditorActivePathRef.current);
+        nextActiveMap.set(paneIdx, nextFromRef);
+        fileEditorActivePathRef.current = nextActiveMap;
+      }
+      if (nextFromRef) {
+        const prevHistory = fileEditorActiveHistoryRef.current.get(paneIdx) ?? [];
+        const nextHistory = recordFileEditorTabHistory(prevHistory, nextFromRef);
+        if (nextHistory !== prevHistory) {
+          fileEditorActiveHistoryRef.current.set(paneIdx, nextHistory);
+        }
+      } else {
+        fileEditorActiveHistoryRef.current.delete(paneIdx);
+      }
       setFileEditorActivePathByPane((prevMap) => {
         const prev = prevMap.get(paneIdx) ?? null;
         const next = updater(prev);
@@ -399,6 +418,47 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
       });
     },
     [],
+  );
+  const detachPaneTab = useCallback(
+    (paneIdx: number, relativePath: string) => {
+      const prevTabs = fileEditorTabsRef.current.get(paneIdx) ?? EMPTY_TABS;
+      const currentActivePath = fileEditorActivePathRef.current.get(paneIdx) ?? null;
+      const currentHistory = fileEditorActiveHistoryRef.current.get(paneIdx) ?? [];
+      const { nextActivePath, nextHistory } = resolveNextActivePathAfterTabClose({
+        prevTabs,
+        closedPath: relativePath,
+        currentActivePath,
+        activeHistory: currentHistory,
+      });
+
+      const nextTabsFromRef = prevTabs.filter((t) => t.relativePath !== relativePath);
+      if (nextTabsFromRef.length !== prevTabs.length) {
+        const nextTabsMap = new Map(fileEditorTabsRef.current);
+        nextTabsMap.set(paneIdx, nextTabsFromRef);
+        fileEditorTabsRef.current = nextTabsMap;
+      }
+
+      if (nextHistory.length > 0) {
+        fileEditorActiveHistoryRef.current.set(paneIdx, nextHistory);
+      } else {
+        fileEditorActiveHistoryRef.current.delete(paneIdx);
+      }
+
+      updatePaneTabs(paneIdx, (prev) => {
+        const idx = prev.findIndex((t) => t.relativePath === relativePath);
+        if (idx < 0) return prev;
+        return prev.filter((t) => t.relativePath !== relativePath);
+      });
+      updatePaneActivePath(paneIdx, () => nextActivePath);
+
+      if (nextActivePath && nextActivePath !== currentActivePath) {
+        const nextActiveTab = nextTabsFromRef.find((t) => t.relativePath === nextActivePath);
+        if (nextActiveTab?.contentReleased && !nextActiveTab.loading) {
+          void reloadEditorTabFromDiskRef.current?.(nextActivePath);
+        }
+      }
+    },
+    [updatePaneActivePath, updatePaneTabs],
   );
   const gitDiffLoadGenerationRef = useRef(0);
   const pendingTabContentRef = useRef<Map<string, string>>(new Map());
@@ -710,19 +770,9 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         delete next[key];
         return next;
       });
-      updatePaneTabs(paneIndex, (prevTabs) => {
-        const idx = prevTabs.findIndex((t) => t.relativePath === relativePath);
-        if (idx < 0) return prevTabs;
-        const nextTabs = prevTabs.filter((t) => t.relativePath !== relativePath);
-        updatePaneActivePath(paneIndex, (cur) => {
-          if (cur !== relativePath) return cur;
-          if (nextTabs.length === 0) return null;
-          return nextTabs[0]!.relativePath;
-        });
-        return nextTabs;
-      });
+      detachPaneTab(paneIndex, relativePath);
     },
-    [paneIndex, updatePaneTabs, updatePaneActivePath],
+    [detachPaneTab, paneIndex],
   );
 
   const loadEditorFile = useCallback(
@@ -829,17 +879,10 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
           void openInFinder(absPath).catch(() => undefined);
           message.error(`读取文件失败：${relativePath}（${toUiErrorMessage(error)}）`);
         }
-        updatePaneTabs(paneIndex, (prev) => {
-          const nextTabs = prev.filter((t) => t.relativePath !== relativePath);
-          updatePaneActivePath(paneIndex, (cur) => {
-            if (cur !== relativePath) return cur;
-            return nextTabs.length > 0 ? nextTabs[nextTabs.length - 1]!.relativePath : null;
-          });
-          return nextTabs;
-        });
+        detachPaneTab(paneIndex, relativePath);
       }
     },
-    [applyLoadedEditorContent, repositoryPath, paneIndex, setEditorTabMdPreview, updatePaneActivePath, updatePaneTabs],
+    [applyLoadedEditorContent, detachPaneTab, repositoryPath, paneIndex, setEditorTabMdPreview, updatePaneActivePath, updatePaneTabs],
   );
 
   const loadGitDiffFile = useCallback(
@@ -940,17 +983,10 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
             ? `Diff 文件过大（超过 4MB）：${relativePath}`
             : `无法加载 diff：${relativePath}`,
         );
-        updatePaneTabs(paneIndex, (prev) => {
-          const nextTabs = prev.filter((t) => t.relativePath !== relativePath);
-          updatePaneActivePath(paneIndex, (cur) => {
-            if (cur !== relativePath) return cur;
-            return nextTabs.length > 0 ? nextTabs[nextTabs.length - 1]!.relativePath : null;
-          });
-          return nextTabs;
-        });
+        detachPaneTab(paneIndex, relativePath);
       }
     },
-    [repositoryPath, paneIndex, updatePaneActivePath, updatePaneTabs],
+    [detachPaneTab, repositoryPath, paneIndex, updatePaneActivePath, updatePaneTabs],
   );
 
   const loadCommitDiffFile = useCallback(
@@ -1038,17 +1074,10 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
             ? `Diff 文件过大（超过 4MB）：${relativePath}`
             : `无法加载提交 diff：${relativePath}`,
         );
-        updatePaneTabs(paneIndex, (prev) => {
-          const nextTabs = prev.filter((t) => t.relativePath !== relativePath);
-          updatePaneActivePath(paneIndex, (cur) => {
-            if (cur !== relativePath) return cur;
-            return nextTabs.length > 0 ? nextTabs[nextTabs.length - 1]!.relativePath : null;
-          });
-          return nextTabs;
-        });
+        detachPaneTab(paneIndex, relativePath);
       }
     },
-    [repositoryPath, paneIndex, updatePaneActivePath, updatePaneTabs],
+    [detachPaneTab, repositoryPath, paneIndex, updatePaneActivePath, updatePaneTabs],
   );
 
   const loadCommitCompareDiffFile = useCallback(
@@ -1137,17 +1166,10 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
             ? `Diff 文件过大（超过 4MB）：${relativePath}`
             : `无法加载对比 diff：${relativePath}`,
         );
-        updatePaneTabs(paneIndex, (prev) => {
-          const nextTabs = prev.filter((t) => t.relativePath !== relativePath);
-          updatePaneActivePath(paneIndex, (cur) => {
-            if (cur !== relativePath) return cur;
-            return nextTabs.length > 0 ? nextTabs[nextTabs.length - 1]!.relativePath : null;
-          });
-          return nextTabs;
-        });
+        detachPaneTab(paneIndex, relativePath);
       }
     },
-    [repositoryPath, paneIndex, updatePaneActivePath, updatePaneTabs],
+    [detachPaneTab, repositoryPath, paneIndex, updatePaneActivePath, updatePaneTabs],
   );
 
   const loadRepositoryDocumentTab = useCallback(
@@ -1852,6 +1874,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     },
     [applyExternalDiskContent, loadRepositoryDocumentTab, paneIndex, updatePaneTabs, updateWebPreviewTab],
   );
+  reloadEditorTabFromDiskRef.current = reloadEditorTabFromDisk;
 
   // 监听后端文件系统变更事件（notify watcher 发出 git-changed），刷新所属仓库的已打开 tab。
   useEffect(() => {
@@ -2074,4 +2097,91 @@ export function mdPreviewReducer(
   const next = { ...prev };
   delete next[key];
   return next;
+}
+
+/**
+ * 将新激活的 tab 路径记录到 MRU 历史栈尾部（最新激活在末尾，去重）。
+ * 若 path 为空或已位于栈尾，则返回原引用以保持幂等。
+ */
+export function recordFileEditorTabHistory(
+  history: readonly string[],
+  activePath: string | null,
+): string[] {
+  if (!activePath) return history as string[];
+  if (history.length > 0 && history[history.length - 1] === activePath) {
+    return history as string[];
+  }
+  const next = history.filter((item) => item !== activePath);
+  next.push(activePath);
+  return next;
+}
+
+/**
+ * 从 MRU 历史栈中裁剪掉已不在当前打开标签列表中的路径。
+ */
+export function pruneFileEditorTabHistory(
+  history: readonly string[],
+  remainingTabs: readonly Pick<FileEditorTab, "relativePath">[],
+): string[] {
+  if (remainingTabs.length === 0) return [];
+  const openPaths = new Set(remainingTabs.map((tab) => tab.relativePath));
+  return history.filter((path) => openPaths.has(path));
+}
+
+/**
+ * 关闭 `closedPath` 后，决定下一个应激活的 tab 与更新后的 MRU 历史栈：
+ * 1. 若剩余 tabs 为空，返回 null；
+ * 2. 若关闭的不是当前激活 tab，且原激活 tab 仍在剩余 tabs 中，保持不变；
+ * 3. 若关闭的是当前激活 tab，优先回到 MRU 历史栈中最近一次打开/激活的剩余文件；
+ * 4. 若历史栈中无可用记录（极端兜底），回退到关闭位置相邻的 tab（优先左侧，其次新的首项）。
+ */
+export function resolveNextActivePathAfterTabClose(args: {
+  prevTabs: readonly Pick<FileEditorTab, "relativePath">[];
+  closedPath: string;
+  currentActivePath: string | null;
+  activeHistory: readonly string[];
+}): {
+  nextActivePath: string | null;
+  nextHistory: string[];
+} {
+  const closedIndex = args.prevTabs.findIndex((tab) => tab.relativePath === args.closedPath);
+  const nextTabs =
+    closedIndex >= 0
+      ? args.prevTabs.filter((tab) => tab.relativePath !== args.closedPath)
+      : args.prevTabs;
+  const prunedHistory = pruneFileEditorTabHistory(args.activeHistory, nextTabs);
+
+  if (nextTabs.length === 0) {
+    return { nextActivePath: null, nextHistory: [] };
+  }
+
+  const openPaths = new Set(nextTabs.map((tab) => tab.relativePath));
+
+  if (
+    args.currentActivePath &&
+    args.currentActivePath !== args.closedPath &&
+    openPaths.has(args.currentActivePath)
+  ) {
+    return {
+      nextActivePath: args.currentActivePath,
+      nextHistory: recordFileEditorTabHistory(prunedHistory, args.currentActivePath),
+    };
+  }
+
+  for (let i = prunedHistory.length - 1; i >= 0; i -= 1) {
+    const candidate = prunedHistory[i]!;
+    if (openPaths.has(candidate)) {
+      return {
+        nextActivePath: candidate,
+        nextHistory: recordFileEditorTabHistory(prunedHistory, candidate),
+      };
+    }
+  }
+
+  const fallbackIndex = closedIndex > 0 ? Math.min(closedIndex - 1, nextTabs.length - 1) : 0;
+  const fallbackPath = nextTabs[fallbackIndex]!.relativePath;
+  return {
+    nextActivePath: fallbackPath,
+    nextHistory: recordFileEditorTabHistory(prunedHistory, fallbackPath),
+  };
 }

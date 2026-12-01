@@ -1464,12 +1464,21 @@
   )
   .app-composer-runtime-settings-btn.app-composer-runtime-settings-btn--with-engine {
   width: 24px;
+  height: 24px;
   max-width: 24px;
   margin-inline: 0;
   gap: 0;
   padding: 0;
   justify-content: center;
   border-color: transparent;
+}
+
+.app-claude-composer:is(
+    [data-footer-labels-compact="engine"],
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  .app-composer-runtime-settings-btn.app-composer-runtime-settings-btn--with-engine:not(:hover) {
   background: transparent;
 }
 
@@ -1505,6 +1514,7 @@
   )
   button.app-codex-permission-mode-pill.app-composer-reasoning-tag {
   width: 24px;
+  height: 24px;
   max-width: 24px;
   margin-inline: 0;
   gap: 0;
@@ -1512,14 +1522,18 @@
   justify-content: center;
   border-color: transparent;
   border-radius: var(--wise-chip-radius);
-  background: transparent;
 }
 
 .app-claude-composer:is(
     [data-footer-labels-compact="all"],
     [data-footer-labels-compact="wrap"]
   )
-  .app-composer-model-reasoning-group {
+  .app-composer-model-reasoning-group,
+.app-claude-composer:is(
+    [data-footer-labels-compact="all"],
+    [data-footer-labels-compact="wrap"]
+  )
+  .app-composer-model-reasoning-group:hover {
   background: transparent;
   border-color: transparent;
 }

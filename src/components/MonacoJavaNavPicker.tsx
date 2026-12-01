@@ -3,21 +3,24 @@ import type {
   CodeNavigationTarget,
   CodeNavigationTargetKind,
 } from "../services/monacoFrontendNavigation";
+import type { JavaNavigationTarget } from "../services/monacoJavaNavigation";
 
-export interface MonacoCodeNavPickerState {
+export interface MonacoCodeNavPickerState<
+  T extends CodeNavigationTarget = CodeNavigationTarget,
+> {
   headerTitle: string;
-  targets: CodeNavigationTarget[];
+  targets: T[];
   /** 相对 `.app-file-editor-monaco-wrap` 的锚点坐标（px）。 */
   top: number;
   left: number;
 }
 
 /** 保持 Java 调用方类型兼容。 */
-export type MonacoJavaNavPickerState = MonacoCodeNavPickerState;
+export type MonacoJavaNavPickerState = MonacoCodeNavPickerState<JavaNavigationTarget>;
 
-interface MonacoCodeNavPickerProps {
-  state: MonacoCodeNavPickerState | null;
-  onSelect: (target: CodeNavigationTarget) => void;
+interface MonacoCodeNavPickerProps<T extends CodeNavigationTarget = CodeNavigationTarget> {
+  state: MonacoCodeNavPickerState<T> | null;
+  onSelect: (target: T) => void;
   onClose: () => void;
 }
 
@@ -43,7 +46,11 @@ const KIND_LABELS: Record<CodeNavigationTargetKind, string> = {
 
 type KindFilter = "all" | CodeNavigationTargetKind;
 
-export function MonacoCodeNavPicker({ state, onSelect, onClose }: MonacoCodeNavPickerProps) {
+export function MonacoCodeNavPicker<T extends CodeNavigationTarget = CodeNavigationTarget>({
+  state,
+  onSelect,
+  onClose,
+}: MonacoCodeNavPickerProps<T>) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [query, setQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
@@ -64,7 +71,7 @@ export function MonacoCodeNavPicker({ state, onSelect, onClose }: MonacoCodeNavP
 
   const kindTabs = useMemo(() => {
     if (!state) return [];
-    const counts = new Map<JavaNavigationTargetKind, number>();
+    const counts = new Map<CodeNavigationTargetKind, number>();
     for (const t of state.targets) {
       counts.set(t.kind, (counts.get(t.kind) ?? 0) + 1);
     }

@@ -3,6 +3,8 @@ import {
   isFileEditorTabDirty,
   mdPreviewReducer,
   planEditorTabRefresh,
+  recordFileEditorTabHistory,
+  resolveNextActivePathAfterTabClose,
   shouldSeedMarkdownPreviewOnOpen,
   type FileEditorTab,
 } from "./useRepositoryFileEditor";
@@ -174,5 +176,132 @@ describe("网页预览 tab 的只读守卫", () => {
   test("web tab 永远不算脏（即使 content 与 originalContent 不同）", () => {
     expect(isFileEditorTabDirty(webTab)).toBe(false);
     expect(isFileEditorTabDirty({ ...webTab, content: "dirty" }, "pending")).toBe(false);
+  });
+});
+
+describe("关闭文件标签时回到之前打开的文件（MRU 历史）", () => {
+  const tabsOf = (...paths: string[]) => paths.map((relativePath) => ({ relativePath }));
+
+  test("依次打开 A → B → C 后关闭 C，回到 B 而非首个文件 A", () => {
+    let history: string[] = [];
+    history = recordFileEditorTabHistory(history, "LoginLogApiImpl.java");
+    history = recordFileEditorTabHistory(history, "LoginLogApi.java");
+    history = recordFileEditorTabHistory(history, "LoginLogCreateReqDTO.java");
+
+    const step1 = resolveNextActivePathAfterTabClose({
+      prevTabs: tabsOf("LoginLogApiImpl.java", "LoginLogApi.java", "LoginLogCreateReqDTO.java"),
+      closedPath: "LoginLogCreateReqDTO.java",
+      currentActivePath: "LoginLogCreateReqDTO.java",
+      activeHistory: history,
+    });
+    expect(step1.nextActivePath).toBe("LoginLogApi.java");
+    expect(step1.nextHistory).toEqual(["LoginLogApiImpl.java", "LoginLogApi.java"]);
+
+    const step2 = resolveNextActivePathAfterTabClose({
+      prevTabs: tabsOf("LoginLogApiImpl.java", "LoginLogApi.java"),
+      closedPath: "LoginLogApi.java",
+      currentActivePath: step1.nextActivePath,
+      activeHistory: step1.nextHistory,
+    });
+    expect(step2.nextActivePath).toBe("LoginLogApiImpl.java");
+    expect(step2.nextHistory).toEqual(["LoginLogApiImpl.java"]);
+
+    const step3 = resolveNextActivePathAfterTabClose({
+      prevTabs: tabsOf("LoginLogApiImpl.java"),
+      closedPath: "LoginLogApiImpl.java",
+      currentActivePath: step2.nextActivePath,
+      activeHistory: step2.nextHistory,
+    });
+    expect(step3.nextActivePath).toBeNull();
+    expect(step3.nextHistory).toEqual([]);
+  });
+
+  test("切回旧 tab 后再打开新文件，关闭新文件按真实激活顺序依次回退", () => {
+    // 打开顺序：A → B → C，再切回 A，再从 A 跳转到 D
+    let history: string[] = [];
+    for (const p of ["A.ts", "B.ts", "C.ts", "A.ts", "D.ts"]) {
+      history = recordFileEditorTabHistory(history, p);
+    }
+    expect(history).toEqual(["B.ts", "C.ts", "A.ts", "D.ts"]);
+
+    const afterCloseD = resolveNextActivePathAfterTabClose({
+      prevTabs: tabsOf("A.ts", "B.ts", "C.ts", "D.ts"),
+      closedPath: "D.ts",
+      currentActivePath: "D.ts",
+      activeHistory: history,
+    });
+    expect(afterCloseD.nextActivePath).toBe("A.ts");
+
+    const afterCloseA = resolveNextActivePathAfterTabClose({
+      prevTabs: tabsOf("A.ts", "B.ts", "C.ts"),
+      closedPath: "A.ts",
+      currentActivePath: afterCloseD.nextActivePath,
+      activeHistory: afterCloseD.nextHistory,
+    });
+    expect(afterCloseA.nextActivePath).toBe("C.ts");
+
+    const afterCloseC = resolveNextActivePathAfterTabClose({
+      prevTabs: tabsOf("B.ts", "C.ts"),
+      closedPath: "C.ts",
+      currentActivePath: afterCloseA.nextActivePath,
+      activeHistory: afterCloseA.nextHistory,
+    });
+    expect(afterCloseC.nextActivePath).toBe("B.ts");
+  });
+
+  test("关闭非当前激活 tab 时保持当前激活不变，并从历史栈移除已关闭文件", () => {
+    const res = resolveNextActivePathAfterTabClose({
+      prevTabs: tabsOf("A.ts", "B.ts", "C.ts"),
+      closedPath: "B.ts",
+      currentActivePath: "C.ts",
+      activeHistory: ["A.ts", "B.ts", "C.ts"],
+    });
+    expect(res.nextActivePath).toBe("C.ts");
+    expect(res.nextHistory).toEqual(["A.ts", "C.ts"]);
+
+    const afterCloseC = resolveNextActivePathAfterTabClose({
+      prevTabs: tabsOf("A.ts", "C.ts"),
+      closedPath: "C.ts",
+      currentActivePath: res.nextActivePath,
+      activeHistory: res.nextHistory,
+    });
+    expect(afterCloseC.nextActivePath).toBe("A.ts");
+  });
+
+  test("历史栈为空时兜底选择关闭位置的相邻 tab（优先左侧，关闭首项选新首项）", () => {
+    const closeRight = resolveNextActivePathAfterTabClose({
+      prevTabs: tabsOf("A.ts", "B.ts", "C.ts"),
+      closedPath: "C.ts",
+      currentActivePath: "C.ts",
+      activeHistory: [],
+    });
+    expect(closeRight.nextActivePath).toBe("B.ts");
+
+    const closeFirst = resolveNextActivePathAfterTabClose({
+      prevTabs: tabsOf("A.ts", "B.ts", "C.ts"),
+      closedPath: "A.ts",
+      currentActivePath: "A.ts",
+      activeHistory: [],
+    });
+    expect(closeFirst.nextActivePath).toBe("B.ts");
+  });
+
+  test("recordFileEditorTabHistory 对重复尾部路径保持引用稳定且幂等", () => {
+    const initial = recordFileEditorTabHistory([], "A.ts");
+    const same = recordFileEditorTabHistory(initial, "A.ts");
+    expect(same).toBe(initial);
+    const sameOnNull = recordFileEditorTabHistory(initial, null);
+    expect(sameOnNull).toBe(initial);
+  });
+
+  test("加载失败回滚时（closedPath 尚未落入 prevTabs）仍可回到之前激活的文件", () => {
+    const res = resolveNextActivePathAfterTabClose({
+      prevTabs: tabsOf("A.ts", "B.ts"),
+      closedPath: "Missing.ts",
+      currentActivePath: "Missing.ts",
+      activeHistory: ["B.ts", "A.ts", "Missing.ts"],
+    });
+    expect(res.nextActivePath).toBe("A.ts");
+    expect(res.nextHistory).toEqual(["B.ts", "A.ts"]);
   });
 });

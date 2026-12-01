@@ -18,7 +18,6 @@ import {
   analyzeFrontendSource,
   findFrontendSymbolInSource,
   isPositionInRange,
-  toCamelCase,
   toKebabCase,
   toPascalCase,
   type FrontendDeclaration,
