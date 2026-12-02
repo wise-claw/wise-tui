@@ -6,6 +6,7 @@ const REPOSITORY_ROW_NESTED_ACTION_SELECTOR = [
   ".app-repository-expand",
   ".app-repository-header-btn",
   ".app-repository-drag-handle",
+  ".app-run-command-popover",
   "button",
   "a",
 ].join(",");

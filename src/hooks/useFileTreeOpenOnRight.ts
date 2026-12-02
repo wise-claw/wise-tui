@@ -10,7 +10,7 @@ import {
  * 新交互下的「右侧」。所有文件入口共享同一份位置设置。
  */
 export function useFileTreeOpenOnRight(): boolean {
-  const [openOnRight, setOpenOnRight] = useState(false);
+  const [openOnRight, setOpenOnRight] = useState(true);
 
   useEffect(() => {
     let cancelled = false;

@@ -74,7 +74,7 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
       },
       {
         keys: "⌥F · Alt+F",
-        description: "打开或关闭独立浮窗会话（可自由拖动与缩放，不影响当前主工作区会话）。",
+        description: "打开或关闭独立浮窗会话（可自由拖动与缩放，不影响当前主工作区会话；浮窗打开时也可用 ⌘W / Ctrl+W 关闭）。",
       },
       {
         keys: "⌘N · Ctrl+N",

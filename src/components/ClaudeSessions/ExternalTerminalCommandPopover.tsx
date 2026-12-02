@@ -1,100 +1,134 @@
 import { Input, message } from "antd";
 import { useEffect, useState } from "react";
-import { HoverHint } from "../shared/HoverHint";
+import { normalizePreExecCommandText } from "../../services/externalTerminalPreExecCommand";
 import "./index.css";
 
 export type ExternalTerminalCommandPopoverProps = {
-  /** 当前工作区路径，用于占位提示 */
+  /** 当前工作区路径，用于提示展示 */
   workspacePath: string;
-  /** 持久化存储中已有的指令（可能为空） */
+  /** 本工作区单独配置的预执行命令（可能为空） */
   initialCommand: string;
-  /** 保存指令到 localStorage */
+  /** 全局默认预执行命令（未单独配置时生效） */
+  globalDefaultCommand?: string;
+  /** 保存本工作区预执行命令 */
   onSave: (command: string) => void;
-  /** 清空指令 */
+  /** 清空本工作区单独配置（若有全局默认则回退全局默认） */
   onClear: () => void;
   /** 关闭 popover */
   onClose: () => void;
   /** 自动检测到的运行指令（用于占位提示），可为 null */
   detectedCommand?: string | null;
+  /** 保存后是否自动关闭 popover，默认 true */
+  closeOnSave?: boolean;
 };
 
 /**
- * 精简版 popover：仅一个"运行指令"输入框 + 保存/清空/关闭按钮。
+ * 外部终端打开预执行命令配置弹窗（多行命令，按行依次执行）。
  *
- * 外部终端按钮的运行指令独立存储（`wise.topbar.terminal-run-command:<cwd>`），
- * 与「运行」按钮的 `wise.topbar.run-command:<cwd>` 分开配置，互不影响。
+ * 按工作区独立存储在 `wise.topbar.terminal-run-command:<cwd>`，
+ * 优先于「默认配置 → 终端」中的全局默认预执行命令；清空后自动回退全局默认。
  */
 export function ExternalTerminalCommandPopover({
   workspacePath,
   initialCommand,
+  globalDefaultCommand = "",
   onSave,
   onClear,
   onClose,
   detectedCommand = null,
+  closeOnSave = true,
 }: ExternalTerminalCommandPopoverProps) {
   const [draft, setDraft] = useState(initialCommand);
 
-  // 每次打开 popover 时同步一次初值（避免父组件 hook 异步水合时旧值残留）
+  // 每次打开 popover 时同步一次初值（避免父组件异步水合时旧值残留）
   useEffect(() => {
     setDraft(initialCommand);
   }, [initialCommand]);
 
-  const trimmed = draft.trim();
-  const placeholder = detectedCommand?.trim() || "bun run tauri:dev";
+  const normalizedDraft = normalizePreExecCommandText(draft);
+  const normalizedInitial = normalizePreExecCommandText(initialCommand);
+  const normalizedGlobal = normalizePreExecCommandText(globalDefaultCommand);
+  const hasWorkspaceOverride = normalizedInitial.length > 0;
+  const hasGlobalDefault = normalizedGlobal.length > 0;
+  const placeholder = detectedCommand?.trim()
+    ? `每行一条命令，打开终端后依次执行\n例如：${detectedCommand.trim()}`
+    : "每行一条命令，打开终端后依次执行\n例如：\nnvm use 20\nclaude";
 
   const handleSave = () => {
-    if (!trimmed) {
-      message.warning("请输入运行指令");
+    if (!normalizedDraft) {
+      if (hasWorkspaceOverride) {
+        setDraft("");
+        onClear();
+        message.success(hasGlobalDefault ? "已清除工作区覆盖，恢复全局默认" : "已清空预执行命令");
+        if (closeOnSave) onClose();
+        return;
+      }
+      message.warning("请输入预执行命令");
       return;
     }
-    onSave(trimmed);
-    message.success("已保存运行指令");
+    onSave(normalizedDraft);
+    message.success("已保存预执行命令");
+    if (closeOnSave) onClose();
   };
 
   const handleClear = () => {
     setDraft("");
     onClear();
-    message.success("已清空运行指令");
+    message.success(hasGlobalDefault ? "已清除工作区覆盖，恢复全局默认" : "已清空预执行命令");
   };
 
   return (
-    <div className="app-run-command-popover__content">
+    <div
+      className="app-run-command-popover__content app-external-terminal-popover__content"
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+    >
       <header className="app-run-command-popover__header">
-        <span className="app-run-command-popover__title">外部终端运行指令</span>
+        <span className="app-run-command-popover__title">终端打开预执行命令</span>
+        {hasWorkspaceOverride && hasGlobalDefault ? (
+          <span className="app-external-terminal-popover__badge">已覆盖全局</span>
+        ) : !hasWorkspaceOverride && hasGlobalDefault ? (
+          <span className="app-external-terminal-popover__badge app-external-terminal-popover__badge--global">
+            沿用全局默认
+          </span>
+        ) : null}
       </header>
 
       <section className="app-run-command-popover__section app-run-command-popover__section--form">
-        <label className="app-run-command-popover__row">
-          <span className="app-run-command-popover__field-label">运行命令</span>
-          <Input
+        <label className="app-external-terminal-popover__field">
+          <span className="app-external-terminal-popover__field-head">
+            <span className="app-external-terminal-popover__field-label">预执行命令</span>
+            <span className="app-external-terminal-popover__shortcut-hint">每行一条 · ⌘/Ctrl+Enter 保存</span>
+          </span>
+          <Input.TextArea
             size="small"
+            className="app-external-terminal-popover__textarea"
+            autoSize={{ minRows: 2, maxRows: 6 }}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             placeholder={placeholder}
-            onPressEnter={handleSave}
-            suffix={
-              <HoverHint title="保存指令">
-                <button
-                  type="button"
-                  className="app-run-command-popover__suffix-btn"
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    handleSave();
-                  }}
-                  disabled={!trimmed}
-                >
-                  <SaveIcon />
-                </button>
-              </HoverHint>
-            }
+            onKeyDown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                event.preventDefault();
+                event.stopPropagation();
+                handleSave();
+              }
+            }}
           />
         </label>
+
+        {hasGlobalDefault && !hasWorkspaceOverride ? (
+          <div className="app-external-terminal-popover__global-banner">
+            <span className="app-external-terminal-popover__global-label">当前全局默认</span>
+            <pre className="app-external-terminal-popover__global-code">{normalizedGlobal}</pre>
+          </div>
+        ) : null}
+
         <div className="app-run-command-popover__detect-meta">
           工作目录：{workspacePath || "未选择仓库"}
         </div>
         <div className="app-run-command-popover__detect-meta">
-          左键单击外部终端按钮即可打开终端并执行该命令。留空时仅打开终端。
+          左键点击终端按钮打开并依次预执行以上命令；留空时{hasGlobalDefault ? "沿用全局默认" : "仅打开终端"}。
         </div>
       </section>
 
@@ -107,45 +141,25 @@ export function ExternalTerminalCommandPopover({
           关闭
         </button>
         <div className="app-run-command-popover__footer-actions">
-          {initialCommand.trim() ? (
+          {hasWorkspaceOverride ? (
             <button
               type="button"
               className="app-run-command-popover__btn app-run-command-popover__btn--ghost"
               onClick={handleClear}
             >
-              清空
+              {hasGlobalDefault ? "恢复默认" : "清空"}
             </button>
           ) : null}
           <button
             type="button"
             className="app-run-command-popover__btn app-run-command-popover__btn--primary app-run-command-popover__btn--footer-main"
             onClick={handleSave}
-            disabled={!trimmed}
+            disabled={!normalizedDraft && !hasWorkspaceOverride}
           >
             保存
           </button>
         </div>
       </footer>
     </div>
-  );
-}
-
-function SaveIcon() {
-  return (
-    <svg
-      width="12"
-      height="12"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-      <polyline points="17 21 17 13 7 13 7 21" />
-      <polyline points="7 3 7 8 15 8" />
-    </svg>
   );
 }

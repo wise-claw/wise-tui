@@ -566,3 +566,36 @@
     max-width: 100%;
   }
 }
+
+.app-default-config-terminal-preexec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding-top: 4px;
+}
+
+.app-default-config-terminal-preexec__input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.app-default-config-terminal-preexec__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.app-default-config-terminal-preexec__meta {
+  font-size: 11px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-default-config-terminal-preexec__btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

@@ -856,10 +856,12 @@ pub(crate) async fn collab_list_groups(app: AppHandle, include_archived: Option<
 #[tauri::command]
 pub(crate) async fn collab_create_group(app: AppHandle, input: super::groups::CreateGroupInput) -> CResult<Value> {
     // Probe installed adapter flags before a strict template's first scoped run.
-    collab_probe_engine(app.clone()).await?;
+    let _ = collab_probe_engine(app.clone()).await;
     mutate(&app, None, move |c, repos| {
-        let repo = repos.get(&input.repository_id).ok_or_else(|| CollabError::invalid("工作范围仓库不存在"))?;
-        if !std::path::Path::new(&repo.path).is_dir() { return Err(CollabError::invalid("工作范围目录不可访问")); }
+        if let Some(repo_id) = input.repository_id {
+            let repo = repos.get(&repo_id).ok_or_else(|| CollabError::invalid("工作范围仓库不存在"))?;
+            if !std::path::Path::new(&repo.path).is_dir() { return Err(CollabError::invalid("工作范围目录不可访问")); }
+        }
         super::groups::create(c, input)
     }).await
 }
@@ -882,11 +884,22 @@ pub(crate) async fn collab_control_group(app: AppHandle, group_id: String, pause
 
 #[tauri::command]
 pub(crate) async fn collab_group_history(app: AppHandle, group_id: String, after: Option<i64>, before: Option<i64>, limit: Option<i64>) -> CResult<Value> {
-    db(&app,move |c|super::groups::history_page(c,&group_id,after.unwrap_or(0),before,limit.unwrap_or(50))).await
+    db_repos(&app, move |c, repos| {
+        let matrix = runtime::load_matrix(c)?;
+        super::groups::history_page_with_runtime(c, &group_id, after.unwrap_or(0), before, limit.unwrap_or(50), repos, &matrix)
+    }).await
 }
 #[tauri::command]
 pub(crate) async fn collab_update_group(app: AppHandle, input: super::groups::UpdateGroupInput) -> CResult<Value> {
-    mutate(&app,None,move |c,_|super::groups::update(c,input)).await
+    mutate(&app, None, move |c, repos| {
+        if input.update_workspace {
+            if let Some(repo_id) = input.repository_id {
+                let repo = repos.get(&repo_id).ok_or_else(|| CollabError::invalid("工作范围仓库不存在"))?;
+                if !std::path::Path::new(&repo.path).is_dir() { return Err(CollabError::invalid("工作范围目录不可访问")); }
+            }
+        }
+        super::groups::update(c, input)
+    }).await
 }
 #[tauri::command]
 pub(crate) async fn collab_archive_group(app: AppHandle, group_id: String) -> CResult<Value> {

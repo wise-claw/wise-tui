@@ -221,7 +221,7 @@ interface Props {
     userBubblePrompt?: string;
     defaultInstructionApplied?: string;
   }) => boolean;
-  onSessionModelChange: (model: string) => void;
+  onSessionModelChange: (model: string, opts?: { persistDefault?: boolean }) => void;
   onSessionConnectionKindChange?: (kind: ClaudeSessionConnectionKind) => void;
   /**
    * Per-session ultracode setter（顶层 `(sessionId, next)` 签名，与 connectionKind 对称）。

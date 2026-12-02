@@ -305,6 +305,33 @@ fn workspace_busy(conn: &Connection, key: &str) -> CResult<Option<String>> {
     })
 }
 
+pub(crate) fn workspace_busy_for_task(
+    conn: &Connection,
+    req: &RequirementRow,
+    task: &TaskRow,
+    manifest: &EffectiveConfigManifest,
+    cwd: &str,
+) -> CResult<Option<String>> {
+    let read_only = task.kind == "plan"
+        || task.spec["groupMode"] == "discuss"
+        || manifest.access_scope.as_deref() == Some("read");
+    if read_only {
+        return Ok(None);
+    }
+    let is_global_bg = task.spec["globalAgent"] == true
+        && task.repository_id.is_none()
+        && super::bot_workbench::is_background_task_requirement(conn, &req.id);
+    let ws_key = if is_global_bg {
+        Some(format!("bgt:{}", req.id))
+    } else {
+        workspace_key(task).or_else(|| Some(format!("path:{cwd}")))
+    };
+    match ws_key.as_deref() {
+        Some(key) => workspace_busy(conn, key),
+        None => Ok(None),
+    }
+}
+
 fn release_workspace_lock(conn: &Connection, attempt: &AttemptRow) -> CResult<()> {
     if let Some(key) = attempt.workspace_key.as_deref() {
         conn.execute(
@@ -414,28 +441,63 @@ pub fn claim_next(
                 Ok(path) => path,
                 Err(e) => { skip(&mut skipped, vec![Blocker::new(&e.code, e.message).decision()]); continue; }
             };
+            let mut effective_revision = task.profile_revision;
             let mut manifest = match task.executor_agent_id.as_deref() {
-                Some(agent_id) => match runtime::resolve_with_engine(
-                    conn,
-                    &ResolveInput {
-                        group_id: task.spec["groupId"].as_str(),
-                        agent_id,
-                        revision: task.profile_revision,
-                        project_id: task.project_id.as_deref(),
-                        repository_id: task.repository_id,
-                        repository_path: repo.as_ref().map(|r| r.path.as_str()),
-                        known_mcp_server_ids: input.known_mcp_server_ids.as_deref(),
-                        require_enabled: task.spec["groupId"].is_null(),
-                    },
-                    matrix,
-                    if task.spec["globalAgent"] == true { task.spec["engineOverride"].as_str() } else { None },
-                ) {
-                    Ok(m) => m,
-                    Err(e) => {
-                        skip(&mut skipped, vec![Blocker::new(&e.code, e.message).decision()]);
-                        continue;
+                Some(agent_id) => {
+                    let engine_override = if task.spec["globalAgent"] == true {
+                        task.spec["engineOverride"].as_str()
+                    } else {
+                        None
+                    };
+                    let resolve_rev = |rev: Option<i64>| {
+                        runtime::resolve_with_engine(
+                            conn,
+                            &ResolveInput {
+                                group_id: task.spec["groupId"].as_str(),
+                                agent_id,
+                                revision: rev,
+                                project_id: task.project_id.as_deref(),
+                                repository_id: task.repository_id,
+                                repository_path: repo.as_ref().map(|r| r.path.as_str()),
+                                known_mcp_server_ids: input.known_mcp_server_ids.as_deref(),
+                                require_enabled: task.spec["groupId"].is_null(),
+                            },
+                            matrix,
+                            engine_override,
+                        )
+                    };
+                    let initial = resolve_rev(effective_revision);
+                    // For queued group tasks whose locked revision is blocked (e.g. engine/isolation
+                    // fixed after sending the message), automatically pick up the agent's latest active revision.
+                    let resolved = if task.spec["groupId"].is_string()
+                        && initial.as_ref().map_or(true, |m| m.blocked)
+                    {
+                        match super::agents::get_agent(conn, agent_id) {
+                            Ok(profile)
+                                if profile.active_revision > 0
+                                    && Some(profile.active_revision) != effective_revision =>
+                            {
+                                match resolve_rev(Some(profile.active_revision)) {
+                                    Ok(latest) if !latest.blocked => {
+                                        effective_revision = Some(profile.active_revision);
+                                        Ok(latest)
+                                    }
+                                    _ => initial,
+                                }
+                            }
+                            _ => initial,
+                        }
+                    } else {
+                        initial
+                    };
+                    match resolved {
+                        Ok(m) => m,
+                        Err(e) => {
+                            skip(&mut skipped, vec![Blocker::new(&e.code, e.message).decision()]);
+                            continue;
+                        }
                     }
-                },
+                }
                 None => EffectiveConfigManifest {
                     engine_id: "claude".into(),
                     repository_id: task.repository_id,
@@ -491,9 +553,9 @@ pub fn claim_next(
             let generation = task.generation + 1;
             let dispatch_key = format!("{}:{}", task.id, generation);
             let changed = conn.execute(
-                "UPDATE collab_tasks SET state = 'running', generation = ?3, revision = revision + 1, updated_at = ?4
+                "UPDATE collab_tasks SET state = 'running', generation = ?3, profile_revision = COALESCE(?5, profile_revision), revision = revision + 1, updated_at = ?4
                  WHERE id = ?1 AND revision = ?2 AND state = 'ready'",
-                params![task.id, task.revision, generation, now],
+                params![task.id, task.revision, generation, now, effective_revision],
             )?;
             if changed == 0 {
                 skip(&mut skipped, vec![Blocker::new(codes::REVISION_CONFLICT, "任务状态已变化，稍后重新评估")]);
@@ -1048,6 +1110,19 @@ pub struct FinishInput {
     pub tokens: Option<i64>,
 }
 
+/// Detect short CLI authentication banners (e.g. `Not logged in · Please run /login`)
+/// so unauthenticated engine failures are never treated as successful team replies.
+fn looks_like_cli_auth_error(reply: &str) -> bool {
+    let trimmed = reply.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 180 || trimmed.lines().count() > 3 {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    (lower.contains("not logged in") && (lower.contains("/login") || lower.contains("login")))
+        || lower.starts_with("please run /login")
+        || lower.starts_with("invalid api key")
+}
+
 /// Session ended: settles the task from the reported result and authoritative evidence.
 pub fn finish_attempt(conn: &Connection, input: &FinishInput) -> CResult<AttemptRow> {
     tx(conn, |conn| {
@@ -1059,8 +1134,15 @@ pub fn finish_attempt(conn: &Connection, input: &FinishInput) -> CResult<Attempt
             return Err(CollabError::new(codes::STALE_ATTEMPT, "执行尝试已被取代，结束回执被忽略"));
         }
         let task = model::load_task(conn, &att.task_id)?;
-        if task.spec["groupId"].is_string() && input.outcome == "completed"
-            && !matches!(att.state.as_str(), "stop_requested" | "stop_pending") {
+        let auth_error_reply = input
+            .reply
+            .as_deref()
+            .is_some_and(looks_like_cli_auth_error);
+        if task.spec["groupId"].is_string()
+            && input.outcome == "completed"
+            && !auth_error_reply
+            && !matches!(att.state.as_str(), "stop_requested" | "stop_pending")
+        {
             if let Some(reply) = input.reply.as_deref().filter(|text| !text.trim().is_empty()) {
                 super::groups::share_result(conn, &task, &att.id, reply)?;
             }
@@ -1150,10 +1232,13 @@ pub(crate) fn finish_locked(
         .map(str::to_string);
     let is_global = task.spec["globalAgent"] == true;
     let is_a2a_direct = task.spec["a2aTask"] == true;
+    let is_group_chat = task.spec["groupId"].is_string();
     let non_empty_reply = reply.map(str::trim).filter(|s| !s.is_empty());
+    let auth_error_reply = non_empty_reply.is_some_and(looks_like_cli_auth_error);
     let implicit_global_success = outcome == "completed"
         && reported_status.is_none()
-        && (is_global || is_a2a_direct)
+        && !auth_error_reply
+        && (is_global || is_a2a_direct || is_group_chat)
         && task.output_artifacts().is_empty()
         && non_empty_reply.is_some();
     let mut failure_reason: Option<String> = None;
@@ -1174,6 +1259,12 @@ pub(crate) fn finish_locked(
             next_action = "resume".into();
             "ready"
         };
+    } else if auth_error_reply && reported_status.is_none() {
+        result = "failed";
+        next_state = "failed";
+        failure_reason = Some(
+            "执行引擎尚未登录（Not logged in），请先完成登录或在成员配置中切换已登录引擎".into(),
+        );
     } else if (outcome == "completed" && reported_status.as_deref() == Some("succeeded")) || implicit_global_success {
         let (state, reason) = settle_success(conn, &task, att)?;
         next_state = state;
@@ -1197,6 +1288,10 @@ pub(crate) fn finish_locked(
                 .and_then(Value::as_str)
                 .unwrap_or("智能体报告失败")
                 .to_string(),
+            ("completed", None) if is_global || is_group_chat => {
+                "成员会话已结束但未返回内容（请点击「查看执行」检查引擎登录状态或执行日志）"
+                    .into()
+            }
             ("completed", None) => "会话结束但未通过 wise-collab result 提交结构化结果".into(),
             ("session_lost", _) => "执行会话失联".into(),
             _ => message.unwrap_or("执行出错").to_string(),
@@ -1205,7 +1300,11 @@ pub(crate) fn finish_locked(
 
     let mut failure_count = task.failure_count;
     if next_state == "failed" {
-        failure_count = if result == "blocked" && (task.spec["groupId"].is_string() || is_global) {task.attempt_budget} else {failure_count + 1};
+        failure_count = if (result == "blocked" || auth_error_reply) && (task.spec["groupId"].is_string() || is_global) {
+            task.attempt_budget
+        } else {
+            failure_count + 1
+        };
         if failure_count < task.attempt_budget {
             next_state = "ready";
             next_action = "retry".into();

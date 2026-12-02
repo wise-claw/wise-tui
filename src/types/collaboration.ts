@@ -783,7 +783,9 @@ export interface CollabImportReport {
   backupKey: string;
 }
 
-/** 定义配置 + 群组工作范围形成持久实例；空闲时不占执行进程。 */
+export type CollabGroupOrgMode = "group" | "lead" | "pipeline";
+
+/** 定义配置 + 群组/团队工作范围形成持久实例；空闲时不占执行进程。 */
 export interface CollabAgentGroup {
   rowVersion: number;
   scopeVersion: number;
@@ -792,8 +794,19 @@ export interface CollabAgentGroup {
   archivedAt: number | null;
   id: string;
   name: string;
-  projectId: string;
-  repositoryId: number;
+  description?: string;
+  avatarColor?: string;
+  orgMode?: CollabGroupOrgMode;
+  leadAgentId?: string | null;
+  templatePresetId?: string | null;
+  pinned?: boolean;
+  pinOrder?: number;
+  latestMessagePreview?: string;
+  latestActivityAt?: number;
+  runningMemberCount?: number;
+  failedMemberCount?: number;
+  projectId: string | null;
+  repositoryId: number | null;
   requirementId: string;
   scope: CollabBindingOverride;
   status: "active" | "paused";
@@ -804,6 +817,15 @@ export interface CollabAgentGroup {
     revision: number;
     instanceId: string;
     taskState: string | null;
+    avatarColor?: string | null;
+    avatarStyle?: BotAvatarStyle;
+    roleBadge?: string;
+    description?: string;
+    engineId?: string;
+    scope?: "global" | "repository";
+    boundRepositoryId?: number | null;
+    boundRepositoryName?: string | null;
+    boundProjectId?: string | null;
     blockReasons?: string[];
     degradations?: string[];
     pendingCount?: number;
@@ -839,6 +861,10 @@ export interface CollabGroupRun {
   attemptBudget: number;
   error: string | null;
   sessionId: string | null;
+  engineId?: string | null;
+  attemptState?: string | null;
+  startedAt?: number | null;
+  blockers?: string[];
   updatedAt: number;
 }
 export interface CollabGroupHistoryPage {

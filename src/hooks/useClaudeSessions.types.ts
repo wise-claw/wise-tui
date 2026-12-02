@@ -130,7 +130,11 @@ export interface UseClaudeSessionsReturn {
       onBeforeActivate?: (newSessionId: string) => Promise<void> | void;
     },
   ) => Promise<string>;
-  updateSessionModel: (sessionId: string, model: string) => void;
+  updateSessionModel: (
+    sessionId: string,
+    model: string,
+    opts?: { persistDefault?: boolean },
+  ) => void;
   /** 切换本标签连接方式；运行中拒绝；会结束长驻子进程以便下一条按新模式拉起。 */
   updateSessionConnectionKind: (
     sessionId: string,
@@ -154,6 +158,7 @@ export interface UseClaudeSessionsReturn {
   updateSessionExecutionEngine: (
     sessionId: string,
     engine: SessionExecutionEngine,
+    opts?: { previousEngine?: SessionExecutionEngine },
   ) => Promise<void>;
   /** 返回 false 表示未启动（例如并发门闸拦截）；其余路径为 true（含已安排重试的暂不可见会话）。 */
   executeSession: (sessionId: string, prompt: string, opts?: ClaudeComposerExecuteBubbleOptions) => boolean;

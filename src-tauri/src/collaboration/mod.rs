@@ -25,6 +25,7 @@ pub mod mcp;
 pub mod model;
 pub mod open_web;
 pub mod plans;
+pub mod repo_provision;
 pub mod requirements;
 pub mod resources;
 pub mod runtime;

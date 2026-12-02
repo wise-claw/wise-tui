@@ -11,7 +11,7 @@ import {
  * 存储键沿用历史的 `fileTreeOpenInNewPane`（原「新屏」语义），以便旧偏好平滑迁移。
  */
 export function useFileTreeOpenInNewPaneSetting() {
-  const [openOnRight, setOpenOnRight] = useState(false);
+  const [openOnRight, setOpenOnRight] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 

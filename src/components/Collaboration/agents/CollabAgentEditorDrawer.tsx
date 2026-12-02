@@ -375,7 +375,24 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
                         style={{ width: 160 }}
                         value={draft.engineId}
                         options={engineOptions.length ? engineOptions : [{ value: "claude", label: "claude" }]}
-                        onChange={(v: string) => patchDraft({ engineId: v, model: null })}
+                        onChange={(v: string) => {
+                          const cap = matrix[canonicalExecutionEngineId(v)];
+                          const supportsStrict =
+                            cap != null &&
+                            cap.independentInstructions === "verified" &&
+                            cap.memoryIsolation === "verified" &&
+                            cap.mcpRestriction === "verified";
+                          if (!supportsStrict && draft.runPolicy.isolation === "strict") {
+                            patchDraft({
+                              engineId: v,
+                              model: null,
+                              runPolicy: { ...draft.runPolicy, isolation: "best_effort" },
+                            });
+                            message.info("所选引擎不支持严格隔离，已自动切换为「尽力隔离」以确保正常调度执行");
+                          } else {
+                            patchDraft({ engineId: v, model: null });
+                          }
+                        }}
                       />
                     </Form.Item>
                     <Form.Item label="模型（留空跟随默认）">
@@ -387,6 +404,35 @@ export function CollabAgentEditorDrawer({ agentId, open, onClose, onDuplicated }
                       />
                     </Form.Item>
                   </Space>
+                  {(() => {
+                    const cap = matrix[canonicalExecutionEngineId(draft.engineId)];
+                    const supportsStrict =
+                      cap != null &&
+                      cap.independentInstructions === "verified" &&
+                      cap.memoryIsolation === "verified" &&
+                      cap.mcpRestriction === "verified";
+                    if (!Object.keys(matrix).length || supportsStrict || draft.runPolicy.isolation !== "strict") {
+                      return null;
+                    }
+                    return (
+                      <Alert
+                        type="warning"
+                        showIcon
+                        style={{ marginBottom: 12 }}
+                        message="当前引擎在「严格隔离」下会被调度器阻塞，无法启动会话"
+                        description="请将配置隔离切换为「尽力隔离」，或改用已登录的 Claude Code / Codex（codex-rpc）。"
+                        action={
+                          <Button
+                            size="small"
+                            type="primary"
+                            onClick={() => patchRun({ isolation: "best_effort" })}
+                          >
+                            切换为尽力隔离
+                          </Button>
+                        }
+                      />
+                    );
+                  })()}
                   <Divider style={{ margin: "12px 0" }} />
                   <Form.Item
                     label="A2A 全局联通端点"

@@ -59,6 +59,7 @@ import {
   OPENCODE_DEFAULT_MODEL,
   buildOpencodeModelPickerOptions,
   formatOpencodeModelLabel,
+  isOpencodeAutoModelId,
   isOpencodeModelId,
   matchesOpencodeModelPickerFilter,
   type OpencodeModelPickerOption,
@@ -76,6 +77,7 @@ import {
   QODER_DEFAULT_MODEL,
   buildQoderModelPickerOptions,
   formatQoderModelLabel,
+  isQoderAutoModelId,
   isQoderModelId,
   matchesQoderModelPickerFilter,
 } from "../../utils/qoderModel";
@@ -83,6 +85,7 @@ import {
   ANTIGRAVITY_DEFAULT_MODEL,
   buildAntigravityModelPickerOptions,
   formatAntigravityModelLabel,
+  isAntigravityAutoModelId,
   isAntigravityModelId,
   matchesAntigravityModelPickerFilter,
 } from "../../utils/antigravityModel";
@@ -96,6 +99,7 @@ import {
   CODEBUDDY_DEFAULT_MODEL,
   buildCodeBuddyModelPickerOptions,
   formatCodeBuddyModelLabel,
+  isCodeBuddyAutoModelId,
   isCodeBuddyModelId,
 } from "../../utils/codebuddyModel";
 import {
@@ -267,7 +271,7 @@ interface Props {
   session: ClaudeSession;
   sessionExecutionEngine?: SessionExecutionEngine;
   model: string;
-  onModelChange: (model: string) => void;
+  onModelChange: (model: string, opts?: { persistDefault?: boolean }) => void;
   reasoningControl?: ReactNode;
   disabled?: boolean;
   /** 右栏紧凑模式：触发按钮只渲染图标。 */
@@ -389,10 +393,12 @@ function ComposerModelPickerImpl({
   const { store, setStore, loading: profileStoreLoading } = useModelProfileSwitcher(panelOpen);
 
   const syncModelIfNeeded = useCallback(
-    (next: string) => {
+    (next: string, opts?: { allowEmpty?: boolean }) => {
       const trimmed = next.trim();
-      if (!trimmed || trimmed === modelRef.current) return;
-      onModelChange(trimmed);
+      if (!trimmed && !opts?.allowEmpty) return;
+      if (trimmed === modelRef.current.trim()) return;
+      // 自动对齐/回退仅同步当前会话展示模型，不覆盖用户显式保存的「各执行环境最后选择模型」。
+      onModelChange(trimmed, { persistDefault: false });
     },
     [onModelChange],
   );
@@ -460,9 +466,10 @@ function ComposerModelPickerImpl({
     isCodebuddyEngine,
   ]);
 
-  // 只有 Claude 的候选模型依赖仓库配置；Codex 等目录是全局的。
+  // 只有 Claude 与 CodeBuddy 的候选模型依赖仓库配置；Codex 等目录是全局的。
   // 切仓库时保留同一目录和刷新函数，避免反复 IPC / CLI 探测。
-  const modelCatalogRepositoryPath = isClaudeEngine ? session.repositoryPath : undefined;
+  const modelCatalogRepositoryPath =
+    isClaudeEngine || isCodebuddyEngine ? session.repositoryPath : undefined;
 
   const refreshClaudeModelPicker = useCallback(() => {
     const sequence = ++refreshSequence.current;
@@ -501,7 +508,7 @@ function ComposerModelPickerImpl({
         );
       } else if (isCodebuddyEngine) {
         await update(
-          () => listCodeBuddyModels(session.repositoryPath),
+          () => listCodeBuddyModels(modelCatalogRepositoryPath),
           saveCachedCodebuddyModels,
           getCachedCodebuddyModels,
           setCodebuddyModels,
@@ -522,7 +529,6 @@ function ComposerModelPickerImpl({
     isCodebuddyEngine,
     isClaudeEngine,
     modelCatalogRepositoryPath,
-    session.repositoryPath,
   ]);
 
   useEffect(() => {
@@ -569,8 +575,8 @@ function ComposerModelPickerImpl({
       return;
     }
     const nextModel = resolveCursorComposerModel({
-      currentModel: session.model,
-      sessionModel: session.model,
+      currentModel: model,
+      sessionModel: model,
       savedDefault: getCachedExecutionEngineDefaultModel("cursor"),
       knownModels: cursorModels ?? undefined,
     });
@@ -578,7 +584,7 @@ function ComposerModelPickerImpl({
   }, [
     isCursorEngine,
     session.id,
-    session.model,
+    model,
     cursorModels,
     modelDefaultsRevision,
     syncModelIfNeeded,
@@ -586,21 +592,24 @@ function ComposerModelPickerImpl({
 
   useEffect(() => {
     if (!isOpencodeEngine || !modelDefaultsRevision) return;
-    const fromSession = session.model?.trim();
-    if (fromSession && (fromSession === getCachedExecutionEngineDefaultModel("opencode") ||
-      isOpencodeModelId(fromSession, opencodeModels ?? undefined))) {
-      syncModelIfNeeded(fromSession);
+    const savedDefault = getCachedExecutionEngineDefaultModel("opencode")?.trim() || "";
+    const fromModel = model.trim();
+    if (
+      fromModel &&
+      (fromModel === savedDefault ||
+        (!isOpencodeAutoModelId(fromModel) &&
+          isOpencodeModelId(fromModel, opencodeModels ?? undefined)))
+    ) {
+      syncModelIfNeeded(fromModel);
       return;
     }
     // 会话上没有可用模型时套用用户上次为 OpenCode 选过的模型，避免新会话/刷新退回 Auto。
-    const savedDefault = getCachedExecutionEngineDefaultModel("opencode")?.trim() || "";
-    const nextModel =
-      savedDefault || OPENCODE_DEFAULT_MODEL;
+    const nextModel = savedDefault || OPENCODE_DEFAULT_MODEL;
     syncModelIfNeeded(nextModel);
   }, [
     isOpencodeEngine,
     session.id,
-    session.model,
+    model,
     opencodeModels,
     modelDefaultsRevision,
     syncModelIfNeeded,
@@ -608,20 +617,22 @@ function ComposerModelPickerImpl({
 
   useEffect(() => {
     if (!isQoderEngine || !modelDefaultsRevision) return;
-    const fromSession = session.model?.trim();
-    if (fromSession && (fromSession === getCachedExecutionEngineDefaultModel("qoder") ||
-      isQoderModelId(fromSession, qoderModels ?? undefined))) {
-      syncModelIfNeeded(fromSession);
+    const savedDefault = getCachedExecutionEngineDefaultModel("qoder")?.trim() || "";
+    const fromModel = model.trim();
+    if (
+      fromModel &&
+      (fromModel === savedDefault ||
+        (!isQoderAutoModelId(fromModel) && isQoderModelId(fromModel, qoderModels ?? undefined)))
+    ) {
+      syncModelIfNeeded(fromModel);
       return;
     }
-    const savedDefault = getCachedExecutionEngineDefaultModel("qoder")?.trim() || "";
-    const nextModel =
-      savedDefault || QODER_DEFAULT_MODEL;
+    const nextModel = savedDefault || QODER_DEFAULT_MODEL;
     syncModelIfNeeded(nextModel);
   }, [
     isQoderEngine,
     session.id,
-    session.model,
+    model,
     qoderModels,
     modelDefaultsRevision,
     syncModelIfNeeded,
@@ -629,20 +640,23 @@ function ComposerModelPickerImpl({
 
   useEffect(() => {
     if (!isAntigravityEngine || !modelDefaultsRevision) return;
-    const fromSession = session.model?.trim();
-    if (fromSession && (fromSession === getCachedExecutionEngineDefaultModel("antigravity") ||
-      isAntigravityModelId(fromSession, antigravityModels ?? undefined))) {
-      syncModelIfNeeded(fromSession);
+    const savedDefault = getCachedExecutionEngineDefaultModel("antigravity")?.trim() || "";
+    const fromModel = model.trim();
+    if (
+      fromModel &&
+      (fromModel === savedDefault ||
+        (!isAntigravityAutoModelId(fromModel) &&
+          isAntigravityModelId(fromModel, antigravityModels ?? undefined)))
+    ) {
+      syncModelIfNeeded(fromModel);
       return;
     }
-    const savedDefault = getCachedExecutionEngineDefaultModel("antigravity")?.trim() || "";
-    const nextModel =
-      savedDefault || ANTIGRAVITY_DEFAULT_MODEL;
+    const nextModel = savedDefault || ANTIGRAVITY_DEFAULT_MODEL;
     syncModelIfNeeded(nextModel);
   }, [
     isAntigravityEngine,
     session.id,
-    session.model,
+    model,
     antigravityModels,
     modelDefaultsRevision,
     syncModelIfNeeded,
@@ -650,19 +664,21 @@ function ComposerModelPickerImpl({
 
   useEffect(() => {
     if (!isDeepseekEngine || !modelDefaultsRevision) return;
-    const fromSession = session.model?.trim();
-    if (fromSession && (fromSession === getCachedExecutionEngineDefaultModel("deepseek") ||
-      isDeepSeekModelId(fromSession, deepseekModels ?? undefined))) {
-      syncModelIfNeeded(fromSession);
+    const savedDefault = getCachedExecutionEngineDefaultModel("deepseek")?.trim() || "";
+    const fromModel = model.trim();
+    if (
+      fromModel &&
+      (fromModel === savedDefault || isDeepSeekModelId(fromModel, deepseekModels ?? undefined))
+    ) {
+      syncModelIfNeeded(fromModel);
       return;
     }
     // 没有已保存的模型时留空，由 dsh 使用其本地配置的默认模型。
-    const savedDefault = getCachedExecutionEngineDefaultModel("deepseek")?.trim() || "";
-    syncModelIfNeeded(savedDefault || DEEPSEEK_DEFAULT_MODEL);
+    syncModelIfNeeded(savedDefault || DEEPSEEK_DEFAULT_MODEL, { allowEmpty: true });
   }, [
     isDeepseekEngine,
     session.id,
-    session.model,
+    model,
     deepseekModels,
     modelDefaultsRevision,
     syncModelIfNeeded,
@@ -670,21 +686,22 @@ function ComposerModelPickerImpl({
 
   useEffect(() => {
     if (!isCodebuddyEngine || !modelDefaultsRevision) return;
-    const fromSession = session.model?.trim();
+    const savedDefault = getCachedExecutionEngineDefaultModel("codebuddy")?.trim() || "";
+    const fromModel = model.trim();
     if (
-      fromSession &&
-      (fromSession === getCachedExecutionEngineDefaultModel("codebuddy") ||
-        isCodeBuddyModelId(fromSession, codebuddyModels ?? undefined))
+      fromModel &&
+      (fromModel === savedDefault ||
+        (!isCodeBuddyAutoModelId(fromModel) &&
+          isCodeBuddyModelId(fromModel, codebuddyModels ?? undefined)))
     ) {
-      syncModelIfNeeded(fromSession);
+      syncModelIfNeeded(fromModel);
       return;
     }
-    const savedDefault = getCachedExecutionEngineDefaultModel("codebuddy")?.trim() || "";
-    syncModelIfNeeded(savedDefault || CODEBUDDY_DEFAULT_MODEL);
+    syncModelIfNeeded(savedDefault || CODEBUDDY_DEFAULT_MODEL, { allowEmpty: true });
   }, [
     isCodebuddyEngine,
     session.id,
-    session.model,
+    model,
     codebuddyModels,
     modelDefaultsRevision,
     syncModelIfNeeded,
@@ -699,7 +716,7 @@ function ComposerModelPickerImpl({
     const nextModel = resolveCodexComposerModel({
       pickedModel: pickedModelRef.current,
       savedDefault: getCachedExecutionEngineDefaultModel(sessionExecutionEngine),
-      sessionModel: session.model,
+      sessionModel: model,
       profileModel: fromProfile,
       knownModels: mergeCodexKnownModels(codexModels, store?.profiles ?? []),
     });
@@ -708,14 +725,15 @@ function ComposerModelPickerImpl({
       return;
     }
     // 会话与档案都没有模型（刚从别的执行环境切过来）：套用上次为 Codex 选过的模型，
-    // 否则底栏会继续显示上一个环境的模型。
+    // 否则清空避免底栏继续显示上一个环境的模型。
     const savedDefault =
       getCachedExecutionEngineDefaultModel(sessionExecutionEngine)?.trim() || "";
-    if (savedDefault) syncModelIfNeeded(savedDefault);
+    syncModelIfNeeded(savedDefault, { allowEmpty: true });
   }, [
     isCodexEngine,
     session.id,
     session.model,
+    model,
     sessionExecutionEngine,
     codexModels,
     modelDefaultsRevision,
@@ -730,30 +748,33 @@ function ComposerModelPickerImpl({
     const store = getCachedModelProfileStore();
     const fromProfile =
       resolveEffectiveModelForProfileEngine("claude", store)?.trim() || null;
-    const fromSession = session.model?.trim();
+    const saved = getCachedExecutionEngineDefaultModel("claude")?.trim() || null;
+    const fromModel = model.trim();
+    const knownClaude = Boolean(
+      fromModel &&
+      (fromModel === saved ||
+        isKnownClaudePickerModel(fromModel, claudePicker) ||
+        isClaudeProfileModelId(fromModel, store?.profiles)),
+    );
     // 与 Codex 一致：会话模型为已知 Claude 模型且与档案不同，视为 Composer 显式切换，不覆盖。
     // 本地档案模型同样算「已知」：否则刚选中的档案模型会在 apply IPC 返回前被旧档案模型打回，
     // 之后反过来被当成显式切换保护住，表现为「点了另一类模型，名称完全没变」。
-    if (
-      fromSession &&
-      (fromSession === getCachedExecutionEngineDefaultModel("claude") ||
-        isKnownClaudePickerModel(fromSession, claudePicker) ||
-        isClaudeProfileModelId(fromSession, store?.profiles)) &&
-      fromProfile &&
-      fromSession !== fromProfile
-    ) {
+    if (knownClaude && fromProfile && fromModel !== fromProfile) {
       return;
     }
     // 已保存的显式选择优先于可能尚未刷新的档案配置。
-    const saved = getCachedExecutionEngineDefaultModel("claude");
-    const nextModel = pickedModelRef.current ||
-      ((!fromSession || fromSession === saved) ? saved : null) ||
-      fromProfile || fromSession || claudePicker?.defaultModel?.trim();
+    const nextModel =
+      pickedModelRef.current ||
+      ((!fromModel || !knownClaude || fromModel === saved) ? saved : null) ||
+      fromProfile ||
+      (knownClaude ? fromModel : null) ||
+      claudePicker?.defaultModel?.trim();
     if (nextModel) syncModelIfNeeded(nextModel);
   }, [
     isClaudeEngine,
     session.id,
     session.model,
+    model,
     claudePicker,
     modelDefaultsRevision,
     profileStoreRevision,

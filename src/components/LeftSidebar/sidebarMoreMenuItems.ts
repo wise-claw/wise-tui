@@ -161,6 +161,7 @@ function repositoryConfigureMenuItems(input: {
   onOpenCollabAgents?: boolean;
   onConfigureSddMode?: boolean;
   onConfigureOpenApp?: boolean;
+  onConfigureTerminalPreExec?: boolean;
   scopeOpenAppId?: string | null;
   onMainSessionRun?: boolean;
   runCommandRunning?: boolean;
@@ -178,6 +179,7 @@ function repositoryConfigureMenuItems(input: {
     onOpenCollabAgents,
     onConfigureSddMode,
     onConfigureOpenApp = true,
+    onConfigureTerminalPreExec = false,
     scopeOpenAppId,
     onMainSessionRun,
     runCommandRunning = false,
@@ -205,6 +207,7 @@ function repositoryConfigureMenuItems(input: {
     onOpenCollabAgents ? { key: "collab-agents", label: "添加仓库智能体" } : null,
     onOpenCollabAgents ? { key: "collab-sharing", label: "项目协作与共享…" } : null,
     onConfigureOpenApp ? openAppConfigureMenuItem(scopeOpenAppId) : null,
+    onConfigureTerminalPreExec ? { key: "terminal-pre-exec", label: "配置终端预执行命令" } : null,
     onConfigureSddMode ? { key: "sdd-mode", label: "配置 Claude 插件" } : null,
     onOpenHarnessEvolution
       ? {
@@ -322,6 +325,7 @@ export interface BuildProjectRepositoryMoreMenuItemsInput {
   onOpenRequirements?: boolean;
   onOpenExecutableTasks?: boolean;
   onOpenRepositoryInTerminal?: boolean;
+  onConfigureTerminalPreExec?: boolean;
   repositoryOpenAppId?: string | null;
   onOpenHarnessEvolution?: boolean;
   harnessEvolutionEnabled?: boolean;
@@ -349,6 +353,7 @@ export function buildProjectRepositoryMoreMenuItems(
     onOpenRequirements,
     onOpenExecutableTasks,
     onOpenRepositoryInTerminal,
+    onConfigureTerminalPreExec = false,
     repositoryOpenAppId,
     onOpenHarnessEvolution,
     harnessEvolutionEnabled = false,
@@ -386,6 +391,7 @@ export function buildProjectRepositoryMoreMenuItems(
           onOpenRepositoryMainOwner,
           onOpenCollabAgents: false,
           onConfigureSddMode,
+          onConfigureTerminalPreExec: onConfigureTerminalPreExec && showRepositoryTerminalOpenMenuItem(),
           scopeOpenAppId: repositoryOpenAppId,
           onMainSessionRun,
           runCommandRunning,
@@ -429,6 +435,7 @@ export interface BuildFloatingRepositoryMoreMenuItemsInput {
   onJoinExistingProject?: boolean;
   onHide?: boolean;
   onOpenRepositoryInTerminal?: boolean;
+  onConfigureTerminalPreExec?: boolean;
   /** 重命名仓库侧栏显示名。 */
   onRenameRepository?: boolean;
   /** 重新绑定仓库目录。 */
@@ -460,6 +467,7 @@ export function buildFloatingRepositoryMoreMenuItems(
     onOpenExecutableTasks,
     onPromoteToNewProject,
     onJoinExistingProject,
+    onConfigureTerminalPreExec = false,
     onRenameRepository,
     onRebindRepositoryPath,
     onMainSessionRun,
@@ -525,6 +533,7 @@ export function buildFloatingRepositoryMoreMenuItems(
           onConfigureRepositoryIconBadge,
           onOpenRepositoryMainOwner,
           mainOwnerLabel: "主 Owner 智能体…",
+          onConfigureTerminalPreExec: onConfigureTerminalPreExec && showRepositoryTerminalOpenMenuItem(),
           scopeOpenAppId: repositoryOpenAppId,
           onMainSessionRun,
           runCommandRunning,

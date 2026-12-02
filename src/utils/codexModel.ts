@@ -132,11 +132,13 @@ export function resolveCodexComposerModel(input: {
     return profile || session || undefined;
   }
   const saved = input.savedDefault?.trim();
-  if (saved && (!session || session === saved)) return saved;
-  if (session && isCodexModelId(session, input.knownModels) && profile && session !== profile) {
+  const knownSession = Boolean(session && isCodexModelId(session, input.knownModels));
+  if (saved && (!session || session === saved || !knownSession)) return saved;
+  if (knownSession && profile && session !== profile) {
     return session;
   }
-  return profile || session || undefined;
+  if (knownSession) return session;
+  return profile || undefined;
 }
 
 /** 运行态目录 + 本地档案 modelId，供 Composer 判断「已知 Codex 模型」。 */

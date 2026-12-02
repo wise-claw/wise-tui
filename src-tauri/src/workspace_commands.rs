@@ -1043,9 +1043,141 @@ fn run_osascript(script: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn escape_for_applescript(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\r', "")
+        .replace('\n', "; ")
+}
+
+/// 将用户配置的多行预执行命令拆分为待依次执行的非空命令行。
+#[cfg(any(target_os = "macos", test))]
+fn split_terminal_pre_exec_lines(command: &str) -> Vec<String> {
+    command
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .split('\n')
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+/// CLI 终端（Kitty / Alacritty / WezTerm）通过 `/bin/zsh -lc` 顺序执行多行命令后保留交互 shell。
+#[cfg(any(target_os = "macos", test))]
+fn build_shell_exec_script(lines: &[String]) -> String {
+    format!("{}\nexec $SHELL", lines.join("\n"))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn build_terminal_app_applescript(lines: &[String]) -> String {
+    let mut body = String::from("delay 1.0\ntell application \"Terminal\"\n  activate\n");
+    for line in lines {
+        body.push_str(&format!(
+            "  do script \"{}\" in selected tab of front window\n",
+            escape_for_applescript(line),
+        ));
+    }
+    body.push_str("end tell");
+    body
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn build_iterm_applescript(lines: &[String]) -> String {
+    let mut body = String::from(
+        "delay 1.0\ntell application \"iTerm\"\n  activate\n  tell current session of current window\n",
+    );
+    for line in lines {
+        body.push_str(&format!(
+            "    write text \"{}\"\n",
+            escape_for_applescript(line),
+        ));
+    }
+    body.push_str("  end tell\nend tell");
+    body
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn build_ghostty_applescript(path: &str, lines: &[String]) -> String {
+    let mut body = format!(
+        "tell application \"Ghostty\"\n\
+         \x20\x20set cfg to new surface configuration\n\
+         \x20\x20set initial working directory of cfg to \"{path}\"\n\
+         \x20\x20set win to new window with configuration cfg\n\
+         \x20\x20activate\n\
+         \x20\x20delay 0.5\n",
+        path = escape_for_applescript(path),
+    );
+    for (idx, line) in lines.iter().enumerate() {
+        if idx > 0 {
+            body.push_str("  delay 0.05\n");
+        }
+        body.push_str(&format!(
+            "  input text \"{cmd}\" to (terminal 1 of selected tab of win)\n\
+             \x20\x20send key \"enter\" to (terminal 1 of selected tab of win)\n",
+            cmd = escape_for_applescript(line),
+        ));
+    }
+    body.push_str("end tell");
+    body
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn build_warp_applescript(lines: &[String]) -> String {
+    let mut body = String::from(
+        "delay 1.0\n\
+         tell application \"Warp\"\n\
+         \x20\x20activate\n\
+         end tell\n\
+         delay 0.3\n\
+         tell application \"System Events\"\n\
+         \x20\x20tell process \"Warp\"\n",
+    );
+    for (idx, line) in lines.iter().enumerate() {
+        if idx > 0 {
+            body.push_str("    delay 0.05\n");
+        }
+        body.push_str(&format!(
+            "    keystroke \"{}\"\n\
+             \x20\x20\x20\x20key code 36\n",
+            escape_for_applescript(line),
+        ));
+    }
+    body.push_str("  end tell\nend tell");
+    body
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn build_hyper_applescript(path: &str, lines: &[String]) -> String {
+    let commands: Vec<String> = if lines.is_empty() {
+        vec![composed_cd_command(path, "")]
+    } else if lines.len() == 1 {
+        vec![composed_cd_command(path, &lines[0])]
+    } else {
+        let mut all = Vec::with_capacity(lines.len() + 1);
+        all.push(format!("cd {}", shell_single_quote(path)));
+        all.extend(lines.iter().cloned());
+        all
+    };
+    let mut body = String::from(
+        "tell application \"Hyper\" to activate\n\
+         delay 1.0\n\
+         tell application \"System Events\"\n\
+         \x20\x20tell process \"Hyper\"\n",
+    );
+    for (idx, line) in commands.iter().enumerate() {
+        if idx > 0 {
+            body.push_str("    delay 0.05\n");
+        }
+        body.push_str(&format!(
+            "    keystroke \"{}\"\n\
+             \x20\x20\x20\x20key code 36\n",
+            escape_for_applescript(line),
+        ));
+    }
+    body.push_str("  end tell\nend tell");
+    body
 }
 
 /// 用 `open -a <App> <dir>` 让终端以该目录为工作目录打开（不注入 cd）。
@@ -1112,42 +1244,26 @@ fn macos_open_terminal_with_command_blocking(
     }
     let def = find_terminal_def(&appName)
         .ok_or_else(|| format!("未知的终端应用：{appName}"))?;
-    let run_command = command.trim();
+    let pre_exec_lines = split_terminal_pre_exec_lines(&command);
 
     match def.id {
-        // Terminal.app：`open -a Terminal <dir>` 把窗口直接开在工作区，再在该 tab 执行命令。
+        // Terminal.app：`open -a Terminal <dir>` 把窗口直接开在工作区，再在该 tab 依次执行命令。
         "terminal" => {
             open_app_at_directory(def.open_app_name, path_trimmed)?;
-            if run_command.is_empty() {
+            if pre_exec_lines.is_empty() {
                 return Ok(());
             }
-            let script = format!(
-                "delay 1.0\n\
-                 tell application \"Terminal\"\n\
-                 \x20\x20activate\n\
-                 \x20\x20do script \"{}\" in selected tab of front window\n\
-                 end tell",
-                escape_for_applescript(run_command)
-            );
+            let script = build_terminal_app_applescript(&pre_exec_lines);
             run_osascript(&script)
         }
 
-        // iTerm：`open -a iTerm <dir>` 以目录为 cwd 开窗口，再 write text 用户命令。
+        // iTerm：`open -a iTerm <dir>` 以目录为 cwd 开窗口，再依次 write text 用户命令。
         "iterm" => {
             open_app_at_directory(def.open_app_name, path_trimmed)?;
-            if run_command.is_empty() {
+            if pre_exec_lines.is_empty() {
                 return Ok(());
             }
-            let script = format!(
-                "delay 1.0\n\
-                 tell application \"iTerm\"\n\
-                 \x20\x20activate\n\
-                 \x20\x20tell current session of current window\n\
-                 \x20\x20\x20\x20write text \"{}\"\n\
-                 \x20\x20end tell\n\
-                 end tell",
-                escape_for_applescript(run_command),
-            );
+            let script = build_iterm_applescript(&pre_exec_lines);
             run_osascript(&script)
         }
 
@@ -1155,30 +1271,18 @@ fn macos_open_terminal_with_command_blocking(
         // System Events keystroke，无需 macOS 辅助功能权限。
         // 参考：https://ghostty.org/docs/features/applescript
         "ghostty" => {
-            if run_command.is_empty() {
+            if pre_exec_lines.is_empty() {
                 spawn_app_with_args(
                     def.open_app_name,
                     &[format!("--working-directory={path_trimmed}").as_str()],
                 )
             } else {
-                let script = format!(
-                    "tell application \"Ghostty\"\n\
-                     \x20\x20set cfg to new surface configuration\n\
-                     \x20\x20set initial working directory of cfg to \"{path}\"\n\
-                     \x20\x20set win to new window with configuration cfg\n\
-                     \x20\x20activate\n\
-                     \x20\x20delay 0.5\n\
-                     \x20\x20input text \"{cmd}\" to (terminal 1 of selected tab of win)\n\
-                     \x20\x20send key \"enter\" to (terminal 1 of selected tab of win)\n\
-                     end tell",
-                    path = escape_for_applescript(path_trimmed),
-                    cmd = escape_for_applescript(run_command),
-                );
+                let script = build_ghostty_applescript(path_trimmed, &pre_exec_lines);
                 run_osascript(&script)
             }
         }
 
-        // Warp：URI 新窗口直接落在工作区；命令用 keystroke 注入（仍需辅助功能权限）。
+        // Warp：URI 新窗口直接落在工作区；命令用 keystroke 逐行注入（仍需辅助功能权限）。
         "warp" => {
             let uri = warp_new_window_uri(path_trimmed);
             std::process::Command::new("open")
@@ -1186,33 +1290,20 @@ fn macos_open_terminal_with_command_blocking(
                 .spawn()
                 .map(reap_detached_child)
                 .map_err(|e| format!("无法打开 Warp：{e}"))?;
-            if run_command.is_empty() {
+            if pre_exec_lines.is_empty() {
                 return Ok(());
             }
-            let script = format!(
-                "delay 1.0\n\
-                 tell application \"Warp\"\n\
-                 \x20\x20activate\n\
-                 end tell\n\
-                 delay 0.3\n\
-                 tell application \"System Events\"\n\
-                 \x20\x20tell process \"Warp\"\n\
-                 \x20\x20\x20\x20keystroke \"{}\"\n\
-                 \x20\x20\x20\x20key code 36\n\
-                 \x20\x20end tell\n\
-                 end tell",
-                escape_for_applescript(run_command)
-            );
+            let script = build_warp_applescript(&pre_exec_lines);
             run_osascript(&script)
         }
 
         // Kitty：`open -a kitty --args -d <path> <shell> -lc <cmd>`
         // 追加 exec $SHELL 保持终端窗口在命令执行完后不关闭。
         "kitty" => {
-            if command.trim().is_empty() {
+            if pre_exec_lines.is_empty() {
                 spawn_app_with_args("kitty", &[format!("--directory={path_trimmed}").as_str()])
             } else {
-                let exec_command = format!("{}; exec $SHELL", command);
+                let exec_command = build_shell_exec_script(&pre_exec_lines);
                 spawn_app_with_args(
                     "kitty",
                     &[
@@ -1227,13 +1318,13 @@ fn macos_open_terminal_with_command_blocking(
 
         // Alacritty：`open -a Alacritty --args --working-directory <path> -e <shell> -lc <cmd>`
         "alacritty" => {
-            if command.trim().is_empty() {
+            if pre_exec_lines.is_empty() {
                 spawn_app_with_args(
                     def.open_app_name,
                     &[format!("--working-directory={path_trimmed}").as_str()],
                 )
             } else {
-                let exec_command = format!("{}; exec $SHELL", command);
+                let exec_command = build_shell_exec_script(&pre_exec_lines);
                 spawn_app_with_args(
                     def.open_app_name,
                     &[
@@ -1249,10 +1340,10 @@ fn macos_open_terminal_with_command_blocking(
 
         // WezTerm：`open -a WezTerm --args start --cwd <path> -- /bin/zsh -lc <cmd>`
         "wezterm" => {
-            if command.trim().is_empty() {
+            if pre_exec_lines.is_empty() {
                 spawn_app_with_args(def.open_app_name, &[format!("--cwd={path_trimmed}").as_str()])
             } else {
-                let exec_command = format!("{}; exec $SHELL", command);
+                let exec_command = build_shell_exec_script(&pre_exec_lines);
                 spawn_app_with_args(
                     def.open_app_name,
                     &[
@@ -1266,20 +1357,9 @@ fn macos_open_terminal_with_command_blocking(
             }
         }
 
-        // Hyper：activate 后等待窗口就绪，再模拟键入命令
+        // Hyper：activate 后等待窗口就绪，再模拟逐行键入命令
         "hyper" => {
-            let composed = composed_cd_command(path_trimmed, &command);
-            let script = format!(
-                "tell application \"Hyper\" to activate\n\
-                 delay 1.0\n\
-                 tell application \"System Events\"\n\
-                 \x20\x20tell process \"Hyper\"\n\
-                 \x20\x20\x20\x20keystroke \"{}\"\n\
-                 \x20\x20\x20\x20key code 36\n\
-                 \x20\x20end tell\n\
-                 end tell",
-                escape_for_applescript(&composed)
-            );
+            let script = build_hyper_applescript(path_trimmed, &pre_exec_lines);
             run_osascript(&script)
         }
 
@@ -1289,7 +1369,11 @@ fn macos_open_terminal_with_command_blocking(
 
 #[cfg(test)]
 mod external_terminal_command_tests {
-    use super::{composed_cd_command, warp_new_window_uri};
+    use super::{
+        build_ghostty_applescript, build_hyper_applescript, build_iterm_applescript,
+        build_shell_exec_script, build_terminal_app_applescript, build_warp_applescript,
+        composed_cd_command, split_terminal_pre_exec_lines, warp_new_window_uri,
+    };
 
     #[test]
     fn composed_cd_keeps_fallback_for_terminals_without_native_cwd() {
@@ -1313,5 +1397,44 @@ mod external_terminal_command_tests {
             warp_new_window_uri("/tmp/My Project"),
             "warp://action/new_window?path=/tmp/My%20Project"
         );
+    }
+
+    #[test]
+    fn splits_multiline_pre_exec_commands_and_drops_blank_lines() {
+        let lines = split_terminal_pre_exec_lines("  nvm use 20 \r\n\n  export FOO=\"bar\"  \r  claude ");
+        assert_eq!(lines, vec!["nvm use 20", "export FOO=\"bar\"", "claude"]);
+        assert!(split_terminal_pre_exec_lines("   \n\r\n  ").is_empty());
+    }
+
+    #[test]
+    fn builds_multiline_scripts_for_supported_terminals() {
+        let lines = vec!["nvm use 20".to_string(), "echo \"hi\"".to_string()];
+
+        assert_eq!(
+            build_shell_exec_script(&lines),
+            "nvm use 20\necho \"hi\"\nexec $SHELL"
+        );
+
+        let ghostty = build_ghostty_applescript("/tmp/demo", &lines);
+        assert!(ghostty.contains("set initial working directory of cfg to \"/tmp/demo\""));
+        assert!(ghostty.contains("input text \"nvm use 20\" to (terminal 1 of selected tab of win)"));
+        assert!(ghostty.contains("input text \"echo \\\"hi\\\"\" to (terminal 1 of selected tab of win)"));
+
+        let terminal_app = build_terminal_app_applescript(&lines);
+        assert!(terminal_app.contains("do script \"nvm use 20\" in selected tab of front window"));
+        assert!(terminal_app.contains("do script \"echo \\\"hi\\\"\" in selected tab of front window"));
+
+        let iterm = build_iterm_applescript(&lines);
+        assert!(iterm.contains("write text \"nvm use 20\""));
+        assert!(iterm.contains("write text \"echo \\\"hi\\\"\""));
+
+        let warp = build_warp_applescript(&lines);
+        assert!(warp.contains("keystroke \"nvm use 20\""));
+        assert!(warp.contains("keystroke \"echo \\\"hi\\\"\""));
+
+        let hyper = build_hyper_applescript("/tmp/demo", &lines);
+        assert!(hyper.contains("keystroke \"cd '/tmp/demo'\""));
+        assert!(hyper.contains("keystroke \"nvm use 20\""));
+        assert!(hyper.contains("keystroke \"echo \\\"hi\\\"\""));
     }
 }

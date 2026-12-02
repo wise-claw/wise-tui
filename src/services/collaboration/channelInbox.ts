@@ -33,7 +33,7 @@ export interface CollabChannelSettings {
 }
 
 export const DEFAULT_COLLAB_CHANNEL_SETTINGS: CollabChannelSettings = {
-  desktopToast: true,
+  desktopToast: false,
   external: "none",
   types: [...COLLAB_NOTIFY_TYPES],
 };
@@ -57,7 +57,7 @@ export function parseCollabChannelSettings(raw: unknown): CollabChannelSettings 
   const types = Array.isArray(rec.types)
     ? [...new Set(rec.types.filter((t): t is string => typeof t === "string" && NOTIFY_SET.has(t)))]
     : [...COLLAB_NOTIFY_TYPES];
-  return { desktopToast: rec.desktopToast !== false, external, types };
+  return { desktopToast: false, external, types };
 }
 
 export interface CollabNotificationText {
@@ -79,14 +79,14 @@ export function formatCollabNotification(
 
 export type CollabOutboxRoute = "skip" | "notify";
 
-/** 渠道泵的路由：未勾选的类型直接确认（只进收件箱），其余走提醒/转发。 */
+/** 渠道泵的路由：仅在配置了外部转发渠道且类型匹配时转发，其余直接确认（仅保留在收件箱）。 */
 export function routeCollabOutboxItem(
   settings: CollabChannelSettings,
   message: Pick<CollabMessage, "type"> | null,
 ): CollabOutboxRoute {
   if (!message || message.type === "requirement.verifying") return "skip";
   if (!settings.types.includes(message.type)) return "skip";
-  if (!settings.desktopToast && settings.external === "none") return "skip";
+  if (settings.external === "none") return "skip";
   return "notify";
 }
 

@@ -122,7 +122,7 @@ describe("wiseDefaultConfigStore", () => {
     expect(config.showWorkspaceTodosPanel).toBe(false);
     expect(config.showRemoteEntryTopbar).toBe(false);
     expect(config.showTopbarRepositoryName).toBe(false);
-    expect(config.fileTreeOpenInNewPane).toBe(false);
+    expect(config.fileTreeOpenInNewPane).toBe(true);
     expect(config.sessionAuxReuseInCenterTabs).toBe(true);
     expect(config.markdownDefaultOpenMode).toBe("edit");
     expect(config.showComposerFooterAttachButton).toBe(true);
@@ -781,16 +781,36 @@ describe("wiseDefaultConfigStore", () => {
     expect(seen).toEqual([10]);
   });
 
-  test("files default to the session screen for new and previously persisted configurations", async () => {
+  test("files default to side-by-side on the right for new and previously persisted configurations", async () => {
     const defaults = await loadWiseDefaultConfig();
-    expect(defaults.fileTreeOpenInNewPane).toBe(false);
+    expect(defaults.fileTreeOpenInNewPane).toBe(true);
+    expect(defaults.fileTreeOpenInNewPaneConfigured).toBe(false);
     expect(defaults.sessionAuxReuseInCenterTabs).toBe(true);
     getAppSetting.mockImplementation(async (key: string) => key === WISE_DEFAULT_CONFIG_KEY
-      ? JSON.stringify({ version: 1, connectionKind: "streaming", sessionAuxReuseInCenterTabs: false })
+      ? JSON.stringify({
+          version: 1,
+          connectionKind: "streaming",
+          fileTreeOpenInNewPane: false,
+          sessionAuxReuseInCenterTabs: false,
+        })
       : null);
     const previous = await loadWiseDefaultConfig();
-    expect(previous.fileTreeOpenInNewPane).toBe(false);
+    expect(previous.fileTreeOpenInNewPane).toBe(true);
+    expect(previous.fileTreeOpenInNewPaneConfigured).toBe(false);
     expect(previous.sessionAuxReuseInCenterTabs).toBe(true);
+  });
+
+  test("explicitly choosing session screen for file open placement is preserved when loading again", async () => {
+    const saved = await saveWiseDefaultConfig({ fileTreeOpenInNewPane: false });
+    expect(saved.fileTreeOpenInNewPane).toBe(false);
+    expect(saved.fileTreeOpenInNewPaneConfigured).toBe(true);
+    const payload = setAppSetting.mock.calls.findLast(call => call[0] === WISE_DEFAULT_CONFIG_KEY)?.[1];
+    getAppSetting.mockImplementation(async (key: string) => key === WISE_DEFAULT_CONFIG_KEY ? String(payload) : null);
+    expect((await loadWiseDefaultConfig()).fileTreeOpenInNewPane).toBe(false);
+    await saveWiseDefaultConfig({ showWorkspaceTodosPanel: true });
+    const latest = setAppSetting.mock.calls.findLast(call => call[0] === WISE_DEFAULT_CONFIG_KEY)?.[1];
+    expect(JSON.parse(String(latest)).fileTreeOpenInNewPaneConfigured).toBe(true);
+    expect(JSON.parse(String(latest)).fileTreeOpenInNewPane).toBe(false);
   });
 
   test("explicitly choosing the side rail is preserved when loading again", async () => {

@@ -1747,7 +1747,7 @@ fn repair_result_during_pause_is_recorded_and_waits() {
 // ── 群组：共享范围 → 持久实例 → 消息唤醒真实调度 ──
 fn group(env: &Env, agents: Vec<String>) -> Value {
     super::groups::create(&env.conn, super::groups::CreateGroupInput {
-        name: "研发协作群".into(), project_id: "p1".into(), repository_id: WEB,
+        name: "研发协作群".into(), project_id: Some("p1".into()), repository_id: Some(WEB),
         agent_ids: agents, ..Default::default()
     }).unwrap()
 }
@@ -1765,10 +1765,11 @@ fn group_scope_instantiates_published_unbound_agent_and_materializes_shared_capa
     agents::publish_agent(&env.conn,&p.id,p.row_version,"").unwrap();
     let skill_path=std::path::Path::new(&env.repos[&WEB].path).join("SKILL.md");std::fs::write(&skill_path,"# Shared skill").unwrap();
     let g=super::groups::create(&env.conn,super::groups::CreateGroupInput{
-        name:"单成员保活".into(),project_id:"p1".into(),repository_id:WEB,agent_ids:vec![p.id.clone()],
+        name:"单成员保活".into(),project_id:Some("p1".into()),repository_id:Some(WEB),agent_ids:vec![p.id.clone()],
         request_id:String::new(),scope:agents::BindingOverride{agents_md:Some("共享工作规则".into()),
             skills_enable:vec![agents::SkillBinding{id:"shared".into(),source_path:Some(skill_path.to_string_lossy().into()),..Default::default()}],
-            mcps_enable:vec![agents::McpBinding{server_id:"shared-mcp".into(),..Default::default()}],..Default::default()}
+            mcps_enable:vec![agents::McpBinding{server_id:"shared-mcp".into(),..Default::default()}],..Default::default()},
+        ..Default::default()
     }).unwrap();
     assert!(agents::list_bindings(&env.conn,&p.id,false).unwrap().is_empty());
     assert!(model::list_requirements(&env.conn,None,true).unwrap().is_empty());
@@ -1884,7 +1885,7 @@ fn group_text_mentions_wake_member_and_depth_budget_stops_ping_pong() {
 #[test]
 fn group_creation_is_atomic_and_does_not_change_existing_bindings() {
     let env=setup();let before=agents::list_bindings(&env.conn,&env.owner,true).unwrap().len();
-    assert!(super::groups::create(&env.conn,super::groups::CreateGroupInput{name:"错误群".into(),project_id:"p1".into(),repository_id:WEB,agent_ids:vec![env.owner.clone(),"missing".into()],..Default::default()}).is_err());
+    assert!(super::groups::create(&env.conn,super::groups::CreateGroupInput{name:"错误群".into(),project_id:Some("p1".into()),repository_id:Some(WEB),agent_ids:vec![env.owner.clone(),"missing".into()],..Default::default()}).is_err());
     assert!(super::groups::list(&env.conn).unwrap().is_empty());
     assert_eq!(agents::list_bindings(&env.conn,&env.owner,true).unwrap().len(),before);
 }
@@ -1905,7 +1906,7 @@ fn group_pending_messages_and_instance_identity_survive_database_reopen() {
 #[test]
 fn group_scope_does_not_leak_into_another_group_or_regular_agent_run() {
     let env=setup();
-    let g=super::groups::create(&env.conn,super::groups::CreateGroupInput{name:"仅此群".into(),project_id:"p1".into(),repository_id:WEB,agent_ids:vec![env.owner.clone()],request_id:String::new(),scope:agents::BindingOverride{agents_md:Some("仅此群规则".into()),mcps_enable:vec![agents::McpBinding{server_id:"private-scope".into(),..Default::default()}],..Default::default()}}).unwrap();
+    let g=super::groups::create(&env.conn,super::groups::CreateGroupInput{name:"仅此群".into(),project_id:Some("p1".into()),repository_id:Some(WEB),agent_ids:vec![env.owner.clone()],request_id:String::new(),scope:agents::BindingOverride{agents_md:Some("仅此群规则".into()),mcps_enable:vec![agents::McpBinding{server_id:"private-scope".into(),..Default::default()}],..Default::default()},..Default::default()}).unwrap();
     let other=group(&env,vec![env.owner.clone()]);
     let resolve = |group_id| runtime::resolve(&env.conn,&runtime::ResolveInput{agent_id:&env.owner,group_id,project_id:Some("p1"),repository_id:Some(WEB),..Default::default()},&env.matrix).unwrap();
     assert_eq!(resolve(g["id"].as_str()).mcps.len(),1);
@@ -1942,7 +1943,7 @@ fn group_blocked_result_parks_without_an_endless_automatic_resume_loop() {
 #[test]
 fn group_scope_update_stops_old_attempt_and_does_not_overwrite_concurrent_changes() {
     let env=setup();let g=group(&env,vec![env.owner.clone()]);group_send(&env,&g,"q","处理",vec![]);let c=claim(&env);
-    let update=||super::groups::UpdateGroupInput{group_id:g["id"].as_str().unwrap().into(),expected_row_version:g["rowVersion"].as_i64().unwrap(),name:"新名称".into(),scope:agents::BindingOverride{agents_md:Some("更新规则".into()),..Default::default()},max_auto_turns:40};
+    let update=||super::groups::UpdateGroupInput{group_id:g["id"].as_str().unwrap().into(),expected_row_version:g["rowVersion"].as_i64().unwrap(),name:"新名称".into(),scope:agents::BindingOverride{agents_md:Some("更新规则".into()),..Default::default()},max_auto_turns:40,..Default::default()};
     let updated=super::groups::update(&env.conn,update()).unwrap();assert_eq!(updated["scopeVersion"],2);
     assert_eq!(super::groups::update(&env.conn,update()).unwrap_err().code,codes::REVISION_CONFLICT);
     assert_eq!(run_err(&env,&c,"group-send",json!({"requestId":"stale","content":"旧配置"})).code,codes::STALE_ATTEMPT);
@@ -1972,7 +1973,7 @@ fn group_history_pages_have_no_gaps_and_keep_departed_senders_names() {
 
 #[test]
 fn group_unknown_mention_never_broadcasts_and_create_and_send_replays_are_stable_after_rename() {
-    let env=setup();let input=||super::groups::CreateGroupInput{name:"幂等群".into(),project_id:"p1".into(),repository_id:WEB,agent_ids:vec![env.owner.clone()],request_id:"create-stable".into(),..Default::default()};
+    let env=setup();let input=||super::groups::CreateGroupInput{name:"幂等群".into(),project_id:Some("p1".into()),repository_id:Some(WEB),agent_ids:vec![env.owner.clone()],request_id:"create-stable".into(),..Default::default()};
     let g=super::groups::create(&env.conn,input()).unwrap();assert_eq!(g["id"],super::groups::create(&env.conn,input()).unwrap()["id"]);
     let gid=g["id"].as_str().unwrap();
     assert!(super::groups::send(&env.conn,super::groups::SendGroupMessage{mode:None,group_id:gid.into(),request_id:"unknown".into(),content:"@不存在的人 请处理".into(),mentions:vec![]},None,0).is_err());
@@ -1980,6 +1981,290 @@ fn group_unknown_mention_never_broadcasts_and_create_and_send_replays_are_stable
     group_send(&env,&g,"stable","@商城主责 请处理",vec![]);
     let profile=agents::get_agent(&env.conn,&env.owner).unwrap();agents::update_agent(&env.conn,agents::UpdateAgentInput{agent_id:env.owner.clone(),expected_row_version:profile.row_version,name:Some("新名字".into()),..Default::default()}).unwrap();
     assert_eq!(group_send(&env,&g,"stable","@商城主责 请处理",vec![])["replayed"],true);
+}
+
+#[test]
+fn global_bot_team_supports_reusable_bots_parallel_execution_and_workspace_switching() {
+    let env = setup();
+    let mut cfg1 = AgentConfig::default();
+    cfg1.scope = "global".into();
+    cfg1.soul_md = "我是需求架构搭档".into();
+    cfg1.run_policy.isolation = "best_effort".into();
+    let bot1 = agents::create_agent(&env.conn, CreateAgentInput {
+        name: "需求架构搭档".into(),
+        description: "收敛需求".into(),
+        avatar_color: Some("#4f46e5".into()),
+        config: Some(cfg1),
+        ..Default::default()
+    }).unwrap();
+    let mut cfg2 = AgentConfig::default();
+    cfg2.scope = "global".into();
+    cfg2.soul_md = "我是开发实现搭档".into();
+    cfg2.run_policy.isolation = "best_effort".into();
+    let bot2 = agents::create_agent(&env.conn, CreateAgentInput {
+        name: "开发实现搭档".into(),
+        description: "编码实现".into(),
+        avatar_color: Some("#0284c7".into()),
+        config: Some(cfg2),
+        ..Default::default()
+    }).unwrap();
+
+    // Global team rejects an UNBOUND repository-scoped agent (no workspace to execute in).
+    let unbound_repo_agent = agents::create_agent(&env.conn, CreateAgentInput {
+        name: "未绑仓智能体".into(),
+        config: Some(AgentConfig::default()),
+        ..Default::default()
+    }).unwrap();
+    let err = super::groups::create(&env.conn, super::groups::CreateGroupInput {
+        name: "非法全局团队".into(),
+        agent_ids: vec![unbound_repo_agent.id.clone()],
+        ..Default::default()
+    }).unwrap_err();
+    assert!(err.message.contains("尚未绑定可用仓库"));
+
+    // Bound repository-scoped agent CAN join a global team alongside global Bots and executes in its own bound repo.
+    let hybrid_team = super::groups::create(&env.conn, super::groups::CreateGroupInput {
+        name: "全流程研发团队·混合空间".into(),
+        agent_ids: vec![bot1.id.clone(), env.owner.clone()],
+        ..Default::default()
+    }).unwrap();
+    assert!(hybrid_team["repositoryId"].is_null());
+    assert_eq!(hybrid_team["members"].as_array().unwrap().len(), 2);
+    let hybrid_listed = super::groups::list_with_runtime(&env.conn, &env.repos, &env.matrix, false).unwrap();
+    let hybrid_found = hybrid_listed.iter().find(|g| g["id"] == hybrid_team["id"]).unwrap();
+    let owner_member = hybrid_found["members"].as_array().unwrap().iter().find(|m| m["agentId"] == env.owner).unwrap();
+    assert_eq!(owner_member["blockReasons"].as_array().unwrap().len(), 0);
+    assert_eq!(owner_member["boundRepositoryId"], WEB);
+    assert_eq!(owner_member["boundRepositoryName"], env.repos[&WEB].name);
+    let (_, bot1_ok) = runtime::check_agent(&env.conn, &bot1.id, &env.repos, None, &env.matrix).unwrap();
+    assert!(bot1_ok, "global bot in global team must pass check_agent");
+    let (_, owner_ok) = runtime::check_agent(&env.conn, &env.owner, &env.repos, None, &env.matrix).unwrap();
+    assert!(owner_ok, "bound repo agent in global team must pass check_agent");
+    group_send(&env, &hybrid_team, "hybrid-msg", "请同步仓库状态", vec![]);
+    let hc1 = claim(&env);
+    let hc2 = claim(&env);
+    let (global_claim, repo_claim) = if hc1.task.executor_agent_id.as_deref() == Some(bot1.id.as_str()) {
+        (hc1, hc2)
+    } else {
+        (hc2, hc1)
+    };
+    assert_eq!(repo_claim.task.executor_agent_id.as_deref(), Some(env.owner.as_str()));
+    assert_eq!(repo_claim.working_directory, env.repos[&WEB].path);
+    assert!(repo_claim.spawn.append_system_prompt.contains("专属仓库智能体"));
+    assert!(repo_claim.spawn.append_system_prompt.contains("agent provision-repo"));
+    assert_ne!(global_claim.working_directory, repo_claim.working_directory);
+    // Repository agent in team chat settles cleanly on a genuine reply without explicit wise-collab result.
+    let settled_repo = scheduler::finish_attempt(&env.conn, &FinishInput {
+        attempt_id: repo_claim.attempt.id.clone(),
+        fencing_token: repo_claim.attempt.fencing_token,
+        outcome: "completed".into(),
+        reply: Some("已检查 web 仓库状态，一切正常。".into()),
+        ..Default::default()
+    }).unwrap();
+    assert_eq!(settled_repo.result.as_deref(), Some("succeeded"));
+    scheduler::finish_attempt(&env.conn, &FinishInput {
+        attempt_id: global_claim.attempt.id.clone(),
+        fencing_token: global_claim.attempt.fencing_token,
+        outcome: "completed".into(),
+        reply: Some("收到，已记录进度。".into()),
+        ..Default::default()
+    }).unwrap();
+    super::groups::archive(&env.conn, hybrid_team["id"].as_str().unwrap()).unwrap();
+
+    // Create a global Bot team without repository binding.
+    let team = super::groups::create(&env.conn, super::groups::CreateGroupInput {
+        name: "研发协作团队".into(),
+        description: "需求到实现端到端协作".into(),
+        avatar_color: Some("#6366f1".into()),
+        org_mode: Some("group".into()),
+        template_preset_id: Some("dev-full-lifecycle".into()),
+        pinned: Some(true),
+        pin_order: Some(1),
+        agent_ids: vec![bot1.id.clone(), bot2.id.clone()],
+        scope: agents::BindingOverride {
+            agents_md: Some("团队统一先输出方案再并行执行".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    }).unwrap();
+    assert!(team["repositoryId"].is_null());
+    assert!(team["projectId"].is_null());
+    assert_eq!(team["description"], "需求到实现端到端协作");
+    assert_eq!(team["orgMode"], "group");
+    assert_eq!(team["pinned"], true);
+    assert_eq!(team["members"].as_array().unwrap().len(), 2);
+
+    // Same Bot can belong to multiple teams while staying usable standalone.
+    let team2 = super::groups::create(&env.conn, super::groups::CreateGroupInput {
+        name: "第二团队".into(),
+        agent_ids: vec![bot1.id.clone()],
+        ..Default::default()
+    }).unwrap();
+    assert_eq!(super::groups::scopes_for_agent(&env.conn, &bot1.id).unwrap().len(), 2);
+    assert_eq!(team2["members"][0]["agentId"], bot1.id);
+
+    // list_with_runtime resolves global teams without panic and with empty blockReasons.
+    let listed = super::groups::list_with_runtime(&env.conn, &env.repos, &env.matrix, false).unwrap();
+    let found = listed.iter().find(|g| g["id"] == team["id"]).unwrap();
+    assert_eq!(found["members"][0]["blockReasons"].as_array().unwrap().len(), 0);
+    assert_eq!(found["members"][0]["scope"], "global");
+
+    // Broadcasting in a global Bot team wakes both members; each runs in its own global workspace in parallel.
+    group_send(&env, &team, "g-hello", "请各位先对齐目标", vec![]);
+    let c1 = claim(&env);
+    let c2 = claim(&env);
+    assert_ne!(c1.task.executor_agent_id, c2.task.executor_agent_id);
+    assert!(c1.spawn.append_system_prompt.contains("团队共享规则"));
+    assert!(c1.spawn.append_system_prompt.contains("团队统一先输出方案再并行执行"));
+    assert!(c1.spawn.append_system_prompt.contains("当前为全局 Bot 团队协作空间"));
+    assert_ne!(c1.working_directory, c2.working_directory);
+    finish(&env, &c1, "completed");
+    finish(&env, &c2, "completed");
+
+    // Can bind a global Bot team to a repository workspace and switch back to global.
+    let latest = super::groups::get(&env.conn, team["id"].as_str().unwrap()).unwrap();
+    let bound = super::groups::update(&env.conn, super::groups::UpdateGroupInput {
+        group_id: team["id"].as_str().unwrap().into(),
+        expected_row_version: latest["rowVersion"].as_i64().unwrap(),
+        name: "研发协作团队（已绑仓）".into(),
+        scope: serde_json::from_value(latest["scope"].clone()).unwrap(),
+        max_auto_turns: 32,
+        update_workspace: true,
+        project_id: Some("p1".into()),
+        repository_id: Some(WEB),
+        ..Default::default()
+    }).unwrap();
+    assert_eq!(bound["repositoryId"], WEB);
+    assert_eq!(bound["projectId"], "p1");
+    let unbound = super::groups::update(&env.conn, super::groups::UpdateGroupInput {
+        group_id: team["id"].as_str().unwrap().into(),
+        expected_row_version: bound["rowVersion"].as_i64().unwrap(),
+        name: "研发协作团队".into(),
+        scope: serde_json::from_value(bound["scope"].clone()).unwrap(),
+        max_auto_turns: 32,
+        update_workspace: true,
+        project_id: None,
+        repository_id: None,
+        ..Default::default()
+    }).unwrap();
+    assert!(unbound["repositoryId"].is_null());
+}
+
+#[test]
+fn bot_team_lead_mode_routes_to_host_first_and_flags_cli_auth_errors() {
+    let env = setup();
+    let mut lead_cfg = AgentConfig::default();
+    lead_cfg.scope = "global".into();
+    lead_cfg.soul_md = "我是总管协调员".into();
+    lead_cfg.run_policy.isolation = "best_effort".into();
+    let lead = agents::create_agent(&env.conn, CreateAgentInput {
+        name: "总管协调员".into(),
+        description: "统筹团队分工与汇总".into(),
+        avatar_color: Some("#1677ff".into()),
+        config: Some(lead_cfg),
+        ..Default::default()
+    }).unwrap();
+
+    let mut dev_cfg = AgentConfig::default();
+    dev_cfg.scope = "global".into();
+    dev_cfg.soul_md = "我是开发实现搭档".into();
+    dev_cfg.run_policy.isolation = "best_effort".into();
+    let dev = agents::create_agent(&env.conn, CreateAgentInput {
+        name: "开发实现搭档".into(),
+        description: "负责编码实现".into(),
+        avatar_color: Some("#0284c7".into()),
+        config: Some(dev_cfg),
+        ..Default::default()
+    }).unwrap();
+
+    let team = super::groups::create(&env.conn, super::groups::CreateGroupInput {
+        name: "统领研发团队".into(),
+        description: "由总管统筹分工".into(),
+        org_mode: Some("lead".into()),
+        lead_agent_id: Some(lead.id.clone()),
+        agent_ids: vec![lead.id.clone(), dev.id.clone()],
+        ..Default::default()
+    }).unwrap();
+    assert_eq!(team["orgMode"], "lead");
+    assert_eq!(team["leadAgentId"], lead.id);
+
+    // Unmentioned user message wakes ONLY the team leader, never flooding all members.
+    let send_res = group_send(&env, &team, "lead-req-1", "请为 album 仓库规划并配置智能体", vec![]);
+    assert_eq!(send_res["targets"], json!([lead.id]));
+
+    let c_lead = claim(&env);
+    assert_eq!(c_lead.task.executor_agent_id.as_deref(), Some(lead.id.as_str()));
+    assert!(c_lead.spawn.append_system_prompt.contains("团队统领与主持"));
+    assert!(c_lead.spawn.append_system_prompt.contains("开发实现搭档"));
+    // No second task should be claimable yet.
+    assert!(try_claim(&env).is_none());
+
+    // Leader @-delegates to dev specialist.
+    run(&env, &c_lead, "group-send", json!({
+        "requestId": "lead-delegate-1",
+        "content": "请先调研 album 仓库结构",
+        "mentions": [dev.id],
+        "mode": "discuss"
+    }));
+    scheduler::finish_attempt(
+        &env.conn,
+        &FinishInput {
+            attempt_id: c_lead.attempt.id.clone(),
+            fencing_token: c_lead.attempt.fencing_token,
+            outcome: "completed".into(),
+            message: None,
+            reply: Some("已拆解并分派给开发实现搭档".into()),
+            duration_ms: Some(1_000),
+            tokens: None,
+        },
+    )
+    .unwrap();
+
+    let c_dev = claim(&env);
+    assert_eq!(c_dev.task.executor_agent_id.as_deref(), Some(dev.id.as_str()));
+    assert!(c_dev.spawn.append_system_prompt.contains("统领主持模式"));
+    assert!(c_dev.spawn.append_system_prompt.contains("总管协调员"));
+
+    // Simulate unauthenticated CLI banner reply: must be marked failed and NOT posted as a team reply.
+    let hist_before = super::groups::history(&env.conn, team["id"].as_str().unwrap(), 0, 50).unwrap().len();
+    scheduler::finish_attempt(
+        &env.conn,
+        &FinishInput {
+            attempt_id: c_dev.attempt.id.clone(),
+            fencing_token: c_dev.attempt.fencing_token,
+            outcome: "completed".into(),
+            message: None,
+            reply: Some("Not logged in · Please run /login".into()),
+            duration_ms: Some(1_000),
+            tokens: None,
+        },
+    )
+    .unwrap();
+    let dev_task = model::load_task(&env.conn, &c_dev.task.id).unwrap();
+    assert_eq!(dev_task.state, "failed");
+    assert!(
+        dev_task
+            .result
+            .as_ref()
+            .and_then(|r| r["failureReason"].as_str())
+            .unwrap_or("")
+            .contains("尚未登录")
+    );
+    let hist_after = super::groups::history(&env.conn, team["id"].as_str().unwrap(), 0, 50).unwrap().len();
+    assert_eq!(hist_before, hist_after);
+
+    // Explicit @所有人 still wakes everyone even in lead mode.
+    let broadcast = group_send(&env, &team, "lead-req-all", "@所有人 同步检查状态", vec![]);
+    assert_eq!(broadcast["targets"].as_array().unwrap().len(), 2);
+
+    // Removing the current leader reassigns lead_agent_id to the remaining member.
+    let after_remove = super::groups::set_member(
+        &env.conn,
+        team["id"].as_str().unwrap(),
+        &lead.id,
+        false,
+    ).unwrap();
+    assert_eq!(after_remove["leadAgentId"], dev.id);
 }
 
 #[test]

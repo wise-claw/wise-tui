@@ -309,8 +309,10 @@ export interface WiseDefaultConfigV1 {
   showWorkspaceQuickActionsPanel: boolean;
   /** 右栏待办事项卡片；默认显示。 */
   showWorkspaceTodosPanel: boolean;
-  /** 文件树点击文件时在新窗格打开，而非占用当前会话主区。 */
+  /** 文件、需求、待办打开位置：`true` 表示在会话右侧并排显示（默认），`false` 表示在当前会话屏内打开。 */
   fileTreeOpenInNewPane: boolean;
+  /** 用户明确设置过附件/文件打开位置，避免旧版持久化的会话屏默认覆盖当前默认。 */
+  fileTreeOpenInNewPaneConfigured: boolean;
   /**
    * 将会话右栏（文件 / 需求 / 快捷操作 / 终端）复用到消息区，顶部 Tab 互斥切换。
    * 默认开启；关闭时保持消息与右栏并排。
@@ -414,7 +416,8 @@ const DEFAULT_CONFIG: WiseDefaultConfigV1 = {
   composerFooterTriggerDisplayMode: "full",
   showWorkspaceQuickActionsPanel: true,
   showWorkspaceTodosPanel: false,
-  fileTreeOpenInNewPane: false,
+  fileTreeOpenInNewPane: true,
+  fileTreeOpenInNewPaneConfigured: false,
   sessionAuxReuseInCenterTabs: true,
   sessionAuxReuseInCenterTabsConfigured: false,
   markdownDefaultOpenMode: "edit",
@@ -702,9 +705,10 @@ function parseConfigJson(raw: string | null | undefined): WiseDefaultConfigV1 | 
           ? DEFAULT_CONFIG.showWorkspaceTodosPanel
           : normalizeBoolean(parsed.showWorkspaceTodosPanel, DEFAULT_CONFIG.showWorkspaceTodosPanel),
       fileTreeOpenInNewPane:
-        parsed.fileTreeOpenInNewPane === undefined
-          ? DEFAULT_CONFIG.fileTreeOpenInNewPane
-          : normalizeBoolean(parsed.fileTreeOpenInNewPane, DEFAULT_CONFIG.fileTreeOpenInNewPane),
+        parsed.fileTreeOpenInNewPaneConfigured === true
+          ? normalizeBoolean(parsed.fileTreeOpenInNewPane, DEFAULT_CONFIG.fileTreeOpenInNewPane)
+          : DEFAULT_CONFIG.fileTreeOpenInNewPane,
+      fileTreeOpenInNewPaneConfigured: parsed.fileTreeOpenInNewPaneConfigured === true,
       sessionAuxReuseInCenterTabs:
         parsed.sessionAuxReuseInCenterTabsConfigured === true
           ? normalizeBoolean(
@@ -984,6 +988,7 @@ async function migrateLegacyConfig(): Promise<WiseDefaultConfigV1 | null> {
     showWorkspaceQuickActionsPanel: DEFAULT_CONFIG.showWorkspaceQuickActionsPanel,
     showWorkspaceTodosPanel: DEFAULT_CONFIG.showWorkspaceTodosPanel,
     fileTreeOpenInNewPane: DEFAULT_CONFIG.fileTreeOpenInNewPane,
+    fileTreeOpenInNewPaneConfigured: DEFAULT_CONFIG.fileTreeOpenInNewPaneConfigured,
     sessionAuxReuseInCenterTabs: DEFAULT_CONFIG.sessionAuxReuseInCenterTabs,
     sessionAuxReuseInCenterTabsConfigured: DEFAULT_CONFIG.sessionAuxReuseInCenterTabsConfigured,
     markdownDefaultOpenMode: DEFAULT_CONFIG.markdownDefaultOpenMode,
@@ -1484,6 +1489,8 @@ export async function saveWiseDefaultConfig(
       patch.showWorkspaceQuickActionsPanel ?? current.showWorkspaceQuickActionsPanel,
     showWorkspaceTodosPanel: patch.showWorkspaceTodosPanel ?? current.showWorkspaceTodosPanel,
     fileTreeOpenInNewPane: patch.fileTreeOpenInNewPane ?? current.fileTreeOpenInNewPane,
+    fileTreeOpenInNewPaneConfigured:
+      patch.fileTreeOpenInNewPane !== undefined || current.fileTreeOpenInNewPaneConfigured,
     sessionAuxReuseInCenterTabs:
       patch.sessionAuxReuseInCenterTabs ?? current.sessionAuxReuseInCenterTabs,
     sessionAuxReuseInCenterTabsConfigured:
@@ -1723,7 +1730,10 @@ export async function saveWiseDefaultConfig(
     next.showWorkspaceTodosPanel = normalizeBoolean(patch.showWorkspaceTodosPanel);
   }
   if (patch.fileTreeOpenInNewPane !== undefined) {
-    next.fileTreeOpenInNewPane = normalizeBoolean(patch.fileTreeOpenInNewPane);
+    next.fileTreeOpenInNewPane = normalizeBoolean(
+      patch.fileTreeOpenInNewPane,
+      DEFAULT_CONFIG.fileTreeOpenInNewPane,
+    );
   }
   if (patch.sessionAuxReuseInCenterTabs !== undefined) {
     next.sessionAuxReuseInCenterTabs = normalizeBoolean(patch.sessionAuxReuseInCenterTabs);

@@ -99,7 +99,11 @@ export interface ClaudeSessionsChatHostProps {
   projects?: ProjectItem[];
   activeWorkspaceFocus?: WorkspaceFocus;
   onSelectRepository?: (id: number) => void;
-  onUpdateSessionModel: (sessionId: string, model: string) => void;
+  onUpdateSessionModel: (
+    sessionId: string,
+    model: string,
+    opts?: { persistDefault?: boolean },
+  ) => void;
   onUpdateSessionConnectionKind: (
     sessionId: string,
     kind: import("../../constants/claudeConnection").ClaudeSessionConnectionKind,
@@ -792,7 +796,7 @@ export const ClaudeSessionsChatHost = memo(function ClaudeSessionsChatHost({
           onPrepareSessionForMonitorDrawer={onPrepareSessionForMonitorDrawer}
           onDispatchExecutionEnvironment={onDispatchExecutionEnvironment}
           onDispatchRepositoryMention={onDispatchRepositoryMention}
-          onSessionModelChange={(model) => onUpdateSessionModel(activeSession.id, model)}
+          onSessionModelChange={(model, opts) => onUpdateSessionModel(activeSession.id, model, opts)}
           onSessionConnectionKindChange={(kind) =>
             void onUpdateSessionConnectionKind(activeSession.id, kind)
           }

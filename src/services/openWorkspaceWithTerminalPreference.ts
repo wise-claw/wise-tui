@@ -4,18 +4,16 @@ import type { OpenAppTarget } from "../types";
 import { ensureMacTerminalsDetected, detectedMacTerminalToOpenTarget } from "./macosTerminal";
 import { OPEN_WORKSPACE_ERROR, openWorkspaceWithOpenAppTarget } from "./openWorkspaceWithPreference";
 import { hydrateTerminalAppPreference, resolveStoredTerminalOpenTarget } from "./terminalAppPreference";
-import { repositoryRunCommandStorageKeys } from "../utils/repositoryRunCommand";
+import {
+  hydrateGlobalExternalTerminalPreExecCommand,
+  normalizePreExecCommandText,
+  readWorkspaceExternalTerminalPreExecCommand,
+  resolveEffectiveExternalTerminalPreExecCommand,
+} from "./externalTerminalPreExecCommand";
 
-/** 读取指定工作区目录已保存的外部终端运行指令（与顶栏外部终端设置共用存储键）。 */
+/** 读取指定工作区目录已保存的外部终端预执行命令（与顶栏外部终端设置共用存储键）。 */
 export function readStoredExternalTerminalRunCommand(workspacePath: string): string {
-  if (typeof window === "undefined") return "";
-  const { terminalRunKey } = repositoryRunCommandStorageKeys(workspacePath);
-  if (!terminalRunKey) return "";
-  try {
-    return (window.localStorage.getItem(terminalRunKey) ?? "").trim();
-  } catch {
-    return "";
-  }
+  return readWorkspaceExternalTerminalPreExecCommand(workspacePath);
 }
 
 /** 使用已保存的默认 macOS 终端打开目录（需先完成检测与偏好设置）。 */
@@ -73,9 +71,9 @@ export async function tryOpenWorkspaceInDefaultTerminalWithCommand(
   workspacePath: string,
   command: string,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
-  const trimmed = command.trim();
+  const normalized = normalizePreExecCommandText(command);
   // 命令为空时走原有"只打开终端"路径，避免额外加 IPC 调用。
-  if (!trimmed) {
+  if (!normalized) {
     return tryOpenWorkspaceInDefaultTerminal(workspacePath);
   }
   if (!isMacPlatform()) {
@@ -98,7 +96,7 @@ export async function tryOpenWorkspaceInDefaultTerminalWithCommand(
     await invoke("macos_open_terminal_with_command", {
       appName: terminal.appName,
       path: workspacePath.trim(),
-      command: trimmed,
+      command: normalized,
     });
     return { ok: true };
   } catch (err) {
@@ -106,7 +104,7 @@ export async function tryOpenWorkspaceInDefaultTerminalWithCommand(
     console.error("[external-terminal] macos_open_terminal_with_command failed", {
       appName: terminal.appName,
       path: workspacePath.trim(),
-      command: trimmed,
+      command: normalized,
       err,
     });
     return { ok: false, message: msg };
@@ -114,13 +112,14 @@ export async function tryOpenWorkspaceInDefaultTerminalWithCommand(
 }
 
 /**
- * 在默认终端中打开工作目录；若该目录已在外部终端设置中配置了运行指令，
- * 则自动执行该指令（与顶栏外部终端按钮行为保持一致）。
+ * 在默认终端中打开工作目录；优先执行该目录单独配置的预执行命令，
+ * 若未单独配置则回退执行全局默认预执行命令，均为空时仅打开终端。
  */
 export async function tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand(
   workspacePath: string,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
-  const command = readStoredExternalTerminalRunCommand(workspacePath);
+  await hydrateGlobalExternalTerminalPreExecCommand();
+  const { command } = resolveEffectiveExternalTerminalPreExecCommand(workspacePath);
   return command
     ? tryOpenWorkspaceInDefaultTerminalWithCommand(workspacePath, command)
     : tryOpenWorkspaceInDefaultTerminal(workspacePath);

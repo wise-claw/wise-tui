@@ -29,6 +29,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { defaultUrlTransform, type UrlTransform } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import { dispatchRequirementToExecutionEnvironment } from "../../constants/pendingTaskQueueEvents";
+import { shouldYieldCloseShortcutToFloatingSession } from "../../utils/floatingSessionShortcut";
 import { useWorkspaceRequirementAutoDispatchSetting } from "../../hooks/useWorkspaceRequirementAutoDispatch";
 import { buildRequirementDispatchPayload } from "../../services/workspaceRequirementDispatch";
 import {
@@ -522,6 +523,7 @@ export function WorkspaceMemoPanel() {
       const mod = event.metaKey || event.ctrlKey;
       if (!mod || event.shiftKey || event.altKey) return;
       if (event.key !== "w" && event.key !== "W" && event.code !== "KeyW") return;
+      if (shouldYieldCloseShortcutToFloatingSession(event)) return;
 
       const target = event.target;
       if (target instanceof Element && target.closest(".terminal-panel")) return;

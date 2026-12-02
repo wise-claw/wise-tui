@@ -24,10 +24,13 @@ import { useSessionAuxReuseInCenterTabs } from "../../hooks/useSessionAuxReuseIn
 import { RemoteEntryTopbarStrip } from "../RemoteEntryTopbarStrip";
 import { WorkspaceQuickActionsTopbarStrip } from "../WorkspaceQuickActionsTopbarStrip";
 import { OpenAppMenu } from "../OpenAppMenu";
+import { tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand } from "../../services/openWorkspaceWithTerminalPreference";
 import {
-  tryOpenWorkspaceInDefaultTerminal,
-  tryOpenWorkspaceInDefaultTerminalWithCommand,
-} from "../../services/openWorkspaceWithTerminalPreference";
+  clearWorkspaceExternalTerminalPreExecCommand,
+  formatPreExecCommandPreview,
+  useExternalTerminalPreExecCommand,
+  writeWorkspaceExternalTerminalPreExecCommand,
+} from "../../services/externalTerminalPreExecCommand";
 import { openInFinder } from "../../services/repository";
 import { ArrowUpOutlined, FolderOpenOutlined } from "@ant-design/icons";
 import { normalizeRepositoryPathKey } from "../../utils/repositoryMainSessionBinding";
@@ -361,6 +364,7 @@ export const Topbar = memo(function Topbar({
   );
   const { contextRepository, openPath: topbarOpenPath } = topbarContext;
   const topbarToolsReady = topbarOpenPath.length > 0;
+  const topbarTerminalPreExec = useExternalTerminalPreExecCommand(topbarOpenPath);
   const gitStats = useGitRepositoryStats(topbarOpenPath);
   const gitPanelVisible = useGitPanelVisible(topbarOpenPath);
 
@@ -594,23 +598,16 @@ export const Topbar = memo(function Topbar({
               <Suspense fallback={<Spin size="small" />}>
                 <ExternalTerminalCommandPopoverLazy
                   workspacePath={topbarOpenPath}
-                  initialCommand={repositoryRunCommand.terminalRunCommand}
+                  initialCommand={topbarTerminalPreExec.workspaceCommand}
+                  globalDefaultCommand={topbarTerminalPreExec.globalCommand}
                   detectedCommand={repositoryRunCommand.detectedProfile?.runCommand ?? null}
                   onSave={(value) => {
-                    // 外部终端运行指令独立存储（terminalRunKey），与「运行」按钮的
-                    // runCommand 互不影响。直接写 localStorage + 同步 React 状态：
-                    // 不调任何会弹 message 的 helper，避免与 popover 自己弹的
-                    // 「已保存运行指令」双弹提示。
-                    if (repositoryRunCommand.terminalRunKey) {
-                      window.localStorage.setItem(repositoryRunCommand.terminalRunKey, value);
-                    }
-                    repositoryRunCommand.setTerminalRunCommand(value);
+                    const saved = writeWorkspaceExternalTerminalPreExecCommand(topbarOpenPath, value);
+                    repositoryRunCommand.setTerminalRunCommand(saved);
                   }}
                   onClear={() => {
+                    clearWorkspaceExternalTerminalPreExecCommand(topbarOpenPath);
                     repositoryRunCommand.setTerminalRunCommand("");
-                    if (repositoryRunCommand.terminalRunKey) {
-                      window.localStorage.removeItem(repositoryRunCommand.terminalRunKey);
-                    }
                   }}
                   onClose={() => setExternalTerminalPopoverOpen(false)}
                 />
@@ -621,11 +618,14 @@ export const Topbar = memo(function Topbar({
               title={
                 !topbarOpenPath
                   ? "当前会话未绑定仓库路径，无法打开外部终端"
-                : withRepositoryShortcutHint(repositoryRunCommand.terminalRunCommand.trim()
-                    ? `在外部终端打开并执行：${repositoryRunCommand.terminalRunCommand
-                        .trim()
-                        .slice(0, 40)}${repositoryRunCommand.terminalRunCommand.trim().length > 40 ? "…" : ""}（右键配置）`
-                    : "在外部终端打开（右键配置运行指令）", shortcutHints.terminal)
+                  : withRepositoryShortcutHint(
+                      topbarTerminalPreExec.source === "workspace"
+                        ? `在外部终端打开 · 预执行：${formatPreExecCommandPreview(topbarTerminalPreExec.command)}（右键配置）`
+                        : topbarTerminalPreExec.source === "global"
+                          ? `在外部终端打开 · 全局预执行：${formatPreExecCommandPreview(topbarTerminalPreExec.command)}（右键覆盖）`
+                          : "在外部终端打开（右键配置预执行命令）",
+                      shortcutHints.terminal,
+                    )
               }
               open={externalTerminalPopoverOpen ? false : undefined}
             >
@@ -636,13 +636,11 @@ export const Topbar = memo(function Topbar({
                 disabled={!topbarOpenPath}
                 onClick={() => {
                   if (!topbarOpenPath) return;
-                  const cmd = repositoryRunCommand.terminalRunCommand.trim();
-                  const handler = cmd
-                    ? tryOpenWorkspaceInDefaultTerminalWithCommand
-                    : tryOpenWorkspaceInDefaultTerminal;
-                  void handler(topbarOpenPath, cmd).then((result) => {
-                    if (!result.ok) message.warning(result.message);
-                  });
+                  void tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand(topbarOpenPath).then(
+                    (result) => {
+                      if (!result.ok) message.warning(result.message);
+                    },
+                  );
                 }}
                 onContextMenu={(event) => {
                   if (!topbarOpenPath) return;
@@ -662,13 +660,11 @@ export const Topbar = memo(function Topbar({
             onSelectOpenAppId={setSelectedOpenAppId}
             onOpenInTerminal={() => {
               if (!topbarOpenPath) return;
-              const cmd = repositoryRunCommand.terminalRunCommand.trim();
-              const handler = cmd
-                ? tryOpenWorkspaceInDefaultTerminalWithCommand
-                : tryOpenWorkspaceInDefaultTerminal;
-              void handler(topbarOpenPath, cmd).then((result) => {
-                if (!result.ok) message.warning(result.message);
-              });
+              void tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand(topbarOpenPath).then(
+                (result) => {
+                  if (!result.ok) message.warning(result.message);
+                },
+              );
             }}
             onOpenDirectory={() => {
               if (!topbarOpenPath) return;

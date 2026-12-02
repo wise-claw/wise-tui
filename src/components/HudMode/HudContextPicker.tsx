@@ -29,6 +29,11 @@ import {
   saveCachedOpencodeModels,
   saveCachedQoderModels,
 } from "../../services/executionEngineModelListCache";
+import {
+  loadExecutionEngineModelDefaults,
+  saveExecutionEngineDefaultModel,
+} from "../../services/executionEngineModelDefaults";
+import { resolveEngineSwitchComposerModel } from "../../utils/newSessionComposerDefaults";
 import { listCodexModels, type CodexModelListItem } from "../../services/codex";
 import { listCursorModels, type CursorModelListItem } from "../../services/cursorAgent";
 import { listOpencodeModels, type OpencodeModelListItem } from "../../services/opencode";
@@ -346,8 +351,13 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
     "选择仓库";
 
   useEffect(() => {
+    void loadExecutionEngineModelDefaults().catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
     if (optimisticEngine != null && snapshot.engine === optimisticEngine) {
       setOptimisticEngine(null);
+      setOptimisticModel(null);
     }
   }, [optimisticEngine, snapshot.engine]);
 
@@ -642,7 +652,7 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
         if (hudRuntimeBusyBlocksEngineSwitch(engine, key, snapshot.busy)) return;
         if (key !== engine) {
           setOptimisticEngine(key);
-          setOptimisticModel(null);
+          setOptimisticModel(resolveEngineSwitchComposerModel(key, sessionModel, engine));
           void wiseHudSetEngine(key, sessionId);
         }
         close();
@@ -653,6 +663,7 @@ export function HudContextPicker({ snapshot, onOverlayWantedChange }: HudContext
         return;
       }
       setOptimisticModel(key);
+      void saveExecutionEngineDefaultModel(engine, key).catch(() => undefined);
       void wiseHudSetModel(key, sessionId);
       close();
     },

@@ -18,6 +18,7 @@ import {
   CloseOutlined,
   CopyOutlined,
   DownOutlined,
+  FolderOutlined,
   FormOutlined,
   GatewayOutlined,
   LinkOutlined,
@@ -44,13 +45,20 @@ import { useAgentRegistryDeepseekAvailable } from "../../hooks/useAgentRegistryD
 import { useAgentRegistryCodebuddyAvailable } from "../../hooks/useAgentRegistryCodebuddyAvailable";
 import {
   addCollabMemory,
+  BOT_TEAM_PRESETS,
+  BOT_TEMPLATE_CATEGORIES,
+  buildGlobalBotAgentConfig,
   controlCollabRequirement,
   createBotThread,
   createCollabAgent,
+  createCollabGroup,
   dispatchCollabIntent,
+  filterGlobalBotTemplates,
+  findBotTeamPreset,
   formatCollabError,
   getCollabAgent,
   getCollabAgentRevision,
+  getCollabCapabilityMatrix,
   getCollabRequirementSnapshot,
   GLOBAL_BOT_TEMPLATES,
   listBotApprovals,
@@ -60,6 +68,7 @@ import {
   listBotThreads,
   listBotWorkspaceFiles,
   listCollabAgents,
+  listCollabGroups,
   listCollabMemories,
   listCollabRequirements,
   markBotRead,
@@ -71,6 +80,8 @@ import {
   updateBotRosterPrefs,
   updateCollabAgent,
   writeBotWorkspaceFile,
+  type BotTeamPreset,
+  type BotTemplateCategory,
   type buildRoutinePresetFromSkill,
   type GlobalBotTemplate,
 } from "../../services/collaboration";
@@ -100,12 +111,14 @@ import type {
   BotRosterItem,
   BotThread,
   BotWorkspaceFileEntry,
+  CollabAgentGroup,
   CollabAgentProfile,
   CollabAgentSummary,
   CollabRequirementSnapshot,
   CollabRequirementSummary,
 } from "../../types/collaboration";
 import {
+  canonicalExecutionEngineId,
   normalizeSessionExecutionEngine,
   type SessionExecutionEngine,
 } from "../../constants/sessionExecutionEngine";
@@ -137,6 +150,9 @@ import { CollabAgentCreateModal } from "../Collaboration/agents/CollabAgentCreat
 import { BotAvatar } from "./BotAvatar";
 import { BotRosterSidebar } from "./BotRosterSidebar";
 import { BotFloatingHeader } from "./BotFloatingHeader";
+import { WindowChromeDragUnderlay } from "../shared/WindowChromeDragUnderlay";
+import { BotTeamCreateModal } from "./BotTeamCreateModal";
+import { BotTeamStage } from "./BotTeamStage";
 import {
   BotBrowserPanel,
   useBotBrowserTabs,
@@ -153,7 +169,8 @@ import {
   extractMemoryDraftFromReply,
   formatRoutineTriggerShort,
   partitionBackgroundTasks,
-  resolveInitialBotId,
+  resolveInitialWorkbenchSelection,
+  type BotWorkbenchSelection,
 } from "./botWorkbenchHelpers";
 import "../Collaboration/agents/GlobalAgentWorkspace.css";
 import "./BotWorkbench.css";
@@ -183,14 +200,34 @@ function deriveBotThreadTitle(text?: string): string {
   return cleaned.length > 24 ? `${cleaned.slice(0, 24)}…` : cleaned;
 }
 
-const STARTER_TEAM_TEMPLATE_IDS = ["launch-partner", "research-scout", "writing-partner"] as const;
-const STARTER_TEAM_TEMPLATE_ID_SET = new Set<string>(STARTER_TEAM_TEMPLATE_IDS);
+const DEV_TEAM_PRESET = findBotTeamPreset("dev-full-lifecycle");
+const DEV_TEAM_TEMPLATE_ID_SET = new Set<string>(DEV_TEAM_PRESET.templateIds);
+const GENERAL_TEAM_PRESET = findBotTeamPreset("starter-general");
+const GENERAL_TEAM_TEMPLATE_ID_SET = new Set<string>(GENERAL_TEAM_PRESET.templateIds);
+
+function getTemplatePackBadge(templateId: string): { label: string; title: string; tone: "dev" | "general" } | null {
+  if (DEV_TEAM_TEMPLATE_ID_SET.has(templateId)) {
+    return {
+      label: DEV_TEAM_PRESET.shortTag,
+      title: `包含在「一键组建${DEV_TEAM_PRESET.label}」中`,
+      tone: "dev",
+    };
+  }
+  if (GENERAL_TEAM_TEMPLATE_ID_SET.has(templateId)) {
+    return {
+      label: GENERAL_TEAM_PRESET.shortTag,
+      title: `包含在「${GENERAL_TEAM_PRESET.label}」团队套件中`,
+      tone: "general",
+    };
+  }
+  return null;
+}
 
 interface BotTemplateCapabilityChip {
   key: string;
   label: string;
   title: string;
-  tone: "routine" | "webhook" | "guard" | "parallel";
+  tone: "routine" | "webhook" | "guard" | "parallel" | "repo";
 }
 
 function getTemplateCapabilityChips(tpl: GlobalBotTemplate): BotTemplateCapabilityChip[] {
@@ -230,6 +267,14 @@ function getTemplateCapabilityChips(tpl: GlobalBotTemplate): BotTemplateCapabili
       tone: "parallel",
     });
   }
+  if (tpl.workspaceHint) {
+    chips.push({
+      key: "repo",
+      label: "关联仓库",
+      title: tpl.workspaceHint,
+      tone: "repo",
+    });
+  }
   return chips;
 }
 
@@ -237,6 +282,7 @@ function renderTemplateCapabilityIcon(tone: BotTemplateCapabilityChip["tone"]) {
   if (tone === "webhook") return <GatewayOutlined />;
   if (tone === "routine") return <ClockCircleOutlined />;
   if (tone === "guard") return <SafetyOutlined />;
+  if (tone === "repo") return <FolderOutlined />;
   return <ThunderboltOutlined />;
 }
 
@@ -972,9 +1018,22 @@ function BotActiveStage({
     if (!agent || !runtimeConfig || savingDefaultRuntime) return;
     setSavingDefaultRuntime(true);
     try {
-      const fresh = await getCollabAgent(agentId);
+      const [fresh, matrix] = await Promise.all([
+        getCollabAgent(agentId),
+        getCollabCapabilityMatrix().catch(() => null),
+      ]);
       const nextEngine = engineOverride ?? defaultEngineNormalized;
       const nextModel = currentModelNormalized || null;
+      const cap = matrix?.[canonicalExecutionEngineId(nextEngine)];
+      const supportsStrict =
+        !cap ||
+        (cap.independentInstructions === "verified" &&
+          cap.memoryIsolation === "verified" &&
+          cap.mcpRestriction === "verified");
+      const nextRunPolicy =
+        !supportsStrict && fresh.profile.draft.runPolicy.isolation === "strict"
+          ? { ...fresh.profile.draft.runPolicy, isolation: "best_effort" as const }
+          : fresh.profile.draft.runPolicy;
       const updated = await updateCollabAgent({
         agentId,
         expectedRowVersion: fresh.profile.rowVersion,
@@ -982,13 +1041,18 @@ function BotActiveStage({
           ...fresh.profile.draft,
           engineId: nextEngine,
           model: nextModel,
+          runPolicy: nextRunPolicy,
         },
       });
       await publishCollabAgent(agentId, updated.rowVersion, "从对话底栏设为默认引擎/模型");
       setEngineOverride(undefined);
       setModelOverride(undefined);
+      const relaxedNote =
+        nextRunPolicy.isolation !== fresh.profile.draft.runPolicy.isolation
+          ? "（已自动切换为尽力隔离）"
+          : "";
       message.success(
-        `已将 ${engineDisplayBadge(nextEngine).label}${nextModel ? ` · ${nextModel}` : ""} 设为「${activeBotName}」默认配置`,
+        `已将 ${engineDisplayBadge(nextEngine).label}${nextModel ? ` · ${nextModel}` : ""} 设为「${activeBotName}」默认配置${relaxedNote}`,
       );
       await reload();
       onRosterChanged();
@@ -1916,23 +1980,33 @@ export const BotWorkbench = memo(function BotWorkbench({
     browser.openUrl(browserOpenRequest.url);
   }, [browser, browserOpenRequest]);
   const [roster, setRoster] = useState<BotRosterItem[]>([]);
+  const [teams, setTeams] = useState<CollabAgentGroup[]>([]);
   const [allAgents, setAllAgents] = useState<CollabAgentSummary[]>([]);
   const [loading, setLoading] = useState(false);
-  const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
+  const [selection, setSelection] = useState<BotWorkbenchSelection>(null);
   const [rosterOpen, setRosterOpen] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [creatingTeam, setCreatingTeam] = useState<{
+    open: boolean;
+    initialAgentIds?: string[];
+  }>({ open: false });
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [editingBotId, setEditingBotId] = useState<string | null>(null);
   const [sharingBotId, setSharingBotId] = useState<string | null>(null);
   const [provisioningTemplateId, setProvisioningTemplateId] = useState<string | null>(null);
-  const [provisioningStarterTeam, setProvisioningStarterTeam] = useState(false);
+  const [provisioningTeamPresetId, setProvisioningTeamPresetId] = useState<BotTeamPreset["id"] | null>(null);
+  const [templateCategory, setTemplateCategory] = useState<"all" | BotTemplateCategory>("all");
+  const [modalTemplateCategory, setModalTemplateCategory] = useState<"all" | BotTemplateCategory>("all");
   const [requestedInspectorTab, setRequestedInspectorTab] = useState<BotInspectorTab | null>(null);
   const [requestedAction, setRequestedAction] = useState<{
     kind: "dispatch-bg-task" | "task-brief" | "new-chat";
     nonce: number;
   } | null>(null);
   const actionNonceRef = useRef(0);
+
+  const selectedBotId = selection?.kind === "bot" ? selection.agentId : null;
+  const selectedTeamId = selection?.kind === "team" ? selection.groupId : null;
 
   useEffect(() => {
     const applyPendingIntent = () => {
@@ -1941,7 +2015,7 @@ export const BotWorkbench = memo(function BotWorkbench({
       const intent = consumeWorkbenchNavigationIntent("bot", peeked.id);
       if (!intent) return;
       if (intent.agentId) {
-        setSelectedBotId(intent.agentId);
+        setSelection({ kind: "bot", agentId: intent.agentId });
       }
       if (intent.tab && VALID_BOT_INSPECTOR_TABS.has(intent.tab as BotInspectorTab)) {
         setRequestedInspectorTab(intent.tab as BotInspectorTab);
@@ -1955,21 +2029,28 @@ export const BotWorkbench = memo(function BotWorkbench({
     return subscribeWorkbenchNavigationIntent(applyPendingIntent);
   }, []);
 
-  const selectedBotIdRef = useRef<string | null>(selectedBotId);
-  selectedBotIdRef.current = selectedBotId;
+  const selectionRef = useRef<BotWorkbenchSelection>(selection);
+  selectionRef.current = selection;
 
   const loadRoster = useCallback(async () => {
     setLoading(true);
     try {
-      const [items, agents] = await Promise.all([
+      const [items, agents, groupRows] = await Promise.all([
         listBotRoster(false),
         listCollabAgents(false).catch(() => [] as CollabAgentSummary[]),
+        listCollabGroups(false).catch(() => [] as CollabAgentGroup[]),
       ]);
       setRoster(items);
       setAllAgents(agents);
+      setTeams(groupRows);
       syncBotActivityBadgeFromRoster(items);
-      const nextId = resolveInitialBotId(items, requestedBotId, selectedBotIdRef.current);
-      setSelectedBotId(nextId);
+      const nextSelection = resolveInitialWorkbenchSelection(
+        items,
+        groupRows,
+        requestedBotId,
+        selectionRef.current,
+      );
+      setSelection(nextSelection);
     } catch (e) {
       message.error(formatCollabError(e));
     } finally {
@@ -2004,13 +2085,13 @@ export const BotWorkbench = memo(function BotWorkbench({
 
   useEffect(() => {
     if (requestedBotId && roster.some((item) => item.agent.id === requestedBotId)) {
-      setSelectedBotId(requestedBotId);
+      setSelection({ kind: "bot", agentId: requestedBotId });
     }
   }, [requestedBotId, roster]);
 
   const handleSelectBot = useCallback(
     (agentId: string) => {
-      setSelectedBotId(agentId);
+      setSelection({ kind: "bot", agentId });
       const target = roster.find((item) => item.agent.id === agentId);
       if (target?.hasUnread) {
         void markBotRead(agentId)
@@ -2020,6 +2101,10 @@ export const BotWorkbench = memo(function BotWorkbench({
     },
     [loadRoster, roster],
   );
+
+  const handleSelectTeam = useCallback((groupId: string) => {
+    setSelection({ kind: "team", groupId });
+  }, []);
 
   const handleQuickCreateFromTemplate = useCallback(
     async (tpl: GlobalBotTemplate) => {
@@ -2031,22 +2116,14 @@ export const BotWorkbench = memo(function BotWorkbench({
           name,
           description: tpl.description,
           avatarColor: tpl.avatarColor,
-          config: {
-            scope: "global",
-            soulMd: tpl.soulMd,
-            agentsMd: tpl.agentsMd,
-            engineId: "claude",
-            model: null,
-            approvalPolicy: tpl.approvalPolicy,
-            memoryPolicy: { enabled: true, autoSaveVerified: true, maxItems: 20 },
-          },
+          config: buildGlobalBotAgentConfig(tpl),
         });
         if (created.status !== "enabled") {
           await setCollabAgentStatus(created.id, "enable", created.rowVersion).catch(() => {});
         }
         await updateBotRosterPrefs({
           agentId: created.id,
-          pinned: roster.filter((r) => r.pinned).length < 3,
+          pinned: roster.filter((r) => r.pinned).length < 5,
           avatarStyle: tpl.avatarStyle ?? "pixel",
           roleBadge: tpl.roleBadge ?? tpl.label,
         }).catch(() => {});
@@ -2071,7 +2148,7 @@ export const BotWorkbench = memo(function BotWorkbench({
         }
         message.success(`已创建并启用 Bot「${created.name}」`);
         setTemplatesOpen(false);
-        setSelectedBotId(created.id);
+        setSelection({ kind: "bot", agentId: created.id });
         await loadRoster();
       } catch (e) {
         message.error(formatCollabError(e));
@@ -2082,51 +2159,142 @@ export const BotWorkbench = memo(function BotWorkbench({
     [loadRoster, message, roster],
   );
 
-  const handleProvisionStarterTeam = useCallback(async () => {
-    const starterTemplates = STARTER_TEAM_TEMPLATE_IDS
-      .map((id) => GLOBAL_BOT_TEMPLATES.find((t) => t.id === id))
-      .filter((t): t is GlobalBotTemplate => Boolean(t));
-    if (starterTemplates.length === 0) return;
+  const handleProvisionTeamPreset = useCallback(
+    async (presetId: BotTeamPreset["id"] = "dev-full-lifecycle") => {
+      const preset = findBotTeamPreset(presetId);
+      const presetTemplates = preset.templateIds
+        .map((id) => GLOBAL_BOT_TEMPLATES.find((t) => t.id === id))
+        .filter((t): t is GlobalBotTemplate => Boolean(t));
+      if (presetTemplates.length === 0) return;
 
-    setProvisioningStarterTeam(true);
-    try {
-      let firstCreatedId: string | null = null;
-      for (const [idx, tpl] of starterTemplates.entries()) {
-        const created = await createCollabAgent({
-          name: tpl.label,
-          description: tpl.description,
-          avatarColor: tpl.avatarColor,
-          config: {
-            scope: "global",
-            soulMd: tpl.soulMd,
-            agentsMd: tpl.agentsMd,
-            engineId: "claude",
-            model: null,
-            approvalPolicy: tpl.approvalPolicy,
-            memoryPolicy: { enabled: true, autoSaveVerified: true, maxItems: 20 },
-          },
-        });
-        if (created.status !== "enabled") {
-          await setCollabAgentStatus(created.id, "enable", created.rowVersion).catch(() => {});
+      setProvisioningTeamPresetId(preset.id);
+      try {
+        const createdIds: string[] = [];
+        let leadAgentId: string | null = null;
+        const usedNames = new Set(roster.map((r) => r.agent.name));
+        for (const [idx, tpl] of presetTemplates.entries()) {
+          let name = tpl.label;
+          let suffix = 2;
+          while (usedNames.has(name)) {
+            name = `${tpl.label} ${suffix}`;
+            suffix += 1;
+          }
+          usedNames.add(name);
+
+          const created = await createCollabAgent({
+            name,
+            description: tpl.description,
+            avatarColor: tpl.avatarColor,
+            config: buildGlobalBotAgentConfig(tpl),
+          });
+          if (created.status !== "enabled") {
+            await setCollabAgentStatus(created.id, "enable", created.rowVersion).catch(() => {});
+          }
+          await updateBotRosterPrefs({
+            agentId: created.id,
+            pinned: false,
+            pinOrder: idx + 1,
+            avatarStyle: tpl.avatarStyle ?? "pixel",
+            roleBadge: tpl.roleBadge ?? tpl.label,
+          }).catch(() => {});
+          if (tpl.suggestedRoutine) {
+            await saveAgentAutomation({
+              id: "",
+              name: tpl.suggestedRoutine.name,
+              agentId: created.id,
+              prompt: tpl.suggestedRoutine.prompt,
+              triggerKind: tpl.suggestedRoutine.triggerKind,
+              intervalMinutes: tpl.suggestedRoutine.intervalMinutes ?? 60,
+              scheduleExpr: tpl.suggestedRoutine.scheduleExpr ?? "",
+              eventName: tpl.suggestedRoutine.eventName ?? "",
+              webhookToken: null,
+              skillId: null,
+              isolateThread: true,
+              enabled: false,
+              nextRunAt: 0,
+              revision: 0,
+              lastRun: null,
+            }).catch(() => {});
+          }
+          if (preset.leadTemplateId === tpl.id) {
+            leadAgentId = created.id;
+          }
+          createdIds.push(created.id);
         }
-        await updateBotRosterPrefs({
-          agentId: created.id,
+
+        const usedTeamNames = new Set(teams.filter((t) => !t.archivedAt).map((t) => t.name));
+        let teamName = preset.label;
+        let teamSuffix = 2;
+        while (usedTeamNames.has(teamName)) {
+          teamName = `${preset.label} ${teamSuffix}`;
+          teamSuffix += 1;
+        }
+        const effectiveOrgMode = preset.orgMode ?? "lead";
+        const effectiveLeadId =
+          effectiveOrgMode === "lead" ? leadAgentId ?? createdIds[0] ?? null : null;
+        const createdTeam = await createCollabGroup({
+          name: teamName,
+          description: preset.description,
+          avatarColor: preset.id === "dev-full-lifecycle" ? "#4f46e5" : "#ec4899",
+          orgMode: effectiveOrgMode,
+          leadAgentId: effectiveLeadId,
+          templatePresetId: preset.id,
           pinned: true,
-          pinOrder: idx + 1,
-          avatarStyle: tpl.avatarStyle ?? "pixel",
-          roleBadge: tpl.roleBadge ?? tpl.label,
-        }).catch(() => {});
-        if (!firstCreatedId) firstCreatedId = created.id;
+          projectId: null,
+          repositoryId: null,
+          agentIds: createdIds,
+          scope: {
+            agentsMd: `团队目标：${preset.description}\n协作方式：由团队统领统一接收目标并梳理全体成员分工，按阶段通过 @成员 精准派发任务，各成员专注交付并向统领汇报，最终由统领汇总结果给用户。`,
+            knowledgeRefs: [],
+            skillsEnable: [],
+            skillsDisable: [],
+            mcpsEnable: [],
+            mcpsDisable: [],
+          },
+          requestId: newCollabRequestId(`preset-team-${preset.id}`),
+        });
+
+        message.success(
+          `已一键组建团队 Bot「${createdTeam.name}」（${presetTemplates.map((t) => t.label).join(" / ")}）`,
+        );
+        setSelection({ kind: "team", groupId: createdTeam.id });
+        await loadRoster();
+      } catch (e) {
+        message.error(formatCollabError(e));
+      } finally {
+        setProvisioningTeamPresetId(null);
       }
-      message.success("已一键组建「发布搭档 / 研究搭档 / 写作搭档」团队并置顶");
-      if (firstCreatedId) setSelectedBotId(firstCreatedId);
-      await loadRoster();
-    } catch (e) {
-      message.error(formatCollabError(e));
-    } finally {
-      setProvisioningStarterTeam(false);
-    }
-  }, [loadRoster, message]);
+    },
+    [loadRoster, message, roster, teams],
+  );
+
+  const visibleOnboardingTemplates = useMemo(
+    () => filterGlobalBotTemplates(templateCategory),
+    [templateCategory],
+  );
+
+  const visibleModalTemplates = useMemo(
+    () => filterGlobalBotTemplates(modalTemplateCategory),
+    [modalTemplateCategory],
+  );
+
+  const teamPresetMenuItems = useMemo<MenuProps["items"]>(
+    () =>
+      BOT_TEAM_PRESETS.map((preset) => ({
+        key: preset.id,
+        label: (
+          <div className="bot-team-preset-menu__item">
+            <div className="bot-team-preset-menu__title">
+              <span>{preset.label}</span>
+              <span className="bot-team-preset-menu__count">{preset.templateIds.length} 位</span>
+            </div>
+            <div className="bot-team-preset-menu__desc">{preset.description}</div>
+          </div>
+        ),
+        onClick: () => void handleProvisionTeamPreset(preset.id),
+      })),
+    [handleProvisionTeamPreset],
+  );
 
   const selectedRosterItem = useMemo(
     () => roster.find((item) => item.agent.id === selectedBotId) ?? null,
@@ -2172,21 +2340,35 @@ export const BotWorkbench = memo(function BotWorkbench({
     [agentLinksById, selectedBotId],
   );
 
+  const selectedTeam = useMemo(
+    () =>
+      selectedTeamId
+        ? teams.find((t) => !t.archivedAt && t.id === selectedTeamId) ?? null
+        : null,
+    [selectedTeamId, teams],
+  );
+
   return (
     <div className="bot-workbench" aria-label="Bot 搭档工作台">
       {rosterOpen && (
         <BotRosterSidebar
           roster={roster}
+          teams={teams}
           selectedBotId={selectedBotId}
+          selectedTeamId={selectedTeamId}
           repositories={repositories}
           loading={loading}
           onSelectBot={handleSelectBot}
+          onSelectTeam={handleSelectTeam}
           onStartNewChat={(id) => {
             handleSelectBot(id);
             actionNonceRef.current += 1;
             setRequestedAction({ kind: "new-chat", nonce: actionNonceRef.current });
           }}
           onCreateNew={() => setCreating(true)}
+          onCreateTeam={(initialAgentIds) =>
+            setCreatingTeam({ open: true, initialAgentIds })
+          }
           onOpenTemplates={() => setTemplatesOpen(true)}
           onImportBlueprint={() => setImporting(true)}
           onConfigureBot={(id) => setEditingBotId(id)}
@@ -2198,7 +2380,26 @@ export const BotWorkbench = memo(function BotWorkbench({
       )}
 
       <div className="bot-workbench__stage-wrap">
-        {selectedBotId ? (
+        {selectedTeam ? (
+          <BotTeamStage
+            key={selectedTeam.id}
+            group={selectedTeam}
+            roster={roster}
+            allAgents={allAgents}
+            repositories={repositories}
+            rosterOpen={rosterOpen}
+            onToggleRoster={() => setRosterOpen((v) => !v)}
+            onOpenBot={handleSelectBot}
+            onConfigureBot={(id) => setEditingBotId(id)}
+            onTeamsChanged={() => void loadRoster()}
+            onTeamArchived={(archivedId) => {
+              if (selectedTeamId === archivedId) {
+                setSelection(roster[0] ? { kind: "bot", agentId: roster[0].agent.id } : null);
+              }
+              void loadRoster();
+            }}
+          />
+        ) : selectedBotId ? (
           <BotActiveStage
             key={selectedBotId}
             agentId={selectedBotId}
@@ -2219,7 +2420,9 @@ export const BotWorkbench = memo(function BotWorkbench({
             onOpenChannels={onOpenChannels}
           />
         ) : (
-          <div className="bot-workbench-onboarding">
+          <>
+            <WindowChromeDragUnderlay className="bot-workbench-onboarding__drag" />
+            <div className="bot-workbench-onboarding">
             <div className="bot-workbench-onboarding__inner">
               <div className="bot-workbench-onboarding__hero">
                 <div className="bot-workbench-onboarding__avatars" aria-hidden="true">
@@ -2246,27 +2449,48 @@ export const BotWorkbench = memo(function BotWorkbench({
                   组建你的 <span className="bot-workbench-onboarding__title-num">24×7</span> AI Bot 搭档团队
                 </h2>
                 <p className="bot-workbench-onboarding__subtitle">
-                  每位 Bot 拥有独立工作区、长期记忆与技能沉淀，支持多引擎后台并行、人工审批把关及{" "}
+                  支持以「单个 Bot」或「团队 Bot」灵活组织：团队共享对话 @ 协作，每位成员同时保有独立工作区、长期记忆、技能沉淀与{" "}
                   <span className="bot-workbench-onboarding__nowrap">定时 / Webhook</span> 自动触发。
                 </p>
                 <div className="bot-workbench-onboarding__actions">
-                  <Tooltip title="一键创建并置顶「发布搭档 / 研究搭档 / 写作搭档」">
-                    <Button
-                      type="primary"
-                      className="bot-workbench-onboarding__primary-btn"
-                      icon={<TeamOutlined />}
-                      loading={provisioningStarterTeam}
-                      onClick={() => void handleProvisionStarterTeam()}
+                  <div className="bot-workbench-onboarding__team-split">
+                    <Tooltip title={DEV_TEAM_PRESET.description}>
+                      <Button
+                        type="primary"
+                        className="bot-workbench-onboarding__primary-btn bot-workbench-onboarding__primary-btn--main"
+                        icon={<TeamOutlined />}
+                        loading={provisioningTeamPresetId != null}
+                        onClick={() => void handleProvisionTeamPreset("dev-full-lifecycle")}
+                      >
+                        一键组建研发团队
+                      </Button>
+                    </Tooltip>
+                    <Dropdown
+                      trigger={["click"]}
+                      menu={{ items: teamPresetMenuItems }}
+                      disabled={provisioningTeamPresetId != null}
                     >
-                      一键组建初始团队
-                    </Button>
-                  </Tooltip>
+                      <Button
+                        type="primary"
+                        className="bot-workbench-onboarding__primary-btn bot-workbench-onboarding__primary-btn--menu"
+                        icon={<DownOutlined />}
+                        aria-label="选择团队预设套件"
+                      />
+                    </Dropdown>
+                  </div>
+                  <Button
+                    className="bot-workbench-onboarding__secondary-btn"
+                    icon={<TeamOutlined />}
+                    onClick={() => setCreatingTeam({ open: true })}
+                  >
+                    自定义组建团队
+                  </Button>
                   <Button
                     className="bot-workbench-onboarding__secondary-btn"
                     icon={<PlusOutlined />}
                     onClick={() => setCreating(true)}
                   >
-                    自定义新建
+                    新建单个 Bot
                   </Button>
                   <Button
                     className="bot-workbench-onboarding__secondary-btn"
@@ -2283,17 +2507,33 @@ export const BotWorkbench = memo(function BotWorkbench({
                   <div className="bot-workbench-onboarding__section-title">
                     <span>预设搭档模板</span>
                     <span className="bot-workbench-onboarding__section-count">
-                      {GLOBAL_BOT_TEMPLATES.length}
+                      {visibleOnboardingTemplates.length}
                     </span>
                   </div>
-                  <span className="bot-workbench-onboarding__section-hint">
-                    开箱即用，创建后可随时调整人设与自动化
-                  </span>
+                  <div className="bot-preset-filters" role="tablist" aria-label="按场景筛选模板">
+                    {BOT_TEMPLATE_CATEGORIES.map((cat) => {
+                      const activeCat = templateCategory === cat.id;
+                      const count = filterGlobalBotTemplates(cat.id).length;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={activeCat}
+                          className={`bot-preset-filter-btn${activeCat ? " is-active" : ""}`}
+                          onClick={() => setTemplateCategory(cat.id)}
+                        >
+                          <span>{cat.label}</span>
+                          <span className="bot-preset-filter-btn__count">{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div className="bot-preset-grid">
-                  {GLOBAL_BOT_TEMPLATES.map((tpl) => {
-                    const isStarter = STARTER_TEAM_TEMPLATE_ID_SET.has(tpl.id);
+                  {visibleOnboardingTemplates.map((tpl) => {
+                    const packBadge = getTemplatePackBadge(tpl.id);
                     const chips = getTemplateCapabilityChips(tpl);
                     return (
                       <article
@@ -2312,12 +2552,12 @@ export const BotWorkbench = memo(function BotWorkbench({
                           <div className="bot-preset-card__identity">
                             <div className="bot-preset-card__title-row">
                               <span className="bot-preset-card__title">{tpl.label}</span>
-                              {isStarter && (
+                              {packBadge && (
                                 <span
-                                  className="bot-preset-card__starter-tag"
-                                  title="包含在「一键组建初始团队」中"
+                                  className={`bot-preset-card__starter-tag bot-preset-card__starter-tag--${packBadge.tone}`}
+                                  title={packBadge.title}
                                 >
-                                  初始团队
+                                  {packBadge.label}
                                 </span>
                               )}
                             </div>
@@ -2357,20 +2597,57 @@ export const BotWorkbench = memo(function BotWorkbench({
                 </div>
               </section>
             </div>
-          </div>
+            </div>
+          </>
         )}
       </div>
 
       <Modal
-        width={820}
+        width={860}
         open={templatesOpen}
         onCancel={() => setTemplatesOpen(false)}
         footer={null}
         title="从预设角色模板快速创建 Bot 搭档"
       >
+        <div className="bot-preset-modal__toolbar">
+          <div className="bot-preset-filters" role="tablist" aria-label="按场景筛选预设模板">
+            {BOT_TEMPLATE_CATEGORIES.map((cat) => {
+              const activeCat = modalTemplateCategory === cat.id;
+              const count = filterGlobalBotTemplates(cat.id).length;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeCat}
+                  className={`bot-preset-filter-btn${activeCat ? " is-active" : ""}`}
+                  onClick={() => setModalTemplateCategory(cat.id)}
+                >
+                  <span>{cat.label}</span>
+                  <span className="bot-preset-filter-btn__count">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+          <Dropdown
+            trigger={["click"]}
+            menu={{ items: teamPresetMenuItems }}
+            disabled={provisioningTeamPresetId != null}
+          >
+            <Button
+              size="small"
+              type="primary"
+              ghost
+              icon={<TeamOutlined />}
+              loading={provisioningTeamPresetId != null}
+            >
+              一键组建团队套件 <DownOutlined />
+            </Button>
+          </Dropdown>
+        </div>
         <div className="bot-preset-grid bot-preset-grid--modal">
-          {GLOBAL_BOT_TEMPLATES.map((tpl) => {
-            const isStarter = STARTER_TEAM_TEMPLATE_ID_SET.has(tpl.id);
+          {visibleModalTemplates.map((tpl) => {
+            const packBadge = getTemplatePackBadge(tpl.id);
             const chips = getTemplateCapabilityChips(tpl);
             return (
               <article
@@ -2389,8 +2666,13 @@ export const BotWorkbench = memo(function BotWorkbench({
                   <div className="bot-preset-card__identity">
                     <div className="bot-preset-card__title-row">
                       <span className="bot-preset-card__title">{tpl.label}</span>
-                      {isStarter && (
-                        <span className="bot-preset-card__starter-tag">初始团队</span>
+                      {packBadge && (
+                        <span
+                          className={`bot-preset-card__starter-tag bot-preset-card__starter-tag--${packBadge.tone}`}
+                          title={packBadge.title}
+                        >
+                          {packBadge.label}
+                        </span>
                       )}
                     </div>
                     <div className="bot-preset-card__badge">
@@ -2429,13 +2711,28 @@ export const BotWorkbench = memo(function BotWorkbench({
         </div>
       </Modal>
 
+      <BotTeamCreateModal
+        open={creatingTeam.open}
+        roster={roster}
+        allAgents={allAgents}
+        repositories={repositories}
+        initialAgentIds={creatingTeam.initialAgentIds}
+        onClose={() => setCreatingTeam({ open: false })}
+        onCreated={(group) => {
+          setCreatingTeam({ open: false });
+          setSelection({ kind: "team", groupId: group.id });
+          void loadRoster();
+        }}
+        onProvisionTeamPreset={handleProvisionTeamPreset}
+      />
+
       <CollabAgentCreateModal
         open={creating}
         defaultScope="global"
         onClose={() => setCreating(false)}
         onCreated={(id) => {
           setCreating(false);
-          setSelectedBotId(id);
+          setSelection({ kind: "bot", agentId: id });
           void loadRoster();
         }}
       />
@@ -2445,7 +2742,7 @@ export const BotWorkbench = memo(function BotWorkbench({
         onClose={() => setImporting(false)}
         onImported={(id) => {
           setImporting(false);
-          setSelectedBotId(id);
+          setSelection({ kind: "bot", agentId: id });
           void loadRoster();
         }}
       />
@@ -2470,7 +2767,7 @@ export const BotWorkbench = memo(function BotWorkbench({
             }}
             onDuplicated={(id) => {
               setEditingBotId(id);
-              setSelectedBotId(id);
+              setSelection({ kind: "bot", agentId: id });
               void loadRoster();
             }}
           />

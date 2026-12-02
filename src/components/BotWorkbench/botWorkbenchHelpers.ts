@@ -2,12 +2,100 @@ import type {
   BotAvatarStyle,
   BotBackgroundTask,
   BotRosterItem,
+  CollabAgentGroup,
   CollabAgentProfile,
 } from "../../types/collaboration";
 import type { AgentAutomation } from "../../services/collaboration/agentAutomations";
 import { formatAutomationIntervalLabel } from "../Collaboration/agents/globalAgentWorkspaceState";
 
 export type BotRosterFilter = "all" | "running" | "approval" | "unread";
+
+export type BotWorkbenchSelection =
+  | { kind: "bot"; agentId: string }
+  | { kind: "team"; groupId: string }
+  | null;
+
+export const BOT_TEAM_ACCENT_COLORS = [
+  "#4f46e5",
+  "#0284c7",
+  "#0d9488",
+  "#d97706",
+  "#ec4899",
+  "#7c3aed",
+] as const;
+
+export function filterBotTeams(
+  teams: readonly CollabAgentGroup[],
+  opts: { query?: string; filter?: BotRosterFilter },
+): CollabAgentGroup[] {
+  const q = (opts.query ?? "").trim().toLowerCase();
+  const filter = opts.filter ?? "all";
+  return teams.filter((team) => {
+    if (team.archivedAt) return false;
+    if (filter === "running") {
+      const activeMembers =
+        team.runningMemberCount ??
+        team.members.filter((m) => m.taskState === "running" || m.taskState === "ready").length;
+      if (activeMembers <= 0) return false;
+    } else if (filter === "approval" || filter === "unread") {
+      // Teams do not hold individual approval queues directly; hide when strictly filtering approvals/unread unless query matches.
+      if (filter === "approval") return false;
+    }
+    if (!q) return true;
+    return (
+      team.name.toLowerCase().includes(q) ||
+      (team.description ?? "").toLowerCase().includes(q) ||
+      (team.latestMessagePreview ?? "").toLowerCase().includes(q) ||
+      team.members.some(
+        (m) =>
+          m.name.toLowerCase().includes(q) ||
+          (m.roleBadge ?? "").toLowerCase().includes(q),
+      )
+    );
+  });
+}
+
+export function indexTeamsByAgentId(
+  teams: readonly CollabAgentGroup[],
+): Map<string, CollabAgentGroup[]> {
+  const map = new Map<string, CollabAgentGroup[]>();
+  for (const team of teams) {
+    if (team.archivedAt) continue;
+    for (const member of team.members) {
+      const list = map.get(member.agentId);
+      if (list) list.push(team);
+      else map.set(member.agentId, [team]);
+    }
+  }
+  return map;
+}
+
+export function resolveInitialWorkbenchSelection(
+  roster: readonly BotRosterItem[],
+  teams: readonly CollabAgentGroup[],
+  requestedBotId: string | null | undefined,
+  current: BotWorkbenchSelection,
+): BotWorkbenchSelection {
+  if (requestedBotId && roster.some((r) => r.agent.id === requestedBotId)) {
+    return { kind: "bot", agentId: requestedBotId };
+  }
+  if (current) {
+    if (current.kind === "team" && teams.some((t) => !t.archivedAt && t.id === current.groupId)) {
+      return current;
+    }
+    if (current.kind === "bot" && roster.some((r) => r.agent.id === current.agentId)) {
+      return current;
+    }
+  }
+  const activeTeam = teams.find((t) => !t.archivedAt);
+  if (roster[0]) {
+    return { kind: "bot", agentId: roster[0].agent.id };
+  }
+  if (activeTeam) {
+    return { kind: "team", groupId: activeTeam.id };
+  }
+  return null;
+}
 
 export const BOT_AVATAR_STYLE_OPTIONS: { value: BotAvatarStyle; label: string }[] = [
   { value: "pixel", label: "像素搭档" },

@@ -39,6 +39,8 @@ import { useDynamicIslandNotificationsSetting } from "./useDynamicIslandNotifica
 import { useHudDetailsSetting } from "./useHudDetailsSetting";
 import { useShowThinkingMessagesSetting } from "./useShowThinkingMessagesSetting";
 import { useDefaultTerminalSetting } from "./useDefaultTerminalSetting";
+import { useDefaultTerminalPreExecCommandSetting } from "./useDefaultTerminalPreExecCommandSetting";
+import { normalizePreExecCommandText } from "../../services/externalTerminalPreExecCommand";
 import { useDefaultExecutionEngineSetting } from "./useDefaultExecutionEngineSetting";
 import { useTerminalThemeModeSetting } from "./useTerminalThemeModeSetting";
 import { claudeSettingsNeedsRawEditor } from "./claudeDefaultSettings";
@@ -101,7 +103,13 @@ export function DefaultConfigPanel() {
   const atMentionDefault = useAtMentionDefaultSetting();
   const atMentionShortcuts = useAtMentionShortcuts();
   const defaultTerminal = useDefaultTerminalSetting();
+  const defaultTerminalPreExec = useDefaultTerminalPreExecCommandSetting();
+  const [terminalPreExecDraft, setTerminalPreExecDraft] = useState(defaultTerminalPreExec.command);
   const terminalThemeMode = useTerminalThemeModeSetting();
+
+  useEffect(() => {
+    setTerminalPreExecDraft(defaultTerminalPreExec.command);
+  }, [defaultTerminalPreExec.command]);
   const fileTreeOpenInNewPane = useFileTreeOpenInNewPaneSetting();
   const sessionAuxReuseInCenterTabs = useSessionAuxReuseInCenterTabsSetting();
   const markdownDefaultOpenMode = useMarkdownDefaultOpenModeSetting();
@@ -785,61 +793,132 @@ export function DefaultConfigPanel() {
     {
       key: "terminal",
       title: "终端",
+      keywords: "外部终端 预执行 启动命令 默认命令 Ghostty iTerm Terminal 内置主题",
       content: (
         <>
           {defaultTerminal.isMac ? (
-            <DefaultConfigRow
-              title="外部终端"
-              detail="在外部打开仓库目录时使用的 macOS 终端"
-              control={
-                defaultTerminal.detected.length > 0 ? (
-                  <div className="app-default-config-terminal-picker">
-                    <Select
-                      size="small"
-                      className="app-default-config-terminal-select"
-                      aria-label="默认终端"
-                      placeholder="选择终端"
-                      loading={defaultTerminal.loading}
-                      disabled={defaultTerminal.loading || defaultTerminal.saving}
-                      value={defaultTerminal.selectedId ?? undefined}
-                      options={defaultTerminal.options}
-                      onChange={(value) => {
-                        void defaultTerminal.save(String(value));
-                      }}
-                    />
-                    <Button
-                      type="link"
-                      size="small"
-                      className="app-default-config-terminal-rescan"
-                      disabled={defaultTerminal.loading || defaultTerminal.saving}
-                      onClick={() => {
-                        void defaultTerminal.refresh();
-                      }}
-                    >
-                      重新检测
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="app-default-config-terminal-picker">
-                    <Typography.Text type="secondary" className="app-default-config-terminal-empty">
-                      {defaultTerminal.loading ? "正在检测终端…" : "未检测到可用的终端应用"}
-                    </Typography.Text>
-                    {!defaultTerminal.loading ? (
+            <>
+              <DefaultConfigRow
+                title="外部终端"
+                detail="在外部打开仓库目录时使用的 macOS 终端"
+                control={
+                  defaultTerminal.detected.length > 0 ? (
+                    <div className="app-default-config-terminal-picker">
+                      <Select
+                        size="small"
+                        className="app-default-config-terminal-select"
+                        aria-label="默认终端"
+                        placeholder="选择终端"
+                        loading={defaultTerminal.loading}
+                        disabled={defaultTerminal.loading || defaultTerminal.saving}
+                        value={defaultTerminal.selectedId ?? undefined}
+                        options={defaultTerminal.options}
+                        onChange={(value) => {
+                          void defaultTerminal.save(String(value));
+                        }}
+                      />
                       <Button
                         type="link"
                         size="small"
                         className="app-default-config-terminal-rescan"
+                        disabled={defaultTerminal.loading || defaultTerminal.saving}
                         onClick={() => {
                           void defaultTerminal.refresh();
                         }}
                       >
                         重新检测
                       </Button>
-                    ) : null}
+                    </div>
+                  ) : (
+                    <div className="app-default-config-terminal-picker">
+                      <Typography.Text type="secondary" className="app-default-config-terminal-empty">
+                        {defaultTerminal.loading ? "正在检测终端…" : "未检测到可用的终端应用"}
+                      </Typography.Text>
+                      {!defaultTerminal.loading ? (
+                        <Button
+                          type="link"
+                          size="small"
+                          className="app-default-config-terminal-rescan"
+                          onClick={() => {
+                            void defaultTerminal.refresh();
+                          }}
+                        >
+                          重新检测
+                        </Button>
+                      ) : null}
+                    </div>
+                  )
+                }
+              />
+              <DefaultConfigRow
+                layout="stack"
+                title="打开预执行命令"
+                hint="打开外部终端后默认按行依次执行；右键侧栏终端图标可为单个工作区单独覆盖。"
+                detail="打开外部终端后自动注入的全局默认预执行命令，每行一条；单个工作区单独配置后会覆盖此项"
+                control={
+                  <div className="app-default-config-terminal-preexec">
+                    <Input.TextArea
+                      size="small"
+                      className="app-default-config-terminal-preexec__input"
+                      aria-label="全局外部终端预执行命令"
+                      autoSize={{ minRows: 2, maxRows: 5 }}
+                      disabled={defaultTerminalPreExec.loading || defaultTerminalPreExec.saving}
+                      value={terminalPreExecDraft}
+                      placeholder={"每行一条命令，打开外部终端后自动依次执行\n例如：\nnvm use 20\nclaude"}
+                      onChange={(event) => setTerminalPreExecDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                          event.preventDefault();
+                          const next = normalizePreExecCommandText(terminalPreExecDraft);
+                          if (next !== defaultTerminalPreExec.command) {
+                            void defaultTerminalPreExec.save(next);
+                          }
+                        }
+                      }}
+                    />
+                    <div className="app-default-config-terminal-preexec__actions">
+                      <span className="app-default-config-terminal-preexec__meta">
+                        {normalizePreExecCommandText(terminalPreExecDraft) !== defaultTerminalPreExec.command
+                          ? "有未保存更改 · ⌘/Ctrl+Enter 保存"
+                          : defaultTerminalPreExec.command
+                            ? "已启用全局默认（所有未单独覆盖的工作区生效）"
+                            : "留空则默认仅打开终端"}
+                      </span>
+                      <div className="app-default-config-terminal-preexec__btns">
+                        {defaultTerminalPreExec.command || terminalPreExecDraft.trim() ? (
+                          <Button
+                            size="small"
+                            disabled={defaultTerminalPreExec.loading || defaultTerminalPreExec.saving}
+                            onClick={() => {
+                              setTerminalPreExecDraft("");
+                              if (defaultTerminalPreExec.command) {
+                                void defaultTerminalPreExec.save("");
+                              }
+                            }}
+                          >
+                            清空
+                          </Button>
+                        ) : null}
+                        <Button
+                          size="small"
+                          type="primary"
+                          loading={defaultTerminalPreExec.saving}
+                          disabled={
+                            defaultTerminalPreExec.loading ||
+                            normalizePreExecCommandText(terminalPreExecDraft) === defaultTerminalPreExec.command
+                          }
+                          onClick={() => {
+                            void defaultTerminalPreExec.save(terminalPreExecDraft);
+                          }}
+                        >
+                          保存
+                        </Button>
+                      </div>
+                    </div>
                   </div>
-                )
-              }
-            />
+                }
+              />
+            </>
           ) : null}
           <DefaultConfigRow
             title="内置主题"

@@ -264,7 +264,11 @@ export interface MultiPaneSharedChatProps {
     userBubblePrompt?: string;
     defaultInstructionApplied?: string;
   }) => boolean;
-  onUpdateSessionModel: (sessionId: string, model: string) => void;
+  onUpdateSessionModel: (
+    sessionId: string,
+    model: string,
+    opts?: { persistDefault?: boolean },
+  ) => void;
   onUpdateSessionConnectionKind: (sessionId: string, kind: ClaudeSessionConnectionKind) => void | Promise<void>;
   /** Per-session ultracode setter；多屏下每屏各自 toggle 自己的标签。 */
   onUpdateSessionUltracode?: (sessionId: string, next: boolean | null) => void;
@@ -393,7 +397,8 @@ const MultiPanePrimaryPane = memo(function MultiPanePrimaryPane({
 }: MultiPanePrimaryPaneProps) {
   const sessionId = session.id;
   const onSessionModelChange = useCallback(
-    (model: string) => shared.onUpdateSessionModel(sessionId, model),
+    (model: string, opts?: { persistDefault?: boolean }) =>
+      shared.onUpdateSessionModel(sessionId, model, opts),
     [shared, sessionId],
   );
   const onSessionConnectionKindChange = useCallback(
@@ -1029,7 +1034,9 @@ const MultiPaneExtraPaneCell = memo(
             onExecute={shared.onExecute}
             onDispatchExecutionEnvironment={shared.onDispatchExecutionEnvironment}
         onDispatchRepositoryMention={shared.onDispatchRepositoryMention}
-            onSessionModelChange={(model) => shared.onUpdateSessionModel(sessionId, model)}
+            onSessionModelChange={(model, opts) =>
+              shared.onUpdateSessionModel(sessionId, model, opts)
+            }
             onSessionConnectionKindChange={(kind) => void shared.onUpdateSessionConnectionKind(sessionId, kind)}
             onUpdateSessionUltracode={shared.onUpdateSessionUltracode}
             onUpdateSessionCodexReasoningEffort={shared.onUpdateSessionCodexReasoningEffort}

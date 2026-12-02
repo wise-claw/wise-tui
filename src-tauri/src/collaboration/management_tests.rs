@@ -391,3 +391,152 @@ fn cli_creates_global_agents_with_explicit_scope_and_optional_activation() {
     let profile = manage(&env, "agent.get", json!({"agentId": agent_id}));
     assert_ne!(profile["profile"]["status"].as_str(), Some("enabled"));
 }
+
+#[test]
+fn management_repository_inspect_and_provision_repo_end_to_end_into_global_team() {
+    let mut env = setup();
+    let album_id: i64 = 99;
+    let album_dir = std::env::temp_dir().join(format!("wise-collab-album-{}", super::super::util::new_id("r")));
+    std::fs::create_dir_all(album_dir.join("src")).unwrap();
+    std::fs::write(
+        album_dir.join("package.json"),
+        json!({
+            "name": "album",
+            "description": "Smart Photo Album App",
+            "scripts": { "dev": "vite", "build": "vite build", "test": "bun test" },
+            "dependencies": { "react": "^19.0.0", "vite": "^6.0.0" },
+            "devDependencies": { "typescript": "^5.7.0" }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(album_dir.join("bun.lock"), "").unwrap();
+    std::fs::write(album_dir.join("README.md"), "# Album\n智能相册应用仓库。").unwrap();
+    std::fs::write(album_dir.join("CLAUDE.md"), "# Album Rules\n使用 Bun 运行测试。").unwrap();
+    env.repos.insert(
+        album_id,
+        super::super::RepoInfo {
+            id: album_id,
+            name: "album".into(),
+            path: album_dir.to_string_lossy().into_owned(),
+            role_tags: vec!["frontend".into()],
+        },
+    );
+
+    // Create a global Bot + global Team (全流程研发团队, 全局空间, no repositoryId).
+    let lead = manage(
+        &env,
+        "agent.create",
+        json!({
+            "name": "需求与架构搭档",
+            "scope": "global",
+            "activate": true,
+            "config": { "runPolicy": { "isolation": "best_effort" } }
+        }),
+    );
+    let team = manage(
+        &env,
+        "group.create",
+        json!({
+            "name": "全流程研发团队",
+            "description": "端到端研发闭环",
+            "agentIds": [lead["id"].as_str().unwrap()],
+            "orgMode": "lead"
+        }),
+    );
+    let team_id = team["id"].as_str().unwrap();
+    assert!(team["repositoryId"].is_null());
+
+    // 1. Inspect `album` by repositoryName.
+    let inspected = manage(&env, "repository.inspect", json!({ "repositoryName": "album" }));
+    assert_eq!(inspected["repository"]["id"], album_id);
+    let stack: Vec<&str> = inspected["techStack"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(stack.contains(&"Bun"));
+    assert!(stack.contains(&"React"));
+    assert!(stack.contains(&"Vite"));
+    assert!(stack.contains(&"TypeScript"));
+    let cmds: Vec<&str> = inspected["recommendedCommands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(cmds.contains(&"bun test"));
+    assert!(cmds.contains(&"bun run build"));
+    assert!(inspected["nativeDocs"]["README.md"].as_str().unwrap().contains("智能相册"));
+    assert!(inspected["nativeDocs"]["CLAUDE.md"].as_str().unwrap().contains("Bun"));
+    assert!(inspected["projects"].as_array().unwrap().is_empty());
+
+    // 2. Provision repository agent for `album` and add directly to the global team `全流程研发团队`.
+    let provisioned = manage(
+        &env,
+        "agent.provision-repo",
+        json!({
+            "repositoryName": "album",
+            "groupId": team_id,
+            "runPolicy": { "isolation": "best_effort" }
+        }),
+    );
+    assert_eq!(provisioned["action"], "created");
+    assert_eq!(provisioned["passed"], true);
+    assert_eq!(provisioned["agent"]["status"], "enabled");
+    assert_eq!(provisioned["agent"]["name"], "album 仓库智能体");
+    assert_eq!(provisioned["binding"]["repositoryId"], album_id);
+    assert_eq!(provisioned["binding"]["isDefault"], true);
+    assert!(provisioned["agent"]["draft"]["agentsMd"]
+        .as_str()
+        .unwrap()
+        .contains("bun test"));
+    let members = provisioned["group"]["members"].as_array().unwrap();
+    assert_eq!(members.len(), 2);
+    let album_member = members
+        .iter()
+        .find(|m| m["agentId"] == provisioned["agent"]["id"])
+        .expect("album agent must be added to global team");
+    assert_eq!(album_member["boundRepositoryId"], album_id);
+
+    // 3. Re-running `agent.provision-repo` is idempotent and updates in-place without duplicating team members.
+    let updated = manage(
+        &env,
+        "agent.provision-repo",
+        json!({
+            "repositoryName": "album",
+            "groupName": "全流程研发团队",
+            "soulMd": "# 定制灵魂\n专注 album 智能相册前后端体验优化。",
+            "agentsMd": "# 定制规范\n修改前先跑 bun test。",
+            "runPolicy": { "isolation": "best_effort" }
+        }),
+    );
+    assert_eq!(updated["action"], "updated");
+    assert_eq!(updated["agent"]["id"], provisioned["agent"]["id"]);
+    assert!(updated["agent"]["draft"]["soulMd"]
+        .as_str()
+        .unwrap()
+        .contains("定制灵魂"));
+    assert_eq!(updated["group"]["members"].as_array().unwrap().len(), 2);
+
+    // 4. `agent.bind` without explicit `projectId` auto-resolves project for the repository.
+    let extra = manage(
+        &env,
+        "agent.create",
+        json!({ "name": "album QA 专员", "scope": "repository" }),
+    );
+    let auto_bound = manage(
+        &env,
+        "agent.bind",
+        json!({
+            "agentId": extra["id"],
+            "repositoryId": album_id,
+            "responsibility": "负责 album 回归验证"
+        }),
+    );
+    assert_eq!(auto_bound["repositoryId"], album_id);
+    assert_eq!(auto_bound["projectId"], provisioned["projectId"]);
+
+    let _ = std::fs::remove_dir_all(&album_dir);
+}

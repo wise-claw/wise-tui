@@ -20,19 +20,21 @@ import { UploadOutlined } from "@ant-design/icons";
 import { listAssistants } from "../../../services/assistants";
 import {
   bindCollabAgent,
+  BOT_TEMPLATE_CATEGORIES,
   buildCollabAgentInitialConfig,
   createCollabAgent,
   DEFAULT_APPROVAL_POLICY,
   ensureRepositoryProject,
+  filterGlobalBotTemplates,
   formatCollabError,
   getCollabCapabilityMatrix,
-  GLOBAL_BOT_TEMPLATES,
   listCollabResources,
   listCollabAgents,
   repositorySelectOptions,
   repositoryWorkspaceLabel,
   setCollabAgentStatus,
   updateBotRosterPrefs,
+  type BotTemplateCategory,
   type GlobalBotTemplate,
 } from "../../../services/collaboration";
 import { saveAgentAutomation } from "../../../services/collaboration/agentAutomations";
@@ -42,6 +44,7 @@ import { loadRepositories } from "../../../services/repository";
 import type { ProjectItem, Repository } from "../../../types";
 import type {
   CollabAgentConfig,
+  CollabEngineCapabilities,
   CollabResource,
   CollabAgentSummary,
 } from "../../../types/collaboration";
@@ -122,11 +125,13 @@ export function CollabAgentCreateModal({
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [assistants, setAssistants] = useState<AssistantEntry[]>([]);
   const [engines, setEngines] = useState<string[]>([]);
+  const [matrix, setMatrix] = useState<Record<string, CollabEngineCapabilities>>({});
   const [config, setConfig] = useState<CollabAgentConfig>(emptyAgentConfig);
   const [tab, setTab] = useState("identity");
   /** 表单逐项配置 / 角色模板 / 对话生成草稿：共用同一份状态，随时可切换。 */
   const [mode, setMode] = useState<"form" | "templates" | "chat">("form");
   const [selectedGlobalTemplate, setSelectedGlobalTemplate] = useState<GlobalBotTemplate | null>(null);
+  const [templateCategory, setTemplateCategory] = useState<"all" | BotTemplateCategory>("all");
   const [createSuggestedRoutine, setCreateSuggestedRoutine] = useState(true);
   const [autoEnable, setAutoEnable] = useState(true);
   const [globalBoundRepoId, setGlobalBoundRepoId] = useState<number | null>(null);
@@ -198,8 +203,14 @@ export function CollabAgentCreateModal({
       .then(setAssistants)
       .catch(() => setAssistants([]));
     void getCollabCapabilityMatrix()
-      .then((m) => setEngines(Object.keys(m)))
-      .catch(() => setEngines([]));
+      .then((m) => {
+        setMatrix(m);
+        setEngines(Object.keys(m));
+      })
+      .catch(() => {
+        setMatrix({});
+        setEngines([]);
+      });
   }, [open, presetProjectId, presetRepositoryIds, defaultScope]);
 
   const repoOptions = useMemo(
@@ -230,6 +241,25 @@ export function CollabAgentCreateModal({
       disposed = true;
     };
   }, [form.repositoryIds, open, repositories]);
+
+  const selectEngineId = (engineId: string) => {
+    const canonical = canonicalExecutionEngineId(engineId);
+    const cap = matrix[canonical];
+    const supportsStrict =
+      !cap ||
+      (cap.independentInstructions === "verified" &&
+        cap.memoryIsolation === "verified" &&
+        cap.mcpRestriction === "verified");
+    setForm((f) => ({ ...f, engineId }));
+    setConfig((c) => ({
+      ...c,
+      model: null,
+      runPolicy:
+        !supportsStrict && c.runPolicy.isolation === "strict"
+          ? { ...c.runPolicy, isolation: "best_effort" }
+          : c.runPolicy,
+    }));
+  };
 
   /** 对话补丁回填：名称/职责回表单，其余能力与策略回配置，形成单一事实来源。 */
   const applyChatPatch = (patch: AgentDraftPatch) => {
@@ -407,52 +437,60 @@ export function CollabAgentCreateModal({
       </div>
       {mode === "templates" ? (
         <div>
+          <div style={{ marginBottom: 10 }}>
+            <Segmented
+              size="small"
+              value={templateCategory}
+              onChange={(val) => setTemplateCategory(val as "all" | BotTemplateCategory)}
+              options={BOT_TEMPLATE_CATEGORIES.map((cat) => ({
+                value: cat.id,
+                label: `${cat.label} (${filterGlobalBotTemplates(cat.id).length})`,
+              }))}
+            />
+          </div>
           <div
             style={{
               display: "grid",
               gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))",
               gap: 10,
               marginBottom: 14,
+              maxHeight: 340,
+              overflowY: "auto",
+              paddingRight: 2,
             }}
           >
-            {GLOBAL_BOT_TEMPLATES.map((tpl) => {
+            {filterGlobalBotTemplates(templateCategory).map((tpl) => {
               const active = selectedGlobalTemplate?.id === tpl.id;
+              const selectTemplate = () => {
+                setSelectedGlobalTemplate(tpl);
+                setForm((f) => ({
+                  ...f,
+                  name: tpl.label,
+                  description: tpl.description,
+                  avatarColor: tpl.avatarColor,
+                }));
+                patch({
+                  scope: "global",
+                  soulMd: tpl.soulMd,
+                  agentsMd: tpl.agentsMd,
+                  approvalPolicy: { ...tpl.approvalPolicy },
+                  runPolicy: {
+                    ...config.runPolicy,
+                    defaultMode: tpl.recommendedMode ?? "execute",
+                  },
+                  templateId: tpl.id,
+                });
+              };
               return (
                 <div
                   key={tpl.id}
                   role="button"
                   tabIndex={0}
-                  onClick={() => {
-                    setSelectedGlobalTemplate(tpl);
-                    setForm((f) => ({
-                      ...f,
-                      name: tpl.label,
-                      description: tpl.description,
-                      avatarColor: tpl.avatarColor,
-                    }));
-                    patch({
-                      scope: "global",
-                      soulMd: tpl.soulMd,
-                      agentsMd: tpl.agentsMd,
-                      approvalPolicy: { ...tpl.approvalPolicy },
-                    });
-                  }}
+                  onClick={selectTemplate}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      setSelectedGlobalTemplate(tpl);
-                      setForm((f) => ({
-                        ...f,
-                        name: tpl.label,
-                        description: tpl.description,
-                        avatarColor: tpl.avatarColor,
-                      }));
-                      patch({
-                        scope: "global",
-                        soulMd: tpl.soulMd,
-                        agentsMd: tpl.agentsMd,
-                        approvalPolicy: { ...tpl.approvalPolicy },
-                      });
+                      selectTemplate();
                     }
                   }}
                   style={{
@@ -480,9 +518,14 @@ export function CollabAgentCreateModal({
                   <div style={{ fontSize: 12, color: "var(--ant-color-text-secondary)", lineHeight: 1.5 }}>
                     {tpl.description}
                   </div>
-                  {tpl.suggestedRoutine && (
+                  {(tpl.suggestedRoutine || tpl.workspaceHint) && (
                     <div style={{ marginTop: 8, fontSize: 11, color: "var(--ant-color-text-tertiary)" }}>
-                      推荐 Routine：{tpl.suggestedRoutine.name}
+                      {[
+                        tpl.workspaceHint,
+                        tpl.suggestedRoutine ? `推荐 Routine：${tpl.suggestedRoutine.name}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </div>
                   )}
                 </div>
@@ -518,10 +561,7 @@ export function CollabAgentCreateModal({
                     style={{ width: "100%", marginTop: 4 }}
                     value={form.engineId}
                     options={executionEngineSelectOptions([...engines, form.engineId])}
-                    onChange={(engineId: string) => {
-                      setForm({ ...form, engineId });
-                      patch({ model: null });
-                    }}
+                    onChange={selectEngineId}
                   />
                 </div>
               </div>
@@ -665,10 +705,7 @@ export function CollabAgentCreateModal({
                       aria-label="执行环境"
                       value={form.engineId}
                       options={executionEngineSelectOptions([...engines, form.engineId])}
-                      onChange={(engineId: string) => {
-                        setForm({ ...form, engineId });
-                        patch({ model: null });
-                      }}
+                      onChange={selectEngineId}
                     />
                   </Form.Item>
                   <Form.Item label="模型" extra="可搜索模型名称或输入自定义模型 ID。">

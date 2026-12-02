@@ -297,4 +297,33 @@ describe("buildFloatingRepositoryMoreMenuItems", () => {
     );
     expect(labels).toContain("✓ 仓库 Harness 进化 · 已开启（+2 待审）");
   });
+
+  test("includes terminal pre-exec configuration entry when enabled on macOS", () => {
+    const originalNavigator = globalThis.navigator;
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: { platform: "MacIntel" },
+    });
+    try {
+      const floatingLabels = menuLabels(
+        buildFloatingRepositoryMoreMenuItems({
+          joinableProjects: [],
+          onConfigureTerminalPreExec: true,
+        }),
+      );
+      expect(floatingLabels).toContain("配置终端预执行命令");
+
+      const projectRepoLabels = menuLabels(
+        buildProjectRepositoryMoreMenuItems({
+          onConfigureTerminalPreExec: true,
+        }),
+      );
+      expect(projectRepoLabels).toContain("配置终端预执行命令");
+    } finally {
+      Object.defineProperty(globalThis, "navigator", {
+        configurable: true,
+        value: originalNavigator,
+      });
+    }
+  });
 });

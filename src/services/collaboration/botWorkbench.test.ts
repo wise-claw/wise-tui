@@ -1,5 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import { GLOBAL_BOT_TEMPLATES, findGlobalBotTemplate } from "./botTemplates";
+import {
+  BOT_TEAM_PRESETS,
+  BOT_TEMPLATE_CATEGORIES,
+  buildGlobalBotAgentConfig,
+  filterGlobalBotTemplates,
+  findBotTeamPreset,
+  findGlobalBotTemplate,
+  GLOBAL_BOT_TEMPLATES,
+} from "./botTemplates";
 import { BOT_TASK_BRIEF_PRESETS, compileBotTaskBrief } from "./botTaskBrief";
 import {
   buildRoutinePresetFromSkill,
@@ -21,13 +29,58 @@ describe("global bot templates", () => {
   it("provides unique ids, guardrails, and non-empty prompts", () => {
     const ids = new Set(GLOBAL_BOT_TEMPLATES.map((t) => t.id));
     expect(ids.size).toBe(GLOBAL_BOT_TEMPLATES.length);
-    expect(GLOBAL_BOT_TEMPLATES.length).toBeGreaterThanOrEqual(6);
+    expect(GLOBAL_BOT_TEMPLATES.length).toBeGreaterThanOrEqual(13);
     for (const tpl of GLOBAL_BOT_TEMPLATES) {
       expect(tpl.soulMd.length).toBeGreaterThan(20);
       expect(tpl.agentsMd.length).toBeGreaterThan(20);
       expect(tpl.starterPrompts.length).toBeGreaterThanOrEqual(2);
       expect(findGlobalBotTemplate(tpl.id)?.id).toBe(tpl.id);
     }
+  });
+
+  it("covers the full software development lifecycle and category filters", () => {
+    const devIds = filterGlobalBotTemplates("dev").map((t) => t.id);
+    expect(devIds).toEqual([
+      "spec-architect",
+      "dev-engineer",
+      "code-reviewer",
+      "qa-verifier",
+      "bug-triage",
+      "launch-partner",
+    ]);
+
+    const totalByCategory = BOT_TEMPLATE_CATEGORIES.filter((c) => c.id !== "all").reduce(
+      (sum, c) => sum + filterGlobalBotTemplates(c.id).length,
+      0,
+    );
+    expect(totalByCategory).toBe(GLOBAL_BOT_TEMPLATES.length);
+    expect(filterGlobalBotTemplates("all").length).toBe(GLOBAL_BOT_TEMPLATES.length);
+  });
+
+  it("resolves team presets and builds valid agent config with templateId and mode", () => {
+    expect(BOT_TEAM_PRESETS.length).toBeGreaterThanOrEqual(2);
+    for (const preset of BOT_TEAM_PRESETS) {
+      expect(findBotTeamPreset(preset.id).id).toBe(preset.id);
+      expect(preset.orgMode).toBe("lead");
+      expect(preset.leadTemplateId).toBeTruthy();
+      expect(preset.templateIds).toContain(preset.leadTemplateId!);
+      for (const templateId of preset.templateIds) {
+        expect(findGlobalBotTemplate(templateId)).not.toBeNull();
+      }
+    }
+    const devPreset = findBotTeamPreset("dev-full-lifecycle");
+    expect(devPreset.leadTemplateId).toBe("chief-of-staff");
+
+    const reviewer = findGlobalBotTemplate("code-reviewer")!;
+    const cfg = buildGlobalBotAgentConfig(reviewer);
+    expect(cfg.templateId).toBe("code-reviewer");
+    expect(cfg.runPolicy?.defaultMode).toBe("plan");
+    expect(cfg.approvalPolicy?.mode).toBe("strict");
+    expect(["claude", "codex-rpc"]).toContain(cfg.engineId);
+
+    const explicit = buildGlobalBotAgentConfig(reviewer, { engineId: "codex-rpc", model: "o3" });
+    expect(explicit.engineId).toBe("codex-rpc");
+    expect(explicit.model).toBe("o3");
   });
 });
 

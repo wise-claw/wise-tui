@@ -449,35 +449,86 @@
   opacity: 0.9;
 }
 
-/* ── 工作区 / 仓库 / 会话树列表 ── */
+/* ── 工作区 / 仓库 / 会话树列表（标准树形层级与缩进基准） ── */
 .app-left-sidebar .app-repository-list {
-  --app-sidebar-list-row-min-height: 27px;
+  --app-sidebar-list-row-min-height: 28px;
+  --ws-row-inset: 4px;
+  --ws-row-radius: 7px;
+  --ws-child-radius: 6px;
+  --ws-row-height: 28px;
+  --ws-child-row-height: 26px;
+  --ws-row-pad-left: 4px;
+  --ws-row-pad-right: 6px;
+  --ws-number-width: 11px;
+  --ws-number-gap: 1px;
+  --ws-chevron-width: 16px;
+  --ws-chevron-gap: 2px;
+  --ws-icon-width: 16px;
+  --ws-icon-gap: 6px;
+  --ws-child-icon-width: 16px;
+  --ws-child-gap: 6px;
+  --ws-child-pad-left: 5px;
+  --ws-child-pad-right: 7px;
+  --ws-guide-gap: 5px;
+  --ws-guide-color: color-mix(in srgb, var(--ant-color-border-secondary) 82%, transparent);
+  --ws-guide-color-active: color-mix(in srgb, var(--ant-color-border) 95%, transparent);
+  /* 无序号时：Level-0 内容起于 inset(4)+border(1)+pad-left(4)=9px，引导线位于 chevron 中心(17px)。 */
+  --ws-guide-x: calc(var(--ws-row-inset) + 1px + var(--ws-row-pad-left) + var(--ws-chevron-width) / 2);
   padding-block: 5px;
   background: var(--sidebar-content-surface);
 }
 
-.app-left-sidebar .app-repository-item :is(.app-repository-icon-wrap) + .app-repository-name-block {
-  margin-left: 5px;
+/* 有序号时：收紧左侧留白（内容起于 7px，与表头「工作区」左缘对齐），引导线精确落在 chevron 中心(27px)。 */
+.app-left-sidebar .app-repository-row:has(> .app-repository-item--repo > .app-repository-number) {
+  --ws-row-pad-left: 2px;
+  --ws-guide-x: calc(
+    var(--ws-row-inset) + 1px + 2px + var(--ws-number-width) + var(--ws-number-gap) + var(--ws-chevron-width) / 2
+  );
 }
 
 .app-left-sidebar .app-left-sidebar-project-and-files .app-repository-list .app-repository-item,
-.app-left-sidebar .app-workspace-session-tree__row,
 .app-left-sidebar .app-left-sidebar-requirements-panel__row,
 .app-left-sidebar .app-left-sidebar-monitor-panel .app-monitor-panel__item {
-  width: calc(100% - 14px);
-  margin-inline: 7px;
+  width: calc(100% - (var(--ws-row-inset, 7px) * 2));
+  margin-inline: var(--ws-row-inset, 7px);
   margin-block: 1px;
-  border-radius: 7px;
+  border-radius: var(--ws-row-radius, 7px);
 }
 
 .app-left-sidebar .app-left-sidebar-project-and-files .app-repository-list .app-repository-item--repo,
 .app-left-sidebar .app-left-sidebar-project-and-files .app-repository-list .app-repository-item--project {
+  gap: 0;
+  height: var(--ws-row-height);
+  min-height: var(--ws-row-height);
+  padding: 0 var(--ws-row-pad-right) 0 var(--ws-row-pad-left);
   border: 1px solid transparent;
   transition:
     background-color var(--wise-motion-fast) var(--wise-ease-out),
     border-color var(--wise-motion-fast) var(--wise-ease-out),
     box-shadow var(--wise-motion-fast) var(--wise-ease-out),
     color var(--wise-motion-fast) var(--wise-ease-out);
+}
+
+.app-left-sidebar .app-repository-item--repo > .app-repository-number {
+  flex: 0 0 var(--ws-number-width);
+  width: var(--ws-number-width);
+  margin-right: var(--ws-number-gap);
+}
+
+.app-left-sidebar .app-repository-item--repo > .app-repository-expand {
+  flex: 0 0 var(--ws-chevron-width);
+  width: var(--ws-chevron-width);
+  margin-right: var(--ws-chevron-gap);
+}
+
+.app-left-sidebar .app-repository-item--repo > .app-repository-icon-wrap {
+  flex: 0 0 var(--ws-icon-width);
+  width: var(--ws-icon-width);
+  margin-right: var(--ws-icon-gap);
+}
+
+.app-left-sidebar .app-repository-item--repo > .app-repository-icon-wrap + .app-repository-name-block {
+  margin-left: 0;
 }
 
 .app-left-sidebar .app-left-sidebar-project-and-files .app-repository-list .app-repository-item:hover {
@@ -497,7 +548,7 @@
   background: var(--sidebar-elevated-card) !important;
 }
 
-.app-left-sidebar .app-repository-row:has(.app-workspace-session-tree__row--active)
+.app-left-sidebar .app-repository-row:has(.app-workspace-session-tree__row--active, .repository-group-row--active)
   .app-repository-item--repo.app-repository-item--repo-active,
 .app-left-sidebar .app-repository-row:has(.app-repository-item--repo-active)
   .app-repository-item--project.app-repository-item--project-active {
@@ -506,35 +557,83 @@
   box-shadow: none;
 }
 
-.app-left-sidebar .app-repository-name,
+/* 层级字色区分：一级工作区名称较深、字重 500；二级子会话保持常规字重 400 与次级字色。 */
+.app-left-sidebar .app-repository-name {
+  color: color-mix(in srgb, var(--ant-color-text) 88%, var(--ant-color-text-secondary));
+  font-weight: 500;
+}
+
 .app-left-sidebar .app-workspace-session-tree__title {
   color: var(--sidebar-text);
+  font-weight: 400;
 }
 
 .app-left-sidebar .app-repository-item--repo-active .app-repository-name,
-.app-left-sidebar .app-repository-row:has(.app-workspace-session-tree__row--active) > .app-repository-item--repo .app-repository-name {
+.app-left-sidebar .app-repository-row:has(.app-workspace-session-tree__row--active, .repository-group-row--active) > .app-repository-item--repo .app-repository-name {
   color: var(--ant-color-text);
   font-weight: 600;
 }
 
 .app-left-sidebar .app-repository-item--repo-active .app-repository-icon--folder,
-.app-left-sidebar .app-repository-row:has(.app-workspace-session-tree__row--active) > .app-repository-item--repo .app-repository-icon--folder {
+.app-left-sidebar .app-repository-row:has(.app-workspace-session-tree__row--active, .repository-group-row--active) > .app-repository-item--repo .app-repository-icon--folder {
   color: var(--ant-color-primary);
 }
 
-/* 会话树行 */
+/* 展开仓库统一子容器：单条垂直树引导线自父级 chevron 中心垂落，覆盖智能体 / 群组 / 会话。 */
+.app-left-sidebar .app-repository-children {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0 0 4px;
+  padding: 1px var(--ws-row-inset) 0 calc(var(--ws-guide-x) + var(--ws-guide-gap));
+}
+
+.app-left-sidebar .app-repository-children::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--ws-guide-x) - 0.5px);
+  top: 2px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--ws-guide-color);
+  pointer-events: none;
+  transition: background-color var(--wise-motion-fast) var(--wise-ease-out);
+}
+
+.app-left-sidebar .app-repository-row:hover > .app-repository-children::before,
+.app-left-sidebar .app-repository-row:has(.app-workspace-session-tree__row--active, .repository-group-row--active) > .app-repository-children::before {
+  background: var(--ws-guide-color-active);
+}
+
+/* 会话树行：左侧与父级文件夹/标题严格对齐，右侧与父级工作区行齐平。 */
 .app-left-sidebar .app-workspace-session-tree {
-  padding-bottom: 1px;
-  border-left-color: color-mix(in srgb, var(--ant-color-border-secondary) 85%, transparent);
+  margin: 0;
+  padding: 0;
+  border-left: none;
 }
 
 .app-left-sidebar .app-repository-list .app-workspace-session-tree__row {
   position: relative;
-  height: var(--app-sidebar-list-row-min-height);
-  min-height: var(--app-sidebar-list-row-min-height);
+  width: 100%;
+  margin: 1px 0;
+  height: var(--ws-child-row-height);
+  min-height: var(--ws-child-row-height);
+  padding: 0 var(--ws-child-pad-right) 0 var(--ws-child-pad-left);
+  gap: var(--ws-child-gap);
+  border-radius: var(--ws-child-radius);
   transition:
     background-color var(--wise-motion-fast) var(--wise-ease-out),
     color var(--wise-motion-fast) var(--wise-ease-out);
+}
+
+.app-left-sidebar .app-workspace-session-tree__row:hover {
+  background: var(--sidebar-hover);
+  color: var(--ant-color-text);
+}
+
+.app-left-sidebar .app-workspace-session-tree__row:hover .app-workspace-session-tree__title {
+  color: var(--ant-color-text);
 }
 
 .app-left-sidebar .app-workspace-session-tree__row--active {
@@ -554,17 +653,136 @@
 }
 
 .app-left-sidebar .app-repository-list .app-workspace-session-tree__more {
-  width: auto;
-  margin: 1px 7px;
-  border-radius: 5px;
-  min-height: 22px;
-  line-height: 22px;
+  width: 100%;
+  margin: 1px 0 0;
+  padding: 0 var(--ws-child-pad-right) 0 calc(var(--ws-child-pad-left) + var(--ws-child-icon-width) + var(--ws-child-gap));
+  border-radius: var(--ws-child-radius);
+  min-height: 24px;
+  height: 24px;
+  line-height: 24px;
   color: var(--ant-color-text-tertiary);
 }
 
 .app-left-sidebar .app-workspace-session-tree__more:hover {
   background: var(--sidebar-hover);
   color: var(--ant-color-text-secondary);
+}
+
+/* 仓库下属智能体与群组：纳入同一标准层级与缩进网格（Level 1 + Level 2 群成员）。 */
+.app-left-sidebar .app-repository-children .repository-group-list {
+  margin: 0;
+  padding: 0;
+}
+
+.app-left-sidebar .app-repository-children .repository-agents-list {
+  padding-left: 0;
+}
+
+.app-left-sidebar .app-repository-children .repository-group-member-heading {
+  height: var(--ws-child-row-height);
+  margin: 1px 0;
+  padding-right: 4px;
+  border-radius: var(--ws-child-radius);
+  box-sizing: border-box;
+}
+
+.app-left-sidebar .app-repository-children .repository-group-member-heading:hover {
+  background: var(--sidebar-hover);
+}
+
+.app-left-sidebar .app-repository-children .repository-group-member-heading > .repository-group-row {
+  height: 100%;
+  min-height: 0;
+  gap: var(--ws-child-gap);
+  padding: 0 4px 0 var(--ws-child-pad-left);
+  border-radius: var(--ws-child-radius);
+  font-size: var(--app-sidebar-list-font-size, 13px);
+  color: var(--sidebar-text);
+  background: transparent;
+}
+
+.app-left-sidebar .app-repository-children .repository-group-member-heading > .repository-group-row:hover {
+  background: transparent;
+  color: var(--ant-color-text);
+}
+
+.app-left-sidebar .app-repository-children .repository-group-member-heading > .repository-group-row > :first-child {
+  flex: 0 0 var(--ws-child-icon-width);
+  width: var(--ws-child-icon-width);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.app-left-sidebar .app-repository-children .repository-group-heading {
+  height: var(--ws-child-row-height);
+  margin: 1px 0;
+  padding: 0 4px 0 var(--ws-child-pad-left);
+  border-radius: var(--ws-child-radius);
+  box-sizing: border-box;
+}
+
+.app-left-sidebar .app-repository-children .repository-group-heading:hover {
+  background: var(--sidebar-hover);
+}
+
+.app-left-sidebar .app-repository-children .repository-group-toggle {
+  position: static;
+  left: auto;
+  flex: 0 0 var(--ws-child-icon-width);
+  width: var(--ws-child-icon-width);
+  height: 16px;
+  margin-right: 2px;
+}
+
+.app-left-sidebar .app-repository-children .repository-group-heading > .repository-group-row {
+  height: 100%;
+  min-height: 0;
+  gap: 5px;
+  padding: 0 4px 0 2px;
+  border-radius: var(--ws-child-radius);
+  font-size: var(--app-sidebar-list-font-size, 13px);
+  color: var(--sidebar-text);
+  background: transparent;
+}
+
+.app-left-sidebar .app-repository-children .repository-group-heading > .repository-group-row:hover {
+  background: transparent;
+  color: var(--ant-color-text);
+}
+
+.app-left-sidebar .app-repository-children .repository-group-heading:has(> .repository-group-row--active),
+.app-left-sidebar .app-repository-children .repository-group-member-heading:has(> .repository-group-row--active) {
+  background: transparent;
+}
+
+.app-left-sidebar .app-repository-children .repository-group-row--active {
+  background: transparent;
+  color: var(--ant-color-primary);
+  font-weight: 600;
+}
+
+/* Level 2：群组成员列表，二级引导线自群组展开箭头中心垂落。 */
+.app-left-sidebar .app-repository-children .repository-group-members {
+  position: relative;
+  margin: 0 0 2px;
+  padding: 0 0 0 calc(var(--ws-child-pad-left) + var(--ws-child-icon-width) / 2 + var(--ws-guide-gap));
+  border-left: none;
+}
+
+.app-left-sidebar .app-repository-children .repository-group-members::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--ws-child-pad-left) + var(--ws-child-icon-width) / 2 - 0.5px);
+  top: 2px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--ws-guide-color);
+  pointer-events: none;
+}
+
+.app-left-sidebar .app-repository-children .repository-group-members .repository-group-member-heading {
+  height: 24px;
 }
 
 .app-left-sidebar .app-left-sidebar-requirements-panel__row:hover,
@@ -772,19 +990,36 @@
   font-size: 13px;
 }
 
-.app-left-sidebar .repository-group-list {
-  padding-right: 16px;
-}
-
 .app-left-sidebar .global-agents-list .repository-group-list {
   padding: 0;
 }
 
 .app-left-sidebar .global-agents-list .repository-group-member-heading {
-  width: calc(100% - 14px);
-  margin-inline: 7px;
-  padding-right: 10px;
-  border-radius: 6px;
+  width: calc(100% - (var(--ws-row-inset, 7px) * 2));
+  height: var(--ws-row-height, 28px);
+  margin: 1px var(--ws-row-inset, 7px);
+  padding-right: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--ws-row-radius, 7px);
+  box-sizing: border-box;
+}
+
+.app-left-sidebar .global-agents-list .global-agents-list__item--active {
+  border-color: var(--sidebar-elevated-border);
+  box-shadow: var(--sidebar-elevated-shadow);
+}
+
+.app-left-sidebar .global-agents-list .repository-group-row {
+  padding: 0 4px 0 var(--ws-row-pad-left, 6px);
+  gap: var(--ws-icon-gap, 6px);
+}
+
+.app-left-sidebar .global-agents-list .repository-group-row > :first-child {
+  flex: 0 0 var(--ws-icon-width, 16px);
+  width: var(--ws-icon-width, 16px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .app-left-sidebar .repository-group-more {
@@ -892,8 +1127,8 @@
   border-bottom: 1px solid color-mix(in srgb, var(--sidebar-hairline) 85%, transparent);
 }
 
-/* ── 仓库行默认按需展开外部工具图标（悬停/聚焦显示），减少与主顶栏外部打开按钮的重复干扰 ── */
-.app-left-sidebar .app-repository-item--repo:not(:hover):not(:focus-within)
+/* ── 仓库行外部工具图标：选中态常驻显示，未选中时按需（悬停/聚焦/配置弹窗打开）展开 ── */
+.app-left-sidebar .app-repository-item--repo:not(.app-repository-item--repo-active):not(:hover):not(:focus-within):not(.app-repository-item--popover-open)
   .app-repository-row-actions
   :is(.app-repository-action--editor, .app-repository-action--terminal, .app-repository-action--more) {
   width: 0 !important;
@@ -906,7 +1141,7 @@
   pointer-events: none;
 }
 
-.app-left-sidebar .app-repository-item--repo:not(:hover):not(:focus-within)
+.app-left-sidebar .app-repository-item--repo:not(.app-repository-item--repo-active):not(:hover):not(:focus-within):not(.app-repository-item--popover-open)
   .app-repository-row-actions {
   gap: 0;
   padding-left: 0;

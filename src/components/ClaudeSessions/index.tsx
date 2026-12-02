@@ -90,7 +90,11 @@ export interface ClaudeSessionsProps {
   activeWorkspaceFocus?: WorkspaceFocus;
   onSelectRepository?: (id: number) => void;
   onReturnToParentRepository?: (id: number) => void;
-  onUpdateSessionModel: (sessionId: string, model: string) => void;
+  onUpdateSessionModel: (
+    sessionId: string,
+    model: string,
+    opts?: { persistDefault?: boolean },
+  ) => void;
   onUpdateSessionConnectionKind: (
     sessionId: string,
     kind: import("../../constants/claudeConnection").ClaudeSessionConnectionKind,

@@ -241,7 +241,7 @@ export function CollabGroupsHubSection({ presentation = "hub", groupId, memberAg
     <ul className="cockpit-hub__recent-list">{groups.map((g) => <li key={g.id}>
       <button type="button" className="cockpit-hub__recent-item" onClick={() => setSelectedId(g.id)}>
         <span className="cockpit-hub__recent-title">{g.name} <Tag>{g.archivedAt ? "已归档" : g.status === "paused" ? "已暂停" : globallyPaused ? "调度暂停" : !g.members.length ? "暂无成员" : g.members.every((m) => m.blockReasons?.length) ? "配置待完善" : "保活中"}</Tag></span>
-        <span className="cockpit-hub__recent-meta">{g.members.length} 位成员 · {directory.repositories.find((r) => r.id === g.repositoryId)?.name ?? `仓库 #${g.repositoryId}`}</span>
+        <span className="cockpit-hub__recent-meta">{g.members.length} 位成员 · {g.repositoryId != null ? (directory.repositories.find((r) => r.id === g.repositoryId)?.name ?? `仓库 #${g.repositoryId}`) : "全局协作空间"}</span>
       </button>
     </li>)}</ul>
     </>}
@@ -259,7 +259,7 @@ export function CollabGroupsHubSection({ presentation = "hub", groupId, memberAg
       </Space>
     </Modal>
     <GroupConversation inline={presentation === "workspace"} title={focusedMember ? `${focusedMember.name} · ${group?.name}` : group?.name ?? "群组"}
-      subtitle={group && <span className="collab-group-conversation__scope"><i className={group.status === "paused" || globallyPaused || group.archivedAt ? "is-paused" : ""} />{directory.repositories.find((r) => r.id === group.repositoryId)?.name ?? `仓库 #${group.repositoryId}`}{group.archivedAt ? " · 已归档" : group.status === "paused" || globallyPaused ? " · 已暂停" : ""}</span>}
+      subtitle={group && <span className="collab-group-conversation__scope"><i className={group.status === "paused" || globallyPaused || group.archivedAt ? "is-paused" : ""} />{group.repositoryId != null ? (directory.repositories.find((r) => r.id === group.repositoryId)?.name ?? `仓库 #${group.repositoryId}`) : "全局协作空间"}{group.archivedAt ? " · 已归档" : group.status === "paused" || globallyPaused ? " · 已暂停" : ""}</span>}
       actions={group && <>{focusedMember && <span id={`member-automation-actions-${focusedMember.agentId}`} />}{executionOverride && !focusedMember && <Button type="text" size="small" onClick={() => setExecutionOverride(null)}>返回群聊</Button>}{focusedMember && <><Button size="small" type="text" onClick={() => onSelectGroup?.(group.id)}>返回群聊</Button>{executionSessionId && <Button size="small" type="text" onClick={() => { setExecutionOverride(null); setShowExecution(!showExecution); }}>{inlineExecutionId ? "查看回复" : "查看执行"}</Button>}</>}<Button type="text" size="small" icon={<TeamOutlined />} aria-label="群成员与运行状态" onClick={() => setMembersOpen(true)}>{group.members.length}</Button>{!group.archivedAt && <Button type="text" size="small" icon={<SettingOutlined />} title={focusedMember ? "成员配置" : "群组设置"} aria-label={focusedMember ? `配置 ${focusedMember.name}` : "群组设置"} onClick={() => focusedMember ? editMember(focusedMember.agentId) : setSettingsGroup(group)} />}</>}
       open={selectedId != null} onClose={() => setSelectedId(null)}>
       {!group && selectedId && <Alert type="info" title={error ?? "正在加载群组…"} action={<Button onClick={() => void load()}>刷新</Button>} />}
@@ -299,7 +299,7 @@ export function CollabGroupsHubSection({ presentation = "hub", groupId, memberAg
             <Button disabled={busy != null} onClick={() => void run("probe", async () => { await probeCollabEngine(); message.success("运行环境检查已更新"); })}>检查运行环境</Button>
           </>}
         </Space>
-        <Typography.Text className="collab-group-path" type="secondary">工作范围：{directory.repositories.find((r) => r.id === group.repositoryId)?.path ?? `仓库 #${group.repositoryId}`}</Typography.Text>
+        <Typography.Text className="collab-group-path" type="secondary">工作范围：{group.repositoryId != null ? (directory.repositories.find((r) => r.id === group.repositoryId)?.path ?? `仓库 #${group.repositoryId}`) : "全局协作空间（各成员使用独立 Bot 工作区）"}</Typography.Text>
         {globallyPaused && <Alert type="warning" showIcon title="自动化全局调度暂停中，恢复群组不会解除全局暂停。消息已保留。" />}
         {group.archivedAt && <Alert type="info" title="群组已归档，消息和执行历史保留可查。" />}
         {!group.members.length && <Alert type="warning" title="群中暂无成员，添加成员后即可发送问题。" />}

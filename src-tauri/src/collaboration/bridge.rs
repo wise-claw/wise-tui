@@ -996,6 +996,60 @@ async fn run_management(app: AppHandle, cmd: String, body: Value) -> CResult<Val
             }
             json!({"roots":roots,"skills":all})
         }
+        "repository.add" => {
+            let a = app.clone();
+            blocking(move || {
+                let path = str_arg(&body, "path")
+                    .or_else(|| str_arg(&body, "repositoryPath"))
+                    .or_else(|| str_arg(&body, "folderPath"))
+                    .ok_or_else(|| CollabError::invalid("缺少 path（本地仓库目录绝对路径）"))?
+                    .to_string();
+                let repo_type = str_arg(&body, "repositoryType")
+                    .or_else(|| str_arg(&body, "type"))
+                    .unwrap_or("backend")
+                    .to_string();
+                let icon_name = str_arg(&body, "iconDisplayName").map(str::to_string);
+                let icon_color = str_arg(&body, "iconColor").map(str::to_string);
+                let repo = crate::app_state_commands::create_repository_from_path(
+                    a,
+                    path,
+                    repo_type,
+                    icon_name,
+                    icon_color,
+                )
+                .map_err(storage)?;
+                Ok(serde_json::to_value(repo)?)
+            })
+            .await?
+        }
+        "agent.provision-repo" => {
+            let a = app.clone();
+            blocking(move || {
+                // If caller passed a local repositoryPath not yet registered in Wise, auto-register it first.
+                if let Some(raw_path) = str_arg(&body, "repositoryPath").or_else(|| str_arg(&body, "path")) {
+                    let repos_now = super::commands::repos_of(&a);
+                    let already = repos_now.values().any(|r| {
+                        r.path.trim_end_matches('/') == raw_path.trim_end_matches('/')
+                            || std::fs::canonicalize(&r.path).ok() == std::fs::canonicalize(raw_path).ok()
+                    });
+                    if !already && std::path::Path::new(raw_path).is_dir() {
+                        let repo_type = str_arg(&body, "repositoryType").unwrap_or("backend").to_string();
+                        let _ = crate::app_state_commands::create_repository_from_path(
+                            a.clone(),
+                            raw_path.to_string(),
+                            repo_type,
+                            None,
+                            None,
+                        );
+                    }
+                }
+                let repos = super::commands::repos_of(&a);
+                let db = a.state::<crate::wise_db::WiseDb>();
+                let conn = db.conn();
+                super::management::command(&conn, &repos, &cmd, &body)
+            })
+            .await?
+        }
         "project.create" | "project.attach" => {
             let a=app.clone();
             blocking(move || {

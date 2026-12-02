@@ -409,6 +409,9 @@ pub fn dispatch_to_agent(
                 } else {
                     create_planner_task(conn, &req, agent_id, binding, profile.active_revision, "plan")?;
                 }
+                if let Some(thread_id) = input.thread_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    super::bot_workbench::attach_run_to_thread(conn, thread_id, &req.id, &req.body)?;
+                }
             }
             result.requirement_id = Some(id);
             result.state = if global || is_a2a { "queued" } else { "planning" }.into();

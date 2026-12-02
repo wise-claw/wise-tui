@@ -14,11 +14,33 @@ use super::{runtime, RepoDirectory};
 #[serde(rename_all = "camelCase", default)]
 pub struct CreateGroupInput {
     pub name: String,
-    pub project_id: String,
-    pub repository_id: i64,
+    pub description: String,
+    pub avatar_color: Option<String>,
+    pub org_mode: Option<String>,
+    pub lead_agent_id: Option<String>,
+    pub template_preset_id: Option<String>,
+    pub pinned: Option<bool>,
+    pub pin_order: Option<i64>,
+    pub project_id: Option<String>,
+    pub repository_id: Option<i64>,
     pub agent_ids: Vec<String>,
     pub scope: BindingOverride,
     pub request_id: String,
+}
+
+fn normalize_org_mode(raw: Option<&str>) -> &'static str {
+    match raw.map(str::trim) {
+        Some("lead") => "lead",
+        Some("pipeline") => "pipeline",
+        _ => "group",
+    }
+}
+
+fn normalize_avatar_color(raw: Option<&str>) -> String {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(c) => super::util::truncate_chars(c, 32),
+        None => "#4f46e5".to_string(),
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -33,26 +55,101 @@ pub struct SendGroupMessage {
 
 pub fn get(conn: &Connection, id: &str) -> CResult<Value> {
     let mut group = conn.query_row(
-        "SELECT id,name,project_id,repository_id,requirement_id,scope_json,status,row_version,scope_version,updated_at,archived_at,max_auto_turns FROM agent_groups WHERE id=?1",
-        [id], |r| Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,
-            "projectId":r.get::<_,String>(2)?,"repositoryId":r.get::<_,i64>(3)?,
-            "requirementId":r.get::<_,String>(4)?,"scope":parse_json_or::<Value>(&r.get::<_,String>(5)?,json!({})),
-            "status":r.get::<_,String>(6)?,"rowVersion":r.get::<_,i64>(7)?,"scopeVersion":r.get::<_,i64>(8)?,
-            "updatedAt":r.get::<_,i64>(9)?,"archivedAt":r.get::<_,Option<i64>>(10)?,"maxAutoTurns":r.get::<_,i64>(11)?})),
+        "SELECT id,name,project_id,repository_id,requirement_id,scope_json,status,row_version,scope_version,updated_at,archived_at,max_auto_turns,description,avatar_color,org_mode,lead_agent_id,template_preset_id,pinned,pin_order FROM agent_groups WHERE id=?1",
+        [id], |r| Ok(json!({
+            "id": r.get::<_, String>(0)?,
+            "name": r.get::<_, String>(1)?,
+            "projectId": r.get::<_, Option<String>>(2)?,
+            "repositoryId": r.get::<_, Option<i64>>(3)?,
+            "requirementId": r.get::<_, String>(4)?,
+            "scope": parse_json_or::<Value>(&r.get::<_, String>(5)?, json!({})),
+            "status": r.get::<_, String>(6)?,
+            "rowVersion": r.get::<_, i64>(7)?,
+            "scopeVersion": r.get::<_, i64>(8)?,
+            "updatedAt": r.get::<_, i64>(9)?,
+            "archivedAt": r.get::<_, Option<i64>>(10)?,
+            "maxAutoTurns": r.get::<_, i64>(11)?,
+            "description": r.get::<_, String>(12)?,
+            "avatarColor": r.get::<_, String>(13)?,
+            "orgMode": r.get::<_, String>(14)?,
+            "leadAgentId": r.get::<_, Option<String>>(15)?,
+            "templatePresetId": r.get::<_, Option<String>>(16)?,
+            "pinned": r.get::<_, i64>(17)? != 0,
+            "pinOrder": r.get::<_, i64>(18)?,
+        })),
     ).optional()?.ok_or_else(|| CollabError::not_found("智能体群组", id))?;
+    let latest_msg: Option<(String, Option<String>, i64)> = conn
+        .query_row(
+            "SELECT content, sender_name, created_at FROM agent_group_messages WHERE group_id=?1 ORDER BY sequence DESC LIMIT 1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let (latest_preview, latest_activity_at) = match latest_msg {
+        Some((content, sender_name, created_at)) => {
+            let clean = content.trim().replace('\n', " ");
+            let prefix = sender_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("{s}: "))
+                .unwrap_or_default();
+            (
+                super::util::truncate_chars(&format!("{prefix}{clean}"), 100),
+                created_at.max(group["updatedAt"].as_i64().unwrap_or(0)),
+            )
+        }
+        None => (
+            group["description"].as_str().unwrap_or("").to_string(),
+            group["updatedAt"].as_i64().unwrap_or(0),
+        ),
+    };
+    group["latestMessagePreview"] = json!(latest_preview);
+    group["latestActivityAt"] = json!(latest_activity_at);
+
     let mut stmt = conn.prepare(
         "SELECT p.id,p.name,p.status,p.active_revision,m.instance_id,
-           (SELECT t.id FROM collab_tasks t WHERE t.requirement_id=g.requirement_id AND t.executor_agent_id=p.id AND t.active=1 ORDER BY CASE WHEN t.state='running' THEN 0 WHEN t.state IN ('ready','waiting_dependencies','waiting_change','checking') THEN 1 ELSE 2 END,t.created_at DESC,t.rowid DESC LIMIT 1)
+           (SELECT t.id FROM collab_tasks t WHERE t.requirement_id=g.requirement_id AND t.executor_agent_id=p.id AND t.active=1 ORDER BY CASE WHEN t.state='running' THEN 0 WHEN t.state IN ('ready','waiting_dependencies','waiting_change','checking') THEN 1 ELSE 2 END,t.created_at DESC,t.rowid DESC LIMIT 1),
+           p.avatar_color,p.draft_json,bp.avatar_style,bp.role_badge,p.description
          FROM agent_group_members m JOIN repository_agent_profiles p ON p.id=m.agent_id
-         JOIN agent_groups g ON g.id=m.group_id WHERE m.group_id=?1 ORDER BY m.joined_at,m.instance_id")?;
+         JOIN agent_groups g ON g.id=m.group_id
+         LEFT JOIN bot_roster_prefs bp ON bp.agent_id=p.id
+         WHERE m.group_id=?1 ORDER BY m.joined_at,m.instance_id")?;
     let mut members = stmt.query_map([id], |r| {
         let task_id: Option<String> = r.get(5)?;
-        Ok(json!({"agentId":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,
-            "revision":r.get::<_,i64>(3)?,"instanceId":r.get::<_,String>(4)?,"taskId":task_id}))
+        let avatar_color: Option<String> = r.get(6)?;
+        let draft_raw: String = r.get(7)?;
+        let avatar_style: Option<String> = r.get(8)?;
+        let role_badge: Option<String> = r.get(9)?;
+        let description: Option<String> = r.get(10)?;
+        let draft_val = parse_json_or::<Value>(&draft_raw, json!({}));
+        let engine_id = draft_val["engineId"].as_str().unwrap_or("claude").to_string();
+        let scope = draft_val["scope"].as_str().unwrap_or("repository").to_string();
+        Ok(json!({
+            "agentId": r.get::<_, String>(0)?,
+            "name": r.get::<_, String>(1)?,
+            "status": r.get::<_, String>(2)?,
+            "revision": r.get::<_, i64>(3)?,
+            "instanceId": r.get::<_, String>(4)?,
+            "taskId": task_id,
+            "avatarColor": avatar_color,
+            "avatarStyle": avatar_style.unwrap_or_else(|| "mascot".to_string()),
+            "roleBadge": role_badge.unwrap_or_default(),
+            "description": description.unwrap_or_default(),
+            "engineId": engine_id,
+            "scope": scope,
+        }))
     })?.collect::<Result<Vec<_>,_>>()?;
+    let mut running_member_count: i64 = 0;
+    let mut failed_member_count: i64 = 0;
     for member in &mut members {
         if let Some(task_id) = member["taskId"].as_str().map(str::to_string) {
             let task = model::load_task(conn, &task_id)?;
+            if matches!(task.state.as_str(), "running" | "ready" | "checking") {
+                running_member_count += 1;
+            } else if task.state == "failed" {
+                failed_member_count += 1;
+            }
             member["taskState"] = json!(task.state);
             member["taskError"] = task
                 .result
@@ -71,14 +168,24 @@ pub fn get(conn: &Connection, id: &str) -> CResult<Value> {
         member["executionSessionIds"] = json!(session_ids);
         let pending: i64 = conn.query_row("SELECT COUNT(*) FROM collab_tasks WHERE requirement_id=?1 AND executor_agent_id=?2 AND active=1 AND state IN ('ready','running','waiting_dependencies','waiting_change','checking')", params![group["requirementId"].as_str(),member["agentId"].as_str()], |r|r.get(0))?;
         member["pendingCount"] = json!(pending);
+        if member["scope"].as_str() != Some("global") {
+            if let Some(agent_id) = member["agentId"].as_str() {
+                if let Some(binding) = primary_active_binding(conn, agent_id)? {
+                    member["boundRepositoryId"] = json!(binding.repository_id);
+                    member["boundProjectId"] = json!(binding.project_id);
+                }
+            }
+        }
     }
+    group["runningMemberCount"] = json!(running_member_count);
+    group["failedMemberCount"] = json!(failed_member_count);
     group["members"] = json!(members);
     Ok(group)
 }
 
 pub fn list(conn: &Connection) -> CResult<Vec<Value>> {
     let mut stmt = conn.prepare(
-        "SELECT id FROM agent_groups WHERE archived_at IS NULL ORDER BY created_at DESC,id",
+        "SELECT id FROM agent_groups WHERE archived_at IS NULL ORDER BY pinned DESC, pin_order ASC, updated_at DESC, created_at DESC, id",
     )?;
     let ids = stmt
         .query_map([], |r| r.get::<_, String>(0))?
@@ -88,9 +195,62 @@ pub fn list(conn: &Connection) -> CResult<Vec<Value>> {
 
 pub fn create(conn: &Connection, input: CreateGroupInput) -> CResult<Value> {
     tx(conn, |c| {
-        let payload_hash = hash_json(
-            &json!({"name":input.name.trim(),"project":input.project_id,"repository":input.repository_id,"agents":input.agent_ids,"scope":input.scope}),
-        );
+        let repository_id = input.repository_id;
+        let project_id = if repository_id.is_some() {
+            input
+                .project_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        } else {
+            None
+        };
+        let description = super::util::truncate_chars(input.description.trim(), 240);
+        let avatar_color = normalize_avatar_color(input.avatar_color.as_deref());
+        let org_mode = normalize_org_mode(input.org_mode.as_deref());
+        let template_preset_id = input
+            .template_preset_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| super::util::truncate_chars(s, 64));
+        let pinned = input.pinned.unwrap_or(false);
+        let pin_order = input.pin_order.unwrap_or(0);
+        let mut agent_ids: Vec<String> = Vec::with_capacity(input.agent_ids.len());
+        for aid in &input.agent_ids {
+            if !agent_ids.iter().any(|existing| existing == aid) {
+                agent_ids.push(aid.clone());
+            }
+        }
+        let requested_lead = input
+            .lead_agent_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(ref lid) = requested_lead {
+            if !agent_ids.iter().any(|aid| aid == lid) {
+                return Err(CollabError::invalid("指定的团队统领必须是当前团队成员"));
+            }
+        }
+        let lead_agent_id = match requested_lead {
+            Some(lid) => Some(lid),
+            None if org_mode == "lead" => agent_ids.first().cloned(),
+            None => None,
+        };
+        let payload_hash = hash_json(&json!({
+            "name": input.name.trim(),
+            "description": description,
+            "avatarColor": avatar_color,
+            "orgMode": org_mode,
+            "leadAgentId": lead_agent_id,
+            "templatePresetId": template_preset_id,
+            "project": project_id,
+            "repository": repository_id,
+            "agents": agent_ids,
+            "scope": input.scope,
+        }));
         if !input.request_id.is_empty() {
             if let Some(prev) = super::util::request_replay(
                 c,
@@ -101,26 +261,57 @@ pub fn create(conn: &Connection, input: CreateGroupInput) -> CResult<Value> {
                 return get(c, prev["id"].as_str().unwrap());
             }
         }
-        if input.agent_ids.len() > 32 || input.name.chars().count() > 100 {
+        if agent_ids.len() > 32 || input.name.chars().count() > 100 {
             return Err(CollabError::invalid("群组名称最多 100 字，成员最多 32 位"));
         }
-        if input.name.trim().is_empty() || input.agent_ids.is_empty() {
+        if input.name.trim().is_empty() || agent_ids.is_empty() {
             return Err(CollabError::invalid(
-                "请输入群组名称并选择至少一位智能体；单成员工作范围也可独立保活",
+                "请输入团队/群组名称并选择至少一位智能体；单成员工作范围也可独立保活",
             ));
         }
-        if !agents::repository_in_project(c, &input.project_id, input.repository_id)? {
-            return Err(CollabError::invalid("工作范围的仓库必须属于所选项目"));
+        if let Some(repo_id) = repository_id {
+            let Some(pid) = project_id.as_deref() else {
+                return Err(CollabError::invalid("绑定仓库的团队必须指定所属项目"));
+            };
+            if !agents::repository_in_project(c, pid, repo_id)? {
+                return Err(CollabError::invalid("工作范围的仓库必须属于所选项目"));
+            }
         }
         let id = new_id("group");
         let req = new_id("req");
         let now = now_ms();
-        c.execute("INSERT INTO collab_requirements(id,title,body,owner_project_id,stage,active_plan_revision,max_concurrent_attempts,created_at,updated_at)
-            VALUES(?1,?2,'智能体群组共享工作范围',?3,'executing',1,8,?4,?4)",params![req,input.name.trim(),input.project_id,now])?;
-        c.execute("INSERT INTO collab_requirement_projects(requirement_id,project_id,created_at) VALUES(?1,?2,?3)",params![req,input.project_id,now])?;
-        c.execute("INSERT INTO agent_groups(id,name,project_id,repository_id,requirement_id,scope_json,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-            params![id,input.name.trim(),input.project_id,input.repository_id,req,serde_json::to_string(&input.scope)?,now])?;
-        for agent in &input.agent_ids {
+        c.execute(
+            "INSERT INTO collab_requirements(id,title,body,owner_project_id,stage,active_plan_revision,max_concurrent_attempts,created_at,updated_at)
+             VALUES(?1,?2,'智能体团队共享协作范围',?3,'executing',1,8,?4,?4)",
+            params![req, input.name.trim(), project_id, now],
+        )?;
+        if let Some(pid) = project_id.as_deref() {
+            c.execute(
+                "INSERT INTO collab_requirement_projects(requirement_id,project_id,created_at) VALUES(?1,?2,?3)",
+                params![req, pid, now],
+            )?;
+        }
+        c.execute(
+            "INSERT INTO agent_groups(id,name,project_id,repository_id,requirement_id,scope_json,created_at,updated_at,description,avatar_color,org_mode,lead_agent_id,template_preset_id,pinned,pin_order)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?7,?8,?9,?10,?11,?12,?13,?14)",
+            params![
+                id,
+                input.name.trim(),
+                project_id,
+                repository_id,
+                req,
+                serde_json::to_string(&input.scope)?,
+                now,
+                description,
+                avatar_color,
+                org_mode,
+                lead_agent_id,
+                template_preset_id,
+                pinned as i64,
+                pin_order,
+            ],
+        )?;
+        for agent in &agent_ids {
             set_member_locked(c, &id, agent, true)?;
         }
         let group = get(c, &id)?;
@@ -135,6 +326,49 @@ pub fn create(conn: &Connection, input: CreateGroupInput) -> CResult<Value> {
         }
         Ok(group)
     })
+}
+
+fn agent_is_global_published(c: &Connection, p: &agents::AgentProfile) -> CResult<bool> {
+    if p.active_revision > 0 {
+        if let Ok(rev) = agents::get_revision(c, &p.id, p.active_revision) {
+            return Ok(rev.config.scope == "global");
+        }
+    }
+    Ok(p.draft.scope == "global")
+}
+
+/// Returns the primary active repository binding for an agent (default binding first, then most recently updated).
+pub(crate) fn primary_active_binding(c: &Connection, agent_id: &str) -> CResult<Option<AgentBinding>> {
+    let mut bindings = agents::list_bindings(c, agent_id, false)?;
+    bindings.sort_by(|a, b| {
+        b.is_default
+            .cmp(&a.is_default)
+            .then_with(|| b.updated_at.cmp(&a.updated_at))
+            .then_with(|| a.created_at.cmp(&b.created_at))
+    });
+    Ok(bindings.into_iter().next())
+}
+
+fn merge_binding_override(ov: &mut BindingOverride, b: &AgentBinding) {
+    ov.skills_enable
+        .extend(b.override_cfg.skills_enable.clone());
+    ov.mcps_enable.extend(b.override_cfg.mcps_enable.clone());
+    ov.skills_disable
+        .extend(b.override_cfg.skills_disable.clone());
+    ov.mcps_disable.extend(b.override_cfg.mcps_disable.clone());
+    ov.knowledge_refs
+        .extend(b.override_cfg.knowledge_refs.clone());
+    if let Some(md) = &b.override_cfg.agents_md {
+        let base = ov.agents_md.as_deref().unwrap_or("").trim();
+        let extra = md.trim();
+        if !extra.is_empty() {
+            ov.agents_md = Some(if base.is_empty() {
+                extra.to_string()
+            } else {
+                format!("{base}\n\n{extra}")
+            });
+        }
+    }
 }
 
 fn set_member_locked(c: &Connection, group_id: &str, agent_id: &str, present: bool) -> CResult<()> {
@@ -157,6 +391,20 @@ fn set_member_locked(c: &Connection, group_id: &str, agent_id: &str, present: bo
                 p.name
             )));
         }
+        if g["repositoryId"].is_null() && !agent_is_global_published(c, &p)? {
+            let has_active_repo_binding = primary_active_binding(c, agent_id)?
+                .filter(|b| {
+                    agents::repository_in_project(c, &b.project_id, b.repository_id)
+                        .unwrap_or(false)
+                })
+                .is_some();
+            if !has_active_repo_binding {
+                return Err(CollabError::invalid(format!(
+                    "仓库智能体「{}」尚未绑定可用仓库，请先为其绑定目标仓库（或为团队绑定仓库）后再加入全局团队",
+                    p.name
+                )));
+            }
+        }
         if g["members"]
             .as_array()
             .unwrap()
@@ -166,6 +414,12 @@ fn set_member_locked(c: &Connection, group_id: &str, agent_id: &str, present: bo
             return Err(CollabError::invalid("群内名称必须唯一，便于准确 @成员"));
         }
         c.execute("INSERT OR IGNORE INTO agent_group_members(group_id,agent_id,instance_id,joined_at) VALUES(?1,?2,?3,?4)",params![group_id,agent_id,new_id("instance"),now_ms()])?;
+        if g["orgMode"].as_str() == Some("lead") && g["leadAgentId"].is_null() {
+            c.execute(
+                "UPDATE agent_groups SET lead_agent_id=?2 WHERE id=?1",
+                params![group_id, agent_id],
+            )?;
+        }
     } else {
         let req = g["requirementId"].as_str().unwrap();
         let mut stmt=c.prepare("SELECT id FROM collab_tasks WHERE requirement_id=?1 AND executor_agent_id=?2 AND active=1")?;
@@ -180,6 +434,22 @@ fn set_member_locked(c: &Connection, group_id: &str, agent_id: &str, present: bo
             "DELETE FROM agent_group_members WHERE group_id=?1 AND agent_id=?2",
             params![group_id, agent_id],
         )?;
+        if g["leadAgentId"].as_str() == Some(agent_id) {
+            let fallback_lead: Option<String> = if g["orgMode"].as_str() == Some("lead") {
+                c.query_row(
+                    "SELECT agent_id FROM agent_group_members WHERE group_id=?1 ORDER BY joined_at,instance_id LIMIT 1",
+                    [group_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+            } else {
+                None
+            };
+            c.execute(
+                "UPDATE agent_groups SET lead_agent_id=?2 WHERE id=?1",
+                params![group_id, fallback_lead],
+            )?;
+        }
     }
     Ok(())
 }
@@ -235,40 +505,51 @@ fn binding_impl(
         .iter()
         .find(|m| m["agentId"] == agent)
         .ok_or_else(|| CollabError::state("该智能体已不在群内"))?;
-    let project = g["projectId"].as_str().unwrap();
-    let repo = g["repositoryId"].as_i64().unwrap();
-    if require_active && !agents::repository_in_project(c, project, repo)? {
-        return Err(CollabError::state("群组工作范围已撤销"));
-    }
     let p = agents::get_agent(c, agent)?;
     if require_active && matches!(p.status.as_str(), "disabled" | "archived") {
         return Err(CollabError::state("群成员已停用"));
     }
     let mut ov: BindingOverride = serde_json::from_value(g["scope"].clone())?;
-    let existing = agents::find_binding(c, agent, Some(project), repo)?;
-    if let Some(b) = &existing {
-        ov.skills_enable
-            .extend(b.override_cfg.skills_enable.clone());
-        ov.mcps_enable.extend(b.override_cfg.mcps_enable.clone());
-        ov.skills_disable
-            .extend(b.override_cfg.skills_disable.clone());
-        ov.mcps_disable.extend(b.override_cfg.mcps_disable.clone());
-        ov.knowledge_refs
-            .extend(b.override_cfg.knowledge_refs.clone());
-        if let Some(md) = &b.override_cfg.agents_md {
-            ov.agents_md = Some(format!(
-                "{}\n\n{}",
-                ov.agents_md.as_deref().unwrap_or(""),
-                md
-            ));
+    let (project, repo, existing) = match (g["projectId"].as_str(), g["repositoryId"].as_i64()) {
+        (Some(project), Some(repo)) => {
+            if require_active && !agents::repository_in_project(c, project, repo)? {
+                return Err(CollabError::state("群组工作范围已撤销"));
+            }
+            let existing = agents::find_binding(c, agent, Some(project), repo)?;
+            if let Some(b) = &existing {
+                merge_binding_override(&mut ov, b);
+            }
+            (project.to_string(), repo, existing)
         }
-    }
+        _ => {
+            if agent_is_global_published(c, &p)? {
+                (String::new(), 0, None)
+            } else if let Some(b) = primary_active_binding(c, agent)? {
+                if require_active && !agents::repository_in_project(c, &b.project_id, b.repository_id)? {
+                    return Err(CollabError::state("该仓库智能体绑定的项目仓库已撤销"));
+                }
+                merge_binding_override(&mut ov, &b);
+                let project_id = b.project_id.clone();
+                let repository_id = b.repository_id;
+                (project_id, repository_id, Some(b))
+            } else {
+                if require_active {
+                    return Err(CollabError::state("该成员未发布全局工作范围，且尚未绑定任何仓库"));
+                }
+                (String::new(), 0, None)
+            }
+        }
+    };
     Ok(AgentBinding {
         id: member["instanceId"].as_str().unwrap().into(),
         agent_id: agent.into(),
-        project_id: project.into(),
+        project_id: project,
         repository_id: repo,
-        responsibility: format!("群组「{}」成员", g["name"].as_str().unwrap()),
+        responsibility: format!(
+            "{}「{}」成员",
+            if g["repositoryId"].is_null() { "团队" } else { "群组" },
+            g["name"].as_str().unwrap()
+        ),
         role_tags: vec![],
         access_scope: existing
             .map(|b| b.access_scope)
@@ -283,7 +564,7 @@ fn binding_impl(
 }
 
 pub fn history(c: &Connection, group: &str, after: i64, limit: i64) -> CResult<Vec<Value>> {
-    message_rows(c, group, after, None, limit)
+    message_rows(c, group, after, None, limit, None)
 }
 
 fn message_rows(
@@ -292,6 +573,7 @@ fn message_rows(
     after: i64,
     before: Option<i64>,
     limit: i64,
+    runtime_ctx: Option<(&RepoDirectory, &runtime::CapabilityMatrix)>,
 ) -> CResult<Vec<Value>> {
     get(c, group)?;
     if after < 0 || before.is_some_and(|b| b <= 0) {
@@ -307,7 +589,7 @@ fn message_rows(
         rows.reverse();
     }
     for row in &mut rows {
-        row["runs"] = json!(message_runs(c, row["id"].as_str().unwrap())?);
+        row["runs"] = json!(message_runs(c, row["id"].as_str().unwrap(), runtime_ctx)?);
     }
     Ok(rows)
 }
@@ -319,7 +601,30 @@ pub fn history_page(
     before: Option<i64>,
     limit: i64,
 ) -> CResult<Value> {
-    let rows = message_rows(c, group, after, before, limit)?;
+    history_page_inner(c, group, after, before, limit, None)
+}
+
+pub fn history_page_with_runtime(
+    c: &Connection,
+    group: &str,
+    after: i64,
+    before: Option<i64>,
+    limit: i64,
+    repos: &RepoDirectory,
+    matrix: &runtime::CapabilityMatrix,
+) -> CResult<Value> {
+    history_page_inner(c, group, after, before, limit, Some((repos, matrix)))
+}
+
+fn history_page_inner(
+    c: &Connection,
+    group: &str,
+    after: i64,
+    before: Option<i64>,
+    limit: i64,
+    runtime_ctx: Option<(&RepoDirectory, &runtime::CapabilityMatrix)>,
+) -> CResult<Value> {
+    let rows = message_rows(c, group, after, before, limit, runtime_ctx)?;
     let oldest = rows.first().and_then(|r| r["sequence"].as_i64());
     let newest = rows.last().and_then(|r| r["sequence"].as_i64());
     let has_older = match oldest {
@@ -537,14 +842,24 @@ fn send_inner(
         }
         let id = new_id("gmsg");
         let now = now_ms();
-        // User broadcasts wake every member; agent broadcasts remain shared context without creating reply storms.
+        // In "lead" mode, an unmentioned user message wakes ONLY the team leader/host
+        // so the host can organize the team, break down tasks, and @-delegate on demand.
+        // Explicit @mentions or @所有人 always wake the requested targets.
         let targets: Vec<String> = if !wake {
             vec![]
         } else if mentions.is_empty() && sender.is_none() {
-            members
-                .iter()
-                .map(|m| m["agentId"].as_str().unwrap().into())
-                .collect()
+            if g["orgMode"].as_str() == Some("lead") {
+                let lead_id = g["leadAgentId"]
+                    .as_str()
+                    .filter(|lid| members.iter().any(|m| m["agentId"].as_str() == Some(*lid)))
+                    .or_else(|| members.first().and_then(|m| m["agentId"].as_str()));
+                lead_id.map(|id| vec![id.to_string()]).unwrap_or_default()
+            } else {
+                members
+                    .iter()
+                    .map(|m| m["agentId"].as_str().unwrap().into())
+                    .collect()
+            }
         } else {
             mentions
         };
@@ -580,16 +895,39 @@ fn send_inner(
             "UPDATE agent_group_messages SET mentions_json=?2 WHERE id=?1",
             params![id, serde_json::to_string(&targets)?],
         )?;
+        let is_global_group = g["repositoryId"].is_null();
         for target in &targets {
             let p = agents::get_agent(c, target)?;
             let config = agents::get_revision(c, target, p.active_revision)?.config;
             let instance = members.iter().find(|m| m["agentId"] == *target).unwrap()["instanceId"]
                 .as_str()
                 .unwrap();
-            let spec = json!({"goal":content,"groupId":input.group_id,"groupMessageId":id,"groupRootMessageId":root,"groupInstanceId":instance,"groupDepth":depth,"groupMode":mode,"outputs":[]});
+            let (task_project_id, task_repository_id, target_is_global) = if is_global_group {
+                if config.scope == "global" {
+                    (None, None, true)
+                } else {
+                    let b = primary_active_binding(c, target)?.ok_or_else(|| {
+                        CollabError::state(format!(
+                            "团队成员「{}」是仓库智能体，但尚未绑定可用仓库",
+                            p.name
+                        ))
+                    })?;
+                    (Some(b.project_id), Some(b.repository_id), false)
+                }
+            } else {
+                (
+                    g["projectId"].as_str().map(str::to_string),
+                    g["repositoryId"].as_i64(),
+                    false,
+                )
+            };
+            let mut spec = json!({"goal":content,"groupId":input.group_id,"groupMessageId":id,"groupRootMessageId":root,"groupInstanceId":instance,"groupDepth":depth,"groupMode":mode,"outputs":[]});
+            if target_is_global {
+                spec["globalAgent"] = json!(true);
+            }
             let task = new_id("task");
             c.execute("INSERT INTO collab_tasks(id,requirement_id,plan_revision,task_key,title,project_id,repository_id,kind,state,spec_json,spec_hash,executor_agent_id,profile_revision,attempt_budget,queued_at,created_at,updated_at)
-                VALUES(?1,?2,1,?1,?3,?4,?5,'implement','ready',?6,?7,?8,?9,?11,?10,?10,?10)",params![task,g["requirementId"].as_str(),format!("群消息 · {}",p.name),g["projectId"].as_str(),g["repositoryId"].as_i64(),spec.to_string(),hash_json(&spec),target,p.active_revision,now,config.run_policy.execution_attempt_budget])?;
+                VALUES(?1,?2,1,?1,?3,?4,?5,'implement','ready',?6,?7,?8,?9,?11,?10,?10,?10)",params![task,g["requirementId"].as_str(),format!("{} · {}", if is_global_group { "团队消息" } else { "群消息" }, p.name),task_project_id.as_deref(),task_repository_id,spec.to_string(),hash_json(&spec),target,p.active_revision,now,config.run_policy.execution_attempt_budget])?;
             c.execute("INSERT INTO agent_group_runs(task_id,group_id,message_id,agent_id,instance_id,root_message_id) VALUES(?1,?2,?3,?4,?5,?6)",params![task,input.group_id,id,target,instance,root])?;
         }
         c.execute(
@@ -736,8 +1074,99 @@ pub fn authorize_attempt(
     Ok(())
 }
 
-fn message_runs(c: &Connection, message: &str) -> CResult<Vec<Value>> {
-    let mut stmt=c.prepare("SELECT r.task_id,r.instance_id,r.agent_id,p.name FROM agent_group_runs r JOIN repository_agent_profiles p ON p.id=r.agent_id WHERE r.message_id=?1 ORDER BY r.rowid")?;
+fn run_blockers(
+    c: &Connection,
+    task: &TaskRow,
+    runtime_ctx: Option<(&RepoDirectory, &runtime::CapabilityMatrix)>,
+) -> Vec<String> {
+    if !task.active || !matches!(task.state.as_str(), "ready" | "waiting_dependencies" | "waiting_change") {
+        return Vec::new();
+    }
+    let Ok(req) = model::load_requirement(c, &task.requirement_id) else {
+        return Vec::new();
+    };
+    let mut reasons: Vec<String> = match super::scheduler::task_blockers(c, &req, task) {
+        Ok(bs) => bs.into_iter().map(|b| b.message).collect(),
+        Err(e) => vec![e.message],
+    };
+    let Some((repos, matrix)) = runtime_ctx else {
+        return reasons;
+    };
+    if !reasons.is_empty() {
+        return reasons;
+    }
+    let cwd = match super::scheduler::execution_directory(task, repos) {
+        Ok(path) => path,
+        Err(e) => {
+            reasons.push(e.message);
+            return reasons;
+        }
+    };
+    let repo = task.repository_id.and_then(|id| repos.get(&id));
+    if let Some(agent_id) = task.executor_agent_id.as_deref() {
+        let engine_override = if task.spec["globalAgent"] == true {
+            task.spec["engineOverride"].as_str()
+        } else {
+            None
+        };
+        let resolve_rev = |rev: Option<i64>| {
+            runtime::resolve_with_engine(
+                c,
+                &runtime::ResolveInput {
+                    group_id: task.spec["groupId"].as_str(),
+                    agent_id,
+                    revision: rev,
+                    project_id: task.project_id.as_deref(),
+                    repository_id: task.repository_id,
+                    repository_path: repo.map(|r| r.path.as_str()),
+                    known_mcp_server_ids: None,
+                    require_enabled: false,
+                },
+                matrix,
+                engine_override,
+            )
+        };
+        let initial = resolve_rev(task.profile_revision);
+        let resolved = if initial.as_ref().map_or(true, |m| m.blocked) {
+            match agents::get_agent(c, agent_id) {
+                Ok(profile)
+                    if profile.active_revision > 0
+                        && Some(profile.active_revision) != task.profile_revision =>
+                {
+                    match resolve_rev(Some(profile.active_revision)) {
+                        Ok(latest) if !latest.blocked => Ok(latest),
+                        _ => initial,
+                    }
+                }
+                _ => initial,
+            }
+        } else {
+            initial
+        };
+        match resolved {
+            Ok(manifest) => {
+                if manifest.blocked {
+                    reasons.extend(manifest.block_reasons);
+                } else if let Err(e) = super::mcp::resolve(c, &manifest, &cwd) {
+                    reasons.push(e.message);
+                } else if let Ok(Some(_)) =
+                    super::scheduler::workspace_busy_for_task(c, &req, task, &manifest, &cwd)
+                {
+                    reasons.push("工作区写租约被其他执行占用".to_string());
+                }
+            }
+            Err(e) => reasons.push(e.message),
+        }
+    }
+    reasons
+}
+
+fn message_runs(
+    c: &Connection,
+    message: &str,
+    runtime_ctx: Option<(&RepoDirectory, &runtime::CapabilityMatrix)>,
+) -> CResult<Vec<Value>> {
+    let mut stmt=c.prepare("SELECT r.task_id,r.instance_id,r.agent_id,p.name,p.draft_json FROM agent_group_runs r JOIN repository_agent_profiles p ON p.id=r.agent_id WHERE r.message_id=?1 ORDER BY r.rowid")?;
     let refs = stmt
         .query_map([message], |r| {
             Ok((
@@ -745,14 +1174,55 @@ fn message_runs(c: &Connection, message: &str) -> CResult<Vec<Value>> {
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    refs.into_iter().map(|(task_id,instance,agent,name)| {
+    refs.into_iter().map(|(task_id,instance,agent,name,draft_raw)| {
         let t=model::load_task(c,&task_id)?;
-        Ok(json!({"taskId":t.id,"instanceId":instance,"agentId":agent,"agentName":name,"state":t.state,"active":t.active,
-            "failureCount":t.failure_count,"attemptBudget":t.attempt_budget,"error":t.result.as_ref().and_then(|r|r.get("failureReason")),
-            "sessionId":latest_session(c,&t.id)?,"updatedAt":t.updated_at}))
+        let latest_att: Option<(Option<String>, String, Option<i64>, i64, String)> = c
+            .query_row(
+                "SELECT session_id, state, started_at, created_at, effective_config_manifest_json FROM collab_attempts WHERE task_id=?1 ORDER BY generation DESC LIMIT 1",
+                [&t.id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()?;
+        let (att_session, attempt_state, started_at, att_engine) = match latest_att {
+            Some((sid, st, started, created, manifest_raw)) => {
+                let eng = parse_json_or::<Value>(&manifest_raw, json!({}))["engineId"]
+                    .as_str()
+                    .map(str::to_string);
+                (sid, Some(st), Some(started.unwrap_or(created)), eng)
+            }
+            None => (None, None, None, None),
+        };
+        let session_id = match att_session {
+            Some(s) => json!(s),
+            None => latest_session(c, &t.id)?,
+        };
+        let engine_id = att_engine.or_else(|| {
+            parse_json_or::<Value>(&draft_raw, json!({}))["engineId"]
+                .as_str()
+                .map(str::to_string)
+        });
+        let blockers = run_blockers(c, &t, runtime_ctx);
+        Ok(json!({
+            "taskId": t.id,
+            "instanceId": instance,
+            "agentId": agent,
+            "agentName": name,
+            "state": t.state,
+            "active": t.active,
+            "failureCount": t.failure_count,
+            "attemptBudget": t.attempt_budget,
+            "error": t.result.as_ref().and_then(|r| r.get("failureReason")),
+            "sessionId": session_id,
+            "engineId": engine_id,
+            "attemptState": attempt_state,
+            "startedAt": started_at,
+            "blockers": blockers,
+            "updatedAt": t.updated_at,
+        }))
     }).collect()
 }
 
@@ -764,6 +1234,16 @@ pub struct UpdateGroupInput {
     pub name: String,
     pub scope: BindingOverride,
     pub max_auto_turns: i64,
+    pub description: Option<String>,
+    pub avatar_color: Option<String>,
+    pub org_mode: Option<String>,
+    pub update_lead: bool,
+    pub lead_agent_id: Option<String>,
+    pub pinned: Option<bool>,
+    pub pin_order: Option<i64>,
+    pub update_workspace: bool,
+    pub project_id: Option<String>,
+    pub repository_id: Option<i64>,
 }
 
 pub fn update(c: &Connection, input: UpdateGroupInput) -> CResult<Value> {
@@ -777,16 +1257,135 @@ pub fn update(c: &Connection, input: UpdateGroupInput) -> CResult<Value> {
         if input.name.trim().is_empty() || input.name.chars().count() > 100 {
             return Err(CollabError::invalid("请输入 1～100 字的群名称"));
         }
-        let changed = serde_json::to_value(&input.scope)? != g["scope"];
-        c.execute("UPDATE agent_groups SET name=?2,scope_json=?3,max_auto_turns=?4,scope_version=scope_version+?5 WHERE id=?1",params![input.group_id,input.name.trim(),serde_json::to_string(&input.scope)?,input.max_auto_turns.clamp(32,128),if changed {1} else {0}])?;
+        let description = match input.description.as_deref() {
+            Some(raw) => super::util::truncate_chars(raw.trim(), 240),
+            None => g["description"].as_str().unwrap_or("").to_string(),
+        };
+        let avatar_color = match input.avatar_color.as_deref() {
+            Some(raw) => normalize_avatar_color(Some(raw)),
+            None => g["avatarColor"].as_str().unwrap_or("#4f46e5").to_string(),
+        };
+        let org_mode = match input.org_mode.as_deref() {
+            Some(raw) => normalize_org_mode(Some(raw)).to_string(),
+            None => g["orgMode"].as_str().unwrap_or("group").to_string(),
+        };
+        let requested_lead = if input.update_lead || input.lead_agent_id.is_some() {
+            input
+                .lead_agent_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        } else {
+            g["leadAgentId"].as_str().map(str::to_string)
+        };
+        if let Some(ref lid) = requested_lead {
+            let is_member = g["members"]
+                .as_array()
+                .is_some_and(|ms| ms.iter().any(|m| m["agentId"].as_str() == Some(lid.as_str())));
+            if !is_member {
+                return Err(CollabError::invalid("指定的团队统领必须是当前团队成员"));
+            }
+        }
+        let next_lead_agent_id = match requested_lead {
+            Some(lid) => Some(lid),
+            None if org_mode == "lead" => g["members"]
+                .as_array()
+                .and_then(|ms| ms.first())
+                .and_then(|m| m["agentId"].as_str())
+                .map(str::to_string),
+            None => None,
+        };
+        let pinned = input.pinned.unwrap_or_else(|| g["pinned"].as_bool().unwrap_or(false));
+        let pin_order = input.pin_order.unwrap_or_else(|| g["pinOrder"].as_i64().unwrap_or(0));
+
+        let mut next_project_id = g["projectId"].as_str().map(str::to_string);
+        let mut next_repository_id = g["repositoryId"].as_i64();
+        let mut workspace_changed = false;
+        if input.update_workspace {
+            let requested_repo = input.repository_id;
+            let requested_proj = if requested_repo.is_some() {
+                input
+                    .project_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            } else {
+                None
+            };
+            if let Some(repo_id) = requested_repo {
+                let Some(pid) = requested_proj.as_deref() else {
+                    return Err(CollabError::invalid("绑定仓库的团队必须指定所属项目"));
+                };
+                if !agents::repository_in_project(c, pid, repo_id)? {
+                    return Err(CollabError::invalid("工作范围的仓库必须属于所选项目"));
+                }
+            } else if let Some(members) = g["members"].as_array() {
+                for m in members {
+                    if let Some(aid) = m["agentId"].as_str() {
+                        let p = agents::get_agent(c, aid)?;
+                        let has_active_repo_binding = primary_active_binding(c, aid)?
+                            .filter(|b| {
+                                agents::repository_in_project(c, &b.project_id, b.repository_id)
+                                    .unwrap_or(false)
+                            })
+                            .is_some();
+                        if !agent_is_global_published(c, &p)? && !has_active_repo_binding {
+                            return Err(CollabError::invalid(format!(
+                                "成员「{}」既不是全局 Bot 搭档，也未绑定可用仓库，无法将团队切换为无仓库的全局空间",
+                                p.name
+                            )));
+                        }
+                    }
+                }
+            }
+            workspace_changed = requested_repo != next_repository_id || requested_proj != next_project_id;
+            next_project_id = requested_proj;
+            next_repository_id = requested_repo;
+        }
+
+        let scope_changed = serde_json::to_value(&input.scope)? != g["scope"] || workspace_changed;
         c.execute(
-            "UPDATE collab_requirements SET title=?2 WHERE id=?1",
-            params![g["requirementId"].as_str(), input.name.trim()],
+            "UPDATE agent_groups
+             SET name=?2, scope_json=?3, max_auto_turns=?4, scope_version=scope_version+?5,
+                 description=?6, avatar_color=?7, org_mode=?8, lead_agent_id=?9, pinned=?10, pin_order=?11,
+                 project_id=?12, repository_id=?13
+             WHERE id=?1",
+            params![
+                input.group_id,
+                input.name.trim(),
+                serde_json::to_string(&input.scope)?,
+                input.max_auto_turns.clamp(32, 128),
+                if scope_changed { 1 } else { 0 },
+                description,
+                avatar_color,
+                org_mode,
+                next_lead_agent_id,
+                pinned as i64,
+                pin_order,
+                next_project_id,
+                next_repository_id,
+            ],
         )?;
-        if changed {
+        let req_id = g["requirementId"].as_str().unwrap();
+        c.execute(
+            "UPDATE collab_requirements SET title=?2, owner_project_id=?3 WHERE id=?1",
+            params![req_id, input.name.trim(), next_project_id],
+        )?;
+        if workspace_changed {
+            c.execute("DELETE FROM collab_requirement_projects WHERE requirement_id=?1", [req_id])?;
+            if let Some(pid) = next_project_id.as_deref() {
+                c.execute(
+                    "INSERT OR IGNORE INTO collab_requirement_projects(requirement_id,project_id,created_at) VALUES(?1,?2,?3)",
+                    params![req_id, pid, now_ms()],
+                )?;
+            }
+        }
+        if scope_changed {
             super::scheduler::request_stop_for_requirement(
                 c,
-                g["requirementId"].as_str().unwrap(),
+                req_id,
                 "group_scope_updated",
             )?;
         }
@@ -865,39 +1464,116 @@ pub fn list_with_runtime(
     }
     for group in &mut groups {
         let group_id = group["id"].as_str().unwrap().to_string();
-        let project_id = group["projectId"].as_str().unwrap().to_string();
-        let repository_id = group["repositoryId"].as_i64().unwrap();
+        let project_id = group["projectId"].as_str().map(str::to_string);
+        let repository_id = group["repositoryId"].as_i64();
         for member in group["members"].as_array_mut().unwrap() {
             let agent_id = member["agentId"].as_str().unwrap().to_string();
-            let reasons = match repos.get(&repository_id) {
-                None => vec!["工作范围仓库已从 Wise 移除".to_string()],
-                Some(repo) if !std::path::Path::new(&repo.path).is_dir() => {
-                    vec!["工作范围目录不可访问".to_string()]
-                }
-                Some(repo) => match runtime::resolve(
-                    c,
-                    &runtime::ResolveInput {
-                        agent_id: &agent_id,
-                        group_id: Some(&group_id),
-                        project_id: Some(&project_id),
-                        repository_id: Some(repository_id),
-                        repository_path: Some(&repo.path),
-                        ..Default::default()
+            let reasons = match repository_id {
+                Some(repo_id) => match repos.get(&repo_id) {
+                    None => vec!["工作范围仓库已从 Wise 移除".to_string()],
+                    Some(repo) if !std::path::Path::new(&repo.path).is_dir() => {
+                        vec!["工作范围目录不可访问".to_string()]
+                    }
+                    Some(repo) => match runtime::resolve(
+                        c,
+                        &runtime::ResolveInput {
+                            agent_id: &agent_id,
+                            group_id: Some(&group_id),
+                            project_id: project_id.as_deref(),
+                            repository_id: Some(repo_id),
+                            repository_path: Some(&repo.path),
+                            ..Default::default()
+                        },
+                        matrix,
+                    ) {
+                        Ok(manifest) => {
+                            member["degradations"] = json!(manifest.degradations);
+                            let mut reasons = manifest.block_reasons.clone();
+                            if reasons.is_empty() {
+                                if let Err(e) = super::mcp::resolve(c, &manifest, &repo.path) {
+                                    reasons.push(e.message);
+                                }
+                            }
+                            reasons
+                        }
+                        Err(e) => vec![e.message],
                     },
-                    matrix,
-                ) {
-                    Ok(manifest) => {
-                        member["degradations"] = json!(manifest.degradations);
-                        let mut reasons = manifest.block_reasons.clone();
-                        if reasons.is_empty() {
-                            if let Err(e) = super::mcp::resolve(c, &manifest, &repo.path) {
-                                reasons.push(e.message);
+                },
+                None => {
+                    let is_member_global = member["scope"].as_str() == Some("global");
+                    if is_member_global {
+                        match runtime::resolve(
+                            c,
+                            &runtime::ResolveInput {
+                                agent_id: &agent_id,
+                                group_id: Some(&group_id),
+                                project_id: None,
+                                repository_id: None,
+                                repository_path: None,
+                                require_enabled: false,
+                                ..Default::default()
+                            },
+                            matrix,
+                        ) {
+                            Ok(manifest) => {
+                                member["degradations"] = json!(manifest.degradations);
+                                let mut reasons = manifest.block_reasons.clone();
+                                if reasons.is_empty() {
+                                    if let Ok(ws_dir) = runtime::global_workspace(&agent_id) {
+                                        if let Err(e) = super::mcp::resolve(c, &manifest, &ws_dir) {
+                                            reasons.push(e.message);
+                                        }
+                                    }
+                                }
+                                reasons
+                            }
+                            Err(e) => vec![e.message],
+                        }
+                    } else {
+                        match primary_active_binding(c, &agent_id)? {
+                            None => vec!["仓库智能体尚未绑定可用仓库".to_string()],
+                            Some(b) => {
+                                member["boundRepositoryId"] = json!(b.repository_id);
+                                member["boundProjectId"] = json!(b.project_id);
+                                match repos.get(&b.repository_id) {
+                                    None => vec!["绑定仓库已从 Wise 移除".to_string()],
+                                    Some(repo) if !std::path::Path::new(&repo.path).is_dir() => {
+                                        member["boundRepositoryName"] = json!(repo.name);
+                                        vec!["绑定仓库目录不可访问".to_string()]
+                                    }
+                                    Some(repo) => {
+                                        member["boundRepositoryName"] = json!(repo.name);
+                                        match runtime::resolve(
+                                            c,
+                                            &runtime::ResolveInput {
+                                                agent_id: &agent_id,
+                                                group_id: Some(&group_id),
+                                                project_id: Some(&b.project_id),
+                                                repository_id: Some(b.repository_id),
+                                                repository_path: Some(&repo.path),
+                                                require_enabled: false,
+                                                ..Default::default()
+                                            },
+                                            matrix,
+                                        ) {
+                                            Ok(manifest) => {
+                                                member["degradations"] = json!(manifest.degradations);
+                                                let mut reasons = manifest.block_reasons.clone();
+                                                if reasons.is_empty() {
+                                                    if let Err(e) = super::mcp::resolve(c, &manifest, &repo.path) {
+                                                        reasons.push(e.message);
+                                                    }
+                                                }
+                                                reasons
+                                            }
+                                            Err(e) => vec![e.message],
+                                        }
+                                    }
+                                }
                             }
                         }
-                        reasons
                     }
-                    Err(e) => vec![e.message],
-                },
+                }
             };
             member["blockReasons"] = json!(reasons);
         }

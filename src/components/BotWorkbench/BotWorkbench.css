@@ -15,6 +15,7 @@
 }
 
 .bot-workbench__stage-wrap {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -49,6 +50,7 @@
 }
 
 .bot-roster-sidebar__header {
+  position: relative;
   min-height: var(--app-column-topbar-min-height, 40px);
   padding: 6px 10px;
   display: flex;
@@ -56,19 +58,40 @@
   justify-content: space-between;
   gap: 6px;
   border-bottom: 1px solid var(--ant-color-border-secondary);
-  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.bot-roster-sidebar__header-drag {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bot-roster-sidebar__header-drag.is-dragging {
+  cursor: grabbing;
 }
 
 html.app-host-macos-chrome .bot-roster-sidebar__header {
   padding-left: max(42px, calc(env(titlebar-area-x, 0px) + env(titlebar-area-width, 0px) - 36px));
 }
 
-html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-studio-topbar {
+html.app-host-macos-chrome .bot-roster-sidebar__header-drag {
+  left: max(42px, calc(env(titlebar-area-x, 0px) + env(titlebar-area-width, 0px) - 36px));
+}
+
+html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-studio-topbar,
+html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-team-stage__header {
   padding-left: max(42px, calc(env(titlebar-area-x, 0px) + env(titlebar-area-width, 0px) - 36px));
 }
 
 .bot-roster-sidebar__new-btn {
-  flex: 1;
+  position: relative;
+  z-index: 1;
+  flex: 0 1 auto;
   min-width: 0;
   height: 28px;
   padding: 0 8px;
@@ -93,6 +116,8 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
 }
 
 .bot-roster-sidebar__header-icons {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -464,6 +489,30 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   white-space: nowrap;
 }
 
+.bot-pinned-tile__repo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  max-width: 100%;
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--ant-color-text-tertiary);
+}
+
+.bot-pinned-tile__repo .anticon {
+  font-size: 9.5px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.bot-pinned-tile__repo-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .bot-pinned-tile__dot {
   position: absolute;
   top: -1px;
@@ -526,15 +575,29 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   background: var(--wise-row-hover-bg);
 }
 
-.bot-roster-row--active {
+.bot-roster-row--active,
+.bot-roster-row--active:hover {
   background: var(--ant-color-bg-container);
-  border-color: var(--ant-color-border-secondary);
+  border-color: var(--ant-color-border);
   box-shadow: var(--wise-elevation-1);
 }
 
-:root[data-wise-theme="dark"] .bot-roster-row--active {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.12);
+:root[data-wise-theme="dark"] .bot-roster-row--active,
+:root[data-wise-theme="dark"] .bot-roster-row--active:hover {
+  background: var(--ant-color-bg-elevated);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.bot-roster-row--active .bot-roster-row__name {
+  font-weight: 600;
+}
+
+.bot-roster-row--active .bot-roster-row__preview:not(.bot-roster-row__preview--approval):not(.bot-roster-row__preview--running) {
+  color: var(--ant-color-text-secondary);
+}
+
+.bot-roster-row--active .bot-roster-row__time {
+  color: var(--ant-color-text-tertiary);
 }
 
 .bot-roster-row__avatar {
@@ -567,6 +630,7 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-height: 20px;
 }
 
 .bot-roster-row__name {
@@ -576,6 +640,7 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
+  line-height: 20px;
   font-weight: 500;
   color: var(--ant-color-text);
 }
@@ -583,8 +648,14 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
 .bot-roster-row__top-right {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   flex-shrink: 0;
+  min-height: 20px;
+}
+
+.bot-roster-row__top-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .bot-roster-row__unread-dot {
@@ -622,24 +693,84 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   font-weight: 500;
 }
 
+.bot-roster-row__repo {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--wise-chip-bg-subtle, color-mix(in srgb, var(--ant-color-fill-secondary) 70%, transparent));
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 75%, transparent);
+  color: var(--ant-color-text-secondary);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.bot-roster-row__repo .anticon {
+  font-size: 10px;
+  flex-shrink: 0;
+  color: var(--ant-color-text-tertiary);
+}
+
+.bot-roster-row__repo-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .bot-roster-row__hover-actions {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
   display: none;
   align-items: center;
   gap: 2px;
-  padding-left: 8px;
-  background: linear-gradient(90deg, transparent 0%, var(--ant-color-bg-container) 28%);
 }
 
-.bot-roster-row:hover .bot-roster-row__hover-actions {
+.bot-roster-row__action-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.bot-roster-row__action-btn:hover {
+  background: color-mix(in srgb, var(--ant-color-text) 8%, transparent);
+  color: var(--ant-color-text);
+}
+
+.bot-roster-row__action-btn:active {
+  background: color-mix(in srgb, var(--ant-color-text) 12%, transparent);
+}
+
+.bot-roster-row__action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+:is(.bot-roster-row, .bot-roster-team-row):is(:hover, :focus-visible, :has(:focus-visible), .is-menu-open)
+  .bot-roster-row__top-meta {
+  display: none;
+}
+
+:is(.bot-roster-row, .bot-roster-team-row):is(:hover, :focus-visible, :has(:focus-visible), .is-menu-open)
+  .bot-roster-row__hover-actions {
   display: inline-flex;
 }
 
-:root[data-wise-theme="dark"] .bot-roster-row__hover-actions {
-  background: linear-gradient(90deg, transparent 0%, #24262c 28%);
+:is(.bot-roster-row, .bot-roster-team-row).is-menu-open:not(.bot-roster-row--active):not(.bot-roster-team-row--active) {
+  background: var(--wise-row-hover-bg);
 }
 
 /* Roster Footer (Ekko Studio Workspace Context Picker) */
@@ -774,12 +905,21 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   gap: 8px;
   flex-shrink: 0;
   overflow-x: clip;
+  user-select: none;
 }
 
 .bot-studio-topbar__drag {
   position: absolute;
   inset: 0;
   z-index: 0;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bot-studio-topbar__drag.is-dragging {
+  cursor: grabbing;
 }
 
 .bot-studio-topbar__left,
@@ -790,6 +930,16 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   display: flex;
   align-items: center;
   min-width: 0;
+  pointer-events: none;
+}
+
+.bot-studio-topbar__left button,
+.bot-studio-topbar__left a,
+.bot-studio-topbar__left [role="button"],
+.bot-studio-topbar__center > *,
+.bot-studio-topbar__right > * {
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
 }
 
 .bot-studio-topbar__left {
@@ -1799,6 +1949,23 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
 
 /* Empty Roster Onboarding Gallery */
 
+.bot-workbench-onboarding__drag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--app-column-topbar-min-height, 40px);
+  z-index: 2;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bot-workbench-onboarding__drag.is-dragging {
+  cursor: grabbing;
+}
+
 .bot-workbench-onboarding {
   flex: 1;
   min-height: 0;
@@ -1944,6 +2111,11 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   gap: 8px;
 }
 
+.bot-workbench-onboarding__team-split {
+  display: inline-flex;
+  align-items: center;
+}
+
 .bot-workbench-onboarding__primary-btn.ant-btn {
   height: 35px;
   padding-inline: 16px;
@@ -1959,6 +2131,48 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   transition: transform var(--wise-motion-fast, 120ms) var(--wise-ease-out, ease),
     box-shadow var(--wise-motion-base, 160ms) var(--wise-ease-out, ease),
     filter var(--wise-motion-fast, 120ms) ease;
+}
+
+.bot-workbench-onboarding__primary-btn--main.ant-btn {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  padding-inline: 15px 12px;
+}
+
+.bot-workbench-onboarding__primary-btn--menu.ant-btn {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  padding-inline: 9px;
+  border-left: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.bot-team-preset-menu__item {
+  max-width: 280px;
+  padding: 2px 0;
+}
+
+.bot-team-preset-menu__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+
+.bot-team-preset-menu__count {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ant-color-primary);
+}
+
+.bot-team-preset-menu__desc {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ant-color-text-secondary);
+  white-space: normal;
 }
 
 .bot-workbench-onboarding__primary-btn.ant-btn-primary:hover:not(:disabled) {
@@ -2051,6 +2265,67 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
 .bot-workbench-onboarding__section-hint {
   font-size: 12px;
   color: var(--ant-color-text-tertiary);
+}
+
+.bot-preset-filters {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.bot-preset-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 88%, transparent);
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--wise-motion-fast, 120ms) ease,
+    border-color var(--wise-motion-fast, 120ms) ease,
+    color var(--wise-motion-fast, 120ms) ease;
+}
+
+.bot-preset-filter-btn:hover {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 36%, var(--ant-color-border));
+  color: var(--ant-color-primary);
+}
+
+.bot-preset-filter-btn.is-active {
+  background: color-mix(in srgb, var(--ant-color-primary) 10%, var(--ant-color-bg-container));
+  border-color: color-mix(in srgb, var(--ant-color-primary) 38%, transparent);
+  color: var(--ant-color-primary);
+}
+
+.bot-preset-filter-btn__count {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+}
+
+:root[data-wise-theme="dark"] .bot-preset-filter-btn {
+  background: rgba(255, 255, 255, 0.035);
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+:root[data-wise-theme="dark"] .bot-preset-filter-btn.is-active {
+  background: color-mix(in srgb, var(--ant-color-primary) 18%, transparent);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 42%, transparent);
+}
+
+.bot-preset-modal__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 
 .bot-preset-grid {
@@ -2196,6 +2471,18 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   border-color: color-mix(in srgb, var(--ant-color-primary) 34%, transparent);
 }
 
+.bot-preset-card__starter-tag--general {
+  color: #7c3aed;
+  background: color-mix(in srgb, #7c3aed 8%, transparent);
+  border-color: color-mix(in srgb, #7c3aed 22%, transparent);
+}
+
+:root[data-wise-theme="dark"] .bot-preset-card__starter-tag--general {
+  color: #c4b5fd;
+  background: rgba(124, 58, 237, 0.18);
+  border-color: rgba(167, 139, 250, 0.34);
+}
+
 .bot-preset-card__badge {
   display: inline-flex;
   align-items: center;
@@ -2282,6 +2569,12 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   border-color: color-mix(in srgb, var(--ant-color-border-secondary) 88%, transparent);
 }
 
+.bot-preset-card__chip--repo {
+  color: #0f766e;
+  background: color-mix(in srgb, #0d9488 8%, var(--ant-color-bg-container));
+  border-color: color-mix(in srgb, #0d9488 22%, transparent);
+}
+
 :root[data-wise-theme="dark"] .bot-preset-card__chip--routine {
   color: #93b4ff;
   background: color-mix(in srgb, var(--ant-color-primary) 14%, transparent);
@@ -2304,6 +2597,12 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   color: var(--ant-color-text-secondary);
   background: rgba(255, 255, 255, 0.045);
   border-color: rgba(255, 255, 255, 0.09);
+}
+
+:root[data-wise-theme="dark"] .bot-preset-card__chip--repo {
+  color: #5eead4;
+  background: rgba(13, 148, 136, 0.14);
+  border-color: rgba(45, 212, 191, 0.28);
 }
 
 .bot-preset-card__footer {
@@ -2850,4 +3149,1422 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-st
   padding: 0 6px !important;
   font-size: 11.5px !important;
   margin-inline-start: 2px;
+}
+
+
+/* ============================================================================
+   Bot Teams Organization (Unified Team Bot Tree + Team Stage + Create Modal)
+   ============================================================================ */
+
+.bot-roster-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.bot-roster-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px 2px;
+}
+
+.bot-roster-section__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ant-color-text-secondary);
+  letter-spacing: 0.02em;
+}
+
+.bot-roster-section__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--ant-color-text) 7%, transparent);
+  color: var(--ant-color-text-secondary);
+}
+
+.bot-roster-section__add {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.bot-roster-section__add:hover {
+  background: color-mix(in srgb, var(--ant-color-primary) 10%, transparent);
+  color: var(--ant-color-primary);
+}
+
+.bot-roster-team-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bot-roster-team-node {
+  display: flex;
+  flex-direction: column;
+}
+
+.bot-roster-team-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 9px;
+  border-radius: 10px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.bot-roster-team-row:hover {
+  background: var(--wise-row-hover-bg);
+}
+
+.bot-roster-team-row--active,
+.bot-roster-team-row--active:hover {
+  background: var(--ant-color-bg-container);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 34%, var(--ant-color-border));
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.06),
+    0 2px 6px -2px color-mix(in srgb, var(--ant-color-primary) 14%, transparent);
+}
+
+:root[data-wise-theme="dark"] .bot-roster-team-row--active,
+:root[data-wise-theme="dark"] .bot-roster-team-row--active:hover {
+  background: var(--ant-color-bg-elevated);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 46%, rgba(255, 255, 255, 0.14));
+  box-shadow: var(--wise-elevation-1);
+}
+
+.bot-roster-team-row--active .bot-roster-row__name {
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+
+.bot-roster-team-row--active .bot-roster-row__preview:not(.bot-roster-row__preview--approval):not(.bot-roster-row__preview--running) {
+  color: var(--ant-color-text-secondary);
+}
+
+.bot-roster-team-row--active .bot-roster-row__time {
+  color: var(--ant-color-text-tertiary);
+}
+
+.bot-roster-team-row__avatar {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  flex-shrink: 0;
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.14);
+}
+
+.bot-roster-team-row__count {
+  font-size: 10.5px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 22%, transparent);
+  background: color-mix(in srgb, var(--ant-color-primary) 8%, var(--ant-color-bg-container));
+  color: var(--ant-color-primary);
+  font-weight: 600;
+}
+
+:root[data-wise-theme="dark"] .bot-roster-team-row__count {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 36%, transparent);
+  background: color-mix(in srgb, var(--ant-color-primary) 16%, transparent);
+}
+
+.bot-roster-sidebar__workspace-btn--team {
+  cursor: default;
+  opacity: 0.9;
+}
+
+/* ── BotTeamStage ── */
+
+.bot-team-stage {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--ant-color-bg-layout);
+}
+
+.bot-team-stage__header {
+  position: relative;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  background: var(--wise-surface-canvas);
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.bot-team-stage__count {
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary);
+  flex-shrink: 0;
+}
+
+.bot-team-stage__header-drag {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bot-team-stage__header-drag.is-dragging {
+  cursor: grabbing;
+}
+
+.bot-team-stage__header-left {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  pointer-events: none;
+}
+
+.bot-team-stage__header-left button,
+.bot-team-stage__header-left a,
+.bot-team-stage__header-left [role="button"] {
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+.bot-team-stage__avatar-cluster {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.bot-team-stage__avatar-mini {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: var(--ant-color-bg-container);
+  border: 1.5px solid var(--ant-color-bg-container);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.bot-team-stage__avatar-mini + .bot-team-stage__avatar-mini {
+  margin-left: -8px;
+}
+
+.bot-team-stage__avatar-mini.is-lead {
+  z-index: 2;
+  border-color: color-mix(in srgb, #7c3aed 65%, var(--ant-color-bg-container));
+  box-shadow: 0 0 0 1px color-mix(in srgb, #7c3aed 35%, transparent), 0 1px 4px rgba(15, 23, 42, 0.14);
+}
+
+.bot-team-stage__avatar-fallback {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+}
+
+.bot-team-stage__identity {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bot-team-stage__title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.bot-team-stage__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-team-stage__subtitle {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-team-stage__header-actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.bot-team-stage__header-actions > * {
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+/* ── Team Roster & Orchestration Bar ── */
+
+.bot-team-stage__roster-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  background: color-mix(in srgb, var(--ant-color-bg-layout) 52%, var(--ant-color-bg-container));
+  flex-shrink: 0;
+}
+
+:root[data-wise-theme="dark"] .bot-team-stage__roster-bar {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.bot-team-stage__roster-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.bot-team-stage__roster-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.bot-team-stage__roster-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--ant-color-border-secondary);
+  flex-shrink: 0;
+  margin: 0 2px;
+}
+
+.bot-team-stage__roster-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bot-team-roster-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.bot-team-roster-pill:hover {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 42%, var(--ant-color-border));
+  color: var(--ant-color-text);
+}
+
+.bot-team-roster-pill--lead {
+  padding-left: 8px;
+  border-color: color-mix(in srgb, #7c3aed 36%, var(--ant-color-border-secondary));
+  background: color-mix(in srgb, #7c3aed 8%, var(--ant-color-bg-container));
+  color: var(--ant-color-text);
+  font-weight: 600;
+}
+
+:root[data-wise-theme="dark"] .bot-team-roster-pill--lead {
+  background: color-mix(in srgb, #8b5cf6 16%, rgba(255, 255, 255, 0.03));
+  border-color: color-mix(in srgb, #a78bfa 40%, rgba(255, 255, 255, 0.08));
+}
+
+.bot-team-roster-pill__crown {
+  color: #7c3aed;
+  font-size: 11px;
+}
+
+:root[data-wise-theme="dark"] .bot-team-roster-pill__crown {
+  color: #c4b5fd;
+}
+
+.bot-team-roster-pill__name {
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bot-team-roster-pill__tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #7c3aed 14%, transparent);
+  color: #6d28d9;
+}
+
+:root[data-wise-theme="dark"] .bot-team-roster-pill__tag {
+  background: rgba(167, 139, 250, 0.22);
+  color: #ddd6fe;
+}
+
+.bot-team-roster-pill__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.bot-team-roster-pill__dot.is-running {
+  background: var(--ant-color-primary);
+  animation: global-agent-pulse 1.4s ease-in-out infinite;
+}
+
+.bot-team-roster-pill__dot.is-failed {
+  background: var(--ant-color-error);
+}
+
+.bot-team-stage__lead-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.bot-team-stage__lead-prompt-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  font-size: 12px;
+  color: var(--ant-color-text);
+}
+
+.bot-team-stage__lead-prompt-text strong {
+  font-weight: 600;
+  margin-right: 6px;
+}
+
+.bot-team-stage__lead-prompt-text em {
+  font-style: normal;
+  color: var(--ant-color-text-secondary);
+}
+
+.bot-team-stage__lead-prompt-icon {
+  color: #7c3aed;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.bot-team-stage__lead-prompt-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.bot-team-stage__workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.bot-team-stage__main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.bot-team-stage__feed {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px;
+}
+
+.bot-team-stage__load-more,
+.bot-team-stage__loading {
+  display: flex;
+  justify-content: center;
+  padding: 12px 0;
+}
+
+.bot-team-stage__empty {
+  max-width: 620px;
+  margin: 40px auto 24px;
+  text-align: center;
+  padding: 28px 24px;
+  border-radius: 16px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  box-shadow: var(--wise-elevation-1);
+}
+
+.bot-team-stage__empty h3 {
+  margin: 14px 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+
+.bot-team-stage__empty p {
+  margin: 0 0 18px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ant-color-text-secondary);
+}
+
+.bot-team-stage__empty-avatars {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.bot-team-stage__empty-avatar-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--ant-color-text-secondary);
+}
+
+.bot-team-stage__empty-avatar-item.is-lead span {
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+
+.bot-team-stage__empty-avatar-item em {
+  font-style: normal;
+  font-size: 10px;
+  color: #6d28d9;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #7c3aed 10%, transparent);
+}
+
+:root[data-wise-theme="dark"] .bot-team-stage__empty-avatar-item em {
+  color: #ddd6fe;
+  background: rgba(167, 139, 250, 0.2);
+}
+
+.bot-team-stage__empty-avatar-ring {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 12px;
+}
+
+.bot-team-stage__empty-avatar-item.is-lead .bot-team-stage__empty-avatar-ring {
+  box-shadow: 0 0 0 2px color-mix(in srgb, #7c3aed 45%, transparent);
+}
+
+.bot-team-stage__empty-crown {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #7c3aed;
+  color: #fff;
+  font-size: 9px;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--ant-color-bg-container);
+}
+
+.bot-team-stage__starters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bot-team-stage__starter-chip {
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 10px;
+  padding: 9px 12px;
+  background: var(--wise-surface-recessed);
+  color: var(--ant-color-text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.bot-team-stage__starter-chip:hover {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 42%, var(--ant-color-border));
+  background: color-mix(in srgb, var(--ant-color-primary) 7%, var(--ant-color-bg-container));
+}
+
+/* ── Team Messages & Execution Progress Cards ── */
+
+.bot-team-stage__messages {
+  max-width: 880px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-bottom: 12px;
+}
+
+.bot-team-stage__msg-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bot-team-msg {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+
+.bot-team-msg__copy {
+  opacity: 0;
+  transition: opacity 120ms ease;
+  display: inline-flex;
+  align-items: center;
+}
+
+.bot-team-msg:hover .bot-team-msg__copy,
+.bot-team-msg:focus-within .bot-team-msg__copy {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .bot-team-msg__copy {
+    opacity: 1;
+  }
+}
+
+.bot-team-msg--self {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.bot-team-msg__self-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.bot-team-msg__self-sender {
+  font-weight: 600;
+  color: var(--ant-color-text-secondary);
+}
+
+.bot-team-msg__route-chip {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.bot-team-msg__self-bubble {
+  max-width: min(76%, 640px);
+  padding: 10px 14px;
+  border-radius: 16px 16px 4px 16px;
+  background: color-mix(in srgb, var(--ant-color-primary) 10%, var(--ant-color-bg-container));
+  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 20%, var(--ant-color-border-secondary));
+  color: var(--ant-color-text);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+:root[data-wise-theme="dark"] .bot-team-msg__self-bubble {
+  background: color-mix(in srgb, var(--ant-color-primary) 20%, #1d2028);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 34%, rgba(255, 255, 255, 0.08));
+}
+
+.bot-team-msg__self-bubble .app-claude-user-message-plain {
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+.bot-team-msg--agent {
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.bot-team-msg__avatar-col {
+  position: relative;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: var(--ant-color-bg-container);
+  border: 1px solid var(--ant-color-border-secondary);
+  display: grid;
+  place-items: center;
+  margin-top: 2px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.bot-team-msg__avatar-col.is-lead {
+  border-color: color-mix(in srgb, #7c3aed 48%, var(--ant-color-border-secondary));
+  background: color-mix(in srgb, #7c3aed 8%, var(--ant-color-bg-container));
+}
+
+.bot-team-msg__avatar-crown {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #7c3aed;
+  color: #fff;
+  font-size: 8.5px;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--ant-color-bg-container);
+}
+
+.bot-team-msg__agent-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.bot-team-msg__agent-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.bot-team-msg__agent-name {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--ant-color-text);
+}
+
+.bot-team-msg__role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ant-color-text-secondary);
+  background: var(--ant-color-fill-tertiary);
+}
+
+.bot-team-msg__role-pill.is-lead {
+  color: #6d28d9;
+  background: color-mix(in srgb, #7c3aed 12%, transparent);
+  font-weight: 600;
+}
+
+:root[data-wise-theme="dark"] .bot-team-msg__role-pill.is-lead {
+  color: #ddd6fe;
+  background: rgba(167, 139, 250, 0.22);
+}
+
+.bot-team-msg__delegate-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  color: var(--ant-color-primary);
+  background: var(--ant-color-primary-bg);
+}
+
+.bot-team-msg__agent-meta time {
+  font-size: 11px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.bot-team-msg__agent-meta .bot-team-msg__copy,
+.bot-team-msg__meta-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bot-team-msg__inspect-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px; 
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.bot-team-msg--agent:hover .bot-team-msg__inspect-btn,
+.bot-team-msg__inspect-btn:focus-visible {
+  opacity: 1;
+}
+
+.bot-team-msg__inspect-btn:hover {
+  color: var(--ant-color-text);
+  background: var(--wise-row-hover-bg);
+}
+
+.bot-team-msg__card {
+  padding: 12px 15px;
+  border-radius: 4px 14px 14px 14px;
+  background: var(--ant-color-bg-container);
+  border: 1px solid var(--ant-color-border-secondary);
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.bot-team-msg__card--lead {
+  border-color: color-mix(in srgb, #7c3aed 26%, var(--ant-color-border-secondary));
+  border-left: 3px solid #7c3aed;
+  background: color-mix(in srgb, #7c3aed 3%, var(--ant-color-bg-container));
+}
+
+:root[data-wise-theme="dark"] .bot-team-msg__card {
+  background: rgba(255, 255, 255, 0.035);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-wise-theme="dark"] .bot-team-msg__card--lead {
+  background: color-mix(in srgb, #8b5cf6 8%, rgba(255, 255, 255, 0.03));
+  border-color: color-mix(in srgb, #a78bfa 28%, rgba(255, 255, 255, 0.08));
+  border-left-color: #a78bfa;
+}
+
+.bot-team-msg__card .app-markdown > :first-child {
+  margin-top: 0;
+}
+
+.bot-team-msg__card .app-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.bot-team-msg__auth-notice {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: 100%;
+  padding: 7px 12px;
+  border-radius: 4px 12px 12px 12px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--wise-surface-recessed, var(--ant-color-fill-quaternary));
+  color: var(--ant-color-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.bot-team-msg__auth-notice .anticon {
+  color: var(--ant-color-warning);
+  flex-shrink: 0;
+}
+
+/* ── Conversational Run Bubbles (Team Chat Stream) ── */
+
+.bot-team-run-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.bot-team-run-bubble {
+  align-self: flex-start;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: min(100%, 640px);
+  padding: 8px 12px;
+  border-radius: 4px 12px 12px 12px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--wise-surface-recessed, var(--ant-color-fill-quaternary));
+  color: var(--ant-color-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+:root[data-wise-theme="dark"] .bot-team-run-bubble,
+:root[data-wise-theme="dark"] .bot-team-msg__auth-notice {
+  background: rgba(255, 255, 255, 0.035);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.bot-team-run-bubble__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.bot-team-run-bubble.is-running .anticon,
+.bot-team-run-bubble.is-queued .anticon {
+  color: var(--ant-color-primary);
+}
+
+.bot-team-run-bubble.is-failed .anticon,
+.bot-team-run-bubble.is-blocked .anticon {
+  color: var(--ant-color-warning);
+}
+
+.bot-team-run-bubble.is-blocked {
+  border-color: color-mix(in srgb, var(--ant-color-warning) 35%, var(--ant-color-border-secondary));
+  background: color-mix(in srgb, var(--ant-color-warning) 6%, var(--ant-color-bg-container));
+}
+
+:root[data-wise-theme="dark"] .bot-team-run-bubble.is-blocked {
+  border-color: color-mix(in srgb, var(--ant-color-warning) 40%, rgba(255, 255, 255, 0.08));
+  background: color-mix(in srgb, var(--ant-color-warning) 10%, rgba(255, 255, 255, 0.02));
+}
+
+.bot-team-run-bubble.is-cancelled {
+  color: var(--ant-color-text-tertiary);
+}
+
+.bot-team-run-bubble__engine-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  height: 17px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  color: var(--ant-color-text-tertiary);
+  background: var(--ant-color-fill-tertiary);
+}
+
+.bot-team-run-bubble__elapsed {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ant-color-text-tertiary);
+}
+
+.bot-team-run-bubble__text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bot-team-run-bubble__detail {
+  padding-top: 4px;
+  border-top: 1px dashed color-mix(in srgb, var(--ant-color-border-secondary) 80%, transparent);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ant-color-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.bot-team-run-bubble__detail.is-clickable {
+  cursor: pointer;
+}
+
+.bot-team-run-bubble__detail.is-clickable:hover {
+  color: var(--ant-color-text-secondary);
+}
+
+.bot-team-run-inline-exec {
+  margin-top: 6px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 10px;
+  background: var(--ant-color-bg-container);
+  overflow: hidden;
+  max-width: 100%;
+}
+
+.bot-team-run-inline-exec__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ant-color-text-secondary);
+  background: var(--wise-surface-recessed, var(--ant-color-fill-quaternary));
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+}
+
+.bot-team-run-inline-exec__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bot-team-run-inline-exec__body {
+  height: 220px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.bot-team-run-inline-exec__body > .collab-group-execution {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px;
+}
+
+.bot-team-run-bubble__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.bot-team-run-bubble__secondary-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.bot-team-msg--run:hover .bot-team-run-bubble__secondary-actions,
+.bot-team-msg--run:focus-within .bot-team-run-bubble__secondary-actions {
+  opacity: 1;
+}
+
+.bot-team-run-bubble__link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary);
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.bot-team-run-bubble__link:hover:not(:disabled) {
+  color: var(--ant-color-text);
+}
+
+.bot-team-run-bubble__link.is-primary {
+  color: var(--ant-color-primary);
+  font-weight: 500;
+}
+
+.bot-team-run-bubble__link.is-primary:hover:not(:disabled) {
+  opacity: 0.8;
+}
+
+.bot-team-run-bubble__link.is-danger {
+  color: var(--ant-color-error);
+}
+
+.bot-team-run-bubble__link:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bot-team-run-batch-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 38px;
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.bot-team-run-batch-hint .ant-btn-sm {
+  height: 22px;
+  padding-inline: 4px;
+  font-size: 12px;
+}
+
+.bot-team-stage__member-card--lead {
+  border-color: color-mix(in srgb, #7c3aed 38%, var(--ant-color-border-secondary));
+  background: color-mix(in srgb, #7c3aed 5%, var(--ant-color-bg-container));
+}
+
+.bot-team-stage__new-msg-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 120px;
+  transform: translateX(-50%);
+  z-index: 4;
+}
+
+.bot-team-stage__exec-drawer {
+  border-top: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  max-height: 42%;
+  display: flex;
+  flex-direction: column;
+}
+
+.bot-team-stage__exec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+}
+
+.bot-team-stage__exec-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 14px;
+}
+
+.bot-team-stage__composer {
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  flex-shrink: 0;
+}
+
+.bot-team-stage__inspector {
+  width: 340px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.bot-team-stage__inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  font-size: 13px;
+}
+
+.bot-team-stage__inspector-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.bot-team-stage__member-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bot-team-stage__member-card {
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 10px;
+  padding: 9px 10px;
+  background: color-mix(in srgb, var(--ant-color-bg-layout) 50%, var(--ant-color-bg-container));
+}
+
+.bot-team-stage__member-card-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.bot-team-stage__member-card-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.bot-team-stage__member-card-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+
+.bot-team-stage__member-card-state {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.bot-team-stage__member-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--ant-color-border-secondary);
+}
+
+.bot-team-stage__member-card-actions .ant-btn-link {
+  padding-inline: 5px;
+  height: 22px;
+  font-size: 11.5px;
+}
+
+.bot-team-stage__quick-templates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bot-team-stage__rules-preview {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ant-color-bg-layout);
+  border: 1px solid var(--ant-color-border-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ant-color-text-secondary);
+  white-space: pre-wrap;
+}
+
+/* ── BotTeamCreateModal ── */
+
+.bot-team-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 4px;
+}
+
+.bot-team-modal__presets {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ant-color-primary) 5%, var(--ant-color-bg-layout));
+  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 16%, transparent);
+}
+
+.bot-team-modal__preset-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.bot-team-modal__preset-card {
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 9px;
+  padding: 9px 10px;
+  background: var(--ant-color-bg-container);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+.bot-team-modal__preset-card:hover:not(:disabled) {
+  border-color: var(--ant-color-primary);
+  transform: translateY(-1px);
+}
+
+.bot-team-modal__preset-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.bot-team-modal__preset-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+
+.bot-team-modal__preset-desc {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ant-color-text-secondary);
+}
+
+.bot-team-modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.bot-team-modal__label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bot-team-modal__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+
+.bot-team-modal__name-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bot-team-modal__colors {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.bot-team-modal__color-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 120ms ease;
+}
+
+.bot-team-modal__color-dot.is-active {
+  transform: scale(1.16);
+  box-shadow: 0 0 0 2px var(--ant-color-bg-container), 0 0 0 4px var(--ant-color-primary);
+}
+
+.bot-team-modal__empty-hint {
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary);
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ant-color-bg-layout);
+}
+
+.bot-team-modal__picker-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  max-height: 140px;
+  overflow-y: auto;
+  padding: 2px 0;
+}
+
+.bot-team-modal__member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  font-size: 12px;
+  color: var(--ant-color-text);
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.bot-team-modal__member-chip:hover {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 50%, transparent);
+}
+
+.bot-team-modal__member-chip.is-selected {
+  border-color: var(--ant-color-primary);
+  background: color-mix(in srgb, var(--ant-color-primary) 10%, var(--ant-color-bg-container));
+  color: var(--ant-color-primary);
+  font-weight: 500;
+}
+
+.bot-team-modal__member-meta {
+  font-size: 10.5px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.bot-team-modal__member-check {
+  font-size: 11px;
+  color: var(--ant-color-primary);
+}
+
+.bot-team-modal__member-plus {
+  font-size: 10px;
+  color: var(--ant-color-text-tertiary);
 }

@@ -15,6 +15,7 @@ import {
   setClaudeModelProfileAutoFailover,
   reorderClaudeModelProfiles,
 } from "../../services/claudeModelProfiles";
+import { saveExecutionEngineDefaultModel } from "../../services/executionEngineModelDefaults";
 import type { ClaudeModelProfile, ClaudeModelProfileStoreView } from "../../types/claudeModelProfile";
 import {
   normalizeModelProfileEngine,
@@ -374,6 +375,10 @@ export function ClaudeModelTopbarPanel({
         setStore(next);
         const effective =
           resolveEffectiveModelForProfileEngine(appliedEngine, next)?.trim() || null;
+        if (effective) {
+          const defaultEngine = appliedEngine === "codex" ? "codex-rpc" : appliedEngine;
+          void saveExecutionEngineDefaultModel(defaultEngine, effective).catch(() => undefined);
+        }
         dispatchModelProfileStoreChanged(next, {
           engine: appliedEngine,
           effectiveModel: effective,

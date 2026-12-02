@@ -1450,17 +1450,21 @@ fn count_bot_local_skills_fast(agent_id: &str) -> i64 {
 
 pub fn list_bot_roster(conn: &Connection, include_archived: bool) -> CResult<Vec<BotRosterItem>> {
     let all_agents = agents::list_agents(conn, include_archived)?;
-    let global_agents: Vec<_> = all_agents
-        .into_iter()
-        .filter(|p| p.draft.scope == "global")
-        .collect();
-    let total_peer_count = (global_agents.len().saturating_sub(1)) as i64;
+    let total_peer_count = (all_agents.len().saturating_sub(1)) as i64;
 
-    let mut out = Vec::with_capacity(global_agents.len());
-    for profile in global_agents {
+    let mut out = Vec::with_capacity(all_agents.len());
+    for profile in all_agents {
         let prefs = get_bot_roster_prefs(conn, &profile.id)?;
+        let bindings = agents::list_bindings(conn, &profile.id, false)?;
+        let effective_bound_repo_id = prefs.bound_repository_id.or_else(|| {
+            bindings
+                .iter()
+                .find(|b| b.is_default)
+                .or_else(|| bindings.first())
+                .map(|b| b.repository_id)
+        });
         let mut agent_json = agents::agent_summary_json(&profile);
-        agent_json["bindings"] = serde_json::to_value(agents::list_bindings(conn, &profile.id, false)?)?;
+        agent_json["bindings"] = serde_json::to_value(&bindings)?;
         agent_json["model"] = serde_json::to_value(&profile.draft.model)?;
 
         let active_thread_count: i64 = conn.query_row(
@@ -1493,7 +1497,11 @@ pub fn list_bot_roster(conn: &Connection, include_archived: bool) -> CResult<Vec
             params![profile.id],
             |r| r.get(0),
         )?;
-        let local_skill_count = count_bot_local_skills_fast(&profile.id);
+        let local_skill_count = if profile.draft.scope == "global" {
+            count_bot_local_skills_fast(&profile.id)
+        } else {
+            0
+        };
         let configured_delegates = profile.draft.delegation_policy.allowed_executor_agent_ids.len() as i64;
         let collaborator_count = if configured_delegates > 0 {
             configured_delegates
@@ -1580,7 +1588,7 @@ pub fn list_bot_roster(conn: &Connection, include_archived: bool) -> CResult<Vec
             pin_order: prefs.pin_order,
             avatar_style: prefs.avatar_style,
             role_badge: prefs.role_badge,
-            bound_repository_id: prefs.bound_repository_id,
+            bound_repository_id: effective_bound_repo_id,
             last_read_at: prefs.last_read_at,
             active_thread_count,
             running_task_count,

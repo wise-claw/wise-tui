@@ -307,7 +307,7 @@ interface ComposerInnerProps {
     },
     executeOptions?: ClaudeComposerExecuteBubbleOptions,
   ) => boolean | void | Promise<boolean | void>;
-  onSessionModelChange: (model: string) => void;
+  onSessionModelChange: (model: string, opts?: { persistDefault?: boolean }) => void;
   onSessionConnectionKindChange?: (kind: ClaudeSessionConnectionKind) => void;
   /**
    * Per-session ultracode setter（composer 顶层 prop）：
@@ -1328,11 +1328,11 @@ function ComposerInner({
   }, [isCursorEngine, isOpencodeEngine, model, profileEngineForPicker, profileStoreRevision]);
 
   const handleComposerModelChange = useCallback(
-    (nextModel: string) => {
+    (nextModel: string, opts?: { persistDefault?: boolean }) => {
       const trimmed = nextModel.trim();
-      if (!trimmed) return;
+      if (!trimmed && opts?.persistDefault !== false) return;
       setModel((prev) => (prev === trimmed ? prev : trimmed));
-      onSessionModelChange(trimmed);
+      onSessionModelChange(trimmed, opts);
     },
     [onSessionModelChange],
   );
@@ -4383,7 +4383,7 @@ export interface ComposerRegionProps {
     },
     executeOptions?: ClaudeComposerExecuteBubbleOptions,
   ) => boolean | void | Promise<boolean | void>;
-  onSessionModelChange: (model: string) => void;
+  onSessionModelChange: (model: string, opts?: { persistDefault?: boolean }) => void;
   onSessionConnectionKindChange?: (kind: ClaudeSessionConnectionKind) => void;
   /**
    * Per-session ultracode setter（composer-region 顶层 prop）。

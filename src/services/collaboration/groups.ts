@@ -1,9 +1,26 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { CollabAgentGroup, CollabBindingOverride, CollabGroupMessage } from "../../types/collaboration";
+import type {
+  CollabAgentGroup,
+  CollabBindingOverride,
+  CollabGroupMessage,
+  CollabGroupOrgMode,
+} from "../../types/collaboration";
 
 export const listCollabGroups = (includeArchived = false) => invoke<CollabAgentGroup[]>("collab_list_groups", { includeArchived });
 export const createCollabGroup = (input: {
-  name: string; projectId: string; repositoryId: number; agentIds: string[]; requestId?: string; scope?: Partial<CollabBindingOverride>;
+  name: string;
+  description?: string;
+  avatarColor?: string;
+  orgMode?: CollabGroupOrgMode;
+  leadAgentId?: string | null;
+  templatePresetId?: string | null;
+  pinned?: boolean;
+  pinOrder?: number;
+  projectId?: string | null;
+  repositoryId?: number | null;
+  agentIds: string[];
+  requestId?: string;
+  scope?: Partial<CollabBindingOverride>;
 }) => invoke<CollabAgentGroup>("collab_create_group", { input });
 export const listCollabGroupMessages = (groupId: string, after = 0) =>
   invoke<CollabGroupMessage[]>("collab_group_messages", { groupId, after });
@@ -31,8 +48,23 @@ export function groupMemberState(group: CollabAgentGroup, member: CollabAgentGro
 
 export const getCollabGroupHistory = (groupId: string, opts: { after?: number; before?: number; limit?: number } = {}) =>
   invoke<import("../../types/collaboration").CollabGroupHistoryPage>("collab_group_history", { groupId, after: opts.after ?? null, before: opts.before ?? null, limit: opts.limit ?? 50 });
-export const updateCollabGroup = (input: { groupId: string; expectedRowVersion: number; name: string; scope: CollabBindingOverride; maxAutoTurns: number }) =>
-  invoke<CollabAgentGroup>("collab_update_group", { input });
+export const updateCollabGroup = (input: {
+  groupId: string;
+  expectedRowVersion: number;
+  name: string;
+  scope: CollabBindingOverride;
+  maxAutoTurns: number;
+  description?: string;
+  avatarColor?: string;
+  orgMode?: CollabGroupOrgMode;
+  updateLead?: boolean;
+  leadAgentId?: string | null;
+  pinned?: boolean;
+  pinOrder?: number;
+  updateWorkspace?: boolean;
+  projectId?: string | null;
+  repositoryId?: number | null;
+}) => invoke<CollabAgentGroup>("collab_update_group", { input });
 export const archiveCollabGroup = (groupId: string) => invoke<CollabAgentGroup>("collab_archive_group", { groupId });
 export const controlCollabGroupTask = (groupId: string, taskId: string, cancel = false) =>
   invoke<CollabAgentGroup>("collab_control_group_task", { groupId, taskId, cancel });

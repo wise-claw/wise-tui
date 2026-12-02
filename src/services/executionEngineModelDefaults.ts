@@ -67,7 +67,17 @@ export async function saveExecutionEngineDefaultModel(
   engine: SessionExecutionEngine,
   value: string,
 ): Promise<void> {
-  await defaults.update(engine, normalizeModelId(value) ?? undefined);
+  const normalized = normalizeModelId(value) ?? undefined;
+  if (engine === "codex" || engine === "codex-rpc") {
+    const peer: SessionExecutionEngine = engine === "codex" ? "codex-rpc" : "codex";
+    // codex 与 codex-rpc 共用同一模型域，同步更新避免旧键在切换环境时回流。
+    await Promise.all([
+      defaults.update(engine, normalized),
+      defaults.update(peer, normalized),
+    ]);
+    return;
+  }
+  await defaults.update(engine, normalized);
 }
 
 /** 热切换可同步使用已加载值，避免把一次 UI 操作拆成多次提交。 */

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { BotBackgroundTask, BotRosterItem } from "../../types/collaboration";
+import type { BotBackgroundTask, BotRosterItem, CollabAgentGroup } from "../../types/collaboration";
 import { computeBotActivityBadge } from "../../stores/botActivityBadgeStore";
 import {
   buildBotDeliverableFollowupPrompt,
@@ -9,12 +9,15 @@ import {
   extractBotPersonaSummary,
   extractMemoryDraftFromReply,
   filterBotRoster,
+  filterBotTeams,
   formatBgTaskElapsed,
   formatRelativeBotTime,
   formatRoutineTriggerShort,
+  indexTeamsByAgentId,
   partitionBackgroundTasks,
   partitionBotRoster,
   resolveInitialBotId,
+  resolveInitialWorkbenchSelection,
   summarizeBotRosterStats,
 } from "./botWorkbenchHelpers";
 
@@ -217,5 +220,90 @@ describe("botWorkbenchHelpers", () => {
     expect(
       extractMemoryDraftFromReply("### 日报规范\n- 结论先行，分三段输出\n- 风险项标明责任人\n- 第三行省略"),
     ).toBe("日报规范；结论先行，分三段输出");
+  });
+
+  test("filters bot teams, indexes reusable membership, and resolves unified bot/team selection", () => {
+    const teamA: CollabAgentGroup = {
+      id: "team-dev",
+      name: "全流程研发团队",
+      description: "需求到发布端到端协作",
+      avatarColor: "#4f46e5",
+      orgMode: "group",
+      pinned: true,
+      projectId: null,
+      repositoryId: null,
+      requirementId: "req-team-1",
+      rowVersion: 1,
+      scopeVersion: 1,
+      maxAutoTurns: 32,
+      updatedAt: 1_700_000_000_000,
+      archivedAt: null,
+      status: "active",
+      runningMemberCount: 1,
+      scope: {
+        agentsMd: null,
+        knowledgeRefs: [],
+        skillsEnable: [],
+        skillsDisable: [],
+        mcpsEnable: [],
+        mcpsDisable: [],
+      },
+      members: [
+        {
+          agentId: "bot-a",
+          name: "需求架构搭档",
+          status: "enabled",
+          revision: 1,
+          instanceId: "inst-1",
+          taskState: "running",
+          roleBadge: "需求架构",
+        },
+        {
+          agentId: "bot-b",
+          name: "开发实现搭档",
+          status: "enabled",
+          revision: 1,
+          instanceId: "inst-2",
+          taskState: null,
+          roleBadge: "开发实现",
+        },
+      ],
+    };
+    const teamB: CollabAgentGroup = {
+      ...teamA,
+      id: "team-content",
+      name: "内容增长小队",
+      description: "写作与调研",
+      runningMemberCount: 0,
+      members: [
+        {
+          agentId: "bot-a",
+          name: "需求架构搭档",
+          status: "enabled",
+          revision: 1,
+          instanceId: "inst-3",
+          taskState: null,
+        },
+      ],
+    };
+
+    expect(filterBotTeams([teamA, teamB], { filter: "running" }).map((t) => t.id)).toEqual(["team-dev"]);
+    expect(filterBotTeams([teamA, teamB], { query: "开发实现" }).map((t) => t.id)).toEqual(["team-dev"]);
+
+    const membership = indexTeamsByAgentId([teamA, teamB]);
+    expect(membership.get("bot-a")?.map((t) => t.id)).toEqual(["team-dev", "team-content"]);
+    expect(membership.get("bot-b")?.map((t) => t.id)).toEqual(["team-dev"]);
+
+    const roster = [makeRosterItem({ id: "bot-a", name: "需求架构搭档" })];
+    expect(
+      resolveInitialWorkbenchSelection(roster, [teamA], null, { kind: "team", groupId: "team-dev" }),
+    ).toEqual({ kind: "team", groupId: "team-dev" });
+    expect(
+      resolveInitialWorkbenchSelection(roster, [teamA], "bot-a", { kind: "team", groupId: "team-dev" }),
+    ).toEqual({ kind: "bot", agentId: "bot-a" });
+    expect(resolveInitialWorkbenchSelection([], [teamA], null, null)).toEqual({
+      kind: "team",
+      groupId: "team-dev",
+    });
   });
 });

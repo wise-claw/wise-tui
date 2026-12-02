@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { repositoryRunCommandStorageKeys } from "../utils/repositoryRunCommand";
 
+const appSettings = new Map<string, string>();
 const invokeMock = mock(async (..._args: unknown[]) => undefined);
 const openWorkspaceWithOpenAppTargetMock = mock(async (..._args: unknown[]) => undefined);
 const ensureMacTerminalsDetectedMock = mock(async () => [
@@ -15,6 +16,16 @@ const resolveStoredTerminalOpenTargetMock = mock(() => ({
 
 mock.module("@tauri-apps/api/core", () => ({
   invoke: invokeMock,
+}));
+
+mock.module("./appSettingsStore", () => ({
+  getAppSetting: mock(async (key: string) => appSettings.get(key) ?? null),
+  setAppSetting: mock(async (key: string, value: string) => {
+    appSettings.set(key, value);
+  }),
+  deleteAppSetting: mock(async (key: string) => {
+    appSettings.delete(key);
+  }),
 }));
 
 mock.module("./openWorkspaceWithPreference", () => ({
@@ -44,6 +55,11 @@ mock.module("./terminalAppPreference", () => ({
 }));
 
 const {
+  GLOBAL_EXTERNAL_TERMINAL_PRE_EXEC_SETTING_KEY,
+  resetExternalTerminalPreExecCacheForTest,
+} = await import("./externalTerminalPreExecCommand");
+
+const {
   readStoredExternalTerminalRunCommand,
   tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand,
 } = await import("./openWorkspaceWithTerminalPreference");
@@ -53,11 +69,14 @@ describe("openWorkspaceWithTerminalPreference", () => {
   let storage: Map<string, string>;
 
   beforeEach(() => {
+    appSettings.clear();
     storage = new Map<string, string>();
     invokeMock.mockClear();
     openWorkspaceWithOpenAppTargetMock.mockClear();
+    resetExternalTerminalPreExecCacheForTest();
     Object.defineProperty(globalThis, "window", {
       configurable: true,
+      writable: true,
       value: {
         localStorage: {
           getItem: (key: string) => storage.get(key) ?? null,
@@ -75,6 +94,7 @@ describe("openWorkspaceWithTerminalPreference", () => {
   afterEach(() => {
     Object.defineProperty(globalThis, "window", {
       configurable: true,
+      writable: true,
       value: originalWindow,
     });
   });
@@ -120,6 +140,38 @@ describe("openWorkspaceWithTerminalPreference", () => {
       kind: "app",
       appName: "Ghostty",
       args: [],
+    });
+  });
+
+  test("falls back to global default pre-exec command when workspace has no override", async () => {
+    const path = "/Users/demo/wise-tui";
+    appSettings.set(GLOBAL_EXTERNAL_TERMINAL_PRE_EXEC_SETTING_KEY, "nvm use 20\nclaude");
+
+    const result = await tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand(path);
+
+    expect(result).toEqual({ ok: true });
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith("macos_open_terminal_with_command", {
+      appName: "Ghostty",
+      path,
+      command: "nvm use 20\nclaude",
+    });
+  });
+
+  test("workspace command overrides global default pre-exec command", async () => {
+    const path = "/Users/demo/wise-tui";
+    appSettings.set(GLOBAL_EXTERNAL_TERMINAL_PRE_EXEC_SETTING_KEY, "nvm use 20\nclaude");
+    const { terminalRunKey } = repositoryRunCommandStorageKeys(path);
+    storage.set(terminalRunKey!, "  bun run dev \r\n\n echo ok ");
+
+    const result = await tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand(path);
+
+    expect(result).toEqual({ ok: true });
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith("macos_open_terminal_with_command", {
+      appName: "Ghostty",
+      path,
+      command: "bun run dev\necho ok",
     });
   });
 });

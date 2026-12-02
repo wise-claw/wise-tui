@@ -147,7 +147,8 @@
 }
 
 .app-repository-number {
-  flex: 0 0 14px;
+  flex: 0 0 var(--ws-number-width, 11px);
+  width: var(--ws-number-width, 11px);
   color: var(--ant-color-text-quaternary);
   font-size: 10.5px;
   font-weight: 500;
@@ -157,10 +158,9 @@
 }
 .app-repository-item--repo-active .app-repository-number { color: var(--ant-color-primary); font-weight: 600; }
 
-/* 序号、展开箭头和文件夹保持紧凑，左侧保留 5px 呼吸边距避免贴紧激活白卡边缘。 */
+/* 序号与展开箭头、文件夹的间距统一由 LeftSidebarVisualPolish 的标准树形布局变量控制。 */
 .app-left-sidebar .app-repository-list .app-repository-item--repo:has(> .app-repository-number) {
-  gap: 1px;
-  padding-left: 5px;
+  padding-left: var(--ws-row-pad-left, 2px);
 }
 
 .app-workspace-todo-hint-pill {

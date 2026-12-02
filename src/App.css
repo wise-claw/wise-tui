@@ -5823,6 +5823,23 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
   border-radius: 2px;
 }
 
+.app-repository-action--terminal {
+  position: relative;
+}
+
+.app-repository-action--terminal-configured::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--ant-color-primary);
+  box-shadow: 0 0 0 1px var(--ant-color-bg-container);
+  pointer-events: none;
+}
+
 .app-repository-action--task + .app-repository-action--task {
   margin-left: -3px;
 }

@@ -65,6 +65,10 @@ import {
   type FloatingSessionRect,
   type FloatingSessionResizeDirection,
 } from "../../utils/floatingSessionGeometry";
+import {
+  floatingSessionCloseShortcutLabel,
+  shouldFloatingSessionHandleCloseShortcut,
+} from "../../utils/floatingSessionShortcut";
 import { ClaudeSessionMessagesColumn } from "../ClaudeSessions/ClaudeSessionMessagesColumn";
 import { composerRegionChunk } from "../ClaudeSessions/ClaudeChatComposerTray";
 import { getSessionPreview } from "../ClaudeSessions/claudeChatHelpers";
@@ -134,7 +138,11 @@ export interface FloatingSessionWindowProps {
     executeOptions?: ClaudeComposerExecuteBubbleOptions,
   ) => boolean | void | Promise<boolean | void>;
   onCancelSession: (sessionId: string, opts?: { retractLastUserTurn?: boolean }) => void;
-  onUpdateSessionModel: (sessionId: string, model: string) => void;
+  onUpdateSessionModel: (
+    sessionId: string,
+    model: string,
+    opts?: { persistDefault?: boolean },
+  ) => void;
   onUpdateSessionConnectionKind: (
     sessionId: string,
     kind: ClaudeSessionConnectionKind,
@@ -364,6 +372,28 @@ export const FloatingSessionWindow = memo(function FloatingSessionWindow({
     return () => window.clearTimeout(timer);
   }, [floating.focusRequestNonce, floating.minimized, floating.open, currentSession?.id]);
 
+  // ⌘W / Ctrl+W：关闭独立浮窗会话（捕获阶段拦截，避免被编辑器输入吞掉）
+  useEffect(() => {
+    if (!floating.open || typeof window === "undefined") return;
+    const handleCloseShortcut = (event: KeyboardEvent) => {
+      if (
+        !shouldFloatingSessionHandleCloseShortcut(event, {
+          open: floating.open,
+          minimized: floating.minimized,
+          rootElement: rootRef.current,
+        })
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      closeFloatingSession();
+    };
+    window.addEventListener("keydown", handleCloseShortcut, { capture: true });
+    return () => window.removeEventListener("keydown", handleCloseShortcut, { capture: true });
+  }, [floating.minimized, floating.open]);
+
   // Compute clamped rect
   const resolvedRect = useMemo<FloatingSessionRect>(() => {
     if (!floating.position) {
@@ -495,6 +525,9 @@ export const FloatingSessionWindow = memo(function FloatingSessionWindow({
       if (event.button !== 0) return;
       if (isInteractiveDragTarget(event.target)) return;
       event.preventDefault();
+      if (!pillMode) {
+        rootRef.current?.focus({ preventScroll: true });
+      }
       const startOrigin = pillMode ? pillPosition : { x: resolvedRect.x, y: resolvedRect.y };
       dragSessionRef.current = {
         pointerId: event.pointerId,
@@ -660,9 +693,9 @@ export const FloatingSessionWindow = memo(function FloatingSessionWindow({
   );
 
   const handleSessionModelChange = useCallback(
-    (model: string) => {
+    (model: string, opts?: { persistDefault?: boolean }) => {
       if (!currentSession) return;
-      onUpdateSessionModel(currentSession.id, model);
+      onUpdateSessionModel(currentSession.id, model, opts);
     },
     [currentSession, onUpdateSessionModel],
   );
@@ -741,6 +774,7 @@ export const FloatingSessionWindow = memo(function FloatingSessionWindow({
 
   if (!floating.open) return null;
 
+  const closeShortcutLabel = floatingSessionCloseShortcutLabel();
   const isRunning = currentSession?.status === "running" || currentSession?.status === "connecting";
   const statusTone = isRunning
     ? "running"
@@ -806,6 +840,7 @@ export const FloatingSessionWindow = memo(function FloatingSessionWindow({
   return (
     <div
       ref={rootRef}
+      tabIndex={-1}
       className={`wise-floating-session${dragging ? " wise-floating-session--dragging" : ""}${resizing ? " wise-floating-session--resizing" : ""}`}
       style={{
         left: resolvedRect.x,
@@ -895,7 +930,7 @@ export const FloatingSessionWindow = memo(function FloatingSessionWindow({
           <button
             type="button"
             className="wise-floating-session__icon-btn wise-floating-session__icon-btn--danger"
-            title="关闭浮窗（不中断后台运行中的会话）"
+            title={`关闭浮窗（${closeShortcutLabel}，不中断后台运行中的会话）`}
             aria-label="关闭浮窗"
             onClick={() => closeFloatingSession()}
           >

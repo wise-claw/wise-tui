@@ -332,8 +332,8 @@ for line in sys.stdin:
         &env.conn,
         super::super::groups::CreateGroupInput {
             name: "真实模型群组验收".into(),
-            project_id: "p1".into(),
-            repository_id: WEB,
+            project_id: Some("p1".into()),
+            repository_id: Some(WEB),
             agent_ids: ids.clone(),
             scope: agents::BindingOverride {
                 skills_enable: vec![agents::SkillBinding {
@@ -659,6 +659,21 @@ async fn management_cli_shell_http_configures_agents_groups_skills_and_mcp_witho
     let out=run(call(&["group","messages","list"],json!({"groupId":gid})),None).await;
     let history:Value=serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(history["data"]["messages"][0]["content"],"  中文 \"quoted\"\n原文 $()  ");
+    // End-to-end shell+HTTP conversational chain: inspect repo -> provision repo agent -> join global team.
+    let out=run(call(&["agent","create"],json!({"name":"团队主协调","scope":"global","activate":true,"config":{"runPolicy":{"isolation":"best_effort"}}})),None).await;
+    assert!(out.status.success(),"{}",String::from_utf8_lossy(&out.stdout));
+    let lead_id=serde_json::from_slice::<Value>(&out.stdout).unwrap()["data"]["id"].as_str().unwrap().to_string();
+    let out=run(call(&["group","create"],json!({"name":"全局研发队","agentIds":[lead_id],"orgMode":"lead"})),None).await;
+    assert!(out.status.success(),"{}",String::from_utf8_lossy(&out.stdout));
+    let global_gid=serde_json::from_slice::<Value>(&out.stdout).unwrap()["data"]["id"].as_str().unwrap().to_string();
+    let out=run(call(&["repository","inspect"],json!({"repositoryId":WEB})),None).await;
+    assert!(out.status.success(),"{}",String::from_utf8_lossy(&out.stdout));
+    assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap()["data"]["repository"]["id"],WEB);
+    let out=run(call(&["agent","provision-repo"],json!({"repositoryId":WEB,"name":"web 专属智能体","groupId":global_gid,"runPolicy":{"isolation":"best_effort"}})),None).await;
+    assert!(out.status.success(),"{}",String::from_utf8_lossy(&out.stdout));
+    let provisioned:Value=serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(provisioned["data"]["passed"],true);
+    assert_eq!(provisioned["data"]["group"]["members"].as_array().unwrap().len(),2);
     let out=run(vec!["--attempt".into(),"not-a-manager".into(),"agent".into(),"list".into()],None).await;
     assert!(!out.status.success(),"attempt mode must never become management mode");
     std::fs::write(b.cli.parent().unwrap().join("management.json"),json!({"secret":"wrong-secret"}).to_string()).unwrap();

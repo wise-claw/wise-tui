@@ -311,6 +311,15 @@ describe("saved Codex Composer selection", () => {
       profileApplied: true,
     })).toBe("gpt-old");
   });
+
+  test("restores saved Codex model instead of profile or leftover cross-engine model", () => {
+    expect(resolveCodexComposerModel({
+      sessionModel: "hy4flash-free",
+      savedDefault: "gpt-5.6",
+      profileModel: "deepseek-v4-flash",
+      knownModels: [{ id: "gpt-5.6" }, { id: "deepseek-v4-flash" }],
+    })).toBe("gpt-5.6");
+  });
 });
 
 describe("mergeCodexKnownModels", () => {

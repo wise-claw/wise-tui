@@ -2,11 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App as AntdApp } from "antd";
 import type { Repository } from "../../types";
-import type { BotBackgroundTask, BotRosterItem } from "../../types/collaboration";
+import type { BotBackgroundTask, BotRosterItem, CollabAgentGroup } from "../../types/collaboration";
 import { syncBotActivityBadgeFromRoster } from "../../stores/botActivityBadgeStore";
 import { ActivityBar } from "../ActivityBar/ActivityBar";
 import { BotAvatar } from "./BotAvatar";
 import { BotRosterSidebar } from "./BotRosterSidebar";
+import { BotTeamStage } from "./BotTeamStage";
 import { BotFloatingHeader } from "./BotFloatingHeader";
 import { BotBackgroundTaskCard } from "./BotBackgroundTaskCard";
 import { BotBrowserPanel } from "./BotBrowserPanel";
@@ -200,6 +201,95 @@ describe("Bot Workbench UI components", () => {
     expect(html).toContain("创建并选择 Bot 后可关联本地项目目录");
   });
 
+  test("BotRosterSidebar renders Team Bot rows alongside Single Bots without nested member expansion", () => {
+    const roster = [
+      makeRosterItem({ id: "bot-arch", name: "需求架构搭档", roleBadge: "需求架构" }),
+      makeRosterItem({ id: "bot-dev", name: "开发实现搭档", roleBadge: "开发实现" }),
+    ];
+    const teams: CollabAgentGroup[] = [
+      {
+        id: "team-1",
+        name: "全流程研发团队",
+        description: "端到端研发协作",
+        avatarColor: "#4f46e5",
+        orgMode: "group",
+        pinned: true,
+        projectId: null,
+        repositoryId: null,
+        requirementId: "req-team-1",
+        rowVersion: 1,
+        scopeVersion: 1,
+        maxAutoTurns: 32,
+        updatedAt: 1_700_000_000_000,
+        archivedAt: null,
+        status: "active",
+        runningMemberCount: 1,
+        scope: {
+          agentsMd: null,
+          knowledgeRefs: [],
+          skillsEnable: [],
+          skillsDisable: [],
+          mcpsEnable: [],
+          mcpsDisable: [],
+        },
+        members: [
+          {
+            agentId: "bot-arch",
+            name: "需求架构搭档",
+            status: "enabled",
+            revision: 1,
+            instanceId: "inst-arch",
+            taskState: "running",
+            roleBadge: "需求架构",
+            scope: "global",
+          },
+          {
+            agentId: "bot-dev",
+            name: "开发实现搭档",
+            status: "enabled",
+            revision: 1,
+            instanceId: "inst-dev",
+            taskState: null,
+            roleBadge: "开发实现",
+            scope: "global",
+          },
+        ],
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      <AntdApp>
+        <BotRosterSidebar
+          roster={roster}
+          teams={teams}
+          selectedBotId={null}
+          selectedTeamId="team-1"
+          repositories={[sampleRepo]}
+          loading={false}
+          onSelectBot={() => {}}
+          onSelectTeam={() => {}}
+          onCreateNew={() => {}}
+          onCreateTeam={() => {}}
+          onOpenTemplates={() => {}}
+          onImportBlueprint={() => {}}
+          onConfigureBot={() => {}}
+          onShareBot={() => {}}
+          onRefresh={() => {}}
+        />
+      </AntdApp>,
+    );
+
+    expect(html).toContain("团队 Bot");
+    expect(html).toContain("单个 Bot");
+    expect(html).toContain("全流程研发团队");
+    expect(html).toContain("2人");
+    expect(html).not.toContain("bot-roster-team-row__toggle");
+    expect(html).not.toContain("bot-roster-team-members");
+    expect(html).toContain("需求架构搭档");
+    expect(html).toContain("开发实现搭档");
+    expect(html).toContain("团队全局空间");
+  });
+
   test("BotFloatingHeader renders BOT tag, centered floating pill with background task count, and Share button", () => {
     const item = makeRosterItem({
       id: "bot-launch",
@@ -304,5 +394,141 @@ describe("Bot Workbench UI components", () => {
     );
     expect(html).toContain("引用网页");
     expect(html).toContain("季度总结");
+  });
+
+  test("BotTeamStage renders leader roster bar in lead mode and one-click lead setup in group mode", () => {
+    const roster = [
+      makeRosterItem({ id: "bot-lead", name: "总管协调员", roleBadge: "总管协调" }),
+      makeRosterItem({ id: "bot-dev", name: "开发实现搭档", roleBadge: "开发实现" }),
+    ];
+    const baseTeam: CollabAgentGroup = {
+      id: "team-lead-1",
+      name: "全流程研发团队",
+      description: "总管统领主持端到端研发",
+      avatarColor: "#4f46e5",
+      orgMode: "lead",
+      leadAgentId: "bot-lead",
+      pinned: true,
+      projectId: null,
+      repositoryId: null,
+      requirementId: "req-team-lead-1",
+      rowVersion: 1,
+      scopeVersion: 1,
+      maxAutoTurns: 32,
+      updatedAt: 1_700_000_000_000,
+      archivedAt: null,
+      status: "active",
+      scope: {
+        agentsMd: null,
+        knowledgeRefs: [],
+        skillsEnable: [],
+        skillsDisable: [],
+        mcpsEnable: [],
+        mcpsDisable: [],
+      },
+      members: [
+        {
+          agentId: "bot-lead",
+          name: "总管协调员",
+          status: "enabled",
+          revision: 1,
+          instanceId: "inst-lead",
+          taskState: null,
+          roleBadge: "总管协调",
+          scope: "global",
+        },
+        {
+          agentId: "bot-dev",
+          name: "开发实现搭档",
+          status: "enabled",
+          revision: 1,
+          instanceId: "inst-dev",
+          taskState: null,
+          roleBadge: "开发实现",
+          scope: "global",
+        },
+      ],
+    };
+
+    const leadHtml = renderToStaticMarkup(
+      <AntdApp>
+        <BotTeamStage
+          group={baseTeam}
+          roster={roster}
+          allAgents={roster.map((r) => r.agent)}
+          repositories={[sampleRepo]}
+          rosterOpen={true}
+          onToggleRoster={() => {}}
+          onOpenBot={() => {}}
+          onConfigureBot={() => {}}
+          onTeamsChanged={() => {}}
+          onTeamArchived={() => {}}
+        />
+      </AntdApp>,
+    );
+    expect(leadHtml).toContain("统领主持");
+    expect(leadHtml).toContain("总管协调员");
+    expect(leadHtml).toContain("请统领梳理");
+    expect(leadHtml).toContain("bot-team-roster-pill--lead");
+
+    const groupHtml = renderToStaticMarkup(
+      <AntdApp>
+        <BotTeamStage
+          group={{ ...baseTeam, orgMode: "group", leadAgentId: null }}
+          roster={roster}
+          allAgents={roster.map((r) => r.agent)}
+          repositories={[sampleRepo]}
+          rosterOpen={true}
+          onToggleRoster={() => {}}
+          onOpenBot={() => {}}
+          onConfigureBot={() => {}}
+          onTeamsChanged={() => {}}
+          onTeamArchived={() => {}}
+        />
+      </AntdApp>,
+    );
+    expect(groupHtml).toContain("暂无团队统领与主持");
+    expect(groupHtml).toContain("一键配置「总管协调员」为统领");
+    expect(groupHtml).toContain("指定现有成员");
+
+    const hybridTeamHtml = renderToStaticMarkup(
+      <AntdApp>
+        <BotTeamStage
+          group={{
+            ...baseTeam,
+            members: [
+              ...baseTeam.members,
+              {
+                agentId: "repo-album",
+                name: "album 仓库智能体",
+                status: "enabled",
+                revision: 1,
+                instanceId: "inst-album",
+                taskState: null,
+                roleBadge: "album 仓库",
+                scope: "repository",
+                boundRepositoryId: 99,
+                boundRepositoryName: "album",
+                engineId: "codex-rpc",
+              },
+            ],
+          }}
+          roster={roster}
+          allAgents={roster.map((r) => r.agent)}
+          repositories={[
+            sampleRepo,
+            { ...sampleRepo, id: 99, name: "album", path: "/tmp/album" },
+          ]}
+          rosterOpen={true}
+          onToggleRoster={() => {}}
+          onOpenBot={() => {}}
+          onConfigureBot={() => {}}
+          onTeamsChanged={() => {}}
+          onTeamArchived={() => {}}
+        />
+      </AntdApp>,
+    );
+    expect(hybridTeamHtml).toContain("album 仓库智能体");
+    expect(hybridTeamHtml).toContain("团队 Bot · 3 人");
   });
 });

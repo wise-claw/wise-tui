@@ -820,8 +820,9 @@ pub fn build_prompt(pkg: &Value) -> String {
             &format!("需求：{}", req["title"].as_str().unwrap_or("")),
             req["body"].as_str().unwrap_or(""),
         );
+        let manage_cli = pkg["cli"].as_str().unwrap_or("wise-collab");
         let tools = format!(
-            "需要协作、后台并行委派或记录长期状态时，可通过 `{cli} <命令> '<JSON>'` 调用 Wise 服务（输出为 JSON）：\n\
+            "需要协作、后台并行委派或记录长期状态时，可通过 `{cli} <命令> '<JSON>'` 调用 Wise 任务通道（输出为 JSON）：\n\
 - `{cli} context`：重新获取本任务上下文\n\
 - `{cli} directory`：实时查询 Wise 智能体与仓库目录\n\
 - `{cli} bg-dispatch '{{\"title\":\"任务标题\",\"prompt\":\"详细任务要求\",\"engineId\":\"claude|codex-rpc|antigravity\",\"workerAgentId\":\"可选搭档ID\"}}'`：在后台异步派发子任务（可连续派发多个并行任务）；完成后成果将自动以成果卡片回传至当前对话，用户无需等待即可继续交谈\n\
@@ -836,7 +837,13 @@ pub fn build_prompt(pkg: &Value) -> String {
 - `{cli} memory '{{\"content\":\"…\",\"scope\":\"agent\"}}'`：保存长期记忆（如用户偏好、常用规范、关键事实；任务成功后自动转为已验证并在后续会话中生效）\n\
 - `{cli} approval-request '{{\"category\":\"external_message\",\"riskLevel\":\"high\",\"title\":\"操作标题\",\"actionSummary\":\"具体影响与内容\",\"payload\":{{}}}}'`：遇到需人工确认的高风险动作时发起审批单，随后停止执行该敏感动作并在回复中告知用户等待审批\n\
 - `{cli} approval-status '{{\"approvalId\":\"appr-...\"}}'`：查询审批单的最新状态与人工备注\n\
-- `{cli} checkpoint '{{\"completed\":[…],\"todo\":[…],\"resumeNotes\":\"…\"}}'`：长任务中途保存检查点\n"
+- `{cli} checkpoint '{{\"completed\":[…],\"todo\":[…],\"resumeNotes\":\"…\"}}'`：长任务中途保存检查点\n\n\
+当用户要求管理 Wise 仓库、创建/配置仓库智能体或将其加入团队时，使用 **管理通道 `{manage_cli}`（不要带 `--attempt`）**：\n\
+- `{manage_cli} repository list` / `{manage_cli} repository inspect '{{\"repositoryName\":\"<仓库名>\"}}'` / `{manage_cli} repository add '{{\"path\":\"/绝对路径\",\"repositoryType\":\"frontend|backend|document\"}}'`\n\
+- `{manage_cli} catalog skills list` / `{manage_cli} catalog mcp list` / `{manage_cli} capabilities get`\n\
+- `{manage_cli} group list` / `{manage_cli} group members add '{{\"groupId\":\"<团队ID>\",\"agentId\":\"<智能体ID>\"}}'`\n\
+- `{manage_cli} agent provision-repo '{{\"repositoryName\":\"<仓库名>\",\"name\":\"<智能体名称>\",\"description\":\"…\",\"soulMd\":\"…\",\"agentsMd\":\"…\",\"responsibility\":\"…\",\"roleTags\":[…],\"skillBindings\":[…],\"mcpBindings\":[…],\"groupId\":\"<可选目标团队ID>\"}}'`（幂等一步完成：自动关联项目、创建或更新仓库智能体、绑定仓库、发布版本、配置检查、启用并加入团队；全局团队与绑仓团队均可直接加入）。\n\
+  推荐流程：先执行 `repository inspect`（必要时进一步读取该仓库关键文件与现有技能/MCP）沉淀贴合仓库真实技术栈、目录结构与测试命令的高质量 `soulMd` 与 `agentsMd`，再调用 `agent provision-repo` 完成落地并核验返回结果。"
         );
         section(&mut out, "协作工具", &tools);
         section(
@@ -987,14 +994,156 @@ Wise 以交付校验、受控验证和结构化结果判断任务状态，不依
 
 /// 群聊的运行规则与共享历史属于上下文，不能替换用户消息。
 pub fn build_group_instructions(pkg: &Value) -> String {
-    let cli = format!("{} --attempt {}", pkg["cli"].as_str().unwrap_or("wise-collab"), pkg["attempt"]["id"].as_str().unwrap_or(""));
+    let manage_cli = pkg["cli"].as_str().unwrap_or("wise-collab");
+    let cli = format!(
+        "{manage_cli} --attempt {}",
+        pkg["attempt"]["id"].as_str().unwrap_or("")
+    );
+    let group = &pkg["group"];
+    let group_id = group["id"].as_str().unwrap_or("");
+    let is_global_team = group["repositoryId"].is_null();
+    let org_mode = group["orgMode"].as_str().unwrap_or("group");
+    let current_agent_id = pkg["agent"]["id"].as_str().unwrap_or("");
+    let members = group["members"].as_array();
+    let resolved_lead_id = if org_mode == "lead" {
+        group["leadAgentId"]
+            .as_str()
+            .filter(|lid| {
+                members.is_some_and(|ms| ms.iter().any(|m| m["agentId"].as_str() == Some(*lid)))
+            })
+            .or_else(|| {
+                members
+                    .and_then(|ms| ms.first())
+                    .and_then(|m| m["agentId"].as_str())
+            })
+    } else {
+        None
+    };
+    let is_lead = resolved_lead_id.is_some_and(|lid| lid == current_agent_id);
+    let first_member_id = members
+        .and_then(|ms| ms.first())
+        .and_then(|m| m["agentId"].as_str());
+    let lead_name = resolved_lead_id
+        .and_then(|lid| {
+            members
+                .and_then(|ms| ms.iter().find(|m| m["agentId"].as_str() == Some(lid)))
+                .and_then(|m| m["name"].as_str())
+        })
+        .unwrap_or("团队统领");
+
+    let mut roster_lines = String::new();
+    if let Some(ms) = members {
+        for m in ms {
+            let aid = m["agentId"].as_str().unwrap_or("");
+            let name = m["name"].as_str().unwrap_or(aid);
+            let role = m["roleBadge"].as_str().unwrap_or("").trim();
+            let desc = m["description"].as_str().unwrap_or("").trim();
+            let engine = m["engineId"].as_str().unwrap_or("claude");
+            let scope = m["scope"].as_str().unwrap_or("repository");
+            let bound_repo_note = if scope != "global" {
+                if let Some(rname) = m["boundRepositoryName"].as_str().filter(|s| !s.is_empty()) {
+                    format!(" · 仓库: {rname}")
+                } else if let Some(rid) = m["boundRepositoryId"].as_i64() {
+                    format!(" · 仓库 #{rid}")
+                } else {
+                    " · 仓库智能体".to_string()
+                }
+            } else {
+                String::new()
+            };
+            let lead_tag = if resolved_lead_id == Some(aid) {
+                "【统领与主持】"
+            } else {
+                ""
+            };
+            let self_tag = if aid == current_agent_id { "（你）" } else { "" };
+            let role_part = if role.is_empty() {
+                String::new()
+            } else {
+                format!(" · {role}")
+            };
+            let desc_part = if desc.is_empty() {
+                String::new()
+            } else {
+                format!("：{}", truncate_chars(desc, 120))
+            };
+            roster_lines.push_str(&format!(
+                "- {lead_tag}{name}{self_tag}（agentId: `{aid}`{role_part}{bound_repo_note} · 引擎: {engine}）{desc_part}\n"
+            ));
+        }
+    }
+
+    let role_instruction = if org_mode == "lead" && is_lead {
+        format!(
+            "## 你的职责：团队统领与主持（Team Lead / 主持人）\n\
+             你是本团队的总入口与主持人，负责接收用户目标、梳理团队全体成员的分工与状态、按阶段精准分派并向用户收敛汇总：\n\
+             1. **先梳理再派发**：收到用户目标后，先明确目标范围、拆解步骤，并对照下方「团队花名册」决定本阶段需要哪些成员参与，不要盲目把所有成员同时唤醒。\n\
+             2. **精准 @ 派发**：只对当前阶段确实需要参与的成员调用 `{cli} group-send '{{\"requestId\":\"唯一ID\",\"content\":\"清晰的任务目标、上下文与期望交付物\",\"mentions\":[\"目标成员agentId\"],\"mode\":\"discuss|execute\"}}'`（可一次派发给 1 位或多位可并行成员；无需其他成员参与的简单问题、纯规划或 Wise 平台配置动作可直接执行并回复用户）。\n\
+             3. **主持推进与总览汇总**：当成员完成汇报或你检查最新进展后，核对产出是否完整、决定是否推进下一阶段，并最终用清晰结构（结论摘要 / 各成员产出 / 风险或阻塞 / 下一步）向用户汇报。\n\
+             4. **阻塞兜底**：若发现某成员未登录、配置阻塞或失败，在汇报中主动指出具体成员与建议修复方式。\n"
+        )
+    } else if let Some(lid) = resolved_lead_id {
+        format!(
+            "## 团队主持与你的协作定位\n\
+             本团队采用「统领主持模式」，由「{lead_name}」（agentId: `{lid}`）担任统领与主持。\n\
+             - 专注高质量完成你所负责的专业环节，直接输出清晰、可执行的结论与产物路径。\n\
+             - 完成分派任务需要向统领汇报汇总、进入下一阶段或遇到阻塞时，可调用 `{cli} group-send '{{\"requestId\":\"唯一ID\",\"content\":\"汇报摘要与产物/阻塞说明\",\"mentions\":[\"{lid}\"],\"mode\":\"discuss\"}}'` 通知统领，不要私自群发唤醒无关成员。\n"
+        )
+    } else {
+        "## 团队协作定位\n\
+         你是团队中的独立智能体。阅读共享消息和团队花名册，结合自身职责直接回应消息内容；需要其他成员接力时通过 `group-send` 精准 @ 对方，避免无意义互相唤醒。\n"
+            .to_string()
+    };
+
+    let bound_repo = pkg["task"]["repository"].as_object();
+    let scope_note = if is_global_team {
+        if let Some(repo) = bound_repo {
+            let repo_name = repo.get("name").and_then(Value::as_str).unwrap_or("");
+            let repo_path = repo.get("path").and_then(Value::as_str).unwrap_or("");
+            format!(
+                "当前你作为「{repo_name}」（`{repo_path}`）的专属仓库智能体参与本全局团队协作，工作目录直接指向该仓库；涉及该仓库的代码查阅、修改与验证请直接在此完成，跨仓库或角色分工通过 group-send @成员协同。"
+            )
+        } else {
+            "当前为全局 Bot 团队协作空间：你在自己的独立 Bot 工作区中完成分析与产物沉淀，同时与团队成员共享消息流与团队规则；如需跨成员协作直接通过 group-send @成员。".to_string()
+        }
+    } else {
+        "仅在群共享工作范围内按授权执行，跨仓库问题通过协作工具沟通。".to_string()
+    };
+    let finish_note = format!(
+        "你的最终回答原文会自动显示到团队对话中。直接输出完整清晰的最终回答即可自动完成本轮；如需显式标记失败或等待外部条件，可调用 `{cli} result '{{\"status\":\"succeeded|failed|blocked\",\"summary\":\"简短状态\"}}'`。"
+    );
+    let management_owner_hint = if is_lead || (resolved_lead_id.is_none() && first_member_id == Some(current_agent_id)) {
+        "（你是本轮主导协调成员：当用户要求为某仓库创建/配置仓库智能体并加入团队时，直接按下列步骤完整执行并汇报结果。）"
+    } else {
+        "（若本轮为全员广播且未 @ 指定你执行平台配置，优先由统领/首位成员主导执行，你可用管理命令核对结果或从自身角色补充建议；`agent provision-repo` 本身具备幂等性，不会重复创建。）"
+    };
+    let roster_block = if roster_lines.is_empty() {
+        String::new()
+    } else {
+        format!("\n## 团队花名册（成员职责与 agentId）\n{roster_lines}\n")
+    };
+
     format!(
-        "# 群聊运行上下文\n你是群中的独立智能体。当前用户消息按原文发送，请直接回应消息内容，像正常对话一样回答。不要把消息改写成任务摘要，不要机械复述‘收到群消息’、outputs 或连通性检查。\n\
-         你的最终回答原文会自动显示到群里；result.summary 仅用于内部任务状态，不能替代回答。完成前使用 `{cli} result '{{\"status\":\"succeeded\",\"summary\":\"内部状态\"}}'` 提交状态（失败 failed，等待外部条件 blocked），随后正常输出完整回答。\n\
-         需要其他成员处理时使用 `{cli} group-send '{{\"requestId\":\"唯一ID\",\"content\":\"消息原文\",\"mentions\":[\"agentId\"],\"mode\":\"discuss\"}}'`；不要无意义互相唤醒。执行写协作前先结束本轮释放写租约，不能占着写租约等待。\n\
-         跨群组或跨项目联系其他智能体可使用 `{cli} a2a-agents` / `{cli} a2a-send`（标准 A2A 全局互联，支持所有已启用 Wise 智能体与外部 A2A 节点），或 `{cli} agent-send`（参数 requestId、agentId、content）配合 `{cli} agent-replies` 查询状态和结果。通信最多 8 跳，不要无意义互相唤醒。\n\
-         `{cli} directory` 可实时查询 Wise 智能体与仓库；`{cli} group-context` / `group-messages` 可刷新群员和共享消息；`{cli} context` 可查看完整授权、资源与任务状态；协作工具、检查点、受控验证、资源与记忆能力继续可用。\n\
-         仅在群共享工作范围内按授权执行，跨仓库问题通过协作工具沟通。\n本轮模式：{}。discuss 只分析沟通，不修改文件、不启动服务。没有声明交付包时不要求发布交付包。\n\n共享工作范围、成员与消息：\n{}",
-        pkg["task"]["spec"]["groupMode"].as_str().unwrap_or("execute"), pretty(&pkg["group"]),
+        "# 群聊运行上下文\n\
+         当前用户消息按原文发送，请直接回应消息内容，像正常对话一样回答。不要把消息改写成任务摘要，不要机械复述‘收到群消息’、outputs 或连通性检查。\n\n\
+         {role_instruction}\
+         {roster_block}\
+         ## Wise 平台管理能力（通过对话管理仓库、仓库智能体与团队）\n\
+         需要创建/配置仓库智能体、挂载技能与 MCP、或调整团队成员时，调用 **管理通道 `{manage_cli}`（不要带 `--attempt`）**{management_owner_hint}：\n\
+         - 查询与深度检查仓库：`{manage_cli} repository list`、`{manage_cli} repository inspect '{{\"repositoryName\":\"<仓库名>\"}}'`（若本地目录尚未登记可用 `{manage_cli} repository add '{{\"path\":\"/绝对路径\",\"repositoryType\":\"frontend|backend|document\"}}'`）\n\
+         - 查询可用技能 / MCP / 引擎：`{manage_cli} catalog skills list`、`{manage_cli} catalog mcp list`、`{manage_cli} capabilities get`\n\
+         - 一键创建/更新仓库智能体并加入本团队：`{manage_cli} agent provision-repo '{{\"repositoryName\":\"<仓库名>\",\"name\":\"<名称>\",\"description\":\"…\",\"soulMd\":\"…\",\"agentsMd\":\"…\",\"responsibility\":\"…\",\"roleTags\":[…],\"skillBindings\":[…],\"mcpBindings\":[…],\"groupId\":\"{group_id}\"}}'`（幂等一步完成：自动关联项目、创建或更新仓库智能体、绑定仓库、发布、配置检查、启用并加入团队；全局团队与绑仓团队均支持直接加入已绑仓的仓库智能体）\n\
+         - 其他管理命令：`{manage_cli} agent list|get|create|update|bind|publish|check|enable`、`{manage_cli} group list|get|update|members add|members remove`\n\
+         推荐执行链路：先调用 `repository inspect`（必要时进一步阅读目标仓库的 README、配置与目录结构）和 `catalog skills/mcp list`，编写贴合该仓库真实技术栈、目录规范与验证命令的高质量 `soulMd` / `agentsMd`，再调用 `agent provision-repo`（传入 `groupId: \"{group_id}\"`）完成落地，核验返回 `passed: true` 且成员已加入团队后清晰汇报。\n\n\
+         ## 协作工具与规则\n\
+         - 结束本轮：{finish_note}\n\
+         - 团队内 @ 协作：`{cli} group-send '{{\"requestId\":\"唯一ID\",\"content\":\"消息原文\",\"mentions\":[\"agentId\"],\"mode\":\"discuss\"}}'`；不要无意义互相唤醒。执行写协作前先结束本轮释放写租约，不能占着写租约等待。\n\
+         - 跨团队/跨项目联系：`{cli} a2a-agents` / `{cli} a2a-send`（标准 A2A 全局互联），或 `{cli} agent-send`（参数 requestId、agentId、content）配合 `{cli} agent-replies` 查询状态和结果。通信最多 8 跳。\n\
+         - 查询上下文：`{cli} directory` 查智能体与仓库；`{cli} group-context` / `group-messages` 刷新成员与历史消息；`{cli} context` 查看完整授权、资源与任务状态。\n\
+         - {scope_note}\n\
+         - 本轮模式：{}。discuss 只分析沟通，不修改文件、不启动服务。没有声明交付包时不要求发布交付包。\n\n\
+         共享工作范围、成员与消息：\n{}",
+        pkg["task"]["spec"]["groupMode"].as_str().unwrap_or("execute"),
+        pretty(group),
     )
 }

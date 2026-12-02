@@ -221,10 +221,11 @@
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-button {
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
   margin-left: 4px;
   border-radius: 50%;
   transition:
@@ -235,8 +236,8 @@
 }
 
 .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-button svg {
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
 }
 
 /* 发送按钮：品牌蓝紫渐变圆形按钮，悬停微亮浮起、按下微收 */
@@ -267,13 +268,14 @@
 /* 运行中结束态：浅红底圆形停止按钮 + 红色方形停止图标，替代空输入时的禁用发送按钮 */
 .app-claude-semi-chat-input-wrap
   .semi-aiChatInput-footer-action-button.app-claude-semi-footer-action-stop {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 0;
   border: 1px solid color-mix(in srgb, var(--ant-color-error) 28%, transparent);
   background: color-mix(in srgb, var(--ant-color-error) 12%, transparent);
@@ -285,8 +287,8 @@
 .app-claude-semi-chat-input-wrap
   .semi-aiChatInput-footer-action-button.app-claude-semi-footer-action-stop
   svg {
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
 }
 
 .app-claude-semi-chat-input-wrap

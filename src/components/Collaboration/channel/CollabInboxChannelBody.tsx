@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { App as AntApp, Button, Checkbox, Segmented, Select, Space, Switch, Table, Tag, Tooltip, Typography } from "antd";
+import { App as AntApp, Button, Checkbox, Segmented, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import type { CollabInboxEntry } from "../../../types/collaboration";
@@ -153,10 +153,6 @@ export function CollabInboxChannelBody({
           <Tag color={unreadIds.length ? "processing" : "default"}>{unreadIds.length} 条未读</Tag>
         </div>
         <Space wrap size={16} className="collab-inbox__settings">
-          <label className="collab-automation__field">
-            <Switch size="small" checked={settings.desktopToast} onChange={(v) => void save({ desktopToast: v })} />
-            <span>桌面提醒</span>
-          </label>
           <label className="collab-automation__field">
             <span>转发到</span>
             <Select<CollabExternalChannel>

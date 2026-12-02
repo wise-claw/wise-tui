@@ -47,13 +47,13 @@ describe("collab channel settings and routing", () => {
   });
 
   test("routes unselected types and silent config to skip", () => {
-    const base = parseCollabChannelSettings({ types: ["decision.required"] });
+    const base = parseCollabChannelSettings({ external: "feishu", types: ["decision.required"] });
     expect(routeCollabOutboxItem(base, { type: "decision.required" })).toBe("notify");
     expect(routeCollabOutboxItem(base, { type: "task.failed" })).toBe("skip");
     expect(routeCollabOutboxItem(base, null)).toBe("skip");
-    const silent = { ...base, desktopToast: false, external: "none" as const };
+    const silent = { ...base, external: "none" as const };
     expect(routeCollabOutboxItem(silent, { type: "decision.required" })).toBe("skip");
-    expect(routeCollabOutboxItem({ ...silent, external: "feishu" }, { type: "decision.required" })).toBe("notify");
+    expect(routeCollabOutboxItem({ ...silent, desktopToast: true }, { type: "decision.required" })).toBe("skip");
   });
 
   test("notification text reads only string fields", () => {

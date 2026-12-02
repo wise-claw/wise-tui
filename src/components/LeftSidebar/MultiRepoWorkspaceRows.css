@@ -1,37 +1,59 @@
 .multi-repo-ws-group {
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
 .multi-repo-ws-row {
   display: flex;
   align-items: center;
-  gap: 5px;
-  min-height: 28px;
-  padding: 2px 6px 2px 4px;
-  margin: 0 3px;
-  border-radius: 6px;
+  gap: 0;
+  width: calc(100% - (var(--ws-row-inset, 7px) * 2));
+  min-height: var(--ws-row-height, 28px);
+  height: var(--ws-row-height, 28px);
+  padding: 0 var(--ws-row-pad-right, 8px) 0 var(--ws-row-pad-left, 6px);
+  margin: 1px var(--ws-row-inset, 7px);
+  border: 1px solid transparent;
+  border-radius: var(--ws-row-radius, 7px);
+  box-sizing: border-box;
   cursor: pointer;
   user-select: none;
-  color: var(--ant-color-text);
-  transition: background-color 0.14s ease;
+  color: color-mix(in srgb, var(--ant-color-text) 88%, var(--ant-color-text-secondary));
+  transition:
+    background-color var(--wise-motion-fast, 0.12s) var(--wise-ease-out, ease),
+    border-color var(--wise-motion-fast, 0.12s) var(--wise-ease-out, ease),
+    box-shadow var(--wise-motion-fast, 0.12s) var(--wise-ease-out, ease);
 }
 
 .multi-repo-ws-row:hover {
-  background: var(--wise-navigation-hover-bg, var(--ant-color-fill-quaternary));
+  background: var(--sidebar-hover, var(--wise-navigation-hover-bg, var(--ant-color-fill-quaternary)));
 }
 
 .multi-repo-ws-row--active,
 .multi-repo-ws-row--active:hover {
-  background: var(--wise-navigation-selected-bg, var(--ant-color-primary-bg));
+  background: var(--sidebar-elevated-card, var(--wise-navigation-selected-bg, var(--ant-color-primary-bg)));
+  border-color: var(--sidebar-elevated-border, transparent);
+  box-shadow: var(--sidebar-elevated-shadow, none);
+  color: var(--ant-color-text);
+}
+
+.multi-repo-ws-item:has(.multi-repo-ws-session-row--active) > .multi-repo-ws-row--active {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.multi-repo-ws-item:has(.multi-repo-ws-session-row--active) > .multi-repo-ws-row--active:hover {
+  background: var(--sidebar-hover, var(--wise-navigation-hover-bg, var(--ant-color-fill-quaternary)));
 }
 
 .multi-repo-ws-row__chevron {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
+  width: var(--ws-chevron-width, 16px);
   height: 16px;
+  margin-right: var(--ws-chevron-gap, 2px);
   border: none;
+  border-radius: 4px;
   background: transparent;
   padding: 0;
   color: var(--ant-color-text-tertiary);
@@ -48,8 +70,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
+  width: var(--ws-icon-width, 16px);
   height: 16px;
+  margin-right: var(--ws-icon-gap, 6px);
   font-size: 13px;
   color: var(--ant-color-primary);
   flex-shrink: 0;
@@ -58,15 +81,22 @@
 .multi-repo-ws-row__name {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--app-sidebar-list-font-size, 13px);
   font-weight: 500;
-  line-height: 18px;
+  line-height: 1.35;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.multi-repo-ws-row--active .multi-repo-ws-row__name,
+.multi-repo-ws-item:has(.multi-repo-ws-session-row--active) > .multi-repo-ws-row .multi-repo-ws-row__name {
+  color: var(--ant-color-text);
+  font-weight: 600;
+}
+
 .multi-repo-ws-row__count {
+  margin-left: 5px;
   font-size: 10.5px;
   line-height: 15px;
   padding: 0 5px;
@@ -81,6 +111,7 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  margin-left: 4px;
   opacity: 0;
   flex-shrink: 0;
   transition: opacity 0.12s ease;
@@ -113,21 +144,35 @@
 }
 
 .multi-repo-ws-children {
-  margin-left: 16px;
-  padding-left: 8px;
-  border-left: 1px solid var(--ant-color-border-secondary);
+  position: relative;
+  margin: 0 0 4px 0;
+  padding: 1px var(--ws-row-inset, 7px) 2px calc(var(--ws-row-inset, 7px) + 1px + var(--ws-row-pad-left, 6px) + var(--ws-chevron-width, 16px) / 2 + var(--ws-guide-gap, 5px));
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-top: 2px;
-  margin-bottom: 4px;
+}
+
+.multi-repo-ws-children::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--ws-row-inset, 7px) + 1px + var(--ws-row-pad-left, 6px) + var(--ws-chevron-width, 16px) / 2 - 0.5px);
+  top: 2px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--ws-guide-color, var(--ant-color-border-secondary));
+  pointer-events: none;
+}
+
+.multi-repo-ws-item:hover > .multi-repo-ws-children::before,
+.multi-repo-ws-item:has(.multi-repo-ws-session-row--active) > .multi-repo-ws-children::before {
+  background: var(--ws-guide-color-active, var(--ant-color-border));
 }
 
 .multi-repo-ws-members {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  padding: 3px 4px 4px 2px;
+  padding: 3px var(--ws-child-pad-right, 9px) 4px var(--ws-child-pad-left, 5px);
 }
 
 .multi-repo-ws-member-chip {
@@ -197,31 +242,41 @@
 .multi-repo-ws-sessions {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 0;
 }
 
 .multi-repo-ws-session-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 24px;
-  padding: 2px 6px;
-  border-radius: 5px;
+  gap: var(--ws-child-gap, 6px);
+  min-height: var(--ws-child-row-height, 26px);
+  height: var(--ws-child-row-height, 26px);
+  margin: 1px 0;
+  padding: 0 var(--ws-child-pad-right, 9px) 0 var(--ws-child-pad-left, 5px);
+  border-radius: var(--ws-child-radius, 6px);
+  box-sizing: border-box;
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--app-sidebar-list-font-size, 13px);
   color: var(--ant-color-text-secondary);
+  transition:
+    background-color var(--wise-motion-fast, 0.12s) var(--wise-ease-out, ease),
+    color var(--wise-motion-fast, 0.12s) var(--wise-ease-out, ease);
 }
 
 .multi-repo-ws-session-row:hover {
-  background: var(--wise-navigation-hover-bg, var(--ant-color-fill-quaternary));
+  background: var(--sidebar-hover, var(--wise-navigation-hover-bg, var(--ant-color-fill-quaternary)));
   color: var(--ant-color-text);
 }
 
 .multi-repo-ws-session-row--active,
 .multi-repo-ws-session-row--active:hover {
-  background: var(--wise-navigation-selected-bg, var(--ant-color-primary-bg));
-  color: var(--ant-color-text);
-  font-weight: 500;
+  background: transparent;
+  color: var(--ant-color-primary);
+  font-weight: 600;
+}
+
+.multi-repo-ws-session-row--active:hover {
+  background: var(--sidebar-hover, var(--wise-navigation-hover-bg, var(--ant-color-fill-quaternary)));
 }
 
 .multi-repo-ws-session-row__title {
@@ -233,8 +288,9 @@
 }
 
 .multi-repo-ws-session-row__time {
-  font-size: 10.5px;
-  color: var(--ant-color-text-quaternary);
+  font-size: var(--app-sidebar-list-secondary-size, 12px);
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--ant-color-text-tertiary) 86%, var(--ant-color-text-quaternary));
   flex-shrink: 0;
 }
 

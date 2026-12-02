@@ -12,6 +12,10 @@
   transition: box-shadow 160ms ease, border-color 160ms ease;
 }
 
+.wise-floating-session:focus {
+  outline: none;
+}
+
 .wise-floating-session--dragging,
 .wise-floating-session--resizing {
   z-index: 860;

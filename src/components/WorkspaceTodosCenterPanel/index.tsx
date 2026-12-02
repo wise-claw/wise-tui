@@ -26,6 +26,7 @@ import {
   type WorkspaceTodoItem,
 } from "../../types/workspaceTodos";
 import { countMarkdownImages } from "../../utils/markdownImages";
+import { shouldYieldCloseShortcutToFloatingSession } from "../../utils/floatingSessionShortcut";
 import { MarkdownBody } from "../ClaudeSessions/MarkdownElements";
 import {
   WorkspaceTodoEditModal,
@@ -245,6 +246,7 @@ export function WorkspaceTodosCenterPanel() {
       if (!mod || event.shiftKey || event.altKey) return;
       if (event.key !== "w" && event.key !== "W" && event.code !== "KeyW") return;
       if (editState != null) return;
+      if (shouldYieldCloseShortcutToFloatingSession(event)) return;
       const target = event.target;
       if (target instanceof Element && target.closest(".app-terminal-panel")) return;
       event.preventDefault();

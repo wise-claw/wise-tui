@@ -44,6 +44,10 @@ describe("executionEngineModelDefaults", () => {
   test("Codex RPC can reuse a Codex CLI saved model", async () => {
     await saveExecutionEngineDefaultModel("codex", "gpt-5.6-luna");
     expect(getCachedExecutionEngineDefaultModel("codex-rpc")).toBe("gpt-5.6-luna");
+
+    await saveExecutionEngineDefaultModel("codex-rpc", "gpt-5.6-sol");
+    expect(getCachedExecutionEngineDefaultModel("codex")).toBe("gpt-5.6-sol");
+    expect(getCachedExecutionEngineDefaultModel("codex-rpc")).toBe("gpt-5.6-sol");
   });
 
   test("in-flight load does not clobber a newer Composer save", async () => {

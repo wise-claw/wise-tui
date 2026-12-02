@@ -1,6 +1,6 @@
 //! Local operator management API, separate from fenced attempt commands.
 use super::error::{codes, CResult, CollabError};
-use super::{agents, groups, memory, runtime, RepoDirectory};
+use super::{agents, groups, memory, repo_provision, runtime, RepoDirectory};
 use rusqlite::Connection;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 pub const COMMANDS: &[&str] = &[
     "help",
     "repository.list",
+    "repository.inspect",
+    "repository.add",
     "project.list",
     "project.create",
     "project.attach",
@@ -16,6 +18,7 @@ pub const COMMANDS: &[&str] = &[
     "agent.list",
     "agent.get",
     "agent.create",
+    "agent.provision-repo",
     "agent.update",
     "agent.duplicate",
     "agent.check",
@@ -104,7 +107,8 @@ pub fn help() -> Value {
         "a2aUsage":"全局 A2A 联通：wise a2a peers 查看所有 Wise 本地智能体与外部 A2A 智能体；wise a2a send '{\"agentId\":\"<ID或名称或URL>\",\"message\":\"...\"}' 发起标准 A2A 调用；wise a2a task '{\"taskId\":\"...\"}' 查询任务。",
         "uiUsage":"在 Wise 内置浏览器打开网页：wise open <url>（或 wise web open <url>）；等价管理命令 wise-collab ui open-web '{\"url\":\"https://example.com\",\"focus\":true}'。url 支持 http(s)、裸域名、搜索词与 about:blank。",
         "uiCommands":["ui.open-web"],
-        "creation":"agent.create 支持顶层 scope（global / repository，覆盖 config.scope）与 activate（true 时创建后立即发布、检查并启用）；检查未通过时不启用，返回 INVALID_STATE 并在 details 中带 agentId、revision、report。",
+        "creation":"agent.create 支持顶层 scope（global / repository，覆盖 config.scope）、可选 repositoryId/repositoryName（自动建项目并绑定）与 activate（true 时发布、检查并启用；若带 groupId/teamId 则一并加入团队）。",
+        "repoProvision":"推荐一步创建/配置仓库智能体：1) wise-collab repository inspect '{\"repositoryName\":\"album\"}' 读取仓库技术栈、原生规范、项目与推荐引擎；2) wise-collab agent provision-repo '{\"repositoryName\":\"album\",\"name\":\"album 仓库智能体\",\"soulMd\":\"...\",\"agentsMd\":\"...\",\"groupId\":\"<可选团队ID>\"}' 自动完成建项目、创建/更新仓库智能体、绑定仓库、发布、配置检查、启用并加入团队（幂等，支持全局团队与绑仓团队）。",
         "configuration":"config.set 使用 patch 对 draft 或群 scope 深度合并。skills/mcp set 使用 bindings 数组，add 使用 binding，remove 使用 id/serverId。可传 expectedRowVersion 防止覆盖旧版本。",
         "publication":"智能体配置先保存草稿，再 publish、check、enable。群共享配置直接更新 scopeVersion，既有运行按原有机制停止并重新调度。",
         "taskUsage":"wise-collab --attempt <尝试ID> <任务命令> '<JSON>'",
@@ -129,8 +133,47 @@ fn create_agent_command(conn: &Connection, repos: &RepoDirectory, body: &Value) 
         input.config = Some(config.normalized());
     }
     let profile = agents::create_agent(conn, input)?;
+    let has_repo_ref = body.get("repositoryId").and_then(Value::as_i64).is_some()
+        || body.get("repositoryName").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())
+        || body.get("repositoryPath").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
+    let mut created_binding = Value::Null;
+    if has_repo_ref {
+        let repo = repo_provision::resolve_repository(repos, body)?;
+        let project_id = repo_provision::ensure_repository_project(
+            conn,
+            repo,
+            body.get("projectId").and_then(Value::as_str),
+        )?;
+        let binding = agents::bind_agent(
+            conn,
+            agents::BindAgentInput {
+                agent_id: profile.id.clone(),
+                project_id,
+                repository_id: repo.id,
+                responsibility: body["responsibility"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("负责「{}」仓库的开发与协作交付", repo.name)),
+                role_tags: body
+                    .get("roleTags")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_else(|| repo.role_tags.clone()),
+                access_scope: body["accessScope"].as_str().map(str::to_string),
+                override_cfg: None,
+                is_default: body["isDefault"].as_bool().unwrap_or(true),
+            },
+        )?;
+        created_binding = serde_json::to_value(binding)?;
+    }
+    let profile = agents::get_agent(conn, &profile.id)?;
     if !body["activate"].as_bool().unwrap_or(false) {
-        return output(profile);
+        let mut out = serde_json::to_value(profile)?;
+        if !created_binding.is_null() {
+            out["binding"] = created_binding;
+        }
+        return Ok(out);
     }
     let note = body["note"].as_str().unwrap_or("CLI 一步创建");
     let revision = agents::publish_agent(conn, &profile.id, profile.row_version, note)?;
@@ -157,7 +200,23 @@ fn create_agent_command(conn: &Connection, repos: &RepoDirectory, body: &Value) 
         );
     }
     let enabled = agents::set_agent_status(conn, &profile.id, "enable", checked.row_version)?;
+    let joined_group = if let Some(gid) = body["groupId"]
+        .as_str()
+        .or_else(|| body["teamId"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(groups::set_member(conn, gid, &enabled.id, true)?)
+    } else {
+        None
+    };
     let mut value = serde_json::to_value(enabled)?;
+    if !created_binding.is_null() {
+        value["binding"] = created_binding;
+    }
+    if let Some(g) = joined_group {
+        value["group"] = g;
+    }
     value["activation"] = json!({
         "revision": revision.revision,
         "passed": true,
@@ -334,6 +393,7 @@ fn configure(conn: &Connection, cmd: &str, body: &Value) -> CResult<Value> {
                 name: group["name"].as_str().unwrap().into(),
                 scope: parse(&config)?,
                 max_auto_turns: group["maxAutoTurns"].as_i64().unwrap(),
+                ..Default::default()
             },
         )
     }
@@ -374,6 +434,7 @@ pub fn command(
             rows.sort_by_key(|r| r.id);
             output(rows)
         }
+        "repository.inspect" => repo_provision::inspect_repository(conn, repos, body),
         "project.list" => {
             let mut stmt =
                 conn.prepare("SELECT id,name FROM projects ORDER BY updated_at DESC,id")?;
@@ -406,6 +467,7 @@ pub fn command(
             )
         }
         "agent.create" => create_agent_command(conn, repos, body),
+        "agent.provision-repo" => repo_provision::provision_repo_agent(conn, repos, body),
         "agent.update" => output(agents::update_agent(conn, parse(body)?)?),
         "agent.duplicate" => output(agents::duplicate_agent(
             conn,
@@ -461,7 +523,16 @@ pub fn command(
                 .as_i64()
                 .ok_or_else(|| CollabError::invalid("缺少 revision"))?,
         )?),
-        "agent.bind" => output(agents::bind_agent(conn, parse(body)?)?),
+        "agent.bind" => {
+            let mut input: agents::BindAgentInput = parse(body)?;
+            if input.project_id.trim().is_empty() {
+                let repo = repos
+                    .get(&input.repository_id)
+                    .ok_or_else(|| CollabError::not_found("仓库", &input.repository_id.to_string()))?;
+                input.project_id = repo_provision::ensure_repository_project(conn, repo, None)?;
+            }
+            output(agents::bind_agent(conn, input)?)
+        }
         "agent.unbind" => output(agents::unbind_agent(conn, required(body, "bindingId")?)?),
         "agent.bindings.list" => output(agents::list_bindings(
             conn,

@@ -3335,26 +3335,29 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     };
   }, []);
 
-  const updateSessionModel = useCallback((sessionId: string, model: string) => {
-    const trimmed = model.trim();
-    const session = sessionsRef.current.find((item) => item.id === sessionId);
-    if (trimmed && session) {
-      void saveExecutionEngineDefaultModel(
-        resolveSessionExecutionEngine(session),
-        trimmed,
-      ).catch(() => undefined);
-    }
-    setSessions((prev) => {
-      let changed = false;
-      const next = prev.map((s) => {
-        if (s.id !== sessionId) return s;
-        if ((s.model?.trim() || "") === trimmed) return s;
-        changed = true;
-        return { ...s, model: trimmed };
+  const updateSessionModel = useCallback(
+    (sessionId: string, model: string, opts?: { persistDefault?: boolean }) => {
+      const trimmed = model.trim();
+      const session = sessionsRef.current.find((item) => item.id === sessionId);
+      if (trimmed && session && opts?.persistDefault !== false) {
+        void saveExecutionEngineDefaultModel(
+          resolveSessionExecutionEngine(session),
+          trimmed,
+        ).catch(() => undefined);
+      }
+      setSessions((prev) => {
+        let changed = false;
+        const next = prev.map((s) => {
+          if (s.id !== sessionId) return s;
+          if ((s.model?.trim() || "") === trimmed) return s;
+          changed = true;
+          return { ...s, model: trimmed };
+        });
+        return changed ? next : prev;
       });
-      return changed ? next : prev;
-    });
-  }, [resolveSessionExecutionEngine]);
+    },
+    [resolveSessionExecutionEngine],
+  );
 
   const updateSessionConnectionKind = useCallback(
     async (sessionId: string, kind: ClaudeSessionConnectionKind) => {
@@ -3480,12 +3483,18 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
    *（不再只改仓库默认、必须新建会话才吃到）。引擎族变化时结束旧子进程并清空 resume id。
    */
   const updateSessionExecutionEngine = useCallback(
-    async (sessionId: string, engine: SessionExecutionEngine) => {
+    async (
+      sessionId: string,
+      engine: SessionExecutionEngine,
+      opts?: { previousEngine?: SessionExecutionEngine },
+    ) => {
       const session = sessionsRef.current.find((s) => s.id === sessionId);
       if (!session) return;
 
       const nextEngine = normalizeSessionExecutionEngine(engine);
-      const prevEngine = resolveSessionExecutionEngine(session);
+      const prevEngine = opts?.previousEngine
+        ? normalizeSessionExecutionEngine(opts.previousEngine)
+        : resolveSessionExecutionEngine(session);
       if (prevEngine === nextEngine && session.executionEngine === nextEngine) {
         return;
       }
@@ -3498,41 +3507,80 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       const claudeSid =
         session.claudeSessionId?.trim() ?? sessionIdMapRef.current.get(sessionId)?.trim() ?? null;
 
-      // 先同步写入标签级引擎，避免 await 清理旧进程期间用户发送仍读到旧 executionEngine。
+      // 跨模型域切换前，若旧环境尚未保存过默认模型且当前会话已有有效模型，补记一次，
+      // 避免切走再切回时丢失旧环境刚才使用的模型（已有记录则不覆盖，以最后一次显式选择为准）。
+      const modelDomainChanged = engineModelDomain(prevEngine) !== engineModelDomain(nextEngine);
+      const prevSessionModel = session.model?.trim() || "";
+      const needsHydration =
+        !executionEngineModelDefaultsLoaded() || !executionEngineReasoningDefaultsLoaded();
+      if (
+        modelDomainChanged &&
+        prevSessionModel &&
+        !needsHydration &&
+        !getCachedExecutionEngineDefaultModel(prevEngine)
+      ) {
+        void saveExecutionEngineDefaultModel(prevEngine, prevSessionModel).catch(() => undefined);
+      }
+
+      // 先用同步本地缓存立即原子写入 executionEngine + model + reasoning，
+      // 避免 await 读盘期间 onUpdateRepositoryExecutionEngine / pane override 先触发渲染，
+      // 把旧环境的 session.model 带进新环境。
       const nextConnectionKind: ClaudeSessionConnectionKind =
         nextEngine === "claude" ? "streaming" : "oneshot";
       const globalDefault = defaultConnectionKindRef.current;
-      // 已保存的环境默认模型可能尚未 hydrate；先加载再解析，否则切环境会掉回缺省档。
-      if (!executionEngineModelDefaultsLoaded() || !executionEngineReasoningDefaultsLoaded()) {
-        await Promise.all([loadExecutionEngineModelDefaults(), loadExecutionEngineReasoningDefaults()]);
-      }
-      const nextModel = resolveEngineSwitchComposerModel(nextEngine, session.model, prevEngine);
-      // 跨模型域切换（如 Cursor 的 `auto` → Codex）必须落新值，哪怕是空：
-      // Codex 缺省为空表示交给 config.toml 决定，保留旧模型会让底栏继续显示上一个环境的模型。
-      const modelDomainChanged = engineModelDomain(prevEngine) !== engineModelDomain(nextEngine);
-      const reasoning = resolveNewSessionComposerReasoning(nextEngine);
-      if (reasoning.codexReasoningEffort) {
-        setCodexRpcReasoningEffort(sessionId, reasoning.codexReasoningEffort);
-      }
-      setSessions((prev) => {
-        const nextSessions = prev.map((s) => {
-          if (s.id !== sessionId) return s;
-          const withEngine: ClaudeSession = {
-            ...s,
-            executionEngine: nextEngine,
-            claudeSessionId: null,
-            ...(nextModel.trim()
-              ? { model: nextModel }
-              : modelDomainChanged
-                ? { model: "" }
-                : {}),
-            ...reasoning,
-          };
-          return applyTabConnectionKindOverride(withEngine, nextConnectionKind, globalDefault);
+
+      const applyResolvedDefaults = (expectedPreModel?: string): string => {
+        const nextModel = resolveEngineSwitchComposerModel(nextEngine, session.model, prevEngine);
+        const reasoning = resolveNewSessionComposerReasoning(nextEngine);
+        if (reasoning.codexReasoningEffort) {
+          setCodexRpcReasoningEffort(sessionId, reasoning.codexReasoningEffort);
+        }
+        const resolvedModelValue = nextModel.trim()
+          ? nextModel.trim()
+          : modelDomainChanged
+            ? ""
+            : undefined;
+        setSessions((prev) => {
+          let changed = false;
+          const nextSessions = prev.map((s) => {
+            if (s.id !== sessionId) return s;
+            if (expectedPreModel !== undefined) {
+              if (s.executionEngine !== nextEngine) return s;
+              if ((s.model?.trim() || "") !== expectedPreModel) return s;
+              const nextModelField =
+                resolvedModelValue !== undefined ? resolvedModelValue : (s.model?.trim() || "");
+              if (
+                nextModelField === (s.model?.trim() || "") &&
+                (reasoning.codexReasoningEffort ?? s.codexReasoningEffort) === s.codexReasoningEffort &&
+                (reasoning.claudeReasoningEffort ?? s.claudeReasoningEffort) === s.claudeReasoningEffort
+              ) {
+                return s;
+              }
+              changed = true;
+              return {
+                ...s,
+                model: nextModelField,
+                ...reasoning,
+              };
+            }
+            changed = true;
+            const withEngine: ClaudeSession = {
+              ...s,
+              executionEngine: nextEngine,
+              claudeSessionId: null,
+              ...(resolvedModelValue !== undefined ? { model: resolvedModelValue } : {}),
+              ...reasoning,
+            };
+            return applyTabConnectionKindOverride(withEngine, nextConnectionKind, globalDefault);
+          });
+          if (!changed) return prev;
+          sessionsRef.current = nextSessions;
+          return nextSessions;
         });
-        sessionsRef.current = nextSessions;
-        return nextSessions;
-      });
+        return resolvedModelValue ?? prevSessionModel;
+      };
+
+      const initialAppliedModel = applyResolvedDefaults();
       deleteStreamingProcessEntry(
         streamingProcessByTabRef.current,
         streamingProcessActivityByTabRef.current,
@@ -3540,6 +3588,19 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       );
       sessionIdMapRef.current.delete(sessionId);
       detachClaudeInvocationsForSessionKey(sessionId);
+
+      // 若已保存的环境默认模型/推理强度尚未从磁盘 hydrate，加载后在未发生后续改动时补齐。
+      if (needsHydration) {
+        await Promise.all([loadExecutionEngineModelDefaults(), loadExecutionEngineReasoningDefaults()]);
+        if (
+          modelDomainChanged &&
+          prevSessionModel &&
+          !getCachedExecutionEngineDefaultModel(prevEngine)
+        ) {
+          void saveExecutionEngineDefaultModel(prevEngine, prevSessionModel).catch(() => undefined);
+        }
+        applyResolvedDefaults(initialAppliedModel);
+      }
 
       if (claudeSid) {
         await closeStreamingSession(claudeSid).catch(() => {

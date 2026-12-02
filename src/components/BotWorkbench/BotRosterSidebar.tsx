@@ -9,15 +9,21 @@ import {
   Tooltip,
   Typography,
 } from "antd";
+import type { MenuProps } from "antd";
 import {
   AppstoreAddOutlined,
   CheckOutlined,
   ClockCircleOutlined,
   DeleteOutlined,
+  EllipsisOutlined,
   FolderOutlined,
   GatewayOutlined,
+  GlobalOutlined,
+  InboxOutlined,
   MessageOutlined,
   MoreOutlined,
+  PauseCircleOutlined,
+  PlayCircleOutlined,
   PlusOutlined,
   PushpinFilled,
   PushpinOutlined,
@@ -26,32 +32,51 @@ import {
   SearchOutlined,
   SettingOutlined,
   ShareAltOutlined,
+  TeamOutlined,
   UploadOutlined,
 } from "@ant-design/icons";
 import type { Repository } from "../../types";
-import type { BotAvatarStyle, BotRosterItem } from "../../types/collaboration";
+import type {
+  BotAvatarStyle,
+  BotRosterItem,
+  CollabAgentGroup,
+} from "../../types/collaboration";
 import { formatCollabError } from "../../services/collaboration/errors";
 import { getCollabAgent, setCollabAgentStatus } from "../../services/collaboration/ipc";
 import { updateBotRosterPrefs } from "../../services/collaboration/botWorkbench";
 import {
+  archiveCollabGroup,
+  controlCollabGroup,
+  setCollabGroupMember,
+  updateCollabGroup,
+} from "../../services/collaboration/groups";
+import {
   BOT_AVATAR_STYLE_OPTIONS,
   engineDisplayBadge,
   filterBotRoster,
+  filterBotTeams,
   formatRelativeBotTime,
+  indexTeamsByAgentId,
   partitionBotRoster,
   summarizeBotRosterStats,
   type BotRosterFilter,
 } from "./botWorkbenchHelpers";
 import { BotAvatar } from "./BotAvatar";
+import { WindowChromeDragUnderlay } from "../shared/WindowChromeDragUnderlay";
+import { resetOverlayDragCursorOnInteractiveHover } from "../../services/windowChromeDrag";
 
 export interface BotRosterSidebarProps {
   roster: BotRosterItem[];
+  teams?: CollabAgentGroup[];
   selectedBotId: string | null;
+  selectedTeamId?: string | null;
   repositories: Repository[];
   loading: boolean;
   onSelectBot: (agentId: string) => void;
+  onSelectTeam?: (groupId: string) => void;
   onStartNewChat?: (agentId: string) => void;
   onCreateNew: () => void;
+  onCreateTeam?: (initialAgentIds?: string[]) => void;
   onOpenTemplates: () => void;
   onImportBlueprint: () => void;
   onConfigureBot: (agentId: string) => void;
@@ -63,12 +88,16 @@ export interface BotRosterSidebarProps {
 
 export const BotRosterSidebar = memo(function BotRosterSidebar({
   roster,
+  teams = [],
   selectedBotId,
+  selectedTeamId = null,
   repositories,
   loading,
   onSelectBot,
+  onSelectTeam,
   onStartNewChat,
   onCreateNew,
+  onCreateTeam,
   onOpenTemplates,
   onImportBlueprint,
   onConfigureBot,
@@ -83,11 +112,38 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
   const [filter, setFilter] = useState<BotRosterFilter>("all");
   const [workspacePopoverOpen, setWorkspacePopoverOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
-  const stats = useMemo(() => summarizeBotRosterStats(roster), [roster]);
+  const activeTeams = useMemo(() => teams.filter((t) => !t.archivedAt), [teams]);
+  const teamsByAgentId = useMemo(() => indexTeamsByAgentId(activeTeams), [activeTeams]);
+
+  const botStats = useMemo(() => summarizeBotRosterStats(roster), [roster]);
+  const runningTeamCount = useMemo(
+    () =>
+      activeTeams.filter(
+        (t) =>
+          (t.runningMemberCount ??
+            t.members.filter((m) => m.taskState === "running" || m.taskState === "ready").length) >
+          0,
+      ).length,
+    [activeTeams],
+  );
+  const stats = useMemo(
+    () => ({
+      ...botStats,
+      total: botStats.total + activeTeams.length,
+      running: botStats.running + runningTeamCount,
+    }),
+    [activeTeams.length, botStats, runningTeamCount],
+  );
+
   const firstPendingApprovalBot = useMemo(
     () => roster.find((item) => item.pendingApprovalCount > 0) ?? null,
     [roster],
+  );
+  const filteredTeams = useMemo(
+    () => filterBotTeams(activeTeams, { query, filter }),
+    [activeTeams, filter, query],
   );
   const filtered = useMemo(() => filterBotRoster(roster, { query, filter }), [filter, query, roster]);
   const { pinned, regular } = useMemo(() => partitionBotRoster(filtered), [filtered]);
@@ -95,13 +151,31 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
     () => roster.find((item) => item.agent.id === selectedBotId) ?? null,
     [roster, selectedBotId],
   );
+  const selectedTeam = useMemo(
+    () => activeTeams.find((t) => t.id === selectedTeamId) ?? null,
+    [activeTeams, selectedTeamId],
+  );
+  const repoById = useMemo(
+    () => new Map(repositories.map((r) => [r.id, r])),
+    [repositories],
+  );
+  const getRepoLabel = (repo: Repository) => repo.displayName?.trim() || repo.name;
   const boundRepo = useMemo(
     () =>
       selectedItem?.boundRepositoryId != null
-        ? repositories.find((r) => r.id === selectedItem.boundRepositoryId) ?? null
+        ? repoById.get(selectedItem.boundRepositoryId) ?? null
         : null,
-    [repositories, selectedItem],
+    [repoById, selectedItem],
   );
+  const selectedTeamRepo = useMemo(
+    () =>
+      selectedTeam?.repositoryId != null
+        ? repoById.get(selectedTeam.repositoryId) ?? null
+        : null,
+    [repoById, selectedTeam],
+  );
+  const isCompletelyEmpty = roster.length === 0 && activeTeams.length === 0;
+  const isFilteredEmpty = filtered.length === 0 && filteredTeams.length === 0;
 
   const handleTogglePin = async (item: BotRosterItem) => {
     setBusyId(item.agent.id);
@@ -166,47 +240,170 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
     });
   };
 
-  const buildItemMenu = (item: BotRosterItem) => ({
+  const handleToggleTeamPin = async (team: CollabAgentGroup) => {
+    setBusyId(team.id);
+    try {
+      await updateCollabGroup({
+        groupId: team.id,
+        expectedRowVersion: team.rowVersion,
+        name: team.name,
+        scope: team.scope,
+        maxAutoTurns: team.maxAutoTurns,
+        pinned: !team.pinned,
+      });
+      onRefresh();
+    } catch (e) {
+      message.error(formatCollabError(e));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleToggleTeamPause = async (team: CollabAgentGroup) => {
+    setBusyId(team.id);
+    try {
+      const nextPaused = team.status !== "paused";
+      await controlCollabGroup(team.id, nextPaused);
+      message.success(nextPaused ? `已暂停团队「${team.name}」` : `已恢复团队「${team.name}」`);
+      onRefresh();
+    } catch (e) {
+      message.error(formatCollabError(e));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleArchiveTeam = (team: CollabAgentGroup) => {
+    modal.confirm({
+      title: `归档团队「${team.name}」？`,
+      content: "归档后将停止该团队未完成的待办并保留全部消息历史，成员 Bot 仍可独立对话。",
+      okText: "归档",
+      cancelText: "取消",
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          await archiveCollabGroup(team.id);
+          message.success(`已归档团队「${team.name}」`);
+          onRefresh();
+        } catch (e) {
+          message.error(formatCollabError(e));
+        }
+      },
+    });
+  };
+
+  const handleAddBotToTeam = async (groupId: string, agentId: string, teamName: string) => {
+    setBusyId(agentId);
+    try {
+      await setCollabGroupMember(groupId, agentId, true);
+      message.success(`已加入团队「${teamName}」`);
+      onRefresh();
+    } catch (e) {
+      message.error(formatCollabError(e));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const buildTeamMenu = (team: CollabAgentGroup): MenuProps => ({
     items: [
-      ...(onStartNewChat
-        ? [{ key: "new-chat", label: "发起新对话", icon: <MessageOutlined /> }]
-        : []),
+      { key: "open", label: "打开团队协作", icon: <TeamOutlined /> },
       {
         key: "pin",
-        label: item.pinned ? "取消置顶" : "置顶到顶部",
-        icon: item.pinned ? <PushpinFilled /> : <PushpinOutlined />,
+        label: team.pinned ? "取消置顶团队" : "置顶团队",
+        icon: team.pinned ? <PushpinFilled /> : <PushpinOutlined />,
       },
       {
-        key: "avatar",
-        label: "切换形象风格",
-        children: BOT_AVATAR_STYLE_OPTIONS.map((opt) => ({
-          key: `avatar:${opt.value}`,
-          label: opt.label,
-          icon: item.avatarStyle === opt.value ? <CheckOutlined /> : undefined,
-        })),
+        key: "control",
+        label: team.status === "paused" ? "恢复团队调度" : "暂停团队调度",
+        icon: team.status === "paused" ? <PlayCircleOutlined /> : <PauseCircleOutlined />,
       },
-      { key: "config", label: "配置角色与能力", icon: <SettingOutlined /> },
-      { key: "share", label: "分享 / 导出蓝图", icon: <ShareAltOutlined /> },
-      { type: "divider" as const },
-      { key: "archive", label: "归档角色", icon: <DeleteOutlined />, danger: true },
+      { type: "divider" },
+      { key: "archive", label: "归档团队", icon: <InboxOutlined />, danger: true },
     ],
-    onClick: ({ key, domEvent }: { key: string; domEvent: React.MouseEvent | React.KeyboardEvent }) => {
+    onClick: ({ key, domEvent }) => {
       domEvent.stopPropagation();
-      if (key === "new-chat") {
-        onStartNewChat?.(item.agent.id);
-      } else if (key === "pin") {
-        void handleTogglePin(item);
-      } else if (key.startsWith("avatar:")) {
-        void handleChangeAvatarStyle(item.agent.id, key.slice("avatar:".length) as BotAvatarStyle);
-      } else if (key === "config") {
-        onConfigureBot(item.agent.id);
-      } else if (key === "share") {
-        onShareBot(item.agent.id);
-      } else if (key === "archive") {
-        handleArchiveBot(item);
-      }
+      if (key === "open") onSelectTeam?.(team.id);
+      else if (key === "pin") void handleToggleTeamPin(team);
+      else if (key === "control") void handleToggleTeamPause(team);
+      else if (key === "archive") handleArchiveTeam(team);
     },
   });
+
+  const buildItemMenu = (item: BotRosterItem): MenuProps => {
+    const joinableTeams = activeTeams.filter(
+      (team) => !team.members.some((m) => m.agentId === item.agent.id),
+    );
+    const teamSubmenuItems: MenuProps["items"] = [
+      ...joinableTeams.map((team) => ({
+        key: `join-team:${team.id}`,
+        label: team.name,
+        icon: <TeamOutlined />,
+      })),
+      ...(joinableTeams.length > 0 && onCreateTeam ? [{ type: "divider" as const }] : []),
+      ...(onCreateTeam
+        ? [{ key: "create-team-with-bot", label: "以此 Bot 组建新团队…", icon: <PlusOutlined /> }]
+        : []),
+    ];
+
+    return {
+      items: [
+        ...(onStartNewChat
+          ? [{ key: "new-chat", label: "发起新对话", icon: <MessageOutlined /> }]
+          : []),
+        {
+          key: "pin",
+          label: item.pinned ? "取消置顶" : "置顶到顶部",
+          icon: item.pinned ? <PushpinFilled /> : <PushpinOutlined />,
+        },
+        ...(teamSubmenuItems.length > 0
+          ? [
+              {
+                key: "join-team-group",
+                label: "加入团队",
+                icon: <TeamOutlined />,
+                children: teamSubmenuItems,
+              },
+            ]
+          : []),
+        {
+          key: "avatar",
+          label: "切换形象风格",
+          children: BOT_AVATAR_STYLE_OPTIONS.map((opt) => ({
+            key: `avatar:${opt.value}`,
+            label: opt.label,
+            icon: item.avatarStyle === opt.value ? <CheckOutlined /> : undefined,
+          })),
+        },
+        { key: "config", label: "配置角色与能力", icon: <SettingOutlined /> },
+        { key: "share", label: "分享 / 导出蓝图", icon: <ShareAltOutlined /> },
+        { type: "divider" as const },
+        { key: "archive", label: "归档角色", icon: <DeleteOutlined />, danger: true },
+      ],
+      onClick: ({ key, domEvent }) => {
+        domEvent.stopPropagation();
+        if (key === "new-chat") {
+          onStartNewChat?.(item.agent.id);
+        } else if (key === "pin") {
+          void handleTogglePin(item);
+        } else if (key === "create-team-with-bot") {
+          onCreateTeam?.([item.agent.id]);
+        } else if (key.startsWith("join-team:")) {
+          const gid = key.slice("join-team:".length);
+          const team = activeTeams.find((t) => t.id === gid);
+          if (team) void handleAddBotToTeam(gid, item.agent.id, team.name);
+        } else if (key.startsWith("avatar:")) {
+          void handleChangeAvatarStyle(item.agent.id, key.slice("avatar:".length) as BotAvatarStyle);
+        } else if (key === "config") {
+          onConfigureBot(item.agent.id);
+        } else if (key === "share") {
+          onShareBot(item.agent.id);
+        } else if (key === "archive") {
+          handleArchiveBot(item);
+        }
+      },
+    };
+  };
 
   const renderPreview = (item: BotRosterItem) => {
     if (item.pendingApprovalCount > 0) {
@@ -227,15 +424,17 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
       );
     }
     const engineLabel = engineDisplayBadge(item.agent.engineId).label;
-    const itemRepo = item.boundRepositoryId != null
-      ? repositories.find((r) => r.id === item.boundRepositoryId)?.name
-      : null;
+    const hasBoundRepo =
+      item.boundRepositoryId != null && repoById.has(item.boundRepositoryId);
+    const memberTeams = teamsByAgentId.get(item.agent.id) ?? [];
     const isGenericPreview =
       !item.latestPreview ||
       item.latestPreview === "点击开始对话或安排后台任务" ||
       item.latestPreview === "就绪";
     if (isGenericPreview) {
-      const parts = [engineLabel, itemRepo ?? "独立工作区"];
+      const parts = [engineLabel];
+      if (!hasBoundRepo) parts.push("独立工作区");
+      if (memberTeams.length > 0) parts.push(`${memberTeams.length} 个团队`);
       if (item.localSkillCount > 0) parts.push(`${item.localSkillCount} 技能`);
       if (item.routineCount > 0) parts.push(`${item.routineCount} 定时`);
       return <span className="bot-roster-row__preview">{parts.join(" · ")}</span>;
@@ -245,7 +444,11 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
 
   return (
     <aside className="bot-roster-sidebar" aria-label="Bot 角色花名册">
-      <div className="bot-roster-sidebar__header">
+      <div
+        className="bot-roster-sidebar__header"
+        onPointerOver={(event) => resetOverlayDragCursorOnInteractiveHover(event.target)}
+      >
+        <WindowChromeDragUnderlay className="bot-roster-sidebar__header-drag" />
         <button
           type="button"
           className="bot-roster-sidebar__new-btn"
@@ -255,8 +458,19 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
           <span>新建 Bot 角色</span>
         </button>
         <div className="bot-roster-sidebar__header-icons">
-          {(roster.length > 3 || searchOpen || Boolean(query)) && (
-            <Tooltip title="搜索 Bot">
+          {onCreateTeam && (
+            <Tooltip title="组建团队 Bot">
+              <Button
+                size="small"
+                type="text"
+                icon={<TeamOutlined />}
+                aria-label="组建团队 Bot"
+                onClick={() => onCreateTeam()}
+              />
+            </Tooltip>
+          )}
+          {(roster.length + activeTeams.length > 3 || searchOpen || Boolean(query)) && (
+            <Tooltip title="搜索 Bot 或团队">
               <Button
                 size="small"
                 type={searchOpen || query ? "primary" : "text"}
@@ -274,13 +488,17 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
             trigger={["click"]}
             menu={{
               items: [
+                ...(onCreateTeam
+                  ? [{ key: "create-team", label: "组建团队 Bot", icon: <TeamOutlined /> }]
+                  : []),
                 { key: "templates", label: "从预设角色模板快速创建", icon: <AppstoreAddOutlined /> },
                 { key: "import", label: "从蓝图 JSON 导入", icon: <UploadOutlined /> },
                 { type: "divider" },
-                { key: "refresh", label: "刷新角色列表", icon: <ReloadOutlined /> },
+                { key: "refresh", label: "刷新列表", icon: <ReloadOutlined /> },
               ],
               onClick: ({ key }) => {
-                if (key === "templates") onOpenTemplates();
+                if (key === "create-team") onCreateTeam?.();
+                else if (key === "templates") onOpenTemplates();
                 else if (key === "import") onImportBlueprint();
                 else if (key === "refresh") onRefresh();
               },
@@ -298,7 +516,7 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
             allowClear
             autoFocus
             prefix={<SearchOutlined />}
-            placeholder="搜索 Bot 名称、角色或动态…"
+            placeholder="搜索团队、Bot 名称、角色或动态…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -346,30 +564,41 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
       )}
 
       <div className="bot-roster-sidebar__scroll">
-        {filtered.length === 0 ? (
+        {isFilteredEmpty ? (
           <div className="bot-roster-sidebar__empty">
             <div className="bot-roster-sidebar__empty-card">
               <div className="bot-roster-sidebar__empty-icon" aria-hidden="true">
-                {roster.length === 0 ? (
+                {isCompletelyEmpty ? (
                   <BotAvatar style="mascot" color="#3b63f6" size={30} />
                 ) : (
                   <SearchOutlined />
                 )}
               </div>
               <div className="bot-roster-sidebar__empty-title">
-                {roster.length === 0 ? "还没有 Bot 搭档" : "没有匹配的 Bot"}
+                {isCompletelyEmpty ? "还没有 Bot 搭档" : "没有匹配的 Bot 或团队"}
               </div>
               <p className="bot-roster-sidebar__empty-hint">
-                {roster.length === 0
-                  ? "创建后将在此统一管理对话、后台任务与待审批动态"
+                {isCompletelyEmpty
+                  ? "支持以单个 Bot 或团队 Bot 方式组织，统一管理对话、协作与审批"
                   : "试试调整关键词或切换状态筛选"}
               </p>
-              {roster.length === 0 ? (
+              {isCompletelyEmpty ? (
                 <div className="bot-roster-sidebar__empty-actions">
+                  {onCreateTeam && (
+                    <Button
+                      size="small"
+                      block
+                      className="bot-roster-sidebar__empty-btn bot-roster-sidebar__empty-btn--tonal"
+                      icon={<TeamOutlined />}
+                      onClick={() => onCreateTeam()}
+                    >
+                      组建团队 Bot
+                    </Button>
+                  )}
                   <Button
                     size="small"
                     block
-                    className="bot-roster-sidebar__empty-btn bot-roster-sidebar__empty-btn--tonal"
+                    className={`bot-roster-sidebar__empty-btn${onCreateTeam ? "" : " bot-roster-sidebar__empty-btn--tonal"}`}
                     icon={<PlusOutlined />}
                     onClick={onCreateNew}
                   >
@@ -400,7 +629,7 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
                 )
               )}
             </div>
-            {roster.length === 0 && (
+            {isCompletelyEmpty && (
               <div className="bot-roster-sidebar__empty-guide">
                 <div className="bot-roster-sidebar__empty-guide-head">
                   <span className="bot-roster-sidebar__empty-guide-title">快速上手</span>
@@ -409,11 +638,11 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
                 <ol className="bot-roster-sidebar__empty-steps">
                   <li>
                     <span className="bot-roster-sidebar__empty-step-num" aria-hidden="true">1</span>
-                    <span>从右侧模板一键创建或组建团队</span>
+                    <span>从右侧一键组建团队 Bot 或创建单个搭档</span>
                   </li>
                   <li>
                     <span className="bot-roster-sidebar__empty-step-num" aria-hidden="true">2</span>
-                    <span>独立工作区沉淀长期记忆与技能</span>
+                    <span>团队共享对话 @协作，成员仍可独立 1v1</span>
                   </li>
                   <li>
                     <span className="bot-roster-sidebar__empty-step-num" aria-hidden="true">3</span>
@@ -425,134 +654,354 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
           </div>
         ) : (
           <>
-            {pinned.length > 0 && (
-              <section className="bot-roster-pinned-grid" aria-label="置顶 Bot">
-                {pinned.map((item) => {
-                  const isSelected = item.agent.id === selectedBotId;
-                  const isRunning = item.runningTaskCount + item.runningBgTaskCount > 0;
-                  return (
-                    <Dropdown key={item.agent.id} trigger={["contextMenu"]} menu={buildItemMenu(item)}>
-                      <div className="bot-pinned-tile-wrap">
-                        <button
-                          type="button"
-                          className={`bot-pinned-tile${isSelected ? " bot-pinned-tile--active" : ""}`}
-                          onClick={() => onSelectBot(item.agent.id)}
-                          title={`${item.agent.name} — ${item.latestPreview}`}
-                        >
-                          <div className="bot-pinned-tile__avatar-wrap">
-                            <BotAvatar
-                              style={item.avatarStyle}
-                              color={item.agent.avatarColor}
-                              size={40}
-                            />
-                            {item.pendingApprovalCount > 0 ? (
-                              <span className="bot-pinned-tile__badge bot-pinned-tile__badge--warn">
-                                {item.pendingApprovalCount}
-                              </span>
-                            ) : isRunning ? (
-                              <span className="bot-pinned-tile__dot bot-pinned-tile__dot--live" />
-                            ) : item.hasUnread ? (
-                              <span className="bot-pinned-tile__dot bot-pinned-tile__dot--unread" />
-                            ) : null}
-                          </div>
-                          <span className="bot-pinned-tile__name">{item.agent.name}</span>
-                        </button>
-                        <Tooltip title="取消置顶">
-                          <button
-                            type="button"
-                            className="bot-pinned-tile__unpin"
-                            aria-label={`取消置顶 ${item.agent.name}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleTogglePin(item);
+            {(filteredTeams.length > 0 || (activeTeams.length > 0 && filter === "all" && !query)) && (
+              <section className="bot-roster-section" aria-label="团队 Bot">
+                <div className="bot-roster-section__head">
+                  <span className="bot-roster-section__title">
+                    <TeamOutlined />
+                    <span>团队 Bot</span>
+                    <span className="bot-roster-section__count">{filteredTeams.length}</span>
+                  </span>
+                  {onCreateTeam && (
+                    <Tooltip title="新建团队 Bot">
+                      <button
+                        type="button"
+                        className="bot-roster-section__add"
+                        aria-label="新建团队 Bot"
+                        onClick={() => onCreateTeam()}
+                      >
+                        <PlusOutlined />
+                      </button>
+                    </Tooltip>
+                  )}
+                </div>
+
+                <div className="bot-roster-team-tree">
+                  {filteredTeams.map((team) => {
+                    const isTeamSelected = selectedTeamId === team.id;
+                    const runningCount =
+                      team.runningMemberCount ??
+                      team.members.filter(
+                        (m) => m.taskState === "running" || m.taskState === "ready",
+                      ).length;
+                    const teamRepo =
+                      team.repositoryId != null
+                        ? repoById.get(team.repositoryId) ?? null
+                        : null;
+                    const timeText = formatRelativeBotTime(
+                      team.latestActivityAt ?? team.updatedAt,
+                    );
+                    const accent = team.avatarColor || "#4f46e5";
+
+                    const isTeamMenuOpen = openMenuId === `team:${team.id}`;
+
+                    return (
+                      <div key={team.id} className="bot-roster-team-node">
+                        <Dropdown trigger={["contextMenu"]} menu={buildTeamMenu(team)}>
+                          <div
+                            className={`bot-roster-team-row${isTeamSelected ? " bot-roster-team-row--active" : ""}${isTeamMenuOpen ? " is-menu-open" : ""}`}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => onSelectTeam?.(team.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                onSelectTeam?.(team.id);
+                              }
                             }}
                           >
-                            <PushpinFilled />
-                          </button>
-                        </Tooltip>
+                            <div className="bot-roster-team-row__avatar" style={{ background: accent }}>
+                              <TeamOutlined />
+                              {runningCount > 0 && (
+                                <span className="bot-roster-row__live-ring" aria-hidden />
+                              )}
+                            </div>
+
+                            <div className="bot-roster-row__body">
+                              <div className="bot-roster-row__top">
+                                <span className="bot-roster-row__name">{team.name}</span>
+                                <div className="bot-roster-row__top-right">
+                                  <span className="bot-roster-row__top-meta">
+                                    <span className="bot-roster-team-row__count">
+                                      {team.members.length}人
+                                    </span>
+                                    {timeText && (
+                                      <span className="bot-roster-row__time">{timeText}</span>
+                                    )}
+                                  </span>
+                                  <div
+                                    className="bot-roster-row__hover-actions"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <Dropdown
+                                      trigger={["click"]}
+                                      menu={buildTeamMenu(team)}
+                                      onOpenChange={(open) =>
+                                        setOpenMenuId((prev) =>
+                                          open
+                                            ? `team:${team.id}`
+                                            : prev === `team:${team.id}`
+                                              ? null
+                                              : prev,
+                                        )
+                                      }
+                                    >
+                                      <button
+                                        type="button"
+                                        className="bot-roster-row__action-btn"
+                                        disabled={busyId === team.id}
+                                        aria-label={`${team.name} 更多操作`}
+                                        title="更多操作"
+                                      >
+                                        <EllipsisOutlined />
+                                      </button>
+                                    </Dropdown>
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="bot-roster-row__bottom">
+                                {team.status === "paused" ? (
+                                  <span className="bot-roster-row__preview">已暂停 · 点击恢复</span>
+                                ) : runningCount > 0 ? (
+                                  <span className="bot-roster-row__preview bot-roster-row__preview--running">
+                                    {runningCount} 位成员协作推进中…
+                                  </span>
+                                ) : team.latestMessagePreview ? (
+                                  <span className="bot-roster-row__preview">
+                                    {team.latestMessagePreview}
+                                  </span>
+                                ) : (
+                                  <span className="bot-roster-row__preview">
+                                    {teamRepo ? "协作就绪" : "全局协作空间"}
+                                  </span>
+                                )}
+                              </div>
+                              {teamRepo && (
+                                <div
+                                  className="bot-roster-row__repo"
+                                  title={teamRepo.path || getRepoLabel(teamRepo)}
+                                >
+                                  <FolderOutlined />
+                                  <span className="bot-roster-row__repo-name">
+                                    {getRepoLabel(teamRepo)}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </Dropdown>
                       </div>
-                    </Dropdown>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </section>
             )}
 
-            <section className="bot-roster-list" aria-label="Bot 列表">
-              {regular.map((item) => {
-                const isSelected = item.agent.id === selectedBotId;
-                const isRunning = item.runningTaskCount + item.runningBgTaskCount > 0;
-                const timeText = formatRelativeBotTime(item.latestActivityAt);
-                return (
-                  <div
-                    key={item.agent.id}
-                    className={`bot-roster-row${isSelected ? " bot-roster-row--active" : ""}`}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => onSelectBot(item.agent.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        onSelectBot(item.agent.id);
-                      }
-                    }}
-                  >
-                    <div className="bot-roster-row__avatar">
-                      <BotAvatar
-                        style={item.avatarStyle}
-                        color={item.agent.avatarColor}
-                        size={32}
-                      />
-                      {isRunning && <span className="bot-roster-row__live-ring" aria-hidden />}
-                    </div>
-
-                    <div className="bot-roster-row__body">
-                      <div className="bot-roster-row__top">
-                        <span className="bot-roster-row__name">{item.agent.name}</span>
-                        <div className="bot-roster-row__top-right">
-                          {item.hasUnread && !isSelected && (
-                            <span className="bot-roster-row__unread-dot" title="有新动态" />
-                          )}
-                          {timeText && <span className="bot-roster-row__time">{timeText}</span>}
-                        </div>
-                      </div>
-                      <div className="bot-roster-row__bottom">
-                        {renderPreview(item)}
-                      </div>
-                    </div>
-
-                    <div className="bot-roster-row__hover-actions" onClick={(e) => e.stopPropagation()}>
-                      <Tooltip title="配置角色">
-                        <Button
-                          size="small"
-                          type="text"
-                          icon={<SettingOutlined />}
-                          aria-label={`配置 ${item.agent.name}`}
-                          onClick={() => onConfigureBot(item.agent.id)}
-                        />
-                      </Tooltip>
-                      <Tooltip title="置顶到顶部">
-                        <Button
-                          size="small"
-                          type="text"
-                          loading={busyId === item.agent.id}
-                          icon={<PushpinOutlined />}
-                          aria-label={`置顶 ${item.agent.name}`}
-                          onClick={() => void handleTogglePin(item)}
-                        />
-                      </Tooltip>
-                      <Dropdown trigger={["click"]} menu={buildItemMenu(item)}>
-                        <Button
-                          size="small"
-                          type="text"
-                          icon={<MoreOutlined />}
-                          aria-label={`${item.agent.name} 更多操作`}
-                        />
-                      </Dropdown>
-                    </div>
+            {(filtered.length > 0 || activeTeams.length > 0) && (
+              <section className="bot-roster-section" aria-label="单个 Bot">
+                {activeTeams.length > 0 && (
+                  <div className="bot-roster-section__head">
+                    <span className="bot-roster-section__title">
+                      <MessageOutlined />
+                      <span>单个 Bot</span>
+                      <span className="bot-roster-section__count">{filtered.length}</span>
+                    </span>
+                    <Tooltip title="新建单个 Bot">
+                      <button
+                        type="button"
+                        className="bot-roster-section__add"
+                        aria-label="新建单个 Bot"
+                        onClick={onCreateNew}
+                      >
+                        <PlusOutlined />
+                      </button>
+                    </Tooltip>
                   </div>
-                );
-              })}
-            </section>
+                )}
+
+                {pinned.length > 0 && (
+                  <section className="bot-roster-pinned-grid" aria-label="置顶 Bot">
+                    {pinned.map((item) => {
+                      const isSelected = !selectedTeamId && item.agent.id === selectedBotId;
+                      const isRunning = item.runningTaskCount + item.runningBgTaskCount > 0;
+                      const itemRepo =
+                        item.boundRepositoryId != null
+                          ? repoById.get(item.boundRepositoryId) ?? null
+                          : null;
+                      const repoLabel = itemRepo ? getRepoLabel(itemRepo) : null;
+                      return (
+                        <Dropdown
+                          key={item.agent.id}
+                          trigger={["contextMenu"]}
+                          menu={buildItemMenu(item)}
+                        >
+                          <div className="bot-pinned-tile-wrap">
+                            <button
+                              type="button"
+                              className={`bot-pinned-tile${isSelected ? " bot-pinned-tile--active" : ""}`}
+                              onClick={() => onSelectBot(item.agent.id)}
+                              title={
+                                itemRepo
+                                  ? `${item.agent.name} · ${itemRepo.path || repoLabel} — ${item.latestPreview}`
+                                  : `${item.agent.name} — ${item.latestPreview}`
+                              }
+                            >
+                              <div className="bot-pinned-tile__avatar-wrap">
+                                <BotAvatar
+                                  style={item.avatarStyle}
+                                  color={item.agent.avatarColor}
+                                  size={40}
+                                />
+                                {item.pendingApprovalCount > 0 ? (
+                                  <span className="bot-pinned-tile__badge bot-pinned-tile__badge--warn">
+                                    {item.pendingApprovalCount}
+                                  </span>
+                                ) : isRunning ? (
+                                  <span className="bot-pinned-tile__dot bot-pinned-tile__dot--live" />
+                                ) : item.hasUnread ? (
+                                  <span className="bot-pinned-tile__dot bot-pinned-tile__dot--unread" />
+                                ) : null}
+                              </div>
+                              <span className="bot-pinned-tile__name">{item.agent.name}</span>
+                              {itemRepo && repoLabel && (
+                                <span
+                                  className="bot-pinned-tile__repo"
+                                  title={itemRepo.path || repoLabel}
+                                >
+                                  <FolderOutlined />
+                                  <span className="bot-pinned-tile__repo-name">{repoLabel}</span>
+                                </span>
+                              )}
+                            </button>
+                            <Tooltip title="取消置顶">
+                              <button
+                                type="button"
+                                className="bot-pinned-tile__unpin"
+                                aria-label={`取消置顶 ${item.agent.name}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleTogglePin(item);
+                                }}
+                              >
+                                <PushpinFilled />
+                              </button>
+                            </Tooltip>
+                          </div>
+                        </Dropdown>
+                      );
+                    })}
+                  </section>
+                )}
+
+                <section className="bot-roster-list" aria-label="Bot 列表">
+                  {regular.map((item) => {
+                    const isSelected = !selectedTeamId && item.agent.id === selectedBotId;
+                    const isRunning = item.runningTaskCount + item.runningBgTaskCount > 0;
+                    const timeText = formatRelativeBotTime(item.latestActivityAt);
+                    const isBotMenuOpen = openMenuId === `bot:${item.agent.id}`;
+                    const itemRepo =
+                      item.boundRepositoryId != null
+                        ? repoById.get(item.boundRepositoryId) ?? null
+                        : null;
+                    return (
+                      <Dropdown
+                        key={item.agent.id}
+                        trigger={["contextMenu"]}
+                        menu={buildItemMenu(item)}
+                      >
+                        <div
+                          className={`bot-roster-row${isSelected ? " bot-roster-row--active" : ""}${isBotMenuOpen ? " is-menu-open" : ""}`}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => onSelectBot(item.agent.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              onSelectBot(item.agent.id);
+                            }
+                          }}
+                        >
+                          <div className="bot-roster-row__avatar">
+                            <BotAvatar
+                              style={item.avatarStyle}
+                              color={item.agent.avatarColor}
+                              size={32}
+                            />
+                            {isRunning && <span className="bot-roster-row__live-ring" aria-hidden />}
+                          </div>
+
+                          <div className="bot-roster-row__body">
+                            <div className="bot-roster-row__top">
+                              <span className="bot-roster-row__name">{item.agent.name}</span>
+                              <div className="bot-roster-row__top-right">
+                                <span className="bot-roster-row__top-meta">
+                                  {item.hasUnread && !isSelected && (
+                                    <span className="bot-roster-row__unread-dot" title="有新动态" />
+                                  )}
+                                  {timeText && <span className="bot-roster-row__time">{timeText}</span>}
+                                </span>
+                                <div
+                                  className="bot-roster-row__hover-actions"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <Tooltip title="置顶到顶部">
+                                    <button
+                                      type="button"
+                                      className="bot-roster-row__action-btn"
+                                      disabled={busyId === item.agent.id}
+                                      aria-label={`置顶 ${item.agent.name}`}
+                                      onClick={() => void handleTogglePin(item)}
+                                    >
+                                      <PushpinOutlined />
+                                    </button>
+                                  </Tooltip>
+                                  <Dropdown
+                                    trigger={["click"]}
+                                    menu={buildItemMenu(item)}
+                                    onOpenChange={(open) =>
+                                      setOpenMenuId((prev) =>
+                                        open
+                                          ? `bot:${item.agent.id}`
+                                          : prev === `bot:${item.agent.id}`
+                                            ? null
+                                            : prev,
+                                      )
+                                    }
+                                  >
+                                    <button
+                                      type="button"
+                                      className="bot-roster-row__action-btn"
+                                      aria-label={`${item.agent.name} 更多操作`}
+                                      title="更多操作"
+                                    >
+                                      <EllipsisOutlined />
+                                    </button>
+                                  </Dropdown>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="bot-roster-row__bottom">
+                              {renderPreview(item)}
+                            </div>
+                            {itemRepo && (
+                              <div
+                                className="bot-roster-row__repo"
+                                title={itemRepo.path || getRepoLabel(itemRepo)}
+                              >
+                                <FolderOutlined />
+                                <span className="bot-roster-row__repo-name">
+                                  {getRepoLabel(itemRepo)}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </Dropdown>
+                    );
+                  })}
+                </section>
+              </section>
+            )}
 
             {roster.length > 0 && roster.length < 4 && !query && (
               <button
@@ -569,64 +1018,78 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
       </div>
 
       <footer className="bot-roster-sidebar__footer">
-        <Popover
-          trigger="click"
-          placement="topLeft"
-          open={workspacePopoverOpen}
-          onOpenChange={setWorkspacePopoverOpen}
-          content={
-            <div className="bot-workspace-picker">
-              <Typography.Text strong style={{ fontSize: 12 }}>
-                为当前 Bot 关联本地项目工作区
-              </Typography.Text>
-              <Typography.Text type="secondary" style={{ fontSize: 11, display: "block", marginBottom: 8 }}>
-                关联后，Bot 与其后台子任务可直接读取并分析该项目的本地目录。
-              </Typography.Text>
-              <div className="bot-workspace-picker__list">
-                <button
-                  type="button"
-                  className={`bot-workspace-picker__item${boundRepo == null ? " bot-workspace-picker__item--active" : ""}`}
-                  onClick={() => void handleBindRepository(null)}
-                >
-                  <FolderOutlined />
-                  <span>仅使用独立 Bot 工作区</span>
-                  {boundRepo == null && <CheckOutlined className="bot-workspace-picker__check" />}
-                </button>
-                {repositories.map((repo) => {
-                  const active = boundRepo?.id === repo.id;
-                  return (
-                    <button
-                      key={repo.id}
-                      type="button"
-                      className={`bot-workspace-picker__item${active ? " bot-workspace-picker__item--active" : ""}`}
-                      onClick={() => void handleBindRepository(repo.id)}
-                    >
-                      <FolderOutlined />
-                      <span title={repo.path}>{repo.name}</span>
-                      {active && <CheckOutlined className="bot-workspace-picker__check" />}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          }
-        >
-          <button
-            type="button"
-            className="bot-roster-sidebar__workspace-btn"
-            disabled={!selectedItem}
+        {selectedTeam ? (
+          <div
+            className="bot-roster-sidebar__workspace-btn bot-roster-sidebar__workspace-btn--team"
             title={
-              !selectedItem
-                ? "创建并选择 Bot 后可关联本地项目目录"
-                : boundRepo
-                  ? `当前关联项目：${boundRepo.path}`
-                  : "点击关联本地项目目录"
+              selectedTeamRepo
+                ? `当前团队绑定仓库：${selectedTeamRepo.path}`
+                : "当前团队使用全局协作空间（可在顶部栏切换）"
             }
           >
-            <FolderOutlined />
-            <span>{boundRepo ? boundRepo.name : "独立 Bot 工作区"}</span>
-          </button>
-        </Popover>
+            {selectedTeamRepo ? <FolderOutlined /> : <GlobalOutlined />}
+            <span>{selectedTeamRepo ? selectedTeamRepo.name : "团队全局空间"}</span>
+          </div>
+        ) : (
+          <Popover
+            trigger="click"
+            placement="topLeft"
+            open={workspacePopoverOpen}
+            onOpenChange={setWorkspacePopoverOpen}
+            content={
+              <div className="bot-workspace-picker">
+                <Typography.Text strong style={{ fontSize: 12 }}>
+                  为当前 Bot 关联本地项目工作区
+                </Typography.Text>
+                <Typography.Text type="secondary" style={{ fontSize: 11, display: "block", marginBottom: 8 }}>
+                  关联后，Bot 与其后台子任务可直接读取并分析该项目的本地目录。
+                </Typography.Text>
+                <div className="bot-workspace-picker__list">
+                  <button
+                    type="button"
+                    className={`bot-workspace-picker__item${boundRepo == null ? " bot-workspace-picker__item--active" : ""}`}
+                    onClick={() => void handleBindRepository(null)}
+                  >
+                    <FolderOutlined />
+                    <span>仅使用独立 Bot 工作区</span>
+                    {boundRepo == null && <CheckOutlined className="bot-workspace-picker__check" />}
+                  </button>
+                  {repositories.map((repo) => {
+                    const active = boundRepo?.id === repo.id;
+                    return (
+                      <button
+                        key={repo.id}
+                        type="button"
+                        className={`bot-workspace-picker__item${active ? " bot-workspace-picker__item--active" : ""}`}
+                        onClick={() => void handleBindRepository(repo.id)}
+                      >
+                        <FolderOutlined />
+                        <span title={repo.path}>{repo.name}</span>
+                        {active && <CheckOutlined className="bot-workspace-picker__check" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            }
+          >
+            <button
+              type="button"
+              className="bot-roster-sidebar__workspace-btn"
+              disabled={!selectedItem}
+              title={
+                !selectedItem
+                  ? "创建并选择 Bot 后可关联本地项目目录"
+                  : boundRepo
+                    ? `当前关联项目：${boundRepo.path}`
+                    : "点击关联本地项目目录"
+              }
+            >
+              <FolderOutlined />
+              <span>{boundRepo ? boundRepo.name : "独立 Bot 工作区"}</span>
+            </button>
+          </Popover>
+        )}
 
         <Space size={2} className="bot-roster-sidebar__footer-actions">
           {onOpenScheduledTasks && (

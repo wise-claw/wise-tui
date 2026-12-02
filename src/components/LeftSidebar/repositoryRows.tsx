@@ -4,17 +4,24 @@ import {
   openCreateMultiRepoWorkspaceModal,
   useMultiRepoWorkspaceStore,
 } from "../../stores/multiRepoWorkspaceStore";
-import { memo, useRef, useState, type ReactNode } from "react";
+import { memo, Suspense, useRef, useState, type ReactNode } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { getKnownOpenAppIcon } from "../OpenAppMenu/openAppIcons";
 import { UserOutlined } from "@ant-design/icons";
-import { App as AntdApp, Input, Modal, Popconfirm } from "antd";
+import { App as AntdApp, Input, Modal, Popconfirm, Popover, Spin } from "antd";
 import { DeferredHoverTooltip } from "../shared/DeferredHoverTooltip";
 import type { Repository, StandaloneRepo, Workspace } from "../../types";
 import { repositoryFolderBasename, repositorySidebarDisplayName } from "../../utils/repositoryType";
 import type { WorkspaceFocus } from "../../utils/workspaceMode";
 import { parseOpenAppConfigureMenuKey, repositoryEditorOpenMenuLabel, resolveEffectiveOpenAppId } from "../../utils/openAppScope";
 import { repositoryTerminalOpenAppIcon, repositoryTerminalOpenMenuLabel } from "../../utils/repositoryTerminalOpenMenu";
+import {
+  clearWorkspaceExternalTerminalPreExecCommand,
+  formatPreExecCommandPreview,
+  useExternalTerminalPreExecCommand,
+  writeWorkspaceExternalTerminalPreExecCommand,
+} from "../../services/externalTerminalPreExecCommand";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { reorderRepositoryIdsForDrop } from "./repositoryReorder";
 import { prefetchRepositoryWorkspace } from "../../services/repositoryWorkspacePrefetch";
 import { pickFolder } from "../../services/repository";
@@ -336,25 +343,57 @@ export const OpenInEditorAction = memo(function OpenInEditorAction({
   );
 });
 
+const ExternalTerminalCommandPopoverLazy = lazyWithRetry(() =>
+  import("../ClaudeSessions/ExternalTerminalCommandPopover").then((module) => ({
+    default: module.ExternalTerminalCommandPopover,
+  })),
+);
+
 export const OpenInTerminalAction = memo(function OpenInTerminalAction({
   onOpen,
+  workspacePath,
   label = repositoryTerminalOpenMenuLabel(),
+  configOpen,
+  onConfigOpenChange,
 }: {
   onOpen: () => void;
+  workspacePath?: string;
   label?: string;
+  configOpen?: boolean;
+  onConfigOpenChange?: (open: boolean) => void;
 }) {
   const terminalIconSrc = repositoryTerminalOpenAppIcon();
+  const [internalOpen, setInternalOpen] = useState(false);
+  const popoverOpen = configOpen !== undefined ? configOpen : internalOpen;
+  const setPopoverOpen = onConfigOpenChange ?? setInternalOpen;
+  const trimmedPath = workspacePath?.trim() ?? "";
+  const preExec = useExternalTerminalPreExecCommand(trimmedPath);
+  const preview = formatPreExecCommandPreview(preExec.command);
+  const tooltipTitle = !trimmedPath
+    ? label
+    : preExec.source === "workspace"
+      ? `${label} · 预执行：${preview}（右键配置）`
+      : preExec.source === "global"
+        ? `${label} · 全局预执行：${preview}（右键覆盖）`
+        : `${label}（右键配置预执行命令）`;
+  const hasWorkspaceOverride = preExec.source === "workspace";
 
-  return (
-    <DeferredHoverTooltip title={label}>
+  const buttonNode = (
+    <DeferredHoverTooltip title={tooltipTitle} open={popoverOpen ? false : undefined}>
       <button
-        title={label}
+        title={tooltipTitle}
         type="button"
-        className="app-repository-action app-repository-action--task app-repository-action--primary app-repository-action--terminal"
-        aria-label={label}
+        className={`app-repository-action app-repository-action--task app-repository-action--primary app-repository-action--terminal${hasWorkspaceOverride ? " app-repository-action--terminal-configured" : ""}`}
+        aria-label={tooltipTitle}
         onClick={(e) => {
           e.stopPropagation();
           onOpen();
+        }}
+        onContextMenu={(e) => {
+          if (!trimmedPath) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setPopoverOpen(true);
         }}
       >
         {terminalIconSrc ? (
@@ -364,6 +403,41 @@ export const OpenInTerminalAction = memo(function OpenInTerminalAction({
         )}
       </button>
     </DeferredHoverTooltip>
+  );
+
+  if (!trimmedPath) {
+    return buttonNode;
+  }
+
+  return (
+    <Popover
+      trigger={[]}
+      placement="rightTop"
+      open={popoverOpen}
+      onOpenChange={setPopoverOpen}
+      destroyOnHidden
+      classNames={{ root: "app-run-command-popover" }}
+      content={
+        popoverOpen ? (
+          <Suspense fallback={<Spin size="small" />}>
+            <ExternalTerminalCommandPopoverLazy
+              workspacePath={trimmedPath}
+              initialCommand={preExec.workspaceCommand}
+              globalDefaultCommand={preExec.globalCommand}
+              onSave={(value) => {
+                writeWorkspaceExternalTerminalPreExecCommand(trimmedPath, value);
+              }}
+              onClear={() => {
+                clearWorkspaceExternalTerminalPreExecCommand(trimmedPath);
+              }}
+              onClose={() => setPopoverOpen(false)}
+            />
+          </Suspense>
+        ) : null
+      }
+    >
+      {buttonNode}
+    </Popover>
   );
 });
 
@@ -498,6 +572,7 @@ function RepositoryRowInner({
     if (await copy(repository.path)) message.success("仓库路径已复制");
   };
   const runCommandRunning = useIsRepositoryRunCommandRunning(repository.id);
+  const [terminalPreExecOpen, setTerminalPreExecOpen] = useState(false);
   const harnessEvolutionEnabled = useRepoHarnessEvolutionEnabled(repository.path);
   const harnessPendingReviewCount = useRepoPendingReviewCount(repository.path);
   const workspaceTrellisEnabled = project.sddMode !== "project_owned" || trellisReady;
@@ -515,6 +590,7 @@ function RepositoryRowInner({
     onNewPaneSession: Boolean(onNewPaneSession),
     onOpenSplitSession: Boolean(onOpenSplitSession),
     onOpenRepositoryInTerminal: Boolean(onOpenInTerminal),
+    onConfigureTerminalPreExec: Boolean(onOpenInTerminal),
     onOpenScheduledTasks: Boolean(onOpenScheduledTasks),
     onOpenRequirements: Boolean(onOpenRequirements),
     onOpenExecutableTasks: Boolean(onOpenExecutableTasks),
@@ -543,7 +619,7 @@ function RepositoryRowInner({
       onDrop={repositoryReorder?.dragHandleEnabled ? repositoryReorder.onDropRow : undefined}
     >
       <div
-        className={`app-repository-item app-repository-item--repo${showActiveRepository ? " app-repository-item--repo-active" : ""}`}
+        className={`app-repository-item app-repository-item--repo${showActiveRepository ? " app-repository-item--repo-active" : ""}${terminalPreExecOpen ? " app-repository-item--popover-open" : ""}`}
         onPointerEnter={() => {
           prefetchRepositoryWorkspace(repository.path);
         }}
@@ -671,7 +747,14 @@ function RepositoryRowInner({
             scopeOpenAppId={repository.openAppId}
             onOpen={() => onOpenRepositoryInEditor(repository)}
           />
-          {onOpenInTerminal ? <OpenInTerminalAction onOpen={() => onOpenInTerminal(repository)} /> : null}
+          {onOpenInTerminal ? (
+            <OpenInTerminalAction
+              workspacePath={repository.path}
+              configOpen={terminalPreExecOpen}
+              onConfigOpenChange={setTerminalPreExecOpen}
+              onOpen={() => onOpenInTerminal(repository)}
+            />
+          ) : null}
           <RepositorySddStackBadge repository={repository} trellisReady={trellisReady} />
           <SidebarMoreMenuDropdown
             items={moreItems}
@@ -680,6 +763,7 @@ function RepositoryRowInner({
               if (key === "finder") onOpenInFinder(repository);
               if (key === "editor") onOpenRepositoryInEditor(repository);
               if (key === "open-terminal") onOpenInTerminal?.(repository);
+              if (key === "terminal-pre-exec") setTerminalPreExecOpen(true);
               if (key === "browser") onOpenRepositoryInBrowser(repository);
               if (key === "main-owner") onOpenRepositoryMainOwner?.(repository);
               if (key === "collab-agents") {
@@ -873,6 +957,7 @@ function FloatingRepositoryRowInner({
 
   const trellisEnabled = repositoryTrellisEntrypointsEnabled(repository, trellisReady);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [terminalPreExecOpen, setTerminalPreExecOpen] = useState(false);
   const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState("");
@@ -921,6 +1006,7 @@ function FloatingRepositoryRowInner({
     onNewPaneSession: Boolean(onNewPaneSession),
     onOpenSplitSession: Boolean(onOpenSplitSession),
     onOpenRepositoryInTerminal: Boolean(onOpenInTerminal),
+    onConfigureTerminalPreExec: Boolean(onOpenInTerminal),
     onOpenScheduledTasks: Boolean(onOpenScheduledTasks),
     onOpenRequirements: Boolean(onOpenRequirements),
     onOpenExecutableTasks: Boolean(onOpenExecutableTasks),
@@ -956,7 +1042,7 @@ function FloatingRepositoryRowInner({
       onDrop={rowDragEnabled ? repositoryReorder?.onDropRow : undefined}
     >
       <div
-        className={`app-repository-item app-repository-item--repo${showActiveRepository ? " app-repository-item--repo-active" : ""}`}
+        className={`app-repository-item app-repository-item--repo${showActiveRepository ? " app-repository-item--repo-active" : ""}${terminalPreExecOpen ? " app-repository-item--popover-open" : ""}`}
         draggable={rowDragEnabled}
         onDragStart={
           rowDragEnabled
@@ -1117,7 +1203,14 @@ function FloatingRepositoryRowInner({
             scopeOpenAppId={repository.openAppId}
             onOpen={() => onOpenRepositoryInEditor(repository)}
           />
-          {onOpenInTerminal ? <OpenInTerminalAction onOpen={() => onOpenInTerminal(repository)} /> : null}
+          {onOpenInTerminal ? (
+            <OpenInTerminalAction
+              workspacePath={repository.path}
+              configOpen={terminalPreExecOpen}
+              onConfigOpenChange={setTerminalPreExecOpen}
+              onOpen={() => onOpenInTerminal(repository)}
+            />
+          ) : null}
           <RepositorySddStackBadge repository={repository} trellisReady={trellisReady} />
           <SidebarMoreMenuDropdown
             items={moreItemsWithRemoveConfirm}
@@ -1152,6 +1245,7 @@ function FloatingRepositoryRowInner({
               if (key === "finder") onOpenInFinder(repository);
               if (key === "editor") onOpenRepositoryInEditor(repository);
               if (key === "open-terminal") onOpenInTerminal?.(repository);
+              if (key === "terminal-pre-exec") setTerminalPreExecOpen(true);
               if (key === "browser") onOpenRepositoryInBrowser(repository);
               if (key === "main-owner") onOpenRepositoryMainOwner?.(repository);
               if (key === "collab-agents") {
@@ -1261,7 +1355,9 @@ function FloatingRepositoryRowInner({
           </Popconfirm>
         </div>
       </div>
-      {expanded && children ? children : null}
+      {expanded && children ? (
+        <div className="app-repository-children">{children}</div>
+      ) : null}
     </div>
   );
 }

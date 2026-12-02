@@ -1,12 +1,8 @@
-import { lazyWithRetry } from "../../utils/lazyWithRetry";
-import { GlobalAgentsList, useGlobalAgents } from "./GlobalAgentsList";
-import "../Collaboration/agents/GlobalAgentWorkspace.css";
 import { RepositoryGroupList, useRepositoryGroups } from "./RepositoryGroupList";
-import { RepositoryAgentsList, useRepositoryAgents } from "./RepositoryAgentsList";
-import { closeRepositoryGroup, openGlobalAgent, useGroupNavigation } from "../../stores/collabGroupNavigationStore";
+import { closeRepositoryGroup, useGroupNavigation } from "../../stores/collabGroupNavigationStore";
 import { useWorkspaceRepositoryNumbers } from "../../hooks/useWorkspaceRepositoryNumbers";
 import type { MutableRefObject, ReactNode } from "react";
-import { Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { App as AntdApp, Dropdown, Input, Typography } from "antd";
 import { CloseOutlined, SearchOutlined } from "@ant-design/icons";
 import { DeferredHoverTooltip } from "../shared/DeferredHoverTooltip";
@@ -56,10 +52,8 @@ import {
 import type { MultiRepoWorkspace } from "../../types/multiRepoWorkspace";
 
 
-const CreateGlobalAgent = lazyWithRetry(() => import("../Collaboration/agents/CollabAgentCreateModal").then(m => ({ default: m.CollabAgentCreateModal })));
-const GlobalAgentEditor = lazyWithRetry(() => import("../Collaboration/agents/CollabAgentEditorDrawer").then(m => ({ default: m.CollabAgentEditorDrawer })));
-
 const EMPTY_JOINABLE_PROJECTS: Workspace[] = [];
+const EMPTY_SIDEBAR_AGENTS: readonly never[] = [];
 
 export interface ProjectRepositoryListProps {
   workspaceSessionSummary?: ReactNode;
@@ -258,17 +252,7 @@ function ProjectRepositoryListInner({
     },
   );
 
-  useEffect(() => {
-    const onAgentAdded = (event: Event) => {
-      const id = (event as CustomEvent<unknown>).detail;
-      if (typeof id === "number" && expandedRepositoryIds && !expandedRepositoryIds.has(id)) onToggleRepositoryExpand?.(id);
-    };
-    window.addEventListener("wise:repository-agent-added", onAgentAdded);
-    return () => window.removeEventListener("wise:repository-agent-added", onAgentAdded);
-  }, [expandedRepositoryIds, onToggleRepositoryExpand]);
-
   const repositoryGroups = useRepositoryGroups();
-  const repositoryAgents = useRepositoryAgents();
   const runCommandRowPinnedMap = useRepositoryRunCommandRowPinnedMap();
   const { message } = AntdApp.useApp();
   const [workspaceDropHint, setWorkspaceDropHint] = useState<RepositoryReorderUi["dropHint"]>(null);
@@ -297,15 +281,8 @@ function ProjectRepositoryListInner({
     [onSetWorkspaceRepositoryHidden],
   );
 
-  const [creatingGlobalAgent, setCreatingGlobalAgent] = useState(false);
-  const [newGlobalAgentId, setNewGlobalAgentId] = useState<string | null>(null);
-  const globalAgents = useGlobalAgents();
   const { globalAgentId } = useGroupNavigation();
   const { activeWorkspaceId: activeMultiRepoWorkspaceId } = useMultiRepoWorkspaceStore();
-  const [hiddenAgentIds, setHiddenAgentIds] = useState<string[]>(() => {
-    try { const value = JSON.parse(localStorage.getItem("wise.sidebar.hiddenGlobalAgentIds.v1") ?? "[]"); return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []; } catch { return []; }
-  });
-  const updateHiddenAgentIds = (ids: string[]) => { setHiddenAgentIds(ids); try { localStorage.setItem("wise.sidebar.hiddenGlobalAgentIds.v1", JSON.stringify(ids)); } catch { /* Storage may be unavailable. */ } };
 
   const onWorkspaceListPointerEnter = useCallback(() => {
     setWorkspacePointerActive(true);
@@ -349,23 +326,18 @@ function ProjectRepositoryListInner({
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterQuery, setFilterQuery] = useState("");
   const sessionPreferences = useSidebarSessionPreferences();
-  const visibleGlobalAgents = useMemo(
-    () => globalAgents.agents.filter((agent) => !hiddenAgentIds.includes(agent.id)),
-    [globalAgents.agents, hiddenAgentIds],
-  );
   const sidebarFilter = useMemo(
     () =>
       filterWorkspaceSidebarItems({
         query: filterOpen ? filterQuery : "",
         repositories: visibleRepositories,
         sessions: workspaceSessions,
-        agents: visibleGlobalAgents,
+        agents: EMPTY_SIDEBAR_AGENTS,
         sessionPreferences,
       }),
-    [filterOpen, filterQuery, visibleRepositories, workspaceSessions, visibleGlobalAgents, sessionPreferences],
+    [filterOpen, filterQuery, visibleRepositories, workspaceSessions, sessionPreferences],
   );
   const displayedRepositories = sidebarFilter.active ? sidebarFilter.repositories : visibleRepositories;
-  const displayedGlobalAgents = sidebarFilter.active ? sidebarFilter.agents : visibleGlobalAgents;
   const toggleFilter = useCallback(() => {
     setFilterOpen((prev) => {
       const next = !prev;
@@ -377,10 +349,6 @@ function ProjectRepositoryListInner({
 
   return (
     <>
-      <Suspense fallback={null}>
-        {creatingGlobalAgent && <CreateGlobalAgent open onClose={() => setCreatingGlobalAgent(false)} onCreated={id => { setCreatingGlobalAgent(false); setNewGlobalAgentId(id); void globalAgents.reload(); openGlobalAgent(id); }} />}
-        {newGlobalAgentId && <GlobalAgentEditor open agentId={newGlobalAgentId} onClose={() => { setNewGlobalAgentId(null); void globalAgents.reload(); }} />}
-      </Suspense>
       <div
         className="app-repository-header"
         onClick={setSectionCollapsed ? () => setSectionCollapsed(!sectionCollapsed) : undefined}
@@ -410,13 +378,11 @@ function ProjectRepositoryListInner({
           <Dropdown trigger={["click"]} menu={{ items: [
             ...(onAddFloatingRepositoryClick ? [{ key: "repository", label: "添加仓库" }] : []),
             { key: "multi-repo-workspace", label: "新建多仓工作区" },
-            { key: "global-agent", label: "创建全局智能体" },
           ], onClick: ({ key }) => {
             if (key === "repository") onAddFloatingRepositoryClick?.();
             if (key === "multi-repo-workspace") {
               openCreateMultiRepoWorkspaceModal(activeRepositoryId != null ? [activeRepositoryId] : []);
             }
-            if (key === "global-agent") setCreatingGlobalAgent(true);
           } }}>
             <button type="button" title="添加" className="app-repository-header-btn" aria-label="添加">
               <PlusIcon />
@@ -429,10 +395,6 @@ function ProjectRepositoryListInner({
             hiddenIds={hiddenWorkspaceRepositoryIds}
             onSetHidden={onSetWorkspaceRepositoryHidden ? (id, hidden) => onSetWorkspaceRepositoryHidden(id, hidden) : undefined}
             onShowAll={onShowAllWorkspaceRepositories}
-            agents={globalAgents.agents}
-            hiddenAgentIds={hiddenAgentIds}
-            onSetAgentHidden={(id, hidden) => updateHiddenAgentIds(hidden ? [...hiddenAgentIds.filter(item => item !== id), id] : hiddenAgentIds.filter(item => item !== id))}
-            onShowAllAgents={() => updateHiddenAgentIds([])}
             sectionCollapsed={sectionCollapsed}
             onToggleSectionCollapsed={setSectionCollapsed ? () => setSectionCollapsed(!sectionCollapsed) : undefined}
           />
@@ -445,8 +407,8 @@ function ProjectRepositoryListInner({
             size="small"
             autoFocus
             value={filterQuery}
-            placeholder="筛选仓库、智能体或会话…"
-            aria-label="筛选仓库、智能体或会话"
+            placeholder="筛选仓库或会话…"
+            aria-label="筛选仓库或会话"
             prefix={<SearchOutlined className="app-workspace-sidebar-filter__icon" />}
             suffix={
               filterQuery ? (
@@ -483,7 +445,6 @@ function ProjectRepositoryListInner({
         onMouseEnter={onWorkspaceListPointerEnter}
         onMouseLeave={onWorkspaceListPointerLeave}
       >
-        <GlobalAgentsList {...globalAgents} agents={displayedGlobalAgents} />
         <MultiRepoWorkspaceRows
           repositories={flatRepositories}
           sessions={workspaceSessions}
@@ -568,7 +529,6 @@ function ProjectRepositoryListInner({
               }
               repositoryReorder={reorderUi}
             >
-              {expanded ? <RepositoryAgentsList agents={repositoryAgents.agents} repositoryId={repository.id} onActivate={() => onRepositorySelect(repository.id)} /> : null}
               {expanded ? <RepositoryGroupList onChanged={repositoryGroups.retry} activeSessionId={activeSessionId} groups={repositoryGroups.groups} repositoryId={repository.id} onActivate={() => onRepositorySelect(repository.id)} /> : null}
               {expanded ? (
                 <RepositoryWorkspaceSessionTree
@@ -597,9 +557,8 @@ function ProjectRepositoryListInner({
             </FloatingRepositoryRow>
           );
         })}
-        {repositoryAgents.error && <div className="repository-group-error" role="alert">智能体加载失败：{repositoryAgents.error}<button type="button" onClick={() => void repositoryAgents.reload()}>重试</button></div>}
         {repositoryGroups.error && <div className="repository-group-error" role="alert">群组加载失败：{repositoryGroups.error}<button type="button" onClick={repositoryGroups.retry}>重试</button></div>}
-        {sidebarFilter.active && displayedRepositories.length === 0 && displayedGlobalAgents.length === 0 ? (
+        {sidebarFilter.active && displayedRepositories.length === 0 ? (
           <div className="app-workspace-sidebar-filter__empty" role="status">
             <span>没有匹配的仓库或会话</span>
             <button

@@ -420,9 +420,19 @@ pub fn resolve_with_engine(conn: &Connection, input: &ResolveInput<'_>, matrix: 
             }
             b
         }
-        None => None,
+        None => {
+            if let Some(group) = input.group_id {
+                let b = super::groups::inspection_binding(conn, group, input.agent_id)?;
+                if b.repository_id != 0 {
+                    return Err(super::error::CollabError::invalid("群组工作范围不匹配"));
+                }
+                Some(b)
+            } else {
+                None
+            }
+        }
     };
-    if input.repository_id.is_none() && input.require_enabled
+    if input.repository_id.is_none() && (input.require_enabled || input.group_id.is_some())
         && (config.scope != "global" || active_config.as_ref().is_some_and(|c| c.scope != "global")) {
         blocked.push("该智能体未发布全局工作范围".into());
     }
@@ -543,7 +553,22 @@ pub fn resolve_with_engine(conn: &Connection, input: &ResolveInput<'_>, matrix: 
             evidence: vec!["未知执行引擎".into()],
             ..Default::default()
         });
-    let strict = config.run_policy.isolation != "best_effort";
+    let strict_capable = cap.independent_instructions == VERIFIED
+        && cap.memory_isolation == VERIFIED
+        && cap.mcp_restriction == VERIFIED;
+    let auto_degraded = config.run_policy.isolation != "best_effort" && !strict_capable;
+    let effective_isolation = if auto_degraded {
+        "best_effort"
+    } else {
+        config.run_policy.isolation.as_str()
+    };
+    if auto_degraded {
+        degraded.push(format!(
+            "引擎 {} 未提供严格隔离通道，已自动降级为尽力隔离（best_effort）继续执行",
+            cap.engine_id
+        ));
+    }
+    let strict = effective_isolation != "best_effort";
 
     for s in skills.iter_mut().filter(|s| s.status == "active") {
         if let Some(p) = s.source_path.as_deref() {
@@ -627,7 +652,7 @@ pub fn resolve_with_engine(conn: &Connection, input: &ResolveInput<'_>, matrix: 
         auth_version: profile.auth_version,
         engine_id: config.engine_id.clone(),
         model: config.model.clone(),
-        isolation: config.run_policy.isolation.clone(),
+        isolation: effective_isolation.to_string(),
         project_id: binding.as_ref().map(|b| b.project_id.clone()).or(input.project_id.map(str::to_string)),
         repository_id: input.repository_id,
         binding_id: binding.as_ref().map(|b| b.id.clone()),
@@ -703,7 +728,11 @@ pub fn spawn_config(conn: &Connection, manifest: &EffectiveConfigManifest, read_
         prompt.push_str("\n\n");
     }
     if !override_md.trim().is_empty() {
-        prompt.push_str("## 本仓库专用规则\n\n");
+        if manifest.group_id.is_some() && manifest.repository_id.is_none() {
+            prompt.push_str("## 团队共享规则\n\n");
+        } else {
+            prompt.push_str("## 本仓库专用规则\n\n");
+        }
         prompt.push_str(override_md.trim());
         prompt.push_str("\n\n");
     }
@@ -853,6 +882,9 @@ pub fn check_agent(
         blocking += 1;
     }
     for (b,group_id) in &scopes {
+        if b.repository_id == 0 {
+            continue;
+        }
         let Some(repo) = repos.get(&b.repository_id) else {
             add("blocking", format!("仓库 #{}", b.repository_id), "仓库已不在 Wise 仓库列表中".into());
             blocking += 1;

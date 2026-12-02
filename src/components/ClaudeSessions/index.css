@@ -1694,6 +1694,87 @@
   background: var(--ant-color-error-hover);
 }
 
+.app-external-terminal-popover__content {
+  width: 392px;
+}
+
+.app-external-terminal-popover__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--ant-color-primary);
+  background: var(--ant-color-primary-bg);
+}
+
+.app-external-terminal-popover__badge--global {
+  color: var(--ant-color-text-secondary);
+  background: var(--ant-color-fill-tertiary);
+}
+
+.app-external-terminal-popover__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.app-external-terminal-popover__field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.app-external-terminal-popover__field-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ant-color-text-secondary);
+}
+
+.app-external-terminal-popover__shortcut-hint {
+  font-size: 10px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-external-terminal-popover__textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.app-external-terminal-popover__global-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--ant-color-fill-quaternary);
+  border: 1px solid var(--ant-color-border-secondary);
+}
+
+.app-external-terminal-popover__global-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-external-terminal-popover__global-code {
+  margin: 0;
+  padding: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ant-color-text-secondary);
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 76px;
+  overflow: auto;
+}
+
 /* ── Welcome Screen ── */
 
 .app-claude-welcome {

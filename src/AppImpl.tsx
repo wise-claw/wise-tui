@@ -1073,9 +1073,16 @@ export default function App() {
     [employees],
   );
 
+  const syncPaneSessionExecutionEngineRef = useRef<
+    (paneIndex: number, nextEngine: SessionExecutionEngine) => void
+  >(() => {});
+
   const handleUpdatePaneRuntimeOverride = useCallback(
     (paneIndex: number, patch: Partial<PaneRuntimeOverride>) => {
       if (paneCount <= 1) return;
+      if (patch.executionEngine) {
+        syncPaneSessionExecutionEngineRef.current(paneIndex, patch.executionEngine);
+      }
       if (paneIndex === 0) {
         setPrimaryPaneRuntimeOverride((prev) => mergePaneRuntimeOverride(prev, patch));
         return;
@@ -1323,6 +1330,20 @@ export default function App() {
   extraPanesLatestRef.current = extraPanes;
   const primaryPaneRuntimeOverrideLatestRef = useRef(primaryPaneRuntimeOverride);
   primaryPaneRuntimeOverrideLatestRef.current = primaryPaneRuntimeOverride;
+  syncPaneSessionExecutionEngineRef.current = (paneIndex, nextEngine) => {
+    const targetSessionId =
+      paneIndex === 0
+        ? activeSessionIdLatestRef.current
+        : extraPanesLatestRef.current[paneIndex - 1]?.sessionId;
+    if (!targetSessionId) return;
+    const targetSession = sessionsLatestRef.current.find((item) => item.id === targetSessionId);
+    const previousEngine =
+      (paneIndex === 0
+        ? primaryPaneRuntimeOverrideLatestRef.current?.executionEngine
+        : extraPanesLatestRef.current[paneIndex - 1]?.executionEngine) ??
+      (targetSession ? resolveExecutionEngineRef.current?.(targetSession) : undefined);
+    void updateSessionExecutionEngine(targetSessionId, nextEngine, { previousEngine });
+  };
   const paneCountLatestRef = useRef(paneCount);
   paneCountLatestRef.current = paneCount;
   const activeRepositoryIdLatestRef = useRef(activeRepositoryId);
