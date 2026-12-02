@@ -983,6 +983,37 @@
   display: none;
 }
 
+/* Git/文件面板收起或未显示在左栏时，工作区撑满全部剩余高度（覆盖可见行数封顶与历史拖拽高度） */
+.app-left-sidebar .app-left-sidebar-project-and-files:not([data-workspace-list-section-collapsed="true"]):has(> .app-left-sidebar-section--repoPanel .app-left-sidebar-bottom-tabs--collapsed)
+  > .app-left-sidebar-section--workspace,
+.app-left-sidebar .app-left-sidebar-project-and-files:not([data-has-files-explorer="true"]):not([data-workspace-list-section-collapsed="true"])
+  > .app-left-sidebar-section--workspace {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+
+.app-left-sidebar .app-left-sidebar-project-and-files:not([data-workspace-list-section-collapsed="true"]):has(> .app-left-sidebar-section--repoPanel .app-left-sidebar-bottom-tabs--collapsed)
+  > .app-left-sidebar-section--workspace
+  > .app-repository-list,
+.app-left-sidebar .app-left-sidebar-project-and-files:not([data-has-files-explorer="true"]):not([data-workspace-list-section-collapsed="true"])
+  > .app-left-sidebar-section--workspace
+  > .app-repository-list {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+}
+
+.app-left-sidebar .app-left-sidebar-project-and-files:not([data-workspace-list-section-collapsed="true"]):has(> .app-left-sidebar-section--repoPanel .app-left-sidebar-bottom-tabs--collapsed)
+  > .app-left-sidebar-section--workspace
+  > .app-left-sidebar-section__resize-top,
+.app-left-sidebar .app-left-sidebar-project-and-files:not([data-has-files-explorer="true"]):not([data-workspace-list-section-collapsed="true"])
+  > .app-left-sidebar-section--workspace
+  > .app-left-sidebar-section__resize-top {
+  display: none;
+}
+
 /* ── 侧栏全局智能体与群组行对齐 ── */
 .app-left-sidebar .app-left-sidebar-requirements-panel__row-title,
 .app-left-sidebar .global-agents-list .repository-group-row__name,

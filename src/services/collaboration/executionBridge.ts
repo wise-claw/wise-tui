@@ -124,12 +124,37 @@ export function collabManifestEngineId(manifest: unknown): string {
   return typeof engine === "string" && engine.trim() ? engine : "claude";
 }
 
-/** 只回传本轮最后一条回答，不把工具结果、思考或内部摘要当作群回复。 */
-export function collabOriginalReply(messages: readonly Pick<ClaudeMessage, "role" | "content">[]): string | null {
+/** 只回传本轮最后一条回答，不把工具调用前的过程旁白、工具结果、思考或内部摘要当作群回复。 */
+export function collabOriginalReply(
+  messages: readonly (Pick<ClaudeMessage, "role" | "content"> & { parts?: ClaudeMessage["parts"] })[],
+): string | null {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];
     if (message.role === "user") break;
-    if (message.role === "assistant" && message.content.trim()) return message.content;
+    if (message.role !== "assistant") continue;
+    const parts = message.parts;
+    if (parts && parts.length > 0) {
+      let lastToolIdx = -1;
+      for (let i = parts.length - 1; i >= 0; i--) {
+        if (parts[i]?.type === "tool_use") {
+          lastToolIdx = i;
+          break;
+        }
+      }
+      if (lastToolIdx >= 0) {
+        const trailingTexts: string[] = [];
+        for (let i = lastToolIdx + 1; i < parts.length; i++) {
+          const part = parts[i];
+          if (part?.type === "text" && part.text.trim()) {
+            trailingTexts.push(part.text);
+          }
+        }
+        if (trailingTexts.length > 0) {
+          return trailingTexts.length === 1 ? trailingTexts[0]! : trailingTexts.join("\n\n");
+        }
+      }
+    }
+    if (message.content.trim()) return message.content;
   }
   return null;
 }

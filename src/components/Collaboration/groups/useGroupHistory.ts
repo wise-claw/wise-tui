@@ -10,6 +10,7 @@ export function useGroupHistory(groupId: string | null, requirementId?: string) 
   );
   const reloadRef = useRef<() => Promise<void>>(async () => {});
   const olderRef = useRef<() => Promise<void>>(async () => {});
+  const clearRef = useRef<() => void>(() => {});
   useEffect(() => {
     let disposed = false;
     let refreshing = false;
@@ -20,6 +21,11 @@ export function useGroupHistory(groupId: string | null, requirementId?: string) 
     setState({ groupId, messages: [], loading: groupId != null, error: null, hasOlder: false });
     const publish = (error: string | null = null) => {
       if (!disposed) setState({ groupId, messages, loading: refreshing || loadingOlder, error, hasOlder });
+    };
+    const clear = () => {
+      messages = [];
+      hasOlder = false;
+      publish(null);
     };
     const refresh = async () => {
       if (!groupId || disposed || refreshing) return;
@@ -42,7 +48,12 @@ export function useGroupHistory(groupId: string | null, requirementId?: string) 
           // Existing messages carry mutable execution badges, so refresh their current state too.
           const latest = await getCollabGroupHistory(groupId);
           if (disposed) return;
-          messages = mergeCollabGroupMessages(messages, latest.messages);
+          if (latest.messages.length === 0 && !latest.hasOlder && !latest.hasNewer) {
+            messages = [];
+            hasOlder = false;
+          } else {
+            messages = mergeCollabGroupMessages(messages, latest.messages);
+          }
         }
         publish();
       } catch (e) { publish(formatCollabError(e)); }
@@ -60,7 +71,7 @@ export function useGroupHistory(groupId: string | null, requirementId?: string) 
       } catch (e) { publish(formatCollabError(e)); }
       finally { loadingOlder = false; if (!disposed) setState((s) => s.groupId === groupId ? { ...s, loading: refreshing } : s); }
     };
-    reloadRef.current = refresh; olderRef.current = older;
+    reloadRef.current = refresh; olderRef.current = older; clearRef.current = clear;
     if (!groupId) return;
     void refresh();
     void onCollabChanged((rid) => { if (rid == null || rid === requirementId) void refresh(); }).then((fn) => { if (disposed) fn(); else unlisten = fn; }).catch(() => {});
@@ -69,5 +80,6 @@ export function useGroupHistory(groupId: string | null, requirementId?: string) 
   }, [groupId, requirementId]);
   const refresh = useCallback(() => reloadRef.current(), []);
   const loadOlder = useCallback(() => olderRef.current(), []);
-  return { ...state, messages: state.groupId === groupId ? state.messages : [], refresh, loadOlder };
+  const clear = useCallback(() => clearRef.current(), []);
+  return { ...state, messages: state.groupId === groupId ? state.messages : [], refresh, loadOlder, clear };
 }

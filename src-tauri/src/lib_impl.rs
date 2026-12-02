@@ -567,6 +567,7 @@ pub fn run() {
             crate::collaboration::commands::collab_group_history,
             crate::collaboration::commands::collab_update_group,
             crate::collaboration::commands::collab_archive_group,
+            crate::collaboration::commands::collab_clear_group_messages,
             crate::collaboration::commands::collab_control_group_task,
             crate::collaboration::commands::collab_materialize_mcp,
             crate::collaboration::commands::collab_migrate_session,

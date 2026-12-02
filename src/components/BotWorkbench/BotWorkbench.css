@@ -3762,18 +3762,18 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
 /* ── Team Messages & Execution Progress Cards ── */
 
 .bot-team-stage__messages {
-  max-width: 880px;
+  max-width: 840px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
   padding-bottom: 12px;
 }
 
 .bot-team-stage__msg-block {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .bot-team-msg {
@@ -3811,12 +3811,12 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--ant-color-text-tertiary);
 }
 
 .bot-team-msg__self-sender {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--ant-color-text-secondary);
 }
 
@@ -3828,65 +3828,41 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
 }
 
 .bot-team-msg__self-bubble {
-  max-width: min(76%, 640px);
-  padding: 10px 14px;
-  border-radius: 16px 16px 4px 16px;
-  background: color-mix(in srgb, var(--ant-color-primary) 10%, var(--ant-color-bg-container));
-  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 20%, var(--ant-color-border-secondary));
+  max-width: min(74%, 620px);
+  padding: 8px 13px;
+  border-radius: 14px 14px 4px 14px;
+  background: color-mix(in srgb, var(--ant-color-primary) 9%, var(--ant-color-bg-container));
+  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 16%, var(--ant-color-border-secondary));
   color: var(--ant-color-text);
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: 13.5px;
+  line-height: 1.55;
   overflow-wrap: anywhere;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 :root[data-wise-theme="dark"] .bot-team-msg__self-bubble {
-  background: color-mix(in srgb, var(--ant-color-primary) 20%, #1d2028);
-  border-color: color-mix(in srgb, var(--ant-color-primary) 34%, rgba(255, 255, 255, 0.08));
+  background: color-mix(in srgb, var(--ant-color-primary) 18%, #1d2028);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 30%, rgba(255, 255, 255, 0.08));
 }
 
 .bot-team-msg__self-bubble .app-claude-user-message-plain {
   font-weight: 400;
-  line-height: 1.6;
+  line-height: 1.55;
 }
 
 .bot-team-msg--agent {
   align-items: flex-start;
-  gap: 11px;
+  gap: 10px;
 }
 
 .bot-team-msg__avatar-col {
   position: relative;
   flex-shrink: 0;
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
-  background: var(--ant-color-bg-container);
-  border: 1px solid var(--ant-color-border-secondary);
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   display: grid;
   place-items: center;
-  margin-top: 2px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
-}
-
-.bot-team-msg__avatar-col.is-lead {
-  border-color: color-mix(in srgb, #7c3aed 48%, var(--ant-color-border-secondary));
-  background: color-mix(in srgb, #7c3aed 8%, var(--ant-color-bg-container));
-}
-
-.bot-team-msg__avatar-crown {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  background: #7c3aed;
-  color: #fff;
-  font-size: 8.5px;
-  display: grid;
-  place-items: center;
-  border: 1.5px solid var(--ant-color-bg-container);
+  margin-top: 1px;
 }
 
 .bot-team-msg__agent-main {
@@ -3894,21 +3870,21 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .bot-team-msg__agent-meta {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   flex-wrap: wrap;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ant-color-text-tertiary);
 }
 
 .bot-team-msg__agent-name {
   font-weight: 600;
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--ant-color-text);
 }
 
@@ -3916,9 +3892,10 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 1px 7px;
+  padding: 0 6px;
+  height: 17px;
   border-radius: 999px;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 500;
   color: var(--ant-color-text-secondary);
   background: var(--ant-color-fill-tertiary);
@@ -3926,28 +3903,29 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
 
 .bot-team-msg__role-pill.is-lead {
   color: #6d28d9;
-  background: color-mix(in srgb, #7c3aed 12%, transparent);
-  font-weight: 600;
+  background: color-mix(in srgb, #7c3aed 10%, transparent);
+  font-weight: 500;
 }
 
 :root[data-wise-theme="dark"] .bot-team-msg__role-pill.is-lead {
   color: #ddd6fe;
-  background: rgba(167, 139, 250, 0.22);
+  background: rgba(167, 139, 250, 0.18);
 }
 
 .bot-team-msg__delegate-pill {
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px;
+  padding: 0 6px;
+  height: 17px;
   border-radius: 999px;
-  font-size: 10.5px;
+  font-size: 10px;
   color: var(--ant-color-primary);
   background: var(--ant-color-primary-bg);
 }
 
 .bot-team-msg__agent-meta time {
   font-size: 11px;
-  color: var(--ant-color-text-tertiary);
+  color: var(--ant-color-text-quaternary, var(--ant-color-text-tertiary));
 }
 
 .bot-team-msg__agent-meta .bot-team-msg__copy,
@@ -3961,7 +3939,7 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
 .bot-team-msg__inspect-btn {
   display: inline-flex;
   align-items: center;
-  gap: 3px; 
+  gap: 3px;
   height: 22px;
   padding: 0 6px;
   border: 0;
@@ -3985,31 +3963,26 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
 }
 
 .bot-team-msg__card {
-  padding: 12px 15px;
-  border-radius: 4px 14px 14px 14px;
+  padding: 10px 14px;
+  border-radius: 4px 12px 12px 12px;
   background: var(--ant-color-bg-container);
-  border: 1px solid var(--ant-color-border-secondary);
-  font-size: 14px;
-  line-height: 1.65;
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 85%, transparent);
+  font-size: 13.5px;
+  line-height: 1.6;
   overflow-wrap: anywhere;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
 
 .bot-team-msg__card--lead {
-  border-color: color-mix(in srgb, #7c3aed 26%, var(--ant-color-border-secondary));
-  border-left: 3px solid #7c3aed;
-  background: color-mix(in srgb, #7c3aed 3%, var(--ant-color-bg-container));
+  border-color: color-mix(in srgb, #7c3aed 18%, var(--ant-color-border-secondary));
 }
 
 :root[data-wise-theme="dark"] .bot-team-msg__card {
-  background: rgba(255, 255, 255, 0.035);
+  background: rgba(255, 255, 255, 0.03);
   border-color: rgba(255, 255, 255, 0.08);
 }
 
 :root[data-wise-theme="dark"] .bot-team-msg__card--lead {
-  background: color-mix(in srgb, #8b5cf6 8%, rgba(255, 255, 255, 0.03));
-  border-color: color-mix(in srgb, #a78bfa 28%, rgba(255, 255, 255, 0.08));
-  border-left-color: #a78bfa;
+  border-color: color-mix(in srgb, #a78bfa 24%, rgba(255, 255, 255, 0.08));
 }
 
 .bot-team-msg__card .app-markdown > :first-child {
@@ -4018,6 +3991,76 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
 
 .bot-team-msg__card .app-markdown > :last-child {
   margin-bottom: 0;
+}
+
+.bot-team-msg__card .app-markdown p {
+  margin: 0 0 8px;
+}
+
+.bot-team-msg__card .app-markdown ul,
+.bot-team-msg__card .app-markdown ol {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+}
+
+.bot-team-msg__card .app-markdown li {
+  margin-bottom: 3px;
+}
+
+.bot-team-msg__process-wrap {
+  margin-bottom: 8px;
+}
+
+.bot-team-msg__process-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 6px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 6px;
+  background: var(--wise-surface-recessed, var(--ant-color-fill-quaternary));
+  color: var(--ant-color-text-tertiary);
+  font-size: 11.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.bot-team-msg__process-toggle .anticon {
+  font-size: 9.5px;
+}
+
+.bot-team-msg__process-toggle:hover {
+  color: var(--ant-color-text-secondary);
+  border-color: var(--ant-color-border);
+}
+
+.bot-team-msg__process-list {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--ant-color-border-secondary);
+  background: color-mix(in srgb, var(--wise-surface-recessed, var(--ant-color-fill-quaternary)) 65%, transparent);
+  border-radius: 0 6px 6px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ant-color-text-tertiary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bot-team-msg__process-list p {
+  margin: 0;
+}
+
+:root[data-wise-theme="dark"] .bot-team-msg__process-toggle {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-wise-theme="dark"] .bot-team-msg__process-list {
+  background: rgba(255, 255, 255, 0.025);
+  border-left-color: rgba(255, 255, 255, 0.12);
 }
 
 .bot-team-msg__auth-notice {

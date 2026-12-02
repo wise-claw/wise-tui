@@ -26,9 +26,11 @@ import {
 } from "antd";
 import {
   CheckOutlined,
+  ClearOutlined,
   CloseOutlined,
   CrownOutlined,
   DeleteOutlined,
+  DownOutlined,
   EyeOutlined,
   FolderOutlined,
   GlobalOutlined,
@@ -42,8 +44,8 @@ import {
   PushpinFilled,
   PushpinOutlined,
   ReloadOutlined,
+  RightOutlined,
   SettingOutlined,
-  TeamOutlined,
   ThunderboltOutlined,
   UserAddOutlined,
   WarningOutlined,
@@ -60,6 +62,7 @@ import type {
 import {
   archiveCollabGroup,
   buildGlobalBotAgentConfig,
+  clearCollabGroupMessages,
   controlCollabGroup,
   controlCollabGroupTask,
   createCollabAgent,
@@ -96,6 +99,7 @@ import { UserMessageDisplayBody } from "../ClaudeSessions/UserMessageDisplayBody
 import { ChatMessageCopyButton } from "../ClaudeSessions/ChatMessageCopyButton";
 import { BotAvatar } from "./BotAvatar";
 import { engineDisplayBadge } from "./botWorkbenchHelpers";
+import { splitLeadingProcessNarration } from "./botTeamMessageDisplay";
 import { WindowChromeDragUnderlay } from "../shared/WindowChromeDragUnderlay";
 import "../ClaudeSessions/index.css";
 
@@ -679,7 +683,12 @@ const TeamChatMessage = memo(function TeamChatMessage({
     );
   }
 
+  const [processExpanded, setProcessExpanded] = useState(false);
   const isAuthNotice = isCliAuthNotice(msg.content);
+  const { processSteps, mainContent } = useMemo(
+    () => splitLeadingProcessNarration(msg.content),
+    [msg.content],
+  );
 
   return (
     <article
@@ -692,11 +701,6 @@ const TeamChatMessage = memo(function TeamChatMessage({
           color={senderMember?.avatarColor ?? senderRoster?.agent.avatarColor ?? accentColor}
           size={28}
         />
-        {isLead && (
-          <span className="bot-team-msg__avatar-crown" title="团队统领与主持">
-            <CrownOutlined />
-          </span>
-        )}
       </div>
 
       <div className="bot-team-msg__agent-main">
@@ -704,7 +708,7 @@ const TeamChatMessage = memo(function TeamChatMessage({
           <span className="bot-team-msg__agent-name">{senderName}</span>
           {isLead && (
             <span className="bot-team-msg__role-pill is-lead">
-              <CrownOutlined /> 统领
+              统领
             </span>
           )}
           {mentionedNames.length > 0 && (
@@ -727,7 +731,7 @@ const TeamChatMessage = memo(function TeamChatMessage({
                 <span>日志</span>
               </button>
             )}
-            <ChatMessageCopyButton text={msg.content} />
+            <ChatMessageCopyButton text={processExpanded ? msg.content : mainContent} />
           </span>
         </div>
 
@@ -747,8 +751,30 @@ const TeamChatMessage = memo(function TeamChatMessage({
           </div>
         ) : (
           <div className={`bot-team-msg__card${isLead ? " bot-team-msg__card--lead" : ""}`}>
+            {processSteps.length > 0 && (
+              <div className="bot-team-msg__process-wrap">
+                <button
+                  type="button"
+                  className="bot-team-msg__process-toggle"
+                  aria-expanded={processExpanded}
+                  onClick={() => setProcessExpanded((v) => !v)}
+                >
+                  {processExpanded ? <DownOutlined /> : <RightOutlined />}
+                  <span>
+                    {processExpanded ? "收起过程记录" : `过程记录（${processSteps.length} 步）`}
+                  </span>
+                </button>
+                {processExpanded && (
+                  <div className="bot-team-msg__process-list">
+                    {processSteps.map((step, idx) => (
+                      <p key={idx}>{step}</p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="app-claude-message-content">
-              <Markdown text={msg.content} className="app-markdown--chat-prose" />
+              <Markdown text={mainContent} className="app-markdown--chat-prose" />
             </div>
           </div>
         )}
@@ -1265,6 +1291,32 @@ export const BotTeamStage = memo(function BotTeamStage({
     [group.id, history, message, onTeamsChanged],
   );
 
+  const handleClearMessages = () => {
+    if (history.messages.length === 0 || group.archivedAt) return;
+    modal.confirm({
+      title: `清除「${group.name}」的全部消息？`,
+      content: "将清空当前对话记录并停止进行中的团队任务；成员 Bot 与其长期记忆不受影响。",
+      okText: "清除消息",
+      cancelText: "取消",
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        setBusy("clear");
+        try {
+          await clearCollabGroupMessages(group.id);
+          history.clear();
+          setExecutionSessionId(null);
+          setHasNewMessages(false);
+          message.success("已清除团队消息");
+          onTeamsChanged();
+        } catch (e) {
+          message.error(formatCollabError(e));
+        } finally {
+          setBusy(null);
+        }
+      },
+    });
+  };
+
   const handleArchiveTeam = () => {
     modal.confirm({
       title: `归档团队「${group.name}」？`,
@@ -1415,6 +1467,19 @@ export const BotTeamStage = memo(function BotTeamStage({
             成员
           </Button>
 
+          {history.messages.length > 0 && !group.archivedAt && (
+            <Tooltip title="清除消息">
+              <Button
+                size="small"
+                type="text"
+                icon={<ClearOutlined />}
+                loading={busy === "clear"}
+                aria-label="清除消息"
+                onClick={handleClearMessages}
+              />
+            </Tooltip>
+          )}
+
           <Dropdown
             trigger={["click"]}
             menu={{
@@ -1456,6 +1521,12 @@ export const BotTeamStage = memo(function BotTeamStage({
                   label: "刷新消息与状态",
                   icon: <ReloadOutlined />,
                 },
+                {
+                  key: "clear",
+                  label: "清除消息",
+                  icon: <ClearOutlined />,
+                  disabled: history.messages.length === 0 || Boolean(group.archivedAt),
+                },
                 { type: "divider" },
                 {
                   key: "archive",
@@ -1473,7 +1544,8 @@ export const BotTeamStage = memo(function BotTeamStage({
                 else if (key === "refresh") {
                   void history.refresh();
                   onTeamsChanged();
-                } else if (key === "archive") handleArchiveTeam();
+                } else if (key === "clear") handleClearMessages();
+                else if (key === "archive") handleArchiveTeam();
               },
             }}
           >

@@ -1415,6 +1415,28 @@ pub fn archive(c: &Connection, group: &str) -> CResult<Value> {
     })
 }
 
+pub fn clear_messages(c: &Connection, group: &str) -> CResult<Value> {
+    tx(c, |c| {
+        let g = get(c, group)?;
+        ensure_not_archived(&g)?;
+        let req_id = g["requirementId"].as_str().unwrap();
+        let now = now_ms();
+        c.execute(
+            "UPDATE collab_tasks SET active=0,state=CASE WHEN state IN ('running','succeeded','failed','cancelled') THEN state ELSE 'cancelled' END,revision=revision+1,updated_at=?2 WHERE requirement_id=?1 AND active=1",
+            params![req_id, now],
+        )?;
+        super::scheduler::request_stop_for_requirement(c, req_id, "group_messages_cleared")?;
+        c.execute(
+            "UPDATE collab_decisions SET state='cancelled',updated_at=?2 WHERE requirement_id=?1 AND state='open'",
+            params![req_id, now],
+        )?;
+        c.execute("DELETE FROM agent_group_runs WHERE group_id=?1", [group])?;
+        c.execute("DELETE FROM agent_group_messages WHERE group_id=?1", [group])?;
+        bump(c, group)?;
+        get(c, group)
+    })
+}
+
 pub fn retry_task(c: &Connection, group: &str, task_id: &str, cancel: bool) -> CResult<Value> {
     tx(c, |c| {
         let g = get(c, group)?;

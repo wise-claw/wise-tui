@@ -66,6 +66,8 @@ export const updateCollabGroup = (input: {
   repositoryId?: number | null;
 }) => invoke<CollabAgentGroup>("collab_update_group", { input });
 export const archiveCollabGroup = (groupId: string) => invoke<CollabAgentGroup>("collab_archive_group", { groupId });
+export const clearCollabGroupMessages = (groupId: string) =>
+  invoke<CollabAgentGroup>("collab_clear_group_messages", { groupId });
 export const controlCollabGroupTask = (groupId: string, taskId: string, cancel = false) =>
   invoke<CollabAgentGroup>("collab_control_group_task", { groupId, taskId, cancel });
 export const materializeCollabAttemptMcp = (attemptId: string, fencingToken: number) =>

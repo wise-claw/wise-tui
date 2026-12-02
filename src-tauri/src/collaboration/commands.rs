@@ -906,6 +906,10 @@ pub(crate) async fn collab_archive_group(app: AppHandle, group_id: String) -> CR
     mutate(&app,None,move |c,_|super::groups::archive(c,&group_id)).await
 }
 #[tauri::command]
+pub(crate) async fn collab_clear_group_messages(app: AppHandle, group_id: String) -> CResult<Value> {
+    mutate(&app,None,move |c,_|super::groups::clear_messages(c,&group_id)).await
+}
+#[tauri::command]
 pub(crate) async fn collab_control_group_task(app: AppHandle, group_id: String, task_id: String, cancel: bool) -> CResult<Value> {
     mutate(&app,None,move |c,_|super::groups::retry_task(c,&group_id,&task_id,cancel)).await
 }

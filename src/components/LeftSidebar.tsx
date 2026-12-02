@@ -1000,7 +1000,6 @@ export function LeftSidebar({
     (effectiveRepoPanelPath || (!agentPanel && activeMultiRepoWorkspace)) &&
       (gitPanelPlacement === "visible" || filesPanelPlacement === "visible"),
   );
-  const showRepoPanel = Boolean(effectiveRepoPanelPath || (!agentPanel && activeMultiRepoWorkspace));
   const workspaceListEffectivelyCollapsed =
     !showLeftSidebarWorkspaceList || workspaceListSectionCollapsed;
 
@@ -1339,12 +1338,12 @@ export function LeftSidebar({
 
       <div
         className="app-left-sidebar-project-and-files"
-        data-has-files-explorer={showRepoPanel ? "true" : "false"}
+        data-has-files-explorer={showLeftRepoPanel ? "true" : "false"}
         data-workspace-list-unlimited={
           isWorkspaceListVisibleRowsUnlimited(workspaceListVisibleRows) ? "true" : undefined
         }
         data-workspace-list-section-collapsed={
-          showRepoPanel && workspaceListEffectivelyCollapsed ? "true" : undefined
+          showLeftRepoPanel && workspaceListEffectivelyCollapsed ? "true" : undefined
         }
         data-monitor-panel-section-collapsed={
           showLeftSidebarMonitorPanel && monitorPanelSectionCollapsed ? "true" : undefined
@@ -1381,9 +1380,9 @@ export function LeftSidebar({
               showRepositoryIconBadgesInWorkspaceList={showRepositoryIconBadgesInWorkspaceList}
               workspaceSessionSummary={workspaceSessionSummary}
               pinnedProjectIds={pinnedProjectIds}
-              sectionCollapsed={showRepoPanel ? workspaceListSectionCollapsed : false}
+              sectionCollapsed={showLeftRepoPanel ? workspaceListSectionCollapsed : false}
               onSectionCollapsedChange={
-                showRepoPanel ? handleWorkspaceListSectionCollapsedChange : undefined
+                showLeftRepoPanel ? handleWorkspaceListSectionCollapsedChange : undefined
               }
               sessionsStructureKey={sessionsStructureKey}
               sessionsRef={sessionsLiveRef}
