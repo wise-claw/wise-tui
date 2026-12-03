@@ -34,11 +34,8 @@ export async function runGitShortcutAction(action: GitShortcutAction, target: Gi
     openCodeReviewDrawer({ repositoryPath, repositoryName, executionEngine, autoStart: false, initialScope: settings.defaultScope });
     return;
   }
-  const key = `git-shortcut:${repositoryPath}`;
-  const progress = (phase: string) => message.loading({ key, content: `${repositoryName || repositoryPath}：${phase}`, duration: 0 });
-  // 快捷键按下即进入处理态（顶栏徽标），不等 status/AI 等前置阶段结束。
+  // 快捷键按下即进入处理态（顶栏徽标），不再弹顶部 loading 提示条。
   beginGitOperationActivity(repositoryPath);
-  progress("读取变更");
   try {
     const status = await gitStatus(repositoryPath);
     if (action === "pull") {
@@ -46,7 +43,6 @@ export async function runGitShortcutAction(action: GitShortcutAction, target: Gi
         message.info("当前分支尚未配置上游，请先推送并关联远端分支");
         return;
       }
-      progress("拉取");
       await gitPull(repositoryPath);
       message.success("已拉取远程更新");
       return;
@@ -58,7 +54,6 @@ export async function runGitShortcutAction(action: GitShortcutAction, target: Gi
     }
     let commitMessage = "";
     if (hasChanges) {
-      progress("AI 生成提交信息");
       const generated = await generateGitCommitMessageByAi({ repositoryPath, status, repositoryEngine: executionEngine });
       commitMessage = generated.message.trim();
       if (generated.aiFailed || !commitMessage) {
@@ -72,7 +67,6 @@ export async function runGitShortcutAction(action: GitShortcutAction, target: Gi
       }
     }
     if (action === "push") {
-      progress("推送前审查");
       const decision = await evaluatePrePushCodeReview({ repositoryPath, executionEngine, hasUncommittedChanges: hasChanges });
       if (decision.action !== "continue") {
         const confirmed = decision.action === "confirm" && await new Promise<boolean>(resolve => {
@@ -87,9 +81,8 @@ export async function runGitShortcutAction(action: GitShortcutAction, target: Gi
           return;
         }
       }
-      reportGitPushOutcome(await commitPullPushRepository(repositoryPath, commitMessage, { onPhase: progress }));
+      reportGitPushOutcome(await commitPullPushRepository(repositoryPath, commitMessage));
     } else {
-      progress("提交");
       // 与面板保持一致：已有暂存内容时只提交暂存区，否则暂存当前改动。
       const latest = await gitStatus(repositoryPath);
       if (latest.staged.length === 0) {
@@ -106,7 +99,6 @@ export async function runGitShortcutAction(action: GitShortcutAction, target: Gi
     else message.error(`${action === "pull" ? "拉取" : "提交"}失败：${detail}`);
   } finally {
     endGitOperationActivity(repositoryPath);
-    message.destroy(key);
     refreshGitRepositoryStats(repositoryPath);
     refreshGitRepositoryExplorerStatus(repositoryPath);
     window.dispatchEvent(new CustomEvent(WISE_GIT_REPOSITORY_STATUS_REFRESH, { detail: { path: repositoryPath } }));

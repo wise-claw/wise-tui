@@ -74,10 +74,10 @@ test("仅有待推送提交时不生成新提交信息，仍经过配置的推�
   await runGitShortcutAction("push", target, overrides);
   expect(deps.generateGitCommitMessageByAi).not.toHaveBeenCalled();
   expect(deps.evaluatePrePushCodeReview).toHaveBeenCalledWith(expect.objectContaining({ hasUncommittedChanges: false }));
-  expect(deps.commitPullPushRepository).toHaveBeenCalledWith("/repo", "", expect.any(Object));
+  expect(deps.commitPullPushRepository).toHaveBeenCalledWith("/repo", "");
 });
 
-test("推送前审查阻止时不会提交或推送，异常时会清理进度并报告错误", async () => {
+test("推送前审查阻止时不会提交或推送，异常时会释放活动态并报告错误", async () => {
   const { deps, overrides } = harness();
   deps.evaluatePrePushCodeReview.mockImplementation(async () => ({ action: "abort", reason: "需修复高危问题" }));
   await runGitShortcutAction("push", target, overrides);
@@ -86,7 +86,8 @@ test("推送前审查阻止时不会提交或推送，异常时会清理进度�
   deps.evaluatePrePushCodeReview.mockImplementation(async () => { throw new Error("审查失败"); });
   await runGitShortcutAction("push", target, overrides);
   expect(deps.reportGitPushError).toHaveBeenCalledWith("审查失败");
-  expect(deps.message.destroy).toHaveBeenCalledWith("git-shortcut:/repo");
+  expect(getGitOperationActivitySnapshot("/repo")).toBe(false);
+  expect(deps.message.loading).not.toHaveBeenCalled();
 });
 
 test("干净且已同步的仓库不会调用 AI、提交或推送", async () => {
@@ -109,7 +110,7 @@ test("拉取只调用 git pull，不生成信息、暂存、提交或推送", as
   expect(deps.refreshGitRepositoryStats).toHaveBeenCalledWith("/repo");
 });
 
-test("没有上游时不拉取，拉取失败后显示错误并清理进度", async () => {
+test("没有上游时不拉取，拉取失败后显示错误并释放活动态", async () => {
   const missing = harness({ upstream: undefined });
   await runGitShortcutAction("pull", target, missing.overrides);
   expect(missing.deps.gitPull).not.toHaveBeenCalled();
@@ -117,7 +118,8 @@ test("没有上游时不拉取，拉取失败后显示错误并清理进度", as
   deps.gitPull.mockImplementation(async () => { throw new Error("network offline"); });
   await runGitShortcutAction("pull", target, overrides);
   expect(deps.message.error).toHaveBeenCalledWith("拉取失败：network offline");
-  expect(deps.message.destroy).toHaveBeenCalledWith("git-shortcut:/repo");
+  expect(getGitOperationActivitySnapshot("/repo")).toBe(false);
+  expect(deps.message.loading).not.toHaveBeenCalled();
 });
 
 test("快捷键按下即进入处理态，读取变更阶段徽标可见，结束/失败后释放", async () => {
