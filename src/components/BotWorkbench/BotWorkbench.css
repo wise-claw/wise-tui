@@ -33,19 +33,21 @@
 /* ── Left Bot Roster Sidebar ── */
 
 .bot-roster-sidebar {
+  --bot-roster-surface: color-mix(in srgb, var(--wise-surface-rail) 45%, #ffffff);
   width: 264px;
   flex: 0 0 264px;
   height: 100%;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--wise-surface-rail);
+  background: var(--bot-roster-surface);
   border-right: 1px solid var(--wise-rail-divider, var(--ant-color-border-secondary));
   user-select: none;
 }
 
 :root[data-wise-theme="dark"] .bot-roster-sidebar {
-  background: #16171b;
+  --bot-roster-surface: #16171b;
+  background: var(--bot-roster-surface);
   border-right-color: rgba(255, 255, 255, 0.08);
 }
 
@@ -520,7 +522,7 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  border: 2px solid var(--wise-surface-rail);
+  border: 2px solid var(--bot-roster-surface, var(--wise-surface-rail));
 }
 
 .bot-pinned-tile__dot--live {
@@ -593,11 +595,11 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
 }
 
 .bot-roster-row--active .bot-roster-row__preview:not(.bot-roster-row__preview--approval):not(.bot-roster-row__preview--running) {
-  color: var(--ant-color-text-secondary);
+  color: color-mix(in srgb, var(--ant-color-text) 82%, var(--ant-color-text-secondary));
 }
 
 .bot-roster-row--active .bot-roster-row__time {
-  color: var(--ant-color-text-tertiary);
+  color: var(--ant-color-text-secondary);
 }
 
 .bot-roster-row__avatar {
@@ -613,7 +615,7 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
   height: 9px;
   border-radius: 50%;
   background: var(--ant-color-success);
-  border: 2px solid var(--wise-surface-rail);
+  border: 2px solid var(--bot-roster-surface, var(--wise-surface-rail));
   animation: global-agent-pulse 1.4s ease-in-out infinite;
 }
 
@@ -667,7 +669,7 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
 
 .bot-roster-row__time {
   font-size: 10.5px;
-  color: var(--ant-color-text-quaternary);
+  color: var(--ant-color-text-tertiary);
 }
 
 .bot-roster-row__bottom {
@@ -680,7 +682,7 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11.5px;
-  color: var(--ant-color-text-tertiary);
+  color: var(--ant-color-text-secondary);
 }
 
 .bot-roster-row__preview--approval {
@@ -3176,7 +3178,7 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
   gap: 6px;
   font-size: 11px;
   font-weight: 600;
-  color: var(--ant-color-text-secondary);
+  color: color-mix(in srgb, var(--ant-color-text) 78%, var(--ant-color-text-secondary));
   letter-spacing: 0.02em;
 }
 
@@ -3309,6 +3311,10 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  background: color-mix(in srgb, var(--ant-color-bg-layout) 40%, var(--ant-color-bg-container));
+}
+
+:root[data-wise-theme="dark"] .bot-team-stage {
   background: var(--ant-color-bg-layout);
 }
 
@@ -3670,7 +3676,7 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
   margin: 0 0 18px;
   font-size: 13px;
   line-height: 1.6;
-  color: var(--ant-color-text-secondary);
+  color: color-mix(in srgb, var(--ant-color-text) 78%, var(--ant-color-text-secondary));
 }
 
 .bot-team-stage__empty-avatars {
@@ -3686,7 +3692,7 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  color: var(--ant-color-text-secondary);
+  color: color-mix(in srgb, var(--ant-color-text) 80%, var(--ant-color-text-secondary));
 }
 
 .bot-team-stage__empty-avatar-item.is-lead span {
@@ -3746,7 +3752,7 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
   border: 1px solid var(--ant-color-border-secondary);
   border-radius: 10px;
   padding: 9px 12px;
-  background: var(--wise-surface-recessed);
+  background: color-mix(in srgb, var(--ant-color-bg-layout) 45%, var(--ant-color-bg-container));
   color: var(--ant-color-text);
   font-size: 12.5px;
   text-align: left;

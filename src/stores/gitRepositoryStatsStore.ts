@@ -63,8 +63,11 @@ function releasePath(pathKey: string): void {
   if (!entry) return;
   entry.consumers = Math.max(0, entry.consumers - 1);
   if (entry.consumers > 0) return;
-  entriesByPath.delete(pathKey);
   listenersByPath.delete(pathKey);
+  // 保留零消费者条目作为 LRU 热缓存，切回仓库时首帧立即可见上次统计值而不闪 +0/-0。
+  entriesByPath.delete(pathKey);
+  entriesByPath.set(pathKey, entry);
+  trimWarmPaths();
 }
 
 function trimWarmPaths(): void {

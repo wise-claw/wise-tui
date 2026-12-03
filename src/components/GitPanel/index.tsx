@@ -15,9 +15,8 @@ import {
   gitStatus,
   gitUnstage,
   gitUnstageAll,
-  startGitWatcher,
-  stopGitWatcher,
 } from "../../services/git";
+import { acquireGitWatcherPaths } from "../../services/gitWatcherCoordinator";
 import {
   getResolvedGitStatus,
   peekInFlightWarmGitStatus,
@@ -319,14 +318,14 @@ function GitSingleRepoPanel({
         clearTimeout(watcherRefreshTimer.current);
         watcherRefreshTimer.current = null;
       }
-      void stopGitWatcher().catch(() => { });
       return;
     }
 
     let watcherStartCancelled = false;
+    let releaseWatcher: (() => void) | null = null;
     const watcherStartTimer = window.setTimeout(() => {
       if (watcherStartCancelled) return;
-      void startGitWatcher(repositoryPath).catch(() => { });
+      releaseWatcher = acquireGitWatcherPaths(repositoryPath);
     }, GIT_WATCHER_START_DEFER_MS);
     const unlisten = listen<{ path?: string }>("git-changed", (event) => {
       const changedPath = event.payload?.path?.trim();
@@ -351,12 +350,12 @@ function GitSingleRepoPanel({
     return () => {
       watcherStartCancelled = true;
       window.clearTimeout(watcherStartTimer);
+      releaseWatcher?.();
       if (watcherRefreshTimer.current) {
         clearTimeout(watcherRefreshTimer.current);
         watcherRefreshTimer.current = null;
       }
       safeUnlistenPromise(unlisten);
-      void stopGitWatcher().catch(() => { });
     };
   }, [repositoryPath, loadStatus]);
 

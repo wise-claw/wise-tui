@@ -39,4 +39,24 @@ describe("gitRepositoryStatsStore", () => {
     expect(getGitRepositoryStatsSnapshot("/repo/0").additions).toBe(0);
     expect(getGitRepositoryStatsSnapshot("/repo/39").additions).toBe(40);
   });
+
+  test("preserves warm snapshot when last subscriber unsubscribes so switching back is instant", () => {
+    resetGitRepositoryStatsStoreForTests();
+    const unsub = subscribeGitRepositoryStats("/repo/switch", () => undefined);
+    applyGitRepositoryStatsFromStatus("/repo/switch", {
+      additions: 18,
+      deletions: 12,
+      ahead: 1,
+      behind: 0,
+      branch: "main",
+    });
+    unsub();
+    expect(getGitRepositoryStatsSnapshot("/repo/switch")).toEqual({
+      additions: 18,
+      deletions: 12,
+      ahead: 1,
+      behind: 0,
+      branch: "main",
+    });
+  });
 });

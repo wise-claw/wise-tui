@@ -5,7 +5,7 @@ import { useScrollEndClass } from "../../hooks/useScrollEndClass";
 import { GitHistoryDrawer } from "./GitHistoryDrawer";
 import { GitPanelMoreMenu } from "./GitPanelMoreMenu";
 import { safeUnlistenPromise } from "../../utils/safeTauriUnlisten";
-import { startGitWatcher, stopGitWatcher } from "../../services/git";
+import { acquireGitWatcherPaths } from "../../services/gitWatcherCoordinator";
 import { openRepositoryRemoteInBrowser } from "../../services/openRepositoryRemote";
 import {
   pullWorkspaceRepositories,
@@ -120,14 +120,14 @@ export function GitMultiRepoPanel({
       clearTimeout(watcherRestartTimerRef.current);
     }
 
+    let releaseWatcher: (() => void) | null = null;
     watcherRestartTimerRef.current = setTimeout(() => {
       watcherRestartTimerRef.current = null;
       const paths = [...watchedPathsRef.current].filter((path) => validPaths.has(path));
       if (paths.length === 0) {
-        void stopGitWatcher().catch(() => {});
         return;
       }
-      void startGitWatcher(paths).catch(() => {});
+      releaseWatcher = acquireGitWatcherPaths(paths);
     }, GIT_MULTI_REPO_WATCHER_RESTART_MS);
 
     return () => {
@@ -135,7 +135,7 @@ export function GitMultiRepoPanel({
         clearTimeout(watcherRestartTimerRef.current);
         watcherRestartTimerRef.current = null;
       }
-      void stopGitWatcher().catch(() => {});
+      releaseWatcher?.();
     };
   }, [repositoryEntries, watchedPathsVersion]);
 

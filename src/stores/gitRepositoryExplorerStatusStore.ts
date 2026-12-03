@@ -5,11 +5,8 @@ import {
   explorerGitStatusIndexEqual,
   type ExplorerGitStatusIndex,
 } from "../components/GitPanel/repositoryExplorerGitStatus";
-import {
-  GIT_STATUS_BACKGROUND_REFRESH_MS,
-  GIT_WATCHER_REFRESH_MS,
-} from "../components/GitPanel/gitPanelUtils";
 import { gitStatus } from "../services/git";
+import { acquireGitWatcherPaths } from "../services/gitWatcherCoordinator";
 import {
   getResolvedGitStatus,
   peekWarmGitStatus,
@@ -24,8 +21,12 @@ import {
   registerGitRepositoryStatsExplorerBridge,
 } from "./gitRepositoryStatsStore";
 
-const VISIBLE_POLL_INTERVAL_MS = 10000;
+const VISIBLE_POLL_INTERVAL_MS = 5000;
 const HIDDEN_POLL_INTERVAL_MS = 30000;
+/** Rust watcher 已有 250ms 固定窗口防抖，前端只需短防抖合并并发推送。 */
+const EXPLORER_GIT_CHANGED_DEBOUNCE_MS = 100;
+/** 切仓命中热缓存后尽快在后台补一次最新状态，避免长时间停留旧数字。 */
+const WARM_BACKGROUND_REFRESH_MS = 250;
 
 type PathEntry = {
   index: ExplorerGitStatusIndex;
@@ -34,18 +35,22 @@ type PathEntry = {
   refreshSeq: number;
   consumers: number;
   backgroundRefreshTimer: ReturnType<typeof setTimeout> | null;
+  releaseWatcher: () => void;
 };
 
 type Listener = () => void;
 
 const entriesByPath = new Map<string, PathEntry>();
 const listenersByPath = new Map<string, Set<Listener>>();
+const pendingGitChangedPaths = new Set<string>();
+let pendingGitChangedAll = false;
 let disposePoll: (() => void) | null = null;
 let pollConsumerPaths = 0;
 let gitChangedUnlisten: (() => void) | null = null;
 let gitChangedListenPromise: Promise<void> | null = null;
 let gitChangedListenerConsumers = 0;
 let gitChangedRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let windowFocusCleanup: (() => void) | null = null;
 
 function normalizePath(path: string): string {
   return path.trim();
@@ -106,14 +111,33 @@ function refreshAllPaths(): void {
   }
 }
 
-function scheduleGitChangedRefresh(): void {
+function scheduleGitChangedRefresh(changedPath?: string): void {
+  const normalized = changedPath ? normalizePath(changedPath) : "";
+  if (normalized) {
+    pendingGitChangedPaths.add(normalized);
+  } else {
+    pendingGitChangedAll = true;
+  }
   if (gitChangedRefreshTimer) {
     clearTimeout(gitChangedRefreshTimer);
   }
   gitChangedRefreshTimer = setTimeout(() => {
     gitChangedRefreshTimer = null;
-    refreshAllPaths();
-  }, GIT_WATCHER_REFRESH_MS);
+    const refreshAll = pendingGitChangedAll;
+    const paths = [...pendingGitChangedPaths];
+    pendingGitChangedAll = false;
+    pendingGitChangedPaths.clear();
+    if (refreshAll) {
+      refreshAllPaths();
+      return;
+    }
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+    for (const pathKey of paths) {
+      if (entriesByPath.has(pathKey)) {
+        void refreshPath(pathKey, true);
+      }
+    }
+  }, EXPLORER_GIT_CHANGED_DEBOUNCE_MS);
 }
 
 function ensurePollLoop(): void {
@@ -135,9 +159,18 @@ function stopPollLoopIfIdle(): void {
 }
 
 function ensureGitChangedListener(): void {
+  if (!windowFocusCleanup && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    const handleFocus = () => {
+      refreshAllPaths();
+    };
+    window.addEventListener("focus", handleFocus);
+    windowFocusCleanup = () => {
+      window.removeEventListener("focus", handleFocus);
+    };
+  }
   if (gitChangedUnlisten || gitChangedListenPromise) return;
-  gitChangedListenPromise = listen<{ path?: string }>("git-changed", () => {
-    scheduleGitChangedRefresh();
+  gitChangedListenPromise = listen<{ path?: string }>("git-changed", (event) => {
+    scheduleGitChangedRefresh(event?.payload?.path);
   })
     .then((unlisten) => {
       gitChangedListenPromise = null;
@@ -157,9 +190,15 @@ function ensureGitChangedListener(): void {
 
 function releaseGitChangedListener(): void {
   if (gitChangedListenerConsumers > 0) return;
+  pendingGitChangedAll = false;
+  pendingGitChangedPaths.clear();
   if (gitChangedRefreshTimer) {
     clearTimeout(gitChangedRefreshTimer);
     gitChangedRefreshTimer = null;
+  }
+  if (windowFocusCleanup) {
+    windowFocusCleanup();
+    windowFocusCleanup = null;
   }
   if (gitChangedUnlisten) {
     gitChangedUnlisten();
@@ -202,6 +241,7 @@ function acquirePath(pathKey: string): PathEntry {
     refreshSeq: 0,
     consumers: 1,
     backgroundRefreshTimer: null,
+    releaseWatcher: acquireGitWatcherPaths(pathKey),
   };
   const resolved = getResolvedGitStatus(pathKey);
   if (resolved) {
@@ -216,7 +256,7 @@ function acquirePath(pathKey: string): PathEntry {
     created.backgroundRefreshTimer = setTimeout(() => {
       created.backgroundRefreshTimer = null;
       void refreshPath(pathKey, true);
-    }, GIT_STATUS_BACKGROUND_REFRESH_MS);
+    }, WARM_BACKGROUND_REFRESH_MS);
   } else {
     void refreshPath(pathKey);
   }
@@ -229,6 +269,7 @@ function releasePath(pathKey: string): void {
   entry.consumers = Math.max(0, entry.consumers - 1);
   if (entry.consumers > 0) return;
   clearBackgroundRefreshTimer(entry);
+  entry.releaseWatcher();
   entriesByPath.delete(pathKey);
   listenersByPath.delete(pathKey);
   pollConsumerPaths = Math.max(0, pollConsumerPaths - 1);
@@ -282,9 +323,15 @@ export function resetGitRepositoryExplorerStatusStoreForTests(): void {
     disposePoll();
     disposePoll = null;
   }
+  pendingGitChangedAll = false;
+  pendingGitChangedPaths.clear();
   if (gitChangedRefreshTimer) {
     clearTimeout(gitChangedRefreshTimer);
     gitChangedRefreshTimer = null;
+  }
+  if (windowFocusCleanup) {
+    windowFocusCleanup();
+    windowFocusCleanup = null;
   }
   if (gitChangedUnlisten) {
     gitChangedUnlisten();
@@ -293,6 +340,7 @@ export function resetGitRepositoryExplorerStatusStoreForTests(): void {
   gitChangedListenPromise = null;
   for (const entry of entriesByPath.values()) {
     clearBackgroundRefreshTimer(entry);
+    entry.releaseWatcher();
   }
   entriesByPath.clear();
   listenersByPath.clear();
