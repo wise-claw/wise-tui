@@ -60,22 +60,20 @@ export function useGitActionShortcuts(
 ): void {
   const resolveRef = useRef(resolveTarget);
   resolveRef.current = resolveTarget;
-  const runActionRef = useRef(runAction);
-  runActionRef.current = runAction;
+  // 始终通过 ref 持有最新执行器（含默认 runGitShortcutAction），避免 HMR 保留 useEffect([]) 旧闭包。
+  const runActionRef = useRef<GitShortcutActionRunner>(runAction ?? runGitShortcutAction);
+  runActionRef.current = runAction ?? runGitShortcutAction;
   const runningPaths = useRef(new Set<string>());
   useEffect(() => bindGitActionShortcuts(event => resolveRef.current(event), (action, target) => {
     const path = target.repositoryPath.trim();
     if (runningPaths.current.has(path)) return;
     if (action !== "review" && requestGitShortcutAction({ path, action })) return;
     runningPaths.current.add(path);
-    // 快捷键触发即同步上报活动态，不等动态 import / 异步 runner 启动，确保顶栏 Git 徽标即时展示处理态。
+    // 快捷键触发即同步上报活动态，确保顶栏 Git 徽标即时展示处理态。
     const trackActivity = action !== "review";
     if (trackActivity) beginGitOperationActivity(path);
     const nextTarget = { ...target, repositoryPath: path };
-    const runner = runActionRef.current;
-    const task = runner
-      ? Promise.resolve().then(() => runner(action, nextTarget))
-      : runGitShortcutAction(action, nextTarget);
+    const task = Promise.resolve().then(() => runActionRef.current(action, nextTarget));
     void task.catch(error => message.error(`Git 操作失败：${error instanceof Error ? error.message : String(error)}`))
       .finally(() => {
         if (trackActivity) endGitOperationActivity(path);

@@ -53,6 +53,7 @@ import {
   gitCommitPullPushSuccessMessage,
   isGitMergeConflictError,
 } from "../../services/gitCommitPullPush";
+import { runHudGitShortcutAction } from "../../services/gitShortcutAction";
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import "./HudComposerBar.css";
 
@@ -81,8 +82,8 @@ const runHudGitShortcut: GitShortcutActionRunner = (action, target) => {
   const path = target.repositoryPath.trim();
   if (!path || hudGitSyncingRepositoryPaths.has(path)) return;
   hudGitSyncingRepositoryPaths.add(path);
-  return import("../../services/gitShortcutAction")
-    .then(({ runHudGitShortcutAction }) => runHudGitShortcutAction(action, target))
+  return Promise.resolve()
+    .then(() => runHudGitShortcutAction(action, target))
     .finally(() => hudGitSyncingRepositoryPaths.delete(path));
 };
 
