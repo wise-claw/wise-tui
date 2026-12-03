@@ -1,16 +1,16 @@
-/* 左栏统一视觉体系：纯净中性浅灰底色 + 实色白表头 + 锐利白卡，确保高清晰度与专注度。 */
+/* 左栏统一视觉体系：极浅通透灰白底色 + 实色白表头 + 锐利白卡，确保高清晰度与专注度。 */
 .app-left-sidebar {
   --app-sidebar-list-font-size: 13px;
   --app-sidebar-list-row-min-height: 28px;
-  --sidebar-text: var(--ant-color-text-secondary);
-  --sidebar-surface: var(--wise-surface-rail);
-  --sidebar-topbar-surface: var(--wise-surface-rail);
+  --sidebar-text: color-mix(in srgb, var(--ant-color-text) 82%, var(--ant-color-text-secondary));
+  --sidebar-surface: color-mix(in srgb, var(--wise-surface-rail) 45%, #ffffff);
+  --sidebar-topbar-surface: var(--sidebar-surface);
   --sidebar-header-height: var(--wise-subbar-height, 32px);
   --sidebar-header-surface: #ffffff;
   --sidebar-header-title-color: #111827;
   --sidebar-header-bottom-line: #e3e7ee;
   --sidebar-header-shadow: none;
-  --sidebar-content-surface: var(--wise-surface-rail);
+  --sidebar-content-surface: var(--sidebar-surface);
   --app-workspace-rail-left-bg: var(--sidebar-surface);
   --app-workspace-rail-left-tint: linear-gradient(transparent, transparent);
   --app-workspace-rail-left-fallback: var(--sidebar-surface);
@@ -557,9 +557,9 @@
   box-shadow: none;
 }
 
-/* 层级字色区分：一级工作区名称较深、字重 500；二级子会话保持常规字重 400 与次级字色。 */
+/* 层级字色区分：一级工作区名称深墨高对比、字重 500；二级子会话保持常规字重 400 与清晰可读字色。 */
 .app-left-sidebar .app-repository-name {
-  color: color-mix(in srgb, var(--ant-color-text) 88%, var(--ant-color-text-secondary));
+  color: var(--ant-color-text);
   font-weight: 500;
 }
 
@@ -660,12 +660,12 @@
   min-height: 24px;
   height: 24px;
   line-height: 24px;
-  color: var(--ant-color-text-tertiary);
+  color: color-mix(in srgb, var(--ant-color-text-secondary) 85%, var(--ant-color-text-tertiary));
 }
 
 .app-left-sidebar .app-workspace-session-tree__more:hover {
   background: var(--sidebar-hover);
-  color: var(--ant-color-text-secondary);
+  color: var(--ant-color-text);
 }
 
 /* 仓库下属智能体与群组：纳入同一标准层级与缩进网格（Level 1 + Level 2 群成员）。 */
