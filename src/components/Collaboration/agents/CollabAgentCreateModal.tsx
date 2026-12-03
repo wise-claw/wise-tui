@@ -44,7 +44,7 @@ import { loadRepositories } from "../../../services/repository";
 import type { ProjectItem, Repository } from "../../../types";
 import type {
   CollabAgentConfig,
-  CollabEngineCapabilities,
+  CollabCapabilityMatrix,
   CollabResource,
   CollabAgentSummary,
 } from "../../../types/collaboration";
@@ -125,7 +125,7 @@ export function CollabAgentCreateModal({
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [assistants, setAssistants] = useState<AssistantEntry[]>([]);
   const [engines, setEngines] = useState<string[]>([]);
-  const [matrix, setMatrix] = useState<Record<string, CollabEngineCapabilities>>({});
+  const [matrix, setMatrix] = useState<CollabCapabilityMatrix>({});
   const [config, setConfig] = useState<CollabAgentConfig>(emptyAgentConfig);
   const [tab, setTab] = useState("identity");
   /** 表单逐项配置 / 角色模板 / 对话生成草稿：共用同一份状态，随时可切换。 */

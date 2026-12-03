@@ -101,6 +101,7 @@ import { BotAvatar } from "./BotAvatar";
 import { engineDisplayBadge } from "./botWorkbenchHelpers";
 import { splitLeadingProcessNarration } from "./botTeamMessageDisplay";
 import { WindowChromeDragUnderlay } from "../shared/WindowChromeDragUnderlay";
+import { resetOverlayDragCursorOnInteractiveHover } from "../../services/windowChromeDrag";
 import "../ClaudeSessions/index.css";
 
 export interface BotTeamStageProps {
@@ -198,7 +199,7 @@ function summarizeToolArg(input: Record<string, unknown> | undefined): string {
   return "";
 }
 
-function summarizeLiveExecution(session: ClaudeSession | undefined): string | null {
+function summarizeLiveExecution(session: ClaudeSession | null | undefined): string | null {
   if (!session) return null;
   for (let i = session.messages.length - 1; i >= 0; i -= 1) {
     const msg = session.messages[i];
@@ -628,7 +629,6 @@ const TeamChatMessage = memo(function TeamChatMessage({
     ? msg.senderName ?? senderMember?.name ?? msg.senderAgentId
     : "你";
   const isLead = msg.senderAgentId != null && msg.senderAgentId === leadAgentId;
-  const roleBadge = senderMember?.roleBadge || senderRoster?.roleBadge || "";
   const date = new Date(msg.createdAt);
   const timeText = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 

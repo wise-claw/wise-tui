@@ -230,6 +230,9 @@ function LeftSidebarRepoPanelBottomSlotInner({
         repositoryEntries={gitPanelRepositoryEntries}
         search={repositoryFileTreeSearch}
         onSearchChange={onRepositoryFileTreeSearchChange}
+        onEnsureExpanded={() => {
+          setCollapsedPanels((previous) => (previous.files ? { ...previous, files: false } : previous));
+        }}
         onOpenFile={handleOpenExplorerFile}
       />
     </div>

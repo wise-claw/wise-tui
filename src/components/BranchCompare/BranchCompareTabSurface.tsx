@@ -185,6 +185,8 @@ export function BranchCompareTabSurface({
     const remotes = branches.filter((b) => b.isRemote);
     const groups: Array<{
       label: string;
+      value?: string;
+      isCurrent?: boolean;
       options: Array<{ value: string; label: string; isCurrent: boolean }>;
     }> = [];
     if (locals.length > 0) {

@@ -1250,3 +1250,8 @@
 .app-left-sidebar .git-files-explorer-actions .ant-btn .codicon {
   font-size: 14px !important;
 }
+
+.app-left-sidebar .git-files-explorer-actions .ant-btn.git-files-explorer-action--active {
+  color: var(--ant-color-primary) !important;
+  background: color-mix(in srgb, var(--ant-color-primary) 12%, transparent) !important;
+}

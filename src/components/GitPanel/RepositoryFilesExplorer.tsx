@@ -1,13 +1,14 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { HoverHint } from "../shared/HoverHint";
-import { Button, Empty, Input, Menu, Popconfirm, Spin } from "antd";
+import { Button, Empty, Input, Menu, Popconfirm, Spin, type InputRef } from "antd";
 import { ExclamationCircleOutlined } from "@ant-design/icons";
 import {
   ExplorerToolbarCollapseAllIcon,
   ExplorerToolbarNewFileIcon,
   ExplorerToolbarNewFolderIcon,
   ExplorerToolbarRefreshIcon,
+  ExplorerToolbarSearchIcon,
 } from "./explorerTreeChrome";
 import { ExplorerInlineCreateRow } from "./ExplorerInlineCreateRow";
 import { ExplorerSearchResultList } from "./ExplorerSearchResultList";
@@ -42,9 +43,11 @@ export interface RepositoryFilesExplorerProps {
   search: string;
   onOpenFile?: (path: string, options?: GitPanelOpenFileOptions) => void;
   onClearExplorerSearch?: () => void;
-  /** 在仓库标题栏与文件树之间显示搜索框（左栏文件 Tab） */
+  /** 在仓库标题栏与文件树之间显示搜索框（默认折叠，点击搜索按钮后展开） */
   showSearchField?: boolean;
   onSearchChange?: (value: string) => void;
+  /** 面板处于折叠态时，触发搜索等交互前先展开面板。 */
+  onEnsureExpanded?: () => void;
   /** 左栏整合头部：Tab 切换等 */
   headerPrefix?: ReactNode;
   /** 外层栏已展示仓库切换器时，隐藏文件树内标题栏 */
@@ -66,16 +69,48 @@ export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
   onClearExplorerSearch,
   showSearchField = false,
   onSearchChange,
+  onEnsureExpanded,
   headerPrefix,
   hideContextHeader = false,
   explorerRevealTarget,
   active = true,
 }: RepositoryFilesExplorerProps) {
   const trimmedRepositoryPath = repositoryPath.trim();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchInputRef = useRef<InputRef>(null);
+  const canToggleSearch = Boolean(showSearchField && onSearchChange);
+  const isSearchVisible = canToggleSearch && (searchOpen || search.length > 0);
+
+  const handleClearExplorerSearch = useCallback(() => {
+    setSearchOpen(false);
+    onClearExplorerSearch?.();
+  }, [onClearExplorerSearch]);
+
+  const toggleSearch = useCallback(() => {
+    if (!canToggleSearch) return;
+    if (searchOpen || search.length > 0) {
+      setSearchOpen(false);
+      if (search.length > 0) {
+        onSearchChange?.("");
+      }
+      return;
+    }
+    onEnsureExpanded?.();
+    setSearchOpen(true);
+  }, [canToggleSearch, onEnsureExpanded, onSearchChange, search.length, searchOpen]);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const frameId = requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [searchOpen]);
+
   const explorer = useRepositoryFilesExplorer({
     repositoryPath: trimmedRepositoryPath,
     search,
-    onClearExplorerSearch,
+    onClearExplorerSearch: handleClearExplorerSearch,
     explorerRevealTarget,
   });
   const explorerGitStatus = useGitRepositoryExplorerStatus(trimmedRepositoryPath, active);
@@ -339,9 +374,21 @@ export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
     </div>
   );
 
-  const showSearchRow = Boolean(showSearchField && onSearchChange);
   const explorerToolbarActions = (
     <span className="git-files-explorer-actions">
+      {canToggleSearch ? (
+        <HoverHint title={isSearchVisible ? "关闭搜索（Esc）" : "搜索文件"}>
+          <Button
+            type="text"
+            size="small"
+            className={isSearchVisible ? "git-files-explorer-action--active" : undefined}
+            icon={<ExplorerToolbarSearchIcon />}
+            onClick={toggleSearch}
+            aria-label={isSearchVisible ? "关闭搜索" : "搜索文件"}
+            aria-pressed={isSearchVisible}
+          />
+        </HoverHint>
+      ) : null}
       <HoverHint title="新建文件">
         <Button
           type="text"
@@ -395,15 +442,26 @@ export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
         ) : null}
         {explorerToolbarActions}
       </div>
-      {showSearchRow ? (
+      {isSearchVisible ? (
         <div className="git-files-explorer-search">
           <Input
+            ref={searchInputRef}
             className="git-files-explorer-search-field"
             size="small"
             allowClear
+            autoFocus
             placeholder="搜索文件..."
             value={search}
             onChange={(e) => onSearchChange?.(e.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                setSearchOpen(false);
+                if (search.length > 0) {
+                  onSearchChange?.("");
+                }
+              }
+            }}
           />
         </div>
       ) : null}

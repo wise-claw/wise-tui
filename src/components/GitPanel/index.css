@@ -2723,6 +2723,11 @@ button.git-files-explorer-title.git-files-explorer-title--toggle:hover .git-file
   color: var(--ant-color-text);
 }
 
+.git-files-explorer-actions .ant-btn.git-files-explorer-action--active {
+  color: var(--ant-color-primary);
+  background: color-mix(in srgb, var(--ant-color-primary) 12%, transparent) !important;
+}
+
 /* 放弃更改：紧凑 Popconfirm */
 .app-git-discard-popconfirm.ant-popconfirm .ant-popconfirm-inner {
   padding: 8px 10px 6px;

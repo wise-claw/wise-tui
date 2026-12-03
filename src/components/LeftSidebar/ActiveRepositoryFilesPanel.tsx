@@ -27,6 +27,8 @@ interface ActiveRepositoryFilesPanelProps {
   onSearchChange: (value: string) => void;
   onOpenFile?: (path: string, options?: GitPanelOpenFileOptions) => void;
   headerPrefix?: ReactNode;
+  /** 面板折叠态时，触发搜索等交互前展开面板。 */
+  onEnsureExpanded?: () => void;
   /** 右栏 Inspector 内嵌时使用独立布局 class。 */
   variant?: "left-sidebar" | "right-rail" | "workspace-rail";
 }
@@ -39,6 +41,7 @@ export const ActiveRepositoryFilesPanel = memo(function ActiveRepositoryFilesPan
   onSearchChange,
   onOpenFile,
   headerPrefix,
+  onEnsureExpanded,
   variant = "left-sidebar",
 }: ActiveRepositoryFilesPanelProps) {
   const isMultiRepo = repositoryEntries.length >= 2;
@@ -182,6 +185,7 @@ export const ActiveRepositoryFilesPanel = memo(function ActiveRepositoryFilesPan
           search={search}
           showSearchField
           onSearchChange={onSearchChange}
+          onEnsureExpanded={onEnsureExpanded}
           onOpenFile={handleOpenScopedFile}
           onClearExplorerSearch={() => onSearchChange("")}
           hideContextHeader={false}

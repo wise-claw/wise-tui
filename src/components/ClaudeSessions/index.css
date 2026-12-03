@@ -6013,16 +6013,16 @@
   border-color: var(--ant-color-border-secondary, rgba(0, 0, 0, 0.08));
 }
 
-/* 执行工具组：收拢为克制的内凹轨迹卡片，与用户卡/变更卡统一 10px 圆角与边框节奏 */
+/* 执行工具组：直接展示，不加外层背景和边框 */
 .app-message-parts__tool-group--compact {
   display: flex;
   flex-direction: column;
   gap: 0;
-  margin: 10px 0 12px;
-  padding: 5px 8px;
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--wise-surface-recessed) 70%, var(--ant-color-bg-container));
+  margin: 6px 0 8px;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   box-sizing: border-box;
 }
 
@@ -6033,24 +6033,23 @@
   max-width: 100%;
   width: 100%;
   box-sizing: border-box;
-  min-height: 26px;
+  min-height: 24px;
   margin: 0;
-  padding: 3px 6px;
+  padding: 2px 0;
   border: none;
-  border-radius: 7px;
+  border-radius: 0;
   background: transparent;
   text-align: left;
   cursor: pointer;
   font: inherit;
   color: var(--ant-color-text-secondary);
   transition:
-    background-color var(--wise-motion-fast) var(--wise-ease-out),
     color var(--wise-motion-fast) var(--wise-ease-out);
 }
 
 .app-message-parts__tool-group-summary:hover {
   color: var(--ant-color-text);
-  background: var(--wise-row-hover-bg);
+  background: transparent;
 }
 
 .app-message-parts__tool-group-summary__text {
@@ -6177,11 +6176,11 @@
   flex-direction: column;
   gap: 0;
   width: 100%;
-  padding: 2px 4px 3px;
+  padding: 2px 0 3px;
   margin: 0 0 4px;
-  border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 62%, transparent);
-  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 38%, transparent);
+  border-radius: 0;
+  border: none;
+  background: transparent;
   box-sizing: border-box;
 }
 
@@ -12266,14 +12265,14 @@ button.app-message-part-header:disabled:hover {
 .app-message-selection-actions button + button { border-left: 1px solid var(--ant-color-border, #ddd); }
 .app-message-selection-actions button:hover { background: var(--ant-color-fill-secondary, #eee); }
 
-/* 最近一项工具活动：安放在工具轨迹卡内，与摘要行对齐 */
+/* 最近一项工具活动：与摘要行左对齐，直接展示 */
 .app-tool-latest-activity {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
   max-width: 100%;
-  padding: 2px 6px 4px;
+  padding: 2px 0 4px;
   color: var(--ant-color-text-tertiary);
   font-size: 12px;
   line-height: 1.5;
@@ -12398,8 +12397,8 @@ button.app-message-part-header:disabled:hover {
 .app-tool-latest-activity--running::after {
   content: "";
   position: absolute;
-  left: 6px;
-  right: 6px;
+  left: 0;
+  right: 0;
   bottom: 0;
   height: 1.5px;
   border-radius: 999px;

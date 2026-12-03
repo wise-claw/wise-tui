@@ -93,6 +93,7 @@ export function ExplorerTreeFileIcon({ fileName, className }: ExplorerTreeFileIc
 // ── Explorer toolbar actions (VS Code codicons) ──
 
 type ExplorerToolbarCodicon =
+  | "codicon-search"
   | "codicon-new-file"
   | "codicon-new-folder"
   | "codicon-refresh"
@@ -110,6 +111,10 @@ function ExplorerToolbarCodiconIcon({ name, className }: ExplorerToolbarCodiconP
       aria-hidden
     />
   );
+}
+
+export function ExplorerToolbarSearchIcon({ className }: { className?: string } = {}) {
+  return <ExplorerToolbarCodiconIcon name="codicon-search" className={className} />;
 }
 
 export function ExplorerToolbarNewFileIcon({ className }: { className?: string } = {}) {
