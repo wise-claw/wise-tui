@@ -880,6 +880,7 @@ pub fn run() {
             git_commands::git_commit_detail,
             git_commands::git_compare_commits,
             git_commands::git_compare_branches,
+            git_commands::git_compare_branches_page,
             git_commands::git_create_tag,
             git_commands::git_push_tag,
             git_commands::git_delete_tag,

@@ -3,7 +3,7 @@ use git2::build::CheckoutBuilder;
 use git2::{BranchType, Oid, Repository, Sort, Status, StatusOptions};
 use rayon::prelude::*;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -160,6 +160,33 @@ pub(crate) struct GitCompareBranchesResponse {
     behind_count: usize,
     total_additions: usize,
     total_deletions: usize,
+    files: Vec<GitBranchCompareFile>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GitCompareBranchesPageResponse {
+    base_ref: String,
+    head_ref: String,
+    mode: String,
+    base_sha: String,
+    head_sha: String,
+    effective_base_sha: String,
+    merge_base_sha: Option<String>,
+    base_summary: String,
+    head_summary: String,
+    ahead_count: usize,
+    behind_count: usize,
+    total_files: usize,
+    filtered_total_files: usize,
+    added_count: usize,
+    modified_count: usize,
+    deleted_count: usize,
+    offset: usize,
+    limit: usize,
+    has_more: bool,
+    page_additions: usize,
+    page_deletions: usize,
     files: Vec<GitBranchCompareFile>,
 }
 
@@ -1794,30 +1821,8 @@ pub(crate) async fn git_compare_commits(
     .await
 }
 
-fn parse_numstat_z(repo_path: &str, base_sha: &str, head_sha: &str) -> HashMap<String, (usize, usize, bool)> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo_path)
-        .args([
-            "-c",
-            "core.quotepath=false",
-            "diff",
-            "-M",
-            "--numstat",
-            "-z",
-            base_sha,
-            head_sha,
-        ])
-        .env("LC_ALL", "C")
-        .output();
-    let Ok(output) = output else {
-        return HashMap::new();
-    };
-    if !output.status.success() {
-        return HashMap::new();
-    }
-    let tokens: Vec<String> = output
-        .stdout
+fn parse_numstat_z_stdout(stdout: &[u8]) -> HashMap<String, (usize, usize, bool)> {
+    let tokens: Vec<String> = stdout
         .split(|b| *b == 0)
         .map(|slice| String::from_utf8_lossy(slice).to_string())
         .collect();
@@ -1851,6 +1856,67 @@ fn parse_numstat_z(repo_path: &str, base_sha: &str, head_sha: &str) -> HashMap<S
         }
     }
     map
+}
+
+fn parse_numstat_z(repo_path: &str, base_sha: &str, head_sha: &str) -> HashMap<String, (usize, usize, bool)> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo_path)
+        .args([
+            "-c",
+            "core.quotepath=false",
+            "diff",
+            "-M",
+            "--numstat",
+            "-z",
+            base_sha,
+            head_sha,
+        ])
+        .env("LC_ALL", "C")
+        .output();
+    let Ok(output) = output else {
+        return HashMap::new();
+    };
+    if !output.status.success() {
+        return HashMap::new();
+    }
+    parse_numstat_z_stdout(&output.stdout)
+}
+
+fn parse_numstat_z_for_paths(
+    repo_path: &str,
+    base_sha: &str,
+    head_sha: &str,
+    paths: &[String],
+) -> HashMap<String, (usize, usize, bool)> {
+    if paths.is_empty() {
+        return HashMap::new();
+    }
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo_path)
+        .args([
+            "--literal-pathspecs",
+            "-c",
+            "core.quotepath=false",
+            "diff",
+            "--no-renames",
+            "--numstat",
+            "-z",
+            base_sha,
+            head_sha,
+            "--",
+        ])
+        .args(paths)
+        .env("LC_ALL", "C")
+        .output();
+    let Ok(output) = output else {
+        return HashMap::new();
+    };
+    if !output.status.success() {
+        return HashMap::new();
+    }
+    parse_numstat_z_stdout(&output.stdout)
 }
 
 fn git_compare_branches_blocking(
@@ -1982,6 +2048,206 @@ pub(crate) async fn git_compare_branches(
 ) -> Result<GitCompareBranchesResponse, String> {
     run_git_blocking("git_compare_branches", move || {
         git_compare_branches_blocking(path, base_ref, head_ref, mode)
+    })
+    .await
+}
+
+fn git_compare_branches_page_blocking(
+    path: String,
+    base_ref: String,
+    head_ref: String,
+    mode: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    search: Option<String>,
+    status_filter: Option<String>,
+    exclude_paths: Option<Vec<String>>,
+) -> Result<GitCompareBranchesPageResponse, String> {
+    let base_ref_trimmed = base_ref.trim().to_string();
+    let head_ref_trimmed = head_ref.trim().to_string();
+    if base_ref_trimmed.is_empty() || head_ref_trimmed.is_empty() {
+        return Err("请选择基准分支和对比分支".to_string());
+    }
+    let normalized_mode = match mode.as_deref().map(str::trim) {
+        Some("two-dot") => "two-dot".to_string(),
+        _ => "three-dot".to_string(),
+    };
+    let page_offset = offset.unwrap_or(0);
+    let page_limit = limit.unwrap_or(50).clamp(1, 200);
+    let search_kw = search
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase);
+    let normalized_filter = status_filter
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("all");
+    let excluded_set: HashSet<String> = exclude_paths
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+
+    let repo = open_repo(&path)?;
+    let base = find_peeled_commit(&repo, &base_ref_trimmed)?;
+    let head = find_peeled_commit(&repo, &head_ref_trimmed)?;
+    let base_oid = base.id();
+    let head_oid = head.id();
+
+    let merge_base_oid = repo.merge_base(base_oid, head_oid).ok();
+    let (ahead_count, behind_count) = repo
+        .graph_ahead_behind(head_oid, base_oid)
+        .unwrap_or((0, 0));
+
+    let effective_base = if normalized_mode == "three-dot" {
+        if let Some(mb_oid) = merge_base_oid {
+            repo.find_commit(mb_oid).unwrap_or_else(|_| base.clone())
+        } else {
+            base.clone()
+        }
+    } else {
+        base.clone()
+    };
+
+    let effective_base_sha = effective_base.id().to_string();
+    let head_sha = head_oid.to_string();
+    let base_tree = effective_base.tree().map_err(|e| e.to_string())?;
+    let head_tree = head.tree().map_err(|e| e.to_string())?;
+
+    // Pure tree-to-tree diff without find_similar: avoids reading blobs for the entire diff.
+    let diff = repo
+        .diff_tree_to_tree(Some(&base_tree), Some(&head_tree), None)
+        .map_err(|e| e.to_string())?;
+
+    let mut total_files = 0usize;
+    let mut added_count = 0usize;
+    let mut modified_count = 0usize;
+    let mut deleted_count = 0usize;
+    let mut filtered_entries: Vec<(String, String, bool)> = Vec::new();
+
+    for delta in diff.deltas() {
+        let new_p = delta
+            .new_file()
+            .path()
+            .map(|p| p.to_string_lossy().to_string());
+        let old_p = delta
+            .old_file()
+            .path()
+            .map(|p| p.to_string_lossy().to_string());
+        let path_val = new_p.or(old_p).unwrap_or_default();
+        if path_val.is_empty() {
+            continue;
+        }
+        let status_str = delta_status_label(delta.status()).to_string();
+        total_files += 1;
+        match status_str.as_str() {
+            "A" => added_count += 1,
+            "D" => deleted_count += 1,
+            _ => modified_count += 1,
+        }
+
+        let status_match = match normalized_filter {
+            "A" => status_str == "A",
+            "D" => status_str == "D",
+            "M" => status_str != "A" && status_str != "D",
+            "unviewed" => !excluded_set.contains(&path_val),
+            _ => true,
+        };
+        if !status_match {
+            continue;
+        }
+        if let Some(ref kw) = search_kw {
+            if !path_val.to_lowercase().contains(kw) {
+                continue;
+            }
+        }
+        let delta_binary = delta.old_file().is_binary() || delta.new_file().is_binary();
+        filtered_entries.push((path_val, status_str, delta_binary));
+    }
+
+    filtered_entries.sort_by(|left, right| left.0.cmp(&right.0));
+
+    let filtered_total_files = filtered_entries.len();
+    let start = page_offset.min(filtered_total_files);
+    let end = (start + page_limit).min(filtered_total_files);
+    let has_more = end < filtered_total_files;
+    let page_slice = &filtered_entries[start..end];
+
+    let page_paths: Vec<String> = page_slice.iter().map(|(p, _, _)| p.clone()).collect();
+    let line_stats = parse_numstat_z_for_paths(&path, &effective_base_sha, &head_sha, &page_paths);
+
+    let mut page_additions = 0usize;
+    let mut page_deletions = 0usize;
+    let mut files = Vec::with_capacity(page_slice.len());
+
+    for (path_val, status_str, delta_binary) in page_slice {
+        let (additions, deletions, stat_binary) = line_stats
+            .get(path_val)
+            .copied()
+            .unwrap_or((0, 0, false));
+        let is_binary = stat_binary || *delta_binary;
+        page_additions += additions;
+        page_deletions += deletions;
+        files.push(GitBranchCompareFile {
+            path: path_val.clone(),
+            old_path: None,
+            status: status_str.clone(),
+            additions,
+            deletions,
+            is_binary,
+        });
+    }
+
+    Ok(GitCompareBranchesPageResponse {
+        base_ref: base_ref_trimmed,
+        head_ref: head_ref_trimmed,
+        mode: normalized_mode,
+        base_sha: base_oid.to_string(),
+        head_sha,
+        effective_base_sha,
+        merge_base_sha: merge_base_oid.map(|oid| oid.to_string()),
+        base_summary: base.summary().unwrap_or("").to_string(),
+        head_summary: head.summary().unwrap_or("").to_string(),
+        ahead_count,
+        behind_count,
+        total_files,
+        filtered_total_files,
+        added_count,
+        modified_count,
+        deleted_count,
+        offset: start,
+        limit: page_limit,
+        has_more,
+        page_additions,
+        page_deletions,
+        files,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn git_compare_branches_page(
+    path: String,
+    base_ref: String,
+    head_ref: String,
+    mode: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    search: Option<String>,
+    status_filter: Option<String>,
+    exclude_paths: Option<Vec<String>>,
+) -> Result<GitCompareBranchesPageResponse, String> {
+    run_git_blocking("git_compare_branches_page", move || {
+        git_compare_branches_page_blocking(
+            path,
+            base_ref,
+            head_ref,
+            mode,
+            offset,
+            limit,
+            search,
+            status_filter,
+            exclude_paths,
+        )
     })
     .await
 }
@@ -3887,5 +4153,120 @@ mod branch_compare_tests {
         assert_eq!(two_dot.mode, "two-dot");
         assert_eq!(two_dot.effective_base_sha, two_dot.base_sha);
         assert!(two_dot.files.iter().any(|f| f.path == "main_only.txt" && f.status == "D"));
+    }
+
+    #[test]
+    fn compare_branches_page_paginates_filters_and_computes_page_stats() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let path_str = root.to_string_lossy().to_string();
+
+        run_git_test(root, &["init", "-b", "main"]);
+        run_git_test(root, &["config", "user.name", "Test"]);
+        run_git_test(root, &["config", "user.email", "test@example.com"]);
+
+        fs::write(root.join("a_mod.txt"), "line1\nline2\n").unwrap();
+        fs::write(root.join("b_del.txt"), "gone1\ngone2\n").unwrap();
+        run_git_test(root, &["add", "."]);
+        run_git_test(root, &["commit", "-m", "initial"]);
+
+        run_git_test(root, &["checkout", "-b", "feature/page"]);
+        fs::write(root.join("a_mod.txt"), "line1\nline2-edited\nline3\n").unwrap();
+        fs::remove_file(root.join("b_del.txt")).unwrap();
+        fs::write(root.join("c_add.txt"), "new1\nnew2\nnew3\n").unwrap();
+        fs::write(root.join("d_add.txt"), "extra1\n").unwrap();
+        run_git_test(root, &["add", "-A"]);
+        run_git_test(root, &["commit", "-m", "feature changes"]);
+
+        // Page 1: offset 0, limit 2
+        let page1 = git_compare_branches_page_blocking(
+            path_str.clone(),
+            "main".to_string(),
+            "feature/page".to_string(),
+            Some("three-dot".to_string()),
+            Some(0),
+            Some(2),
+            None,
+            None,
+            None,
+        )
+        .expect("page 1");
+
+        assert_eq!(page1.total_files, 4);
+        assert_eq!(page1.filtered_total_files, 4);
+        assert_eq!(page1.added_count, 2);
+        assert_eq!(page1.modified_count, 1);
+        assert_eq!(page1.deleted_count, 1);
+        assert_eq!(page1.offset, 0);
+        assert_eq!(page1.limit, 2);
+        assert!(page1.has_more);
+        assert_eq!(page1.files.len(), 2);
+        assert_eq!(page1.files[0].path, "a_mod.txt");
+        assert_eq!(page1.files[0].additions, 2);
+        assert_eq!(page1.files[0].deletions, 1);
+        assert_eq!(page1.files[1].path, "b_del.txt");
+        assert_eq!(page1.files[1].status, "D");
+        assert_eq!(page1.files[1].deletions, 2);
+        assert_eq!(page1.page_additions, 2);
+        assert_eq!(page1.page_deletions, 3);
+
+        // Page 2: offset 2, limit 2
+        let page2 = git_compare_branches_page_blocking(
+            path_str.clone(),
+            "main".to_string(),
+            "feature/page".to_string(),
+            Some("three-dot".to_string()),
+            Some(2),
+            Some(2),
+            None,
+            None,
+            None,
+        )
+        .expect("page 2");
+
+        assert!(!page2.has_more);
+        assert_eq!(page2.files.len(), 2);
+        assert_eq!(page2.files[0].path, "c_add.txt");
+        assert_eq!(page2.files[0].additions, 3);
+        assert_eq!(page2.files[1].path, "d_add.txt");
+        assert_eq!(page2.files[1].additions, 1);
+
+        // Filter by status = A and search = "d_"
+        let filtered = git_compare_branches_page_blocking(
+            path_str.clone(),
+            "main".to_string(),
+            "feature/page".to_string(),
+            Some("three-dot".to_string()),
+            Some(0),
+            Some(10),
+            Some("d_".to_string()),
+            Some("A".to_string()),
+            None,
+        )
+        .expect("filtered");
+
+        assert_eq!(filtered.total_files, 4);
+        assert_eq!(filtered.filtered_total_files, 1);
+        assert_eq!(filtered.files.len(), 1);
+        assert_eq!(filtered.files[0].path, "d_add.txt");
+
+        // Filter unviewed with exclude_paths
+        let unviewed = git_compare_branches_page_blocking(
+            path_str,
+            "main".to_string(),
+            "feature/page".to_string(),
+            Some("three-dot".to_string()),
+            Some(0),
+            Some(10),
+            None,
+            Some("unviewed".to_string()),
+            Some(vec!["a_mod.txt".to_string(), "b_del.txt".to_string()]),
+        )
+        .expect("unviewed");
+
+        assert_eq!(unviewed.filtered_total_files, 2);
+        assert_eq!(unviewed.files.len(), 2);
+        assert_eq!(unviewed.files[0].path, "c_add.txt");
+        assert_eq!(unviewed.files[1].path, "d_add.txt");
     }
 }

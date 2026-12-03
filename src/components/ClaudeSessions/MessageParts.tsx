@@ -136,16 +136,20 @@ function hasAtLeastThreeListItems(text: string): boolean {
   return false;
 }
 
+type TextRoleVariant = "default" | "process-note" | "final-answer";
+
 const TextPartDisplay = memo(function TextPartDisplay({
   part,
   streaming,
   showPendingHint,
   streamKey,
+  roleVariant = "default",
 }: {
   part: TextPart;
   streaming: boolean;
   showPendingHint: boolean;
   streamKey?: string;
+  roleVariant?: TextRoleVariant;
 }) {
   const text = part.text;
   // 流式期 text 每 token 变化，但 class 仅在结构边界（summary / 长文 / 新段落）变化。
@@ -155,12 +159,24 @@ const TextPartDisplay = memo(function TextPartDisplay({
   const classBucket = streaming
     ? `${Math.floor(text.length / 256)}:${paragraphCount}:${hasList ? "list" : ""}`
     : text.length;
-  const { partClassName, markdownClassName } = useMemo(
-    () => chatAssistantTextPartClassNames(text, streaming),
+  const { partClassName, markdownClassName } = useMemo(() => {
+    if (roleVariant === "process-note") {
+      return {
+        partClassName: "app-message-part app-message-part--text app-message-part--process-note",
+        markdownClassName: undefined,
+      };
+    }
+    const base = chatAssistantTextPartClassNames(text, streaming);
+    if (roleVariant === "final-answer") {
+      return {
+        partClassName: `${base.partClassName} app-message-part--final-answer`,
+        markdownClassName: base.markdownClassName,
+      };
+    }
+    return base;
     // 依赖 classBucket 而非 text：同桶跳过重算；text 仅在 factory 内使用。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [classBucket, streaming],
-  );
+  }, [classBucket, streaming, roleVariant]);
 
   return (
     <div className={partClassName}>
@@ -176,13 +192,26 @@ const TextPartDisplay = memo(function TextPartDisplay({
 }, textPartDisplayEqual);
 
 function textPartDisplayEqual(
-  prev: Readonly<{ part: TextPart; streaming: boolean; showPendingHint: boolean; streamKey?: string }>,
-  next: Readonly<{ part: TextPart; streaming: boolean; showPendingHint: boolean; streamKey?: string }>,
+  prev: Readonly<{
+    part: TextPart;
+    streaming: boolean;
+    showPendingHint: boolean;
+    streamKey?: string;
+    roleVariant?: TextRoleVariant;
+  }>,
+  next: Readonly<{
+    part: TextPart;
+    streaming: boolean;
+    showPendingHint: boolean;
+    streamKey?: string;
+    roleVariant?: TextRoleVariant;
+  }>,
 ): boolean {
   return (
     prev.streaming === next.streaming &&
     prev.showPendingHint === next.showPendingHint &&
     prev.streamKey === next.streamKey &&
+    prev.roleVariant === next.roleVariant &&
     (prev.part === next.part || prev.part.text === next.part.text)
   );
 }
@@ -1612,6 +1641,193 @@ export function buildMergedTextGroups(visibleParts: readonly MessagePart[]): Par
   return out;
 }
 
+export interface MessagePartGroupPartition {
+  /** 最后一个工具/子代理活动（含）之前的所有分组，构成「执行过程」。无工具活动时为空数组。 */
+  processGroups: PartRenderGroup[];
+  /** 最后一个工具/子代理活动之后的分组（最终回答正文）；无工具活动时等于原 groups。 */
+  trailingGroups: PartRenderGroup[];
+  /** 执行过程中工具组 / 子代理活动的步数。 */
+  activityGroupCount: number;
+  /** 执行过程中全部工具 part（供汇总摘要与编辑文件列表复用）。 */
+  processToolParts: ToolUsePart[];
+  /** trailingGroups 中是否包含最终回答正文。 */
+  hasFinalAnswer: boolean;
+}
+
+const AUTO_COLLAPSE_PROCESS_ACTIVITY_THRESHOLD = 4;
+
+function isActivityRenderGroup(group: PartRenderGroup): boolean {
+  return (
+    group.type === "tool_group" ||
+    group.type === "subagent" ||
+    (group.type === "single" && group.part.type === "tool_use")
+  );
+}
+
+function isTextRenderGroup(group: PartRenderGroup): boolean {
+  return group.type === "merged_text" || (group.type === "single" && group.part.type === "text");
+}
+
+/**
+ * 将助手消息的渲染分组拆分为「执行过程」与「最终回答」两层，
+ * 让多步工具调用的中间说明退居次级、最终结论自然突出。
+ */
+export function partitionMessagePartGroups(
+  groups: readonly PartRenderGroup[],
+): MessagePartGroupPartition {
+  let lastActivityIdx = -1;
+  for (let i = groups.length - 1; i >= 0; i -= 1) {
+    if (isActivityRenderGroup(groups[i]!)) {
+      lastActivityIdx = i;
+      break;
+    }
+  }
+  if (lastActivityIdx < 0) {
+    return {
+      processGroups: [],
+      trailingGroups: [...groups],
+      activityGroupCount: 0,
+      processToolParts: [],
+      hasFinalAnswer: false,
+    };
+  }
+  const processGroups = groups.slice(0, lastActivityIdx + 1);
+  const trailingGroups = groups.slice(lastActivityIdx + 1);
+  let activityGroupCount = 0;
+  const processToolParts: ToolUsePart[] = [];
+  for (const group of processGroups) {
+    if (group.type === "tool_group") {
+      activityGroupCount += 1;
+      for (const entry of group.parts) processToolParts.push(entry.part);
+    } else if (group.type === "subagent") {
+      activityGroupCount += 1;
+      processToolParts.push(group.part);
+      for (const child of group.childToolParts) processToolParts.push(child);
+    } else if (group.type === "single" && group.part.type === "tool_use") {
+      activityGroupCount += 1;
+      processToolParts.push(group.part);
+    }
+  }
+  const hasFinalAnswer = trailingGroups.some(isTextRenderGroup);
+  return {
+    processGroups,
+    trailingGroups,
+    activityGroupCount,
+    processToolParts,
+    hasFinalAnswer,
+  };
+}
+
+export type ProcessStepKind = "default" | "edit" | "error" | "running" | "subagent";
+
+export interface ProcessStep {
+  key: string;
+  groups: { group: PartRenderGroup; originalGroupIndex: number }[];
+  kind: ProcessStepKind;
+}
+
+function classifyProcessStepKind(
+  stepGroups: readonly { group: PartRenderGroup; originalGroupIndex: number }[],
+): ProcessStepKind {
+  let hasRunning = false;
+  let hasError = false;
+  let hasEdit = false;
+  let hasSubagent = false;
+
+  const inspectTool = (part: ToolUsePart) => {
+    if (part.status === "running" || part.status === "pending") hasRunning = true;
+    if (part.status === "error" || Boolean(part.error?.trim())) hasError = true;
+    if (isFileEditToolName(part.name) || Boolean(extractToolFileEditPreview(part))) {
+      hasEdit = true;
+    }
+  };
+
+  for (const { group } of stepGroups) {
+    if (group.type === "tool_group") {
+      for (const entry of group.parts) inspectTool(entry.part);
+    } else if (group.type === "subagent") {
+      hasSubagent = true;
+      inspectTool(group.part);
+      for (const child of group.childToolParts) inspectTool(child);
+    } else if (group.type === "single" && group.part.type === "tool_use") {
+      inspectTool(group.part);
+    }
+  }
+
+  if (hasRunning) return "running";
+  if (hasError) return "error";
+  if (hasEdit) return "edit";
+  if (hasSubagent) return "subagent";
+  return "default";
+}
+
+/**
+ * 将执行过程里的扁平分组聚合为「说明 + 对应工具活动」的逻辑步骤，
+ * 配合左侧时间轴节点与步骤间距，让长过程一眼可扫、重点分明。
+ */
+export function buildProcessSteps(
+  processGroups: readonly PartRenderGroup[],
+): ProcessStep[] {
+  const steps: {
+    groups: { group: PartRenderGroup; originalGroupIndex: number }[];
+    hasActivity: boolean;
+  }[] = [];
+
+  for (let idx = 0; idx < processGroups.length; idx += 1) {
+    const group = processGroups[idx]!;
+    const activity = isActivityRenderGroup(group);
+    const current = steps[steps.length - 1];
+
+    if (!current) {
+      steps.push({
+        groups: [{ group, originalGroupIndex: idx }],
+        hasActivity: activity,
+      });
+      continue;
+    }
+
+    if (current.hasActivity) {
+      // 上一步已经以工具活动收尾，新来的说明或工具活动开启下一步。
+      steps.push({
+        groups: [{ group, originalGroupIndex: idx }],
+        hasActivity: activity,
+      });
+    } else {
+      // 上一步只有前置说明/思考，把紧随其后的工具活动归入同一步。
+      current.groups.push({ group, originalGroupIndex: idx });
+      if (activity) current.hasActivity = true;
+    }
+  }
+
+  return steps.map((step, stepIdx) => ({
+    key: `process-step-${step.groups[0]!.originalGroupIndex}-${stepIdx}`,
+    groups: step.groups,
+    kind: classifyProcessStepKind(step.groups),
+  }));
+}
+
+function collectProcessEditFiles(
+  parts: readonly ToolUsePart[],
+  repositoryPath: string | null,
+): TurnFileChangeEntry[] {
+  const edits: { part: ToolUsePart; originalIndex: number }[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    if (part.status === "error" || part.error?.trim()) continue;
+    const expanded = expandFileEditToolParts(part);
+    for (const slice of expanded) {
+      if (extractToolFileEditPreview(slice)) {
+        edits.push({ part: slice, originalIndex: i });
+      }
+    }
+  }
+  if (edits.length === 0) return [];
+  return compactFileEditEntries(
+    dedupePathOnlyFileEditParts(edits).map(({ part }) => part),
+    repositoryPath,
+  );
+}
+
 function messagePartsDisplayEqual(
   prev: Readonly<{
     parts: MessagePart[];
@@ -1656,6 +1872,7 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
   showThinking?: boolean;
   streamId?: string;
 }) {
+  const repositoryPath = useChatRepositoryPath();
   // reasoning 即使正文为空也要渲染（流式启动期的「思考中」卡片）；空正文由
   // ReasoningPartDisplay 走 head 分支（图标 + 思考中/思考:），其余 part 仍按可渲染性过滤。
   // showThinking=false 时 reasoning 直接出局，避免隐藏后仍占位（折叠卡/正在思考卡）。
@@ -1664,6 +1881,50 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
     [parts, showThinking],
   );
   const groups = useMemo(() => buildMergedTextGroups(visibleParts), [visibleParts]);
+  const partition = useMemo(() => partitionMessagePartGroups(groups), [groups]);
+  const processSteps = useMemo(
+    () => buildProcessSteps(partition.processGroups),
+    [partition.processGroups],
+  );
+
+  // 挂载时处于流式态的消息在流式结束后不自动折叠，避免用户正在阅读时突然发生滚动跳动。
+  const mountedStreamingRef = useRef(streaming);
+  const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
+  const { onPointerDown, consumeHadTextSelection } = useClickAfterSelectionGuard();
+
+  const canCollapseProcess =
+    partition.processGroups.length > 0 &&
+    (partition.activityGroupCount >= 2 || (partition.processGroups.length >= 2 && partition.hasFinalAnswer));
+  const shouldAutoCollapse =
+    !streaming &&
+    !mountedStreamingRef.current &&
+    partition.hasFinalAnswer &&
+    partition.activityGroupCount >= AUTO_COLLAPSE_PROCESS_ACTIVITY_THRESHOLD;
+  const processCollapsed =
+    canCollapseProcess && (userExpanded === null ? shouldAutoCollapse : !userExpanded);
+  // 流式执行中默认只渲染最新一步，避免过程说明与工具组逐条叠加撑高消息；
+  // 用户显式展开后仍显示完整过程时间轴。
+  const streamingLatestOnly =
+    streaming &&
+    canCollapseProcess &&
+    userExpanded !== true &&
+    partition.processGroups.length > 1;
+
+  const processSummary = useMemo(
+    () =>
+      partition.processToolParts.length > 0
+        ? buildToolGroupActivitySummary(partition.processToolParts)
+        : null,
+    [partition.processToolParts],
+  );
+  const collapsedProcessEditFiles = useMemo(
+    () =>
+      processCollapsed
+        ? collectProcessEditFiles(partition.processToolParts, repositoryPath)
+        : [],
+    [processCollapsed, partition.processToolParts, repositoryPath],
+  );
+
   if (visibleParts.length === 0) return null;
   if (groups.length === 0) return null;
 
@@ -1688,91 +1949,234 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
         : lastGroup.originalIndex === lastOriginalIdx
     );
 
-  return (
-    <div className="app-message-parts">
-      {groups.map((group, groupIdx) => {
-        const isTrailingGroup = groupIdx === groups.length - 1;
-        if (group.type === "subagent") {
-          const isPendingTail = subagentPending && isTrailingGroup;
+  const renderGroup = (
+    group: PartRenderGroup,
+    groupIdx: number,
+    roleVariant: TextRoleVariant,
+  ) => {
+    const isTrailingGroup = groupIdx === groups.length - 1;
+    if (group.type === "subagent") {
+      const isPendingTail = subagentPending && isTrailingGroup;
+      return (
+        <SubagentToolCard
+          key={`subagent-${group.originalIndex}`}
+          part={group.part}
+          childParts={group.childToolParts}
+          shimmerActive={isPendingTail}
+        />
+      );
+    }
+    if (group.type === "tool_group") {
+      // 流式末段工具组：光波落在摘要行，不再叠底部「思考中」提示。
+      const isPendingTail = toolGroupPending && isTrailingGroup;
+      return (
+        <ToolGroupDisplay
+          key={`tool-group-${groupIdx}`}
+          parts={group.parts}
+          shimmerActive={isPendingTail}
+        />
+      );
+    }
+    if (group.type === "merged_text") {
+      // 多 text part 合并为单段：复用 TextPartDisplay，content 用 joinedText（已带段间 \n\n）。
+      // 使用以首索引为锚的稳定 key（text-run-*），避免相邻 text 流式追加时卸载重建 <Markdown>。
+      const hintHere =
+        streaming && inlinePendingHint && group.lastOriginalIndex === lastOriginalIdx;
+      const mergedPart: TextPart = { type: "text", text: group.joinedText };
+      return (
+        <TextPartDisplay
+          key={`text-run-${group.firstOriginalIndex}`}
+          part={mergedPart}
+          streaming={streaming && isTrailingGroup}
+          showPendingHint={hintHere}
+          streamKey={streamId ? `${streamId}:t${group.firstOriginalIndex}` : undefined}
+          roleVariant={roleVariant}
+        />
+      );
+    }
+    // type === "single"
+    const { part, originalIndex } = group;
+    const key = part.type === "text" ? `text-run-${originalIndex}` : `${part.type}-${originalIndex}`;
+    const hintHere =
+      streaming && inlinePendingHint && originalIndex === lastOriginalIdx;
+    switch (part.type) {
+      case "text":
+        return (
+          <TextPartDisplay
+            key={key}
+            part={part}
+            streaming={streaming && isTrailingGroup}
+            showPendingHint={hintHere}
+            streamKey={streamId ? `${streamId}:t${originalIndex}` : undefined}
+            roleVariant={roleVariant}
+          />
+        );
+      case "reasoning":
+        return (
+          <ReasoningPartDisplay
+            key={key}
+            part={part}
+            streaming={streaming && (isTrailingGroup || lastVisibleIsReasoning)}
+            showPendingHint={
+              hintHere || Boolean(streaming && inlinePendingHint && lastVisibleIsReasoning)
+            }
+            streamKey={streamId ? `${streamId}:r${originalIndex}` : undefined}
+          />
+        );
+      case "tool_use":
+        if (isSubagentToolPart(part)) {
           return (
             <SubagentToolCard
-              key={`subagent-${group.originalIndex}`}
-              part={group.part}
-              childParts={group.childToolParts}
-              shimmerActive={isPendingTail}
+              key={key}
+              part={part}
+              shimmerActive={hintHere}
             />
           );
         }
-        if (group.type === "tool_group") {
-          // 流式末段工具组：光波落在摘要行，不再叠底部「思考中」提示。
-          const isPendingTail = toolGroupPending && isTrailingGroup;
-          return (
-            <ToolGroupDisplay
-              key={`tool-group-${groupIdx}`}
-              parts={group.parts}
-              shimmerActive={isPendingTail}
-            />
-          );
-        }
-        if (group.type === "merged_text") {
-          // 多 text part 合并为单段：复用 TextPartDisplay，content 用 joinedText（已带段间 \n\n）。
-          // 使用以首索引为锚的稳定 key（text-run-*），避免相邻 text 流式追加时卸载重建 <Markdown>。
-          const hintHere =
-            streaming && inlinePendingHint && group.lastOriginalIndex === lastOriginalIdx;
-          const mergedPart: TextPart = { type: "text", text: group.joinedText };
-          return (
-            <TextPartDisplay
-              key={`text-run-${group.firstOriginalIndex}`}
-              part={mergedPart}
-              streaming={streaming && isTrailingGroup}
-              showPendingHint={hintHere}
-              streamKey={streamId ? `${streamId}:t${group.firstOriginalIndex}` : undefined}
-            />
-          );
-        }
-        // type === "single"
-        const { part, originalIndex } = group;
-        const key = part.type === "text" ? `text-run-${originalIndex}` : `${part.type}-${originalIndex}`;
-        const hintHere =
-          streaming && inlinePendingHint && originalIndex === lastOriginalIdx;
-        switch (part.type) {
-          case "text":
-            return (
-              <TextPartDisplay
-                key={key}
-                part={part}
-                streaming={streaming && isTrailingGroup}
-                showPendingHint={hintHere}
-                streamKey={streamId ? `${streamId}:t${originalIndex}` : undefined}
-              />
-            );
-          case "reasoning":
-            return (
-              <ReasoningPartDisplay
-                key={key}
-                part={part}
-                streaming={streaming && (isTrailingGroup || lastVisibleIsReasoning)}
-                showPendingHint={
-                  hintHere || Boolean(streaming && inlinePendingHint && lastVisibleIsReasoning)
-                }
-                streamKey={streamId ? `${streamId}:r${originalIndex}` : undefined}
-              />
-            );
-          case "tool_use":
-            if (isSubagentToolPart(part)) {
-              return (
-                <SubagentToolCard
-                  key={key}
-                  part={part}
-                  shimmerActive={hintHere}
-                />
-              );
-            }
-            return <ToolUsePartDisplay key={key} part={part} />;
-          default:
-            return null;
-        }
-      })}
+        return <ToolUsePartDisplay key={key} part={part} />;
+      default:
+        return null;
+    }
+  };
+
+  const hasProcess = partition.processGroups.length > 0;
+  const showProcessRail =
+    !streamingLatestOnly &&
+    (canCollapseProcess || partition.processGroups.length >= 2 || partition.hasFinalAnswer);
+  const trailingStartIdx = partition.processGroups.length;
+
+  return (
+    <div className={`app-message-parts${hasProcess && partition.hasFinalAnswer ? " app-message-parts--structured" : ""}`}>
+      {hasProcess ? (
+        <div
+          className={`app-message-process${
+            processCollapsed ? " app-message-process--collapsed" : " app-message-process--expanded"
+          }`}
+        >
+          {canCollapseProcess ? (
+            <button
+              type="button"
+              className={`app-message-process__toggle${
+                processCollapsed
+                  ? " app-message-process__toggle--collapsed"
+                  : " app-message-process__toggle--expanded"
+              }`}
+              aria-expanded={!processCollapsed}
+              onPointerDown={onPointerDown}
+              onClick={() => {
+                if (consumeHadTextSelection()) return;
+                setUserExpanded(processCollapsed || streamingLatestOnly);
+              }}
+            >
+              <span className="app-message-process__chevron" aria-hidden>
+                <ChevronIcon expanded={!processCollapsed} />
+              </span>
+              <span className="app-message-process__main">
+                <span className="app-message-process__title">
+                  {streaming ? "正在执行" : "执行过程"}
+                </span>
+                <span className="app-message-process__meta">
+                  {`${partition.activityGroupCount} 步`}
+                </span>
+                {processCollapsed && processSummary?.label ? (
+                  <>
+                    <span className="app-message-process__dot" aria-hidden>·</span>
+                    <span className="app-message-process__summary">{processSummary.label}</span>
+                  </>
+                ) : null}
+                {processCollapsed &&
+                processSummary &&
+                (processSummary.addedLines > 0 || processSummary.removedLines > 0) ? (
+                  <span className="app-message-parts__tool-group-summary__diff" aria-hidden>
+                    {processSummary.addedLines > 0 ? (
+                      <span className="app-message-parts__tool-group-summary__add">
+                        +{processSummary.addedLines}
+                      </span>
+                    ) : null}
+                    {processSummary.removedLines > 0 ? (
+                      <span className="app-message-parts__tool-group-summary__remove">
+                        -{processSummary.removedLines}
+                      </span>
+                    ) : null}
+                  </span>
+                ) : null}
+              </span>
+              <span className="app-message-process__hint">
+                {processCollapsed ? "展开" : streamingLatestOnly ? "展开全部" : "收起"}
+              </span>
+            </button>
+          ) : null}
+
+          {processCollapsed ? (
+            collapsedProcessEditFiles.length > 0 ? (
+              <div className="app-message-process__collapsed-edits">
+                <TurnFilesChangedSummaryCard compact files={collapsedProcessEditFiles} />
+              </div>
+            ) : null
+          ) : (
+            <div
+              className={`app-message-process__body${
+                showProcessRail ? " app-message-process__body--rail" : ""
+              }`}
+            >
+              {streamingLatestOnly ? (
+                <div
+                  className={`app-message-process__step app-message-process__step--${
+                    processSteps[processSteps.length - 1]?.kind ?? "running"
+                  }`}
+                >
+                  {showProcessRail ? (
+                    <span className="app-message-process__step-dot" aria-hidden />
+                  ) : null}
+                  <div className="app-message-process__step-content">
+                    {renderGroup(
+                      partition.processGroups[partition.processGroups.length - 1]!,
+                      partition.processGroups.length - 1,
+                      "process-note",
+                    )}
+                  </div>
+                </div>
+              ) : (
+                processSteps.map((step) => (
+                  <div
+                    key={step.key}
+                    className={`app-message-process__step app-message-process__step--${step.kind}`}
+                  >
+                    {showProcessRail ? (
+                      <span className="app-message-process__step-dot" aria-hidden />
+                    ) : null}
+                    <div className="app-message-process__step-content">
+                      {step.groups.map(({ group, originalGroupIndex }) =>
+                        renderGroup(group, originalGroupIndex, "process-note"),
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {partition.trailingGroups.length > 0 ? (
+        hasProcess && partition.hasFinalAnswer ? (
+          <div
+            className={`app-message-answer${
+              processCollapsed
+                ? " app-message-answer--after-collapsed"
+                : " app-message-answer--after-expanded"
+            }`}
+          >
+            {partition.trailingGroups.map((group, idx) =>
+              renderGroup(group, trailingStartIdx + idx, "final-answer"),
+            )}
+          </div>
+        ) : (
+          partition.trailingGroups.map((group, idx) =>
+            renderGroup(group, trailingStartIdx + idx, "default"),
+          )
+        )
+      ) : null}
     </div>
   );
 }, messagePartsDisplayEqual);

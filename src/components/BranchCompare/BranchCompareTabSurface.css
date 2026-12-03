@@ -185,6 +185,58 @@
   background: var(--ant-color-primary);
 }
 
+.bc-shortcut-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.bc-shortcut-guide {
+  width: 268px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.bc-shortcut-guide__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+
+.bc-shortcut-guide__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bc-shortcut-guide__kbd {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid var(--ant-color-border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--ant-color-fill-quaternary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--ant-color-text-secondary);
+  white-space: nowrap;
+}
+
+.bc-shortcut-guide__desc {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+  text-align: right;
+}
+
+.bc-shortcut-guide__hint {
+  font-size: 11px;
+  color: var(--ant-color-text-tertiary);
+  border-top: 1px solid var(--ant-color-border-secondary);
+  padding-top: 6px;
+}
+
 .bc-options-popover {
   width: 244px;
   display: flex;
@@ -371,6 +423,23 @@
   padding: 24px 8px;
 }
 
+.bc-file-tree__pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  flex-shrink: 0;
+}
+
+.bc-file-tree__pager-text {
+  font-size: 11px;
+  color: var(--ant-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 .bc-tree-list {
   display: flex;
   flex-direction: column;
@@ -471,6 +540,10 @@
   white-space: nowrap;
 }
 
+.bc-tree-row--file .bc-tree-label {
+  font-weight: 600;
+}
+
 .bc-tree-meta {
   display: inline-flex;
   align-items: center;
@@ -566,6 +639,19 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.bc-load-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 14px 0 6px;
+}
+
+.bc-load-more__hint {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
 }
 
 /* ── Diff Card (overflow: clip preserves sticky card headers!) ── */

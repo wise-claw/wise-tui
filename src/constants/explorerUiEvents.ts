@@ -17,3 +17,13 @@ export function requestExplorerFocus(target: ExplorerRevealTarget): void {
     }),
   );
 }
+
+export const WISE_EXPLORER_COLLAPSE_TOGGLE_REQUESTED = "wise:explorer-collapse-toggle-requested";
+
+/** 请求收起 / 展开左栏文件树（⌘E / Ctrl+E）；Tab 模式下展开时同时切到「文件」Tab。 */
+export function requestExplorerCollapseToggle(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  window.dispatchEvent(new CustomEvent(WISE_EXPLORER_COLLAPSE_TOGGLE_REQUESTED));
+}

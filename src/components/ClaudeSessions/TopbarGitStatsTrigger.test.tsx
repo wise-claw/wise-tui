@@ -1,6 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Repository } from "../../types";
+import {
+  beginGitOperationActivity,
+  endGitOperationActivity,
+  resetGitOperationActivityStoreForTests,
+} from "../../stores/gitOperationActivityStore";
 import {
   resolveTopbarGitPanelEntries,
   TopbarGitStatsTrigger,
@@ -16,6 +21,10 @@ const makeRepo = (id: number, path: string, name: string): Repository => ({
 });
 
 describe("TopbarGitStatsTrigger", () => {
+  afterEach(() => {
+    resetGitOperationActivityStoreForTests();
+  });
+
   test("主屏统一以 dropdown 弹层展示 Git 操作内容（暴露 aria-haspopup=dialog）", () => {
     const html = renderToStaticMarkup(
       <TopbarGitStatsTrigger
@@ -49,6 +58,61 @@ describe("TopbarGitStatsTrigger", () => {
     expect(html).toContain("−1");
     expect(html).toContain('aria-haspopup="dialog"');
     expect(html).toContain('aria-expanded="false"');
+  });
+
+  test("徽标展示当前分支名（stats 未就绪时退回仓库元数据）", () => {
+    const html = renderToStaticMarkup(
+      <TopbarGitStatsTrigger
+        repositoryPath="/repo/wise-tui"
+        repositoryName="wise-tui"
+        repositories={[makeRepo(1, "/repo/wise-tui", "wise-tui")]}
+        gitStats={{ additions: 3, deletions: 1, ahead: 0, behind: 0, branch: "feat/wireless-adb" }}
+        paneIndex={0}
+      />,
+    );
+    expect(html).toContain("feat/wireless-adb");
+    expect(html).toContain("app-chat-topbar-git-stats__branch");
+
+    const fallbackHtml = renderToStaticMarkup(
+      <TopbarGitStatsTrigger
+        repositoryPath="/repo/wise-tui"
+        repositoryName="wise-tui"
+        activeRepository={makeRepo(1, "/repo/wise-tui", "wise-tui")}
+        repositories={[makeRepo(1, "/repo/wise-tui", "wise-tui")]}
+        gitStats={{ additions: 3, deletions: 1, ahead: 0, behind: 0 }}
+        paneIndex={0}
+      />,
+    );
+    expect(fallbackHtml).toContain("main");
+  });
+
+  test("弹层外仍有在途 Git 操作时徽标展示处理态", () => {
+    beginGitOperationActivity("/repo/wise-tui");
+    const html = renderToStaticMarkup(
+      <TopbarGitStatsTrigger
+        repositoryPath="/repo/wise-tui"
+        repositoryName="wise-tui"
+        repositories={[makeRepo(1, "/repo/wise-tui", "wise-tui")]}
+        gitStats={{ additions: 3, deletions: 1, ahead: 0, behind: 0 }}
+        paneIndex={0}
+      />,
+    );
+    expect(html).toContain('aria-busy="true"');
+    expect(html).toContain("app-chat-topbar-git-stats--busy");
+    expect(html).toContain("Git 操作进行中");
+
+    endGitOperationActivity("/repo/wise-tui");
+    const idleHtml = renderToStaticMarkup(
+      <TopbarGitStatsTrigger
+        repositoryPath="/repo/wise-tui"
+        repositoryName="wise-tui"
+        repositories={[makeRepo(1, "/repo/wise-tui", "wise-tui")]}
+        gitStats={{ additions: 3, deletions: 1, ahead: 0, behind: 0 }}
+        paneIndex={0}
+      />,
+    );
+    expect(idleHtml).toContain('aria-busy="false"');
+    expect(idleHtml).not.toContain("app-chat-topbar-git-stats--busy");
   });
 
   test("resolveTopbarGitPanelEntries 支持单仓、父目录多子仓与多仓工作区成员", () => {

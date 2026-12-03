@@ -106,6 +106,8 @@ function ClaudeChatMessageRowInner({
     const orphanMarkdown =
       msg.role === "assistant" && !streamingThisBubble ? assistantOrphanMarkdownText(msg) : "";
     if (msg.parts && msg.parts.length > 0) {
+      const hasToolParts = msg.parts.some((part) => part.type === "tool_use");
+      const orphanClasses = orphanMarkdown ? chatAssistantTextPartClassNames(orphanMarkdown) : null;
       return (
         <>
           <MessagePartsDisplay
@@ -115,7 +117,25 @@ function ClaudeChatMessageRowInner({
             showThinking={showThinking}
             streamId={`${sessionId ?? "local"}:${msg.id}`}
           />
-          {orphanMarkdown ? renderAssistantMarkdownPart(orphanMarkdown, false) : null}
+          {orphanMarkdown && orphanClasses ? (
+            hasToolParts ? (
+              <div className="app-message-answer app-message-answer--after-expanded">
+                {renderAssistantMarkdownPart(
+                  orphanMarkdown,
+                  false,
+                  `${orphanClasses.partClassName} app-message-part--final-answer`,
+                  orphanClasses.markdownClassName,
+                )}
+              </div>
+            ) : (
+              renderAssistantMarkdownPart(
+                orphanMarkdown,
+                false,
+                orphanClasses.partClassName,
+                orphanClasses.markdownClassName,
+              )
+            )
+          ) : null}
         </>
       );
     }

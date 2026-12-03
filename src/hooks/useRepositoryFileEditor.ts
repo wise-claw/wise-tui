@@ -76,6 +76,8 @@ import {
 import {
   createBranchCompareTabPath,
   isBranchCompareTabPath,
+  readRememberedBranchCompareSelection,
+  writeRememberedBranchCompareSelection,
   type BranchCompareDiffMode,
   type BranchCompareTabState,
 } from "../utils/branchCompareTab";
@@ -1357,6 +1359,12 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         const nextHead = options?.headRef?.trim();
         const nextMode = options?.mode;
         if (nextBase || nextHead || nextMode) {
+          const merged = {
+            baseRef: nextBase ?? existing.branchCompare.baseRef,
+            headRef: nextHead ?? existing.branchCompare.headRef,
+            mode: nextMode ?? existing.branchCompare.mode,
+          };
+          writeRememberedBranchCompareSelection(rootPath, merged);
           updatePaneTabs(paneIndex, (prev) =>
             prev.map((t) =>
               t.relativePath === tabPath && t.branchCompare
@@ -1365,9 +1373,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
                     branchCompare: {
                       ...t.branchCompare,
                       repositoryName: options?.repositoryName ?? t.branchCompare.repositoryName,
-                      baseRef: nextBase ?? t.branchCompare.baseRef,
-                      headRef: nextHead ?? t.branchCompare.headRef,
-                      mode: nextMode ?? t.branchCompare.mode,
+                      ...merged,
                     },
                   }
                 : t,
@@ -1377,6 +1383,16 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         updatePaneActivePath(paneIndex, () => tabPath);
         return;
       }
+      // 未显式指定分支时恢复该仓库上次选择的基准/对比分支（跨会话记忆）。
+      const remembered = readRememberedBranchCompareSelection(rootPath);
+      const initialBase = options?.baseRef?.trim() || remembered?.baseRef || "";
+      const initialHead = options?.headRef?.trim() || remembered?.headRef || "";
+      const initialMode = options?.mode ?? remembered?.mode ?? "three-dot";
+      writeRememberedBranchCompareSelection(rootPath, {
+        baseRef: initialBase,
+        headRef: initialHead,
+        mode: initialMode,
+      });
       const slot: FileEditorTab = {
         relativePath: tabPath,
         rootPath,
@@ -1387,9 +1403,9 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         branchCompare: {
           repositoryPath: rootPath,
           repositoryName: options?.repositoryName,
-          baseRef: options?.baseRef?.trim() ?? "",
-          headRef: options?.headRef?.trim() ?? "",
-          mode: options?.mode ?? "three-dot",
+          baseRef: initialBase,
+          headRef: initialHead,
+          mode: initialMode,
         },
       };
       updatePaneTabs(paneIndex, (prev) => [...prev, slot]);
@@ -1400,6 +1416,19 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
 
   const updateBranchCompareTab = useCallback(
     (relativePath: string, patch: Partial<BranchCompareTabState>) => {
+      // 用户切换基准/对比分支或对比模式时，按仓库记住最新选择供下次打开恢复。
+      if (patch.baseRef !== undefined || patch.headRef !== undefined || patch.mode !== undefined) {
+        const current = fileEditorTabsRef.current
+          .get(paneIndex)
+          ?.find((t) => t.relativePath === relativePath && t.branchCompare)?.branchCompare;
+        if (current) {
+          writeRememberedBranchCompareSelection(current.repositoryPath, {
+            baseRef: patch.baseRef ?? current.baseRef,
+            headRef: patch.headRef ?? current.headRef,
+            mode: patch.mode ?? current.mode,
+          });
+        }
+      }
       updatePaneTabs(paneIndex, (prev) => {
         const idx = prev.findIndex((t) => t.relativePath === relativePath && t.branchCompare);
         if (idx < 0) return prev;

@@ -4,9 +4,9 @@ import { setAppThemeMode, useAppTheme } from "../../stores/appThemeStore";
 import { PageMonitorTopbarTrigger } from "../ChromeDevtoolsMonitor";
 import { BrowserAutomationTopbarTrigger } from "../BrowserAutomation/BrowserAutomationTopbarTrigger";
 import { ComputerUseSettingsTrigger } from "../ComputerUseMcpSection/ComputerUseSettingsTrigger";
-import { Dropdown, message, type MenuProps } from "antd";
+import { Dropdown, message, Modal, Spin, type MenuProps } from "antd";
 import { HoverHint } from "../shared/HoverHint";
-import { memo, useCallback, useContext, useMemo, useState } from "react";
+import { memo, Suspense, useCallback, useContext, useMemo, useState } from "react";
 import type { ClaudeSession } from "../../types";
 import { PANE_COUNT_OPTIONS, type PaneCount } from "../../constants/mainLayoutWidths";
 import { useFileTreeOpenOnRight } from "../../hooks/useFileTreeOpenOnRight";
@@ -17,8 +17,14 @@ import {
   type SessionFeedbackLoopTopbarTriggerProps,
 } from "./SessionFeedbackLoopTopbarTrigger";
 import { topbarOverflowMenuIcon, type SessionTopbarOverflowPanel } from "./topbarOverflowMenuIcons";
+import { toggleFloatingSession, useFloatingSessionOpen } from "../../stores/floatingSessionStore";
 import { RepositoryFileEditorOpenFileContext } from "../RepositoryFileEditorOpenFileContext";
 import { WEB_PREVIEW_NEW_TAB_URL } from "../../utils/webPreviewUrl";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
+
+const AppShortcutsPopoverBodyLazy = lazyWithRetry(() =>
+  import("../AppShortcutsPopoverBody").then((module) => ({ default: module.AppShortcutsPopoverBody })),
+);
 
 export type { SessionTopbarOverflowPanel };
 
@@ -51,6 +57,8 @@ export interface ClaudeChatSessionTopbarOverflowProps {
   paneIndex?: number;
   terminalActive?: boolean;
   onToggleTerminal?: () => void;
+  /** 窗口级「浮窗会话」入口（仅第一屏）；从顶栏收进更多菜单。 */
+  floatingSessionEnabled?: boolean;
 }
 
 export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTopbarOverflow({
@@ -68,9 +76,12 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
   paneIndex = 0,
   terminalActive = false,
   onToggleTerminal,
+  floatingSessionEnabled = false,
 }: ClaudeChatSessionTopbarOverflowProps) {
   const { mode: themeMode } = useAppTheme();
+  const floatingSessionOpen = useFloatingSessionOpen();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [shortcutsGuideOpen, setShortcutsGuideOpen] = useState(false);
   const [activePanel, setActivePanel] = useState<SessionTopbarOverflowPanel | null>(null);
   const filesOpenOnRight = useFileTreeOpenOnRight();
   const [savingAttachmentPlacement, setSavingAttachmentPlacement] = useState(false);
@@ -98,6 +109,7 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
     });
     if (openWebPageFile) items.push({ key: "webPage", label: "打开网页" });
     if (onToggleTerminal) items.push({ key: "terminal", label: `${terminalActive ? "收起内置终端" : "打开内置终端"}（Ctrl+\u0060）` });
+    if (floatingSessionEnabled) items.push({ key: "floatingSession", label: `${floatingSessionOpen ? "关闭浮窗会话" : "打开浮窗会话"}（⌥F / Alt+F）` });
     items.push(
       { key: "sessionDataLink", label: "全链路分析" },
       { key: "sessionFeedbackLoop", label: "反馈神经网" },
@@ -107,9 +119,10 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
     }
     if (browserToolsEnabled) items.push({ key: "browserAutomation", label: "浏览器设置" });
     items.push({ key: "computerUse", label: "桌面控制设置" });
+    items.push({ key: "shortcutsGuide", label: "快捷键指引" });
     if (themeEnabled) items.push({ key: "theme", label: `主题 · ${WISE_THEME_MODE_LABELS[themeMode]}` });
     return items;
-  }, [themeEnabled, themeMode, browserToolsEnabled, onChangePaneCount, onToggleTerminal, paneChangeInFlight, paneCount, terminalActive, filesOpenOnRight, savingAttachmentPlacement, openWebPageFile]);
+  }, [themeEnabled, themeMode, browserToolsEnabled, onChangePaneCount, onToggleTerminal, paneChangeInFlight, paneCount, terminalActive, filesOpenOnRight, savingAttachmentPlacement, openWebPageFile, floatingSessionEnabled, floatingSessionOpen]);
 
   const handlePanelOpenChange = useCallback((panel: SessionTopbarOverflowPanel, open: boolean) => {
     setActivePanel((current) => open ? panel : current === panel ? null : current);
@@ -151,7 +164,7 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
     });
   }, [overflowItems, paneChangeInFlight, paneCount]);
 
-  if ((!repositoryPath.trim() && !onChangePaneCount && !onToggleTerminal && !browserToolsEnabled && !themeEnabled) || overflowItems.length === 0) {
+  if ((!repositoryPath.trim() && !onChangePaneCount && !onToggleTerminal && !browserToolsEnabled && !themeEnabled && !floatingSessionEnabled) || overflowItems.length === 0) {
     return null;
   }
 
@@ -193,6 +206,16 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
             }
             if (key === "terminal") {
               onToggleTerminal?.();
+              setMenuOpen(false);
+              return;
+            }
+            if (key === "floatingSession") {
+              toggleFloatingSession();
+              setMenuOpen(false);
+              return;
+            }
+            if (key === "shortcutsGuide") {
+              setShortcutsGuideOpen(true);
               setMenuOpen(false);
               return;
             }
@@ -261,6 +284,21 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
           open={activePanel === "sessionFeedbackLoop"}
           onOpenChange={(open) => handlePanelOpenChange("sessionFeedbackLoop", open)}
         />
+
+      <Modal
+        className="app-chat-shortcuts-modal"
+        title="快捷键指引"
+        open={shortcutsGuideOpen}
+        centered
+        footer={null}
+        width={620}
+        onCancel={() => setShortcutsGuideOpen(false)}
+        styles={{ body: { maxHeight: "calc(100dvh - 160px)", overflowY: "auto", overflowX: "hidden" } }}
+      >
+        <Suspense fallback={<Spin size="small" />}>
+          <AppShortcutsPopoverBodyLazy />
+        </Suspense>
+      </Modal>
     </div>
   );
 });

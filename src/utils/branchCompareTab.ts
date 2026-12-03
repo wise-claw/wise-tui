@@ -69,6 +69,68 @@ export function branchCompareTabTitle(
   return repoLabel ? `分支对比 · ${repoLabel}` : "分支对比";
 }
 
+const REMEMBERED_SELECTION_STORAGE_KEY = "wise.branchCompare.lastSelection.v1";
+
+export interface RememberedBranchCompareSelection {
+  baseRef: string;
+  headRef: string;
+  mode: BranchCompareDiffMode;
+}
+
+/** 读取某仓库上次选择的基准/对比分支（跨会话记忆）；无记录或数据损坏时返回 null。 */
+export function readRememberedBranchCompareSelection(
+  repositoryPath: string,
+): RememberedBranchCompareSelection | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(REMEMBERED_SELECTION_STORAGE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, Partial<RememberedBranchCompareSelection>>;
+    if (!map || typeof map !== "object") return null;
+    const entry = map[normalizeRepoKey(repositoryPath)];
+    if (
+      !entry ||
+      typeof entry.baseRef !== "string" ||
+      typeof entry.headRef !== "string" ||
+      !entry.baseRef.trim() ||
+      !entry.headRef.trim()
+    ) {
+      return null;
+    }
+    return {
+      baseRef: entry.baseRef,
+      headRef: entry.headRef,
+      mode: entry.mode === "two-dot" ? "two-dot" : "three-dot",
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 记住某仓库当前选择的基准/对比分支与对比模式，供下次打开对比页时恢复。 */
+export function writeRememberedBranchCompareSelection(
+  repositoryPath: string,
+  selection: RememberedBranchCompareSelection,
+): void {
+  if (typeof window === "undefined") return;
+  if (!selection.baseRef.trim() || !selection.headRef.trim()) return;
+  try {
+    const raw = window.localStorage.getItem(REMEMBERED_SELECTION_STORAGE_KEY);
+    let parsed: unknown = null;
+    try {
+      parsed = raw ? JSON.parse(raw) : null;
+    } catch {
+      /* 损坏数据按空记录重建 */
+    }
+    const map: Record<string, RememberedBranchCompareSelection> =
+      parsed && typeof parsed === "object" ? (parsed as Record<string, RememberedBranchCompareSelection>) : {};
+    map[normalizeRepoKey(repositoryPath)] = selection;
+    window.localStorage.setItem(REMEMBERED_SELECTION_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore */
+  }
+}
+
 const PREFERRED_LOCAL_BASE_NAMES = ["main", "master", "develop", "dev"];
 const PREFERRED_REMOTE_BASE_NAMES = [
   "origin/main",

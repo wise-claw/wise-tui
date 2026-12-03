@@ -3,6 +3,7 @@ import { DeleteOutlined, SwapOutlined } from "@ant-design/icons";
 import { Button, Checkbox, Empty, Input, Modal, Popconfirm, Popover, Select, Spin, message } from "antd";
 import { gitCheckoutBranch, gitCreateBranch, gitDeleteBranch, gitListBranches, gitStatus } from "../../services/git";
 import type { GitBranchEntry } from "../../types";
+import { beginGitOperationActivity, endGitOperationActivity } from "../../stores/gitOperationActivityStore";
 import { startAdaptiveInterval } from "../../utils/adaptivePoll";
 
 function formatRelativeTime(timestamp: number | null): string {
@@ -107,6 +108,7 @@ export function GitBranchSwitcher({
     async (name: string) => {
       if (!name.trim() || !repositoryPath) return;
       setBranchActionLoading(true);
+      beginGitOperationActivity(repositoryPath);
       try {
         await gitCheckoutBranch(repositoryPath, name.trim());
         setActiveBranch(name.trim());
@@ -117,6 +119,7 @@ export function GitBranchSwitcher({
         const errMsg = error instanceof Error ? error.message : String(error);
         message.error(`切换分支失败：${errMsg}`);
       } finally {
+        endGitOperationActivity(repositoryPath);
         setBranchActionLoading(false);
       }
     },
@@ -132,6 +135,7 @@ export function GitBranchSwitcher({
       return;
     }
     setBranchActionLoading(true);
+    beginGitOperationActivity(repositoryPath);
     try {
       await gitCreateBranch(
         repositoryPath,
@@ -151,6 +155,7 @@ export function GitBranchSwitcher({
       const errMsg = error instanceof Error ? error.message : String(error);
       message.error(`创建分支失败：${errMsg}`);
     } finally {
+      endGitOperationActivity(repositoryPath);
       setBranchActionLoading(false);
     }
   }, [loadBranches, onBranchChanged, repositoryPath]);
@@ -159,6 +164,7 @@ export function GitBranchSwitcher({
     async (name: string, force = false) => {
       if (!name.trim() || !repositoryPath) return;
       setBranchDeletingName(name.trim());
+      beginGitOperationActivity(repositoryPath);
       try {
         await gitDeleteBranch(repositoryPath, name.trim(), force);
         await loadBranches();
@@ -179,6 +185,7 @@ export function GitBranchSwitcher({
         }
         message.error(`删除分支失败：${errMsg}`);
       } finally {
+        endGitOperationActivity(repositoryPath);
         setBranchDeletingName(null);
       }
     },

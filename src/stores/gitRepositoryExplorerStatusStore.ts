@@ -173,6 +173,7 @@ function applyStatusToEntry(pathKey: string, entry: PathEntry, status: GitStatus
     deletions: status.deletions,
     ahead: status.ahead,
     behind: status.behind,
+    branch: status.branch,
   });
   const nextIndex = buildExplorerGitStatusIndex(status);
   if (explorerGitStatusIndexEqual(entry.index, nextIndex)) {

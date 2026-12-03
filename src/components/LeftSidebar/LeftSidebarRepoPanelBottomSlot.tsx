@@ -1,6 +1,7 @@
 import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { registerVisibleGitPanel } from "../../stores/visibleGitPanelsStore";
 import { WISE_GIT_PANEL_FOCUS_REQUESTED } from "../../constants/gitPanelEvents";
+import { WISE_EXPLORER_COLLAPSE_TOGGLE_REQUESTED } from "../../constants/explorerUiEvents";
 import { memo, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Spin } from "antd";
 import { ExpandIcon } from "./SidebarIcons";
@@ -13,6 +14,10 @@ import { ActiveRepositoryFilesPanel } from "./ActiveRepositoryFilesPanel";
 import { LeftSidebarBottomTabPanes } from "./LeftSidebarBottomTabPanes";
 import { LeftSidebarBottomTabSwitcher } from "./LeftSidebarBottomTabSwitcher";
 import type { LeftBottomTab } from "./sidebarStorage";
+import {
+  readLeftFilesExplorerCollapsedFromStorage,
+  writeLeftFilesExplorerCollapsedToStorage,
+} from "./sidebarStorage";
 import { leftSidebarRepoPanelBottomSlotPropsEqual } from "./leftSidebarRepoPanelBottomSlotPropsEqual";
 
 const GitPanelLazy = lazyWithRetry(() => import("../GitPanel").then((module) => ({ default: module.GitPanel })));
@@ -76,12 +81,39 @@ function LeftSidebarRepoPanelBottomSlotInner({
   repositoryFileTreeSearch,
   onRepositoryFileTreeSearchChange,
 }: LeftSidebarRepoPanelBottomSlotProps) {
-  const [collapsedPanels, setCollapsedPanels] = useState({ git: false, files: false });
+  const [collapsedPanels, setCollapsedPanels] = useState(() => ({
+    git: false,
+    files: readLeftFilesExplorerCollapsedFromStorage(),
+  }));
+  // 文件树收起状态持久化：下次启动保持上次的收起 / 展开。
+  useEffect(() => {
+    writeLeftFilesExplorerCollapsedToStorage(collapsedPanels.files);
+  }, [collapsedPanels.files]);
   useEffect(() => {
     const expand = () => setCollapsedPanels(previous => ({ ...previous, git: false }));
     window.addEventListener(WISE_GIT_PANEL_FOCUS_REQUESTED, expand);
     return () => window.removeEventListener(WISE_GIT_PANEL_FOCUS_REQUESTED, expand);
   }, []);
+
+  // ⌘E / Ctrl+E：收起 / 展开文件树。Tab 模式下文件 Tab 未激活时视为「收起」，
+  // 展开时同时切到「文件」Tab，保证快捷键一次按下即可看到文件树。
+  useEffect(() => {
+    const toggle = () => {
+      const filesHidden =
+        collapsedPanels.files ||
+        (repoPanelRenderState.leftTabMode && leftBottomTab !== "files");
+      if (filesHidden) {
+        setCollapsedPanels(previous => ({ ...previous, files: false }));
+        if (repoPanelRenderState.leftTabMode && leftBottomTab !== "files") {
+          onLeftBottomTabChange("files");
+        }
+      } else {
+        setCollapsedPanels(previous => ({ ...previous, files: true }));
+      }
+    };
+    window.addEventListener(WISE_EXPLORER_COLLAPSE_TOGGLE_REQUESTED, toggle);
+    return () => window.removeEventListener(WISE_EXPLORER_COLLAPSE_TOGGLE_REQUESTED, toggle);
+  }, [collapsedPanels.files, repoPanelRenderState.leftTabMode, leftBottomTab, onLeftBottomTabChange]);
 
   useEffect(() => {
     if (!sidebarVisible || !showLeftRepoPanel || !bottomTabPanelsReady ||
@@ -96,14 +128,15 @@ function LeftSidebarRepoPanelBottomSlotInner({
   const collapseToggle = (panel: LeftBottomTab) => {
     const collapsed = collapsedPanels[panel];
     const label = panel === "git" ? "Git" : "文件树";
+    const hint = `${collapsed ? "展开" : "收起"}${label}${panel === "files" ? "（⌘E / Ctrl+E）" : ""}`;
     return (
-      <HoverHint title={`${collapsed ? "展开" : "收起"}${label}`}>
+      <HoverHint title={hint}>
       <button
         type="button"
         className="app-repository-header-btn app-repo-panel-collapse-btn"
         aria-label={`${collapsed ? "展开" : "收起"}${label}`}
         aria-expanded={!collapsed}
-        title={`${collapsed ? "展开" : "收起"}${label}`}
+        title={hint}
         onClick={(event) => {
           event.stopPropagation();
           setCollapsedPanels((previous) => ({ ...previous, [panel]: !previous[panel] }));

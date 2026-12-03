@@ -1,8 +1,13 @@
 import { lazyWithRetry } from "../../utils/lazyWithRetry";
-import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Popover, Spin } from "antd";
+import { LoadingOutlined } from "@ant-design/icons";
 import { markPaneActive } from "../../stores/activePaneIndexStore";
 import { refreshGitRepositoryStats, type GitRepositoryStats } from "../../stores/gitRepositoryStatsStore";
+import {
+  getGitOperationActivitySnapshot,
+  subscribeGitOperationActivity,
+} from "../../stores/gitOperationActivityStore";
 import {
   openEditMultiRepoWorkspaceModal,
   useActiveMultiRepoWorkspace,
@@ -233,6 +238,23 @@ export function TopbarGitStatsTrigger({
   const [popoverOpen, setPopoverOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const wasOpenRef = useRef(false);
+  const wasBusyRef = useRef(false);
+
+  const subscribeActivity = useCallback(
+    (onStoreChange: () => void) => subscribeGitOperationActivity(repositoryPath, onStoreChange),
+    [repositoryPath],
+  );
+  const getActivity = useCallback(
+    () => getGitOperationActivitySnapshot(repositoryPath),
+    [repositoryPath],
+  );
+  const busy = useSyncExternalStore(subscribeActivity, getActivity, getActivity);
+
+  // stats 里的分支来自共享 git_status 轮询；首帧未就绪时退回仓库元数据。
+  const branchLabel =
+    (gitStats.branch === undefined ? activeRepository?.branch : gitStats.branch)
+      ?.trim()
+      .replace(/^refs\/heads\//, "") || null;
 
   const closePopover = useCallback(() => {
     setPopoverOpen(false);
@@ -248,6 +270,14 @@ export function TopbarGitStatsTrigger({
     }
     wasOpenRef.current = popoverOpen;
   }, [popoverOpen, repositoryPath]);
+
+  // 弹层关闭后操作才结束时，补一次刷新让徽标数字/分支跟上结果。
+  useEffect(() => {
+    if (wasBusyRef.current && !busy && !popoverOpen && repositoryPath) {
+      refreshGitRepositoryStats(repositoryPath);
+    }
+    wasBusyRef.current = busy;
+  }, [busy, popoverOpen, repositoryPath]);
 
   useEffect(() => {
     if (!popoverOpen) return;
@@ -273,18 +303,33 @@ export function TopbarGitStatsTrigger({
     <button
       ref={triggerRef}
       type="button"
-      className={`app-chat-topbar-git-stats${popoverOpen ? " app-chat-topbar-git-stats--open" : ""}`}
-      aria-label={`Git 变更合计，新增 ${gitStats.additions} 行，删除 ${gitStats.deletions} 行`}
+      className={`app-chat-topbar-git-stats${popoverOpen ? " app-chat-topbar-git-stats--open" : ""}${busy ? " app-chat-topbar-git-stats--busy" : ""}`}
+      aria-label={`Git 变更合计${branchLabel ? `，分支 ${branchLabel}` : ""}，新增 ${gitStats.additions} 行，删除 ${gitStats.deletions} 行${busy ? "，Git 操作进行中" : ""}`}
       aria-haspopup="dialog"
       aria-expanded={popoverOpen}
-      title="查看并操作 Git 变更（含已暂存和未暂存）"
+      aria-busy={busy}
+      title={busy ? "Git 操作进行中…" : "查看并操作 Git 变更（含已暂存和未暂存）"}
       onClick={() => {
         setPopoverOpen((open) => !open);
       }}
     >
+      {branchLabel ? (
+        <span className="app-chat-topbar-git-stats__branch" title={branchLabel}>
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <line x1="6" y1="3" x2="6" y2="19" />
+            <circle cx="18" cy="6" r="3" />
+            <circle cx="6" cy="18" r="3" />
+            <path d="M18 9a9 9 0 0 1-9 9" />
+          </svg>
+          <span className="app-chat-topbar-git-stats__branch-name">{branchLabel}</span>
+        </span>
+      ) : null}
       <span className="app-chat-topbar-git-stats__add">+{gitStats.additions}</span>
       <span className="app-chat-topbar-git-stats__separator" aria-hidden="true">/</span>
       <span className="app-chat-topbar-git-stats__del">−{gitStats.deletions}</span>
+      {busy ? (
+        <LoadingOutlined className="app-chat-topbar-git-stats__busy" aria-hidden="true" />
+      ) : null}
     </button>
   );
 

@@ -36,6 +36,7 @@ import { maybeAutoCodeReviewAfterCommit } from "../../services/codeReview";
 import { openRepositoryRemoteInBrowser } from "../../services/openRepositoryRemote";
 import { refreshGitRepositoryStats } from "../../stores/gitRepositoryStatsStore";
 import { refreshGitRepositoryExplorerStatus } from "../../stores/gitRepositoryExplorerStatusStore";
+import { beginGitOperationActivity, endGitOperationActivity } from "../../stores/gitOperationActivityStore";
 import type { GitStatusResponse } from "../../types";
 import { normalizeConventionalCommitMessage } from "../../utils/conventionalCommitMessage";
 import { runGitSyncAction, type GitSyncActionKind } from "./gitSyncActionRunner";
@@ -259,15 +260,17 @@ function GitSingleRepoPanel({
 
   const beginGitSyncOperation = useCallback(() => {
     syncOpsInFlightRef.current += 1;
-  }, []);
+    if (repositoryPath) beginGitOperationActivity(repositoryPath);
+  }, [repositoryPath]);
 
   const endGitSyncOperation = useCallback(() => {
     syncOpsInFlightRef.current = Math.max(0, syncOpsInFlightRef.current - 1);
+    if (repositoryPath) endGitOperationActivity(repositoryPath);
     if (syncOpsInFlightRef.current === 0 && pendingSilentRefreshRef.current) {
       pendingSilentRefreshRef.current = false;
       void loadStatus({ silent: true });
     }
-  }, [loadStatus]);
+  }, [loadStatus, repositoryPath]);
 
   useEffect(() => {
     if (!repositoryPath) {
@@ -504,6 +507,19 @@ function GitSingleRepoPanel({
     [beginGitSyncOperation, endGitSyncOperation, loadStatus],
   );
 
+  const pushPreparingActivityRef = useRef(false);
+  const setPushPreparing = useCallback(
+    (preparing: boolean) => {
+      if (repositoryPath && preparing !== pushPreparingActivityRef.current) {
+        pushPreparingActivityRef.current = preparing;
+        if (preparing) beginGitOperationActivity(repositoryPath);
+        else endGitOperationActivity(repositoryPath);
+      }
+      setLoading((prev) => ({ ...prev, push: preparing }));
+    },
+    [repositoryPath],
+  );
+
   const handlePush = useCallback(() => {
     if (!repositoryPath) return;
     void startGitPanelPush({
@@ -512,10 +528,10 @@ function GitSingleRepoPanel({
       commitDraft: commitDraftHandleRef.current,
       executionEngine,
       status,
-      setPreparing: (preparing) => setLoading((prev) => ({ ...prev, push: preparing })),
+      setPreparing: setPushPreparing,
       runGitSync,
     });
-  }, [executionEngine, repositoryPath, runGitSync, status]);
+  }, [executionEngine, repositoryPath, runGitSync, setPushPreparing, status]);
 
   const handlePull = useCallback(() => {
     if (!repositoryPath) return;

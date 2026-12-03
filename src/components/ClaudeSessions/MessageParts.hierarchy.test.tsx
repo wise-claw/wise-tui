@@ -1,0 +1,265 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import type { MessagePart, ToolUsePart } from "../../types";
+import {
+  buildMergedTextGroups,
+  buildProcessSteps,
+  MessagePartsDisplay,
+  partitionMessagePartGroups,
+} from "./MessageParts";
+
+const OVERRIDDEN_GLOBAL_KEYS = [
+  "window",
+  "document",
+  "HTMLElement",
+  "HTMLDivElement",
+  "HTMLButtonElement",
+  "HTMLSpanElement",
+  "SVGElement",
+  "Element",
+  "Node",
+  "Event",
+  "MouseEvent",
+  "getComputedStyle",
+  "ResizeObserver",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+  "IS_REACT_ACT_ENVIRONMENT",
+] as const;
+
+let domWindow: Window | null = null;
+let container: HTMLElement;
+let root: Root | null = null;
+let savedGlobals: Record<string, unknown> = {};
+
+function makeTool(
+  id: string,
+  name: string,
+  input: Record<string, unknown>,
+  status: ToolUsePart["status"] = "completed",
+): ToolUsePart {
+  return {
+    type: "tool_use",
+    id,
+    name,
+    input,
+    status,
+  };
+}
+
+function makeEditTool(id: string, filePath: string): ToolUsePart {
+  return {
+    type: "tool_use",
+    id,
+    name: "Edit",
+    input: {
+      file_path: filePath,
+      old_string: "compileSdkVersion = 36",
+      new_string: "compileSdkVersion = 37",
+    },
+    status: "completed",
+  };
+}
+
+beforeEach(() => {
+  savedGlobals = {};
+  for (const key of OVERRIDDEN_GLOBAL_KEYS) {
+    savedGlobals[key] = (globalThis as unknown as Record<string, unknown>)[key];
+  }
+  (globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+  domWindow = new Window({ url: "http://localhost/" });
+  for (const key of OVERRIDDEN_GLOBAL_KEYS) {
+    if (key === "IS_REACT_ACT_ENVIRONMENT") continue;
+    (globalThis as unknown as Record<string, unknown>)[key] =
+      (domWindow as unknown as Record<string, unknown>)[key];
+  }
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  container.remove();
+  for (const key of OVERRIDDEN_GLOBAL_KEYS) {
+    (globalThis as unknown as Record<string, unknown>)[key] = savedGlobals[key];
+  }
+  savedGlobals = {};
+  domWindow = null;
+});
+
+function renderParts(parts: MessagePart[], streaming = false): HTMLElement {
+  act(() => {
+    root?.render(
+      <MessagePartsDisplay parts={parts} streaming={streaming} inlinePendingHint={false} />,
+    );
+  });
+  return container;
+}
+
+describe("partitionMessagePartGroups", () => {
+  test("纯文本消息不拆分执行过程", () => {
+    const groups = buildMergedTextGroups([{ type: "text", text: "你好，这是纯文本回复。" }]);
+    const partition = partitionMessagePartGroups(groups);
+    expect(partition.processGroups).toHaveLength(0);
+    expect(partition.trailingGroups).toHaveLength(1);
+    expect(partition.activityGroupCount).toBe(0);
+    expect(partition.hasFinalAnswer).toBe(false);
+  });
+
+  test("多步工具与过程说明拆分到 processGroups，末尾正文进入 trailingGroups", () => {
+    const parts: MessagePart[] = [
+      { type: "text", text: "Let me check package.json." },
+      makeTool("t1", "Read", { file_path: "package.json" }),
+      { type: "text", text: "Now running build." },
+      makeTool("t2", "Bash", { command: "npm run android:apk" }),
+      { type: "text", text: "打包成功。APK 位于 app-debug.apk。" },
+    ];
+    const groups = buildMergedTextGroups(parts);
+    const partition = partitionMessagePartGroups(groups);
+    expect(partition.processGroups).toHaveLength(4);
+    expect(partition.trailingGroups).toHaveLength(1);
+    expect(partition.activityGroupCount).toBe(2);
+    expect(partition.processToolParts).toHaveLength(2);
+    expect(partition.hasFinalAnswer).toBe(true);
+  });
+});
+
+describe("buildProcessSteps", () => {
+  test("将前置说明与紧随工具活动配对为独立步骤并标注编辑/错误/运行状态", () => {
+    const parts: MessagePart[] = [
+      { type: "text", text: "检查项目配置" },
+      makeTool("t1", "Read", { file_path: "package.json" }),
+      { type: "text", text: "更新编译版本" },
+      makeEditTool("t2", "android/variables.gradle"),
+      { type: "text", text: "尝试构建" },
+      makeTool("t3", "Bash", { command: "npm run android:apk" }, "error"),
+      { type: "text", text: "重新构建中" },
+      makeTool("t4", "Bash", { command: "npm run android:apk" }, "running"),
+    ];
+    const groups = buildMergedTextGroups(parts);
+    const { processGroups } = partitionMessagePartGroups(groups);
+    const steps = buildProcessSteps(processGroups);
+    expect(steps).toHaveLength(4);
+    expect(steps.map((s) => s.kind)).toEqual(["default", "edit", "error", "running"]);
+    expect(steps[0]!.groups).toHaveLength(2);
+    expect(steps[1]!.groups).toHaveLength(2);
+  });
+});
+
+describe("MessagePartsDisplay 层级展示", () => {
+  test("短流程（1-2 步）默认展开，过程说明与最终回答应用不同层级类名", () => {
+    const parts: MessagePart[] = [
+      { type: "text", text: "先检查 package.json 配置。" },
+      makeTool("t1", "Read", { file_path: "package.json" }),
+      { type: "text", text: "检查完成，配置正常。" },
+    ];
+    const host = renderParts(parts, false);
+    expect(host.querySelector(".app-message-process--expanded")).not.toBeNull();
+    expect(host.querySelector(".app-message-process__body--rail")).not.toBeNull();
+    expect(host.querySelector(".app-message-part--process-note")?.textContent).toContain("先检查 package.json 配置。");
+    expect(host.querySelector(".app-message-answer--after-expanded")).not.toBeNull();
+    expect(host.querySelector(".app-message-part--final-answer")?.textContent).toContain("检查完成，配置正常。");
+  });
+
+  test("长已完成流程（>=4 步 + 最终回答）默认折叠执行过程，保留编辑文件卡片并可展开查看", () => {
+    const parts: MessagePart[] = [
+      { type: "text", text: "Step 1: check package.json" },
+      makeTool("t1", "Read", { file_path: "package.json" }),
+      { type: "text", text: "Step 2: check node" },
+      makeTool("t2", "Bash", { command: "node -v" }),
+      { type: "text", text: "Step 3: bump sdk" },
+      makeEditTool("t3", "android/variables.gradle"),
+      { type: "text", text: "Step 4: verify apk" },
+      makeTool("t4", "Bash", { command: "ls app-debug.apk" }),
+      { type: "text", text: "打包成功。APK 位于 android/app/build/outputs/apk/debug/app-debug.apk" },
+    ];
+    const host = renderParts(parts, false);
+
+    // 默认折叠，直接突出最终回答，同时保留文件改动摘要卡
+    expect(host.querySelector(".app-message-process--collapsed")).not.toBeNull();
+    const toggle = host.querySelector<HTMLButtonElement>(".app-message-process__toggle--collapsed");
+    expect(toggle).not.toBeNull();
+    expect(toggle?.textContent).toContain("执行过程");
+    expect(toggle?.textContent).toContain("4 步");
+    expect(host.querySelector(".app-message-process__collapsed-edits")?.textContent).toContain("variables.gradle");
+    expect(host.querySelector(".app-message-part--process-note")).toBeNull();
+    expect(host.querySelector(".app-message-answer--after-collapsed")).not.toBeNull();
+    expect(host.querySelector(".app-message-part--final-answer")?.textContent).toContain("打包成功");
+
+    // 点击展开后可见完整过程时间轴与步骤节点
+    act(() => toggle?.click());
+    expect(host.querySelector(".app-message-process--expanded")).not.toBeNull();
+    expect(host.querySelectorAll(".app-message-process__step")).toHaveLength(4);
+    expect(host.querySelectorAll(".app-message-process__step-dot")).toHaveLength(4);
+    expect(host.querySelector(".app-message-process__step--edit")).not.toBeNull();
+    expect(host.querySelectorAll(".app-message-part--process-note")).toHaveLength(4);
+
+    // 再次点击可重新收起
+    const expandedToggle = host.querySelector<HTMLButtonElement>(".app-message-process__toggle--expanded");
+    act(() => expandedToggle?.click());
+    expect(host.querySelector(".app-message-process--collapsed")).not.toBeNull();
+  });
+
+  test("流式长流程保持展开不自动折叠", () => {
+    const parts: MessagePart[] = [
+      { type: "text", text: "Step 1" },
+      makeTool("t1", "Read", { file_path: "a.ts" }),
+      { type: "text", text: "Step 2" },
+      makeTool("t2", "Bash", { command: "echo 2" }),
+      { type: "text", text: "Step 3" },
+      makeTool("t3", "Bash", { command: "echo 3" }),
+      { type: "text", text: "Step 4" },
+      makeTool("t4", "Bash", { command: "echo 4" }),
+      { type: "text", text: "正在输出最终结论" },
+    ];
+    const host = renderParts(parts, true);
+    expect(host.querySelector(".app-message-process--expanded")).not.toBeNull();
+    expect(host.querySelector(".app-message-process--collapsed")).toBeNull();
+  });
+
+  test("流式执行中只展示最新一步，显式展开后显示完整过程", () => {
+    const parts: MessagePart[] = [
+      { type: "text", text: "Step 1" },
+      makeTool("t1", "Read", { file_path: "a.ts" }),
+      { type: "text", text: "Step 2" },
+      makeTool("t2", "Bash", { command: "echo 2" }),
+      { type: "text", text: "Step 3" },
+      makeTool("t3", "Bash", { command: "echo 3" }, "running"),
+    ];
+    const host = renderParts(parts, true);
+    // 头部仍统计全部步数，但 body 只渲染最新工具组，不叠加历史说明
+    expect(host.querySelector(".app-message-process__meta")?.textContent).toContain("3 步");
+    expect(host.querySelectorAll(".app-message-part--process-note")).toHaveLength(0);
+    expect(host.textContent).not.toContain("Step 1");
+    expect(host.textContent).not.toContain("Step 2");
+    expect(host.textContent).toContain("echo 3");
+    expect(host.querySelector(".app-message-process__hint")?.textContent).toBe("展开全部");
+
+    // 显式展开后恢复完整过程时间轴
+    const toggle = host.querySelector<HTMLButtonElement>(".app-message-process__toggle");
+    act(() => toggle?.click());
+    expect(host.querySelectorAll(".app-message-part--process-note")).toHaveLength(3);
+    expect(host.textContent).toContain("Step 1");
+    expect(host.querySelector(".app-message-process__hint")?.textContent).toBe("收起");
+  });
+
+  test("仅有工具活动、没有最终回答时不自动折叠", () => {
+    const parts: MessagePart[] = [
+      { type: "text", text: "Step 1" },
+      makeTool("t1", "Read", { file_path: "a.ts" }),
+      { type: "text", text: "Step 2" },
+      makeTool("t2", "Bash", { command: "echo 2" }),
+      { type: "text", text: "Step 3" },
+      makeTool("t3", "Bash", { command: "echo 3" }),
+      { type: "text", text: "Step 4" },
+      makeTool("t4", "Bash", { command: "echo 4" }),
+    ];
+    const host = renderParts(parts, false);
+    expect(host.querySelector(".app-message-process--expanded")).not.toBeNull();
+    expect(host.querySelector(".app-message-process--collapsed")).toBeNull();
+  });
+});

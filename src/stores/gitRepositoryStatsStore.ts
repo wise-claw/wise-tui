@@ -1,6 +1,13 @@
 const EMPTY_STATS = { additions: 0, deletions: 0, ahead: 0, behind: 0 } as const;
 
-export type GitRepositoryStats = { additions: number; deletions: number; ahead: number; behind: number };
+export type GitRepositoryStats = {
+  additions: number;
+  deletions: number;
+  ahead: number;
+  behind: number;
+  /** 当前分支名；未知/detached 时缺省。 */
+  branch?: string | null;
+};
 
 type PathEntry = {
   stats: GitRepositoryStats;
@@ -103,11 +110,13 @@ export function applyGitRepositoryStatsFromStatus(
     entriesByPath.delete(pathKey);
     entriesByPath.set(pathKey, entry);
   }
+  const nextBranch = next.branch?.trim() || null;
   if (
     entry.stats.additions === next.additions
     && entry.stats.deletions === next.deletions
     && entry.stats.ahead === next.ahead
     && entry.stats.behind === next.behind
+    && (entry.stats.branch ?? null) === nextBranch
   ) {
     return;
   }
@@ -116,6 +125,7 @@ export function applyGitRepositoryStatsFromStatus(
     deletions: Math.max(0, next.deletions || 0),
     ahead: Math.max(0, next.ahead || 0),
     behind: Math.max(0, next.behind || 0),
+    ...(nextBranch ? { branch: nextBranch } : {}),
   };
   entry.generation += 1;
   publish(pathKey);

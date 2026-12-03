@@ -4,6 +4,8 @@ import { IconBrowserAutomation } from "../BrowserAutomation/BrowserAutomationTop
 import type { ReactNode } from "react";
 import { IconSessionDataLink } from "./SessionDataLinkTopbarTrigger";
 import { IconSessionFeedbackLoop } from "./SessionFeedbackLoopTopbarTrigger";
+import { IconFloatingSession } from "../icons/IconFloatingSession";
+import { IconKeyboardShortcuts } from "../icons/IconKeyboardShortcuts";
 
 export type SessionTopbarOverflowPanel =
   | "fcc"
@@ -16,6 +18,8 @@ export type SessionTopbarOverflowPanel =
   | "attachmentPlacement"
   | "webPage"
   | "terminal"
+  | "floatingSession"
+  | "shortcutsGuide"
   | "pageMonitor"
   | "browserAutomation"
   | "computerUse"
@@ -142,6 +146,8 @@ const OVERFLOW_MENU_ICONS: Record<SessionTopbarOverflowPanel, ReactNode> = {
   attachmentPlacement: <IconAttachmentPlacementMenu />,
   webPage: <IconWebPageMenu />,
   terminal: <IconTerminalMenu />,
+  floatingSession: <span className="app-topbar-overflow-menu-icon" aria-hidden><IconFloatingSession /></span>,
+  shortcutsGuide: <span className="app-topbar-overflow-menu-icon" aria-hidden><IconKeyboardShortcuts /></span>,
   theme: <span className="app-topbar-overflow-menu-icon" aria-hidden><IconSun /></span>,
   pageMonitor: <span className="app-topbar-overflow-menu-icon" aria-hidden><IconPageMonitor /></span>,
   browserAutomation: <span className="app-topbar-overflow-menu-icon" aria-hidden><IconBrowserAutomation /></span>,

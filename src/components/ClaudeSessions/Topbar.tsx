@@ -11,10 +11,8 @@ import type { ClaudeSession, ProjectItem, Repository } from "../../types";
 import { HoverHint } from "../shared/HoverHint";
 import { WindowChromeDragUnderlay } from "../shared/WindowChromeDragUnderlay";
 import { IconHud } from "../icons/IconHud";
-import { IconFloatingSession } from "../icons/IconFloatingSession";
 import { wiseHudToggle } from "../../services/wiseHud";
 import { useWiseHudModeActive } from "../../stores/wiseHudModeStore";
-import { toggleFloatingSession, useFloatingSessionOpen } from "../../stores/floatingSessionStore";
 import { message, Popover, Segmented, Spin } from "antd";
 import { Suspense, memo, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { useWiseTopbarChromeVisibility } from "../../hooks/useWiseTopbarChromeVisibility";
@@ -321,7 +319,6 @@ export const Topbar = memo(function Topbar({
   const topbarChrome = useWiseTopbarChromeVisibility();
   const shortcutHints = useRepositoryShortcutHints();
   const hudActive = useWiseHudModeActive();
-  const floatingSessionOpen = useFloatingSessionOpen();
   const reuseInCenterTabs = useSessionAuxReuseInCenterTabs();
   const filesOpenOnRight = useFileTreeOpenOnRight();
   // 文件、需求、待办挂载时会跟随「文件打开」设置：固定在右侧并排时，
@@ -754,14 +751,6 @@ export const Topbar = memo(function Topbar({
           <>
             <div className="app-topbar-divider" aria-hidden="true" />
             <TopbarBtn
-              icon={<IconFloatingSession />}
-              label="浮窗会话（⌥F / Alt+F）"
-              onClick={() => {
-                toggleFloatingSession();
-              }}
-              active={floatingSessionOpen}
-            />
-            <TopbarBtn
               icon={<IconHud />}
               label="HUD 模式（⌥H / Alt+H）"
               onClick={() => {
@@ -789,6 +778,7 @@ export const Topbar = memo(function Topbar({
             paneIndex={paneIndex}
             terminalActive={terminalPanelMounted && !terminalCollapsed}
             onToggleTerminal={onToggleTerminal}
+            floatingSessionEnabled={showWindowTopbarControls}
           />
         ) : null}
       </div>

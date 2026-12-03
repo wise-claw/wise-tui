@@ -3,7 +3,9 @@ import { Button, Empty, Input, Tooltip } from "antd";
 import {
   ApartmentOutlined,
   CheckCircleFilled,
+  LeftOutlined,
   MenuFoldOutlined,
+  RightOutlined,
   SearchOutlined,
   UnorderedListOutlined,
   VerticalAlignBottomOutlined,
@@ -24,9 +26,73 @@ import { getStatusColor, getStatusSymbol } from "../GitPanel/gitPanelUtils";
 
 export type BranchCompareStatusFilter = "all" | "unviewed" | "A" | "M" | "D";
 
+/**  memoized 文件行：滚动高亮切换时只重渲染新旧两行，避免大文件树全量重渲染 */
+const TreeFileRow = memo(function TreeFileRow({
+  file,
+  depth,
+  flat,
+  isActive,
+  isViewed,
+  onSelectFile,
+}: {
+  file: GitBranchCompareFile;
+  depth: number;
+  flat: boolean;
+  isActive: boolean;
+  isViewed: boolean;
+  onSelectFile: (path: string) => void;
+}) {
+  const slash = file.path.lastIndexOf("/");
+  const fileName = slash >= 0 ? file.path.slice(slash + 1) : file.path;
+  const dirPart = slash >= 0 ? file.path.slice(0, slash) : "";
+  return (
+    <button
+      type="button"
+      className={
+        "bc-tree-row bc-tree-row--file" +
+        (flat ? " bc-tree-row--flat" : "") +
+        (isActive ? " bc-tree-row--active" : "") +
+        (isViewed ? " bc-tree-row--viewed" : "")
+      }
+      style={flat ? undefined : { paddingLeft: 12 + depth * 14 }}
+      title={`${file.oldPath ? `${file.oldPath} → ` : ""}${file.path} (+${file.additions} -${file.deletions})`}
+      onClick={() => onSelectFile(file.path)}
+    >
+      <ExplorerTreeFileIcon fileName={fileName} className="bc-tree-icon" />
+      {flat ? (
+        <span className="bc-tree-flat-text">
+          <span className="bc-tree-label">{fileName}</span>
+          {dirPart ? <span className="bc-tree-dir-hint">{dirPart}</span> : null}
+        </span>
+      ) : (
+        <span className="bc-tree-label">{fileName}</span>
+      )}
+      <span className="bc-tree-meta">
+        {isViewed ? <CheckCircleFilled className="bc-tree-viewed-icon" /> : null}
+        <span
+          className="bc-tree-status"
+          style={{ color: getStatusColor(file.status) }}
+          aria-label={`状态 ${file.status}`}
+        >
+          {getStatusSymbol(file.status)}
+        </span>
+      </span>
+    </button>
+  );
+});
+
 interface BranchCompareFileTreeProps {
   files: readonly GitBranchCompareFile[];
-  filteredFiles: readonly GitBranchCompareFile[];
+  totalFiles: number;
+  filteredTotalFiles: number;
+  statusCounts: {
+    added: number;
+    modified: number;
+    deleted: number;
+  };
+  pageIndex: number;
+  pageCount: number;
+  loading?: boolean;
   viewedPaths: ReadonlySet<string>;
   activeFilePath: string | null;
   searchQuery: string;
@@ -34,12 +100,18 @@ interface BranchCompareFileTreeProps {
   onSearchChange: (value: string) => void;
   onStatusFilterChange: (filter: BranchCompareStatusFilter) => void;
   onSelectFile: (path: string) => void;
+  onStepPage?: (delta: -1 | 1) => void;
   onCollapseSidebar?: () => void;
 }
 
 export const BranchCompareFileTree = memo(function BranchCompareFileTree({
   files,
-  filteredFiles,
+  totalFiles,
+  filteredTotalFiles,
+  statusCounts,
+  pageIndex,
+  pageCount,
+  loading = false,
   viewedPaths,
   activeFilePath,
   searchQuery,
@@ -47,14 +119,15 @@ export const BranchCompareFileTree = memo(function BranchCompareFileTree({
   onSearchChange,
   onStatusFilterChange,
   onSelectFile,
+  onStepPage,
   onCollapseSidebar,
 }: BranchCompareFileTreeProps) {
   const [viewMode, setViewMode] = useState<"tree" | "list">("tree");
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(() => new Set());
 
   const tree = useMemo(
-    () => buildCompactCompareFileTree(filteredFiles, viewedPaths),
-    [filteredFiles, viewedPaths],
+    () => buildCompactCompareFileTree(files, viewedPaths),
+    [files, viewedPaths],
   );
 
   const allDirPaths = useMemo(() => collectCompareTreeDirPaths(tree), [tree]);
@@ -81,16 +154,10 @@ export const BranchCompareFileTree = memo(function BranchCompareFileTree({
   }, [allDirPaths, allExpanded]);
 
   const filterPills = useMemo(() => {
-    let added = 0;
-    let modified = 0;
-    let deleted = 0;
-    let unviewed = 0;
-    for (const file of files) {
-      if (!viewedPaths.has(file.path)) unviewed += 1;
-      if (file.status === "A") added += 1;
-      else if (file.status === "D") deleted += 1;
-      else modified += 1;
-    }
+    const added = statusCounts.added;
+    const modified = statusCounts.modified;
+    const deleted = statusCounts.deleted;
+    const unviewed = Math.max(0, totalFiles - viewedPaths.size);
 
     const nonZeroStatuses: Array<{ key: BranchCompareStatusFilter; label: string; count: number }> = [];
     if (added > 0) nonZeroStatuses.push({ key: "A", label: "新增", count: added });
@@ -104,7 +171,7 @@ export const BranchCompareFileTree = memo(function BranchCompareFileTree({
     }
 
     const pills: Array<{ key: BranchCompareStatusFilter; label: string; count: number }> = [
-      { key: "all", label: "全部", count: files.length },
+      { key: "all", label: "全部", count: totalFiles },
     ];
     if (hasViewedProgress || statusFilter === "unviewed") {
       pills.push({ key: "unviewed", label: "未查看", count: unviewed });
@@ -113,7 +180,7 @@ export const BranchCompareFileTree = memo(function BranchCompareFileTree({
       pills.push(...nonZeroStatuses);
     }
     return pills;
-  }, [files, statusFilter, viewedPaths]);
+  }, [statusCounts.added, statusCounts.deleted, statusCounts.modified, statusFilter, totalFiles, viewedPaths.size]);
 
   const renderTreeNode = (node: BranchCompareTreeNode, depth: number) => {
     if (node.isDir) {
@@ -148,35 +215,16 @@ export const BranchCompareFileTree = memo(function BranchCompareFileTree({
     }
 
     const file = node.file!;
-    const isActive = activeFilePath === file.path;
-    const isViewed = viewedPaths.has(file.path);
-
     return (
-      <button
+      <TreeFileRow
         key={`file:${file.path}`}
-        type="button"
-        className={
-          "bc-tree-row bc-tree-row--file" +
-          (isActive ? " bc-tree-row--active" : "") +
-          (isViewed ? " bc-tree-row--viewed" : "")
-        }
-        style={{ paddingLeft: 12 + depth * 14 }}
-        title={`${file.oldPath ? `${file.oldPath} → ` : ""}${file.path} (+${file.additions} -${file.deletions})`}
-        onClick={() => onSelectFile(file.path)}
-      >
-        <ExplorerTreeFileIcon fileName={node.name} className="bc-tree-icon" />
-        <span className="bc-tree-label">{node.name}</span>
-        <span className="bc-tree-meta">
-          {isViewed ? <CheckCircleFilled className="bc-tree-viewed-icon" /> : null}
-          <span
-            className="bc-tree-status"
-            style={{ color: getStatusColor(file.status) }}
-            aria-label={`状态 ${file.status}`}
-          >
-            {getStatusSymbol(file.status)}
-          </span>
-        </span>
-      </button>
+        file={file}
+        depth={depth}
+        flat={false}
+        isActive={activeFilePath === file.path}
+        isViewed={viewedPaths.has(file.path)}
+        onSelectFile={onSelectFile}
+      />
     );
   };
 
@@ -184,7 +232,7 @@ export const BranchCompareFileTree = memo(function BranchCompareFileTree({
     <div className="bc-file-tree">
       <div className="bc-file-tree__header">
         <span className="bc-file-tree__title">
-          变更文件 <span className="bc-file-tree__count">{filteredFiles.length}</span>
+          变更文件 <span className="bc-file-tree__count">{filteredTotalFiles}</span>
         </span>
         <div className="bc-file-tree__header-actions">
           {viewMode === "tree" && allDirPaths.length > 0 ? (
@@ -257,7 +305,7 @@ export const BranchCompareFileTree = memo(function BranchCompareFileTree({
       ) : null}
 
       <div className="bc-file-tree__body">
-        {filteredFiles.length === 0 ? (
+        {files.length === 0 ? (
           <div className="bc-file-tree__empty">
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无匹配变更文件" />
           </div>
@@ -265,44 +313,46 @@ export const BranchCompareFileTree = memo(function BranchCompareFileTree({
           <div className="bc-tree-list">{tree.map((node) => renderTreeNode(node, 0))}</div>
         ) : (
           <div className="bc-tree-list">
-            {filteredFiles.map((file) => {
-              const slash = file.path.lastIndexOf("/");
-              const fileName = slash >= 0 ? file.path.slice(slash + 1) : file.path;
-              const dirPart = slash >= 0 ? file.path.slice(0, slash) : "";
-              const isActive = activeFilePath === file.path;
-              const isViewed = viewedPaths.has(file.path);
-              return (
-                <button
-                  key={`flat:${file.path}`}
-                  type="button"
-                  className={
-                    "bc-tree-row bc-tree-row--file bc-tree-row--flat" +
-                    (isActive ? " bc-tree-row--active" : "") +
-                    (isViewed ? " bc-tree-row--viewed" : "")
-                  }
-                  title={`${file.path} (+${file.additions} -${file.deletions})`}
-                  onClick={() => onSelectFile(file.path)}
-                >
-                  <ExplorerTreeFileIcon fileName={fileName} className="bc-tree-icon" />
-                  <span className="bc-tree-flat-text">
-                    <span className="bc-tree-label">{fileName}</span>
-                    {dirPart ? <span className="bc-tree-dir-hint">{dirPart}</span> : null}
-                  </span>
-                  <span className="bc-tree-meta">
-                    {isViewed ? <CheckCircleFilled className="bc-tree-viewed-icon" /> : null}
-                    <span
-                      className="bc-tree-status"
-                      style={{ color: getStatusColor(file.status) }}
-                    >
-                      {getStatusSymbol(file.status)}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
+            {files.map((file) => (
+              <TreeFileRow
+                key={`flat:${file.path}`}
+                file={file}
+                depth={0}
+                flat
+                isActive={activeFilePath === file.path}
+                isViewed={viewedPaths.has(file.path)}
+                onSelectFile={onSelectFile}
+              />
+            ))}
           </div>
         )}
       </div>
+
+      {pageCount > 1 && onStepPage ? (
+        <div className="bc-file-tree__pager">
+          <Button
+            type="text"
+            size="small"
+            className="bc-icon-btn"
+            aria-label="上一页"
+            icon={<LeftOutlined />}
+            disabled={loading || pageIndex <= 0}
+            onClick={() => onStepPage(-1)}
+          />
+          <span className="bc-file-tree__pager-text">
+            第 {pageIndex + 1}/{pageCount} 页
+          </span>
+          <Button
+            type="text"
+            size="small"
+            className="bc-icon-btn"
+            aria-label="下一页"
+            icon={<RightOutlined />}
+            disabled={loading || pageIndex >= pageCount - 1}
+            onClick={() => onStepPage(1)}
+          />
+        </div>
+      ) : null}
     </div>
   );
 });

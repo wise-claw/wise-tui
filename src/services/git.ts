@@ -21,6 +21,7 @@ import type {
   GitGraphResponse,
   GitCommitDetailResponse,
   GitCompareCommitsResponse,
+  GitCompareBranchesPageResponse,
   GitCompareBranchesResponse,
   GitBlameFileResponse,
   GitBranchEntry,
@@ -215,6 +216,34 @@ export async function gitCompareBranches(
     baseRef,
     headRef,
     mode,
+  });
+}
+
+export interface GitCompareBranchesPageParams {
+  path: string;
+  baseRef: string;
+  headRef: string;
+  mode?: "three-dot" | "two-dot";
+  offset?: number;
+  limit?: number;
+  search?: string;
+  statusFilter?: "all" | "unviewed" | "A" | "M" | "D";
+  excludePaths?: string[];
+}
+
+export async function gitCompareBranchesPage(
+  params: GitCompareBranchesPageParams,
+): Promise<GitCompareBranchesPageResponse> {
+  return invoke<GitCompareBranchesPageResponse>("git_compare_branches_page", {
+    path: params.path,
+    baseRef: params.baseRef,
+    headRef: params.headRef,
+    mode: params.mode ?? "three-dot",
+    offset: params.offset ?? 0,
+    limit: params.limit ?? 50,
+    search: params.search ?? null,
+    statusFilter: params.statusFilter ?? "all",
+    excludePaths: params.excludePaths ?? null,
   });
 }
 

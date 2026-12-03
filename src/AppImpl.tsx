@@ -207,6 +207,7 @@ import {
 import { resolveProjectMainSessionAnchor } from "./utils/projectSessionAnchor";
 import { normalizeSessionRepositoryPath } from "./utils/sessionHistoryScope";
 import { WISE_WORKSPACE_REPOSITORY_SYNC_REQUESTED } from "./constants/workspaceRepositoryEvents";
+import { requestExplorerCollapseToggle } from "./constants/explorerUiEvents";
 import { resolveChatTopbarContext, resolveProjectExplorerOpenPath, resolveScheduledTasksRepository } from "./utils/workspaceSelectionState";
 import { resolveWorkspaceRootPath } from "./utils/projectSessionAnchor";
 import {
@@ -3189,6 +3190,12 @@ export default function App() {
         e.preventDefault();
         setCapabilityHubInitialQuery("");
         setCapabilityHubOpen((prev) => !prev);
+        return;
+      }
+      // ⌘E / Ctrl+E：收起 / 展开左栏文件树（Tab 模式下展开时同时切到「文件」Tab）。
+      if (mod && !e.shiftKey && !e.altKey && (e.code === "KeyE" || e.key === "e" || e.key === "E")) {
+        e.preventDefault();
+        requestExplorerCollapseToggle();
         return;
       }
       // ⌘⇧M / Ctrl+Shift+M：显示浮窗助手。

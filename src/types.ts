@@ -620,6 +620,31 @@ export interface GitCompareBranchesResponse {
   files: GitBranchCompareFile[];
 }
 
+export interface GitCompareBranchesPageResponse {
+  baseRef: string;
+  headRef: string;
+  mode: "three-dot" | "two-dot";
+  baseSha: string;
+  headSha: string;
+  effectiveBaseSha: string;
+  mergeBaseSha: string | null;
+  baseSummary: string;
+  headSummary: string;
+  aheadCount: number;
+  behindCount: number;
+  totalFiles: number;
+  filteredTotalFiles: number;
+  addedCount: number;
+  modifiedCount: number;
+  deletedCount: number;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+  pageAdditions: number;
+  pageDeletions: number;
+  files: GitBranchCompareFile[];
+}
+
 export interface GitBlameLineEntry {
   line: number;
   sha: string;

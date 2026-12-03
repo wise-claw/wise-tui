@@ -589,6 +589,41 @@
   font-weight: 400;
 }
 
+.app-chat-topbar-git-stats__branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 132px;
+  padding-right: 6px;
+  margin-right: 3px;
+  border-right: 1px solid var(--ant-color-border-secondary);
+  color: var(--ant-color-text-secondary);
+  font-weight: 500;
+}
+
+.app-chat-topbar-git-stats__branch > svg {
+  flex: 0 0 auto;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-chat-topbar-git-stats__branch-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-chat-topbar-git-stats__busy {
+  margin-left: 3px;
+  font-size: 11px;
+  color: var(--ant-color-primary);
+}
+
+.app-chat-topbar-git-stats--busy {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 36%, var(--ant-color-border-secondary));
+}
+
 .app-topbar-git-popover .ant-popover-inner,
 .app-topbar-git-popover .ant-popover-container {
   padding: 0;
@@ -4613,7 +4648,7 @@
 /* 后续用户消息的段前留白放在 margin-top（吸顶盒外）：吸顶时自然滚走，且切换 active 时高度/offsetTop 零变化。 */
 .app-claude-messages-virtual-row--group-start.app-claude-messages-virtual-row--user-sticky {
   padding-top: 0;
-  margin-top: 16px;
+  margin-top: 20px;
 }
 
 .app-claude-messages-virtual-row--user-sticky-active {
@@ -12545,4 +12580,379 @@ button.app-message-part-header:disabled:hover {
 
 .app-claude-message-quick-cmd-btn:active {
   transform: scale(0.97);
+}
+
+/* ── 会话消息层级：执行过程（次级过程流）vs 最终回答（主视觉焦点） ── */
+
+.app-message-process {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.app-message-process__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition:
+    background-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    border-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
+}
+
+/* 折叠态：单行克制的胶囊摘要条，突出步数与核心动作汇总 */
+.app-message-process__toggle--collapsed {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 78%, transparent);
+  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 65%, var(--ant-color-bg-container));
+  color: var(--ant-color-text-secondary);
+}
+
+.app-message-process__toggle--collapsed:hover {
+  border-color: color-mix(in srgb, var(--ant-color-border) 88%, transparent);
+  background: color-mix(in srgb, var(--ant-color-fill-tertiary) 55%, var(--ant-color-bg-container));
+  color: var(--ant-color-text);
+}
+
+/* 展开态：对齐时间轴的轻量顶栏，清晰标识当前处于过程视图且可一键收起 */
+.app-message-process__toggle--expanded {
+  width: 100%;
+  padding: 2px 4px 2px 0;
+  margin-bottom: 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-message-process__toggle--expanded:hover {
+  color: var(--ant-color-text-secondary);
+}
+
+.app-message-process__chevron {
+  flex-shrink: 0;
+  width: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.72;
+  transition: opacity var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
+}
+
+.app-message-process__toggle:hover .app-message-process__chevron {
+  opacity: 1;
+}
+
+.app-message-process__main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.app-message-process__title {
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--ant-color-text-secondary);
+}
+
+.app-message-process__toggle--expanded .app-message-process__title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ant-color-text-secondary);
+}
+
+.app-message-process__toggle--expanded:hover .app-message-process__title {
+  color: var(--ant-color-text);
+}
+
+.app-message-process__meta {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1.3;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ant-color-fill-tertiary) 72%, transparent);
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-message-process__dot {
+  flex-shrink: 0;
+  color: var(--ant-color-text-quaternary, var(--ant-color-text-tertiary));
+}
+
+.app-message-process__summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-message-process__toggle--collapsed:hover .app-message-process__summary {
+  color: var(--ant-color-text-secondary);
+}
+
+.app-message-process__hint {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding-left: 6px;
+  font-size: 11.5px;
+  color: var(--ant-color-text-tertiary);
+  opacity: 0.72;
+  transition: opacity var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
+}
+
+.app-message-process__toggle--expanded .app-message-process__hint {
+  opacity: 0.52;
+}
+
+.app-message-process__toggle:hover .app-message-process__hint,
+.app-message-process__toggle:focus-visible .app-message-process__hint {
+  opacity: 1;
+}
+
+.app-message-process__collapsed-edits {
+  margin-top: 6px;
+  width: 100%;
+}
+
+.app-message-process__body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* 左侧极细引导线：与顶部 chevron 中心对齐，配合步骤节点收拢多步执行流 */
+.app-message-process__body--rail {
+  margin-left: 6.5px;
+  padding-left: 16px;
+  padding-top: 2px;
+  padding-bottom: 4px;
+  border-left: 1.5px solid color-mix(in srgb, var(--ant-color-border-secondary) 72%, transparent);
+}
+
+.app-message-process__step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.app-message-process__step + .app-message-process__step {
+  margin-top: 14px;
+}
+
+.app-message-process__step-dot {
+  position: absolute;
+  left: -20.25px;
+  top: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ant-color-text-tertiary) 52%, var(--ant-color-bg-container));
+  box-shadow: 0 0 0 2.5px var(--ant-color-bg-container);
+  pointer-events: none;
+}
+
+.app-message-process__step--edit .app-message-process__step-dot {
+  background: var(--ant-color-success);
+}
+
+.app-message-process__step--error .app-message-process__step-dot {
+  background: var(--ant-color-error);
+}
+
+.app-message-process__step--running .app-message-process__step-dot {
+  background: var(--ant-color-primary);
+  box-shadow:
+    0 0 0 2.5px var(--ant-color-bg-container),
+    0 0 0 4.5px color-mix(in srgb, var(--ant-color-primary) 22%, transparent);
+}
+
+.app-message-process__step--subagent .app-message-process__step-dot {
+  background: color-mix(in srgb, var(--ant-color-primary) 72%, var(--ant-color-text-secondary));
+}
+
+.app-message-process__step-content {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+}
+
+/* 过程叙述正文：会话消息本身是该步的重点，保持主墨色、正文字号与加重点字重突出可读 */
+.app-claude-messages .app-claude-message--assistant .app-message-part--process-note .app-markdown {
+  font-size: var(--app-chat-font-size, 14px);
+  line-height: 1.65;
+  letter-spacing: 0.005em;
+  font-weight: 500;
+  color: var(--ant-color-text);
+}
+
+.app-claude-messages .app-claude-message--assistant .app-message-part--process-note p {
+  margin: 0 0 6px;
+}
+
+.app-claude-messages .app-claude-message--assistant .app-message-part--process-note p:last-child {
+  margin-bottom: 0;
+}
+
+/* 过程内的工具组：收进克制的浅底辅助条，与上方叙述正文拉开明显主次层级 */
+.app-claude-messages .app-message-process__step .app-message-parts__tool-group--compact {
+  margin: 0;
+  padding: 5px 10px 6px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 64%, transparent);
+  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 64%, var(--ant-color-bg-container));
+  transition:
+    border-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    background-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
+}
+
+.app-claude-messages .app-message-process__step .app-message-parts__tool-group--compact:hover {
+  border-color: color-mix(in srgb, var(--ant-color-border) 82%, transparent);
+  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 94%, var(--ant-color-bg-container));
+}
+
+.app-claude-messages .app-message-process__step--edit .app-message-parts__tool-group--compact {
+  border-color: color-mix(in srgb, var(--ant-color-success) 26%, var(--ant-color-border-secondary));
+}
+
+.app-claude-messages .app-message-process__step--error .app-message-parts__tool-group--compact {
+  border-color: color-mix(in srgb, var(--ant-color-error) 30%, var(--ant-color-border-secondary));
+}
+
+.app-claude-messages .app-message-process__step .app-message-part--process-note + .app-message-parts__tool-group,
+.app-claude-messages .app-message-process__step .app-message-part--process-note + .app-message-part--subagent {
+  margin-top: 6px;
+}
+
+.app-claude-messages .app-message-process__step .app-message-parts__tool-group-summary {
+  min-height: 20px;
+  padding: 0;
+  color: var(--ant-color-text-tertiary);
+}
+
+.app-claude-messages .app-message-process__step .app-message-parts__tool-group-summary:hover {
+  color: var(--ant-color-text-secondary);
+}
+
+.app-claude-messages .app-message-process__step .app-message-parts__tool-group-summary__text {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.app-claude-messages .app-message-process__step .app-message-parts__tool-group-summary__label {
+  font-weight: 450;
+}
+
+.app-claude-messages .app-message-process__step .app-message-parts__tool-group-summary__chevron {
+  margin-left: auto;
+}
+
+.app-claude-messages .app-message-process__step .app-tool-latest-activity {
+  padding: 2px 0 0;
+  color: var(--ant-color-text-quaternary, var(--ant-color-text-tertiary));
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.app-claude-messages .app-message-process__step .app-tool-latest-activity__detail {
+  color: var(--ant-color-text-tertiary);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.app-claude-messages .app-message-process__step .app-message-parts__tool-group-details {
+  margin: 6px 0 0;
+  padding: 6px 0 0;
+  border-top: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 55%, transparent);
+}
+
+.app-claude-messages .app-message-process__step .app-message-parts__tool-group-edits {
+  margin: 6px 0 0;
+}
+
+.app-claude-messages .app-message-process__body > :first-child {
+  margin-top: 0;
+}
+
+.app-claude-messages .app-message-process__body > :last-child {
+  margin-bottom: 0;
+}
+
+/* 最终回答区：恢复完整左对齐与主墨色，与上方执行过程形成清晰的分层与视觉锚点 */
+.app-message-answer {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.app-message-answer--after-expanded {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 55%, transparent);
+}
+
+.app-message-answer--after-collapsed {
+  margin-top: 10px;
+}
+
+.app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown {
+  color: var(--ant-color-text);
+  font-size: var(--app-chat-font-size);
+  line-height: var(--app-chat-line-height, 1.7857143);
+  font-weight: var(--app-chat-answer-weight, 500);
+}
+
+.app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown p {
+  margin: 0 0 0.68em;
+}
+
+.app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown ul,
+.app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown ol {
+  margin: 0.35em 0 0.72em;
+  padding-left: 1.35em;
+}
+
+.app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown li {
+  margin: 0.3em 0;
+  padding-left: 0.1em;
+}
+
+.app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown strong {
+  font-weight: var(--app-chat-emphasis-weight, 600);
+  color: var(--ant-color-text);
+}
+
+/* 最终回答本身已带总结卡或长文卡时，去掉外层重复顶边，保持画面干净 */
+.app-message-answer--after-expanded:has(> .app-message-part--completion-summary:first-child),
+.app-message-answer--after-expanded:has(> .app-message-part--long-prose:first-child) {
+  padding-top: 0;
+  border-top: none;
 }

@@ -1,10 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   branchCompareTabLabel,
   branchCompareTabTitle,
   createBranchCompareTabPath,
   isBranchCompareTabPath,
   pickDefaultCompareBranches,
+  readRememberedBranchCompareSelection,
+  writeRememberedBranchCompareSelection,
 } from "./branchCompareTab";
 import type { GitBranchEntry } from "../types";
 
@@ -88,5 +90,93 @@ describe("branchCompareTab helpers", () => {
       baseRef: "origin/release",
       headRef: "feat/a",
     });
+  });
+});
+
+describe("remembered branch compare selection", () => {
+  const globalScope = globalThis as { window?: { localStorage: Storage } };
+  let previousWindow: { localStorage: Storage } | undefined;
+
+  beforeEach(() => {
+    previousWindow = globalScope.window;
+    const storage = new Map<string, string>();
+    const mock = {
+      getItem: (key: string) => (storage.has(key) ? storage.get(key)! : null),
+      setItem: (key: string, value: string) => {
+        storage.set(key, value);
+      },
+      removeItem: (key: string) => {
+        storage.delete(key);
+      },
+      clear: () => storage.clear(),
+      key: (index: number) => Array.from(storage.keys())[index] ?? null,
+      get length() {
+        return storage.size;
+      },
+    } as Storage;
+    globalScope.window = { localStorage: mock };
+  });
+
+  afterEach(() => {
+    globalScope.window = previousWindow;
+  });
+
+  test("roundtrips selection per repository with normalized path", () => {
+    writeRememberedBranchCompareSelection("/repo/a/", {
+      baseRef: "origin/develop",
+      headRef: "master",
+      mode: "two-dot",
+    });
+    expect(readRememberedBranchCompareSelection("/repo/a")).toEqual({
+      baseRef: "origin/develop",
+      headRef: "master",
+      mode: "two-dot",
+    });
+    expect(readRememberedBranchCompareSelection("/repo/b")).toBeNull();
+  });
+
+  test("keeps repositories isolated and overwrites latest selection", () => {
+    writeRememberedBranchCompareSelection("/repo/a", {
+      baseRef: "main",
+      headRef: "feat/x",
+      mode: "three-dot",
+    });
+    writeRememberedBranchCompareSelection("/repo/b", {
+      baseRef: "origin/main",
+      headRef: "dev",
+      mode: "three-dot",
+    });
+    writeRememberedBranchCompareSelection("/repo/a", {
+      baseRef: "origin/develop",
+      headRef: "master",
+      mode: "three-dot",
+    });
+    expect(readRememberedBranchCompareSelection("/repo/a")?.baseRef).toBe("origin/develop");
+    expect(readRememberedBranchCompareSelection("/repo/b")?.baseRef).toBe("origin/main");
+  });
+
+  test("ignores empty refs and corrupted storage", () => {
+    writeRememberedBranchCompareSelection("/repo/a", {
+      baseRef: "",
+      headRef: "master",
+      mode: "three-dot",
+    });
+    expect(readRememberedBranchCompareSelection("/repo/a")).toBeNull();
+    globalScope.window!.localStorage.setItem("wise.branchCompare.lastSelection.v1", "{oops");
+    expect(readRememberedBranchCompareSelection("/repo/a")).toBeNull();
+    writeRememberedBranchCompareSelection("/repo/a", {
+      baseRef: "main",
+      headRef: "dev",
+      mode: "three-dot",
+    });
+    expect(readRememberedBranchCompareSelection("/repo/a")?.baseRef).toBe("main");
+  });
+
+  test("normalizes unknown mode to three-dot", () => {
+    globalScope.window!.localStorage.setItem(
+      "wise.branchCompare.lastSelection.v1",
+      JSON.stringify({ "/repo/a": { baseRef: "main", headRef: "dev", mode: "bogus" } }),
+    );
+    expect(readRememberedBranchCompareSelection("/repo/a")?.mode).toBe("three-dot");
   });
 });
