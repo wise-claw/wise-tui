@@ -47,6 +47,7 @@ import { GitFileListSection } from "./GitFileListSection";
 import { GitBranchSwitcher } from "./GitBranchSwitcher";
 import { promptGitCommitMessage, resolvePushMessageAfterAi, type GitCommitDraftHandle } from "./promptGitCommitMessage";
 import { beginGitOperationActivity, endGitOperationActivity } from "../../stores/gitOperationActivityStore";
+import { repositoryPathsMatch } from "../../utils/repositoryMainSessionBinding";
 import { RevertIcon } from "./RevertIcon";
 import type { FileTreeNode, GitPanelOpenFileOptions, UnstagedViewMode } from "./types";
 import {
@@ -127,14 +128,16 @@ function DiffModeInner({
   const [aiSummaryLoading, setAiSummaryLoadingState] = useState(false);
   const [pushPreparing, setPushPreparingState] = useState(false);
   // AI 生成 / 推送准备阶段同步上报操作活动：快捷键按下或弹层关闭后，顶栏徽标立即/持续显示处理态。
-  const aiSummaryActivityRef = useRef(false);
-  const pushPreparingActivityRef = useRef(false);
+  const aiSummaryActivityPathRef = useRef<string | null>(null);
+  const pushPreparingActivityPathRef = useRef<string | null>(null);
   const setAiSummaryLoading = useCallback(
     (loading: boolean) => {
-      if (loading !== aiSummaryActivityRef.current) {
-        aiSummaryActivityRef.current = loading;
-        if (loading) beginGitOperationActivity(repositoryPath);
-        else endGitOperationActivity(repositoryPath);
+      if (loading && aiSummaryActivityPathRef.current === null) {
+        aiSummaryActivityPathRef.current = repositoryPath;
+        beginGitOperationActivity(repositoryPath);
+      } else if (!loading && aiSummaryActivityPathRef.current !== null) {
+        endGitOperationActivity(aiSummaryActivityPathRef.current);
+        aiSummaryActivityPathRef.current = null;
       }
       setAiSummaryLoadingState(loading);
     },
@@ -142,15 +145,18 @@ function DiffModeInner({
   );
   const setPushPreparing = useCallback(
     (preparing: boolean) => {
-      if (preparing !== pushPreparingActivityRef.current) {
-        pushPreparingActivityRef.current = preparing;
-        if (preparing) beginGitOperationActivity(repositoryPath);
-        else endGitOperationActivity(repositoryPath);
+      if (preparing && pushPreparingActivityPathRef.current === null) {
+        pushPreparingActivityPathRef.current = repositoryPath;
+        beginGitOperationActivity(repositoryPath);
+      } else if (!preparing && pushPreparingActivityPathRef.current !== null) {
+        endGitOperationActivity(pushPreparingActivityPathRef.current);
+        pushPreparingActivityPathRef.current = null;
       }
       setPushPreparingState(preparing);
     },
     [repositoryPath],
   );
+  const diffRootRef = useRef<HTMLDivElement | null>(null);
   const [commitHistory, setCommitHistory] = useState<string[]>([]);
   const commitMsgRef = useRef(commitMsg);
   const hasChangesRef = useRef(false);
@@ -578,8 +584,10 @@ function DiffModeInner({
   useEffect(() => {
     const handle = (event: Event) => {
       const request = event as CustomEvent<GitShortcutActionDetail>;
-      if (request.defaultPrevented || request.detail.path !== repositoryPath) return;
+      if (request.defaultPrevented || !repositoryPathsMatch(request.detail.path, repositoryPath)) return;
       if (request.detail.action === "review") return;
+      // 保活隐藏态（如左栏切走或折叠的 Git 面板）不抢占快捷键，交由 runGitShortcutAction 统一拉取最新状态并展示进度/处理态。
+      if (diffRootRef.current?.closest("[hidden], .app-repo-panel-collapsible--collapsed")) return;
       if (request.detail.action === "pull" && !onPull) return;
       if (commitSubmitLockRef.current || aiSummaryLoading || pushPreparing || loading.commit || loading.commitAndPush || loading.push || loading.pull) {
         request.preventDefault();
@@ -598,7 +606,7 @@ function DiffModeInner({
   }, [aiSummaryLoading, loading.commit, loading.commitAndPush, loading.pull, loading.push, onPull, pushPreparing, repositoryPath, status, submitCommit, submitCommitAndPush]);
 
   return (
-    <div className="git-diff-mode" data-git-repository-path={repositoryPath}>
+    <div ref={diffRootRef} className="git-diff-mode" data-git-repository-path={repositoryPath}>
       {errors.commit && (
         <div className="git-error-banner">
           <Text type="danger" style={{ fontSize: 12 }}>{errors.commit}</Text>

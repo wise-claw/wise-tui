@@ -3,13 +3,8 @@ import { ChatAudioRepositoryContext } from "./MarkdownAudio";
 import { OPEN_SELECTION_IN_SPLIT, queueSelectionForComposer } from "../../services/messageSelectionActions";
 import { Modal, message } from "antd";
 import {
-  ApartmentOutlined,
-  AuditOutlined,
-  BugOutlined,
-  BulbOutlined,
   CopyOutlined,
   FolderOutlined,
-  SendOutlined,
 } from "@ant-design/icons";
 import wiseLogoUrl from "../../../app-icon.png";
 import { AppShortcutsPopoverBody } from "../AppShortcutsPopoverBody";
@@ -22,20 +17,13 @@ import {
   useRef,
   useState,
   type FocusEvent,
-  type MouseEvent as ReactMouseEvent,
   type RefObject,
   useSyncExternalStore,
 } from "react";
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import type { ClaudeSession, SessionConversationTaskItem } from "../../types";
 import { buildSessionEmptyChatPrompt } from "../../utils/sessionExecutionEngine";
-import {
-  buildEmptySessionQuickPrompts,
-  resolveEmptySessionContextSummary,
-  type EmptySessionQuickPrompt,
-  type EmptySessionQuickPromptIcon,
-} from "../../utils/sessionEmptyQuickPrompts";
-import { dispatchApplyComposerCommonPhrase } from "../../constants/composerCommonPhraseEvents";
+import { resolveEmptySessionContextSummary } from "../../utils/sessionEmptyQuickPrompts";
 import { focusComposerEditorForSession } from "../../services/globalScreenshotHotkey";
 import { wiseHudToggle } from "../../services/wiseHud";
 import type { DispatchRecordMeta, SessionDispatchLookup } from "../../utils/claudeChatMessageDisplay";
@@ -78,19 +66,6 @@ export interface ClaudeChatMessagesPaneProps {
   onCreateNewSession?: () => void;
   onToggleTerminal?: () => void;
   onOpenSearch?: () => void;
-}
-
-function renderEmptyQuickPromptIcon(icon: EmptySessionQuickPromptIcon) {
-  switch (icon) {
-    case "architecture":
-      return <ApartmentOutlined />;
-    case "review":
-      return <AuditOutlined />;
-    case "debug":
-      return <BugOutlined />;
-    case "plan":
-      return <BulbOutlined />;
-  }
 }
 
 function chatMessagesPanePropsEqual(
@@ -172,29 +147,6 @@ export const ClaudeChatMessagesPane = memo(function ClaudeChatMessagesPane({
         executionEngine: sessionExecutionEngine,
       }),
     [session.repositoryName, session.repositoryPath, sessionExecutionEngine],
-  );
-  const emptyQuickPrompts = useMemo(
-    () =>
-      buildEmptySessionQuickPrompts({
-        repositoryName: session.repositoryName,
-        repositoryPath: session.repositoryPath,
-      }),
-    [session.repositoryName, session.repositoryPath],
-  );
-  const applyEmptyQuickPrompt = useCallback(
-    (item: EmptySessionQuickPrompt, event?: ReactMouseEvent<HTMLElement>, forceSend = false) => {
-      const action = forceSend || event?.shiftKey ? "send" : "insert";
-      dispatchApplyComposerCommonPhrase(session.id, {
-        id: item.id,
-        title: item.title,
-        text: item.prompt,
-        action,
-      });
-      if (action === "insert") {
-        focusComposerEditorForSession(session.id);
-      }
-    },
-    [session.id],
   );
   const handleCopyRepositoryPath = useCallback(() => {
     const path = emptyContext.repositoryPath;
@@ -309,7 +261,7 @@ export const ClaudeChatMessagesPane = memo(function ClaudeChatMessagesPane({
       onPointerDownCapture={(event) => {
         if (
           event.target instanceof Element &&
-          event.target.closest(".app-claude-messages-empty__starter, .app-claude-messages-empty__shortcut-btn")
+          event.target.closest(".app-claude-messages-empty__shortcut-btn")
         ) {
           return;
         }
@@ -366,40 +318,6 @@ export const ClaudeChatMessagesPane = memo(function ClaudeChatMessagesPane({
                   <CopyOutlined className="app-claude-messages-empty__context-copy" aria-hidden />
                 ) : null}
               </button>
-            </div>
-          ) : null}
-          {!transcriptHydrating && messageListProfile !== "companion" ? (
-            <div className="app-claude-messages-empty__starters" role="list" aria-label="快捷开场任务">
-              {emptyQuickPrompts.map((item) => (
-                <div key={item.id} className="app-claude-messages-empty__starter-wrap" role="listitem">
-                  <button
-                    type="button"
-                    className="app-claude-messages-empty__starter"
-                    title="点击填入输入框，Shift+点击直接发送"
-                    onClick={(event) => applyEmptyQuickPrompt(item, event, false)}
-                  >
-                    <span className={`app-claude-messages-empty__starter-icon app-claude-messages-empty__starter-icon--${item.icon}`} aria-hidden>
-                      {renderEmptyQuickPromptIcon(item.icon)}
-                    </span>
-                    <span className="app-claude-messages-empty__starter-copy">
-                      <span className="app-claude-messages-empty__starter-title">{item.title}</span>
-                      <span className="app-claude-messages-empty__starter-sub">{item.subtitle}</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="app-claude-messages-empty__starter-send"
-                    title={`直接发送「${item.title}」`}
-                    aria-label={`直接发送「${item.title}」`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      applyEmptyQuickPrompt(item, event, true);
-                    }}
-                  >
-                    <SendOutlined />
-                  </button>
-                </div>
-              ))}
             </div>
           ) : null}
           {!transcriptHydrating ? (

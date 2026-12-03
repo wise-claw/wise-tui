@@ -3,10 +3,6 @@ import { Window } from "happy-dom";
 import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { ClaudeSession } from "../../types";
-import {
-  WISE_UI_EVENT_APPLY_COMPOSER_COMMON_PHRASE,
-  type ApplyComposerCommonPhraseDetail,
-} from "../../constants/composerCommonPhraseEvents";
 import { ClaudeChatMessagesPane } from "./ClaudeChatMessagesPane";
 
 const DOM_KEYS = [
@@ -68,56 +64,30 @@ afterEach(async () => {
   saved = {};
 });
 
-test("空会话展示仓库与引擎上下文徽章以及 4 张快捷开场卡片，点击填入、点发送直发", async () => {
-  const received: ApplyComposerCommonPhraseDetail[] = [];
-  const onPhrase = (event: Event) => {
-    received.push((event as CustomEvent<ApplyComposerCommonPhraseDetail>).detail);
-  };
-  window.addEventListener(WISE_UI_EVENT_APPLY_COMPOSER_COMMON_PHRASE, onPhrase);
+test("空会话展示仓库与引擎上下文徽章，不展示快捷开场卡片", async () => {
+  await act(async () =>
+    root.render(
+      <ClaudeChatMessagesPane
+        session={emptySession}
+        messagesScrollRef={createRef<HTMLDivElement>()}
+        messageListNavRef={createRef()}
+        showListEndThinkingHint={false}
+        fullTranscriptLoading={false}
+        onMessagesBlur={() => {}}
+        onNavigateMessage={() => {}}
+        onFullTranscriptStart={() => {}}
+        onFullTranscriptEnd={() => {}}
+        sessionExecutionEngine="antigravity"
+      />,
+    ),
+  );
 
-  try {
-    await act(async () =>
-      root.render(
-        <ClaudeChatMessagesPane
-          session={emptySession}
-          messagesScrollRef={createRef<HTMLDivElement>()}
-          messageListNavRef={createRef()}
-          showListEndThinkingHint={false}
-          fullTranscriptLoading={false}
-          onMessagesBlur={() => {}}
-          onNavigateMessage={() => {}}
-          onFullTranscriptStart={() => {}}
-          onFullTranscriptEnd={() => {}}
-          sessionExecutionEngine="antigravity"
-        />,
-      ),
-    );
+  const contextChip = container.querySelector<HTMLButtonElement>(".app-claude-messages-empty__context-chip");
+  expect(contextChip).toBeTruthy();
+  expect(contextChip?.textContent).toContain("wise-tui");
+  expect(contextChip?.textContent).toContain("Antigravity CLI");
 
-    const contextChip = container.querySelector<HTMLButtonElement>(".app-claude-messages-empty__context-chip");
-    expect(contextChip).toBeTruthy();
-    expect(contextChip?.textContent).toContain("wise-tui");
-    expect(contextChip?.textContent).toContain("Antigravity CLI");
-
-    const starterBtns = container.querySelectorAll<HTMLButtonElement>(".app-claude-messages-empty__starter");
-    expect(starterBtns).toHaveLength(4);
-
-    await act(async () => {
-      starterBtns[0]!.click();
-    });
-    expect(received).toHaveLength(1);
-    expect(received[0]!.sessionId).toBe("session-empty-1");
-    expect(received[0]!.phrase.action).toBe("insert");
-    expect(received[0]!.phrase.text).toContain("「wise-tui」");
-
-    const sendBtn = container.querySelector<HTMLButtonElement>(".app-claude-messages-empty__starter-send")!;
-    await act(async () => {
-      sendBtn.click();
-    });
-    expect(received).toHaveLength(2);
-    expect(received[1]!.phrase.action).toBe("send");
-  } finally {
-    window.removeEventListener(WISE_UI_EVENT_APPLY_COMPOSER_COMMON_PHRASE, onPhrase);
-  }
+  expect(container.querySelectorAll(".app-claude-messages-empty__starter")).toHaveLength(0);
 });
 
 test("空会话快捷键胶囊可直接点击触发新建、终端与搜索回调", async () => {
@@ -160,26 +130,4 @@ test("空会话快捷键胶囊可直接点击触发新建、终端与搜索回�
   expect(newSessionCalls).toBe(1);
   expect(terminalCalls).toBe(1);
   expect(searchCalls).toBe(1);
-});
-
-test("多屏伴生窗格不展示开场卡片，保持紧凑", async () => {
-  await act(async () =>
-    root.render(
-      <ClaudeChatMessagesPane
-        session={emptySession}
-        messagesScrollRef={createRef<HTMLDivElement>()}
-        messageListNavRef={createRef()}
-        showListEndThinkingHint={false}
-        fullTranscriptLoading={false}
-        onMessagesBlur={() => {}}
-        onNavigateMessage={() => {}}
-        onFullTranscriptStart={() => {}}
-        onFullTranscriptEnd={() => {}}
-        messageListProfile="companion"
-        sessionExecutionEngine="antigravity"
-      />,
-    ),
-  );
-
-  expect(container.querySelectorAll(".app-claude-messages-empty__starter")).toHaveLength(0);
 });

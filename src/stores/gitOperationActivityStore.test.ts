@@ -45,4 +45,17 @@ describe("gitOperationActivityStore", () => {
     expect(getGitOperationActivitySnapshot("/repo/a")).toBe(false);
     expect(getGitOperationActivitySnapshot("")).toBe(false);
   });
+
+  test("路径归一化：尾部斜杠与分隔符差异视为同一仓库", () => {
+    const listener = mock(() => {});
+    const unsubscribe = subscribeGitOperationActivity("/repo/a", listener);
+    beginGitOperationActivity("/repo/a/");
+    expect(getGitOperationActivitySnapshot("/repo/a")).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    endGitOperationActivity("/repo/a");
+    expect(getGitOperationActivitySnapshot("/repo/a/")).toBe(false);
+    expect(listener).toHaveBeenCalledTimes(2);
+    unsubscribe();
+  });
 });

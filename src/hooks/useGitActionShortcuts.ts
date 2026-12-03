@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { message } from "antd";
 import { requestGitShortcutAction, type GitShortcutAction } from "../constants/gitUiEvents";
 import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine";
+import { beginGitOperationActivity, endGitOperationActivity } from "../stores/gitOperationActivityStore";
 import { isKeyShortcutCaptureListening } from "../utils/keyShortcutCaptureLock";
 
 export interface GitShortcutTarget {
@@ -33,7 +34,12 @@ export function bindGitActionShortcuts(
     const action = matchGitActionShortcut(event);
     if (!action || isKeyShortcutCaptureListening()) return;
     const element = event.target instanceof Element ? event.target : null;
-    if (element?.closest('[role="dialog"], .ant-modal, .ant-modal-root, .ant-popover')) return;
+    if (
+      element?.closest(".ant-modal, .ant-modal-root, .ant-popconfirm") ||
+      (element?.closest('[role="dialog"], .ant-popover') && !element.closest(".app-topbar-git-popover"))
+    ) {
+      return;
+    }
     event.preventDefault();
     event.stopImmediatePropagation();
     const target = resolveTarget(event);
@@ -61,6 +67,9 @@ export function useGitActionShortcuts(
     if (runningPaths.current.has(path)) return;
     if (action !== "review" && requestGitShortcutAction({ path, action })) return;
     runningPaths.current.add(path);
+    // 快捷键触发即同步上报活动态，不等动态 import / 异步 runner 启动，确保顶栏 Git 徽标即时展示处理态。
+    const trackActivity = action !== "review";
+    if (trackActivity) beginGitOperationActivity(path);
     const nextTarget = { ...target, repositoryPath: path };
     const runner = runActionRef.current;
     const task = runner
@@ -69,6 +78,9 @@ export function useGitActionShortcuts(
         runGitShortcutAction(action, nextTarget),
       );
     void task.catch(error => message.error(`Git 操作失败：${error instanceof Error ? error.message : String(error)}`))
-      .finally(() => runningPaths.current.delete(path));
+      .finally(() => {
+        if (trackActivity) endGitOperationActivity(path);
+        runningPaths.current.delete(path);
+      });
   }), []);
 }

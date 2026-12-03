@@ -5134,7 +5134,7 @@
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose p,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown p,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown p {
-  margin: 0 0 0.72em;
+  margin: 0 0 0.6em;
 }
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose p:last-child,
@@ -5150,8 +5150,8 @@
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown h1 {
   font-size: 16.5px;
   font-weight: var(--app-chat-emphasis-weight, 600);
-  margin: 1.15em 0 0.5em;
-  padding-bottom: 0.35em;
+  margin: 1.05em 0 0.5em;
+  padding-bottom: 0.28em;
   border-bottom: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 68%, transparent);
   line-height: 1.35;
 }
@@ -5161,8 +5161,8 @@
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown h2 {
   font-size: 15.5px;
   font-weight: var(--app-chat-emphasis-weight, 600);
-  margin: 1.05em 0 0.45em;
-  padding-bottom: 0.35em;
+  margin: 0.95em 0 0.5em;
+  padding-bottom: 0.28em;
   border-bottom: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 68%, transparent);
   line-height: 1.35;
 }
@@ -5172,7 +5172,7 @@
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown h3 {
   font-size: var(--app-chat-font-size);
   font-weight: var(--app-chat-emphasis-weight, 600);
-  margin: 0.95em 0 0.4em;
+  margin: 0.85em 0 0.38em;
   line-height: 1.4;
 }
 
@@ -5191,8 +5191,8 @@
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose p:has(> strong:first-child:last-child),
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown p:has(> strong:first-child:last-child),
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown p:has(> strong:first-child:last-child) {
-  margin-top: 0.9em;
-  margin-bottom: 0.4em;
+  margin-top: 0.85em;
+  margin-bottom: 0.35em;
   font-weight: 600;
   color: var(--ant-color-text);
 }
@@ -5209,14 +5209,14 @@
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown ol,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown ul,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown ol {
-  margin: 0.35em 0 0.75em;
+  margin: 0.3em 0 0.65em;
   padding-left: 1.35em;
 }
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose li,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown li,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown li {
-  margin: 0.35em 0;
+  margin: 0.28em 0;
   padding-left: 0.12em;
 }
 
@@ -5264,7 +5264,7 @@
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose .app-markdown-table-wrap,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown .app-markdown-table-wrap,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown .app-markdown-table-wrap {
-  margin: 0.65em 0 0.85em;
+  margin: 0.55em 0 0.75em;
 }
 
 .app-claude-messages .app-message-part--text {
@@ -5329,18 +5329,18 @@
    「最后几段挤到一起」。统一数值后段落节奏与启发式解耦，启发式只再影响字距、
    标题与表格等排版增强。 */
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown p {
-  margin: 0 0 0.65em;
+  margin: 0 0 0.6em;
 }
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown p:last-child {
   margin-bottom: 0;
 }
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown ul,
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown ol {
-  margin: 0.35em 0 0.75em;
+  margin: 0.3em 0 0.65em;
   padding-left: 1.35em;
 }
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown li {
-  margin: 0.35em 0;
+  margin: 0.28em 0;
   padding-left: 0.12em;
 }
 
@@ -11872,228 +11872,6 @@ button.app-message-part-header:disabled:hover {
   color: var(--ant-color-primary);
 }
 
-.app-claude-messages-empty__starters {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: stretch;
-  gap: 12px;
-  width: min(592px, 100%);
-  margin-top: 24px;
-  text-align: left;
-}
-
-.app-claude-messages-empty__starter-wrap {
-  position: relative;
-  display: flex;
-  min-width: 0;
-}
-
-.app-claude-messages-empty__starter {
-  --starter-accent: var(--ant-color-primary);
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  flex: 1 1 auto;
-  width: 100%;
-  height: 100%;
-  min-height: 68px;
-  padding: 13px 38px 13px 14px;
-  box-sizing: border-box;
-  border: 1px solid color-mix(in srgb, var(--ant-color-border) 78%, transparent);
-  border-radius: 13px;
-  background: var(--ant-color-bg-elevated);
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.035),
-    0 4px 12px -8px rgba(15, 23, 42, 0.06);
-  color: var(--ant-color-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color var(--wise-motion-fast) var(--wise-ease-out),
-    background-color var(--wise-motion-fast) var(--wise-ease-out),
-    box-shadow var(--wise-motion-base) var(--wise-ease-out),
-    transform var(--wise-motion-base) var(--wise-ease-out);
-}
-
-.app-claude-messages-empty__starter:has(.app-claude-messages-empty__starter-icon--architecture) {
-  --starter-accent: #2f5ef5;
-}
-.app-claude-messages-empty__starter:has(.app-claude-messages-empty__starter-icon--review) {
-  --starter-accent: #16a34a;
-}
-.app-claude-messages-empty__starter:has(.app-claude-messages-empty__starter-icon--debug) {
-  --starter-accent: #d97706;
-}
-.app-claude-messages-empty__starter:has(.app-claude-messages-empty__starter-icon--plan) {
-  --starter-accent: #7c3aed;
-}
-
-.app-claude-messages-empty__starter:hover,
-.app-claude-messages-empty__starter:focus-visible {
-  border-color: color-mix(in srgb, var(--starter-accent) 44%, var(--ant-color-border));
-  background: color-mix(in srgb, var(--starter-accent) 2.5%, var(--ant-color-bg-elevated));
-  box-shadow:
-    0 1px 3px rgba(15, 23, 42, 0.045),
-    0 8px 20px -10px color-mix(in srgb, var(--starter-accent) 26%, rgba(15, 23, 42, 0.14));
-  transform: translateY(-1.5px);
-  outline: none;
-}
-
-:root[data-wise-theme="dark"] .app-claude-messages-empty__starter {
-  border-color: rgba(255, 255, 255, 0.09);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
-}
-
-:root[data-wise-theme="dark"] .app-claude-messages-empty__starter:hover,
-:root[data-wise-theme="dark"] .app-claude-messages-empty__starter:focus-visible {
-  border-color: color-mix(in srgb, var(--starter-accent) 52%, rgba(255, 255, 255, 0.14));
-  background: color-mix(in srgb, var(--starter-accent) 7%, var(--ant-color-bg-elevated));
-  box-shadow: 0 8px 22px -10px rgba(0, 0, 0, 0.55);
-}
-
-.app-claude-messages-empty__starter:active {
-  transform: translateY(0);
-}
-
-.app-claude-messages-empty__starter-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  font-size: 16px;
-  border: 1px solid transparent;
-  box-sizing: border-box;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
-  transition: transform var(--wise-motion-base) var(--wise-ease-spring);
-}
-
-:root[data-wise-theme="dark"] .app-claude-messages-empty__starter-icon {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-.app-claude-messages-empty__starter:hover .app-claude-messages-empty__starter-icon {
-  transform: scale(1.06);
-}
-
-.app-claude-messages-empty__starter-icon--architecture {
-  color: #2f5ef5;
-  background: rgba(47, 94, 245, 0.085);
-  border-color: rgba(47, 94, 245, 0.16);
-}
-
-.app-claude-messages-empty__starter-icon--review {
-  color: #15803d;
-  background: rgba(22, 163, 74, 0.085);
-  border-color: rgba(22, 163, 74, 0.16);
-}
-
-.app-claude-messages-empty__starter-icon--debug {
-  color: #c25e0a;
-  background: rgba(217, 119, 6, 0.09);
-  border-color: rgba(217, 119, 6, 0.18);
-}
-
-.app-claude-messages-empty__starter-icon--plan {
-  color: #7c3aed;
-  background: rgba(124, 58, 237, 0.085);
-  border-color: rgba(124, 58, 237, 0.16);
-}
-
-:root[data-wise-theme="dark"] .app-claude-messages-empty__starter-icon--architecture {
-  color: #82a4ff;
-  background: rgba(108, 146, 255, 0.14);
-  border-color: rgba(108, 146, 255, 0.26);
-}
-
-:root[data-wise-theme="dark"] .app-claude-messages-empty__starter-icon--review {
-  color: #34d399;
-  background: rgba(52, 211, 153, 0.14);
-  border-color: rgba(52, 211, 153, 0.26);
-}
-
-:root[data-wise-theme="dark"] .app-claude-messages-empty__starter-icon--debug {
-  color: #fbbf24;
-  background: rgba(251, 191, 36, 0.14);
-  border-color: rgba(251, 191, 36, 0.26);
-}
-
-:root[data-wise-theme="dark"] .app-claude-messages-empty__starter-icon--plan {
-  color: #c4b5fd;
-  background: rgba(167, 139, 250, 0.14);
-  border-color: rgba(167, 139, 250, 0.26);
-}
-
-.app-claude-messages-empty__starter-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.app-claude-messages-empty__starter-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  line-height: 1.35;
-  color: var(--ant-color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.app-claude-messages-empty__starter-sub {
-  font-size: 11.5px;
-  line-height: 1.42;
-  color: var(--ant-color-text-tertiary);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.app-claude-messages-empty__starter-send {
-  position: absolute;
-  top: 50%;
-  right: 10px;
-  transform: translateY(-50%) translateX(-2px);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--ant-color-text-tertiary);
-  font-size: 11.5px;
-  opacity: 0.22;
-  cursor: pointer;
-  transition:
-    opacity var(--wise-motion-fast) var(--wise-ease-out),
-    transform var(--wise-motion-fast) var(--wise-ease-out),
-    background-color var(--wise-motion-fast) var(--wise-ease-out),
-    color var(--wise-motion-fast) var(--wise-ease-out);
-}
-
-.app-claude-messages-empty__starter-wrap:hover .app-claude-messages-empty__starter-send,
-.app-claude-messages-empty__starter-wrap:focus-within .app-claude-messages-empty__starter-send {
-  opacity: 0.9;
-  transform: translateY(-50%) translateX(0);
-}
-
-.app-claude-messages-empty__starter-send:hover,
-.app-claude-messages-empty__starter-send:focus-visible {
-  opacity: 1;
-  background: color-mix(in srgb, var(--ant-color-primary) 12%, transparent);
-  color: var(--ant-color-primary);
-  outline: none;
-}
-
 .app-claude-messages-empty__shortcuts {
   display: flex;
   flex-wrap: wrap;
@@ -12175,21 +11953,12 @@ button.app-message-part-header:disabled:hover {
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-@media (max-width: 680px) {
-  .app-claude-messages-empty__starters {
-    grid-template-columns: minmax(0, 1fr);
-    max-width: 360px;
-  }
-}
-
 @media (max-height: 700px) {
   .app-claude-messages-empty__brand { width: 52px; height: 52px; margin-bottom: 12px; border-radius: 14px; }
   .app-claude-messages-empty__brand img { width: 34px; height: 34px; }
   .app-claude-messages-empty__eyebrow { margin-bottom: 6px; }
   .app-claude-messages-empty__heading { font-size: 21px; }
   .app-claude-messages-empty__title { margin-top: 8px; }
-  .app-claude-messages-empty__starters { margin-top: 14px; gap: 8px; }
-  .app-claude-messages-empty__starter { min-height: 52px; padding: 8px 28px 8px 10px; }
   .app-claude-messages-empty__shortcuts { margin-top: 14px; gap: 6px 8px; }
 }
 
@@ -12197,7 +11966,6 @@ button.app-message-part-header:disabled:hover {
   .app-claude-messages-empty__brand { display: none; }
   .app-claude-messages-empty__eyebrow { margin-bottom: 4px; }
   .app-claude-messages-empty__heading { font-size: 19px; }
-  .app-claude-messages-empty__starters { display: none; }
   .app-claude-messages-empty__shortcuts { margin-top: 12px; }
 }
 
@@ -12988,13 +12756,18 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-message-answer--after-expanded {
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 55%, transparent);
 }
 
 .app-message-answer--after-collapsed {
-  margin-top: 10px;
+  margin-top: 8px;
+}
+
+/* 最终回答区自身已带顶距，内部首块（含 completion-summary / long-prose）不再重复叠加 margin-top */
+.app-claude-messages .app-message-answer > :first-child {
+  margin-top: 0;
 }
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown {
@@ -13005,7 +12778,7 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown p {
-  margin: 0 0 0.68em;
+  margin: 0 0 0.6em;
 }
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown p:last-child {
@@ -13014,12 +12787,12 @@ button.app-message-part-header:disabled:hover {
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown ul,
 .app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown ol {
-  margin: 0.35em 0 0.72em;
+  margin: 0.3em 0 0.65em;
   padding-left: 1.35em;
 }
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown li {
-  margin: 0.3em 0;
+  margin: 0.28em 0;
   padding-left: 0.1em;
 }
 

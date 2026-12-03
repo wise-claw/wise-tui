@@ -5,13 +5,15 @@
  * 仍在途的 mutation 也会让徽标保持处理态，直到操作真正结束。
  */
 
+import { normalizeRepositoryPathKey } from "../utils/repositoryMainSessionBinding";
+
 type Listener = () => void;
 
 const countsByPath = new Map<string, number>();
 const listenersByPath = new Map<string, Set<Listener>>();
 
 function normalizePath(path: string): string {
-  return path.trim();
+  return normalizeRepositoryPathKey(path);
 }
 
 function publish(pathKey: string): void {

@@ -88,6 +88,18 @@ test("快捷键录制和确认弹窗不触发 Git，普通发送快捷键保持�
   const enter = key("Enter", { shiftKey: false });
   input.dispatchEvent(enter as unknown as Event);
   expect(enter.defaultPrevented).toBe(false);
+
+  const topbarPopover = dom.document.createElement("div");
+  topbarPopover.className = "ant-popover app-topbar-git-popover";
+  const popoverBody = dom.document.createElement("div");
+  popoverBody.setAttribute("role", "dialog");
+  const popoverInput = dom.document.createElement("textarea");
+  popoverBody.append(popoverInput);
+  topbarPopover.append(popoverBody);
+  dom.document.body.append(topbarPopover);
+  popoverInput.dispatchEvent(key("KeyP") as unknown as Event);
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(run).toHaveBeenLastCalledWith("push", { repositoryPath: "/repo" });
 });
 
 test("已挂载的 Git 面板可消费命令，未挂载的仓库使用后备执行路径", () => {

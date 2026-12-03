@@ -375,11 +375,25 @@ function breakInlineCodeFences(text: string): string {
 const PIPE_ROW_ON_LINE_RE = /\|[^|\n]*(?:\|[^|\n]*)+\|/;
 
 function breakPrefixBeforeInlinePipeTable(line: string): string {
-  const firstPipe = line.indexOf("|");
+  const mask = buildInlineCodeOrEscapeMask(line);
+  let firstPipe = -1;
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] === "|" && !mask[i]) {
+      firstPipe = i;
+      break;
+    }
+  }
   if (firstPipe <= 0) return line;
   const prefix = line.slice(0, firstPipe).trimEnd();
   const tablePart = line.slice(firstPipe).trim();
   if (!prefix || !PIPE_ROW_ON_LINE_RE.test(tablePart)) return line;
+  // 至少需要 3 个未在行内代码/转义中的 `|`（至少两列完整表格管道符），
+  // 防止 `` `chat | requirements | prompts | mcp | skills` `` 等联合类型被误拆成表格。
+  let unmaskedPipes = 0;
+  for (let i = firstPipe; i < line.length; i += 1) {
+    if (line[i] === "|" && !mask[i]) unmaskedPipes += 1;
+  }
+  if (unmaskedPipes < 3) return line;
   return `${prefix}\n\n${tablePart}`;
 }
 
@@ -466,7 +480,14 @@ function splitInlinePipeRowsOnLine(line: string): string {
   // 分隔行（`---` / `+++` / `---:` 之类的列对齐线）不参与行内切分，
   // 否则 `| --- | --- |` 内部的 `|\s+\|` 会被替换成多行，破坏表格结构。
   if (PIPE_TABLE_SEPARATOR_RE.test(line.trim())) return line;
-  const withRowBreaks = /\|\s+\|/.test(line) ? line.replace(/\|\s+\|/g, "|\n|") : line;
+  let withRowBreaks = line;
+  if (/\|\s+\|/.test(line)) {
+    const mask = buildInlineCodeOrEscapeMask(line);
+    withRowBreaks = line.replace(/\|\s+\|/g, (match, offset: number) => {
+      if (mask[offset] || mask[offset + match.length - 1]) return match;
+      return "|\n|";
+    });
+  }
   return breakPrefixBeforeInlinePipeTable(withRowBreaks);
 }
 
@@ -993,6 +1014,33 @@ export function repairLoosePipeTableSyntax(text: string): string {
   return out.join("\n");
 }
 
+/**
+ * CommonMark 规定非 `1.` 起头的有序列表（如 `6. ...`、`10. ...`）不能打断前一段落；
+ * LLM 在分段小标题（如 `**B. 产品收敛型**`）后紧跟 `6. ...` 且省略空行时，整段列表会塌成普通段落。
+ * 在非列表段落与 `2.`–`99.` 起头的列表行之间补一个空行，使解析器正常生成 `<ol start="N">`。
+ */
+const CONTINUATION_ORDERED_LIST_ITEM_RE = /^\s*(?:[2-9]|[1-9]\d)\.\s+\S/;
+const ANY_LIST_OR_BLOCK_PREFIX_RE = /^\s*(?:[-*+]|\d+[.)])\s+|^\s*>|^\s*#{1,6}\s|^\s*\|/;
+
+function ensureBlankLineBeforeOrderedListContinuation(text: string): string {
+  const lines = text.split("\n");
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (
+      out.length > 0 &&
+      CONTINUATION_ORDERED_LIST_ITEM_RE.test(line)
+    ) {
+      const prev = out[out.length - 1]!;
+      if (prev.trim().length > 0 && !ANY_LIST_OR_BLOCK_PREFIX_RE.test(prev)) {
+        out.push("");
+      }
+    }
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
 /** 确保 GFM 表格块前有空行，避免被解析器吸进段落或列表项。 */
 function ensureBlankLineBeforePipeTables(text: string): string {
   return text
@@ -1006,6 +1054,10 @@ function ensureBlankLineBeforePipeTables(text: string): string {
       if (before.trim().endsWith("|")) return match;
       // 同上：flowchart 边 `-->|label|` 不得拆成段落 + 伪表格行。
       if (/(?:-->|---|==>|\.->|<-->)\s*$/.test(before)) return match;
+      // 跳过落在行内代码（反引号）或转义中的 `|`，避免撕裂 `` `a | b | c` ``。
+      const line = `${before}${row}`;
+      const mask = buildInlineCodeOrEscapeMask(line);
+      if (mask[before.length] || mask[line.length - 1]) return match;
       return `${prefix}${before}\n\n${row}`;
     });
 }
@@ -1207,6 +1259,7 @@ export function normalizeMarkdownForDisplay(
   markdown = normalizeMarkdownLineBreaks(markdown);
   markdown = normalizeInlineMarkdownStructures(markdown);
   markdown = demoteNumberedMarkdownHeadings(markdown);
+  markdown = transformOutsideFencedCodeBlocks(markdown, ensureBlankLineBeforeOrderedListContinuation);
   markdown = wrapBareShellCommandLines(markdown);
   // 先补全缺前导 `|` 的数据行 / 裸分隔行，再插入表前空行——否则
   // ensureBlankLineBeforePipeTables 会把 `**chat** | 说明 |` 拆成段落 + 裸 `|`。

@@ -687,3 +687,44 @@ describe("HTML media tags & fenced mermaid preservation", () => {
     expect(out).toContain('A["第一行<br/>第二行"] -->|x < y| B["<<Service>>"]');
   });
 });
+
+describe("continuation ordered lists & inline code pipes", () => {
+  test("inserts blank line before non-1 ordered list after subheading and preserves inline code with pipes", () => {
+    const input = [
+      "**B. 产品收敛型（工程成本低、体感收益大）**",
+      "6. **需求自动驱动的完整闭环**：说明一。",
+      "7. **配置中心菜单重做**：说明二。",
+      "8. **工作模式模型化**：用 `chat | requirements | prompts | mcp | skills` 单模型替换 `AppImpl` 里散落的布尔量。",
+      "9. **多仓库协作 M4 增强**：方向是远程 Agent 接入（`multi-repository-collaboration/README.md`）。",
+      "",
+      "**C. 可探索的新增长点**",
+      "10. **结构化决策管线**：说明。",
+      "11. **A2A 扩展**：说明。",
+    ].join("\n");
+    const out = normalizeMarkdownForDisplay(input);
+    // 非 1. 起头的有序列表前补空行，确保 CommonMark 解析为 <ol start="6"> 与 <ol start="10">
+    expect(out).toContain("**B. 产品收敛型（工程成本低、体感收益大）**\n\n6. **需求自动驱动的完整闭环**");
+    expect(out).toContain("**C. 可探索的新增长点**\n\n10. **结构化决策管线**");
+    // 行内代码中的 `|` 不被误拆成 pipe table，反引号与后续加粗保持完整
+    expect(out).toContain(
+      "8. **工作模式模型化**：用 `chat | requirements | prompts | mcp | skills` 单模型替换 `AppImpl` 里散落的布尔量。",
+    );
+    expect(out).toContain(
+      "9. **多仓库协作 M4 增强**：方向是远程 Agent 接入（`multi-repository-collaboration/README.md`）。",
+    );
+  });
+
+  test("does not insert blank line inside fenced code blocks or for 4-digit years", () => {
+    const input = [
+      "发布时间记录",
+      "2026. 计划不变。",
+      "```text",
+      "标题",
+      "6. 代码块内不改写",
+      "```",
+    ].join("\n");
+    const out = normalizeMarkdownForDisplay(input);
+    expect(out).toContain("发布时间记录\n2026. 计划不变。");
+    expect(out).toContain("标题\n6. 代码块内不改写");
+  });
+});
