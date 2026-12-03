@@ -94,7 +94,7 @@ describe("shouldShowListEndThinkingHint", () => {
     expect(rows[1]!.kind === "message" && rows[1]!.streamingThisBubble).toBe(true);
   });
 
-  test("shows when last assistant's final renderable part is text (not reasoning)", () => {
+  test("hides once assistant has renderable content (text or tool_use)", () => {
     expect(
       shouldShowListEndThinkingHint(
         [
@@ -110,7 +110,40 @@ describe("shouldShowListEndThinkingHint", () => {
         ],
         "running",
       ),
-    ).toBe(true);
+    ).toBe(false);
+    expect(
+      shouldShowListEndThinkingHint(
+        [
+          msg({ id: 1, role: "user", content: "分析项目" }),
+          msg({
+            id: 2,
+            role: "assistant",
+            parts: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "README.md" }, status: "completed" }],
+          }),
+        ],
+        "running",
+        false,
+      ),
+    ).toBe(false);
+    expect(
+      shouldShowListEndThinkingHint(
+        [
+          msg({ id: 1, role: "user", content: "分析项目" }),
+          msg({
+            id: 2,
+            role: "assistant",
+            parts: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "README.md" }, status: "completed" }],
+          }),
+          msg({
+            id: 3,
+            role: "user",
+            parts: [{ type: "tool_use", id: "t1", name: "Read", result: "ok", status: "completed" }],
+          }),
+        ],
+        "running",
+        false,
+      ),
+    ).toBe(false);
   });
 
   test("shows when trailing engine「执行中」system noise follows user (Codex/Cursor/OpenCode/Qoder)", () => {

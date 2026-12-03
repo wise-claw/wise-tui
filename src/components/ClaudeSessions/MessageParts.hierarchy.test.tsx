@@ -297,4 +297,31 @@ describe("MessagePartsDisplay 层级展示", () => {
     renderParts([{ type: "text", text: "纯文本结论" }], false, { startedAt: 2000, completedAt: 14000 });
     expect(host.querySelector(".app-message-turn-duration__text")?.textContent).toBe("用时 12秒");
   });
+
+  test("流式运行态保持单一清晰焦点：有工具旋转时不重复叠加用时旋转器，纯文本流式时由用时承接旋转指示", () => {
+    const parts: MessagePart[] = [
+      { type: "text", text: "我来分析一下项目结构。" },
+      makeTool("t1", "Read", { file_path: "README.md" }),
+    ];
+    const host = renderParts(parts, true, { startedAt: Date.now() - 5000, completedAt: null });
+
+    // 末段工具组展示单一旋转器与扫光
+    expect(host.querySelector(".app-tool-group-spinner")).not.toBeNull();
+    expect(host.querySelector(".app-message-parts__tool-group-summary__label.app-status-text-shimmer")).not.toBeNull();
+    // 末段过程节点处于运行态
+    expect(host.querySelector(".app-message-process__step--running")).not.toBeNull();
+    // 用时行保持克制，不叠第二个旋转器或跳动点
+    expect(host.querySelector(".app-message-turn-duration--live")).not.toBeNull();
+    expect(host.querySelector(".app-message-turn-duration__spinner")).toBeNull();
+    expect(host.querySelector(".app-message-turn-duration--live .app-thinking-dots")).toBeNull();
+
+    // 纯文本流式（无工具卡片）时，由用时行承接单一旋转器与扫光
+    const textHost = renderParts(
+      [{ type: "text", text: "正在整理结论..." }],
+      true,
+      { startedAt: Date.now() - 3000, completedAt: null },
+    );
+    expect(textHost.querySelector(".app-message-turn-duration__spinner")).not.toBeNull();
+    expect(textHost.querySelector(".app-message-turn-duration__text.app-status-text-shimmer")).not.toBeNull();
+  });
 });

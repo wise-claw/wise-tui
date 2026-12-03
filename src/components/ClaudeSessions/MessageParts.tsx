@@ -1873,22 +1873,31 @@ function messagePartsDisplayEqual(
 export function TurnDurationBadge({
   timing,
   variant = "process",
+  showLiveIndicator,
 }: {
   timing?: ClaudeSession["turnTiming"];
   variant?: "process" | "inline";
+  showLiveIndicator?: boolean;
 }) {
   const isRunning = Boolean(timing && timing.completedAt === null);
   const liveNow = useSecondTickNow(isRunning);
   if (!timing) return null;
   const effectiveNow = isRunning ? liveNow : (timing.completedAt ?? Date.now());
   const label = formatSessionTurnElapsed(effectiveNow - timing.startedAt);
+  const showSpinner = isRunning && (showLiveIndicator ?? variant === "inline");
   if (variant === "inline") {
     return (
       <div
         className={`app-message-turn-duration${isRunning ? " app-message-turn-duration--live" : ""}`}
         title="发送消息后开始计时，停止或本轮问答结束时冻结"
+        aria-busy={isRunning || undefined}
       >
-        <span className="app-message-turn-duration__text">用时 {label}</span>
+        {showSpinner ? <span className="app-message-turn-duration__spinner" aria-hidden /> : null}
+        <span
+          className={`app-message-turn-duration__text${showSpinner ? " app-status-text-shimmer" : ""}`}
+        >
+          用时 {label}
+        </span>
       </div>
     );
   }
@@ -1896,6 +1905,7 @@ export function TurnDurationBadge({
     <span
       className={`app-message-process__duration${isRunning ? " app-message-process__duration--live" : ""}`}
       title="发送消息后开始计时，停止或本轮问答结束时冻结"
+      aria-busy={isRunning || undefined}
     >
       用时 {label}
     </span>
@@ -1984,13 +1994,11 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
 
   const toolGroupPending =
     streaming
-    && inlinePendingHint
     && lastGroup?.type === "tool_group"
     && lastGroup.parts[lastGroup.parts.length - 1]?.originalIndex === lastOriginalIdx;
 
   const subagentPending =
     streaming
-    && inlinePendingHint
     && lastGroup?.type === "subagent"
     && (
       lastGroup.childParts.length > 0
@@ -2078,7 +2086,7 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
             <SubagentToolCard
               key={key}
               part={part}
-              shimmerActive={hintHere}
+              shimmerActive={streaming && originalIndex === lastOriginalIdx}
             />
           );
         }
@@ -2121,7 +2129,7 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
                 <ChevronIcon expanded={!processCollapsed} />
               </span>
               <span className="app-message-process__main">
-                <span className="app-message-process__title">
+                <span className={`app-message-process__title${streaming ? " app-status-text-shimmer" : ""}`}>
                   {streaming ? "正在执行" : "执行过程"}
                 </span>
                 <span className="app-message-process__meta">
@@ -2172,7 +2180,7 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
               {streamingLatestOnly ? (
                 <div
                   className={`app-message-process__step app-message-process__step--${
-                    processSteps[processSteps.length - 1]?.kind ?? "running"
+                    processSteps[processSteps.length - 1]?.kind === "error" ? "error" : "running"
                   }`}
                 >
                   {showProcessRail ? (
@@ -2187,21 +2195,29 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
                   </div>
                 </div>
               ) : (
-                processSteps.map((step) => (
-                  <div
-                    key={step.key}
-                    className={`app-message-process__step app-message-process__step--${step.kind}`}
-                  >
-                    {showProcessRail ? (
-                      <span className="app-message-process__step-dot" aria-hidden />
-                    ) : null}
-                    <div className="app-message-process__step-content">
-                      {step.groups.map(({ group, originalGroupIndex }) =>
-                        renderGroup(group, originalGroupIndex, "process-note"),
-                      )}
+                processSteps.map((step, stepIdx) => {
+                  const isActiveStreamingStep =
+                    streaming &&
+                    !partition.hasFinalAnswer &&
+                    stepIdx === processSteps.length - 1 &&
+                    step.kind !== "error";
+                  const stepKind = isActiveStreamingStep ? "running" : step.kind;
+                  return (
+                    <div
+                      key={step.key}
+                      className={`app-message-process__step app-message-process__step--${stepKind}`}
+                    >
+                      {showProcessRail ? (
+                        <span className="app-message-process__step-dot" aria-hidden />
+                      ) : null}
+                      <div className="app-message-process__step-content">
+                        {step.groups.map(({ group, originalGroupIndex }) =>
+                          renderGroup(group, originalGroupIndex, "process-note"),
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}
@@ -2228,7 +2244,11 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
         )
       ) : null}
       {!canCollapseProcess && turnTiming ? (
-        <TurnDurationBadge timing={turnTiming} variant="inline" />
+        <TurnDurationBadge
+          timing={turnTiming}
+          variant="inline"
+          showLiveIndicator={!toolGroupPending && !subagentPending}
+        />
       ) : null}
     </div>
   );

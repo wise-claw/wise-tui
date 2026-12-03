@@ -69,24 +69,10 @@ export function shouldShowListEndThinkingHint(
     }
   }
   if (!last) return false;
-  if (last.role !== "user" && last.role !== "assistant") return false;
-  // 思考卡片被隐藏（默认配置「思考消息」关闭）时，卡片不再充当「正在思考」指示，提示行必须出现。
-  if (!showThinkingMessages) return true;
-  // 末条 assistant 含 reasoning 时，reasoning 卡片本身已是明确的「正在思考」指示
-  // （正文为空时也渲染「思考中」，作为消息内容的一部分），底部不再叠加 thinking-hint，
-  // 避免出现左侧空白、与内容重复的提示行。
-  if (last.role === "assistant") {
-    const parts = last.parts;
-    if (Array.isArray(parts) && parts.length > 0) {
-      const renderable = parts.filter(
-        (part) => part.type === "reasoning" || isRenderableMessagePart(part),
-      );
-      const lastPart = renderable[renderable.length - 1];
-      if (lastPart && lastPart.type === "reasoning") {
-        return false;
-      }
-    }
-  }
+  // 仅在刚开始（用户刚发送消息、本轮尚未出现任何可渲染助手内容）时展示底部「思考中」；
+  // 一旦本轮已有助手正文/工具/思考卡片，则不再在后面展示「思考中」，
+  // 改由消息自身的运行态视觉动效（活态用时、时间轴节点、末段工具摘要光波）体现执行中。
+  if (last.role !== "user" || isToolOnlyUserMessage(last)) return false;
   return true;
 }
 

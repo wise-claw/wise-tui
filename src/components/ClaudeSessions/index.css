@@ -12708,23 +12708,24 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-message-process__duration--live {
-  color: var(--ant-color-primary);
-  background: color-mix(in srgb, var(--ant-color-primary) 10%, transparent);
+  color: var(--ant-color-text-secondary);
+  background: color-mix(in srgb, var(--ant-color-fill-tertiary) 72%, transparent);
 }
 
-.app-message-process__duration--live::before,
-.app-message-turn-duration--live .app-message-turn-duration__text::before {
-  content: "";
-  width: 5px;
-  height: 5px;
+.app-message-turn-duration__spinner {
+  flex: 0 0 10px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  background: var(--ant-color-primary);
-  animation: app-message-duration-pulse 1.4s ease-in-out infinite;
+  border: 1.5px solid color-mix(in srgb, var(--ant-color-primary) 22%, transparent);
+  border-top-color: var(--ant-color-primary);
+  animation: app-tool-spin 0.9s linear infinite;
 }
 
 .app-message-turn-duration {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  gap: 5px;
   margin-top: 6px;
   font-size: 11px;
   line-height: 1.35;
@@ -12740,17 +12741,17 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-message-turn-duration--live {
-  color: var(--ant-color-primary);
+  color: var(--ant-color-text-secondary);
 }
 
-@keyframes app-message-duration-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.8); }
+.app-claude-messages--scrolling .app-message-turn-duration__spinner,
+.app-claude-messages--scrolling .app-message-process__step--running .app-message-process__step-dot {
+  animation-play-state: paused;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .app-message-process__duration--live::before,
-  .app-message-turn-duration--live .app-message-turn-duration__text::before {
+  .app-message-turn-duration__spinner,
+  .app-message-process__step--running .app-message-process__step-dot {
     animation: none;
   }
 }
@@ -12847,8 +12848,22 @@ button.app-message-part-header:disabled:hover {
 .app-message-process__step--running .app-message-process__step-dot {
   background: var(--ant-color-primary);
   box-shadow:
-    0 0 0 2.5px var(--ant-color-bg-container),
-    0 0 0 4.5px color-mix(in srgb, var(--ant-color-primary) 22%, transparent);
+    0 0 0 2px var(--ant-color-bg-container),
+    0 0 0 3.5px color-mix(in srgb, var(--ant-color-primary) 18%, transparent);
+  animation: app-process-step-dot-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes app-process-step-dot-pulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 2px var(--ant-color-bg-container),
+      0 0 0 3.5px color-mix(in srgb, var(--ant-color-primary) 20%, transparent);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px var(--ant-color-bg-container),
+      0 0 0 5px color-mix(in srgb, var(--ant-color-primary) 8%, transparent);
+  }
 }
 
 .app-message-process__step--subagent .app-message-process__step-dot {
