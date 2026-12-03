@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { message } from "antd";
 import { requestGitShortcutAction, type GitShortcutAction } from "../constants/gitUiEvents";
 import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine";
+import { runGitShortcutAction } from "../services/gitShortcutAction";
 import { beginGitOperationActivity, endGitOperationActivity } from "../stores/gitOperationActivityStore";
 import { isKeyShortcutCaptureListening } from "../utils/keyShortcutCaptureLock";
 
@@ -74,9 +75,7 @@ export function useGitActionShortcuts(
     const runner = runActionRef.current;
     const task = runner
       ? Promise.resolve().then(() => runner(action, nextTarget))
-      : import("../services/gitShortcutAction").then(({ runGitShortcutAction }) =>
-        runGitShortcutAction(action, nextTarget),
-      );
+      : runGitShortcutAction(action, nextTarget);
     void task.catch(error => message.error(`Git 操作失败：${error instanceof Error ? error.message : String(error)}`))
       .finally(() => {
         if (trackActivity) endGitOperationActivity(path);
