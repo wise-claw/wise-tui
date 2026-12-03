@@ -44,6 +44,7 @@ function ChatMessageListRowContentInner({
         streamingThisBubble={row.streamingThisBubble}
         mergedWithPrevious={row.mergedWithPrevious}
         toolUser={row.toolUser}
+        turnTiming={row.turnTiming}
         resolveExecutionEnvironmentDispatchTask={resolveExecutionEnvironmentDispatchTask}
         onOpenTaskDetail={onOpenTaskDetail}
         onOpenHistorySessionInInspector={onOpenHistorySessionInInspector}
@@ -60,6 +61,7 @@ function ChatMessageListRowContentInner({
       streamingThisBubble={row.streamingThisBubble}
       mergedWithPrevious={row.mergedWithPrevious}
       toolUser={row.toolUser}
+      turnTiming={row.turnTiming}
       resolveExecutionEnvironmentDispatchTask={resolveExecutionEnvironmentDispatchTask}
       onOpenTaskDetail={onOpenTaskDetail}
       onOpenHistorySessionInInspector={onOpenHistorySessionInInspector}
@@ -89,7 +91,9 @@ function rowContentEqual(prev: Readonly<Props>, next: Readonly<Props>): boolean 
     prev.row.msg === next.row.msg &&
     prev.row.streamingThisBubble === next.row.streamingThisBubble &&
     prev.row.mergedWithPrevious === next.row.mergedWithPrevious &&
-    prev.row.toolUser === next.row.toolUser
+    prev.row.toolUser === next.row.toolUser &&
+    prev.row.turnTiming?.startedAt === next.row.turnTiming?.startedAt &&
+    prev.row.turnTiming?.completedAt === next.row.turnTiming?.completedAt
   );
 }
 

@@ -33,29 +33,20 @@ afterEach(async () => {
 const value = (index: number) => renderer!.root.findAllByType("b")[index]!.children.join("");
 const rateText = () => renderer!.root.findAllByType("b").find(node => String(node.props.className ?? "").split(" ").includes("app-engine-status__rate"))!.children.join("");
 
-test("左侧计时实时增长，完成后冻结并清理定时器，新发送从零开始", async () => {
+test("底部状态栏不再展示本次用时，也不因 turnTiming 启动每秒定时器", async () => {
   setSystemTime(1000);
   await act(async () => { renderer = create(<ExecutionEngineStatusBar engine="claude" turnTiming={{ startedAt: 1000, completedAt: null }} />); });
-  expect(value(0)).toBe("0秒");
-  expect(timers.size).toBe(1);
-  setSystemTime(16000);
-  await act(async () => { timers.forEach(callback => callback()); });
-  expect(value(0)).toBe("15秒");
-  await act(async () => renderer!.update(<ExecutionEngineStatusBar engine="claude" turnTiming={{ startedAt: 1000, completedAt: 21000 }} />));
-  expect(value(0)).toBe("20秒");
+  const text = renderer!.root
+    .findAllByType("span")
+    .map((node) => node.children.filter((c) => typeof c === "string").join(""))
+    .join(" ");
+  expect(text).not.toContain("本次用时");
   expect(timers.size).toBe(0);
-  setSystemTime(100000);
-  await act(async () => renderer!.update(<ExecutionEngineStatusBar engine="claude" turnTiming={{ startedAt: 1000, completedAt: 21000 }} />));
-  expect(value(0)).toBe("20秒");
-  await act(async () => renderer!.update(<ExecutionEngineStatusBar engine="claude" turnTiming={{ startedAt: 100000, completedAt: null }} />));
-  expect(value(0)).toBe("0秒");
-  expect(timers.size).toBe(1);
 });
 
 test("空闲时隐藏空的实时速率占位符，不把完成的用量当作实时速率", async () => {
   await act(async () => { renderer = create(<ExecutionEngineStatusBar engine="claude" />); });
   expect(value(0)).toBe("—");
-  expect(value(1)).toBe("—");
   expect(timers.size).toBe(0);
   expect(renderer!.root.findAllByType("b").some(node => String(node.props.className ?? "").split(" ").includes("app-engine-status__rate"))).toBe(false);
   const current = { id: "tab", messages: [{ id: 1, role: "user", content: "hi", timestamp: 1000 }] } as ClaudeSession;

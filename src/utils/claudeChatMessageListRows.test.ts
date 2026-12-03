@@ -982,3 +982,63 @@ describe("showThinkingMessages=false：思考消息隐藏（默认配置关闭�
     ).toBe(true);
   });
 });
+
+describe("per-turn turnTiming attachment", () => {
+  test("各轮助手消息独立获取历史用时与当前活态用时", () => {
+    const messages = [
+      msg({ id: 1, role: "user", content: "第一轮", timestamp: 10_000 }),
+      msg({
+        id: 2,
+        role: "assistant",
+        parts: [{ type: "tool_use", id: "t1", name: "Read", input: {}, status: "completed" }],
+        timestamp: 20_000,
+      }),
+      msg({
+        id: 3,
+        role: "assistant",
+        content: "第一轮完成",
+        parts: [{ type: "text", text: "第一轮完成" }],
+        timestamp: 83_000,
+      }),
+      msg({ id: 4, role: "user", content: "第二轮", timestamp: 100_000 }),
+      msg({
+        id: 5,
+        role: "assistant",
+        content: "第二轮进行中",
+        parts: [{ type: "text", text: "第二轮进行中" }],
+        timestamp: 105_000,
+      }),
+    ];
+    const liveTiming = { startedAt: 100_000, completedAt: null };
+    const rows = buildChatMessageListRows(messages, {
+      sessionStatus: "running",
+      showListEndThinkingHint: false,
+      turnTiming: liveTiming,
+    });
+    const assistantRows = rows.filter(
+      (r): r is Extract<typeof r, { kind: "message" }> => r.kind === "message" && r.msg.role === "assistant",
+    );
+    expect(assistantRows).toHaveLength(2);
+    // 第一轮由合并后最晚时间戳 83_000 与用户发送时间 10_000 推导（73s）
+    expect(assistantRows[0]!.turnTiming).toEqual({ startedAt: 10_000, completedAt: 83_000 });
+    // 第二轮直接承接当前会话活态计时
+    expect(assistantRows[1]!.turnTiming).toBe(liveTiming);
+  });
+
+  test("新一轮用户已发送但尚未收到助手回复时，不把新轮活态计时挂到上一轮助手", () => {
+    const messages = [
+      msg({ id: 1, role: "user", content: "第一轮", timestamp: 10_000 }),
+      msg({ id: 2, role: "assistant", content: "第一轮完成", timestamp: 25_000 }),
+      msg({ id: 3, role: "user", content: "第二轮", timestamp: 50_000 }),
+    ];
+    const rows = buildChatMessageListRows(messages, {
+      sessionStatus: "running",
+      showListEndThinkingHint: true,
+      turnTiming: { startedAt: 50_000, completedAt: null },
+    });
+    const firstAssistant = rows.find(
+      (r): r is Extract<typeof r, { kind: "message" }> => r.kind === "message" && r.msg.id === 2,
+    );
+    expect(firstAssistant?.turnTiming).toEqual({ startedAt: 10_000, completedAt: 25_000 });
+  });
+});

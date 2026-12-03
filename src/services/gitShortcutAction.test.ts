@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { message } from "antd";
 import type { GitStatusResponse } from "../types";
+import {
+  getGitOperationActivitySnapshot,
+  resetGitOperationActivityStoreForTests,
+} from "../stores/gitOperationActivityStore";
 import { runGitShortcutAction } from "./gitShortcutAction";
 
 const globals = globalThis as unknown as Record<string, unknown>;
 const previousWindow = globals.window;
 beforeEach(() => { globals.window = { dispatchEvent: mock(() => true) }; });
-afterEach(() => { globals.window = previousWindow; });
+afterEach(() => { globals.window = previousWindow; resetGitOperationActivityStoreForTests(); });
 const target = { repositoryPath: "/repo", repositoryName: "当前仓库", executionEngine: "codex-rpc" as const };
 
 function harness(statusPatch: Partial<GitStatusResponse> = {}) {
@@ -114,4 +118,21 @@ test("没有上游时不拉取，拉取失败后显示错误并清理进度", as
   await runGitShortcutAction("pull", target, overrides);
   expect(deps.message.error).toHaveBeenCalledWith("拉取失败：network offline");
   expect(deps.message.destroy).toHaveBeenCalledWith("git-shortcut:/repo");
+});
+
+test("快捷键按下即进入处理态，读取变更阶段徽标可见，结束/失败后释放", async () => {
+  const { deps, overrides } = harness();
+  let resolveStatus: ((value: GitStatusResponse) => void) | null = null;
+  deps.gitStatus.mockImplementationOnce(() => new Promise<GitStatusResponse>((resolve) => { resolveStatus = resolve; }));
+  const task = runGitShortcutAction("commit", target, overrides);
+  expect(getGitOperationActivitySnapshot("/repo")).toBe(true);
+  resolveStatus!({ branch: "main", upstream: "origin/main", ahead: 0, behind: 0,
+    staged: [], unstaged: [{ path: "new.ts", status: "M" }] } as GitStatusResponse);
+  await task;
+  expect(getGitOperationActivitySnapshot("/repo")).toBe(false);
+
+  const failing = harness();
+  failing.deps.gitStatus.mockImplementation(async () => { throw new Error("status boom"); });
+  await runGitShortcutAction("commit", target, failing.overrides);
+  expect(getGitOperationActivitySnapshot("/repo")).toBe(false);
 });

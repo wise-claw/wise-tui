@@ -1,7 +1,7 @@
 import { memo, useMemo } from "react";
-import type { ClaudeMessage, SessionConversationTaskItem } from "../../types";
+import type { ClaudeMessage, ClaudeSession, SessionConversationTaskItem } from "../../types";
 import type { DispatchRecordMeta, SessionDispatchLookup } from "../../utils/claudeChatMessageDisplay";
-import { MessagePartsDisplay } from "./MessageParts";
+import { MessagePartsDisplay, TurnDurationBadge } from "./MessageParts";
 import { Markdown } from "./Markdown";
 import { SystemMessageContent } from "./SystemMessageContent";
 import {
@@ -23,6 +23,7 @@ interface Props {
   streamingThisBubble: boolean;
   mergedWithPrevious: boolean;
   toolUser: boolean;
+  turnTiming?: ClaudeSession["turnTiming"];
   resolveExecutionEnvironmentDispatchTask?: (meta: DispatchRecordMeta) => SessionConversationTaskItem | null;
   onOpenTaskDetail?: (taskId: string) => void;
   onOpenHistorySessionInInspector?: (sessionId: string) => void;
@@ -37,6 +38,7 @@ function ClaudeSessionMonitorMessageRowInner({
   streamingThisBubble,
   mergedWithPrevious,
   toolUser,
+  turnTiming,
   resolveExecutionEnvironmentDispatchTask,
   onOpenTaskDetail,
   onOpenHistorySessionInInspector,
@@ -64,13 +66,14 @@ function ClaudeSessionMonitorMessageRowInner({
           inlinePendingHint={false}
           showThinking={showThinking}
           streamId={`${sessionId ?? "local"}:${msg.id}`}
+          turnTiming={msg.role === "assistant" ? turnTiming : undefined}
         />
       );
     }
     const text = msg.content ?? "";
     if (isBlankDisplayText(text)) return null;
     if (msg.role === "assistant" && isAssistantDisplayNoiseText(text)) return null;
-    return (
+    const body = (
       <div className="app-message-part app-message-part--text">
         <Markdown
           text={text}
@@ -80,6 +83,15 @@ function ClaudeSessionMonitorMessageRowInner({
         />
       </div>
     );
+    if (msg.role === "assistant" && turnTiming) {
+      return (
+        <>
+          {body}
+          <TurnDurationBadge timing={turnTiming} variant="inline" />
+        </>
+      );
+    }
+    return body;
   }
 
   function renderNonSystemContent() {

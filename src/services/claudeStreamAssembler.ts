@@ -826,10 +826,26 @@ export function coalesceConsecutiveAssistantMessages(
       groupMembers = [];
       continue;
     }
+    let latestCompletedAt = groupMembers[0]!.completedAt ?? groupMembers[0]!.timestamp;
+    let latestTurnTiming = groupMembers[0]!.turnTiming;
+    for (let i = 1; i < groupMembers.length; i += 1) {
+      const member = groupMembers[i]!;
+      const memberEnd = member.completedAt ?? member.timestamp;
+      if (Number.isFinite(memberEnd) && memberEnd > latestCompletedAt) {
+        latestCompletedAt = memberEnd;
+      }
+      if (member.turnTiming) {
+        latestTurnTiming = member.turnTiming;
+      }
+    }
     const merged: ClaudeMessage = {
       ...groupMembers[0]!,
       parts: mergedParts,
       content: textContentFromParts(mergedParts),
+      ...(latestCompletedAt > groupMembers[0]!.timestamp || groupMembers[0]!.completedAt !== undefined
+        ? { completedAt: latestCompletedAt }
+        : {}),
+      ...(latestTurnTiming ? { turnTiming: latestTurnTiming } : {}),
     };
     out[out.length - 1] = merged;
     coalesceGroupCache.set(groupFirst, { members: [...groupMembers], merged });

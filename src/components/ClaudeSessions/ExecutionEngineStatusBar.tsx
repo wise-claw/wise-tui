@@ -1,9 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import type { ClaudeSession } from "../../types";
-import { formatSessionTurnElapsed } from "../../utils/sessionTurnTiming";
 import { getLiveEngineRate, subscribeLiveEngineRate } from "../../stores/executionEngineMetricsStore";
-import { useSecondTickNow } from "../../stores/secondTickStore";
 import { EMPTY_ENGINE_QUOTA, readCodexQuota, type EngineQuota, type QuotaWindow } from "../../services/executionEngineQuota";
 import { getClaudeCodeUsageSnapshot } from "../../services/claudeCodeUsage";
 import { formatContextTokenCount } from "../../services/claudeContextBreakdown";
@@ -18,15 +16,6 @@ import "./ExecutionEngineStatusBar.css";
 const percent = (window: QuotaWindow | null) => window ? `${Math.round(window.remaining)}%` : "—";
 const time = (stamp: number | null) => stamp ? new Date(stamp).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
 const resetHint = (window: QuotaWindow | null) => window?.resetsAt ? `重置时间：${new Date(window.resetsAt).toLocaleString("zh-CN")}` : "该执行环境暂未提供此窗口额度";
-
-function SessionTurnTimer({ timing }: { timing: ClaudeSession["turnTiming"] }) {
-  const isRunning = Boolean(timing && timing.completedAt === null);
-  const liveNow = useSecondTickNow(isRunning);
-  const effectiveNow = isRunning ? liveNow : (timing?.completedAt ?? Date.now());
-  return <span className={`app-engine-status__duration${isRunning ? " app-engine-status__duration--live" : !timing ? " app-engine-status__item--empty" : ""}`} title="发送消息后开始计时，停止或本轮问答结束时冻结">
-    本次用时 <b>{timing ? formatSessionTurnElapsed((timing.completedAt ?? effectiveNow) - timing.startedAt) : "—"}</b>
-  </span>;
-}
 
 function SessionContext({ session }: { session: ClaudeSession }) {
   const { breakdown, loading, ensureBreakdown } = useContextBreakdown(session);
@@ -165,7 +154,7 @@ const codexQuotaStore = createSharedSixtySecondStore<EngineQuota>(EMPTY_ENGINE_Q
 
 const getEmptyEngineQuota = (): EngineQuota => EMPTY_ENGINE_QUOTA;
 
-export function ExecutionEngineStatusBar({ engine, turnTiming, session, showUnavailableContext = false, hideQuotaWindows = false, quotaOverride, onScrollToSessionMessageId, onReplayUserMessage, onOpenSession }: { engine: SessionExecutionEngine; turnTiming?: ClaudeSession["turnTiming"]; session?: ClaudeSession; showUnavailableContext?: boolean; hideQuotaWindows?: boolean; quotaOverride?: EngineQuota; onScrollToSessionMessageId?: (messageId: number) => void; onReplayUserMessage?: (prompt: string) => void; onOpenSession?: (sessionId: string) => void }) {
+export function ExecutionEngineStatusBar({ engine, turnTiming: _turnTiming, session, showUnavailableContext = false, hideQuotaWindows = false, quotaOverride, onScrollToSessionMessageId, onReplayUserMessage, onOpenSession }: { engine: SessionExecutionEngine; turnTiming?: ClaudeSession["turnTiming"]; session?: ClaudeSession; showUnavailableContext?: boolean; hideQuotaWindows?: boolean; quotaOverride?: EngineQuota; onScrollToSessionMessageId?: (messageId: number) => void; onReplayUserMessage?: (prompt: string) => void; onOpenSession?: (sessionId: string) => void }) {
   const selected = engine;
   const isCodex = selected === "codex-rpc" || selected === "codex";
   const todayTokens = useSyncExternalStore(
@@ -190,7 +179,6 @@ export function ExecutionEngineStatusBar({ engine, turnTiming, session, showUnav
         />
       ) : null}
       {session ? <SessionErrorLogEntry onOpenSession={onOpenSession} /> : null}
-      <SessionTurnTimer timing={turnTiming} />
       {session ? <SessionContext session={session} /> : showUnavailableContext ? <UnavailableSessionContext /> : null}
       <span className="app-engine-status__daily" title={`本机各支持的 AI 工具当日落盘用量，包含输入、输出及缓存 token${todayTokens === null ? "" : `：${todayTokens.toLocaleString("zh-CN")}`}`}>今日 token <b>{todayTokens === null ? "—" : formatContextTokenCount(todayTokens)}</b></span>
       <SessionLiveRateLabel sessionId={session?.id} />

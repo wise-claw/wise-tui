@@ -10,6 +10,7 @@ import { evaluatePrePushCodeReview, maybeAutoCodeReviewAfterCommit } from "./cod
 import { promptGitCommitMessage, reportGitPushError, reportGitPushOutcome } from "../components/GitPanel/promptGitCommitMessage";
 import { refreshGitRepositoryStats } from "../stores/gitRepositoryStatsStore";
 import { refreshGitRepositoryExplorerStatus } from "../stores/gitRepositoryExplorerStatusStore";
+import { beginGitOperationActivity, endGitOperationActivity } from "../stores/gitOperationActivityStore";
 import { loadCodeReviewSettings } from "./codeReview/codeReviewSettings";
 import { wiseHudExit, wiseHudOpenCodeReview } from "./wiseHud";
 
@@ -35,6 +36,8 @@ export async function runGitShortcutAction(action: GitShortcutAction, target: Gi
   }
   const key = `git-shortcut:${repositoryPath}`;
   const progress = (phase: string) => message.loading({ key, content: `${repositoryName || repositoryPath}：${phase}`, duration: 0 });
+  // 快捷键按下即进入处理态（顶栏徽标），不等 status/AI 等前置阶段结束。
+  beginGitOperationActivity(repositoryPath);
   progress("读取变更");
   try {
     const status = await gitStatus(repositoryPath);
@@ -102,6 +105,7 @@ export async function runGitShortcutAction(action: GitShortcutAction, target: Gi
     if (action === "push") reportGitPushError(detail);
     else message.error(`${action === "pull" ? "拉取" : "提交"}失败：${detail}`);
   } finally {
+    endGitOperationActivity(repositoryPath);
     message.destroy(key);
     refreshGitRepositoryStats(repositoryPath);
     refreshGitRepositoryExplorerStatus(repositoryPath);

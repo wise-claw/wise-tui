@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
-import type { MessagePart, TextPart, ToolUsePart, ReasoningPart } from "../../types";
+import type { ClaudeSession, MessagePart, TextPart, ToolUsePart, ReasoningPart } from "../../types";
+import { formatSessionTurnElapsed } from "../../utils/sessionTurnTiming";
+import { useSecondTickNow } from "../../stores/secondTickStore";
 import { isRenderableMessagePart } from "../../utils/claudeChatMessageDisplay";
 import {
   chatAssistantTextPartClassNames,
@@ -1828,6 +1830,15 @@ function collectProcessEditFiles(
   );
 }
 
+function turnTimingEqual(
+  prev?: ClaudeSession["turnTiming"],
+  next?: ClaudeSession["turnTiming"],
+): boolean {
+  if (prev === next) return true;
+  if (!prev || !next) return false;
+  return prev.startedAt === next.startedAt && prev.completedAt === next.completedAt;
+}
+
 function messagePartsDisplayEqual(
   prev: Readonly<{
     parts: MessagePart[];
@@ -1835,6 +1846,7 @@ function messagePartsDisplayEqual(
     inlinePendingHint?: boolean;
     showThinking?: boolean;
     streamId?: string;
+    turnTiming?: ClaudeSession["turnTiming"];
   }>,
   next: Readonly<{
     parts: MessagePart[];
@@ -1842,18 +1854,52 @@ function messagePartsDisplayEqual(
     inlinePendingHint?: boolean;
     showThinking?: boolean;
     streamId?: string;
+    turnTiming?: ClaudeSession["turnTiming"];
   }>,
 ): boolean {
   if (prev.streaming !== next.streaming) return false;
   if (prev.inlinePendingHint !== next.inlinePendingHint) return false;
   if (prev.showThinking !== next.showThinking) return false;
   if (prev.streamId !== next.streamId) return false;
+  if (!turnTimingEqual(prev.turnTiming, next.turnTiming)) return false;
   if (prev.parts === next.parts) return true;
   if (prev.parts.length !== next.parts.length) return false;
   for (let i = 0; i < prev.parts.length; i += 1) {
     if (!messagePartContentEqual(prev.parts[i]!, next.parts[i]!)) return false;
   }
   return true;
+}
+
+export function TurnDurationBadge({
+  timing,
+  variant = "process",
+}: {
+  timing?: ClaudeSession["turnTiming"];
+  variant?: "process" | "inline";
+}) {
+  const isRunning = Boolean(timing && timing.completedAt === null);
+  const liveNow = useSecondTickNow(isRunning);
+  if (!timing) return null;
+  const effectiveNow = isRunning ? liveNow : (timing.completedAt ?? Date.now());
+  const label = formatSessionTurnElapsed(effectiveNow - timing.startedAt);
+  if (variant === "inline") {
+    return (
+      <div
+        className={`app-message-turn-duration${isRunning ? " app-message-turn-duration--live" : ""}`}
+        title="发送消息后开始计时，停止或本轮问答结束时冻结"
+      >
+        <span className="app-message-turn-duration__text">用时 {label}</span>
+      </div>
+    );
+  }
+  return (
+    <span
+      className={`app-message-process__duration${isRunning ? " app-message-process__duration--live" : ""}`}
+      title="发送消息后开始计时，停止或本轮问答结束时冻结"
+    >
+      用时 {label}
+    </span>
+  );
 }
 
 export const MessagePartsDisplay = memo(function MessagePartsDisplay({
@@ -1865,12 +1911,15 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
   showThinking = true,
   /** 会话:消息 稳定前缀；与 part 索引组合成流式揭示的恢复 key。 */
   streamId,
+  /** 本轮助手消息的墙钟计时；有执行过程栏时放在过程栏内，否则作为轻提示附于末尾。 */
+  turnTiming,
 }: {
   parts: MessagePart[];
   streaming: boolean;
   inlinePendingHint?: boolean;
   showThinking?: boolean;
   streamId?: string;
+  turnTiming?: ClaudeSession["turnTiming"];
 }) {
   const repositoryPath = useChatRepositoryPath();
   // reasoning 即使正文为空也要渲染（流式启动期的「思考中」卡片）；空正文由
@@ -2078,6 +2127,7 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
                 <span className="app-message-process__meta">
                   {`${partition.activityGroupCount} 步`}
                 </span>
+                {turnTiming ? <TurnDurationBadge timing={turnTiming} variant="process" /> : null}
                 {processCollapsed && processSummary?.label ? (
                   <>
                     <span className="app-message-process__dot" aria-hidden>·</span>
@@ -2176,6 +2226,9 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
             renderGroup(group, trailingStartIdx + idx, "default"),
           )
         )
+      ) : null}
+      {!canCollapseProcess && turnTiming ? (
+        <TurnDurationBadge timing={turnTiming} variant="inline" />
       ) : null}
     </div>
   );

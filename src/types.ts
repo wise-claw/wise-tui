@@ -1041,6 +1041,10 @@ export interface ClaudeMessage {
   content: string;
   parts: MessagePart[];
   timestamp: number;
+  /** 多段助手消息合并后的最晚时间戳（毫秒），用于还原历史轮次耗时。 */
+  completedAt?: number;
+  /** 本轮问答的起止墙钟时间（毫秒）；活态完成时落到末条助手消息，避免后续轮次覆盖。 */
+  turnTiming?: { startedAt: number; completedAt: number };
   /** 发送时自动前缀的默认斜杠指令（仅 UI 展示，如 `/autopilot`）。 */
   defaultInstructionApplied?: string;
 }

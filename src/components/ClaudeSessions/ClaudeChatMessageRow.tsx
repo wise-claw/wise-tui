@@ -1,8 +1,8 @@
 import { memo, useMemo, type ReactNode } from "react";
 import { ThunderboltOutlined } from "@ant-design/icons";
-import type { ClaudeMessage, SessionConversationTaskItem } from "../../types";
+import type { ClaudeMessage, ClaudeSession, SessionConversationTaskItem } from "../../types";
 import type { DispatchRecordMeta, SessionDispatchLookup } from "../../utils/claudeChatMessageDisplay";
-import { MessagePartsDisplay } from "./MessageParts";
+import { MessagePartsDisplay, TurnDurationBadge } from "./MessageParts";
 import { Markdown } from "./Markdown";
 import { SystemMessageContent } from "./SystemMessageContent";
 import { assistantOrphanMarkdownText, chatAssistantTextPartClassNames } from "../../utils/assistantOrphanMarkdown";
@@ -27,6 +27,7 @@ interface Props {
   streamingThisBubble: boolean;
   mergedWithPrevious: boolean;
   toolUser: boolean;
+  turnTiming?: ClaudeSession["turnTiming"];
   resolveExecutionEnvironmentDispatchTask?: (meta: DispatchRecordMeta) => SessionConversationTaskItem | null;
   onOpenTaskDetail?: (taskId: string) => void;
   onOpenHistorySessionInInspector?: (sessionId: string) => void;
@@ -64,6 +65,7 @@ function ClaudeChatMessageRowInner({
   streamingThisBubble,
   mergedWithPrevious,
   toolUser,
+  turnTiming,
   resolveExecutionEnvironmentDispatchTask,
   onOpenTaskDetail,
   onOpenHistorySessionInInspector,
@@ -116,6 +118,7 @@ function ClaudeChatMessageRowInner({
             inlinePendingHint={false}
             showThinking={showThinking}
             streamId={`${sessionId ?? "local"}:${msg.id}`}
+            turnTiming={msg.role === "assistant" ? turnTiming : undefined}
           />
           {orphanMarkdown && orphanClasses ? (
             hasToolParts ? (
@@ -143,13 +146,22 @@ function ClaudeChatMessageRowInner({
     if (isBlankDisplayText(text)) return null;
     if (msg.role === "assistant" && isAssistantDisplayNoiseText(text)) return null;
     const { partClassName, markdownClassName } = chatAssistantTextPartClassNames(text);
-    return renderAssistantMarkdownPart(
+    const body = renderAssistantMarkdownPart(
       text,
       streamingThisBubble,
       partClassName,
       markdownClassName,
       `${sessionId ?? "local"}:${msg.id}:c`,
     );
+    if (msg.role === "assistant" && turnTiming) {
+      return (
+        <>
+          {body}
+          <TurnDurationBadge timing={turnTiming} variant="inline" />
+        </>
+      );
+    }
+    return body;
   }
 
   function renderNonSystemContent() {
@@ -227,6 +239,8 @@ function rowPropsEqual(prev: Readonly<Props>, next: Readonly<Props>): boolean {
     prev.mergedWithPrevious === next.mergedWithPrevious &&
     prev.sessionId === next.sessionId &&
     prev.toolUser === next.toolUser &&
+    prev.turnTiming?.startedAt === next.turnTiming?.startedAt &&
+    prev.turnTiming?.completedAt === next.turnTiming?.completedAt &&
     prev.onOpenTaskDetail === next.onOpenTaskDetail &&
     prev.onOpenHistorySessionInInspector === next.onOpenHistorySessionInInspector &&
     prev.onOpenSessionConversationTaskDetail === next.onOpenSessionConversationTaskDetail &&

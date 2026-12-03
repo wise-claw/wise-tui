@@ -52,3 +52,30 @@ test("时长支持零秒、分钟和小时", () => {
   expect(formatSessionTurnElapsed(3600000)).toBe("1小时");
   expect(formatSessionTurnElapsed(3661000)).toBe("1小时1分1秒");
 });
+
+test("完成时将本轮用时落到末条助手消息，不覆盖上一轮助手消息", () => {
+  const withAssistant = {
+    ...session("running"),
+    turnTiming: { startedAt: 1000, completedAt: null },
+    messages: [
+      { id: 1, role: "user" as const, content: "第一轮", parts: [{ type: "text" as const, text: "第一轮" }], timestamp: 1000 },
+      { id: 2, role: "assistant" as const, content: "回复一", parts: [{ type: "text" as const, text: "回复一" }], timestamp: 1500 },
+    ],
+  };
+  const finished = withSessionTurnTiming(withAssistant, { ...withAssistant, status: "completed" }, 74000);
+  expect(finished.messages[1]!.turnTiming).toEqual({ startedAt: 1000, completedAt: 74000 });
+  expect(finished.messages[1]!.completedAt).toBe(74000);
+
+  // 新一轮用户已发送但尚无新助手回复就被取消：不应覆盖上一轮助手的 turnTiming
+  const nextTurnPending = {
+    ...finished,
+    status: "running" as const,
+    turnTiming: { startedAt: 90000, completedAt: null },
+    messages: [
+      ...finished.messages,
+      { id: 3, role: "user" as const, content: "第二轮", parts: [{ type: "text" as const, text: "第二轮" }], timestamp: 90000 },
+    ],
+  };
+  const cancelled = withSessionTurnTiming(nextTurnPending, { ...nextTurnPending, status: "cancelled" }, 95000);
+  expect(cancelled.messages[1]!.turnTiming).toEqual({ startedAt: 1000, completedAt: 74000 });
+});

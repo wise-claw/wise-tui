@@ -15,6 +15,7 @@ type RowsCache = {
   showListEndThinkingHint: boolean;
   /** 思考卡片可见性：与行内容绑定，变化时必须整体重建而非复用缓存。 */
   showThinkingMessages: boolean;
+  turnTiming: ClaudeSession["turnTiming"];
   rows: ChatMessageListRow[];
   /** 上次 fold 结果，供 tail-patch 增量复用，避免每 tick 全量 fold 历史工具消息。 */
   folded: ClaudeMessage[];
@@ -35,6 +36,7 @@ export function useChatMessageListRows(session: ClaudeSession): ChatMessageListR
       sessionStatus: session.status,
       showListEndThinkingHint,
       showThinkingMessages,
+      turnTiming: session.turnTiming,
     };
     const cached = cacheRef.current.get(session.id);
     const remember = (entry: RowsCache) => {
@@ -53,7 +55,8 @@ export function useChatMessageListRows(session: ClaudeSession): ChatMessageListR
       cached &&
       cached.status === session.status &&
       cached.showThinkingMessages === showThinkingMessages &&
-      cached.showListEndThinkingHint === showListEndThinkingHint
+      cached.showListEndThinkingHint === showListEndThinkingHint &&
+      cached.turnTiming === session.turnTiming
     ) {
       if (cached.messages === session.messages) {
         remember(cached);
@@ -72,6 +75,7 @@ export function useChatMessageListRows(session: ClaudeSession): ChatMessageListR
           status: session.status,
           showListEndThinkingHint,
           showThinkingMessages,
+          turnTiming: session.turnTiming,
           rows: patched.rows,
           folded: patched.folded,
         });
@@ -85,9 +89,10 @@ export function useChatMessageListRows(session: ClaudeSession): ChatMessageListR
       status: session.status,
       showListEndThinkingHint,
       showThinkingMessages,
+      turnTiming: session.turnTiming,
       rows,
       folded,
     });
     return rows;
-  }, [session.id, session.messages, session.status, showThinkingMessages]);
+  }, [session.id, session.messages, session.status, session.turnTiming, showThinkingMessages]);
 }

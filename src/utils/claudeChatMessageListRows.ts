@@ -30,6 +30,8 @@ export type ChatMessageListMessageRow = {
   streamingThisBubble: boolean;
   mergedWithPrevious: boolean;
   toolUser: boolean;
+  /** 本轮助手消息的起止墙钟时间（运行中 completedAt 为 null，结束后冻结）。 */
+  turnTiming?: ClaudeSession["turnTiming"];
 };
 
 export type ChatMessageListThinkingRow = {
@@ -96,6 +98,72 @@ export interface ChatMessageListRowsBuildOptions {
    * 产品默认（不显示）来自 `wise.defaultConfig.showThinkingMessages`，由 useChatMessageListRows 显式传入。
    */
   showThinkingMessages?: boolean;
+  /** 当前会话本轮墙钟计时；附着到最新一轮的末条助手消息上。 */
+  turnTiming?: ClaudeSession["turnTiming"];
+}
+
+const MAX_INFERRED_TURN_DURATION_MS = 24 * 60 * 60 * 1000;
+
+function isLatestTurnAssistantMessage(
+  messages: readonly ClaudeMessage[],
+  originalIndex: number,
+  showThinkingMessages: boolean,
+): boolean {
+  for (let i = originalIndex + 1; i < messages.length; i += 1) {
+    const next = messages[i]!;
+    if (next.role === "user" && !isToolOnlyUserMessage(next)) {
+      return false;
+    }
+    if (next.role === "assistant" && hasRenderableChatMessageBody(next, showThinkingMessages)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function resolveAssistantRowTurnTiming(
+  messages: readonly ClaudeMessage[],
+  originalIndex: number,
+  options: ChatMessageListRowsBuildOptions,
+): ClaudeSession["turnTiming"] {
+  const msg = messages[originalIndex]!;
+  if (msg.role !== "assistant") return undefined;
+  if (msg.turnTiming) return msg.turnTiming;
+
+  const showThinkingMessages = options.showThinkingMessages ?? true;
+  if (
+    options.turnTiming &&
+    isLatestTurnAssistantMessage(messages, originalIndex, showThinkingMessages)
+  ) {
+    return options.turnTiming;
+  }
+
+  // 历史轮次：若当前助手消息之前存在非工具用户提问，且时间戳有效且有正间隔，则推导该轮用时。
+  let prevUser: ClaudeMessage | undefined;
+  for (let i = originalIndex - 1; i >= 0; i -= 1) {
+    const candidate = messages[i]!;
+    if (candidate.role === "user" && !isToolOnlyUserMessage(candidate)) {
+      prevUser = candidate;
+      break;
+    }
+    if (candidate.role === "assistant" && hasRenderableChatMessageBody(candidate, showThinkingMessages)) {
+      // 同一轮次有多条未合并的助手气泡时，只给该轮首条或由外层归属，避免重复展示。
+      return undefined;
+    }
+  }
+  if (!prevUser) return undefined;
+  const startedAt = prevUser.timestamp;
+  const completedAt = msg.completedAt ?? msg.timestamp;
+  if (
+    Number.isFinite(startedAt) &&
+    Number.isFinite(completedAt) &&
+    startedAt > 0 &&
+    completedAt > startedAt &&
+    completedAt - startedAt < MAX_INFERRED_TURN_DURATION_MS
+  ) {
+    return { startedAt, completedAt };
+  }
+  return undefined;
 }
 
 function buildSingleChatMessageListRow(
@@ -131,6 +199,8 @@ function buildSingleChatMessageListRow(
     prevInSession !== undefined &&
     getMessageSenderGroupKey(prevInSession) === senderGroupKey;
 
+  const turnTiming = resolveAssistantRowTurnTiming(messages, originalIndex, options);
+
   return {
     kind: "message",
     key: `${String(msg.id)}:${originalIndex}`,
@@ -139,6 +209,7 @@ function buildSingleChatMessageListRow(
     streamingThisBubble,
     mergedWithPrevious,
     toolUser,
+    ...(turnTiming ? { turnTiming } : {}),
   };
 }
 
@@ -195,6 +266,7 @@ export function coalesceConsecutiveToolActivityRows(
       ...collectRenderableToolUseParts(row.msg),
     ];
 
+    const mergedTurnTiming = row.turnTiming ?? prev.turnTiming;
     out[out.length - 1] = {
       ...prev,
       // 保持首条 key，合并增长时 element 缓存更稳。
@@ -202,6 +274,7 @@ export function coalesceConsecutiveToolActivityRows(
       memberMessageIds: [...prevIds, ...nextIds],
       streamingThisBubble: prev.streamingThisBubble || row.streamingThisBubble,
       toolUser: prev.toolUser && row.toolUser,
+      ...(mergedTurnTiming ? { turnTiming: mergedTurnTiming } : {}),
       msg: {
         ...prev.msg,
         parts: combinedParts,

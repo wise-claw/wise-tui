@@ -46,6 +46,7 @@ import { FileTreeView } from "./FileTreeView";
 import { GitFileListSection } from "./GitFileListSection";
 import { GitBranchSwitcher } from "./GitBranchSwitcher";
 import { promptGitCommitMessage, resolvePushMessageAfterAi, type GitCommitDraftHandle } from "./promptGitCommitMessage";
+import { beginGitOperationActivity, endGitOperationActivity } from "../../stores/gitOperationActivityStore";
 import { RevertIcon } from "./RevertIcon";
 import type { FileTreeNode, GitPanelOpenFileOptions, UnstagedViewMode } from "./types";
 import {
@@ -123,8 +124,33 @@ function DiffModeInner({
   const [commitMsg, setCommitMsg] = useState("");
   const [unstagedViewMode, setUnstagedViewMode] = useState<UnstagedViewMode>("tree");
   const [stagedCollapsed, setStagedCollapsed] = useState(false);
-  const [aiSummaryLoading, setAiSummaryLoading] = useState(false);
-  const [pushPreparing, setPushPreparing] = useState(false);
+  const [aiSummaryLoading, setAiSummaryLoadingState] = useState(false);
+  const [pushPreparing, setPushPreparingState] = useState(false);
+  // AI 生成 / 推送准备阶段同步上报操作活动：快捷键按下或弹层关闭后，顶栏徽标立即/持续显示处理态。
+  const aiSummaryActivityRef = useRef(false);
+  const pushPreparingActivityRef = useRef(false);
+  const setAiSummaryLoading = useCallback(
+    (loading: boolean) => {
+      if (loading !== aiSummaryActivityRef.current) {
+        aiSummaryActivityRef.current = loading;
+        if (loading) beginGitOperationActivity(repositoryPath);
+        else endGitOperationActivity(repositoryPath);
+      }
+      setAiSummaryLoadingState(loading);
+    },
+    [repositoryPath],
+  );
+  const setPushPreparing = useCallback(
+    (preparing: boolean) => {
+      if (preparing !== pushPreparingActivityRef.current) {
+        pushPreparingActivityRef.current = preparing;
+        if (preparing) beginGitOperationActivity(repositoryPath);
+        else endGitOperationActivity(repositoryPath);
+      }
+      setPushPreparingState(preparing);
+    },
+    [repositoryPath],
+  );
   const [commitHistory, setCommitHistory] = useState<string[]>([]);
   const commitMsgRef = useRef(commitMsg);
   const hasChangesRef = useRef(false);
@@ -341,7 +367,7 @@ function DiffModeInner({
       }
       aiInvocationKeyRef.current = null;
     }
-  }, [aiSummaryLoading, generateCommitMessageByAi, resetCommitHistoryNavigation]);
+  }, [aiSummaryLoading, generateCommitMessageByAi, resetCommitHistoryNavigation, setAiSummaryLoading]);
 
   const cancelPushPreparation = useCallback(() => {
     aiGenerationCancelledRef.current = true;
@@ -353,7 +379,7 @@ function DiffModeInner({
     commitSubmitLockRef.current = false;
     setAiSummaryLoading(false);
     setPushPreparing(false);
-  }, []);
+  }, [setAiSummaryLoading, setPushPreparing]);
 
   /** 在 TextArea blur 之前于 pointerdown 触发，避免「第一次点击只失焦不提交」。 */
   const submitCommit = useCallback(() => {
@@ -544,6 +570,8 @@ function DiffModeInner({
     repositoryPath,
     recordCommitMessageForRepository,
     resetCommitHistoryNavigation,
+    setAiSummaryLoading,
+    setPushPreparing,
     status,
   ]);
 

@@ -91,10 +91,19 @@ afterEach(() => {
   domWindow = null;
 });
 
-function renderParts(parts: MessagePart[], streaming = false): HTMLElement {
+function renderParts(
+  parts: MessagePart[],
+  streaming = false,
+  turnTiming?: { startedAt: number; completedAt: number | null },
+): HTMLElement {
   act(() => {
     root?.render(
-      <MessagePartsDisplay parts={parts} streaming={streaming} inlinePendingHint={false} />,
+      <MessagePartsDisplay
+        parts={parts}
+        streaming={streaming}
+        inlinePendingHint={false}
+        turnTiming={turnTiming}
+      />,
     );
   });
   return container;
@@ -261,5 +270,31 @@ describe("MessagePartsDisplay 层级展示", () => {
     const host = renderParts(parts, false);
     expect(host.querySelector(".app-message-process--expanded")).not.toBeNull();
     expect(host.querySelector(".app-message-process--collapsed")).toBeNull();
+  });
+
+  test("执行过程标题栏内展示本轮用时（折叠态与展开态均可见），纯文本回复展示轻提示用时", () => {
+    const parts: MessagePart[] = [
+      { type: "text", text: "Step 1" },
+      makeTool("t1", "Read", { file_path: "README.md" }),
+      { type: "text", text: "Step 2" },
+      makeEditTool("t2", "src/a.ts"),
+      { type: "text", text: "Step 3" },
+      makeTool("t3", "Bash", { command: "echo 3" }),
+      { type: "text", text: "Step 4" },
+      makeTool("t4", "Bash", { command: "echo 4" }),
+      { type: "text", text: "已完成全部修改。" },
+    ];
+    const host = renderParts(parts, false, { startedAt: 1000, completedAt: 74000 });
+    const toggle = host.querySelector<HTMLButtonElement>(".app-message-process__toggle");
+    expect(toggle?.querySelector(".app-message-process__duration")?.textContent).toBe("用时 1分13秒");
+    expect(host.querySelector(".app-message-turn-duration")).toBeNull();
+
+    // 展开后用时仍保留在执行过程标题栏中
+    act(() => toggle?.click());
+    expect(host.querySelector(".app-message-process__duration")?.textContent).toBe("用时 1分13秒");
+
+    // 纯文本回复（无执行过程栏）在末尾以轻提示展示用时
+    renderParts([{ type: "text", text: "纯文本结论" }], false, { startedAt: 2000, completedAt: 14000 });
+    expect(host.querySelector(".app-message-turn-duration__text")?.textContent).toBe("用时 12秒");
   });
 });
