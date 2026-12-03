@@ -1,6 +1,7 @@
 import { ClaudeCodeUsageHeaderBtn } from "../ClaudeCodeUsagePopover";
 import { WindowChromeDragUnderlay } from "../shared/WindowChromeDragUnderlay";
 import { ClaudeCodeToolsTopbarTrigger } from "../ClaudeSessions/ClaudeCodeToolsTopbarTrigger";
+import { NewMainWindowTopbarTrigger } from "./NewMainWindowTopbarTrigger";
 import type { AuthorPane } from "../../types/viewMode";
 import { resetOverlayDragCursorOnInteractiveHover } from "../../services/windowChromeDrag";
 import { useCallback, useEffect, type PointerEvent as ReactPointerEvent } from "react";
@@ -30,6 +31,7 @@ export function LeftSidebarTopbar({
   executionSessionId,
   authorDisabled = false,
   activeRepositoryPath,
+  activeRepositoryId = null,
   onOpenAuthor,
 }: LeftSidebarTopbarProps) {
   useEffect(() => {
@@ -57,6 +59,7 @@ export function LeftSidebarTopbar({
         className="app-left-sidebar-topbar-actions"
         onPointerOver={handleActionsPointerOver}
       >
+        <NewMainWindowTopbarTrigger activeRepositoryId={activeRepositoryId} />
         <ClaudeCodeUsageHeaderBtn repositoryPath={activeRepositoryPath} />
         <ClaudeCodeToolsTopbarTrigger
           key={executionEngine}
