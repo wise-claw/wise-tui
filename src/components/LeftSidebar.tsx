@@ -96,7 +96,7 @@ import { RepositoryAssociateModal } from "./LeftSidebar/RepositoryAssociateModal
 import { RepositorySddModeModal } from "./LeftSidebar/RepositorySddModeModal";
 import { RepositoryIconBadgeModal } from "./LeftSidebar/RepositoryIconBadgeModal";
 import { WorkspaceSddModeModal } from "./LeftSidebar/WorkspaceSddModeModal";
-import { WorkspaceSessionSwitcher, WorkspaceSessionSummary, type SessionActivityGroup } from "./LeftSidebar/WorkspaceSessionSwitcher";
+import { WorkspaceSessionSwitcher, WorkspaceSessionSummary, useSessionSwitchShortcuts, type SessionActivityGroup } from "./LeftSidebar/WorkspaceSessionSwitcher";
 import { LeftSidebarWorkspaceListSlot } from "./LeftSidebar/LeftSidebarWorkspaceListSlot";
 import {
   buildClaudeProcessFingerprint,
@@ -1165,6 +1165,19 @@ export function LeftSidebar({
       repositories, repositoryMainSessionBindings, activeRepositoryId],
   );
 
+  const sessionShortcutRepositoryPath =
+    [...repositories, ...floatingRepositories].find(repository => repository.id === activeRepositoryId)?.path
+    ?? findSessionByTabOrClaudeId(sessionsLiveRef.current, activeSessionId)?.repositoryPath
+    ?? "";
+  // 快捷键常驻挂载：「会话动态」面板隐藏时 Alt+↑/↓ / Alt+Shift+↑/↓ 仍可切换会话。
+  useSessionSwitchShortcuts({
+    sessions: sessionsLiveRef.current,
+    repositorySessions: monitorPanelSessions ?? sessions,
+    repositoryPath: sessionShortcutRepositoryPath,
+    activeSessionId: activeSessionId ?? null,
+    onSelectSession: handleSessionSelectAndSyncRepoPanel,
+  });
+
   const workspaceSessionSummary = useMemo(
     () => showSessionActivity ? null : <WorkspaceSessionSummary sessions={sessionsLiveRef.current} activeSessionId={activeSessionId ?? null} onSelectSession={handleSessionSelectAndSyncRepoPanel} onOpenGroup={openSessionActivity} />,
     [showSessionActivity, openSessionActivity, sessionsLiveRef, sessionsStructureKey, activeSessionId, handleSessionSelectAndSyncRepoPanel],
@@ -1359,7 +1372,7 @@ export function LeftSidebar({
         }
       >
         {showSessionActivity ? <div className="workspace-session-activity-slot" style={{ order: sectionOrderIndex("workspace") * 2 - 1 }}>
-          <WorkspaceSessionSwitcher sessions={sessionsLiveRef.current} repositorySessions={monitorPanelSessions ?? sessions} repositoryPath={[...repositories, ...floatingRepositories].find(repository => repository.id === activeRepositoryId)?.path ?? findSessionByTabOrClaudeId(sessionsLiveRef.current, activeSessionId)?.repositoryPath ?? ""} activeSessionId={activeSessionId ?? null} onSelectSession={handleSessionSelectAndSyncRepoPanel} selectedGroup={sessionActivityGroup} onSelectedGroupChange={setSessionActivityGroup} />
+          <WorkspaceSessionSwitcher sessions={sessionsLiveRef.current} activeSessionId={activeSessionId ?? null} onSelectSession={handleSessionSelectAndSyncRepoPanel} selectedGroup={sessionActivityGroup} onSelectedGroupChange={setSessionActivityGroup} />
         </div> : null}
         {showLeftSidebarWorkspaceList ? (
           <LeftSidebarSortableSection

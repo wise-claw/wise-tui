@@ -55,6 +55,36 @@ export function repositoryShortcutSessions(sessions: readonly ClaudeSession[], r
 
 export type SessionActivityGroup = "running" | "completed";
 
+/** Alt+↑/↓ 循环切换本仓库会话，Alt+Shift+↑/↓ 循环切换全部运行中会话。
+ *  独立于「会话动态」面板可见性挂载（LeftSidebar 常驻调用），面板隐藏时快捷键仍可用。 */
+export function useSessionSwitchShortcuts({ sessions, repositorySessions = sessions, repositoryPath = "", activeSessionId, onSelectSession }: {
+  sessions: readonly ClaudeSession[];
+  repositorySessions?: readonly ClaudeSession[];
+  repositoryPath?: string;
+  activeSessionId: string | null;
+  onSelectSession?: (id: string) => void;
+}) {
+  const preferences = useSidebarSessionPreferences();
+  const currentRepositorySessions = repositoryShortcutSessions(repositorySessions, repositoryPath, preferences);
+  const live = useClaudeSessionsLiveSnapshot();
+  const executedIds = useExecutedSessionIds();
+  const { running } = groupOpenedSessions(live.length ? live : sessions, executedIds);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!onSelectSession) return;
+      const shortcut = sessionSwitchShortcut(event);
+      if (!shortcut) return;
+      const items = shortcut.group === "running" ? running : currentRepositorySessions;
+      const target = nextRunningSession(items, activeSessionId, shortcut.direction);
+      if (!target) return;
+      event.preventDefault();
+      onSelectSession(target.id);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [running, currentRepositorySessions, activeSessionId, onSelectSession]);
+}
+
 /** 会话动态列表行：运行中/已完成分组共用，面板与标题旁 dropdown 复用同一渲染。 */
 function SessionActivityList({ group, items, activeSessionId, onSelectSession }: {
   group: SessionActivityGroup;
@@ -165,18 +195,14 @@ export function WorkspaceSessionSummary({ sessions, activeSessionId, onSelectSes
   );
 }
 
-export function WorkspaceSessionSwitcher({ sessions, activeSessionId, onSelectSession, repositorySessions = sessions, repositoryPath = "", selectedGroup: selectedGroupProp, onSelectedGroupChange }: {
+export function WorkspaceSessionSwitcher({ sessions, activeSessionId, onSelectSession, selectedGroup: selectedGroupProp, onSelectedGroupChange }: {
   sessions: readonly ClaudeSession[];
-  repositorySessions?: readonly ClaudeSession[];
-  repositoryPath?: string;
   activeSessionId: string | null;
   onSelectSession?: (id: string) => void;
   selectedGroup?: SessionActivityGroup;
   onSelectedGroupChange?: (group: SessionActivityGroup) => void;
 }) {
   useMinuteTick();
-  const preferences = useSidebarSessionPreferences();
-  const currentRepositorySessions = repositoryShortcutSessions(repositorySessions, repositoryPath, preferences);
   const live = useClaudeSessionsLiveSnapshot();
   const allSessions = live.length ? live : sessions;
   const { running, completed } = groupOpenedSessions(allSessions, useExecutedSessionIds());
@@ -197,20 +223,6 @@ export function WorkspaceSessionSwitcher({ sessions, activeSessionId, onSelectSe
     window.addEventListener(OPEN_FAILED_SESSION_EVENT, open);
     return () => window.removeEventListener(OPEN_FAILED_SESSION_EVENT, open);
   }, [onSelectSession]);
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!onSelectSession) return;
-      const shortcut = sessionSwitchShortcut(event);
-      if (!shortcut) return;
-      const items = shortcut.group === "running" ? running : currentRepositorySessions;
-      const target = nextRunningSession(items, activeSessionId, shortcut.direction);
-      if (!target) return;
-      event.preventDefault();
-      if (target) onSelectSession(target.id);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [running, currentRepositorySessions, activeSessionId, onSelectSession]);
   return (
     <section className={`workspace-session-activity${collapsed ? " workspace-session-activity--collapsed" : ""}`} style={collapsed ? undefined : { height }} aria-label="会话动态">
       {!collapsed && <div className="workspace-session-activity__resize" role="separator" aria-orientation="horizontal" aria-label="调整会话动态高度" aria-valuenow={height} tabIndex={0} title="上下拖动调整高度"

@@ -1,8 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { clearCompletedSessionRecords, getExecutedSessionIds, publishClaudeSessions } from "../../stores/claudeSessionsLiveStore";
+import { ensureSidebarSessionPreferencesLoaded } from "../../stores/sidebarSessionPreferencesStore";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ClaudeSession } from "../../types";
-import { groupOpenedSessions, repositoryShortcutSessions, nextRunningSession, sessionSwitchShortcut, sessionActivityMessage, WorkspaceSessionSwitcher, WorkspaceSessionSummary } from "./WorkspaceSessionSwitcher";
+import { groupOpenedSessions, repositoryShortcutSessions, nextRunningSession, sessionSwitchShortcut, sessionActivityMessage, useSessionSwitchShortcuts, WorkspaceSessionSwitcher, WorkspaceSessionSummary } from "./WorkspaceSessionSwitcher";
 
 const session = (id: string, status: ClaudeSession['status'], extra: Partial<ClaudeSession> = {}): ClaudeSession => ({
   id, status, claudeSessionId: `claude-${id}`, repositoryName: 'wise', repositoryPath: '/wise', model: '', messages: [], createdAt: 0, pendingPrompt: '', ...extra,
@@ -91,5 +95,62 @@ describe('opened session switcher', () => {
     publishClaudeSessions([session('run', 'running')]);
     const html = renderToStaticMarkup(<WorkspaceSessionSwitcher sessions={[session('run', 'running')]} activeSessionId={null} selectedGroup="completed" />);
     expect(html).toMatch(/aria-selected="true"[^>]*workspace-session-switcher-completed/);
+  });
+});
+
+describe('useSessionSwitchShortcuts 常驻快捷键', () => {
+  const OVERRIDDEN_GLOBAL_KEYS = ['window', 'document', 'HTMLElement', 'Element', 'Node', 'Event', 'KeyboardEvent', 'IS_REACT_ACT_ENVIRONMENT'] as const;
+  let domWindow: Window | null = null;
+  let root: Root | null = null;
+  let savedGlobals: Record<string, unknown> = {};
+
+  beforeEach(() => {
+    savedGlobals = {};
+    for (const key of OVERRIDDEN_GLOBAL_KEYS) {
+      savedGlobals[key] = (globalThis as unknown as Record<string, unknown>)[key];
+    }
+    (globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    domWindow = new Window({ url: 'http://localhost/' });
+    for (const key of OVERRIDDEN_GLOBAL_KEYS) {
+      if (key === 'IS_REACT_ACT_ENVIRONMENT') continue;
+      (globalThis as unknown as Record<string, unknown>)[key] = (domWindow as unknown as Record<string, unknown>)[key];
+    }
+    root = createRoot(document.createElement('div'));
+  });
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    root = null;
+    for (const key of OVERRIDDEN_GLOBAL_KEYS) {
+      (globalThis as unknown as Record<string, unknown>)[key] = savedGlobals[key];
+    }
+    savedGlobals = {};
+    domWindow = null;
+  });
+
+  function Probe(props: Parameters<typeof useSessionSwitchShortcuts>[0]) {
+    useSessionSwitchShortcuts(props);
+    return null;
+  }
+
+  test('不依赖会话动态面板：Alt+↑/↓ 切换本仓库会话，Alt+Shift+↑/↓ 切换运行中会话', async () => {
+    const items = [session('repo-a', 'idle'), session('repo-b', 'running'), session('other', 'running', { repositoryPath: '/other' })];
+    publishClaudeSessions(items);
+    const selected: string[] = [];
+    const render = (activeSessionId: string) => act(() => {
+      root?.render(<Probe sessions={items} repositoryPath="/wise" activeSessionId={activeSessionId} onSelectSession={(id) => selected.push(id)} />);
+    });
+    render('repo-a');
+    // 偏好存储异步 hydration 的 setState 需在 act 内 flush，避免测试结束后调度回调读到已恢复的全局 window。
+    await act(async () => { await ensureSidebarSessionPreferencesLoaded(); });
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true })); });
+    expect(selected).toEqual(['repo-b']);
+
+    render('repo-b');
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, shiftKey: true })); });
+    expect(selected).toEqual(['repo-b', 'other']);
+    render('other');
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, shiftKey: true })); });
+    expect(selected).toEqual(['repo-b', 'other', 'repo-b']);
   });
 });

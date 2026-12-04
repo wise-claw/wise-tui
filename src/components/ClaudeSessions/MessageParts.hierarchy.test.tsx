@@ -160,21 +160,26 @@ describe("buildProcessSteps", () => {
 });
 
 describe("MessagePartsDisplay 层级展示", () => {
-  test("短流程（1-2 步）默认展开，过程说明与最终回答应用不同层级类名", () => {
+  test("短流程（1-2 步）有最终回答时也默认折叠，展开后过程说明与最终回答应用不同层级类名", () => {
     const parts: MessagePart[] = [
       { type: "text", text: "先检查 package.json 配置。" },
       makeTool("t1", "Read", { file_path: "package.json" }),
       { type: "text", text: "检查完成，配置正常。" },
     ];
     const host = renderParts(parts, false);
+    expect(host.querySelector(".app-message-process--collapsed")).not.toBeNull();
+    expect(host.querySelector(".app-message-answer--after-collapsed")).not.toBeNull();
+    expect(host.querySelector(".app-message-part--final-answer")?.textContent).toContain("检查完成，配置正常。");
+
+    const toggle = host.querySelector<HTMLButtonElement>(".app-message-process__toggle--collapsed");
+    act(() => toggle?.click());
     expect(host.querySelector(".app-message-process--expanded")).not.toBeNull();
     expect(host.querySelector(".app-message-process__body--rail")).not.toBeNull();
     expect(host.querySelector(".app-message-part--process-note")?.textContent).toContain("先检查 package.json 配置。");
     expect(host.querySelector(".app-message-answer--after-expanded")).not.toBeNull();
-    expect(host.querySelector(".app-message-part--final-answer")?.textContent).toContain("检查完成，配置正常。");
   });
 
-  test("长已完成流程（>=4 步 + 最终回答）默认折叠执行过程，保留编辑文件卡片并可展开查看", () => {
+  test("长已完成流程（多步 + 最终回答）默认折叠执行过程，保留编辑文件卡片并可展开查看", () => {
     const parts: MessagePart[] = [
       { type: "text", text: "Step 1: check package.json" },
       makeTool("t1", "Read", { file_path: "package.json" }),
@@ -228,6 +233,29 @@ describe("MessagePartsDisplay 层级展示", () => {
     const host = renderParts(parts, true);
     expect(host.querySelector(".app-message-process--expanded")).not.toBeNull();
     expect(host.querySelector(".app-message-process--collapsed")).toBeNull();
+  });
+
+  test("实时跑完的回合流式结束后默认折叠，用户展开过则保持展开", () => {
+    const parts: MessagePart[] = [
+      { type: "text", text: "Step 1" },
+      makeTool("t1", "Read", { file_path: "a.ts" }),
+      { type: "text", text: "Step 2" },
+      makeTool("t2", "Bash", { command: "echo 2" }),
+      { type: "text", text: "安装完成，应用已启动。" },
+    ];
+    const host = renderParts(parts, true);
+    expect(host.querySelector(".app-message-process--collapsed")).toBeNull();
+
+    // 流式结束（同一组件实例更新）后默认折叠
+    renderParts(parts, false);
+    expect(host.querySelector(".app-message-process--collapsed")).not.toBeNull();
+
+    // 用户显式展开后，后续更新保持展开
+    const toggle = host.querySelector<HTMLButtonElement>(".app-message-process__toggle--collapsed");
+    act(() => toggle?.click());
+    expect(host.querySelector(".app-message-process--expanded")).not.toBeNull();
+    renderParts(parts, false);
+    expect(host.querySelector(".app-message-process--expanded")).not.toBeNull();
   });
 
   test("流式执行中只展示最新一步，显式展开后显示完整过程", () => {

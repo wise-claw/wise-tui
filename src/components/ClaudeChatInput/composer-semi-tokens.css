@@ -272,10 +272,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  min-height: 32px;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
   padding: 0;
   border: 1px solid color-mix(in srgb, var(--ant-color-error) 28%, transparent);
   background: color-mix(in srgb, var(--ant-color-error) 12%, transparent);
@@ -287,8 +287,9 @@
 .app-claude-semi-chat-input-wrap
   .semi-aiChatInput-footer-action-button.app-claude-semi-footer-action-stop
   svg {
-  width: 13px;
-  height: 13px;
+  /* viewBox 24 中方块占 16/24，18px 渲染出约 12px 的红色停止方块 */
+  width: 18px;
+  height: 18px;
 }
 
 .app-claude-semi-chat-input-wrap

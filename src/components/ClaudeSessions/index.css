@@ -4370,13 +4370,18 @@
 /* ── Messages ── */
 
 .app-claude-messages {
-  /* 会话正文的清晰阅读基准：14px / 25px 整数行盒 + 500 字重，笔画扎实不发虚，同时避免 WKWebView 滚动抖动 */
+  /* 会话正文的清晰阅读基准：14px / 24px 整数行盒 + Regular 400 字重 + 灰度抗锯齿，
+     避免 macOS WKWebView 下 subpixel 扩张叠加 Medium 字重导致中文笔画发糊、黏连。 */
   --app-chat-font-size: 14px;
-  --app-chat-line-height: 1.7857143;
-  --app-chat-body-weight: 500;
-  --app-chat-answer-weight: 500;
+  --app-chat-line-height: 1.7142857;
+  --app-chat-body-weight: 400;
+  --app-chat-answer-weight: 400;
   --app-chat-emphasis-weight: 600;
   font-size: var(--app-chat-font-size);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: auto;
+  font-kerning: normal;
   flex: 1 1 0;
   min-width: 0;
   /* 与 .app-claude-chat 一致：flex 子项默认可收缩为 0，否则内部 overflow 无法获得稳定滚动视口 */
@@ -4659,11 +4664,17 @@
 }
 
 .app-claude-message--user-sticky {
-  padding: 10px 14px;
-  border: 1px solid var(--ant-color-border-secondary);
+  padding: 11px 14px;
+  border: 1px solid var(--ant-color-border);
   border-radius: 10px;
-  background: var(--wise-surface-recessed);
-  box-shadow: none;
+  background: color-mix(in srgb, var(--ant-color-bg-layout) 86%, var(--ant-color-fill-secondary));
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04);
+}
+
+:root[data-wise-theme="dark"] .app-claude-message--user-sticky {
+  background: color-mix(in srgb, var(--wise-surface-recessed) 86%, var(--ant-color-bg-elevated));
+  border-color: var(--ant-color-border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
 }
 
 .app-claude-message--assistant,
@@ -5118,17 +5129,15 @@
   box-sizing: border-box;
 }
 
-/* 助手回答与会话列表共用字号，统一流式与完整消息的阅读尺度。
-   正文用回答档字重（500）：提问是「一句话」，回答是「要读一段」的正文，
-   略重一点更立得住（参考 Codex 桌面端）。再粗（600）整段会发黑，
-   层级交给「加粗 / 标题 / 颜色」承担。 */
+/* 助手回答与会话列表共用整数像素字号，正文保持 Regular（400）+ 零字距偏移，
+   避免非整像素字距和过重笔画在 WKWebView 中产生糊感；层级由加粗（600）与标题清晰拉开。 */
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown {
   font-size: var(--app-chat-font-size);
-  line-height: var(--app-chat-line-height, 1.7857143);
-  letter-spacing: 0.01em;
-  font-weight: var(--app-chat-answer-weight, 500);
+  line-height: var(--app-chat-line-height, 1.7142857);
+  letter-spacing: 0;
+  font-weight: var(--app-chat-answer-weight, 400);
 }
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose p,
@@ -5143,28 +5152,29 @@
   margin-bottom: 0;
 }
 
-/* 正文升到 Medium 后，标题若仍与正文同字号，就只剩「同样粗、字更大一块」的错觉，
-   层级要靠字号重新拉开：h1 +1.5px、h2 +0.5px，h3 与正文同号只靠字重。 */
+/* 标题统一采用整数像素字号与留白区隔，不加底部分隔线，配合 400 正文形成利落层级。 */
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose h1,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown h1,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown h1 {
-  font-size: 16.5px;
+  font-size: 17px;
   font-weight: var(--app-chat-emphasis-weight, 600);
-  margin: 1.05em 0 0.5em;
-  padding-bottom: 0.28em;
-  border-bottom: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 68%, transparent);
-  line-height: 1.35;
+  margin: 1.05em 0 0.45em;
+  padding-bottom: 0;
+  border-bottom: none;
+  line-height: 1.4;
+  letter-spacing: 0;
 }
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose h2,
 .app-claude-messages .app-claude-message--assistant .app-message-part--completion-summary .app-markdown h2,
 .app-claude-messages .app-claude-message--assistant .app-message-part--long-prose .app-markdown h2 {
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: var(--app-chat-emphasis-weight, 600);
-  margin: 0.95em 0 0.5em;
-  padding-bottom: 0.28em;
-  border-bottom: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 68%, transparent);
-  line-height: 1.35;
+  margin: 0.95em 0 0.42em;
+  padding-bottom: 0;
+  border-bottom: none;
+  line-height: 1.4;
+  letter-spacing: 0;
 }
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--text .app-markdown--chat-prose h3,
@@ -5233,9 +5243,10 @@
   font-weight: var(--app-chat-emphasis-weight, 600);
 }
 
-/* 消息中的行内代码按正文显示，长路径保留换行能力。 */
+/* 消息中的行内代码按正文显示，关闭连字避免符号黏连，长路径保留换行能力。 */
 .app-claude-messages .app-markdown code:not(pre code) {
   font: inherit;
+  font-variant-ligatures: none;
   color: inherit;
   background: none;
   border: none;
@@ -5268,15 +5279,15 @@
 }
 
 .app-claude-messages .app-message-part--text {
-  font-size: 14px;
-  line-height: var(--app-chat-line-height, 1.72);
+  font-size: var(--app-chat-font-size, 14px);
+  line-height: var(--app-chat-line-height, 1.7142857);
   font-weight: var(--app-chat-body-weight, 400);
   color: var(--ant-color-text);
 }
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--text {
-  font-size: 15px;
-  line-height: var(--app-chat-line-height, 1.72);
+  font-size: var(--app-chat-font-size, 14px);
+  line-height: var(--app-chat-line-height, 1.7142857);
 }
 
 /* 强调只有一档可加：系统中文只有 Regular / Medium / Semibold 三个真实字重，
@@ -5409,10 +5420,10 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
-  /* 与助手正文同一条行高基准：此前写死 22px（1.47），用户消息比回复更挤。 */
-  line-height: var(--app-chat-line-height, 1.72);
-  font-weight: var(--app-chat-body-weight, 400);
-  letter-spacing: 0.01em;
+  /* 与助手正文同一条整数行高基准，零字距偏移保证清晰锐利；Medium 字重让提问焦点更清楚。 */
+  line-height: var(--app-chat-line-height, 1.7142857);
+  font-weight: 500;
+  letter-spacing: 0;
   color: var(--ant-color-text);
   min-width: 0;
   max-width: 100%;
@@ -5616,13 +5627,12 @@
   padding: 0;
   border: none;
   background: transparent;
-  /* 「展开全文 / 显示原始输入」是次要操作：常态压到次级色（11px + 三级色对比度不足
-     3.5:1，长会话里几乎看不见），悬停才升到主色。 */
-  color: color-mix(in srgb, var(--ant-color-text-secondary) 78%, var(--ant-color-text-tertiary));
+  /* 「展开全文 / 显示原始输入」是次要操作：常态使用清晰次级色，悬停升到主色。 */
+  color: var(--ant-color-text-secondary);
   font-size: 12px;
   font-weight: 500;
-  line-height: 1.45;
-  letter-spacing: 0.01em;
+  line-height: 1.5;
+  letter-spacing: 0;
   cursor: pointer;
   transition: color var(--wise-motion-fast) var(--wise-ease-out);
 }
@@ -7347,8 +7357,9 @@ button.app-message-part-header:disabled:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  color: var(--ant-color-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ant-color-text);
 }
 
 .app-tool-edit-card__filename--clickable {
@@ -7374,9 +7385,10 @@ button.app-message-part-header:disabled:hover {
 
 .app-tool-edit-card__stats {
   flex-shrink: 0;
-  font-family: "SF Mono", "Fira Code", Consolas, monospace;
-  font-size: 11px;
+  font-family: var(--ant-font-family-code, "SF Mono", "Fira Code", Consolas, monospace);
+  font-size: 12px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: var(--ant-color-text-secondary);
 }
 
@@ -7845,9 +7857,9 @@ button.app-message-part-header:disabled:hover {
   padding-left: 0.15em;
 }
 
-/* 让 marker 颜色弱于正文，长列表里更易扫读 */
+/* 列表符号略柔和于正文但保持清晰可读 */
 .app-markdown li::marker {
-  color: color-mix(in srgb, var(--ant-color-text-tertiary) 92%, var(--ant-color-text-secondary));
+  color: var(--ant-color-text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -7945,7 +7957,7 @@ button.app-message-part-header:disabled:hover {
   width: max-content;
   min-width: 100%;
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   table-layout: auto;
   border: none;
   border-radius: 0;
@@ -12377,35 +12389,35 @@ button.app-message-part-header:disabled:hover {
     color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
 }
 
-/* 折叠态：单行克制的胶囊摘要条，突出步数与核心动作汇总 */
+/* 折叠态：弱化为无外框、无底色的轻量单行摘要，避免与上方用户卡、下方产物卡叠出多层边框 */
 .app-message-process__toggle--collapsed {
   width: 100%;
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 78%, transparent);
-  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 65%, var(--ant-color-bg-container));
+  padding: 4px 2px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
   color: var(--ant-color-text-secondary);
+  box-shadow: none;
 }
 
 .app-message-process__toggle--collapsed:hover {
-  border-color: color-mix(in srgb, var(--ant-color-border) 88%, transparent);
-  background: color-mix(in srgb, var(--ant-color-fill-tertiary) 55%, var(--ant-color-bg-container));
+  background: transparent;
   color: var(--ant-color-text);
 }
 
 /* 展开态：对齐时间轴的轻量顶栏，清晰标识当前处于过程视图且可一键收起 */
 .app-message-process__toggle--expanded {
   width: 100%;
-  padding: 2px 4px 2px 0;
+  padding: 4px 2px;
   margin-bottom: 6px;
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: var(--ant-color-text-tertiary);
+  color: var(--ant-color-text-secondary);
 }
 
 .app-message-process__toggle--expanded:hover {
-  color: var(--ant-color-text-secondary);
+  color: var(--ant-color-text);
 }
 
 .app-message-process__chevron {
@@ -12414,12 +12426,14 @@ button.app-message-part-header:disabled:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  opacity: 0.72;
-  transition: opacity var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
+  color: var(--ant-color-primary);
+  transition:
+    color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    transform var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
 }
 
 .app-message-process__toggle:hover .app-message-process__chevron {
-  opacity: 1;
+  color: var(--ant-color-primary);
 }
 
 .app-message-process__main {
@@ -12430,34 +12444,42 @@ button.app-message-part-header:disabled:hover {
   min-width: 0;
   overflow: hidden;
   font-size: 12.5px;
-  line-height: 1.45;
+  line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
 
 .app-message-process__title {
   flex-shrink: 0;
-  font-weight: 500;
-  color: var(--ant-color-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+  transition: color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
+}
+
+.app-message-process__toggle:hover .app-message-process__title {
+  color: var(--ant-color-primary);
 }
 
 .app-message-process__toggle--expanded .app-message-process__title {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ant-color-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ant-color-text);
 }
 
 .app-message-process__toggle--expanded:hover .app-message-process__title {
-  color: var(--ant-color-text);
+  color: var(--ant-color-primary);
 }
 
 .app-message-process__meta {
   flex-shrink: 0;
-  font-size: 11px;
-  line-height: 1.3;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.35;
   padding: 1px 6px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--ant-color-fill-tertiary) 72%, transparent);
-  color: var(--ant-color-text-tertiary);
+  border: none;
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text-secondary);
 }
 
 .app-message-process__duration {
@@ -12465,19 +12487,21 @@ button.app-message-part-header:disabled:hover {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
-  line-height: 1.3;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.35;
   padding: 1px 6px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--ant-color-fill-tertiary) 56%, transparent);
-  color: var(--ant-color-text-tertiary);
+  border: none;
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text-secondary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .app-message-process__duration--live {
   color: var(--ant-color-text-secondary);
-  background: color-mix(in srgb, var(--ant-color-fill-tertiary) 72%, transparent);
+  background: color-mix(in srgb, var(--ant-color-fill-tertiary) 80%, transparent);
 }
 
 .app-message-turn-duration__spinner {
@@ -12544,20 +12568,20 @@ button.app-message-part-header:disabled:hover {
 .app-message-process__hint {
   flex-shrink: 0;
   margin-left: auto;
-  padding-left: 6px;
-  font-size: 11.5px;
+  padding-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
   color: var(--ant-color-text-tertiary);
-  opacity: 0.72;
-  transition: opacity var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
+  transition: color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
 }
 
 .app-message-process__toggle--expanded .app-message-process__hint {
-  opacity: 0.52;
+  color: var(--ant-color-text-tertiary);
 }
 
 .app-message-process__toggle:hover .app-message-process__hint,
 .app-message-process__toggle:focus-visible .app-message-process__hint {
-  opacity: 1;
+  color: var(--ant-color-primary);
 }
 
 .app-message-process__collapsed-edits {
@@ -12645,12 +12669,12 @@ button.app-message-part-header:disabled:hover {
   width: 100%;
 }
 
-/* 过程叙述正文：会话消息本身是该步的重点，保持主墨色、正文字号与加重点字重突出可读 */
+/* 过程叙述正文：与最终回答共享清晰字体基准，保持主墨色与常规字重，避免笔画黏连 */
 .app-claude-messages .app-claude-message--assistant .app-message-part--process-note .app-markdown {
   font-size: var(--app-chat-font-size, 14px);
-  line-height: 1.65;
-  letter-spacing: 0.005em;
-  font-weight: 500;
+  line-height: var(--app-chat-line-height, 1.7142857);
+  letter-spacing: 0;
+  font-weight: var(--app-chat-answer-weight, 400);
   color: var(--ant-color-text);
 }
 
@@ -12708,7 +12732,7 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-claude-messages .app-message-process__step .app-message-parts__tool-group-summary__label {
-  font-weight: 450;
+  font-weight: 500;
 }
 
 .app-claude-messages .app-message-process__step .app-message-parts__tool-group-summary__chevron {
@@ -12717,15 +12741,15 @@ button.app-message-part-header:disabled:hover {
 
 .app-claude-messages .app-message-process__step .app-tool-latest-activity {
   padding: 2px 0 0;
-  color: var(--ant-color-text-quaternary, var(--ant-color-text-tertiary));
-  font-size: 11.5px;
-  line-height: 1.45;
+  color: var(--ant-color-text-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .app-claude-messages .app-message-process__step .app-tool-latest-activity__detail {
-  color: var(--ant-color-text-tertiary);
-  font-size: 11.5px;
-  line-height: 1.45;
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .app-claude-messages .app-message-process__step .app-message-parts__tool-group-details {
@@ -12762,7 +12786,7 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-message-answer--after-collapsed {
-  margin-top: 8px;
+  margin-top: 10px;
 }
 
 /* 最终回答区自身已带顶距，内部首块（含 completion-summary / long-prose）不再重复叠加 margin-top */
@@ -12773,8 +12797,9 @@ button.app-message-part-header:disabled:hover {
 .app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown {
   color: var(--ant-color-text);
   font-size: var(--app-chat-font-size);
-  line-height: var(--app-chat-line-height, 1.7857143);
-  font-weight: var(--app-chat-answer-weight, 500);
+  line-height: var(--app-chat-line-height, 1.7142857);
+  letter-spacing: 0;
+  font-weight: var(--app-chat-answer-weight, 400);
 }
 
 .app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown p {

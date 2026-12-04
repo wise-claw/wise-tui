@@ -1656,7 +1656,8 @@ export interface MessagePartGroupPartition {
   hasFinalAnswer: boolean;
 }
 
-const AUTO_COLLAPSE_PROCESS_ACTIVITY_THRESHOLD = 4;
+/** 已完成回合默认收起执行过程（有最终回答即折叠），不再按步数门槛区分。 */
+const AUTO_COLLAPSE_PROCESS_ACTIVITY_THRESHOLD = 1;
 
 function isActivityRenderGroup(group: PartRenderGroup): boolean {
   return (
@@ -1946,17 +1947,15 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
     [partition.processGroups],
   );
 
-  // 挂载时处于流式态的消息在流式结束后不自动折叠，避免用户正在阅读时突然发生滚动跳动。
-  const mountedStreamingRef = useRef(streaming);
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
   const { onPointerDown, consumeHadTextSelection } = useClickAfterSelectionGuard();
 
   const canCollapseProcess =
     partition.processGroups.length > 0 &&
     (partition.activityGroupCount >= 2 || (partition.processGroups.length >= 2 && partition.hasFinalAnswer));
+  // 执行完成（流式结束）即默认折叠，含本会话内实时跑完的回合；用户显式展开过则保持展开。
   const shouldAutoCollapse =
     !streaming &&
-    !mountedStreamingRef.current &&
     partition.hasFinalAnswer &&
     partition.activityGroupCount >= AUTO_COLLAPSE_PROCESS_ACTIVITY_THRESHOLD;
   const processCollapsed =
