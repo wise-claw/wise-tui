@@ -287,13 +287,18 @@ export function useWiseHudBridge({
     void wiseHudIsActive()
       .then((active) => {
         setWiseHudModeActive(active);
+        // 主窗重载时 HUD 可能仍在显示：立即补发快照，避免停在旧的空态。
+        if (active) {
+          lastKeyRef.current = "";
+          publishNow();
+        }
         syncLiveSnapshotSubscription();
       })
       .catch(() => {
         setWiseHudModeActive(false);
         syncLiveSnapshotSubscription();
       });
-  }, [syncLiveSnapshotSubscription]);
+  }, [publishNow, syncLiveSnapshotSubscription]);
 
   useEffect(
     () => () => stopLiveSnapshotSubscription(),

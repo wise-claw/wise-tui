@@ -17,3 +17,25 @@ export interface GitShortcutActionDetail { path: string; action: GitShortcutActi
 export function requestGitShortcutAction(detail: GitShortcutActionDetail): boolean {
   return !window.dispatchEvent(new CustomEvent(WISE_GIT_SHORTCUT_ACTION, { detail, cancelable: true }));
 }
+
+/** ⌘G / Ctrl+G：打开 / 收起顶栏 Git 弹窗，detail 指定目标 pane（多屏下仅活动 pane 响应）。 */
+export const WISE_TOPBAR_GIT_POPOVER_TOGGLE = "wise:topbar-git-popover-toggle";
+export interface TopbarGitPopoverToggleDetail { paneIndex: number }
+
+export function requestTopbarGitPopoverToggle(paneIndex: number): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<TopbarGitPopoverToggleDetail>(WISE_TOPBAR_GIT_POPOVER_TOGGLE, {
+      detail: { paneIndex },
+    }),
+  );
+}
+
+/** 与 AppImpl 捕获阶段 keydown 保持一致；排除 ⇧⌘G（HUD 吸附）等组合键。 */
+export function matchGitPopoverToggleShortcut(
+  event: Pick<KeyboardEvent, "code" | "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "isComposing" | "repeat">,
+): boolean {
+  if (event.isComposing || event.repeat || event.altKey || event.shiftKey) return false;
+  if (event.metaKey === event.ctrlKey) return false;
+  return event.code === "KeyG" || event.key === "g" || event.key === "G";
+}

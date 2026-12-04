@@ -61,6 +61,7 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
       { keys: "↑ / ↓", description: "恢复上条消息 / 清空输入" },
       { keys: "Esc", description: "输入框内撤销编辑" },
       { keys: "⌘S · Ctrl+S", description: "保存当前文件" },
+      { keys: "⌘G · Ctrl+G", description: "打开 / 收起 Git 弹窗" },
       { keys: "⌘⇧C · Ctrl+Shift+C", description: "Git 提交当前仓库" },
       { keys: "⌘⇧P · Ctrl+Shift+P", description: "Git 提交并推送" },
       { keys: "⌘⇧U · Ctrl+Shift+U", description: "Git 拉取远程更新" },

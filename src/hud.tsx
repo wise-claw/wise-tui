@@ -68,6 +68,7 @@ function HudApp() {
   const overlayModeRef = useRef(overlayMode);
   overlayModeRef.current = overlayMode;
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const snapshotReceivedRef = useRef(false);
   const { toasts, queuedCount, renderedCount, dismiss } = useHudCompletionToasts();
   const toastCountRef = useRef(renderedCount);
   toastCountRef.current = renderedCount;
@@ -107,8 +108,25 @@ function HudApp() {
   useEffect(() => {
     let cancelled = false;
     const unsubs: UnlistenFn[] = [];
+    const stateRequestTimers: Array<ReturnType<typeof setTimeout>> = [];
+    const clearStateRequestTimers = () => {
+      for (const timer of stateRequestTimers) clearTimeout(timer);
+      stateRequestTimers.length = 0;
+    };
+    /**
+     * 先注册监听再请求状态：首次进入 HUD 时 WebView 刚挂载，主窗响应
+     * request-state 发出的快照可能早于 listen 完成，丢失后 HUD 会一直显示空态。
+     * 主窗监听尚未就绪时同样会丢请求，故收到快照前再补两次请求。
+     */
+    const requestStateWithRetry = (attempt = 0) => {
+      if (cancelled) return;
+      void wiseHudRequestState().catch(() => undefined);
+      if (snapshotReceivedRef.current || attempt >= 2) return;
+      stateRequestTimers.push(
+        setTimeout(() => requestStateWithRetry(attempt + 1), attempt === 0 ? 240 : 640),
+      );
+    };
     void (async () => {
-      await wiseHudRequestState();
       void wiseHudLoadDetailsHeight()
         .then((height) => {
           if (height != null) setDetailsHeight(clampHudDetailsHeight(height));
@@ -148,7 +166,10 @@ function HudApp() {
         const registered = await collectTauriListeners([
           listen<unknown>(WISE_HUD_STATE_EVENT, (event) => {
             const next = parseWiseHudSessionSnapshot(event.payload);
-            if (next) setSnapshot(next);
+            if (!next) return;
+            snapshotReceivedRef.current = true;
+            clearStateRequestTimers();
+            setSnapshot(next);
           }),
           listen<unknown>(WISE_HUD_ACTIVE_EVENT, (event) => {
             const active = parseWiseHudActiveChanged(event.payload);
@@ -161,6 +182,7 @@ function HudApp() {
                   setDetailsPreferenceRevision((revision) => revision + 1);
                 })
                 .catch(() => undefined);
+              requestStateWithRetry();
             }
           }),
           win.onMoved(persist),
@@ -171,12 +193,14 @@ function HudApp() {
           return;
         }
         unsubs.push(...registered);
+        requestStateWithRetry();
       } catch {
         /* 非 Tauri 预览或窗口已关闭 */
       }
     })();
     return () => {
       cancelled = true;
+      clearStateRequestTimers();
       if (saveTimer.current) clearTimeout(saveTimer.current);
       for (const u of unsubs) safeUnlisten(u);
     };

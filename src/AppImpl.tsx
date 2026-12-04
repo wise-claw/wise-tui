@@ -208,6 +208,10 @@ import { resolveProjectMainSessionAnchor } from "./utils/projectSessionAnchor";
 import { normalizeSessionRepositoryPath } from "./utils/sessionHistoryScope";
 import { WISE_WORKSPACE_REPOSITORY_SYNC_REQUESTED } from "./constants/workspaceRepositoryEvents";
 import { requestExplorerCollapseToggle } from "./constants/explorerUiEvents";
+import {
+  matchGitPopoverToggleShortcut,
+  requestTopbarGitPopoverToggle,
+} from "./constants/gitUiEvents";
 import { resolveChatTopbarContext, resolveProjectExplorerOpenPath, resolveScheduledTasksRepository } from "./utils/workspaceSelectionState";
 import { resolveWorkspaceRootPath } from "./utils/projectSessionAnchor";
 import {
@@ -3196,6 +3200,12 @@ export default function App() {
       if (mod && !e.shiftKey && !e.altKey && (e.code === "KeyE" || e.key === "e" || e.key === "E")) {
         e.preventDefault();
         requestExplorerCollapseToggle();
+        return;
+      }
+      // ⌘G / Ctrl+G：打开 / 收起当前活动 pane 顶栏的 Git 弹窗（⇧⌘G 仍归 HUD 吸附）。
+      if (matchGitPopoverToggleShortcut(e)) {
+        e.preventDefault();
+        requestTopbarGitPopoverToggle(getActivePaneIndex() ?? 0);
         return;
       }
       // ⌘⇧M / Ctrl+Shift+M：显示浮窗助手。

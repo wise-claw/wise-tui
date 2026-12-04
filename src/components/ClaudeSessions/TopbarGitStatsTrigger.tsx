@@ -12,6 +12,10 @@ import {
   openEditMultiRepoWorkspaceModal,
   useActiveMultiRepoWorkspace,
 } from "../../stores/multiRepoWorkspaceStore";
+import {
+  WISE_TOPBAR_GIT_POPOVER_TOGGLE,
+  type TopbarGitPopoverToggleDetail,
+} from "../../constants/gitUiEvents";
 import type { ProjectItem, Repository } from "../../types";
 import type { MultiRepoWorkspace } from "../../types/multiRepoWorkspace";
 import type { WorkspaceFocus } from "../../utils/workspaceMode";
@@ -263,6 +267,20 @@ export function TopbarGitStatsTrigger({
   useEffect(() => {
     setPopoverOpen(false);
   }, [repositoryPath]);
+
+  // ⌘G / Ctrl+G：只切换当前活动 pane 的弹层；其它 pane 收到事件时收起，避免多个弹层同时展开。
+  useEffect(() => {
+    const handleToggle = (event: Event) => {
+      const detail = (event as CustomEvent<TopbarGitPopoverToggleDetail>).detail;
+      if (!detail || detail.paneIndex !== paneIndex) {
+        setPopoverOpen(false);
+        return;
+      }
+      setPopoverOpen((open) => !open);
+    };
+    window.addEventListener(WISE_TOPBAR_GIT_POPOVER_TOGGLE, handleToggle);
+    return () => window.removeEventListener(WISE_TOPBAR_GIT_POPOVER_TOGGLE, handleToggle);
+  }, [paneIndex]);
 
   useEffect(() => {
     if (wasOpenRef.current && !popoverOpen && repositoryPath) {
