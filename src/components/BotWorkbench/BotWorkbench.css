@@ -1356,6 +1356,7 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
 /* ── Main Stage Body & Stream ── */
 
 .bot-studio-stage__body {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -1363,6 +1364,7 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
 }
 
 .bot-studio-stage__main {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;

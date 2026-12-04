@@ -15,8 +15,8 @@
   50% { opacity: 0.4; transform: scale(0.85); }
 }
 .global-agent-workspace__heading-actions { position: relative; z-index: 1; display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
-.global-agent-workspace__body { flex: 1; min-height: 0; display: flex; overflow: hidden; }
-.global-agent-workspace__main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.global-agent-workspace__body { position: relative; flex: 1; min-height: 0; display: flex; overflow: hidden; }
+.global-agent-workspace__main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .global-agent-workspace__banner { margin: 8px 16px 0; flex-shrink: 0; }
 .global-agent-workspace__inline-approvals { padding: 10px 16px 0; display: flex; flex-direction: column; gap: 8px; max-height: 36vh; overflow: auto; flex-shrink: 0; }
 .global-agent-workspace__main > .app-claude-session-messages-column { flex: 1; min-height: 0; }
@@ -168,11 +168,16 @@
   flex-direction: column;
 }
 .bot-inspector-panel__tabs .ant-tabs-nav {
-  margin-bottom: 0;
-  padding: 0 10px;
+  margin: 0 10px;
+  padding: 0;
 }
+.bot-inspector-panel__tabs .ant-tabs-nav::before {
+  left: -10px;
+  right: -10px;
+}
+.bot-inspector-panel__tabs .ant-tabs-body-holder,
 .bot-inspector-panel__tabs .ant-tabs-content-holder {
-  flex: 1;
+  flex: 1 1 0%;
   min-height: 0;
   overflow-y: auto;
 }
@@ -187,48 +192,124 @@
 }
 
 /* ── Files Explorer ── */
-.bot-file-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+/* Ant Design 6 (@rc-component/tabs) 实际 DOM 为：
+   .ant-tabs-body-holder > .ant-tabs-body > .ant-tabs-content.ant-tabs-content-active > .bot-files-panel
+   （v5 的 .ant-tabs-tabpane-active 已更名为 .ant-tabs-content-active）。
+   必须把高度和 flex 链一路透传到 .bot-files-panel，否则内部虚拟树滚动区会因 flex-basis: 0 塌陷为 0px。 */
+.bot-inspector-panel__tabs .ant-tabs-body-holder:has(.ant-tabs-content-active > .bot-files-panel),
+.bot-inspector-panel__tabs .ant-tabs-body-holder:has(.ant-tabs-tabpane-active > .bot-files-panel),
+.bot-inspector-panel__tabs .ant-tabs-content-holder:has(.ant-tabs-tabpane-active > .bot-files-panel) {
+  overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+.bot-inspector-panel__tabs .ant-tabs-body:has(> .ant-tabs-content-active > .bot-files-panel),
+.bot-inspector-panel__tabs .ant-tabs-body:has(> .ant-tabs-tabpane-active > .bot-files-panel),
+.bot-inspector-panel__tabs .ant-tabs-content:has(> .ant-tabs-tabpane-active > .bot-files-panel) {
+  flex: 1 1 0%;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.bot-inspector-panel__tabs .ant-tabs-content-active:has(> .bot-files-panel),
+.bot-inspector-panel__tabs .ant-tabs-tabpane-active:has(> .bot-files-panel) {
+  flex: 1 1 0% !important;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.bot-files-panel {
+  flex: 1 1 0%;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.bot-files-panel--empty {
+  justify-content: center;
+  padding: 24px 12px;
+}
+.bot-files-panel__tree {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.bot-files-panel__tree > .git-files-mode {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+.bot-files-panel__tree .git-files-explorer-bar {
+  min-height: 30px;
+  padding: 2px 8px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  box-sizing: border-box;
+}
+.bot-files-panel__tree .git-files-explorer-bar-prefix {
+  border-right: none;
+  padding-right: 0;
+}
+.bot-files-panel__prefix {
+  display: inline-flex;
+  align-items: center;
   gap: 2px;
 }
-.bot-file-row {
-  display: flex;
+.bot-files-panel__prefix .ant-btn {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  border-radius: 6px;
-  padding: 2px 4px;
+  justify-content: center;
+  color: var(--ant-color-text-tertiary);
 }
-.bot-file-row:hover { background: var(--wise-row-hover-bg, rgba(0, 0, 0, 0.04)); }
-.bot-file-row__main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  padding: 4px;
-  text-align: left;
+.bot-files-panel__prefix .ant-btn:hover {
   color: var(--ant-color-text);
-  font-size: 12.5px;
+  background: color-mix(in srgb, var(--ant-color-fill-secondary) 70%, transparent);
 }
-.bot-file-row__name {
+.bot-files-panel__editor {
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
 }
-.bot-file-row__meta { font-size: 11px; color: var(--ant-color-text-tertiary); flex-shrink: 0; }
-.bot-file-editor { display: flex; flex-direction: column; gap: 8px; }
-.bot-file-editor__bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-.bot-file-editor__textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.bot-file-row--active,
+.bot-file-row--active:hover {
+  background: var(--wise-row-selected-bg, var(--ant-color-primary-bg));
+}
+.bot-file-row--active .bot-file-row__main {
+  color: var(--ant-color-primary);
+  font-weight: 500;
+}
+
+/* ── Bot Workspace Professional File Editor Overlay (covers center chat space) ── */
+.bot-file-editor-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ant-color-bg-container, #fff);
+  overflow: hidden;
+}
+.bot-file-editor-panel:has(> .app-file-editor-panel--fullscreen) {
+  z-index: 50;
+}
+.bot-file-editor-panel > .app-file-editor-panel {
+  flex: 1 1 0;
+  min-height: 0;
+  border-bottom: none;
+}
 
 /* ── Skills & Team Cards ── */
 .bot-skill-cards,

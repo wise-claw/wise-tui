@@ -139,6 +139,11 @@ import {
 } from "../Collaboration/agents/globalAgentWorkspaceState";
 import { BotThreadsSidebar, type BotThreadSelection } from "../Collaboration/agents/BotThreadsSidebar";
 import { BotInspectorPanel, type BotInspectorTab } from "../Collaboration/agents/BotInspectorPanel";
+import {
+  BOT_STUDIO_FILE_EDITOR_PANE_INDEX,
+  BotWorkspaceFileEditorHost,
+  useBotWorkspaceFileEditor,
+} from "../Collaboration/agents/BotWorkspaceFileEditorPanel";
 import { BotApprovalCard } from "../Collaboration/agents/BotApprovalCard";
 import { BotTaskBriefModal } from "../Collaboration/agents/BotTaskBriefModal";
 import { BotTeachSkillModal } from "../Collaboration/agents/BotTeachSkillModal";
@@ -288,6 +293,7 @@ function renderTemplateCapabilityIcon(tone: BotTemplateCapabilityChip["tone"]) {
 
 export interface BotWorkbenchProps {
   repositories: Repository[];
+  dark?: boolean;
   requestedBotId?: string | null;
   active?: boolean;
   browserOpenRequest?: { id: number; url: string } | null;
@@ -299,6 +305,7 @@ export interface BotWorkbenchProps {
 
 interface BotActiveStageProps {
   agentId: string;
+  dark?: boolean;
   rosterItem: BotRosterItem | null;
   repositories: Repository[];
   partnerAgents: CollabAgentSummary[];
@@ -318,6 +325,7 @@ interface BotActiveStageProps {
 
 function BotActiveStage({
   agentId,
+  dark,
   rosterItem,
   repositories,
   partnerAgents,
@@ -868,6 +876,25 @@ function BotActiveStage({
       return next;
     });
   };
+
+  const fileEditor = useBotWorkspaceFileEditor({
+    workspacePath,
+    paneIndex: BOT_STUDIO_FILE_EDITOR_PANE_INDEX,
+    onFileSaved: () => {
+      void reload();
+      onRosterChanged();
+    },
+  });
+
+  const handleOpenWorkspaceFile = useCallback(
+    (relativePath: string) => {
+      if (browser.open) {
+        browser.closePanel();
+      }
+      fileEditor.openWorkspaceFile(relativePath);
+    },
+    [browser, fileEditor],
+  );
 
   const handleToggleBrowser = useCallback(() => {
     if (!browser.open) {
@@ -1845,6 +1872,11 @@ function BotActiveStage({
               />
             )}
           </div>
+          <BotWorkspaceFileEditorHost
+            controller={fileEditor}
+            activeSessionId={session.id}
+            dark={dark}
+          />
         </div>
 
         {inspectorTab && (
@@ -1862,6 +1894,9 @@ function BotActiveStage({
             canTeachFromThread={timeline.messages.length > 0}
             routinePresetDraft={routinePresetDraft}
             onRoutinePresetConsumed={() => setRoutinePresetDraft(null)}
+            activeWorkspaceFilePath={fileEditor.fileEditorActivePath}
+            onOpenWorkspaceFile={handleOpenWorkspaceFile}
+            onWorkspaceFileDeleted={fileEditor.handleFileDeleted}
             onOpenThread={(tid) => {
               setActiveSelection(tid);
               setDismissedFailureId(null);
@@ -1963,6 +1998,7 @@ const VALID_BOT_INSPECTOR_TABS = new Set<BotInspectorTab>([
 
 export const BotWorkbench = memo(function BotWorkbench({
   repositories,
+  dark,
   requestedBotId,
   active = true,
   browserOpenRequest = null,
@@ -2403,6 +2439,7 @@ export const BotWorkbench = memo(function BotWorkbench({
           <BotActiveStage
             key={selectedBotId}
             agentId={selectedBotId}
+            dark={dark}
             rosterItem={selectedRosterItem}
             repositories={repositories}
             partnerAgents={allAgents}

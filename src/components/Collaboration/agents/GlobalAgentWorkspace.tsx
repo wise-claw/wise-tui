@@ -77,6 +77,11 @@ import {
 } from "./globalAgentWorkspaceState";
 import { BotThreadsSidebar, type BotThreadSelection } from "./BotThreadsSidebar";
 import { BotInspectorPanel, type BotInspectorTab } from "./BotInspectorPanel";
+import {
+  BotWorkspaceFileEditorHost,
+  GLOBAL_AGENT_FILE_EDITOR_PANE_INDEX,
+  useBotWorkspaceFileEditor,
+} from "./BotWorkspaceFileEditorPanel";
 import { BotBrowserPanel, useBotBrowserTabs } from "../../BotWorkbench/BotBrowserPanel";
 import { BotApprovalCard } from "./BotApprovalCard";
 import { BotTaskBriefModal } from "./BotTaskBriefModal";
@@ -94,10 +99,12 @@ function AgentWorkspace({
   agentId,
   projectContext,
   parked,
+  dark,
 }: {
   agentId: string;
   projectContext?: string | null;
   parked: boolean;
+  dark?: boolean;
 }) {
   const { message } = App.useApp();
   const codexAvailable = useAgentRegistryCodexAvailable();
@@ -437,6 +444,22 @@ function AgentWorkspace({
       return next;
     });
   };
+
+  const fileEditor = useBotWorkspaceFileEditor({
+    workspacePath,
+    paneIndex: GLOBAL_AGENT_FILE_EDITOR_PANE_INDEX,
+    onFileSaved: () => void reload(),
+  });
+
+  const handleOpenWorkspaceFile = useCallback(
+    (relativePath: string) => {
+      if (browser.open) {
+        browser.closePanel();
+      }
+      fileEditor.openWorkspaceFile(relativePath);
+    },
+    [browser, fileEditor],
+  );
 
   const handleToggleBrowser = useCallback(() => {
     if (!browser.open) {
@@ -861,6 +884,11 @@ function AgentWorkspace({
               showUnavailableContext
             />
           </div>
+          <BotWorkspaceFileEditorHost
+            controller={fileEditor}
+            activeSessionId={session.id}
+            dark={dark}
+          />
         </div>
 
         {inspectorTab && (
@@ -876,6 +904,9 @@ function AgentWorkspace({
             canTeachFromThread={timeline.messages.length > 0}
             routinePresetDraft={routinePresetDraft}
             onRoutinePresetConsumed={() => setRoutinePresetDraft(null)}
+            activeWorkspaceFilePath={fileEditor.fileEditorActivePath}
+            onOpenWorkspaceFile={handleOpenWorkspaceFile}
+            onWorkspaceFileDeleted={fileEditor.handleFileDeleted}
             onOpenThread={(tid) => {
               setActiveSelection(tid);
               setDismissedFailureId(null);
@@ -956,7 +987,13 @@ function AgentWorkspace({
   );
 }
 
-export function GlobalAgentWorkspace({ parked = false }: { parked?: boolean }) {
+export function GlobalAgentWorkspace({
+  parked = false,
+  dark,
+}: {
+  parked?: boolean;
+  dark?: boolean;
+}) {
   const state = useGroupNavigation();
   if (!state.globalAgentId) return null;
   return (
@@ -966,6 +1003,7 @@ export function GlobalAgentWorkspace({ parked = false }: { parked?: boolean }) {
         agentId={state.globalAgentId}
         projectContext={state.agentProjectContext}
         parked={parked}
+        dark={dark}
       />
     </div>
   );

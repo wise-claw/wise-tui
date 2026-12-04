@@ -320,14 +320,16 @@ const LazyGlobalAgentWorkspace = lazyWithRetry(() =>
 
 const DeferredGlobalAgentWorkspace = memo(function DeferredGlobalAgentWorkspace({
   parked,
+  dark,
 }: {
   parked: boolean;
+  dark: boolean;
 }) {
   const { globalAgentId } = useGroupNavigation();
   if (!globalAgentId) return null;
   return (
     <Suspense fallback={null}>
-      <LazyGlobalAgentWorkspace parked={parked} />
+      <LazyGlobalAgentWorkspace parked={parked} dark={dark} />
     </Suspense>
   );
 });
@@ -2198,6 +2200,7 @@ export function AppWorkspaceLayout({
                           <Suspense fallback={<PanelLoadingFallback />}>
                             <LazyBotWorkbench
                               repositories={authorPanelProps.automationPanelProps.repositories}
+                              dark={dark}
                               requestedBotId={requestedBotId}
                               active={botMode}
                               browserOpenRequest={botBrowserOpenRequest}
@@ -2310,7 +2313,7 @@ export function AppWorkspaceLayout({
                       </FreezeWhenParked>
                     </div>
                   ) : null}
-                  <DeferredGlobalAgentWorkspace parked={authorMode || missionControlMode || fullWidthStudioMode} />
+                  <DeferredGlobalAgentWorkspace parked={authorMode || missionControlMode || fullWidthStudioMode} dark={dark} />
                   <RepositoryGroupWorkspace parked={authorMode || missionControlMode || fullWidthStudioMode} onReloadExecutionTranscript={claudeSessionsProps.onReloadFullDiskTranscript} />
                 </div>
               </Layout>

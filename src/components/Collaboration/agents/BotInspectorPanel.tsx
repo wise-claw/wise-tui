@@ -81,6 +81,9 @@ interface Props {
   canTeachFromThread: boolean;
   routinePresetDraft: Partial<AgentAutomation> | null;
   onRoutinePresetConsumed: () => void;
+  activeWorkspaceFilePath?: string | null;
+  onOpenWorkspaceFile?: (relativePath: string) => void;
+  onWorkspaceFileDeleted?: (relativePath: string) => void;
   onOpenThread: (threadId: string) => void;
   onCiteWorkspacePath: (relativePath: string) => void;
   onTeachFromThread: () => void;
@@ -109,6 +112,9 @@ export function BotInspectorPanel({
   canTeachFromThread,
   routinePresetDraft,
   onRoutinePresetConsumed,
+  activeWorkspaceFilePath = null,
+  onOpenWorkspaceFile,
+  onWorkspaceFileDeleted,
   onOpenThread,
   onCiteWorkspacePath,
   onTeachFromThread,
@@ -198,6 +204,9 @@ export function BotInspectorPanel({
           agentId={agentId}
           workspacePath={workspacePath}
           refreshKey={refreshKey}
+          activeFilePath={activeWorkspaceFilePath}
+          onOpenFile={onOpenWorkspaceFile}
+          onFileDeleted={onWorkspaceFileDeleted}
           onCitePath={onCiteWorkspacePath}
         />
       ),
@@ -332,6 +341,7 @@ export function BotInspectorPanel({
       <Tabs
         className="bot-inspector-panel__tabs"
         size="small"
+        tabBarGutter={16}
         activeKey={activeTab}
         onChange={(k) => onTabChange(k as BotInspectorTab)}
         items={items}
