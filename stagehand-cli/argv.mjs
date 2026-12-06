@@ -538,6 +538,7 @@ function parseCommand(argv) {
         filter: asString(flags.filter) || undefined,
         interactive: flags.interactive === true || flags.i === true,
         includeIframes: flags["include-iframes"] === true || flags.includeIframes === true,
+        diff: flags.diff === true,
         maxNodes: flags["max-nodes"] != null && flags["max-nodes"] !== true ? asNumber(flags["max-nodes"]) : undefined,
       });
     case "batch": {

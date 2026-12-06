@@ -29,11 +29,14 @@ export interface ComputerUseConfig {
   incrementalDiffReads: boolean;
   autoVisualRegionsOnEmptyAx: boolean;
   allowForegroundFallback: boolean;
+  safetyGuardEnabled: boolean;
+  protectedApps: string[];
   grounding: VisualGroundingConfig;
 }
 
 export interface ComputerUseGatewayStatus {
   running: boolean;
+  paused: boolean;
   url: string | null;
   authToken: string | null;
   routerSkillInstalled: boolean;
@@ -94,6 +97,8 @@ export const DEFAULT_COMPUTER_USE_CONFIG: ComputerUseConfig = {
   incrementalDiffReads: true,
   autoVisualRegionsOnEmptyAx: true,
   allowForegroundFallback: false,
+  safetyGuardEnabled: true,
+  protectedApps: [],
   grounding: {
     provider: "disabled",
     baseUrl: "",
@@ -106,6 +111,7 @@ export const DEFAULT_COMPUTER_USE_CONFIG: ComputerUseConfig = {
 
 const BROWSER_GATEWAY_STATUS: ComputerUseGatewayStatus = {
   running: false,
+  paused: false,
   url: null,
   authToken: null,
   routerSkillInstalled: false,
@@ -144,6 +150,11 @@ export async function startComputerUseGateway(): Promise<ComputerUseGatewayStatu
 
 export async function stopComputerUseGateway(): Promise<ComputerUseGatewayStatus> {
   return invoke<ComputerUseGatewayStatus>("computer_use_gateway_stop");
+}
+
+export async function setComputerUsePaused(paused: boolean): Promise<ComputerUseGatewayStatus> {
+  if (!isTauri()) return { ...BROWSER_GATEWAY_STATUS, paused };
+  return invoke<ComputerUseGatewayStatus>("computer_use_set_paused", { paused });
 }
 
 export async function syncComputerUseRouterSkill(): Promise<string> {

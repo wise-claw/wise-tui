@@ -7,6 +7,7 @@
 
 use crate::computer_use::grounding::locate_element_visual;
 use crate::computer_use::mcp_client::call_cua_mcp_persistent;
+use crate::computer_use::safety::{guard_batch_safety, guard_protected_app};
 use crate::computer_use::store::{insert_trajectory, record_skill_outcome_conn};
 use crate::computer_use::vision_ocr::recognize_text_regions_from_base64;
 use crate::computer_use::{ComputerUseConfig, GroundingProvider, DEFAULT_CUA_SESSION_NAME};
@@ -317,6 +318,9 @@ pub struct BatchActionRequest {
     /// Override foreground fallback for this batch; defaults to `config.allow_foreground_fallback`.
     #[serde(default, alias = "foreground_fallback")]
     pub foreground_fallback: Option<bool>,
+    /// Explicit confirmation flag required when a step hits the code-level high-risk safety guard.
+    #[serde(default, alias = "confirm_high_risk")]
+    pub confirm_high_risk: bool,
     #[serde(default, alias = "delay_ms")]
     pub delay_ms: Option<u64>,
     #[serde(default)]
@@ -360,6 +364,26 @@ pub enum BatchStep {
         expect_change: bool,
     },
     DoubleClick {
+        #[serde(default, alias = "elementToken", alias = "element_id", alias = "elementId")]
+        element_token: Option<String>,
+        #[serde(default)]
+        role: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        nth: Option<u32>,
+        #[serde(default)]
+        x: Option<i64>,
+        #[serde(default)]
+        y: Option<i64>,
+        #[serde(default, alias = "fromZoom")]
+        from_zoom: bool,
+        #[serde(default, alias = "captureId")]
+        capture_id: Option<String>,
+        #[serde(default, alias = "deliveryMode")]
+        delivery_mode: Option<String>,
+    },
+    TripleClick {
         #[serde(default, alias = "elementToken", alias = "element_id", alias = "elementId")]
         element_token: Option<String>,
         #[serde(default)]
@@ -1102,6 +1126,7 @@ pub async fn desktop_inspect(
     config: &ComputerUseConfig,
     req: &InspectRequest,
 ) -> Result<Value, String> {
+    guard_protected_app(config, req.app.as_deref(), None)?;
     let session = req.session.as_deref();
     let (pid, window_id) = resolve_target_window(
         req.pid,
@@ -2150,6 +2175,32 @@ pub fn compile_run_steps_segment(
                 out_steps.push(json!({ "tool": "double_click", "args": Value::Object(args) }));
                 mapping.push((orig_idx, label));
             }
+            BatchStep::TripleClick {
+                element_token,
+                role,
+                name,
+                nth,
+                x,
+                y,
+                from_zoom,
+                capture_id,
+                delivery_mode,
+            } => {
+                let mut args = Map::new();
+                apply_semantic_or_token_target(&mut args, element_token, role, name, nth, *x, *y)?;
+                attach_pixel_coord_context(
+                    &mut args,
+                    *from_zoom,
+                    capture_id.as_deref(),
+                    cached_cid.as_deref(),
+                );
+                args.insert("count".to_string(), json!(3));
+                if let Some(dm) = delivery_mode.as_deref().filter(|s| !s.trim().is_empty()) {
+                    args.insert("delivery_mode".to_string(), json!(dm));
+                }
+                out_steps.push(json!({ "tool": "click", "args": Value::Object(args) }));
+                mapping.push((orig_idx, label));
+            }
             BatchStep::RightClick {
                 element_token,
                 role,
@@ -2762,6 +2813,7 @@ pub fn build_healed_step(step: &BatchStep, hint: &HealingHint) -> Option<BatchSt
         HealingHint::StaleToken => match &mut cloned {
             BatchStep::Click { element_token, role, name, .. }
             | BatchStep::DoubleClick { element_token, role, name, .. }
+            | BatchStep::TripleClick { element_token, role, name, .. }
             | BatchStep::RightClick { element_token, role, name, .. }
             | BatchStep::SetValue { element_token, role, name, .. }
             | BatchStep::Type { element_token, role, name, .. }
@@ -2780,6 +2832,7 @@ pub fn build_healed_step(step: &BatchStep, hint: &HealingHint) -> Option<BatchSt
         HealingHint::EscalatePixel => match &mut cloned {
             BatchStep::Click { element_token, role, name, x, y, .. }
             | BatchStep::DoubleClick { element_token, role, name, x, y, .. }
+            | BatchStep::TripleClick { element_token, role, name, x, y, .. }
             | BatchStep::RightClick { element_token, role, name, x, y, .. }
             | BatchStep::Type { element_token, role, name, x, y, .. }
             | BatchStep::Paste { element_token, role, name, x, y, .. } => {
@@ -2797,6 +2850,7 @@ pub fn build_healed_step(step: &BatchStep, hint: &HealingHint) -> Option<BatchSt
         HealingHint::EscalateForeground => match &mut cloned {
             BatchStep::Click { delivery_mode, .. }
             | BatchStep::DoubleClick { delivery_mode, .. }
+            | BatchStep::TripleClick { delivery_mode, .. }
             | BatchStep::RightClick { delivery_mode, .. }
             | BatchStep::Type { delivery_mode, .. }
             | BatchStep::Paste { delivery_mode, .. }
@@ -2829,6 +2883,7 @@ pub async fn execute_act_batch(
     if req.steps.len() > MAX_BATCH_STEPS {
         return Err(format!("单次批量动作最多支持 {MAX_BATCH_STEPS} 步。"));
     }
+    guard_batch_safety(config, &req)?;
 
     let started = Instant::now();
     let session = req.session.as_deref();
@@ -3557,6 +3612,7 @@ fn step_action_label(step: &BatchStep) -> &'static str {
     match step {
         BatchStep::Click { .. } => "click",
         BatchStep::DoubleClick { .. } => "double_click",
+        BatchStep::TripleClick { .. } => "triple_click",
         BatchStep::RightClick { .. } => "right_click",
         BatchStep::SetValue { .. } => "set_value",
         BatchStep::VisualClick { .. } => "visual_click",

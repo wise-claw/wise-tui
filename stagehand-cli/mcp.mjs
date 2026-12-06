@@ -35,6 +35,7 @@ export const MCP_TOOLS = [
         interactive: { type: "boolean", description: "Return only interactive elements (recommended for fast forms/actions)" },
         filter: { type: "string", description: "Optional keyword filter on role, name, or URL" },
         includeIframes: { type: "boolean", description: "Include iframe accessibility trees" },
+        diff: { type: "boolean", description: "Return only +/- line diff compared to previous snapshot on this tab to save tokens" },
         maxNodes: { type: "number", description: "Maximum number of @ref nodes (default 400)" },
         tab: { type: "string", description: "Optional tab pageId or index" },
       },
@@ -257,6 +258,58 @@ export const MCP_TOOLS = [
     },
   },
   {
+    name: "browser_hover",
+    description: "Move the mouse cursor to viewport coordinates (x, y) to reveal hover menus or tooltips.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        x: { type: "number", description: "Viewport X coordinate in CSS pixels" },
+        y: { type: "number", description: "Viewport Y coordinate in CSS pixels" },
+        tab: { type: "string", description: "Optional tab pageId or index" },
+      },
+      required: ["x", "y"],
+    },
+  },
+  {
+    name: "browser_scroll",
+    description: "Scroll the viewport at (x, y) by (deltaX, deltaY) pixels.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        x: { type: "number", description: "Viewport X coordinate (default 400)" },
+        y: { type: "number", description: "Viewport Y coordinate (default 400)" },
+        deltaX: { type: "number", description: "Horizontal scroll delta (default 0)" },
+        deltaY: { type: "number", description: "Vertical scroll delta (positive scrolls down, default 500)" },
+        tab: { type: "string", description: "Optional tab pageId or index" },
+      },
+    },
+  },
+  {
+    name: "browser_navigate",
+    description: "Navigate browser history on the active tab: back, forward, or reload.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["back", "forward", "reload"], description: "Navigation action" },
+        tab: { type: "string", description: "Optional tab pageId or index" },
+      },
+      required: ["action"],
+    },
+  },
+  {
+    name: "browser_upload",
+    description: "Upload one or more local files to a file input element identified by @eN ref or selector.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        target: { type: "string", description: "File input @eN ref or selector" },
+        files: { type: "array", items: { type: "string" }, description: "Absolute file paths to upload" },
+        tab: { type: "string", description: "Optional tab pageId or index" },
+      },
+      required: ["target", "files"],
+    },
+  },
+  {
     name: "browser_status",
     description: "Inspect current browser session status, active page, and tab count.",
     inputSchema: { type: "object", properties: {} },
@@ -294,6 +347,7 @@ function mapToolToRpc(name, args = {}) {
           interactive: args.interactive === true,
           filter: typeof args.filter === "string" ? args.filter : undefined,
           includeIframes: args.includeIframes === true,
+          diff: args.diff === true,
           maxNodes: args.maxNodes,
         }, args.tab),
         autoStart: true,
@@ -376,6 +430,32 @@ function mapToolToRpc(name, args = {}) {
       return { method: "extract", params: withTab({ instruction: String(args.instruction ?? ""), schema: args.schema }, args.tab), autoStart: true };
     case "browser_diagnostics":
       return { method: "diagnostics", params: withTab({ clear: args.clear === true }, args.tab), autoStart: true };
+    case "browser_hover":
+      return { method: "mouseHover", params: withTab({ x: args.x, y: args.y }, args.tab), autoStart: true };
+    case "browser_scroll":
+      return {
+        method: "mouseScroll",
+        params: withTab({
+          x: args.x ?? 400,
+          y: args.y ?? 400,
+          deltaX: args.deltaX ?? 0,
+          deltaY: args.deltaY ?? 500,
+        }, args.tab),
+        autoStart: true,
+      };
+    case "browser_navigate": {
+      const action = String(args.action ?? "reload");
+      if (action !== "back" && action !== "forward" && action !== "reload") {
+        throw new Error(`不支持的导航动作：${action}`);
+      }
+      return { method: action, params: withTab({}, args.tab), autoStart: true };
+    }
+    case "browser_upload":
+      return {
+        method: "upload",
+        params: withTab({ target: args.target, files: Array.isArray(args.files) ? args.files : [] }, args.tab),
+        autoStart: true,
+      };
     case "browser_status":
       return { method: "status", params: {}, autoStart: false };
     case "browser_stop":

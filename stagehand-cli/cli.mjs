@@ -18,8 +18,9 @@ import { prepareRuntime, registerRuntimeHolder } from "./updater.mjs";
 import { requestSocket, acquireProcessLock, isProcessAlive } from "./ipc.mjs";
 import { browserContext, browserPages, currentPage, selectPage, switchPage, closePage, pageKey, pageUrl, normalizeCdpUrl, pointerAction, setViewport, finiteNumber, createSerialExecutor, executeOnTab, TAB_TARGET_METHODS, closeBrowserSession, browserSessionHealth } from "./runtime.mjs";
 import { parseWiseBrowseArgv, WISE_BROWSE_HELP, formatCliOutput, resolveBrowseUrl } from "./argv.mjs";
-import { buildRefSnapshot, collectDomFallbackSnapshot, createRefRegistry, normalizeXPathSelector, parseRefToken } from "./refs.mjs";
+import { buildRefSnapshot, collectDomFallbackSnapshot, computeSnapshotDiff, createRefRegistry, normalizeXPathSelector, parseRefToken } from "./refs.mjs";
 import { createDiagnosticsStore } from "./diagnostics.mjs";
+import { validateNavigationUrl } from "./security.mjs";
 import { DOM_TO_MARKDOWN_FN, SOM_INJECT_FN, SOM_CLEANUP_SCRIPT, normalizeMarkdown } from "./content.mjs";
 import {
   evaluateCompare,
@@ -315,9 +316,35 @@ async function extractData(params) {
   return await session.stagehand.extract(instruction, options);
 }
 
+function finalizeSnapshotResponse(key, url, built, wantDiff) {
+  const prevTree = wantDiff ? refRegistry.getLastTree(key, url) : null;
+  refRegistry.set(key, url, built.refs, built.tree);
+  if (wantDiff && prevTree != null) {
+    const delta = computeSnapshotDiff(prevTree, built.tree);
+    return {
+      tree: delta.diffTree,
+      diff: true,
+      unchanged: delta.unchanged,
+      addedCount: delta.addedCount,
+      removedCount: delta.removedCount,
+      refCount: built.refCount,
+      truncated: built.truncated,
+      url,
+    };
+  }
+  return {
+    tree: built.tree,
+    refCount: built.refCount,
+    truncated: built.truncated,
+    url,
+  };
+}
+
 async function snapshot(params = {}) {
   const page = await activePage();
+  const key = pageKey(page);
   const url = await pageUrl(page).catch(() => null);
+  const wantDiff = params.diff === true;
   const refOpts = {
     interactive: params.interactive === true,
     filter: typeof params.filter === "string" ? params.filter : undefined,
@@ -329,25 +356,13 @@ async function snapshot(params = {}) {
     );
     if (raw && typeof raw === "object" && typeof raw.formattedTree === "string") {
       const built = buildRefSnapshot(raw, refOpts);
-      refRegistry.set(pageKey(page), url, built.refs);
-      return {
-        tree: built.tree,
-        refCount: built.refCount,
-        truncated: built.truncated,
-        url,
-      };
+      return finalizeSnapshotResponse(key, url, built, wantDiff);
     }
     return raw;
   }
   if (typeof page.evaluate === "function") {
     const built = await collectDomFallbackSnapshot(page, refOpts);
-    refRegistry.set(pageKey(page), url, built.refs);
-    return {
-      tree: built.tree,
-      refCount: built.refCount,
-      truncated: built.truncated,
-      url,
-    };
+    return finalizeSnapshotResponse(key, url, built, wantDiff);
   }
   if (session?.stagehand?.observe) {
     return await session.stagehand.observe(
@@ -487,10 +502,12 @@ async function dispatch(method, params = {}) {
       });
     }
     case "open": {
+      const rawUrl = String(params.url ?? "").trim();
+      if (!rawUrl) throw new Error("url 不能为空");
+      const policy = await loadCliConfig();
+      const url = validateNavigationUrl(rawUrl, policy);
       if (!(await listPages()).length) await selectPage(session, await browserContext(session).newPage());
       const page = await activePage();
-      const url = String(params.url ?? "").trim();
-      if (!url) throw new Error("url 不能为空");
       refRegistry.invalidate(pageKey(page));
       return await callFirst(page, ["goto", "open"], [url, params.waitUntil ? { waitUntil: params.waitUntil } : undefined]);
     }
@@ -623,10 +640,15 @@ async function dispatch(method, params = {}) {
       return items;
     }
     case "tabNew": {
+      let validatedUrl = null;
+      if (params.url) {
+        const policy = await loadCliConfig();
+        validatedUrl = validateNavigationUrl(String(params.url), policy);
+      }
       const context = browserContext(session);
       const page = await callFirst(context, ["newPage"], []);
       const selection = await selectPage(session, page);
-      if (params.url) await callFirst(page, ["goto"], [String(params.url)]);
+      if (validatedUrl) await callFirst(page, ["goto"], [validatedUrl]);
       return selection;
     }
     case "tabSwitch":

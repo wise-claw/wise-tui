@@ -53,6 +53,9 @@ export type StagehandStartOptions = {
   persistAuth?: boolean;
   authProfile?: string;
   autoUpdate?: boolean;
+  allowedOrigins?: string[];
+  blockedOrigins?: string[];
+  allowFileUrls?: boolean;
 };
 
 export type StagehandEnvVars = Record<string, string>;

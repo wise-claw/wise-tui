@@ -1090,6 +1090,7 @@ pub fn run() {
             computer_use::commands::computer_use_gateway_status,
             computer_use::commands::computer_use_gateway_start,
             computer_use::commands::computer_use_gateway_stop,
+            computer_use::commands::computer_use_set_paused,
             computer_use::commands::computer_use_sync_router_skill,
             computer_use::commands::computer_use_list_skills,
             computer_use::commands::computer_use_set_skill_status,

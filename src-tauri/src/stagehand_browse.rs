@@ -108,6 +108,9 @@ pub struct StagehandBrowseConfig {
     pub auth_profile: Option<String>,
     pub auto_update: Option<bool>,
     pub idle_timeout_ms: Option<u64>,
+    pub allowed_origins: Option<Vec<String>>,
+    pub blocked_origins: Option<Vec<String>>,
+    pub allow_file_urls: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

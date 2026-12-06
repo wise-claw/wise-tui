@@ -13,6 +13,7 @@ use crate::computer_use::executor::{
     InspectRequest, RunScriptRequest, VerifyRequest, WindowsRequest, ZoomRequest,
 };
 use crate::computer_use::mcp_client::shutdown_cua_mcp_persistent;
+use crate::computer_use::safety::guard_protected_app;
 use crate::computer_use::store::{
     has_saved_gateway_credentials, list_skills, load_config, load_or_init_gateway_credentials,
     router_skill_path, save_gateway_credentials, skill_counts, sync_router_skill_with_config,
@@ -30,6 +31,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
@@ -45,6 +47,7 @@ struct RunningGateway {
 #[derive(Default)]
 pub struct ComputerUseGatewayState {
     inner: Mutex<Option<RunningGateway>>,
+    paused: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -54,6 +57,15 @@ struct GatewayContext {
 }
 
 impl ComputerUseGatewayState {
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+
+    pub fn set_paused(&self, paused: bool) -> bool {
+        self.paused.store(paused, Ordering::Relaxed);
+        paused
+    }
+
     pub fn snapshot(&self, db: &WiseDb) -> ComputerUseGatewayStatus {
         let (running, url, auth_token) = {
             let guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
@@ -68,6 +80,7 @@ impl ComputerUseGatewayState {
             skill_counts(db).unwrap_or((0, 0, 0));
         ComputerUseGatewayStatus {
             running,
+            paused: self.is_paused(),
             url,
             auth_token,
             router_skill_installed: router_installed,
@@ -352,6 +365,31 @@ async fn handle_tool_call(
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
     let db = app.state::<WiseDb>();
     let config = load_config(&db).unwrap_or_default();
+    let gateway_state = app.state::<ComputerUseGatewayState>();
+    let is_mutating_call = match tool_name {
+        "desktop_act_batch" | "desktop_run_script" => true,
+        "desktop_browser" => args
+            .get("action")
+            .and_then(Value::as_str)
+            .map(|a| !a.eq_ignore_ascii_case("state"))
+            .unwrap_or(false),
+        "desktop_windows" => args
+            .get("action")
+            .and_then(Value::as_str)
+            .map(|a| {
+                !a.eq_ignore_ascii_case("list_windows") && !a.eq_ignore_ascii_case("list_apps")
+            })
+            .unwrap_or(false),
+        _ => false,
+    };
+    if is_mutating_call && gateway_state.is_paused() {
+        return Ok(tool_mcp_result(
+            json!({
+                "error": "[COMPUTER_USE_PAUSED] 用户已在 Wise 桌面控制设置中触发急停暂停，所有桌面写入操作已阻断。请停止操作并提示用户恢复桌面控制。"
+            }),
+            true,
+        ));
+    }
 
     let outcome: Result<Value, String> = match tool_name {
         "desktop_windows" => match serde_json::from_value::<WindowsRequest>(args) {
@@ -359,7 +397,11 @@ async fn handle_tool_call(
                 if req.session.is_none() {
                     req.session = header_session;
                 }
-                desktop_windows(&req).await
+                if let Err(err) = guard_protected_app(&config, req.app.as_deref(), req.bundle_id.as_deref()) {
+                    Err(err)
+                } else {
+                    desktop_windows(&req).await
+                }
             }
             Err(e) => Err(format!("desktop_windows 参数无效：{e}")),
         },
@@ -522,8 +564,8 @@ fn batch_step_item_schema() -> Value {
             "type": "string",
             "enum": [
                 "set_value", "paste", "invoke_menu", "click", "double_click",
-                "right_click", "type", "press", "hotkey", "scroll", "drag",
-                "sleep", "wait_for", "assert_state"
+                "triple_click", "right_click", "type", "press", "hotkey",
+                "scroll", "drag", "sleep", "wait_for", "assert_state"
             ]
         }),
     );
@@ -632,6 +674,7 @@ pub fn mcp_tool_definitions_with_options(include_visual_grounding: bool) -> Valu
                     "windowId": { "type": "integer" },
                     "skillName": { "type": "string", "description": "Optional S4 skill slug for circuit-breaker telemetry" },
                     "foregroundFallback": { "type": "boolean", "description": "Allow single-step foreground fallback when background input is rejected (e.g. off_space_or_ax_unresolved)" },
+                    "confirmHighRisk": { "type": "boolean", "default": false, "description": "Set true ONLY after explicit user confirmation when a step triggers SAFETY_GUARD_CONFIRMATION_REQUIRED" },
                     "delayMs": { "type": "integer", "description": "Optional pause between steps (0..2000ms)" },
                     "steps": {
                         "type": "array",

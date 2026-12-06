@@ -39,6 +39,7 @@ Programmatic form: `wise-collab ui open-web '{"url":"https://example.com","focus
 ```bash
 wise browse open https://www.google.com
 wise browse snapshot --interactive
+wise browse snapshot --interactive --diff   # 增量对比，仅输出 +/- 变化行，大幅节省 Token
 wise browse click @e3
 wise browse fill @e2 "Wise" --enter
 wise browse batch '[{"fill":"@e2","value":"Wise"},{"click":"@e3"},{"wait":300}]' --trace-on-fail

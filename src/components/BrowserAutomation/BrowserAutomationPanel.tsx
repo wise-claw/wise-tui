@@ -79,6 +79,16 @@ export function BrowserAutomationPanel({ automation, disabled = false, onClose }
           <label className="app-automation-settings__field">模型密钥
             <Input.Password size="small" value={automation.modelApiKey} onChange={(event) => automation.setModelApiKey(event.target.value)} placeholder="用于智能操作与提取" disabled={inputsDisabled} />
           </label>
+          <label className="app-automation-settings__field">域名白名单（留空不限制）
+            <Input size="small" value={automation.allowedOriginsText} onChange={(event) => automation.setAllowedOriginsText(event.target.value)} placeholder="如 localhost:*, *.example.com（逗号或分号分隔）" disabled={inputsDisabled} />
+          </label>
+          <label className="app-automation-settings__field">域名黑名单（优先拦截）
+            <Input size="small" value={automation.blockedOriginsText} onChange={(event) => automation.setBlockedOriginsText(event.target.value)} placeholder="如 *.bank.com, admin.internal" disabled={inputsDisabled} />
+          </label>
+          <div className="app-automation-settings__row">
+            <span>允许访问本地 file:// 文件</span>
+            <Switch size="small" aria-label="允许访问本地 file:// 文件" checked={automation.allowFileUrls} disabled={inputsDisabled} onChange={automation.setAllowFileUrls} />
+          </div>
           <div className="app-automation-settings__row">
             <span>自动更新运行时</span><Switch size="small" aria-label="自动更新运行时" checked={automation.autoUpdate} disabled={inputsDisabled} onChange={automation.setAutoUpdate} />
           </div>

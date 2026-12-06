@@ -72,6 +72,9 @@ export function useStagehandBrowse(_input?: {
   const [cdpUrl, setCdpUrl] = useState("");
   const [persistAuth, setPersistAuth] = useState(true);
   const [authProfile, setAuthProfile] = useState("default");
+  const [allowedOriginsText, setAllowedOriginsText] = useState("");
+  const [blockedOriginsText, setBlockedOriginsText] = useState("");
+  const [allowFileUrls, setAllowFileUrls] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -114,6 +117,9 @@ export function useStagehandBrowse(_input?: {
         if (typeof config.authProfile === "string" && config.authProfile.trim()) {
           setAuthProfile(config.authProfile.trim());
         }
+        setAllowedOriginsText(Array.isArray(config.allowedOrigins) ? config.allowedOrigins.join(", ") : "");
+        setBlockedOriginsText(Array.isArray(config.blockedOrigins) ? config.blockedOrigins.join(", ") : "");
+        setAllowFileUrls(config.allowFileUrls === true);
         if (typeof config.url === "string" && config.url.trim()) setUrlDraft(config.url);
       }
     } catch (error) {
@@ -140,6 +146,13 @@ export function useStagehandBrowse(_input?: {
     }
     setBusy(true);
     try {
+      const parseList = (raw: string) =>
+        raw
+          .split(/[;,\n]+/)
+          .map((item) => item.trim())
+          .filter(Boolean);
+      const allowedOrigins = parseList(allowedOriginsText);
+      const blockedOrigins = parseList(blockedOriginsText);
       await saveStagehandBrowseConfig({
         env,
         autoUpdate,
@@ -151,6 +164,9 @@ export function useStagehandBrowse(_input?: {
         cdpUrl: env === "cdp" ? normalizeCdpUrl(cdpUrl) : cdpUrl.trim() || undefined,
         persistAuth,
         authProfile: authProfile.trim() || "default",
+        allowedOrigins: allowedOrigins.length > 0 ? allowedOrigins : undefined,
+        blockedOrigins: blockedOrigins.length > 0 ? blockedOrigins : undefined,
+        allowFileUrls,
         url: normalized || undefined,
       });
       if (normalized) setUrlDraft(normalized);
@@ -166,7 +182,10 @@ export function useStagehandBrowse(_input?: {
       setBusy(false);
     }
   }, [
+    allowFileUrls,
+    allowedOriginsText,
     autoUpdate,
+    blockedOriginsText,
     browserbaseApiKey,
     browserbaseProjectId,
     cdpUrl,
@@ -281,6 +300,21 @@ export function useStagehandBrowse(_input?: {
     setAuthProfile: (value: string) => {
       markDirty();
       setAuthProfile(value);
+    },
+    allowedOriginsText,
+    setAllowedOriginsText: (value: string) => {
+      markDirty();
+      setAllowedOriginsText(value);
+    },
+    blockedOriginsText,
+    setBlockedOriginsText: (value: string) => {
+      markDirty();
+      setBlockedOriginsText(value);
+    },
+    allowFileUrls,
+    setAllowFileUrls: (value: boolean) => {
+      markDirty();
+      setAllowFileUrls(value);
     },
     autoUpdate,
     setAutoUpdate: (value: boolean) => { markDirty(); setAutoUpdate(value); },

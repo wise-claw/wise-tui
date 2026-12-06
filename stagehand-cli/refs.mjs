@@ -312,20 +312,103 @@ export async function collectDomFallbackSnapshot(page, options = {}) {
 }
 
 /**
- * Per-tab registry storing the latest `@eN` -> XPath mapping.
+ * Computes a compact line-level incremental diff between two accessibility tree snapshots.
+ * Uses multiset frequency matching so duplicate lines are counted accurately without noisy
+ * false positives, dramatically reducing token cost on multi-turn browser interactions.
+ *
+ * @param {string} prevTree
+ * @param {string} nextTree
+ * @returns {{ unchanged: boolean; addedCount: number; removedCount: number; diffTree: string }}
+ */
+export function computeSnapshotDiff(prevTree, nextTree) {
+  const prevLines = String(prevTree ?? "").split("\n").filter((l) => l.length > 0);
+  const nextLines = String(nextTree ?? "").split("\n").filter((l) => l.length > 0);
+
+  if (prevLines.length === nextLines.length && prevLines.every((line, idx) => line === nextLines[idx])) {
+    return {
+      unchanged: true,
+      addedCount: 0,
+      removedCount: 0,
+      diffTree: "(no accessibility tree changes)",
+    };
+  }
+
+  /** @type {Map<string, number>} */
+  const prevCounts = new Map();
+  for (const line of prevLines) prevCounts.set(line, (prevCounts.get(line) ?? 0) + 1);
+
+  /** @type {Map<string, number>} */
+  const nextCounts = new Map();
+  for (const line of nextLines) nextCounts.set(line, (nextCounts.get(line) ?? 0) + 1);
+
+  /** @type {string[]} */
+  const removed = [];
+  /** @type {Map<string, number>} */
+  const remainingNext = new Map(nextCounts);
+  for (const line of prevLines) {
+    const count = remainingNext.get(line) ?? 0;
+    if (count > 0) {
+      remainingNext.set(line, count - 1);
+    } else {
+      removed.push(`- ${line}`);
+    }
+  }
+
+  /** @type {string[]} */
+  const added = [];
+  /** @type {Map<string, number>} */
+  const remainingPrev = new Map(prevCounts);
+  for (const line of nextLines) {
+    const count = remainingPrev.get(line) ?? 0;
+    if (count > 0) {
+      remainingPrev.set(line, count - 1);
+    } else {
+      added.push(`+ ${line}`);
+    }
+  }
+
+  if (added.length === 0 && removed.length === 0) {
+    return {
+      unchanged: true,
+      addedCount: 0,
+      removedCount: 0,
+      diffTree: "(no accessibility tree changes)",
+    };
+  }
+
+  return {
+    unchanged: false,
+    addedCount: added.length,
+    removedCount: removed.length,
+    diffTree: [...removed, ...added].join("\n"),
+  };
+}
+
+/**
+ * Per-tab registry storing the latest `@eN` -> XPath mapping and last AX tree for diff reads.
  */
 export function createRefRegistry() {
-  /** @type {Map<unknown, { url: string; originPath: string; refs: Record<string, { ref: string; selector: string; role: string; name: string; url?: string; encodedId: string }>; createdAt: number }>} */
+  /** @type {Map<unknown, { url: string; originPath: string; refs: Record<string, { ref: string; selector: string; role: string; name: string; url?: string; encodedId: string }>; tree: string | null; createdAt: number }>} */
   const store = new Map();
 
   return {
-    set(pageKey, url, refs) {
+    set(pageKey, url, refs, tree = null) {
       store.set(pageKey, {
         url: String(url ?? ""),
         originPath: normalizePageOriginPath(url),
         refs: refs && typeof refs === "object" ? refs : {},
+        tree: typeof tree === "string" ? tree : null,
         createdAt: Date.now(),
       });
+    },
+    getLastTree(pageKey, currentUrl) {
+      const entry = store.get(pageKey);
+      if (!entry || typeof entry.tree !== "string") return null;
+      if (currentUrl && entry.originPath) {
+        const nextOriginPath = normalizePageOriginPath(currentUrl);
+        if (nextOriginPath && nextOriginPath !== entry.originPath) return null;
+      }
+      return entry.tree;
     },
     invalidate(pageKey) {
       store.delete(pageKey);

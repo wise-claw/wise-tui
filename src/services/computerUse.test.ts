@@ -41,6 +41,8 @@ describe("hybrid computer-use MCP registration", () => {
     expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.incrementalDiffReads).toBe(true);
     expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.autoVisualRegionsOnEmptyAx).toBe(true);
     expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.allowForegroundFallback).toBe(false);
+    expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.safetyGuardEnabled).toBe(true);
+    expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.protectedApps).toEqual([]);
   });
 
   test("detects configured, disabled, invalid, and missing states", () => {
@@ -71,6 +73,7 @@ describe("hybrid computer-use MCP registration", () => {
     const ensureCua = spyOn(cuaDriver, "ensureCuaDriverComputerUseMcp").mockResolvedValue(undefined);
     const startGw = spyOn(computerUse, "startComputerUseGateway").mockResolvedValue({
       running: true,
+      paused: false,
       url: "http://localhost:51234/mcp",
       authToken: "fresh-token",
       routerSkillInstalled: true,

@@ -9,6 +9,7 @@ pub mod executor;
 pub mod gateway;
 pub mod grounding;
 pub mod mcp_client;
+pub mod safety;
 pub mod store;
 pub mod vision_ocr;
 
@@ -119,6 +120,12 @@ pub struct ComputerUseConfig {
     /// 默认关闭以严格保持后台无感操控；开启后当后台注入被目标框架拒绝时允许单步短暂切到前台完成动作并立即恢复原应用焦点。
     #[serde(default)]
     pub allow_foreground_fallback: bool,
+    /// 代码级安全围栏：拦截敏感密码/钥匙串应用以及未确认的高风险不可逆操作（如支付、注销、永久删除、Cmd+Q）。
+    #[serde(default = "default_true")]
+    pub safety_guard_enabled: bool,
+    /// 自定义受保护应用列表（bundleId 或应用名子串）；为空时使用内置默认清单。
+    #[serde(default)]
+    pub protected_apps: Vec<String>,
     #[serde(default)]
     pub grounding: VisualGroundingConfig,
 }
@@ -134,6 +141,8 @@ impl Default for ComputerUseConfig {
             incremental_diff_reads: true,
             auto_visual_regions_on_empty_ax: true,
             allow_foreground_fallback: false,
+            safety_guard_enabled: true,
+            protected_apps: Vec::new(),
             grounding: VisualGroundingConfig::default(),
         }
     }
@@ -157,6 +166,12 @@ impl ComputerUseConfig {
             self.grounding.model.clear();
         }
         self.circuit_breaker_threshold = self.circuit_breaker_threshold.clamp(1, 10);
+        self.protected_apps = self
+            .protected_apps
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
         self
     }
 }
@@ -165,6 +180,8 @@ impl ComputerUseConfig {
 #[serde(rename_all = "camelCase")]
 pub struct ComputerUseGatewayStatus {
     pub running: bool,
+    #[serde(default)]
+    pub paused: bool,
     pub url: Option<String>,
     pub auth_token: Option<String>,
     pub router_skill_installed: bool,

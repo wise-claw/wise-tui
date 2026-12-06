@@ -62,6 +62,16 @@ pub fn computer_use_gateway_stop(
 }
 
 #[tauri::command]
+pub fn computer_use_set_paused(
+    db: State<'_, WiseDb>,
+    gateway: State<'_, ComputerUseGatewayState>,
+    paused: bool,
+) -> Result<ComputerUseGatewayStatus, String> {
+    gateway.set_paused(paused);
+    Ok(gateway.snapshot(&db))
+}
+
+#[tauri::command]
 pub fn computer_use_sync_router_skill(db: State<'_, WiseDb>) -> Result<String, String> {
     let config = load_config(&db).unwrap_or_default();
     let path = sync_router_skill_with_config(&config)?;
