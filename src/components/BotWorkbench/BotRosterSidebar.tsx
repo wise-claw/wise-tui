@@ -416,20 +416,9 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
           onClick={onCreateNew}
         >
           <PlusOutlined />
-          <span>新建 Bot 角色</span>
+          <span>新建 Bot</span>
         </button>
         <div className="bot-roster-sidebar__header-icons">
-          {onCreateTeam && (
-            <Tooltip title="组建团队 Bot">
-              <Button
-                size="small"
-                type="text"
-                icon={<TeamOutlined />}
-                aria-label="组建团队 Bot"
-                onClick={() => onCreateTeam()}
-              />
-            </Tooltip>
-          )}
           {(roster.length + activeTeams.length > 3 || searchOpen || Boolean(query)) && (
             <Tooltip title="搜索 Bot 或团队">
               <Button
@@ -452,7 +441,7 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
                 ...(onCreateTeam
                   ? [{ key: "create-team", label: "组建团队 Bot", icon: <TeamOutlined /> }]
                   : []),
-                { key: "templates", label: "从预设角色模板快速创建", icon: <AppstoreAddOutlined /> },
+                { key: "templates", label: "从预设模板创建", icon: <AppstoreAddOutlined /> },
                 { key: "import", label: "从蓝图 JSON 导入", icon: <UploadOutlined /> },
                 { type: "divider" },
                 { key: "refresh", label: "刷新列表", icon: <ReloadOutlined /> },

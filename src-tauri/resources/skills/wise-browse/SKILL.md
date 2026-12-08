@@ -7,22 +7,32 @@ description: "Use wise browse for requested browser operations, automated tests,
 
 Use `wise browse` (alias `wise-browse`) for all in-session browser automation, including **automated testing** and **acceptance checks**. The Wise session-tools menu has a separate「浏览器设置」entry, which is **configuration only** (local/cloud/CDP, CLI install; window/login/model settings are under「高级设置」).「桌面控制设置」is a separate entry for native apps. Do not tell the user to operate the page from that icon.
 
-## 在 Wise 内置浏览器打开网页（给用户看）
+## 在 Wise 内置浏览器打开与自动刷新网页（给用户看）
 
-When the user just wants a page opened **inside Wise** — a link, a doc, a local dev server, or the result of your work — use `wise open`, **not** `wise browse open`:
+When the user just wants a page opened or refreshed **inside Wise** — a link, a doc, a local dev server, or the result of your work — use `wise open` / `wise reload`, **not** `wise browse open`:
 
 ```bash
 wise open https://example.com
 wise web open https://example.com   # 等价写法
 wise open localhost:5173            # 本地服务
+wise open localhost:5173 --reload --interval 5  # 打开/聚焦并刷新，同时开启每 5 秒自动刷新
 wise open example.com               # 裸域名自动补 https
 wise open 谷歌官网                   # 无主机特征的输入转搜索
 wise open about:blank               # 新标签页
+
+wise reload                         # 立即刷新当前活跃的内置浏览器页面（不抢焦点）
+wise refresh                        # 等价别名
+wise reload localhost:5173          # 刷新指定 URL 的标签页（未打开时自动打开）
+wise reload --all                   # 刷新全部已打开的内置浏览器标签页
+wise reload --interval 10           # 立即刷新并开启每 10 秒定时自动刷新
+wise reload --off                   # 关闭当前标签页的定时自动刷新
 ```
 
-This opens a **内置网页标签页** in the Wise main window and focuses the window; an already-open URL is only focused. It does **not** start the automation Chromium and has no `snapshot` / `assert` / `screenshot` / `act` capability. Use `wise browse …` when you need to inspect, click, assert, or screenshot a page. Both commands are independent and can be used in the same conversation.
+This operates on the **内置网页标签页** in the Wise main window (`wise open` focuses the window; `wise reload` refreshes silently without stealing focus unless `--focus` is passed). It does **not** start the automation Chromium and has no `snapshot` / `assert` / `screenshot` / `act` capability. Use `wise browse …` when you need to inspect, click, assert, or screenshot a page. Both commands are independent and can be used in the same conversation.
 
-Programmatic form: `wise-collab ui open-web '{"url":"https://example.com","focus":true}'` returns `{"ok":true,"data":{"opened":true,"url":"...","focused":true}}`.
+Programmatic forms:
+- `wise-collab ui open-web '{"url":"https://example.com","focus":true,"reload":false,"intervalSeconds":10}'` returns `{"ok":true,"data":{"opened":true,"url":"...","focused":true,"reload":false,"intervalSeconds":10}}`.
+- `wise-collab ui reload-web '{"url":"https://example.com","all":false,"focus":false,"intervalSeconds":10}'` returns `{"ok":true,"data":{"reloaded":true,"all":false,"focused":false,"url":"...","intervalSeconds":10}}`.
 
 ## Workflow
 

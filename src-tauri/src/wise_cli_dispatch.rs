@@ -11,9 +11,9 @@
 use std::path::{Path, PathBuf};
 
 #[cfg(not(windows))]
-pub const WISE_DISPATCH_MARKER: &str = "# wise-cli-dispatch-v3: open/web + a2a + collab";
+pub const WISE_DISPATCH_MARKER: &str = "# wise-cli-dispatch-v4: open/reload/web + a2a + collab";
 #[cfg(windows)]
-pub const WISE_DISPATCH_MARKER: &str = "REM wise-cli-dispatch-v3: open/web + a2a + collab";
+pub const WISE_DISPATCH_MARKER: &str = "REM wise-cli-dispatch-v4: open/reload/web + a2a + collab";
 
 pub fn wise_bin_dir() -> Result<PathBuf, String> {
     let dir = crate::wise_dir()
@@ -71,10 +71,19 @@ case "$sub" in
   browse|browser)
     exec "$DIR/wise-browse" "$@"
     ;;
+  reload|refresh)
+    require_collab
+    exec "$COLLAB" --reload "$@"
+    ;;
   open|web)
-    # 兼容 `wise web open <url>`；`wise open <url>` / `wise web <url>` 同样可用。
+    # 兼容 `wise web reload|refresh [url]`、`wise web open <url>`；`wise open <url>` / `wise web <url>` 同样可用。
+    if [ "${{1-}}" = "reload" ] || [ "${{1-}}" = "refresh" ]; then
+      shift
+      require_collab
+      exec "$COLLAB" --reload "$@"
+    fi
     [ "${{1-}}" = "open" ] && shift
-    [ $# -gt 0 ] || {{ echo "用法：wise open <url>" >&2; exit 2; }}
+    [ $# -gt 0 ] || {{ echo "用法：wise open <url> [--reload] [--interval <秒>] [--no-focus]" >&2; exit 2; }}
     require_collab
     exec "$COLLAB" --open "$@"
     ;;
@@ -83,8 +92,9 @@ case "$sub" in
     exec "$COLLAB" "$sub" "$@"
     ;;
   help|--help|-h|"")
-    echo "Usage: wise open <url>              在 Wise 内置浏览器打开网页"
-    echo "       wise web open <url>         同上"
+    echo "Usage: wise open <url> [--reload] [--interval <秒>]      在 Wise 内置浏览器打开网页"
+    echo "       wise reload [url] [--all] [--interval <秒>|--off] 刷新或设置内置浏览器自动刷新（别名 refresh）"
+    echo "       wise web open|reload ...                          同上"
     echo "       wise a2a peers              查看全局 A2A 智能体网络（Wise 本地 + 外部 A2A）"
     echo "       wise a2a send '<JSON>'      通过标准 A2A 协议调用任意 Wise 或外部智能体"
     echo "       wise browse <command>      浏览器自动化（独立 Chromium）"
@@ -94,7 +104,7 @@ case "$sub" in
     ;;
   *)
     echo "Unknown command: $sub" >&2
-    echo "Usage: wise open <url> | wise browse|a2a|agent|group|catalog|project|repository|capabilities|ui <command> [args]" >&2
+    echo "Usage: wise open <url> | wise reload [url] [--interval <秒>] | wise browse|a2a|agent|group|catalog|project|repository|capabilities|ui <command> [args]" >&2
     exit 1
     ;;
 esac
@@ -113,6 +123,7 @@ if /I \"%1\"==\"browse\" (\r\n  shift\r\n  \"%DIR%wise-browse.cmd\" %*\r\n  exit
 if /I \"%1\"==\"browser\" (\r\n  shift\r\n  \"%DIR%wise-browse.cmd\" %*\r\n  exit /b %ERRORLEVEL%\r\n)\r\n\
 echo Usage: wise browse ^<command^> [args]\r\n\
 echo        wise-collab ui open-web '{{\"url\":\"https://example.com\"}}' 在 Wise 内置浏览器打开网页\r\n\
+echo        wise-collab ui reload-web '{{\"intervalSeconds\":10}}' 刷新或设置内置浏览器自动刷新\r\n\
 exit /b 0\r\n",
         marker = WISE_DISPATCH_MARKER
     )
@@ -128,6 +139,8 @@ mod tests {
         assert!(script.contains(WISE_DISPATCH_MARKER));
         assert!(script.contains("wise-browse"));
         assert!(script.contains("--open"));
+        assert!(script.contains("--reload"));
+        assert!(script.contains("reload|refresh"));
         assert!(script.contains("open|web"));
     }
 

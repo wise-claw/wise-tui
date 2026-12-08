@@ -1386,6 +1386,11 @@ function BotActiveStage({
       items.push(
         { type: "divider" },
         {
+          key: "remember-point",
+          icon: <BulbOutlined />,
+          label: "记住要点（沉淀为长期记忆）",
+        },
+        {
           key: "save-file",
           icon: <SaveOutlined />,
           label: "将最新回复存为文件",
@@ -1417,6 +1422,8 @@ function BotActiveStage({
       onClick: ({ key }) => {
         if (key === "task-brief") {
           setTaskBriefOpen(true);
+        } else if (key === "remember-point") {
+          handleOpenQuickMemory();
         } else if (key === "save-file") {
           void handleSaveLatestReplyToFile();
         } else if (key === "promote-routine") {
@@ -1446,6 +1453,7 @@ function BotActiveStage({
     activeThread?.title,
     agent?.status,
     busy,
+    handleOpenQuickMemory,
     handlePromoteThreadToRoutine,
     handleSaveLatestReplyToFile,
     latestAssistantReply,
@@ -1646,7 +1654,7 @@ function BotActiveStage({
                 >
                   主动巡检一次
                 </Button>
-                {starterPrompts.map((prompt) => (
+                {starterPrompts.slice(0, 3).map((prompt) => (
                   <Button
                     key={prompt}
                     disabled={agent?.status !== "enabled" || busy}
@@ -1819,14 +1827,13 @@ function BotActiveStage({
 
           <div className="app-claude-chat-bottom bot-studio-composer-wrap">
             {visibleFailure && (
-              <div className="global-agent-workspace__failure-bar" role="status">
-                <span className="global-agent-workspace__failure-text">
+              <div className="bot-studio-failure-bar" role="status">
+                <span className="bot-studio-failure-bar__text" title={visibleFailure.reason}>
                   上次执行未完成：{visibleFailure.reason}
                 </span>
-                <Space size={6}>
+                <Space size={4} className="bot-studio-failure-bar__actions">
                   <Button
                     size="small"
-                    type="primary"
                     icon={<ReloadOutlined />}
                     disabled={busy || agent?.status !== "enabled"}
                     onClick={() => void send(visibleFailure.body).catch(() => {})}
@@ -1835,6 +1842,7 @@ function BotActiveStage({
                   </Button>
                   <Button
                     size="small"
+                    type="text"
                     onClick={() => openCollabRequirementDetail(visibleFailure.requirementId)}
                   >
                     详情
@@ -1863,67 +1871,8 @@ function BotActiveStage({
                         title="并行派发多引擎 / 多搭档后台任务，完成后成果自动回传到当前对话"
                       >
                         <ThunderboltOutlined />
-                        <span>派发后台任务</span>
+                        <span>后台任务</span>
                       </button>
-                      {timeline.messages.length > 0 && !timeline.isActive && latestAssistantReply && (
-                        <Popover
-                          trigger="click"
-                          open={quickMemoryOpen}
-                          onOpenChange={(open) => {
-                            if (open) {
-                              handleOpenQuickMemory();
-                            } else {
-                              setQuickMemoryOpen(false);
-                            }
-                          }}
-                          content={
-                            <div className="bot-quick-memory-popover">
-                              <Typography.Text strong style={{ fontSize: 12 }}>
-                                沉淀为长期记忆
-                              </Typography.Text>
-                              <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                                将本次偏好、规范或结论保存为「用户明确偏好」，后续所有对话自动生效。
-                              </Typography.Text>
-                              <Input.TextArea
-                                rows={3}
-                                value={quickMemoryDraft}
-                                onChange={(e) => setQuickMemoryDraft(e.target.value)}
-                                placeholder="例如：日报固定分为「今日完成 / 进行中 / 风险 / 明日计划」四段，用要点列出…"
-                                autoFocus
-                                onKeyDown={(e) => {
-                                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                                    e.preventDefault();
-                                    void handleSaveQuickMemory();
-                                  }
-                                }}
-                              />
-                              <div className="bot-quick-memory-popover__actions">
-                                <Button size="small" onClick={() => setQuickMemoryOpen(false)}>
-                                  取消
-                                </Button>
-                                <Button
-                                  size="small"
-                                  type="primary"
-                                  loading={savingQuickMemory}
-                                  disabled={!quickMemoryDraft.trim()}
-                                  onClick={() => void handleSaveQuickMemory()}
-                                >
-                                  保存记忆
-                                </Button>
-                              </div>
-                            </div>
-                          }
-                        >
-                          <button
-                            type="button"
-                            className="app-session-quick-pill"
-                            title="将本轮结论或偏好一键存入长期记忆"
-                          >
-                            <BulbOutlined />
-                            <span>记住要点</span>
-                          </button>
-                        </Popover>
-                      )}
                       {activeBrowserPage && (
                         <button
                           type="button"
@@ -1939,7 +1888,7 @@ function BotActiveStage({
                         <button
                           type="button"
                           className="app-session-quick-pill"
-                          title="更多快捷操作（五要素派单、存为文件、设为定时、沉淀技能等）"
+                          title="更多快捷操作（记住要点、五要素派单、存为文件、设为定时、沉淀技能等）"
                         >
                           <MoreOutlined />
                           <span>更多</span>
@@ -2038,16 +1987,40 @@ function BotActiveStage({
                       {memoryCount > 0 ? ` · ${memoryCount} 记忆` : ""}
                       {deliveredThreadBgTasks.length > 0 ? ` · ${deliveredThreadBgTasks.length} 回传` : ""}
                     </span>
-                    <span className="bot-studio-context-meter__bar" aria-hidden>
-                      <span
-                        className="bot-studio-context-meter__fill"
-                        style={{ width: `${Math.min(100, Math.max(8, conversationTurns * 10))}%` }}
-                      />
-                    </span>
                   </button>
                 </Popover>
               )}
             </div>
+
+            <Modal
+              title="沉淀为长期记忆"
+              open={quickMemoryOpen}
+              onCancel={() => setQuickMemoryOpen(false)}
+              okText="保存记忆"
+              cancelText="取消"
+              confirmLoading={savingQuickMemory}
+              okButtonProps={{ disabled: !quickMemoryDraft.trim() }}
+              onOk={() => void handleSaveQuickMemory()}
+              width={440}
+              destroyOnHidden
+            >
+              <Typography.Text type="secondary" style={{ fontSize: 12, display: "block", marginBottom: 10 }}>
+                将本次偏好、规范或结论保存为「用户明确偏好」，后续所有对话自动生效。
+              </Typography.Text>
+              <Input.TextArea
+                rows={4}
+                value={quickMemoryDraft}
+                onChange={(e) => setQuickMemoryDraft(e.target.value)}
+                placeholder="例如：日报固定分为「今日完成 / 进行中 / 风险 / 明日计划」四段，用要点列出…"
+                autoFocus
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    void handleSaveQuickMemory();
+                  }
+                }}
+              />
+            </Modal>
 
             <ComposerRegion
               key={session.id}
@@ -2125,12 +2098,11 @@ function BotActiveStage({
                 ),
               }}
             />
-            {(hasStreamContent || Boolean(turnTiming) || Boolean(executionSession)) && (
+            {timeline.isActive && (
               <ExecutionEngineStatusBar
                 engine={session.executionEngine!}
                 turnTiming={turnTiming}
                 session={executionSession}
-                showUnavailableContext
               />
             )}
           </div>

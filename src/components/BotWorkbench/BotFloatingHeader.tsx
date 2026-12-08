@@ -5,11 +5,11 @@ import {
   AppstoreOutlined,
   BookOutlined,
   BranchesOutlined,
-  CheckCircleOutlined,
   CheckOutlined,
   CompassOutlined,
   DatabaseOutlined,
   DownOutlined,
+  EllipsisOutlined,
   FolderOutlined,
   FormOutlined,
   GatewayOutlined,
@@ -219,6 +219,11 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
         label: threadsOpen ? "收起会话线程侧栏" : "展开会话线程侧栏",
       },
       {
+        key: "__share__",
+        icon: <ShareAltOutlined />,
+        label: "分享 / 导出蓝图",
+      },
+      {
         key: "__settings__",
         icon: <SettingOutlined />,
         label: "角色与 SOUL / AGENTS 配置",
@@ -232,6 +237,8 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
           onOpenBrowser();
         } else if (key === "__threads__") {
           onToggleThreads();
+        } else if (key === "__share__") {
+          onOpenShare();
         } else if (key === "__settings__") {
           onOpenSettings();
         } else {
@@ -239,7 +246,7 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
         }
       },
     };
-  }, [browserOpen, inspectorTab, onOpenBrowser, onOpenSettings, onToggleInspector, onToggleThreads, pendingApprovalCount, threadsOpen]);
+  }, [browserOpen, inspectorTab, onOpenBrowser, onOpenSettings, onOpenShare, onToggleInspector, onToggleThreads, pendingApprovalCount, threadsOpen]);
 
   const pillPopoverContent = (
     <div className="bot-pill-popover">
@@ -435,6 +442,7 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
   );
 
   const threadLabel = activeThread?.title || "新对话";
+  const hasLiveStatus = runningBgCount > 0 || isForegroundActive || pendingApprovalCount > 0;
 
   return (
     <header
@@ -454,8 +462,10 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
             onClick={onToggleRoster}
           />
         </Tooltip>
+        <span className="bot-studio-topbar__avatar" aria-hidden>
+          <BotAvatar style={avatarStyle} color={avatarColor} size={22} />
+        </span>
         <span className="bot-studio-topbar__name">{botName}</span>
-        <span className="bot-studio-topbar__tag">BOT</span>
         {onSelectThread || onCreateNewThread ? (
           <Dropdown trigger={["click"]} menu={threadDropdownMenu} placement="bottomLeft">
             <button
@@ -485,7 +495,9 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
         >
           <button
             type="button"
-            className="bot-floating-pill bot-floating-pill--compact"
+            className={`bot-floating-pill bot-floating-pill--compact${
+              hasLiveStatus ? " bot-floating-pill--live" : " bot-floating-pill--idle"
+            }`}
             aria-label={`${botName} 状态与快捷控制`}
           >
             <span className="bot-floating-pill__meta">
@@ -500,8 +512,9 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
                   <SafetyOutlined /> {pendingApprovalCount} 项待审批
                 </span>
               ) : (
-                <span>
-                  <CheckCircleOutlined /> {engine.label} 就绪
+                <span className="bot-floating-pill__meta--ready">
+                  <span className="bot-floating-pill__ready-dot" aria-hidden />
+                  <span>就绪</span>
                 </span>
               )}
             </span>
@@ -576,26 +589,18 @@ export const BotFloatingHeader = memo(function BotFloatingHeader({
               ghost={Boolean(activeSecondaryLabel)}
               size="small"
               className="bot-studio-topbar__tool-btn"
-              icon={<AppstoreOutlined />}
+              icon={activeSecondaryLabel ? <AppstoreOutlined /> : <EllipsisOutlined />}
               aria-label="更多 Bot 能力"
-              title={activeSecondaryLabel ? `能力：${activeSecondaryLabel}` : "更多 Bot 能力"}
+              title={activeSecondaryLabel ? `能力：${activeSecondaryLabel}` : "更多能力与设置"}
             >
-              <span className="bot-studio-topbar__btn-label">{activeSecondaryLabel ?? "能力"}</span>
-              <DownOutlined className="bot-studio-topbar__cap-chevron" />
+              {activeSecondaryLabel ? (
+                <>
+                  <span className="bot-studio-topbar__btn-label">{activeSecondaryLabel}</span>
+                  <DownOutlined className="bot-studio-topbar__cap-chevron" />
+                </>
+              ) : null}
             </Button>
           </Dropdown>
-          <Tooltip title="分享 Bot 卡片或会话">
-            <Button
-              type="text"
-              size="small"
-              icon={<ShareAltOutlined />}
-              className="bot-studio-topbar__tool-btn"
-              aria-label="分享"
-              onClick={onOpenShare}
-            >
-              <span className="bot-studio-topbar__btn-label">分享</span>
-            </Button>
-          </Tooltip>
         </Space>
       </div>
     </header>

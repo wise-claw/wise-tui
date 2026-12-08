@@ -138,27 +138,38 @@ Hub `save` 以 `name + source` 更新已有服务，保持其 ID；`source` 默�
 
 `mentions` 使用智能体 ID，空数组是发给全体；`mode` 可为 `execute` 或只读讨论 `discuss`。消息 `requestId` 用于幂等重试，同一 requestId 不能对应不同内容。归档保留消息和执行历史；`group list '{"includeArchived":true}'` 可查看归档群。
 
-## 在 Wise 内置浏览器打开网页
+## 在 Wise 内置浏览器打开与自动刷新网页
 
-`~/.wise/bin/wise` 顶层命令把 URL 直接送进 Wise 主窗口的**内置浏览器（网页标签页）**并聚焦窗口；同 URL 已打开时只聚焦既有 tab。会话里的智能体执行一条命令即可把页面展示给用户，不需要拼 JSON，也不需要知道端口与凭据。
+`~/.wise/bin/wise` 顶层命令把 URL 直接送进 Wise 主窗口的**内置浏览器（网页标签页）**，并支持即时刷新与定时自动刷新。会话里的智能体执行一条命令即可把页面展示或刷新给用户，不需要拼 JSON，也不需要知道端口与凭据。
 
 ```sh
 wise open https://example.com
 wise web open https://example.com        # 等价写法
 wise open localhost:5173                 # 本地开发服务
+wise open localhost:5173 --reload --interval 5  # 打开/聚焦并刷新，同时每 5 秒自动刷新
 wise open example.com                    # 裸域名自动补 https
 wise open 谷歌官网                        # 无主机特征的输入转搜索
 wise open about:blank                    # 新标签页
+
+wise reload                              # 刷新当前活跃的内置浏览器页面（默认不抢焦点）
+wise refresh                             # 等价别名（也支持 wise web reload）
+wise reload localhost:5173               # 刷新指定 URL 的页面（未打开时自动打开）
+wise reload --all                        # 刷新全部已打开的内置浏览器标签页
+wise reload --interval 10                # 立即刷新并开启每 10 秒自动刷新
+wise reload --off                        # 关闭自动刷新
 ```
 
 底层管理命令供脚本 / 程序调用，与上面的入口完全等价：
 
 ```sh
-"$CLI" ui open-web '{"url":"https://example.com","focus":true}'
-# {"ok":true,"data":{"opened":true,"url":"https://example.com","focused":true}}
+"$CLI" ui open-web '{"url":"https://example.com","focus":true,"reload":false,"intervalSeconds":10}'
+# {"ok":true,"data":{"opened":true,"url":"https://example.com","focused":true,"reload":false,"intervalSeconds":10}}
+
+"$CLI" ui reload-web '{"url":"https://example.com","all":false,"focus":false,"intervalSeconds":10}'
+# {"ok":true,"data":{"reloaded":true,"all":false,"focused":false,"url":"https://example.com","intervalSeconds":10}}
 ```
 
-`focus` 默认 `true`；设为 `false` 时只打开 tab、不抢焦点。地址归一化复用地址栏规则：接受 http(s)、`about:blank`、裸域名与搜索词，`javascript:` / `data:` / `file:` 等协议、控制字符与超长输入会被拒绝。该命令不写协作数据、不触发 `wise-collab-changed` 刷新广播，只向主工作区窗口派发一个事件，由前端复用 `openRepositoryFile(url)` 的既有分流打开网页 tab。
+`ui.open-web` 的 `focus` 默认 `true`；`ui.reload-web` 的 `focus` 默认 `false`（刷新页面时不打断当前对话输入），传入 `--focus` 或 `"focus":true` 可同时聚焦窗口。`intervalSeconds` 支持 `0`（关闭自动刷新）或 `1..=3600` 秒。地址归一化复用地址栏规则：接受 http(s)、`about:blank`、裸域名与搜索词，`javascript:` / `data:` / `file:` 等协议、控制字符与超长输入会被拒绝。这两条命令不写协作数据、不触发 `wise-collab-changed` 刷新广播，只向主工作区窗口派发事件。
 
 `wise open` 与 `wise browse open` 是两条独立能力：前者是 Wise 内置浏览器标签页，后者启动独立的自动化 Chromium（见 `wise-browse` Skill 的 `snapshot` / `assert` / `screenshot`）。Windows 顶层 `wise.cmd` 目前只转发 `browse`，在 Windows 上请用上面的 `"$CLI" ui open-web` 形式。
 

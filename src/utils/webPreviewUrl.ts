@@ -15,6 +15,8 @@ export interface WebPreviewTabState {
   canGoBack: boolean;
   canGoForward: boolean;
   zoom: number;
+  /** 定时自动刷新间隔（秒）；null / undefined 表示关闭自动刷新。 */
+  autoRefreshIntervalSeconds?: number | null;
   /** 创建 / 导航失败信息；非空时 surface 展示回退操作。 */
   error: string | null;
 }
@@ -23,6 +25,40 @@ export const WEB_PREVIEW_ZOOM_MIN = 0.5;
 export const WEB_PREVIEW_ZOOM_MAX = 3;
 export const WEB_PREVIEW_ZOOM_STEP = 0.1;
 export const WEB_PREVIEW_ZOOM_DEFAULT = 1;
+
+export const WEB_PREVIEW_AUTO_REFRESH_MIN_SECONDS = 1;
+export const WEB_PREVIEW_AUTO_REFRESH_MAX_SECONDS = 3600;
+export const WEB_PREVIEW_AUTO_REFRESH_PRESETS = [5, 10, 30, 60, 300] as const;
+
+/**
+ * 归一化自动刷新间隔（秒）：
+ * - `0` / `null` / `false` / `"off"` → `null`（关闭）；
+ * - 合法正数 → 四舍五入并限制在 `1..=3600` 秒；
+ * - 其它非法值 → `undefined`（表示忽略，不改动原配置）。
+ */
+export function normalizeWebPreviewAutoRefreshSeconds(
+  value: unknown,
+): number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === false || value === "off") return null;
+  const num = typeof value === "number" ? value : Number.NaN;
+  if (!Number.isFinite(num) || num < 0) return undefined;
+  const rounded = Math.round(num);
+  if (rounded === 0) return null;
+  return Math.min(
+    WEB_PREVIEW_AUTO_REFRESH_MAX_SECONDS,
+    Math.max(WEB_PREVIEW_AUTO_REFRESH_MIN_SECONDS, rounded),
+  );
+}
+
+/** 将自动刷新秒数格式化为紧凑标签（如 `5s`、`1m`、`5m`）。 */
+export function formatWebPreviewAutoRefreshLabel(seconds: number): string {
+  const safe = Math.max(1, Math.round(seconds));
+  if (safe < 60) return `${safe}s`;
+  const mins = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return rem === 0 ? `${mins}m` : `${mins}m${rem}s`;
+}
 
 /** 「打开网页」直接开新标签页的起始地址（浏览器新标签页心智）。 */
 export const WEB_PREVIEW_NEW_TAB_URL = "about:blank";

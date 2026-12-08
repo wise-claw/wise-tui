@@ -1,20 +1,95 @@
 #!/bin/sh
 # Wise 群组和智能体管理、内置浏览器 UI 动作，以及原有任务工具通道。由 Wise 自动安装。
 DIR='@DIR@'
-# `wise open <url>` / `wise web open <url>` 的落地入口：裸 URL 无需拼 JSON，
-# 与 `wise-collab ui open-web '{"url":"..."}'` 走同一条鉴权后的管理通道。
+# `wise open <url>` / `wise web open <url>` 与 `wise reload [url]` 的落地入口：
+# 裸 URL / 选项无需拼 JSON，与 `wise-collab ui open-web` / `ui reload-web` 走同一条鉴权管理通道。
 if [ "${1-}" = '--open' ]; then
   shift
-  URL="$*"
-  [ -n "$URL" ] || { echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"用法：wise open <url>"}}'; exit 2; }
+  RELOAD=''
+  FOCUS=''
+  INTERVAL=''
+  URL=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --reload|-r) RELOAD='true'; shift ;;
+      --no-reload) RELOAD='false'; shift ;;
+      --focus) FOCUS='true'; shift ;;
+      --no-focus) FOCUS='false'; shift ;;
+      --off|--stop) INTERVAL='0'; shift ;;
+      --interval|--every)
+        [ $# -ge 2 ] || { echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"--interval 需要秒数参数"}}'; exit 2; }
+        INTERVAL="$2"; shift 2 ;;
+      --interval=*|--every=*)
+        INTERVAL="${1#*=}"; shift ;;
+      --) shift; while [ $# -gt 0 ]; do URL="${URL:+$URL }$1"; shift; done ;;
+      *) URL="${URL:+$URL }$1"; shift ;;
+    esac
+  done
+  [ -n "$URL" ] || { echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"用法：wise open <url> [--reload] [--interval <秒>] [--no-focus]"}}'; exit 2; }
   URL="$(printf '%s' "$URL" | tr -d '\011\012\015')"
   [ -n "$URL" ] || { echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"url 不能为空"}}'; exit 2; }
+  if [ -n "$INTERVAL" ]; then
+    case "$INTERVAL" in *[!0-9]*) echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"--interval 须为非负整数（秒，0 表示关闭）"}}'; exit 2 ;; esac
+  fi
   ESCAPED="$(printf '%s' "$URL" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
-  BODY="{\"url\":\"$ESCAPED\"}"
+  BODY="{\"url\":\"$ESCAPED\""
+  [ -n "$RELOAD" ] && BODY="$BODY,\"reload\":$RELOAD"
+  [ -n "$FOCUS" ] && BODY="$BODY,\"focus\":$FOCUS"
+  [ -n "$INTERVAL" ] && BODY="$BODY,\"intervalSeconds\":$INTERVAL"
+  BODY="$BODY}"
   PORT=$(sed -n 's/.*"port":[ ]*\([0-9]*\).*/\1/p' "$DIR/bridge.json" 2>/dev/null)
   SECRET=$(sed -n 's/.*"secret":[ ]*"\([^"]*\)".*/\1/p' "$DIR/management.json" 2>/dev/null)
   [ -n "$PORT" ] && [ -n "$SECRET" ] || { echo '{"ok":false,"error":{"code":"NOT_FOUND","message":"Wise 管理服务未运行，请先启动 Wise"}}'; exit 3; }
   exec curl --fail-with-body --connect-timeout 5 --max-time 30 -sS -X POST "http://127.0.0.1:$PORT/v1/manage/ui.open-web" \
+    -H "Content-Type: application/json" -H "X-Wise-Management-Secret: $SECRET" --data-binary "$BODY"
+fi
+if [ "${1-}" = '--reload' ]; then
+  shift
+  ALL=''
+  FOCUS=''
+  RELOAD=''
+  INTERVAL=''
+  URL=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --all|-a) ALL='true'; shift ;;
+      --focus) FOCUS='true'; shift ;;
+      --no-focus) FOCUS='false'; shift ;;
+      --reload|-r) RELOAD='true'; shift ;;
+      --no-reload) RELOAD='false'; shift ;;
+      --off|--stop) INTERVAL='0'; shift ;;
+      --interval|--every)
+        [ $# -ge 2 ] || { echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"--interval 需要秒数参数"}}'; exit 2; }
+        INTERVAL="$2"; shift 2 ;;
+      --interval=*|--every=*)
+        INTERVAL="${1#*=}"; shift ;;
+      --) shift; while [ $# -gt 0 ]; do URL="${URL:+$URL }$1"; shift; done ;;
+      -*) echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"用法：wise reload [url] [--all] [--interval <秒>|--off] [--focus]"}}'; exit 2 ;;
+      *) URL="${URL:+$URL }$1"; shift ;;
+    esac
+  done
+  if [ -n "$INTERVAL" ]; then
+    case "$INTERVAL" in *[!0-9]*) echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"--interval 须为非负整数（秒，0 表示关闭）"}}'; exit 2 ;; esac
+  fi
+  SEP=''
+  BODY='{'
+  if [ -n "$URL" ]; then
+    URL="$(printf '%s' "$URL" | tr -d '\011\012\015')"
+    if [ -n "$URL" ]; then
+      ESCAPED="$(printf '%s' "$URL" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+      BODY="$BODY${SEP}\"url\":\"$ESCAPED\""
+      SEP=','
+    fi
+  fi
+  [ -n "$ALL" ] && { BODY="$BODY${SEP}\"all\":$ALL"; SEP=','; }
+  [ -n "$FOCUS" ] && { BODY="$BODY${SEP}\"focus\":$FOCUS"; SEP=','; }
+  [ -n "$RELOAD" ] && { BODY="$BODY${SEP}\"reload\":$RELOAD"; SEP=','; }
+  [ -n "$INTERVAL" ] && { BODY="$BODY${SEP}\"intervalSeconds\":$INTERVAL"; SEP=','; }
+  BODY="$BODY}"
+  PORT=$(sed -n 's/.*"port":[ ]*\([0-9]*\).*/\1/p' "$DIR/bridge.json" 2>/dev/null)
+  SECRET=$(sed -n 's/.*"secret":[ ]*"\([^"]*\)".*/\1/p' "$DIR/management.json" 2>/dev/null)
+  [ -n "$PORT" ] && [ -n "$SECRET" ] || { echo '{"ok":false,"error":{"code":"NOT_FOUND","message":"Wise 管理服务未运行，请先启动 Wise"}}'; exit 3; }
+  exec curl --fail-with-body --connect-timeout 5 --max-time 30 -sS -X POST "http://127.0.0.1:$PORT/v1/manage/ui.reload-web" \
     -H "Content-Type: application/json" -H "X-Wise-Management-Secret: $SECRET" --data-binary "$BODY"
 fi
 ATTEMPT="${WISE_COLLAB_ATTEMPT:-}"

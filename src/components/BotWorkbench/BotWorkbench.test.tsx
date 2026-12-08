@@ -166,7 +166,7 @@ describe("Bot Workbench UI components", () => {
       </AntdApp>,
     );
 
-    expect(html).toContain("新建 Bot 角色");
+    expect(html).toContain("新建 Bot");
     expect(html).toContain("1 项操作等待你确认（值守巡检）");
     expect(html).toContain("发布搭档");
     expect(html).toContain("bot-roster-pinned-grid");
@@ -339,7 +339,7 @@ describe("Bot Workbench UI components", () => {
     expect(html).toContain("团队全局空间");
   });
 
-  test("BotFloatingHeader renders BOT tag, centered floating pill with background task count, and Share button", () => {
+  test("BotFloatingHeader renders avatar, live background task pill, and streamlined action bar", () => {
     const item = makeRosterItem({
       id: "bot-launch",
       name: "发布搭档",
@@ -347,7 +347,7 @@ describe("Bot Workbench UI components", () => {
       collaboratorCount: 2,
     });
 
-    const html = renderToStaticMarkup(
+    const liveHtml = renderToStaticMarkup(
       <BotFloatingHeader
         rosterItem={item}
         agent={null}
@@ -373,10 +373,40 @@ describe("Bot Workbench UI components", () => {
       />,
     );
 
-    expect(html).toContain("发布搭档");
-    expect(html).toContain("BOT");
-    expect(html).toContain("2 个后台任务");
-    expect(html).toContain("分享");
+    expect(liveHtml).toContain("发布搭档");
+    expect(liveHtml).toContain("bot-studio-topbar__avatar");
+    expect(liveHtml).toContain("bot-floating-pill--live");
+    expect(liveHtml).toContain("2 个后台任务");
+    expect(liveHtml).toContain("更多 Bot 能力");
+
+    const idleHtml = renderToStaticMarkup(
+      <BotFloatingHeader
+        rosterItem={item}
+        agent={null}
+        activeThread={null}
+        rosterOpen={true}
+        threadsOpen={false}
+        inspectorTab={null}
+        runningBgCount={0}
+        pendingApprovalCount={0}
+        isForegroundActive={false}
+        boundRepositoryName="launch-project"
+        onToggleRoster={() => {}}
+        onToggleThreads={() => {}}
+        onToggleInspector={() => {}}
+        onDispatchBackgroundTask={() => {}}
+        onOpenTaskBrief={() => {}}
+        onOpenBrowser={() => {}}
+        onOpenShare={() => {}}
+        onOpenSettings={() => {}}
+        onChangeAvatarStyle={() => {}}
+        onChangeAvatarColor={() => {}}
+        onProactiveCheckIn={() => {}}
+      />,
+    );
+
+    expect(idleHtml).toContain("bot-floating-pill--idle");
+    expect(idleHtml).toContain("就绪");
   });
 
   test("BotBackgroundTaskCard renders Ekko-style completed deliverable card and compact live running line", () => {

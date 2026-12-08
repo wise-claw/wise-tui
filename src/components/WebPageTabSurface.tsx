@@ -11,10 +11,12 @@ import { Button, Dropdown, Input, message, Modal, Spin, type InputRef, type Menu
 import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
+  CheckOutlined,
   CloseOutlined,
   CopyOutlined,
   DeleteOutlined,
   ExportOutlined,
+  FieldTimeOutlined,
   GlobalOutlined,
   LoadingOutlined,
   ReloadOutlined,
@@ -42,14 +44,21 @@ import {
 } from "../services/webPreviewRuntime";
 import {
   clampWebPreviewZoom,
+  formatWebPreviewAutoRefreshLabel,
   isWebPreviewBlankUrl,
+  normalizeWebPreviewAutoRefreshSeconds,
   normalizeWebPreviewInput,
+  WEB_PREVIEW_AUTO_REFRESH_PRESETS,
   WEB_PREVIEW_ZOOM_DEFAULT,
   WEB_PREVIEW_ZOOM_MAX,
   WEB_PREVIEW_ZOOM_MIN,
   WEB_PREVIEW_ZOOM_STEP,
   type WebPreviewTabState,
 } from "../utils/webPreviewUrl";
+import {
+  consumePendingWebPreviewAutoRefresh,
+  registerWebPreviewSurface,
+} from "../services/webPreviewControl";
 import { openExternalUrl } from "../services/openExternal";
 import { toUiErrorMessage } from "../utils/appErrorMessage";
 import { BrowserStartPage } from "./BrowserStartPage";
@@ -81,6 +90,12 @@ export function WebPageTabSurface({
   const pendingNavigateRef = useRef<string | null>(null);
   /** null = 未编辑，显示当前 URL；非 null = 地址栏草稿。 */
   const [addressDraft, setAddressDraft] = useState<string | null>(null);
+  const autoRefreshSeconds =
+    normalizeWebPreviewAutoRefreshSeconds(state.autoRefreshIntervalSeconds) ?? null;
+  const [autoRefreshRemaining, setAutoRefreshRemaining] = useState<number | null>(
+    autoRefreshSeconds,
+  );
+  const autoRefreshCountdownRef = useRef<number | null>(autoRefreshSeconds);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -321,11 +336,116 @@ export function WebPageTabSurface({
     void goForwardWebPreview(state.id).catch(() => {});
   }, [state.id]);
   const handleReload = useCallback(() => {
+    if (autoRefreshSeconds && autoRefreshSeconds > 0) {
+      autoRefreshCountdownRef.current = autoRefreshSeconds;
+      setAutoRefreshRemaining(autoRefreshSeconds);
+    }
     patchRef.current({ loading: true, error: null });
     void reloadWebPreview(state.id).catch((error) => {
       patchRef.current({ loading: false, error: toUiErrorMessage(error) });
     });
-  }, [state.id]);
+  }, [autoRefreshSeconds, state.id]);
+  const handleReloadRef = useRef(handleReload);
+  handleReloadRef.current = handleReload;
+
+  const setAutoRefreshSeconds = useCallback((nextSeconds: number | null) => {
+    const normalized = normalizeWebPreviewAutoRefreshSeconds(nextSeconds) ?? null;
+    patchRef.current({ autoRefreshIntervalSeconds: normalized });
+    autoRefreshCountdownRef.current = normalized;
+    setAutoRefreshRemaining(normalized);
+  }, []);
+
+  // 注册到跨面板控制注册表，支持 `wise reload` / `wise open --reload --interval` 无感触发。
+  useEffect(() => {
+    const pending =
+      consumePendingWebPreviewAutoRefresh(stateRef.current.url) ??
+      consumePendingWebPreviewAutoRefresh(stateRef.current.initialUrl);
+    if (pending !== undefined) {
+      setAutoRefreshSeconds(pending);
+    }
+    return registerWebPreviewSurface({
+      tabId: state.id,
+      getUrl: () => stateRef.current.url,
+      getInitialUrl: () => stateRef.current.initialUrl,
+      isActive: () => isActiveRef.current,
+      reload: () => {
+        if (!readyRef.current || isWebPreviewBlankUrl(stateRef.current.url)) return;
+        handleReloadRef.current();
+      },
+      setAutoRefreshSeconds,
+    });
+  }, [state.id, setAutoRefreshSeconds]);
+
+  // 定时自动刷新倒计时：页面就绪、非新标签页、无错误且窗口可见时按秒倒计时并在归零时刷新。
+  useEffect(() => {
+    if (!autoRefreshSeconds || !ready || isBlank || Boolean(state.error)) {
+      autoRefreshCountdownRef.current = autoRefreshSeconds;
+      setAutoRefreshRemaining(autoRefreshSeconds);
+      return;
+    }
+    autoRefreshCountdownRef.current = autoRefreshSeconds;
+    setAutoRefreshRemaining(autoRefreshSeconds);
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (stateRef.current.loading) return;
+      const next = (autoRefreshCountdownRef.current ?? autoRefreshSeconds) - 1;
+      if (next <= 0) {
+        autoRefreshCountdownRef.current = autoRefreshSeconds;
+        setAutoRefreshRemaining(autoRefreshSeconds);
+        handleReloadRef.current();
+      } else {
+        autoRefreshCountdownRef.current = next;
+        setAutoRefreshRemaining(next);
+      }
+    }, 1000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [autoRefreshSeconds, ready, isBlank, state.error]);
+
+  const autoRefreshMenuItems = useMemo<MenuProps["items"]>(() => {
+    const presetItems: MenuProps["items"] = WEB_PREVIEW_AUTO_REFRESH_PRESETS.map((secs) => {
+      const text = secs < 60 ? `每 ${secs} 秒` : `每 ${secs / 60} 分钟`;
+      const selected = autoRefreshSeconds === secs;
+      return {
+        key: `interval-${secs}`,
+        icon: selected ? <CheckOutlined /> : undefined,
+        label: text,
+        onClick: () => setAutoRefreshSeconds(secs),
+      };
+    });
+    const isCustom =
+      autoRefreshSeconds !== null &&
+      !(WEB_PREVIEW_AUTO_REFRESH_PRESETS as readonly number[]).includes(autoRefreshSeconds);
+    return [
+      {
+        key: "interval-off",
+        icon: autoRefreshSeconds === null ? <CheckOutlined /> : undefined,
+        label: "关闭自动刷新",
+        onClick: () => setAutoRefreshSeconds(null),
+      },
+      { type: "divider" },
+      ...(isCustom
+        ? [
+            {
+              key: `interval-custom-${autoRefreshSeconds}`,
+              icon: <CheckOutlined />,
+              label: `自定义：每 ${autoRefreshSeconds} 秒`,
+              disabled: true,
+            },
+          ]
+        : []),
+      ...presetItems,
+      { type: "divider" },
+      {
+        key: "reload-now",
+        icon: <ReloadOutlined />,
+        label: "立即刷新一次",
+        disabled: isBlank,
+        onClick: () => handleReloadRef.current(),
+      },
+    ];
+  }, [autoRefreshSeconds, isBlank, setAutoRefreshSeconds]);
   const handleStop = useCallback(() => {
     void stopWebPreview(state.id).catch(() => {});
     patchRef.current({ loading: false });
@@ -500,6 +620,39 @@ export function WebPageTabSurface({
               aria-label="重新加载"
             />
           )}
+          <Dropdown
+            menu={{ items: autoRefreshMenuItems }}
+            trigger={["click"]}
+            placement="bottomLeft"
+            disabled={isBlank}
+          >
+            <button
+              type="button"
+              disabled={isBlank}
+              className={`app-web-preview-auto-refresh-btn${
+                autoRefreshSeconds ? " app-web-preview-auto-refresh-btn--active" : ""
+              }`}
+              title={
+                autoRefreshSeconds
+                  ? `自动刷新中：每 ${autoRefreshSeconds} 秒（剩余 ${autoRefreshRemaining ?? autoRefreshSeconds} 秒）`
+                  : "自动刷新（已关闭）"
+              }
+              aria-label={
+                autoRefreshSeconds
+                  ? `自动刷新中，每 ${autoRefreshSeconds} 秒`
+                  : "设置自动刷新"
+              }
+            >
+              <FieldTimeOutlined />
+              {autoRefreshSeconds ? (
+                <span className="app-web-preview-auto-refresh-badge">
+                  {formatWebPreviewAutoRefreshLabel(
+                    autoRefreshRemaining ?? autoRefreshSeconds,
+                  )}
+                </span>
+              ) : null}
+            </button>
+          </Dropdown>
         </div>
         <div className="app-web-preview-address">
           <Input

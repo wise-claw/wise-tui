@@ -2604,6 +2604,50 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
   color: var(--ant-color-text-quaternary);
 }
 
+.app-web-preview-auto-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.app-web-preview-auto-refresh-btn:not(:disabled):hover {
+  color: var(--ant-color-text);
+  background: var(--ant-color-fill-secondary);
+}
+
+.app-web-preview-auto-refresh-btn:disabled {
+  color: var(--ant-color-text-quaternary);
+  cursor: not-allowed;
+}
+
+.app-web-preview-auto-refresh-btn--active {
+  color: var(--ant-color-primary);
+  background: var(--ant-color-primary-bg);
+}
+
+.app-web-preview-auto-refresh-btn--active:not(:disabled):hover {
+  color: var(--ant-color-primary-hover, var(--ant-color-primary));
+  background: var(--ant-color-primary-bg-hover, var(--ant-color-primary-bg));
+}
+
+.app-web-preview-auto-refresh-badge {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
 .app-web-preview-address {
   flex: 1 1 0;
   min-width: 80px;

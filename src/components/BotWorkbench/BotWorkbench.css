@@ -706,14 +706,11 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
 .bot-roster-row__engine {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   flex-shrink: 0;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--wise-chip-bg-subtle, color-mix(in srgb, var(--ant-color-fill-secondary) 70%, transparent));
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 75%, transparent);
-  color: var(--ant-color-text-secondary);
-  font-size: 10.5px;
+  padding: 0;
+  color: var(--ant-color-text-tertiary);
+  font-size: 11px;
   line-height: 1.35;
 }
 
@@ -735,12 +732,9 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
   width: fit-content;
   max-width: 100%;
   margin-top: 2px;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--wise-chip-bg-subtle, color-mix(in srgb, var(--ant-color-fill-secondary) 70%, transparent));
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 75%, transparent);
-  color: var(--ant-color-text-secondary);
-  font-size: 10.5px;
+  padding: 0;
+  color: var(--ant-color-text-tertiary);
+  font-size: 11px;
   line-height: 1.35;
 }
 
@@ -1001,10 +995,17 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
   min-width: max-content;
 }
 
+.bot-studio-topbar__avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .bot-studio-topbar__name {
   min-width: 0;
   flex: 0 1 auto;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--ant-color-text);
   overflow: hidden;
@@ -1182,6 +1183,43 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
   gap: 6px;
   padding: 0 10px 0 11px;
   box-shadow: none;
+}
+
+.bot-floating-pill--idle {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.bot-floating-pill--idle:hover {
+  border-color: var(--ant-color-border-secondary);
+  background: var(--wise-row-hover-bg);
+  box-shadow: none;
+}
+
+:root[data-wise-theme="dark"] .bot-floating-pill--idle {
+  background: transparent;
+  border-color: transparent;
+}
+
+:root[data-wise-theme="dark"] .bot-floating-pill--idle:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.bot-floating-pill__meta--ready {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.bot-floating-pill__ready-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ant-color-success, #52c41a);
+  flex-shrink: 0;
 }
 
 .bot-floating-pill--compact .bot-floating-pill__meta {
@@ -1870,7 +1908,39 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
 /* ── Composer & Context Meter ── */
 
 .bot-studio-composer-wrap {
-  padding: 6px var(--wise-reading-gutter-x, clamp(16px, 2vw, 28px)) 10px;
+  padding: 6px var(--wise-reading-gutter-x, clamp(16px, 2vw, 28px)) 12px;
+  flex-shrink: 0;
+}
+
+.bot-studio-failure-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  padding: 5px 8px 5px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-error-border, #ffccc7) 65%, transparent);
+  background: color-mix(in srgb, var(--ant-color-error-bg, #fff2f0) 55%, var(--wise-surface-canvas));
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+:root[data-wise-theme="dark"] .bot-studio-failure-bar {
+  border-color: rgba(255, 120, 117, 0.24);
+  background: rgba(255, 77, 79, 0.08);
+}
+
+.bot-studio-failure-bar__text {
+  flex: 1;
+  min-width: 0;
+  color: var(--ant-color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-studio-failure-bar__actions {
   flex-shrink: 0;
 }
 
@@ -3248,7 +3318,13 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease;
+  opacity: 0;
+  transition: opacity 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.bot-roster-section:hover .bot-roster-section__add,
+.bot-roster-section:focus-within .bot-roster-section__add {
+  opacity: 1;
 }
 
 .bot-roster-section__add:hover {

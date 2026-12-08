@@ -985,6 +985,9 @@ async fn run_management(app: AppHandle, cmd: String, body: Value) -> CResult<Val
     if cmd == "ui.open-web" {
         return super::open_web::dispatch(&app, &body);
     }
+    if cmd == "ui.reload-web" {
+        return super::open_web::dispatch_reload(&app, &body);
+    }
     let out = match cmd.as_str() {
         "capabilities.probe" => serde_json::to_value(super::commands::collab_probe_engine(app.clone()).await?)?,
         "catalog.skills.list" => {
