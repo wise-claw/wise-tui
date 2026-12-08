@@ -45,6 +45,7 @@ import "./BrowserStartPage.css";
 interface BrowserStartPageProps {
   isActive: boolean;
   onNavigate: (url: string) => void;
+  onClearAllSession?: () => Promise<void> | void;
 }
 
 function pad2(value: number): string {
@@ -79,7 +80,11 @@ const BrowserStartClock = memo(function BrowserStartClock({ isActive }: { isActi
   );
 });
 
-export function BrowserStartPage({ isActive, onNavigate }: BrowserStartPageProps) {
+export function BrowserStartPage({
+  isActive,
+  onNavigate,
+  onClearAllSession,
+}: BrowserStartPageProps) {
   const [settings, setSettings] = useState(loadBrowserStartPageSettings);
   const [shortcuts, setShortcuts] = useState(loadBrowserShortcuts);
   const [history, setHistory] = useState(loadBrowserHistory);
@@ -252,6 +257,23 @@ export function BrowserStartPage({ isActive, onNavigate }: BrowserStartPageProps
         <span>显示最近访问</span>
         <Switch size="small" checked={settings.showHistory} onChange={(checked) => updateSettings({ showHistory: checked })} />
       </div>
+      {onClearAllSession ? (
+        <div className="bsp-customize-row">
+          <span>登录态持久化 · 已开启</span>
+          <Popconfirm
+            title="清除全部内嵌浏览器登录态？"
+            description="仅清理 Wise 浏览器的网站 Cookie 与缓存，不影响主应用数据。"
+            okText="清除"
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => onClearAllSession()}
+          >
+            <Button size="small" danger type="text" icon={<DeleteOutlined />}>
+              清除
+            </Button>
+          </Popconfirm>
+        </div>
+      ) : null}
       <Button
         size="small"
         icon={<UndoOutlined />}

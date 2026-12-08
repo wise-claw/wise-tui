@@ -33,6 +33,11 @@ export interface WebPreviewRemoteState {
   canGoForward: boolean;
 }
 
+export interface WebPreviewClearResult {
+  scope: "site" | "all";
+  clearedCookies: number | null;
+}
+
 interface RuntimeEntry {
   tabId: string;
   label: string;
@@ -400,4 +405,23 @@ export function destroyWebPreview(tabId: string): void {
   syncOverlayGuard();
   if (!entry.created) return;
   void invoke("web_preview_close", { label: entry.label }).catch(() => {});
+}
+
+/**
+ * 清除内嵌浏览器持久化登录态与站点数据：
+ * - 传入 `url`（http/https）时仅清理该站点的 Cookie 与当前标签页 Web Storage；
+ * - 未传 `url` 时清理内嵌浏览器独立持久化存储中的全部登录态（不影响主应用数据）。
+ */
+export async function clearWebPreviewBrowsingData(options?: {
+  tabId?: string;
+  url?: string;
+}): Promise<WebPreviewClearResult> {
+  if (!isWebPreviewRuntimeAvailable()) {
+    throw new Error("网页预览仅在桌面应用内可用");
+  }
+  const entry = options?.tabId ? entries.get(options.tabId) : undefined;
+  return invoke<WebPreviewClearResult>("web_preview_clear_browsing_data", {
+    label: entry?.created ? entry.label : null,
+    url: options?.url ?? null,
+  });
 }

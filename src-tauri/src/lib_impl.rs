@@ -850,6 +850,7 @@ pub fn run() {
             web_preview::web_preview_read_state,
             web_preview::web_preview_close,
             web_preview::web_preview_close_all,
+            web_preview::web_preview_clear_browsing_data,
             code_review_commands::code_review_collect_diff,
             code_review_commands::code_review_save_run,
             code_review_commands::code_review_list_runs,

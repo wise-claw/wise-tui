@@ -6,22 +6,25 @@
  * 视图切走 / LRU 逐出）只隐藏，重挂载复用；关闭 tab 才由 hook 调 destroy。
  * 几何用 rAF + ResizeObserver 同步到原生层（viewport 坐标即窗口内容坐标）。
  */
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Button, Input, message, Spin, type InputRef } from "antd";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Button, Dropdown, Input, message, Modal, Spin, type InputRef, type MenuProps } from "antd";
 import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
   CloseOutlined,
   CopyOutlined,
+  DeleteOutlined,
   ExportOutlined,
   GlobalOutlined,
   LoadingOutlined,
   ReloadOutlined,
+  SafetyCertificateOutlined,
   WarningOutlined,
   ZoomInOutlined,
   ZoomOutOutlined,
 } from "@ant-design/icons";
 import {
+  clearWebPreviewBrowsingData,
   ensureWebPreview,
   focusWebPreview,
   goBackWebPreview,
@@ -348,6 +351,73 @@ export function WebPageTabSurface({
   const handleOpenExternal = useCallback(() => {
     void openExternalUrl(stateRef.current.url || stateRef.current.initialUrl);
   }, []);
+  const handleClearSiteSession = useCallback(async () => {
+    const currentUrl = stateRef.current.url;
+    if (!/^https?:\/\//i.test(currentUrl)) return;
+    try {
+      const result = await clearWebPreviewBrowsingData({ tabId: state.id, url: currentUrl });
+      const countText =
+        typeof result.clearedCookies === "number" ? `（已移除 ${result.clearedCookies} 条 Cookie）` : "";
+      message.success(`已清除当前站点登录态${countText}`);
+      if (readyRef.current) {
+        patchRef.current({ loading: true, error: null });
+        void reloadWebPreview(state.id).catch(() => {});
+      }
+    } catch (error) {
+      message.error(toUiErrorMessage(error));
+    }
+  }, [state.id]);
+  const handleClearAllSession = useCallback(async () => {
+    try {
+      await clearWebPreviewBrowsingData({ tabId: state.id });
+      message.success("已清除全部内嵌浏览器登录态");
+      if (readyRef.current && !isWebPreviewBlankUrl(stateRef.current.url)) {
+        patchRef.current({ loading: true, error: null });
+        void reloadWebPreview(state.id).catch(() => {});
+      }
+    } catch (error) {
+      message.error(toUiErrorMessage(error));
+    }
+  }, [state.id]);
+  const confirmClearAllSession = useCallback(() => {
+    Modal.confirm({
+      title: "清除全部内嵌浏览器登录态？",
+      content: "将移除 Wise 内嵌浏览器保存的所有网站 Cookie 与本地存储（不影响 Wise 主应用数据）。",
+      okText: "清除",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: handleClearAllSession,
+    });
+  }, [handleClearAllSession]);
+  const isHttpPage = /^https?:\/\//i.test(state.url);
+  const sessionMenuItems = useMemo<MenuProps["items"]>(() => {
+    const items: MenuProps["items"] = [
+      {
+        key: "session-status",
+        label: "登录态已持久化（跨标签与重启保留）",
+        disabled: true,
+      },
+      { type: "divider" },
+    ];
+    if (isHttpPage) {
+      items.push({
+        key: "clear-site",
+        icon: <DeleteOutlined />,
+        label: "清除当前站点登录态",
+        onClick: () => {
+          void handleClearSiteSession();
+        },
+      });
+    }
+    items.push({
+      key: "clear-all",
+      icon: <DeleteOutlined />,
+      danger: true,
+      label: "清除全部浏览器登录态",
+      onClick: confirmClearAllSession,
+    });
+    return items;
+  }, [isHttpPage, handleClearSiteSession, confirmClearAllSession]);
   const handleRetry = useCallback(() => {
     patchRef.current({ error: null, loading: true });
     if (!ready) {
@@ -486,6 +556,15 @@ export function WebPageTabSurface({
             aria-label="放大"
           />
           <span className="app-web-preview-toolbar-divider" aria-hidden="true" />
+          <Dropdown menu={{ items: sessionMenuItems }} trigger={["click"]} placement="bottomRight">
+            <Button
+              type="text"
+              size="small"
+              icon={<SafetyCertificateOutlined />}
+              title="登录态管理（已开启持久化）"
+              aria-label="登录态管理"
+            />
+          </Dropdown>
           <Button
             type="text"
             size="small"
@@ -518,7 +597,11 @@ export function WebPageTabSurface({
           }}
         />
         {isBlank ? (
-          <BrowserStartPage isActive={isActive} onNavigate={navigateTo} />
+          <BrowserStartPage
+            isActive={isActive}
+            onNavigate={navigateTo}
+            onClearAllSession={handleClearAllSession}
+          />
         ) : null}
         {!ready && !state.error && !isBlank ? (
           <div className="app-web-preview-connecting">

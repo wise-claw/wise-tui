@@ -14,12 +14,38 @@
 
 use serde::Serialize;
 use std::collections::HashMap;
+#[cfg(not(target_os = "macos"))]
+use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::webview::{Color, NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl};
 
 pub const WEB_PREVIEW_LABEL_PREFIX: &str = "web-preview-";
+
+/// 内嵌浏览器（Wise 浏览）专用持久化存储标识（固定 UUID v5 布局，不可随意变更）：
+/// - macOS 14+ 映射到独立持久化 `WKWebsiteDataStore::dataStoreForIdentifier`，
+///   所有 `web-preview-*` 标签页与窗口共享 Cookie / localStorage / IndexedDB 登录态，
+///   跨标签关闭与应用重启持续保留，且与主应用 `defaultDataStore` 隔离（清除登录态不会误伤主应用数据）。
+/// - macOS < 14 由 wry 自动回退 `defaultDataStore`。
+#[cfg(target_os = "macos")]
+const WEB_PREVIEW_DATA_STORE_ID: [u8; 16] = [
+    0x57, 0x69, 0x73, 0x65, // "Wise"
+    0x57, 0x65, 0x50, 0x72, // "WePr" (version 5 nibble = 0x50)
+    0x8b, 0x65, 0x65, 0x70, // variant 1 (0x80..0xbf) + "eep"
+    0x41, 0x75, 0x74, 0x68, // "Auth"
+];
+
+/// macOS WKWebView 默认 UA 不含 `Version/... Safari/...`，Google / GitHub / 部分 SSO 登录页会拦截裸 WebView。
+/// 补齐标准桌面 Safari UA 以保证常见站点登录流程正常。
+#[cfg(target_os = "macos")]
+const WEB_PREVIEW_MACOS_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+
+/// Windows (WebView2) / Linux (WebKitGTK) 专用持久化用户数据目录名：
+/// - Linux WebKitGTK 仅在显式提供 `data_directory` 时才启用 Cookie 持久化文件；
+/// - Windows WebView2 使用独立用户数据目录，与主应用隔离且跨重启保留登录态。
+#[cfg(not(target_os = "macos"))]
+const WEB_PREVIEW_PROFILE_DIR_NAME: &str = "web-preview-profile";
 
 const NAVIGATION_EVENT: &str = "web-preview://navigation";
 const PAGE_LOAD_EVENT: &str = "web-preview://page-load";
@@ -178,6 +204,95 @@ pub struct WebPreviewState {
     can_go_forward: bool,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebPreviewClearResult {
+    /// "site" | "all"
+    scope: String,
+    /// 按站点清理或回退逐条删 Cookie 时移除的 Cookie 数量（整库清理时为 None）。
+    cleared_cookies: Option<usize>,
+}
+
+/// 判断 Cookie 的 domain 是否归属于目标主机（兼容 `.example.com` 通配父域）。
+fn cookie_matches_host(cookie_domain: &str, host: &str) -> bool {
+    let domain = cookie_domain.trim().trim_start_matches('.').to_ascii_lowercase();
+    let host = host.trim().trim_start_matches('.').to_ascii_lowercase();
+    if domain.is_empty() || host.is_empty() {
+        return false;
+    }
+    if host == domain {
+        return true;
+    }
+    host.ends_with(&format!(".{domain}"))
+}
+
+#[cfg(target_os = "macos")]
+fn macos_major_version() -> Option<u32> {
+    let mut buf = [0u8; 64];
+    let mut len = buf.len();
+    let name = b"kern.osproductversion\0";
+    let rc = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr() as *const libc::c_char,
+            buf.as_mut_ptr() as *mut libc::c_void,
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 || len == 0 {
+        return None;
+    }
+    let slice = &buf[..len.saturating_sub(1)];
+    let version = std::str::from_utf8(slice).ok()?;
+    version.split('.').next()?.parse::<u32>().ok()
+}
+
+/// macOS 14+ 才支持 `WKWebsiteDataStore::dataStoreForIdentifier` 独立存储；
+/// 低版本会回退共享 `defaultDataStore`，此时不可调用 `clear_all_browsing_data` 以免误清主应用 localStorage。
+#[cfg(target_os = "macos")]
+fn has_isolated_web_preview_store() -> bool {
+    macos_major_version().map(|v| v >= 14).unwrap_or(false)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn web_preview_profile_dir(app: &AppHandle) -> Option<PathBuf> {
+    let base = app
+        .path()
+        .app_local_data_dir()
+        .ok()
+        .or_else(|| dirs::data_local_dir().map(|d| d.join("com.wise.desktop")))?;
+    let dir = base.join(WEB_PREVIEW_PROFILE_DIR_NAME);
+    if let Err(err) = std::fs::create_dir_all(&dir) {
+        eprintln!("[web_preview] create profile dir failed: {err}");
+        return None;
+    }
+    Some(dir)
+}
+
+/// 为内嵌浏览器子 webview 配置跨标签/跨重启共享的持久化存储（非无痕）。
+fn apply_persistent_session_config<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    builder: WebviewBuilder<R>,
+) -> WebviewBuilder<R> {
+    let builder = builder.incognito(false);
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        builder
+            .data_store_identifier(WEB_PREVIEW_DATA_STORE_ID)
+            .user_agent(WEB_PREVIEW_MACOS_USER_AGENT)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Some(dir) = web_preview_profile_dir(app) {
+            builder.data_directory(dir)
+        } else {
+            builder
+        }
+    }
+}
+
 /// 创建子 webview。幂等：label 已存在时直接返回（前端 keep-alive 重挂载复用）。
 #[tauri::command]
 pub fn web_preview_create(
@@ -222,8 +337,11 @@ pub fn web_preview_create(
     let new_window_window = window_label.clone();
     let allow_local_html = parsed.scheme() == "file";
 
-    let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed))
-        .background_color(if dark {
+    let builder = apply_persistent_session_config(
+        &app,
+        WebviewBuilder::new(&label, WebviewUrl::External(parsed)),
+    )
+    .background_color(if dark {
             Color(24, 24, 26, 255)
         } else {
             Color(255, 255, 255, 255)
@@ -494,6 +612,117 @@ pub fn web_preview_close_all(app: AppHandle, window_label: String) -> Result<(),
     Ok(())
 }
 
+/// 清除内嵌浏览器的登录态与站点数据：
+/// - 传入 `url`（http/https）时仅清理该站点域名及其父域 Cookie，并清理目标标签页的 Web Storage；
+/// - 未传入 `url` 时清理内嵌浏览器独立持久化存储中的全部登录态（Cookie / localStorage / IndexedDB / 缓存）。
+///   若当前平台为 macOS < 14（回退共享 defaultDataStore），则仅逐条删除 HTTP(S) Cookie，避免误伤主应用数据。
+#[tauri::command]
+pub async fn web_preview_clear_browsing_data(
+    app: AppHandle,
+    label: Option<String>,
+    url: Option<String>,
+) -> Result<WebPreviewClearResult, String> {
+    let target_webview = if let Some(ref lbl) = label {
+        validate_label(lbl)?;
+        app.get_webview(lbl)
+    } else {
+        app.webviews()
+            .into_iter()
+            .find(|(k, _)| k.starts_with(WEB_PREVIEW_LABEL_PREFIX))
+            .map(|(_, v)| v)
+    };
+
+    if let Some(raw_url) = url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let parsed = Url::parse(raw_url).map_err(|_| "无效的站点地址".to_string())?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err("仅支持清理 http / https 站点的登录态".to_string());
+        }
+        let host = parsed
+            .host_str()
+            .ok_or_else(|| "站点地址缺少主机名".to_string())?
+            .to_string();
+        let webview = target_webview
+            .ok_or_else(|| "当前没有活动的浏览器标签页可用于清理站点登录态".to_string())?;
+
+        let all_cookies = webview
+            .cookies()
+            .map_err(|e| format!("读取浏览器 Cookie 失败：{e}"))?;
+        let mut removed = 0usize;
+        for cookie in all_cookies {
+            let domain_matches = cookie
+                .domain()
+                .map(|d| cookie_matches_host(d, &host))
+                .unwrap_or(false);
+            if domain_matches && webview.delete_cookie(cookie).is_ok() {
+                removed += 1;
+            }
+        }
+        // 同步清理当前页面同源的 localStorage / sessionStorage（很多现代站点把 token 存在这里）。
+        let _ = webview.eval(
+            "try{localStorage.clear();}catch(e){}try{sessionStorage.clear();}catch(e){}",
+        );
+        return Ok(WebPreviewClearResult {
+            scope: "site".to_string(),
+            cleared_cookies: Some(removed),
+        });
+    }
+
+    if let Some(webview) = target_webview {
+        #[cfg(target_os = "macos")]
+        {
+            if has_isolated_web_preview_store() {
+                webview
+                    .clear_all_browsing_data()
+                    .map_err(|e| format!("清除浏览器登录态失败：{e}"))?;
+                return Ok(WebPreviewClearResult {
+                    scope: "all".to_string(),
+                    cleared_cookies: None,
+                });
+            }
+            let all_cookies = webview
+                .cookies()
+                .map_err(|e| format!("读取浏览器 Cookie 失败：{e}"))?;
+            let mut removed = 0usize;
+            for cookie in all_cookies {
+                if webview.delete_cookie(cookie).is_ok() {
+                    removed += 1;
+                }
+            }
+            return Ok(WebPreviewClearResult {
+                scope: "all".to_string(),
+                cleared_cookies: Some(removed),
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            webview
+                .clear_all_browsing_data()
+                .map_err(|e| format!("清除浏览器登录态失败：{e}"))?;
+            return Ok(WebPreviewClearResult {
+                scope: "all".to_string(),
+                cleared_cookies: None,
+            });
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Some(dir) = web_preview_profile_dir(&app) {
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::create_dir_all(&dir);
+        }
+        return Ok(WebPreviewClearResult {
+            scope: "all".to_string(),
+            cleared_cookies: None,
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        Err("请先打开任意内嵌浏览器标签页后再清除登录态".to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,5 +821,27 @@ mod tests {
             assert!(parse_http_url(file_url.as_str()).is_ok());
         }
         let _ = std::fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn cookie_domain_matching() {
+        assert!(cookie_matches_host("github.com", "github.com"));
+        assert!(cookie_matches_host(".github.com", "github.com"));
+        assert!(cookie_matches_host(".github.com", "gist.github.com"));
+        assert!(cookie_matches_host(".bilibili.com", "www.bilibili.com"));
+        assert!(cookie_matches_host("GITHUB.COM", "api.github.com"));
+        assert!(!cookie_matches_host("github.com", "notgithub.com"));
+        assert!(!cookie_matches_host("sub.github.com", "github.com"));
+        assert!(!cookie_matches_host("", "github.com"));
+        assert!(!cookie_matches_host(".github.com", ""));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn persistent_data_store_id_is_valid_uuid_v5() {
+        assert_eq!(WEB_PREVIEW_DATA_STORE_ID.len(), 16);
+        assert_eq!(WEB_PREVIEW_DATA_STORE_ID[6] & 0xf0, 0x50);
+        assert_eq!(WEB_PREVIEW_DATA_STORE_ID[8] & 0xc0, 0x80);
+        assert!(macos_major_version().is_some());
     }
 }

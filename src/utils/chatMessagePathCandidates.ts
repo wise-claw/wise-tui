@@ -49,10 +49,12 @@ function isPureNumericSlash(path: string): boolean {
 function looksLikePathCandidate(probePath: string): boolean {
   if (!probePath || probePath.length > 320) return false;
   if (probePath === "/" || probePath === "." || probePath === "..") return false;
+  // 目录路径（以 `/` 结尾）无法在编辑器中打开，不作为可点击候选，避免标蓝误导。
+  if (probePath.endsWith("/")) return false;
   if (probePath.includes("..")) return false;
   if (isPureNumericSlash(probePath)) return false;
 
-  // 带目录分隔符（如 `src/App.tsx`、`src/components/GitPanel/`、`~/foo`、`/Users/...`）
+  // 带目录分隔符（如 `src/App.tsx`、`~/foo`、`/Users/...`）
   if (probePath.includes("/")) {
     const segments = probePath.split("/").filter(Boolean);
     if (segments.length === 0) return false;

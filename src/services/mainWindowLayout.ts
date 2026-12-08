@@ -1,4 +1,4 @@
-import { LogicalSize, PhysicalSize } from "@tauri-apps/api/dpi";
+import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import { invoke } from "@tauri-apps/api/core";
 import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -80,12 +80,151 @@ export async function setMainWindowInnerSize(width: number, height: number): Pro
   await win.setSize(new PhysicalSize(Math.round(width), Math.round(height)));
 }
 
+export interface HorizontalWindowFrameInput {
+  currentX: number;
+  currentInnerWidth: number;
+  currentOuterWidth: number;
+  targetInnerWidth: number;
+  minInnerWidth: number;
+  workAreaLeft: number;
+  workAreaWidth: number;
+  preferredXShift?: number;
+}
+
+export interface HorizontalWindowFrameResult {
+  nextX: number;
+  nextInnerWidth: number;
+  actualWidthDelta: number;
+  actualXShift: number;
+}
+
+export interface MainWindowWidthAdjustmentResult {
+  widthDelta: number;
+  xShift: number;
+}
+
+/**
+ * 计算水平调整窗口宽度后的目标位置与内宽（同一坐标系，物理或逻辑像素均可）：
+ * - 目标外宽不超过当前屏幕工作区宽度；
+ * - 若右边缘会超出工作区右边界，则向左平移窗口使其右边缘贴齐工作区右边界，避免撑出屏幕；
+ * - 若向左平移后左边缘超出工作区左边界，则钳制到工作区左边界。
+ */
+export function computeClampedHorizontalWindowFrame(
+  input: HorizontalWindowFrameInput,
+): HorizontalWindowFrameResult {
+  const {
+    currentX,
+    currentInnerWidth,
+    currentOuterWidth,
+    targetInnerWidth,
+    minInnerWidth,
+    workAreaLeft,
+    workAreaWidth,
+    preferredXShift = 0,
+  } = input;
+
+  const frameWidth = Math.max(0, currentOuterWidth - currentInnerWidth);
+  const maxInnerWidth = Math.max(minInnerWidth, Math.floor(workAreaWidth - frameWidth));
+  const desiredInnerWidth = Math.max(minInnerWidth, Math.round(targetInnerWidth));
+  const nextInnerWidth =
+    workAreaWidth > 0 ? Math.min(desiredInnerWidth, maxInnerWidth) : desiredInnerWidth;
+  const nextOuterWidth = nextInnerWidth + frameWidth;
+
+  const workAreaRight = workAreaLeft + workAreaWidth;
+  const candidateX = Math.round(currentX + preferredXShift);
+  let nextX = candidateX;
+
+  if (workAreaWidth > 0) {
+    if (nextX + nextOuterWidth > workAreaRight) {
+      nextX = Math.max(workAreaLeft, Math.floor(workAreaRight - nextOuterWidth));
+    } else if (preferredXShift < 0 && nextX < workAreaLeft) {
+      nextX = workAreaLeft;
+    }
+  }
+
+  return {
+    nextX,
+    nextInnerWidth,
+    actualWidthDelta: nextInnerWidth - currentInnerWidth,
+    actualXShift: nextX - currentX,
+  };
+}
+
 /**
  * 按逻辑像素设置主窗口 **inner** 尺寸（与 `window.innerWidth` / `innerHeight` 一致）。
+ * 若新宽度在当前窗口位置下会撑出所在屏幕工作区右侧，则自动向左平移并钳制到屏幕工作区宽度内。
  */
-export async function setMainWindowLogicalInnerSize(width: number, height: number): Promise<void> {
+export async function setMainWindowLogicalInnerSize(
+  width: number,
+  height: number,
+  options?: { preferredXShiftLogical?: number; minLogicalWidth?: number },
+): Promise<MainWindowWidthAdjustmentResult> {
   const win = getCurrentWindow();
-  await win.setSize(new LogicalSize(Math.round(width), Math.round(height)));
+  const preferredXShiftLogical = options?.preferredXShiftLogical ?? 0;
+  const minLogicalWidth = options?.minLogicalWidth ?? 320;
+  const targetHeight = Math.round(height);
+  const fallbackTargetWidth = Math.max(minLogicalWidth, Math.round(width));
+
+  try {
+    const [monitor, scaleFactor, outerPos, outerSize, innerSize] = await Promise.all([
+      currentMonitor(),
+      win.scaleFactor(),
+      win.outerPosition(),
+      win.outerSize(),
+      win.innerSize(),
+    ]);
+    const scale = Number.isFinite(scaleFactor) && scaleFactor > 0 ? scaleFactor : 1;
+    const workArea =
+      monitor?.workArea ?? (monitor ? { position: monitor.position, size: monitor.size } : null);
+
+    if (workArea && workArea.size.width > 0) {
+      const frame = computeClampedHorizontalWindowFrame({
+        currentX: outerPos.x,
+        currentInnerWidth: innerSize.width,
+        currentOuterWidth: outerSize.width,
+        targetInnerWidth: width * scale,
+        minInnerWidth: Math.round(minLogicalWidth * scale),
+        workAreaLeft: workArea.position.x,
+        workAreaWidth: workArea.size.width,
+        preferredXShift: preferredXShiftLogical * scale,
+      });
+
+      const targetPhysicalHeight = Math.round(height * scale);
+      const needsMove = frame.nextX !== outerPos.x;
+      const needsResize =
+        frame.nextInnerWidth !== innerSize.width || targetPhysicalHeight !== innerSize.height;
+
+      // 变宽且左移时先移位再扩宽，避免扩宽瞬间撑出屏幕右侧；
+      // 变窄且右移时先缩窄再移位，避免右移瞬间撑出屏幕右侧。
+      if (needsMove && frame.nextX < outerPos.x) {
+        await win.setPosition(new PhysicalPosition(frame.nextX, outerPos.y));
+        if (needsResize) {
+          await win.setSize(new PhysicalSize(frame.nextInnerWidth, targetPhysicalHeight));
+        }
+      } else {
+        if (needsResize) {
+          await win.setSize(new PhysicalSize(frame.nextInnerWidth, targetPhysicalHeight));
+        }
+        if (needsMove) {
+          await win.setPosition(new PhysicalPosition(frame.nextX, outerPos.y));
+        }
+      }
+
+      return {
+        widthDelta: frame.actualWidthDelta / scale,
+        xShift: frame.actualXShift / scale,
+      };
+    }
+  } catch {
+    /* 探测屏幕/位置失败时回退到直接 setSize */
+  }
+
+  const beforeLogicalWidth = typeof window !== "undefined" ? window.innerWidth : fallbackTargetWidth;
+  await win.setSize(new LogicalSize(fallbackTargetWidth, targetHeight));
+  return {
+    widthDelta: fallbackTargetWidth - beforeLogicalWidth,
+    xShift: 0,
+  };
 }
 
 /** 按当前三栏布局同步主窗口逻辑最小尺寸（宽度由布局决定，并 clamp 到屏幕可用宽度内）。 */
@@ -140,17 +279,35 @@ export async function toggleMainWindowFullscreen(): Promise<void> {
   }
 }
 
-/** 在保持高度的前提下，按逻辑像素增减主窗口 inner 宽度（用于侧栏收起/展开时由窗口承接宽度变化）。 */
-export async function adjustMainWindowLogicalWidthByDelta(deltaLogical: number): Promise<void> {
-  if (deltaLogical === 0) return;
-  if (typeof window === "undefined") return;
+/** 在保持高度的前提下，按逻辑像素增减主窗口 inner 宽度（用于侧栏收起/展开时由窗口承接宽度变化），并保证不撑出当前屏幕右侧。 */
+export async function adjustMainWindowLogicalWidthByDelta(
+  deltaLogical: number,
+  options?: { preferredXShiftLogical?: number },
+): Promise<MainWindowWidthAdjustmentResult> {
+  const preferredXShiftLogical = options?.preferredXShiftLogical ?? 0;
+  if (deltaLogical === 0 && preferredXShiftLogical === 0) {
+    return { widthDelta: 0, xShift: 0 };
+  }
+  if (typeof window === "undefined") {
+    return { widthDelta: 0, xShift: 0 };
+  }
   try {
-    await setMainWindowLogicalInnerSize(
-      Math.max(320, window.innerWidth + deltaLogical),
-      window.innerHeight,
+    const win = getCurrentWindow();
+    if ((await win.isMaximized()) || (await win.isFullscreen())) {
+      return { widthDelta: 0, xShift: 0 };
+    }
+    const [scaleFactor, inner] = await Promise.all([win.scaleFactor(), win.innerSize()]);
+    const scale = Number.isFinite(scaleFactor) && scaleFactor > 0 ? scaleFactor : 1;
+    const currentLogicalWidth = inner.width / scale;
+    const currentLogicalHeight = inner.height / scale;
+    return await setMainWindowLogicalInnerSize(
+      Math.max(320, currentLogicalWidth + deltaLogical),
+      currentLogicalHeight,
+      { preferredXShiftLogical },
     );
   } catch {
     /* 浏览器 dev / 非 Tauri */
+    return { widthDelta: 0, xShift: 0 };
   }
 }
 

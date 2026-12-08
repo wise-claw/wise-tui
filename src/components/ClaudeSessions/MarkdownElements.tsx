@@ -41,17 +41,14 @@ function hasNonEmptyTextSelection(): boolean {
   return Boolean(window.getSelection()?.toString());
 }
 
-function renderResolvedPathButton(
+function renderResolvedFileButton(
   token: ChatPathToken,
-  kind: ProbedProjectPathKind,
   repositoryPath: string | null,
   key: string,
   extraClassName?: string,
 ): ReactNode {
-  const isDirectory = kind === "dir";
-  const actionTitle = isDirectory
-    ? `打开目录：${token.probePath}`
-    : token.line != null
+  const actionTitle =
+    token.line != null
       ? `打开文件：${token.probePath}（第 ${token.line} 行）`
       : `打开文件：${token.probePath}`;
   return (
@@ -59,7 +56,7 @@ function renderResolvedPathButton(
       key={key}
       type="button"
       className={`app-markdown-path-link${extraClassName ? ` ${extraClassName}` : ""}`}
-      data-path-kind={kind}
+      data-path-kind="file"
       data-path-target={token.probePath}
       title={actionTitle}
       onClick={(event: MouseEvent<HTMLButtonElement>) => {
@@ -67,7 +64,7 @@ function renderResolvedPathButton(
         event.preventDefault();
         event.stopPropagation();
         openChatMessagePath(event, repositoryPath, token.probePath, {
-          isDirectory,
+          isDirectory: false,
           line: token.line,
         });
       }}
@@ -92,16 +89,15 @@ function linkifyPlainTextWithResolvedPaths(
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i]!;
     const kind = resolvedPaths.get(token.probePath);
-    if (!kind) continue;
+    if (kind !== "file") continue;
 
     if (!nodes) nodes = [];
     if (token.start > cursor) {
       nodes.push(text.slice(cursor, token.start));
     }
     nodes.push(
-      renderResolvedPathButton(
+      renderResolvedFileButton(
         token,
-        kind,
         repositoryPath,
         `path-${token.start}-${i}`,
       ),
@@ -292,22 +288,21 @@ const MarkdownChatLink: NonNullable<Components["a"]> = ({ href, children, node: 
       }
       const token = parseInlineCodePathToken(decodedHref) ?? parseInlineCodePathToken(href);
       const localKind = token ? resolvedPaths.get(token.probePath) : undefined;
-      if (token && localKind) {
-        const isDirectory = localKind === "dir";
+      if (token && localKind === "file") {
         return (
           <a
             {...props}
             href={href}
             className="app-markdown-link app-markdown-path-link"
-            data-path-kind={localKind}
+            data-path-kind="file"
             data-path-target={token.probePath}
-            title={isDirectory ? `打开目录：${token.probePath}` : `打开文件：${token.probePath}`}
+            title={`打开文件：${token.probePath}`}
             onClick={(event) => {
               if (hasNonEmptyTextSelection()) return;
               event.preventDefault();
               event.stopPropagation();
               openChatMessagePath(event, repositoryPath, token.probePath, {
-                isDirectory,
+                isDirectory: false,
                 line: token.line,
               });
             }}
@@ -527,10 +522,10 @@ function MarkdownInlineCode({
   if (isSingleLineInline && resolvedPaths.size > 0) {
     const token = parseInlineCodePathToken(children);
     const kind = token ? resolvedPaths.get(token.probePath) : undefined;
-    if (token && kind) {
+    if (token && kind === "file") {
       return (
         <code className={className} {...props}>
-          {renderResolvedPathButton(token, kind, repositoryPath, "inline-code-path", "app-markdown-path-link--code")}
+          {renderResolvedFileButton(token, repositoryPath, "inline-code-path", "app-markdown-path-link--code")}
         </code>
       );
     }

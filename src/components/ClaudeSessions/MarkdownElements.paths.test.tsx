@@ -64,18 +64,20 @@ afterEach(() => {
 });
 
 describe("MarkdownBody 会话路径点击打开", () => {
-  test("仅对存在的目录与文件渲染可点击入口，点击分别派发目录定位与文件行号打开事件", async () => {
-    // 预热缓存，模拟后端批量探测结果：GitPanel 目录与 README 文件存在，不存在的路径保持纯文本
+  test("仅对存在的文件渲染可点击入口，目录（含尾斜杠与无尾斜杠）和不存在的路径保持普通文本", async () => {
+    // 预热缓存，模拟后端批量探测结果：目录（无论是否带尾斜杠）不应标蓝可点，文件正常可点
     await resolveExistingChatPaths(
       "/repo",
       [
         "src/components/GitPanel/",
+        "src/components/GitPanel",
         "design/command-surface/README.md",
         "README.md",
         "missing/does-not-exist.ts",
       ],
       async () => [
         { path: "src/components/GitPanel/", kind: "dir" },
+        { path: "src/components/GitPanel", kind: "dir" },
         { path: "design/command-surface/README.md", kind: "file" },
         { path: "README.md", kind: "file" },
       ],
@@ -84,10 +86,10 @@ describe("MarkdownBody 会话路径点击打开", () => {
     const md = [
       "| 方向 | 依据 |",
       "| --- | --- |",
-      "| 工作区 | src/components/GitPanel/、README.md:54-75 |",
+      "| 工作区 | src/components/GitPanel/、src/components/GitPanel、README.md:54-75 |",
       "| 规划 | design/command-surface/README.md，以及 missing/does-not-exist.ts |",
       "",
-      "行内代码 `src/components/GitPanel/` 也支持打开。",
+      "行内代码目录 `src/components/GitPanel/` 与 `src/components/GitPanel` 不标蓝，行内代码文件 `README.md` 支持打开。",
     ].join("\n");
 
     act(() => {
@@ -102,15 +104,18 @@ describe("MarkdownBody 会话路径点击打开", () => {
       container.querySelectorAll<HTMLButtonElement>(".app-markdown-path-link"),
     );
     expect(buttons.map((b) => b.textContent)).toEqual([
-      "src/components/GitPanel/",
       "README.md:54-75",
       "design/command-surface/README.md",
-      "src/components/GitPanel/",
+      "README.md",
     ]);
-    // 不存在的路径不会变成按钮
+    // 目录与不存在的路径不会变成按钮
+    expect(
+      buttons.some((b) => b.textContent?.includes("GitPanel")),
+    ).toBe(false);
     expect(
       buttons.some((b) => b.textContent?.includes("missing/does-not-exist.ts")),
     ).toBe(false);
+    expect(container.textContent).toContain("src/components/GitPanel/");
     expect(container.textContent).toContain("missing/does-not-exist.ts");
 
     const dispatched: OpenRepositoryFileDetail[] = [];
@@ -119,22 +124,16 @@ describe("MarkdownBody 会话路径点击打开", () => {
     };
     window.addEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
 
-    // 点击目录：isDirectory = true，去除尾部斜杠
-    act(() => buttons[0]!.click());
     // 点击带行号文件：isDirectory = false，line = 54
-    act(() => buttons[1]!.click());
+    act(() => buttons[0]!.click());
     // 点击文件：isDirectory = false，line = null
+    act(() => buttons[1]!.click());
+    // 点击行内代码文件：isDirectory = false，line = null
     act(() => buttons[2]!.click());
 
     window.removeEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
 
     expect(dispatched).toEqual([
-      {
-        repositoryPath: "/repo",
-        relativePath: "src/components/GitPanel",
-        line: null,
-        isDirectory: true,
-      },
       {
         repositoryPath: "/repo",
         relativePath: "README.md",
@@ -144,6 +143,12 @@ describe("MarkdownBody 会话路径点击打开", () => {
       {
         repositoryPath: "/repo",
         relativePath: "design/command-surface/README.md",
+        line: null,
+        isDirectory: false,
+      },
+      {
+        repositoryPath: "/repo",
+        relativePath: "README.md",
         line: null,
         isDirectory: false,
       },

@@ -1929,7 +1929,12 @@ export function ClaudeChatInner({
     terminalPaneVisible,
     auxView,
   } = auxWorkbench;
-  const auxRailWindowDeltaRef = useRef(0);
+  const auxRailWindowAdjustmentRef = useRef<{
+    active: boolean;
+    widthDelta: number;
+    xShift: number;
+    requestId: number;
+  }>({ active: false, widthDelta: 0, xShift: 0, requestId: 0 });
   const centerViewControl = useCenterViewControl();
   const workbenchRef = useRef<HTMLDivElement | null>(null);
   const [auxRailWidth, setAuxRailWidth] = useState(SESSION_AUX_RAIL_DEFAULT_WIDTH_PX);
@@ -1939,7 +1944,7 @@ export function ClaudeChatInner({
     const updateFit = () => {
       // 窗口已经为当前右栏扩展过时，保持扩展锁，避免测量到新宽度后立即收回，
       // 造成“扩展-收回-再扩展”的闪烁循环。
-      if (auxRailWindowDeltaRef.current > 0) {
+      if (auxRailWindowAdjustmentRef.current.active) {
         setAuxRailFitsWindow(false);
         return;
       }
@@ -1956,42 +1961,81 @@ export function ClaudeChatInner({
     paneIndex === 0 && sideBySideAux && !auxRailFitsWindow;
 
   useEffect(() => {
-    if (shouldExpandWindowForAuxRail && auxRailWindowDeltaRef.current === 0) {
+    const state = auxRailWindowAdjustmentRef.current;
+    if (shouldExpandWindowForAuxRail && !state.active) {
       // 右栏打开时中栏适度收窄（默认让出 320px，但保留 460px 下限），
       // 窗口只扩展补足差额；避免固定补 480px 时中栏几乎不变、消息区仍显得过宽。
       const workbenchWidth = workbenchRef.current?.getBoundingClientRect().width ?? 0;
-      if (workbenchWidth <= 0) {
-        // 布局尚未测量：按旧固定扩展量兜底，避免算出过大的差额。
-        auxRailWindowDeltaRef.current = 480;
-        void adjustMainWindowLogicalWidthByDelta(480);
-        return;
-      }
-      const targetMiddleWidth = Math.max(
-        SESSION_AUX_RAIL_MIDDLE_MIN_PX,
-        workbenchWidth - SESSION_AUX_RAIL_MIDDLE_SHRINK_PX,
-      );
-      const delta = Math.max(
-        0,
-        targetMiddleWidth + SESSION_AUX_RAIL_DEFAULT_WIDTH_PX + 9 - workbenchWidth,
-      );
-      auxRailWindowDeltaRef.current = delta;
-      if (delta > 0) {
-        void adjustMainWindowLogicalWidthByDelta(delta);
-      }
+      const requestedDelta =
+        workbenchWidth <= 0
+          ? 480
+          : Math.max(
+              0,
+              Math.max(
+                SESSION_AUX_RAIL_MIDDLE_MIN_PX,
+                workbenchWidth - SESSION_AUX_RAIL_MIDDLE_SHRINK_PX,
+              ) +
+                SESSION_AUX_RAIL_DEFAULT_WIDTH_PX +
+                9 -
+                workbenchWidth,
+            );
+      if (requestedDelta <= 0) return;
+
+      const requestId = state.requestId + 1;
+      auxRailWindowAdjustmentRef.current = {
+        active: true,
+        widthDelta: 0,
+        xShift: 0,
+        requestId,
+      };
+      void adjustMainWindowLogicalWidthByDelta(requestedDelta).then((applied) => {
+        if (auxRailWindowAdjustmentRef.current.requestId !== requestId) {
+          if (applied.widthDelta !== 0 || applied.xShift !== 0) {
+            void adjustMainWindowLogicalWidthByDelta(-applied.widthDelta, {
+              preferredXShiftLogical: -applied.xShift,
+            });
+          }
+          return;
+        }
+        auxRailWindowAdjustmentRef.current = {
+          active: applied.widthDelta > 0 || applied.xShift !== 0,
+          widthDelta: applied.widthDelta,
+          xShift: applied.xShift,
+          requestId,
+        };
+      });
       return;
     }
-    if (!shouldExpandWindowForAuxRail && auxRailWindowDeltaRef.current > 0) {
-      const delta = auxRailWindowDeltaRef.current;
-      auxRailWindowDeltaRef.current = 0;
-      void adjustMainWindowLogicalWidthByDelta(-delta);
+    if (!shouldExpandWindowForAuxRail && state.active) {
+      const { widthDelta, xShift, requestId } = state;
+      auxRailWindowAdjustmentRef.current = {
+        active: false,
+        widthDelta: 0,
+        xShift: 0,
+        requestId: requestId + 1,
+      };
+      if (widthDelta > 0 || xShift !== 0) {
+        void adjustMainWindowLogicalWidthByDelta(-widthDelta, {
+          preferredXShiftLogical: -xShift,
+        });
+      }
     }
   }, [shouldExpandWindowForAuxRail]);
 
   useEffect(() => {
     return () => {
-      const delta = auxRailWindowDeltaRef.current;
-      auxRailWindowDeltaRef.current = 0;
-      if (delta > 0) void adjustMainWindowLogicalWidthByDelta(-delta);
+      const { active, widthDelta, xShift, requestId } = auxRailWindowAdjustmentRef.current;
+      auxRailWindowAdjustmentRef.current = {
+        active: false,
+        widthDelta: 0,
+        xShift: 0,
+        requestId: requestId + 1,
+      };
+      if (active && (widthDelta > 0 || xShift !== 0)) {
+        void adjustMainWindowLogicalWidthByDelta(-widthDelta, {
+          preferredXShiftLogical: -xShift,
+        });
+      }
     };
   }, []);
 

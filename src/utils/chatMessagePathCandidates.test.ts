@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 describe("extractChatPathTokens", () => {
-  test("提取目录、文件与带行号的路径并剥离周围中英文标点", () => {
+  test("提取文件与带行号的路径并剥离周围中英文标点，跳过尾斜杠目录", () => {
     const text =
       "依据：design/command-surface/README.md，目录 src/components/GitPanel/、README.md:54-75，以及 (configNavigation.ts:2)。";
     const tokens = extractChatPathTokens(text);
@@ -26,11 +26,6 @@ describe("extractChatPathTokens", () => {
       {
         displayText: "design/command-surface/README.md",
         probePath: "design/command-surface/README.md",
-        line: null,
-      },
-      {
-        displayText: "src/components/GitPanel/",
-        probePath: "src/components/GitPanel/",
         line: null,
       },
       {
@@ -53,12 +48,8 @@ describe("extractChatPathTokens", () => {
     expect(tokens).toEqual([]);
   });
 
-  test("支持解析单条行内代码路径", () => {
-    expect(parseInlineCodePathToken("src/components/BotWorkbench/")).toMatchObject({
-      displayText: "src/components/BotWorkbench/",
-      probePath: "src/components/BotWorkbench/",
-      line: null,
-    });
+  test("支持解析单条行内代码文件路径，跳过目录", () => {
+    expect(parseInlineCodePathToken("src/components/BotWorkbench/")).toBeNull();
     expect(parseInlineCodePathToken("design/digital-employee/requirements-implementation.md:24")).toMatchObject({
       probePath: "design/digital-employee/requirements-implementation.md",
       line: 24,
@@ -68,7 +59,7 @@ describe("extractChatPathTokens", () => {
 });
 
 describe("extractUniqueProbePathsFromMarkdown", () => {
-  test("跳过围栏代码块并去重提取正文与表格候选路径", () => {
+  test("跳过围栏代码块与尾斜杠目录并去重提取正文与表格候选文件路径", () => {
     const md = [
       "| 模块 | 路径 |",
       "| --- | --- |",
@@ -81,7 +72,7 @@ describe("extractUniqueProbePathsFromMarkdown", () => {
     ].join("\n");
 
     const paths = extractUniqueProbePathsFromMarkdown(md);
-    expect(paths).toContain("src/components/GitPanel/");
+    expect(paths).not.toContain("src/components/GitPanel/");
     expect(paths).toContain("README.md");
     expect(paths).toContain("design/command-surface/README.md");
     expect(paths).not.toContain("ignored/in/fence.ts");
