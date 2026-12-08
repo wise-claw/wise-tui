@@ -56,7 +56,6 @@ import {
   filterBotRoster,
   filterBotTeams,
   formatRelativeBotTime,
-  indexTeamsByAgentId,
   partitionBotRoster,
   summarizeBotRosterStats,
   type BotRosterFilter,
@@ -115,7 +114,6 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
   const activeTeams = useMemo(() => teams.filter((t) => !t.archivedAt), [teams]);
-  const teamsByAgentId = useMemo(() => indexTeamsByAgentId(activeTeams), [activeTeams]);
 
   const botStats = useMemo(() => summarizeBotRosterStats(roster), [roster]);
   const runningTeamCount = useMemo(
@@ -403,43 +401,6 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
         }
       },
     };
-  };
-
-  const renderPreview = (item: BotRosterItem) => {
-    if (item.pendingApprovalCount > 0) {
-      return (
-        <span className="bot-roster-row__preview bot-roster-row__preview--approval">
-          需你确认 · {item.pendingApprovalCount} 项待审批
-        </span>
-      );
-    }
-    const activeCount = item.runningBgTaskCount + item.runningTaskCount;
-    if (activeCount > 0) {
-      return (
-        <span className="bot-roster-row__preview bot-roster-row__preview--running">
-          {item.runningBgTaskCount > 0
-            ? `${item.runningBgTaskCount} 个后台任务推进中…`
-            : "正在思考执行中…"}
-        </span>
-      );
-    }
-    const engineLabel = engineDisplayBadge(item.agent.engineId).label;
-    const hasBoundRepo =
-      item.boundRepositoryId != null && repoById.has(item.boundRepositoryId);
-    const memberTeams = teamsByAgentId.get(item.agent.id) ?? [];
-    const isGenericPreview =
-      !item.latestPreview ||
-      item.latestPreview === "点击开始对话或安排后台任务" ||
-      item.latestPreview === "就绪";
-    if (isGenericPreview) {
-      const parts = [engineLabel];
-      if (!hasBoundRepo) parts.push("独立工作区");
-      if (memberTeams.length > 0) parts.push(`${memberTeams.length} 个团队`);
-      if (item.localSkillCount > 0) parts.push(`${item.localSkillCount} 技能`);
-      if (item.routineCount > 0) parts.push(`${item.routineCount} 定时`);
-      return <span className="bot-roster-row__preview">{parts.join(" · ")}</span>;
-    }
-    return <span className="bot-roster-row__preview">{item.latestPreview}</span>;
   };
 
   return (
@@ -903,6 +864,7 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
                       item.boundRepositoryId != null
                         ? repoById.get(item.boundRepositoryId) ?? null
                         : null;
+                    const engine = engineDisplayBadge(item.agent.engineId);
                     return (
                       <Dropdown
                         key={item.agent.id}
@@ -980,20 +942,32 @@ export const BotRosterSidebar = memo(function BotRosterSidebar({
                                 </div>
                               </div>
                             </div>
-                            <div className="bot-roster-row__bottom">
-                              {renderPreview(item)}
-                            </div>
-                            {itemRepo && (
-                              <div
-                                className="bot-roster-row__repo"
-                                title={itemRepo.path || getRepoLabel(itemRepo)}
+                            <div className="bot-roster-row__meta">
+                              <span
+                                className="bot-roster-row__engine"
+                                title={`执行环境：${engine.label}`}
                               >
-                                <FolderOutlined />
-                                <span className="bot-roster-row__repo-name">
-                                  {getRepoLabel(itemRepo)}
+                                <span
+                                  className="bot-roster-row__engine-dot"
+                                  style={{ backgroundColor: engine.color }}
+                                  aria-hidden
+                                />
+                                <span className="bot-roster-row__engine-label">
+                                  {engine.label}
                                 </span>
-                              </div>
-                            )}
+                              </span>
+                              {itemRepo && (
+                                <span
+                                  className="bot-roster-row__repo"
+                                  title={itemRepo.path || getRepoLabel(itemRepo)}
+                                >
+                                  <FolderOutlined />
+                                  <span className="bot-roster-row__repo-name">
+                                    {getRepoLabel(itemRepo)}
+                                  </span>
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </Dropdown>

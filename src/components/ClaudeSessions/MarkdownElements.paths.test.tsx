@@ -1,0 +1,152 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import {
+  WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE,
+  type OpenRepositoryFileDetail,
+} from "../../constants/workflowUiEvents";
+import {
+  clearChatMessagePathProbeCache,
+  resolveExistingChatPaths,
+} from "../../utils/chatMessagePathCandidates";
+import { ChatRepositoryProvider } from "./chatRepositoryContext";
+import { MarkdownBody } from "./MarkdownElements";
+
+const OVERRIDDEN_GLOBAL_KEYS = [
+  "window",
+  "document",
+  "HTMLElement",
+  "HTMLDivElement",
+  "HTMLButtonElement",
+  "HTMLSpanElement",
+  "Element",
+  "Node",
+  "Event",
+  "CustomEvent",
+  "MouseEvent",
+  "IS_REACT_ACT_ENVIRONMENT",
+] as const;
+
+let domWindow: Window | null = null;
+let container: HTMLElement;
+let root: Root | null = null;
+let savedGlobals: Record<string, unknown> = {};
+
+beforeEach(() => {
+  savedGlobals = {};
+  for (const key of OVERRIDDEN_GLOBAL_KEYS) {
+    savedGlobals[key] = (globalThis as unknown as Record<string, unknown>)[key];
+  }
+  (globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+  domWindow = new Window({ url: "http://localhost/" });
+  for (const key of OVERRIDDEN_GLOBAL_KEYS) {
+    if (key === "IS_REACT_ACT_ENVIRONMENT") continue;
+    (globalThis as unknown as Record<string, unknown>)[key] =
+      (domWindow as unknown as Record<string, unknown>)[key];
+  }
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  clearChatMessagePathProbeCache();
+});
+
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  container.remove();
+  clearChatMessagePathProbeCache();
+  for (const key of OVERRIDDEN_GLOBAL_KEYS) {
+    (globalThis as unknown as Record<string, unknown>)[key] = savedGlobals[key];
+  }
+  savedGlobals = {};
+  domWindow = null;
+});
+
+describe("MarkdownBody 会话路径点击打开", () => {
+  test("仅对存在的目录与文件渲染可点击入口，点击分别派发目录定位与文件行号打开事件", async () => {
+    // 预热缓存，模拟后端批量探测结果：GitPanel 目录与 README 文件存在，不存在的路径保持纯文本
+    await resolveExistingChatPaths(
+      "/repo",
+      [
+        "src/components/GitPanel/",
+        "design/command-surface/README.md",
+        "README.md",
+        "missing/does-not-exist.ts",
+      ],
+      async () => [
+        { path: "src/components/GitPanel/", kind: "dir" },
+        { path: "design/command-surface/README.md", kind: "file" },
+        { path: "README.md", kind: "file" },
+      ],
+    );
+
+    const md = [
+      "| 方向 | 依据 |",
+      "| --- | --- |",
+      "| 工作区 | src/components/GitPanel/、README.md:54-75 |",
+      "| 规划 | design/command-surface/README.md，以及 missing/does-not-exist.ts |",
+      "",
+      "行内代码 `src/components/GitPanel/` 也支持打开。",
+    ].join("\n");
+
+    act(() => {
+      root?.render(
+        <ChatRepositoryProvider repositoryPath="/repo">
+          <MarkdownBody source={md} streaming={false} />
+        </ChatRepositoryProvider>,
+      );
+    });
+
+    const buttons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(".app-markdown-path-link"),
+    );
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "src/components/GitPanel/",
+      "README.md:54-75",
+      "design/command-surface/README.md",
+      "src/components/GitPanel/",
+    ]);
+    // 不存在的路径不会变成按钮
+    expect(
+      buttons.some((b) => b.textContent?.includes("missing/does-not-exist.ts")),
+    ).toBe(false);
+    expect(container.textContent).toContain("missing/does-not-exist.ts");
+
+    const dispatched: OpenRepositoryFileDetail[] = [];
+    const listener = (event: Event) => {
+      dispatched.push((event as CustomEvent<OpenRepositoryFileDetail>).detail);
+    };
+    window.addEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
+
+    // 点击目录：isDirectory = true，去除尾部斜杠
+    act(() => buttons[0]!.click());
+    // 点击带行号文件：isDirectory = false，line = 54
+    act(() => buttons[1]!.click());
+    // 点击文件：isDirectory = false，line = null
+    act(() => buttons[2]!.click());
+
+    window.removeEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
+
+    expect(dispatched).toEqual([
+      {
+        repositoryPath: "/repo",
+        relativePath: "src/components/GitPanel",
+        line: null,
+        isDirectory: true,
+      },
+      {
+        repositoryPath: "/repo",
+        relativePath: "README.md",
+        line: 54,
+        isDirectory: false,
+      },
+      {
+        repositoryPath: "/repo",
+        relativePath: "design/command-surface/README.md",
+        line: null,
+        isDirectory: false,
+      },
+    ]);
+  });
+});

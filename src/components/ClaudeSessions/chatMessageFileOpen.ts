@@ -105,3 +105,67 @@ export function openChatMessageFileFromRow(
   }
   message.warning(`文件打不开：${action.filePath}（会话未关联仓库，无法定位相对路径）`);
 }
+
+/**
+ * 会话消息正文/行内代码/本地链接中已验证存在的路径点击入口：
+ * - 仓库内文件：打开编辑器（支持行号跳转）并在文件树定位；
+ * - 仓库内目录：打开并定位到文件树目录；
+ * - 仓库外 / `~/` 路径：在系统 Finder / 默认应用中打开。
+ */
+export function openChatMessagePath(
+  event: MouseEvent<HTMLElement>,
+  repositoryPath: string | null | undefined,
+  rawPath: string,
+  options?: { isDirectory?: boolean; line?: number | null },
+): void {
+  const isDirectory = Boolean(options?.isDirectory);
+  const cleanedPath =
+    rawPath.trim() === "/" ? "/" : rawPath.trim().replace(/[/\\]+$/, "");
+  const action = resolveChatMessageFileOpenAction(repositoryPath, cleanedPath);
+  const targetLabel = isDirectory ? "目录" : "文件";
+
+  if (action.kind === "editor") {
+    const scrollContainer = event.currentTarget.closest(".app-claude-messages");
+    const messageId =
+      event.currentTarget.closest("[data-message-id]")?.getAttribute("data-message-id") ?? null;
+    if (scrollContainer instanceof HTMLElement) {
+      rememberChatScrollBeforeFileOpen({
+        scrollTop: scrollContainer.scrollTop,
+        messageId,
+      });
+    }
+    getClaudeChatMessageScrollBridge().pauseFollowForMessageNavigation();
+
+    const normalizedRelative = action.relativePath.replace(/[/\\]+$/, "");
+    dispatchOpenRepositoryFile({
+      repositoryPath: action.repositoryPath,
+      relativePath: normalizedRelative,
+      line: isDirectory ? null : (options?.line ?? null),
+      isDirectory,
+    });
+    return;
+  }
+
+  if (action.kind === "home") {
+    void expandHomeRelativePath(action.homePath).then(
+      (absolutePath) => {
+        void openInFinder(absolutePath).then(
+          () => message.info(`已用系统默认应用打开${targetLabel}：${absolutePath}`),
+          (error) => message.error(`${targetLabel}打不开：${absolutePath}（${toUiErrorMessage(error)}）`),
+        );
+      },
+      (error) => message.error(`${targetLabel}打不开：${action.homePath}（${toUiErrorMessage(error)}）`),
+    );
+    return;
+  }
+
+  if (action.kind === "external") {
+    void openInFinder(action.absolutePath).then(
+      () => message.info(`已用系统默认应用打开${targetLabel}：${action.absolutePath}`),
+      (error) => message.error(`${targetLabel}打不开：${action.absolutePath}（${toUiErrorMessage(error)}）`),
+    );
+    return;
+  }
+
+  message.warning(`${targetLabel}打不开：${action.filePath}（会话未关联仓库，无法定位相对路径）`);
+}

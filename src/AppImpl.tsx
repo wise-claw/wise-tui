@@ -2021,6 +2021,7 @@ export default function App() {
       repositoryPath: repo.path,
       relativePath,
       line: detail.line ?? null,
+      isDirectory: detail.isDirectory,
     });
     // 打开文件 → 进入 chat 子模式（文件编辑器在 chat 主区下方）
     viewMode.enter({ kind: "chat" });

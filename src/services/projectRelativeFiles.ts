@@ -35,6 +35,25 @@ export interface ProjectRelativeFileStat {
   mtimeMs: number;
 }
 
+export type ProbedProjectPathKind = "file" | "dir";
+
+export interface ProbedProjectPath {
+  path: string;
+  kind: ProbedProjectPathKind;
+}
+
+/** 批量探测候选路径在仓库或本机是否存在（仅返回存在的路径及其类型）。 */
+export async function probeProjectPaths(
+  repositoryPath: string | null | undefined,
+  paths: string[],
+): Promise<ProbedProjectPath[]> {
+  if (paths.length === 0) return [];
+  return invoke<ProbedProjectPath[]>("probe_project_paths", {
+    projectPath: repositoryPath?.trim() || null,
+    paths,
+  });
+}
+
 /**
  * 仓库文件编辑器专用读取：超过 4MiB 由后端拒绝，避免多 MB 正文整包 IPC。
  * 错误信息含「4MB 编辑器上限」时可引导用户用系统应用打开。

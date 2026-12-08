@@ -175,6 +175,55 @@ describe("Bot Workbench UI components", () => {
     expect(html).toContain("launch-project");
   });
 
+  test("BotRosterSidebar single bot rows show execution environment and optional bound directory instead of preview text", () => {
+    const roster = [
+      makeRosterItem({
+        id: "bot-coord",
+        name: "总管协调员",
+        latestPreview: "作为总入口接收复杂目标，拆解行动计划",
+        boundRepositoryId: null,
+      }),
+      {
+        ...makeRosterItem({
+          id: "bot-dev",
+          name: "开发实现搭档",
+          latestPreview: "承接需求 Spec 与 Issue",
+          boundRepositoryId: 1,
+        }),
+        agent: {
+          ...makeRosterItem({ id: "bot-dev", name: "开发实现搭档" }).agent,
+          engineId: "codex-rpc",
+        },
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      <AntdApp>
+        <BotRosterSidebar
+          roster={roster}
+          selectedBotId="bot-coord"
+          repositories={[sampleRepo]}
+          loading={false}
+          onSelectBot={() => {}}
+          onCreateNew={() => {}}
+          onOpenTemplates={() => {}}
+          onImportBlueprint={() => {}}
+          onConfigureBot={() => {}}
+          onShareBot={() => {}}
+          onRefresh={() => {}}
+        />
+      </AntdApp>,
+    );
+
+    expect(html).not.toContain("作为总入口接收复杂目标");
+    expect(html).not.toContain("承接需求 Spec 与 Issue");
+    expect(html).not.toContain("bot-roster-row__preview");
+    expect(html).toContain("bot-roster-row__meta");
+    expect(html).toContain("Claude Code");
+    expect(html).toContain("Codex");
+    expect(html).toContain("launch-project");
+  });
+
   test("BotRosterSidebar empty state renders tonal secondary CTA and numbered 3-step guide", () => {
     const html = renderToStaticMarkup(
       <AntdApp>

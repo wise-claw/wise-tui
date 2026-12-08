@@ -7943,6 +7943,38 @@ button.app-message-part-header:disabled:hover {
   background: color-mix(in srgb, var(--ant-color-primary) 12%, var(--ant-color-fill-quaternary));
 }
 
+.app-markdown-path-link {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ant-color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: color-mix(in srgb, var(--ant-color-primary) 42%, transparent);
+  overflow-wrap: anywhere;
+  word-break: normal;
+  transition:
+    color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    text-decoration-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
+}
+
+.app-markdown-path-link:hover,
+.app-markdown-path-link:focus-visible {
+  color: var(--ant-color-primary-hover);
+  text-decoration-color: var(--ant-color-primary-hover);
+  outline: none;
+}
+
+.app-markdown-path-link--code {
+  text-decoration-style: dotted;
+}
+
 .app-markdown-table-wrap {
   max-width: 100%;
   overflow-x: auto;

@@ -1084,7 +1084,7 @@ export function useRepositoryFilesExplorer({
 
   const revealExplorerPath = useCallback(
     async (relativePath: string, isDir: boolean) => {
-      const normalized = relativePath.replace(/^[/\\]+/, "").trim();
+      const normalized = relativePath.replace(/^[/\\]+/, "").replace(/[/\\]+$/, "").trim();
       if (!normalized) {
         return;
       }

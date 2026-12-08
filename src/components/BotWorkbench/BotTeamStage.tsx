@@ -71,11 +71,13 @@ import {
   findGlobalBotTemplate,
   formatCollabError,
   getCollabAgent,
+  getCollabCapabilityMatrix,
   GLOBAL_BOT_TEMPLATES,
   groupMemberState,
   hydrateCollabAutomationSettings,
   listCollabAgents,
   newCollabRequestId,
+  publishCollabAgent,
   sendCollabGroupMessage,
   setCollabAgentStatus,
   setCollabGroupMember,
@@ -100,6 +102,15 @@ import { ChatMessageCopyButton } from "../ClaudeSessions/ChatMessageCopyButton";
 import { BotAvatar } from "./BotAvatar";
 import { engineDisplayBadge } from "./botWorkbenchHelpers";
 import { splitLeadingProcessNarration } from "./botTeamMessageDisplay";
+import {
+  BotChatConfigNoticeCard,
+  type BotChatConfigNotice,
+} from "./BotChatConfigNoticeCard";
+import { parseBotChatConfigCommand } from "./botChatConfigCommand";
+import {
+  canonicalExecutionEngineId,
+  type SessionExecutionEngine,
+} from "../../constants/sessionExecutionEngine";
 import { WindowChromeDragUnderlay } from "../shared/WindowChromeDragUnderlay";
 import { resetOverlayDragCursorOnInteractiveHover } from "../../services/windowChromeDrag";
 import "../ClaudeSessions/index.css";
@@ -888,10 +899,261 @@ export const BotTeamStage = memo(function BotTeamStage({
     setInsertRequest({ id: insertSeqRef.current, text });
   }, []);
 
+  const [configNotices, setConfigNotices] = useState<BotChatConfigNotice[]>([]);
+  useEffect(() => {
+    setConfigNotices([]);
+  }, [group.id]);
+
+  const applyTeamMembersEngineChange = useCallback(
+    async (
+      targetAgentIds: string[],
+      nextEngine: SessionExecutionEngine,
+    ): Promise<{ label: string; updatedNames: string[] }> => {
+      const matrix = await getCollabCapabilityMatrix().catch(() => null);
+      const cap = matrix?.[canonicalExecutionEngineId(nextEngine)];
+      const supportsStrict =
+        !cap ||
+        (cap.independentInstructions === "verified" &&
+          cap.memoryIsolation === "verified" &&
+          cap.mcpRestriction === "verified");
+      const updatedNames: string[] = [];
+      for (const targetAgentId of targetAgentIds) {
+        const fresh = await getCollabAgent(targetAgentId);
+        const nextRunPolicy =
+          !supportsStrict && fresh.profile.draft.runPolicy.isolation === "strict"
+            ? { ...fresh.profile.draft.runPolicy, isolation: "best_effort" as const }
+            : fresh.profile.draft.runPolicy;
+        const updated = await updateCollabAgent({
+          agentId: targetAgentId,
+          expectedRowVersion: fresh.profile.rowVersion,
+          draft: {
+            ...fresh.profile.draft,
+            engineId: nextEngine,
+            runPolicy: nextRunPolicy,
+          },
+        });
+        await publishCollabAgent(targetAgentId, updated.rowVersion, "通过团队对话调整执行环境");
+        updatedNames.push(fresh.profile.name);
+      }
+      return {
+        label: engineDisplayBadge(nextEngine).label,
+        updatedNames,
+      };
+    },
+    [],
+  );
+
+  const applyTeamRepositoryChange = useCallback(
+    async (nextRepoId: number | null) => {
+      let projectId: string | null = null;
+      if (nextRepoId != null) {
+        const repo = repositories.find((r) => r.id === nextRepoId);
+        if (!repo) throw new Error("未找到指定仓库");
+        const projects = await listProjects();
+        const ensured = await ensureRepositoryProject(projects, repo);
+        projectId = ensured.projectId;
+      }
+      await updateCollabGroup({
+        groupId: group.id,
+        expectedRowVersion: group.rowVersion,
+        name: group.name,
+        scope: group.scope,
+        maxAutoTurns: group.maxAutoTurns,
+        updateWorkspace: true,
+        projectId,
+        repositoryId: nextRepoId,
+      });
+    },
+    [group.id, group.maxAutoTurns, group.name, group.rowVersion, group.scope, repositories],
+  );
+
+  const handlePickEngineFromNotice = useCallback(
+    async (nextEngine: SessionExecutionEngine, notice: BotChatConfigNotice) => {
+      if (busy) return;
+      const targetIds =
+        notice.engineTargetAgentIds && notice.engineTargetAgentIds.length > 0
+          ? notice.engineTargetAgentIds
+          : group.members.map((m) => m.agentId);
+      if (targetIds.length === 0) return;
+      setBusy("config");
+      try {
+        const { label, updatedNames } = await applyTeamMembersEngineChange(targetIds, nextEngine);
+        const scopeLabel =
+          updatedNames.length === 1
+            ? `「${updatedNames[0]}」`
+            : `全员（${updatedNames.length} 位成员）`;
+        const line = `执行环境（${scopeLabel}）：已切换为 ${label}`;
+        setConfigNotices((prev) =>
+          prev.map((item) =>
+            item.id === notice.id
+              ? {
+                  ...item,
+                  appliedLines: [...item.appliedLines, line],
+                  showEnginePicker: false,
+                  hint: item.showRepoPicker ? item.hint : undefined,
+                }
+              : item,
+          ),
+        );
+        message.success(`已将${scopeLabel}执行环境调整为 ${label}`);
+        onTeamsChanged();
+      } catch (e) {
+        message.error(formatCollabError(e));
+      } finally {
+        setBusy(null);
+      }
+    },
+    [applyTeamMembersEngineChange, busy, group.members, message, onTeamsChanged],
+  );
+
+  const handlePickRepoFromNotice = useCallback(
+    async (nextRepoId: number | null, notice: BotChatConfigNotice) => {
+      if (busy) return;
+      setBusy("config");
+      try {
+        const prevRepoLabel = boundRepo
+          ? boundRepo.displayName?.trim() || boundRepo.name
+          : "全局协作空间";
+        const nextRepo =
+          nextRepoId != null ? repositories.find((r) => r.id === nextRepoId) ?? null : null;
+        await applyTeamRepositoryChange(nextRepoId);
+        const nextRepoLabel = nextRepo
+          ? `${nextRepo.displayName?.trim() || nextRepo.name}（${nextRepo.path}）`
+          : "全局协作空间";
+        const line = `团队仓库目录：${prevRepoLabel} → ${nextRepoLabel}`;
+        setConfigNotices((prev) =>
+          prev.map((item) =>
+            item.id === notice.id
+              ? {
+                  ...item,
+                  appliedLines: [...item.appliedLines, line],
+                  showRepoPicker: false,
+                  repoCandidates: undefined,
+                  hint: item.showEnginePicker ? item.hint : undefined,
+                }
+              : item,
+          ),
+        );
+        message.success(
+          nextRepo
+            ? `已为团队绑定仓库目录：${nextRepo.displayName?.trim() || nextRepo.name}`
+            : "已切换为全局协作空间",
+        );
+        onTeamsChanged();
+      } catch (e) {
+        message.error(formatCollabError(e));
+      } finally {
+        setBusy(null);
+      }
+    },
+    [applyTeamRepositoryChange, boundRepo, busy, message, onTeamsChanged, repositories],
+  );
+
   const handleSend = useCallback(
     async (submitted: string) => {
       if (!submitted.trim() || busy === "send") {
         throw new Error("团队暂时无法发送，请稍后重试");
+      }
+      const configCmd = parseBotChatConfigCommand(submitted, {
+        repositories,
+        knownMemberNames: group.members.map((m) => m.name),
+      });
+      if (configCmd) {
+        setBusy("config");
+        try {
+          const appliedLines: string[] = [];
+          const hints: string[] = [];
+          let mutated = false;
+
+          const matchedMembers =
+            configCmd.targetMemberNames.length > 0 && !configCmd.applyToAllMembers
+              ? group.members.filter((m) =>
+                  configCmd.targetMemberNames.some(
+                    (target) => m.name.toLowerCase() === target.toLowerCase(),
+                  ),
+                )
+              : group.members;
+          const targetMembers = matchedMembers.length > 0 ? matchedMembers : group.members;
+          const targetAgentIds = targetMembers.map((m) => m.agentId);
+          const targetLabel =
+            targetMembers.length === 1
+              ? targetMembers[0]!.name
+              : `全员 ${targetMembers.length} 位成员`;
+
+          if (configCmd.engineIntent?.kind === "set") {
+            if (targetAgentIds.length > 0) {
+              const { label, updatedNames } = await applyTeamMembersEngineChange(
+                targetAgentIds,
+                configCmd.engineIntent.engineId,
+              );
+              const scopeLabel =
+                updatedNames.length === 1
+                  ? `「${updatedNames[0]}」`
+                  : `全员（${updatedNames.length} 位成员）`;
+              appliedLines.push(`执行环境（${scopeLabel}）：已切换为 ${label}`);
+              mutated = true;
+            }
+          } else if (configCmd.engineIntent?.kind === "pick") {
+            if (configCmd.engineIntent.query) {
+              hints.push(`未识别执行环境「${configCmd.engineIntent.query}」，请从下方直接选择。`);
+            }
+          }
+
+          if (configCmd.repoIntent?.kind === "bind") {
+            const prevRepoLabel = boundRepo
+              ? boundRepo.displayName?.trim() || boundRepo.name
+              : "全局协作空间";
+            const repo = configCmd.repoIntent.repository;
+            await applyTeamRepositoryChange(repo.id);
+            appliedLines.push(
+              `团队仓库目录：${prevRepoLabel} → ${repo.displayName?.trim() || repo.name}（${repo.path}）`,
+            );
+            mutated = true;
+          } else if (configCmd.repoIntent?.kind === "unbind") {
+            const prevRepoLabel = boundRepo
+              ? boundRepo.displayName?.trim() || boundRepo.name
+              : "全局协作空间";
+            await applyTeamRepositoryChange(null);
+            appliedLines.push(`团队仓库目录：${prevRepoLabel} → 全局协作空间`);
+            mutated = true;
+          } else if (configCmd.repoIntent?.kind === "pick") {
+            if (configCmd.repoIntent.candidates && configCmd.repoIntent.candidates.length > 1) {
+              hints.push(`匹配到多个包含「${configCmd.repoIntent.query}」的仓库，请点击选择：`);
+            } else if (configCmd.repoIntent.query) {
+              hints.push(`未找到匹配的仓库「${configCmd.repoIntent.query}」，请从下方选择：`);
+            }
+          }
+
+          setConfigNotices((prev) => [
+            ...prev,
+            {
+              id: newCollabRequestId("team-cfg"),
+              userPrompt: submitted.trim(),
+              createdAt: Date.now(),
+              appliedLines,
+              hint: hints.length > 0 ? hints.join(" ") : undefined,
+              showEnginePicker: configCmd.engineIntent?.kind === "pick",
+              engineTargetAgentIds: targetAgentIds,
+              engineTargetLabel: targetLabel,
+              showRepoPicker: configCmd.repoIntent?.kind === "pick",
+              repoCandidates:
+                configCmd.repoIntent?.kind === "pick" ? configCmd.repoIntent.candidates : undefined,
+              unbindRepoLabel: "全局协作空间",
+            },
+          ]);
+          setSendError("");
+          if (mutated) {
+            message.success(`已更新团队「${group.name}」配置`);
+            onTeamsChanged();
+          }
+          return;
+        } catch (err) {
+          const detail = formatCollabError(err);
+          setSendError(detail);
+          throw new Error(detail);
+        } finally {
+          setBusy(null);
+        }
       }
       const key = JSON.stringify({ content: submitted, mode });
       const req =
@@ -943,7 +1205,20 @@ export const BotTeamStage = memo(function BotTeamStage({
         setBusy(null);
       }
     },
-    [busy, group.id, group.members, history, message, mode, onTeamsChanged],
+    [
+      applyTeamMembersEngineChange,
+      applyTeamRepositoryChange,
+      boundRepo,
+      busy,
+      group.id,
+      group.members,
+      group.name,
+      history,
+      message,
+      mode,
+      onTeamsChanged,
+      repositories,
+    ],
   );
 
   const handleSetOrgModeAndLead = async (
@@ -1617,7 +1892,7 @@ export const BotTeamStage = memo(function BotTeamStage({
               <div className="bot-team-stage__loading">
                 <Spin />
               </div>
-            ) : history.messages.length === 0 ? (
+            ) : history.messages.length === 0 && configNotices.length === 0 ? (
               <div className="bot-team-stage__empty">
                 <div className="bot-team-stage__empty-avatars">
                   {orderedMembers.slice(0, 6).map((m) => {
@@ -1717,6 +1992,24 @@ export const BotTeamStage = memo(function BotTeamStage({
                     );
                   });
                 })()}
+                {configNotices.length > 0 && (
+                  <div className="bot-studio-stream__config-notices">
+                    {configNotices.map((notice) => (
+                      <BotChatConfigNoticeCard
+                        key={notice.id}
+                        notice={notice}
+                        currentRepositoryId={boundRepo?.id ?? null}
+                        repositories={repositories}
+                        busy={busy === "config"}
+                        onPickEngine={(eng, n) => void handlePickEngineFromNotice(eng, n)}
+                        onPickRepository={(repoId, n) => void handlePickRepoFromNotice(repoId, n)}
+                        onDismiss={(id) =>
+                          setConfigNotices((prev) => prev.filter((item) => item.id !== id))
+                        }
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

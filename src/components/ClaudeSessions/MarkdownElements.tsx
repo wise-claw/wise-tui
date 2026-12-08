@@ -1,17 +1,152 @@
-import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { Fragment, createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type MouseEvent, type ReactNode } from "react";
 import { message } from "antd";
 import ReactMarkdown, { defaultUrlTransform, type Components, type UrlTransform } from "react-markdown";
 import { ChatAudioRepositoryContext, MarkdownAudio, localAudioPath, remoteAudioUrl } from "./MarkdownAudio";
 import { MarkdownImageCard, localImagePath } from "./MarkdownImage";
 import { MarkdownMermaidBlock, MarkdownMermaidFileCard, localMermaidPath } from "./MarkdownMermaid";
 import { MarkdownVideoCard, localNonInlineVideoPath, localVideoPath, remoteVideoUrl } from "./MarkdownVideo";
+import { openChatMessagePath } from "./chatMessageFileOpen";
+import { useChatRepositoryPath } from "./chatRepositoryContext";
 import remarkGfm from "remark-gfm";
 import { attachExternalLinkDelegation, isSafeExternalHref, openExternalUrl } from "../../services/openExternal";
+import type { ProbedProjectPathKind } from "../../services/projectRelativeFiles";
 import { plainTextToLinkedHtml } from "../../utils/autolinkUrl";
+import {
+  extractChatPathTokens,
+  extractUniqueProbePathsFromMarkdown,
+  parseInlineCodePathToken,
+  readCachedResolvedChatPaths,
+  resolveExistingChatPaths,
+  type ChatPathToken,
+} from "../../utils/chatMessagePathCandidates";
 import { highlightMarkdownCode, formatMarkdownCodeLanguageLabel } from "../../utils/markdownCodeHighlight";
 import { isProseFenceLanguage, planFencedBlockDisplay, prepareMarkdownForDisplay } from "../../utils/markdownRenderPipeline";
 import { splitMarkdownIntoStableBlocks } from "../../utils/markdownStableBlocks";
 import "./markdownCodeHighlight.css";
+
+interface MarkdownResolvedPathsContextValue {
+  repositoryPath: string | null;
+  resolvedPaths: ReadonlyMap<string, ProbedProjectPathKind>;
+}
+
+const EMPTY_RESOLVED_PATHS: ReadonlyMap<string, ProbedProjectPathKind> = new Map();
+
+const MarkdownResolvedPathsContext = createContext<MarkdownResolvedPathsContextValue>({
+  repositoryPath: null,
+  resolvedPaths: EMPTY_RESOLVED_PATHS,
+});
+
+function hasNonEmptyTextSelection(): boolean {
+  if (typeof window === "undefined" || typeof window.getSelection !== "function") return false;
+  return Boolean(window.getSelection()?.toString());
+}
+
+function renderResolvedPathButton(
+  token: ChatPathToken,
+  kind: ProbedProjectPathKind,
+  repositoryPath: string | null,
+  key: string,
+  extraClassName?: string,
+): ReactNode {
+  const isDirectory = kind === "dir";
+  const actionTitle = isDirectory
+    ? `打开目录：${token.probePath}`
+    : token.line != null
+      ? `打开文件：${token.probePath}（第 ${token.line} 行）`
+      : `打开文件：${token.probePath}`;
+  return (
+    <button
+      key={key}
+      type="button"
+      className={`app-markdown-path-link${extraClassName ? ` ${extraClassName}` : ""}`}
+      data-path-kind={kind}
+      data-path-target={token.probePath}
+      title={actionTitle}
+      onClick={(event: MouseEvent<HTMLButtonElement>) => {
+        if (hasNonEmptyTextSelection()) return;
+        event.preventDefault();
+        event.stopPropagation();
+        openChatMessagePath(event, repositoryPath, token.probePath, {
+          isDirectory,
+          line: token.line,
+        });
+      }}
+    >
+      {token.displayText}
+    </button>
+  );
+}
+
+function linkifyPlainTextWithResolvedPaths(
+  text: string,
+  resolvedPaths: ReadonlyMap<string, ProbedProjectPathKind>,
+  repositoryPath: string | null,
+): ReactNode {
+  if (resolvedPaths.size === 0 || !text) return text;
+  const tokens = extractChatPathTokens(text);
+  if (tokens.length === 0) return text;
+
+  let nodes: ReactNode[] | null = null;
+  let cursor = 0;
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]!;
+    const kind = resolvedPaths.get(token.probePath);
+    if (!kind) continue;
+
+    if (!nodes) nodes = [];
+    if (token.start > cursor) {
+      nodes.push(text.slice(cursor, token.start));
+    }
+    nodes.push(
+      renderResolvedPathButton(
+        token,
+        kind,
+        repositoryPath,
+        `path-${token.start}-${i}`,
+      ),
+    );
+    cursor = token.end;
+  }
+
+  if (!nodes) return text;
+  if (cursor < text.length) {
+    nodes.push(text.slice(cursor));
+  }
+  return nodes;
+}
+
+function linkifyChildrenWithResolvedPaths(
+  children: ReactNode,
+  resolvedPaths: ReadonlyMap<string, ProbedProjectPathKind>,
+  repositoryPath: string | null,
+): ReactNode {
+  if (resolvedPaths.size === 0 || children == null || typeof children === "boolean") {
+    return children;
+  }
+  if (typeof children === "string") {
+    return linkifyPlainTextWithResolvedPaths(children, resolvedPaths, repositoryPath);
+  }
+  if (Array.isArray(children)) {
+    let changed = false;
+    const mapped = children.map((child, idx) => {
+      const next = linkifyChildrenWithResolvedPaths(child, resolvedPaths, repositoryPath);
+      if (next !== child) changed = true;
+      return typeof next === "object" && next !== null && Array.isArray(next) ? (
+        <Fragment key={`pf-${idx}`}>{next}</Fragment>
+      ) : (
+        next
+      );
+    });
+    return changed ? mapped : children;
+  }
+  return children;
+}
+
+function useLinkifiedChildren(children: ReactNode): ReactNode {
+  const { repositoryPath, resolvedPaths } = useContext(MarkdownResolvedPathsContext);
+  return linkifyChildrenWithResolvedPaths(children, resolvedPaths, repositoryPath);
+}
 
 const MAX_NESTED_MARKDOWN_DEPTH = 4;
 
@@ -132,6 +267,7 @@ const MarkdownChatImage: NonNullable<Components["img"]> = (props) => {
 
 const MarkdownChatLink: NonNullable<Components["a"]> = ({ href, children, node: _node, ...props }) => {
   const repository = useContext(ChatAudioRepositoryContext);
+  const { repositoryPath, resolvedPaths } = useContext(MarkdownResolvedPathsContext);
   if (repository !== null) {
     const label = flattenCodeChildren(children).trim() || undefined;
     const videoPath = localVideoPath(href);
@@ -146,6 +282,41 @@ const MarkdownChatLink: NonNullable<Components["a"]> = ({ href, children, node: 
     if (remoteVideo) return <MarkdownVideoCard remoteUrl={remoteVideo} label={label} />;
     const remoteAudio = remoteAudioUrl(href);
     if (remoteAudio) return <MarkdownAudio remoteUrl={remoteAudio} label={label} />;
+
+    if (href && !isSafeExternalHref(href) && !href.startsWith("#") && !/^wise:/i.test(href)) {
+      let decodedHref = href;
+      try {
+        decodedHref = decodeURIComponent(href);
+      } catch {
+        // 保留原样
+      }
+      const token = parseInlineCodePathToken(decodedHref) ?? parseInlineCodePathToken(href);
+      const localKind = token ? resolvedPaths.get(token.probePath) : undefined;
+      if (token && localKind) {
+        const isDirectory = localKind === "dir";
+        return (
+          <a
+            {...props}
+            href={href}
+            className="app-markdown-link app-markdown-path-link"
+            data-path-kind={localKind}
+            data-path-target={token.probePath}
+            title={isDirectory ? `打开目录：${token.probePath}` : `打开文件：${token.probePath}`}
+            onClick={(event) => {
+              if (hasNonEmptyTextSelection()) return;
+              event.preventDefault();
+              event.stopPropagation();
+              openChatMessagePath(event, repositoryPath, token.probePath, {
+                isDirectory,
+                line: token.line,
+              });
+            }}
+          >
+            {children}
+          </a>
+        );
+      }
+    }
   }
   return (
     <a {...props} href={href} className="app-markdown-link" target="_blank" rel="noopener noreferrer"
@@ -310,10 +481,78 @@ function MarkdownLabelChip({ text, children }: { text: string; children?: ReactN
 
 function MarkdownStrong({ children, node: _node }: ComponentPropsWithoutRef<"strong"> & { node?: unknown }) {
   const text = flattenCodeChildren(children);
-  if (!parseMarkdownLabel(text)) return <strong>{children}</strong>;
+  const linkedChildren = useLinkifiedChildren(children);
+  if (!parseMarkdownLabel(text)) return <strong>{linkedChildren}</strong>;
   // 带内部标记（如 **注意 *重要*：**）时保留子节点，仅外包一层 chip。
   if (typeof children === "string") return <MarkdownLabelChip text={children} />;
-  return <MarkdownLabelChip text={text}>{children}</MarkdownLabelChip>;
+  return <MarkdownLabelChip text={text}>{linkedChildren}</MarkdownLabelChip>;
+}
+
+function MarkdownParagraph({ children, node: _node, ...props }: ComponentPropsWithoutRef<"p"> & { node?: unknown }) {
+  return <p {...props}>{useLinkifiedChildren(children)}</p>;
+}
+
+function MarkdownListItem({ children, node: _node, ...props }: ComponentPropsWithoutRef<"li"> & { node?: unknown }) {
+  return <li {...props}>{useLinkifiedChildren(children)}</li>;
+}
+
+function MarkdownTableCell({ children, node: _node, ...props }: ComponentPropsWithoutRef<"td"> & { node?: unknown }) {
+  return <td {...props}>{useLinkifiedChildren(children)}</td>;
+}
+
+function MarkdownTableHeaderCell({ children, node: _node, ...props }: ComponentPropsWithoutRef<"th"> & { node?: unknown }) {
+  return <th {...props}>{useLinkifiedChildren(children)}</th>;
+}
+
+function MarkdownBlockquote({ children, node: _node, ...props }: ComponentPropsWithoutRef<"blockquote"> & { node?: unknown }) {
+  return <blockquote {...props}>{useLinkifiedChildren(children)}</blockquote>;
+}
+
+function MarkdownEmphasis({ children, node: _node, ...props }: ComponentPropsWithoutRef<"em"> & { node?: unknown }) {
+  return <em {...props}>{useLinkifiedChildren(children)}</em>;
+}
+
+function MarkdownInlineCode({
+  className,
+  children,
+  node,
+  ...props
+}: ComponentPropsWithoutRef<"code"> & { node?: { position?: { start: { line: number }; end: { line: number } } } }) {
+  const { repositoryPath, resolvedPaths } = useContext(MarkdownResolvedPathsContext);
+  const isSingleLineInline =
+    !className
+    && node?.position?.start.line === node?.position?.end.line
+    && typeof children === "string";
+
+  if (isSingleLineInline && resolvedPaths.size > 0) {
+    const token = parseInlineCodePathToken(children);
+    const kind = token ? resolvedPaths.get(token.probePath) : undefined;
+    if (token && kind) {
+      return (
+        <code className={className} {...props}>
+          {renderResolvedPathButton(token, kind, repositoryPath, "inline-code-path", "app-markdown-path-link--code")}
+        </code>
+      );
+    }
+  }
+
+  // 某些助手把文档元数据写成 `**Type:** Build`。会话的行内代码按正文
+  // 排版，这里只解析完整的「加粗标签：值」；普通代码和围栏仍显示原文。
+  const inlineLabel = isSingleLineInline
+    ? /^\*\*([^*\n]+?:)\*\*(\s+\S[^\n]*)$/u.exec(children)
+    : null;
+  return (
+    <code className={className} {...props}>
+      {inlineLabel ? (
+        <>
+          <MarkdownLabelChip text={inlineLabel[1]} />
+          {inlineLabel[2]}
+        </>
+      ) : (
+        children
+      )}
+    </code>
+  );
 }
 
 const REMARK_PLUGINS = [remarkGfm];
@@ -370,10 +609,52 @@ export const MarkdownBody = memo(function MarkdownBody({
   rehypePlugins?: any[];
   urlTransform?: UrlTransform;
 }) {
+  const chatScope = useContext(ChatAudioRepositoryContext);
+  const repositoryPath = useChatRepositoryPath();
   const displaySource = useMemo(
     () => (depth === 0 ? source : prepareMarkdownForDisplay(source, { streaming })),
     [depth, source, streaming],
   );
+  const shouldProbePaths = depth === 0 && chatScope !== null && !streaming;
+  const pathCandidates = useMemo(
+    () => (shouldProbePaths ? extractUniqueProbePathsFromMarkdown(displaySource) : []),
+    [shouldProbePaths, displaySource],
+  );
+  const probeKey = useMemo(
+    () => (pathCandidates.length > 0 ? `${repositoryPath ?? ""}\0${pathCandidates.join("\n")}` : ""),
+    [pathCandidates, repositoryPath],
+  );
+  const cachedProbe = useMemo(
+    () => (pathCandidates.length > 0 ? readCachedResolvedChatPaths(repositoryPath, pathCandidates) : null),
+    [pathCandidates, repositoryPath],
+  );
+  const [asyncProbeResult, setAsyncProbeResult] = useState<{
+    key: string;
+    map: ReadonlyMap<string, ProbedProjectPathKind>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!shouldProbePaths || !probeKey || !cachedProbe || cachedProbe.missing.length === 0) return;
+    let cancelled = false;
+    void resolveExistingChatPaths(repositoryPath, pathCandidates).then((map) => {
+      if (cancelled) return;
+      setAsyncProbeResult({ key: probeKey, map });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cachedProbe, pathCandidates, probeKey, repositoryPath, shouldProbePaths]);
+
+  const resolvedPaths =
+    asyncProbeResult && asyncProbeResult.key === probeKey
+      ? asyncProbeResult.map
+      : (cachedProbe?.resolved ?? EMPTY_RESOLVED_PATHS);
+
+  const resolvedPathsContextValue = useMemo<MarkdownResolvedPathsContextValue>(
+    () => ({ repositoryPath, resolvedPaths }),
+    [repositoryPath, resolvedPaths],
+  );
+
   const defaultComponents = useMemo(
     () => createMarkdownComponents({ streaming, depth }),
     [streaming, depth],
@@ -390,26 +671,22 @@ export const MarkdownBody = memo(function MarkdownBody({
 
   if (!displaySource.trim()) return null;
 
-  if (stableChunks) {
-    return (
-      <>
-        {stableChunks.map((chunk, index) => (
-          <Fragment key={index}>
-            {/* ReactMarkdown 在顶层块之间输出 "\n"；块接缝补回，DOM 与单块渲染逐字一致。 */}
-            {index > 0 ? "\n" : null}
-            <MarkdownStableChunk
-              source={chunk}
-              components={mergedComponents}
-              rehypePlugins={rehypePlugins}
-              urlTransform={urlTransform}
-            />
-          </Fragment>
-        ))}
-      </>
-    );
-  }
-
-  return (
+  const content = stableChunks ? (
+    <>
+      {stableChunks.map((chunk, index) => (
+        <Fragment key={index}>
+          {/* ReactMarkdown 在顶层块之间输出 "\n"；块接缝补回，DOM 与单块渲染逐字一致。 */}
+          {index > 0 ? "\n" : null}
+          <MarkdownStableChunk
+            source={chunk}
+            components={mergedComponents}
+            rehypePlugins={rehypePlugins}
+            urlTransform={urlTransform}
+          />
+        </Fragment>
+      ))}
+    </>
+  ) : (
     <ReactMarkdown
       remarkPlugins={REMARK_PLUGINS}
       rehypePlugins={rehypePlugins}
@@ -419,6 +696,16 @@ export const MarkdownBody = memo(function MarkdownBody({
       {displaySource}
     </ReactMarkdown>
   );
+
+  if (depth === 0) {
+    return (
+      <MarkdownResolvedPathsContext.Provider value={resolvedPathsContextValue}>
+        {content}
+      </MarkdownResolvedPathsContext.Provider>
+    );
+  }
+
+  return content;
 });
 
 export function createMarkdownComponents(opts: {
@@ -430,6 +717,12 @@ export function createMarkdownComponents(opts: {
   return {
     img: MarkdownChatImage,
     a: MarkdownChatLink,
+    p: MarkdownParagraph,
+    li: MarkdownListItem,
+    td: MarkdownTableCell,
+    th: MarkdownTableHeaderCell,
+    blockquote: MarkdownBlockquote,
+    em: MarkdownEmphasis,
     // 保留原始标题层级：基础 .app-markdown 已有 16/14.5/13.5 的大小阶梯，
     // chat-prose 还会给 h2 加分隔线；此前统一降级为 h3/h4/h5 使 ##/### 几乎与正文同号。
     h1: ({ children }) => <h1 className="app-markdown-h">{children}</h1>,
@@ -522,28 +815,7 @@ export function createMarkdownComponents(opts: {
         />
       );
     },
-    code: ({ className, children, node, ...props }) => {
-      // 某些助手把文档元数据写成 `**Type:** Build`。会话的行内代码按正文
-      // 排版，这里只解析完整的「加粗标签：值」；普通代码和围栏仍显示原文。
-      const inlineLabel =
-        !className
-        && node?.position?.start.line === node?.position?.end.line
-        && typeof children === "string"
-          ? /^\*\*([^*\n]+?:)\*\*(\s+\S[^\n]*)$/u.exec(children)
-          : null;
-      return (
-        <code className={className} {...props}>
-          {inlineLabel ? (
-            <>
-              <MarkdownLabelChip text={inlineLabel[1]} />
-              {inlineLabel[2]}
-            </>
-          ) : (
-            children
-          )}
-        </code>
-      );
-    },
+    code: MarkdownInlineCode,
     table: ({ children, node: _node, ...props }) => (
       <div className="app-markdown-table-wrap">
         <table {...props}>{children}</table>

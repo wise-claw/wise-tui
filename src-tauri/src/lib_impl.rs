@@ -943,6 +943,7 @@ pub fn run() {
             project_relative_files::read_first_project_relative_file,
             project_relative_files::read_project_relative_file_for_editor,
             project_relative_files::stat_project_relative_file,
+            project_relative_files::probe_project_paths,
             project_relative_files::read_project_relative_file_base64,
             project_relative_files::read_chat_audio_base64,
             project_relative_files::read_chat_image_base64,

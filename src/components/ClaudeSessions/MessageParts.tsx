@@ -1960,13 +1960,15 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
     partition.activityGroupCount >= AUTO_COLLAPSE_PROCESS_ACTIVITY_THRESHOLD;
   const processCollapsed =
     canCollapseProcess && (userExpanded === null ? shouldAutoCollapse : !userExpanded);
-  // 流式执行中默认只渲染最新一步，避免过程说明与工具组逐条叠加撑高消息；
+  const latestProcessStep = processSteps[processSteps.length - 1] ?? null;
+  // 流式执行中默认只渲染最新一步（保留该步的处理说明与工具/命令卡片），避免历史步骤逐条叠加撑高消息；
   // 用户显式展开后仍显示完整过程时间轴。
   const streamingLatestOnly =
     streaming &&
     canCollapseProcess &&
     userExpanded !== true &&
-    partition.processGroups.length > 1;
+    processSteps.length > 1 &&
+    latestProcessStep !== null;
 
   const processSummary = useMemo(
     () =>
@@ -2176,20 +2178,21 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
                 showProcessRail ? " app-message-process__body--rail" : ""
               }`}
             >
-              {streamingLatestOnly ? (
+              {streamingLatestOnly && latestProcessStep ? (
                 <div
+                  key={latestProcessStep.key}
                   className={`app-message-process__step app-message-process__step--${
-                    processSteps[processSteps.length - 1]?.kind === "error" ? "error" : "running"
+                    !partition.hasFinalAnswer && latestProcessStep.kind !== "error"
+                      ? "running"
+                      : latestProcessStep.kind
                   }`}
                 >
                   {showProcessRail ? (
                     <span className="app-message-process__step-dot" aria-hidden />
                   ) : null}
                   <div className="app-message-process__step-content">
-                    {renderGroup(
-                      partition.processGroups[partition.processGroups.length - 1]!,
-                      partition.processGroups.length - 1,
-                      "process-note",
+                    {latestProcessStep.groups.map(({ group, originalGroupIndex }) =>
+                      renderGroup(group, originalGroupIndex, "process-note"),
                     )}
                   </div>
                 </div>

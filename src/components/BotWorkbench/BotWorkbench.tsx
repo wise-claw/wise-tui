@@ -165,6 +165,11 @@ import {
 } from "./BotBrowserPanel";
 import { BotBackgroundTaskCard } from "./BotBackgroundTaskCard";
 import { BotBackgroundTaskModal } from "./BotBackgroundTaskModal";
+import {
+  BotChatConfigNoticeCard,
+  type BotChatConfigNotice,
+} from "./BotChatConfigNoticeCard";
+import { parseBotChatConfigCommand } from "./botChatConfigCommand";
 import { isWebPreviewBlankUrl, webPreviewTabLabel } from "../../utils/webPreviewUrl";
 import {
   buildBrowserPageCitePrompt,
@@ -407,6 +412,11 @@ function BotActiveStage({
   const [taskBriefOpen, setTaskBriefOpen] = useState(false);
   const [bgTaskModalOpen, setBgTaskModalOpen] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [configNotices, setConfigNotices] = useState<BotChatConfigNotice[]>([]);
+
+  useEffect(() => {
+    setConfigNotices([]);
+  }, [agentId]);
 
   const handledRequestedActionNonceRef = useRef<number>(0);
   useEffect(() => {
@@ -705,12 +715,224 @@ function BotActiveStage({
     return created.id;
   }, [agentId]);
 
+  const applyBotEngineChange = useCallback(
+    async (nextEngine: SessionExecutionEngine): Promise<{ label: string; relaxed: boolean }> => {
+      const [fresh, matrix] = await Promise.all([
+        getCollabAgent(agentId),
+        getCollabCapabilityMatrix().catch(() => null),
+      ]);
+      const cap = matrix?.[canonicalExecutionEngineId(nextEngine)];
+      const supportsStrict =
+        !cap ||
+        (cap.independentInstructions === "verified" &&
+          cap.memoryIsolation === "verified" &&
+          cap.mcpRestriction === "verified");
+      const nextRunPolicy =
+        !supportsStrict && fresh.profile.draft.runPolicy.isolation === "strict"
+          ? { ...fresh.profile.draft.runPolicy, isolation: "best_effort" as const }
+          : fresh.profile.draft.runPolicy;
+      const updated = await updateCollabAgent({
+        agentId,
+        expectedRowVersion: fresh.profile.rowVersion,
+        draft: {
+          ...fresh.profile.draft,
+          engineId: nextEngine,
+          runPolicy: nextRunPolicy,
+        },
+      });
+      await publishCollabAgent(agentId, updated.rowVersion, "通过对话调整执行环境");
+      setEngineOverride(undefined);
+      return {
+        label: engineDisplayBadge(nextEngine).label,
+        relaxed: nextRunPolicy.isolation !== fresh.profile.draft.runPolicy.isolation,
+      };
+    },
+    [agentId],
+  );
+
+  const applyBotRepositoryChange = useCallback(
+    async (nextRepositoryId: number | null) => {
+      await updateBotRosterPrefs({
+        agentId,
+        boundRepositoryId: nextRepositoryId,
+      });
+    },
+    [agentId],
+  );
+
+  const handlePickEngineFromNotice = useCallback(
+    async (nextEngine: SessionExecutionEngine, notice: BotChatConfigNotice) => {
+      if (busy) return;
+      setBusy(true);
+      try {
+        const prevLabel = engineDisplayBadge(
+          engineOverride ?? runtimeConfig?.engine ?? rosterItem?.agent.engineId,
+        ).label;
+        const { label, relaxed } = await applyBotEngineChange(nextEngine);
+        const line = `执行环境：${prevLabel} → ${label}${relaxed ? "（已自动切换为尽力隔离）" : ""}`;
+        setConfigNotices((prev) =>
+          prev.map((item) =>
+            item.id === notice.id
+              ? {
+                  ...item,
+                  appliedLines: [...item.appliedLines, line],
+                  showEnginePicker: false,
+                  hint: item.showRepoPicker ? item.hint : undefined,
+                }
+              : item,
+          ),
+        );
+        message.success(`已将「${activeBotName}」执行环境调整为 ${label}`);
+        await reload();
+        onRosterChanged();
+      } catch (e) {
+        message.error(formatCollabError(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [
+      activeBotName,
+      applyBotEngineChange,
+      busy,
+      engineOverride,
+      message,
+      onRosterChanged,
+      reload,
+      rosterItem?.agent.engineId,
+      runtimeConfig?.engine,
+    ],
+  );
+
+  const handlePickRepoFromNotice = useCallback(
+    async (nextRepositoryId: number | null, notice: BotChatConfigNotice) => {
+      if (busy) return;
+      setBusy(true);
+      try {
+        const prevRepoLabel = boundRepo ? boundRepo.displayName?.trim() || boundRepo.name : "独立工作区";
+        const nextRepo =
+          nextRepositoryId != null
+            ? repositories.find((r) => r.id === nextRepositoryId) ?? null
+            : null;
+        await applyBotRepositoryChange(nextRepositoryId);
+        const nextRepoLabel = nextRepo
+          ? `${nextRepo.displayName?.trim() || nextRepo.name}（${nextRepo.path}）`
+          : "独立工作区";
+        const line = `仓库目录：${prevRepoLabel} → ${nextRepoLabel}`;
+        setConfigNotices((prev) =>
+          prev.map((item) =>
+            item.id === notice.id
+              ? {
+                  ...item,
+                  appliedLines: [...item.appliedLines, line],
+                  showRepoPicker: false,
+                  repoCandidates: undefined,
+                  hint: item.showEnginePicker ? item.hint : undefined,
+                }
+              : item,
+          ),
+        );
+        message.success(
+          nextRepo
+            ? `已将「${activeBotName}」作用目录绑定为 ${nextRepo.displayName?.trim() || nextRepo.name}`
+            : `已将「${activeBotName}」切换为独立工作区`,
+        );
+        await reload();
+        onRosterChanged();
+      } catch (e) {
+        message.error(formatCollabError(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [
+      activeBotName,
+      applyBotRepositoryChange,
+      boundRepo,
+      busy,
+      message,
+      onRosterChanged,
+      reload,
+      repositories,
+    ],
+  );
+
   const send = useCallback(
     async (body: string) => {
       if (!body.trim() || busy) return;
       setBusy(true);
       setDismissedFailureId(null);
       try {
+        const configCmd = parseBotChatConfigCommand(body, { repositories });
+        if (configCmd) {
+          const appliedLines: string[] = [];
+          const hints: string[] = [];
+          let mutated = false;
+
+          if (configCmd.engineIntent?.kind === "set") {
+            const prevLabel = engineDisplayBadge(
+              engineOverride ?? runtimeConfig?.engine ?? rosterItem?.agent.engineId,
+            ).label;
+            const { label, relaxed } = await applyBotEngineChange(configCmd.engineIntent.engineId);
+            appliedLines.push(
+              `执行环境：${prevLabel} → ${label}${relaxed ? "（已自动切换为尽力隔离）" : ""}`,
+            );
+            mutated = true;
+          } else if (configCmd.engineIntent?.kind === "pick") {
+            if (configCmd.engineIntent.query) {
+              hints.push(`未识别执行环境「${configCmd.engineIntent.query}」，请从下方直接选择。`);
+            }
+          }
+
+          if (configCmd.repoIntent?.kind === "bind") {
+            const prevRepoLabel = boundRepo
+              ? boundRepo.displayName?.trim() || boundRepo.name
+              : "独立工作区";
+            const repo = configCmd.repoIntent.repository;
+            await applyBotRepositoryChange(repo.id);
+            appliedLines.push(
+              `仓库目录：${prevRepoLabel} → ${repo.displayName?.trim() || repo.name}（${repo.path}）`,
+            );
+            mutated = true;
+          } else if (configCmd.repoIntent?.kind === "unbind") {
+            const prevRepoLabel = boundRepo
+              ? boundRepo.displayName?.trim() || boundRepo.name
+              : "独立工作区";
+            await applyBotRepositoryChange(null);
+            appliedLines.push(`仓库目录：${prevRepoLabel} → 独立工作区`);
+            mutated = true;
+          } else if (configCmd.repoIntent?.kind === "pick") {
+            if (configCmd.repoIntent.candidates && configCmd.repoIntent.candidates.length > 1) {
+              hints.push(`匹配到多个包含「${configCmd.repoIntent.query}」的仓库，请点击选择：`);
+            } else if (configCmd.repoIntent.query) {
+              hints.push(`未找到匹配的仓库「${configCmd.repoIntent.query}」，请从下方选择：`);
+            }
+          }
+
+          setConfigNotices((prev) => [
+            ...prev,
+            {
+              id: newCollabRequestId("cfg"),
+              userPrompt: body.trim(),
+              createdAt: Date.now(),
+              appliedLines,
+              hint: hints.length > 0 ? hints.join(" ") : undefined,
+              showEnginePicker: configCmd.engineIntent?.kind === "pick",
+              showRepoPicker: configCmd.repoIntent?.kind === "pick",
+              repoCandidates:
+                configCmd.repoIntent?.kind === "pick" ? configCmd.repoIntent.candidates : undefined,
+              unbindRepoLabel: "独立工作区",
+            },
+          ]);
+
+          if (mutated) {
+            message.success(`已更新「${activeBotName}」配置`);
+            await reload();
+            onRosterChanged();
+          }
+          return;
+        }
+
         const decision = decideCollabComposerIntent({
           text: body,
           selection: DEFAULT_COLLAB_COMPOSER_SELECTION,
@@ -747,7 +969,23 @@ function BotActiveStage({
         setBusy(false);
       }
     },
-    [agentId, busy, engineOverride, ensureActiveThreadId, message, modelOverride, onRosterChanged, reload],
+    [
+      activeBotName,
+      agentId,
+      applyBotEngineChange,
+      applyBotRepositoryChange,
+      boundRepo,
+      busy,
+      engineOverride,
+      ensureActiveThreadId,
+      message,
+      modelOverride,
+      onRosterChanged,
+      reload,
+      repositories,
+      rosterItem?.agent.engineId,
+      runtimeConfig?.engine,
+    ],
   );
 
   const handleCancel = useCallback(async () => {
@@ -1127,7 +1365,8 @@ function BotActiveStage({
   const hasStreamContent =
     visibleRuns.length > 0 ||
     threadBgTasks.length > 0 ||
-    pendingApprovalsForThread.length > 0;
+    pendingApprovalsForThread.length > 0 ||
+    configNotices.length > 0;
   const conversationTurns = visibleRuns.length;
   const showRoleBadge =
     Boolean(rosterItem?.roleBadge) &&
@@ -1533,6 +1772,29 @@ function BotActiveStage({
                             void reload();
                             onRosterChanged();
                           }}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {configNotices.length > 0 && (
+                    <div className="bot-studio-stream__config-notices">
+                      {configNotices.map((notice) => (
+                        <BotChatConfigNoticeCard
+                          key={notice.id}
+                          notice={notice}
+                          currentEngineId={
+                            engineOverride ?? runtimeConfig?.engine ?? rosterItem?.agent.engineId
+                          }
+                          currentRepositoryId={boundRepo?.id ?? null}
+                          availableEngines={availableEngines}
+                          repositories={repositories}
+                          busy={busy}
+                          onPickEngine={(eng, n) => void handlePickEngineFromNotice(eng, n)}
+                          onPickRepository={(repoId, n) => void handlePickRepoFromNotice(repoId, n)}
+                          onDismiss={(id) =>
+                            setConfigNotices((prev) => prev.filter((item) => item.id !== id))
+                          }
                         />
                       ))}
                     </div>

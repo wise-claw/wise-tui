@@ -8,6 +8,7 @@ use std::time::UNIX_EPOCH;
 
 const MAX_LIST_DIR_ENTRIES: usize = 200;
 const MAX_FIRST_FILE_CANDIDATES: usize = 32;
+const MAX_PROBE_PATHS: usize = 200;
 const MAX_BINARY_PREVIEW_BYTES: u64 = 45 * 1024 * 1024;
 /// 会话内联视频产物上限（生成短片通常远小于此）；超过则提示用系统应用打开。
 const MAX_CHAT_VIDEO_BYTES: u64 = 100 * 1024 * 1024;
@@ -318,6 +319,86 @@ pub(crate) async fn stat_project_relative_file(
             byte_len: meta.len(),
             mtime_ms: metadata_mtime_ms(&meta),
         })
+    })
+    .await
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProbedProjectPath {
+    pub path: String,
+    pub kind: &'static str,
+}
+
+fn probe_single_path(base: Option<&Path>, raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 512 || trimmed.contains('\0') {
+        return None;
+    }
+    let cleaned = if trimmed == "/" {
+        trimmed
+    } else {
+        trimmed.trim_end_matches(|c| c == '/' || c == '\\')
+    };
+    if cleaned.is_empty() {
+        return None;
+    }
+    let is_home = cleaned == "~" || cleaned.starts_with("~/") || cleaned.starts_with("~\\");
+    if is_home || Path::new(cleaned).is_absolute() {
+        let expanded = crate::project_workspace_paths::expand_tilde_in_path(cleaned);
+        let meta = fs::metadata(&expanded).ok()?;
+        return if meta.is_dir() {
+            Some("dir")
+        } else if meta.is_file() {
+            Some("file")
+        } else {
+            None
+        };
+    }
+    let base = base?;
+    let candidate = safe_join_under_project(base, cleaned).ok()?;
+    let canon = candidate.canonicalize().ok()?;
+    if !canon.starts_with(base) {
+        return None;
+    }
+    let meta = fs::metadata(&canon).ok()?;
+    if meta.is_dir() {
+        Some("dir")
+    } else if meta.is_file() {
+        Some("file")
+    } else {
+        None
+    }
+}
+
+pub(crate) fn probe_project_paths_blocking(
+    project_path: Option<&str>,
+    paths: &[String],
+) -> Vec<ProbedProjectPath> {
+    let base = project_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| canonicalize_project_dir(s).ok());
+    let mut results = Vec::new();
+    for raw in paths.iter().take(MAX_PROBE_PATHS) {
+        if let Some(kind) = probe_single_path(base.as_deref(), raw) {
+            results.push(ProbedProjectPath {
+                path: raw.clone(),
+                kind,
+            });
+        }
+    }
+    results
+}
+
+/// 批量探测会话消息中出现的候选路径是否存在（返回 `"file"` 或 `"dir"`，不存在则省略）。
+#[tauri::command]
+pub(crate) async fn probe_project_paths(
+    project_path: Option<String>,
+    paths: Vec<String>,
+) -> Result<Vec<ProbedProjectPath>, String> {
+    crate::blocking_ipc::run_blocking("probe_project_paths", move || {
+        Ok(probe_project_paths_blocking(project_path.as_deref(), &paths))
     })
     .await
 }
@@ -915,5 +996,55 @@ mod chat_mermaid_tests {
             std::os::unix::fs::symlink(temp.path().join("outside.mmd"), repo.join("escape.mmd")).unwrap();
             assert!(read_chat_mermaid_text_blocking(Some(root), "escape.mmd", &wise).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod probe_project_paths_tests {
+    use super::*;
+
+    #[test]
+    fn probes_existing_files_and_dirs_and_rejects_traversal() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        let outside = temp.path().join("outside.txt");
+        fs::create_dir_all(repo.join("design/command-surface")).unwrap();
+        fs::create_dir_all(repo.join("src/components/GitPanel")).unwrap();
+        fs::write(repo.join("design/command-surface/README.md"), "# Spec").unwrap();
+        fs::write(&outside, "secret").unwrap();
+
+        let root = repo.to_str().unwrap();
+        let outside_str = outside.to_str().unwrap().to_string();
+        let inputs = vec![
+            "design/command-surface/README.md".to_string(),
+            "src/components/GitPanel/".to_string(),
+            "src/components/GitPanel".to_string(),
+            "src/components/Missing/".to_string(),
+            "../outside.txt".to_string(),
+            outside_str.clone(),
+        ];
+
+        let found = probe_project_paths_blocking(Some(root), &inputs);
+        assert_eq!(
+            found,
+            vec![
+                ProbedProjectPath {
+                    path: "design/command-surface/README.md".to_string(),
+                    kind: "file",
+                },
+                ProbedProjectPath {
+                    path: "src/components/GitPanel/".to_string(),
+                    kind: "dir",
+                },
+                ProbedProjectPath {
+                    path: "src/components/GitPanel".to_string(),
+                    kind: "dir",
+                },
+                ProbedProjectPath {
+                    path: outside_str,
+                    kind: "file",
+                },
+            ]
+        );
     }
 }

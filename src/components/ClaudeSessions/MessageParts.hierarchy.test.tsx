@@ -258,7 +258,7 @@ describe("MessagePartsDisplay 层级展示", () => {
     expect(host.querySelector(".app-message-process--expanded")).not.toBeNull();
   });
 
-  test("流式执行中只展示最新一步，显式展开后显示完整过程", () => {
+  test("流式执行中只展示最新一步（含处理消息与执行命令），显式展开后显示完整过程", () => {
     const parts: MessagePart[] = [
       { type: "text", text: "Step 1" },
       makeTool("t1", "Read", { file_path: "a.ts" }),
@@ -268,11 +268,14 @@ describe("MessagePartsDisplay 层级展示", () => {
       makeTool("t3", "Bash", { command: "echo 3" }, "running"),
     ];
     const host = renderParts(parts, true);
-    // 头部仍统计全部步数，但 body 只渲染最新工具组，不叠加历史说明
+    // 头部仍统计全部步数，body 只渲染最新一步的处理说明与对应工具/命令，不叠加历史步骤
     expect(host.querySelector(".app-message-process__meta")?.textContent).toContain("3 步");
-    expect(host.querySelectorAll(".app-message-part--process-note")).toHaveLength(0);
+    const visibleNotes = host.querySelectorAll(".app-message-part--process-note");
+    expect(visibleNotes).toHaveLength(1);
+    expect(visibleNotes[0]?.textContent).toContain("Step 3");
     expect(host.textContent).not.toContain("Step 1");
     expect(host.textContent).not.toContain("Step 2");
+    expect(host.textContent).toContain("Step 3");
     expect(host.textContent).toContain("echo 3");
     expect(host.querySelector(".app-message-process__hint")?.textContent).toBe("展开全部");
 
@@ -281,6 +284,21 @@ describe("MessagePartsDisplay 层级展示", () => {
     act(() => toggle?.click());
     expect(host.querySelectorAll(".app-message-part--process-note")).toHaveLength(3);
     expect(host.textContent).toContain("Step 1");
+    expect(host.textContent).toContain("Step 2");
+    expect(host.textContent).toContain("Step 3");
+    expect(host.querySelector(".app-message-process__hint")?.textContent).toBe("收起");
+  });
+
+  test("单步执行流式进入最终回答时已展示完整步骤，不显示多余的展开全部提示", () => {
+    const parts: MessagePart[] = [
+      { type: "text", text: "先检查 README.md" },
+      makeTool("t1", "Read", { file_path: "README.md" }),
+      { type: "text", text: "正在整理最终结论…" },
+    ];
+    const host = renderParts(parts, true);
+    expect(host.querySelectorAll(".app-message-part--process-note")).toHaveLength(1);
+    expect(host.textContent).toContain("先检查 README.md");
+    expect(host.textContent).toContain("README.md");
     expect(host.querySelector(".app-message-process__hint")?.textContent).toBe("收起");
   });
 
