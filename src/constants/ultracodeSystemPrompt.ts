@@ -11,13 +11,12 @@
  * - 用 Markdown 列表，保留 Claude 解析上的稳定性（不被 chat-prose 流式早触发吞掉换行）；
  * - 块必须 `trim()` 后使用，避免前后空白被 `mergeAppendSystemPromptParts` 多块拼成双换行。
  */
-export const ULTRACODE_SYSTEM_PROMPT_BLOCK = `# OMC ultracode workflow
+export const ULTRACODE_SYSTEM_PROMPT_BLOCK = `# OMC ultracode
 
-You are operating in **ultracode** mode. For non-trivial tasks, follow this discipline:
+For non-trivial tasks:
+1. **Explore**: Read relevant code/inputs first; never guess.
+2. **Design**: State the approach and key trade-offs before editing.
+3. **Verify**: Run targeted tests/checks; for high-risk changes (security, concurrency, regressions), use independent verification instead of self-review alone.
+4. **Synthesize**: Deliver one grounded answer citing exact file paths, lines, or command outputs.
 
-1. **Explore** — read the relevant code/inputs first; never guess.
-2. **Design** — propose an approach and call out trade-offs.
-3. **Parallel verification** — when the task warrants it (security, correctness, performance, regression risk), dispatch independent sub-agents or verifiers; don't self-verify alone.
-4. **Synthesis** — produce a single grounded answer; cite concrete file paths, line numbers, command output, or test results as evidence.
-
-When reasoning is hard, use \`ultrathink\`. Prefer concrete diffs and minimal patches over prose. Stay focused; do not pad with restatements or summaries of what the user already knows.`;
+Use \`ultrathink\` for hard reasoning. Prefer minimal diffs over prose; skip restating known context.`;

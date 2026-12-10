@@ -156,7 +156,7 @@ import {
 import { bindWorkspaceRequirementExecutionSession } from "./services/workspaceRequirementsStore";
 import { toggleWorkspaceQuickActionsPanel } from "./stores/workspaceQuickActionsPanelStore";
 import { reloadAppWindow } from "./services/window";
-import { toggleMainWindowFullscreen } from "./services/mainWindowLayout";
+import { restoreMainWindowDefaultSize, toggleMainWindowFullscreen } from "./services/mainWindowLayout";
 import {
   getCurrentMainWorkspaceWindowLabel,
   isPrimaryMainWorkspaceWindowLabel,
@@ -3300,6 +3300,21 @@ export default function App() {
               ? String(activeRepositoryIdLatestRef.current)
               : null,
         });
+        return;
+      }
+      // ⌘⇧0 / Ctrl+Shift+0：快速恢复主窗口到原始默认尺寸（1200×800）并居中
+      if (
+        mod &&
+        e.shiftKey &&
+        !e.altKey &&
+        (e.code === "Digit0" || e.key === "0" || e.key === ")")
+      ) {
+        const target = e.target;
+        if (target instanceof Element && target.closest(".screenshot-editor")) return;
+        e.preventDefault();
+        if (!e.repeat) {
+          void restoreMainWindowDefaultSize();
+        }
         return;
       }
       // Cmd/Ctrl+R：捕获阶段处理，避免焦点在 contentEditable / AntD 内部时冒泡不到 window；

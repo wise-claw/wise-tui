@@ -254,6 +254,65 @@ export async function syncMainWindowMinLogicalSize(options: {
   }
 }
 
+/** 主窗口默认逻辑尺寸（与 `src-tauri/tauri.conf.json` main window 保持一致）。 */
+export const DEFAULT_MAIN_WINDOW_LOGICAL_WIDTH = 1200;
+export const DEFAULT_MAIN_WINDOW_LOGICAL_HEIGHT = 800;
+
+/** ⌘⇧0 / Ctrl+Shift+0：恢复主窗口到原始默认尺寸（1200×800），并在当前屏幕工作区内居中。 */
+export async function restoreMainWindowDefaultSize(): Promise<void> {
+  try {
+    const win = getCurrentWindow();
+    if (await win.isFullscreen()) {
+      try {
+        await win.setFullscreen(false);
+      } catch {
+        await toggleMainWindowFullscreen();
+      }
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 180));
+    }
+    if (await win.isMaximized()) {
+      await win.unmaximize().catch(() => {});
+    }
+
+    const [monitor, scaleFactor, outerSize, innerSize] = await Promise.all([
+      currentMonitor(),
+      win.scaleFactor(),
+      win.outerSize(),
+      win.innerSize(),
+    ]);
+    const scale = Number.isFinite(scaleFactor) && scaleFactor > 0 ? scaleFactor : 1;
+    const workArea =
+      monitor?.workArea ?? (monitor ? { position: monitor.position, size: monitor.size } : null);
+
+    if (workArea && workArea.size.width > 0 && workArea.size.height > 0) {
+      const frameW = Math.max(0, outerSize.width - innerSize.width);
+      const frameH = Math.max(0, outerSize.height - innerSize.height);
+      const targetInnerW = Math.min(
+        Math.round(DEFAULT_MAIN_WINDOW_LOGICAL_WIDTH * scale),
+        Math.max(Math.round(320 * scale), workArea.size.width - frameW),
+      );
+      const targetInnerH = Math.min(
+        Math.round(DEFAULT_MAIN_WINDOW_LOGICAL_HEIGHT * scale),
+        Math.max(Math.round(480 * scale), workArea.size.height - frameH),
+      );
+      const targetOuterW = targetInnerW + frameW;
+      const targetOuterH = targetInnerH + frameH;
+      const nextX = workArea.position.x + Math.max(0, Math.round((workArea.size.width - targetOuterW) / 2));
+      const nextY = workArea.position.y + Math.max(0, Math.round((workArea.size.height - targetOuterH) / 2));
+
+      await win.setSize(new PhysicalSize(targetInnerW, targetInnerH));
+      await win.setPosition(new PhysicalPosition(nextX, nextY));
+      return;
+    }
+
+    await win.setSize(
+      new LogicalSize(DEFAULT_MAIN_WINDOW_LOGICAL_WIDTH, DEFAULT_MAIN_WINDOW_LOGICAL_HEIGHT),
+    );
+  } catch {
+    /* 浏览器 dev / 非 Tauri */
+  }
+}
+
 /** ⌘Enter / Ctrl+Enter：来回切换当前窗口全屏。
  * 走 Rust 命令：macOS 退出全屏后 WKWebView 会丢 first responder 导致快捷键失效，
  * 由后端在过渡后恢复；浏览器 dev 下回退到 DOM 全屏。 */

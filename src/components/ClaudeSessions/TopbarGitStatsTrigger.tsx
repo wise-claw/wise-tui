@@ -134,7 +134,6 @@ interface TopbarGitPopoverContentProps {
   activeWorkspaceFocus?: WorkspaceFocus;
   repositories: readonly Repository[];
   paneIndex: number;
-  onClose: () => void;
 }
 
 function TopbarGitPopoverContent({
@@ -145,7 +144,6 @@ function TopbarGitPopoverContent({
   activeWorkspaceFocus = "repository",
   repositories,
   paneIndex,
-  onClose,
 }: TopbarGitPopoverContentProps) {
   const openRepositoryFile = useContext(RepositoryFileEditorOpenFileContext);
   const { workspace: activeMultiRepoWorkspace } = useActiveMultiRepoWorkspace(repositories);
@@ -183,9 +181,8 @@ function TopbarGitPopoverContent({
         fileRootPath: options?.fileRootPath?.trim() || repositoryPath,
         targetPaneIndex: paneIndex,
       });
-      onClose();
     },
-    [onClose, openRepositoryFile, paneIndex, repositoryPath],
+    [openRepositoryFile, paneIndex, repositoryPath],
   );
 
   const handleManageMultiRepo = useCallback(() => {
@@ -260,9 +257,6 @@ export function TopbarGitStatsTrigger({
       ?.trim()
       .replace(/^refs\/heads\//, "") || null;
 
-  const closePopover = useCallback(() => {
-    setPopoverOpen(false);
-  }, []);
 
   useEffect(() => {
     setPopoverOpen(false);
@@ -371,7 +365,6 @@ export function TopbarGitStatsTrigger({
             activeWorkspaceFocus={activeWorkspaceFocus}
             repositories={repositories}
             paneIndex={paneIndex}
-            onClose={closePopover}
           />
         ) : null
       }

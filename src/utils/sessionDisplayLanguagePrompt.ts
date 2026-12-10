@@ -9,7 +9,7 @@ import { getCachedCustomReplyLanguages } from "../services/customReplyLanguages"
 
 /** 代码 / 命令 / 标识符等不应被语言要求翻译的部分。 */
 const NO_TRANSLATE_CLAUSE =
-  "- 代码、命令、文件路径、标识符、日志与引用原文保持原样，不要翻译。";
+  "- 代码、命令、路径、标识符与引用原文保持原样，不要翻译。";
 
 export const SESSION_DISPLAY_LANGUAGE_PROMPT_PREFIX = "【会话回复语言要求】\n";
 
@@ -18,9 +18,9 @@ const REPLY_LANGUAGE_INSTRUCTION: Record<
   string
 > = {
   "zh-CN":
-    "始终使用简体中文输出所有面向用户的文字，包括最终回复以及每次调用工具前的过程说明、思路叙述与阶段汇报，不要使用英文过渡语。",
-  en: "Always write all user-facing text in English, including final replies and any progress notes or commentary before tool calls.",
-  ja: "最終回答だけでなく、ツール実行前の経過説明やコメントを含め、ユーザー向けの文章はすべて日本語で出力してください。",
+    "所有面向用户的输出（含最终回复与调用工具前的过程说明）均使用简体中文，勿夹杂英文过渡语。",
+  en: "Write all user-facing output (final replies and pre-tool progress notes) in English.",
+  ja: "最終回答およびツール実行前の過程説明を含め、ユーザー向け出力はすべて日本語で記述してください。",
 };
 
 export interface ResolvedReplyLanguage {

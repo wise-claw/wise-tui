@@ -339,14 +339,10 @@ export function buildGlobalA2aSessionPromptBlock(
 
   return [
     "# Wise A2A 全局智能体网络",
-    "",
-    "当前工作台已启用标准 Agent2Agent (A2A) 全局联通总线，你可在任何会话中跨仓库/跨工作区调用下列智能体协作：",
+    "可跨仓库调用的协作智能体：",
     ...lines,
     "",
-    "调用方式（终端命令）：",
-    "- 查询实时节点列表：`wise a2a peers`",
-    "- 委派协作任务：`wise a2a send '{\"agentId\":\"<目标智能体ID或名称>\",\"message\":\"任务说明\",\"contextId\":\"可选多轮会话ID\",\"blocking\":true}'`",
-    "- 查询异步任务进度：`wise a2a task '{\"taskId\":\"<任务ID>\"}'`",
+    "CLI：`wise a2a peers` | `wise a2a send '{\"agentId\":\"<ID或名称>\",\"message\":\"<任务>\",\"blocking\":true}'` | `wise a2a task '{\"taskId\":\"<ID>\"}'`",
   ].join("\n");
 }
 

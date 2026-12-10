@@ -12,27 +12,27 @@ export const CODE_REVIEW_FOCUS_PRESETS: readonly CodeReviewFocusPreset[] = [
   {
     id: "bugs",
     label: "缺陷与边界",
-    guidance: "重点检查空值/越界、异常分支、状态不一致、逻辑回归与资源泄漏。",
+    guidance: "空值/越界、异常分支、状态不一致、逻辑回归与资源泄漏。",
   },
   {
     id: "security",
     label: "安全与权限",
-    guidance: "重点检查注入风险、路径穿越、鉴权绕过、敏感信息泄露与不安全反序列化。",
+    guidance: "注入、路径穿越、鉴权绕过、敏感信息泄露与不安全反序列化。",
   },
   {
     id: "performance",
     label: "性能与并发",
-    guidance: "重点检查竞态条件、重复渲染/N+1 查询、阻塞主线程、内存占用与取消清理。",
+    guidance: "竞态、重复渲染/N+1、阻塞主线程、内存占用与取消清理。",
   },
   {
     id: "maintainability",
     label: "可维护性",
-    guidance: "重点检查模块边界破坏、高风险复杂度、隐蔽副作用与接口契约不一致。",
+    guidance: "模块边界破坏、高风险复杂度、隐蔽副作用与契约不一致。",
   },
   {
     id: "tests",
     label: "测试覆盖",
-    guidance: "重点检查关键路径与边界条件是否缺少回归测试或断言过弱。",
+    guidance: "关键路径与边界条件缺少回归测试或断言过弱。",
   },
 ] as const;
 
@@ -126,31 +126,12 @@ export function buildCodeReviewPrompt(
       : "";
 
   return [
-    `${CODE_REVIEW_PROMPT_SIGNATURE}（对标 Cursor Bugbot 的本地审查体验）。`,
-    "只审查给定 diff 中的真实缺陷、安全与正确性问题；忽略纯格式/命名偏好。",
-    "高召回发现后自行做一轮验证，去掉不确定或无影响的噪音。",
+    CODE_REVIEW_PROMPT_SIGNATURE,
+    "仅审查 diff 中的真实缺陷、安全与正确性问题；忽略格式/命名偏好，输出前自检去噪。",
     "",
-    "输出要求：",
-    "1. 只输出一个 JSON 对象，不要 Markdown 说明，不要代码围栏。",
-    "2. JSON schema:",
-    "{",
-    '  "recommendation": "APPROVE" | "REQUEST_CHANGES" | "COMMENT",',
-    '  "summary": "一句话结论",',
-    '  "findings": [',
-    "    {",
-    '      "severity": "CRITICAL" | "HIGH" | "MEDIUM" | "LOW",',
-    '      "confidence": "HIGH" | "MEDIUM" | "LOW",',
-    '      "path": "relative/path",',
-    '      "line": 123,',
-    '      "title": "短标题",',
-    '      "detail": "为什么是问题",',
-    '      "fix": "具体修复建议"',
-    "    }",
-    "  ],",
-    '  "openQuestions": ["低置信度疑点"]',
-    "}",
-    "3. CRITICAL/HIGH 仅用于真实缺陷或安全风险；line 用新文件侧行号，未知则 null。",
-    "4. 若无问题：findings=[]，recommendation=APPROVE。",
+    "仅输出单个纯 JSON（无 Markdown/代码围栏）：",
+    '{"recommendation":"APPROVE|REQUEST_CHANGES|COMMENT","summary":"一句话结论","findings":[{"severity":"CRITICAL|HIGH|MEDIUM|LOW","confidence":"HIGH|MEDIUM|LOW","path":"relative/path","line":123,"title":"短标题","detail":"原因","fix":"修复建议"}],"openQuestions":["低置信度疑点"]}',
+    "规则：CRITICAL/HIGH 仅用于真实缺陷或安全风险；line 取新文件行号（未知填 null）；无问题时 findings=[] 且 recommendation=APPROVE。",
     "",
     `仓库: ${diff.repositoryPath}`,
     `范围: ${diff.scope}`,
@@ -189,7 +170,7 @@ export function buildCodeReviewFixPrompt(input: {
   const loc =
     input.finding.line != null ? `${input.finding.path}:${input.finding.line}` : input.finding.path;
   return [
-    "请修复以下代码审查发现的问题。只改必要代码，完成后简要说明改动。",
+    "修复以下代码审查问题；仅做必要改动，完成后简要说明。",
     "",
     `仓库: ${input.repositoryPath}`,
     `位置: ${loc}`,
@@ -208,8 +189,8 @@ export function buildCodeReviewBatchFixPrompt(input: {
   scopeLabel?: string;
 }): string {
   const heading = input.scopeLabel
-    ? `请按优先级修复以下代码审查中的${input.scopeLabel}问题。只改必要代码，完成后逐条说明。`
-    : "请按优先级修复以下代码审查中发现的问题。只改必要代码，完成后逐条说明。";
+    ? `按优先级修复以下${input.scopeLabel}审查问题；仅做必要改动，完成后逐条说明。`
+    : "按优先级修复以下审查问题；仅做必要改动，完成后逐条说明。";
   const body = input.findings
     .map((finding, index) => {
       const loc =

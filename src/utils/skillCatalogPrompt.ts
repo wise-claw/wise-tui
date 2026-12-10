@@ -23,7 +23,7 @@ export function buildExperienceMemoryPromptBlock(
 ): string | null {
   if (!items || items.length === 0) return null;
   const lines: string[] = [
-    "## 仓库历史经验（仅供参考，与当前代码冲突时以仓库现状为准）",
+    "## 仓库历史经验（与当前代码冲突时以仓库现状为准）",
   ];
   let charCount = lines[0].length;
   for (const item of items) {
@@ -46,7 +46,7 @@ export function buildRepoSkillCatalogPromptBlock(
 ): string | null {
   if (!entries || entries.length === 0) return null;
   const lines: string[] = [
-    "## 仓库可用技能目录（仅任务匹配时按需读取对应 SKILL.md，勿预先全量读取）",
+    "## 仓库技能目录（按需读取匹配项的 SKILL.md，勿全量预读）",
   ];
   for (const entry of entries.slice(0, MAX_SKILL_CATALOG_ENTRIES)) {
     const desc = trimLine(entry.description, MAX_SKILL_DESC_CHARS);

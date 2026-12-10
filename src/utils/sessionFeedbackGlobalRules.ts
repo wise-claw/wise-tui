@@ -70,15 +70,12 @@ export function buildFeedbackGlobalRulesSystemPromptBlock(
   const enabled = rules.filter((rule) => rule.enabled && rule.body.trim());
   if (enabled.length === 0) return undefined;
 
-  const lines: string[] = [
-    "## Wise 全局配置规则（反馈神经网沉淀）",
-    "",
-  ];
+  const lines: string[] = ["## Wise 全局配置规则"];
   for (let i = 0; i < enabled.length; i += 1) {
     const rule = enabled[i]!;
-    lines.push(`### ${i + 1}. ${rule.title.trim()}`, "", rule.body.trim(), "");
+    lines.push(`### ${i + 1}. ${rule.title.trim()}`, rule.body.trim());
   }
-  lines.push("以上规则来自跨会话验证的有效配置补丁；若与当前任务冲突，以任务目标为准。");
+  lines.push("冲突时以当前任务目标为准。");
   return lines.join("\n");
 }
 

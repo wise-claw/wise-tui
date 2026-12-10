@@ -65,7 +65,7 @@ export function buildFeedbackLoopSystemPromptBlock(habits: readonly string[]): s
   if (!body) return undefined;
   return [
     body,
-    "请在后续工具调用中优先遵循以上习惯；若与当前任务冲突，以任务目标为准。",
+    "后续工具调用优先遵循以上习惯；冲突时以任务目标为准。",
   ].join("\n\n");
 }
 

@@ -35,6 +35,7 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
       { keys: "⌥⇧↑ / ↓ · Alt+Shift+↑ / ↓", description: "切换运行中会话" },
       { keys: "⌥⇧K · Alt+Shift+K", description: "退出多屏，回到单屏" },
       { keys: "⌘Enter · Ctrl+Enter", description: "切换窗口全屏" },
+      { keys: "⌘⇧0 · Ctrl+Shift+0", description: "恢复窗口原始大小" },
       { keys: "⌘R · Ctrl+R", description: "重新加载界面" },
     ],
   },

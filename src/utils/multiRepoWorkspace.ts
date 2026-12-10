@@ -197,21 +197,20 @@ export function buildMultiRepoSyncSystemPromptBlock(
     const isPrimary = normalizeRepositoryPathKey(trimmedPath) === cwdKey;
     const nameLabel =
       displayName !== folderName ? `${displayName} (${folderName})` : displayName;
-    const roleSuffix = isPrimary ? " [主工作目录 / cwd]" : " [挂载协作仓库]";
-    return `${index + 1}. **${nameLabel}**${roleSuffix}\n   - 绝对路径: \`${trimmedPath}\``;
+    const roleSuffix = isPrimary ? " [cwd]" : " [协作仓]";
+    return `${index + 1}. **${nameLabel}**${roleSuffix}: \`${trimmedPath}\``;
   });
 
   return [
     `<wise_multi_repo_workspace name="${workspace.name.trim()}" count="${members.length}">`,
-    `当前会话处于【多仓同步开发模式】（工作区：${workspace.name.trim()}），已组织以下 ${members.length} 个仓库进行协同开发：`,
-    "",
+    `多仓同步工作区（${workspace.name.trim()}，共 ${members.length} 仓）：`,
     ...repoLines,
     "",
-    "执行与范围约束（必须严格遵守）：",
-    "1. **严格限定作用范围**：仅允许读取、修改、测试与执行 Git 操作于上述已添加的仓库目录内；禁止修改或触碰未列入清单的同级目录或其他仓库。",
-    "2. **跨仓库同步开发**：当需求涉及多个仓库联动（如接口契约、类型定义、前端/后端/文档同步变更）时，请主动检查并同步更新相关仓库，确保跨仓一致性。",
-    "3. **绝对路径操作**：访问非主工作目录（非 cwd）的协作仓库文件或执行命令时，请显式使用其绝对路径（例如 `git -C <仓库绝对路径> ...` 或绝对文件路径）。",
-    "4. **按仓库清晰汇报**：汇总分析、改动与验证结果时，请按仓库名称分组列出各仓库的变更情况。",
+    "约束：",
+    "1. **严格限定作用范围**：读写、测试与 Git 操作仅限上述仓库，禁止触碰列表外目录。",
+    "2. **跨仓同步**：涉及跨仓接口/类型/前后端联动时，同步检查并更新相关仓库。",
+    "3. **显式路径**：操作非 cwd 仓库时使用绝对路径（如 `git -C <路径>`）。",
+    "4. **分仓汇报**：按仓库分组列出改动与验证结果。",
     "</wise_multi_repo_workspace>",
   ].join("\n");
 }
