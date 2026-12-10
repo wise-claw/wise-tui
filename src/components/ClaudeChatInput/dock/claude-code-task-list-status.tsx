@@ -102,6 +102,12 @@ export const ClaudeCodeTaskListStatus = memo(function ClaudeCodeTaskListStatus({
     [collapsed, estimatedTokens, items, nowMs, sessionStartedAt],
   );
 
+  const completedCount = useMemo(
+    () => items.filter((item) => item.status === "completed").length,
+    [items],
+  );
+  const progressPercent = items.length > 0 ? Math.round((completedCount / items.length) * 100) : 0;
+
   if (!model) return null;
 
   const metaParts = [
@@ -159,6 +165,23 @@ export const ClaudeCodeTaskListStatus = memo(function ClaudeCodeTaskListStatus({
           />
         ) : null}
       </div>
+      {items.length > 0 ? (
+        <div
+          className="app-cc-task-list__progress-track"
+          role="progressbar"
+          aria-label="步骤完成进度"
+          aria-valuenow={progressPercent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <div
+            className={`app-cc-task-list__progress-fill${
+              progressPercent >= 100 ? " app-cc-task-list__progress-fill--done" : ""
+            }`}
+            style={{ width: `${progressPercent}%` }}
+          />
+        </div>
+      ) : null}
 
       {model.rows.length > 0 || overflowLabel ? (
         <div className="app-cc-task-list__tree">

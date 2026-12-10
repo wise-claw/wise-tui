@@ -5,12 +5,14 @@ import {
 } from "../services/projectRelativeFiles";
 
 export interface ChatPathToken {
-  /** 原始展示文案（含可选 `:line` / `:line-endLine` 后缀） */
+  /** 原始展示文案（含可选 `:line` / `:line-endLine` / `#L10-L20` 后缀） */
   displayText: string;
-  /** 传给后端探测与打开的路径（已剥离 `:line` 后缀） */
+  /** 传给后端探测与打开的路径（已剥离行号后缀） */
   probePath: string;
-  /** 可选跳转行号 */
+  /** 可选跳转起始行号（1-based） */
   line: number | null;
+  /** 可选跳转结束行号（1-based，大于等于 line 时有效） */
+  endLine: number | null;
   start: number;
   end: number;
 }
@@ -21,7 +23,7 @@ const PATH_PROBE_CACHE_MAX_ENTRIES = 2000;
 
 /** 匹配可能是路径的连续 ASCII 片段（排除空白、引号、括号、花括号、中文标点等）。 */
 const RAW_TOKEN_RE =
-  /(?:https?:\/\/|wss?:\/\/|mailto:|file:\/\/|wise:\/\/)[^\s<>()[\]{}"'`]+|(?:~\/|\.\.?\/|\/)?[A-Za-z0-9_@.-]+(?:\/[A-Za-z0-9_@.-]+)*\/?(?::\d+(?:[-:]\d+)?)?/g;
+  /(?:https?:\/\/|wss?:\/\/|mailto:|file:\/\/|wise:\/\/)[^\s<>()[\]{}"'`]+|(?:~\/|\.\.?\/|\/)?[A-Za-z0-9_@.-]+(?:\/[A-Za-z0-9_@.-]+)*\/?(?::\d+(?:[-:]\d+)?|#L\d+(?:-L?\d+)?)?/gi;
 
 /** 仅允许常见的单层文件名扩展名，避免把 `e.g.` 或 `v1.2` 当成候选路径。 */
 const ROOT_FILE_EXT_RE =
@@ -36,7 +38,33 @@ const KNOWN_EXTENSIONLESS_FILES = new Set([
 ]);
 
 const TRAILING_PUNCT_RE = /[.,;:!?]+$/;
-const LINE_SUFFIX_RE = /:(\d+)(?:[-:](\d+))?$/;
+const LINE_SUFFIX_RE = /(?::(\d+)(?:(-)(\d+)|:(\d+))?|#L(\d+)(?:-L?(\d+))?)$/i;
+
+function parsePathLineSuffix(cleaned: string): {
+  probePath: string;
+  line: number | null;
+  endLine: number | null;
+} {
+  const lineMatch = LINE_SUFFIX_RE.exec(cleaned);
+  if (!lineMatch) {
+    return { probePath: cleaned, line: null, endLine: null };
+  }
+  const colonLineStr = lineMatch[1];
+  const hashLineStr = lineMatch[5];
+  const parsedLine = Number.parseInt(colonLineStr ?? hashLineStr ?? "", 10);
+  if (!Number.isFinite(parsedLine) || parsedLine <= 0) {
+    return { probePath: cleaned, line: null, endLine: null };
+  }
+  const endLineStr = lineMatch[2] === "-" ? lineMatch[3] : lineMatch[6];
+  const parsedEndLine = endLineStr ? Number.parseInt(endLineStr, 10) : Number.NaN;
+  const endLine =
+    Number.isFinite(parsedEndLine) && parsedEndLine >= parsedLine ? parsedEndLine : null;
+  return {
+    probePath: cleaned.slice(0, lineMatch.index),
+    line: parsedLine,
+    endLine,
+  };
+}
 
 function isSchemeUrl(token: string): boolean {
   return /^(?:https?|wss?|mailto|file|wise):/i.test(token);
@@ -117,16 +145,7 @@ export function extractChatPathTokens(text: string): ChatPathToken[] {
 
     if (!cleaned) continue;
 
-    let probePath = cleaned;
-    let line: number | null = null;
-    const lineMatch = LINE_SUFFIX_RE.exec(cleaned);
-    if (lineMatch) {
-      const parsedLine = Number.parseInt(lineMatch[1] ?? "", 10);
-      if (Number.isFinite(parsedLine) && parsedLine > 0) {
-        line = parsedLine;
-        probePath = cleaned.slice(0, lineMatch.index);
-      }
-    }
+    const { probePath, line, endLine } = parsePathLineSuffix(cleaned);
 
     if (!looksLikePathCandidate(probePath)) continue;
 
@@ -134,6 +153,7 @@ export function extractChatPathTokens(text: string): ChatPathToken[] {
       displayText: cleaned,
       probePath,
       line,
+      endLine,
       start,
       end,
     });
@@ -155,10 +175,49 @@ export function parseInlineCodePathToken(codeText: string): ChatPathToken | null
   return only;
 }
 
+/**
+ * 解析 Markdown 链接 href（支持 `file:///abs/path#L10-L20` 与相对路径 `src/App.tsx#L10-L20`）。
+ */
+export function parseFileHrefPathToken(href: string): ChatPathToken | null {
+  const trimmed = href.trim();
+  if (!trimmed) return null;
+
+  let candidate = trimmed;
+  if (/^file:\/\//i.test(candidate)) {
+    candidate = candidate.replace(/^file:\/\/(?:localhost)?/i, "");
+    // Windows 形式 `/C:/foo` 转为 `C:/foo`
+    if (/^\/[A-Za-z]:[/\\]/.test(candidate)) {
+      candidate = candidate.slice(1);
+    }
+  } else if (isSchemeUrl(candidate)) {
+    return null;
+  }
+
+  let decoded = candidate;
+  try {
+    decoded = decodeURIComponent(candidate);
+  } catch {
+    // 保留原样
+  }
+
+  const { probePath, line, endLine } = parsePathLineSuffix(decoded);
+  if (!looksLikePathCandidate(probePath)) return null;
+
+  return {
+    displayText: decoded,
+    probePath,
+    line,
+    endLine,
+    start: 0,
+    end: decoded.length,
+  };
+}
+
 const FENCED_BLOCK_RE = /(^|\n)[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]*\2[ \t]*(?=\n|$)|$)/g;
+const MARKDOWN_FILE_HREF_RE = /\]\((file:\/\/[^\s)]+)\)/gi;
 
 /**
- * 从 Markdown 源码中提取所有去重后的候选探测路径（跳过围栏代码块，保留正文、表格与行内代码）。
+ * 从 Markdown 源码中提取所有去重后的候选探测路径（跳过围栏代码块，保留正文、表格、行内代码与 `file://` 链接）。
  */
 export function extractUniqueProbePathsFromMarkdown(markdown: string): string[] {
   if (!markdown || (!markdown.includes("/") && !markdown.includes("."))) return [];
@@ -168,6 +227,17 @@ export function extractUniqueProbePathsFromMarkdown(markdown: string): string[] 
   for (const token of extractChatPathTokens(withoutFences)) {
     seen.add(token.probePath);
     if (seen.size >= MAX_PROBE_CANDIDATES) break;
+  }
+  if (seen.size < MAX_PROBE_CANDIDATES) {
+    MARKDOWN_FILE_HREF_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = MARKDOWN_FILE_HREF_RE.exec(withoutFences)) !== null) {
+      const token = parseFileHrefPathToken(match[1] ?? "");
+      if (token) {
+        seen.add(token.probePath);
+        if (seen.size >= MAX_PROBE_CANDIDATES) break;
+      }
+    }
   }
   return [...seen];
 }

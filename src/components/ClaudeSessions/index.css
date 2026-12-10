@@ -7427,10 +7427,67 @@ button.app-message-part-header:disabled:hover {
   );
 }
 
+.app-tool-edit-card__diff-btn {
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: transparent;
+  color: var(--ant-color-text-secondary);
+  font-size: 11px;
+  line-height: 18px;
+  cursor: pointer;
+  transition:
+    color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    background-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    border-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
+}
+
+.app-tool-edit-card__diff-btn:hover,
+.app-tool-edit-card__diff-btn:focus-visible {
+  color: var(--ant-color-primary);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 40%, var(--ant-color-border-secondary));
+  background: color-mix(in srgb, var(--ant-color-primary) 8%, transparent);
+  outline: none;
+}
+
+.app-tool-edit-card__gutter--clickable {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  padding: 0 8px 0 4px;
+}
+
+.app-tool-edit-card__gutter--clickable:hover {
+  color: var(--ant-color-primary);
+  text-decoration: underline;
+}
+
 .app-tool-edit-card__omitted {
   padding: 4px 10px 6px;
   color: var(--ant-color-text-tertiary);
   font-size: 12px;
+}
+
+.app-tool-edit-card__omitted--clickable {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-top: 1px dashed var(--ant-color-border-secondary);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ant-color-primary);
+  transition: background-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
+}
+
+.app-tool-edit-card__omitted--clickable:hover {
+  background: color-mix(in srgb, var(--ant-color-primary) 6%, transparent);
 }
 
 .app-tool-edit-card__code {
@@ -7969,7 +8026,38 @@ button.app-message-part-header:disabled:hover {
   word-break: normal;
   transition:
     color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    background-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    border-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
     text-decoration-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
+}
+
+.app-markdown-path-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  margin: 0 1px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 20%, var(--ant-color-border-secondary));
+  background: color-mix(in srgb, var(--ant-color-primary) 6%, var(--ant-color-fill-quaternary));
+  text-decoration: none;
+  vertical-align: -1px;
+  max-width: 100%;
+}
+
+.app-markdown-path-chip__icon {
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.9;
+}
+
+.app-markdown-path-chip__label {
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .app-markdown-path-link:hover,
@@ -7979,8 +8067,15 @@ button.app-message-part-header:disabled:hover {
   outline: none;
 }
 
+.app-markdown-path-chip:hover,
+.app-markdown-path-chip:focus-visible {
+  background: color-mix(in srgb, var(--ant-color-primary) 13%, var(--ant-color-fill-quaternary));
+  border-color: color-mix(in srgb, var(--ant-color-primary) 42%, var(--ant-color-border-secondary));
+  text-decoration: none;
+}
+
 .app-markdown-path-link--code {
-  text-decoration-style: dotted;
+  border-style: dashed;
 }
 
 .app-markdown-table-wrap {
@@ -10291,6 +10386,83 @@ button.app-message-part-header:disabled:hover {
   min-height: 30px;
 }
 
+.app-cc-task-list__progress-track {
+  height: 3px;
+  margin: 0 10px 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ant-color-border-secondary) 75%, transparent);
+  overflow: hidden;
+}
+
+.app-cc-task-list__progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ant-color-primary);
+  transition: width 220ms var(--wise-ease-out, ease-out);
+}
+
+.app-cc-task-list__progress-fill--done {
+  background: var(--ant-color-success);
+}
+
+/* 悬浮「回到底部」胶囊（用户上滑阅读历史暂停跟随后出现） */
+.app-claude-messages-back-to-bottom-wrap {
+  position: sticky;
+  bottom: 14px;
+  z-index: 6;
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 16px;
+  pointer-events: none;
+  overflow-anchor: none;
+}
+
+.app-claude-messages-back-to-bottom {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: color-mix(in srgb, var(--ant-color-bg-elevated, var(--ant-color-bg-container, #fff)) 94%, transparent);
+  color: var(--ant-color-text);
+  font-size: 12px;
+  line-height: 18px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+  transition:
+    transform var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    border-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
+}
+
+.app-claude-messages-back-to-bottom:hover,
+.app-claude-messages-back-to-bottom:focus-visible {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 50%, var(--ant-color-border-secondary));
+  color: var(--ant-color-primary);
+  outline: none;
+}
+
+.app-claude-messages-back-to-bottom--streaming {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 35%, var(--ant-color-border-secondary));
+}
+
+.app-claude-messages-back-to-bottom__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ant-color-primary);
+  animation: app-back-to-bottom-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes app-back-to-bottom-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
+
 .app-cc-task-list__head-main {
   flex: 1;
   display: flex;
@@ -11295,6 +11467,71 @@ button.app-message-part-header:disabled:hover {
   background: transparent;
   color: var(--ant-color-text-secondary);
   cursor: pointer;
+}
+
+.app-turn-files-changed__review {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 26%, var(--ant-color-border-secondary));
+  background: color-mix(in srgb, var(--ant-color-primary) 7%, transparent);
+  color: var(--ant-color-primary);
+  font-size: 12px;
+  line-height: 20px;
+  cursor: pointer;
+  transition:
+    background-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    border-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
+}
+
+.app-turn-files-changed__review:hover,
+.app-turn-files-changed__review:focus-visible {
+  background: color-mix(in srgb, var(--ant-color-primary) 14%, transparent);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 48%, var(--ant-color-border-secondary));
+  outline: none;
+}
+
+.app-turn-files-changed__dir {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ant-color-text-quaternary);
+  font-size: 11px;
+}
+
+.app-turn-files-changed__source-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  opacity: 0;
+  cursor: pointer;
+  transition:
+    opacity var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    background-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
+}
+
+.app-turn-files-changed__row:hover .app-turn-files-changed__source-btn,
+.app-turn-files-changed__source-btn:focus-visible {
+  opacity: 1;
+}
+
+.app-turn-files-changed__source-btn:hover {
+  color: var(--ant-color-primary);
+  background: var(--ant-color-fill-quaternary);
 }
 
 .app-turn-files-changed__undo {
@@ -12318,39 +12555,49 @@ button.app-message-part-header:disabled:hover {
 .app-turn-files-changed--compact .app-turn-files-changed__list { padding: 3px 4px; }
 .app-turn-files-changed--compact .app-turn-files-changed__row { min-height: 28px; padding: 3px 6px; }
 
-/* 消息内斜杠命令一键执行条（如 Not logged in · Please run /login） */
+/* 消息内斜杠命令一键执行条（如 Not logged in · Please run /login）— 低饱和弱提示，不抢主视觉 */
 .app-claude-message-quick-commands {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .app-claude-message-quick-cmd-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--ant-color-primary-border, rgba(22, 119, 255, 0.35));
-  border-radius: 999px;
-  background: var(--ant-color-primary-bg, rgba(22, 119, 255, 0.08));
-  color: var(--ant-color-primary, #1677ff);
-  font-size: 12px;
-  font-weight: 500;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary, rgba(0, 0, 0, 0.1)) 88%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  font-size: 11.5px;
+  font-weight: 400;
   line-height: 1;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.app-claude-message-quick-cmd-btn .anticon {
+  font-size: 11px;
+  opacity: 0.7;
 }
 
 .app-claude-message-quick-cmd-btn:hover {
-  background: var(--ant-color-primary-bg-hover, rgba(22, 119, 255, 0.14));
-  border-color: var(--ant-color-primary, #1677ff);
+  background: var(--ant-color-fill-tertiary, rgba(0, 0, 0, 0.04));
+  border-color: var(--ant-color-border, rgba(0, 0, 0, 0.18));
+  color: var(--ant-color-text);
+}
+
+.app-claude-message-quick-cmd-btn:hover .anticon {
+  opacity: 0.92;
 }
 
 .app-claude-message-quick-cmd-btn:active {
-  transform: scale(0.97);
+  opacity: 0.82;
 }
 
 /* ── 会话消息层级：执行过程（次级过程流）vs 最终回答（主视觉焦点） ── */

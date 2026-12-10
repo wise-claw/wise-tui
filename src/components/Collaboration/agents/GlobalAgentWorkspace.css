@@ -28,20 +28,62 @@
 .global-agent-workspace__suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 20px; max-width: 640px; }
 .global-agent-workspace__main > .app-claude-chat-bottom { padding: 8px var(--wise-reading-gutter-x, clamp(16px, 2vw, 28px)) 10px; flex-shrink: 0; }
 .global-agent-workspace__main > .app-claude-chat-bottom > * { width: 100%; max-width: var(--wise-reading-max-width, none); margin-inline: auto; }
-.global-agent-workspace__failure-bar {
+.global-agent-workspace__failure-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.global-agent-workspace__failure-trigger:hover {
+  background: var(--wise-row-hover-bg, rgba(0, 0, 0, 0.04));
+  border-color: var(--ant-color-border-secondary);
+  color: var(--ant-color-text-secondary);
+}
+.global-agent-workspace__failure-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--ant-color-error, #ff4d4f) 62%, transparent);
+}
+.global-agent-workspace__failure-popover {
+  width: 288px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.global-agent-workspace__failure-popover-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 8px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--ant-color-error-border);
-  background: var(--ant-color-error-bg);
-  font-size: 12px;
-  color: var(--ant-color-error);
+  gap: 8px;
 }
-.global-agent-workspace__failure-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.global-agent-workspace__failure-popover-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+.global-agent-workspace__failure-popover-reason {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ant-color-text-secondary);
+  word-break: break-word;
+}
+.global-agent-workspace__failure-popover-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
 
 /* ── Left Bot Threads Sidebar ── */
 .bot-threads-sidebar {

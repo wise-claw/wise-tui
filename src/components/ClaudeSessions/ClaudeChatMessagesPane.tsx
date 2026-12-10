@@ -3,6 +3,7 @@ import { ChatAudioRepositoryContext } from "./MarkdownAudio";
 import { OPEN_SELECTION_IN_SPLIT, queueSelectionForComposer } from "../../services/messageSelectionActions";
 import { Modal, message } from "antd";
 import {
+  ArrowDownOutlined,
   CopyOutlined,
   FolderOutlined,
 } from "@ant-design/icons";
@@ -33,6 +34,12 @@ import {
   useChatMessagesPointerBusy,
 } from "../../hooks/useChatMessagesPointerBusy";
 import { useScrollEndClass } from "../../hooks/useScrollEndClass";
+import {
+  clearChatScrollFileOpenLock,
+  getClaudeChatUserPausedFollow,
+  setClaudeChatUserPausedFollow,
+  subscribeClaudeChatUserPausedFollow,
+} from "../../stores/claudeChatMessageScrollBridge";
 import {
   isSessionTranscriptHydrating,
   subscribeSessionTranscriptHydrating,
@@ -206,6 +213,21 @@ export const ClaudeChatMessagesPane = memo(function ClaudeChatMessagesPane({
     window.getSelection()?.removeAllRanges();
   };
   const streamingActive = isClaudeChatSessionStreaming(session.status);
+  const userPausedFollow = useSyncExternalStore(
+    subscribeClaudeChatUserPausedFollow,
+    getClaudeChatUserPausedFollow,
+    () => false,
+  );
+  const handleBackToBottom = useCallback(() => {
+    clearChatScrollFileOpenLock();
+    setClaudeChatUserPausedFollow(false);
+    const sc = messagesScrollRef.current;
+    if (!sc) return;
+    sc.scrollTo({
+      top: Math.max(0, sc.scrollHeight - sc.clientHeight),
+      behavior: "smooth",
+    });
+  }, [messagesScrollRef]);
   const transcriptHydrating = useSyncExternalStore(
     subscribeSessionTranscriptHydrating,
     () => isSessionTranscriptHydrating(session.id),
@@ -408,6 +430,25 @@ export const ClaudeChatMessagesPane = memo(function ClaudeChatMessagesPane({
           onReplayUserMessage={onReplayUserMessage}
           onCreateNewSession={onCreateNewSession}
         />
+      ) : null}
+      {userPausedFollow && session.messages.length > 0 ? (
+        <div className="app-claude-messages-back-to-bottom-wrap">
+          <button
+            type="button"
+            className={`app-claude-messages-back-to-bottom${
+              streamingActive ? " app-claude-messages-back-to-bottom--streaming" : ""
+            }`}
+            onClick={handleBackToBottom}
+            aria-label="回到底部并恢复自动跟随"
+            title="回到底部并恢复自动跟随"
+          >
+            {streamingActive ? (
+              <span className="app-claude-messages-back-to-bottom__dot" aria-hidden />
+            ) : null}
+            <ArrowDownOutlined />
+            <span>{streamingActive ? "回到底部 · 生成中" : "回到底部"}</span>
+          </button>
+        </div>
       ) : null}
     </div>
     </ChatAudioRepositoryContext.Provider>

@@ -164,7 +164,9 @@ export function repositoryFileEditorTabSurfacePropsEqual(
     a.relativePath !== b.relativePath ||
     a.rootPath !== b.rootPath ||
     a.loading !== b.loading ||
+    Boolean(a.readOnly) !== Boolean(b.readOnly) ||
     a.focusLine !== b.focusLine ||
+    a.focusEndLine !== b.focusEndLine ||
     a.focusColumn !== b.focusColumn ||
     a.focusNonce !== b.focusNonce ||
     a.gitDiffSection !== b.gitDiffSection ||
@@ -216,8 +218,10 @@ function normalizeEditorLine(value: number | null | undefined): number | null {
 function editorLineFocusKey(tab: FileEditorTab): string | null {
   const line = normalizeEditorLine(tab.focusLine);
   if (line == null) return null;
+  const endLine = normalizeEditorLine(tab.focusEndLine);
+  const rangePart = endLine != null && endLine >= line ? `${line}-${endLine}` : `${line}`;
   const nonce = tab.focusNonce != null ? `#${tab.focusNonce}` : "";
-  return `${tab.relativePath}:${line}${nonce}`;
+  return `${tab.relativePath}:${rangePart}${nonce}`;
 }
 
 function hasPendingEditorLineFocus(
@@ -256,32 +260,38 @@ function revealEditorLineFocus(
   const model = editor.getModel();
   const lineCount = Math.max(1, model?.getLineCount() ?? 1);
   const targetLine = Math.min(Math.max(1, line), lineCount);
+  const rawEndLine = normalizeEditorLine(tab.focusEndLine);
+  const targetEndLine =
+    rawEndLine != null && rawEndLine >= targetLine
+      ? Math.min(rawEndLine, lineCount)
+      : targetLine;
 
-  if (tab.focusNonce != null || tab.focusColumn != null) {
-    // 代码跳转：光标干净落到目标符号/首非空列，不做整行蓝底选中，用短暂闪光高亮提示落点
+  if (tab.focusNonce != null || tab.focusColumn != null || targetEndLine > targetLine) {
+    // 代码/行号区间跳转：光标落到目标起始行，并用平滑淡出的整行/区间高亮提示落点
     const col =
       tab.focusColumn && tab.focusColumn > 0
         ? tab.focusColumn
         : Math.max(1, model?.getLineFirstNonWhitespaceColumn(targetLine) ?? 1);
     editor.setPosition({ lineNumber: targetLine, column: col });
+    const isRange = targetEndLine > targetLine;
     try {
       const flash = editor.createDecorationsCollection([
         {
           range: {
             startLineNumber: targetLine,
             startColumn: 1,
-            endLineNumber: targetLine,
+            endLineNumber: targetEndLine,
             endColumn: 1,
           },
           options: {
             isWholeLine: true,
-            className: "wise-java-jump-flash-line",
+            className: isRange ? "wise-jump-flash-range" : "wise-java-jump-flash-line",
           },
         },
       ]);
       window.setTimeout(() => {
         flash.clear();
-      }, 750);
+      }, isRange ? 1800 : 1200);
     } catch {
       // 安全降级
     }
@@ -295,7 +305,16 @@ function revealEditorLineFocus(
       endColumn: lineMaxColumn,
     });
   }
-  editor.revealLineInCenter(targetLine);
+  if (targetEndLine > targetLine) {
+    editor.revealRangeInCenter({
+      startLineNumber: targetLine,
+      startColumn: 1,
+      endLineNumber: targetEndLine,
+      endColumn: 1,
+    });
+  } else {
+    editor.revealLineInCenter(targetLine);
+  }
   if (shouldFocus) {
     editor.focus();
   }
@@ -520,10 +539,12 @@ function RepositoryFileEditorTabSurface({
    */
   const editorOptions = useMemo(() => {
     const base = resolveWiseMonacoEditorOptionsFromLength(contentLength, tab.relativePath);
-    return blameGutterActive
-      ? { ...base, lineDecorationsWidth: MONACO_GIT_BLAME_GUTTER_WIDTH_PX }
-      : base;
-  }, [blameGutterActive, optionsBucket, tab.relativePath]);
+    return {
+      ...base,
+      ...(tab.readOnly ? { readOnly: true } : {}),
+      ...(blameGutterActive ? { lineDecorationsWidth: MONACO_GIT_BLAME_GUTTER_WIDTH_PX } : {}),
+    };
+  }, [blameGutterActive, optionsBucket, tab.readOnly, tab.relativePath]);
   const handleBlameOpenCommitFile = useCallback(
     (path: string, options?: GitPanelOpenFileOptions) => {
       setBlameCommitSha(null);
@@ -924,7 +945,7 @@ function RepositoryFileEditorTabSurface({
     return () => window.cancelAnimationFrame(frame);
     // 依赖不含 tab.content：仅在激活态切换、文件切换、聚焦行、diff 模式变化时
     // layout + reveal；否则每次按键编辑都会触发 editor.layout() 造成输入卡顿。
-  }, [isActive, tab.relativePath, tab.focusLine, tab.focusNonce, tab.diffOriginal, hugeFile]);
+  }, [isActive, tab.relativePath, tab.focusLine, tab.focusEndLine, tab.focusNonce, tab.diffOriginal, hugeFile]);
 
   // ── Java IDEA 级语义高亮、按住 Cmd/Ctrl 悬停跳转、快速文档、装订线图标、历史回退、结构大纲与类搜索 ──
   const javaRepoPath = tab.rootPath || repositoryPath || "";
@@ -1069,6 +1090,9 @@ function RepositoryFileEditorTabSurface({
             activeSessionId={activeSessionId}
             onModifiedChange={(next) => onTabContentChange(tab.relativePath, next)}
             viewStateKey={viewStateKey}
+            focusLine={tab.focusLine}
+            focusEndLine={tab.focusEndLine}
+            focusNonce={tab.focusNonce}
             onDiffNavigationStateChange={onDiffNavigationStateChange}
             onDiffNavigationHandleChange={onDiffNavigationHandleChange}
           />
@@ -1331,6 +1355,7 @@ function RepositoryFileEditorTabSurface({
               path={tab.relativePath}
               rootPath={tab.rootPath || repositoryPath || undefined}
               onNavigateToFile={onNavigateToFile}
+              activeSessionId={activeSessionId}
             />
           </div>
         ) : everActivated ? (

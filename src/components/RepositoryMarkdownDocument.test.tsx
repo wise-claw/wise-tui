@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RepositoryMarkdownDocument } from "./RepositoryMarkdownDocument";
+import { buildMarkdownReviewQuotePrompt, RepositoryMarkdownDocument } from "./RepositoryMarkdownDocument";
 
 /** 真实世界样本：ai-agent-book/index.md（MkDocs + md_in_html + attr_list + frontmatter）。 */
 const HOMEPAGE = `---
@@ -109,4 +109,13 @@ test("内联位图 data URL 放行，但非图片 data URL 仍被 URL 过滤拒�
     <RepositoryMarkdownDocument source={"[链接](data:text/html;base64,PHNjcmlwdD4=)\n"} path="a.md" />,
   );
   expect(unsafe).not.toContain('href="data:text/html');
+});
+
+test("buildMarkdownReviewQuotePrompt 构造多行引用并在超长时截断", () => {
+  const quote = buildMarkdownReviewQuotePrompt("docs/plan.md", "第一行\n第二行");
+  expect(quote).toBe("针对 `docs/plan.md` 中的内容：\n> 第一行\n> 第二行\n\n");
+
+  const longQuote = buildMarkdownReviewQuotePrompt("docs/plan.md", "a".repeat(700));
+  expect(longQuote).toContain("…");
+  expect(longQuote.length).toBeLessThan(650);
 });

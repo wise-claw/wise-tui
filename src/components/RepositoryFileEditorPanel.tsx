@@ -21,9 +21,11 @@ import {
   HistoryOutlined,
   LoadingOutlined,
   MoreOutlined,
+  PlayCircleOutlined,
   SaveOutlined,
 } from "@ant-design/icons";
 import { Button, Dropdown, message, Spin, type MenuProps } from "antd";
+import { applyStarterPromptToComposer } from "../constants/workflowUiEvents";
 import { MemoRepositoryFileEditorTabSurface } from "./RepositoryFileEditorTabSurface";
 import { HoverHint } from "./shared/HoverHint";
 import {
@@ -365,11 +367,28 @@ export function RepositoryFileEditorPanel({
           >
             编辑
           </Button>
+          {activeSessionId ? (
+            <Button
+              size="small"
+              type="default"
+              icon={<PlayCircleOutlined />}
+              title="将此文档作为执行依据回填到当前对话"
+              onClick={() => {
+                applyStarterPromptToComposer({
+                  sessionId: activeSessionId,
+                  prompt: `请按 \`${activeTab.relativePath}\` 中的方案继续执行。`,
+                  insertMode: "replace",
+                });
+              }}
+            >
+              按此执行
+            </Button>
+          ) : null}
         </div>
       );
     }
     return null;
-  }, [activeTab, mdPreviewByPath, onMdPreviewTabChange, resolveTabCanvasRequested, setTabCanvasRequested]);
+  }, [activeSessionId, activeTab, mdPreviewByPath, onMdPreviewTabChange, resolveTabCanvasRequested, setTabCanvasRequested]);
   const activeHtmlBrowserUrl = useMemo(() => {
     if (!activeTab || activeTab.loading || activeTab.webPreview || activeTab.branchCompare || !onOpenWebPage) return null;
     if (!isHtmlCanvasPath(activeTab.relativePath)) return null;
@@ -622,6 +641,45 @@ export function RepositoryFileEditorPanel({
     window.addEventListener("keydown", handleCloseTabShortcut, { capture: true });
     return () => window.removeEventListener("keydown", handleCloseTabShortcut, { capture: true });
   }, [activePath, onCloseTab, tabs.length]);
+
+  // ⌘⇧V / Ctrl+Shift+V：焦点在文件编辑器内时，在 Markdown / HTML / 画布的「预览 ↔ 源码编辑」间快速切换。
+  useEffect(() => {
+    const handlePreviewToggleShortcut = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod || !event.shiftKey || event.altKey || event.isComposing) {
+        return;
+      }
+      if (event.key !== "v" && event.key !== "V" && event.code !== "KeyV") {
+        return;
+      }
+      if (!activeTab || activeTab.loading || activeTab.documentPreview || activeTab.webPreview || activeTab.branchCompare || activeTab.diffOriginal !== undefined) {
+        return;
+      }
+      const panel = panelRef.current;
+      if (!panel || !isKeyboardEventInsidePanel(panel, event)) {
+        return;
+      }
+      const contentLength = estimateFileEditorTabContentLength(activeTab);
+      if (isRepositoryCanvasPath(activeTab.relativePath)) {
+        const isHtml = isHtmlCanvasPath(activeTab.relativePath);
+        const canvasBlocked = isHtml && contentLength >= HTML_CANVAS_PREVIEW_MAX_CHARS;
+        if (canvasBlocked) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setTabCanvasRequested(activeTab, !resolveTabCanvasRequested(activeTab));
+        return;
+      }
+      if (activeTab.relativePath.endsWith(".md") || activeTab.relativePath.endsWith(".mdx")) {
+        if (contentLength >= MONACO_LARGE_FILE_CHAR_THRESHOLD) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const cur = mdPreviewByPath[`${activeTab.rootPath}::${activeTab.relativePath}`] ?? false;
+        onMdPreviewTabChange(activeTab.rootPath, activeTab.relativePath, !cur);
+      }
+    };
+    window.addEventListener("keydown", handlePreviewToggleShortcut, { capture: true });
+    return () => window.removeEventListener("keydown", handlePreviewToggleShortcut, { capture: true });
+  }, [activeTab, mdPreviewByPath, onMdPreviewTabChange, resolveTabCanvasRequested, setTabCanvasRequested]);
 
   // ⌥L / Alt+L：焦点在文件编辑器内时，在文件树中定位当前文件（与顶栏瞄准按钮一致）。
   useEffect(() => {

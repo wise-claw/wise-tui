@@ -28,9 +28,12 @@ mock.module("../../services/chatMessageFileResolve", () => ({
   resolveChatMessageFileForOpen: resolveForOpenMock,
 }));
 
-const { openChatMessageFileFromRow, resolveChatMessageFileOpenAction } = await import(
-  "./chatMessageFileOpen"
-);
+const {
+  openChatMessageFileFromRow,
+  openChatMessagePath,
+  resolveChatMessageFileOpenAction,
+  splitExternalPreviewableAbsolutePath,
+} = await import("./chatMessageFileOpen");
 
 const OVERRIDDEN_GLOBAL_KEYS = [
   "window", "document", "HTMLElement", "HTMLDivElement", "HTMLButtonElement",
@@ -228,6 +231,50 @@ describe("openChatMessageFileFromRow 打开与提示", () => {
     expect(openInFinderMock).toHaveBeenCalledWith("/Users/test/.claude/settings.json");
     expect(String(spies[0].mock.calls[0]?.[0])).toContain("/Users/test/.claude/settings.json");
     expect(String(spies[0].mock.calls[0]?.[0])).toContain("主目录");
+  });
+});
+
+describe("openChatMessagePath 仓库外文件应用内只读预览", () => {
+  test("仓库外可预览 Markdown / JSON 文件优先派发应用内只读预览事件，不跳出 Finder", async () => {
+    const received: Array<Record<string, unknown>> = [];
+    const listener = (event: Event) => {
+      received.push((event as CustomEvent).detail);
+    };
+    window.addEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
+    openChatMessagePath(rowClickEvent(), "/repo", "/Users/test/.wise/plan.md", {
+      line: 12,
+      endLine: 20,
+    });
+    openChatMessagePath(rowClickEvent(), "/repo", "~/.wise/tabs.json");
+    await flush();
+    await flush();
+    window.removeEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
+
+    expect(openInFinderMock).not.toHaveBeenCalled();
+    expect(received).toEqual([
+      expect.objectContaining({
+        repositoryPath: "/Users/test/.wise",
+        relativePath: "plan.md",
+        line: 12,
+        endLine: 20,
+        externalReadOnly: true,
+        isDirectory: false,
+      }),
+      expect.objectContaining({
+        repositoryPath: "/Users/test/.wise",
+        relativePath: "tabs.json",
+        line: null,
+        externalReadOnly: true,
+        isDirectory: false,
+      }),
+    ]);
+  });
+
+  test("目录或非预览二进制回退到系统 Finder 打开", async () => {
+    expect(splitExternalPreviewableAbsolutePath("/tmp/archive.dmg")).toBeNull();
+    openChatMessagePath(rowClickEvent(), "/repo", "/tmp/archive.dmg");
+    await flush();
+    expect(openInFinderMock).toHaveBeenCalledWith("/tmp/archive.dmg");
   });
 });
 

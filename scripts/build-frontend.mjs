@@ -74,8 +74,14 @@ export async function buildFrontendStages(run) {
 
 function runCommand(root, label, args) {
   const started = performance.now();
+  const childEnv = { ...process.env };
+  if (!childEnv.NODE_OPTIONS || !childEnv.NODE_OPTIONS.includes("--max-old-space-size")) {
+    childEnv.NODE_OPTIONS = [childEnv.NODE_OPTIONS, "--max-old-space-size=8192"]
+      .filter(Boolean)
+      .join(" ");
+  }
   return new Promise((resolve, reject) => {
-    const child = spawn("bun", args, { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
+    const child = spawn("bun", args, { cwd: root, env: childEnv, stdio: "inherit", shell: process.platform === "win32" });
     child.once("error", reject);
     child.once("exit", (code, signal) => {
       console.log(`[build] ${label} ${(performance.now() - started).toFixed(0)} ms`);

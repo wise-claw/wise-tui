@@ -118,7 +118,10 @@ export interface FileEditorTab {
   content: string;
   originalContent: string;
   loading: boolean;
+  /** 外部只读预览标记（如仓库外 / `~/.wise` 产物文件），Monaco 禁止写入。 */
+  readOnly?: boolean;
   focusLine?: number | null;
+  focusEndLine?: number | null;
   focusColumn?: number | null;
   focusNonce?: number;
   /** Displayed with Monaco diff when present. */
@@ -916,8 +919,10 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
               ? {
                   ...tab,
                   focusLine: options?.line ?? null,
+                  focusEndLine: options?.endLine ?? null,
                   focusColumn: options?.column ?? null,
                   focusNonce: options?.focusNonce ?? tab.focusNonce,
+                  readOnly: options?.readOnly ?? tab.readOnly,
                   rootPath,
                 }
               : tab,
@@ -939,7 +944,9 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
           content: "",
           originalContent: "",
           loading: true,
+          readOnly: options?.readOnly,
           focusLine: options?.line ?? null,
+          focusEndLine: options?.endLine ?? null,
           focusColumn: options?.column ?? null,
           focusNonce: options?.focusNonce,
         };
@@ -1073,6 +1080,8 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
                     originalContent: right,
                     loading: false,
                     focusLine: options?.line ?? null,
+                    focusEndLine: options?.endLine ?? null,
+                    focusNonce: options?.focusNonce,
                     diffOriginal: left,
                     gitDiffSection: section,
                   }

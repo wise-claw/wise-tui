@@ -1,7 +1,9 @@
 import { Button, Tag } from "antd";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { PermissionRequest } from "../../../types";
 import type { ControlRequestStatus } from "../../../notifications";
+import { addApprovedCommandPrefix } from "../../../services/autoApproveSettings";
+import { extractCommandApprovalPrefix } from "../../../utils/commandPrefixApproval";
 import { ControlRequestStatusHint } from "./control-request-status";
 import {
   DOCK_ACTION_ROW_STYLE,
@@ -44,6 +46,13 @@ export function PermissionDock({ request, requestStatus, requestError, respondin
   const rootRef = useRef<HTMLDivElement>(null);
   const isExitPlan = request.tool === "ExitPlanMode";
   const toolLabel = isExitPlan ? "退出规划模式" : request.tool;
+  const safeCommandPrefix = useMemo(() => {
+    const toolName = request.tool.toLowerCase();
+    if (toolName !== "bash" && toolName !== "run_command" && toolName !== "shell" && toolName !== "exec") {
+      return null;
+    }
+    return extractCommandApprovalPrefix(request.description);
+  }, [request.description, request.tool]);
 
   useEffect(() => {
     rootRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -91,6 +100,19 @@ export function PermissionDock({ request, requestStatus, requestError, respondin
         {!isExitPlan ? (
           <Button size="small" disabled={responding} onClick={() => onDecide("allow_once")}>
             {resolveAllowOnceButtonLabel(request, requestStatus)}
+          </Button>
+        ) : null}
+        {!isExitPlan && safeCommandPrefix ? (
+          <Button
+            size="small"
+            disabled={responding}
+            onClick={() => {
+              void addApprovedCommandPrefix(safeCommandPrefix).catch(() => undefined);
+              onDecide("allow_once");
+            }}
+            title={`记住前缀「${safeCommandPrefix}」，后续同类安全命令将自动放行`}
+          >
+            始终允许 {safeCommandPrefix} *
           </Button>
         ) : null}
         <Button

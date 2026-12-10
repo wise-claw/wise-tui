@@ -61,5 +61,16 @@ describe("buildToolGroupActivitySummary", () => {
     ]);
     expect(summary.running).toBe(true);
     expect(summary.label).toBe("探索了 a.ts");
+    expect(summary.liveFocus).toBe("正在查阅 a.ts");
+  });
+
+  test("classifies browser and desktop CUA tools and extracts liveFocus", () => {
+    const summary = buildToolGroupActivitySummary([
+      tool("browser_navigate", { url: "https://example.com" }, "completed"),
+      tool("mcp__cua-driver__click", { description: "点击登录按钮" }, "running"),
+    ]);
+    expect(summary.label).toContain("操作网页 1 次");
+    expect(summary.label).toContain("操作桌面 1 次");
+    expect(summary.liveFocus).toBe("点击登录按钮");
   });
 });

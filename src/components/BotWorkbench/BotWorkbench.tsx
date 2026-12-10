@@ -1826,38 +1826,6 @@ function BotActiveStage({
           )}
 
           <div className="app-claude-chat-bottom bot-studio-composer-wrap">
-            {visibleFailure && (
-              <div className="bot-studio-failure-bar" role="status">
-                <span className="bot-studio-failure-bar__text" title={visibleFailure.reason}>
-                  上次执行未完成：{visibleFailure.reason}
-                </span>
-                <Space size={4} className="bot-studio-failure-bar__actions">
-                  <Button
-                    size="small"
-                    icon={<ReloadOutlined />}
-                    disabled={busy || agent?.status !== "enabled"}
-                    onClick={() => void send(visibleFailure.body).catch(() => {})}
-                  >
-                    重试
-                  </Button>
-                  <Button
-                    size="small"
-                    type="text"
-                    onClick={() => openCollabRequirementDetail(visibleFailure.requirementId)}
-                  >
-                    详情
-                  </Button>
-                  <Button
-                    size="small"
-                    type="text"
-                    icon={<CloseOutlined />}
-                    aria-label="关闭错误提示"
-                    onClick={() => setDismissedFailureId(visibleFailure.requirementId)}
-                  />
-                </Space>
-              </div>
-            )}
-
             <div className="bot-studio-context-strip">
               <div className="bot-studio-context-strip__left">
                 <ClaudeChatQuickActionsChrome
@@ -1909,7 +1877,58 @@ function BotActiveStage({
                 />
               </div>
 
-              {showContextMeter && (
+              {(visibleFailure || showContextMeter) && (
+                <div className="bot-studio-context-strip__right">
+                  {visibleFailure && (
+                    <Popover
+                      trigger={["click", "hover"]}
+                      placement="topRight"
+                      content={
+                        <div className="bot-studio-failure-popover" role="status">
+                          <div className="bot-studio-failure-popover__header">
+                            <span className="bot-studio-failure-popover__title">上次执行未完成</span>
+                            <Button
+                              size="small"
+                              type="text"
+                              icon={<CloseOutlined />}
+                              aria-label="关闭错误提示"
+                              onClick={() => setDismissedFailureId(visibleFailure.requirementId)}
+                            />
+                          </div>
+                          <div className="bot-studio-failure-popover__reason">
+                            {visibleFailure.reason}
+                          </div>
+                          <div className="bot-studio-failure-popover__actions">
+                            <Button
+                              size="small"
+                              icon={<ReloadOutlined />}
+                              disabled={busy || agent?.status !== "enabled"}
+                              onClick={() => void send(visibleFailure.body).catch(() => {})}
+                            >
+                              重试
+                            </Button>
+                            <Button
+                              size="small"
+                              type="text"
+                              onClick={() => openCollabRequirementDetail(visibleFailure.requirementId)}
+                            >
+                              查看详情
+                            </Button>
+                          </div>
+                        </div>
+                      }
+                    >
+                      <button
+                        type="button"
+                        className="bot-studio-failure-trigger"
+                        title={visibleFailure.reason}
+                      >
+                        <span className="bot-studio-failure-trigger__dot" aria-hidden />
+                        <span>上次未完成</span>
+                      </button>
+                    </Popover>
+                  )}
+                  {showContextMeter && (
                 <Popover
                   trigger="click"
                   placement="topRight"
@@ -1989,6 +2008,8 @@ function BotActiveStage({
                     </span>
                   </button>
                 </Popover>
+                  )}
+                </div>
               )}
             </div>
 

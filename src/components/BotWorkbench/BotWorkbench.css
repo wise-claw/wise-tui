@@ -1912,36 +1912,75 @@ html.app-host-macos-chrome .bot-workbench:not(:has(.bot-roster-sidebar)) .bot-te
   flex-shrink: 0;
 }
 
-.bot-studio-failure-bar {
+.bot-studio-context-strip__right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.bot-studio-failure-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.bot-studio-failure-trigger:hover {
+  background: var(--wise-row-hover-bg);
+  border-color: var(--ant-color-border-secondary);
+  color: var(--ant-color-text-secondary);
+}
+
+.bot-studio-failure-trigger__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--ant-color-error, #ff4d4f) 62%, transparent);
+}
+
+.bot-studio-failure-popover {
+  width: 288px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bot-studio-failure-popover__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 6px;
-  padding: 5px 8px 5px 12px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--ant-color-error-border, #ffccc7) 65%, transparent);
-  background: color-mix(in srgb, var(--ant-color-error-bg, #fff2f0) 55%, var(--wise-surface-canvas));
+  gap: 8px;
+}
+
+.bot-studio-failure-popover__title {
   font-size: 12px;
-  line-height: 1.4;
+  font-weight: 600;
+  color: var(--ant-color-text);
 }
 
-:root[data-wise-theme="dark"] .bot-studio-failure-bar {
-  border-color: rgba(255, 120, 117, 0.24);
-  background: rgba(255, 77, 79, 0.08);
-}
-
-.bot-studio-failure-bar__text {
-  flex: 1;
-  min-width: 0;
+.bot-studio-failure-popover__reason {
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--ant-color-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-word;
 }
 
-.bot-studio-failure-bar__actions {
-  flex-shrink: 0;
+.bot-studio-failure-popover__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
 }
 
 .bot-studio-composer-wrap > * {

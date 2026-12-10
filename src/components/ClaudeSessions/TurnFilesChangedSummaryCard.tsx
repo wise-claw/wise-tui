@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
-import { DiffOutlined, DownOutlined, UndoOutlined, UpOutlined } from "@ant-design/icons";
+import { DiffOutlined, DownOutlined, FileTextOutlined, UndoOutlined, UpOutlined } from "@ant-design/icons";
 import type { TurnFileChangeEntry } from "../../utils/turnFileChangeSummary";
 import { relativePathInRepository } from "../../utils/toolFileEditPreview";
 import { openChatMessageFileFromRow } from "./chatMessageFileOpen";
@@ -67,6 +67,14 @@ function useRecoveredLineCounts(
   return counts;
 }
 
+function fileDirHint(repositoryPath: string | null, filePath: string): string {
+  const rel = repositoryPath ? relativePathInRepository(repositoryPath, filePath) : null;
+  const normalized = (rel ?? filePath).replace(/\\/g, "/");
+  const idx = normalized.lastIndexOf("/");
+  if (idx <= 0) return "";
+  return normalized.slice(0, idx);
+}
+
 function filesFingerprint(files: readonly TurnFileChangeEntry[]): string {
   return files
     .map((f) => `${f.filePath}:+${f.addedLineCount}-:${f.removedLineCount}`)
@@ -92,11 +100,32 @@ export const TurnFilesChangedSummaryCard = memo(
       setCardExpanded((prev) => !prev);
     }, []);
 
-    const handleOpenFile = useCallback(
+    const handleOpenFileDiff = useCallback(
       (event: MouseEvent<HTMLButtonElement>, file: TurnFileChangeEntry) => {
+        openChatMessageFileFromRow(event, repositoryPath, file.filePath, {
+          fromGitChanges: "unstaged",
+        });
+      },
+      [repositoryPath],
+    );
+
+    const handleOpenFileSource = useCallback(
+      (event: MouseEvent<HTMLButtonElement>, file: TurnFileChangeEntry) => {
+        event.stopPropagation();
         openChatMessageFileFromRow(event, repositoryPath, file.filePath);
       },
       [repositoryPath],
+    );
+
+    const handleReviewAll = useCallback(
+      (event: MouseEvent<HTMLButtonElement>) => {
+        const first = files[0];
+        if (!first) return;
+        openChatMessageFileFromRow(event, repositoryPath, first.filePath, {
+          fromGitChanges: "unstaged",
+        });
+      },
+      [files, repositoryPath],
     );
 
     const title = useMemo(() => `${files.length} 个文件已修改`, [files.length]);
@@ -112,6 +141,15 @@ export const TurnFilesChangedSummaryCard = memo(
             <DiffOutlined />
           </span>
           <span className="app-turn-files-changed__title">{title}</span>
+          <button
+            type="button"
+            className="app-turn-files-changed__review"
+            onClick={handleReviewAll}
+            title="在右侧 Diff 视图逐项审阅本轮变更"
+          >
+            <DiffOutlined />
+            <span>审阅变更</span>
+          </button>
           {onUndo ? (
             <button
               type="button"
@@ -144,6 +182,7 @@ export const TurnFilesChangedSummaryCard = memo(
             const removed = recorded
               ? file.removedLineCount
               : (recoveredCounts[file.filePath]?.removed ?? 0);
+            const dirHint = fileDirHint(repositoryPath, file.filePath);
             return (
               <li key={file.filePath} className="app-turn-files-changed__row">
                 <ExplorerTreeFileIcon
@@ -153,11 +192,16 @@ export const TurnFilesChangedSummaryCard = memo(
                 <button
                   type="button"
                   className="app-turn-files-changed__filename app-turn-files-changed__filename--clickable"
-                  title={file.filePath}
-                  onClick={(event) => handleOpenFile(event, file)}
+                  title={`查看 Diff：${file.filePath}`}
+                  onClick={(event) => handleOpenFileDiff(event, file)}
                 >
                   {file.fileName}
                 </button>
+                {dirHint ? (
+                  <span className="app-turn-files-changed__dir" title={dirHint}>
+                    {dirHint}
+                  </span>
+                ) : null}
                 {added > 0 || removed > 0 ? (
                   <span className="app-turn-files-changed__stats">
                     {added > 0 ? (
@@ -168,6 +212,15 @@ export const TurnFilesChangedSummaryCard = memo(
                     ) : null}
                   </span>
                 ) : null}
+                <button
+                  type="button"
+                  className="app-turn-files-changed__source-btn"
+                  title={`打开源码：${file.filePath}`}
+                  aria-label={`打开源码 ${file.fileName}`}
+                  onClick={(event) => handleOpenFileSource(event, file)}
+                >
+                  <FileTextOutlined />
+                </button>
               </li>
             );
           })}

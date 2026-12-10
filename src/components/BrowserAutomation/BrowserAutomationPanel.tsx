@@ -1,4 +1,4 @@
-import { Button, Input, Segmented, Switch } from "antd";
+import { Alert, Button, Input, Segmented, Switch } from "antd";
 import type { StagehandStartOptions } from "../../services/stagehandBrowse";
 import type { useStagehandBrowse } from "../../hooks/useStagehandBrowse";
 import "../shared/AutomationSettings.css";
@@ -22,6 +22,39 @@ export function BrowserAutomationPanel({ automation, disabled = false, onClose }
         <span className={`app-automation-settings__status${ready ? " is-ready" : ""}`} role="status">{status}</span>
       </header>
       <p className="app-automation-settings__note">让 Agent 操作网页与表单。</p>
+      {running ? (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 8 }}
+          message={
+            automation.pageTitle || automation.pageUrl
+              ? `运行中：${automation.pageTitle || automation.pageUrl}（${automation.pageCount} 个标签）`
+              : "浏览器自动化运行中"
+          }
+          description={
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {automation.logs.length > 0 ? (
+                <span className="app-automation-settings__note">
+                  最新轨迹：{automation.logs[automation.logs.length - 1]?.text}
+                </span>
+              ) : (
+                <span className="app-automation-settings__note">
+                  如需人工登录、过验证码或确认支付，可直接在浏览器窗口操作后告知 Agent 继续。
+                </span>
+              )}
+              <div style={{ display: "flex", gap: 6 }}>
+                <Button size="small" disabled={inputsDisabled} onClick={() => void automation.refresh()}>
+                  刷新页面状态
+                </Button>
+                <Button size="small" danger disabled={inputsDisabled} onClick={() => void automation.stop()}>
+                  停止接管
+                </Button>
+              </div>
+            </div>
+          }
+        />
+      ) : null}
       <div className="app-automation-settings__fields">
         <div className="app-automation-settings__field">
           <span>运行方式</span>

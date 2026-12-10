@@ -3,6 +3,7 @@ import {
   clearChatMessagePathProbeCache,
   extractChatPathTokens,
   extractUniqueProbePathsFromMarkdown,
+  parseFileHrefPathToken,
   parseInlineCodePathToken,
   resolveExistingChatPaths,
 } from "./chatMessagePathCandidates";
@@ -46,6 +47,27 @@ describe("extractChatPathTokens", () => {
       "访问 https://example.com/a/b.ts，检查 src-tauri/src/{skills,mcp,extensions,a2a}/，Phase 1/2 已完成，版本 v1.2。";
     const tokens = extractChatPathTokens(text);
     expect(tokens).toEqual([]);
+  });
+
+  test("支持解析 #L10 与 #L10-L20 行号区间及 file:// 链接", () => {
+    const tokens = extractChatPathTokens("参考 src/App.tsx#L12-L30 与 README.md#L5。");
+    expect(
+      tokens.map((t) => ({
+        probePath: t.probePath,
+        line: t.line,
+        endLine: t.endLine,
+      })),
+    ).toEqual([
+      { probePath: "src/App.tsx", line: 12, endLine: 30 },
+      { probePath: "README.md", line: 5, endLine: null },
+    ]);
+
+    expect(parseFileHrefPathToken("file:///repo/src/App.tsx#L10-L25")).toMatchObject({
+      probePath: "/repo/src/App.tsx",
+      line: 10,
+      endLine: 25,
+    });
+    expect(parseFileHrefPathToken("https://example.com/a.ts#L10")).toBeNull();
   });
 
   test("支持解析单条行内代码文件路径，跳过目录", () => {

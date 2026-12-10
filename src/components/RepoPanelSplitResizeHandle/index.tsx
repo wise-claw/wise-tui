@@ -9,6 +9,8 @@ interface Props {
   onHeightChange: (nextHeightPx: number) => void;
   /** 拖动结束时（pointerup / cancel）调用一次，回调已 clamp 后的最终高度。 */
   onHeightCommit?: (committedHeightPx: number) => void;
+  /** 双击分隔条复位高度（可选）。 */
+  onResetHeight?: () => void;
 }
 
 /** 拖动期通过添加/移除 body class 锁定 grabbing 光标。 */
@@ -26,6 +28,7 @@ export function RepoPanelSplitResizeHandle({
   startHeightPx,
   onHeightChange,
   onHeightCommit,
+  onResetHeight,
 }: Props) {
   const handleRef = useRef<HTMLDivElement | null>(null);
   // 拖动上下文：startHeight 是父组件传入的「按下瞬间的高度」，startY 是按下时的 clientY。
@@ -180,7 +183,7 @@ export function RepoPanelSplitResizeHandle({
 
   return (
     <div
-      title="拖动调整 Git 面板高度"
+      title={onResetHeight ? "拖动调整 Git 面板高度，双击复位" : "拖动调整 Git 面板高度"}
       ref={handleRef}
       className={
         "app-repo-panel-split-resize-handle" +
@@ -194,6 +197,7 @@ export function RepoPanelSplitResizeHandle({
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       onLostPointerCapture={onLostPointerCapture}
+      onDoubleClick={onResetHeight}
     />
   );
 }

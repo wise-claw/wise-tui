@@ -7,6 +7,7 @@ import { MarkdownMermaidBlock, MarkdownMermaidFileCard, localMermaidPath } from 
 import { MarkdownVideoCard, localNonInlineVideoPath, localVideoPath, remoteVideoUrl } from "./MarkdownVideo";
 import { openChatMessagePath } from "./chatMessageFileOpen";
 import { useChatRepositoryPath } from "./chatRepositoryContext";
+import { ExplorerTreeFileIcon } from "../GitPanel/explorerTreeChrome";
 import remarkGfm from "remark-gfm";
 import { attachExternalLinkDelegation, isSafeExternalHref, openExternalUrl } from "../../services/openExternal";
 import type { ProbedProjectPathKind } from "../../services/projectRelativeFiles";
@@ -14,6 +15,7 @@ import { plainTextToLinkedHtml } from "../../utils/autolinkUrl";
 import {
   extractChatPathTokens,
   extractUniqueProbePathsFromMarkdown,
+  parseFileHrefPathToken,
   parseInlineCodePathToken,
   readCachedResolvedChatPaths,
   resolveExistingChatPaths,
@@ -41,21 +43,34 @@ function hasNonEmptyTextSelection(): boolean {
   return Boolean(window.getSelection()?.toString());
 }
 
+function formatFileOpenTitle(probePath: string, line: number | null, endLine: number | null): string {
+  if (line != null && endLine != null && endLine > line) {
+    return `打开文件：${probePath}（第 ${line}-${endLine} 行）`;
+  }
+  if (line != null) {
+    return `打开文件：${probePath}（第 ${line} 行）`;
+  }
+  return `打开文件：${probePath}`;
+}
+
+function fileBasenameForIcon(probePath: string): string {
+  const normalized = probePath.replace(/\\/g, "/");
+  const idx = normalized.lastIndexOf("/");
+  return idx >= 0 ? normalized.slice(idx + 1) : normalized;
+}
+
 function renderResolvedFileButton(
   token: ChatPathToken,
   repositoryPath: string | null,
   key: string,
   extraClassName?: string,
 ): ReactNode {
-  const actionTitle =
-    token.line != null
-      ? `打开文件：${token.probePath}（第 ${token.line} 行）`
-      : `打开文件：${token.probePath}`;
+  const actionTitle = formatFileOpenTitle(token.probePath, token.line, token.endLine);
   return (
     <button
       key={key}
       type="button"
-      className={`app-markdown-path-link${extraClassName ? ` ${extraClassName}` : ""}`}
+      className={`app-markdown-path-link app-markdown-path-chip${extraClassName ? ` ${extraClassName}` : ""}`}
       data-path-kind="file"
       data-path-target={token.probePath}
       title={actionTitle}
@@ -66,10 +81,15 @@ function renderResolvedFileButton(
         openChatMessagePath(event, repositoryPath, token.probePath, {
           isDirectory: false,
           line: token.line,
+          endLine: token.endLine,
         });
       }}
     >
-      {token.displayText}
+      <ExplorerTreeFileIcon
+        fileName={fileBasenameForIcon(token.probePath)}
+        className="app-markdown-path-chip__icon"
+      />
+      <span className="app-markdown-path-chip__label">{token.displayText}</span>
     </button>
   );
 }
@@ -286,17 +306,21 @@ const MarkdownChatLink: NonNullable<Components["a"]> = ({ href, children, node: 
       } catch {
         // 保留原样
       }
-      const token = parseInlineCodePathToken(decodedHref) ?? parseInlineCodePathToken(href);
+      const isFileScheme = /^file:\/\//i.test(href);
+      const token =
+        parseFileHrefPathToken(href) ??
+        parseInlineCodePathToken(decodedHref) ??
+        parseInlineCodePathToken(href);
       const localKind = token ? resolvedPaths.get(token.probePath) : undefined;
-      if (token && localKind === "file") {
+      if (token && (localKind === "file" || (isFileScheme && localKind !== "dir"))) {
         return (
           <a
             {...props}
             href={href}
-            className="app-markdown-link app-markdown-path-link"
+            className="app-markdown-link app-markdown-path-link app-markdown-path-chip"
             data-path-kind="file"
             data-path-target={token.probePath}
-            title={`打开文件：${token.probePath}`}
+            title={formatFileOpenTitle(token.probePath, token.line, token.endLine)}
             onClick={(event) => {
               if (hasNonEmptyTextSelection()) return;
               event.preventDefault();
@@ -304,10 +328,15 @@ const MarkdownChatLink: NonNullable<Components["a"]> = ({ href, children, node: 
               openChatMessagePath(event, repositoryPath, token.probePath, {
                 isDirectory: false,
                 line: token.line,
+                endLine: token.endLine,
               });
             }}
           >
-            {children}
+            <ExplorerTreeFileIcon
+              fileName={fileBasenameForIcon(token.probePath)}
+              className="app-markdown-path-chip__icon"
+            />
+            <span className="app-markdown-path-chip__label">{children}</span>
           </a>
         );
       }
@@ -561,6 +590,7 @@ export const defaultMarkdownUrlTransform: UrlTransform = (url) =>
     || localMermaidPath(url)
     || remoteAudioUrl(url)
     || remoteVideoUrl(url)
+    || (/^file:\/\//i.test(url) && Boolean(parseFileHrefPathToken(url)))
   )
     ? url
     : defaultUrlTransform(url);

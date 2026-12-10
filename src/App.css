@@ -1827,14 +1827,43 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
   }
 }
 .app-file-editor-monaco .wise-java-jump-flash-line {
-  animation: wise-java-jump-flash 0.75s ease-out forwards;
+  animation: wise-java-jump-flash 1.2s ease-out forwards;
+}
+.app-file-editor-monaco .wise-jump-flash-range {
+  animation: wise-jump-flash-range 1.8s ease-out forwards;
+  border-left: 2px solid var(--ant-color-primary, #1677ff);
 }
 :root[data-wise-theme="dark"] .app-file-editor-monaco .wise-java-jump-flash-line {
   animation-name: wise-java-jump-flash-dark;
 }
+:root[data-wise-theme="dark"] .app-file-editor-monaco .wise-jump-flash-range {
+  animation-name: wise-jump-flash-range-dark;
+}
 @keyframes wise-java-jump-flash-dark {
   0% {
     background-color: rgba(88, 166, 255, 0.24);
+  }
+  100% {
+    background-color: rgba(88, 166, 255, 0);
+  }
+}
+@keyframes wise-jump-flash-range {
+  0% {
+    background-color: rgba(22, 119, 255, 0.22);
+  }
+  60% {
+    background-color: rgba(22, 119, 255, 0.12);
+  }
+  100% {
+    background-color: rgba(22, 119, 255, 0);
+  }
+}
+@keyframes wise-jump-flash-range-dark {
+  0% {
+    background-color: rgba(88, 166, 255, 0.28);
+  }
+  60% {
+    background-color: rgba(88, 166, 255, 0.14);
   }
   100% {
     background-color: rgba(88, 166, 255, 0);

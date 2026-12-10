@@ -24,6 +24,7 @@ import {
   listComputerUseDistillationCandidates,
   listComputerUseSkills,
   saveComputerUseConfig,
+  setComputerUsePaused,
   setComputerUseSkillStatus,
   stopComputerUseGateway,
   type ComputerUseConfig,
@@ -62,6 +63,7 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
   const [config, setConfig] = useState<ComputerUseConfig>(DEFAULT_COMPUTER_USE_CONFIG);
   const [savingConfig, setSavingConfig] = useState(false);
   const [gatewayStatus, setGatewayStatus] = useState<ComputerUseGatewayStatus | null>(null);
+  const [pauseBusy, setPauseBusy] = useState(false);
   const [skills, setSkills] = useState<ComputerUseSkillRecord[]>([]);
   const [candidates, setCandidates] = useState<DistillationCandidate[]>([]);
   const [distillingId, setDistillingId] = useState<string | null>(null);
@@ -237,6 +239,26 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
     });
   }, [cuaDriverStatus?.installed, cuaDriverStatus?.platformMacos, modal, runUpdateCuaDriver]);
 
+  const handleTogglePaused = useCallback(
+    async (nextPaused: boolean) => {
+      setPauseBusy(true);
+      try {
+        const nextGateway = await setComputerUsePaused(nextPaused);
+        setGatewayStatus(nextGateway);
+        message.info(
+          nextPaused
+            ? "已暂停桌面自动操作，请完成人工操作后点击恢复"
+            : "已恢复桌面自动操作",
+        );
+      } catch (e) {
+        message.error(e instanceof Error ? e.message : String(e));
+      } finally {
+        setPauseBusy(false);
+      }
+    },
+    [message],
+  );
+
   const handleSkillStatusToggle = useCallback(
     async (skill: ComputerUseSkillRecord, nextStatus: ComputerUseSkillRecord["status"]) => {
       try {
@@ -377,6 +399,44 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
         </span>
       </header>
       <p className="app-automation-settings__note">{note}</p>
+      {gatewayStatus?.running || gatewayStatus?.paused ? (
+        <Alert
+          type={gatewayStatus.paused ? "warning" : "info"}
+          showIcon
+          style={{ marginBottom: 8 }}
+          message={gatewayStatus.paused ? "桌面自动操作已暂停（人工接管中）" : "桌面自动操作运行中"}
+          description={
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <span className="app-automation-settings__note">
+                {gatewayStatus.paused
+                  ? "你可以手动完成登录、验证码或敏感确认，完成后点击下方按钮继续自动执行。"
+                  : "如遇敏感弹窗或需手动操作，可一键暂停并由你接管。"}
+              </span>
+              <div style={{ display: "flex", gap: 6 }}>
+                {gatewayStatus.paused ? (
+                  <Button
+                    size="small"
+                    type="primary"
+                    loading={pauseBusy}
+                    onClick={() => void handleTogglePaused(false)}
+                  >
+                    已完成，恢复自动执行
+                  </Button>
+                ) : (
+                  <Button
+                    size="small"
+                    danger
+                    loading={pauseBusy}
+                    onClick={() => void handleTogglePaused(true)}
+                  >
+                    暂停并由我接管
+                  </Button>
+                )}
+              </div>
+            </div>
+          }
+        />
+      ) : null}
       <details className="app-automation-settings__advanced">
         <summary>高级设置</summary>
         <div className="app-automation-settings__fields">

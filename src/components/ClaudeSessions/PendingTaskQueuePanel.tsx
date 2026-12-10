@@ -231,12 +231,27 @@ export function PendingTaskQueuePanel({
             .filter(Boolean)
             .join("；");
 
+  const canSendNextNow =
+    count > 0 &&
+    (readyLaneHeads.length > 0 ||
+      (sessionStatus !== "running" && sessionStatus !== "connecting"));
+
   const headRight = (
     <div className="app-pending-task-queue-panel__head-right">
       {deferredSendQueued ? (
         <span className="app-pending-task-queue-panel__deferred-tag" title="已预约本轮结束后自动发送队首">
           本轮后发送
         </span>
+      ) : canSendNextNow ? (
+        <Button
+          type="link"
+          size="small"
+          className="app-pending-task-queue-panel__quick-send-btn"
+          onClick={onSendNext}
+          title="立即发送队首排队消息"
+        >
+          立即发送
+        </Button>
       ) : null}
       <Dropdown
         menu={{ items: multitaskItems, onClick: onMultitaskClick, className: "app-pending-task-queue-more-menu-inner" }}

@@ -134,12 +134,13 @@ describe("MarkdownBody 会话路径点击打开", () => {
     window.removeEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
 
     expect(dispatched).toEqual([
-      {
+      expect.objectContaining({
         repositoryPath: "/repo",
         relativePath: "README.md",
         line: 54,
+        endLine: 75,
         isDirectory: false,
-      },
+      }),
       {
         repositoryPath: "/repo",
         relativePath: "design/command-surface/README.md",
@@ -152,6 +153,44 @@ describe("MarkdownBody 会话路径点击打开", () => {
         line: null,
         isDirectory: false,
       },
+    ]);
+  });
+
+  test("支持 file:// 链接与 #L10-L20 行号区间直接派发右侧定位事件", async () => {
+    await resolveExistingChatPaths(
+      "/repo",
+      ["/repo/src/App.tsx", "App.tsx"],
+      async () => [{ path: "/repo/src/App.tsx", kind: "file" }],
+    );
+    const md = "查看 [App.tsx](file:///repo/src/App.tsx#L10-L20) 了解入口。";
+    act(() => {
+      root?.render(
+        <ChatRepositoryProvider repositoryPath="/repo">
+          <MarkdownBody source={md} streaming={false} />
+        </ChatRepositoryProvider>,
+      );
+    });
+
+    const link = container.querySelector<HTMLAnchorElement>("a.app-markdown-path-link");
+    expect(link).not.toBeNull();
+    expect(link?.textContent).toBe("App.tsx");
+
+    const dispatched: OpenRepositoryFileDetail[] = [];
+    const listener = (event: Event) => {
+      dispatched.push((event as CustomEvent<OpenRepositoryFileDetail>).detail);
+    };
+    window.addEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
+    act(() => link!.click());
+    window.removeEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
+
+    expect(dispatched).toEqual([
+      expect.objectContaining({
+        repositoryPath: "/repo",
+        relativePath: "src/App.tsx",
+        line: 10,
+        endLine: 20,
+        isDirectory: false,
+      }),
     ]);
   });
 });

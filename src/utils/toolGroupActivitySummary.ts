@@ -4,13 +4,15 @@ import {
   isFileEditToolName,
 } from "./toolFileEditPreview";
 
-export type ToolActivityKind = "explore" | "edit" | "search" | "command" | "tool";
+export type ToolActivityKind = "explore" | "edit" | "search" | "command" | "browser" | "desktop" | "tool";
 
 export interface ToolGroupActivitySummary {
   /** 主文案，如「探索了 SKILL.md，2 次搜索，执行 1 条命令」 */
   label: string;
   /** 语义分段，用于摘要换行时按完整短语断行，避免「执行 9 条 / 命令」被拆断 */
   segments: string[];
+  /** 运行中当前最活跃工具的高层次人类可读焦点摘要（如「正在检查鉴权逻辑…」） */
+  liveFocus: string | null;
   addedLines: number;
   removedLines: number;
   errorCount: number;
@@ -69,7 +71,59 @@ export function classifyToolActivity(part: ToolUsePart): ToolActivityKind | null
     return "search";
   }
   if (name === "bash" || name === "exec" || name === "shell" || name === "run_command") return "command";
+  if (
+    name.startsWith("browser_") ||
+    name.includes("stagehand") ||
+    name.includes("playwright") ||
+    name.includes("chrome_devtools")
+  ) {
+    return "browser";
+  }
+  if (
+    name.includes("cua_") ||
+    name.includes("cua-driver") ||
+    name.includes("computer_use")
+  ) {
+    return "desktop";
+  }
   return "tool";
+}
+
+function buildLiveFocusFromPart(part: ToolUsePart): string | null {
+  const input =
+    part.input && typeof part.input === "object" && !Array.isArray(part.input)
+      ? (part.input as Record<string, unknown>)
+      : {};
+  for (const key of ["toolSummary", "description", "focus"]) {
+    const val = input[key];
+    if (typeof val === "string" && val.trim().length > 0 && val.trim().length <= 64) {
+      return val.trim();
+    }
+  }
+  const kind = classifyToolActivity(part);
+  if (!kind) return null;
+  const basename = pickPathBasename(part);
+  if (kind === "edit") return basename ? `正在修改 ${basename}` : "正在修改文件";
+  if (kind === "explore") return basename ? `正在查阅 ${basename}` : "正在探索代码库";
+  if (kind === "search") {
+    const query = typeof input.pattern === "string"
+      ? input.pattern.trim()
+      : typeof input.query === "string"
+        ? input.query.trim()
+        : "";
+    return query ? `正在检索「${query.slice(0, 28)}」` : "正在检索代码";
+  }
+  if (kind === "command") {
+    const cmd = typeof input.command === "string"
+      ? input.command.trim()
+      : typeof input.CommandLine === "string"
+        ? input.CommandLine.trim()
+        : "";
+    return cmd ? `正在执行 ${cmd.slice(0, 36)}` : "正在执行命令";
+  }
+  if (kind === "browser") return "正在自动操作网页";
+  if (kind === "desktop") return "正在自动操作桌面应用";
+  return `正在运行 ${part.name}`;
 }
 
 function joinZhParts(parts: string[]): string {
@@ -88,16 +142,24 @@ export function buildToolGroupActivitySummary(
   let edit = 0;
   let search = 0;
   let command = 0;
+  let browser = 0;
+  let desktop = 0;
   let tool = 0;
   let addedLines = 0;
   let removedLines = 0;
   let errorCount = 0;
   let running = false;
+  let liveFocus: string | null = null;
   let firstExploreName = "";
   let firstEditName = "";
 
   for (const part of parts) {
-    if (part.status === "running" || part.status === "pending") running = true;
+    const isActivePart = part.status === "running" || part.status === "pending";
+    if (isActivePart) {
+      running = true;
+      const focusCandidate = buildLiveFocusFromPart(part);
+      if (focusCandidate) liveFocus = focusCandidate;
+    }
     if (part.status === "error" || Boolean(part.error?.trim())) errorCount += 1;
 
     const kind = classifyToolActivity(part);
@@ -119,12 +181,16 @@ export function buildToolGroupActivitySummary(
       search += 1;
     } else if (kind === "command") {
       command += 1;
+    } else if (kind === "browser") {
+      browser += 1;
+    } else if (kind === "desktop") {
+      desktop += 1;
     } else {
       tool += 1;
     }
   }
 
-  const toolCount = explore + edit + search + command + tool;
+  const toolCount = explore + edit + search + command + browser + desktop + tool;
   const segments: string[] = [];
 
   if (edit > 0) {
@@ -151,6 +217,14 @@ export function buildToolGroupActivitySummary(
     segments.push(search === 1 ? "1 次搜索" : `${search} 次搜索`);
   }
 
+  if (browser > 0) {
+    segments.push(browser === 1 ? "操作网页 1 次" : `操作网页 ${browser} 次`);
+  }
+
+  if (desktop > 0) {
+    segments.push(desktop === 1 ? "操作桌面 1 次" : `操作桌面 ${desktop} 次`);
+  }
+
   if (tool > 0) {
     segments.push(tool === 1 ? "1 个工具" : `${tool} 个工具`);
   }
@@ -170,6 +244,7 @@ export function buildToolGroupActivitySummary(
   return {
     label,
     segments,
+    liveFocus,
     addedLines,
     removedLines,
     errorCount,

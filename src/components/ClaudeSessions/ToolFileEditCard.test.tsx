@@ -91,4 +91,15 @@ describe("ToolFileEditCard 文件行可点击性", () => {
     expect(filename?.tagName).toBe("BUTTON");
     expect(filename?.classList.contains("app-tool-edit-card__filename--clickable")).toBe(true);
   });
+
+  test("提供右侧 Diff 按钮与可点击行号 gutter", () => {
+    const host = renderCard("编辑文件");
+    const diffBtn = host.querySelector<HTMLButtonElement>(".app-tool-edit-card__diff-btn");
+    expect(diffBtn).not.toBeNull();
+    expect(diffBtn?.textContent).toContain("Diff");
+
+    const gutters = host.querySelectorAll<HTMLButtonElement>(".app-tool-edit-card__gutter--clickable");
+    expect(gutters.length).toBeGreaterThan(0);
+    expect(gutters[0]?.textContent).toBe("1");
+  });
 });

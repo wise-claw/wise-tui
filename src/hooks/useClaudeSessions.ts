@@ -206,6 +206,7 @@ import {
 } from "../utils/claudeTurnNotificationBody";
 import { getWorkflowFacade } from "../services/workflow";
 import {
+  getApprovedCommandPrefixes,
   resolveEffectiveAutoApproveMode,
   subscribeAutoApproveSettings,
 } from "../services/autoApproveSettings";
@@ -5077,23 +5078,39 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
             handled.add(pr.id);
             void (async () => {
               try {
-                const mode = await resolveEffectiveAutoApproveMode(repoPath);
-                const decision = decidePermissionAutoApprove(mode, {
-                  tool: pr.tool,
-                  controlSubtype: pr.controlSubtype,
-                });
+                const [mode, approvedCommandPrefixes] = await Promise.all([
+                  resolveEffectiveAutoApproveMode(repoPath),
+                  getApprovedCommandPrefixes(),
+                ]);
+                const decision = decidePermissionAutoApprove(
+                  mode,
+                  {
+                    tool: pr.tool,
+                    controlSubtype: pr.controlSubtype,
+                    description: pr.description,
+                  },
+                  { approvedCommandPrefixes },
+                );
                 if (debug) {
                   console.info(
                     `[wise:auto-approve] decide sid=${sid} tool=${pr.tool} mode=${mode} → ${decision}`,
                   );
                 }
                 if (decision === "allow_once") {
-                  // TOCTOU 二次确认：用户可能在 await 期间把模式拨回 off。
-                  const recheck = await resolveEffectiveAutoApproveMode(repoPath);
-                  const recheckDecision = decidePermissionAutoApprove(recheck, {
-                    tool: pr.tool,
-                    controlSubtype: pr.controlSubtype,
-                  });
+                  // TOCTOU 二次确认：用户可能在 await 期间把模式拨回 off 或移除了前缀。
+                  const [recheck, recheckPrefixes] = await Promise.all([
+                    resolveEffectiveAutoApproveMode(repoPath),
+                    getApprovedCommandPrefixes(),
+                  ]);
+                  const recheckDecision = decidePermissionAutoApprove(
+                    recheck,
+                    {
+                      tool: pr.tool,
+                      controlSubtype: pr.controlSubtype,
+                      description: pr.description,
+                    },
+                    { approvedCommandPrefixes: recheckPrefixes },
+                  );
                   if (recheckDecision !== "allow_once") {
                     if (debug) {
                       console.info(

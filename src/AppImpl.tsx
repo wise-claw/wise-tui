@@ -2002,6 +2002,20 @@ export default function App() {
     const relativePath = detail.relativePath.trim();
     if (!relativePath) return;
     const repoPath = detail.repositoryPath?.trim() ?? "";
+    if (detail.externalReadOnly && repoPath) {
+      setRepositoryFileOpenRequest({
+        repositoryId: null,
+        repositoryPath: repoPath,
+        relativePath,
+        line: detail.line ?? null,
+        endLine: detail.endLine ?? null,
+        focusNonce: detail.focusNonce,
+        externalReadOnly: true,
+        isDirectory: false,
+      });
+      viewMode.enter({ kind: "chat" });
+      return;
+    }
     const repo = detail.repositoryId != null
       ? repositories.find((item) => item.id === detail.repositoryId) ?? null
       : repoPath
@@ -2021,6 +2035,9 @@ export default function App() {
       repositoryPath: repo.path,
       relativePath,
       line: detail.line ?? null,
+      endLine: detail.endLine ?? null,
+      focusNonce: detail.focusNonce,
+      fromGitChanges: detail.fromGitChanges,
       isDirectory: detail.isDirectory,
     });
     // 打开文件 → 进入 chat 子模式（文件编辑器在 chat 主区下方）

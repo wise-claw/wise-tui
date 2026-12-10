@@ -67,6 +67,12 @@ interface Props {
   onModifiedChange: (value: string) => void;
   /** 文件编辑器标签页的持久化键；传入时在切离/重挂后恢复滚动位置。 */
   viewStateKey?: string;
+  /** 可选聚焦行号（1-based），用于从编辑卡/对话直达 Diff 对应行。 */
+  focusLine?: number | null;
+  /** 可选聚焦结束行号（1-based）。 */
+  focusEndLine?: number | null;
+  /** 每次显式跳转递增/时间戳，确保重复跳到同一行也能再次定位与高亮。 */
+  focusNonce?: number;
   /** Diff 变更块数量与当前命中的变更块索引变化回调（供顶栏上下切换使用）。 */
   onDiffNavigationStateChange?: (relativePath: string, state: GitDiffNavigationState) => void;
   /** 注册/注销当前 diff 编辑器的上下跳转控制器。 */
@@ -85,6 +91,9 @@ export function GitDiffMonacoPane({
   activeSessionId = null,
   onModifiedChange,
   viewStateKey,
+  focusLine = null,
+  focusEndLine = null,
+  focusNonce,
   onDiffNavigationStateChange,
   onDiffNavigationHandleChange,
 }: Props) {
@@ -113,6 +122,76 @@ export function GitDiffMonacoPane({
   const modifiedRef = useRef(modified);
   originalRef.current = original;
   modifiedRef.current = modified;
+  const lastAppliedDiffFocusKeyRef = useRef<string | null>(null);
+  const focusLineRef = useRef(focusLine);
+  focusLineRef.current = focusLine;
+  const focusEndLineRef = useRef(focusEndLine);
+  focusEndLineRef.current = focusEndLine;
+  const focusNonceRef = useRef(focusNonce);
+  focusNonceRef.current = focusNonce;
+
+  const revealDiffLineFocus = () => {
+    const diffEditor = diffEditorRef.current;
+    const rawLine = focusLineRef.current;
+    if (!diffEditor || typeof rawLine !== "number" || !Number.isFinite(rawLine) || rawLine <= 0) {
+      return;
+    }
+    const line = Math.floor(rawLine);
+    const rawEnd = focusEndLineRef.current;
+    const endLine =
+      typeof rawEnd === "number" && Number.isFinite(rawEnd) && rawEnd >= line
+        ? Math.floor(rawEnd)
+        : line;
+    const focusKey = `${relativePathRef.current}:${line}-${endLine}#${focusNonceRef.current ?? ""}`;
+    if (lastAppliedDiffFocusKeyRef.current === focusKey) return;
+    const modifiedEditor = diffEditor.getModifiedEditor();
+    const model = modifiedEditor.getModel();
+    const lineCount = Math.max(1, model?.getLineCount() ?? 1);
+    const targetLine = Math.min(Math.max(1, line), lineCount);
+    const targetEndLine = Math.min(Math.max(targetLine, endLine), lineCount);
+    modifiedEditor.setPosition({ lineNumber: targetLine, column: 1 });
+    if (targetEndLine > targetLine) {
+      modifiedEditor.revealRangeInCenter({
+        startLineNumber: targetLine,
+        startColumn: 1,
+        endLineNumber: targetEndLine,
+        endColumn: 1,
+      });
+    } else {
+      modifiedEditor.revealLineInCenter(targetLine);
+    }
+    try {
+      const flash = modifiedEditor.createDecorationsCollection([
+        {
+          range: {
+            startLineNumber: targetLine,
+            startColumn: 1,
+            endLineNumber: targetEndLine,
+            endColumn: 1,
+          },
+          options: {
+            isWholeLine: true,
+            className: targetEndLine > targetLine ? "wise-jump-flash-range" : "wise-java-jump-flash-line",
+          },
+        },
+      ]);
+      window.setTimeout(() => {
+        flash.clear();
+      }, targetEndLine > targetLine ? 1800 : 1200);
+    } catch {
+      // 安全降级
+    }
+    lastAppliedDiffFocusKeyRef.current = focusKey;
+  };
+
+  useEffect(() => {
+    if (!isActive || focusLine == null) return;
+    const frame = window.requestAnimationFrame(() => {
+      revealDiffLineFocus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isActive, relativePath, focusLine, focusEndLine, focusNonce]);
+
   const debounceDiffChange =
     shouldDebounceMonacoEditorContentChange(modified.length) ||
     shouldDebounceMonacoEditorContentChange(original.length);
@@ -444,7 +523,9 @@ export function GitDiffMonacoPane({
                   scrollRestoreCancelRef.current = null;
                   if (diffEditorRef.current !== diffEditor) return;
                   diffEditor.layout();
-                  if (savedDiff) {
+                  if (focusLineRef.current != null) {
+                    revealDiffLineFocus();
+                  } else if (savedDiff) {
                     restoreDiffScroll(diffEditor, savedDiff);
                   }
                   canRecordScrollRef.current = true;

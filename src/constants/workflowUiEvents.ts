@@ -130,6 +130,14 @@ export interface OpenRepositoryFileDetail {
   repositoryPath?: string | null;
   relativePath: string;
   line?: number | null;
+  /** 可选结束行号（1-based），用于区间高亮定位（如 `#L10-L20`）。 */
+  endLine?: number | null;
+  /** 每次显式跳转传入唯一序号/时间戳，确保重复点击同一行也能重新触发定位与高亮。 */
+  focusNonce?: number;
+  /** 传入时直接以右侧 Diff 模式打开（如从变更卡/编辑卡查看差异）。 */
+  fromGitChanges?: "staged" | "unstaged";
+  /** 为 true 时以应用内只读预览打开仓库外 / 主目录文件（不要求命中已注册仓库）。 */
+  externalReadOnly?: boolean;
   /** 为 true 时仅打开文件树并定位目录，不打开编辑器。 */
   isDirectory?: boolean;
 }

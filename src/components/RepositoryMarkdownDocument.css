@@ -98,6 +98,46 @@
 .app-markdown--file-doc .app-markdown-table-wrap table {
   display: table;
   width: max-content;
+}
+
+/* 划词「引用并评论」悬浮工具条（对齐 MonacoSelectionChatToolbar） */
+.app-md-selection-toolbar {
+  position: fixed;
+  z-index: 1200;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-elevated, var(--ant-color-bg-container, #fff));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+}
+
+.app-md-selection-toolbar__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ant-color-text);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
+}
+
+.app-md-selection-toolbar__btn:hover,
+.app-md-selection-toolbar__btn:focus-visible {
+  background: color-mix(in srgb, var(--ant-color-primary) 12%, transparent);
+  color: var(--ant-color-primary);
+  outline: none;
+}
   min-width: 100%;
   max-width: none;
   overflow: visible;

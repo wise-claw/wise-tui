@@ -113,6 +113,8 @@ describe("TurnFilesChangedSummaryCard 折叠展示", () => {
     expect(host.querySelector(".app-turn-files-changed__title")?.textContent).toContain(
       "3 个文件已修改",
     );
+    expect(host.querySelector(".app-turn-files-changed__review")?.textContent).toContain("审阅变更");
+    expect(host.querySelectorAll(".app-turn-files-changed__source-btn")).toHaveLength(3);
   });
 
   test("紧凑模式只展示文件和数量，较多文件仍可展开", () => {

@@ -14,11 +14,15 @@ export type GitPanelOpenFileOptions = {
     repositoryName?: string;
   };
   line?: number | null;
+  /** 可选结束行号（1-based），用于代码区间高亮定位。 */
+  endLine?: number | null;
   column?: number | null;
   /** 每次显式代码跳转递增/时间戳，确保重复跳到同一行也能再次定位与高亮闪光。 */
   focusNonce?: number;
   /** Absolute root for read/write; defaults to hook `repositoryPath` (active repo). */
   fileRootPath?: string;
+  /** 为 true 时以只读预览模式打开（如仓库外 / `~/.wise` 产物文件）。 */
+  readOnly?: boolean;
   /** 来自侧栏文件树点击；配合默认配置决定文件在会话屏内还是会话右侧打开。 */
   fromFileTree?: boolean;
   /** 入口指定编辑器宿主（左栏 Git 差异为第一屏，本屏文件树为所在屏），优先于最近聚焦屏。 */

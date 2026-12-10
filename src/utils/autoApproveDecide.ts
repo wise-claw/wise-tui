@@ -1,4 +1,16 @@
 import type { PermissionRequest, QuestionRequest } from "../types";
+import {
+  isReadOnlySafeCommand,
+  matchesApprovedCommandPrefix,
+} from "./commandPrefixApproval";
+
+const SHELL_COMMAND_TOOLS: ReadonlySet<string> = new Set([
+  "Bash",
+  "bash",
+  "run_command",
+  "shell",
+  "exec",
+]);
 
 /**
  * Wise 「自动批准」模式。
@@ -49,13 +61,46 @@ export function normalizeAutoApproveMode(raw: unknown): AutoApproveMode {
  * - `mode === "all"` → 始终 allow_once（无论 tool 是什么 / 控制子类型）。
  *   `controlSubtype` 不参与判定（permission / can_use_tool 均按工具白名单处理）。
  */
+export interface PermissionAutoApproveOptions {
+  /** 用户已批准的安全命令前缀列表（如 `["bun test", "git diff"]`）。 */
+  approvedCommandPrefixes?: readonly string[];
+  /** 是否对严格只读命令（如 `git status` / `ls` / `rg`）静默放行。 */
+  autoApproveReadOnlyCommands?: boolean;
+}
+
 export function decidePermissionAutoApprove(
   mode: AutoApproveMode,
-  request: Pick<PermissionRequest, "tool" | "controlSubtype">,
+  request: Pick<PermissionRequest, "tool" | "controlSubtype"> & {
+    description?: string;
+    command?: string;
+  },
+  options?: PermissionAutoApproveOptions,
 ): "allow_once" | null {
-  if (mode === "off") return null;
   if (mode === "all") return "allow_once";
   if (typeof request.tool !== "string" || request.tool.length === 0) return null;
+
+  // 命令前缀学习与严格只读安全命令判定：即使全局为 off/plans/edits，命中已信任前缀也可静默放行。
+  if (SHELL_COMMAND_TOOLS.has(request.tool)) {
+    const commandText =
+      typeof request.command === "string" && request.command.trim()
+        ? request.command.trim()
+        : typeof request.description === "string"
+          ? request.description.trim()
+          : "";
+    if (commandText) {
+      if (
+        options?.approvedCommandPrefixes &&
+        matchesApprovedCommandPrefix(commandText, options.approvedCommandPrefixes)
+      ) {
+        return "allow_once";
+      }
+      if (options?.autoApproveReadOnlyCommands && isReadOnlySafeCommand(commandText)) {
+        return "allow_once";
+      }
+    }
+  }
+
+  if (mode === "off") return null;
   if (mode === "plans") {
     return PLAN_AUTO_APPROVE_TOOLS.has(request.tool) ? "allow_once" : null;
   }

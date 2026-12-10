@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
+import { DiffOutlined } from "@ant-design/icons";
 import {
   groupFileEditDiffRows,
   relativePathInRepository,
@@ -67,6 +68,21 @@ function gutterLineNumber(line: ToolFileEditPreviewLine): string {
   return line.newLine == null ? "" : String(line.newLine);
 }
 
+function gutterTargetLine(line: ToolFileEditPreviewLine): number | null {
+  const target = line.kind === "remove" ? line.oldLine : (line.newLine ?? line.oldLine);
+  return typeof target === "number" && Number.isFinite(target) && target > 0 ? target : null;
+}
+
+function findFirstChangedLine(lines: readonly ToolFileEditPreviewLine[]): number | null {
+  for (const line of lines) {
+    if (line.kind === "add" || line.kind === "remove") {
+      const target = gutterTargetLine(line);
+      if (target != null) return target;
+    }
+  }
+  return null;
+}
+
 /** 单卡最多画这么多 diff 行。长会话里每条编辑都挂全量高亮会把多窗格主线程拖死。 */
 const VISIBLE_DIFF_ROW_CAP = 48;
 
@@ -119,19 +135,43 @@ export const ToolFileEditCard = memo(
   }) {
     const repositoryPath = useChatRepositoryPath();
 
-    const handleOpenFile = useCallback(
-      (event: MouseEvent<HTMLButtonElement>) => {
-        openChatMessageFileFromRow(event, repositoryPath, preview.filePath);
-      },
-      [preview.filePath, repositoryPath],
-    );
-
     const recoveredLines = useWorkingTreeDiffLines(
       repositoryPath,
       preview.filePath,
       preview.lines.length === 0,
     );
     const displayLines = preview.lines.length > 0 ? preview.lines : recoveredLines;
+    const firstChangedLine = useMemo(() => findFirstChangedLine(displayLines), [displayLines]);
+
+    const handleOpenFile = useCallback(
+      (event: MouseEvent<HTMLButtonElement>) => {
+        openChatMessageFileFromRow(event, repositoryPath, preview.filePath, {
+          line: firstChangedLine,
+        });
+      },
+      [firstChangedLine, preview.filePath, repositoryPath],
+    );
+
+    const handleOpenDiff = useCallback(
+      (event: MouseEvent<HTMLButtonElement>) => {
+        openChatMessageFileFromRow(event, repositoryPath, preview.filePath, {
+          line: firstChangedLine,
+          fromGitChanges: "unstaged",
+        });
+      },
+      [firstChangedLine, preview.filePath, repositoryPath],
+    );
+
+    const handleOpenLine = useCallback(
+      (event: MouseEvent<HTMLButtonElement>, line: ToolFileEditPreviewLine) => {
+        const targetLine = gutterTargetLine(line);
+        openChatMessageFileFromRow(event, repositoryPath, preview.filePath, {
+          line: targetLine,
+          fromGitChanges: "unstaged",
+        });
+      },
+      [preview.filePath, repositoryPath],
+    );
     const addedLineCount =
       preview.lines.length > 0
         ? preview.addedLineCount
@@ -193,6 +233,16 @@ export const ToolFileEditCard = memo(
               ) : null}
             </span>
           ) : null}
+          <button
+            type="button"
+            className="app-tool-edit-card__diff-btn"
+            title="在右侧以 Diff 视图审阅此文件"
+            aria-label="在右侧查看 Diff"
+            onClick={handleOpenDiff}
+          >
+            <DiffOutlined />
+            <span>Diff</span>
+          </button>
         </div>
         {diffRows.length > 0 ? (
           <div className="app-tool-edit-card__body">
@@ -218,7 +268,18 @@ export const ToolFileEditCard = memo(
                               key={`${row.key}-${index}`}
                               className={`app-tool-edit-card__line app-tool-edit-card__line--${line.kind}`}
                             >
-                              <span className="app-tool-edit-card__gutter">{gutterLineNumber(line)}</span>
+                              <button
+                                type="button"
+                                className="app-tool-edit-card__gutter app-tool-edit-card__gutter--clickable"
+                                title={
+                                  gutterTargetLine(line) != null
+                                    ? `跳转到第 ${gutterTargetLine(line)} 行`
+                                    : "在右侧打开"
+                                }
+                                onClick={(event) => handleOpenLine(event, line)}
+                              >
+                                {gutterLineNumber(line)}
+                              </button>
                               <HighlightedCodeLine text={line.text} lang={preview.language} streaming={streaming} />
                             </div>
                           ))
@@ -232,13 +293,30 @@ export const ToolFileEditCard = memo(
                     key={row.key}
                     className={`app-tool-edit-card__line app-tool-edit-card__line--${line.kind}`}
                   >
-                    <span className="app-tool-edit-card__gutter">{gutterLineNumber(line)}</span>
+                    <button
+                      type="button"
+                      className="app-tool-edit-card__gutter app-tool-edit-card__gutter--clickable"
+                      title={
+                        gutterTargetLine(line) != null
+                          ? `跳转到第 ${gutterTargetLine(line)} 行`
+                          : "在右侧打开"
+                      }
+                      onClick={(event) => handleOpenLine(event, line)}
+                    >
+                      {gutterLineNumber(line)}
+                    </button>
                     <HighlightedCodeLine text={line.text} lang={preview.language} streaming={streaming} />
                   </div>
                 );
               })}
               {omittedDiffRowCount > 0 ? (
-                <div className="app-tool-edit-card__omitted">其余 {omittedDiffRowCount} 段未展示</div>
+                <button
+                  type="button"
+                  className="app-tool-edit-card__omitted app-tool-edit-card__omitted--clickable"
+                  onClick={handleOpenDiff}
+                >
+                  其余 {omittedDiffRowCount} 段未展示 · 在右侧查看完整 Diff
+                </button>
               ) : null}
             </div>
           </div>

@@ -9,7 +9,7 @@ import { useAgentRegistryAntigravityAvailable } from "../../../hooks/useAgentReg
 import { useAgentRegistryDeepseekAvailable } from "../../../hooks/useAgentRegistryDeepseekAvailable";
 import { useAgentRegistryCodebuddyAvailable } from "../../../hooks/useAgentRegistryCodebuddyAvailable";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { App, Alert, Badge, Button, Space, Tooltip } from "antd";
+import { App, Alert, Badge, Button, Popover, Space, Tooltip } from "antd";
 import {
   BookOutlined,
   CloseOutlined,
@@ -758,38 +758,6 @@ function AgentWorkspace({
           )}
 
           <div className="app-claude-chat-bottom">
-            {visibleFailure && (
-              <div className="global-agent-workspace__failure-bar" role="status">
-                <span className="global-agent-workspace__failure-text">
-                  上次执行未完成：{visibleFailure.reason}
-                </span>
-                <Space size={6}>
-                  <Button
-                    size="small"
-                    type="primary"
-                    icon={<ReloadOutlined />}
-                    disabled={busy || agent?.status !== "enabled"}
-                    onClick={() => void send(visibleFailure.body).catch(() => {})}
-                  >
-                    重试
-                  </Button>
-                  <Button
-                    size="small"
-                    onClick={() => openCollabRequirementDetail(visibleFailure.requirementId)}
-                  >
-                    详情
-                  </Button>
-                  <Button
-                    size="small"
-                    type="text"
-                    icon={<CloseOutlined />}
-                    aria-label="关闭错误提示"
-                    onClick={() => setDismissedFailureId(visibleFailure.requirementId)}
-                  />
-                </Space>
-              </div>
-            )}
-
             <ClaudeChatQuickActionsChrome
               extraTrailingSlot={
                 <>
@@ -815,6 +783,57 @@ function AgentWorkspace({
                       <BookOutlined />
                       <span>沉淀为技能</span>
                     </button>
+                  )}
+                  {visibleFailure && (
+                    <Popover
+                      trigger={["click", "hover"]}
+                      placement="topRight"
+                      content={
+                        <div className="global-agent-workspace__failure-popover" role="status">
+                          <div className="global-agent-workspace__failure-popover-header">
+                            <span className="global-agent-workspace__failure-popover-title">
+                              上次执行未完成
+                            </span>
+                            <Button
+                              size="small"
+                              type="text"
+                              icon={<CloseOutlined />}
+                              aria-label="关闭错误提示"
+                              onClick={() => setDismissedFailureId(visibleFailure.requirementId)}
+                            />
+                          </div>
+                          <div className="global-agent-workspace__failure-popover-reason">
+                            {visibleFailure.reason}
+                          </div>
+                          <div className="global-agent-workspace__failure-popover-actions">
+                            <Button
+                              size="small"
+                              icon={<ReloadOutlined />}
+                              disabled={busy || agent?.status !== "enabled"}
+                              onClick={() => void send(visibleFailure.body).catch(() => {})}
+                            >
+                              重试
+                            </Button>
+                            <Button
+                              size="small"
+                              type="text"
+                              onClick={() => openCollabRequirementDetail(visibleFailure.requirementId)}
+                            >
+                              查看详情
+                            </Button>
+                          </div>
+                        </div>
+                      }
+                    >
+                      <button
+                        type="button"
+                        className="global-agent-workspace__failure-trigger"
+                        title={visibleFailure.reason}
+                      >
+                        <span className="global-agent-workspace__failure-dot" aria-hidden />
+                        <span>上次未完成</span>
+                      </button>
+                    </Popover>
                   )}
                 </>
               }

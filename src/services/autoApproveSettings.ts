@@ -7,9 +7,15 @@ import {
   normalizeAutoApproveMode,
   type AutoApproveMode,
 } from "../utils/autoApproveDecide";
+import {
+  extractCommandApprovalPrefix,
+  normalizeApprovedCommandPrefixes,
+} from "../utils/commandPrefixApproval";
 
 /** 全局默认（最低优先级）。 */
 const GLOBAL_KEY = "auto_approve_mode";
+/** 用户已信任的安全命令前缀列表（JSON 字符串数组）。 */
+const COMMAND_PREFIXES_KEY = "auto_approve_command_prefixes";
 
 /**
  * 仓库覆盖（最高优先级）。
@@ -135,5 +141,29 @@ export async function resolveEffectiveAutoApproveMode(
   return getGlobalAutoApproveMode();
 }
 
+export async function getApprovedCommandPrefixes(): Promise<string[]> {
+  const raw = await getAppSetting(COMMAND_PREFIXES_KEY);
+  return normalizeApprovedCommandPrefixes(raw);
+}
+
+export async function addApprovedCommandPrefix(rawPrefix: string): Promise<string[]> {
+  const prefix = extractCommandApprovalPrefix(rawPrefix);
+  const current = await getApprovedCommandPrefixes();
+  if (!prefix || current.includes(prefix)) return current;
+  const next = [...current, prefix];
+  await setAppSetting(COMMAND_PREFIXES_KEY, JSON.stringify(next));
+  notifyChange();
+  return next;
+}
+
+export async function removeApprovedCommandPrefix(prefix: string): Promise<string[]> {
+  const current = await getApprovedCommandPrefixes();
+  const next = current.filter((item) => item !== prefix);
+  if (next.length === current.length) return current;
+  await setAppSetting(COMMAND_PREFIXES_KEY, JSON.stringify(next));
+  notifyChange();
+  return next;
+}
+
 // 测试用：导出常量便于断言（不参与公开 API）。
-export const __TEST__ = { GLOBAL_KEY, REPO_KEY_PREFIX, repoKey };
+export const __TEST__ = { GLOBAL_KEY, REPO_KEY_PREFIX, COMMAND_PREFIXES_KEY, repoKey };

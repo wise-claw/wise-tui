@@ -1866,21 +1866,23 @@ export function AppWorkspaceLayout({
       rightRailAvailable: chatRightRailMode,
     });
 
-    if (revealTarget === "workspace-rail" && !fileTreeRailOpen) {
-      setFileTreeRailOpen(true);
-    } else if (revealTarget === "left-sidebar" || revealTarget === "right-rail") {
-      requestExplorerFocus(revealTarget);
-    }
+    if (!request.externalReadOnly) {
+      if (revealTarget === "workspace-rail" && !fileTreeRailOpen) {
+        setFileTreeRailOpen(true);
+      } else if (revealTarget === "left-sidebar" || revealTarget === "right-rail") {
+        requestExplorerFocus(revealTarget);
+      }
 
-    const pendingReveal = {
-      repositoryPath: targetPath,
-      relativePath: request.relativePath,
-      isDirectory: Boolean(request.isDirectory),
-      revealTarget,
-    };
-    requestAnimationFrame(() => {
-      writePendingExplorerReveal(pendingReveal);
-    });
+      const pendingReveal = {
+        repositoryPath: targetPath,
+        relativePath: request.relativePath,
+        isDirectory: Boolean(request.isDirectory),
+        revealTarget,
+      };
+      requestAnimationFrame(() => {
+        writePendingExplorerReveal(pendingReveal);
+      });
+    }
 
     if (!request.isDirectory) {
       // 关键：`request.repositoryPath` 是文件所属仓库的真实根（多 pane 下可能是
@@ -1894,7 +1896,11 @@ export function AppWorkspaceLayout({
         {
           fileRootPath: request.repositoryPath ?? undefined,
           line: request.line ?? null,
-          fromFileTree: true,
+          endLine: request.endLine ?? null,
+          focusNonce: request.focusNonce,
+          fromGitChanges: request.fromGitChanges,
+          readOnly: request.externalReadOnly,
+          fromFileTree: !request.externalReadOnly,
         },
         routingTargetPaneIndex,
       );

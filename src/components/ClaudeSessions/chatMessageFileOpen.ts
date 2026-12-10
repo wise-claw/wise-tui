@@ -9,7 +9,43 @@ import {
 } from "../../stores/claudeChatMessageScrollBridge";
 import { toUiErrorMessage } from "../../utils/appErrorMessage";
 import { expandHomeRelativePath, isHomeRelativePath } from "../../utils/homeRelativePath";
+import { isRepositoryBinaryPreviewPath } from "../../utils/repositoryFilePreview";
 import { relativePathInRepository } from "../../utils/toolFileEditPreview";
+
+const EXTERNAL_IN_APP_TEXT_EXT_RE =
+  /\.(?:md|mdx|markdown|txt|log|json|jsonc|jsonl|ya?ml|toml|xml|ini|cfg|conf|env|properties|ts|tsx|js|jsx|mjs|cjs|rs|py|go|java|kt|swift|c|cc|cpp|h|hpp|cs|rb|php|sh|zsh|bash|fish|sql|css|scss|less|html?|svg|vue|svelte|graphql|proto|diff|patch|csv)$/i;
+
+const EXTERNAL_IN_APP_KNOWN_NAMES = new Set([
+  "Dockerfile",
+  "Makefile",
+  "LICENSE",
+  "README",
+  "CHANGELOG",
+]);
+
+/**
+ * 将仓库外绝对路径拆分为 `{ rootPath: 父目录, relativePath: 文件名 }`，
+ * 仅对白名单内可安全预览的文本/代码/Markdown/图片/PDF/HTML 文件生效；目录或二进制安装包返回 null。
+ */
+export function splitExternalPreviewableAbsolutePath(
+  absolutePath: string,
+): { rootPath: string; relativePath: string } | null {
+  const trimmed = absolutePath.trim().replace(/[/\\]+$/, "");
+  if (!trimmed || trimmed === "/") return null;
+  const normalized = trimmed.replace(/\\/g, "/");
+  const lastSlash = normalized.lastIndexOf("/");
+  if (lastSlash <= 0 || lastSlash === normalized.length - 1) return null;
+  const fileName = normalized.slice(lastSlash + 1);
+  if (
+    !EXTERNAL_IN_APP_TEXT_EXT_RE.test(fileName) &&
+    !EXTERNAL_IN_APP_KNOWN_NAMES.has(fileName) &&
+    !isRepositoryBinaryPreviewPath(fileName)
+  ) {
+    return null;
+  }
+  const rootPath = trimmed.slice(0, lastSlash);
+  return { rootPath, relativePath: fileName };
+}
 
 export type ChatMessageFileOpenAction =
   | { kind: "editor"; repositoryPath: string; relativePath: string }
@@ -42,11 +78,21 @@ export function resolveChatMessageFileOpenAction(
   return { kind: "unresolved", filePath: file };
 }
 
+export interface OpenChatMessageFileFromRowOptions {
+  /** 可选跳转起始行号（1-based）。 */
+  line?: number | null;
+  /** 可选跳转结束行号（1-based）。 */
+  endLine?: number | null;
+  /** 传入时直接以 Diff 视图打开（如 `unstaged`）。 */
+  fromGitChanges?: "staged" | "unstaged";
+}
+
 /** 会话消息内文件行（编辑卡 / 变更汇总卡）统一打开入口；打不开时给出可见提示。 */
 export function openChatMessageFileFromRow(
-  event: MouseEvent<HTMLButtonElement>,
+  event: MouseEvent<HTMLElement>,
   repositoryPath: string | null | undefined,
   filePath: string,
+  options?: OpenChatMessageFileFromRowOptions,
 ): void {
   const action = resolveChatMessageFileOpenAction(repositoryPath, filePath);
   if (action.kind === "editor") {
@@ -63,6 +109,13 @@ export function openChatMessageFileFromRow(
     }
     getClaudeChatMessageScrollBridge().pauseFollowForMessageNavigation();
 
+    const extraOpenDetail = {
+      ...(options?.line != null ? { line: options.line } : {}),
+      ...(options?.endLine != null ? { endLine: options.endLine } : {}),
+      ...(options?.line != null ? { focusNonce: Date.now() } : {}),
+      ...(options?.fromGitChanges ? { fromGitChanges: options.fromGitChanges } : {}),
+    };
+
     // 记录路径可能已被 AI 在会话里移动（Write → mv）。先探测原路径，
     // 不在了就按文件名找回新位置；解析失败仍按原路径打开，由编辑器给出可见提示。
     void resolveChatMessageFileForOpen(action.repositoryPath, action.relativePath).then(
@@ -73,12 +126,14 @@ export function openChatMessageFileFromRow(
         dispatchOpenRepositoryFile({
           repositoryPath: action.repositoryPath,
           relativePath: resolved.relativePath,
+          ...extraOpenDetail,
         });
       },
       () => {
         dispatchOpenRepositoryFile({
           repositoryPath: action.repositoryPath,
           relativePath: action.relativePath,
+          ...extraOpenDetail,
         });
       },
     );
@@ -116,7 +171,7 @@ export function openChatMessagePath(
   event: MouseEvent<HTMLElement>,
   repositoryPath: string | null | undefined,
   rawPath: string,
-  options?: { isDirectory?: boolean; line?: number | null },
+  options?: { isDirectory?: boolean; line?: number | null; endLine?: number | null },
 ): void {
   const isDirectory = Boolean(options?.isDirectory);
   const cleanedPath =
@@ -137,33 +192,53 @@ export function openChatMessagePath(
     getClaudeChatMessageScrollBridge().pauseFollowForMessageNavigation();
 
     const normalizedRelative = action.relativePath.replace(/[/\\]+$/, "");
+    const targetLine = isDirectory ? null : (options?.line ?? null);
+    const targetEndLine = isDirectory ? null : (options?.endLine ?? null);
     dispatchOpenRepositoryFile({
       repositoryPath: action.repositoryPath,
       relativePath: normalizedRelative,
-      line: isDirectory ? null : (options?.line ?? null),
+      line: targetLine,
+      ...(targetEndLine != null ? { endLine: targetEndLine } : {}),
+      ...(targetLine != null ? { focusNonce: Date.now() } : {}),
       isDirectory,
     });
     return;
   }
 
+  const openExternalOrFallback = (absolutePath: string) => {
+    if (!isDirectory) {
+      const split = splitExternalPreviewableAbsolutePath(absolutePath);
+      if (split) {
+        const targetLine = options?.line ?? null;
+        const targetEndLine = options?.endLine ?? null;
+        dispatchOpenRepositoryFile({
+          repositoryPath: split.rootPath,
+          relativePath: split.relativePath,
+          line: targetLine,
+          ...(targetEndLine != null ? { endLine: targetEndLine } : {}),
+          ...(targetLine != null ? { focusNonce: Date.now() } : {}),
+          externalReadOnly: true,
+          isDirectory: false,
+        });
+        return;
+      }
+    }
+    void openInFinder(absolutePath).then(
+      () => message.info(`已用系统默认应用打开${targetLabel}：${absolutePath}`),
+      (error) => message.error(`${targetLabel}打不开：${absolutePath}（${toUiErrorMessage(error)}）`),
+    );
+  };
+
   if (action.kind === "home") {
     void expandHomeRelativePath(action.homePath).then(
-      (absolutePath) => {
-        void openInFinder(absolutePath).then(
-          () => message.info(`已用系统默认应用打开${targetLabel}：${absolutePath}`),
-          (error) => message.error(`${targetLabel}打不开：${absolutePath}（${toUiErrorMessage(error)}）`),
-        );
-      },
+      (absolutePath) => openExternalOrFallback(absolutePath),
       (error) => message.error(`${targetLabel}打不开：${action.homePath}（${toUiErrorMessage(error)}）`),
     );
     return;
   }
 
   if (action.kind === "external") {
-    void openInFinder(action.absolutePath).then(
-      () => message.info(`已用系统默认应用打开${targetLabel}：${action.absolutePath}`),
-      (error) => message.error(`${targetLabel}打不开：${action.absolutePath}（${toUiErrorMessage(error)}）`),
-    );
+    openExternalOrFallback(action.absolutePath);
     return;
   }
 

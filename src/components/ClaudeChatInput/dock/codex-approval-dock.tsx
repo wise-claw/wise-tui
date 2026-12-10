@@ -2,6 +2,8 @@ import { Button, Tag } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CodexApprovalRequestPayload } from "../../../services/codexRpc";
 import type { CodexApprovalDecision } from "../../../hooks/useCodexApprovalPending";
+import { addApprovedCommandPrefix } from "../../../services/autoApproveSettings";
+import { extractCommandApprovalPrefix } from "../../../utils/commandPrefixApproval";
 import {
   DOCK_ACTION_ROW_STYLE,
   DOCK_SECONDARY_TEXT_STYLE,
@@ -57,6 +59,13 @@ export function CodexApprovalDock({ request, onDecide }: CodexApprovalDockProps)
     () => normalizeAvailableDecisions(request.available_decisions),
     [request.available_decisions],
   );
+  const safeCommandPrefix = useMemo(
+    () =>
+      request.type === "commandExecution"
+        ? extractCommandApprovalPrefix(request.command)
+        : null,
+    [request.command, request.type],
+  );
 
   useEffect(() => {
     rootRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -73,6 +82,19 @@ export function CodexApprovalDock({ request, onDecide }: CodexApprovalDockProps)
     setErrorText(null);
     try {
       await onDecide(decision);
+    } catch (e) {
+      setErrorText(e instanceof Error ? e.message : String(e));
+      setResponding(false);
+    }
+  };
+
+  const handleAllowPrefix = async () => {
+    if (!safeCommandPrefix || responding) return;
+    setResponding(true);
+    setErrorText(null);
+    try {
+      await addApprovedCommandPrefix(safeCommandPrefix).catch(() => undefined);
+      await onDecide("accept");
     } catch (e) {
       setErrorText(e instanceof Error ? e.message : String(e));
       setResponding(false);
@@ -129,6 +151,16 @@ export function CodexApprovalDock({ request, onDecide }: CodexApprovalDockProps)
       ) : null}
 
       <div style={DOCK_ACTION_ROW_STYLE}>
+        {safeCommandPrefix && decisions.includes("accept") ? (
+          <Button
+            size="small"
+            disabled={responding}
+            onClick={() => void handleAllowPrefix()}
+            title={`记住前缀「${safeCommandPrefix}」，后续同类安全命令将自动放行`}
+          >
+            始终允许 {safeCommandPrefix} *
+          </Button>
+        ) : null}
         {decisions.map((decision) => {
           const danger = decision === "decline" || decision === "cancel";
           const primary = decision === "accept";
