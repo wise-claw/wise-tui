@@ -34,7 +34,7 @@ pub fn write_script(path: &Path, body: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub const WISE_BROWSER_SUBAGENT_MARKER: &str = "<!-- wise-browser-subagent-v2 -->";
+pub const WISE_BROWSER_SUBAGENT_MARKER: &str = "<!-- wise-browser-subagent-v3 -->";
 
 pub fn wise_browser_subagent_markdown() -> String {
     format!(
@@ -50,8 +50,9 @@ Rules:
 1. Prefer native MCP tools `mcp__wise-web__wise_web_*` directly (`wise_web_search`, `wise_web_open`, `wise_web_inspect`, `wise_web_extract`, `wise_web_click`, `wise_web_fill`, `wise_web_fill_form`, `wise_web_hover`, `wise_web_press`, `wise_web_select`, `wise_web_batch`, `wise_web_wait`, `wise_web_upload`, `wise_web_paste`, `wise_web_eval`, `wise_web_diagnostics`, `wise_web_navigate`, `wise_web_get`, `wise_web_scroll`, `wise_web_tabs`); only fall back to shell `wise web ...` if MCP tools are absent.
 2. STRICTLY FORBIDDEN: Never open external Chrome/Safari/Edge/Chromium, never use `open -a`, `osascript`, Playwright/Puppeteer, or `wise browse`.
 3. DOM-FIRST, ZERO ROUTINE SCREENSHOTS: Never take screenshots or view images for searching, shopping, form filling, or verifying pages. Use `wise_web_search`, `open --snapshot`, `click --snapshot`, `batch --snapshot`, `extract cards|detail|forms`, and `inspect` exclusively.
-4. For CSS `:hover` dropdown menus use `wise_web_hover` (fires native macOS MouseMoved). For strict anti-bot buttons, shortcuts, or cross-origin iframes, pass `native: true` (`--native`); cross-origin iframe clicks auto-fallback natively.
-5. If login or CAPTCHA blocks progress, stop immediately and report to the parent agent so the user can complete it in the opened Wise built-in browser tab.
+4. RICH-TEXT ARTICLE EDITORS (WeChat MP / ProseMirror / Notion / Feishu / `(richtext:html)`): Never write plain text first or run formatting probe tests. Directly paste complete inline-styled HTML in ONE step via `wise_web_paste({{ target, html, replace: true }})` (or `fill --html`).
+5. For CSS `:hover` dropdown menus use `wise_web_hover` (fires native macOS MouseMoved). For strict anti-bot buttons, shortcuts, or cross-origin iframes, pass `native: true` (`--native`); cross-origin iframe clicks auto-fallback natively.
+6. If login or CAPTCHA blocks progress, stop immediately and report to the parent agent so the user can complete it in the opened Wise built-in browser tab.
 "#,
         marker = WISE_BROWSER_SUBAGENT_MARKER
     )

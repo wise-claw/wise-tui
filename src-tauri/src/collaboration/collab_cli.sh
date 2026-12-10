@@ -494,9 +494,12 @@ if [ "${1-}" = '--web' ]; then
         case "$1" in
           --tab) TAB="$2"; shift 2 ;;
           --tab=*) TAB="${1#*=}"; shift ;;
+          --json) ACCEPT_HDR='application/json'; shift ;;
           --target|-t|--selector|-s) TARGET="$2"; shift 2 ;;
           --html) HTML="$2"; shift 2 ;;
           --image|--file|-f) IMG="$2"; shift 2 ;;
+          --replace) add_raw replace true; shift ;;
+          --snapshot) add_raw snapshot true; shift ;;
           --wait) add_raw waitMs "$2"; shift 2 ;;
           *) TXT="${TXT:+$TXT }$1"; shift ;;
         esac

@@ -25,7 +25,7 @@ const DEFAULT_OPEN_WAIT_TIMEOUT_MS: u64 = 12_000;
 const DEFAULT_AUTO_WAIT_MS: u64 = 800;
 const DEFAULT_BATCH_AUTO_WAIT_MS: u64 = 1_500;
 const WAIT_POLL_INTERVAL_MS: u64 = 40;
-const RUNTIME_VERSION: u32 = 13;
+const RUNTIME_VERSION: u32 = 14;
 const DEFAULT_SCREENSHOT_MAX_PX: f64 = 1280.0;
 
 /// 页面加载前注入的超轻量诊断与网络空闲探针（仅驻留页面内存，不暴露任何 Tauri IPC）：
@@ -338,7 +338,7 @@ pub(crate) fn cleanup_label_state(label: &str) {
 /// 注入到子 webview 内的轻量级零依赖自动化运行时（幂等安装，Shadow DOM 隔离 FX 浮层）。
 const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
 (() => {
-  if (window.__wiseAuto && window.__wiseAuto.version === 13) return true;
+  if (window.__wiseAuto && window.__wiseAuto.version === 14) return true;
 
   const INTERACTIVE_TAGS = new Set([
     'A', 'BUTTON', 'INPUT', 'TEXTAREA', 'SELECT', 'SUMMARY', 'OPTION'
@@ -1125,6 +1125,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     let totalChars = 0;
     let truncated = false;
     let fileInputs = 0;
+    const richTextEditors = [];
     const vw = window.innerWidth;
     const vh = window.innerHeight;
 
@@ -1202,6 +1203,20 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       if (el.required) flags.push('required');
       if (ownerWin(el) !== window) flags.push('in-iframe');
       if ((el.ownerDocument || document).activeElement === el) flags.push('focused');
+      if (el.isContentEditable && ref) {
+        const cls = String(el.className || '');
+        const engine = /ProseMirror/i.test(cls)
+          ? 'ProseMirror'
+          : /ql-editor/i.test(cls)
+            ? 'Quill'
+            : /ueditor|view/i.test(cls) || ownerWin(el) !== window
+              ? 'RichHTML'
+              : 'contenteditable';
+        flags.push('richtext:html');
+        if (richTextEditors.length < 4) {
+          richTextEditors.push({ ref, name, engine });
+        }
+      }
 
       let line = (ref ? ref + ' ' : '') + '[' + role + ']';
       if (name) line += ' ' + JSON.stringify(name);
@@ -1255,6 +1270,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
         height: docEl ? docEl.scrollHeight : 0,
         clientHeight: vh,
       },
+      ...(richTextEditors.length ? { richTextEditors } : {}),
       ...(withSummary ? { excerpt: buildPageExcerpt(opts.excerptChars || 750) } : {}),
       tree: outputText,
     };
@@ -1601,8 +1617,10 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     }
 
     if (el.isContentEditable) {
-      // 兼容公众号 UEditor / TipTap / ProseMirror / Lexical / Slate 等富文本与 iframe 编辑器
-      let usedExec = false;
+      // 兼容公众号 ProseMirror / UEditor / TipTap / Lexical / Slate 等富文本编辑器：
+      // 写入富文本 HTML 时优先走 ClipboardEvent('paste')（ProseMirror 等原生解析器完整保留内联字号/颜色/卡片样式），
+      // 若编辑器未接管 paste 再自动回退 execCommand('insertHTML') 与 innerHTML。
+      let applied = false;
       try {
         const sel = win.getSelection();
         if (sel) {
@@ -1611,10 +1629,29 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
           if (append) range.collapse(false);
           sel.removeAllRanges();
           sel.addRange(range);
-          usedExec = doc.execCommand(asHtml ? 'insertHTML' : 'insertText', false, value);
         }
       } catch (_) {}
-      if (!usedExec) {
+      if (asHtml && typeof win.DataTransfer === 'function') {
+        try {
+          const dt = new win.DataTransfer();
+          dt.setData('text/html', value);
+          const tmp = doc.createElement('div');
+          tmp.innerHTML = value;
+          dt.setData('text/plain', tmp.textContent || value);
+          const ev = new win.ClipboardEvent('paste', {
+            bubbles: true,
+            cancelable: true,
+            clipboardData: dt,
+          });
+          applied = !el.dispatchEvent(ev);
+        } catch (_) {}
+      }
+      if (!applied) {
+        try {
+          applied = doc.execCommand(asHtml ? 'insertHTML' : 'insertText', false, value);
+        } catch (_) {}
+      }
+      if (!applied) {
         if (asHtml) {
           el.innerHTML = append ? (el.innerHTML || '') + value : value;
         } else {
@@ -2475,12 +2512,30 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     }
     const doc = el.ownerDocument || document;
     const win = doc.defaultView || window;
+    if (opts.replace === true && el.isContentEditable) {
+      try {
+        const sel = win.getSelection();
+        if (sel) {
+          const range = doc.createRange();
+          range.selectNodeContents(el);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      } catch (_) {}
+    }
     const dt = typeof win.DataTransfer === 'function' ? new win.DataTransfer() : null;
     const filesSpec = Array.isArray(opts.files) ? opts.files : [];
     const pastedFiles = [];
     if (dt) {
       if (typeof opts.html === 'string' && opts.html.length > 0) {
         try { dt.setData('text/html', opts.html); } catch (_) {}
+        if (!opts.text) {
+          try {
+            const tmp = doc.createElement('div');
+            tmp.innerHTML = opts.html;
+            dt.setData('text/plain', tmp.textContent || '');
+          } catch (_) {}
+        }
       }
       if (typeof opts.text === 'string' && opts.text.length > 0) {
         try { dt.setData('text/plain', opts.text); } catch (_) {}
@@ -2930,7 +2985,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
   }
 
   window.__wiseAuto = {
-    version: 13,
+    version: 14,
     snapshot,
     extract,
     fillForm,
@@ -4689,6 +4744,9 @@ async fn run_single_action(
             if let Some(text) = str_field(body, &["text", "value"]) {
                 payload["text"] = json!(text);
             }
+            if bool_field(body, &["replace"], false) {
+                payload["replace"] = json!(true);
+            }
             if body.get("files").is_some() || str_field(body, &["image", "file", "path"]).is_some() {
                 let mut file_body = body.clone();
                 if let Some(img) = str_field(body, &["image"]) {
@@ -4710,7 +4768,8 @@ async fn run_single_action(
                 ));
             }
             let res = call_runtime_with_auto_wait(wv, label, "paste", &payload, timeout_ms, auto_wait_ms).await?;
-            check_runtime_ok(res, label)
+            let checked = check_runtime_ok(res, label)?;
+            maybe_attach_post_snapshot(app, label, body, start_gen, checked).await
         }
         "console" => {
             let res = call_runtime(wv, "console", body, timeout_ms)
@@ -5697,6 +5756,18 @@ fn append_snapshot_compact(buf: &mut String, snap: &Value) {
         };
         buf.push_str(&format!("scroll: {y}/{h} (vh={vh}) | refs: {count}{trunc}\n"));
     }
+    if let Some(editors) = snap.get("richTextEditors").and_then(Value::as_array) {
+        let refs: Vec<&str> = editors
+            .iter()
+            .filter_map(|e| e.get("ref").and_then(Value::as_str))
+            .collect();
+        if !refs.is_empty() {
+            buf.push_str(&format!(
+                "[richtext] {} accepts styled HTML directly via paste(html=..., replace=true) or fill(html=true) — write full inline-styled HTML in ONE call (no formatting probe needed)\n",
+                refs.join(", ")
+            ));
+        }
+    }
     if let Some(tree) = snap.get("tree").and_then(Value::as_str).filter(|s| !s.is_empty()) {
         buf.push_str(tree);
         buf.push('\n');
@@ -6228,13 +6299,15 @@ pub fn mcp_tools_list() -> Value {
         },
         {
             "name": "wise_web_paste",
-            "description": "Simulate a real clipboard paste of text, HTML, or a local image into a rich-text editor or target element.",
+            "description": "Simulate a real clipboard paste of styled HTML, text, or a local image into a rich-text editor (WeChat MP/ProseMirror/Notion/TipTap). Pass replace=true to replace all existing editor content in ONE step.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "text": { "type": "string" },
                     "html": { "type": "string" },
                     "image": { "type": "string" },
+                    "replace": { "type": "boolean" },
+                    "snapshot": { "type": "boolean" },
                     "target": { "type": "string" },
                     "tab": { "type": "string" }
                 }
@@ -6733,5 +6806,21 @@ mod tests {
 
         let eval_txt = format_compact_text("web.eval", &json!({ "value": 42 }));
         assert_eq!(eval_txt.trim(), "42");
+
+        let rich_snap = format_compact_text(
+            "web.inspect",
+            &json!({
+                "label": "web-preview-1",
+                "title": "公众号编辑器",
+                "url": "https://mp.weixin.qq.com/cgi-bin/appmsg",
+                "count": 1,
+                "truncated": false,
+                "scroll": { "y": 0, "height": 1200, "clientHeight": 800 },
+                "richTextEditors": [{ "ref": "@e42", "name": "从这里开始写正文", "engine": "ProseMirror" }],
+                "tree": "@e42 [textbox] \"从这里开始写正文\" (richtext:html)"
+            }),
+        );
+        assert!(rich_snap.contains("[richtext] @e42 accepts styled HTML directly"));
+        assert!(rich_snap.contains("(richtext:html)"));
     }
 }

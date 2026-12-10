@@ -51,5 +51,7 @@ describe("wiseBuiltinBrowserPrompt", () => {
     expect(WISE_BUILTIN_BROWSER_PROMPT_BLOCK).toContain("DOM-FIRST");
     expect(WISE_BUILTIN_BROWSER_PROMPT_BLOCK).toContain("wise web inspect");
     expect(WISE_BUILTIN_BROWSER_PROMPT_BLOCK).toContain("--native");
+    expect(WISE_BUILTIN_BROWSER_PROMPT_BLOCK).toContain("RICH-TEXT ARTICLE EDITORS");
+    expect(WISE_BUILTIN_BROWSER_PROMPT_BLOCK).toContain("wise_web_paste");
   });
 });

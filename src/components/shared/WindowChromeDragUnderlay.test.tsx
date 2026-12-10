@@ -92,3 +92,21 @@ test("双击顶栏拖区不触发拖动而是触发窗口最大化切换", async
   expect(invoked.some((item) => item.cmd === "start_overlay_window_drag")).toBe(false);
   expect(invoked.some((item) => item.cmd === "plugin:window|toggle_maximize")).toBe(true);
 });
+
+test("连续第二次按下后若发生移动（>=4px）会立即转为拖动窗口", async () => {
+  await act(async () => {
+    root.render(<WindowChromeDragUnderlay className="test-drag-underlay" />);
+  });
+  const el = container.querySelector<HTMLDivElement>(".test-drag-underlay")!;
+
+  await act(async () => {
+    el.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, button: 0, detail: 2, clientX: 100, clientY: 16 }),
+    );
+    window.dispatchEvent(
+      new MouseEvent("mousemove", { bubbles: true, buttons: 1, clientX: 110, clientY: 16 }),
+    );
+  });
+
+  expect(invoked.some((item) => item.cmd === "start_overlay_window_drag")).toBe(true);
+});

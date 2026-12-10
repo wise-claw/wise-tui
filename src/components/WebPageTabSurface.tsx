@@ -66,8 +66,8 @@ const WEB_PREVIEW_STATE_POLL_MS = 4000;
 /** 宿主几何位置漂移检查节流间隔（ResizeObserver 已实时响应尺寸变化，这里低频兜底仅位置变化）。 */
 const WEB_PREVIEW_BOUNDS_DRIFT_MS = 120;
 const MAX_AUTOMATION_TRAIL = 12;
-/** 桌面端布局最小目标 CSS 视口宽度：当容器物理宽度不足时自动按比例缩放，避免网站触发移动端响应式断点。 */
-const WEB_PREVIEW_DESKTOP_MIN_VIEWPORT_PX = 1120;
+/** 桌面端布局最小目标 CSS 视口宽度：仅在容器窄于 920px 时温和缩放，避免常规分屏被压到 75% 显得过窄。 */
+const WEB_PREVIEW_DESKTOP_MIN_VIEWPORT_PX = 920;
 
 const AUTOMATION_ACTION_LABELS: Record<string, string> = {
   open: "打开页面",
@@ -156,8 +156,6 @@ export function WebPageTabSurface({
     detail?: string | null;
   } | null>(null);
   const [automationRunning, setAutomationRunning] = useState(false);
-  const [automationElapsedSec, setAutomationElapsedSec] = useState(0);
-  const automationStartedAtRef = useRef<number | null>(null);
   const automationActiveRef = useRef(false);
   automationActiveRef.current = automationStatus !== null;
   const [automationTrail, setAutomationTrail] = useState<AutomationTrailEntry[]>([]);
@@ -255,10 +253,6 @@ export function WebPageTabSurface({
             automationFadeTimerRef.current = null;
           }
           if (event.active) {
-            if (automationStartedAtRef.current === null) {
-              automationStartedAtRef.current = Date.now();
-              setAutomationElapsedSec(0);
-            }
             setAutomationRunning(true);
             setAutomationStatus({ action: event.action, detail: event.detail });
             patchRef.current({ automating: true });
@@ -283,10 +277,9 @@ export function WebPageTabSurface({
             });
           } else {
             setAutomationRunning(false);
-            // 跨步保活 4.5s：覆盖多步 LLM 思考间隙，避免每步之间底部控制栏反复显隐导致子 WebView 抖动重排
+            // 跨步保活 4.5s：覆盖多步 LLM 思考间隙，避免每步之间顶部状态栏反复显隐闪烁
             automationFadeTimerRef.current = window.setTimeout(() => {
               automationFadeTimerRef.current = null;
-              automationStartedAtRef.current = null;
               setAutomationStatus(null);
               patchRef.current({ automating: false });
             }, 4500);
@@ -668,28 +661,11 @@ export function WebPageTabSurface({
       window.clearTimeout(automationFadeTimerRef.current);
       automationFadeTimerRef.current = null;
     }
-    automationStartedAtRef.current = null;
     setAutomationRunning(false);
     setAutomationStatus(null);
     patchRef.current({ automating: false });
     void cancelWebPreviewAutomation(state.id).catch(() => {});
   }, [state.id]);
-
-  // AI 操作活跃期间按 0.2s 更新实时耗时，反馈顺滑
-  useEffect(() => {
-    if (!automationStatus) {
-      setAutomationElapsedSec(0);
-      return;
-    }
-    const tick = () => {
-      if (automationStartedAtRef.current !== null) {
-        setAutomationElapsedSec((Date.now() - automationStartedAtRef.current) / 1000);
-      }
-    };
-    tick();
-    const timer = window.setInterval(tick, 200);
-    return () => window.clearInterval(timer);
-  }, [automationStatus]);
 
   // AI 自动操作活跃期间支持 Esc 一键中止接管
   useEffect(() => {
@@ -988,38 +964,6 @@ export function WebPageTabSurface({
           </div>
         ) : null}
       </div>
-      {automationLabel ? (
-        <div className="app-web-preview-ai-dock" role="status" aria-live="polite">
-          <Dropdown
-            menu={{ items: automationTrailMenuItems }}
-            trigger={["click"]}
-            placement="top"
-            disabled={automationTrail.length === 0}
-          >
-            <span
-              className="app-web-preview-ai-dock-status"
-              title={`点击查看操作记录：${automationLabel}`}
-            >
-              <span className="app-web-preview-ai-pill-dot" aria-hidden="true" />
-              <span className="app-web-preview-ai-dock-text">{automationLabel}</span>
-              <span className="app-web-preview-ai-dock-meta">
-                {automationTrail.length > 0 ? `第${automationTrail.length}步 · ` : ""}
-                {automationElapsedSec.toFixed(1)}s
-              </span>
-            </span>
-          </Dropdown>
-          <button
-            type="button"
-            className="app-web-preview-ai-stop-btn"
-            onClick={handleStopAutomation}
-            title="立即停止 AI 自动操作并接管浏览器（Esc）"
-            aria-label="停止 AI 浏览器操作"
-          >
-            <span className="app-web-preview-ai-stop-icon" aria-hidden="true" />
-            <span>停止</span>
-          </button>
-        </div>
-      ) : null}
     </div>
   );
 }

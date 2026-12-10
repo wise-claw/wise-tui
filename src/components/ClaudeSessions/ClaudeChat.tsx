@@ -47,16 +47,16 @@ import {
 
 /** 会话功能栏默认宽度；比窗口扩展量略大，让右栏打开时消息区适度收窄。 */
 const SESSION_AUX_RAIL_DEFAULT_WIDTH_PX = 640;
-/** 内置浏览器激活时的默认宽度：提供更充裕的桌面端浏览宽度，避免网页切到移动端响应式布局。 */
-const SESSION_AUX_RAIL_WEB_PREVIEW_DEFAULT_WIDTH_PX = 1200;
+/** 内置浏览器激活时的默认宽度：提供更充裕的桌面端浏览宽度，避免网页切到移动端响应式布局或过度缩小。 */
+const SESSION_AUX_RAIL_WEB_PREVIEW_DEFAULT_WIDTH_PX = 1280;
 /** 与 index.css 的 `.app-claude-chat-aux-rail` min-width 保持一致。 */
 const SESSION_AUX_RAIL_MIN_WIDTH_PX = 480;
 /** 右栏打开时中栏适度让出的宽度（避免消息区几乎不变、仍显得过宽）。 */
 const SESSION_AUX_RAIL_MIDDLE_SHRINK_PX = 320;
 /** 中栏最小可用宽度，与右栏拖拽 resize 的 460 下限保持一致。 */
 const SESSION_AUX_RAIL_MIDDLE_MIN_PX = 460;
-/** 内置浏览器展开时中栏可收窄到的最小可用宽度，优先保障网页桌面端视口空间。 */
-const SESSION_AUX_RAIL_WEB_PREVIEW_MIDDLE_MIN_PX = 400;
+/** 内置浏览器展开时中栏可收窄到的最小可用宽度（对齐 Antigravity 紧凑对话栏），优先保障网页桌面端视口空间。 */
+const SESSION_AUX_RAIL_WEB_PREVIEW_MIDDLE_MIN_PX = 310;
 
 const ClaudeChatComposerTrayLazy = lazyWithRetry(() =>
   import("./ClaudeChatComposerTray").then((module) => ({ default: module.ClaudeChatComposerTray })),

@@ -39,7 +39,7 @@ wise web scroll down 600                           # 智能滚动（自动识别
 wise web drag @e1 @e2                              # 平滑拖拽（Pointer + Mouse + HTML5 DnD）
 wise web highlight @e3 "这里有样式问题"            # 页面内 Antigravity 风格红框聚光灯标注
 wise web upload ./cover.png [--target @e3]         # 免原生弹窗直接上传本地图片/文件（自动定位隐藏 input[type=file] 或拖拽区）
-wise web paste --image ./chart.png [--target @e3]  # 模拟真实剪贴板粘贴图片/富文本(--html)/纯文本到编辑器
+wise web paste --html '<section>...</section>' [--target @e3] [--replace]  # 直接向富文本编辑器（公众号 ProseMirror/UEditor/Notion/飞书等）一次性粘贴完整内联样式 HTML（免逐个点格式按钮或试探格式）；亦支持 `--image ./chart.png` 或纯文本
 wise web dialog accept|dismiss|reset [text]        # 预设 alert/confirm/prompt 自动应答策略，防止弹窗卡死
 wise web wait "#app" --timeout 8000                # 等待元素/文本/URL/加载完成
 wise web wait --idle                               # 等待 SPA 网络请求空闲 + DOM 变更稳定

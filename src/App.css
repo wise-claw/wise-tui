@@ -2709,85 +2709,8 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
   border-color: rgba(79, 70, 229, 0.44);
 }
 
-.app-web-preview-ai-dock {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 6px 12px;
-  border-top: 1px solid rgba(79, 70, 229, 0.2);
-  background: linear-gradient(180deg, rgba(79, 70, 229, 0.05) 0%, rgba(79, 70, 229, 0.09) 100%);
-  user-select: none;
-}
-
-.app-web-preview-ai-dock-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 340px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--ant-color-bg-container);
-  border: 1px solid rgba(79, 70, 229, 0.24);
-  color: var(--ant-color-text);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
-}
-
-.app-web-preview-ai-dock-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.app-web-preview-ai-dock-meta {
-  flex: 0 0 auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  color: var(--ant-color-text-tertiary);
-}
-
 .app-web-preview-progress--ai .app-web-preview-progress-bar {
   background: linear-gradient(90deg, rgba(79, 70, 229, 0.2), #4f46e5, #818cf8, rgba(79, 70, 229, 0.2));
-}
-
-.app-web-preview-ai-stop-btn {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 14px;
-  border: none;
-  border-radius: 999px;
-  background: #ef4444;
-  color: #ffffff;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.2px;
-  cursor: pointer;
-  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.36);
-  transition: background-color 140ms ease, transform 120ms ease, box-shadow 140ms ease;
-}
-
-.app-web-preview-ai-stop-btn:hover {
-  background: #dc2626;
-  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.42);
-  transform: translateY(-0.5px);
-}
-
-.app-web-preview-ai-stop-btn:active {
-  transform: translateY(0);
-}
-
-.app-web-preview-ai-stop-icon {
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  background: #ffffff;
 }
 
 :root[data-wise-theme="dark"] .app-web-preview-ai-pill,
@@ -2795,11 +2718,6 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
   color: #a5b4fc;
   background: rgba(99, 102, 241, 0.16);
   border-color: rgba(129, 140, 248, 0.36);
-}
-
-:root[data-wise-theme="dark"] .app-web-preview-ai-dock {
-  background: linear-gradient(180deg, rgba(79, 70, 229, 0.12) 0%, rgba(79, 70, 229, 0.18) 100%);
-  border-top-color: rgba(129, 140, 248, 0.28);
 }
 
 .app-web-preview-ai-trail-row {
