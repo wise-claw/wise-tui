@@ -8,9 +8,9 @@
 //! - macOS 原生 `WKWebView::takeSnapshotWithConfiguration:` 零权限高速截图（支持 `--som` 编号标注）
 
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{atomic::{AtomicU64, Ordering}, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::AppHandle;
 
@@ -20,20 +20,46 @@ use crate::web_preview;
 
 const DEFAULT_EVAL_TIMEOUT_MS: u64 = 10_000;
 const DEFAULT_WAIT_TIMEOUT_MS: u64 = 12_000;
+const DEFAULT_IDLE_WAIT_TIMEOUT_MS: u64 = 6_000;
 const DEFAULT_OPEN_WAIT_TIMEOUT_MS: u64 = 12_000;
-const WAIT_POLL_INTERVAL_MS: u64 = 60;
+const DEFAULT_AUTO_WAIT_MS: u64 = 800;
+const DEFAULT_BATCH_AUTO_WAIT_MS: u64 = 1_500;
+const WAIT_POLL_INTERVAL_MS: u64 = 40;
+const RUNTIME_VERSION: u32 = 13;
+const DEFAULT_SCREENSHOT_MAX_PX: f64 = 1280.0;
 
 /// 页面加载前注入的超轻量诊断与网络空闲探针（仅驻留页面内存，不暴露任何 Tauri IPC）：
 /// 从第一毫秒起捕获 console.error/warn/log、未捕获异常、fetch/XHR 请求状态与在途请求数，
 /// 供 `wise web diagnostics` / `console` / `network` / `wait --idle` 零延迟读取。
 pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
 (() => {
-  if (window.__wiseProbe && window.__wiseProbe.v === 2) return;
+  // 仅在顶层主文档注入探针：避免干扰富文本编辑器（如 UEditor）或第三方 sandboxed iframe 的初始化。
+  try {
+    if (window !== window.top) return;
+  } catch (_) {
+    return;
+  }
+  if (window.__wiseProbe && window.__wiseProbe.v === 4) return;
   const MAX_LOGS = 200;
   const MAX_NET = 200;
   const MAX_ERR = 100;
+  const NOISE_NET_RE = /(?:mmstat|alog|beacon|analytics|telemetry|doubleclick|googlesyndication|googletagmanager|sentry|hm\.baidu|cnzz|umeng|growingio|sensorsdata|log\.|track|report|heartbeat|ping|socket\.io|eventstream|eventsource)/i;
+  const STALE_INFLIGHT_MS = 4000;
+  let reqSeq = 0;
+  const activeReqs = new Map();
+  function isNoiseUrl(url) {
+    return Boolean(url && NOISE_NET_RE.test(String(url)));
+  }
+  function activeInflightCount(now) {
+    let n = 0;
+    for (const [id, ts] of activeReqs.entries()) {
+      if (now - ts > STALE_INFLIGHT_MS) activeReqs.delete(id);
+      else n++;
+    }
+    return n;
+  }
   const probe = {
-    v: 2,
+    v: 4,
     console: [],
     errors: [],
     network: [],
@@ -42,6 +68,12 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
     inflight: 0,
     lastActivityAt: Date.now(),
     lastMutationAt: Date.now(),
+    userEscAt: 0,
+    getActiveInflight() {
+      const n = activeInflightCount(Date.now());
+      probe.inflight = n;
+      return n;
+    },
   };
   function pushRing(arr, item, max) {
     arr.push(item);
@@ -95,12 +127,20 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
       const url = typeof input === 'string' ? input : (input && input.url) || '';
       const method = (init && init.method) || (input && input.method) || 'GET';
       const start = Date.now();
-      probe.inflight++;
-      probe.lastActivityAt = start;
+      const noise = isNoiseUrl(url);
+      const id = ++reqSeq;
+      if (!noise) {
+        activeReqs.set(id, start);
+        probe.inflight = activeReqs.size;
+        probe.lastActivityAt = start;
+      }
       return origFetch(input, init).then(
         (res) => {
-          probe.inflight = Math.max(0, probe.inflight - 1);
-          probe.lastActivityAt = Date.now();
+          if (!noise) {
+            activeReqs.delete(id);
+            probe.inflight = activeReqs.size;
+            probe.lastActivityAt = Date.now();
+          }
           pushRing(probe.network, {
             type: 'fetch',
             method: String(method).toUpperCase(),
@@ -113,8 +153,11 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
           return res;
         },
         (err) => {
-          probe.inflight = Math.max(0, probe.inflight - 1);
-          probe.lastActivityAt = Date.now();
+          if (!noise) {
+            activeReqs.delete(id);
+            probe.inflight = activeReqs.size;
+            probe.lastActivityAt = Date.now();
+          }
           pushRing(probe.network, {
             type: 'fetch',
             method: String(method).toUpperCase(),
@@ -140,14 +183,22 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
     XMLHttpRequest.prototype.send = function(...args) {
       const meta = this.__wiseNet || { method: 'GET', url: '' };
       const start = Date.now();
-      probe.inflight++;
-      probe.lastActivityAt = start;
+      const noise = isNoiseUrl(meta.url);
+      const id = ++reqSeq;
+      if (!noise) {
+        activeReqs.set(id, start);
+        probe.inflight = activeReqs.size;
+        probe.lastActivityAt = start;
+      }
       let done = false;
       const finish = (failed) => {
         if (done) return;
         done = true;
-        probe.inflight = Math.max(0, probe.inflight - 1);
-        probe.lastActivityAt = Date.now();
+        if (!noise) {
+          activeReqs.delete(id);
+          probe.inflight = activeReqs.size;
+          probe.lastActivityAt = Date.now();
+        }
         const st = Number(this.status || 0);
         pushRing(probe.network, {
           type: 'xhr',
@@ -189,50 +240,105 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
   try {
     const startMutObserver = () => {
       if (!document.documentElement || typeof MutationObserver !== 'function') return;
+      // 仅观察结构性节点增删（childList），不观察 attributes，避免电商倒计时/轮播/悬浮样式导致 wait --idle 永不收敛。
       const mo = new MutationObserver((records) => {
         for (let i = 0; i < records.length; i++) {
-          const t = records[i].target;
+          const rec = records[i];
+          const t = rec.target;
           if (t && t.id && String(t.id).startsWith('__wise-auto-')) continue;
-          probe.lastMutationAt = Date.now();
-          break;
+          let hasElChange = false;
+          for (let j = 0; j < rec.addedNodes.length; j++) {
+            const n = rec.addedNodes[j];
+            if (n.nodeType === 1 && !(n.id && String(n.id).startsWith('__wise-auto-'))) {
+              hasElChange = true;
+              break;
+            }
+          }
+          if (!hasElChange) {
+            for (let j = 0; j < rec.removedNodes.length; j++) {
+              const n = rec.removedNodes[j];
+              if (n.nodeType === 1 && !(n.id && String(n.id).startsWith('__wise-auto-'))) {
+                hasElChange = true;
+                break;
+              }
+            }
+          }
+          if (hasElChange) {
+            probe.lastMutationAt = Date.now();
+            break;
+          }
         }
       });
-      mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
+      mo.observe(document.documentElement, { childList: true, subtree: true });
     };
     if (document.documentElement) startMutObserver();
     else document.addEventListener('DOMContentLoaded', startMutObserver, { once: true });
   } catch (_) {}
+  // 支持在子 WebView 焦点内按真实 Esc 键直接中止 AI 自动操作并接管控制权
+  window.addEventListener('keydown', (ev) => {
+    if (ev && ev.key === 'Escape' && ev.isTrusted) {
+      probe.userEscAt = Date.now();
+      try { window.__wiseAuto && window.__wiseAuto.fx && window.__wiseAuto.fx.clear(); } catch (_) {}
+    }
+  }, true);
   window.__wiseProbe = probe;
 })();
 "##;
+
+static GLOBAL_CANCEL_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn cancel_generations() -> &'static Mutex<HashMap<String, u64>> {
     static MAP: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn current_global_cancel_generation() -> u64 {
+    GLOBAL_CANCEL_GENERATION.load(Ordering::Acquire)
+}
+
+pub(crate) fn bump_global_cancel_generation() -> u64 {
+    GLOBAL_CANCEL_GENERATION
+        .fetch_add(1, Ordering::AcqRel)
+        .wrapping_add(1)
+}
+
 fn current_cancel_generation(label: &str) -> u64 {
-    cancel_generations()
+    let label_gen = cancel_generations()
         .lock()
         .ok()
         .and_then(|m| m.get(label).copied())
-        .unwrap_or(0)
+        .unwrap_or(0);
+    current_global_cancel_generation().wrapping_add(label_gen)
 }
 
 pub(crate) fn bump_cancel_generation(label: &str) -> u64 {
-    if let Ok(mut m) = cancel_generations().lock() {
+    let label_gen = if let Ok(mut m) = cancel_generations().lock() {
         let entry = m.entry(label.to_string()).or_insert(0);
         *entry = entry.wrapping_add(1);
         *entry
     } else {
         0
+    };
+    current_global_cancel_generation().wrapping_add(label_gen)
+}
+
+fn cancelled_error() -> CollabError {
+    CollabError::new(codes::INVALID_STATE, "执行已取消")
+}
+
+pub(crate) fn cleanup_label_state(label: &str) {
+    if let Ok(mut m) = cancel_generations().lock() {
+        m.remove(label);
+    }
+    if let Ok(mut m) = runtime_injected_epochs().lock() {
+        m.remove(label);
     }
 }
 
 /// 注入到子 webview 内的轻量级零依赖自动化运行时（幂等安装，Shadow DOM 隔离 FX 浮层）。
 const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
 (() => {
-  if (window.__wiseAuto && window.__wiseAuto.version === 5) return true;
+  if (window.__wiseAuto && window.__wiseAuto.version === 13) return true;
 
   const INTERACTIVE_TAGS = new Set([
     'A', 'BUTTON', 'INPUT', 'TEXTAREA', 'SELECT', 'SUMMARY', 'OPTION'
@@ -241,6 +347,9 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     'button', 'link', 'textbox', 'searchbox', 'combobox', 'checkbox',
     'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox',
     'menuitemradio', 'option', 'slider', 'spinbutton', 'listbox', 'treeitem'
+  ]);
+  const SKIP_SUBTREE_TAGS = new Set([
+    'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'HEAD', 'META', 'LINK', 'TITLE'
   ]);
 
   const state = {
@@ -262,11 +371,11 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     return (el && el.ownerDocument && el.ownerDocument.defaultView) || window;
   }
 
-  function getViewportRect(el) {
+  function getViewportRect(el, preRect) {
     if (!el || !el.getBoundingClientRect) {
       return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
     }
-    const r = el.getBoundingClientRect();
+    const r = preRect || el.getBoundingClientRect();
     let offsetX = 0;
     let offsetY = 0;
     let curWin = ownerWin(el);
@@ -296,15 +405,15 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     };
   }
 
-  function isVisible(el) {
+  function isVisible(el, cachedStyle, cachedRect) {
     if (!el || el.nodeType !== 1) return false;
-    const win = ownerWin(el);
-    const style = win.getComputedStyle(el);
-    if (!style || style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) === 0) {
+    const rect = cachedRect || el.getBoundingClientRect();
+    if (rect.width <= 0.5 || rect.height <= 0.5) return false;
+    const style = cachedStyle || ownerWin(el).getComputedStyle(el);
+    if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
       return false;
     }
-    const rect = el.getBoundingClientRect();
-    return rect.width > 0.5 && rect.height > 0.5;
+    return true;
   }
 
   function inferRole(el) {
@@ -335,8 +444,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     return tag.toLowerCase();
   }
 
-  function isInteractive(el) {
-    if (!el || el.nodeType !== 1) return false;
+  function isNativeInteractive(el) {
     const tag = el.tagName;
     if (tag === 'INPUT' && (el.getAttribute('type') || '').toLowerCase() === 'hidden') return false;
     if (INTERACTIVE_TAGS.has(tag)) {
@@ -349,16 +457,42 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     if (el.hasAttribute('onclick')) return true;
     const ti = el.getAttribute('tabindex');
     if (ti !== null && ti !== '' && parseInt(ti, 10) >= 0) return true;
+    return false;
+  }
+
+  function hasInteractiveAncestor(el, emittedSet) {
+    let p = el.parentElement;
+    let depth = 0;
+    while (p && depth < 6) {
+      if (emittedSet && emittedSet.has(p)) return true;
+      if (p.tagName === 'A' && p.hasAttribute('href')) return true;
+      if (p.tagName === 'BUTTON') return true;
+      p = p.parentElement;
+      depth++;
+    }
+    return false;
+  }
+
+  function isInteractive(el, cachedStyle, cachedRect, emittedSet) {
+    if (!el || el.nodeType !== 1) return false;
+    if (isNativeInteractive(el)) return true;
     const win = ownerWin(el);
-    const style = win.getComputedStyle(el);
+    const style = cachedStyle || win.getComputedStyle(el);
     if (style && style.cursor === 'pointer') {
-      const txt = cleanText(el.innerText || el.textContent, 80);
+      // 跳过从父元素继承 cursor:pointer 的内部包裹节点（电商商品卡片常见 5-10 层嵌套 div/span）
+      if (hasInteractiveAncestor(el, emittedSet)) return false;
+      const parent = el.parentElement;
+      if (parent && parent !== document.body && parent !== document.documentElement) {
+        const ps = win.getComputedStyle(parent);
+        if (ps && ps.cursor === 'pointer') return false;
+      }
+      const txt = cleanText(el.textContent, 80);
       if (el.children.length <= 5 && txt.length > 0 && txt.length <= 80) return true;
       // 识别图标型工具栏按钮与自定义卡片（如富文本编辑器工具栏图标、封面卡片等）
       const hint = el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('data-tooltip') || el.getAttribute('data-title');
       if (hint && hint.trim()) return true;
       if (el.children.length <= 3 && (el.querySelector('svg, img, i'))) {
-        const r = el.getBoundingClientRect();
+        const r = cachedRect || el.getBoundingClientRect();
         if (r.width >= 12 && r.height >= 12 && r.width <= 360 && r.height <= 260) return true;
       }
     }
@@ -377,16 +511,18 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       }).filter(Boolean);
       if (parts.length) return cleanText(parts.join(' '));
     }
-    if (el.id) {
+    if (el.id && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) {
       try {
         const lbl = doc.querySelector('label[for="' + CSS.escape(el.id) + '"]');
         if (lbl && lbl.textContent) return cleanText(lbl.textContent);
       } catch (_) {}
     }
-    const parentLabel = el.closest && el.closest('label');
-    if (parentLabel && parentLabel !== el) {
-      const t = cleanText(parentLabel.textContent);
-      if (t) return t;
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') {
+      const parentLabel = el.closest && el.closest('label');
+      if (parentLabel && parentLabel !== el) {
+        const t = cleanText(parentLabel.textContent);
+        if (t) return t;
+      }
     }
     const ph = el.getAttribute('placeholder');
     if (ph && ph.trim()) return cleanText(ph);
@@ -403,7 +539,8 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       }
       return cleanText(el.name || type);
     }
-    const txt = cleanText(el.innerText || el.textContent || '');
+    // 使用 textContent 替代 innerText，避免触发同步布局重排（大型电商页提速 10x+）
+    const txt = cleanText(el.textContent || '');
     if (txt) return txt;
     const childImg = el.querySelector && el.querySelector('img[alt], svg[aria-label]');
     if (childImg) {
@@ -427,10 +564,18 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       }
       const parent = cur.parentElement;
       if (parent) {
-        const siblings = Array.from(parent.children).filter(c => c.tagName === cur.tagName);
-        if (siblings.length > 1) {
-          const idx = siblings.indexOf(cur) + 1;
-          seg += ':nth-of-type(' + idx + ')';
+        let sameTagIdx = 1;
+        let hasSibling = false;
+        for (let s = cur.previousElementSibling; s; s = s.previousElementSibling) {
+          if (s.tagName === cur.tagName) { sameTagIdx++; hasSibling = true; }
+        }
+        if (!hasSibling) {
+          for (let s = cur.nextElementSibling; s; s = s.nextElementSibling) {
+            if (s.tagName === cur.tagName) { hasSibling = true; break; }
+          }
+        }
+        if (hasSibling) {
+          seg += ':nth-of-type(' + sameTagIdx + ')';
         }
       }
       parts.unshift(seg);
@@ -442,13 +587,23 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
 
   function collectElements(root, out, maxScan = 5000) {
     if (!root || out.length >= maxScan) return;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-    let node = root.nodeType === 1 ? root : walker.nextNode();
-    while (node && out.length < maxScan) {
-      if (node.id === '__wise-auto-fx-root' || node.id === '__wise-auto-som-root') {
-        node = walker.nextNode();
-        continue;
+    const filter = {
+      acceptNode(node) {
+        const tag = node.tagName;
+        if (SKIP_SUBTREE_TAGS.has(tag)) return NodeFilter.FILTER_REJECT;
+        const id = node.id;
+        if (id === '__wise-auto-fx-root' || id === '__wise-auto-som-root' || id === '__wise-auto-spotlight-root') {
+          return NodeFilter.FILTER_REJECT;
+        }
+        if (node.hidden) return NodeFilter.FILTER_REJECT;
+        const st = node.style;
+        if (st && st.display === 'none') return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
       }
+    };
+    const walker = (root.ownerDocument || document).createTreeWalker(root, NodeFilter.SHOW_ELEMENT, filter);
+    let node = root.nodeType === 1 && filter.acceptNode(root) === NodeFilter.FILTER_ACCEPT ? root : walker.nextNode();
+    while (node && out.length < maxScan) {
       out.push(node);
       if (node.shadowRoot) {
         collectElements(node.shadowRoot, out, maxScan);
@@ -535,18 +690,109 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       }
       return null;
     }
+    // 模态弹窗/视口加权：优先命中顶层弹窗与当前视口内元素，避免误点底层背景同名按钮
+    function priorityBonus(el) {
+      let bonus = 0;
+      const r = el.getBoundingClientRect();
+      if (r.bottom >= 0 && r.top <= window.innerHeight && r.right >= 0 && r.left <= window.innerWidth) {
+        bonus -= 3;
+      }
+      if (el.closest && el.closest('[role="dialog"], [aria-modal="true"], .ant-modal, .weui-desktop-dialog, .el-dialog, dialog[open]')) {
+        bonus -= 6;
+      }
+      return bonus;
+    }
+    function matchesTokens(hay, needle) {
+      if (hay.includes(needle)) return true;
+      const parts = needle.split(/\s+/).filter(Boolean);
+      return parts.length > 1 && parts.every(p => hay.includes(p));
+    }
+    if (/^placeholder[=:]/i.test(trimmed)) {
+      const needle = trimmed.replace(/^placeholder[=:]/i, '').trim().toLowerCase();
+      if (!needle) return null;
+      const all = [];
+      collectElements(document.body, all, 3500);
+      let best = null;
+      let bestScore = Infinity;
+      for (const el of all) {
+        const ph = (el.getAttribute('placeholder') || el.getAttribute('data-placeholder') || '').trim().toLowerCase();
+        if (!ph || !matchesTokens(ph, needle)) continue;
+        if (!isVisible(el)) continue;
+        const score = (ph === needle ? 0 : 10) + priorityBonus(el) + ph.length / 1000;
+        if (score < bestScore) { bestScore = score; best = el; }
+      }
+      return best;
+    }
+    if (/^label[=:]/i.test(trimmed)) {
+      const needle = trimmed.replace(/^label[=:]/i, '').trim().toLowerCase();
+      if (!needle) return null;
+      const all = [];
+      collectElements(document.body, all, 3500);
+      let best = null;
+      let bestScore = Infinity;
+      for (const el of all) {
+        if (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA' && el.tagName !== 'SELECT' && !el.isContentEditable) continue;
+        if (!isVisible(el)) continue;
+        const name = accessibleName(el).toLowerCase();
+        if (!name || !matchesTokens(name, needle)) continue;
+        const score = (name === needle ? 0 : 10) + priorityBonus(el) + name.length / 1000;
+        if (score < bestScore) { bestScore = score; best = el; }
+      }
+      return best;
+    }
+    if (/^aria[=:]/i.test(trimmed)) {
+      const needle = trimmed.replace(/^aria[=:]/i, '').trim().toLowerCase();
+      if (!needle) return null;
+      const all = [];
+      collectElements(document.body, all, 3500);
+      let best = null;
+      let bestScore = Infinity;
+      for (const el of all) {
+        const hay = (
+          (el.getAttribute('aria-label') || '') + ' ' +
+          (el.getAttribute('title') || '') + ' ' +
+          (el.getAttribute('data-tooltip') || '') + ' ' +
+          (el.getAttribute('data-title') || '')
+        ).trim().toLowerCase();
+        if (!hay || !matchesTokens(hay, needle)) continue;
+        if (!isVisible(el)) continue;
+        const score = (hay === needle ? 0 : 10) + priorityBonus(el) + hay.length / 1000;
+        if (score < bestScore) { bestScore = score; best = el; }
+      }
+      return best;
+    }
+    if (/^role[=:]/i.test(trimmed)) {
+      const spec = trimmed.replace(/^role[=:]/i, '').trim();
+      const colonIdx = spec.indexOf(':');
+      const wantRole = (colonIdx >= 0 ? spec.slice(0, colonIdx) : spec).trim().toLowerCase();
+      const wantName = (colonIdx >= 0 ? spec.slice(colonIdx + 1) : '').trim().toLowerCase();
+      if (!wantRole) return null;
+      const all = [];
+      collectElements(document.body, all, 3500);
+      let best = null;
+      let bestScore = Infinity;
+      for (const el of all) {
+        if (inferRole(el) !== wantRole) continue;
+        if (!isVisible(el)) continue;
+        const name = accessibleName(el).toLowerCase();
+        if (wantName && !matchesTokens(name, wantName)) continue;
+        const score = (wantName && name === wantName ? 0 : 10) + priorityBonus(el) + name.length / 1000;
+        if (score < bestScore) { bestScore = score; best = el; }
+      }
+      return best;
+    }
     if (/^text[=:]/i.test(trimmed)) {
       const needle = trimmed.replace(/^text[=:]/i, '').trim().toLowerCase();
       if (!needle) return null;
       const all = [];
-      collectElements(document.body, all, 3000);
+      collectElements(document.body, all, 3500);
       let best = null;
       let bestScore = Infinity;
       for (const el of all) {
         if (!isVisible(el)) continue;
         const name = accessibleName(el).toLowerCase();
-        if (!name || !name.includes(needle)) continue;
-        const score = (name === needle ? 0 : 10) + (isInteractive(el) ? 0 : 5) + name.length / 1000;
+        if (!name || !matchesTokens(name, needle)) continue;
+        const score = (name === needle ? 0 : 10) + (isInteractive(el) ? 0 : 5) + priorityBonus(el) + name.length / 1000;
         if (score < bestScore) {
           bestScore = score;
           best = el;
@@ -558,68 +804,146 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     return deepQuerySelector(css);
   }
 
-  // --- Antigravity-style Visual FX (Shadow DOM isolated, crisp solid red target frame) ---
+  // --- Antigravity-grade Visual FX (Shadow DOM isolated: smooth SVG AI cursor + indigo aura/ripple + floating dark action pill + target outline) ---
   function ensureFxRoot() {
     let host = document.getElementById('__wise-auto-fx-root');
     if (host && host.shadowRoot) {
-      if (host.dataset.wiseFxV === '2') return host.shadowRoot;
+      if (host.dataset.wiseFxV === '3') return host.shadowRoot;
       host.remove();
     }
     host = document.createElement('div');
     host.id = '__wise-auto-fx-root';
-    host.dataset.wiseFxV = '2';
+    host.dataset.wiseFxV = '3';
     host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
     const shadow = host.attachShadow({ mode: 'open' });
     shadow.innerHTML = `
       <style>
+        .frame {
+          position: fixed;
+          inset: 0;
+          box-sizing: border-box;
+          border: 2px solid rgba(79, 70, 229, 0.55);
+          box-shadow: inset 0 0 18px rgba(99, 102, 241, 0.16);
+          opacity: 0;
+          transition: opacity 220ms ease;
+          pointer-events: none;
+        }
+        .frame.show { opacity: 1; }
         .halo {
           position: fixed;
           box-sizing: border-box;
-          border: 3px solid #dc3522;
-          background: transparent;
-          border-radius: 3px;
-          box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.72), 0 1px 4px rgba(220, 53, 34, 0.24);
-          transition: left 150ms cubic-bezier(0.22, 1, 0.36, 1), top 150ms cubic-bezier(0.22, 1, 0.36, 1), width 150ms cubic-bezier(0.22, 1, 0.36, 1), height 150ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+          border: 2px solid rgba(79, 70, 229, 0.85);
+          background: rgba(99, 102, 241, 0.05);
+          border-radius: 6px;
+          box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.16);
+          transition: left 180ms cubic-bezier(0.22, 1, 0.36, 1), top 180ms cubic-bezier(0.22, 1, 0.36, 1), width 180ms cubic-bezier(0.22, 1, 0.36, 1), height 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease;
           opacity: 0;
           pointer-events: none;
         }
         .halo.show { opacity: 1; }
+        .cursor-wrap {
+          position: fixed;
+          left: 0;
+          top: 0;
+          transform: translate3d(-120px, -120px, 0);
+          transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+          opacity: 0;
+          pointer-events: none;
+          will-change: transform, opacity;
+        }
+        .cursor-wrap.show { opacity: 1; }
+        .aura {
+          position: absolute;
+          left: -22px;
+          top: -22px;
+          width: 44px;
+          height: 44px;
+          border-radius: 999px;
+          background: radial-gradient(circle, rgba(99, 102, 241, 0.28) 0%, rgba(99, 102, 241, 0.08) 55%, rgba(99, 102, 241, 0) 75%);
+          border: 1.5px solid rgba(99, 102, 241, 0.42);
+          box-sizing: border-box;
+          pointer-events: none;
+        }
+        .pointer {
+          position: absolute;
+          left: -2px;
+          top: -2px;
+          width: 22px;
+          height: 22px;
+          filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.32));
+          pointer-events: none;
+        }
+        .pill {
+          position: absolute;
+          left: 16px;
+          top: 12px;
+          max-width: 240px;
+          padding: 4px 10px;
+          border-radius: 999px;
+          background: rgba(20, 20, 24, 0.90);
+          backdrop-filter: blur(8px);
+          -webkit-backdrop-filter: blur(8px);
+          color: #f8fafc;
+          font: 500 11px/15px -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          box-shadow: 0 4px 14px rgba(15, 23, 42, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.12);
+          opacity: 0;
+          transition: opacity 160ms ease;
+          pointer-events: none;
+        }
+        .pill.show { opacity: 1; }
+        .pill.flip-x { left: auto; right: 16px; }
+        .pill.flip-y { top: auto; bottom: 16px; }
         .ripple {
           position: fixed;
-          width: 24px;
-          height: 24px;
-          margin-left: -12px;
-          margin-top: -12px;
+          width: 34px;
+          height: 34px;
+          margin-left: -17px;
+          margin-top: -17px;
           border-radius: 999px;
-          border: 2px solid #dc3522;
-          background: transparent;
+          border: 2px solid rgba(79, 70, 229, 0.85);
+          background: rgba(99, 102, 241, 0.14);
           opacity: 0;
           pointer-events: none;
         }
         .ripple.pop {
-          animation: wiseRipple 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+          animation: wiseRipple 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
         }
         @keyframes wiseRipple {
-          0% { transform: scale(0.35); opacity: 0.9; }
-          100% { transform: scale(1.9); opacity: 0; }
+          0% { transform: scale(0.35); opacity: 0.95; }
+          100% { transform: scale(2.1); opacity: 0; }
         }
       </style>
+      <div class="frame"></div>
       <div class="halo"></div>
       <div class="ripple"></div>
+      <div class="cursor-wrap">
+        <div class="aura"></div>
+        <svg class="pointer" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M4.5 3.5L19.5 11.2L12.6 13.1L9.8 19.8L4.5 3.5Z" fill="#111827" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round"/>
+        </svg>
+        <div class="pill"></div>
+      </div>
     `;
     (document.documentElement || document.body).appendChild(host);
     return shadow;
   }
 
   const fx = {
-    highlight(el, x, y, withRipple = false) {
+    highlight(el, x, y, withRipple = false, label = '') {
       try {
         const shadow = ensureFxRoot();
+        const frame = shadow.querySelector('.frame');
         const halo = shadow.querySelector('.halo');
         const ripple = shadow.querySelector('.ripple');
+        const cursorWrap = shadow.querySelector('.cursor-wrap');
+        const pill = shadow.querySelector('.pill');
+        if (frame) frame.classList.add('show');
         if (el) {
           const r = getViewportRect(el);
-          const pad = 2;
+          const pad = 3;
           const left = Math.max(0, r.left - pad);
           const top = Math.max(0, r.top - pad);
           const right = Math.min(window.innerWidth, r.right + pad);
@@ -637,10 +961,35 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
           halo.classList.remove('show');
         }
         if (typeof x === 'number' && typeof y === 'number') {
-          state.lastCursor = { x, y };
+          const cx = Math.max(4, Math.min(window.innerWidth - 4, x));
+          const cy = Math.max(4, Math.min(window.innerHeight - 4, y));
+          const isFirstMove = state.lastCursor.x === 0 && state.lastCursor.y === 0;
+          state.lastCursor = { x: cx, y: cy };
+          if (cursorWrap) {
+            if (isFirstMove) {
+              // 首次出现从目标下方微滑入场，避免从 (-120, -120) 屏幕外突兀飞入
+              cursorWrap.style.transition = 'none';
+              cursorWrap.style.transform = 'translate3d(' + Math.round(cx) + 'px,' + Math.round(cy + 14) + 'px,0)';
+              void cursorWrap.offsetWidth;
+              cursorWrap.style.transition = '';
+            }
+            cursorWrap.style.transform = 'translate3d(' + Math.round(cx) + 'px,' + Math.round(cy) + 'px,0)';
+            cursorWrap.classList.add('show');
+          }
+          if (pill) {
+            const text = cleanText(label, 52);
+            if (text) {
+              pill.textContent = text;
+              pill.classList.toggle('flip-x', cx > window.innerWidth - 260);
+              pill.classList.toggle('flip-y', cy > window.innerHeight - 56);
+              pill.classList.add('show');
+            } else {
+              pill.classList.remove('show');
+            }
+          }
           if (withRipple && ripple) {
-            ripple.style.left = x + 'px';
-            ripple.style.top = y + 'px';
+            ripple.style.left = cx + 'px';
+            ripple.style.top = cy + 'px';
             ripple.classList.remove('pop');
             void ripple.offsetWidth;
             ripple.classList.add('pop');
@@ -649,7 +998,10 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
         clearTimeout(state.fxTimer);
         state.fxTimer = setTimeout(() => {
           halo.classList.remove('show');
-        }, 1400);
+          if (frame) frame.classList.remove('show');
+          if (cursorWrap) cursorWrap.classList.remove('show');
+          if (pill) pill.classList.remove('show');
+        }, 1800);
       } catch (_) {}
     },
     clear() {
@@ -657,11 +1009,24 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
         clearTimeout(state.fxTimer);
         const host = document.getElementById('__wise-auto-fx-root');
         if (host && host.shadowRoot) {
-          const halo = host.shadowRoot.querySelector('.halo');
-          if (halo) halo.classList.remove('show');
+          for (const sel of ['.halo', '.frame', '.cursor-wrap', '.pill']) {
+            const node = host.shadowRoot.querySelector(sel);
+            if (node) node.classList.remove('show');
+          }
         }
         const spot = document.getElementById('__wise-auto-spotlight-root');
         if (spot) spot.remove();
+      } catch (_) {}
+    },
+    pulse() {
+      try {
+        const shadow = ensureFxRoot();
+        const frame = shadow.querySelector('.frame');
+        if (frame) frame.classList.add('show');
+        clearTimeout(state.fxTimer);
+        state.fxTimer = setTimeout(() => {
+          if (frame) frame.classList.remove('show');
+        }, 900);
       } catch (_) {}
     },
     hide() {
@@ -674,9 +1039,71 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     }
   };
 
+  function enrichCardName(el, baseName) {
+    if (baseName && baseName.length >= 28) return baseName;
+    if (el.tagName !== 'A' && !el.hasAttribute('href')) return baseName;
+    // 电商/信息流卡片中图片链接常不含价格/标题，向上查找紧凑卡片容器补齐文本（零截图选品关键）
+    let p = el.parentElement;
+    let depth = 0;
+    while (p && p !== document.body && depth < 3) {
+      const r = p.getBoundingClientRect();
+      if (r.width >= 120 && r.width <= 620 && r.height >= 60 && r.height <= 520) {
+        const txt = cleanText(p.textContent || '', 150);
+        if (txt.length > (baseName ? baseName.length + 6 : 8)) {
+          return txt;
+        }
+      }
+      p = p.parentElement;
+      depth++;
+    }
+    return baseName;
+  }
+
+  function buildPageExcerpt(maxChars = 750) {
+    const mainRoot = document.querySelector('main, article, [role="main"]') || document.body;
+    if (!mainRoot) return '';
+    const SKIP_EX = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'TEMPLATE', 'NAV', 'HEADER', 'FOOTER', 'ASIDE']);
+    const parts = [];
+    const seen = new Set();
+    let total = 0;
+    const walker = document.createTreeWalker(mainRoot, NodeFilter.SHOW_ELEMENT, {
+      acceptNode(node) {
+        if (SKIP_EX.has(node.tagName) || node.hidden) return NodeFilter.FILTER_REJECT;
+        if (node.id && String(node.id).startsWith('__wise-auto-')) return NodeFilter.FILTER_REJECT;
+        if (node.style && node.style.display === 'none') return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    let node = walker.nextNode();
+    let scanned = 0;
+    while (node && total < maxChars && scanned < 1200) {
+      scanned++;
+      const tag = node.tagName;
+      const isHeading = /^H[1-3]$/.test(tag);
+      const isLeafBlock = (tag === 'P' || tag === 'LI' || tag === 'SPAN' || tag === 'DIV') && node.children.length === 0;
+      if (isHeading || isLeafBlock) {
+        const t = cleanText(node.textContent || '', 180);
+        if (t.length >= 2 && !seen.has(t)) {
+          const r = node.getBoundingClientRect();
+          if (r.width > 1 && r.height > 1) {
+            seen.add(t);
+            const prefix = isHeading ? '# ' : '';
+            const seg = prefix + t;
+            parts.push(seg);
+            total += seg.length + 1;
+          }
+        }
+      }
+      node = walker.nextNode();
+    }
+    const joined = parts.join('\n');
+    return joined.length > maxChars ? joined.slice(0, maxChars - 1) + '…' : joined;
+  }
+
   function snapshot(opts = {}) {
     const interactiveOnly = opts.interactive !== false;
     const viewportOnly = opts.viewport === true || opts.viewportOnly === true;
+    const withSummary = opts.summary === true;
     const filter = (opts.filter || '').trim().toLowerCase();
     const maxNodes = Number.isInteger(opts.maxNodes) && opts.maxNodes > 0 ? opts.maxNodes : 300;
     const maxChars = Number.isInteger(opts.maxChars) && opts.maxChars > 0 ? opts.maxChars : 32000;
@@ -693,6 +1120,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
 
     const lines = [];
     const items = [];
+    const emittedInteractive = new WeakSet();
     let refSeq = 0;
     let totalChars = 0;
     let truncated = false;
@@ -705,22 +1133,40 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
         fileInputs++;
       }
       if (items.length >= maxNodes) { truncated = true; continue; }
-      if (!isVisible(el)) continue;
-      const interactive = isInteractive(el);
+
+      // 先取 rect：零尺寸或视口外直接跳过，避免无意义的 getComputedStyle 调用
+      const rawRect = el.getBoundingClientRect();
+      if (rawRect.width <= 0.5 || rawRect.height <= 0.5) continue;
+      const inMainWin = ownerWin(el) === window;
+      if (viewportOnly && inMainWin && (rawRect.bottom < 0 || rawRect.top > vh || rawRect.right < 0 || rawRect.left > vw)) {
+        continue;
+      }
+
+      const style = ownerWin(el).getComputedStyle(el);
+      if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+        continue;
+      }
+
+      const interactive = isInteractive(el, style, rawRect, emittedInteractive);
       if (interactiveOnly && !interactive) continue;
 
-      const rect = getViewportRect(el);
-      if (viewportOnly && (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw)) {
+      const rect = inMainWin ? rawRect : getViewportRect(el, rawRect);
+      if (viewportOnly && !inMainWin && (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw)) {
         continue;
       }
 
       const role = inferRole(el);
-      const name = accessibleName(el);
+      let name = accessibleName(el);
+      if (interactive) {
+        name = enrichCardName(el, name);
+      }
       const val = (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')
         ? cleanText(el.value, 80)
         : '';
 
       if (!interactive && !name) continue;
+      // 跳过无文本、无 placeholder、无价值的纯空链接包裹（减少噪声）
+      if (interactive && el.tagName === 'A' && !name && !val) continue;
       if (filter) {
         const hay = (role + ' ' + name + ' ' + val).toLowerCase();
         if (!hay.includes(filter)) continue;
@@ -728,6 +1174,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
 
       let ref = null;
       if (interactive) {
+        emittedInteractive.add(el);
         refSeq += 1;
         ref = '@e' + refSeq;
         state.refs.set(ref, el);
@@ -759,8 +1206,8 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       let line = (ref ? ref + ' ' : '') + '[' + role + ']';
       if (name) line += ' ' + JSON.stringify(name);
       if (val && val !== name) line += ' value=' + JSON.stringify(val);
-      if (el.tagName === 'A' && el.getAttribute('href')) {
-        line += ' href=' + JSON.stringify(cleanText(el.getAttribute('href'), 80));
+      if (opts.includeHrefs === true && el.tagName === 'A' && el.getAttribute('href')) {
+        line += ' href=' + JSON.stringify(cleanHref(el.getAttribute('href')));
       }
       if (flags.length) line += ' (' + flags.join(', ') + ')';
 
@@ -792,6 +1239,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     state.lastSnapshotLines = lines;
     state.lastSnapshotUrl = location.href;
 
+    const docEl = document.documentElement;
     return {
       ok: true,
       url: location.href,
@@ -802,18 +1250,29 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       viewportOnly,
       truncated,
       diff: diffStats,
+      scroll: {
+        y: Math.round(window.scrollY),
+        height: docEl ? docEl.scrollHeight : 0,
+        clientHeight: vh,
+      },
+      ...(withSummary ? { excerpt: buildPageExcerpt(opts.excerptChars || 750) } : {}),
       tree: outputText,
     };
   }
 
-  function som(show) {
+  function som(arg) {
+    const opts = (arg && typeof arg === 'object') ? arg : { show: Boolean(arg) };
+    const show = opts.show !== false;
     const existing = document.getElementById('__wise-auto-som-root');
     if (!show) {
       if (existing) existing.remove();
+      if (opts.showFx) fx.show();
       return { ok: true, visible: false };
     }
-    if (state.refs.size === 0) {
-      snapshot({ interactive: true });
+    if (opts.hideFx) fx.hide();
+    // 始终使用当前视口的干净快照，确保 SoM 角标与可见元素 100% 对齐且速度极快
+    if (state.refs.size === 0 || opts.refresh !== false) {
+      snapshot({ interactive: true, viewport: true, maxNodes: 160, maxChars: 16000 });
     }
     if (existing) existing.remove();
     const host = document.createElement('div');
@@ -831,11 +1290,15 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       }
     `;
     shadow.appendChild(style);
+    const frag = document.createDocumentFragment();
     let count = 0;
+    const visibleLines = [];
     const vw = window.innerWidth, vh = window.innerHeight;
     for (const [ref, el] of state.refs.entries()) {
-      if (!el || !el.isConnected || !isVisible(el)) continue;
-      const r = getViewportRect(el);
+      if (!el || !el.isConnected) continue;
+      const rawRect = el.getBoundingClientRect();
+      if (rawRect.width <= 0.5 || rawRect.height <= 0.5) continue;
+      const r = ownerWin(el) === window ? rawRect : getViewportRect(el, rawRect);
       if (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw) continue;
       const box = document.createElement('div');
       box.className = 'box';
@@ -848,12 +1311,29 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       tag.textContent = ref;
       tag.style.left = Math.max(0, r.left) + 'px';
       tag.style.top = (r.top >= 16 ? r.top - 15 : Math.max(0, r.top + 2)) + 'px';
-      shadow.appendChild(box);
-      shadow.appendChild(tag);
+      frag.appendChild(box);
+      frag.appendChild(tag);
       count++;
+      const meta = state.refMeta.get(ref);
+      if (meta && visibleLines.length < 120) {
+        let ln = ref + ' [' + meta.role + ']';
+        if (meta.name) ln += ' ' + JSON.stringify(meta.name);
+        if (opts.includeHrefs === true && el.tagName === 'A' && el.getAttribute('href')) {
+          ln += ' href=' + JSON.stringify(cleanHref(el.getAttribute('href')));
+        }
+        visibleLines.push(ln);
+      }
     }
+    shadow.appendChild(frag);
     (document.documentElement || document.body).appendChild(host);
-    return { ok: true, visible: true, count };
+    return {
+      ok: true,
+      visible: true,
+      count,
+      url: location.href,
+      title: document.title || '',
+      tree: visibleLines.join('\n'),
+    };
   }
 
   function ensureInView(el) {
@@ -871,9 +1351,25 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     let y = opts.y;
     let localX = x;
     let localY = y;
+    let isCrossOriginIframe = false;
     if (opts.target) {
       el = resolveTarget(opts.target);
-      if (!el) return { ok: false, error: '未找到目标元素: ' + opts.target };
+      if (!el) return { ok: false, notFound: true, error: '未找到目标元素: ' + opts.target };
+      // 若命中的是按钮/链接内部的非交互 <span>/<img>，精准提升到最近的可点击祖先元素
+      if (!isNativeInteractive(el) && el.closest) {
+        const clickable = el.closest('a[href], button, [role="button"], [role="link"], [role="tab"], [role="menuitem"], label, [onclick]');
+        if (clickable && isVisible(clickable)) {
+          const cr = clickable.getBoundingClientRect();
+          if (cr.width <= 720 && cr.height <= 420) el = clickable;
+        }
+      }
+      if (el.tagName === 'IFRAME') {
+        try {
+          if (!el.contentDocument) isCrossOriginIframe = true;
+        } catch (_) {
+          isCrossOriginIframe = true;
+        }
+      }
       ensureInView(el);
       const vr = getViewportRect(el);
       const lr = el.getBoundingClientRect();
@@ -886,27 +1382,51 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       if (el && el.tagName === 'IFRAME') {
         try {
           const fr = el.getBoundingClientRect();
-          const inner = el.contentDocument && el.contentDocument.elementFromPoint(x - fr.left, y - fr.top);
-          if (inner) {
-            el = inner;
-            localX = x - fr.left;
-            localY = y - fr.top;
+          const idoc = el.contentDocument;
+          if (!idoc) {
+            isCrossOriginIframe = true;
+          } else {
+            const inner = idoc.elementFromPoint(x - fr.left, y - fr.top);
+            if (inner) {
+              el = inner;
+              localX = x - fr.left;
+              localY = y - fr.top;
+            }
           }
-        } catch (_) {}
+        } catch (_) {
+          isCrossOriginIframe = true;
+        }
       }
-      if (!el) return { ok: false, error: '坐标处无元素: (' + x + ', ' + y + ')' };
+      if (!el) {
+        if (opts.dryRun) {
+          fx.highlight(null, x, y, true, (opts.double ? '原生双击 · ' : opts.right ? '原生右键 · ' : '原生点击 · ') + '(' + Math.round(x) + ',' + Math.round(y) + ')');
+          return {
+            ok: true,
+            target: '(' + Math.round(x) + ',' + Math.round(y) + ')',
+            x: Math.round(x * 10) / 10,
+            y: Math.round(y * 10) / 10,
+            url: location.href,
+          };
+        }
+        return { ok: false, error: '坐标处无元素: (' + x + ', ' + y + ')' };
+      }
     } else {
       return { ok: false, error: 'click 需要 target 或 x/y 坐标' };
     }
 
     const doc = el.ownerDocument || document;
     const win = doc.defaultView || window;
+    if (win !== window) {
+      try { win.focus(); } catch (_) {}
+    }
     let obscuredBy = null;
     try {
       const hit = doc.elementFromPoint(localX, localY);
       if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) {
-        // 可能被顶部吸顶栏遮挡：向上微调滚动再复查一次
-        win.scrollBy({ top: -72, behavior: 'instant' });
+        // 被吸顶/吸底栏遮挡时，精准滚到视口 45% 黄金位置再复查
+        const curRect = el.getBoundingClientRect();
+        const deltaY = curRect.top - (win.innerHeight * 0.45);
+        win.scrollBy({ top: deltaY, behavior: 'instant' });
         const vr2 = getViewportRect(el);
         const lr2 = el.getBoundingClientRect();
         x = vr2.left + vr2.width / 2;
@@ -920,11 +1440,54 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       }
     } catch (_) {}
 
-    fx.highlight(el, x, y, true);
+    const clickLabel = accessibleName(el) || opts.target || ('(' + Math.round(x) + ',' + Math.round(y) + ')');
+    const actionPrefix = (opts.dryRun || isCrossOriginIframe)
+      ? (opts.double ? '原生双击 · ' : opts.right ? '原生右键 · ' : '原生点击 · ')
+      : (opts.double ? '双击 · ' : opts.right ? '右键 · ' : '点击 · ');
+    fx.highlight(el, x, y, true, actionPrefix + clickLabel);
+
+    const anchor = el.tagName === 'A' ? el : (el.closest && el.closest('a[href]'));
+    const anchorTarget = anchor ? String(anchor.getAttribute('target') || '').trim().toLowerCase() : '';
+    const formTarget = el.closest && el.closest('form')
+      ? String(el.closest('form').getAttribute('target') || '').trim().toLowerCase()
+      : '';
+    const mayOpenNewTab = anchorTarget === '_blank' || formTarget === '_blank';
+    const href = anchor && anchor.getAttribute('href') ? resolveAbsUrl(anchor.getAttribute('href')) : '';
+
+    // dryRun（--native 模式）或跨域 iframe 时不派发合成 JS 点击，交由宿主原生 AppKit NSEvent 点击（isTrusted=true）
+    if (opts.dryRun || isCrossOriginIframe) {
+      return {
+        ok: true,
+        target: opts.target || ('(' + Math.round(x) + ',' + Math.round(y) + ')'),
+        tag: el.tagName.toLowerCase(),
+        name: accessibleName(el),
+        x: Math.round(x * 10) / 10,
+        y: Math.round(y * 10) / 10,
+        url: location.href,
+        ...(href ? { href } : {}),
+        ...(mayOpenNewTab ? { mayOpenNewTab: true } : {}),
+        ...(obscuredBy ? { obscuredBy } : {}),
+        ...(isCrossOriginIframe ? { crossOriginIframe: true } : {}),
+      };
+    }
 
     const button = opts.right ? 2 : 0;
     const buttons = opts.right ? 2 : 1;
-    const common = { bubbles: true, cancelable: true, view: win, clientX: localX, clientY: localY, button, buttons };
+    const common = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: win,
+      clientX: localX,
+      clientY: localY,
+      screenX: localX,
+      screenY: localY,
+      button,
+      buttons,
+      pointerId: 1,
+      pointerType: 'mouse',
+      isPrimary: true,
+    };
 
     try { el.dispatchEvent(new win.PointerEvent('pointerover', common)); } catch (_) {}
     try { el.dispatchEvent(new win.MouseEvent('mouseover', common)); } catch (_) {}
@@ -951,12 +1514,17 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       target: opts.target || ('(' + Math.round(x) + ',' + Math.round(y) + ')'),
       tag: el.tagName.toLowerCase(),
       name: accessibleName(el),
+      x: Math.round(x * 10) / 10,
+      y: Math.round(y * 10) / 10,
       url: location.href,
+      ...(href ? { href } : {}),
+      ...(mayOpenNewTab ? { mayOpenNewTab: true } : {}),
       ...(obscuredBy ? { obscuredBy } : {}),
     };
   }
 
   function setNativeValue(el, value) {
+    const prev = el.value;
     const proto = el.tagName === 'TEXTAREA'
       ? HTMLTextAreaElement.prototype
       : el.tagName === 'SELECT'
@@ -968,12 +1536,22 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     } else {
       el.value = value;
     }
+    // 关键：重置 React 16-19 内部 _valueTracker，确保受控组件合成 onChange 100% 触发
+    try {
+      const tracker = el._valueTracker;
+      if (tracker && typeof tracker.setValue === 'function') {
+        tracker.setValue(prev);
+      }
+    } catch (_) {}
   }
 
   function dispatchKey(el, key, opts = {}) {
+    const win = ownerWin(el);
     const init = {
       key,
       code: key.length === 1 ? 'Key' + key.toUpperCase() : key,
+      keyCode: key === 'Enter' ? 13 : key === 'Escape' ? 27 : key === 'Tab' ? 9 : 0,
+      which: key === 'Enter' ? 13 : key === 'Escape' ? 27 : key === 'Tab' ? 9 : 0,
       bubbles: true,
       cancelable: true,
       ctrlKey: Boolean(opts.ctrl),
@@ -981,24 +1559,28 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       altKey: Boolean(opts.alt),
       shiftKey: Boolean(opts.shift),
     };
-    el.dispatchEvent(new KeyboardEvent('keydown', init));
-    el.dispatchEvent(new KeyboardEvent('keypress', init));
-    el.dispatchEvent(new KeyboardEvent('keyup', init));
+    const kdPrevented = !el.dispatchEvent(new win.KeyboardEvent('keydown', init));
+    const kpPrevented = !el.dispatchEvent(new win.KeyboardEvent('keypress', init));
+    el.dispatchEvent(new win.KeyboardEvent('keyup', init));
+    return kdPrevented || kpPrevented;
   }
 
   function fill(opts = {}) {
     const el = resolveTarget(opts.target);
-    if (!el) return { ok: false, error: '未找到输入框元素: ' + opts.target };
+    if (!el) return { ok: false, notFound: true, error: '未找到输入框元素: ' + opts.target };
     ensureInView(el);
     const r = getViewportRect(el);
-    fx.highlight(el, r.left + r.width / 2, r.top + r.height / 2, false);
-
-    if (typeof el.focus === 'function') {
-      try { el.focus({ preventScroll: true }); } catch (_) {}
-    }
+    const previewVal = cleanText(String(opts.value ?? ''), 28);
+    fx.highlight(el, r.left + r.width / 2, r.top + r.height / 2, false, (opts.append ? '输入 · ' : '填写 · ') + (previewVal || accessibleName(el) || opts.target));
 
     const doc = el.ownerDocument || document;
     const win = doc.defaultView || window;
+    if (win !== window) {
+      try { win.focus(); } catch (_) {}
+    }
+    if (typeof el.focus === 'function') {
+      try { el.focus({ preventScroll: true }); } catch (_) {}
+    }
     const value = String(opts.value ?? '');
     const append = opts.append === true;
     const asHtml = opts.html === true;
@@ -1048,14 +1630,40 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       el.dispatchEvent(new win.Event('change', { bubbles: true }));
     }
 
+    let mayOpenNewTab = false;
     if (opts.enter) {
-      dispatchKey(el, 'Enter');
+      const beforeHref = location.href;
       const form = el.closest && el.closest('form');
-      if (form) {
-        if (typeof form.requestSubmit === 'function') {
-          try { form.requestSubmit(); } catch (_) {}
+      mayOpenNewTab = Boolean(form && String(form.getAttribute('target') || '').trim().toLowerCase() === '_blank');
+      const prevented = dispatchKey(el, 'Enter');
+      // 仅当站点 JS 未拦截 Enter 键且地址未变化时，才兜底提交 form 或点击邻近搜索按钮，防止重复提交或无响应
+      if (!prevented && location.href === beforeHref) {
+        if (form) {
+          if (typeof form.requestSubmit === 'function') {
+            try { form.requestSubmit(); } catch (_) {}
+          } else {
+            form.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+          }
         } else {
-          form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          // 无 <form> 的现代搜索框（React/Vue）：在父容器 2 层内查找搜索/提交按钮点击
+          let p = el.parentElement;
+          for (let d = 0; p && d < 2; d++, p = p.parentElement) {
+            const btns = p.querySelectorAll('button, [role="button"], a[class*="search"], [class*="search-btn"], [class*="searchBtn"]');
+            let matchedBtn = null;
+            for (const b of btns) {
+              if (!isVisible(b) || b === el) continue;
+              const txt = cleanText(b.textContent || b.getAttribute('aria-label') || '', 20).toLowerCase();
+              const cls = String(b.className || '').toLowerCase();
+              if (b.type === 'submit' || /^(搜索|search|找商品|查询|百度一下|go)$/.test(txt) || cls.includes('search')) {
+                matchedBtn = b;
+                break;
+              }
+            }
+            if (matchedBtn) {
+              try { matchedBtn.click(); } catch (_) {}
+              break;
+            }
+          }
         }
       }
     }
@@ -1065,14 +1673,15 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       target: opts.target,
       tag: el.tagName.toLowerCase(),
       value: el.isContentEditable ? el.textContent : el.value,
+      ...(mayOpenNewTab ? { mayOpenNewTab: true } : {}),
     };
   }
 
   function select(opts = {}) {
     const el = resolveTarget(opts.target);
-    if (!el) return { ok: false, error: '未找到下拉选择元素: ' + opts.target };
+    if (!el) return { ok: false, notFound: true, error: '未找到下拉选择元素: ' + opts.target };
     ensureInView(el);
-    fx.highlight(el, undefined, undefined, false);
+    fx.highlight(el, undefined, undefined, false, '选择 · ' + cleanText(String(opts.value ?? ''), 28));
     const want = String(opts.value ?? '');
     if (el.tagName === 'SELECT') {
       let matched = null;
@@ -1134,11 +1743,25 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       try { el.focus({ preventScroll: true }); } catch (_) {}
     }
 
+    if (opts.dryRun) {
+      const formTarget = el.closest && el.closest('form')
+        ? String(el.closest('form').getAttribute('target') || '').trim().toLowerCase()
+        : '';
+      return {
+        ok: true,
+        key: parsed.key,
+        modifiers: { ctrl: parsed.ctrl, meta: parsed.meta, alt: parsed.alt, shift: parsed.shift },
+        activeTag: ((doc.activeElement || el).tagName || '').toLowerCase(),
+        ...(formTarget === '_blank' ? { mayOpenNewTab: true } : {}),
+      };
+    }
+
     const key = parsed.key;
     const lower = key.toLowerCase();
     const isEditable = el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA';
 
-    dispatchKey(el, key, parsed);
+    const beforeHref = location.href;
+    const prevented = dispatchKey(el, key, parsed);
 
     if ((parsed.meta || parsed.ctrl) && lower === 'a' && isEditable) {
       if (el.isContentEditable) {
@@ -1183,34 +1806,44 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
           fx.highlight(nextEl, undefined, undefined, false);
         }
       }
-    } else if (key === 'Enter' && el.closest && el.closest('form')) {
+    } else if (key === 'Enter' && !prevented && location.href === beforeHref && el.closest && el.closest('form')) {
       try { el.closest('form').requestSubmit(); } catch (_) {}
     }
+    const formTarget = key === 'Enter' && el.closest && el.closest('form')
+      ? String(el.closest('form').getAttribute('target') || '').trim().toLowerCase()
+      : '';
     return {
       ok: true,
       key,
       modifiers: { ctrl: parsed.ctrl, meta: parsed.meta, alt: parsed.alt, shift: parsed.shift },
       activeTag: ((doc.activeElement || el).tagName || '').toLowerCase(),
+      ...(formTarget === '_blank' ? { mayOpenNewTab: true } : {}),
     };
   }
 
   function hover(opts = {}) {
     const el = resolveTarget(opts.target);
-    if (!el) return { ok: false, error: '未找到悬停元素: ' + opts.target };
+    if (!el) return { ok: false, notFound: true, error: '未找到悬停元素: ' + opts.target };
     ensureInView(el);
     const vr = getViewportRect(el);
     const lr = el.getBoundingClientRect();
     const win = ownerWin(el);
     const x = vr.left + vr.width / 2;
     const y = vr.top + vr.height / 2;
-    fx.highlight(el, x, y, false);
+    fx.highlight(el, x, y, false, '悬停 · ' + (accessibleName(el) || opts.target));
     const init = { bubbles: true, cancelable: true, view: win, clientX: lr.left + lr.width / 2, clientY: lr.top + lr.height / 2 };
     try { el.dispatchEvent(new win.PointerEvent('pointerover', init)); } catch (_) {}
     try { el.dispatchEvent(new win.PointerEvent('pointerenter', { ...init, bubbles: false })); } catch (_) {}
     el.dispatchEvent(new win.MouseEvent('mouseover', init));
     el.dispatchEvent(new win.MouseEvent('mouseenter', { ...init, bubbles: false }));
     el.dispatchEvent(new win.MouseEvent('mousemove', init));
-    return { ok: true, target: opts.target, name: accessibleName(el) };
+    return {
+      ok: true,
+      target: opts.target,
+      name: accessibleName(el),
+      x: Math.round(x * 10) / 10,
+      y: Math.round(y * 10) / 10,
+    };
   }
 
   function findBestScrollContainer(explicitSelector) {
@@ -1250,7 +1883,8 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
   }
 
   function scroll(opts = {}) {
-    const behavior = opts.smooth === false ? 'instant' : 'smooth';
+    // 默认使用 instant 滚动，确保 scrollY 与紧随其后的 --snapshot 100% 确定且无动画延迟
+    const behavior = opts.smooth === true ? 'smooth' : 'instant';
     if (opts.target) {
       const el = resolveTarget(opts.target);
       if (!el) return { ok: false, error: '未找到滚动目标元素: ' + opts.target };
@@ -1268,6 +1902,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     }
 
     const dir = String(opts.direction || 'down').toLowerCase();
+    const dirLabel = dir === 'up' ? '向上' : dir === 'top' ? '顶部' : dir === 'bottom' ? '底部' : dir === 'left' ? '向左' : dir === 'right' ? '向右' : '向下';
     const container = findBestScrollContainer(opts.container);
     if (container) {
       const amount = Number.isFinite(opts.amount) && opts.amount > 0
@@ -1279,6 +1914,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       else if (dir === 'left') container.scrollBy({ left: -amount, behavior });
       else if (dir === 'right') container.scrollBy({ left: amount, behavior });
       else container.scrollBy({ top: amount, behavior });
+      fx.highlight(null, window.innerWidth * 0.5, window.innerHeight * 0.5, false, '滚动 · ' + dirLabel + ' ' + amount + 'px');
       return {
         ok: true,
         container: buildCssPath(container) || container.tagName.toLowerCase(),
@@ -1299,6 +1935,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     else if (dir === 'left') window.scrollBy({ left: -amount, behavior });
     else if (dir === 'right') window.scrollBy({ left: amount, behavior });
     else window.scrollBy({ top: amount, behavior });
+    fx.highlight(null, window.innerWidth * 0.5, window.innerHeight * 0.5, false, '滚动 · ' + dirLabel + ' ' + amount + 'px');
     const doc = document.documentElement;
     return {
       ok: true,
@@ -1310,10 +1947,33 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     };
   }
 
+  const TRACKING_PARAMS = new Set([
+    'spm', 'utparam', 'scm', 'abbucket', 'ns', 'pvid', 'xxc', 'clickid',
+    'fbclid', 'gclid', '_t', 'tracelog', 'ali_trackid', 'rn', 's', 'bcoffset',
+    'ntoffset', 'p4ppushleft', 'cps', 'sourceType', 'suid', 'shareUniqueId'
+  ]);
+
   function resolveAbsUrl(raw) {
     const s = String(raw || '').trim();
     if (!s || /^javascript:/i.test(s) || /^data:/i.test(s)) return s;
     try { return new URL(s, location.href).href; } catch (_) { return s; }
+  }
+
+  function cleanHref(raw) {
+    const abs = resolveAbsUrl(raw);
+    if (!abs || !/^https?:/i.test(abs)) return cleanText(abs, 80);
+    try {
+      const u = new URL(abs);
+      for (const k of Array.from(u.searchParams.keys())) {
+        const lk = k.toLowerCase();
+        if (TRACKING_PARAMS.has(k) || TRACKING_PARAMS.has(lk) || lk.startsWith('utm_')) {
+          u.searchParams.delete(k);
+        }
+      }
+      return cleanText(u.href, 96);
+    } catch (_) {
+      return cleanText(abs, 80);
+    }
   }
 
   function tableToMarkdown(table) {
@@ -1322,7 +1982,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     const matrix = rows.map(tr =>
       Array.from(tr.children)
         .filter(c => c.tagName === 'TH' || c.tagName === 'TD')
-        .map(cell => cleanText(cell.innerText || cell.textContent, 120).replace(/\|/g, '\\|'))
+        .map(cell => cleanText(cell.textContent, 120).replace(/\|/g, '\\|'))
     ).filter(r => r.length > 0);
     if (!matrix.length) return '';
     const cols = Math.max(...matrix.map(r => r.length));
@@ -1350,13 +2010,13 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       }
       if (node.nodeType !== 1) return;
       if (SKIP.has(node.tagName)) return;
+      if (node.hidden) return;
       if (node.id === '__wise-auto-fx-root' || node.id === '__wise-auto-som-root' || node.id === '__wise-auto-spotlight-root') return;
-      const st = window.getComputedStyle(node);
-      if (st && (st.display === 'none' || st.visibility === 'hidden')) return;
+      if (node.style && (node.style.display === 'none' || node.style.visibility === 'hidden')) return;
       const tag = node.tagName;
       if (/^H[1-6]$/.test(tag)) {
         const lvl = parseInt(tag[1], 10);
-        const txt = cleanText(node.innerText || node.textContent, 300);
+        const txt = cleanText(node.textContent, 300);
         if (txt) chunks.push('\n\n' + '#'.repeat(lvl) + ' ' + txt + '\n\n');
         return;
       }
@@ -1369,7 +2029,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
         return;
       }
       if (tag === 'BLOCKQUOTE') {
-        const txt = cleanText(node.innerText || node.textContent, 800);
+        const txt = cleanText(node.textContent, 800);
         if (txt) chunks.push('\n\n> ' + txt + '\n\n');
         return;
       }
@@ -1377,7 +2037,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
         const codeEl = node.querySelector('code');
         const langMatch = codeEl && (codeEl.className || '').match(/language-([a-z0-9_+-]+)/i);
         const lang = langMatch ? langMatch[1] : '';
-        chunks.push('\n\n```' + lang + '\n' + (node.innerText || node.textContent || '').trim() + '\n```\n\n');
+        chunks.push('\n\n```' + lang + '\n' + (node.textContent || '').trim() + '\n```\n\n');
         return;
       }
       if (tag === 'CODE') {
@@ -1385,7 +2045,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
         return;
       }
       if (tag === 'A' && node.getAttribute('href')) {
-        const txt = cleanText(node.innerText || node.textContent, 160);
+        const txt = cleanText(node.textContent, 160);
         const href = resolveAbsUrl(node.getAttribute('href'));
         if (txt) chunks.push('[' + txt + '](' + href + ')');
         return;
@@ -1511,16 +2171,27 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
   }
 
   function checkWait(opts = {}) {
+    if (window.__wiseProbe && window.__wiseProbe.userEscAt && (Date.now() - window.__wiseProbe.userEscAt) < 1500) {
+      return { done: false, userCancelled: true };
+    }
     if (opts.idle || opts.networkIdle) {
-      const settleMs = Number.isFinite(opts.settleMs) && opts.settleMs > 0 ? opts.settleMs : 350;
+      const settleMs = Number.isFinite(opts.settleMs) && opts.settleMs > 0 ? opts.settleMs : 250;
+      const elapsedMs = Number.isFinite(opts.elapsedMs) ? opts.elapsedMs : 0;
       const probe = window.__wiseProbe;
-      const inflight = probe ? (probe.inflight || 0) : 0;
+      const inflight = probe
+        ? (typeof probe.getActiveInflight === 'function' ? probe.getActiveInflight() : (probe.inflight || 0))
+        : 0;
       const now = Date.now();
       const netIdleMs = probe ? (now - (probe.lastActivityAt || 0)) : settleMs;
       const domIdleMs = probe && probe.lastMutationAt ? (now - probe.lastMutationAt) : settleMs;
-      const ready = document.readyState === 'complete';
+      const hasBody = Boolean(document.body && document.body.childElementCount > 0);
+      const complete = document.readyState === 'complete';
+      const interactiveUsable = (complete || (document.readyState === 'interactive' && hasBody));
+      const strictDone = complete && inflight === 0 && netIdleMs >= settleMs && domIdleMs >= settleMs;
+      // 电商/重型 SPA 常有慢速广告/图片阻塞 onload 或持续轮询：1.2s 后只要 DOM 可用且稳定即放行
+      const softDone = elapsedMs >= 1200 && interactiveUsable && inflight <= 2 && domIdleMs >= settleMs;
       return {
-        done: ready && inflight === 0 && netIdleMs >= settleMs && domIdleMs >= settleMs,
+        done: strictDone || softDone,
         readyState: document.readyState,
         inflight,
         idleMs: Math.min(netIdleMs, domIdleMs),
@@ -1727,7 +2398,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     const filesSpec = Array.isArray(opts.files) ? opts.files : [];
     if (!filesSpec.length) return { ok: false, error: '缺少上传文件列表' };
     const targetEl = opts.target ? resolveTarget(opts.target) : null;
-    if (opts.target && !targetEl) return { ok: false, error: '未找到上传目标元素: ' + opts.target };
+    if (opts.target && !targetEl) return { ok: false, notFound: true, error: '未找到上传目标元素: ' + opts.target };
 
     const fileInput = findFileInput(targetEl);
     const hostEl = fileInput || targetEl;
@@ -1751,7 +2422,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       : (isVisible(hostEl) ? hostEl : (hostEl.parentElement && isVisible(hostEl.parentElement) ? hostEl.parentElement : null));
     if (highlightTarget) {
       ensureInView(highlightTarget);
-      fx.highlight(highlightTarget, undefined, undefined, true);
+      fx.highlight(highlightTarget, undefined, undefined, true, '上传 · ' + (names[0] || '文件'));
     }
 
     if (fileInput) {
@@ -1794,10 +2465,10 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
 
   function paste(opts = {}) {
     const el = opts.target ? resolveTarget(opts.target) : (document.activeElement || document.body);
-    if (!el) return { ok: false, error: '未找到粘贴目标元素: ' + opts.target };
+    if (!el) return { ok: false, notFound: true, error: '未找到粘贴目标元素: ' + opts.target };
     if (el !== document.body && isVisible(el)) {
       ensureInView(el);
-      fx.highlight(el, undefined, undefined, false);
+      fx.highlight(el, undefined, undefined, false, '粘贴 · ' + (opts.files && opts.files.length ? '图片' : opts.html ? '富文本' : '文本'));
     }
     if (typeof el.focus === 'function') {
       try { el.focus({ preventScroll: true }); } catch (_) {}
@@ -1992,9 +2663,278 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     return { ok: true, policy: p.dialogPolicy, dialogs: (p.dialogs || []).slice(-30) };
   }
 
+  function extract(opts = {}) {
+    const kind = String(opts.kind || 'cards').toLowerCase();
+    const limit = Number.isInteger(opts.limit) && opts.limit > 0 ? Math.min(opts.limit, 60) : 24;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const viewportOnly = opts.viewport === true;
+
+    if (kind === 'tables') {
+      const tables = Array.from(document.querySelectorAll('table')).filter(t => isVisible(t)).slice(0, 6);
+      const md = tables.map(t => tableToMarkdown(t)).filter(Boolean).join('\n');
+      return { ok: true, kind: 'tables', count: tables.length, content: md || '(无可见表格)' };
+    }
+
+    if (kind === 'forms') {
+      const all = [];
+      collectElements(document.body, all, 4000);
+      const elToRef = new Map();
+      for (const [k, v] of state.refs.entries()) elToRef.set(v, k);
+      let nextSeq = state.refs.size;
+      const lines = [];
+      for (const el of all) {
+        if (lines.length >= limit) break;
+        const isField = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable;
+        if (!isField) continue;
+        if (el.tagName === 'INPUT' && (el.getAttribute('type') || '').toLowerCase() === 'hidden') continue;
+        if (!isVisible(el)) continue;
+        let ref = elToRef.get(el);
+        if (!ref) {
+          nextSeq++;
+          ref = '@e' + nextSeq;
+          state.refs.set(ref, el);
+          elToRef.set(el, ref);
+          state.refMeta.set(ref, { ref, role: inferRole(el), name: accessibleName(el), cssPath: buildCssPath(el) });
+        }
+        const role = inferRole(el);
+        const name = accessibleName(el);
+        const val = el.isContentEditable ? cleanText(el.textContent, 80) : cleanText(el.value, 80);
+        const req = el.required ? ' (required)' : '';
+        lines.push(ref + ' [' + role + '] ' + JSON.stringify(name) + (val ? ' value=' + JSON.stringify(val) : '') + req);
+      }
+      return { ok: true, kind: 'forms', count: lines.length, url: location.href, title: document.title || '', tree: lines.join('\n') };
+    }
+
+    if (kind === 'links') {
+      const root = document.querySelector('main, article, [role="main"]') || document.body;
+      const all = [];
+      collectElements(root, all, 3500);
+      const seen = new Set();
+      const elToRef = new Map();
+      for (const [k, v] of state.refs.entries()) elToRef.set(v, k);
+      let nextSeq = state.refs.size;
+      const lines = [];
+      for (const el of all) {
+        if (lines.length >= limit) break;
+        if (el.tagName !== 'A' || !el.getAttribute('href')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 1 || r.height <= 1) continue;
+        if (viewportOnly && (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw)) continue;
+        const href = cleanHref(el.getAttribute('href'));
+        const txt = cleanText(el.textContent || el.getAttribute('aria-label') || el.getAttribute('title') || '', 100);
+        if (!txt || seen.has(href)) continue;
+        seen.add(href);
+        let ref = elToRef.get(el);
+        if (!ref) {
+          nextSeq++;
+          ref = '@e' + nextSeq;
+          state.refs.set(ref, el);
+          elToRef.set(el, ref);
+          state.refMeta.set(ref, { ref, role: 'link', name: txt, cssPath: buildCssPath(el) });
+        }
+        lines.push(ref + ' ' + JSON.stringify(txt) + ' -> ' + href);
+      }
+      return { ok: true, kind: 'links', count: lines.length, url: location.href, title: document.title || '', tree: lines.join('\n') };
+    }
+
+    if (kind === 'detail') {
+      const h1 = document.querySelector('h1');
+      const heading = cleanText((h1 && h1.textContent) || document.title || '', 200);
+      const excerpt = buildPageExcerpt(1200);
+      // 抽取可见核心行动按钮并绑定 @eN（加入购物车/立即购买/保存为草稿/发表等）
+      const all = [];
+      collectElements(document.body, all, 3000);
+      const elToRef = new Map();
+      for (const [k, v] of state.refs.entries()) elToRef.set(v, k);
+      let nextSeq = state.refs.size;
+      const actions = [];
+      const priceHints = [];
+      const seenPrice = new Set();
+      for (const el of all) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 16 || r.height < 12) continue;
+        if (el.children.length === 0 && priceHints.length < 8) {
+          const t = cleanText(el.textContent || '', 60);
+          if (t && /(?:[¥￥$]\s*\d|已售|月销|评分|好评|折|券后|优惠后)/.test(t) && !seenPrice.has(t)) {
+            seenPrice.add(t);
+            priceHints.push(t);
+          }
+        }
+        if (actions.length < 16 && (el.tagName === 'BUTTON' || el.getAttribute('role') === 'button')) {
+          if (r.bottom < 0 || r.top > vh || !isVisible(el)) continue;
+          const name = accessibleName(el);
+          if (!name || name.length > 32) continue;
+          let ref = elToRef.get(el);
+          if (!ref) {
+            nextSeq++;
+            ref = '@e' + nextSeq;
+            state.refs.set(ref, el);
+            elToRef.set(el, ref);
+            state.refMeta.set(ref, { ref, role: 'button', name, cssPath: buildCssPath(el) });
+          }
+          actions.push(ref + ' [button] ' + JSON.stringify(name));
+        }
+      }
+      const sections = [];
+      if (heading) sections.push('# ' + heading);
+      if (priceHints.length) sections.push('highlights: ' + priceHints.join(' | '));
+      if (actions.length) sections.push('actions:\n' + actions.join('\n'));
+      if (excerpt) sections.push('--- excerpt ---\n' + excerpt);
+      return {
+        ok: true,
+        kind: 'detail',
+        url: location.href,
+        title: document.title || '',
+        count: actions.length,
+        content: sections.join('\n'),
+      };
+    }
+
+    // 默认 cards：自动抽取主内容区商品/搜索结果/信息流卡片并绑定 @eN（同商品 URL 合并取最全文本，零导航噪声）
+    const mainRoot = document.querySelector('main, [role="main"], #content, #mainsrp-itemlist, .search-content') || document.body;
+    const all = [];
+    collectElements(mainRoot, all, 4500);
+    const byUrl = new Map();
+    const elToRef = new Map();
+    for (const [k, v] of state.refs.entries()) elToRef.set(v, k);
+    let nextSeq = state.refs.size;
+    for (const el of all) {
+      if (el.tagName !== 'A' || !el.getAttribute('href')) continue;
+      if (el.closest && el.closest('nav, header, footer, aside')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 80 || r.height < 32) continue;
+      if (viewportOnly && (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw)) continue;
+      const href = cleanHref(el.getAttribute('href'));
+      if (!href || /^javascript:/i.test(href) || href === location.href) continue;
+      const rawName = accessibleName(el);
+      const text = enrichCardName(el, rawName);
+      if (!text || text.length < 6) continue;
+      const urlKey = href.split('#')[0];
+      const existing = byUrl.get(urlKey);
+      // 同一商品常有图片链接和标题链接两条 <a>，合并保留文本更丰富的那条
+      if (existing) {
+        if (text.length > existing.text.length) {
+          existing.text = text;
+          existing.el = el;
+        }
+        continue;
+      }
+      byUrl.set(urlKey, { el, text, hasPrice: /[¥￥$]\s*\d/.test(text) });
+      if (byUrl.size >= limit * 2) break;
+    }
+    const entries = Array.from(byUrl.values()).slice(0, limit);
+    const cards = [];
+    for (const item of entries) {
+      let ref = elToRef.get(item.el);
+      if (!ref) {
+        nextSeq++;
+        ref = '@e' + nextSeq;
+        state.refs.set(ref, item.el);
+        elToRef.set(item.el, ref);
+        state.refMeta.set(ref, { ref, role: 'link', name: item.text, cssPath: buildCssPath(item.el) });
+      }
+      cards.push(ref + ' ' + item.text);
+    }
+    return {
+      ok: true,
+      kind: 'cards',
+      url: location.href,
+      title: document.title || '',
+      count: cards.length,
+      tree: cards.join('\n'),
+    };
+  }
+
+  function resolveFormField(hint) {
+    const h = String(hint || '').trim();
+    if (!h) return null;
+    if (/^(@e\d+|ref=|placeholder[=:]|label[=:]|aria[=:]|role[=:]|text[=:]|css=|#|\.|\[)/i.test(h)) {
+      return resolveTarget(h);
+    }
+    return (
+      resolveTarget('placeholder=' + h) ||
+      resolveTarget('label=' + h) ||
+      resolveTarget('aria=' + h) ||
+      deepQuerySelector('input[name="' + h.replace(/"/g, '\\"') + '"], textarea[name="' + h.replace(/"/g, '\\"') + '"], select[name="' + h.replace(/"/g, '\\"') + '"]')
+    );
+  }
+
+  function fillForm(opts = {}) {
+    const fields = opts.fields && typeof opts.fields === 'object' ? opts.fields : {};
+    const entries = Object.entries(fields);
+    if (!entries.length) return { ok: false, error: 'fill-form 需要非空 fields 对象' };
+    const filled = [];
+    const failed = [];
+    for (const [hint, val] of entries) {
+      const el = resolveFormField(hint);
+      if (!el) {
+        failed.push({ field: hint, error: '未找到表单字段: ' + hint });
+        continue;
+      }
+      // 复用已有 fill / select 逻辑并写入原生事件
+      const tmpRef = '__form_' + filled.length;
+      state.refs.set('@e99000' + filled.length, el);
+      const keyRef = '@e99000' + filled.length;
+      const res = el.tagName === 'SELECT'
+        ? select({ target: keyRef, value: String(val ?? '') })
+        : fill({ target: keyRef, value: String(val ?? ''), html: opts.html === true });
+      state.refs.delete(keyRef);
+      if (res && res.ok) filled.push({ field: hint, tag: el.tagName.toLowerCase() });
+      else failed.push({ field: hint, error: (res && res.error) || '填写失败' });
+    }
+    let submitted = false;
+    if (opts.submit) {
+      const submitTarget = typeof opts.submit === 'string' ? opts.submit : 'button[type="submit"], input[type="submit"]';
+      const clickRes = click({ target: submitTarget });
+      submitted = Boolean(clickRes && clickRes.ok);
+    }
+    return {
+      ok: failed.length === 0,
+      filledCount: filled.length,
+      failedCount: failed.length,
+      filled,
+      ...(failed.length ? { failed, error: failed[0].error } : {}),
+      ...(opts.submit ? { submitted } : {}),
+    };
+  }
+
+  function runDomBatch(opts = {}) {
+    const steps = Array.isArray(opts.steps) ? opts.steps : [];
+    const continueOnError = Boolean(opts.continueOnError);
+    const out = [];
+    let allOk = true;
+    for (let i = 0; i < steps.length; i++) {
+      const st = steps[i];
+      const act = st.action;
+      const args = st.args || {};
+      let res;
+      try {
+        if (act === 'fill') res = fill(args);
+        else if (act === 'select') res = select(args);
+        else if (act === 'hover') res = hover(args);
+        else if (act === 'scroll') res = scroll(args);
+        else if (act === 'highlight') res = highlight(args);
+        else if (act === 'press' || act === 'key') res = press(args);
+        else res = { ok: false, error: '不支持的批处理 DOM 动作: ' + act };
+      } catch (e) {
+        res = { ok: false, error: String(e && e.message || e) };
+      }
+      out.push(res);
+      if (!res || res.ok === false) {
+        allOk = false;
+        if (!continueOnError) break;
+      }
+    }
+    return { ok: allOk, results: out };
+  }
+
   window.__wiseAuto = {
-    version: 5,
+    version: 13,
     snapshot,
+    extract,
+    fillForm,
+    runDomBatch,
     som,
     click,
     fill,
@@ -2085,20 +3025,60 @@ async fn eval_webview_json(
     unwrap_eval_json(&raw)
 }
 
+/// 记录每个子 webview 已注入 `__wiseAuto` 的页面加载代数，避免每次调用重传/重解析 65KB 运行时。
+fn runtime_injected_epochs() -> &'static Mutex<HashMap<String, u64>> {
+    static MAP: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn is_runtime_cached_for(label: &str, epoch: u64) -> bool {
+    epoch > 0
+        && runtime_injected_epochs()
+            .lock()
+            .ok()
+            .and_then(|m| m.get(label).copied())
+            == Some(epoch)
+}
+
+fn mark_runtime_cached(label: &str, epoch: u64) {
+    if epoch > 0 {
+        if let Ok(mut m) = runtime_injected_epochs().lock() {
+            m.insert(label.to_string(), epoch);
+        }
+    }
+}
+
 async fn call_runtime(
     webview: &tauri::Webview,
     method: &str,
     args: &Value,
     timeout_ms: u64,
 ) -> Result<Value, String> {
+    let label = webview.label();
+    let epoch = web_preview::page_load_seq(label);
+    let method_json = serde_json::to_string(method).unwrap_or_else(|_| "\"\"".to_string());
     let args_json = serde_json::to_string(args).map_err(|e| e.to_string())?;
-    let script = format!(
+
+    // 快路径：运行时已驻留页面内存时仅发送 ~190 字节脚本（免除 65KB JS 重复解析与 IPC 开销）
+    if is_runtime_cached_for(label, epoch) {
+        let fast_script = format!(
+            "(function(){{try{{var a=window.__wiseAuto;if(!a||a.version!=={ver})return '{{\"__wiseNeedInit\":true}}';return JSON.stringify(a[{method_json}]({args_json}));}}catch(e){{return JSON.stringify({{ok:false,error:String(e&&e.message||e)}});}}}})()",
+            ver = RUNTIME_VERSION,
+        );
+        let fast_res = eval_webview_json(webview, &fast_script, timeout_ms).await?;
+        if fast_res.get("__wiseNeedInit").and_then(Value::as_bool) != Some(true) {
+            return Ok(fast_res);
+        }
+    }
+
+    // 首次注入或页面重载后自动回退为单次注入+调用，并缓存当前加载代数
+    let full_script = format!(
         "(function(){{ try {{ {runtime}; const res = window.__wiseAuto[{method_json}]({args_json}); return JSON.stringify(res); }} catch (e) {{ return JSON.stringify({{ ok: false, error: String(e && e.message || e) }}); }} }})()",
         runtime = WEB_AUTOMATION_RUNTIME_JS,
-        method_json = serde_json::to_string(method).unwrap_or_else(|_| "\"\"".to_string()),
-        args_json = args_json,
     );
-    eval_webview_json(webview, &script, timeout_ms).await
+    let res = eval_webview_json(webview, &full_script, timeout_ms).await?;
+    mark_runtime_cached(label, web_preview::page_load_seq(label).max(epoch));
+    Ok(res)
 }
 
 fn screenshots_dir() -> Result<PathBuf, String> {
@@ -2128,18 +3108,63 @@ fn resolve_screenshot_path(out: Option<&str>, is_jpeg: bool) -> Result<PathBuf, 
 }
 
 #[cfg(target_os = "macos")]
+fn encode_tiff_bytes_blocking(
+    tiff_bytes: Vec<u8>,
+    is_jpeg: bool,
+    quality: f64,
+) -> Result<(Vec<u8>, u32, u32), String> {
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
+    use objc2_foundation::{NSData, NSDictionary, NSNumber, NSString};
+
+    unsafe {
+        let tiff = NSData::with_bytes(&tiff_bytes);
+        let rep = NSBitmapImageRep::imageRepWithData(&tiff)
+            .ok_or_else(|| "无法创建位图表示".to_string())?;
+        let width = rep.pixelsWide().max(0) as u32;
+        let height = rep.pixelsHigh().max(0) as u32;
+        let data = if is_jpeg {
+            let key = NSString::from_str("NSImageCompressionFactor");
+            let val = NSNumber::new_f64(quality.clamp(0.1, 1.0));
+            let props: objc2::rc::Retained<NSDictionary<NSString, AnyObject>> = objc2::msg_send![
+                objc2::class!(NSDictionary),
+                dictionaryWithObject: &*val,
+                forKey: &*key
+            ];
+            let encoded: Option<objc2::rc::Retained<NSData>> = objc2::msg_send![
+                &*rep,
+                representationUsingType: NSBitmapImageFileType::JPEG,
+                properties: &*props
+            ];
+            encoded
+        } else {
+            let props: objc2::rc::Retained<NSDictionary<NSString, AnyObject>> =
+                objc2::msg_send![objc2::class!(NSDictionary), dictionary];
+            let encoded: Option<objc2::rc::Retained<NSData>> = objc2::msg_send![
+                &*rep,
+                representationUsingType: NSBitmapImageFileType::PNG,
+                properties: &*props
+            ];
+            encoded
+        };
+        let data = data.ok_or_else(|| "图像编码失败".to_string())?;
+        Ok((data.to_vec(), width, height))
+    }
+}
+
+#[cfg(target_os = "macos")]
 async fn capture_native_screenshot(
     webview: &tauri::Webview,
     is_jpeg: bool,
     quality: f64,
     crop_rect: Option<(f64, f64, f64, f64)>,
+    max_width_px: Option<f64>,
 ) -> Result<(Vec<u8>, u32, u32), String> {
     use block2::RcBlock;
     use objc2::runtime::AnyObject;
-    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
-    use objc2_foundation::{NSData, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString};
+    use objc2_foundation::{NSData, NSNumber, NSPoint, NSRect, NSSize};
 
-    let (tx, rx) = tokio::sync::oneshot::channel::<Result<(Vec<u8>, u32, u32), String>>();
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<Vec<u8>, String>>();
     let tx_cell = std::sync::Arc::new(Mutex::new(Some(tx)));
     let tx_for_block = tx_cell.clone();
 
@@ -2157,7 +3182,8 @@ async fn capture_native_screenshot(
                 }
                 let tx_cb = tx_for_block.clone();
                 let block = RcBlock::new(move |image: *mut AnyObject, error: *mut AnyObject| {
-                    let result = (|| -> Result<(Vec<u8>, u32, u32), String> {
+                    // 主线程仅提取原始 TIFF 缓冲，JPEG/PNG 编码移至后台线程，避免阻塞 UI 渲染
+                    let result = (|| -> Result<Vec<u8>, String> {
                         if !error.is_null() {
                             let desc: *mut AnyObject = objc2::msg_send![error, localizedDescription];
                             let msg = if !desc.is_null() {
@@ -2179,38 +3205,7 @@ async fn capture_native_screenshot(
                         let tiff: Option<objc2::rc::Retained<NSData>> =
                             objc2::msg_send![image, TIFFRepresentation];
                         let tiff = tiff.ok_or_else(|| "无法获取图像 TIFF 数据".to_string())?;
-                        let rep = NSBitmapImageRep::imageRepWithData(&tiff)
-                            .ok_or_else(|| "无法创建位图表示".to_string())?;
-                        let width = rep.pixelsWide().max(0) as u32;
-                        let height = rep.pixelsHigh().max(0) as u32;
-                        let data = if is_jpeg {
-                            let key = NSString::from_str("NSImageCompressionFactor");
-                            let val = NSNumber::new_f64(quality.clamp(0.1, 1.0));
-                            let props: objc2::rc::Retained<NSDictionary<NSString, AnyObject>> =
-                                objc2::msg_send![
-                                    objc2::class!(NSDictionary),
-                                    dictionaryWithObject: &*val,
-                                    forKey: &*key
-                                ];
-                            let encoded: Option<objc2::rc::Retained<NSData>> = objc2::msg_send![
-                                &*rep,
-                                representationUsingType: NSBitmapImageFileType::JPEG,
-                                properties: &*props
-                            ];
-                            encoded
-                        } else {
-                            let props: objc2::rc::Retained<NSDictionary<NSString, AnyObject>> =
-                                objc2::msg_send![objc2::class!(NSDictionary), dictionary];
-                            let encoded: Option<objc2::rc::Retained<NSData>> = objc2::msg_send![
-                                &*rep,
-                                representationUsingType: NSBitmapImageFileType::PNG,
-                                properties: &*props
-                            ];
-                            encoded
-                        };
-                        let data = data.ok_or_else(|| "图像编码失败".to_string())?;
-                        let bytes = data.to_vec();
-                        Ok((bytes, width, height))
+                        Ok(tiff.to_vec())
                     })();
                     if let Ok(mut g) = tx_cb.lock() {
                         if let Some(s) = g.take() {
@@ -2218,16 +3213,35 @@ async fn capture_native_screenshot(
                         }
                     }
                 });
-                let cfg_ptr: *mut AnyObject = if let Some((x, y, w, h)) = crop_rect {
+                let cfg_ptr: *mut AnyObject = if crop_rect.is_some() || max_width_px.is_some() {
                     if let Some(cls) = objc2::runtime::AnyClass::get(c"WKSnapshotConfiguration") {
                         let alloc: *mut AnyObject = objc2::msg_send![cls, alloc];
                         let cfg: *mut AnyObject = objc2::msg_send![alloc, init];
                         if !cfg.is_null() {
-                            let rect = NSRect::new(
-                                NSPoint::new(x.max(0.0), y.max(0.0)),
-                                NSSize::new(w.max(1.0), h.max(1.0)),
-                            );
-                            let _: () = objc2::msg_send![cfg, setRect: rect];
+                            if let Some((x, y, w, h)) = crop_rect {
+                                let rect = NSRect::new(
+                                    NSPoint::new(x.max(0.0), y.max(0.0)),
+                                    NSSize::new(w.max(1.0), h.max(1.0)),
+                                );
+                                let _: () = objc2::msg_send![cfg, setRect: rect];
+                            }
+                            if let Some(max_px) = max_width_px.filter(|v| v.is_finite() && *v >= 320.0) {
+                                let bounds: NSRect = objc2::msg_send![wk_webview, bounds];
+                                let src_w = crop_rect.map(|r| r.2).unwrap_or(bounds.size.width);
+                                let win_ptr: *mut AnyObject = objc2::msg_send![wk_webview, window];
+                                let scale: f64 = if !win_ptr.is_null() {
+                                    let s: f64 = objc2::msg_send![win_ptr, backingScaleFactor];
+                                    if s.is_finite() && s > 0.0 { s } else { 1.0 }
+                                } else {
+                                    1.0
+                                };
+                                // 将 Retina 2x 截图按比例限制在 max_px（默认 1280px），像素量直降 4x
+                                if src_w > 1.0 && src_w * scale > max_px {
+                                    let target_pt = (max_px / scale).clamp(320.0, src_w);
+                                    let width_num = NSNumber::new_f64(target_pt);
+                                    let _: () = objc2::msg_send![cfg, setSnapshotWidth: &*width_num];
+                                }
+                            }
                         }
                         cfg
                     } else {
@@ -2248,10 +3262,14 @@ async fn capture_native_screenshot(
         })
         .map_err(|e| format!("调度原生截图失败：{e}"))?;
 
-    tokio::time::timeout(Duration::from_millis(8000), rx)
+    let tiff_bytes = tokio::time::timeout(Duration::from_millis(8000), rx)
         .await
         .map_err(|_| "原生截图超时".to_string())?
-        .map_err(|_| "原生截图回调异常关闭".to_string())?
+        .map_err(|_| "原生截图回调异常关闭".to_string())??;
+
+    tokio::task::spawn_blocking(move || encode_tiff_bytes_blocking(tiff_bytes, is_jpeg, quality))
+        .await
+        .map_err(|e| format!("后台图像编码任务异常：{e}"))?
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -2260,8 +3278,446 @@ async fn capture_native_screenshot(
     _is_jpeg: bool,
     _quality: f64,
     _crop_rect: Option<(f64, f64, f64, f64)>,
+    _max_width_px: Option<f64>,
 ) -> Result<(Vec<u8>, u32, u32), String> {
     Err("当前平台的原生子 WebView 截图暂未支持，请使用 `wise browse screenshot`".to_string())
+}
+
+/// macOS 原生 AppKit `NSEvent` 点击注入：直接派发至目标 `WKWebView`（不劫持物理光标、无需辅助功能权限），
+/// 触发 WebKit 原生 `isTrusted: true` 鼠标事件，并原生穿透跨域 `<iframe>` 与严格反爬控件。
+#[cfg(target_os = "macos")]
+async fn native_click_webview(
+    webview: &tauri::Webview,
+    x: f64,
+    y: f64,
+    right: bool,
+    double: bool,
+) -> Result<(), String> {
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{NSEventModifierFlags, NSEventType};
+    use objc2_foundation::{NSPoint, NSRect};
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+    let tx_cell = std::sync::Arc::new(Mutex::new(Some(tx)));
+    let tx_for_cb = tx_cell.clone();
+
+    webview
+        .with_webview(move |platform_webview| {
+            let res = unsafe {
+                let wk_webview = platform_webview.inner() as *mut AnyObject;
+                if wk_webview.is_null() {
+                    Err("WKWebView 实例为空".to_string())
+                } else {
+                    let window: *mut AnyObject = objc2::msg_send![wk_webview, window];
+                    if window.is_null() {
+                        Err("WKWebView 未挂载到窗口，无法派发原生点击".to_string())
+                    } else {
+                        let bounds: NSRect = objc2::msg_send![wk_webview, bounds];
+                        let is_flipped: bool = objc2::msg_send![wk_webview, isFlipped];
+                        let raw_zoom: f64 = objc2::msg_send![wk_webview, pageZoom];
+                        let zoom = if raw_zoom.is_finite() && raw_zoom > 0.0 {
+                            raw_zoom.clamp(0.25, 4.0)
+                        } else {
+                            1.0
+                        };
+                        let vx = (x * zoom).clamp(0.0, bounds.size.width.max(1.0) - 1.0);
+                        let vy = (y * zoom).clamp(0.0, bounds.size.height.max(1.0) - 1.0);
+                        let local_y = if is_flipped { vy } else { bounds.size.height - vy };
+                        let local_pt = NSPoint::new(vx, local_y);
+                        let win_pt: NSPoint = objc2::msg_send![
+                            wk_webview,
+                            convertPoint: local_pt,
+                            toView: std::ptr::null::<AnyObject>()
+                        ];
+                        let win_num: isize = objc2::msg_send![window, windowNumber];
+                        let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+                        let timestamp = if libc::clock_gettime(libc::CLOCK_UPTIME_RAW, &mut ts) == 0 {
+                            (ts.tv_sec as f64) + (ts.tv_nsec as f64) / 1_000_000_000.0
+                        } else {
+                            0.0
+                        };
+                        let flags = NSEventModifierFlags::empty();
+                        let down_type = if right {
+                            NSEventType::RightMouseDown
+                        } else {
+                            NSEventType::LeftMouseDown
+                        };
+                        let up_type = if right {
+                            NSEventType::RightMouseUp
+                        } else {
+                            NSEventType::LeftMouseUp
+                        };
+                        let clicks: isize = if double && !right { 2 } else { 1 };
+                        let mut ok = true;
+                        for click_count in 1..=clicks {
+                            let down_ev: *mut AnyObject = objc2::msg_send![
+                                objc2::class!(NSEvent),
+                                mouseEventWithType: down_type,
+                                location: win_pt,
+                                modifierFlags: flags,
+                                timestamp: timestamp,
+                                windowNumber: win_num,
+                                context: std::ptr::null::<AnyObject>(),
+                                eventNumber: 0isize,
+                                clickCount: click_count,
+                                pressure: 1.0f32
+                            ];
+                            let up_ev: *mut AnyObject = objc2::msg_send![
+                                objc2::class!(NSEvent),
+                                mouseEventWithType: up_type,
+                                location: win_pt,
+                                modifierFlags: flags,
+                                timestamp: timestamp + 0.015,
+                                windowNumber: win_num,
+                                context: std::ptr::null::<AnyObject>(),
+                                eventNumber: 0isize,
+                                clickCount: click_count,
+                                pressure: 0.0f32
+                            ];
+                            if down_ev.is_null() || up_ev.is_null() {
+                                ok = false;
+                                break;
+                            }
+                            if right {
+                                let _: () = objc2::msg_send![wk_webview, rightMouseDown: down_ev];
+                                let _: () = objc2::msg_send![wk_webview, rightMouseUp: up_ev];
+                            } else {
+                                let _: () = objc2::msg_send![wk_webview, mouseDown: down_ev];
+                                let _: () = objc2::msg_send![wk_webview, mouseUp: up_ev];
+                            }
+                        }
+                        if ok {
+                            Ok(())
+                        } else {
+                            Err("构造 macOS 原生鼠标事件失败".to_string())
+                        }
+                    }
+                }
+            };
+            if let Ok(mut g) = tx_for_cb.lock() {
+                if let Some(sender) = g.take() {
+                    let _ = sender.send(res);
+                }
+            }
+        })
+        .map_err(|e| format!("调度原生点击失败：{e}"))?;
+
+    tokio::time::timeout(Duration::from_millis(5000), rx)
+        .await
+        .map_err(|_| "原生点击超时".to_string())?
+        .map_err(|_| "原生点击回调异常关闭".to_string())?
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn native_click_webview(
+    _webview: &tauri::Webview,
+    _x: f64,
+    _y: f64,
+    _right: bool,
+    _double: bool,
+) -> Result<(), String> {
+    Err("当前平台暂不支持原生 isTrusted 点击事件注入".to_string())
+}
+
+/// 解析快捷键组合与 macOS ANSI 虚拟键码，供原生 `NSEvent` 键盘注入与单测复用。
+pub(crate) fn parse_native_key_spec(
+    raw_key: &str,
+    mut ctrl: bool,
+    mut meta: bool,
+    mut alt: bool,
+    mut shift: bool,
+) -> (String, u16, bool, bool, bool, bool) {
+    let trimmed = raw_key.trim();
+    let mut main_key = trimmed.to_string();
+    if trimmed.contains('+') && trimmed.len() > 1 {
+        let mut parts: Vec<&str> = trimmed
+            .split('+')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if let Some(last) = parts.pop() {
+            main_key = last.to_string();
+            for m in parts {
+                match m.to_ascii_lowercase().as_str() {
+                    "cmd" | "meta" | "command" | "super" => meta = true,
+                    "ctrl" | "control" => ctrl = true,
+                    "alt" | "option" | "opt" => alt = true,
+                    "shift" => shift = true,
+                    _ => {}
+                }
+            }
+        }
+    }
+    let (chars, code): (String, u16) = match main_key.to_ascii_lowercase().as_str() {
+        "enter" | "return" => ("\r".to_string(), 36),
+        "tab" => ("\t".to_string(), 48),
+        "escape" | "esc" => ("\u{1b}".to_string(), 53),
+        "backspace" => ("\u{7f}".to_string(), 51),
+        "delete" | "del" => ("\u{f728}".to_string(), 117),
+        "space" | "spacebar" | " " => (" ".to_string(), 49),
+        "arrowup" | "up" => ("\u{f700}".to_string(), 126),
+        "arrowdown" | "down" => ("\u{f701}".to_string(), 125),
+        "arrowleft" | "left" => ("\u{f702}".to_string(), 123),
+        "arrowright" | "right" => ("\u{f703}".to_string(), 124),
+        "home" => ("\u{f729}".to_string(), 115),
+        "end" => ("\u{f72b}".to_string(), 119),
+        "pageup" => ("\u{f72c}".to_string(), 116),
+        "pagedown" => ("\u{f72d}".to_string(), 121),
+        _ => {
+            let code = match main_key.chars().next().map(|c| c.to_ascii_lowercase()) {
+                Some('a') => 0,
+                Some('s') => 1,
+                Some('d') => 2,
+                Some('f') => 3,
+                Some('h') => 4,
+                Some('g') => 5,
+                Some('z') => 6,
+                Some('x') => 7,
+                Some('c') => 8,
+                Some('v') => 9,
+                Some('b') => 11,
+                Some('q') => 12,
+                Some('w') => 13,
+                Some('e') => 14,
+                Some('r') => 15,
+                Some('y') => 16,
+                Some('t') => 17,
+                Some('1') => 18,
+                Some('2') => 19,
+                Some('3') => 20,
+                Some('4') => 21,
+                Some('6') => 22,
+                Some('5') => 23,
+                Some('=') => 24,
+                Some('9') => 25,
+                Some('7') => 26,
+                Some('-') => 27,
+                Some('8') => 28,
+                Some('0') => 29,
+                Some(']') => 30,
+                Some('o') => 31,
+                Some('u') => 32,
+                Some('[') => 33,
+                Some('i') => 34,
+                Some('p') => 35,
+                Some('l') => 37,
+                Some('j') => 38,
+                Some('\'') => 39,
+                Some('k') => 40,
+                Some(';') => 41,
+                Some('\\') => 42,
+                Some(',') => 43,
+                Some('/') => 44,
+                Some('n') => 45,
+                Some('m') => 46,
+                Some('.') => 47,
+                Some('`') => 50,
+                _ => 0,
+            };
+            (main_key, code)
+        }
+    };
+    (chars, code, ctrl, meta, alt, shift)
+}
+
+/// macOS 原生 `MouseMoved` 悬停注入：真正激活 WebKit CSS `:hover` 伪类菜单与浮层，且不移动物理鼠标。
+#[cfg(target_os = "macos")]
+async fn native_hover_webview(webview: &tauri::Webview, x: f64, y: f64) -> Result<(), String> {
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{NSEventModifierFlags, NSEventType};
+    use objc2_foundation::{NSPoint, NSRect};
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+    let tx_cell = std::sync::Arc::new(Mutex::new(Some(tx)));
+    let tx_for_cb = tx_cell.clone();
+
+    webview
+        .with_webview(move |platform_webview| {
+            let res = unsafe {
+                let wk_webview = platform_webview.inner() as *mut AnyObject;
+                if wk_webview.is_null() {
+                    Err("WKWebView 实例为空".to_string())
+                } else {
+                    let window: *mut AnyObject = objc2::msg_send![wk_webview, window];
+                    if window.is_null() {
+                        Err("WKWebView 未挂载到窗口".to_string())
+                    } else {
+                        let bounds: NSRect = objc2::msg_send![wk_webview, bounds];
+                        let is_flipped: bool = objc2::msg_send![wk_webview, isFlipped];
+                        let raw_zoom: f64 = objc2::msg_send![wk_webview, pageZoom];
+                        let zoom = if raw_zoom.is_finite() && raw_zoom > 0.0 {
+                            raw_zoom.clamp(0.25, 4.0)
+                        } else {
+                            1.0
+                        };
+                        let vx = (x * zoom).clamp(0.0, bounds.size.width.max(1.0) - 1.0);
+                        let vy = (y * zoom).clamp(0.0, bounds.size.height.max(1.0) - 1.0);
+                        let local_y = if is_flipped { vy } else { bounds.size.height - vy };
+                        let local_pt = NSPoint::new(vx, local_y);
+                        let win_pt: NSPoint = objc2::msg_send![
+                            wk_webview,
+                            convertPoint: local_pt,
+                            toView: std::ptr::null::<AnyObject>()
+                        ];
+                        let win_num: isize = objc2::msg_send![window, windowNumber];
+                        let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+                        let timestamp = if libc::clock_gettime(libc::CLOCK_UPTIME_RAW, &mut ts) == 0 {
+                            (ts.tv_sec as f64) + (ts.tv_nsec as f64) / 1_000_000_000.0
+                        } else {
+                            0.0
+                        };
+                        let move_ev: *mut AnyObject = objc2::msg_send![
+                            objc2::class!(NSEvent),
+                            mouseEventWithType: NSEventType::MouseMoved,
+                            location: win_pt,
+                            modifierFlags: NSEventModifierFlags::empty(),
+                            timestamp: timestamp,
+                            windowNumber: win_num,
+                            context: std::ptr::null::<AnyObject>(),
+                            eventNumber: 0isize,
+                            clickCount: 0isize,
+                            pressure: 0.0f32
+                        ];
+                        if move_ev.is_null() {
+                            Err("构造 macOS 原生悬停事件失败".to_string())
+                        } else {
+                            let _: () = objc2::msg_send![wk_webview, mouseMoved: move_ev];
+                            Ok(())
+                        }
+                    }
+                }
+            };
+            if let Ok(mut g) = tx_for_cb.lock() {
+                if let Some(sender) = g.take() {
+                    let _ = sender.send(res);
+                }
+            }
+        })
+        .map_err(|e| format!("调度原生悬停失败：{e}"))?;
+
+    tokio::time::timeout(Duration::from_millis(3000), rx)
+        .await
+        .map_err(|_| "原生悬停超时".to_string())?
+        .map_err(|_| "原生悬停回调异常关闭".to_string())?
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn native_hover_webview(_webview: &tauri::Webview, _x: f64, _y: f64) -> Result<(), String> {
+    Ok(())
+}
+
+/// macOS 原生 `KeyDown`/`KeyUp` 键盘事件注入（`isTrusted: true`，支持跨域 iframe 与复杂快捷键）。
+#[cfg(target_os = "macos")]
+async fn native_key_webview(
+    webview: &tauri::Webview,
+    raw_key: &str,
+    ctrl: bool,
+    meta: bool,
+    alt: bool,
+    shift: bool,
+) -> Result<(), String> {
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{NSEventModifierFlags, NSEventType};
+    use objc2_foundation::{NSPoint, NSString};
+
+    let (chars, key_code, ctrl, meta, alt, shift) =
+        parse_native_key_spec(raw_key, ctrl, meta, alt, shift);
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+    let tx_cell = std::sync::Arc::new(Mutex::new(Some(tx)));
+    let tx_for_cb = tx_cell.clone();
+
+    webview
+        .with_webview(move |platform_webview| {
+            let res = unsafe {
+                let wk_webview = platform_webview.inner() as *mut AnyObject;
+                if wk_webview.is_null() {
+                    Err("WKWebView 实例为空".to_string())
+                } else {
+                    let window: *mut AnyObject = objc2::msg_send![wk_webview, window];
+                    if window.is_null() {
+                        Err("WKWebView 未挂载到窗口，无法派发原生按键".to_string())
+                    } else {
+                        let win_num: isize = objc2::msg_send![window, windowNumber];
+                        let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+                        let timestamp = if libc::clock_gettime(libc::CLOCK_UPTIME_RAW, &mut ts) == 0 {
+                            (ts.tv_sec as f64) + (ts.tv_nsec as f64) / 1_000_000_000.0
+                        } else {
+                            0.0
+                        };
+                        let mut flags = NSEventModifierFlags::empty();
+                        if ctrl {
+                            flags |= NSEventModifierFlags::Control;
+                        }
+                        if meta {
+                            flags |= NSEventModifierFlags::Command;
+                        }
+                        if alt {
+                            flags |= NSEventModifierFlags::Option;
+                        }
+                        if shift {
+                            flags |= NSEventModifierFlags::Shift;
+                        }
+                        let chars_ns = NSString::from_str(&chars);
+                        let down_ev: *mut AnyObject = objc2::msg_send![
+                            objc2::class!(NSEvent),
+                            keyEventWithType: NSEventType::KeyDown,
+                            location: NSPoint::new(0.0, 0.0),
+                            modifierFlags: flags,
+                            timestamp: timestamp,
+                            windowNumber: win_num,
+                            context: std::ptr::null::<AnyObject>(),
+                            characters: &*chars_ns,
+                            charactersIgnoringModifiers: &*chars_ns,
+                            isARepeat: false,
+                            keyCode: key_code
+                        ];
+                        let up_ev: *mut AnyObject = objc2::msg_send![
+                            objc2::class!(NSEvent),
+                            keyEventWithType: NSEventType::KeyUp,
+                            location: NSPoint::new(0.0, 0.0),
+                            modifierFlags: flags,
+                            timestamp: timestamp + 0.012,
+                            windowNumber: win_num,
+                            context: std::ptr::null::<AnyObject>(),
+                            characters: &*chars_ns,
+                            charactersIgnoringModifiers: &*chars_ns,
+                            isARepeat: false,
+                            keyCode: key_code
+                        ];
+                        if down_ev.is_null() || up_ev.is_null() {
+                            Err("构造 macOS 原生键盘事件失败".to_string())
+                        } else {
+                            let _: () = objc2::msg_send![wk_webview, keyDown: down_ev];
+                            let _: () = objc2::msg_send![wk_webview, keyUp: up_ev];
+                            Ok(())
+                        }
+                    }
+                }
+            };
+            if let Ok(mut g) = tx_for_cb.lock() {
+                if let Some(sender) = g.take() {
+                    let _ = sender.send(res);
+                }
+            }
+        })
+        .map_err(|e| format!("调度原生按键失败：{e}"))?;
+
+    tokio::time::timeout(Duration::from_millis(5000), rx)
+        .await
+        .map_err(|_| "原生按键超时".to_string())?
+        .map_err(|_| "原生按键回调异常关闭".to_string())?
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn native_key_webview(
+    _webview: &tauri::Webview,
+    _raw_key: &str,
+    _ctrl: bool,
+    _meta: bool,
+    _alt: bool,
+    _shift: bool,
+) -> Result<(), String> {
+    Err("当前平台暂不支持原生 isTrusted 按键注入".to_string())
 }
 
 const MAX_UPLOAD_FILE_BYTES: u64 = 25 * 1024 * 1024;
@@ -2414,16 +3870,46 @@ fn url_host_matches(actual: &str, requested: &str) -> bool {
     }
 }
 
+fn is_page_usable(url: &str, ready: &str, loading: bool, has_body: bool, elapsed_ms: u64) -> bool {
+    if url.is_empty() || url.starts_with("about:blank") {
+        return false;
+    }
+    if ready == "complete" {
+        return true;
+    }
+    if ready == "interactive" {
+        return !loading || (has_body && elapsed_ms >= 500);
+    }
+    false
+}
+
 async fn handle_open(app: &AppHandle, body: &Value) -> CResult<Value> {
     let started = Instant::now();
+    let start_global_gen = current_global_cancel_generation();
     let wait = bool_field(body, &["wait"], true);
+    let with_snapshot = bool_field(body, &["snapshot"], false);
+    let same_tab = bool_field(body, &["sameTab", "reuseTab", "reuse"], false);
     let timeout_ms = u64_field(body, &["timeoutMs", "timeout"], DEFAULT_OPEN_WAIT_TIMEOUT_MS)
         .clamp(500, 60_000);
 
-    // 如果指定了已有 tab label，直接导航该 tab（极速，无需走前端开新 tab）
-    if let Some(tab) = target_tab_arg(body) {
-        let label = web_preview::resolve_target_preview_label(app, Some(tab))
-            .map_err(|e| CollabError::new(codes::NOT_FOUND, e))?;
+    // 如果指定了已有 tab label、显式要求复用当前 tab、或当前活跃 tab 本身是 about:blank 空白页，
+    // 直接原地导航该 tab（零新建标签页与 WKWebView 冷启动开销）
+    let direct_tab_label = if let Some(tab) = target_tab_arg(body) {
+        Some(
+            web_preview::resolve_target_preview_label(app, Some(tab))
+                .map_err(|e| CollabError::new(codes::NOT_FOUND, e))?,
+        )
+    } else if same_tab {
+        web_preview::resolve_target_preview_label(app, None).ok()
+    } else {
+        web_preview::list_preview_tabs(app)
+            .into_iter()
+            .find(|t| t.active && t.url.starts_with("about:blank"))
+            .map(|t| t.label)
+    };
+
+    if let Some(label) = direct_tab_label {
+        let start_gen = current_cancel_generation(&label);
         let raw_url = str_field(body, &["url"])
             .ok_or_else(|| CollabError::invalid("缺少 url"))?;
         let normalized = if raw_url.contains("://") || raw_url.starts_with("about:") {
@@ -2437,23 +3923,58 @@ async fn handle_open(app: &AppHandle, body: &Value) -> CResult<Value> {
             .map_err(|e| CollabError::new(codes::NOT_FOUND, e))?;
         let _guard = AutomationSessionGuard::start(app, &label, "open", Some(&normalized));
         let prev_finished = web_preview::last_page_load_finished_ms(&label);
+        let prev_seq = web_preview::page_load_seq(&label);
         wv.navigate(parsed)
             .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e.to_string()))?;
-        if wait {
-            wait_for_webview_ready(&wv, &label, prev_finished, timeout_ms).await;
+        if wait && wait_for_webview_ready(&wv, &label, prev_finished, prev_seq, timeout_ms, start_gen).await {
+            return Err(cancelled_error());
         }
-        let state = read_basic_state(&wv).await;
-        return Ok(json!({
+        if current_cancel_generation(&label) != start_gen {
+            return Err(cancelled_error());
+        }
+        let (url, title, ready, _) = read_basic_state(&wv).await;
+        let mut out = json!({
             "opened": true,
             "label": label,
-            "url": state.0,
-            "title": state.1,
-            "readyState": state.2,
+            "url": url,
+            "title": title,
+            "readyState": ready,
             "elapsedMs": started.elapsed().as_millis() as u64,
-        }));
+        });
+        if with_snapshot {
+            if current_cancel_generation(&label) != start_gen {
+                return Err(cancelled_error());
+            }
+            if let Ok(snap) = call_runtime(
+                &wv,
+                "snapshot",
+                &json!({ "interactive": true, "viewport": true, "summary": true, "maxNodes": 140, "maxChars": 16000 }),
+                5000,
+            )
+            .await
+            {
+                if let Some(obj) = out.as_object_mut() {
+                    obj.insert("snapshot".to_string(), snap);
+                }
+            }
+        }
+        return Ok(out);
     }
 
-    // 否则走 open_web::dispatch 让 Wise 主窗口创建或聚焦对应标签页
+    // 派发前先记录已有标签页快照，避免在新标签尚未建好时误匹配旧的活跃标签页
+    let prev_tabs = web_preview::list_preview_tabs(app);
+    let prev_labels: HashSet<String> = prev_tabs.iter().map(|t| t.label.clone()).collect();
+    let prev_urls: HashMap<String, String> = prev_tabs
+        .iter()
+        .map(|t| (t.label.clone(), t.url.clone()))
+        .collect();
+    let prev_finished: HashMap<String, u64> = prev_tabs
+        .iter()
+        .map(|t| (t.label.clone(), web_preview::last_page_load_finished_ms(&t.label)))
+        .collect();
+    let reload_requested = bool_field(body, &["reload"], false);
+
+    // 走 open_web::dispatch 让 Wise 主窗口创建或聚焦对应标签页
     let mut dispatch_body = body.clone();
     if let Some(obj) = dispatch_body.as_object_mut() {
         obj.entry("focus".to_string()).or_insert(Value::Bool(true));
@@ -2473,35 +3994,85 @@ async fn handle_open(app: &AppHandle, body: &Value) -> CResult<Value> {
     let mut matched_label: Option<String> = None;
 
     while Instant::now() < deadline {
+        if current_global_cancel_generation() != start_global_gen {
+            return Err(cancelled_error());
+        }
+        let elapsed_ms = started.elapsed().as_millis() as u64;
         let tabs = web_preview::list_preview_tabs(app);
-        if let Some(found) = tabs
+        // 1) 优先匹配本次 dispatch 新建出的标签页
+        let candidate = tabs
             .iter()
-            .find(|t| url_host_matches(&t.url, &requested_url))
-            .or_else(|| tabs.iter().find(|t| t.active && !t.url.starts_with("about:blank")))
-        {
-            matched_label = Some(found.label.clone());
-            if !found.loading {
-                if let Ok(wv) = web_preview::preview_webview_checked(app, &found.label) {
-                    let (url, title, ready) = read_basic_state(&wv).await;
-                    if ready == "complete" || ready == "interactive" {
-                        return Ok(json!({
-                            "opened": true,
-                            "label": found.label,
-                            "url": url,
-                            "title": title,
-                            "readyState": ready,
-                            "elapsedMs": started.elapsed().as_millis() as u64,
-                        }));
+            .find(|t| !prev_labels.contains(&t.label) && !t.url.starts_with("about:blank"))
+            // 2) 其次匹配域名/URL 与目标一致的已有标签页（若有 reload 则等待刷新完成）
+            .or_else(|| {
+                tabs.iter().find(|t| {
+                    if !url_host_matches(&t.url, &requested_url) {
+                        return false;
                     }
+                    if reload_requested {
+                        let prev = prev_finished.get(&t.label).copied().unwrap_or(0);
+                        web_preview::last_page_load_finished_ms(&t.label) > prev || elapsed_ms >= 800
+                    } else {
+                        true
+                    }
+                })
+            })
+            // 3) 兜底：若目标发生跨域重定向，匹配 URL 已变化的活跃标签页（至少等待 350ms 给前端建表）
+            .or_else(|| {
+                if elapsed_ms < 350 {
+                    return None;
+                }
+                tabs.iter().find(|t| {
+                    t.active
+                        && !t.url.starts_with("about:blank")
+                        && prev_urls.get(&t.label).map(String::as_str) != Some(t.url.as_str())
+                })
+            });
+
+        if let Some(found) = candidate {
+            matched_label = Some(found.label.clone());
+            if let Ok(wv) = web_preview::preview_webview_checked(app, &found.label) {
+                let (url, title, ready, has_body) = read_basic_state(&wv).await;
+                if is_page_usable(&url, &ready, found.loading, has_body, elapsed_ms) {
+                    if current_global_cancel_generation() != start_global_gen {
+                        return Err(cancelled_error());
+                    }
+                    let mut out = json!({
+                        "opened": true,
+                        "label": found.label,
+                        "url": url,
+                        "title": title,
+                        "readyState": ready,
+                        "elapsedMs": started.elapsed().as_millis() as u64,
+                    });
+                    if with_snapshot {
+                        if let Ok(snap) = call_runtime(
+                            &wv,
+                            "snapshot",
+                            &json!({ "interactive": true, "viewport": true, "summary": true, "maxNodes": 140, "maxChars": 16000 }),
+                            5000,
+                        )
+                        .await
+                        {
+                            if let Some(obj) = out.as_object_mut() {
+                                obj.insert("snapshot".to_string(), snap);
+                            }
+                        }
+                    }
+                    return Ok(out);
                 }
             }
         }
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        web_preview::wait_state_change_or_timeout(Duration::from_millis(WAIT_POLL_INTERVAL_MS)).await;
+    }
+
+    if current_global_cancel_generation() != start_global_gen {
+        return Err(cancelled_error());
     }
 
     if let Some(label) = matched_label {
         if let Ok(wv) = web_preview::preview_webview_checked(app, &label) {
-            let (url, title, ready) = read_basic_state(&wv).await;
+            let (url, title, ready, _) = read_basic_state(&wv).await;
             return Ok(json!({
                 "opened": true,
                 "label": label,
@@ -2517,10 +4088,10 @@ async fn handle_open(app: &AppHandle, body: &Value) -> CResult<Value> {
     Ok(dispatched)
 }
 
-async fn read_basic_state(wv: &tauri::Webview) -> (String, String, String) {
+async fn read_basic_state(wv: &tauri::Webview) -> (String, String, String, bool) {
     if let Ok(val) = eval_webview_json(
         wv,
-        "JSON.stringify({url:location.href,title:document.title||'',readyState:document.readyState})",
+        "JSON.stringify({url:location.href,title:document.title||'',readyState:document.readyState,hasBody:Boolean(document.body&&document.body.childElementCount>0)})",
         1500,
     )
     .await
@@ -2528,49 +4099,173 @@ async fn read_basic_state(wv: &tauri::Webview) -> (String, String, String) {
         let url = val.get("url").and_then(Value::as_str).unwrap_or("").to_string();
         let title = val.get("title").and_then(Value::as_str).unwrap_or("").to_string();
         let ready = val.get("readyState").and_then(Value::as_str).unwrap_or("").to_string();
+        let has_body = val.get("hasBody").and_then(Value::as_bool).unwrap_or(false);
         if !url.is_empty() {
-            return (url, title, ready);
+            return (url, title, ready, has_body);
         }
     }
     let fallback_url = wv.url().map(|u| u.as_str().to_string()).unwrap_or_default();
-    (fallback_url, String::new(), String::new())
+    (fallback_url, String::new(), String::new(), false)
 }
 
 async fn wait_for_webview_ready(
     wv: &tauri::Webview,
     label: &str,
     prev_finished_ms: u64,
+    prev_seq: u64,
     timeout_ms: u64,
-) {
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-    // 给原生导航留一点启动窗口
-    tokio::time::sleep(Duration::from_millis(120)).await;
+    start_gen: u64,
+) -> bool {
+    if current_cancel_generation(label) != start_gen {
+        return true;
+    }
+    let started = Instant::now();
+    let deadline = started + Duration::from_millis(timeout_ms);
+    // 事件驱动等待原生导航启动（收到 page-load 事件立即唤醒，无需干等 80ms）
+    web_preview::wait_state_change_or_timeout(Duration::from_millis(80)).await;
     while Instant::now() < deadline {
-        if web_preview::last_page_load_finished_ms(label) > prev_finished_ms {
-            let (_, _, ready) = read_basic_state(wv).await;
-            if ready == "complete" || ready == "interactive" {
-                return;
+        if current_cancel_generation(label) != start_gen {
+            return true;
+        }
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        let finished = web_preview::last_page_load_finished_ms(label) > prev_finished_ms;
+        let seq_bumped = web_preview::page_load_seq(label) != prev_seq;
+        if finished || (seq_bumped && elapsed_ms >= 350) {
+            let (url, _, ready, has_body) = read_basic_state(wv).await;
+            if is_page_usable(&url, &ready, !finished, has_body, elapsed_ms) {
+                return current_cancel_generation(label) != start_gen;
             }
         }
-        tokio::time::sleep(Duration::from_millis(WAIT_POLL_INTERVAL_MS)).await;
+        web_preview::wait_state_change_or_timeout(Duration::from_millis(WAIT_POLL_INTERVAL_MS)).await;
+    }
+    current_cancel_generation(label) != start_gen
+}
+
+/// 当 click / fill --enter / press Enter 触发 `target="_blank"` 或 `window.open` 开新标签页时，
+/// 自动等待新标签页就绪并把新标签页的 `label` / `url` / `title` 返回给调用方，避免 AI 迷失在旧标签页。
+async fn maybe_follow_new_tab(
+    app: &AppHandle,
+    source_label: &str,
+    prev_nw_seq: u64,
+    prev_labels: &HashSet<String>,
+    may_open_new_tab: bool,
+    start_gen: u64,
+    mut res: Value,
+) -> CResult<Value> {
+    if current_cancel_generation(source_label) != start_gen {
+        return Err(cancelled_error());
+    }
+    let mut triggered = web_preview::current_new_window_seq() > prev_nw_seq;
+    if !triggered && may_open_new_tab {
+        let probe_deadline = Instant::now() + Duration::from_millis(180);
+        while Instant::now() < probe_deadline {
+            if current_cancel_generation(source_label) != start_gen {
+                return Err(cancelled_error());
+            }
+            if web_preview::current_new_window_seq() > prev_nw_seq {
+                triggered = true;
+                break;
+            }
+            web_preview::wait_state_change_or_timeout(Duration::from_millis(20)).await;
+        }
+    }
+    if !triggered {
+        return Ok(res);
+    }
+
+    let started = Instant::now();
+    let deadline = started + Duration::from_millis(6_000);
+    let mut new_label: Option<String> = None;
+
+    while Instant::now() < deadline {
+        if current_cancel_generation(source_label) != start_gen {
+            return Err(cancelled_error());
+        }
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        let tabs = web_preview::list_preview_tabs(app);
+        if let Some(found) = tabs
+            .iter()
+            .find(|t| !prev_labels.contains(&t.label) && !t.url.starts_with("about:blank"))
+        {
+            new_label = Some(found.label.clone());
+            if let Ok(wv) = web_preview::preview_webview_checked(app, &found.label) {
+                let (url, title, ready, has_body) = read_basic_state(&wv).await;
+                if is_page_usable(&url, &ready, found.loading, has_body, elapsed_ms) {
+                    if let Some(obj) = res.as_object_mut() {
+                        obj.insert("openedNewTab".to_string(), json!(true));
+                        obj.insert("previousLabel".to_string(), json!(source_label));
+                        obj.insert("label".to_string(), json!(found.label));
+                        obj.insert("url".to_string(), json!(url));
+                        obj.insert("title".to_string(), json!(title));
+                        obj.insert("readyState".to_string(), json!(ready));
+                    }
+                    return Ok(res);
+                }
+            }
+        }
+        web_preview::wait_state_change_or_timeout(Duration::from_millis(WAIT_POLL_INTERVAL_MS)).await;
+    }
+
+    if current_cancel_generation(source_label) != start_gen {
+        return Err(cancelled_error());
+    }
+
+    if let Some(lbl) = new_label {
+        if let Ok(wv) = web_preview::preview_webview_checked(app, &lbl) {
+            let (url, title, ready, _) = read_basic_state(&wv).await;
+            if let Some(obj) = res.as_object_mut() {
+                obj.insert("openedNewTab".to_string(), json!(true));
+                obj.insert("previousLabel".to_string(), json!(source_label));
+                obj.insert("label".to_string(), json!(lbl));
+                obj.insert("url".to_string(), json!(url));
+                obj.insert("title".to_string(), json!(title));
+                obj.insert("readyState".to_string(), json!(ready));
+            }
+        }
+    }
+    Ok(res)
+}
+
+fn resolve_auto_wait_ms(body: &Value, default_ms: u64) -> u64 {
+    if bool_field(body, &["noWait", "no_wait"], false) {
+        return 0;
+    }
+    if let Some(explicit) = body
+        .get("waitMs")
+        .or_else(|| body.get("wait"))
+        .and_then(Value::as_u64)
+    {
+        return explicit.min(30_000);
+    }
+    if str_field(body, &["target", "selector"]).is_some() {
+        default_ms
+    } else {
+        0
     }
 }
 
-async fn maybe_wait_for_target(
+/// 零额外开销的智能自动等待：先直接尝试执行（元素已就绪时仅 1 次 IPC）；
+/// 仅当返回 `notFound: true` 时在 `wait_ms` 窗口内自动轮询重试，消除动态弹窗/SPA 渲染竞态。
+async fn call_runtime_with_auto_wait(
     wv: &tauri::Webview,
     label: &str,
-    body: &Value,
-) -> CResult<()> {
-    let wait_ms = u64_field(body, &["waitMs", "wait"], 0).min(30_000);
-    let Some(target) = str_field(body, &["target"]) else {
-        return Ok(());
-    };
-    if wait_ms == 0 {
-        return Ok(());
+    method: &str,
+    args: &Value,
+    timeout_ms: u64,
+    wait_ms: u64,
+) -> CResult<Value> {
+    let first = call_runtime(wv, method, args, timeout_ms)
+        .await
+        .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
+    let is_not_found = first.get("ok").and_then(Value::as_bool) == Some(false)
+        && first.get("notFound").and_then(Value::as_bool) == Some(true);
+    if !is_not_found || wait_ms == 0 {
+        return Ok(first);
     }
+
     let start_gen = current_cancel_generation(label);
     let deadline = Instant::now() + Duration::from_millis(wait_ms);
-    let wait_payload = json!({ "target": target });
+    let mut last = first;
     while Instant::now() < deadline {
         if current_cancel_generation(label) != start_gen {
             return Err(CollabError::new(
@@ -2578,14 +4273,148 @@ async fn maybe_wait_for_target(
                 "用户已接管内置浏览器控制权",
             ));
         }
-        if let Ok(res) = call_runtime(wv, "checkWait", &wait_payload, 1500).await {
-            if res.get("done").and_then(Value::as_bool) == Some(true) {
-                return Ok(());
+        tokio::time::sleep(Duration::from_millis(WAIT_POLL_INTERVAL_MS)).await;
+        match call_runtime(wv, method, args, timeout_ms.min(2500)).await {
+            Ok(res) => {
+                let still_not_found = res.get("ok").and_then(Value::as_bool) == Some(false)
+                    && res.get("notFound").and_then(Value::as_bool) == Some(true);
+                last = res;
+                if !still_not_found {
+                    return Ok(last);
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(last)
+}
+
+/// 若同标签页点击/提交触发了整页导航，自动等待页面达到可用态再返回，避免 `--snapshot` 读到旧页面。
+async fn maybe_wait_same_tab_nav(
+    wv: &tauri::Webview,
+    label: &str,
+    prev_seq: u64,
+    prev_finished: u64,
+    prev_url: &str,
+    start_gen: u64,
+    mut out: Value,
+) -> CResult<Value> {
+    if current_cancel_generation(label) != start_gen {
+        return Err(cancelled_error());
+    }
+    if out.get("openedNewTab").and_then(Value::as_bool) == Some(true) {
+        return Ok(out);
+    }
+    let mut nav_started = web_preview::page_load_seq(label) != prev_seq
+        || wv.url().map(|u| u.as_str().to_string()).unwrap_or_default() != prev_url;
+    if !nav_started {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        if current_cancel_generation(label) != start_gen {
+            return Err(cancelled_error());
+        }
+        nav_started = web_preview::page_load_seq(label) != prev_seq
+            || wv.url().map(|u| u.as_str().to_string()).unwrap_or_default() != prev_url;
+    }
+    if !nav_started {
+        return Ok(out);
+    }
+    if wait_for_webview_ready(wv, label, prev_finished, prev_seq, 6_000, start_gen).await {
+        return Err(cancelled_error());
+    }
+    let (url, title, ready, _) = read_basic_state(wv).await;
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("navigated".to_string(), json!(true));
+        obj.insert("url".to_string(), json!(url));
+        obj.insert("title".to_string(), json!(title));
+        obj.insert("readyState".to_string(), json!(ready));
+    }
+    Ok(out)
+}
+
+/// SPA 详情页/结果页快速内容就绪等待：避免刚跳完还处在骨架屏/加载态就截图或快照。
+/// 内容已渲染时在 <30ms 内直接放行，最多等待 `max_ms`。
+async fn wait_for_spa_content_settled(
+    wv: &tauri::Webview,
+    label: &str,
+    start_gen: u64,
+    max_ms: u64,
+) -> bool {
+    let started = Instant::now();
+    let deadline = started + Duration::from_millis(max_ms);
+    while Instant::now() < deadline {
+        if current_cancel_generation(label) != start_gen {
+            return true;
+        }
+        if let Ok(val) = eval_webview_json(
+            wv,
+            "(function(){var p=window.__wiseProbe;var inf=p?(typeof p.getActiveInflight==='function'?p.getActiveInflight():(p.inflight||0)):0;var t=document.body?(document.body.textContent||'').trim().length:0;return JSON.stringify({t:t,inf:inf,rs:document.readyState});})()",
+            800,
+        )
+        .await
+        {
+            let text_len = val.get("t").and_then(Value::as_u64).unwrap_or(0);
+            let inflight = val.get("inf").and_then(Value::as_u64).unwrap_or(0);
+            let rs = val.get("rs").and_then(Value::as_str).unwrap_or("");
+            let elapsed = started.elapsed().as_millis() as u64;
+            if (text_len >= 80 && inflight == 0) || (text_len >= 200 && elapsed >= 450) || (rs == "complete" && elapsed >= 700) {
+                return false;
             }
         }
-        tokio::time::sleep(Duration::from_millis(WAIT_POLL_INTERVAL_MS)).await;
+        web_preview::wait_state_change_or_timeout(Duration::from_millis(70)).await;
     }
-    Ok(())
+    current_cancel_generation(label) != start_gen
+}
+
+async fn maybe_attach_post_snapshot(
+    app: &AppHandle,
+    fallback_label: &str,
+    body: &Value,
+    start_gen: u64,
+    mut out: Value,
+) -> CResult<Value> {
+    if current_cancel_generation(fallback_label) != start_gen {
+        return Err(cancelled_error());
+    }
+    if !bool_field(body, &["snapshot"], false) {
+        return Ok(out);
+    }
+    let opened_new_tab = out.get("openedNewTab").and_then(Value::as_bool) == Some(true);
+    let navigated = out.get("navigated").and_then(Value::as_bool) == Some(true);
+    let target_label = out
+        .get("label")
+        .and_then(Value::as_str)
+        .unwrap_or(fallback_label)
+        .to_string();
+    let target_gen = if target_label == fallback_label {
+        start_gen
+    } else {
+        current_cancel_generation(&target_label)
+    };
+    if let Ok(target_wv) = web_preview::preview_webview_checked(app, &target_label) {
+        if opened_new_tab || navigated {
+            if wait_for_spa_content_settled(&target_wv, &target_label, target_gen, 1200).await {
+                return Err(cancelled_error());
+            }
+        } else {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if current_cancel_generation(fallback_label) != start_gen {
+            return Err(cancelled_error());
+        }
+        if let Ok(snap) = call_runtime(
+            &target_wv,
+            "snapshot",
+            &json!({ "interactive": true, "viewport": true, "summary": true, "maxNodes": 140, "maxChars": 16000 }),
+            4000,
+        )
+        .await
+        {
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert("snapshot".to_string(), snap);
+            }
+        }
+    }
+    Ok(out)
 }
 
 async fn run_single_action(
@@ -2594,10 +4423,45 @@ async fn run_single_action(
     wv: &tauri::Webview,
     action: &str,
     body: &Value,
+    default_auto_wait_ms: u64,
 ) -> CResult<Value> {
+    let start_gen = current_cancel_generation(label);
     let timeout_ms = u64_field(body, &["timeoutMs", "timeout"], DEFAULT_EVAL_TIMEOUT_MS)
         .clamp(500, 60_000);
+    let auto_wait_ms = resolve_auto_wait_ms(body, default_auto_wait_ms);
     match action {
+        "inspect" => {
+            let mut opts = body.clone();
+            if let Some(obj) = opts.as_object_mut() {
+                obj.entry("interactive".to_string()).or_insert(Value::Bool(true));
+                obj.entry("viewport".to_string()).or_insert(Value::Bool(true));
+                obj.entry("summary".to_string()).or_insert(Value::Bool(true));
+                obj.entry("maxNodes".to_string()).or_insert(json!(140));
+                obj.entry("maxChars".to_string()).or_insert(json!(16000));
+            }
+            let res = call_runtime(wv, "snapshot", &opts, timeout_ms)
+                .await
+                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
+            check_runtime_ok(res, label)
+        }
+        "extract" => {
+            let res = call_runtime(wv, "extract", body, timeout_ms)
+                .await
+                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
+            check_runtime_ok(res, label)
+        }
+        "fill-form" | "fillform" | "fill_form" => {
+            let payload = if body.get("fields").is_some() {
+                body.clone()
+            } else {
+                json!({ "fields": body })
+            };
+            let res = call_runtime(wv, "fillForm", &payload, timeout_ms)
+                .await
+                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
+            let checked = check_runtime_ok(res, label)?;
+            maybe_attach_post_snapshot(app, label, body, start_gen, checked).await
+        }
         "snapshot" => {
             let res = call_runtime(wv, "snapshot", body, timeout_ms)
                 .await
@@ -2605,21 +4469,89 @@ async fn run_single_action(
             check_runtime_ok(res, label)
         }
         "click" => {
-            maybe_wait_for_target(wv, label, body).await?;
-            let res = call_runtime(wv, "click", body, timeout_ms)
-                .await
-                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
-            check_runtime_ok(res, label)
+            let prev_nw_seq = web_preview::current_new_window_seq();
+            let prev_seq = web_preview::page_load_seq(label);
+            let prev_finished = web_preview::last_page_load_finished_ms(label);
+            let prev_url = wv.url().map(|u| u.as_str().to_string()).unwrap_or_default();
+            let prev_labels: HashSet<String> = web_preview::list_preview_tabs(app)
+                .into_iter()
+                .map(|t| t.label)
+                .collect();
+            let force_native = bool_field(body, &["native"], false);
+            let right = bool_field(body, &["right"], false);
+            let double = bool_field(body, &["double"], false);
+
+            let checked = if force_native {
+                let mut dry_body = body.clone();
+                if let Some(obj) = dry_body.as_object_mut() {
+                    obj.insert("dryRun".to_string(), Value::Bool(true));
+                }
+                let res = call_runtime_with_auto_wait(wv, label, "click", &dry_body, timeout_ms, auto_wait_ms).await?;
+                let mut located = check_runtime_ok(res, label)?;
+                let x = located.get("x").and_then(Value::as_f64).ok_or_else(|| {
+                    CollabError::new(codes::INVALID_STATE, "未能计算目标坐标以执行原生点击")
+                })?;
+                let y = located.get("y").and_then(Value::as_f64).ok_or_else(|| {
+                    CollabError::new(codes::INVALID_STATE, "未能计算目标坐标以执行原生点击")
+                })?;
+                native_click_webview(wv, x, y, right, double)
+                    .await
+                    .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
+                if let Some(obj) = located.as_object_mut() {
+                    obj.insert("native".to_string(), Value::Bool(true));
+                }
+                located
+            } else {
+                let res = call_runtime_with_auto_wait(wv, label, "click", body, timeout_ms, auto_wait_ms).await?;
+                let mut clicked = check_runtime_ok(res, label)?;
+                // 命中跨域 <iframe> 时自动无缝回退为 AppKit 原生点击（isTrusted=true + 跨源穿透）
+                if clicked.get("crossOriginIframe").and_then(Value::as_bool) == Some(true) {
+                    if let (Some(x), Some(y)) = (
+                        clicked.get("x").and_then(Value::as_f64),
+                        clicked.get("y").and_then(Value::as_f64),
+                    ) {
+                        native_click_webview(wv, x, y, right, double)
+                            .await
+                            .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
+                        if let Some(obj) = clicked.as_object_mut() {
+                            obj.insert("native".to_string(), Value::Bool(true));
+                            obj.insert("nativeFallback".to_string(), Value::Bool(true));
+                        }
+                    }
+                }
+                clicked
+            };
+            let may_open = checked.get("mayOpenNewTab").and_then(Value::as_bool).unwrap_or(false);
+            let followed = maybe_follow_new_tab(app, label, prev_nw_seq, &prev_labels, may_open, start_gen, checked).await?;
+            let settled = maybe_wait_same_tab_nav(wv, label, prev_seq, prev_finished, &prev_url, start_gen, followed).await?;
+            maybe_attach_post_snapshot(app, label, body, start_gen, settled).await
         }
         "fill" => {
-            maybe_wait_for_target(wv, label, body).await?;
-            let res = call_runtime(wv, "fill", body, timeout_ms)
-                .await
-                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
-            check_runtime_ok(res, label)
+            let enter = bool_field(body, &["enter"], false);
+            let prev_nw_seq = if enter { web_preview::current_new_window_seq() } else { 0 };
+            let prev_seq = if enter { web_preview::page_load_seq(label) } else { 0 };
+            let prev_finished = if enter { web_preview::last_page_load_finished_ms(label) } else { 0 };
+            let prev_url = if enter { wv.url().map(|u| u.as_str().to_string()).unwrap_or_default() } else { String::new() };
+            let prev_labels: HashSet<String> = if enter {
+                web_preview::list_preview_tabs(app)
+                    .into_iter()
+                    .map(|t| t.label)
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+            let res = call_runtime_with_auto_wait(wv, label, "fill", body, timeout_ms, auto_wait_ms).await?;
+            let checked = check_runtime_ok(res, label)?;
+            let settled = if enter {
+                let may_open = checked.get("mayOpenNewTab").and_then(Value::as_bool).unwrap_or(false);
+                let followed = maybe_follow_new_tab(app, label, prev_nw_seq, &prev_labels, may_open, start_gen, checked).await?;
+                maybe_wait_same_tab_nav(wv, label, prev_seq, prev_finished, &prev_url, start_gen, followed).await?
+            } else {
+                checked
+            };
+            maybe_attach_post_snapshot(app, label, body, start_gen, settled).await
         }
         "type" => {
-            maybe_wait_for_target(wv, label, body).await?;
             let mut patched = body.clone();
             if let Some(obj) = patched.as_object_mut() {
                 if !obj.contains_key("value") {
@@ -2629,36 +4561,99 @@ async fn run_single_action(
                 }
                 obj.entry("append".to_string()).or_insert(Value::Bool(true));
             }
-            let res = call_runtime(wv, "fill", &patched, timeout_ms)
-                .await
-                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
-            check_runtime_ok(res, label)
+            let res = call_runtime_with_auto_wait(wv, label, "fill", &patched, timeout_ms, auto_wait_ms).await?;
+            let checked = check_runtime_ok(res, label)?;
+            maybe_attach_post_snapshot(app, label, body, start_gen, checked).await
         }
         "select" => {
-            maybe_wait_for_target(wv, label, body).await?;
-            let res = call_runtime(wv, "select", body, timeout_ms)
-                .await
-                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
-            check_runtime_ok(res, label)
+            let res = call_runtime_with_auto_wait(wv, label, "select", body, timeout_ms, auto_wait_ms).await?;
+            let checked = check_runtime_ok(res, label)?;
+            maybe_attach_post_snapshot(app, label, body, start_gen, checked).await
         }
         "press" | "key" => {
-            let res = call_runtime(wv, "press", body, timeout_ms)
+            let raw_key = str_field(body, &["key"])
+                .ok_or_else(|| CollabError::invalid("press 需要 key 参数"))?;
+            let is_enter = raw_key.eq_ignore_ascii_case("enter")
+                || raw_key.eq_ignore_ascii_case("return");
+            let force_native = bool_field(body, &["native"], false);
+            let prev_nw_seq = if is_enter { web_preview::current_new_window_seq() } else { 0 };
+            let prev_seq = if is_enter { web_preview::page_load_seq(label) } else { 0 };
+            let prev_finished = if is_enter { web_preview::last_page_load_finished_ms(label) } else { 0 };
+            let prev_url = if is_enter {
+                wv.url().map(|u| u.as_str().to_string()).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let prev_labels: HashSet<String> = if is_enter {
+                web_preview::list_preview_tabs(app)
+                    .into_iter()
+                    .map(|t| t.label)
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+            let checked = if force_native {
+                let mut dry_body = body.clone();
+                if let Some(obj) = dry_body.as_object_mut() {
+                    obj.insert("dryRun".to_string(), Value::Bool(true));
+                }
+                let mut meta_out = if str_field(body, &["target"]).is_some() {
+                    let res = call_runtime_with_auto_wait(wv, label, "press", &dry_body, timeout_ms, auto_wait_ms).await?;
+                    check_runtime_ok(res, label)?
+                } else {
+                    json!({ "ok": true, "label": label, "key": raw_key })
+                };
+                native_key_webview(
+                    wv,
+                    raw_key,
+                    bool_field(body, &["ctrl"], false),
+                    bool_field(body, &["meta"], false),
+                    bool_field(body, &["alt"], false),
+                    bool_field(body, &["shift"], false),
+                )
                 .await
                 .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
-            check_runtime_ok(res, label)
+                if let Some(obj) = meta_out.as_object_mut() {
+                    obj.insert("native".to_string(), Value::Bool(true));
+                }
+                meta_out
+            } else {
+                let res = call_runtime(wv, "press", body, timeout_ms)
+                    .await
+                    .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
+                check_runtime_ok(res, label)?
+            };
+            let settled = if is_enter {
+                let may_open = checked.get("mayOpenNewTab").and_then(Value::as_bool).unwrap_or(false);
+                let followed = maybe_follow_new_tab(app, label, prev_nw_seq, &prev_labels, may_open, start_gen, checked).await?;
+                maybe_wait_same_tab_nav(wv, label, prev_seq, prev_finished, &prev_url, start_gen, followed).await?
+            } else {
+                checked
+            };
+            maybe_attach_post_snapshot(app, label, body, start_gen, settled).await
         }
         "hover" => {
-            maybe_wait_for_target(wv, label, body).await?;
-            let res = call_runtime(wv, "hover", body, timeout_ms)
-                .await
-                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
-            check_runtime_ok(res, label)
+            let res = call_runtime_with_auto_wait(wv, label, "hover", body, timeout_ms, auto_wait_ms).await?;
+            let mut checked = check_runtime_ok(res, label)?;
+            // 同步派发 macOS 原生 MouseMoved，真正触发 WebKit CSS `:hover` 伪类下拉菜单与浮层
+            if let (Some(x), Some(y)) = (
+                checked.get("x").and_then(Value::as_f64),
+                checked.get("y").and_then(Value::as_f64),
+            ) {
+                if native_hover_webview(wv, x, y).await.is_ok() {
+                    if let Some(obj) = checked.as_object_mut() {
+                        obj.insert("nativeHover".to_string(), Value::Bool(true));
+                    }
+                }
+            }
+            maybe_attach_post_snapshot(app, label, body, start_gen, checked).await
         }
         "scroll" => {
             let res = call_runtime(wv, "scroll", body, timeout_ms)
                 .await
                 .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
-            check_runtime_ok(res, label)
+            let checked = check_runtime_ok(res, label)?;
+            maybe_attach_post_snapshot(app, label, body, start_gen, checked).await
         }
         "drag" => {
             let res = call_runtime(wv, "drag", body, timeout_ms)
@@ -2679,15 +4674,11 @@ async fn run_single_action(
             check_runtime_ok(res, label)
         }
         "upload" => {
-            maybe_wait_for_target(wv, label, body).await?;
             let payload = build_upload_payload(body)?;
-            let res = call_runtime(wv, "upload", &payload, timeout_ms)
-                .await
-                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
+            let res = call_runtime_with_auto_wait(wv, label, "upload", &payload, timeout_ms, auto_wait_ms).await?;
             check_runtime_ok(res, label)
         }
         "paste" => {
-            maybe_wait_for_target(wv, label, body).await?;
             let mut payload = json!({});
             if let Some(target) = str_field(body, &["target", "selector"]) {
                 payload["target"] = json!(target);
@@ -2718,9 +4709,7 @@ async fn run_single_action(
                     "paste 需要提供 text、html 或 image/file 参数",
                 ));
             }
-            let res = call_runtime(wv, "paste", &payload, timeout_ms)
-                .await
-                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
+            let res = call_runtime_with_auto_wait(wv, label, "paste", &payload, timeout_ms, auto_wait_ms).await?;
             check_runtime_ok(res, label)
         }
         "console" => {
@@ -2887,11 +4876,18 @@ async fn run_single_action(
                 }
                 return Ok(json!({ "waited": true, "ms": clamped, "label": label }));
             }
+            let is_idle_wait = bool_field(body, &["idle", "networkIdle"], false);
+            let default_timeout = if is_idle_wait {
+                DEFAULT_IDLE_WAIT_TIMEOUT_MS
+            } else {
+                DEFAULT_WAIT_TIMEOUT_MS
+            };
             let wait_timeout =
-                u64_field(body, &["timeoutMs", "timeout"], DEFAULT_WAIT_TIMEOUT_MS)
+                u64_field(body, &["timeoutMs", "timeout"], default_timeout)
                     .clamp(200, 60_000);
             let deadline = Instant::now() + Duration::from_millis(wait_timeout);
             let started = Instant::now();
+            let mut last_ready_state = String::new();
             while Instant::now() < deadline {
                 if current_cancel_generation(label) != start_gen {
                     return Err(CollabError::new(
@@ -2899,16 +4895,40 @@ async fn run_single_action(
                         "用户已接管内置浏览器控制权",
                     ));
                 }
-                if let Ok(res) = call_runtime(wv, "checkWait", body, 2000).await {
+                let mut check_body = body.clone();
+                if let Some(obj) = check_body.as_object_mut() {
+                    obj.insert("elapsedMs".to_string(), json!(started.elapsed().as_millis() as u64));
+                }
+                if let Ok(res) = call_runtime(wv, "checkWait", &check_body, 2000).await {
+                    if res.get("userCancelled").and_then(Value::as_bool) == Some(true) {
+                        bump_cancel_generation(label);
+                        web_preview::emit_automation_state(app, label, false, "idle", None);
+                        return Err(cancelled_error());
+                    }
+                    if let Some(rs) = res.get("readyState").and_then(Value::as_str) {
+                        last_ready_state = rs.to_string();
+                    }
                     if res.get("done").and_then(Value::as_bool) == Some(true) {
                         return Ok(json!({
                             "waited": true,
+                            "settled": true,
                             "label": label,
                             "elapsedMs": started.elapsed().as_millis() as u64,
                         }));
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(WAIT_POLL_INTERVAL_MS)).await;
+            }
+            // wait --idle 兜底：若页面已达到 interactive/complete，仅后台广告或长轮询未静默，
+            // 直接软完成返回，避免报错迫使 Agent 反复重试浪费轮次。
+            if is_idle_wait && (last_ready_state == "complete" || last_ready_state == "interactive") {
+                return Ok(json!({
+                    "waited": true,
+                    "settled": false,
+                    "readyState": last_ready_state,
+                    "label": label,
+                    "elapsedMs": started.elapsed().as_millis() as u64,
+                }));
             }
             Err(CollabError::new(
                 codes::INVALID_STATE,
@@ -2917,15 +4937,31 @@ async fn run_single_action(
         }
         "screenshot" => {
             let som = bool_field(body, &["som"], false);
-            let is_jpeg = bool_field(body, &["jpeg", "jpg"], false)
+            let explicit_png = bool_field(body, &["png"], false)
+                || str_field(body, &["format"])
+                    .map(|f| f.eq_ignore_ascii_case("png"))
+                    .unwrap_or(false);
+            let explicit_jpeg = bool_field(body, &["jpeg", "jpg"], false)
                 || str_field(body, &["format"])
                     .map(|f| f.eq_ignore_ascii_case("jpeg") || f.eq_ignore_ascii_case("jpg"))
                     .unwrap_or(false);
+            // SoM 截图默认走高压缩比 JPEG（除非显式要求 PNG），文件直降 15-30x，大幅加速多模态读图
+            let is_jpeg = explicit_jpeg || (som && !explicit_png);
             let quality = body
                 .get("quality")
                 .and_then(Value::as_f64)
                 .map(|q| if q > 1.0 { q / 100.0 } else { q })
-                .unwrap_or(0.82);
+                .unwrap_or(if som { 0.78 } else { 0.82 });
+            let full_res = bool_field(body, &["fullRes", "full_res", "retina"], false);
+            let max_width_px = if full_res {
+                None
+            } else {
+                Some(
+                    body.get("maxWidth")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(DEFAULT_SCREENSHOT_MAX_PX),
+                )
+            };
             let out_path = resolve_screenshot_path(str_field(body, &["out", "path"]), is_jpeg)
                 .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
 
@@ -2963,33 +4999,45 @@ async fn run_single_action(
                 None
             };
 
-            // 隐藏 FX 光标，按需开启 SoM 编号角标
-            let _ = eval_webview_json(
-                wv,
-                "window.__wiseAuto && window.__wiseAuto.fx && window.__wiseAuto.fx.hide(); 'ok'",
-                1000,
-            )
-            .await;
+            // 单次 IPC 隐藏 FX 并按需渲染 SoM 角标（同时取回可见 @eN 索引表，免去额外 snapshot 轮次）
+            let mut som_tree: Option<String> = None;
+            let mut som_count: Option<u64> = None;
             if som {
-                let _ = call_runtime(wv, "som", &json!(true), 3000).await;
-                tokio::time::sleep(Duration::from_millis(40)).await;
+                if let Ok(som_res) = call_runtime(
+                    wv,
+                    "som",
+                    &json!({ "show": true, "hideFx": true, "refresh": true }),
+                    3000,
+                )
+                .await
+                {
+                    som_count = som_res.get("count").and_then(Value::as_u64);
+                    som_tree = som_res
+                        .get("tree")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                }
+                tokio::time::sleep(Duration::from_millis(16)).await;
+            } else {
+                let _ = wv.eval("window.__wiseAuto&&window.__wiseAuto.fx&&window.__wiseAuto.fx.hide()");
             }
-            let captured = capture_native_screenshot(wv, is_jpeg, quality, crop_rect).await;
+
+            let captured =
+                capture_native_screenshot(wv, is_jpeg, quality, crop_rect, max_width_px).await;
+
+            // 截图完成后异步清理 SoM 角标与恢复 FX，不阻塞返回
             if som {
-                let _ = call_runtime(wv, "som", &json!(false), 2000).await;
+                let _ = wv.eval("window.__wiseAuto&&window.__wiseAuto.som&&window.__wiseAuto.som({show:false,showFx:true})");
+            } else {
+                let _ = wv.eval("window.__wiseAuto&&window.__wiseAuto.fx&&window.__wiseAuto.fx.show()");
             }
-            let _ = eval_webview_json(
-                wv,
-                "window.__wiseAuto && window.__wiseAuto.fx && window.__wiseAuto.fx.show(); 'ok'",
-                1000,
-            )
-            .await;
 
             let (bytes, width, height) =
                 captured.map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
             std::fs::write(&out_path, &bytes)
                 .map_err(|e| CollabError::new(codes::STORAGE_ERROR, format!("写入截图文件失败：{e}")))?;
-            Ok(json!({
+            let mut out = json!({
                 "label": label,
                 "path": out_path.to_string_lossy(),
                 "width": width,
@@ -2998,7 +5046,18 @@ async fn run_single_action(
                 "format": if is_jpeg { "jpeg" } else { "png" },
                 "som": som,
                 "cropped": crop_rect.is_some(),
-            }))
+            });
+            if let Some(count) = som_count {
+                if let Some(obj) = out.as_object_mut() {
+                    obj.insert("somCount".to_string(), json!(count));
+                }
+            }
+            if let Some(tree) = som_tree {
+                if let Some(obj) = out.as_object_mut() {
+                    obj.insert("tree".to_string(), json!(tree));
+                }
+            }
+            Ok(out)
         }
         "back" => {
             wv.eval("history.back()")
@@ -3019,6 +5078,12 @@ async fn run_single_action(
             web_preview::web_preview_close(app.clone(), label.to_string())
                 .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
             Ok(json!({ "closed": true, "label": label }))
+        }
+        "switch" | "focus" => {
+            web_preview::web_preview_focus(app.clone(), label.to_string())
+                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
+            let url = wv.url().map(|u| u.as_str().to_string()).unwrap_or_default();
+            Ok(json!({ "ok": true, "label": label, "url": url, "action": "switch" }))
         }
         other => Err(CollabError::invalid(format!("未知的内置浏览器命令：{other}"))),
     }
@@ -3050,6 +5115,8 @@ fn describe_action_detail(action: &str, body: &Value) -> Option<String> {
         "press" | "key" => str_field(body, &["key"]).map(str::to_string),
         "scroll" => str_field(body, &["target", "direction"]).map(str::to_string),
         "get" => str_field(body, &["kind"]).map(str::to_string),
+        "extract" => str_field(body, &["kind"]).map(str::to_string).or_else(|| Some("cards".to_string())),
+        "fill-form" | "fillform" | "fill_form" => Some("批量填表".to_string()),
         "wait" => {
             if bool_field(body, &["idle", "networkIdle"], false) {
                 Some("网络空闲".to_string())
@@ -3059,6 +5126,39 @@ fn describe_action_detail(action: &str, body: &Value) -> Option<String> {
         }
         "open" => str_field(body, &["url"]).map(str::to_string),
         _ => None,
+    }
+}
+
+/// 判断某个 batch 步骤是否为纯页面内 DOM 动作（无导航/新标签/截图/后置快照），
+/// 连续 >= 2 个此类步骤可合并为单次 `runDomBatch` IPC 调用执行，大幅降低往返开销。
+fn is_coalescable_dom_step(action: &str, step_body: &Value) -> bool {
+    if bool_field(step_body, &["snapshot"], false) || target_tab_arg(step_body).is_some() {
+        return false;
+    }
+    match action {
+        "fill" => !bool_field(step_body, &["enter"], false),
+        "type" | "select" | "hover" | "scroll" | "highlight" => true,
+        "press" | "key" => !str_field(step_body, &["key"])
+            .map(|k| k.eq_ignore_ascii_case("enter") || k.eq_ignore_ascii_case("return"))
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
+fn prepare_dom_batch_step(action: &str, step_body: &Value) -> Value {
+    if action == "type" {
+        let mut patched = step_body.clone();
+        if let Some(obj) = patched.as_object_mut() {
+            if !obj.contains_key("value") {
+                if let Some(t) = obj.get("text").cloned() {
+                    obj.insert("value".to_string(), t);
+                }
+            }
+            obj.entry("append".to_string()).or_insert(Value::Bool(true));
+        }
+        json!({ "action": "fill", "args": patched })
+    } else {
+        json!({ "action": action, "args": step_body })
     }
 }
 
@@ -3072,14 +5172,32 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
     if steps.is_empty() {
         return Err(CollabError::invalid("batch steps 不能为空"));
     }
+    let normalized_steps: Vec<(String, Value)> = steps
+        .iter()
+        .map(normalize_batch_step)
+        .collect::<CResult<Vec<_>>>()?;
+
     let continue_on_error = bool_field(body, &["continueOnError"], false);
+    let start_global_gen = current_global_cancel_generation();
     let mut current_tab = target_tab_arg(body).map(str::to_string);
     let mut guard: Option<AutomationSessionGuard> = None;
     let mut tracked_gen: Option<(String, u64)> = None;
-    let mut results: Vec<Value> = Vec::with_capacity(steps.len());
+    let mut results: Vec<Value> = Vec::with_capacity(normalized_steps.len());
     let mut all_ok = true;
+    let total = normalized_steps.len();
 
-    for (idx, step) in steps.iter().enumerate() {
+    let mut idx = 0usize;
+    while idx < total {
+        if current_global_cancel_generation() != start_global_gen {
+            all_ok = false;
+            results.push(json!({
+                "index": idx,
+                "action": "cancelled",
+                "ok": false,
+                "error": "执行已取消",
+            }));
+            break;
+        }
         if let Some((ref lbl, start_gen)) = tracked_gen {
             if current_cancel_generation(lbl) != start_gen {
                 all_ok = false;
@@ -3093,9 +5211,9 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
             }
         }
         let step_started = Instant::now();
-        let (action, step_body) = normalize_batch_step(step)?;
+        let (ref action, ref step_body) = normalized_steps[idx];
         if action == "open" {
-            match handle_open(app, &step_body).await {
+            match handle_open(app, step_body).await {
                 Ok(val) => {
                     if let Some(lbl) = val.get("label").and_then(Value::as_str) {
                         current_tab = Some(lbl.to_string());
@@ -3129,12 +5247,13 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
                     }
                 }
             }
+            idx += 1;
             continue;
         }
 
         let label = web_preview::resolve_target_preview_label(
             app,
-            target_tab_arg(&step_body).or(current_tab.as_deref()),
+            target_tab_arg(step_body).or(current_tab.as_deref()),
         )
         .map_err(|e| CollabError::new(codes::NOT_FOUND, e))?;
         if tracked_gen.as_ref().map(|(l, _)| l.as_str()) != Some(label.as_str()) {
@@ -3143,26 +5262,111 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
         current_tab = Some(label.clone());
         let wv = web_preview::preview_webview_checked(app, &label)
             .map_err(|e| CollabError::new(codes::NOT_FOUND, e))?;
-        let detail = describe_action_detail(&action, &step_body);
-        let total = steps.len();
+
+        // 合并连续的纯 DOM 操作为单次页面内批执行（例如连续多字段 fill + select + scroll）
+        if is_coalescable_dom_step(action, step_body) {
+            let mut end = idx + 1;
+            while end < total && is_coalescable_dom_step(&normalized_steps[end].0, &normalized_steps[end].1) {
+                end += 1;
+            }
+            if end - idx >= 2 {
+                let batch_detail = format!("{}-{}/{total} · 批量 DOM 操作", idx + 1, end);
+                if let Some(ref g) = guard {
+                    g.update("batch", Some(&batch_detail));
+                } else {
+                    guard = Some(AutomationSessionGuard::start(
+                        app,
+                        &label,
+                        "batch",
+                        Some(&batch_detail),
+                    ));
+                }
+                let js_steps: Vec<Value> = (idx..end)
+                    .map(|k| prepare_dom_batch_step(&normalized_steps[k].0, &normalized_steps[k].1))
+                    .collect();
+                let batch_res = call_runtime(
+                    &wv,
+                    "runDomBatch",
+                    &json!({ "steps": js_steps, "continueOnError": continue_on_error }),
+                    DEFAULT_EVAL_TIMEOUT_MS,
+                )
+                .await
+                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
+                let elapsed = step_started.elapsed().as_millis() as u64;
+                let sub_results = batch_res
+                    .get("results")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let mut stopped = false;
+                for (offset, item) in sub_results.into_iter().enumerate() {
+                    let step_idx = idx + offset;
+                    let step_act = &normalized_steps[step_idx].0;
+                    if item.get("ok").and_then(Value::as_bool) == Some(false) {
+                        all_ok = false;
+                        let err_msg = item
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .unwrap_or("页面操作失败");
+                        results.push(json!({
+                            "index": step_idx,
+                            "action": step_act,
+                            "ok": false,
+                            "error": err_msg,
+                        }));
+                        if !continue_on_error {
+                            stopped = true;
+                            break;
+                        }
+                    } else {
+                        results.push(json!({
+                            "index": step_idx,
+                            "action": step_act,
+                            "ok": true,
+                            "elapsedMs": if offset == 0 { elapsed } else { 0 },
+                            "data": item,
+                        }));
+                    }
+                }
+                if stopped {
+                    break;
+                }
+                idx = end;
+                continue;
+            }
+        }
+
+        let detail = describe_action_detail(action, step_body);
         let progress_detail = match detail {
             Some(d) if total > 1 => Some(format!("{}/{total} · {d}", idx + 1)),
             None if total > 1 => Some(format!("{}/{total}", idx + 1)),
             other => other,
         };
         if let Some(ref g) = guard {
-            g.update(&action, progress_detail.as_deref());
+            g.update(action, progress_detail.as_deref());
         } else {
             guard = Some(AutomationSessionGuard::start(
                 app,
                 &label,
-                &action,
+                action,
                 progress_detail.as_deref(),
             ));
         }
 
-        match run_single_action(app, &label, &wv, &action, &step_body).await {
+        let step_auto_wait = if idx > 0 {
+            DEFAULT_BATCH_AUTO_WAIT_MS
+        } else {
+            DEFAULT_AUTO_WAIT_MS
+        };
+        match run_single_action(app, &label, &wv, action, step_body, step_auto_wait).await {
             Ok(val) => {
+                // 若 click / fill --enter 打开了新标签页，后续 batch 步骤自动跟随到新标签页
+                if val.get("openedNewTab").and_then(Value::as_bool) == Some(true) {
+                    if let Some(new_lbl) = val.get("label").and_then(Value::as_str) {
+                        current_tab = Some(new_lbl.to_string());
+                        tracked_gen = Some((new_lbl.to_string(), current_cancel_generation(new_lbl)));
+                    }
+                }
                 results.push(json!({
                     "index": idx,
                     "action": action,
@@ -3184,16 +5388,26 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
                 }
             }
         }
+        idx += 1;
     }
 
     drop(guard);
-    Ok(json!({
+    let mut out = json!({
         "ok": all_ok,
         "label": current_tab,
         "count": results.len(),
         "elapsedMs": started.elapsed().as_millis() as u64,
         "steps": results,
-    }))
+    });
+    if bool_field(body, &["snapshot"], false) {
+        if let Some(ref lbl) = current_tab {
+            let snap_gen = current_cancel_generation(lbl);
+            if let Ok(final_out) = maybe_attach_post_snapshot(app, lbl, body, snap_gen, out.clone()).await {
+                out = final_out;
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// 兼容简洁写法（如 `{"click":"@e3"}`、`{"fill":"@e2","value":"hi"}`、`{"wait":300}`）
@@ -3224,6 +5438,10 @@ pub(crate) fn normalize_batch_step(step: &Value) -> CResult<(String, Value)> {
         ("get", "kind"),
         ("eval", "script"),
         ("wait", "ms"),
+        ("inspect", "summary"),
+        ("extract", "kind"),
+        ("fill-form", "fields"),
+        ("fillform", "fields"),
         ("snapshot", "interactive"),
         ("screenshot", "som"),
         ("assert", "kind"),
@@ -3259,11 +5477,141 @@ pub(crate) fn normalize_batch_step(step: &Value) -> CResult<(String, Value)> {
     )))
 }
 
+fn percent_encode_query(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() * 2);
+    for b in raw.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            b' ' => out.push_str("%20"),
+            _ => {
+                out.push_str(&format!("%{:02X}", b));
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn build_site_search_url(query: &str, site: Option<&str>) -> String {
+    let q = percent_encode_query(query.trim());
+    match site.unwrap_or("").trim().to_ascii_lowercase().as_str() {
+        "taobao" | "淘宝" => format!("https://s.taobao.com/search?q={q}"),
+        "tmall" | "天猫" => format!("https://list.tmall.com/search_product.htm?q={q}"),
+        "jd" | "京东" => format!("https://search.jd.com/Search?keyword={q}"),
+        "baidu" | "百度" => format!("https://www.baidu.com/s?wd={q}"),
+        "google" | "谷歌" => format!("https://www.google.com/search?q={q}"),
+        "github" => format!("https://github.com/search?q={q}"),
+        "bilibili" | "b站" | "bili" => format!("https://search.bilibili.com/all?keyword={q}"),
+        "zhihu" | "知乎" => format!("https://www.zhihu.com/search?type=content&q={q}"),
+        "xiaohongshu" | "xhs" | "小红书" => {
+            format!("https://www.xiaohongshu.com/search_result?keyword={q}")
+        }
+        "amazon" | "亚马逊" => format!("https://www.amazon.com/s?k={q}"),
+        "douban" | "豆瓣" => format!("https://www.douban.com/search?q={q}"),
+        "bing" | "必应" | "" => format!("https://www.bing.com/search?q={q}"),
+        other => {
+            if other.contains("{q}") {
+                other.replace("{q}", &q)
+            } else {
+                format!("https://www.bing.com/search?q={}", percent_encode_query(&format!("site:{other} {}", query.trim())))
+            }
+        }
+    }
+}
+
+/// 一步直达搜索：直接打开目标站点搜索结果页并抽取主内容区卡片/视口快照（免去打开首页 → 找搜索框 → 输入 → 回车 4 步）。
+async fn handle_search(app: &AppHandle, body: &Value) -> CResult<Value> {
+    let query = str_field(body, &["query", "q", "text"])
+        .ok_or_else(|| CollabError::invalid("search 需要 query 搜索词"))?;
+    let site = str_field(body, &["site", "engine"]);
+    let url = build_site_search_url(query, site);
+    let mut open_body = json!({
+        "url": url,
+        "wait": true,
+        "focus": bool_field(body, &["focus"], true),
+    });
+    if let Some(tab) = target_tab_arg(body) {
+        open_body["tab"] = json!(tab);
+    }
+    if bool_field(body, &["sameTab", "reuseTab", "reuse"], false) {
+        open_body["sameTab"] = json!(true);
+    }
+    let mut opened = handle_open(app, &open_body).await?;
+    let Some(label) = opened.get("label").and_then(Value::as_str).map(str::to_string) else {
+        return Ok(opened);
+    };
+    let limit = u64_field(body, &["limit"], 20).clamp(5, 40);
+    if let Ok(wv) = web_preview::preview_webview_checked(app, &label) {
+        let search_gen = current_cancel_generation(&label);
+        // SPA 搜索页（淘宝/京东/小红书/B站）DOMContentLoaded 后常需 300-1000ms XHR 渲染商品卡：
+        // 短窗轮询直至抽到 >=3 条真实卡片或网络静默，避免返回空白骨架屏。
+        let card_deadline = Instant::now() + Duration::from_millis(2500);
+        let card_started = Instant::now();
+        let mut best_cards: Option<Value> = None;
+        let mut best_count: u64 = 0;
+        while Instant::now() < card_deadline {
+            if current_cancel_generation(&label) != search_gen {
+                return Err(cancelled_error());
+            }
+            if let Ok(c) = call_runtime(
+                &wv,
+                "extract",
+                &json!({ "kind": "cards", "limit": limit }),
+                3000,
+            )
+            .await
+            {
+                let cnt = c.get("count").and_then(Value::as_u64).unwrap_or(0);
+                if cnt >= best_count {
+                    best_count = cnt;
+                    best_cards = Some(c);
+                }
+                if best_count >= 3 {
+                    break;
+                }
+            }
+            if card_started.elapsed().as_millis() >= 600 {
+                if let Ok(st) = call_runtime(&wv, "checkWait", &json!({ "idle": true, "settleMs": 200, "elapsedMs": 600 }), 1200).await {
+                    if st.get("done").and_then(Value::as_bool) == Some(true) {
+                        break;
+                    }
+                }
+            }
+            web_preview::wait_state_change_or_timeout(Duration::from_millis(80)).await;
+        }
+        if best_count >= 3 {
+            if let (Some(obj), Some(c)) = (opened.as_object_mut(), best_cards) {
+                obj.insert("cards".to_string(), c);
+            }
+        } else if let Ok(snap) = call_runtime(
+            &wv,
+            "snapshot",
+            &json!({ "interactive": true, "viewport": true, "summary": true, "maxNodes": 140, "maxChars": 16000 }),
+            4000,
+        )
+        .await
+        {
+            if let Some(obj) = opened.as_object_mut() {
+                obj.insert("snapshot".to_string(), snap);
+            }
+        }
+    }
+    if let Some(obj) = opened.as_object_mut() {
+        obj.insert("query".to_string(), json!(query));
+        if let Some(s) = site {
+            obj.insert("site".to_string(), json!(s));
+        }
+    }
+    Ok(opened)
+}
+
 /// 管理桥统一入口：`web.<subcommand>`。
 pub async fn dispatch_management(app: &AppHandle, cmd: &str, body: Value) -> CResult<Value> {
     let sub = cmd.strip_prefix("web.").unwrap_or(cmd);
     match sub {
         "open" => handle_open(app, &body).await,
+        "search" => handle_search(app, &body).await,
         "tabs" | "status" => {
             let tabs = web_preview::list_preview_tabs(app);
             let active = tabs.iter().find(|t| t.active).map(|t| t.label.clone());
@@ -3291,7 +5639,7 @@ pub async fn dispatch_management(app: &AppHandle, cmd: &str, body: Value) -> CRe
                 .map_err(|e| CollabError::new(codes::NOT_FOUND, e))?;
             let detail = describe_action_detail(sub, &body);
             let _guard = AutomationSessionGuard::start(app, &label, sub, detail.as_deref());
-            run_single_action(app, &label, &wv, sub, &body).await
+            run_single_action(app, &label, &wv, sub, &body, DEFAULT_AUTO_WAIT_MS).await
         }
     }
 }
@@ -3318,6 +5666,735 @@ pub fn web_preview_cancel_automation(app: AppHandle, label: String) -> Result<u6
     web_preview::emit_automation_state(&app, &resolved, false, "idle", None);
     let _ = web_preview::web_preview_focus(app, resolved);
     Ok(gen)
+}
+
+pub fn cancel_all_automations(app: &AppHandle) -> u64 {
+    let gen = bump_global_cancel_generation();
+    for tab in web_preview::list_preview_tabs(app) {
+        bump_cancel_generation(&tab.label);
+        clear_webview_fx(app, &tab.label);
+        web_preview::emit_automation_state(app, &tab.label, false, "idle", None);
+    }
+    gen
+}
+
+/// Tauri 前端 IPC 命令：会话取消或关闭时中止全部内置浏览器 AI 自动操作并清除浮层，不抢占焦点。
+#[tauri::command]
+pub fn web_preview_cancel_all_automation(app: AppHandle) -> Result<u64, String> {
+    Ok(cancel_all_automations(&app))
+}
+
+fn append_snapshot_compact(buf: &mut String, snap: &Value) {
+    if let Some(scroll) = snap.get("scroll") {
+        let y = scroll.get("y").and_then(Value::as_u64).unwrap_or(0);
+        let h = scroll.get("height").and_then(Value::as_u64).unwrap_or(0);
+        let vh = scroll.get("clientHeight").and_then(Value::as_u64).unwrap_or(0);
+        let count = snap.get("count").and_then(Value::as_u64).unwrap_or(0);
+        let trunc = if snap.get("truncated").and_then(Value::as_bool) == Some(true) {
+            " (truncated)"
+        } else {
+            ""
+        };
+        buf.push_str(&format!("scroll: {y}/{h} (vh={vh}) | refs: {count}{trunc}\n"));
+    }
+    if let Some(tree) = snap.get("tree").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        buf.push_str(tree);
+        buf.push('\n');
+    }
+    if let Some(excerpt) = snap.get("excerpt").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        buf.push_str("--- excerpt ---\n");
+        buf.push_str(excerpt);
+        buf.push('\n');
+    }
+}
+
+/// 将 `web.*` 结果格式化为无转义的紧凑纯文本，大幅压减 LLM 输入 Token（较 JSON 体积降 60–70%）。
+pub fn format_compact_text(cmd: &str, val: &Value) -> String {
+    let sub = cmd.strip_prefix("web.").unwrap_or(cmd);
+    let mut out = String::with_capacity(512);
+    let label = val.get("label").and_then(Value::as_str).unwrap_or("");
+    let url = val.get("url").and_then(Value::as_str).unwrap_or("");
+    let title = val.get("title").and_then(Value::as_str).unwrap_or("");
+
+    match sub {
+        "open" | "search" => {
+            let ms = val.get("elapsedMs").and_then(Value::as_u64).unwrap_or(0);
+            out.push_str(&format!("[ok] {title} | {url} (tab={label}, {ms}ms)\n"));
+            if let Some(cards) = val.get("cards") {
+                let count = cards.get("count").and_then(Value::as_u64).unwrap_or(0);
+                out.push_str(&format!("cards ({count}):\n"));
+                if let Some(tree) = cards.get("tree").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    out.push_str(tree);
+                    out.push('\n');
+                }
+            }
+            if let Some(snap) = val.get("snapshot") {
+                append_snapshot_compact(&mut out, snap);
+            }
+            out
+        }
+        "inspect" | "snapshot" => {
+            out.push_str(&format!("[ok] {title} | {url} (tab={label})\n"));
+            append_snapshot_compact(&mut out, val);
+            out
+        }
+        "extract" => {
+            let kind = val.get("kind").and_then(Value::as_str).unwrap_or("cards");
+            let count = val.get("count").and_then(Value::as_u64).unwrap_or(0);
+            out.push_str(&format!("[ok] extract:{kind} ({count}) | {title} | {url} (tab={label})\n"));
+            if let Some(tree) = val.get("tree").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                out.push_str(tree);
+                out.push('\n');
+            } else if let Some(content) = val.get("content").and_then(Value::as_str) {
+                out.push_str(content);
+                out.push('\n');
+            }
+            out
+        }
+        "click" | "fill" | "type" | "select" | "press" | "key" | "hover" | "scroll" => {
+            let new_tab = val.get("openedNewTab").and_then(Value::as_bool) == Some(true);
+            let navigated = val.get("navigated").and_then(Value::as_bool) == Some(true);
+            let target = val.get("target").and_then(Value::as_str).unwrap_or("");
+            let name = val.get("name").and_then(Value::as_str).unwrap_or("");
+            let mut head = format!("[ok] {sub}");
+            if !target.is_empty() {
+                head.push_str(&format!(" {target}"));
+            }
+            if !name.is_empty() && name != target {
+                head.push_str(&format!(" ({name})"));
+            }
+            if val.get("nativeFallback").and_then(Value::as_bool) == Some(true) {
+                head.push_str(" [native-iframe]");
+            } else if val.get("native").and_then(Value::as_bool) == Some(true) {
+                head.push_str(" [native]");
+            }
+            if new_tab {
+                head.push_str(&format!(" -> newTab({label}): {title} | {url}"));
+            } else if navigated {
+                head.push_str(&format!(" -> navigated: {title} | {url}"));
+            } else if !url.is_empty() {
+                head.push_str(&format!(" | {url}"));
+            }
+            if sub == "scroll" {
+                let sy = val.get("scrollY").and_then(Value::as_i64).unwrap_or(0);
+                let sh = val.get("scrollHeight").and_then(Value::as_i64).unwrap_or(0);
+                let at_bottom = val.get("atBottom").and_then(Value::as_bool).unwrap_or(false);
+                head.push_str(&format!(" scrollY={sy}/{sh}{}", if at_bottom { " (bottom)" } else { "" }));
+            }
+            out.push_str(&head);
+            out.push('\n');
+            if let Some(snap) = val.get("snapshot") {
+                append_snapshot_compact(&mut out, snap);
+            }
+            out
+        }
+        "fill-form" | "fillform" | "fill_form" => {
+            let filled = val.get("filledCount").and_then(Value::as_u64).unwrap_or(0);
+            let failed = val.get("failedCount").and_then(Value::as_u64).unwrap_or(0);
+            out.push_str(&format!("[ok] fill-form filled={filled} failed={failed} (tab={label})\n"));
+            if let Some(snap) = val.get("snapshot") {
+                append_snapshot_compact(&mut out, snap);
+            }
+            out
+        }
+        "get" => {
+            if let Some(s) = val.get("value").and_then(Value::as_str) {
+                out.push_str(s);
+                if !s.ends_with('\n') {
+                    out.push('\n');
+                }
+                return out;
+            }
+            serde_json::to_string(val).unwrap_or_default()
+        }
+        "tabs" | "status" => {
+            let count = val.get("count").and_then(Value::as_u64).unwrap_or(0);
+            out.push_str(&format!("[ok] tabs ({count}):\n"));
+            if let Some(arr) = val.get("tabs").and_then(Value::as_array) {
+                for t in arr {
+                    let lbl = t.get("label").and_then(Value::as_str).unwrap_or("");
+                    let act = if t.get("active").and_then(Value::as_bool) == Some(true) { "*" } else { " " };
+                    let ttl = t.get("title").and_then(Value::as_str).unwrap_or("");
+                    let u = t.get("url").and_then(Value::as_str).unwrap_or("");
+                    out.push_str(&format!("{act} {lbl} | {ttl} | {u}\n"));
+                }
+            }
+            out
+        }
+        "screenshot" => {
+            let path = val.get("path").and_then(Value::as_str).unwrap_or("");
+            let w = val.get("width").and_then(Value::as_u64).unwrap_or(0);
+            let h = val.get("height").and_then(Value::as_u64).unwrap_or(0);
+            let bytes = val.get("bytes").and_then(Value::as_u64).unwrap_or(0);
+            let fmt = val.get("format").and_then(Value::as_str).unwrap_or("png");
+            out.push_str(&format!("[ok] screenshot {path} ({w}x{h}, {fmt}, {}KB, tab={label})\n", bytes / 1024));
+            if let Some(tree) = val.get("tree").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                out.push_str(tree);
+                out.push('\n');
+            }
+            out
+        }
+        "batch" => {
+            let ok = val.get("ok").and_then(Value::as_bool).unwrap_or(false);
+            let count = val.get("count").and_then(Value::as_u64).unwrap_or(0);
+            let ms = val.get("elapsedMs").and_then(Value::as_u64).unwrap_or(0);
+            out.push_str(&format!("[{}] batch {count} steps ({ms}ms, tab={label})\n", if ok { "ok" } else { "partial" }));
+            if let Some(steps) = val.get("steps").and_then(Value::as_array) {
+                for st in steps {
+                    let idx = st.get("index").and_then(Value::as_u64).unwrap_or(0) + 1;
+                    let act = st.get("action").and_then(Value::as_str).unwrap_or("");
+                    if st.get("ok").and_then(Value::as_bool) == Some(true) {
+                        if let Some(data) = st.get("data") {
+                            let line = format_compact_text(act, data);
+                            out.push_str(&format!("#{idx} {line}"));
+                        } else {
+                            out.push_str(&format!("#{idx} [ok] {act}\n"));
+                        }
+                    } else {
+                        let err = st.get("error").and_then(Value::as_str).unwrap_or("failed");
+                        out.push_str(&format!("#{idx} [err] {act}: {err}\n"));
+                    }
+                }
+            }
+            if let Some(snap) = val.get("snapshot") {
+                append_snapshot_compact(&mut out, snap);
+            }
+            out
+        }
+        "find" | "locate" => {
+            let count = val.get("count").and_then(Value::as_u64).unwrap_or(0);
+            out.push_str(&format!("[ok] find ({count}) (tab={label})\n"));
+            if let Some(arr) = val.get("matches").and_then(Value::as_array) {
+                for m in arr.iter().take(15) {
+                    let r = m.get("ref").and_then(Value::as_str).unwrap_or("");
+                    let role = m.get("role").and_then(Value::as_str).unwrap_or("");
+                    let name = m.get("name").and_then(Value::as_str).unwrap_or("");
+                    let x = m.get("x").and_then(Value::as_f64).map(|v| v.round() as i64).unwrap_or(0);
+                    let y = m.get("y").and_then(Value::as_f64).map(|v| v.round() as i64).unwrap_or(0);
+                    out.push_str(&format!("{r} [{role}] \"{name}\" ({x},{y})\n"));
+                }
+            }
+            out
+        }
+        "wait" => {
+            let ms = val.get("elapsedMs").or_else(|| val.get("ms")).and_then(Value::as_u64).unwrap_or(0);
+            let settled = val.get("settled").and_then(Value::as_bool).unwrap_or(true);
+            out.push_str(&format!("[ok] wait ({ms}ms, settled={settled}, tab={label})\n"));
+            out
+        }
+        "diagnostics" => {
+            let errs = val.get("errors").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
+            let cons = val.get("console").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
+            let net = val.get("failedNetwork").or_else(|| val.get("network")).and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
+            let inf = val.get("inflight").and_then(Value::as_u64).unwrap_or(0);
+            out.push_str(&format!("[ok] diagnostics errors={errs} console={cons} failedNet={net} inflight={inf} (tab={label})\n"));
+            if let Some(arr) = val.get("errors").and_then(Value::as_array) {
+                for e in arr.iter().take(8) {
+                    let msg = e.get("message").and_then(Value::as_str).unwrap_or_else(|| e.as_str().unwrap_or(""));
+                    if !msg.is_empty() {
+                        out.push_str(&format!("! {msg}\n"));
+                    }
+                }
+            }
+            if let Some(arr) = val.get("failedNetwork").and_then(Value::as_array) {
+                for n in arr.iter().take(8) {
+                    let st = n.get("status").and_then(Value::as_u64).unwrap_or(0);
+                    let m = n.get("method").and_then(Value::as_str).unwrap_or("GET");
+                    let u = n.get("url").and_then(Value::as_str).unwrap_or("");
+                    out.push_str(&format!("net {st} {m} {u}\n"));
+                }
+            }
+            out
+        }
+        "console" => {
+            let logs = val.get("logs").or_else(|| val.get("entries")).and_then(Value::as_array);
+            let count = logs.map(|a| a.len()).unwrap_or(0);
+            out.push_str(&format!("[ok] console ({count}, tab={label})\n"));
+            if let Some(arr) = logs {
+                for item in arr.iter().take(20) {
+                    let lv = item.get("level").and_then(Value::as_str).unwrap_or("log");
+                    let txt = item.get("text").or_else(|| item.get("message")).and_then(Value::as_str).unwrap_or("");
+                    out.push_str(&format!("[{lv}] {txt}\n"));
+                }
+            }
+            out
+        }
+        "network" => {
+            let reqs = val.get("requests").or_else(|| val.get("entries")).and_then(Value::as_array);
+            let count = reqs.map(|a| a.len()).unwrap_or(0);
+            let inf = val.get("inflight").and_then(Value::as_u64).unwrap_or(0);
+            out.push_str(&format!("[ok] network ({count}, inflight={inf}, tab={label})\n"));
+            if let Some(arr) = reqs {
+                for item in arr.iter().take(20) {
+                    let st = item.get("status").and_then(Value::as_u64).unwrap_or(0);
+                    let m = item.get("method").and_then(Value::as_str).unwrap_or("GET");
+                    let u = item.get("url").and_then(Value::as_str).unwrap_or("");
+                    let d = item.get("durationMs").and_then(Value::as_u64).unwrap_or(0);
+                    out.push_str(&format!("{st} {m} {u} ({d}ms)\n"));
+                }
+            }
+            out
+        }
+        "assert" => {
+            let passed = val.get("passed").and_then(Value::as_bool).unwrap_or(true);
+            let detail = val.get("message").or_else(|| val.get("actual")).and_then(Value::as_str).unwrap_or("");
+            out.push_str(&format!("[{}] assert {detail} (tab={label})\n", if passed { "ok" } else { "fail" }));
+            out
+        }
+        "eval" => {
+            match val.get("value") {
+                Some(Value::String(s)) => {
+                    out.push_str(s);
+                    if !s.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    out
+                }
+                Some(v) => format!("{}\n", serde_json::to_string(v).unwrap_or_default()),
+                None => format!("[ok] eval (tab={label})\n"),
+            }
+        }
+        "upload" | "paste" => {
+            let target = val.get("target").and_then(Value::as_str).unwrap_or("");
+            let files = val.get("fileCount").or_else(|| val.get("count")).and_then(Value::as_u64);
+            out.push_str(&format!("[ok] {sub}"));
+            if !target.is_empty() {
+                out.push_str(&format!(" {target}"));
+            }
+            if let Some(n) = files {
+                out.push_str(&format!(" files={n}"));
+            }
+            out.push_str(&format!(" (tab={label})\n"));
+            out
+        }
+        "back" | "forward" | "reload" | "close" | "switch" | "focus" | "cancel" | "takeover" => {
+            out.push_str(&format!("[ok] {sub} (tab={label})"));
+            if !url.is_empty() {
+                out.push_str(&format!(" | {url}"));
+            }
+            out.push('\n');
+            out
+        }
+        _ => serde_json::to_string(val).unwrap_or_default(),
+    }
+}
+
+pub fn format_compact_text_response(cmd: &str, res: CResult<Value>) -> axum::response::Response {
+    use axum::http::{header, StatusCode};
+    use axum::response::IntoResponse;
+
+    match res {
+        Ok(val) => {
+            let text = format_compact_text(cmd, &val);
+            (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                text,
+            )
+                .into_response()
+        }
+        Err(err) => {
+            let status = match err.code.as_str() {
+                codes::FORBIDDEN | codes::STALE_ATTEMPT => StatusCode::FORBIDDEN,
+                codes::NOT_FOUND => StatusCode::NOT_FOUND,
+                codes::INVALID_PAYLOAD | codes::INVALID_STATE => StatusCode::BAD_REQUEST,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            let text = format!("[error] {}: {}\n", err.code, err.message);
+            (
+                status,
+                [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                text,
+            )
+                .into_response()
+        }
+    }
+}
+
+/// 内置浏览器原生 MCP 工具定义（零外部 Chromium、零 Shell 进程开销、直接返回紧凑纯文本）。
+pub fn mcp_tools_list() -> Value {
+    json!([
+        {
+            "name": "wise_web_open",
+            "description": "Open a URL in Wise's built-in browser (reuses active blank tab, waits until interactive). Pass snapshot=true to return viewport @eN refs + excerpt in one call.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "url": { "type": "string" },
+                    "snapshot": { "type": "boolean", "default": true },
+                    "sameTab": { "type": "boolean" },
+                    "tab": { "type": "string" }
+                },
+                "required": ["url"]
+            }
+        },
+        {
+            "name": "wise_web_search",
+            "description": "One-command search on popular sites (taobao/tmall/jd/baidu/google/bing/github/bilibili/zhihu/xiaohongshu/amazon/douban) and extract clickable @eN product/result cards.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "site": { "type": "string" },
+                    "limit": { "type": "integer" },
+                    "tab": { "type": "string" }
+                },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "wise_web_inspect",
+            "description": "Fast (<15ms) DOM digest returning viewport interactive @eN refs (enriched with card text) and concise page text excerpt. Prefer over screenshots.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "filter": { "type": "string" },
+                    "maxNodes": { "type": "integer" },
+                    "includeHrefs": { "type": "boolean" },
+                    "tab": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "wise_web_extract",
+            "description": "Extract structured cards, detail page digest, forms, tables, or clean links from the main content area with live @eN refs.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["cards", "detail", "forms", "tables", "links"], "default": "cards" },
+                    "limit": { "type": "integer" },
+                    "viewport": { "type": "boolean" },
+                    "tab": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "wise_web_click",
+            "description": "Click an element (@eN, text=..., placeholder=..., label=..., role=button:..., CSS, or x/y coordinates). Auto-waits, auto-falls back to macOS native isTrusted click on cross-origin iframes, follows new tabs or same-tab navigation, and optionally returns updated snapshot.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string" },
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "native": { "type": "boolean", "description": "Use macOS AppKit native mouse event (isTrusted=true; no cursor hijack)" },
+                    "snapshot": { "type": "boolean" },
+                    "double": { "type": "boolean" },
+                    "right": { "type": "boolean" },
+                    "tab": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "wise_web_fill",
+            "description": "Fill an input/textarea/contenteditable element. Supports enter=true to submit and snapshot=true to return updated page state.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string" },
+                    "value": { "type": "string" },
+                    "enter": { "type": "boolean" },
+                    "html": { "type": "boolean" },
+                    "snapshot": { "type": "boolean" },
+                    "tab": { "type": "string" }
+                },
+                "required": ["target", "value"]
+            }
+        },
+        {
+            "name": "wise_web_fill_form",
+            "description": "Fill multiple form fields in ONE in-page JS call by field label/placeholder/@eN/name.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "fields": { "type": "object" },
+                    "submit": { "type": "boolean" },
+                    "snapshot": { "type": "boolean" },
+                    "tab": { "type": "string" }
+                },
+                "required": ["fields"]
+            }
+        },
+        {
+            "name": "wise_web_scroll",
+            "description": "Instant deterministic scroll (down/up/top/bottom or target element) with optional post-scroll snapshot.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "direction": { "type": "string", "enum": ["down", "up", "top", "bottom", "left", "right"] },
+                    "amount": { "type": "integer" },
+                    "target": { "type": "string" },
+                    "snapshot": { "type": "boolean" },
+                    "tab": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "wise_web_batch",
+            "description": "Execute multiple browser steps in one request; consecutive pure-DOM steps coalesce into a single IPC call. Pass snapshot=true to return final viewport state.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "steps": { "type": "array", "items": { "type": "object" } },
+                    "snapshot": { "type": "boolean" },
+                    "continueOnError": { "type": "boolean" },
+                    "tab": { "type": "string" }
+                },
+                "required": ["steps"]
+            }
+        },
+        {
+            "name": "wise_web_select",
+            "description": "Select an option from a dropdown/select element by value or visible label.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string" },
+                    "value": { "type": "string" },
+                    "snapshot": { "type": "boolean" },
+                    "tab": { "type": "string" }
+                },
+                "required": ["target", "value"]
+            }
+        },
+        {
+            "name": "wise_web_press",
+            "description": "Press a key or shortcut (e.g. Enter, Tab, Escape, Cmd+a, Shift+Tab). Pass native=true for macOS isTrusted AppKit key injection.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": { "type": "string" },
+                    "target": { "type": "string" },
+                    "native": { "type": "boolean" },
+                    "snapshot": { "type": "boolean" },
+                    "tab": { "type": "string" }
+                },
+                "required": ["key"]
+            }
+        },
+        {
+            "name": "wise_web_hover",
+            "description": "Hover over an element (triggers both JS pointer events and macOS native MouseMoved for real CSS :hover dropdowns).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string" },
+                    "snapshot": { "type": "boolean" },
+                    "tab": { "type": "string" }
+                },
+                "required": ["target"]
+            }
+        },
+        {
+            "name": "wise_web_wait",
+            "description": "Wait for an element, text, URL fragment, network idle, or fixed milliseconds.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string" },
+                    "text": { "type": "string" },
+                    "url": { "type": "string" },
+                    "idle": { "type": "boolean" },
+                    "ms": { "type": "integer" },
+                    "timeoutMs": { "type": "integer" },
+                    "tab": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "wise_web_eval",
+            "description": "Evaluate synchronous or async/await JavaScript inside the active page and return the serialized result.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "expr": { "type": "string" },
+                    "tab": { "type": "string" }
+                },
+                "required": ["expr"]
+            }
+        },
+        {
+            "name": "wise_web_upload",
+            "description": "Upload a local file directly into a file input or dropzone without triggering the native OS file picker.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "file": { "type": "string" },
+                    "target": { "type": "string" },
+                    "tab": { "type": "string" }
+                },
+                "required": ["file"]
+            }
+        },
+        {
+            "name": "wise_web_paste",
+            "description": "Simulate a real clipboard paste of text, HTML, or a local image into a rich-text editor or target element.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string" },
+                    "html": { "type": "string" },
+                    "image": { "type": "string" },
+                    "target": { "type": "string" },
+                    "tab": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "wise_web_diagnostics",
+            "description": "Read captured console errors, uncaught exceptions, failed network requests, and inflight count.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "clear": { "type": "boolean" },
+                    "tab": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "wise_web_screenshot",
+            "description": "Capture a native WKWebView screenshot (use ONLY when user asks or visual-only content like CAPTCHA/canvas blocks DOM reading). Pass som=true for @eN numbered badges.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "som": { "type": "boolean" },
+                    "selector": { "type": "string" },
+                    "out": { "type": "string" },
+                    "tab": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "wise_web_navigate",
+            "description": "Control browser history or tab lifecycle: back, forward, reload, switch, or close.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["back", "forward", "reload", "switch", "close"] },
+                    "tab": { "type": "string" }
+                },
+                "required": ["action"]
+            }
+        },
+        {
+            "name": "wise_web_get",
+            "description": "Extract page markdown, text, title, url, or meta.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["markdown", "text", "title", "url", "meta"], "default": "markdown" },
+                    "main": { "type": "boolean" },
+                    "maxChars": { "type": "integer" },
+                    "tab": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "wise_web_tabs",
+            "description": "List all open Wise built-in browser tabs.",
+            "inputSchema": { "type": "object", "properties": {} }
+        }
+    ])
+}
+
+/// 处理原生 Streamable-HTTP MCP JSON-RPC 2.0 请求（`/v1/mcp/web`）。
+pub async fn handle_mcp_jsonrpc(app: &AppHandle, req: Value) -> Value {
+    let id = req.get("id").cloned().unwrap_or(Value::Null);
+    let method = req.get("method").and_then(Value::as_str).unwrap_or("");
+    match method {
+        "initialize" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "wise-builtin-browser", "version": "1.1.0" }
+            }
+        }),
+        "notifications/initialized" | "ping" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {}
+        }),
+        "tools/list" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": { "tools": mcp_tools_list() }
+        }),
+        "tools/call" => {
+            let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
+            let tool_name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let mut args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let mapped = match tool_name {
+                "wise_web_open" => {
+                    if let Some(obj) = args.as_object_mut() {
+                        obj.entry("snapshot".to_string()).or_insert(Value::Bool(true));
+                    }
+                    "web.open"
+                }
+                "wise_web_search" => "web.search",
+                "wise_web_inspect" => "web.inspect",
+                "wise_web_extract" => "web.extract",
+                "wise_web_click" => "web.click",
+                "wise_web_fill" => "web.fill",
+                "wise_web_fill_form" => "web.fill-form",
+                "wise_web_scroll" => "web.scroll",
+                "wise_web_batch" => "web.batch",
+                "wise_web_select" => "web.select",
+                "wise_web_press" => "web.press",
+                "wise_web_hover" => "web.hover",
+                "wise_web_wait" => "web.wait",
+                "wise_web_eval" => "web.eval",
+                "wise_web_upload" => "web.upload",
+                "wise_web_paste" => "web.paste",
+                "wise_web_diagnostics" => "web.diagnostics",
+                "wise_web_screenshot" => "web.screenshot",
+                "wise_web_navigate" => {
+                    match args.get("action").and_then(Value::as_str).unwrap_or("reload") {
+                        "back" => "web.back",
+                        "forward" => "web.forward",
+                        "close" => "web.close",
+                        "switch" => "web.switch",
+                        _ => "web.reload",
+                    }
+                }
+                "wise_web_get" => "web.get",
+                "wise_web_tabs" => "web.tabs",
+                _ => {
+                    return json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": { "code": -32601, "message": format!("Unknown MCP tool: {tool_name}") }
+                    });
+                }
+            };
+            match dispatch_management(app, mapped, args).await {
+                Ok(val) => {
+                    let text = format_compact_text(mapped, &val);
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "content": [{ "type": "text", "text": text }]
+                        }
+                    })
+                }
+                Err(err) => json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "isError": true,
+                        "content": [{ "type": "text", "text": format!("[error] {}: {}", err.code, err.message) }]
+                    }
+                }),
+            }
+        }
+        other => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32601, "message": format!("Unsupported MCP method: {other}") }
+        }),
+    }
 }
 
 #[cfg(test)]
@@ -3374,12 +6451,19 @@ mod tests {
     #[test]
     fn cancel_generation_bumps_monotonically_per_label() {
         let lbl = "web-preview-unit-test-cancel";
+        let other_lbl = "web-preview-unit-test-cancel-other";
         let g0 = current_cancel_generation(lbl);
         let g1 = bump_cancel_generation(lbl);
         let g2 = bump_cancel_generation(lbl);
         assert_eq!(g1, g0.wrapping_add(1));
         assert_eq!(g2, g1.wrapping_add(1));
         assert_eq!(current_cancel_generation(lbl), g2);
+
+        let other_before = current_cancel_generation(other_lbl);
+        let global_after = bump_global_cancel_generation();
+        assert!(global_after >= 1);
+        assert_eq!(current_cancel_generation(lbl), g2.wrapping_add(1));
+        assert_eq!(current_cancel_generation(other_lbl), other_before.wrapping_add(1));
     }
 
     #[test]
@@ -3439,5 +6523,215 @@ mod tests {
             .and_then(Value::as_str)
             .map(|s| !s.is_empty())
             .unwrap_or(false));
+    }
+
+    #[test]
+    fn is_page_usable_returns_early_on_interactive_with_body() {
+        assert!(!is_page_usable("about:blank", "complete", false, true, 1000));
+        assert!(!is_page_usable("https://taobao.com", "loading", true, true, 1000));
+        assert!(is_page_usable("https://taobao.com", "complete", true, false, 100));
+        assert!(is_page_usable("https://taobao.com", "interactive", false, false, 100));
+        assert!(!is_page_usable("https://taobao.com", "interactive", true, true, 200));
+        assert!(is_page_usable("https://taobao.com", "interactive", true, true, 500));
+        assert!(!is_page_usable("https://taobao.com", "interactive", true, false, 1000));
+    }
+
+    #[test]
+    fn runtime_injection_epoch_cache_tracks_per_label() {
+        let lbl = "web-preview-unit-test-epoch";
+        assert!(!is_runtime_cached_for(lbl, 0));
+        assert!(!is_runtime_cached_for(lbl, 1));
+        mark_runtime_cached(lbl, 3);
+        assert!(is_runtime_cached_for(lbl, 3));
+        assert!(!is_runtime_cached_for(lbl, 4));
+    }
+
+    #[test]
+    fn resolve_auto_wait_respects_defaults_explicit_and_no_wait() {
+        assert_eq!(resolve_auto_wait_ms(&json!({ "target": "@e1" }), 800), 800);
+        assert_eq!(resolve_auto_wait_ms(&json!({}), 800), 0);
+        assert_eq!(resolve_auto_wait_ms(&json!({ "target": "@e1", "noWait": true }), 800), 0);
+        assert_eq!(resolve_auto_wait_ms(&json!({ "target": "@e1", "waitMs": 2500 }), 800), 2500);
+        assert_eq!(resolve_auto_wait_ms(&json!({ "target": "@e1", "wait": 0 }), 800), 0);
+    }
+
+    #[test]
+    fn coalescable_dom_step_filters_nav_and_snapshot_steps() {
+        assert!(is_coalescable_dom_step("fill", &json!({ "target": "@e1", "value": "hi" })));
+        assert!(!is_coalescable_dom_step("fill", &json!({ "target": "@e1", "value": "hi", "enter": true })));
+        assert!(!is_coalescable_dom_step("fill", &json!({ "target": "@e1", "value": "hi", "snapshot": true })));
+        assert!(is_coalescable_dom_step("select", &json!({ "target": "@e2", "value": "A" })));
+        assert!(is_coalescable_dom_step("scroll", &json!({ "direction": "down", "amount": 500 })));
+        assert!(!is_coalescable_dom_step("press", &json!({ "key": "Enter" })));
+        assert!(is_coalescable_dom_step("press", &json!({ "key": "Tab" })));
+        assert!(!is_coalescable_dom_step("click", &json!({ "target": "@e3" })));
+    }
+
+    #[test]
+    fn format_compact_text_eliminates_json_escaping() {
+        let val = json!({
+            "opened": true,
+            "label": "web-preview-1",
+            "url": "https://www.taobao.com/",
+            "title": "淘宝",
+            "elapsedMs": 620,
+            "snapshot": {
+                "count": 2,
+                "truncated": false,
+                "scroll": { "y": 0, "height": 2400, "clientHeight": 800 },
+                "tree": "@e1 [searchbox] \"搜索\"\n@e2 [button] \"找商品\"",
+                "excerpt": "首页推荐"
+            }
+        });
+        let text = format_compact_text("web.open", &val);
+        assert!(text.contains("[ok] 淘宝 | https://www.taobao.com/ (tab=web-preview-1, 620ms)"));
+        assert!(text.contains("@e1 [searchbox] \"搜索\""));
+        assert!(!text.contains("\\\""));
+        assert!(text.contains("--- excerpt ---\n首页推荐"));
+    }
+
+    #[test]
+    fn build_site_search_url_maps_common_sites_and_encodes_utf8() {
+        let tb = build_site_search_url("妮子大衣", Some("taobao"));
+        assert_eq!(tb, "https://s.taobao.com/search?q=%E5%A6%AE%E5%AD%90%E5%A4%A7%E8%A1%A3");
+        let jd = build_site_search_url("机械键盘", Some("京东"));
+        assert!(jd.starts_with("https://search.jd.com/Search?keyword="));
+        let gh = build_site_search_url("tauri webview", Some("github"));
+        assert_eq!(gh, "https://github.com/search?q=tauri%20webview");
+        let tools = mcp_tools_list();
+        assert!(tools.as_array().map(|a| a.len() >= 10).unwrap_or(false));
+        let click_tool = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t.get("name").and_then(Value::as_str) == Some("wise_web_click"))
+            .expect("wise_web_click tool");
+        assert!(click_tool["inputSchema"]["properties"]["native"].is_object());
+        assert!(click_tool["inputSchema"]["properties"]["x"].is_object());
+        assert!(click_tool["inputSchema"]["properties"]["y"].is_object());
+    }
+
+    #[test]
+    fn format_compact_text_tags_native_and_iframe_clicks() {
+        let native_text = format_compact_text(
+            "web.click",
+            &json!({
+                "ok": true,
+                "target": "@e7",
+                "name": "立即购买",
+                "url": "https://example.com",
+                "native": true
+            }),
+        );
+        assert!(native_text.contains("[ok] click @e7 (立即购买) [native]"));
+
+        let iframe_text = format_compact_text(
+            "web.click",
+            &json!({
+                "ok": true,
+                "target": "(200,300)",
+                "url": "https://example.com",
+                "native": true,
+                "nativeFallback": true
+            }),
+        );
+        assert!(iframe_text.contains("[native-iframe]"));
+    }
+
+    #[test]
+    fn parse_native_key_spec_maps_combos_and_special_keys() {
+        let (ch, code, ctrl, meta, alt, shift) =
+            parse_native_key_spec("Cmd+Shift+a", false, false, false, false);
+        assert_eq!(ch, "a");
+        assert_eq!(code, 0);
+        assert!(!ctrl && meta && !alt && shift);
+
+        let (ch_enter, code_enter, ..) =
+            parse_native_key_spec("Enter", false, false, false, false);
+        assert_eq!(ch_enter, "\r");
+        assert_eq!(code_enter, 36);
+
+        let (ch_esc, code_esc, ..) = parse_native_key_spec("Esc", false, false, false, false);
+        assert_eq!(ch_esc, "\u{1b}");
+        assert_eq!(code_esc, 53);
+
+        let (ch_down, code_down, ..) =
+            parse_native_key_spec("ArrowDown", false, false, false, false);
+        assert_eq!(ch_down, "\u{f701}");
+        assert_eq!(code_down, 125);
+    }
+
+    #[test]
+    fn mcp_tools_list_exposes_complete_self_sufficient_suite() {
+        let tools = mcp_tools_list();
+        let names: HashSet<&str> = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.get("name").and_then(Value::as_str))
+            .collect();
+        for required in [
+            "wise_web_open",
+            "wise_web_search",
+            "wise_web_inspect",
+            "wise_web_extract",
+            "wise_web_click",
+            "wise_web_fill",
+            "wise_web_fill_form",
+            "wise_web_select",
+            "wise_web_press",
+            "wise_web_hover",
+            "wise_web_scroll",
+            "wise_web_batch",
+            "wise_web_wait",
+            "wise_web_eval",
+            "wise_web_upload",
+            "wise_web_paste",
+            "wise_web_diagnostics",
+            "wise_web_screenshot",
+            "wise_web_navigate",
+            "wise_web_get",
+            "wise_web_tabs",
+        ] {
+            assert!(names.contains(required), "missing MCP tool: {required}");
+        }
+    }
+
+    #[test]
+    fn format_compact_text_covers_extended_commands_and_batch_snapshot() {
+        let diag = format_compact_text(
+            "web.diagnostics",
+            &json!({
+                "label": "web-preview-1",
+                "errors": [{ "message": "ReferenceError: foo" }],
+                "console": [],
+                "failedNetwork": [{ "status": 500, "method": "POST", "url": "https://api.example/x" }],
+                "inflight": 0
+            }),
+        );
+        assert!(diag.contains("[ok] diagnostics errors=1"));
+        assert!(diag.contains("! ReferenceError: foo"));
+        assert!(diag.contains("net 500 POST https://api.example/x"));
+
+        let batch = format_compact_text(
+            "web.batch",
+            &json!({
+                "ok": true,
+                "label": "web-preview-1",
+                "count": 1,
+                "elapsedMs": 28,
+                "steps": [{ "index": 0, "action": "fill", "ok": true, "data": { "target": "@e1" } }],
+                "snapshot": {
+                    "count": 1,
+                    "truncated": false,
+                    "tree": "@e1 [button] \"提交\""
+                }
+            }),
+        );
+        assert!(batch.contains("[ok] batch 1 steps (28ms"));
+        assert!(batch.contains("@e1 [button] \"提交\""));
+
+        let eval_txt = format_compact_text("web.eval", &json!({ "value": 42 }));
+        assert_eq!(eval_txt.trim(), "42");
     }
 }

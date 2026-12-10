@@ -12,6 +12,7 @@ import {
 import { loadGlobalA2aSessionPromptBlock } from "./a2a";
 import { buildFeedbackGlobalRulesSystemPromptBlock } from "../utils/sessionFeedbackGlobalRules";
 import { buildSessionDisplayLanguageSystemPromptBlock } from "../utils/sessionDisplayLanguagePrompt";
+import { WISE_BUILTIN_BROWSER_SYSTEM_PROMPT_BLOCK } from "../utils/wiseBuiltinBrowserPrompt";
 import { loadSessionDisplayLanguageFromStore } from "./sessionDisplayLanguage";
 import { ensureCustomReplyLanguagesLoaded } from "./customReplyLanguages";
 import { loadSessionFeedbackLoopSettingsFromStore, type SessionFeedbackLoopSettings } from "./wiseDefaultConfigStore";
@@ -368,6 +369,13 @@ export async function resolveClaudeSpawnExtrasForSession(params: {
       appendSystemPrompt: mergeAppendSystemPromptParts(result?.appendSystemPrompt, a2aPromptBlock),
     });
   }
+  result = compactClaudeSpawnCliExtras({
+    ...(result ?? {}),
+    appendSystemPrompt: mergeAppendSystemPromptParts(
+      result?.appendSystemPrompt,
+      WISE_BUILTIN_BROWSER_SYSTEM_PROMPT_BLOCK,
+    ),
+  });
   // 将回复语言要求置于末尾，避免被前序英文系统提示词（如 ultracode / harness）稀释。
   result = mergeSessionDisplayLanguageIntoSpawnExtras(result, language);
   return result;

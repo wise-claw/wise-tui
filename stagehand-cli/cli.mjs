@@ -6,7 +6,7 @@
  * - `--daemon`: unix-socket JSON-lines server sharing one browser session.
  */
 import { createInterface } from "node:readline";
-import { mkdir, readFile, writeFile, unlink, readdir, rm, readlink, open } from "node:fs/promises";
+import { mkdir, readFile, writeFile, unlink, readdir, rm, readlink, open, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -47,6 +47,8 @@ const DIAG_ACTION_METHODS = new Set([
   "open", "reload", "back", "forward", "click", "fill", "select", "type", "press", "batch", "act",
 ]);
 const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+const DEFAULT_NAV_WAIT_UNTIL = "domcontentloaded";
+const SESSION_HEALTH_TTL_MS = 3000;
 
 function send(payload) {
   process.stdout.write(`${JSON.stringify(payload)}\n`);
@@ -193,7 +195,7 @@ async function startSession(params = {}) {
         createOpts.domSettleTimeoutMs = finiteNumber(params.domSettleTimeoutMs, "domSettleTimeoutMs", { min: 0 });
       }
       stagehand = await mod.Stagehand.create(createOpts);
-      session = { kind: "v4", stagehand, browser, pageIndex: 0, model, env, persistAuth, authProfile, userDataDir, releaseProfile };
+      session = { kind: "v4", stagehand, browser, pageIndex: 0, model, env, persistAuth, authProfile, userDataDir, releaseProfile, lastHealthyAt: Date.now() };
       await diagnostics.installOnContext(browserContext(session)).catch(() => {});
       if (!(await listPages()).length) await selectPage(session, await browserContext(session).newPage());
       await hydrateAuthIfNeeded(env, authProfile);
@@ -221,7 +223,7 @@ async function startSession(params = {}) {
     }
     stagehand = new Stagehand(ctor);
     await stagehand.init();
-    session = { kind: "v3", stagehand, pageIndex: 0, model, env, persistAuth, authProfile, userDataDir, releaseProfile };
+    session = { kind: "v3", stagehand, pageIndex: 0, model, env, persistAuth, authProfile, userDataDir, releaseProfile, lastHealthyAt: Date.now() };
     await diagnostics.installOnContext(browserContext(session)).catch(() => {});
     await hydrateAuthIfNeeded(env, authProfile);
     return { kind: "v3", env: ctor.env, persistAuth, authProfile, userDataDir: userDataDir || null };
@@ -461,8 +463,14 @@ async function dispatch(method, params = {}) {
       return await stopSession();
     case "status": {
       const health = await browserSessionHealth(session);
+      if (session) session.lastHealthyAt = health.running ? Date.now() : 0;
       const pages = health.pages;
       const page = health.running && pages.length ? await activePage().catch(() => null) : null;
+      const [url, title, auth] = await Promise.all([
+        page ? pageUrl(page).catch(() => null) : Promise.resolve(null),
+        page ? callFirst(page, ["title"], []).catch(() => null) : Promise.resolve(null),
+        collectAuthStatus(session?.authProfile, health.running).catch(() => null),
+      ]);
       return {
         running: health.running,
         ...(health.error ? { error: `浏览器连接已失效，下次打开时会重新连接：${health.error}` } : {}),
@@ -471,9 +479,9 @@ async function dispatch(method, params = {}) {
         pageCount: pages.length,
         pageIndex: page ? session.pageIndex : null,
         pageId: page?.pageId ?? null,
-        url: await pageUrl(page),
-        title: page ? await callFirst(page, ["title"], []).catch(() => null) : null,
-        auth: await collectAuthStatus(session?.authProfile, health.running).catch(() => null),
+        url,
+        title,
+        auth,
       };
     }
     case "metrics":
@@ -506,24 +514,40 @@ async function dispatch(method, params = {}) {
       if (!rawUrl) throw new Error("url 不能为空");
       const policy = await loadCliConfig();
       const url = validateNavigationUrl(rawUrl, policy);
-      if (!(await listPages()).length) await selectPage(session, await browserContext(session).newPage());
-      const page = await activePage();
-      refRegistry.invalidate(pageKey(page));
-      return await callFirst(page, ["goto", "open"], [url, params.waitUntil ? { waitUntil: params.waitUntil } : undefined]);
+      let page;
+      const pages = await listPages();
+      if (!pages.length) {
+        page = await browserContext(session).newPage();
+        await selectPage(session, page);
+      } else {
+        page = await activePage();
+      }
+      const key = pageKey(page);
+      refRegistry.invalidate(key);
+      diagnostics.markNavigated(key);
+      const waitUntil = params.waitUntil || DEFAULT_NAV_WAIT_UNTIL;
+      return await callFirst(page, ["goto", "open"], [url, { waitUntil }]);
     }
     case "reload": {
       const page = await activePage();
-      refRegistry.invalidate(pageKey(page));
-      return await callFirst(page, ["reload"], []);
+      const key = pageKey(page);
+      refRegistry.invalidate(key);
+      diagnostics.markNavigated(key);
+      const waitUntil = params.waitUntil || DEFAULT_NAV_WAIT_UNTIL;
+      return await callFirst(page, ["reload"], [{ waitUntil }]);
     }
     case "back": {
       const page = await activePage();
-      refRegistry.invalidate(pageKey(page));
+      const key = pageKey(page);
+      refRegistry.invalidate(key);
+      diagnostics.markNavigated(key);
       return await callFirst(page, ["goBack", "back"], []);
     }
     case "forward": {
       const page = await activePage();
-      refRegistry.invalidate(pageKey(page));
+      const key = pageKey(page);
+      refRegistry.invalidate(key);
+      diagnostics.markNavigated(key);
       return await callFirst(page, ["goForward", "forward"], []);
     }
     case "click":
@@ -600,7 +624,7 @@ async function dispatch(method, params = {}) {
     case "diagnostics": {
       const page = await activePage();
       const key = pageKey(page);
-      await diagnostics.ensurePage(page, key);
+      await diagnostics.ensurePage(page, key, { force: true });
       await diagnostics.drainPage(page, key);
       return diagnostics.getSummary(key, { clear: Boolean(params.clear) });
     }
@@ -626,18 +650,19 @@ async function dispatch(method, params = {}) {
     case "tabList": {
       const pages = await listPages();
       const selected = pages.length ? await activePage() : null;
-      const items = [];
-      for (let i = 0; i < pages.length; i += 1) {
-        const p = pages[i];
-        items.push({
+      return await Promise.all(pages.map(async (p, i) => {
+        const [url, title] = await Promise.all([
+          pageUrl(p).catch(() => null),
+          callFirst(p, ["title"], []).catch(() => null),
+        ]);
+        return {
           index: i,
           pageId: p.pageId ?? null,
           active: p.pageId != null ? p.pageId === selected?.pageId : p === selected,
-          url: await pageUrl(p),
-          title: await callFirst(p, ["title"], []).catch(() => null),
-        });
-      }
-      return items;
+          url,
+          title,
+        };
+      }));
     }
     case "tabNew": {
       let validatedUrl = null;
@@ -648,7 +673,10 @@ async function dispatch(method, params = {}) {
       const context = browserContext(session);
       const page = await callFirst(context, ["newPage"], []);
       const selection = await selectPage(session, page);
-      if (validatedUrl) await callFirst(page, ["goto"], [validatedUrl]);
+      if (validatedUrl) {
+        const waitUntil = params.waitUntil || DEFAULT_NAV_WAIT_UNTIL;
+        await callFirst(page, ["goto"], [validatedUrl, { waitUntil }]);
+      }
       return selection;
     }
     case "tabSwitch":
@@ -844,11 +872,19 @@ async function collectTrace(params = {}) {
   const shotPath = path.join(traceDir, `${stamp}.jpg`);
   const shot = await screenshot({ path: shotPath, fullPage: Boolean(params.fullPage), format: "jpeg", quality: 75 }).catch(() => null);
   const snap = await snapshot({ interactive: true }).catch(() => null);
-  await diagnostics.ensurePage(page, key).catch(() => {});
-  await diagnostics.drainPage(page, key).catch(() => {});
+  await diagnostics.ensurePage(page, key, { force: true }).catch(() => {});
+  const meta = await diagnostics.drainAndReadMeta(page, key).catch(() => null);
   const diag = diagnostics.getSummary(key);
-  const url = await pageUrl(page).catch(() => null);
-  const title = await callFirst(page, ["title"], []).catch(() => null);
+  let url = meta?.url ?? null;
+  let title = meta?.title ?? null;
+  if (url == null || title == null) {
+    const [fallbackUrl, fallbackTitle] = await Promise.all([
+      url == null ? pageUrl(page).catch(() => null) : Promise.resolve(url),
+      title == null ? callFirst(page, ["title"], []).catch(() => null) : Promise.resolve(title),
+    ]);
+    url = fallbackUrl;
+    title = fallbackTitle;
+  }
   const bundle = {
     at: new Date().toISOString(),
     url,
@@ -870,22 +906,39 @@ function serializeResult(result) {
   }
 }
 
-async function lightweightPageMeta() {
+async function lightweightPageMeta(resolvedPage, preReadMeta = null) {
   if (!session) return null;
-  const page = await activePage().catch(() => null);
+  const page = resolvedPage ?? await activePage().catch(() => null);
   if (!page) return null;
+  let url = preReadMeta?.url ?? null;
+  let title = preReadMeta?.title ?? null;
+  if (url == null || title == null) {
+    const [fallbackUrl, fallbackTitle] = await Promise.all([
+      url == null ? pageUrl(page).catch(() => null) : Promise.resolve(url),
+      title == null ? callFirst(page, ["title"], []).catch(() => null) : Promise.resolve(title),
+    ]);
+    url = fallbackUrl;
+    title = fallbackTitle;
+  }
   return {
     running: true,
     pageId: page.pageId ?? null,
     pageIndex: session.pageIndex,
-    url: await pageUrl(page).catch(() => null),
-    title: await callFirst(page, ["title"], []).catch(() => null),
+    url,
+    title,
   };
 }
 
 async function ensureSessionInDaemon(method, targetTab) {
+  if (session && method !== "start" && Date.now() - (session.lastHealthyAt || 0) < SESSION_HEALTH_TTL_MS) {
+    return;
+  }
   const health = await browserSessionHealth(session);
-  if (health.running) return;
+  if (health.running) {
+    if (session) session.lastHealthyAt = Date.now();
+    return;
+  }
+  if (session) session.lastHealthyAt = 0;
   if (targetTab !== undefined) {
     throw new Error("目标标签所在的浏览器未运行，请先打开浏览器并用 tab list 获取当前 pageId");
   }
@@ -901,6 +954,7 @@ async function ensureSessionInDaemon(method, targetTab) {
     browserbaseProjectId: config.browserbaseProjectId || undefined,
     cdpUrl: config.cdpUrl || undefined,
   });
+  if (session) session.lastHealthyAt = Date.now();
   const defaultUrl = resolveBrowseUrl(String(config.url ?? "").trim());
   if (defaultUrl && method !== "open" && method !== "start") {
     await dispatch("open", { url: defaultUrl }).catch(() => {});
@@ -916,31 +970,42 @@ async function handleRpc(method, params) {
     await ensureSessionInDaemon(method, targetTab);
   }
   const trackDiag = DIAG_ACTION_METHODS.has(method);
+  const wantsPageMeta = Boolean(_cliMeta?.includePageMeta) && method !== "status" && method !== "stop" && method !== "ping";
   let diagBeforeSeq = 0;
-  const result = serializeResult(await executeOnTab(session, targetTab, async () => {
-    if (trackDiag && session) {
-      const prePage = await activePage().catch(() => null);
-      if (prePage) await diagnostics.ensurePage(prePage, pageKey(prePage));
-      diagBeforeSeq = diagnostics.cursor();
-    }
-    const out = await dispatch(method, commandParams);
-    if (trackDiag && session) {
-      const postPage = await activePage().catch(() => null);
-      if (postPage) {
-        const key = pageKey(postPage);
-        await diagnostics.drainPage(postPage, key);
+  let postPage = null;
+  let postMeta = null;
+  let result;
+  try {
+    result = serializeResult(await executeOnTab(session, targetTab, async () => {
+      if (trackDiag && session) {
+        const prePage = await activePage().catch(() => null);
+        if (prePage) await diagnostics.ensurePage(prePage, pageKey(prePage));
+        diagBeforeSeq = diagnostics.cursor();
       }
-    }
-    return out;
-  }));
-  if (_cliMeta?.includePageMeta && method !== "status" && method !== "stop" && method !== "ping") {
-    const pageMeta = await lightweightPageMeta().catch(() => null);
-    if (trackDiag && pageMeta && session) {
-      const postPage = await activePage().catch(() => null);
-      if (postPage) {
-        const delta = diagnostics.deltaErrorsSince(pageKey(postPage), diagBeforeSeq);
-        if (delta) pageMeta.diagnostics = delta;
+      const out = await dispatch(method, commandParams);
+      if (session && (trackDiag || wantsPageMeta)) {
+        postPage = await activePage().catch(() => null);
+        if (postPage && trackDiag) {
+          const key = pageKey(postPage);
+          if (wantsPageMeta) {
+            postMeta = await diagnostics.drainAndReadMeta(postPage, key);
+          } else {
+            await diagnostics.drainPage(postPage, key);
+          }
+        }
       }
+      return out;
+    }));
+    if (session) session.lastHealthyAt = Date.now();
+  } catch (error) {
+    if (session) session.lastHealthyAt = 0;
+    throw error;
+  }
+  if (wantsPageMeta) {
+    const pageMeta = await lightweightPageMeta(postPage, postMeta).catch(() => null);
+    if (trackDiag && pageMeta && session && postPage) {
+      const delta = diagnostics.deltaErrorsSince(pageKey(postPage), diagBeforeSeq);
+      if (delta) pageMeta.diagnostics = delta;
     }
     return { _envelope: true, result, pageMeta };
   }
@@ -1188,12 +1253,27 @@ function configPath() {
   return process.env.WISE_BROWSE_CONFIG || path.join(automationDir(), "config.json");
 }
 
+let cliConfigCache = null;
+
 async function loadCliConfig() {
+  const file = configPath();
   try {
-    const raw = await readFile(configPath(), "utf8");
+    const info = await stat(file);
+    if (
+      cliConfigCache &&
+      cliConfigCache.file === file &&
+      cliConfigCache.mtimeMs === info.mtimeMs &&
+      cliConfigCache.size === info.size
+    ) {
+      return cliConfigCache.data;
+    }
+    const raw = await readFile(file, "utf8");
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    const data = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    cliConfigCache = { file, mtimeMs: info.mtimeMs, size: info.size, data };
+    return data;
   } catch {
+    cliConfigCache = null;
     return {};
   }
 }
@@ -1256,9 +1336,9 @@ async function callDaemonSingleTrip(method, params, { autoStart = false, include
   return { result: reply, pageMeta: null };
 }
 
-async function daemonReachable() {
+async function daemonReachable(timeoutMs = 400) {
   try {
-    const socket = await connectSocket(400);
+    const socket = await connectSocket(timeoutMs);
     socket.end();
     return true;
   } catch {
@@ -1288,8 +1368,9 @@ async function spawnDaemon() {
   await log.close();
   const startedAt = Date.now();
   const deadline = startedAt + 12_000;
+  let pollDelayMs = 20;
   while (Date.now() < deadline) {
-    if (await daemonReachable()) return;
+    if (await daemonReachable(150)) return;
     if (spawnError) throw new Error(`启动浏览器守护进程失败：${spawnError.message}。日志：${logPath}`);
     if (Date.now() - startedAt > 1000 && child.exitCode != null && child.exitCode !== 0) {
       // Another launcher may own the lock but not have bound its socket yet.
@@ -1298,7 +1379,8 @@ async function spawnDaemon() {
         .then((value) => JSON.parse(value).pid).catch(() => 0);
       if (!isPidAlive(pid) && !isPidAlive(owner)) throw new Error(`浏览器守护进程启动失败。日志：${logPath}`);
     }
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await new Promise((resolve) => setTimeout(resolve, pollDelayMs));
+    pollDelayMs = Math.min(100, Math.round(pollDelayMs * 1.6));
   }
   throw new Error(`连接浏览器守护进程超时。日志：${logPath}`);
 }

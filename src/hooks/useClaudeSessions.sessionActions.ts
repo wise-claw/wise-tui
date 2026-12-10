@@ -28,6 +28,7 @@ import { getCachedModelProfileStore } from "../stores/modelProfileStoreCache";
 import { beginSessionTurn, endSessionTurn, hasActiveSessionTurn, peekSessionTurn } from "../stores/sessionTurnStore";
 import type { CursorSdkAttachment } from "../services/cursorComposerPrompt";
 import type { SessionExecutionEngine } from "../types";
+import { markAllRunningSessionToolUsesStopped } from "../utils/sessionConversationTasks";
 import { resolveSessionForExecuteKey } from "../utils/sessionExecuteResolve";
 import { markClaudeRegistryBootstrapWarmup, persistWorkflowBindings } from "./useClaudeSessions.helpers";
 import {
@@ -151,6 +152,7 @@ export function createSessionActionHandlers(deps: SessionActionHandlersDeps) {
         import("../services/opencodeAcp").then(({ shutdownOpencodeAcp }) => shutdownOpencodeAcp(sessionId)),
         import("../services/deepseekAcp").then(({ shutdownDeepseekAcp }) => shutdownDeepseekAcp(sessionId)),
         import("../services/codebuddyAcp").then(({ shutdownCodebuddyAcp }) => shutdownCodebuddyAcp(sessionId)),
+        import("../services/webPreviewRuntime").then(({ cancelAllWebPreviewAutomations }) => cancelAllWebPreviewAutomations()),
       ]);
     })().finally(() => {
       if (executionTeardownByTabRef.current.get(sessionId) === pending) {
@@ -660,7 +662,7 @@ export function createSessionActionHandlers(deps: SessionActionHandlersDeps) {
         if (opts?.retractLastUserTurn) {
           return retractLastClaudeTurnFromSession(s);
         }
-        return { ...s, status: "cancelled" as const };
+        return { ...markAllRunningSessionToolUsesStopped(s, "已取消"), status: "cancelled" as const };
       });
       if (opts?.retractLastUserTurn) return next;
       return appendSystemMessageBySessionId(next, sessionId, "执行已取消");

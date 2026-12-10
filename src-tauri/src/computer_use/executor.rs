@@ -1630,7 +1630,23 @@ pub async fn desktop_browser(req: &BrowserRequest) -> Result<Value, String> {
                 let tid = root.get("target_id").and_then(Value::as_str);
                 let tab = root.get("tab_id").and_then(Value::as_str);
                 let retry_args = if let (Some(t), Some(tb)) = (tid, tab) {
-                    json!({ "target_id": t, "tab_id": tb, "snapshot_format": "semantic_v2" })
+                    let mut m = Map::new();
+                    m.insert("target_id".to_string(), json!(t));
+                    m.insert("tab_id".to_string(), json!(tb));
+                    m.insert("snapshot_format".to_string(), json!("semantic_v2"));
+                    if let Some(q) = req.query.as_deref().filter(|s| !s.trim().is_empty()) {
+                        m.insert("query".to_string(), json!(q));
+                    }
+                    if let Some(sr) = req.scope_ref.as_deref().filter(|s| !s.trim().is_empty()) {
+                        m.insert("scope_ref".to_string(), json!(sr));
+                    }
+                    if let Some(cont) = req.continuation.as_deref().filter(|s| !s.trim().is_empty()) {
+                        m.insert("continuation".to_string(), json!(cont));
+                    }
+                    if req.include_screenshot {
+                        m.insert("include_screenshot".to_string(), json!(true));
+                    }
+                    Value::Object(m)
                 } else {
                     args.clone()
                 };

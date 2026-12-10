@@ -594,6 +594,23 @@ pub(crate) async fn execute_codex_rpc(
         load_codex_default_settings(&db)
     };
     let mut thread_config = codex_rpc_thread_config_with_context(default_settings.as_ref(), params.system_context.as_deref());
+    if params.collab_isolation.is_none() {
+        if let Some((url, secret)) = crate::collaboration::bridge::active_wise_web_mcp_endpoint() {
+            let map = thread_config.get_or_insert_with(Default::default);
+            let servers = map
+                .entry("mcp_servers".to_string())
+                .or_insert_with(|| json!({}));
+            if let Some(obj) = servers.as_object_mut() {
+                obj.entry("wise-web".to_string()).or_insert_with(|| {
+                    json!({
+                        "url": url,
+                        "http_headers": { "X-Wise-Management-Secret": secret },
+                        "enabled": true
+                    })
+                });
+            }
+        }
+    }
     if !params.read_only {
         let extra_roots: Vec<String> = params
             .add_dirs

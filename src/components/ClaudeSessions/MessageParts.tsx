@@ -951,7 +951,7 @@ const ToolUsePartDisplay = memo(function ToolUsePartDisplay({
           </span>
           <span className="app-message-part-header__main">
             <span className="app-message-part-title">{info.label}</span>
-            {isErrorState ? <span className="app-message-part-fail-chip">失败</span> : null}
+            {isErrorState ? <span className="app-message-part-fail-chip">{part.error?.trim() === "已取消" ? "已取消" : "失败"}</span> : null}
             {info.subtitle ? (
               <span className="app-message-part-subtitle" title={info.subtitle}>
                 {info.subtitle}
@@ -1072,11 +1072,12 @@ export function latestToolActivity(parts: readonly ToolUsePart[]): {
   const info = getToolDisplayInfo(part);
   const kind = classifyToolActivity(part) ?? "tool";
   const failed = part.status === "error" || Boolean(part.error?.trim());
+  const cancelled = part.error?.trim() === "已取消";
   const running = !failed && (part.status === "running" || part.status === "pending");
   const name = part.name.trim().toLowerCase();
   const isRead = ["read", "read_file", "view_file"].includes(name);
   const base = kind === "command" ? "执行" : isRead ? "读取" : kind === "search" ? "搜索" : kind === "edit" ? "处理" : "调用";
-  const action = failed ? `${base}失败` : part.status === "pending" ? `等待${base}` : running ? `正在${base}` : `已${base}`;
+  const action = cancelled ? "已取消" : failed ? `${base}失败` : part.status === "pending" ? `等待${base}` : running ? `正在${base}` : `已${base}`;
   const fallback = kind === "command" ? "命令" : info.label;
   const display = kind === "tool" && info.subtitle && info.label !== info.subtitle
     ? `${info.label} · ${info.subtitle}`
@@ -1416,7 +1417,7 @@ const SubagentToolCard = memo(function SubagentToolCard({
               {model.kind === "explorer" ? (
                 <span className="app-subagent-card__kind-tag">Explorer</span>
               ) : null}
-              <span className={`app-subagent-card__status app-subagent-card__status--${part.status}`}>{model.waiting ? "调用进行中" : part.status === "error" ? "调用失败" : "调用已返回"}</span>
+              <span className={`app-subagent-card__status app-subagent-card__status--${part.status}`}>{model.waiting ? "调用进行中" : part.error?.trim() === "已取消" ? "已取消" : part.status === "error" ? "调用失败" : "调用已返回"}</span>
             </div>
             {model.subtitle ? (
               <div className="app-subagent-card__subtitle" title={model.subtitle}>

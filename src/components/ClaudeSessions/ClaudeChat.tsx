@@ -39,15 +39,24 @@ import { adjustMainWindowLogicalWidthByDelta } from "../../services/mainWindowLa
 import { useFileTreeOpenOnRight } from "../../hooks/useFileTreeOpenOnRight";
 import { useSessionAuxReuseInCenterTabs } from "../../hooks/useSessionAuxReuseInCenterTabs";
 import { useKeyChangeEnterAnimation } from "../../hooks/useKeyChangeEnterAnimation";
+import {
+  getWebPreviewSurfaceVersion,
+  hasActiveWebPreviewInContainer,
+  subscribeWebPreviewSurfaceState,
+} from "../../services/webPreviewControl";
 
 /** 会话功能栏默认宽度；比窗口扩展量略大，让右栏打开时消息区适度收窄。 */
 const SESSION_AUX_RAIL_DEFAULT_WIDTH_PX = 640;
+/** 内置浏览器激活时的默认宽度：提供更充裕的桌面端浏览宽度，避免网页切到移动端响应式布局。 */
+const SESSION_AUX_RAIL_WEB_PREVIEW_DEFAULT_WIDTH_PX = 1200;
 /** 与 index.css 的 `.app-claude-chat-aux-rail` min-width 保持一致。 */
 const SESSION_AUX_RAIL_MIN_WIDTH_PX = 480;
 /** 右栏打开时中栏适度让出的宽度（避免消息区几乎不变、仍显得过宽）。 */
 const SESSION_AUX_RAIL_MIDDLE_SHRINK_PX = 320;
 /** 中栏最小可用宽度，与右栏拖拽 resize 的 460 下限保持一致。 */
 const SESSION_AUX_RAIL_MIDDLE_MIN_PX = 460;
+/** 内置浏览器展开时中栏可收窄到的最小可用宽度，优先保障网页桌面端视口空间。 */
+const SESSION_AUX_RAIL_WEB_PREVIEW_MIDDLE_MIN_PX = 400;
 
 const ClaudeChatComposerTrayLazy = lazyWithRetry(() =>
   import("./ClaudeChatComposerTray").then((module) => ({ default: module.ClaudeChatComposerTray })),
@@ -1937,9 +1946,54 @@ export function ClaudeChatInner({
   }>({ active: false, widthDelta: 0, xShift: 0, requestId: 0 });
   const centerViewControl = useCenterViewControl();
   const workbenchRef = useRef<HTMLDivElement | null>(null);
+  const webPreviewSurfaceVersion = useSyncExternalStore(
+    subscribeWebPreviewSurfaceState,
+    getWebPreviewSurfaceVersion,
+    () => 0,
+  );
+  const isWebPreviewActiveInAuxRail = useMemo(
+    () =>
+      sideBySideAux &&
+      filesPaneVisible &&
+      hasActiveWebPreviewInContainer(workbenchRef.current),
+    [sideBySideAux, filesPaneVisible, webPreviewSurfaceVersion],
+  );
+  const targetAuxRailDefaultWidth = isWebPreviewActiveInAuxRail
+    ? SESSION_AUX_RAIL_WEB_PREVIEW_DEFAULT_WIDTH_PX
+    : SESSION_AUX_RAIL_DEFAULT_WIDTH_PX;
+  const auxRailMiddleMinPx = isWebPreviewActiveInAuxRail
+    ? SESSION_AUX_RAIL_WEB_PREVIEW_MIDDLE_MIN_PX
+    : SESSION_AUX_RAIL_MIDDLE_MIN_PX;
   const [auxRailWidth, setAuxRailWidth] = useState(SESSION_AUX_RAIL_DEFAULT_WIDTH_PX);
+  const [workbenchWidthPx, setWorkbenchWidthPx] = useState(0);
   const [auxRailFitsWindow, setAuxRailFitsWindow] = useState(false);
   const auxRailResizeActiveRef = useRef(false);
+  const auxRailUserResizedRef = useRef(false);
+
+  useEffect(() => {
+    if (!sideBySideAux) {
+      auxRailUserResizedRef.current = false;
+    }
+  }, [sideBySideAux]);
+
+  useEffect(() => {
+    if (!sideBySideAux || auxRailUserResizedRef.current) return;
+    setAuxRailWidth(targetAuxRailDefaultWidth);
+  }, [sideBySideAux, targetAuxRailDefaultWidth]);
+
+  useEffect(() => {
+    const el = workbenchRef.current;
+    if (!el) return;
+    const measure = () => {
+      const width = el.getBoundingClientRect().width;
+      setWorkbenchWidthPx((prev) => (Math.abs(prev - width) < 1 ? prev : width));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [sideBySideAux]);
+
   useEffect(() => {
     const updateFit = () => {
       // 窗口已经为当前右栏扩展过时，保持扩展锁，避免测量到新宽度后立即收回，
@@ -1949,43 +2003,49 @@ export function ClaudeChatInner({
         return;
       }
       const width = workbenchRef.current?.getBoundingClientRect().width ?? 0;
-      // 右栏打开时，中栏至少保留 460px，避免消息内容被压缩到不可用。
-      setAuxRailFitsWindow(width >= 460 + SESSION_AUX_RAIL_DEFAULT_WIDTH_PX);
+      // 右栏打开时，中栏至少保留最小可用宽度，避免消息内容被压缩到不可用。
+      setAuxRailFitsWindow(width >= auxRailMiddleMinPx + targetAuxRailDefaultWidth + 9);
     };
     updateFit();
     window.addEventListener("resize", updateFit);
     return () => window.removeEventListener("resize", updateFit);
-  }, [sideBySideAux]);
+  }, [sideBySideAux, auxRailMiddleMinPx, targetAuxRailDefaultWidth]);
 
   const shouldExpandWindowForAuxRail =
     paneIndex === 0 && sideBySideAux && !auxRailFitsWindow;
 
   useEffect(() => {
     const state = auxRailWindowAdjustmentRef.current;
-    if (shouldExpandWindowForAuxRail && !state.active) {
-      // 右栏打开时中栏适度收窄（默认让出 320px，但保留 460px 下限），
-      // 窗口只扩展补足差额；避免固定补 480px 时中栏几乎不变、消息区仍显得过宽。
+    if (shouldExpandWindowForAuxRail) {
+      // 右栏打开（或从普通文件切到内置浏览器需要更宽的桌面视口）时，计算还需补足的窗口宽度；
+      // 中栏适度收窄但保留最小可用宽度，窗口扩展补足差额（超出屏幕时由主窗口布局自动钳制）。
       const workbenchWidth = workbenchRef.current?.getBoundingClientRect().width ?? 0;
       const requestedDelta =
         workbenchWidth <= 0
-          ? 480
+          ? state.active
+            ? 0
+            : Math.max(480, targetAuxRailDefaultWidth - 160)
           : Math.max(
               0,
               Math.max(
-                SESSION_AUX_RAIL_MIDDLE_MIN_PX,
-                workbenchWidth - SESSION_AUX_RAIL_MIDDLE_SHRINK_PX,
+                auxRailMiddleMinPx,
+                state.active
+                  ? auxRailMiddleMinPx
+                  : workbenchWidth - SESSION_AUX_RAIL_MIDDLE_SHRINK_PX,
               ) +
-                SESSION_AUX_RAIL_DEFAULT_WIDTH_PX +
+                targetAuxRailDefaultWidth +
                 9 -
                 workbenchWidth,
             );
       if (requestedDelta <= 0) return;
 
       const requestId = state.requestId + 1;
+      const prevWidthDelta = state.widthDelta;
+      const prevXShift = state.xShift;
       auxRailWindowAdjustmentRef.current = {
         active: true,
-        widthDelta: 0,
-        xShift: 0,
+        widthDelta: prevWidthDelta,
+        xShift: prevXShift,
         requestId,
       };
       void adjustMainWindowLogicalWidthByDelta(requestedDelta).then((applied) => {
@@ -1997,10 +2057,12 @@ export function ClaudeChatInner({
           }
           return;
         }
+        const nextWidthDelta = prevWidthDelta + applied.widthDelta;
+        const nextXShift = prevXShift + applied.xShift;
         auxRailWindowAdjustmentRef.current = {
-          active: applied.widthDelta > 0 || applied.xShift !== 0,
-          widthDelta: applied.widthDelta,
-          xShift: applied.xShift,
+          active: nextWidthDelta > 0 || nextXShift !== 0,
+          widthDelta: nextWidthDelta,
+          xShift: nextXShift,
           requestId,
         };
       });
@@ -2020,7 +2082,7 @@ export function ClaudeChatInner({
         });
       }
     }
-  }, [shouldExpandWindowForAuxRail]);
+  }, [shouldExpandWindowForAuxRail, auxRailMiddleMinPx, targetAuxRailDefaultWidth]);
 
   useEffect(() => {
     return () => {
@@ -2039,17 +2101,27 @@ export function ClaudeChatInner({
     };
   }, []);
 
+  const effectiveAuxRailWidth = useMemo(() => {
+    if (workbenchWidthPx <= 0) return auxRailWidth;
+    const maxWidth = Math.max(
+      SESSION_AUX_RAIL_MIN_WIDTH_PX,
+      Math.floor(workbenchWidthPx - auxRailMiddleMinPx - 9),
+    );
+    return Math.min(maxWidth, Math.max(SESSION_AUX_RAIL_MIN_WIDTH_PX, auxRailWidth));
+  }, [auxRailWidth, workbenchWidthPx, auxRailMiddleMinPx]);
+
   const resizeAuxRailFromPointer = useCallback((clientX: number) => {
     const bounds = workbenchRef.current?.getBoundingClientRect();
     if (!bounds) return;
-    const maxWidth = Math.max(SESSION_AUX_RAIL_MIN_WIDTH_PX, bounds.width - 460);
+    const maxWidth = Math.max(SESSION_AUX_RAIL_MIN_WIDTH_PX, bounds.width - auxRailMiddleMinPx - 9);
     setAuxRailWidth(
       Math.min(maxWidth, Math.max(SESSION_AUX_RAIL_MIN_WIDTH_PX, bounds.right - clientX)),
     );
-  }, []);
+  }, [auxRailMiddleMinPx]);
 
   const handleAuxRailResizePointerDown = useCallback((event: PointerEvent<HTMLDivElement>) => {
     auxRailResizeActiveRef.current = true;
+    auxRailUserResizedRef.current = true;
     event.currentTarget.setPointerCapture(event.pointerId);
     resizeAuxRailFromPointer(event.clientX);
     event.preventDefault();
@@ -2098,7 +2170,7 @@ export function ClaudeChatInner({
         className={`app-claude-chat-workbench${sideBySideAux ? " has-aux-rail" : ""}${exclusiveCenterTabs ? " has-center-tabs" : ""}`}
         style={
           sideBySideAux
-            ? ({ "--app-session-aux-rail-width": `${auxRailWidth}px` } as CSSProperties)
+            ? ({ "--app-session-aux-rail-width": `${effectiveAuxRailWidth}px` } as CSSProperties)
             : undefined
         }
       >
@@ -2155,7 +2227,7 @@ export function ClaudeChatInner({
           aria-label="会话功能栏"
           inert={exclusiveCenterTabs && messagesPaneVisible ? true : undefined}
           aria-hidden={exclusiveCenterTabs && messagesPaneVisible ? true : undefined}
-          style={sideBySideAux ? { flexBasis: auxRailWidth, width: auxRailWidth } : undefined}
+          style={sideBySideAux ? { flexBasis: effectiveAuxRailWidth, width: effectiveAuxRailWidth } : undefined}
         >
           {sideBySideAux && auxOptions.length > 1 ? (
             <div className="app-claude-chat-aux-rail__tabs" role="tablist" aria-label="会话功能">
@@ -2211,7 +2283,7 @@ export function ClaudeChatInner({
       {showPendingTaskQueue ? (
         <div
           className="app-pending-task-queue-anchor"
-          style={sideBySideAux ? { width: `calc(100% - ${auxRailWidth + 9}px)` } : undefined}
+          style={sideBySideAux ? { width: `calc(100% - ${effectiveAuxRailWidth + 9}px)` } : undefined}
         >
           <PendingTaskQueuePanel
             sessionId={session.id}
@@ -2262,7 +2334,7 @@ export function ClaudeChatInner({
 
       <div
         className="app-claude-chat-bottom"
-        style={sideBySideAux ? { width: `calc(100% - ${auxRailWidth + 9}px)` } : undefined}
+        style={sideBySideAux ? { width: `calc(100% - ${effectiveAuxRailWidth + 9}px)` } : undefined}
       >
         {!deferHeavySubtree ? (
           <ClaudeChatQuickActionsChrome

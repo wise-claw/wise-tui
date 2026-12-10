@@ -211,10 +211,13 @@ export function summarizeDiagnostics(events) {
  */
 export function createDiagnosticsStore({ maxEventsPerPage = DEFAULT_MAX_EVENTS } = {}) {
   let seq = 0;
+  let contextInitInstalled = false;
   /** @type {Map<unknown, Array<any>>} */
   const eventsByPage = new Map();
   /** @type {Set<unknown>} */
   const consoleAttachedPages = new Set();
+  /** @type {Set<unknown>} */
+  const injectedPages = new Set();
 
   function record(key, ev) {
     if (!ev || typeof ev !== "object") return;
@@ -227,14 +230,29 @@ export function createDiagnosticsStore({ maxEventsPerPage = DEFAULT_MAX_EVENTS }
     eventsByPage.set(key, list);
   }
 
+  function ingestDrained(key, drained) {
+    if (!Array.isArray(drained) || drained.length === 0) return;
+    const hasNativeConsole = consoleAttachedPages.has(key);
+    for (const ev of drained) {
+      // Avoid duplicating console.error if native page.on('console') is already capturing it.
+      if (hasNativeConsole && ev?.kind === "console-error" && ev?.source === "shim") continue;
+      record(key, ev);
+    }
+  }
+
   return {
     async installOnContext(context) {
       if (typeof context?.addInitScript === "function") {
-        await context.addInitScript(DIAGNOSTICS_INIT_SCRIPT).catch(() => {});
+        try {
+          await context.addInitScript(DIAGNOSTICS_INIT_SCRIPT);
+          contextInitInstalled = true;
+        } catch {
+          contextInitInstalled = false;
+        }
       }
     },
 
-    async ensurePage(page, key) {
+    async ensurePage(page, key, { force = false } = {}) {
       if (!page) return;
       if (!consoleAttachedPages.has(key) && typeof page.on === "function") {
         consoleAttachedPages.add(key);
@@ -247,23 +265,47 @@ export function createDiagnosticsStore({ maxEventsPerPage = DEFAULT_MAX_EVENTS }
           consoleAttachedPages.delete(key);
         }
       }
-      if (typeof page.evaluate === "function") {
-        await page.evaluate(DIAGNOSTICS_INIT_SCRIPT).catch(() => {});
+      // When context.addInitScript is active, every document already installs the shim on load.
+      // Avoid a redundant page.evaluate round-trip on every single click/fill/press action.
+      if (typeof page.evaluate === "function" && (force || (!contextInitInstalled && !injectedPages.has(key)))) {
+        try {
+          await page.evaluate(DIAGNOSTICS_INIT_SCRIPT);
+          injectedPages.add(key);
+        } catch {
+          // best-effort injection
+        }
       }
+    },
+
+    markNavigated(key) {
+      injectedPages.delete(key);
     },
 
     async drainPage(page, key) {
       if (!page || typeof page.evaluate !== "function") return;
-      const hasNativeConsole = consoleAttachedPages.has(key);
       const drained = await page
         .evaluate("typeof window.__wiseDiagDrain === 'function' ? window.__wiseDiagDrain() : []")
         .catch(() => []);
-      if (!Array.isArray(drained)) return;
-      for (const ev of drained) {
-        // Avoid duplicating console.error if native page.on('console') is already capturing it.
-        if (hasNativeConsole && ev?.kind === "console-error" && ev?.source === "shim") continue;
-        record(key, ev);
-      }
+      ingestDrained(key, drained);
+    },
+
+    /**
+     * Drain diagnostics and read `{ url, title }` in a single CDP `page.evaluate` round-trip.
+     * Returns `{ url, title }` when evaluation succeeded, or `null` to fall back to separate calls.
+     */
+    async drainAndReadMeta(page, key) {
+      if (!page || typeof page.evaluate !== "function") return null;
+      const payload = await page
+        .evaluate(
+          "(function(){ return { url: String(location.href || ''), title: String(document.title || ''), diag: typeof window.__wiseDiagDrain === 'function' ? window.__wiseDiagDrain() : [] }; })()",
+        )
+        .catch(() => null);
+      if (!payload || typeof payload !== "object") return null;
+      ingestDrained(key, payload.diag);
+      return {
+        url: typeof payload.url === "string" && payload.url ? payload.url : null,
+        title: typeof payload.title === "string" ? payload.title : null,
+      };
     },
 
     cursor() {
@@ -299,11 +341,14 @@ export function createDiagnosticsStore({ maxEventsPerPage = DEFAULT_MAX_EVENTS }
     invalidate(key) {
       eventsByPage.delete(key);
       consoleAttachedPages.delete(key);
+      injectedPages.delete(key);
     },
 
     clear() {
+      contextInitInstalled = false;
       eventsByPage.clear();
       consoleAttachedPages.clear();
+      injectedPages.clear();
     },
   };
 }

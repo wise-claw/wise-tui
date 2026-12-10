@@ -11,12 +11,10 @@ import { Button, Dropdown, Input, message, Modal, Spin, type InputRef, type Menu
 import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
-  CheckOutlined,
   CloseOutlined,
   CopyOutlined,
   DeleteOutlined,
   ExportOutlined,
-  FieldTimeOutlined,
   GlobalOutlined,
   LoadingOutlined,
   ReloadOutlined,
@@ -26,6 +24,7 @@ import {
   ZoomOutOutlined,
 } from "@ant-design/icons";
 import {
+  automateWebPreview,
   cancelWebPreviewAutomation,
   clearWebPreviewBrowsingData,
   ensureWebPreview,
@@ -45,11 +44,8 @@ import {
 } from "../services/webPreviewRuntime";
 import {
   clampWebPreviewZoom,
-  formatWebPreviewAutoRefreshLabel,
   isWebPreviewBlankUrl,
-  normalizeWebPreviewAutoRefreshSeconds,
   normalizeWebPreviewInput,
-  WEB_PREVIEW_AUTO_REFRESH_PRESETS,
   WEB_PREVIEW_ZOOM_DEFAULT,
   WEB_PREVIEW_ZOOM_MAX,
   WEB_PREVIEW_ZOOM_MIN,
@@ -57,7 +53,7 @@ import {
   type WebPreviewTabState,
 } from "../utils/webPreviewUrl";
 import {
-  consumePendingWebPreviewAutoRefresh,
+  notifyWebPreviewSurfaceStateChanged,
   registerWebPreviewSurface,
 } from "../services/webPreviewControl";
 import { openExternalUrl } from "../services/openExternal";
@@ -65,12 +61,21 @@ import { toUiErrorMessage } from "../utils/appErrorMessage";
 import { BrowserStartPage } from "./BrowserStartPage";
 import { recordBrowserVisit, updateBrowserVisitTitle } from "../services/browserStartPage";
 
-/** 活跃 tab 的状态轮询间隔：兜底 SPA 标题 / 历史可用性（事件可能漏）。 */
-const WEB_PREVIEW_STATE_POLL_MS = 1200;
+/** 活跃 tab 的状态轮询间隔：兜底 SPA 标题 / 历史可用性（事件已实时推送，低频兜底避免抢占子 WebView JS 线程）。 */
+const WEB_PREVIEW_STATE_POLL_MS = 4000;
+/** 宿主几何位置漂移检查节流间隔（ResizeObserver 已实时响应尺寸变化，这里低频兜底仅位置变化）。 */
+const WEB_PREVIEW_BOUNDS_DRIFT_MS = 120;
 const MAX_AUTOMATION_TRAIL = 12;
+/** 桌面端布局最小目标 CSS 视口宽度：当容器物理宽度不足时自动按比例缩放，避免网站触发移动端响应式断点。 */
+const WEB_PREVIEW_DESKTOP_MIN_VIEWPORT_PX = 1120;
 
 const AUTOMATION_ACTION_LABELS: Record<string, string> = {
   open: "打开页面",
+  search: "站内搜索",
+  inspect: "分析页面内容",
+  extract: "抽取结构化内容",
+  "fill-form": "批量填写表单",
+  fillform: "批量填写表单",
   snapshot: "分析页面结构",
   find: "定位元素",
   locate: "定位元素",
@@ -150,15 +155,14 @@ export function WebPageTabSurface({
     action: string;
     detail?: string | null;
   } | null>(null);
+  const [automationRunning, setAutomationRunning] = useState(false);
+  const [automationElapsedSec, setAutomationElapsedSec] = useState(0);
+  const automationStartedAtRef = useRef<number | null>(null);
+  const automationActiveRef = useRef(false);
+  automationActiveRef.current = automationStatus !== null;
   const [automationTrail, setAutomationTrail] = useState<AutomationTrailEntry[]>([]);
   const trailSeqRef = useRef(0);
   const automationFadeTimerRef = useRef<number | null>(null);
-  const autoRefreshSeconds =
-    normalizeWebPreviewAutoRefreshSeconds(state.autoRefreshIntervalSeconds) ?? null;
-  const [autoRefreshRemaining, setAutoRefreshRemaining] = useState<number | null>(
-    autoRefreshSeconds,
-  );
-  const autoRefreshCountdownRef = useRef<number | null>(autoRefreshSeconds);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -181,12 +185,46 @@ export function WebPageTabSurface({
   patchRef.current = patch;
 
   const isBlank = isWebPreviewBlankUrl(state.url);
+  const isBlankRef = useRef(isBlank);
+  isBlankRef.current = isBlank;
+  const manualZoomRef = useRef(false);
+  const [isAutoDesktopZoom, setIsAutoDesktopZoom] = useState(false);
+
+  useEffect(() => {
+    manualZoomRef.current = false;
+    setIsAutoDesktopZoom(false);
+  }, [state.id]);
+
+  const applyAutoDesktopZoom = useCallback(
+    (hostWidth: number) => {
+      if (manualZoomRef.current || !readyRef.current || isBlankRef.current) return;
+      if (stateRef.current.error || hostWidth < 200) return;
+      const desiredZoom =
+        hostWidth < WEB_PREVIEW_DESKTOP_MIN_VIEWPORT_PX
+          ? clampWebPreviewZoom(
+              Math.floor((hostWidth / WEB_PREVIEW_DESKTOP_MIN_VIEWPORT_PX) * 20) / 20,
+            )
+          : WEB_PREVIEW_ZOOM_DEFAULT;
+      setIsAutoDesktopZoom(desiredZoom < WEB_PREVIEW_ZOOM_DEFAULT);
+      if (Math.abs(desiredZoom - stateRef.current.zoom) >= 0.01) {
+        patchRef.current({ zoom: desiredZoom });
+        void setWebPreviewZoom(state.id, desiredZoom).catch(() => {});
+      }
+    },
+    [state.id],
+  );
+  const applyAutoDesktopZoomRef = useRef(applyAutoDesktopZoom);
+  applyAutoDesktopZoomRef.current = applyAutoDesktopZoom;
 
   // 后端导航 / 页面加载 / 标题 / 新窗口事件 → tab 状态。
   useEffect(() => {
     return subscribeWebPreview(state.id, (event) => {
       switch (event.type) {
-        case "navigation":
+        case "navigation": {
+          // 防止子 iframe 导航到 about:blank 等内部地址时覆盖当前真实网页 URL 并隐藏原生 webview。
+          const currentIsReal = !isWebPreviewBlankUrl(stateRef.current.url);
+          const nextIsBlank = isWebPreviewBlankUrl(event.url);
+          if (currentIsReal && nextIsBlank) break;
           patchRef.current({
             url: event.url,
             canGoBack: event.canGoBack,
@@ -194,6 +232,7 @@ export function WebPageTabSurface({
           });
           if (/^https?:\/\//i.test(event.url)) recordBrowserVisit(event.url);
           break;
+        }
         case "page-load":
           if (event.event === "started") {
             patchRef.current({ url: event.url, loading: true });
@@ -216,7 +255,13 @@ export function WebPageTabSurface({
             automationFadeTimerRef.current = null;
           }
           if (event.active) {
+            if (automationStartedAtRef.current === null) {
+              automationStartedAtRef.current = Date.now();
+              setAutomationElapsedSec(0);
+            }
+            setAutomationRunning(true);
             setAutomationStatus({ action: event.action, detail: event.detail });
+            patchRef.current({ automating: true });
             trailSeqRef.current += 1;
             const entry: AutomationTrailEntry = {
               id: trailSeqRef.current,
@@ -237,10 +282,14 @@ export function WebPageTabSurface({
               return [entry, ...prev].slice(0, MAX_AUTOMATION_TRAIL);
             });
           } else {
+            setAutomationRunning(false);
+            // 跨步保活 4.5s：覆盖多步 LLM 思考间隙，避免每步之间底部控制栏反复显隐导致子 WebView 抖动重排
             automationFadeTimerRef.current = window.setTimeout(() => {
               automationFadeTimerRef.current = null;
+              automationStartedAtRef.current = null;
               setAutomationStatus(null);
-            }, 900);
+              patchRef.current({ automating: false });
+            }, 4500);
           }
           break;
       }
@@ -288,6 +337,7 @@ export function WebPageTabSurface({
       }
       lastSent = next;
       setWebPreviewBounds(state.id, next);
+      applyAutoDesktopZoomRef.current(next.width);
     };
     syncBoundsRef.current = syncBounds;
     const init = async () => {
@@ -309,9 +359,14 @@ export function WebPageTabSurface({
             patchRef.current({ loading: false, error: toUiErrorMessage(error) });
           });
         }
-        const zoom = stateRef.current.zoom;
-        if (zoom !== WEB_PREVIEW_ZOOM_DEFAULT) {
-          void setWebPreviewZoom(state.id, zoom).catch(() => {});
+        const latestWidth = readBounds().width;
+        if (!manualZoomRef.current && !isBlankRef.current && latestWidth >= 200) {
+          applyAutoDesktopZoomRef.current(latestWidth);
+        } else {
+          const zoom = stateRef.current.zoom;
+          if (zoom !== WEB_PREVIEW_ZOOM_DEFAULT) {
+            void setWebPreviewZoom(state.id, zoom).catch(() => {});
+          }
         }
         void readWebPreviewState(state.id).then((remote) => {
           if (cancelled || !remote) return;
@@ -344,34 +399,35 @@ export function WebPageTabSurface({
     };
   }, [state.id, state.initialUrl, ensureToken]);
 
-  // 活跃且原生 webview 可见时按帧比对几何：祖先布局变化（输入区增高、横幅出现）可能只改位置不改尺寸，
-  // ResizeObserver 捕捉不到；非活跃、起始页（blank）、错误回退或窗口隐藏时暂停 rAF，避免后台空转。
+  // 活跃且原生 webview 可见时低频检查位置漂移（祖先布局变化可能只改位置不改尺寸，ResizeObserver 捕捉不到）；
+  // 配合窗口 resize 事件即时同步，避免 60/120fps 每帧触发 getBoundingClientRect() 强迫主界面同步重排。
   useEffect(() => {
     if (!isActive || !ready || isBlank || Boolean(state.error)) return;
-    let raf = 0;
+    let timer: number | null = null;
     const stopLoop = () => {
-      if (raf) {
-        cancelAnimationFrame(raf);
-        raf = 0;
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
       }
     };
-    const loop = () => {
-      raf = 0;
+    const tick = () => {
       if (!isActiveRef.current || (typeof document !== "undefined" && document.hidden)) return;
       syncBoundsRef.current?.();
-      raf = requestAnimationFrame(loop);
     };
     const startLoop = () => {
-      if (raf || (typeof document !== "undefined" && document.hidden)) return;
-      raf = requestAnimationFrame(loop);
+      if (timer !== null || (typeof document !== "undefined" && document.hidden)) return;
+      tick();
+      timer = window.setInterval(tick, WEB_PREVIEW_BOUNDS_DRIFT_MS);
     };
     const onVisibilityChange = () => {
       if (document.hidden) stopLoop();
       else startLoop();
     };
     startLoop();
+    window.addEventListener("resize", tick);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
+      window.removeEventListener("resize", tick);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       stopLoop();
     };
@@ -382,14 +438,22 @@ export function WebPageTabSurface({
   // 新标签页（blank）隐藏原生 webview，露出 DOM 起始页。
   useEffect(() => {
     setWebPreviewVisible(state.id, isActive && ready && !state.error && !isBlank);
+    if (isActive && ready && !state.error && !isBlank && hostRef.current) {
+      applyAutoDesktopZoomRef.current(hostRef.current.getBoundingClientRect().width);
+    }
   }, [state.id, isActive, ready, state.error, isBlank]);
 
+  useEffect(() => {
+    notifyWebPreviewSurfaceStateChanged();
+  }, [isActive]);
+
   // 活跃且处于真实网页时低频轮询页面状态，兜底事件漏报（SPA 标题、历史可用性）。
+  // AI 正在执行自动操作期间跳过轮询，避免额外 eval 抢占子 WebView 主线程。
   useEffect(() => {
     if (!isActive || !ready || isBlank || Boolean(state.error)) return;
     let cancelled = false;
     const timer = window.setInterval(() => {
-      if (document.hidden) return;
+      if (document.hidden || automationActiveRef.current) return;
       void readWebPreviewState(state.id).then((remote) => {
         if (cancelled || !remote) return;
         patchRef.current({
@@ -441,122 +505,37 @@ export function WebPageTabSurface({
     void goForwardWebPreview(state.id).catch(() => {});
   }, [state.id]);
   const handleReload = useCallback(() => {
-    if (autoRefreshSeconds && autoRefreshSeconds > 0) {
-      autoRefreshCountdownRef.current = autoRefreshSeconds;
-      setAutoRefreshRemaining(autoRefreshSeconds);
-    }
     patchRef.current({ loading: true, error: null });
     void reloadWebPreview(state.id).catch((error) => {
       patchRef.current({ loading: false, error: toUiErrorMessage(error) });
     });
-  }, [autoRefreshSeconds, state.id]);
+  }, [state.id]);
   const handleReloadRef = useRef(handleReload);
   handleReloadRef.current = handleReload;
 
-  const setAutoRefreshSeconds = useCallback((nextSeconds: number | null) => {
-    const normalized = normalizeWebPreviewAutoRefreshSeconds(nextSeconds) ?? null;
-    patchRef.current({ autoRefreshIntervalSeconds: normalized });
-    autoRefreshCountdownRef.current = normalized;
-    setAutoRefreshRemaining(normalized);
-  }, []);
-
-  // 注册到跨面板控制注册表，支持 `wise reload` / `wise open --reload --interval` 无感触发。
+  // 注册到跨面板控制注册表（仅响应显式手动刷新，不启用定时自动刷新以免打断页面操作）。
   useEffect(() => {
-    const pending =
-      consumePendingWebPreviewAutoRefresh(stateRef.current.url) ??
-      consumePendingWebPreviewAutoRefresh(stateRef.current.initialUrl);
-    if (pending !== undefined) {
-      setAutoRefreshSeconds(pending);
-    }
     return registerWebPreviewSurface({
       tabId: state.id,
       getUrl: () => stateRef.current.url,
       getInitialUrl: () => stateRef.current.initialUrl,
       isActive: () => isActiveRef.current,
+      getHostElement: () => hostRef.current,
       reload: () => {
         if (!readyRef.current || isWebPreviewBlankUrl(stateRef.current.url)) return;
         handleReloadRef.current();
       },
-      setAutoRefreshSeconds,
+      setAutoRefreshSeconds: () => {},
     });
-  }, [state.id, setAutoRefreshSeconds]);
-
-  // 定时自动刷新倒计时：页面就绪、非新标签页、无错误且窗口可见时按秒倒计时并在归零时刷新。
-  useEffect(() => {
-    if (!autoRefreshSeconds || !ready || isBlank || Boolean(state.error)) {
-      autoRefreshCountdownRef.current = autoRefreshSeconds;
-      setAutoRefreshRemaining(autoRefreshSeconds);
-      return;
-    }
-    autoRefreshCountdownRef.current = autoRefreshSeconds;
-    setAutoRefreshRemaining(autoRefreshSeconds);
-    const timer = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      if (stateRef.current.loading) return;
-      const next = (autoRefreshCountdownRef.current ?? autoRefreshSeconds) - 1;
-      if (next <= 0) {
-        autoRefreshCountdownRef.current = autoRefreshSeconds;
-        setAutoRefreshRemaining(autoRefreshSeconds);
-        handleReloadRef.current();
-      } else {
-        autoRefreshCountdownRef.current = next;
-        setAutoRefreshRemaining(next);
-      }
-    }, 1000);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [autoRefreshSeconds, ready, isBlank, state.error]);
-
-  const autoRefreshMenuItems = useMemo<MenuProps["items"]>(() => {
-    const presetItems: MenuProps["items"] = WEB_PREVIEW_AUTO_REFRESH_PRESETS.map((secs) => {
-      const text = secs < 60 ? `每 ${secs} 秒` : `每 ${secs / 60} 分钟`;
-      const selected = autoRefreshSeconds === secs;
-      return {
-        key: `interval-${secs}`,
-        icon: selected ? <CheckOutlined /> : undefined,
-        label: text,
-        onClick: () => setAutoRefreshSeconds(secs),
-      };
-    });
-    const isCustom =
-      autoRefreshSeconds !== null &&
-      !(WEB_PREVIEW_AUTO_REFRESH_PRESETS as readonly number[]).includes(autoRefreshSeconds);
-    return [
-      {
-        key: "interval-off",
-        icon: autoRefreshSeconds === null ? <CheckOutlined /> : undefined,
-        label: "关闭自动刷新",
-        onClick: () => setAutoRefreshSeconds(null),
-      },
-      { type: "divider" },
-      ...(isCustom
-        ? [
-            {
-              key: `interval-custom-${autoRefreshSeconds}`,
-              icon: <CheckOutlined />,
-              label: `自定义：每 ${autoRefreshSeconds} 秒`,
-              disabled: true,
-            },
-          ]
-        : []),
-      ...presetItems,
-      { type: "divider" },
-      {
-        key: "reload-now",
-        icon: <ReloadOutlined />,
-        label: "立即刷新一次",
-        disabled: isBlank,
-        onClick: () => handleReloadRef.current(),
-      },
-    ];
-  }, [autoRefreshSeconds, isBlank, setAutoRefreshSeconds]);
+  }, [state.id]);
   const handleStop = useCallback(() => {
     void stopWebPreview(state.id).catch(() => {});
     patchRef.current({ loading: false });
   }, [state.id]);
   const handleZoomBy = useCallback(
     (delta: number) => {
+      manualZoomRef.current = true;
+      setIsAutoDesktopZoom(false);
       const next = clampWebPreviewZoom(stateRef.current.zoom + delta);
       patchRef.current({ zoom: next });
       void setWebPreviewZoom(state.id, next).catch(() => {});
@@ -564,6 +543,8 @@ export function WebPageTabSurface({
     [state.id],
   );
   const handleZoomReset = useCallback(() => {
+    manualZoomRef.current = true;
+    setIsAutoDesktopZoom(false);
     patchRef.current({ zoom: WEB_PREVIEW_ZOOM_DEFAULT });
     void setWebPreviewZoom(state.id, WEB_PREVIEW_ZOOM_DEFAULT).catch(() => {});
   }, [state.id]);
@@ -682,6 +663,47 @@ export function WebPageTabSurface({
     [handleBack, handleForward, handleReload],
   );
 
+  const handleStopAutomation = useCallback(() => {
+    if (automationFadeTimerRef.current !== null) {
+      window.clearTimeout(automationFadeTimerRef.current);
+      automationFadeTimerRef.current = null;
+    }
+    automationStartedAtRef.current = null;
+    setAutomationRunning(false);
+    setAutomationStatus(null);
+    patchRef.current({ automating: false });
+    void cancelWebPreviewAutomation(state.id).catch(() => {});
+  }, [state.id]);
+
+  // AI 操作活跃期间按 0.2s 更新实时耗时，反馈顺滑
+  useEffect(() => {
+    if (!automationStatus) {
+      setAutomationElapsedSec(0);
+      return;
+    }
+    const tick = () => {
+      if (automationStartedAtRef.current !== null) {
+        setAutomationElapsedSec((Date.now() - automationStartedAtRef.current) / 1000);
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 200);
+    return () => window.clearInterval(timer);
+  }, [automationStatus]);
+
+  // AI 自动操作活跃期间支持 Esc 一键中止接管
+  useEffect(() => {
+    if (!isActive || !automationStatus) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && addressDraftRef.current === null) {
+        event.preventDefault();
+        handleStopAutomation();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isActive, automationStatus, handleStopAutomation]);
+
   const zoomPercent = Math.round(state.zoom * 100);
   const automationLabel = useMemo(() => {
     if (!automationStatus) return null;
@@ -690,22 +712,43 @@ export function WebPageTabSurface({
 
   const automationTrailMenuItems = useMemo<MenuProps["items"]>(() => {
     if (automationTrail.length === 0) return [];
-    const rows: MenuProps["items"] = automationTrail.map((item) => ({
-      key: `trail-${item.id}`,
-      label: (
-        <span className="app-web-preview-ai-trail-row">
-          <span className="app-web-preview-ai-trail-time">{formatTrailTime(item.ts)}</span>
-          <span className="app-web-preview-ai-trail-text">
-            {formatAutomationAction(item.action, item.detail)}
+    const replayableActions = new Set(["click", "fill", "type", "select", "hover", "highlight"]);
+    const rows: MenuProps["items"] = automationTrail.map((item) => {
+      const targetDetail = item.detail?.trim() || "";
+      const canReplay =
+        replayableActions.has(item.action) &&
+        targetDetail.length > 0 &&
+        !targetDetail.includes(" · ");
+      return {
+        key: `trail-${item.id}`,
+        label: (
+          <span
+            className="app-web-preview-ai-trail-row"
+            title={canReplay ? "点击在页面中高亮回放该元素" : undefined}
+          >
+            <span className="app-web-preview-ai-trail-time">{formatTrailTime(item.ts)}</span>
+            <span className="app-web-preview-ai-trail-text">
+              {formatAutomationAction(item.action, item.detail)}
+            </span>
           </span>
-        </span>
-      ),
-      disabled: true,
-    }));
+        ),
+        disabled: !canReplay,
+        onClick: canReplay
+          ? () => {
+              void automateWebPreview("highlight", {
+                tab: `web-preview-${state.id}`,
+                target: targetDetail,
+                label: formatAutomationAction(item.action, targetDetail),
+                durationMs: 2400,
+              }).catch(() => {});
+            }
+          : undefined,
+      };
+    });
     return [
       {
         key: "trail-header",
-        label: `最近 AI 自动操作（${automationTrail.length} 步）`,
+        label: `最近 AI 自动操作（${automationTrail.length} 步，点击可回放高亮）`,
         disabled: true,
       },
       { type: "divider" },
@@ -718,7 +761,7 @@ export function WebPageTabSurface({
         onClick: () => setAutomationTrail([]),
       },
     ];
-  }, [automationTrail]);
+  }, [automationTrail, state.id]);
 
   return (
     <div
@@ -763,39 +806,7 @@ export function WebPageTabSurface({
               aria-label="重新加载"
             />
           )}
-          <Dropdown
-            menu={{ items: autoRefreshMenuItems }}
-            trigger={["click"]}
-            placement="bottomLeft"
-            disabled={isBlank}
-          >
-            <button
-              type="button"
-              disabled={isBlank}
-              className={`app-web-preview-auto-refresh-btn${
-                autoRefreshSeconds ? " app-web-preview-auto-refresh-btn--active" : ""
-              }`}
-              title={
-                autoRefreshSeconds
-                  ? `自动刷新中：每 ${autoRefreshSeconds} 秒（剩余 ${autoRefreshRemaining ?? autoRefreshSeconds} 秒）`
-                  : "自动刷新（已关闭）"
-              }
-              aria-label={
-                autoRefreshSeconds
-                  ? `自动刷新中，每 ${autoRefreshSeconds} 秒`
-                  : "设置自动刷新"
-              }
-            >
-              <FieldTimeOutlined />
-              {autoRefreshSeconds ? (
-                <span className="app-web-preview-auto-refresh-badge">
-                  {formatWebPreviewAutoRefreshLabel(
-                    autoRefreshRemaining ?? autoRefreshSeconds,
-                  )}
-                </span>
-              ) : null}
-            </button>
-          </Dropdown>
+
         </div>
         <div className="app-web-preview-address">
           <Input
@@ -844,14 +855,11 @@ export function WebPageTabSurface({
               <button
                 type="button"
                 className="app-web-preview-ai-takeover"
-                onClick={() => {
-                  setAutomationStatus(null);
-                  void cancelWebPreviewAutomation(state.id).catch(() => {});
-                }}
-                title="立即中止 AI 操作并接管浏览器"
-                aria-label="接管浏览器"
+                onClick={handleStopAutomation}
+                title="立即中止 AI 操作并接管浏览器（Esc）"
+                aria-label="停止并接管浏览器"
               >
-                接管
+                停止
               </button>
             </span>
           ) : automationTrail.length > 0 ? (
@@ -883,7 +891,7 @@ export function WebPageTabSurface({
             type="button"
             className="app-web-preview-zoom-label"
             onClick={handleZoomReset}
-            title="点击重置为 100%"
+            title={isAutoDesktopZoom ? "已自动适配桌面端视口，点击重置为 100%" : "点击重置为 100%"}
             aria-label={`缩放 ${zoomPercent}%，点击重置`}
           >
             {zoomPercent}%
@@ -925,8 +933,11 @@ export function WebPageTabSurface({
           />
         </div>
       </div>
-      {state.loading ? (
-        <div className="app-web-preview-progress" aria-hidden="true">
+      {state.loading || automationRunning ? (
+        <div
+          className={`app-web-preview-progress${automationRunning ? " app-web-preview-progress--ai" : ""}`}
+          aria-hidden="true"
+        >
           <div className="app-web-preview-progress-bar" />
         </div>
       ) : null}
@@ -977,6 +988,38 @@ export function WebPageTabSurface({
           </div>
         ) : null}
       </div>
+      {automationLabel ? (
+        <div className="app-web-preview-ai-dock" role="status" aria-live="polite">
+          <Dropdown
+            menu={{ items: automationTrailMenuItems }}
+            trigger={["click"]}
+            placement="top"
+            disabled={automationTrail.length === 0}
+          >
+            <span
+              className="app-web-preview-ai-dock-status"
+              title={`点击查看操作记录：${automationLabel}`}
+            >
+              <span className="app-web-preview-ai-pill-dot" aria-hidden="true" />
+              <span className="app-web-preview-ai-dock-text">{automationLabel}</span>
+              <span className="app-web-preview-ai-dock-meta">
+                {automationTrail.length > 0 ? `第${automationTrail.length}步 · ` : ""}
+                {automationElapsedSec.toFixed(1)}s
+              </span>
+            </span>
+          </Dropdown>
+          <button
+            type="button"
+            className="app-web-preview-ai-stop-btn"
+            onClick={handleStopAutomation}
+            title="立即停止 AI 自动操作并接管浏览器（Esc）"
+            aria-label="停止 AI 浏览器操作"
+          >
+            <span className="app-web-preview-ai-stop-icon" aria-hidden="true" />
+            <span>停止</span>
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -9,7 +9,7 @@ import { useAgentRegistryAntigravityAvailable } from "../../../hooks/useAgentReg
 import { useAgentRegistryDeepseekAvailable } from "../../../hooks/useAgentRegistryDeepseekAvailable";
 import { useAgentRegistryCodebuddyAvailable } from "../../../hooks/useAgentRegistryCodebuddyAvailable";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { App, Alert, Badge, Button, Popover, Space, Tooltip } from "antd";
+import { App, Alert, Badge, Button, Popover, Tooltip } from "antd";
 import {
   BookOutlined,
   CloseOutlined,

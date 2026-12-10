@@ -97,11 +97,52 @@ if [ "${1-}" = '--web' ]; then
   SUB="${1-}"
   [ $# -gt 0 ] && shift
   [ -n "$SUB" ] || { echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"用法：wise web <open|tabs|snapshot|click|fill|type|select|press|hover|scroll|wait|get|eval|assert|screenshot|batch|back|forward|reload|close> [args]"}}'; exit 2; }
-  PORT=$(sed -n 's/.*"port":[ ]*\([0-9]*\).*/\1/p' "$DIR/bridge.json" 2>/dev/null)
-  SECRET=$(sed -n 's/.*"secret":[ ]*"\([^"]*\)".*/\1/p' "$DIR/management.json" 2>/dev/null)
+  # 纯 POSIX shell 读取端口与凭据，零 sed 子进程开销
+  PORT=''; SECRET=''
+  if [ -r "$DIR/bridge.json" ]; then
+    IFS= read -r _bline < "$DIR/bridge.json" || _bline=''
+    case "$_bline" in
+      *'"port":'*)
+        _p="${_bline#*\"port\":}"
+        _p="${_p# }"
+        PORT="${_p%%[!0-9]*}" ;;
+    esac
+  fi
+  if [ -r "$DIR/management.json" ]; then
+    IFS= read -r _mline < "$DIR/management.json" || _mline=''
+    case "$_mline" in
+      *'"secret":'*)
+        _s="${_mline#*\"secret\":}"
+        _s="${_s#*\"}"
+        SECRET="${_s%%\"*}" ;;
+    esac
+  fi
+  [ -n "$PORT" ] || PORT=$(sed -n 's/.*"port":[ ]*\([0-9]*\).*/\1/p' "$DIR/bridge.json" 2>/dev/null)
+  [ -n "$SECRET" ] || SECRET=$(sed -n 's/.*"secret":[ ]*"\([^"]*\)".*/\1/p' "$DIR/management.json" 2>/dev/null)
   [ -n "$PORT" ] && [ -n "$SECRET" ] || { echo '{"ok":false,"error":{"code":"NOT_FOUND","message":"Wise 管理服务未运行，请先启动 Wise"}}'; exit 3; }
-  json_esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e ':a;N;$!ba;s/\n/\\n/g'; }
-  # 若直接传入 JSON 对象/数组或 - / @file，直接透传
+  _NL='
+'
+  json_esc() {
+    case "$1" in
+      *\"*|*\\*|*"$_NL"*)
+        printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e ':a;N;$!ba;s/\n/\\n/g' ;;
+      *)
+        printf '%s' "$1" ;;
+    esac
+  }
+  # 原生零冷启动内置浏览器 stdio MCP 桥：直接转发 JSON-RPC 行到本机 /v1/mcp/web
+  if [ "$SUB" = 'mcp' ]; then
+    while IFS= read -r _line; do
+      [ -n "$_line" ] || continue
+      curl --connect-timeout 5 --max-time 120 -sS -X POST "http://127.0.0.1:$PORT/v1/mcp/web" \
+        -H "Content-Type: application/json" -H "X-Wise-Management-Secret: $SECRET" --data-binary "$_line"
+      printf '\n'
+    done
+    exit 0
+  fi
+  # 若直接传入 JSON 对象/数组或 - / @file，直接透传（默认使用紧凑纯文本响应，传 --json 可取原始 JSON）
+  ACCEPT_HDR='text/plain'
+  [ "${WISE_WEB_FORMAT-}" = 'json' ] && ACCEPT_HDR='application/json'
   if [ $# -eq 1 ]; then
     case "$1" in
       \{*|\[*|-|@*)
@@ -109,22 +150,46 @@ if [ "${1-}" = '--web' ]; then
         if [ "$RAW" = '-' ]; then RAW="$(cat)";
         elif [ "${RAW#@}" != "$RAW" ]; then RAW="$(cat "${RAW#@}")" || exit 2; fi
         exec curl --fail-with-body --connect-timeout 5 --max-time 120 -sS -X POST "http://127.0.0.1:$PORT/v1/manage/web.$SUB" \
-          -H "Content-Type: application/json" -H "X-Wise-Management-Secret: $SECRET" --data-binary "$RAW"
+          -H "Content-Type: application/json" -H "Accept: $ACCEPT_HDR" -H "X-Wise-Management-Secret: $SECRET" --data-binary "$RAW"
         ;;
     esac
   fi
   TAB=''; BODY='{' ; SEP=''
-  add_str() { BODY="$BODY${SEP}\"$1\":\"$(json_esc "$2")\""; SEP=','; }
+  add_str() {
+    case "$2" in
+      *\"*|*\\*|*"$_NL"*)
+        BODY="$BODY${SEP}\"$1\":\"$(json_esc "$2")\"" ;;
+      *)
+        BODY="$BODY${SEP}\"$1\":\"$2\"" ;;
+    esac
+    SEP=','
+  }
   add_raw() { BODY="$BODY${SEP}\"$1\":$2"; SEP=','; }
   case "$SUB" in
-    tabs|status|back|forward|reload|close|cancel|takeover)
+    tabs|status|back|forward|reload|close|switch|focus|cancel|takeover)
       while [ $# -gt 0 ]; do
         case "$1" in
           --tab) TAB="$2"; shift 2 ;;
           --tab=*) TAB="${1#*=}"; shift ;;
-          *) shift ;;
+          --json) ACCEPT_HDR='application/json'; shift ;;
+          *) [ -z "$TAB" ] && TAB="$1"; shift ;;
         esac
       done ;;
+    batch)
+      STEPS_RAW=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --json) ACCEPT_HDR='application/json'; shift ;;
+          --snapshot|-s) add_raw snapshot true; shift ;;
+          --continue-on-error) add_raw continueOnError true; shift ;;
+          *) [ -z "$STEPS_RAW" ] && STEPS_RAW="$1"; shift ;;
+        esac
+      done
+      if [ "$STEPS_RAW" = '-' ]; then STEPS_RAW="$(cat)";
+      elif [ "${STEPS_RAW#@}" != "$STEPS_RAW" ]; then STEPS_RAW="$(cat "${STEPS_RAW#@}")" || exit 2; fi
+      [ -n "$STEPS_RAW" ] && add_raw steps "$STEPS_RAW" ;;
     open)
       URL=''
       while [ $# -gt 0 ]; do
@@ -133,23 +198,44 @@ if [ "${1-}" = '--web' ]; then
           --tab=*) TAB="${1#*=}"; shift ;;
           --wait) add_raw wait true; shift ;;
           --no-wait) add_raw wait false; shift ;;
+          --snapshot|-s) add_raw snapshot true; shift ;;
+          --same-tab|--reuse) add_raw sameTab true; shift ;;
           --focus) add_raw focus true; shift ;;
           --no-focus) add_raw focus false; shift ;;
           --reload|-r) add_raw reload true; shift ;;
           --timeout) add_raw timeoutMs "$2"; shift 2 ;;
+          --json) ACCEPT_HDR='application/json'; shift ;;
           --interval|--every) add_raw intervalSeconds "$2"; shift 2 ;;
           *) URL="${URL:+$URL }$1"; shift ;;
         esac
       done
       [ -n "$URL" ] && add_str url "$URL" ;;
-    snapshot)
+    search)
+      Q=''
       while [ $# -gt 0 ]; do
         case "$1" in
           --tab) TAB="$2"; shift 2 ;;
           --tab=*) TAB="${1#*=}"; shift ;;
+          --json) ACCEPT_HDR='application/json'; shift ;;
+          --site|-s|--engine) add_str site "$2"; shift 2 ;;
+          --site=*) add_str site "${1#*=}"; shift ;;
+          --same-tab|--reuse) add_raw sameTab true; shift ;;
+          --limit|-n) add_raw limit "$2"; shift 2 ;;
+          *) Q="${Q:+$Q }$1"; shift ;;
+        esac
+      done
+      [ -n "$Q" ] && add_str query "$Q" ;;
+    inspect|snapshot)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --json) ACCEPT_HDR='application/json'; shift ;;
           --interactive|-i) add_raw interactive true; shift ;;
           --all) add_raw interactive false; shift ;;
           --viewport|-v) add_raw viewport true; shift ;;
+          --summary) add_raw summary true; shift ;;
+          --hrefs) add_raw includeHrefs true; shift ;;
           --diff|-d) add_raw diff true; shift ;;
           --filter|-f) add_str filter "$2"; shift 2 ;;
           --selector|-s) add_str selector "$2"; shift 2 ;;
@@ -157,14 +243,45 @@ if [ "${1-}" = '--web' ]; then
           *) shift ;;
         esac
       done ;;
+    extract)
+      KIND=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --json) ACCEPT_HDR='application/json'; shift ;;
+          --viewport|-v) add_raw viewport true; shift ;;
+          --limit|-n) add_raw limit "$2"; shift 2 ;;
+          *) [ -z "$KIND" ] && KIND="$1"; shift ;;
+        esac
+      done
+      [ -n "$KIND" ] && add_str kind "$KIND" ;;
+    fill-form|fillform)
+      FIELDS_RAW=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --json) ACCEPT_HDR='application/json'; shift ;;
+          --snapshot|-s) add_raw snapshot true; shift ;;
+          --html) add_raw html true; shift ;;
+          --submit) add_raw submit true; shift ;;
+          *) [ -z "$FIELDS_RAW" ] && FIELDS_RAW="$1"; shift ;;
+        esac
+      done
+      [ -n "$FIELDS_RAW" ] && add_raw fields "$FIELDS_RAW" ;;
     click)
       TARGET=''
       while [ $# -gt 0 ]; do
         case "$1" in
           --tab) TAB="$2"; shift 2 ;;
           --tab=*) TAB="${1#*=}"; shift ;;
+          --json) ACCEPT_HDR='application/json'; shift ;;
           --double) add_raw double true; shift ;;
           --right) add_raw right true; shift ;;
+          --native) add_raw native true; shift ;;
+          --snapshot|-s) add_raw snapshot true; shift ;;
+          --no-wait) add_raw noWait true; shift ;;
           --wait) add_raw waitMs "$2"; shift 2 ;;
           --x) add_raw x "$2"; shift 2 ;;
           --y) add_raw y "$2"; shift 2 ;;
@@ -178,9 +295,12 @@ if [ "${1-}" = '--web' ]; then
         case "$1" in
           --tab) TAB="$2"; shift 2 ;;
           --tab=*) TAB="${1#*=}"; shift ;;
+          --json) ACCEPT_HDR='application/json'; shift ;;
           --enter) add_raw enter true; shift ;;
           --append) add_raw append true; shift ;;
           --html) add_raw html true; shift ;;
+          --snapshot|-s) add_raw snapshot true; shift ;;
+          --no-wait) add_raw noWait true; shift ;;
           --wait) add_raw waitMs "$2"; shift 2 ;;
           *)
             if [ -z "$TARGET" ]; then TARGET="$1";
@@ -197,7 +317,10 @@ if [ "${1-}" = '--web' ]; then
         case "$1" in
           --tab) TAB="$2"; shift 2 ;;
           --tab=*) TAB="${1#*=}"; shift ;;
+          --json) ACCEPT_HDR='application/json'; shift ;;
           --target) TARGET="$2"; shift 2 ;;
+          --native) add_raw native true; shift ;;
+          --snapshot|-s) add_raw snapshot true; shift ;;
           --ctrl) add_raw ctrl true; shift ;;
           --meta|--cmd) add_raw meta true; shift ;;
           --alt) add_raw alt true; shift ;;
@@ -213,6 +336,9 @@ if [ "${1-}" = '--web' ]; then
         case "$1" in
           --tab) TAB="$2"; shift 2 ;;
           --tab=*) TAB="${1#*=}"; shift ;;
+          --json) ACCEPT_HDR='application/json'; shift ;;
+          --snapshot|-s) add_raw snapshot true; shift ;;
+          --no-wait) add_raw noWait true; shift ;;
           --wait) add_raw waitMs "$2"; shift 2 ;;
           *) [ -z "$TARGET" ] && TARGET="$1"; shift ;;
         esac
@@ -224,7 +350,9 @@ if [ "${1-}" = '--web' ]; then
         case "$1" in
           --tab) TAB="$2"; shift 2 ;;
           --tab=*) TAB="${1#*=}"; shift ;;
+          --json) ACCEPT_HDR='application/json'; shift ;;
           --container|-c) add_str container "$2"; shift 2 ;;
+          --snapshot|-s) add_raw snapshot true; shift ;;
           --instant) add_raw smooth false; shift ;;
           *)
             if [ -z "$FIRST" ]; then FIRST="$1";
@@ -291,6 +419,9 @@ if [ "${1-}" = '--web' ]; then
           --tab=*) TAB="${1#*=}"; shift ;;
           --som) add_raw som true; shift ;;
           --jpeg|--jpg) add_raw jpeg true; shift ;;
+          --png) add_raw png true; shift ;;
+          --full-res|--retina) add_raw fullRes true; shift ;;
+          --max-width) add_raw maxWidth "$2"; shift 2 ;;
           --quality) add_raw quality "$2"; shift 2 ;;
           --selector|-s|--target) add_str selector "$2"; shift 2 ;;
           --out|-o) add_str out "$2"; shift 2 ;;
@@ -480,7 +611,7 @@ if [ "${1-}" = '--web' ]; then
   [ -n "$TAB" ] && add_str tab "$TAB"
   BODY="$BODY}"
   exec curl --fail-with-body --connect-timeout 5 --max-time 120 -sS -X POST "http://127.0.0.1:$PORT/v1/manage/web.$SUB" \
-    -H "Content-Type: application/json" -H "X-Wise-Management-Secret: $SECRET" --data-binary "$BODY"
+    -H "Content-Type: application/json" -H "Accept: $ACCEPT_HDR" -H "X-Wise-Management-Secret: $SECRET" --data-binary "$BODY"
 fi
 ATTEMPT="${WISE_COLLAB_ATTEMPT:-}"
 EXPLICIT_ATTEMPT=0

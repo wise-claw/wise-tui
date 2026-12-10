@@ -1057,7 +1057,17 @@ export function RepositoryFileEditorPanel({
                       }
                     >
                       {webState ? (
-                        webState.loading ? <LoadingOutlined spin /> : <GlobalOutlined />
+                        webState.automating ? (
+                          <span
+                            className="app-file-editor-tab-ai-dot"
+                            title="AI 正在自动操作此标签页"
+                            aria-label="AI 操作中"
+                          />
+                        ) : webState.loading ? (
+                          <LoadingOutlined spin />
+                        ) : (
+                          <GlobalOutlined />
+                        )
                       ) : branchState ? (
                         <BranchesOutlined />
                       ) : tab.documentPreview ? (

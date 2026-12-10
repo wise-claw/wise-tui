@@ -27,6 +27,7 @@ pub const CHANGED_EVENT: &str = "wise-collab-changed";
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 
 static PORT: Mutex<Option<u16>> = Mutex::new(None);
+static MANAGEMENT_SECRET: Mutex<Option<String>> = Mutex::new(None);
 static STARTUP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub fn collab_dir() -> Option<PathBuf> {
@@ -170,6 +171,28 @@ pub fn install_cli() -> Result<PathBuf, String> {
 
 pub fn port() -> Option<u16> {
     PORT.lock().ok().and_then(|g| *g)
+}
+
+/// 当本机管理桥已启动且已写出 `wise-web-mcp.json` 时返回其路径，
+/// 供 Claude 等支持 Streamable-HTTP MCP 的会话自动挂载内置浏览器原生 MCP 工具。
+pub fn active_wise_web_mcp_config_path() -> Option<PathBuf> {
+    if port().is_none() {
+        return None;
+    }
+    let path = collab_dir()?.join("wise-web-mcp.json");
+    if path.is_file() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+/// 当本机管理桥已启动时返回内置浏览器 Streamable-HTTP MCP 端点与密钥，
+/// 供 Codex 等通过配置覆写挂载原生 MCP 的会话使用。
+pub fn active_wise_web_mcp_endpoint() -> Option<(String, String)> {
+    let p = port()?;
+    let secret = MANAGEMENT_SECRET.lock().ok().and_then(|g| g.clone())?;
+    Some((format!("http://127.0.0.1:{p}/v1/mcp/web"), secret))
 }
 
 // ── Agent command dispatch (sync part, shared with tests) ──
@@ -1275,7 +1298,43 @@ async fn run_management(app: AppHandle, cmd: String, body: Value) -> CResult<Val
 async fn handle_management(AxumState(inner): AxumState<Inner>, AxumPath(cmd): AxumPath<String>, headers: HeaderMap, body: Result<Json<Value>,axum::extract::rejection::JsonRejection>) -> Response {
     if let Err(error) = authorize_management(&inner.management_secret,&headers) { return reply(Err(error)); }
     let body=match body { Ok(Json(value))=>value, Err(error)=>return reply(Err(CollabError::invalid(format!("JSON 参数无效：{error}")))) };
-    reply(run_management(inner.app,cmd,body).await)
+    let want_compact_text = cmd.starts_with("web.")
+        && headers
+            .get(axum::http::header::ACCEPT)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.contains("text/plain"))
+            .unwrap_or(false);
+    let res = run_management(inner.app, cmd.clone(), body).await;
+    if want_compact_text {
+        return crate::web_automation::format_compact_text_response(&cmd, res);
+    }
+    reply(res)
+}
+
+async fn handle_web_mcp(
+    AxumState(inner): AxumState<Inner>,
+    headers: HeaderMap,
+    body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    if let Err(error) = authorize_management(&inner.management_secret, &headers) {
+        return reply(Err(error));
+    }
+    let req = match body {
+        Ok(Json(value)) => value,
+        Err(error) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": null,
+                    "error": { "code": -32700, "message": format!("Invalid JSON: {error}") }
+                })),
+            )
+                .into_response();
+        }
+    };
+    let resp = crate::web_automation::handle_mcp_jsonrpc(&inner.app, req).await;
+    (StatusCode::OK, Json(resp)).into_response()
 }
 
 async fn handle_webhook(
@@ -1327,14 +1386,34 @@ pub async fn ensure_started(app: AppHandle) -> Result<u16, String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     restrict(&dir,0o700);
     let management_secret = uuid::Uuid::new_v4().to_string();
+    let secret_for_cache = management_secret.clone();
     let credentials = dir.join("management.json");
     crate::wise_paths::write_file_atomic(&credentials,&json!({"secret":management_secret}).to_string())?;
     restrict(&credentials,0o600);
+    // 写出内置浏览器原生 Streamable-HTTP MCP 配置，供支持 --mcp-config 的会话零冷启动挂载
+    let mcp_cfg_path = dir.join("wise-web-mcp.json");
+    let mcp_cfg = json!({
+        "mcpServers": {
+            "wise-web": {
+                "type": "http",
+                "url": format!("http://127.0.0.1:{port}/v1/mcp/web"),
+                "headers": {
+                    "X-Wise-Management-Secret": management_secret
+                }
+            }
+        }
+    });
+    if let Err(e) = crate::wise_paths::write_file_atomic(&mcp_cfg_path, &mcp_cfg.to_string()) {
+        eprintln!("[collab_bridge] write wise-web-mcp.json failed: {e}");
+    } else {
+        restrict(&mcp_cfg_path, 0o600);
+    }
     let router = Router::new()
         .route("/health", get(health))
         .route("/v1/collab/{cmd}", post(handle))
         .route("/v1/discussion/{cmd}", post(handle_discussion))
         .route("/v1/manage/{cmd}", post(handle_management))
+        .route("/v1/mcp/web", post(handle_web_mcp))
         .route("/v1/webhooks/{token}", post(handle_webhook))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(Inner { app: app.clone(), management_secret });
@@ -1345,9 +1424,15 @@ pub async fn ensure_started(app: AppHandle) -> Result<u16, String> {
         if let Ok(mut g) = PORT.lock() {
             *g = None;
         }
+        if let Ok(mut g) = MANAGEMENT_SECRET.lock() {
+            *g = None;
+        }
     });
     if let Ok(mut g) = PORT.lock() {
         *g = Some(port);
+    }
+    if let Ok(mut g) = MANAGEMENT_SECRET.lock() {
+        *g = Some(secret_for_cache);
     }
     let dir = collab_dir().ok_or("无法定位协作目录")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

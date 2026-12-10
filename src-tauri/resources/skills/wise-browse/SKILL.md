@@ -1,30 +1,36 @@
 ---
 name: wise-browse
-description: "Use wise browse for requested browser operations, automated tests, and page acceptance. Do not initiate browser acceptance solely because a page was changed."
+description: "Default to Wise's built-in browser (`wise web` / `wise browse`) for requested browser operations, automated tests, and page acceptance. Do not initiate browser acceptance solely because a page was changed."
 ---
 
 # Wise Browse Skill
 
-Use `wise browse` (alias `wise-browse`) for all in-session browser automation, including **automated testing** and **acceptance checks**. The Wise session-tools menu has a separate「浏览器设置」entry, which is **configuration only** (local/cloud/CDP, CLI install; window/login/model settings are under「高级设置」).「桌面控制设置」is a separate entry for native apps. Do not tell the user to operate the page from that icon.
+**Default to Wise's built-in browser** (`wise web` / `wise open`) for all in-session browser operations, automated testing, and page checks. `wise browse` also routes standard page operations (`open`, `snapshot`, `click`, `fill`, `get`, `assert`, `screenshot`, `batch`, etc.) to Wise's built-in browser by default; pass `--external` (or call `wise-browse` directly) only when external Chromium is explicitly needed. The Wise session-tools menu has a separate「浏览器设置」entry, which is **configuration only** (local/cloud/CDP, CLI install; window/login/model settings are under「高级设置」).「桌面控制设置」is a separate entry for native apps. Do not tell the user to operate the page from that icon.
 
-## 在 Wise 内置浏览器中高速自动操作（首选：零冷启动、共享登录态、带 AI 视觉反馈）
+## 在 Wise 内置浏览器中高速自动操作（默认首选：零冷启动、共享登录态、带 AI 视觉反馈）
 
-When operating on web pages inside Wise — opening, inspecting, clicking, filling forms, scrolling, extracting Markdown, asserting, or taking screenshots — **prefer `wise web`** (operates directly on the embedded native WebView right inside Wise's split pane, <30ms latency, zero external Chromium launch, shared persistent login cookies, and Antigravity-style live AI border & cursor feedback):
+When operating on web pages inside Wise — opening, inspecting, clicking, filling forms, scrolling, extracting Markdown, asserting, or taking screenshots — **always use Wise's built-in browser first (`wise web` or `wise browse`)** (operates directly on the embedded native WebView right inside Wise's split pane, <30ms latency, zero external Chromium launch, shared persistent login cookies, and Antigravity-style live AI border & cursor feedback):
 
 ```bash
-# 打开并等待加载就绪（默认自动聚焦内置浏览器标签页）
+# 打开并等待加载就绪（默认自动聚焦内置浏览器标签页；加 --snapshot 一步返回当前视口 @eN 快照）
 wise web open https://example.com
+wise web open https://example.com --snapshot       # 打开并直接返回当前视口 @eN，省去一次往返
 wise open https://example.com                      # 快捷别名
 wise open localhost:5173 --reload --interval 5     # 打开并开启定时自动刷新
 wise reload [url] [--all] [--interval 10|--off]    # 静默刷新或管理自动刷新
 
 # 确定性 @e1/@e2 高速自动化（毫秒级响应）
 wise web tabs                                      # 列出全部内置浏览器标签页
-wise web snapshot -i [--viewport]                  # 提取交互元素 @e1/@e2 快照（支持 Shadow DOM/iframe/SPA 断链自愈，--viewport 仅当前视口）
+wise web search "关键词" --site taobao             # 一步直达站内搜索并抽取可点击 @eN 卡片（支持 taobao/tmall/jd/baidu/google/bing/github/bilibili/zhihu/xiaohongshu/amazon）
+wise web inspect                                   # 极速 DOM 摘要（一次返回视口 @eN 卡片信息 + 正文摘录，默认紧凑纯文本，免截图读图）
+wise web extract cards|detail|forms|tables|links   # 一键抽取主内容区商品卡片、详情页摘要（标题/价格/行动按钮）或表单字段并绑定 @eN
+wise web fill-form '{"标题":"...","摘要":"..."}'   # 单次调用按字段名/placeholder/label 批量填写整个表单
+wise web mcp                                       # 零冷启动内置浏览器 stdio MCP 服务（Wise Claude 会话自动挂载 Streamable-HTTP `wise-web` MCP 与 `wise-browser` 轻量 Subagent）
+wise web snapshot -i [--viewport] [--summary]      # 提取交互元素 @e1/@e2 快照（加 --hrefs 输出清洗后的链接，加 --json 输出原始 JSON）
 wise web snapshot -i --diff                        # 增量 diff，仅输出 +/- 变化行
 wise web find "登录" --role button                 # 语义查找元素并直接返回 @eN 与坐标
-wise web click @e3 [--wait 3000]                   # 点击（防吸顶遮挡 + AI 视觉反馈 + 可选自动等待元素出现）
-wise web fill @e2 "Wise" --enter                   # 填写输入框（兼容 React/Vue/TipTap/Lexical/公众号 iframe 编辑器，加 --html 支持富文本插入）
+wise web click @e3 [--snapshot] [--native] [--wait 3000]  # 点击（自动等待元素出现 + 防吸顶遮挡 + Antigravity 实时光标反馈，支持 text=/placeholder=/label=/role= 语义定位；`--native` 注入 macOS 原生 `isTrusted=true` 点击，命中跨域 iframe 时自动回退）
+wise web fill @e2 "Wise" --enter [--snapshot]      # 填写输入框（支持 @eN/placeholder=/label= 定位，兼容 React/Vue/TipTap/Lexical/公众号编辑器，加 --html 支持富文本）
 wise web type @e2 " 追加文本"                      # 追加输入
 wise web select @e5 "选项名"                       # 下拉选择
 wise web press "Cmd+a" | "Shift+Tab" | Backspace   # 支持组合键解析、全选、删除与 Tab 焦点切换
@@ -45,8 +51,8 @@ wise web storage get|set|clear [key] [value]       # 读写 localStorage / --ses
 wise web get markdown [--main]                     # 提取含 GFM 表格与绝对链接的干净 Markdown（--main 仅正文）
 wise web eval "await fetch('/api/me').then(r=>r.json())"  # 支持同步与 async/await Promise 求值
 wise web assert title contains "Example"           # 确定性断言（title/url/text/visible/hidden/checked/value）
-wise web screenshot                                # macOS 原生 WKWebView 零权限高速截图
-wise web screenshot --som --jpeg                   # 带 @eN 编号角标（Set-of-Marks）截图
+wise web screenshot                                # macOS 原生 WKWebView 零权限高速截图（默认 1280px 宽，--full-res 保留 Retina 原分辨率）
+wise web screenshot --som                          # 带 @eN 编号角标截图（默认紧凑 JPEG 并同步返回可见 @eN 列表，免额外 snapshot；加 --png 输出 PNG）
 wise web screenshot --selector @e3                 # 原生元素级精准裁剪截图
 wise web batch '[{"open":"https://example.com"},{"wait":{"idle":true}},{"snapshot":true},{"click":"@e1"},{"screenshot":true}]'
 wise web cancel                                    # 中止当前标签页自动操作并将焦点交回用户
@@ -59,17 +65,17 @@ Programmatic forms (via `wise-collab`):
 - `wise-collab ui open-web '{"url":"https://example.com","focus":true,"reload":false,"intervalSeconds":10}'`
 - `wise-collab ui reload-web '{"url":"https://example.com","all":false,"focus":false,"intervalSeconds":10}'`
 
-Use `wise browse …` (external Stagehand Chromium) only when you explicitly need cloud Browserbase, Playwright CDP attach, or natural-language `act`/`expect`/`accept` suites. Both engines are independent and can coexist in the same conversation.
+Use external Stagehand Chromium (`wise browse --external …` or `wise-browse …`) **only** when you explicitly need cloud Browserbase, Playwright CDP attach, or natural-language `act`/`expect`/`accept`/`auth` suites. Both engines are independent and can coexist in the same conversation.
 
 ## Workflow
 
-1. Confirm the goal (open a site, click, extract, **assert**, or **accept** a page).
-2. Prefer **deterministic `@ref` flow** (no extra LLM key, faster and more stable than CSS selectors or `act`):
-   - Run `wise browse snapshot --interactive` to get compact `@e1`, `@e2` element refs.
-   - Use `@eN` directly in `click`, `fill`, `select`, `type`, `get`, `assert`, or `batch`.
-   - When filling forms or running multiple steps, combine them into one `wise browse batch '[...]'` call.
-3. Prefer deterministic `assert` for tests. Use `expect` / `accept` for natural-language acceptance.
-4. After navigation or a failed check, `wise browse screenshot --full` or rely on suite `screenshotOnFail`.
+1. Confirm the goal (open a site, click, extract, **assert**, or **accept** a page) and open it in **Wise's built-in browser** (`wise web open <url> --snapshot` or `wise browse open <url>`).
+2. **DOM-first, zero routine screenshots** (10x–20x faster than `screenshot` + image viewing):
+   - Use `wise web open <url> --snapshot`, `wise web fill @eN "text" --enter --snapshot`, `wise web click @eN --snapshot`, or `wise web inspect` to get enriched interactive `@eN` cards (titles, prices, links) AND concise page `excerpt` in ONE fast text call.
+   - `click` and `fill ... --enter` automatically detect and follow newly opened tabs (`openedNewTab: true`) or same-tab navigations, so avoid redundant `wait --idle` or `tabs` calls.
+   - When filling forms or running multiple steps, combine them into one `wise web batch '[...]'` call (with direct semantic targets `text=`, `placeholder=`, `label=`, `role=button:...`).
+3. Prefer deterministic `assert` for tests. Use external `expect` / `accept` only for natural-language acceptance suites.
+4. Only run `wise web screenshot` when the user explicitly requests a screenshot/visual inspection or when DOM lacks visual-only details (CAPTCHA, canvas, unlabeled images).
 
 ## Command map
 

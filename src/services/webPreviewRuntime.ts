@@ -219,6 +219,48 @@ function scheduleOverlayCheck(): void {
   });
 }
 
+const OVERLAY_CLASS_HINT_RE =
+  /\bant-(?:modal|drawer|dropdown|popover|select-dropdown|picker-dropdown|cascader-dropdown|image-preview)/;
+
+function nodeMayAffectOverlay(node: Node | null): boolean {
+  if (!node || node.nodeType !== 1) return false;
+  const el = node as Element;
+  const cls = typeof el.className === "string" ? el.className : "";
+  if (OVERLAY_CLASS_HINT_RE.test(cls)) return true;
+  // antd Portal 容器直接挂在 document.body 下（外层 div 无 class，内部包含 .ant-modal-wrap 等）
+  if (el.parentNode === document.body && el.id !== "root") return true;
+  return false;
+}
+
+function handleOverlayMutations(records: MutationRecord[]): void {
+  for (let i = 0; i < records.length; i++) {
+    const rec = records[i]!;
+    if (rec.type === "attributes") {
+      if (nodeMayAffectOverlay(rec.target)) {
+        scheduleOverlayCheck();
+        return;
+      }
+      continue;
+    }
+    if (rec.target === document.body) {
+      scheduleOverlayCheck();
+      return;
+    }
+    for (let j = 0; j < rec.addedNodes.length; j++) {
+      if (nodeMayAffectOverlay(rec.addedNodes[j] ?? null)) {
+        scheduleOverlayCheck();
+        return;
+      }
+    }
+    for (let j = 0; j < rec.removedNodes.length; j++) {
+      if (nodeMayAffectOverlay(rec.removedNodes[j] ?? null)) {
+        scheduleOverlayCheck();
+        return;
+      }
+    }
+  }
+}
+
 function syncOverlayGuard(): void {
   if (typeof document === "undefined") return;
   if (entries.size === 0) {
@@ -234,7 +276,7 @@ function syncOverlayGuard(): void {
     return;
   }
   if (overlayObserver) return;
-  overlayObserver = new MutationObserver(scheduleOverlayCheck);
+  overlayObserver = new MutationObserver(handleOverlayMutations);
   overlayObserver.observe(document.body, {
     childList: true,
     subtree: true,
@@ -260,6 +302,18 @@ function ensureRuntimeInitialized(): Promise<void> {
     });
   }
   return initPromise;
+}
+
+/** 启动空闲期预热全局事件监听与清理残留子 WebView，消除首次打开网页的 IPC 瀑布延迟。 */
+export function prewarmWebPreviewRuntime(): void {
+  if (!isWebPreviewRuntimeAvailable() || initPromise) return;
+  void ensureRuntimeInitialized().catch(() => {});
+}
+
+if (typeof window !== "undefined" && isWebPreviewRuntimeAvailable()) {
+  window.setTimeout(() => {
+    prewarmWebPreviewRuntime();
+  }, 1200);
 }
 
 /**
@@ -474,4 +528,12 @@ export async function cancelWebPreviewAutomation(tabId: string): Promise<void> {
   const entry = entries.get(tabId);
   const label = entry?.label ?? labelFor(tabId);
   await invoke("web_preview_cancel_automation", { label });
+}
+
+/**
+ * 会话停止/关闭时中止全部内置浏览器标签页上的 AI 自动操作并清理高亮浮层（不抢占焦点）。
+ */
+export async function cancelAllWebPreviewAutomations(): Promise<void> {
+  if (!isWebPreviewRuntimeAvailable()) return;
+  await invoke("web_preview_cancel_all_automation");
 }

@@ -16,6 +16,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 #[cfg(not(target_os = "macos"))]
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::webview::{Color, NewWindowResponse, PageLoadEvent, WebviewBuilder};
@@ -81,11 +82,29 @@ pub(crate) struct PreviewRuntimeMeta {
     pub loading: bool,
     pub visible: bool,
     pub last_finished_ms: u64,
+    pub page_load_seq: u64,
 }
 
 fn runtime_metas() -> &'static Mutex<HashMap<String, PreviewRuntimeMeta>> {
     static METAS: OnceLock<Mutex<HashMap<String, PreviewRuntimeMeta>>> = OnceLock::new();
     METAS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+static NEW_WINDOW_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn state_notify() -> &'static tokio::sync::Notify {
+    static NOTIFY: OnceLock<tokio::sync::Notify> = OnceLock::new();
+    NOTIFY.get_or_init(tokio::sync::Notify::new)
+}
+
+/// 通知正在等待标签页创建/页面加载/新窗口的自动化协程立即唤醒（<1ms 响应，替代纯轮询）。
+pub(crate) fn notify_state_change() {
+    state_notify().notify_waiters();
+}
+
+pub(crate) async fn wait_state_change_or_timeout(timeout: Duration) {
+    let notified = state_notify().notified();
+    let _ = tokio::time::timeout(timeout, notified).await;
 }
 
 fn active_label_slot() -> &'static Mutex<Option<String>> {
@@ -104,6 +123,15 @@ pub(crate) fn set_active_preview_label(label: &str) {
     if let Ok(mut slot) = active_label_slot().lock() {
         *slot = Some(label.to_string());
     }
+}
+
+pub(crate) fn current_new_window_seq() -> u64 {
+    NEW_WINDOW_SEQ.load(Ordering::Acquire)
+}
+
+fn record_new_window_event() {
+    NEW_WINDOW_SEQ.fetch_add(1, Ordering::AcqRel);
+    notify_state_change();
 }
 
 pub(crate) fn clear_active_preview_label_if(label: &str) {
@@ -257,6 +285,14 @@ pub(crate) fn last_page_load_finished_ms(label: &str) -> u64 {
         .lock()
         .ok()
         .and_then(|m| m.get(label).map(|meta| meta.last_finished_ms))
+        .unwrap_or(0)
+}
+
+pub(crate) fn page_load_seq(label: &str) -> u64 {
+    runtime_metas()
+        .lock()
+        .ok()
+        .and_then(|m| m.get(label).map(|meta| meta.page_load_seq))
         .unwrap_or(0)
 }
 
@@ -520,6 +556,7 @@ pub fn web_preview_create(
                 loading: parsed.scheme() != "about",
                 visible: true,
                 last_finished_ms: 0,
+                page_load_seq: 1,
             },
         );
     }
@@ -551,30 +588,45 @@ pub fn web_preview_create(
         .devtools(cfg!(debug_assertions))
         .initialization_script(crate::web_automation::EARLY_DIAGNOSTICS_INIT_JS)
         .on_navigation(move |url| {
-            // 远程网页只允许 http(s)/about；本地 HTML 预览页额外允许同为 .html/.htm 的本地文件导航。
-            let scheme_ok = matches!(url.scheme(), "http" | "https" | "about")
-                || (allow_local_html && is_allowed_local_html_file_url(url));
+            // on_navigation 会拦截包含 iframe 在内的所有框架导航：放行子框架常见的
+            // about / blob / data / javascript 协议（如富文本编辑器 UEditor 的脚本 iframe），
+            // 同时继续阻止 tauri / ipc / 非白名单 file 等敏感协议。
+            let scheme_ok = matches!(
+                url.scheme(),
+                "http" | "https" | "about" | "blob" | "data" | "javascript"
+            ) || (allow_local_html && is_allowed_local_html_file_url(url));
             if !scheme_ok {
                 return false;
             }
-            let (can_go_back, can_go_forward) = histories()
-                .lock()
-                .ok()
-                .and_then(|mut map| {
-                    map.get_mut(&nav_label)
-                        .map(|history| record_navigation(history, url.as_str(), true))
-                })
-                .unwrap_or((false, false));
-            let _ = nav_app.emit_to(
-                &nav_window,
-                NAVIGATION_EVENT,
-                NavigationPayload {
-                    label: nav_label.clone(),
-                    url: url.as_str().to_string(),
-                    can_go_back,
-                    can_go_forward,
-                },
-            );
+            // 仅对同源 http(s)/本地 HTML 导航更新历史并通知前端地址栏；
+            // about:blank / about:srcdoc / blob / data / javascript 及跨源 iframe 静默放行，
+            // 避免子框架覆盖地址栏或把页面误判为空白起始页；跨源主框架跳转由 on_page_load 权威上报。
+            let trackable = matches!(url.scheme(), "http" | "https")
+                || (allow_local_html && is_allowed_local_html_file_url(url));
+            if !trackable {
+                return true;
+            }
+            let nav_update = histories().lock().ok().and_then(|mut map| {
+                let history = map.get_mut(&nav_label)?;
+                if let Some(current_url) = history.entries.get(history.index) {
+                    if !same_origin(current_url, url.as_str()) {
+                        return None;
+                    }
+                }
+                Some(record_navigation(history, url.as_str(), true))
+            });
+            if let Some((can_go_back, can_go_forward)) = nav_update {
+                let _ = nav_app.emit_to(
+                    &nav_window,
+                    NAVIGATION_EVENT,
+                    NavigationPayload {
+                        label: nav_label.clone(),
+                        url: url.as_str().to_string(),
+                        can_go_back,
+                        can_go_forward,
+                    },
+                );
+            }
             true
         })
         .on_page_load(move |_webview, payload| {
@@ -596,10 +648,12 @@ pub fn web_preview_create(
                 meta.window_label = load_window.clone();
                 meta.url = url.clone();
                 meta.loading = event == "started";
+                meta.page_load_seq = meta.page_load_seq.wrapping_add(1);
                 if event == "finished" {
                     meta.last_finished_ms = now_epoch_ms();
                 }
             }
+            notify_state_change();
             let _ = load_app.emit_to(
                 &load_window,
                 NAVIGATION_EVENT,
@@ -637,6 +691,7 @@ pub fn web_preview_create(
         })
         .on_new_window(move |url, _features| {
             // target=_blank / window.open：不在子 webview 内弹窗，交回前端开新标签页。
+            record_new_window_event();
             let _ = new_window_app.emit_to(
                 &new_window_window,
                 NEW_WINDOW_EVENT,
@@ -655,6 +710,7 @@ pub fn web_preview_create(
             LogicalSize::new(width.max(1.0), height.max(1.0)),
         )
         .map_err(|e| format!("创建网页预览失败：{e}"))?;
+    notify_state_change();
     Ok(())
 }
 
@@ -667,8 +723,10 @@ pub fn web_preview_navigate(app: AppHandle, label: String, url: String) -> Resul
         if let Some(meta) = metas.get_mut(&label) {
             meta.url = parsed.as_str().to_string();
             meta.loading = true;
+            meta.page_load_seq = meta.page_load_seq.wrapping_add(1);
         }
     }
+    notify_state_change();
     webview.navigate(parsed).map_err(|e| e.to_string())
 }
 
@@ -819,6 +877,7 @@ pub fn web_preview_close(app: AppHandle, label: String) -> Result<(), String> {
         metas.remove(&label);
     }
     clear_active_preview_label_if(&label);
+    crate::web_automation::cleanup_label_state(&label);
     Ok(())
 }
 

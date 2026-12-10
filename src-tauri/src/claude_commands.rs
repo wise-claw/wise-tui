@@ -238,6 +238,8 @@ fn apply_claude_spawn_cli_extras(cmd: &mut tokio::process::Command, extras: &Cla
     }
     if extras.strict_mcp_config == Some(true) {
         cmd.arg("--strict-mcp-config");
+    } else if let Some(web_mcp) = crate::collaboration::bridge::active_wise_web_mcp_config_path() {
+        cmd.arg("--mcp-config").arg(web_mcp);
     }
     if let Some(v) = extras
         .setting_sources

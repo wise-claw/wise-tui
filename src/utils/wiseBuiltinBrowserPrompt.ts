@@ -1,0 +1,49 @@
+const WISE_BUILTIN_BROWSER_CORE_RULES = [
+  "MANDATORY: Wise has a built-in browser tab controlled via native MCP tools `mcp__wise-web__wise_web_*` (preferred when available—zero shell overhead) or shell `wise web` (if `wise` is not in PATH, use `~/.wise/bin/wise web`).",
+  "When the user asks to open/browse/operate a website, search or pick items, click, fill forms, log in, or read a page, ALWAYS use `mcp__wise-web__wise_web_search` / `mcp__wise-web__wise_web_open` or run `wise web open <url> --snapshot` (or `wise web open <url>`) inside Wise's built-in browser—never refuse claiming no browser tool is available. In long conversations with multi-step web browsing, prefer delegating to the lightweight `wise-browser` subagent if subagent invocation is available.",
+  "STRICTLY FORBIDDEN (unless the user explicitly asks for an external browser): NEVER open or control external Google Chrome/Safari/Edge/Chromium, NEVER use `open`, `open -a`, `osascript`/AppleScript, `cliclick`, `screencapture`, Playwright/Puppeteer, Chrome DevTools MCP, or `wise browse`. If `wise web` fails, report the exact error instead of falling back to an external browser.",
+  "DOM-FIRST, NO ROUTINE SCREENSHOTS / IMAGE VIEWING (CRITICAL FOR SPEED): NEVER run `wise web screenshot` or call `view_image`/`viewImage` to browse, search, pick products, fill forms, or verify pages—screenshots + vision add 10-25s per step! Only screenshot if the user EXPLICITLY asks for a screenshot/visual check or when blocked by visual-only content (CAPTCHA/canvas/unlabeled images).",
+  "FAST 2-4 COMMAND WORKFLOW: For site search/shopping, jump straight in ONE call via `wise_web_search` or `wise web search \"关键词\" --site taobao|jd|google|bing|baidu|github|bilibili|zhihu|xiaohongshu` (opens search results & returns clickable `@eN` cards immediately!). Otherwise use `open <url> --snapshot`, `fill @eN \"text\" --enter --snapshot`, `click @eN --snapshot` (pass `--native` / `native: true` for strict anti-bot controls; cross-origin iframes auto-fallback to macOS native isTrusted clicks), `scroll down 600 --snapshot`, `wise web inspect`, `wise web extract cards|detail|forms`, or `wise web fill-form '{\"字段\":\"值\"}'`. Combine multi-step sequences with `wise web batch '[...]'` (supports semantic targets `text=...`, `placeholder=...`, `label=...`, `role=button:...`, `aria=...`, automatic target waiting, and coalesced single-IPC DOM fills). `open`, `search`, `click`, and `fill --enter` automatically wait for page readiness and follow new tabs (`openedNewTab: true`) or same-tab navigations—skip redundant `wait --idle`, `tabs`, or extra `get text` calls.",
+  "If login/CAPTCHA blocks progress, ask the user to complete it in the opened Wise built-in browser tab (or run `wise web takeover`). Do not open the browser for unrelated tasks.",
+].join("\n");
+
+/** 注入 Claude `--append-system-prompt` / Codex `developer_instructions` 的精简内置浏览器能力说明。 */
+export const WISE_BUILTIN_BROWSER_SYSTEM_PROMPT_BLOCK = `## Wise Built-in Browser\n${WISE_BUILTIN_BROWSER_CORE_RULES}`;
+
+/** 注入无独立 system-prompt 通道的 CLI 引擎（CodeBuddy / Cursor / OpenCode / DeepSeek / Qoder / Antigravity）的包裹块。 */
+export const WISE_BUILTIN_BROWSER_PROMPT_BLOCK = `<wise-builtin-browser>\n${WISE_BUILTIN_BROWSER_CORE_RULES}\n</wise-builtin-browser>`;
+
+const EXPLICIT_URL_RE = /(?:https?:\/\/|localhost:\d+|127\.0\.0\.1:\d+)/i;
+const WISE_BROWSER_CLI_RE = /\bwise\s+(?:web|browse|browser|open)\b/i;
+const OPEN_DOMAIN_RE =
+  /(?:打开|访问|浏览|进入|前往|跳转|open|visit|browse|navigate\s+to|go\s+to)\s*[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|cn|org|net|io|dev|ai|app|gov|edu|co|me|tv|cc|xyz|top|site|shop|store|vip|hk|tw|jp|uk|de|fr)\b/i;
+const ZH_BROWSER_NOUN_RE = /(?:内置浏览器|打开浏览器|用浏览器|在浏览器|网页|网站|详情页|商品页)/;
+const ZH_OPEN_SITE_RE =
+  /(?:打开|访问|浏览|进入|跳转|登录|登陆|前往|去|上).{0,16}(?:淘宝|天猫|京东|拼多多|小红书|抖音|知乎|百度|谷歌|google|github|gitlab|youtube|bilibili|b站|微博|豆瓣|携程|美团|大众点评|亚马逊|amazon|notion|figma|语雀|飞书|钉钉|官网|首页|链接|网址|搜索页)/i;
+const EN_BROWSER_INTENT_RE =
+  /\b(?:(?:open|visit|browse|navigate\s+to|go\s+to)\s+(?:the\s+)?(?:website|webpage|web\s+page|site|url|browser|taobao|tmall|jd|amazon|google|github)|built-?in\s+browser|in\s+the\s+browser)\b/i;
+
+/** 判断用户输入是否包含打开/操作网页或浏览器的意图，避免在无关编码问答中注入额外上下文。 */
+export function shouldInjectWiseBuiltinBrowserContext(userPrompt: string): boolean {
+  const trimmed = userPrompt.trim();
+  if (!trimmed || trimmed.startsWith("/")) return false;
+  if (trimmed.includes("<wise-builtin-browser>")) return false;
+  return (
+    EXPLICIT_URL_RE.test(trimmed) ||
+    WISE_BROWSER_CLI_RE.test(trimmed) ||
+    OPEN_DOMAIN_RE.test(trimmed) ||
+    ZH_BROWSER_NOUN_RE.test(trimmed) ||
+    ZH_OPEN_SITE_RE.test(trimmed) ||
+    EN_BROWSER_INTENT_RE.test(trimmed)
+  );
+}
+
+/** 仅当 `userPrompt` 具备网页/浏览器操作意图时，向最终发给 CLI 引擎的 `prompt` 追加内置浏览器指引。 */
+export function applyWiseBuiltinBrowserToPrompt(
+  prompt: string,
+  userPrompt: string = prompt,
+): string {
+  if (!shouldInjectWiseBuiltinBrowserContext(userPrompt)) return prompt;
+  if (prompt.includes("<wise-builtin-browser>")) return prompt;
+  return `${prompt}\n\n${WISE_BUILTIN_BROWSER_PROMPT_BLOCK}`;
+}

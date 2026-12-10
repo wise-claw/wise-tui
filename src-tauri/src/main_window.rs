@@ -19,6 +19,70 @@ pub fn is_primary_main_workspace_window_label(label: &str) -> bool {
     label == PRIMARY_MAIN_WINDOW_LABEL
 }
 
+#[cfg(target_os = "macos")]
+thread_local! {
+    static LAST_LEFT_MOUSE_DOWN: std::cell::RefCell<
+        Option<objc2::rc::Retained<objc2_app_kit::NSEvent>>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+/// 在主线程捕获真实的 `LeftMouseDown` / `LeftMouseUp` 事件。
+/// WebView `mousedown` 经异步 IPC 回到主线程时，用户若已开始快速拖动，
+/// `NSApp.currentEvent` 往往已变成 `LeftMouseDragged` / `MouseMoved`；
+/// 保留原始 `LeftMouseDown` 才能让 macOS `performWindowDragWithEvent:` 稳定接管拖动，
+/// 避免构造无 CGEvent 支撑的合成事件被 WindowServer 静默丢弃。
+#[cfg(target_os = "macos")]
+fn ensure_overlay_drag_event_monitor_macos() {
+    use std::ptr::NonNull;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use block2::RcBlock;
+    use objc2::Message;
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventType};
+
+    static MONITOR_INSTALLED: AtomicBool = AtomicBool::new(false);
+    if MONITOR_INSTALLED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+
+    let block = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+        let ev = unsafe { event.as_ref() };
+        match ev.r#type() {
+            NSEventType::LeftMouseDown => {
+                let retained = ev.retain();
+                LAST_LEFT_MOUSE_DOWN.with(|slot| {
+                    *slot.borrow_mut() = Some(retained);
+                });
+            }
+            NSEventType::LeftMouseUp => {
+                LAST_LEFT_MOUSE_DOWN.with(|slot| {
+                    *slot.borrow_mut() = None;
+                });
+            }
+            _ => {}
+        }
+        event.as_ptr()
+    });
+    unsafe {
+        let _monitor = NSEvent::addLocalMonitorForEventsMatchingMask_handler(
+            NSEventMask::LeftMouseDown | NSEventMask::LeftMouseUp,
+            &block,
+        );
+    }
+    std::mem::forget(block);
+}
+
+#[cfg(target_os = "macos")]
+fn cached_left_mouse_down_event_macos() -> Option<objc2::rc::Retained<objc2_app_kit::NSEvent>> {
+    use objc2::Message;
+    LAST_LEFT_MOUSE_DOWN.with(|slot| slot.borrow().as_ref().map(|ev| ev.retain()))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn is_point_within_window_bounds(x: f64, y: f64, width: f64, height: f64) -> bool {
+    const MARGIN: f64 = 12.0;
+    x >= -MARGIN && x <= width + MARGIN && y >= -MARGIN && y <= height + MARGIN
+}
+
 /// Overlay 标题栏会在按下时自己拖窗口；再叠 `data-tauri-drag-region` 就会瞬移。
 /// 空闲时关掉系统标题栏拖动，仅在 LeftMouseDown 触发 `start_overlay_window_drag` 时临时开放 `movable`。
 #[cfg(target_os = "macos")]
@@ -26,6 +90,7 @@ pub fn disable_native_overlay_titlebar_drag(win: &tauri::Window) {
     let win = win.clone();
     let _ = win.clone().run_on_main_thread(move || {
         use objc2_app_kit::NSEvent;
+        ensure_overlay_drag_event_monitor_macos();
         // 左键按下拖动中不要重新锁死 movable，避免点击未聚焦窗口顶栏时 Focused 竞态打断拖动。
         if NSEvent::pressedMouseButtons() & 1 != 0 {
             return;
@@ -44,50 +109,55 @@ pub fn disable_native_overlay_titlebar_drag(win: &tauri::Window) {
     });
 }
 
-/// Overlay 顶栏必须在 LeftMouseDown 当下调用 `performWindowDragWithEvent:`。
-/// macOS 26/27 AppKit 要求 `isMovable == true` 且事件带有效 `eventNumber`，
-/// 否则 `performWindowDragWithEvent:` 会被直接忽略。
-/// 优先直接复用真实的 `LeftMouseDown` 事件；仅在坐标漂移（HUD hide/show 后）时构造修正事件并保留 `eventNumber`。
+/// Overlay 顶栏在 `LeftMouseDown` 后调用 `performWindowDragWithEvent:`。
+/// macOS 26/27 AppKit 要求 `isMovable == true` 且优先传入真实的 `LeftMouseDown` 事件；
+/// 先复用 `NSApp.currentEvent` 或主线程监听器缓存的真实 `LeftMouseDown`（仅校验坐标在窗口范围内，
+/// 允许按下后立即快速拖动导致的位移），仅在拿不到有效真实事件时才退回合成修正事件。
 #[cfg(target_os = "macos")]
 fn perform_overlay_chrome_drag(
     ns_window: *const objc2::runtime::AnyObject,
     event: Option<&objc2_app_kit::NSEvent>,
+    cached_left_down: Option<&objc2_app_kit::NSEvent>,
 ) {
     use objc2::runtime::AnyObject;
     use objc2_app_kit::{NSEvent, NSEventType};
-    use objc2_foundation::NSPoint;
+    use objc2_foundation::{NSPoint, NSRect};
 
     unsafe {
         // 必须在 performWindowDragWithEvent: 前恢复 movable=true，否则 macOS AppKit 会拒绝拖动窗口。
         let _: () = objc2::msg_send![ns_window, setMovable: true];
 
-        let screen = NSEvent::mouseLocation();
-        let grab: NSPoint = objc2::msg_send![ns_window, convertPointFromScreen: screen];
+        let target_window_number: isize = objc2::msg_send![ns_window, windowNumber];
+        let frame: NSRect = objc2::msg_send![ns_window, frame];
 
-        let direct_left_down = event.and_then(|current| {
-            if current.r#type() != NSEventType::LeftMouseDown {
-                return None;
+        let is_valid_left_down = |candidate: &NSEvent| -> bool {
+            if candidate.r#type() != NSEventType::LeftMouseDown {
+                return false;
             }
-            let loc = current.locationInWindow();
-            if (loc.x - grab.x).abs() <= 4.0 && (loc.y - grab.y).abs() <= 4.0 {
-                Some(current)
-            } else {
-                None
+            if candidate.windowNumber() != target_window_number {
+                return false;
             }
-        });
+            let loc = candidate.locationInWindow();
+            is_point_within_window_bounds(loc.x, loc.y, frame.size.width, frame.size.height)
+        };
+
+        let direct_left_down = event
+            .filter(|current| is_valid_left_down(current))
+            .or_else(|| cached_left_down.filter(|cached| is_valid_left_down(cached)));
 
         if let Some(current) = direct_left_down {
             let _: () = objc2::msg_send![ns_window, performWindowDragWithEvent: current];
         } else {
-            let window_number: isize = match event {
-                Some(current) => current.windowNumber(),
-                None => objc2::msg_send![ns_window, windowNumber],
-            };
-            let flags = event
+            let screen = NSEvent::mouseLocation();
+            let grab: NSPoint = objc2::msg_send![ns_window, convertPointFromScreen: screen];
+            let source_event = cached_left_down
+                .filter(|cached| cached.windowNumber() == target_window_number)
+                .or(event);
+            let flags = source_event
                 .map(|current| current.modifierFlags())
                 .unwrap_or(objc2_app_kit::NSEventModifierFlags::empty());
-            let timestamp = event.map(|current| current.timestamp()).unwrap_or(0.0);
-            let event_number = event
+            let timestamp = source_event.map(|current| current.timestamp()).unwrap_or(0.0);
+            let event_number = source_event
                 .filter(|current| {
                     matches!(
                         current.r#type(),
@@ -104,7 +174,7 @@ fn perform_overlay_chrome_drag(
                 location: grab,
                 modifierFlags: flags,
                 timestamp: timestamp,
-                windowNumber: window_number,
+                windowNumber: target_window_number,
                 context: std::ptr::null::<AnyObject>(),
                 eventNumber: event_number,
                 clickCount: 1isize,
@@ -125,14 +195,14 @@ fn perform_overlay_chrome_drag(
     }
 }
 
-/// Overlay 顶栏必须在 LeftMouseDown 当下调用 `performWindowDragWithEvent:`。
-/// 抓取点用窗口内当前光标，避免 hide/show（HUD 切回）后 webview 事件坐标过期导致单击偏移。
+/// Overlay 顶栏在按下或拖动开始时调用 `performWindowDragWithEvent:`。
 #[cfg(target_os = "macos")]
 fn start_overlay_window_drag_macos(win: &tauri::Window) {
     use objc2::MainThreadMarker;
     use objc2::runtime::AnyObject;
     use objc2_app_kit::{NSApplication, NSEvent};
 
+    ensure_overlay_drag_event_monitor_macos();
     if NSEvent::pressedMouseButtons() & 1 == 0 {
         return;
     }
@@ -145,7 +215,9 @@ fn start_overlay_window_drag_macos(win: &tauri::Window) {
     let ns_window = ptr as *const AnyObject;
     let mtm = unsafe { MainThreadMarker::new_unchecked() };
     let app = NSApplication::sharedApplication(mtm);
-    perform_overlay_chrome_drag(ns_window, app.currentEvent().as_deref());
+    let current = app.currentEvent();
+    let cached = cached_left_mouse_down_event_macos();
+    perform_overlay_chrome_drag(ns_window, current.as_deref(), cached.as_deref());
 }
 
 #[cfg(target_os = "macos")]
@@ -708,5 +780,13 @@ mod tests {
             workspace_window_multi_pane_storage_key("main-dock-123"),
             "wise.mainLayout.multiPaneState.v1:main-dock-123"
         );
+    }
+
+    #[test]
+    fn accepts_in_window_points_and_rejects_far_drift() {
+        assert!(is_point_within_window_bounds(120.0, 20.0, 1200.0, 800.0));
+        assert!(is_point_within_window_bounds(-8.0, 804.0, 1200.0, 800.0));
+        assert!(!is_point_within_window_bounds(-50.0, 20.0, 1200.0, 800.0));
+        assert!(!is_point_within_window_bounds(1300.0, 20.0, 1200.0, 800.0));
     }
 }

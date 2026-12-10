@@ -345,6 +345,7 @@ fn skill_is_installed() -> bool {
     home.map(|h| {
         h.join(".codex/skills/wise-browse/SKILL.md").is_file()
             || h.join(".agents/skills/wise-browse/SKILL.md").is_file()
+            || h.join(".codebuddy/skills/wise-browse/SKILL.md").is_file()
     })
     .unwrap_or(false)
 }
@@ -369,6 +370,22 @@ fn bundled_skill_md(app: &AppHandle) -> Result<PathBuf, String> {
     Err("未找到 wise-browse SKILL.md".into())
 }
 
+const SIDECAR_SCRIPT_FILES: &[&str] = &[
+    "cli.mjs",
+    "argv.mjs",
+    "assert.mjs",
+    "auth.mjs",
+    "runtime.mjs",
+    "ipc.mjs",
+    "updater.mjs",
+    "refs.mjs",
+    "diagnostics.mjs",
+    "content.mjs",
+    "security.mjs",
+    "mcp.mjs",
+    "package.json",
+];
+
 fn copy_file(src: &Path, dest: &Path) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("无法创建 {}：{e}", parent.display()))?;
@@ -381,6 +398,20 @@ fn copy_file(src: &Path, dest: &Path) -> Result<(), String> {
         )
     })?;
     Ok(())
+}
+
+fn copy_file_if_changed(src: &Path, dest: &Path) -> Result<bool, String> {
+    if let (Ok(src_meta), Ok(dest_meta)) = (std::fs::metadata(src), std::fs::metadata(dest)) {
+        if src_meta.len() == dest_meta.len() {
+            if let (Ok(src_bytes), Ok(dest_bytes)) = (std::fs::read(src), std::fs::read(dest)) {
+                if src_bytes == dest_bytes {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    copy_file(src, dest)?;
+    Ok(true)
 }
 
 #[cfg(not(windows))]
@@ -486,9 +517,12 @@ fn install_user_skill(app: &AppHandle) -> Result<(), String> {
     if let Some(home) = dirs::home_dir() {
         dests.push(home.join(".codex/skills/wise-browse/SKILL.md"));
         dests.push(home.join(".agents/skills/wise-browse/SKILL.md"));
+        if home.join(".codebuddy").is_dir() {
+            dests.push(home.join(".codebuddy/skills/wise-browse/SKILL.md"));
+        }
     }
     for dest in dests {
-        copy_file(&src, &dest)?;
+        copy_file_if_changed(&src, &dest)?;
     }
     Ok(())
 }
@@ -532,13 +566,16 @@ fn sync_user_sidecar(app: &AppHandle) -> Result<PathBuf, String> {
     let src = source_sidecar_scripts(app)?;
     let dest = user_sidecar_dir()?;
     std::fs::create_dir_all(&dest).map_err(|e| format!("无法创建 {}：{e}", dest.display()))?;
-    for name in ["cli.mjs", "argv.mjs", "assert.mjs", "auth.mjs", "runtime.mjs", "ipc.mjs", "updater.mjs", "refs.mjs", "diagnostics.mjs", "content.mjs", "mcp.mjs", "package.json"] {
+    for name in SIDECAR_SCRIPT_FILES {
         let from = src.join(name);
         if from.is_file() {
-            copy_file(&from, &dest.join(name))?;
+            copy_file_if_changed(&from, &dest.join(name))?;
         }
     }
-    std::fs::write(dest.join(".wise-managed"), "").map_err(|e| format!("写入运行时标记失败：{e}"))?;
+    let marker = dest.join(".wise-managed");
+    if !marker.is_file() {
+        std::fs::write(&marker, "").map_err(|e| format!("写入运行时标记失败：{e}"))?;
+    }
     Ok(dest)
 }
 
@@ -1369,9 +1406,30 @@ pub async fn stagehand_browse_exec(
 #[cfg(test)]
 mod tests {
     use super::{
-        rc_has_wise_bin, sanitize_session_id, validate_browse_args, wise_bin_path_export_block,
-        StagehandBrowseConfig,
+        copy_file_if_changed, rc_has_wise_bin, sanitize_session_id, validate_browse_args,
+        wise_bin_path_export_block, StagehandBrowseConfig, SIDECAR_SCRIPT_FILES,
     };
+
+    #[test]
+    fn sidecar_script_files_include_security_module() {
+        assert!(SIDECAR_SCRIPT_FILES.contains(&"cli.mjs"));
+        assert!(SIDECAR_SCRIPT_FILES.contains(&"security.mjs"));
+        assert!(SIDECAR_SCRIPT_FILES.contains(&"diagnostics.mjs"));
+    }
+
+    #[test]
+    fn copy_file_if_changed_skips_identical_content() {
+        let dir = std::env::temp_dir().join(format!("wise-stagehand-copy-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let src = dir.join("src.mjs");
+        let dest = dir.join("dest.mjs");
+        std::fs::write(&src, "export const v = 1;\n").unwrap();
+        assert_eq!(copy_file_if_changed(&src, &dest).unwrap(), true);
+        assert_eq!(copy_file_if_changed(&src, &dest).unwrap(), false);
+        std::fs::write(&src, "export const v = 2;\n").unwrap();
+        assert_eq!(copy_file_if_changed(&src, &dest).unwrap(), true);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn auto_update_preference_round_trips_and_old_configs_remain_valid() {

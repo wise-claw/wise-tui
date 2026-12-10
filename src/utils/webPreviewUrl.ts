@@ -17,6 +17,8 @@ export interface WebPreviewTabState {
   zoom: number;
   /** 定时自动刷新间隔（秒）；null / undefined 表示关闭自动刷新。 */
   autoRefreshIntervalSeconds?: number | null;
+  /** AI 是否正在自动操作该网页标签页（驱动标签栏脉冲指示）。 */
+  automating?: boolean;
   /** 创建 / 导航失败信息；非空时 surface 展示回退操作。 */
   error: string | null;
 }

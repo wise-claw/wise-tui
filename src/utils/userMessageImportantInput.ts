@@ -23,10 +23,16 @@ function stripWiseExecutionContext(text: string): string {
       }
     }
   }
-  return out.replace(
-    /(?:^|\r?\n)[\t ]*<wise-page-development-verification>[\s\S]*?(?:<\/wise-page-development-verification>|$)/g,
-    "",
-  ).trim();
+  return out
+    .replace(
+      /(?:^|\r?\n)[\t ]*<wise-page-development-verification>[\s\S]*?(?:<\/wise-page-development-verification>|$)/g,
+      "",
+    )
+    .replace(
+      /(?:^|\r?\n)[\t ]*<wise-builtin-browser>[\s\S]*?(?:<\/wise-builtin-browser>|$)/g,
+      "",
+    )
+    .trim();
 }
 
 /** Cursor / Claude Code 注入块：列表展示时隐藏，保留 `<user_query>` 内正文。 */

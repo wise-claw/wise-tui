@@ -61,6 +61,10 @@ import {
   buildSessionDisplayLanguageSystemPromptBlock,
 } from "../utils/sessionDisplayLanguagePrompt";
 import { applyPageDevelopmentVerificationToPrompt } from "../utils/pageDevelopmentVerificationPrompt";
+import {
+  applyWiseBuiltinBrowserToPrompt,
+  WISE_BUILTIN_BROWSER_SYSTEM_PROMPT_BLOCK,
+} from "../utils/wiseBuiltinBrowserPrompt";
 import { ensureSessionDisplayLanguageLoaded } from "../services/sessionDisplayLanguage";
 import {
   CLAUDE_STREAM_RUNTIME_READY_POLL_MS,
@@ -1250,7 +1254,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       ? buildSessionDisplayLanguageSystemPromptBlock(displayLanguage)
       : "";
     const codexSystemContext =
-      [effectiveSystemContext, codexDisplayLanguageBlock]
+      [effectiveSystemContext, WISE_BUILTIN_BROWSER_SYSTEM_PROMPT_BLOCK, codexDisplayLanguageBlock]
         .filter((part): part is string => Boolean(part && part.trim()))
         .join("\n\n") || null;
     // 非 Claude 引擎在调用层携带运行上下文，会话中保留用户原文；
@@ -1261,7 +1265,10 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     const enginePrompt =
       engine === "claude" || isCodexEngine
         ? params.prompt
-        : applySessionDisplayLanguageToPrompt(displayLanguage, runtimePrompt);
+        : applyWiseBuiltinBrowserToPrompt(
+            applySessionDisplayLanguageToPrompt(displayLanguage, runtimePrompt),
+            params.prompt,
+          );
     // Interactive Codex sessions use app-server so Tab can steer the active turn.
     // Keep the exec runner available for explicit oneshot/background invocations.
     if (isCodexEngine) {

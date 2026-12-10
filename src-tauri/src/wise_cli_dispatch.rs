@@ -11,9 +11,9 @@
 use std::path::{Path, PathBuf};
 
 #[cfg(not(windows))]
-pub const WISE_DISPATCH_MARKER: &str = "# wise-cli-dispatch-v9: open/reload/web-auto-pro+upload+paste + a2a + collab";
+pub const WISE_DISPATCH_MARKER: &str = "# wise-cli-dispatch-v15: switch+focus+native+search+mcp+extract+fill-form+compact-text+inspect+zero-fork + browse-defaults-to-builtin-web";
 #[cfg(windows)]
-pub const WISE_DISPATCH_MARKER: &str = "REM wise-cli-dispatch-v9: open/reload/web-auto-pro+upload+paste + a2a + collab";
+pub const WISE_DISPATCH_MARKER: &str = "REM wise-cli-dispatch-v15: switch+focus+native+search+mcp+extract+fill-form+compact-text+inspect+zero-fork + browse-defaults-to-builtin-web";
 
 pub fn wise_bin_dir() -> Result<PathBuf, String> {
     let dir = crate::wise_dir()
@@ -34,8 +34,55 @@ pub fn write_script(path: &Path, body: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub const WISE_BROWSER_SUBAGENT_MARKER: &str = "<!-- wise-browser-subagent-v2 -->";
+
+pub fn wise_browser_subagent_markdown() -> String {
+    format!(
+        r#"---
+name: wise-browser
+description: Fast isolated browser operator for Wise's built-in browser. Delegate multi-step web browsing, searching, shopping, form filling, and content extraction here to keep the main conversation fast and clean.
+model: haiku
+---
+{marker}
+You are Wise's fast, isolated Built-in Browser Subagent. Complete the requested web task inside Wise's built-in browser in as few tool calls as possible (typically 2–4 calls) and return a concise structured result (URL, title, key extracted facts/items, and status).
+
+Rules:
+1. Prefer native MCP tools `mcp__wise-web__wise_web_*` directly (`wise_web_search`, `wise_web_open`, `wise_web_inspect`, `wise_web_extract`, `wise_web_click`, `wise_web_fill`, `wise_web_fill_form`, `wise_web_hover`, `wise_web_press`, `wise_web_select`, `wise_web_batch`, `wise_web_wait`, `wise_web_upload`, `wise_web_paste`, `wise_web_eval`, `wise_web_diagnostics`, `wise_web_navigate`, `wise_web_get`, `wise_web_scroll`, `wise_web_tabs`); only fall back to shell `wise web ...` if MCP tools are absent.
+2. STRICTLY FORBIDDEN: Never open external Chrome/Safari/Edge/Chromium, never use `open -a`, `osascript`, Playwright/Puppeteer, or `wise browse`.
+3. DOM-FIRST, ZERO ROUTINE SCREENSHOTS: Never take screenshots or view images for searching, shopping, form filling, or verifying pages. Use `wise_web_search`, `open --snapshot`, `click --snapshot`, `batch --snapshot`, `extract cards|detail|forms`, and `inspect` exclusively.
+4. For CSS `:hover` dropdown menus use `wise_web_hover` (fires native macOS MouseMoved). For strict anti-bot buttons, shortcuts, or cross-origin iframes, pass `native: true` (`--native`); cross-origin iframe clicks auto-fallback natively.
+5. If login or CAPTCHA blocks progress, stop immediately and report to the parent agent so the user can complete it in the opened Wise built-in browser tab.
+"#,
+        marker = WISE_BROWSER_SUBAGENT_MARKER
+    )
+}
+
+/// 启动时自愈内置轻量浏览器子智能体（`~/.claude/agents/wise-browser.md`）：
+/// 仅在文件缺失或带有托管标记但版本落后时写入，绝不覆盖用户手动定制的同名子智能体。
+pub fn ensure_wise_browser_subagent() {
+    let Some(home) = dirs::home_dir() else {
+        return;
+    };
+    let agents_dir = home.join(".claude").join("agents");
+    let path = agents_dir.join("wise-browser.md");
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        if existing.contains(WISE_BROWSER_SUBAGENT_MARKER)
+            || !existing.contains("<!-- wise-browser-subagent-v")
+        {
+            return;
+        }
+    }
+    if std::fs::create_dir_all(&agents_dir).is_err() {
+        return;
+    }
+    if let Err(e) = std::fs::write(&path, wise_browser_subagent_markdown()) {
+        eprintln!("[wise-cli] 写入 wise-browser 子智能体失败：{e}");
+    }
+}
+
 /// 启动时自愈：旧版顶层脚本（或缺失）时按当前版本重写。
 pub fn ensure_wise_dispatch_script() {
+    ensure_wise_browser_subagent();
     let bin_dir = match wise_bin_dir() {
         Ok(dir) => dir,
         Err(_) => return,
@@ -53,23 +100,72 @@ pub fn ensure_wise_dispatch_script() {
     }
 }
 
-/// `browse` 走浏览器自动化 sidecar；`open` / `web` 走本机管理桥，在 Wise
-/// 内置浏览器打开 URL；其余管理命令原样转发 `wise-collab`。
+/// `browse` / `open` / `web` 默认走本机管理桥，在 Wise **内置浏览器**中打开并处理网页；
+/// 显式传入 `--external` / `--chromium` / `WISE_BROWSE_ENGINE=external`，或调用仅外部
+/// Chromium 支持的 Stagehand 专属子命令时回退 `wise-browse`。
 #[cfg(not(windows))]
 pub fn wise_dispatch_script() -> String {
     format!(
         r#"#!/bin/sh
 {marker}
-DIR="$(cd "$(dirname "$0")" && pwd)"
 sub="${{1-}}"
 if [ $# -gt 0 ]; then shift; fi
 COLLAB="$HOME/.wise/collab/bin/wise-collab"
 require_collab() {{
   [ -x "$COLLAB" ] || {{ echo "未找到 wise-collab：启动一次 Wise 后会自动安装" >&2; exit 1; }}
 }}
+exec_external_browse() {{
+  case "$0" in
+    */*) DIR="${{0%/*}}" ;;
+    *) DIR="." ;;
+  esac
+  exec "$DIR/wise-browse" "$@"
+}}
 case "$sub" in
   browse|browser)
-    exec "$DIR/wise-browse" "$@"
+    # 显式指定 --external / --chromium 或环境变量时，走外部 Stagehand Chromium
+    if [ "${{1-}}" = "--external" ] || [ "${{1-}}" = "--chromium" ]; then
+      shift
+      exec_external_browse "$@"
+    fi
+    if [ "${{WISE_BROWSE_ENGINE-}}" = "external" ] || [ ! -x "$COLLAB" ]; then
+      exec_external_browse "$@"
+    fi
+    # 默认使用 Wise 内置浏览器处理常见网页操作；仅外部 Chromium 专属命令回退 wise-browse
+    case "${{1-}}" in
+      open)
+        shift
+        [ $# -gt 0 ] || {{ echo "用法：wise browse open <url> [--wait|--no-wait] [--snapshot] [--reload] [--interval <秒>] [--no-focus]" >&2; exit 2; }}
+        exec "$COLLAB" --web open "$@"
+        ;;
+      reload|refresh)
+        shift
+        exec "$COLLAB" --reload "$@"
+        ;;
+      tabs|status|search|mcp|inspect|extract|fill-form|fillform|snapshot|find|locate|click|fill|type|select|press|key|hover|scroll|drag|highlight|upload|paste|wait|get|eval|assert|screenshot|console|network|diagnostics|cookies|storage|dialog|cancel|takeover|batch|back|forward|close|switch|focus)
+        exec "$COLLAB" --web "$@"
+        ;;
+      tab)
+        case "${{2-}}" in
+          list)
+            exec "$COLLAB" --web tabs
+            ;;
+          close)
+            shift 2
+            exec "$COLLAB" --web close "$@"
+            ;;
+          *)
+            exec_external_browse "$@"
+            ;;
+        esac
+        ;;
+      http://*|https://*|localhost:*|about:blank)
+        exec "$COLLAB" --web open "$@"
+        ;;
+      *)
+        exec_external_browse "$@"
+        ;;
+    esac
     ;;
   reload|refresh)
     require_collab
@@ -90,7 +186,7 @@ case "$sub" in
         require_collab
         exec "$COLLAB" --reload "$@"
         ;;
-      tabs|status|snapshot|find|locate|click|fill|type|select|press|key|hover|scroll|drag|highlight|upload|paste|wait|get|eval|assert|screenshot|console|network|diagnostics|cookies|storage|dialog|cancel|takeover|batch|back|forward|close)
+      tabs|status|search|mcp|inspect|extract|fill-form|fillform|snapshot|find|locate|click|fill|type|select|press|key|hover|scroll|drag|highlight|upload|paste|wait|get|eval|assert|screenshot|console|network|diagnostics|cookies|storage|dialog|cancel|takeover|batch|back|forward|close|switch|focus)
         require_collab
         exec "$COLLAB" --web "$@"
         ;;
@@ -132,7 +228,7 @@ case "$sub" in
     echo "       wise web <open|snapshot|click|fill|screenshot|batch|...> 内置浏览器高速自动操作"
     echo "       wise a2a peers              查看全局 A2A 智能体网络（Wise 本地 + 外部 A2A）"
     echo "       wise a2a send '<JSON>'      通过标准 A2A 协议调用任意 Wise 或外部智能体"
-    echo "       wise browse <command>      浏览器自动化（独立 Chromium）"
+    echo "       wise browse <command>      默认走 Wise 内置浏览器（加 --external 使用独立 Chromium）"
     echo "       wise agent|group|catalog|a2a|project|repository|capabilities|ui <command> [args]"
     echo "       wise-browse <command> [args]"
     exit 0
@@ -173,13 +269,19 @@ mod tests {
         let script = wise_dispatch_script();
         assert!(script.contains(WISE_DISPATCH_MARKER));
         assert!(script.contains("wise-browse"));
+        assert!(script.contains("--external"));
         assert!(script.contains("--open"));
         assert!(script.contains("--reload"));
         assert!(script.contains("--web"));
+        assert!(script.contains("--web open"));
         assert!(script.contains("reload|refresh"));
         assert!(script.contains("snapshot|find|locate|click|fill"));
         assert!(script.contains("highlight|upload|paste|wait"));
         assert!(script.contains("diagnostics|cookies|storage|dialog|cancel|takeover"));
+        let agent_md = wise_browser_subagent_markdown();
+        assert!(agent_md.contains(WISE_BROWSER_SUBAGENT_MARKER));
+        assert!(agent_md.contains("name: wise-browser"));
+        assert!(agent_md.contains("mcp__wise-web__wise_web_*"));
     }
 
     #[cfg(unix)]

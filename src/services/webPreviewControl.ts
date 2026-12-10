@@ -14,6 +14,7 @@ export interface WebPreviewSurfaceController {
   getUrl: () => string;
   getInitialUrl: () => string;
   isActive: () => boolean;
+  getHostElement?: () => HTMLElement | null;
   reload: () => void;
   setAutoRefreshSeconds: (seconds: number | null) => void;
 }
@@ -25,6 +26,40 @@ interface RegisteredSurface {
 
 const surfaces = new Map<string, RegisteredSurface>();
 let registrationSeq = 0;
+
+/** 供会话布局订阅内置浏览器标签页活跃状态（用于自动加宽右侧浏览区）。 */
+const surfaceStateListeners = new Set<() => void>();
+let surfaceStateVersion = 0;
+
+export function notifyWebPreviewSurfaceStateChanged(): void {
+  surfaceStateVersion += 1;
+  for (const listener of surfaceStateListeners) {
+    listener();
+  }
+}
+
+export function subscribeWebPreviewSurfaceState(listener: () => void): () => void {
+  surfaceStateListeners.add(listener);
+  return () => {
+    surfaceStateListeners.delete(listener);
+  };
+}
+
+export function getWebPreviewSurfaceVersion(): number {
+  return surfaceStateVersion;
+}
+
+export function hasActiveWebPreviewInContainer(container: HTMLElement | null): boolean {
+  if (!container) return false;
+  for (const { controller } of surfaces.values()) {
+    if (!controller.isActive()) continue;
+    const host = controller.getHostElement?.();
+    if (host && container.contains(host)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** 当 CLI 打开一个尚未挂载的新 URL 且指定了 intervalSeconds 时暂存，挂载时消费。 */
 const pendingAutoRefreshByUrl = new Map<string, { seconds: number | null; expiresAt: number }>();
@@ -78,10 +113,12 @@ export function registerWebPreviewSurface(
 ): () => void {
   registrationSeq += 1;
   surfaces.set(controller.tabId, { controller, order: registrationSeq });
+  notifyWebPreviewSurfaceStateChanged();
   return () => {
     const current = surfaces.get(controller.tabId);
     if (current?.controller === controller) {
       surfaces.delete(controller.tabId);
+      notifyWebPreviewSurfaceStateChanged();
     }
   };
 }

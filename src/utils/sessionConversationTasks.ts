@@ -1071,6 +1071,32 @@ export function markSessionToolUseStopped(
   };
 }
 
+/** 会话被用户取消时，将仍在运行/等待中的 tool_use 统一收口为已取消，避免卡片继续旋转。 */
+export function markAllRunningSessionToolUsesStopped(
+  session: ClaudeSession,
+  reason = "已取消",
+): ClaudeSession {
+  let changed = false;
+  const messages = session.messages.map((message) => {
+    let msgChanged = false;
+    const parts = message.parts.map((part) => {
+      if (part.type !== "tool_use") return part;
+      if (part.status !== "running" && part.status !== "pending") return part;
+      if (part.output?.trim()) return part;
+      msgChanged = true;
+      return {
+        ...part,
+        status: "error" as const,
+        error: part.error?.trim() || reason,
+      };
+    });
+    if (!msgChanged) return message;
+    changed = true;
+    return { ...message, parts };
+  });
+  return changed ? { ...session, messages } : session;
+}
+
 export function findMergedToolUseInSession(
   messages: ClaudeSession["messages"],
   toolUseId: string,
