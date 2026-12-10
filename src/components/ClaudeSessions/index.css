@@ -2458,10 +2458,10 @@
   gap: 6px;
   min-width: 0;
   position: relative;
-  padding: 8px var(--wise-reading-gutter-x, clamp(16px, 2vw, 28px)) 11px;
+  padding: 6px var(--wise-reading-gutter-x, clamp(16px, 2vw, 28px)) 11px;
   box-sizing: border-box;
   background: var(--ant-color-bg-container);
-  border-top: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 55%, transparent);
+  border-top: none;
   box-shadow: none;
   contain: layout style;
 }
@@ -4664,17 +4664,17 @@
 }
 
 .app-claude-message--user-sticky {
-  padding: 11px 14px;
-  border: 1px solid var(--ant-color-border);
+  padding: 7px 13px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 88%, transparent);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--ant-color-bg-layout) 86%, var(--ant-color-fill-secondary));
-  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04);
+  background: color-mix(in srgb, var(--ant-color-bg-container) 78%, var(--ant-color-fill-tertiary));
+  box-shadow: none;
 }
 
 :root[data-wise-theme="dark"] .app-claude-message--user-sticky {
-  background: color-mix(in srgb, var(--wise-surface-recessed) 86%, var(--ant-color-bg-elevated));
-  border-color: var(--ant-color-border);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+  background: color-mix(in srgb, var(--ant-color-bg-elevated) 84%, var(--ant-color-fill-tertiary));
+  border-color: color-mix(in srgb, var(--ant-color-border-secondary) 92%, transparent);
+  box-shadow: none;
 }
 
 .app-claude-message--assistant,
@@ -5420,8 +5420,8 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
-  /* 与助手正文同一条整数行高基准，零字距偏移保证清晰锐利；Medium 字重让提问焦点更清楚。 */
-  line-height: var(--app-chat-line-height, 1.7142857);
+  /* 紧凑清晰的行高，配合浅底卡片让提问焦点更利落。 */
+  line-height: 1.5;
   font-weight: 500;
   letter-spacing: 0;
   color: var(--ant-color-text);
@@ -9671,10 +9671,10 @@ button.app-message-part-header:disabled:hover {
   gap: var(--wise-chip-gap);
   padding: 0 10px;
   min-height: var(--wise-chip-height);
-  border: 1px solid color-mix(in srgb, var(--wise-chip-border) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--wise-chip-border) 72%, transparent);
   border-radius: 8px;
-  background: var(--wise-chip-bg);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  background: var(--ant-color-bg-container);
+  box-shadow: none;
   color: var(--wise-chip-color);
   font-family: inherit;
   font-size: var(--wise-chip-font-size);
@@ -12555,51 +12555,6 @@ button.app-message-part-header:disabled:hover {
 .app-turn-files-changed--compact .app-turn-files-changed__list { padding: 3px 4px; }
 .app-turn-files-changed--compact .app-turn-files-changed__row { min-height: 28px; padding: 3px 6px; }
 
-/* 消息内斜杠命令一键执行条（如 Not logged in · Please run /login）— 低饱和弱提示，不抢主视觉 */
-.app-claude-message-quick-commands {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-}
-
-.app-claude-message-quick-cmd-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary, rgba(0, 0, 0, 0.1)) 88%, transparent);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ant-color-text-tertiary);
-  font-size: 11.5px;
-  font-weight: 400;
-  line-height: 1;
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
-}
-
-.app-claude-message-quick-cmd-btn .anticon {
-  font-size: 11px;
-  opacity: 0.7;
-}
-
-.app-claude-message-quick-cmd-btn:hover {
-  background: var(--ant-color-fill-tertiary, rgba(0, 0, 0, 0.04));
-  border-color: var(--ant-color-border, rgba(0, 0, 0, 0.18));
-  color: var(--ant-color-text);
-}
-
-.app-claude-message-quick-cmd-btn:hover .anticon {
-  opacity: 0.92;
-}
-
-.app-claude-message-quick-cmd-btn:active {
-  opacity: 0.82;
-}
-
 /* ── 会话消息层级：执行过程（次级过程流）vs 最终回答（主视觉焦点） ── */
 
 .app-message-process {
@@ -12664,48 +12619,48 @@ button.app-message-part-header:disabled:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--ant-color-primary);
+  color: var(--ant-color-text-tertiary);
   transition:
     color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
     transform var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
 }
 
 .app-message-process__toggle:hover .app-message-process__chevron {
-  color: var(--ant-color-primary);
+  color: var(--ant-color-text-secondary);
 }
 
 .app-message-process__main {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
 
 .app-message-process__title {
   flex-shrink: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ant-color-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ant-color-text-secondary);
   transition: color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
 }
 
 .app-message-process__toggle:hover .app-message-process__title {
-  color: var(--ant-color-primary);
+  color: var(--ant-color-text);
 }
 
 .app-message-process__toggle--expanded .app-message-process__title {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--ant-color-text);
 }
 
 .app-message-process__toggle--expanded:hover .app-message-process__title {
-  color: var(--ant-color-primary);
+  color: var(--ant-color-text);
 }
 
 .app-message-process__meta {
@@ -12713,11 +12668,11 @@ button.app-message-part-header:disabled:hover {
   font-size: 12px;
   font-weight: 400;
   line-height: 1.35;
-  padding: 1px 6px;
-  border-radius: 999px;
+  padding: 0;
+  border-radius: 0;
   border: none;
-  background: var(--ant-color-fill-tertiary);
-  color: var(--ant-color-text-secondary);
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
 }
 
 .app-message-process__duration {
@@ -12728,18 +12683,18 @@ button.app-message-part-header:disabled:hover {
   font-size: 12px;
   font-weight: 400;
   line-height: 1.35;
-  padding: 1px 6px;
-  border-radius: 999px;
+  padding: 0;
+  border-radius: 0;
   border: none;
-  background: var(--ant-color-fill-tertiary);
-  color: var(--ant-color-text-secondary);
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .app-message-process__duration--live {
   color: var(--ant-color-text-secondary);
-  background: color-mix(in srgb, var(--ant-color-fill-tertiary) 80%, transparent);
+  background: transparent;
 }
 
 .app-message-turn-duration__spinner {

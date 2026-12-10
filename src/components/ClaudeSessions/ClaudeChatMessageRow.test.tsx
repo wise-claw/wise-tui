@@ -100,7 +100,7 @@ describe("ClaudeChatMessageRow 用户消息 hover 操作按钮", () => {
     expect(host.querySelector(".app-claude-message-quick-commands")).toBeNull();
   });
 
-  test("助手提示运行斜杠命令时渲染一键执行按钮", () => {
+  test("助手消息包含斜杠命令提示时不渲染无效的一键执行按钮", () => {
     const msg: ClaudeMessage = {
       id: 3,
       role: "assistant",
@@ -109,8 +109,7 @@ describe("ClaudeChatMessageRow 用户消息 hover 操作按钮", () => {
       timestamp: Date.now(),
     };
     const host = renderRow(msg);
-    const btn = host.querySelector<HTMLButtonElement>(".app-claude-message-quick-cmd-btn");
-    expect(btn).not.toBeNull();
-    expect(btn?.textContent?.trim()).toBe("执行 /login");
+    expect(host.querySelector(".app-claude-message-quick-commands")).toBeNull();
+    expect(host.querySelector(".app-claude-message-quick-cmd-btn")).toBeNull();
   });
 });

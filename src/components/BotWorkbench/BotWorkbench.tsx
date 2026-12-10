@@ -1807,19 +1807,6 @@ function BotActiveStage({
                       ))}
                     </div>
                   )}
-
-                  {timeline.isActive && (
-                    <div className="bot-studio-stream__thinking-row">
-                      <div className="bot-thinking-indicator" role="status" aria-live="polite">
-                        <span className="bot-thinking-indicator__dots" aria-hidden>
-                          <span style={{ background: agent?.avatarColor ?? "var(--ant-color-primary)" }} />
-                          <span style={{ background: agent?.avatarColor ?? "var(--ant-color-primary)" }} />
-                          <span style={{ background: agent?.avatarColor ?? "var(--ant-color-primary)" }} />
-                        </span>
-                        <span>{activeBotName} 正在思考执行中…</span>
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
             </div>
