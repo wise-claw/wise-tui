@@ -1,6 +1,7 @@
 import {
   forwardRef,
   useCallback,
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -143,9 +144,13 @@ export function syncStickyUserMessageRows(
   const next = rows[activeIndex + 1];
   let shift: StickyUserMessageShift | null = null;
   if (active && next) {
+    const scTop = typeof sc.getBoundingClientRect === "function" ? sc.getBoundingClientRect().top : 0;
     const activeRect = active.getBoundingClientRect();
     const nextRect = next.getBoundingClientRect();
-    const overlap = Math.max(0, activeRect.bottom - nextRect.top);
+    // 若 active 本帧刚获得 sticky-active（此前尚未吸顶），其 getBoundingClientRect().top 仍在视口上方；
+    // 用吸顶后的预期底边计算交叠，避免首帧穿透下一条用户消息。
+    const stickyBottom = Math.max(activeRect.top, scTop) + activeRect.height;
+    const overlap = Math.max(0, stickyBottom - nextRect.top);
     if (overlap >= activeRect.height) active = next;
     else if (overlap > 0) shift = { row: active, offset: overlap };
   }
@@ -338,6 +343,11 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
     const stickyShiftRef = useRef<StickyUserMessageShift | null>(null);
     const scheduleStickySyncRef = useRef<() => void>(() => {});
     const syncStickyNowRef = useRef<() => void>(() => {});
+    const rebuiltStickyVersionRef = useRef(0);
+    if (rebuiltStickyRow) {
+      rebuiltStickyVersionRef.current += 1;
+    }
+    const rebuiltStickyVersion = rebuiltStickyVersionRef.current;
     // 流式 tick 只改末条正文、row.key 不变：签名稳定 → 不重查 DOM、不重挂 scroll 监听。
     // 纳入 sessionScope 与每行是否吸顶，确保切到同样 key 序列（如 1:0|2:1）的新会话时必重查 DOM。
     const stickyRowsSignature = `${sessionScope}::${visibleRows
@@ -352,14 +362,10 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
       })
       .join("|")}`;
 
-    useLayoutEffect(() => {
-      if (!pinUserMessages) {
-        if (stickyShiftRef.current) {
-          stickyShiftRef.current.row.style.transform = "";
-          stickyShiftRef.current = null;
-        }
-        return;
-      }
+    const stickyCleanupRef = useRef<(() => void) | null>(null);
+
+    const attachStickyScroll = useCallback(() => {
+      if (stickyCleanupRef.current) return;
       const sc = scrollContainerRef.current;
       if (!sc) return;
       let frame = 0;
@@ -370,6 +376,7 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
         stickyShiftRef.current = syncStickyUserMessageRows(sc, stickyRows, stickyShiftRef.current);
         syncStickyNowRef.current = () => {};
         scheduleStickySyncRef.current = () => {};
+        stickyCleanupRef.current = () => {};
         return;
       }
 
@@ -388,7 +395,7 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
         sc.addEventListener("scroll", scheduleSync, { passive: true });
       }
       syncActiveUserMessage();
-      return () => {
+      stickyCleanupRef.current = () => {
         syncStickyNowRef.current = () => {};
         scheduleStickySyncRef.current = () => {};
         if (stickyRows.length > 1) {
@@ -403,16 +410,39 @@ export const ChatMessageListVirtualBody = forwardRef<ChatMessageListNavigationHa
           row.classList.remove("app-claude-messages-virtual-row--user-sticky-active");
         }
       };
-    }, [pinUserMessages, sessionScope, stickyRowsSignature, scrollContainerRef, visibleStartIndex, scrollGeneration]);
+    }, [scrollContainerRef]);
 
-    // 正文增高仍逐帧同步吸顶位移；若本次渲染重建了 sticky 行元素，React 会覆写 className，需同步补回 active 类。
+    useLayoutEffect(() => {
+      if (!pinUserMessages) {
+        if (stickyShiftRef.current) {
+          stickyShiftRef.current.row.style.transform = "";
+          stickyShiftRef.current = null;
+        }
+        return;
+      }
+      attachStickyScroll();
+      return () => {
+        stickyCleanupRef.current?.();
+        stickyCleanupRef.current = null;
+      };
+    }, [pinUserMessages, sessionScope, stickyRowsSignature, attachStickyScroll, visibleStartIndex, scrollGeneration]);
+
+    // 首次挂载时子组件 useLayoutEffect 早于父容器 ref={scrollContainerRef} 赋值；
+    // 在 commit 后的 useEffect 补挂一次，确保首屏即激活吸顶与滚动监听。
+    useEffect(() => {
+      if (!pinUserMessages) return;
+      attachStickyScroll();
+    }, [pinUserMessages, sessionScope, stickyRowsSignature, attachStickyScroll, visibleStartIndex, scrollGeneration]);
+
+    // 正文增高仍逐帧同步吸顶位移；若本次渲染重建了 sticky 行元素，React 会覆写 className，
+    // 即使 rows 引用未变且连续两次渲染都重建了 sticky 行，rebuiltStickyVersion 递增也会确保立即补回 active 类。
     useLayoutEffect(() => {
       if (rebuiltStickyRow) {
         syncStickyNowRef.current();
       } else {
         scheduleStickySyncRef.current();
       }
-    }, [rows, rebuiltStickyRow]);
+    }, [rows, rebuiltStickyVersion]);
 
     return (
       <>

@@ -4664,17 +4664,25 @@
 }
 
 .app-claude-message--user-sticky {
-  padding: 7px 13px;
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 88%, transparent);
+  padding: 8px 13px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-primary-border, #91caff) 72%, var(--ant-color-border-secondary));
   border-radius: 10px;
-  background: color-mix(in srgb, var(--ant-color-bg-container) 78%, var(--ant-color-fill-tertiary));
-  box-shadow: none;
+  background: color-mix(in srgb, var(--ant-color-primary-bg, #e6f4ff) 62%, var(--ant-color-bg-container));
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ant-color-primary, #1677ff) 6%, transparent);
+}
+
+.app-claude-messages-virtual-row--user-sticky-active .app-claude-message--user-sticky {
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ant-color-primary, #1677ff) 10%, rgba(15, 23, 42, 0.06));
 }
 
 :root[data-wise-theme="dark"] .app-claude-message--user-sticky {
-  background: color-mix(in srgb, var(--ant-color-bg-elevated) 84%, var(--ant-color-fill-tertiary));
-  border-color: color-mix(in srgb, var(--ant-color-border-secondary) 92%, transparent);
-  box-shadow: none;
+  background: color-mix(in srgb, var(--ant-color-primary-bg, #111a2c) 46%, var(--ant-color-bg-elevated));
+  border-color: color-mix(in srgb, var(--ant-color-primary-border, #15325b) 68%, var(--ant-color-border-secondary));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+:root[data-wise-theme="dark"] .app-claude-messages-virtual-row--user-sticky-active .app-claude-message--user-sticky {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
 }
 
 .app-claude-message--assistant,
@@ -8034,12 +8042,13 @@ button.app-message-part-header:disabled:hover {
 .app-markdown-path-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 6px;
+  gap: 3px;
+  padding: 0 1px;
   margin: 0 1px;
-  border-radius: 5px;
-  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 20%, var(--ant-color-border-secondary));
-  background: color-mix(in srgb, var(--ant-color-primary) 6%, var(--ant-color-fill-quaternary));
+  border-radius: 3px;
+  border: none;
+  background: transparent;
+  color: color-mix(in srgb, var(--ant-color-text) 76%, var(--ant-color-primary));
   text-decoration: none;
   vertical-align: -1px;
   max-width: 100%;
@@ -8052,12 +8061,17 @@ button.app-message-part-header:disabled:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  opacity: 0.9;
+  opacity: 0.78;
+  transition: opacity var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
 }
 
 .app-markdown-path-chip__label {
   overflow-wrap: anywhere;
   word-break: normal;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--ant-color-text-tertiary) 36%, transparent);
+  text-underline-offset: 2px;
+  transition: text-decoration-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
 }
 
 .app-markdown-path-link:hover,
@@ -8069,13 +8083,24 @@ button.app-message-part-header:disabled:hover {
 
 .app-markdown-path-chip:hover,
 .app-markdown-path-chip:focus-visible {
-  background: color-mix(in srgb, var(--ant-color-primary) 13%, var(--ant-color-fill-quaternary));
-  border-color: color-mix(in srgb, var(--ant-color-primary) 42%, var(--ant-color-border-secondary));
+  background: transparent;
+  border-color: transparent;
+  color: var(--ant-color-primary);
   text-decoration: none;
 }
 
+.app-markdown-path-chip:hover .app-markdown-path-chip__icon,
+.app-markdown-path-chip:focus-visible .app-markdown-path-chip__icon {
+  opacity: 1;
+}
+
+.app-markdown-path-chip:hover .app-markdown-path-chip__label,
+.app-markdown-path-chip:focus-visible .app-markdown-path-chip__label {
+  text-decoration-color: color-mix(in srgb, var(--ant-color-primary) 55%, transparent);
+}
+
 .app-markdown-path-link--code {
-  border-style: dashed;
+  border-style: none;
 }
 
 .app-markdown-table-wrap {
@@ -12790,13 +12815,13 @@ button.app-message-part-header:disabled:hover {
   box-sizing: border-box;
 }
 
-/* 左侧极细引导线：与顶部 chevron 中心对齐，配合步骤节点收拢多步执行流 */
+/* 去除左侧时间线引导线与步骤圆点，让步骤卡片与正文左对齐 */
 .app-message-process__body--rail {
-  margin-left: 6.5px;
-  padding-left: 16px;
+  margin-left: 0;
+  padding-left: 0;
   padding-top: 2px;
   padding-bottom: 4px;
-  border-left: 1.5px solid color-mix(in srgb, var(--ant-color-border-secondary) 72%, transparent);
+  border-left: none;
 }
 
 .app-message-process__step {
@@ -12807,52 +12832,11 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-message-process__step + .app-message-process__step {
-  margin-top: 14px;
+  margin-top: 10px;
 }
 
 .app-message-process__step-dot {
-  position: absolute;
-  left: -20.25px;
-  top: 8px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--ant-color-text-tertiary) 52%, var(--ant-color-bg-container));
-  box-shadow: 0 0 0 2.5px var(--ant-color-bg-container);
-  pointer-events: none;
-}
-
-.app-message-process__step--edit .app-message-process__step-dot {
-  background: var(--ant-color-success);
-}
-
-.app-message-process__step--error .app-message-process__step-dot {
-  background: var(--ant-color-error);
-}
-
-.app-message-process__step--running .app-message-process__step-dot {
-  background: var(--ant-color-primary);
-  box-shadow:
-    0 0 0 2px var(--ant-color-bg-container),
-    0 0 0 3.5px color-mix(in srgb, var(--ant-color-primary) 18%, transparent);
-  animation: app-process-step-dot-pulse 1.8s ease-in-out infinite;
-}
-
-@keyframes app-process-step-dot-pulse {
-  0%, 100% {
-    box-shadow:
-      0 0 0 2px var(--ant-color-bg-container),
-      0 0 0 3.5px color-mix(in srgb, var(--ant-color-primary) 20%, transparent);
-  }
-  50% {
-    box-shadow:
-      0 0 0 2px var(--ant-color-bg-container),
-      0 0 0 5px color-mix(in srgb, var(--ant-color-primary) 8%, transparent);
-  }
-}
-
-.app-message-process__step--subagent .app-message-process__step-dot {
-  background: color-mix(in srgb, var(--ant-color-primary) 72%, var(--ant-color-text-secondary));
+  display: none;
 }
 
 .app-message-process__step-content {

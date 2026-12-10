@@ -103,6 +103,16 @@ describe("sticky user message layout", () => {
     expect(syncStickyUserMessageRows(sc, [rows[2]!], null)).toBeNull();
     expect(rows[2]!.classList.contains("active")).toBe(true);
   });
+
+  test("computes overlap on first frame when active row is not yet sticky-active", () => {
+    const { sc, rows } = fixture();
+    // 尚未调用过 syncStickyUserMessageRows，rows[0] 仍未激活 sticky-active；直接跳到交叠区间
+    sc.scrollTop = 150;
+    const shift = syncStickyUserMessageRows(sc, rows, null);
+    expect(rows[0]!.classList.contains("active")).toBe(true);
+    expect(shift).toEqual({ row: rows[0], offset: 30 });
+    expect(rows[0]!.style.transform).toBe("translate3d(0, -30px, 0)");
+  });
 });
 
 function msgRow(id: number): ChatMessageListRow {

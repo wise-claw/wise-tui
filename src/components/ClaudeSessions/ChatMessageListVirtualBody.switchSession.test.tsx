@@ -190,4 +190,54 @@ describe("ChatMessageListVirtualBody cross-session isolation", () => {
     expect(stickyB).not.toBeNull();
     expect(stickyB!.classList.contains("app-claude-messages-virtual-row--user-sticky-active")).toBe(true);
   });
+
+  test("rows 引用不变但回调 prop 变化导致连续重建 sticky 行时，不丢失 user-sticky-active", () => {
+    const scrollRef = createRef<HTMLDivElement>();
+    const rows: ChatMessageListRow[] = [
+      makeUserRow(1, 0, "第一条我的消息"),
+      makeAssistantRow(2, 1, "助手回复"),
+    ];
+    const renderRow = (row: ChatMessageListRow) =>
+      row.kind === "message" ? <span>{row.msg.content}</span> : null;
+
+    act(() => {
+      root?.render(
+        <div ref={scrollRef}>
+          <ChatMessageListVirtualBody
+            rows={rows}
+            sessionId="session-stable-rows"
+            listResetKey="session-stable-rows"
+            scrollContainerRef={scrollRef}
+            renderRow={renderRow}
+            onReplayUserMessage={() => {}}
+          />
+        </div>,
+      );
+    });
+
+    const stickyRow = container.querySelector<HTMLElement>(".app-claude-messages-virtual-row--user-sticky");
+    expect(stickyRow).not.toBeNull();
+    expect(stickyRow!.classList.contains("app-claude-messages-virtual-row--user-sticky-active")).toBe(true);
+
+    // 传入新的回调引用但保持 rows 引用不变：element 缓存失效会重建 <div className={rowClassName}>，
+    // 若 useLayoutEffect 依赖未感知连续重建，React 会覆写 className 并抹掉 user-sticky-active。
+    act(() => {
+      root?.render(
+        <div ref={scrollRef}>
+          <ChatMessageListVirtualBody
+            rows={rows}
+            sessionId="session-stable-rows"
+            listResetKey="session-stable-rows"
+            scrollContainerRef={scrollRef}
+            renderRow={renderRow}
+            onReplayUserMessage={() => {}}
+          />
+        </div>,
+      );
+    });
+
+    const stickyRowAfter = container.querySelector<HTMLElement>(".app-claude-messages-virtual-row--user-sticky");
+    expect(stickyRowAfter).toBe(stickyRow);
+    expect(stickyRowAfter!.classList.contains("app-claude-messages-virtual-row--user-sticky-active")).toBe(true);
+  });
 });
