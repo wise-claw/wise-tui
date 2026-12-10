@@ -44,6 +44,7 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
       { keys: "⌘J · Ctrl+J", description: "搜索文件名" },
       { keys: "⌘K · Ctrl+K", description: "搜索文件内容" },
       { keys: "⌘E · Ctrl+E", description: "展开 / 收起文件树" },
+      { keys: "⌥B · Alt+B", description: "展开 / 收起左侧边栏" },
       { keys: "⌘B · Ctrl+B", description: "切换文件编辑器全屏" },
       { keys: "⌥L · Alt+L", description: "文件树中定位当前文件" },
       { keys: "⌃` · Ctrl+`", description: "开关终端面板" },

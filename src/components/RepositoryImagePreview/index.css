@@ -22,12 +22,29 @@
   justify-content: center;
 }
 
-.app-repository-image-preview-scale {
+.app-repository-image-preview-scale,
+.app-repository-image-preview-counter {
   font-size: 12px;
   min-width: 3.5rem;
   text-align: center;
   color: var(--ant-color-text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+.app-repository-image-preview-divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--ant-color-border-secondary);
+  flex-shrink: 0;
+}
+
+.app-repository-image-preview-stage-wrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
 }
 
 .app-repository-image-preview-stage {
@@ -42,6 +59,45 @@
   border-radius: 8px;
   background: var(--ant-color-fill-quaternary);
   border: 1px solid var(--ant-color-border-secondary);
+}
+
+.app-repository-image-preview-nav-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: color-mix(in srgb, var(--ant-color-bg-elevated) 86%, transparent);
+  color: var(--ant-color-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+  backdrop-filter: blur(6px);
+  opacity: 0.78;
+  transition: opacity 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+}
+
+.app-repository-image-preview-nav-btn:hover {
+  opacity: 1;
+  background: var(--ant-color-bg-elevated);
+  transform: translateY(-50%) scale(1.06);
+}
+
+.app-repository-image-preview-nav-btn:active {
+  transform: translateY(-50%) scale(0.96);
+}
+
+.app-repository-image-preview-nav-btn--prev {
+  left: 14px;
+}
+
+.app-repository-image-preview-nav-btn--next {
+  right: 14px;
 }
 
 .app-repository-image-preview-transform {
@@ -59,6 +115,11 @@
   object-fit: contain;
   border-radius: 4px;
   user-select: none;
+  transition: opacity 0.12s ease;
+}
+
+.app-repository-image-preview-img--loading {
+  opacity: 0.55;
 }
 
 .app-repository-image-preview-hint {

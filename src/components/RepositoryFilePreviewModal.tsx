@@ -1,4 +1,5 @@
 import { Button, Modal, message } from "antd";
+import { AudioPlayer, VideoPlayer } from "./MediaPlayer";
 import { RepositoryImagePreview } from "./RepositoryImagePreview";
 import { openInFinder } from "../services/repository";
 import { toUiErrorMessage } from "../utils/appErrorMessage";
@@ -7,9 +8,21 @@ import type { RepositoryBinaryPreviewState } from "../utils/repositoryFilePrevie
 interface Props {
   preview: RepositoryBinaryPreviewState | null;
   onClose: () => void;
+  onNavigateImage?: (delta: -1 | 1) => void;
 }
 
-export function RepositoryFilePreviewModal({ preview, onClose }: Props) {
+function fileNameFromRelativePath(relativePath: string): string {
+  return relativePath.split(/[\\/]/).pop() || relativePath;
+}
+
+export function RepositoryFilePreviewModal({ preview, onClose, onNavigateImage }: Props) {
+  const modalWidth =
+    preview?.kind === "audio"
+      ? "min(740px, 94vw)"
+      : preview?.kind === "video"
+        ? "min(1040px, 96vw)"
+        : "min(1100px, 96vw)";
+
   return (
     <Modal
       open={preview !== null}
@@ -17,7 +30,7 @@ export function RepositoryFilePreviewModal({ preview, onClose }: Props) {
       onCancel={onClose}
       footer={null}
       centered
-      width="min(1100px, 96vw)"
+      width={modalWidth}
       destroyOnHidden
       zIndex={3100}
       rootClassName="app-repository-file-preview-modal"
@@ -36,16 +49,53 @@ export function RepositoryFilePreviewModal({ preview, onClose }: Props) {
           className={
             "app-repository-file-preview-body" +
             (preview.kind === "docx" ? " app-repository-file-preview-body--docx" : "") +
-            (preview.kind === "image" ? " app-repository-file-preview-body--image" : "")
+            (preview.kind === "image" ? " app-repository-file-preview-body--image" : "") +
+            (preview.kind === "audio" || preview.kind === "video" ? " app-repository-file-preview-body--media" : "")
           }
         >
-          {preview.kind === "audio" || preview.kind === "video" ? (
-            <div>
-              {preview.kind === "audio" ? <audio controls src={preview.blobUrl} style={{ width: "100%" }} /> : <video controls src={preview.blobUrl} style={{ width: "100%", maxHeight: "70vh" }} />}
-              <Button onClick={() => void openInFinder(preview.absolutePath).catch((err) => message.error(`打开失败：${toUiErrorMessage(err)}`))}>用默认应用打开</Button>
-            </div>
+          {preview.kind === "audio" ? (
+            <AudioPlayer
+              key={preview.blobUrl}
+              src={preview.blobUrl}
+              title={fileNameFromRelativePath(preview.relativePath)}
+              fileName={preview.relativePath}
+              byteLen={preview.byteLen}
+              variant="modal"
+              downloadName={fileNameFromRelativePath(preview.relativePath)}
+              onOpenDefaultApp={() =>
+                void openInFinder(preview.absolutePath).catch((err) =>
+                  message.error(`打开失败：${toUiErrorMessage(err)}`),
+                )
+              }
+            />
           ) : null}
-          {preview.kind === "image" ? <RepositoryImagePreview src={preview.src} alt={preview.relativePath} /> : null}
+          {preview.kind === "video" ? (
+            <VideoPlayer
+              key={preview.blobUrl}
+              src={preview.blobUrl}
+              title={fileNameFromRelativePath(preview.relativePath)}
+              fileName={preview.relativePath}
+              byteLen={preview.byteLen}
+              variant="modal"
+              downloadName={fileNameFromRelativePath(preview.relativePath)}
+              onOpenDefaultApp={() =>
+                void openInFinder(preview.absolutePath).catch((err) =>
+                  message.error(`打开失败：${toUiErrorMessage(err)}`),
+                )
+              }
+            />
+          ) : null}
+          {preview.kind === "image" ? (
+            <RepositoryImagePreview
+              src={preview.src}
+              alt={preview.relativePath}
+              currentIndex={preview.currentIndex}
+              totalCount={preview.siblingImages?.length}
+              loading={preview.loading}
+              onPrev={onNavigateImage ? () => onNavigateImage(-1) : undefined}
+              onNext={onNavigateImage ? () => onNavigateImage(1) : undefined}
+            />
+          ) : null}
           {preview.kind === "pdf" ? (
             <iframe
               key={preview.blobUrl}

@@ -17,9 +17,10 @@ const REPLY_LANGUAGE_INSTRUCTION: Record<
   Exclude<BuiltinSessionDisplayLanguage, "auto">,
   string
 > = {
-  "zh-CN": "始终使用简体中文回复。",
-  en: "Always reply in English.",
-  ja: "常に日本語で回答してください。",
+  "zh-CN":
+    "始终使用简体中文输出所有面向用户的文字，包括最终回复以及每次调用工具前的过程说明、思路叙述与阶段汇报，不要使用英文过渡语。",
+  en: "Always write all user-facing text in English, including final replies and any progress notes or commentary before tool calls.",
+  ja: "最終回答だけでなく、ツール実行前の経過説明やコメントを含め、ユーザー向けの文章はすべて日本語で出力してください。",
 };
 
 export interface ResolvedReplyLanguage {

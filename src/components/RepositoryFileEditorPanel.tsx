@@ -2,6 +2,8 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExt
 import { createPortal } from "react-dom";
 import {
   AimOutlined,
+  ArrowDownOutlined,
+  ArrowUpOutlined,
   BranchesOutlined,
   CloseCircleOutlined,
   CloseOutlined,
@@ -18,6 +20,7 @@ import {
   GlobalOutlined,
   HistoryOutlined,
   LoadingOutlined,
+  MoreOutlined,
   SaveOutlined,
 } from "@ant-design/icons";
 import { Button, Dropdown, message, Spin, type MenuProps } from "antd";
@@ -68,6 +71,11 @@ import type { GitPanelOpenFileOptions } from "./GitPanel/types";
 import { lazyWithRetry } from "../utils/lazyWithRetry";
 import { getActivePaneIndex } from "../stores/activePaneIndexStore";
 import { isKeyShortcutCaptureListening } from "../utils/keyShortcutCaptureLock";
+import {
+  EMPTY_GIT_DIFF_NAVIGATION_STATE,
+  type GitDiffNavigationHandle,
+  type GitDiffNavigationState,
+} from "../utils/gitDiffNavigation";
 
 // 追溯详情 / 文件级 Blame 复用 Git Graph 的重型面板，按需加载。
 const LazyGitBlameCommitModal = lazyWithRetry(() =>
@@ -214,6 +222,48 @@ export function RepositoryFileEditorPanel({
     () => false,
   );
   const activeTab = tabs.find((tab) => tab.relativePath === activePath) ?? null;
+  const isActiveDiffTab = Boolean(activeTab && !activeTab.loading && activeTab.diffOriginal !== undefined);
+  const [diffNavStateByPath, setDiffNavStateByPath] = useState<Record<string, GitDiffNavigationState>>({});
+  const diffNavHandlesRef = useRef<Map<string, GitDiffNavigationHandle>>(new Map());
+  const handleDiffNavigationStateChange = useCallback(
+    (relativePath: string, state: GitDiffNavigationState) => {
+      setDiffNavStateByPath((prev) => {
+        const current = prev[relativePath];
+        if (current && current.currentIndex === state.currentIndex && current.total === state.total) {
+          return prev;
+        }
+        return { ...prev, [relativePath]: state };
+      });
+    },
+    [],
+  );
+  const handleDiffNavigationHandleChange = useCallback(
+    (relativePath: string, handle: GitDiffNavigationHandle | null) => {
+      if (handle) {
+        diffNavHandlesRef.current.set(relativePath, handle);
+      } else {
+        diffNavHandlesRef.current.delete(relativePath);
+      }
+    },
+    [],
+  );
+  const activeDiffNavState =
+    activeTab && isActiveDiffTab
+      ? (diffNavStateByPath[activeTab.relativePath] ?? EMPTY_GIT_DIFF_NAVIGATION_STATE)
+      : EMPTY_GIT_DIFF_NAVIGATION_STATE;
+  const navigateActiveDiff = useCallback(
+    (direction: "previous" | "next") => {
+      if (!activePath) return;
+      const handle = diffNavHandlesRef.current.get(activePath);
+      if (!handle) return;
+      if (direction === "previous") {
+        handle.goToPrevious();
+      } else {
+        handle.goToNext();
+      }
+    },
+    [activePath],
+  );
   const [canvasRequestedByKey, setCanvasRequestedByKey] = useState<Record<string, boolean>>({});
   const canvasViewStateKeyFor = useCallback(
     (tab: FileEditorTab) =>
@@ -480,13 +530,30 @@ export function RepositoryFileEditorPanel({
     });
   }, [activePath, keepAliveLimit]);
 
-  // tabs 关闭后从 keep-alive 列表剔除，避免陈旧 path 占位。
+  // tabs 关闭后从 keep-alive 列表与 diff 导航缓存剔除，避免陈旧 path 占位。
   useEffect(() => {
     const open = new Set(tabs.map((t) => t.relativePath));
     setKeepAlivePaths((prev) => {
       const next = prev.filter((path) => open.has(path));
       return next.length === prev.length ? prev : next;
     });
+    setDiffNavStateByPath((prev) => {
+      let changed = false;
+      const next: Record<string, GitDiffNavigationState> = {};
+      for (const [path, state] of Object.entries(prev)) {
+        if (open.has(path)) {
+          next[path] = state;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    for (const path of Array.from(diffNavHandlesRef.current.keys())) {
+      if (!open.has(path)) {
+        diffNavHandlesRef.current.delete(path);
+      }
+    }
   }, [tabs]);
 
   const canSaveActiveTab = Boolean(
@@ -583,6 +650,28 @@ export function RepositoryFileEditorPanel({
     return () => window.removeEventListener("keydown", handleRevealShortcut, { capture: true });
   }, [activePath, onRevealInExplorer, tabs]);
 
+  // Alt+F5 / F7（下一处变更）与 Shift+Alt+F5 / Shift+F7（上一处变更）：Git Diff 视图内快速上下切换。
+  useEffect(() => {
+    if (!isActiveDiffTab || !activePath) return;
+    const handleDiffNavShortcut = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.isComposing || event.defaultPrevented) {
+        return;
+      }
+      const isF5Nav = event.altKey && (event.key === "F5" || event.code === "F5");
+      const isF7Nav = !event.altKey && (event.key === "F7" || event.code === "F7");
+      if (!isF5Nav && !isF7Nav) return;
+      const panel = panelRef.current;
+      if (!panel || !isKeyboardEventInsidePanel(panel, event)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      navigateActiveDiff(event.shiftKey ? "previous" : "next");
+    };
+    window.addEventListener("keydown", handleDiffNavShortcut, { capture: true });
+    return () => window.removeEventListener("keydown", handleDiffNavShortcut, { capture: true });
+  }, [activePath, isActiveDiffTab, navigateActiveDiff]);
+
   const handleTabContentChange = useCallback(
     (relativePath: string, content: string) => {
       onTabContentChange(relativePath, content);
@@ -627,6 +716,153 @@ export function RepositoryFileEditorPanel({
 
   const revealShortcutLabel = fileEditorRevealShortcutLabel();
   const fullscreenShortcutLabel = fileEditorFullscreenShortcutLabel();
+
+  const moreMenuItems = useMemo<MenuProps["items"]>(() => {
+    const items: NonNullable<MenuProps["items"]> = [];
+    if (onRevealInExplorer) {
+      items.push({
+        key: "reveal-in-explorer",
+        icon: <AimOutlined />,
+        label: `在文件树中定位（${revealShortcutLabel}）`,
+        disabled: !activeTab?.rootPath || Boolean(activeTab?.branchCompare) || Boolean(activeTab?.webPreview),
+      });
+    }
+    if (onOpenBranchCompare && repositoryPath) {
+      items.push({
+        key: "branch-compare",
+        icon: <BranchesOutlined />,
+        label: "分支代码对比",
+      });
+    }
+    if (onOpenWebPage) {
+      items.push({
+        key: "open-web-page",
+        icon: <GlobalOutlined />,
+        label: "打开网页（新标签页）",
+      });
+    }
+    if (activeHtmlBrowserUrl && onOpenWebPage) {
+      items.push({
+        key: "open-html-in-browser",
+        icon: <GlobalOutlined />,
+        label: "在内部浏览器打开",
+      });
+    }
+    if (items.length > 0) {
+      items.push({ type: "divider" });
+    }
+    items.push({
+      key: "git-blame",
+      icon: <HistoryOutlined />,
+      label: "Git 追溯",
+      children: [
+        {
+          key: "toggle-inline",
+          icon: blameInlineEnabled ? <EyeInvisibleOutlined /> : <EyeOutlined />,
+          label: blameInlineEnabled
+            ? "隐藏行内追溯（光标行的改动人 / 时间）"
+            : "显示行内追溯（光标行的改动人 / 时间）",
+        },
+        {
+          key: "toggle-gutter",
+          icon: blameGutterEnabled ? <EyeInvisibleOutlined /> : <EyeOutlined />,
+          label: blameGutterEnabled
+            ? "隐藏整列追溯（行号右侧逐行显示）"
+            : "显示整列追溯（行号右侧逐行显示）",
+          disabled: !canOpenFileBlame,
+        },
+        { type: "divider" },
+        {
+          key: "file-blame",
+          icon: <HistoryOutlined />,
+          label: "查看整文件追溯（逐行改动人 / 时间 / 提交）",
+          disabled: !canOpenFileBlame,
+        },
+      ],
+    });
+    items.push(
+      { type: "divider" },
+      {
+        key: "save-active",
+        icon: <SaveOutlined />,
+        label: "保存当前文件（⌘S / Ctrl+S）",
+        disabled: !canSaveActiveTab,
+      },
+      {
+        key: "close-all",
+        icon: <CloseCircleOutlined />,
+        label: "关闭全部文件标签",
+      },
+    );
+    return items;
+  }, [
+    activeHtmlBrowserUrl,
+    activeTab,
+    blameGutterEnabled,
+    blameInlineEnabled,
+    canOpenFileBlame,
+    canSaveActiveTab,
+    onOpenBranchCompare,
+    onOpenWebPage,
+    onRevealInExplorer,
+    repositoryPath,
+    revealShortcutLabel,
+  ]);
+
+  const handleMoreMenuClick = useCallback<NonNullable<MenuProps["onClick"]>>(
+    ({ key }) => {
+      if (key === "reveal-in-explorer") {
+        if (activeTab && !activeTab.branchCompare && !activeTab.webPreview) {
+          revealTab(activeTab);
+        }
+        return;
+      }
+      if (key === "branch-compare") {
+        onOpenBranchCompare?.();
+        return;
+      }
+      if (key === "open-web-page") {
+        onOpenWebPage?.(WEB_PREVIEW_NEW_TAB_URL);
+        return;
+      }
+      if (key === "open-html-in-browser" && activeHtmlBrowserUrl) {
+        onOpenWebPage?.(activeHtmlBrowserUrl);
+        return;
+      }
+      if (key === "toggle-inline") {
+        setGitBlameInlineEnabled(!blameInlineEnabled);
+        return;
+      }
+      if (key === "toggle-gutter") {
+        setGitBlameGutterEnabled(!blameGutterEnabled);
+        return;
+      }
+      if (key === "file-blame" && activeTab) {
+        openFileBlame(activeTab);
+        return;
+      }
+      if (key === "save-active" && canSaveActiveTab) {
+        onSave();
+        return;
+      }
+      if (key === "close-all") {
+        onClosePanel();
+      }
+    },
+    [
+      activeHtmlBrowserUrl,
+      activeTab,
+      blameGutterEnabled,
+      blameInlineEnabled,
+      canSaveActiveTab,
+      onClosePanel,
+      onOpenBranchCompare,
+      onOpenWebPage,
+      onSave,
+      openFileBlame,
+      revealTab,
+    ],
+  );
 
   const buildTabContextMenuItems = useCallback(
     (tab: FileEditorTab): MenuProps["items"] => {
@@ -792,128 +1028,57 @@ export function RepositoryFileEditorPanel({
                 <span className="app-file-editor-tab-bar-sep" aria-hidden />
               </>
             ) : null}
-            {activeHtmlBrowserUrl && onOpenWebPage ? (
-              <HoverHint title="在内部浏览器中打开此 HTML 文件">
-                <Button
-                  type="default"
-                  size="small"
-                  icon={<GlobalOutlined />}
-                  aria-label="在内部浏览器打开"
-                  onClick={() => onOpenWebPage(activeHtmlBrowserUrl)}
-                >
-                  内部浏览器打开
-                </Button>
-              </HoverHint>
+            {isActiveDiffTab ? (
+              <>
+                <div className="app-file-editor-diff-nav" role="group" aria-label="Git 变更切换">
+                  <HoverHint title="上一处变更（Shift+Alt+F5 / Shift+F7）">
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<ArrowUpOutlined />}
+                      aria-label="上一处变更"
+                      disabled={activeDiffNavState.total === 0}
+                      onClick={() => navigateActiveDiff("previous")}
+                    />
+                  </HoverHint>
+                  {activeDiffNavState.total > 0 ? (
+                    <span className="app-file-editor-diff-nav-count" aria-live="polite">
+                      {activeDiffNavState.currentIndex >= 0
+                        ? `${activeDiffNavState.currentIndex + 1}/${activeDiffNavState.total}`
+                        : `${activeDiffNavState.total} 处`}
+                    </span>
+                  ) : null}
+                  <HoverHint title="下一处变更（Alt+F5 / F7）">
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<ArrowDownOutlined />}
+                      aria-label="下一处变更"
+                      disabled={activeDiffNavState.total === 0}
+                      onClick={() => navigateActiveDiff("next")}
+                    />
+                  </HoverHint>
+                </div>
+                <span className="app-file-editor-tab-bar-sep" aria-hidden />
+              </>
             ) : null}
-            {onOpenBranchCompare && repositoryPath ? (
-              <HoverHint title="分支代码对比">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<BranchesOutlined />}
-                  aria-label="分支代码对比"
-                  onClick={onOpenBranchCompare}
-                />
-              </HoverHint>
+            {dirty || saving ? (
+              <>
+                {dirty ? <span className="app-file-editor-dirty app-file-editor-dirty--tab-bar">未保存</span> : null}
+                <HoverHint title="保存当前文件（⌘S / Ctrl+S）">
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<SaveOutlined />}
+                    aria-label="保存当前文件（⌘S / Ctrl+S）"
+                    className={canSaveActiveTab ? "app-file-editor-save-btn--dirty" : undefined}
+                    onClick={onSave}
+                    loading={saving}
+                    disabled={!canSaveActiveTab}
+                  />
+                </HoverHint>
+              </>
             ) : null}
-            {onOpenWebPage ? (
-              <HoverHint title="打开网页（新标签页）">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<GlobalOutlined />}
-                  aria-label="打开网页"
-                  onClick={() => onOpenWebPage(WEB_PREVIEW_NEW_TAB_URL)}
-                />
-              </HoverHint>
-            ) : null}
-            {onRevealInExplorer ? (
-              <HoverHint title={`在文件树中定位（${revealShortcutLabel}）`}>
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<AimOutlined />}
-                  aria-label={`在文件树中定位（${revealShortcutLabel}）`}
-                  disabled={!activeTab?.rootPath || Boolean(activeTab?.branchCompare) || Boolean(activeTab?.webPreview)}
-                  onClick={() => {
-                    if (activeTab && !activeTab.branchCompare && !activeTab.webPreview) revealTab(activeTab);
-                  }}
-                />
-              </HoverHint>
-            ) : null}
-            {dirty ? <span className="app-file-editor-dirty app-file-editor-dirty--tab-bar">未保存</span> : null}
-            <Dropdown
-              trigger={["click"]}
-              menu={{
-                items: [
-                  {
-                    key: "toggle-inline",
-                    icon: blameInlineEnabled ? <EyeInvisibleOutlined /> : <EyeOutlined />,
-                    label: blameInlineEnabled
-                      ? "隐藏行内追溯（光标行的改动人 / 时间）"
-                      : "显示行内追溯（光标行的改动人 / 时间）",
-                  },
-                  {
-                    key: "toggle-gutter",
-                    icon: blameGutterEnabled ? <EyeInvisibleOutlined /> : <EyeOutlined />,
-                    label: blameGutterEnabled
-                      ? "隐藏整列追溯（行号右侧逐行显示）"
-                      : "显示整列追溯（行号右侧逐行显示）",
-                    disabled: !canOpenFileBlame,
-                  },
-                  { type: "divider" },
-                  {
-                    key: "file-blame",
-                    icon: <HistoryOutlined />,
-                    label: "查看整文件追溯（逐行改动人 / 时间 / 提交）",
-                    disabled: !canOpenFileBlame,
-                  },
-                ],
-                onClick: ({ key }) => {
-                  if (key === "toggle-inline") {
-                    setGitBlameInlineEnabled(!blameInlineEnabled);
-                    return;
-                  }
-                  if (key === "toggle-gutter") {
-                    setGitBlameGutterEnabled(!blameGutterEnabled);
-                    return;
-                  }
-                  if (key === "file-blame" && activeTab) openFileBlame(activeTab);
-                },
-              }}
-            >
-              <Button
-                type="text"
-                size="small"
-                icon={<HistoryOutlined />}
-                aria-label="Git 追溯"
-                title="Git 追溯：改动人 / 时间 / 相关迭代"
-                className={
-                  blameInlineEnabled || blameGutterEnabled ? "app-file-editor-blame-toggle--on" : undefined
-                }
-              />
-            </Dropdown>
-            <HoverHint title="保存当前文件（⌘S / Ctrl+S）">
-              <Button
-                type="text"
-                size="small"
-                icon={<SaveOutlined />}
-                aria-label="保存当前文件（⌘S / Ctrl+S）"
-                className={canSaveActiveTab ? "app-file-editor-save-btn--dirty" : undefined}
-                onClick={onSave}
-                loading={saving}
-                disabled={!canSaveActiveTab}
-              />
-            </HoverHint>
-            <HoverHint title="关闭全部文件标签">
-              <Button
-                type="text"
-                size="small"
-                icon={<CloseCircleOutlined />}
-                aria-label="关闭全部文件标签"
-                onClick={onClosePanel}
-              />
-            </HoverHint>
             <HoverHint
               title={
                 fullscreen
@@ -930,6 +1095,22 @@ export function RepositoryFileEditorPanel({
                 onClick={toggleFullscreen}
               />
             </HoverHint>
+            <Dropdown
+              trigger={["click"]}
+              placement="bottomRight"
+              menu={{
+                items: moreMenuItems,
+                onClick: handleMoreMenuClick,
+              }}
+            >
+              <Button
+                type="text"
+                size="small"
+                icon={<MoreOutlined />}
+                aria-label="更多操作"
+                title="更多操作（定位、分支对比、Git 追溯、关闭全部等）"
+              />
+            </Dropdown>
           </div>
         </div>
       </div>
@@ -964,6 +1145,8 @@ export function RepositoryFileEditorPanel({
               onWebPreviewChange={onWebPreviewChange}
               onBranchCompareChange={onBranchCompareChange}
               onOpenRepositoryFile={onOpenRepositoryFile}
+              onDiffNavigationStateChange={handleDiffNavigationStateChange}
+              onDiffNavigationHandleChange={handleDiffNavigationHandleChange}
             />
           ))}
       </div>

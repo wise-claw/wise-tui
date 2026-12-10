@@ -3,7 +3,7 @@
  * 在当前工作区打开、刷新或配置内置浏览器网页 tab 的定时自动刷新。
  */
 import { message } from "antd";
-import { listen } from "@tauri-apps/api/event";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useEffect, useRef } from "react";
 import type { OpenRepositoryFileHandler } from "../components/RepositoryFileEditorOpenFileContext";
 import {
@@ -16,7 +16,7 @@ import {
   dispatchWiseReloadWebRequest,
   handleWiseOpenWebRequest,
 } from "../services/webPreviewControl";
-import { collectTauriListeners } from "../utils/safeTauriUnlisten";
+import { collectTauriListeners, safeUnlisten } from "../utils/safeTauriUnlisten";
 
 export function useWiseOpenWebPreview(openFile: OpenRepositoryFileHandler): void {
   const openFileRef = useRef(openFile);
@@ -24,7 +24,7 @@ export function useWiseOpenWebPreview(openFile: OpenRepositoryFileHandler): void
 
   useEffect(() => {
     let cancelled = false;
-    let dispose: (() => void) | null = null;
+    let unlisteners: UnlistenFn[] = [];
     void collectTauriListeners([
       listen(WISE_OPEN_WEB_PREVIEW_EVENT, (event) => {
         const request = parseWiseOpenWebPreviewPayload(event.payload);
@@ -42,17 +42,21 @@ export function useWiseOpenWebPreview(openFile: OpenRepositoryFileHandler): void
         }
         dispatchWiseReloadWebRequest(request, (url) => openFileRef.current(url));
       }),
-    ]).then((fn) => {
-      if (cancelled) {
-        fn();
-        return;
-      }
-      dispose = fn;
-    });
+    ])
+      .then((registered) => {
+        if (cancelled) {
+          registered.forEach(safeUnlisten);
+          return;
+        }
+        unlisteners = registered;
+      })
+      .catch((error) => {
+        if (!cancelled) console.error("Failed to register Wise web preview listeners:", error);
+      });
     return () => {
       cancelled = true;
-      dispose?.();
-      dispose = null;
+      unlisteners.forEach(safeUnlisten);
+      unlisteners = [];
     };
   }, []);
 }

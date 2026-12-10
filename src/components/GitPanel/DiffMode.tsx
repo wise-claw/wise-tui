@@ -802,21 +802,66 @@ function DiffModeInner({
 
       {!hasChanges && status.branch ? (
         needsPublish ? (
-          <div className="git-diff-mode__empty git-diff-mode__empty--publish" role="status">
-            <CloudUploadOutlined className="git-diff-mode__empty-icon git-diff-mode__empty-icon--publish" aria-hidden />
-            <span className="git-diff-mode__empty-copy">
-              本地分支「{status.branch}」尚未同步到远端
-            </span>
-            <Button
-              type="link"
-              size="small"
-              className="git-diff-mode__publish-btn"
-              disabled={!canPush}
-              loading={loading.commitAndPush}
-              onClick={() => void submitCommitAndPush()}
-            >
-              同步到远端
-            </Button>
+          <div className="git-diff-mode__clean-card git-diff-mode__clean-card--publish" role="status">
+            <div className="git-diff-mode__clean-card-head">
+              <span className="git-diff-mode__clean-card-status">
+                <span className="git-diff-mode__clean-icon-badge git-diff-mode__clean-icon-badge--publish" aria-hidden>
+                  <CloudUploadOutlined className="git-diff-mode__empty-icon git-diff-mode__empty-icon--publish" />
+                </span>
+                <span>本地分支未同步</span>
+              </span>
+              <span
+                className="git-diff-mode__publish-pill"
+                title={
+                  ahead > 0
+                    ? `本地领先远端 ${ahead} 个提交，尚未关联远端分支`
+                    : `本地分支 ${status.branch} 尚未关联远端分支`
+                }
+              >
+                {ahead > 0 ? `待推送 ${ahead}` : "新分支"}
+              </span>
+            </div>
+            <div className="git-diff-mode__clean-card-desc" title={`本地分支「${status.branch}」尚未同步到远端`}>
+              分支 <code className="git-diff-mode__clean-card-branch">{status.branch}</code> 尚未关联远端上游
+            </div>
+            <div className="git-diff-mode__clean-card-actions">
+              <Button
+                htmlType="button"
+                type="text"
+                size="small"
+                className="git-diff-mode__clean-push-btn"
+                title={`将本地分支 ${status.branch} 推送并关联到远端（${GIT_PUSH_SHORTCUT_LABEL}）`}
+                disabled={!canPush}
+                loading={loading.commitAndPush || pushPreparing}
+                icon={<CloudUploadOutlined />}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => void submitCommitAndPush()}
+              >
+                {loading.commitAndPush ? "同步中..." : pushPreparing ? "检查中..." : "同步到远端"}
+              </Button>
+              {pushPreparing ? (
+                <Button
+                  htmlType="button"
+                  type="text"
+                  size="small"
+                  className="git-push-cancel-btn"
+                  onClick={cancelPushPreparation}
+                >
+                  取消
+                </Button>
+              ) : onOpenHistory ? (
+                <Button
+                  htmlType="button"
+                  type="text"
+                  size="small"
+                  className="git-diff-mode__clean-history-btn"
+                  icon={<HistoryOutlined />}
+                  onClick={onOpenHistory}
+                >
+                  提交历史
+                </Button>
+              ) : null}
+            </div>
           </div>
         ) : ahead > 0 ? (
           <div className="git-diff-mode__clean-card git-diff-mode__clean-card--ahead" role="status">

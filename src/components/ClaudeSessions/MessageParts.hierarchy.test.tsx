@@ -287,6 +287,41 @@ describe("MessagePartsDisplay 层级展示", () => {
     expect(host.textContent).toContain("Step 2");
     expect(host.textContent).toContain("Step 3");
     expect(host.querySelector(".app-message-process__hint")?.textContent).toBe("收起");
+
+    // 正在执行中再次点击「收起」时，回到只展示当前执行步骤，不得把仍在执行的步骤隐藏掉
+    act(() => toggle?.click());
+    expect(host.querySelector(".app-message-process--collapsed")).toBeNull();
+    expect(host.querySelector(".app-message-process--expanded")).not.toBeNull();
+    expect(host.querySelectorAll(".app-message-part--process-note")).toHaveLength(1);
+    expect(host.textContent).not.toContain("Step 1");
+    expect(host.textContent).not.toContain("Step 2");
+    expect(host.textContent).toContain("Step 3");
+    expect(host.textContent).toContain("echo 3");
+    expect(host.querySelector(".app-message-process__step--running")).not.toBeNull();
+    expect(host.querySelector(".app-message-process__hint")?.textContent).toBe("展开全部");
+
+    // 后续流式推进到新步骤并最终结束有回答时，仍能看到最新运行步骤并在完成后默认折叠
+    const nextParts: MessagePart[] = [
+      ...parts.slice(0, -1),
+      makeTool("t3", "Bash", { command: "echo 3" }, "completed"),
+      { type: "text", text: "Step 4" },
+      makeTool("t4", "Bash", { command: "echo 4" }, "running"),
+    ];
+    renderParts(nextParts, true);
+    expect(host.textContent).toContain("Step 4");
+    expect(host.textContent).toContain("echo 4");
+    expect(host.querySelector(".app-message-process__step--running")).not.toBeNull();
+
+    renderParts(
+      [
+        ...nextParts.slice(0, -1),
+        makeTool("t4", "Bash", { command: "echo 4" }, "completed"),
+        { type: "text", text: "全部执行完成。" },
+      ],
+      false,
+    );
+    expect(host.querySelector(".app-message-process--collapsed")).not.toBeNull();
+    expect(host.querySelector(".app-message-process__hint")?.textContent).toBe("展开");
   });
 
   test("单步执行流式进入最终回答时已展示完整步骤，不显示多余的展开全部提示", () => {

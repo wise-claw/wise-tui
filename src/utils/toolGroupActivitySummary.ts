@@ -9,6 +9,8 @@ export type ToolActivityKind = "explore" | "edit" | "search" | "command" | "tool
 export interface ToolGroupActivitySummary {
   /** 主文案，如「探索了 SKILL.md，2 次搜索，执行 1 条命令」 */
   label: string;
+  /** 语义分段，用于摘要换行时按完整短语断行，避免「执行 9 条 / 命令」被拆断 */
+  segments: string[];
   addedLines: number;
   removedLines: number;
   errorCount: number;
@@ -157,16 +159,17 @@ export function buildToolGroupActivitySummary(
     segments.push(command === 1 ? "执行 1 条命令" : `执行 ${command} 条命令`);
   }
 
-  let label = joinZhParts(segments);
-  if (!label) {
-    label = toolCount > 0 ? `${toolCount} 个工具` : "工具调用";
+  if (segments.length === 0) {
+    segments.push(toolCount > 0 ? `${toolCount} 个工具` : "工具调用");
   }
   if (errorCount > 0) {
-    label = `${label}，${errorCount} 失败`;
+    segments.push(`${errorCount} 失败`);
   }
+  const label = joinZhParts(segments);
 
   return {
     label,
+    segments,
     addedLines,
     removedLines,
     errorCount,

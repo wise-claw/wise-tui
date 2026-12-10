@@ -65,6 +65,7 @@ import { enqueueExplorerLoad, runExplorerUserLoad } from "./repositoryExplorerLo
 import { resolveRepositoryDirToggleIntent } from "./repositoryExplorerToggle";
 import {
   clampExplorerMenuPosition,
+  explorerOpenDirectoryAbsPath,
   explorerTargetDirForCreate,
   isMacLikePlatform,
   isWindowsPlatform,
@@ -1193,6 +1194,10 @@ export function useRepositoryFilesExplorer({
     });
 
     const abs = joinRepositoryAbsolutePath(repositoryPath, snap.path);
+    const openDirAbs = explorerOpenDirectoryAbsPath(repositoryPath, {
+      path: snap.path,
+      isDir: snap.isDir,
+    });
     const tryOpenWithApp = (label: string, appName: string) => () => {
       close();
       void openWorkspaceIn(abs, { appName }).catch((e) => {
@@ -1295,11 +1300,11 @@ export function useRepositoryFilesExplorer({
       },
       {
         key: "open-directory",
-        label: "打开目录",
-        disabled: !snap.isDir,
+        label: snap.isDir ? "打开目录" : "打开上级目录",
+        disabled: !openDirAbs,
         onClick: () => {
           close();
-          void openInFinder(abs).catch((e) => {
+          void openInFinder(openDirAbs).catch((e) => {
             message.error(`打开目录失败：${e instanceof Error ? e.message : String(e)}`);
           });
         },

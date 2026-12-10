@@ -269,6 +269,7 @@ function useRepositoryFileEditorRevealInExplorer(): RevealFileInExplorerHandler 
 type LayoutFilePreview = {
   preview: ComponentProps<typeof RepositoryFilePreviewModal>["preview"];
   onClose: () => void;
+  onNavigateImage?: (delta: -1 | 1) => void;
 };
 const RepositoryFilePreviewModalContext = createContext<LayoutFilePreview | null>(null);
 
@@ -300,15 +301,7 @@ interface PaneEditorHostProps {
   registerPaneEditor: (paneIndex: number, api: PaneEditorApi) => void;
   unregisterPaneEditor: (paneIndex: number) => void;
   setCenterAuxPanelsNodeForPane: (paneIndex: number, node: ReactNode) => void;
-  layoutBinaryPreviewRef: React.MutableRefObject<
-    Map<
-      number,
-      {
-        preview: ComponentProps<typeof RepositoryFilePreviewModal>["preview"];
-        onClose: () => void;
-      }
-    >
-  >;
+  layoutBinaryPreviewRef: React.MutableRefObject<Map<number, LayoutFilePreview>>;
   bumpLayoutBinaryPreviewVersion: () => void;
 }
 
@@ -355,6 +348,7 @@ const PaneEditorHost = memo(function PaneEditorHost({
     fileEditorActivePath,
     fileEditorTabs,
     mdPreviewByPath,
+    navigateRepositoryImagePreview,
     openBranchCompareTab,
     openRepositoryFile,
     openWebPreviewTab,
@@ -493,6 +487,7 @@ const PaneEditorHost = memo(function PaneEditorHost({
     layoutBinaryPreviewRef.current.set(paneIndex, {
       preview: repositoryBinaryPreview,
       onClose: closeRepositoryBinaryPreview,
+      onNavigateImage: navigateRepositoryImagePreview,
     });
     bumpLayoutBinaryPreviewVersion();
     return () => {
@@ -500,7 +495,14 @@ const PaneEditorHost = memo(function PaneEditorHost({
         bumpLayoutBinaryPreviewVersion();
       }
     };
-  }, [repositoryBinaryPreview, closeRepositoryBinaryPreview, paneIndex, layoutBinaryPreviewRef, bumpLayoutBinaryPreviewVersion]);
+  }, [
+    repositoryBinaryPreview,
+    closeRepositoryBinaryPreview,
+    navigateRepositoryImagePreview,
+    paneIndex,
+    layoutBinaryPreviewRef,
+    bumpLayoutBinaryPreviewVersion,
+  ]);
 
   return null;
 });
@@ -788,7 +790,13 @@ const ConnectedRepositoryFilePreviewModal = memo(function ConnectedRepositoryFil
   if (ctx == null) {
     return null;
   }
-  return <LazyRepositoryFilePreviewModal preview={ctx.preview} onClose={ctx.onClose} />;
+  return (
+    <LazyRepositoryFilePreviewModal
+      preview={ctx.preview}
+      onClose={ctx.onClose}
+      onNavigateImage={ctx.onNavigateImage}
+    />
+  );
 });
 
 export interface AppWorkspaceLayoutProps {
@@ -1389,15 +1397,7 @@ export function AppWorkspaceLayout({
   /** 多 pane 下 binary preview modal 单例：由各 host 上报自己当前 preview 状态。
    *  当任一 host 持非 null preview 时，layout 渲染 modal；多 host 同时持 preview 时取
    *  第一个非空（host mount 顺序：pane 0 优先）。 */
-  const layoutBinaryPreviewRef = useRef<
-    Map<
-      number,
-      {
-        preview: ComponentProps<typeof RepositoryFilePreviewModal>["preview"];
-        onClose: () => void;
-      }
-    >
-  >(new Map());
+  const layoutBinaryPreviewRef = useRef<Map<number, LayoutFilePreview>>(new Map());
   const [layoutBinaryPreviewVersion, bumpLayoutBinaryPreviewVersionState] = useState(0);
   const bumpLayoutBinaryPreviewVersion = useCallback(() => {
     bumpLayoutBinaryPreviewVersionState((v) => v + 1);

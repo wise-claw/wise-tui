@@ -988,6 +988,9 @@ async fn run_management(app: AppHandle, cmd: String, body: Value) -> CResult<Val
     if cmd == "ui.reload-web" {
         return super::open_web::dispatch_reload(&app, &body);
     }
+    if cmd.starts_with("web.") {
+        return crate::web_automation::dispatch_management(&app, &cmd, body).await;
+    }
     let out = match cmd.as_str() {
         "capabilities.probe" => serde_json::to_value(super::commands::collab_probe_engine(app.clone()).await?)?,
         "catalog.skills.list" => {

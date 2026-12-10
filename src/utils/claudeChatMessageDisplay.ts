@@ -32,6 +32,10 @@ const ASSISTANT_DISPLAY_NOISE_TEXT = new Set(["no response requested.", "no resp
 /** 会话 UI 中应跳过的系统占位/噪声文案（含历史已写入的消息）。 */
 const SYSTEM_MESSAGE_DISPLAY_NOISE = [
   /^Claude 系统错误:\s*unknown\s*$/i,
+  /^Claude stderr:\s*$/i,
+  /^Claude stderr:\s*\[claude-code:[^\]]+\]/i,
+  /^Claude stderr:\s*(?:\(node:\d+\)\s*(?:DeprecationWarning|ExperimentalWarning)|\(Use `node --trace-warnings)/i,
+  /^Claude stderr:\s*at\s+\S+/i,
   /^Claude Hook 启动中/,
   // Codex/OpenCode：`执行中（…）`；Cursor Agent/CLI/SDK：`执行中…`
   /执行中(?:[（(]|…|\.\.\.)/,

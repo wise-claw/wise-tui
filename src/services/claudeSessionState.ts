@@ -547,13 +547,16 @@ export function appendSystemMessageBySessionOrClaudeId(
   const matches = buildCrossTabTargetMatcher(sessions, targetId);
   return sessions.map((session) => {
     if (!matches(session)) return session;
-    const last = session.messages[session.messages.length - 1];
-    if (
-      last?.role === "system" &&
-      (last.content.trim() === trimmed ||
-        systemMessagePlainText(last).trim() === trimmed)
-    ) {
-      return session;
+    // 同一轮次内去重（不限于紧邻末条），避免连接失败时重复刷出相同 stderr/错误提示。
+    for (let i = session.messages.length - 1; i >= 0; i -= 1) {
+      const m = session.messages[i]!;
+      if (m.role === "user" && !isToolOnlyUserMessage(m)) break;
+      if (
+        m.role === "system" &&
+        (m.content.trim() === trimmed || systemMessagePlainText(m).trim() === trimmed)
+      ) {
+        return session;
+      }
     }
     return {
       ...session,

@@ -65,6 +65,28 @@ describe("isSystemMessageDisplayNoiseText", () => {
     expect(isSystemMessageDisplayNoiseText("Codex RPC 执行中（续聊，模型：gpt-5）…")).toBe(true);
   });
 
+  test("treats Claude CLI diagnostic stderr lines as display noise", () => {
+    expect(
+      isSystemMessageDisplayNoiseText(
+        'Claude stderr: [claude-code:unrecognized_model] {"model":"hy4flash-free","query_source":"sdk"}',
+      ),
+    ).toBe(true);
+    expect(
+      isSystemMessageDisplayNoiseText(
+        "Claude stderr: (node:1234) DeprecationWarning: punycode is deprecated",
+      ),
+    ).toBe(true);
+    expect(
+      isSystemMessageDisplayNoiseText(
+        "Claude stderr: at processTicksAndRejections (node:internal/process/task_queues:95:5)",
+      ),
+    ).toBe(true);
+    expect(isSystemMessageDisplayNoiseText("Claude stderr:   ")).toBe(true);
+    expect(
+      isSystemMessageDisplayNoiseText("Claude stderr: Error: connect ECONNREFUSED 127.0.0.1:443"),
+    ).toBe(false);
+  });
+
   test("keeps meaningful system messages visible", () => {
     expect(isSystemMessageDisplayNoiseText("Claude 系统错误: rate limit exceeded")).toBe(false);
     expect(

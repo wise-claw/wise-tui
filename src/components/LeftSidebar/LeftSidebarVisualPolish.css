@@ -1161,7 +1161,7 @@
 /* ── 仓库行外部工具图标：选中态常驻显示，未选中时按需（悬停/聚焦/配置弹窗打开）展开 ── */
 .app-left-sidebar .app-repository-item--repo:not(.app-repository-item--repo-active):not(:hover):not(:focus-within):not(.app-repository-item--popover-open)
   .app-repository-row-actions
-  :is(.app-repository-action--editor, .app-repository-action--terminal, .app-repository-action--more) {
+  :is(.app-repository-action--split, .app-repository-action--editor, .app-repository-action--terminal, .app-repository-action--more) {
   width: 0 !important;
   min-width: 0 !important;
   max-width: 0 !important;

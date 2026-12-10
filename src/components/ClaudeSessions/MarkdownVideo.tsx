@@ -6,6 +6,7 @@ import { openInFinder } from "../../services/repository";
 import { expandHomeRelativePath, isHomeRelativePath } from "../../utils/homeRelativePath";
 import { base64ToArrayBuffer } from "../../utils/repositoryPreviewBinary";
 import { isInlineVideoFilePath, isVideoFilePath, mediaMimeType } from "../../utils/repositoryFilePreview";
+import { VideoPlayer } from "../MediaPlayer";
 import { ChatAudioRepositoryContext, localMediaPath, remoteMediaUrl } from "./MarkdownAudio";
 import "./MarkdownVideo.css";
 
@@ -157,12 +158,12 @@ export const MarkdownVideoCard = memo(function MarkdownVideoCard({
       </span>
       <span className="app-markdown-video__body">
         {current.url && !current.error ? (
-          <video
-            controls
-            preload="metadata"
-            playsInline
+          <VideoPlayer
             src={current.url}
-            aria-label={`播放 ${filename}`}
+            title={caption}
+            fileName={filename}
+            variant="compact"
+            onOpenDefaultApp={canOpenLocally ? openLocalInSystemApp : undefined}
             onError={() =>
               setState({
                 key: sourceKey,

@@ -62,10 +62,10 @@ describe("buildSessionDisplayLanguageSystemPromptBlock", () => {
 
 describe("resolveReplyLanguageInstruction", () => {
   test("builtin languages resolve to their labels", () => {
-    expect(resolveReplyLanguageInstruction("zh-CN")).toEqual({
-      label: "简体中文",
-      instruction: "始终使用简体中文回复。",
-    });
+    const resolved = resolveReplyLanguageInstruction("zh-CN");
+    expect(resolved?.label).toBe("简体中文");
+    expect(resolved?.instruction).toContain("简体中文");
+    expect(resolved?.instruction).toContain("过程说明");
   });
 
   test("custom languages resolve through the provided list", () => {

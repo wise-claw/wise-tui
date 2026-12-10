@@ -4,6 +4,7 @@ import { createContext, memo, useContext, useEffect, useState } from "react";
 import { openExternalUrl } from "../../services/openExternal";
 import { base64ToArrayBuffer } from "../../utils/repositoryPreviewBinary";
 import { isAudioFilePath, mediaMimeType } from "../../utils/repositoryFilePreview";
+import { AudioPlayer } from "../MediaPlayer";
 import "./MarkdownAudio.css";
 
 /** A null context means this Markdown is not in a repository-backed chat. */
@@ -158,11 +159,11 @@ export const MarkdownAudio = memo(function MarkdownAudio({
         ) : null}
       </span>
       {current.url && !current.error ? (
-        <audio
-          controls
-          preload="metadata"
+        <AudioPlayer
           src={current.url}
-          aria-label={`播放 ${filename}`}
+          title={caption}
+          fileName={filename}
+          variant="compact"
           onError={() =>
             setState({
               key: sourceKey,

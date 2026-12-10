@@ -1497,10 +1497,33 @@ fn prepare_claude_spawn_command(
     Ok((cmd, None))
 }
 
-/// Claude `-p` 与管道 stdin 并存时，CLI 可能在 stderr 打出「数秒内无 stdin」提示后自行继续；
-/// 该行不应经 `claude-error*` 事件进入前端系统消息。
+/// Claude CLI stderr 中的非用户可操作噪声行，不应经 `claude-error*` 事件进入前端系统消息：
+/// - `-p` 与管道 stdin 并存时的「数秒内无 stdin」提示；
+/// - `[claude-code:...]` 结构化内部诊断（如 `unrecognized_model`）；
+/// - Node/Bun 运行时告警（`DeprecationWarning` / `ExperimentalWarning`）；
+/// - JS 堆栈帧行（`at ...`）及空行。
 fn claude_stderr_line_suppressed_for_ui_events(line: &str) -> bool {
-    line.to_lowercase().contains("no stdin data received in 3s")
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let lower = trimmed.to_lowercase();
+    if lower.contains("no stdin data received in 3s") {
+        return true;
+    }
+    if lower.starts_with("[claude-code:") {
+        return true;
+    }
+    if lower.contains("deprecationwarning")
+        || lower.contains("experimentalwarning")
+        || lower.starts_with("(use `node --trace-warnings")
+    {
+        return true;
+    }
+    if trimmed.starts_with("at ") && trimmed.len() > 3 {
+        return true;
+    }
+    false
 }
 
 /// `stream-json` 单轮结束包络（`type: result`）；长驻子进程不会因此退出。

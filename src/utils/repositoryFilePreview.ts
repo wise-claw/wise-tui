@@ -159,11 +159,77 @@ const EXCEL_EXTENSIONS = new Set(["xlsx", "xls", "xlsm", "xlsb", "csv"]);
 const PPT_EXTENSIONS = new Set(["pptx", "ppt", "ppsx", "pps"]);
 
 export type RepositoryBinaryPreviewState =
-  | { kind: "audio" | "video"; relativePath: string; blobUrl: string; absolutePath: string }
-  | { kind: "image"; relativePath: string; src: string }
+  | { kind: "audio" | "video"; relativePath: string; blobUrl: string; absolutePath: string; byteLen?: number }
+  | {
+      kind: "image";
+      relativePath: string;
+      src: string;
+      rootPath?: string;
+      siblingImages?: string[];
+      currentIndex?: number;
+      loading?: boolean;
+    }
   | { kind: "pdf"; relativePath: string; blobUrl: string }
   | { kind: "docx"; relativePath: string; html: string }
   | { kind: "doc"; relativePath: string; absolutePath: string };
+
+function normalizeRelativePath(path: string): string {
+  return path.replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "");
+}
+
+function getOriginalFileName(path: string): string {
+  return normalizeRelativePath(path).split("/").pop() ?? "";
+}
+
+/** 获取相对路径所在的父目录（仓库根目录返回空字符串 `""`）。 */
+export function getParentDirectoryFromRelativePath(relativePath: string): string {
+  const normalized = normalizeRelativePath(relativePath);
+  const lastSlash = normalized.lastIndexOf("/");
+  if (lastSlash <= 0) {
+    return "";
+  }
+  return normalized.slice(0, lastSlash);
+}
+
+/**
+ * 从同目录条目中筛选出所有图片并按文件名排序（与侧栏文件树顺序保持一致），
+ * 同时保证当前图片路径一定包含在结果中并返回其索引。
+ */
+export function extractSiblingImagePaths(
+  entries: ReadonlyArray<{ path: string; isDir: boolean }>,
+  currentRelativePath: string,
+): { siblingImages: string[]; currentIndex: number } {
+  const normalizedCurrent = normalizeRelativePath(currentRelativePath);
+  const seen = new Set<string>();
+  const images: string[] = [];
+
+  for (const entry of entries) {
+    if (entry.isDir) continue;
+    const normalized = normalizeRelativePath(entry.path);
+    if (!normalized || seen.has(normalized) || !isImageFilePath(normalized)) continue;
+    seen.add(normalized);
+    images.push(normalized);
+  }
+
+  if (normalizedCurrent && !seen.has(normalizedCurrent)) {
+    seen.add(normalizedCurrent);
+    images.push(normalizedCurrent);
+  }
+
+  images.sort((left, right) => {
+    const cmp = getOriginalFileName(left).localeCompare(getOriginalFileName(right));
+    return cmp !== 0 ? cmp : left.localeCompare(right);
+  });
+
+  const currentIndex = Math.max(0, images.indexOf(normalizedCurrent));
+  return { siblingImages: images, currentIndex };
+}
+
+/** 计算循环切换后的下一张图片索引。 */
+export function resolveNextImageIndex(currentIndex: number, total: number, delta: -1 | 1): number {
+  if (total <= 1) return 0;
+  return (currentIndex + delta + total) % total;
+}
 
 function getPathName(path: string): string {
   return path.split(/[\\/]/).pop()?.toLowerCase() ?? "";

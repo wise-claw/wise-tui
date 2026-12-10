@@ -3,6 +3,7 @@ import {
   clampExplorerMenuPosition,
   EXPLORER_CONTEXT_MENU_ESTIMATED_HEIGHT_PX,
   EXPLORER_CONTEXT_MENU_VIEWPORT_PAD_PX,
+  explorerOpenDirectoryAbsPath,
 } from "./explorerUtils";
 
 describe("clampExplorerMenuPosition", () => {
@@ -25,5 +26,52 @@ describe("clampExplorerMenuPosition", () => {
 
   test("default estimate is tall enough for full explorer menu", () => {
     expect(EXPLORER_CONTEXT_MENU_ESTIMATED_HEIGHT_PX).toBeGreaterThanOrEqual(320);
+  });
+});
+
+describe("explorerOpenDirectoryAbsPath", () => {
+  test("returns parent directory for nested file", () => {
+    expect(
+      explorerOpenDirectoryAbsPath("/Users/sjl/promote", {
+        path: "uploads/test-audio.mp3",
+        isDir: false,
+      }),
+    ).toBe("/Users/sjl/promote/uploads");
+  });
+
+  test("returns repository root for top-level file", () => {
+    expect(
+      explorerOpenDirectoryAbsPath("/Users/sjl/promote/", {
+        path: ".env",
+        isDir: false,
+      }),
+    ).toBe("/Users/sjl/promote");
+  });
+
+  test("returns directory itself when right-clicking a directory", () => {
+    expect(
+      explorerOpenDirectoryAbsPath("/Users/sjl/promote", {
+        path: "uploads",
+        isDir: true,
+      }),
+    ).toBe("/Users/sjl/promote/uploads");
+  });
+
+  test("returns repository root when right-clicking empty root area", () => {
+    expect(
+      explorerOpenDirectoryAbsPath("/Users/sjl/promote", {
+        path: "",
+        isDir: true,
+      }),
+    ).toBe("/Users/sjl/promote");
+  });
+
+  test("preserves Windows path separator", () => {
+    expect(
+      explorerOpenDirectoryAbsPath("C:\\repo\\promote", {
+        path: "uploads/sub/test-video.mp4",
+        isDir: false,
+      }),
+    ).toBe("C:\\repo\\promote\\uploads\\sub");
   });
 });

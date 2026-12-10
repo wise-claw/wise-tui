@@ -11,9 +11,9 @@
 use std::path::{Path, PathBuf};
 
 #[cfg(not(windows))]
-pub const WISE_DISPATCH_MARKER: &str = "# wise-cli-dispatch-v4: open/reload/web + a2a + collab";
+pub const WISE_DISPATCH_MARKER: &str = "# wise-cli-dispatch-v9: open/reload/web-auto-pro+upload+paste + a2a + collab";
 #[cfg(windows)]
-pub const WISE_DISPATCH_MARKER: &str = "REM wise-cli-dispatch-v4: open/reload/web + a2a + collab";
+pub const WISE_DISPATCH_MARKER: &str = "REM wise-cli-dispatch-v9: open/reload/web-auto-pro+upload+paste + a2a + collab";
 
 pub fn wise_bin_dir() -> Result<PathBuf, String> {
     let dir = crate::wise_dir()
@@ -75,17 +75,52 @@ case "$sub" in
     require_collab
     exec "$COLLAB" --reload "$@"
     ;;
-  open|web)
-    # 兼容 `wise web reload|refresh [url]`、`wise web open <url>`；`wise open <url>` / `wise web <url>` 同样可用。
-    if [ "${{1-}}" = "reload" ] || [ "${{1-}}" = "refresh" ]; then
-      shift
-      require_collab
-      exec "$COLLAB" --reload "$@"
-    fi
+  open)
     [ "${{1-}}" = "open" ] && shift
     [ $# -gt 0 ] || {{ echo "用法：wise open <url> [--reload] [--interval <秒>] [--no-focus]" >&2; exit 2; }}
     require_collab
     exec "$COLLAB" --open "$@"
+    ;;
+  web)
+    # 兼容 `wise web reload|refresh [url]`、`wise web open <url>`、`wise web <url>`，
+    # 并原生支持内置浏览器高速自动化子命令（snapshot/click/fill/type/select/press/hover/scroll/wait/get/eval/assert/screenshot/batch/tabs/back/forward/close）。
+    case "${{1-}}" in
+      reload|refresh)
+        shift
+        require_collab
+        exec "$COLLAB" --reload "$@"
+        ;;
+      tabs|status|snapshot|find|locate|click|fill|type|select|press|key|hover|scroll|drag|highlight|upload|paste|wait|get|eval|assert|screenshot|console|network|diagnostics|cookies|storage|dialog|cancel|takeover|batch|back|forward|close)
+        require_collab
+        exec "$COLLAB" --web "$@"
+        ;;
+      open)
+        shift
+        [ $# -gt 0 ] || {{ echo "用法：wise web open <url> [--wait] [--no-wait] [--reload] [--interval <秒>] [--no-focus]" >&2; exit 2; }}
+        require_collab
+        exec "$COLLAB" --web open "$@"
+        ;;
+      ""|help|--help|-h)
+        echo "Usage: wise web open <url> [--wait|--no-wait]        打开网页并等待就绪"
+        echo "       wise web tabs                                 列出内置浏览器标签页"
+        echo "       wise web snapshot [-i] [--diff] [--filter q]  提取 @e1/@e2 交互快照"
+        echo "       wise web find <query> [--role button]         语义查找元素并返回 @eN"
+        echo "       wise web click|fill|type|select|press|hover   拟真交互操作（带 AI 视觉反馈）"
+        echo "       wise web scroll|drag|highlight|upload|paste 滚动/拖拽/聚光灯/文件上传/剪贴板粘贴"
+        echo "       wise web diagnostics|console|network          页面报错与网络请求诊断"
+        echo "       wise web cookies|storage                      查看或管理 Cookie 与本地存储"
+        echo "       wise web get <title|url|text|markdown|html>   提取页面内容"
+        echo "       wise web eval <js>                            执行页面 JS"
+        echo "       wise web assert <kind> [op] <expected>        确定性断言"
+        echo "       wise web screenshot [--som] [--selector @e1]  原生高速截图（支持元素裁剪）"
+        echo "       wise web batch '[...]'                        单次请求批量执行多步"
+        exit 0
+        ;;
+      *)
+        require_collab
+        exec "$COLLAB" --open "$@"
+        ;;
+    esac
     ;;
   agent|group|catalog|a2a|project|repository|capabilities|ui)
     require_collab
@@ -94,7 +129,7 @@ case "$sub" in
   help|--help|-h|"")
     echo "Usage: wise open <url> [--reload] [--interval <秒>]      在 Wise 内置浏览器打开网页"
     echo "       wise reload [url] [--all] [--interval <秒>|--off] 刷新或设置内置浏览器自动刷新（别名 refresh）"
-    echo "       wise web open|reload ...                          同上"
+    echo "       wise web <open|snapshot|click|fill|screenshot|batch|...> 内置浏览器高速自动操作"
     echo "       wise a2a peers              查看全局 A2A 智能体网络（Wise 本地 + 外部 A2A）"
     echo "       wise a2a send '<JSON>'      通过标准 A2A 协议调用任意 Wise 或外部智能体"
     echo "       wise browse <command>      浏览器自动化（独立 Chromium）"
@@ -140,8 +175,11 @@ mod tests {
         assert!(script.contains("wise-browse"));
         assert!(script.contains("--open"));
         assert!(script.contains("--reload"));
+        assert!(script.contains("--web"));
         assert!(script.contains("reload|refresh"));
-        assert!(script.contains("open|web"));
+        assert!(script.contains("snapshot|find|locate|click|fill"));
+        assert!(script.contains("highlight|upload|paste|wait"));
+        assert!(script.contains("diagnostics|cookies|storage|dialog|cancel|takeover"));
     }
 
     #[cfg(unix)]

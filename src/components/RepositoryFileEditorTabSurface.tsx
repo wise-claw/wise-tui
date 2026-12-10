@@ -55,6 +55,10 @@ import {
   subscribeGitBlameInline,
 } from "../stores/gitBlameInlineStore";
 import type { GitPanelOpenFileOptions } from "./GitPanel/types";
+import type {
+  GitDiffNavigationHandle,
+  GitDiffNavigationState,
+} from "../utils/gitDiffNavigation";
 import { isCanvasDocumentPath } from "../utils/canvasArtifacts";
 import { DocumentCanvasPreview } from "./DocumentCanvasPreview";
 import { RepositoryMarkdownDocument } from "./RepositoryMarkdownDocument";
@@ -117,6 +121,10 @@ export interface RepositoryFileEditorTabSurfaceProps {
   onBranchCompareChange?: (relativePath: string, patch: Partial<BranchCompareTabState>) => void;
   /** 行内 Git 追溯 → 提交详情弹窗内打开变更文件（commit diff）。 */
   onOpenRepositoryFile?: (relativePath: string, options?: GitPanelOpenFileOptions) => void;
+  /** Git diff 变更块状态上报（供顶栏上一处/下一处切换按钮使用）。 */
+  onDiffNavigationStateChange?: (relativePath: string, state: GitDiffNavigationState) => void;
+  /** 注册/注销 Git diff 变更块跳转控制器。 */
+  onDiffNavigationHandleChange?: (relativePath: string, handle: GitDiffNavigationHandle | null) => void;
 }
 
 /**
@@ -144,7 +152,9 @@ export function repositoryFileEditorTabSurfacePropsEqual(
     prev.onOpenWebPage !== next.onOpenWebPage ||
     prev.onWebPreviewChange !== next.onWebPreviewChange ||
     prev.onBranchCompareChange !== next.onBranchCompareChange ||
-    prev.onOpenRepositoryFile !== next.onOpenRepositoryFile
+    prev.onOpenRepositoryFile !== next.onOpenRepositoryFile ||
+    prev.onDiffNavigationStateChange !== next.onDiffNavigationStateChange ||
+    prev.onDiffNavigationHandleChange !== next.onDiffNavigationHandleChange
   ) {
     return false;
   }
@@ -312,6 +322,8 @@ function RepositoryFileEditorTabSurface({
   onWebPreviewChange,
   onBranchCompareChange,
   onOpenRepositoryFile,
+  onDiffNavigationStateChange,
+  onDiffNavigationHandleChange,
 }: RepositoryFileEditorTabSurfaceProps) {
   const viewStateKey = fileEditorViewStateKey({
     paneIndex,
@@ -1057,6 +1069,8 @@ function RepositoryFileEditorTabSurface({
             activeSessionId={activeSessionId}
             onModifiedChange={(next) => onTabContentChange(tab.relativePath, next)}
             viewStateKey={viewStateKey}
+            onDiffNavigationStateChange={onDiffNavigationStateChange}
+            onDiffNavigationHandleChange={onDiffNavigationHandleChange}
           />
         ) : null}
       </div>

@@ -26,6 +26,7 @@ import {
   ZoomOutOutlined,
 } from "@ant-design/icons";
 import {
+  cancelWebPreviewAutomation,
   clearWebPreviewBrowsingData,
   ensureWebPreview,
   focusWebPreview,
@@ -66,6 +67,61 @@ import { recordBrowserVisit, updateBrowserVisitTitle } from "../services/browser
 
 /** 活跃 tab 的状态轮询间隔：兜底 SPA 标题 / 历史可用性（事件可能漏）。 */
 const WEB_PREVIEW_STATE_POLL_MS = 1200;
+const MAX_AUTOMATION_TRAIL = 12;
+
+const AUTOMATION_ACTION_LABELS: Record<string, string> = {
+  open: "打开页面",
+  snapshot: "分析页面结构",
+  find: "定位元素",
+  locate: "定位元素",
+  click: "点击元素",
+  fill: "填写内容",
+  type: "输入文本",
+  select: "选择选项",
+  press: "按键操作",
+  key: "按键操作",
+  hover: "悬停元素",
+  scroll: "滚动页面",
+  drag: "拖拽操作",
+  highlight: "高亮标注",
+  upload: "上传文件",
+  paste: "粘贴内容",
+  wait: "等待就绪",
+  get: "提取内容",
+  eval: "执行脚本",
+  assert: "断言校验",
+  screenshot: "高速截图",
+  console: "读取控制台",
+  network: "检查网络",
+  diagnostics: "页面诊断",
+  cookies: "读取 Cookie",
+  storage: "读取存储",
+  dialog: "弹窗策略",
+  batch: "批量操作",
+  back: "后退",
+  forward: "前进",
+  reload: "刷新",
+};
+
+function formatAutomationAction(action: string, detail?: string | null): string {
+  const label = AUTOMATION_ACTION_LABELS[action] ?? "自动操作";
+  return detail ? `${label} · ${detail}` : label;
+}
+
+function formatTrailTime(ts: number): string {
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
+}
+
+interface AutomationTrailEntry {
+  id: number;
+  action: string;
+  detail?: string | null;
+  ts: number;
+}
 
 interface WebPageTabSurfaceProps {
   relativePath: string;
@@ -90,6 +146,13 @@ export function WebPageTabSurface({
   const pendingNavigateRef = useRef<string | null>(null);
   /** null = 未编辑，显示当前 URL；非 null = 地址栏草稿。 */
   const [addressDraft, setAddressDraft] = useState<string | null>(null);
+  const [automationStatus, setAutomationStatus] = useState<{
+    action: string;
+    detail?: string | null;
+  } | null>(null);
+  const [automationTrail, setAutomationTrail] = useState<AutomationTrailEntry[]>([]);
+  const trailSeqRef = useRef(0);
+  const automationFadeTimerRef = useRef<number | null>(null);
   const autoRefreshSeconds =
     normalizeWebPreviewAutoRefreshSeconds(state.autoRefreshIntervalSeconds) ?? null;
   const [autoRefreshRemaining, setAutoRefreshRemaining] = useState<number | null>(
@@ -147,9 +210,51 @@ export function WebPageTabSurface({
           // target=_blank：交回前端在同一面板开新 web tab。
           onOpenUrlRef.current?.(event.url);
           break;
+        case "automation":
+          if (automationFadeTimerRef.current !== null) {
+            window.clearTimeout(automationFadeTimerRef.current);
+            automationFadeTimerRef.current = null;
+          }
+          if (event.active) {
+            setAutomationStatus({ action: event.action, detail: event.detail });
+            trailSeqRef.current += 1;
+            const entry: AutomationTrailEntry = {
+              id: trailSeqRef.current,
+              action: event.action,
+              detail: event.detail,
+              ts: Date.now(),
+            };
+            setAutomationTrail((prev) => {
+              const last = prev[0];
+              if (
+                last &&
+                last.action === entry.action &&
+                last.detail === entry.detail &&
+                entry.ts - last.ts < 300
+              ) {
+                return prev;
+              }
+              return [entry, ...prev].slice(0, MAX_AUTOMATION_TRAIL);
+            });
+          } else {
+            automationFadeTimerRef.current = window.setTimeout(() => {
+              automationFadeTimerRef.current = null;
+              setAutomationStatus(null);
+            }, 900);
+          }
+          break;
       }
     });
   }, [state.id]);
+
+  useEffect(() => {
+    return () => {
+      if (automationFadeTimerRef.current !== null) {
+        window.clearTimeout(automationFadeTimerRef.current);
+        automationFadeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const syncBoundsRef = useRef<(() => void) | null>(null);
 
@@ -578,9 +683,47 @@ export function WebPageTabSurface({
   );
 
   const zoomPercent = Math.round(state.zoom * 100);
+  const automationLabel = useMemo(() => {
+    if (!automationStatus) return null;
+    return formatAutomationAction(automationStatus.action, automationStatus.detail);
+  }, [automationStatus]);
+
+  const automationTrailMenuItems = useMemo<MenuProps["items"]>(() => {
+    if (automationTrail.length === 0) return [];
+    const rows: MenuProps["items"] = automationTrail.map((item) => ({
+      key: `trail-${item.id}`,
+      label: (
+        <span className="app-web-preview-ai-trail-row">
+          <span className="app-web-preview-ai-trail-time">{formatTrailTime(item.ts)}</span>
+          <span className="app-web-preview-ai-trail-text">
+            {formatAutomationAction(item.action, item.detail)}
+          </span>
+        </span>
+      ),
+      disabled: true,
+    }));
+    return [
+      {
+        key: "trail-header",
+        label: `最近 AI 自动操作（${automationTrail.length} 步）`,
+        disabled: true,
+      },
+      { type: "divider" },
+      ...rows,
+      { type: "divider" },
+      {
+        key: "trail-clear",
+        icon: <DeleteOutlined />,
+        label: "清空操作记录",
+        onClick: () => setAutomationTrail([]),
+      },
+    ];
+  }, [automationTrail]);
 
   return (
-    <div className="app-web-preview">
+    <div
+      className={`app-web-preview${automationStatus ? " app-web-preview--automating" : ""}`}
+    >
       <div className="app-web-preview-toolbar" onKeyDown={handleToolbarKeyDown}>
         <div className="app-web-preview-nav">
           <Button
@@ -681,6 +824,52 @@ export function WebPageTabSurface({
           />
         </div>
         <div className="app-web-preview-tools">
+          {automationLabel ? (
+            <span
+              className="app-web-preview-ai-pill"
+              title={`AI 正在操作内置浏览器：${automationLabel}`}
+              aria-live="polite"
+            >
+              <span className="app-web-preview-ai-pill-dot" aria-hidden="true" />
+              <Dropdown
+                menu={{ items: automationTrailMenuItems }}
+                trigger={["click"]}
+                placement="bottomRight"
+                disabled={automationTrail.length === 0}
+              >
+                <span className="app-web-preview-ai-pill-text app-web-preview-ai-pill-trigger">
+                  AI · {automationLabel}
+                </span>
+              </Dropdown>
+              <button
+                type="button"
+                className="app-web-preview-ai-takeover"
+                onClick={() => {
+                  setAutomationStatus(null);
+                  void cancelWebPreviewAutomation(state.id).catch(() => {});
+                }}
+                title="立即中止 AI 操作并接管浏览器"
+                aria-label="接管浏览器"
+              >
+                接管
+              </button>
+            </span>
+          ) : automationTrail.length > 0 ? (
+            <Dropdown
+              menu={{ items: automationTrailMenuItems }}
+              trigger={["click"]}
+              placement="bottomRight"
+            >
+              <button
+                type="button"
+                className="app-web-preview-ai-history-btn"
+                title={`查看最近 ${automationTrail.length} 步 AI 自动操作记录`}
+                aria-label="AI 操作记录"
+              >
+                AI · {automationTrail.length}步
+              </button>
+            </Dropdown>
+          ) : null}
           <Button
             type="text"
             size="small"

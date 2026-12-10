@@ -3154,6 +3154,20 @@ export default function App() {
         cyclePaneCenterView(getActivePaneIndex() ?? 0, e.shiftKey ? -1 : 1);
         return;
       }
+      // ⌥B / Alt+B：展开或收起左侧边栏（与顶栏收起/展开侧边栏按钮一致）
+      if (
+        e.altKey &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        (e.code === "KeyB" || e.key === "b" || e.key === "B")
+      ) {
+        e.preventDefault();
+        if (!e.repeat) {
+          setCollapsed((c) => !c);
+        }
+        return;
+      }
       // ⌥R / Alt+R：打开或关闭需求中栏面板（与侧栏「需求」按钮一致）
       if (
         e.altKey &&

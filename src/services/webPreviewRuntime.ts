@@ -23,7 +23,14 @@ export type WebPreviewRuntimeEvent =
   | { type: "navigation"; url: string; canGoBack: boolean; canGoForward: boolean }
   | { type: "page-load"; url: string; event: "started" | "finished" }
   | { type: "title"; title: string }
-  | { type: "new-window"; url: string };
+  | { type: "new-window"; url: string }
+  | {
+      type: "automation";
+      active: boolean;
+      action: string;
+      detail?: string | null;
+      timestamp: number;
+    };
 
 export interface WebPreviewRemoteState {
   url: string;
@@ -152,6 +159,23 @@ async function startGlobalListeners(): Promise<void> {
       const p = e.payload;
       if (typeof p?.label !== "string" || typeof p.url !== "string") return;
       dispatch(p.label, { type: "new-window", url: p.url });
+    }),
+    listen<{
+      label?: string;
+      active?: boolean;
+      action?: string;
+      detail?: string | null;
+      timestamp?: number;
+    }>("web-preview://automation", (e) => {
+      const p = e.payload;
+      if (typeof p?.label !== "string") return;
+      dispatch(p.label, {
+        type: "automation",
+        active: p.active === true,
+        action: typeof p.action === "string" ? p.action : "idle",
+        detail: typeof p.detail === "string" ? p.detail : null,
+        timestamp: typeof p.timestamp === "number" ? p.timestamp : Date.now(),
+      });
     }),
   ]);
 }
@@ -424,4 +448,30 @@ export async function clearWebPreviewBrowsingData(options?: {
     label: entry?.created ? entry.label : null,
     url: options?.url ?? null,
   });
+}
+
+/**
+ * 在内置浏览器子 webview 上执行高速自动操作（snapshot / click / fill / screenshot / batch 等）。
+ */
+export async function automateWebPreview<T = Record<string, unknown>>(
+  action: string,
+  payload?: Record<string, unknown>,
+): Promise<T> {
+  if (!isWebPreviewRuntimeAvailable()) {
+    throw new Error("内置浏览器自动操作仅在桌面应用内可用");
+  }
+  return invoke<T>("web_preview_automate", {
+    action,
+    payload: payload ?? {},
+  });
+}
+
+/**
+ * 用户主动接管内置浏览器控制权：立即中止当前标签页上正在进行的 AI 自动操作并聚焦页面。
+ */
+export async function cancelWebPreviewAutomation(tabId: string): Promise<void> {
+  if (!isWebPreviewRuntimeAvailable()) return;
+  const entry = entries.get(tabId);
+  const label = entry?.label ?? labelFor(tabId);
+  await invoke("web_preview_cancel_automation", { label });
 }

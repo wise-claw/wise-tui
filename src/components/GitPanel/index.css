@@ -711,12 +711,17 @@
   background: color-mix(in srgb, var(--ant-color-success) 14%, transparent);
 }
 
+.git-diff-mode__clean-icon-badge--publish {
+  background: color-mix(in srgb, var(--ant-color-warning) 16%, transparent);
+}
+
 .git-diff-mode__clean-icon-badge .git-diff-mode__empty-icon {
   font-size: 10px;
 }
 
 .git-diff-mode__ahead-pill,
-.git-diff-mode__behind-pill {
+.git-diff-mode__behind-pill,
+.git-diff-mode__publish-pill {
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
@@ -736,6 +741,31 @@
 .git-diff-mode__behind-pill {
   background: color-mix(in srgb, var(--ant-color-info) 12%, transparent);
   color: var(--ant-color-info);
+}
+
+.git-diff-mode__publish-pill {
+  background: color-mix(in srgb, var(--ant-color-warning) 14%, transparent);
+  color: var(--ant-color-warning-text, var(--ant-color-warning));
+}
+
+.git-diff-mode__clean-card-desc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ant-color-text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.git-diff-mode__clean-card-branch {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--ant-color-fill-quaternary);
+  color: var(--ant-color-text-secondary);
+  font-family: var(--ant-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  line-height: 1.4;
+  vertical-align: baseline;
 }
 
 /* 弱化文字型快捷操作：无外框、无底色，低对比度展示，悬停轻高亮 */
@@ -833,29 +863,6 @@
   background: var(--ant-color-fill-tertiary) !important;
 }
 
-/* 发布提示收成一条紧凑提示条：不再撑满剩余高度，图标/文案/操作贴在一起 */
-.git-diff-mode__empty--publish {
-  flex: none;
-  flex-direction: row;
-  align-self: stretch;
-  align-items: center;
-  justify-content: flex-start;
-  flex-wrap: nowrap;
-  column-gap: 6px;
-  max-width: calc(100% - 24px);
-  margin: 10px 12px 8px;
-  padding: 5px 8px;
-  box-sizing: border-box;
-  border-radius: 8px;
-  background: var(--ant-color-fill-quaternary);
-  text-align: left;
-}
-
-.git-diff-mode__empty--publish .git-diff-mode__empty-copy {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
 .git-diff-mode__empty-icon {
   font-size: 13px;
   color: var(--ant-color-success);
@@ -863,16 +870,6 @@
 
 .git-diff-mode__empty-icon--publish {
   color: var(--ant-color-warning);
-}
-
-.git-diff-mode__publish-btn {
-  flex: 0 0 auto;
-  height: auto;
-  margin-inline-start: 0;
-  padding: 0 2px;
-  font-size: 13px;
-  line-height: 1.35;
-  white-space: nowrap;
 }
 
 .git-panel-body-placeholder {
@@ -895,10 +892,9 @@
   border-radius: 10px;
 }
 
-/* 多仓库卡片内保持同样的紧凑提示条外观 */
-.app-git-panel--multi .git-diff-mode__empty--publish {
-  margin: 8px 12px 4px;
-  padding: 4px 8px;
+.app-git-panel--multi .git-diff-mode__clean-card {
+  margin: 6px 8px 4px;
+  padding: 8px 9px 7px;
 }
 
 /* ── Header ── */

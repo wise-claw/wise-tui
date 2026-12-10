@@ -54,7 +54,6 @@ import {
   MoreIcon,
   OpenInEditorIcon,
   OpenInTerminalIcon,
-  PlusIcon,
   SplitPaneIcon,
   RepositorySidebarIcon,
   RepoDragHandleIcon,
@@ -675,40 +674,6 @@ function RepositoryRowInner({
               onStop={onStopMainSession}
             />
           ) : null}
-          <span className="app-repository-quick-actions">
-            {onNewPaneSession ? (
-              <DeferredHoverTooltip title="新建会话（⌘N / Ctrl+N，当前选中仓库）">
-                <button
-                  title="新建会话（⌘N / Ctrl+N，当前选中仓库）"
-                  type="button"
-                  className="app-repository-header-btn app-repository-new-session-btn"
-                  aria-label="新建会话"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onNewPaneSession(repository);
-                  }}
-                >
-                  <PlusIcon />
-                </button>
-              </DeferredHoverTooltip>
-            ) : null}
-            {onOpenSplitSession ? (
-              <DeferredHoverTooltip title="分屏打开会话">
-                <button
-                  title="分屏打开会话"
-                  type="button"
-                  className="app-repository-header-btn app-repository-new-session-btn app-repository-split-session-btn"
-                  aria-label="分屏打开会话"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenSplitSession(repository);
-                  }}
-                >
-                  <SplitPaneIcon />
-                </button>
-              </DeferredHoverTooltip>
-            ) : null}
-          </span>
         </span>
         <div
           className="app-repository-row-actions"
@@ -742,6 +707,22 @@ function RepositoryRowInner({
               executableCount={executableTaskCount}
               onOpen={() => onOpenExecutableTasks(repository)}
             />
+          ) : null}
+          {onOpenSplitSession ? (
+            <DeferredHoverTooltip title="分屏打开会话">
+              <button
+                title="分屏打开会话"
+                type="button"
+                className="app-repository-action app-repository-action--task app-repository-action--primary app-repository-action--split"
+                aria-label="分屏打开会话"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenSplitSession(repository);
+                }}
+              >
+                <SplitPaneIcon />
+              </button>
+            </DeferredHoverTooltip>
           ) : null}
           <OpenInEditorAction
             scopeOpenAppId={repository.openAppId}
@@ -1131,40 +1112,6 @@ function FloatingRepositoryRowInner({
               onStop={onStopMainSession}
             />
           ) : null}
-          <span className="app-repository-quick-actions">
-            {onNewPaneSession ? (
-              <DeferredHoverTooltip title="新建会话（⌘N / Ctrl+N，当前选中仓库）">
-                <button
-                  title="新建会话（⌘N / Ctrl+N，当前选中仓库）"
-                  type="button"
-                  className="app-repository-header-btn app-repository-new-session-btn"
-                  aria-label="新建会话"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onNewPaneSession(repository);
-                  }}
-                >
-                  <PlusIcon />
-                </button>
-              </DeferredHoverTooltip>
-            ) : null}
-            {onOpenSplitSession ? (
-              <DeferredHoverTooltip title="分屏打开会话">
-                <button
-                  title="分屏打开会话"
-                  type="button"
-                  className="app-repository-header-btn app-repository-new-session-btn app-repository-split-session-btn"
-                  aria-label="分屏打开会话"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenSplitSession(repository);
-                  }}
-                >
-                  <SplitPaneIcon />
-                </button>
-              </DeferredHoverTooltip>
-            ) : null}
-          </span>
         </span>
         <div
           className="app-repository-row-actions"
@@ -1198,6 +1145,22 @@ function FloatingRepositoryRowInner({
               executableCount={executableTaskCount}
               onOpen={() => onOpenExecutableTasks(repository)}
             />
+          ) : null}
+          {onOpenSplitSession ? (
+            <DeferredHoverTooltip title="分屏打开会话">
+              <button
+                title="分屏打开会话"
+                type="button"
+                className="app-repository-action app-repository-action--task app-repository-action--primary app-repository-action--split"
+                aria-label="分屏打开会话"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenSplitSession(repository);
+                }}
+              >
+                <SplitPaneIcon />
+              </button>
+            </DeferredHoverTooltip>
           ) : null}
           <OpenInEditorAction
             scopeOpenAppId={repository.openAppId}

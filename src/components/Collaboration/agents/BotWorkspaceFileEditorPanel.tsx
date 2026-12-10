@@ -200,6 +200,7 @@ export const BotWorkspaceFileEditorHost = memo(function BotWorkspaceFileEditorHo
           <LazyRepositoryFilePreviewModal
             preview={controller.repositoryBinaryPreview}
             onClose={controller.closeRepositoryBinaryPreview}
+            onNavigateImage={controller.navigateRepositoryImagePreview}
           />
         </Suspense>
       ) : null}

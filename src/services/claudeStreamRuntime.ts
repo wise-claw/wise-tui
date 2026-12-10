@@ -74,6 +74,7 @@ import {
   markWorkspaceRequirementVerifying,
 } from "./workspaceRequirementsStore";
 import { requirementTurnResultProcessed } from "../utils/requirementTurnResult";
+import { isSystemMessageDisplayNoiseText } from "../utils/claudeChatMessageDisplay";
 
 type SetSessions = (updater: (prev: ClaudeSession[]) => ClaudeSession[]) => void;
 type SetActiveSessionId = (updater: (prev: string | null) => string | null) => void;
@@ -1178,8 +1179,10 @@ export function createClaudeStreamRuntime(deps: RuntimeDeps) {
     const mapped = sessionIdMapRef.current.get(stableTabId) ?? stableTabId;
     const session = exactTab ?? findTargetSession(sessionsRef.current, mapped);
     const tid = session?.id ?? mapped;
-    const errorMsg = typeof payload === "string" ? payload : JSON.stringify(payload);
+    const errorMsg = (typeof payload === "string" ? payload : JSON.stringify(payload)).trim();
+    if (!errorMsg) return;
     const fullMsg = `Claude stderr: ${errorMsg}`;
+    if (isSystemMessageDisplayNoiseText(fullMsg)) return;
     if (shouldDeferClaudeStreamUi()) {
       pushDeferred(deferredStderrErrors, { tid, msg: fullMsg });
       return;

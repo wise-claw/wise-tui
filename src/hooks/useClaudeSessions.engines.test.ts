@@ -419,3 +419,26 @@ test("Codex group messages keep user text verbatim and send group context separa
     for (const meta of deps.claudeInvocationInflightRef.current.values()) meta.detach();
   }
 });
+
+test("Codex preserves reply language in systemContext even when group context is present", async () => {
+  const language = await import("../services/sessionDisplayLanguage");
+  const load = spyOn(language, "ensureSessionDisplayLanguageLoaded").mockResolvedValue("zh-CN");
+  const { registerCollabSessionBinding, releaseCollabSessionBinding } = await import("../stores/collabSessionSpawnStore");
+  const { deps } = harness();
+  deps.claudeSessionsOptionsRef.current = { resolveExecutionEngineRef: { current: () => "codex" } };
+  const original = "登录很容易就丢失";
+  const context = "群成员身份与运行上下文";
+  registerCollabSessionBinding("tab", { kind: "attempt", attemptId: "lang-attempt", fencingToken: 1,
+    taskId: "lang-task", requirementId: "lang-requirement", groupId: "lang-group", extras: { appendSystemPrompt: context } });
+  try {
+    await createClaudeEngineHandlers(deps).invokeClaudeTurn({ ...params, prompt: original });
+    const call = invoke.mock.calls.find(([name]) => name === "execute_codex_rpc") as unknown as [string, { params: { prompt: string; systemContext: string } }];
+    expect(call[1].params.prompt).toBe(original);
+    expect(call[1].params.systemContext).toContain(context);
+    expect(call[1].params.systemContext).toContain("简体中文");
+  } finally {
+    load.mockRestore();
+    releaseCollabSessionBinding("tab");
+    for (const meta of deps.claudeInvocationInflightRef.current.values()) meta.detach();
+  }
+});

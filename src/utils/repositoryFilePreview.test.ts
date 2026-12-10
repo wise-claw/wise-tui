@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
+  extractSiblingImagePaths,
+  getParentDirectoryFromRelativePath,
   isMonacoSupportedFilePath,
   isRepositoryBinaryPreviewPath,
   mediaMimeType,
   isRepositoryExternalDefaultAppPath,
   monacoLanguageFromRepositoryPath,
+  resolveNextImageIndex,
   shouldOpenRepositoryFileInMonaco,
 } from "./repositoryFilePreview";
 
@@ -82,5 +85,43 @@ describe("media preview", () => {
     expect(isRepositoryBinaryPreviewPath("clip.mp4")).toBe(true);
     expect(mediaMimeType("voice.mp3")).toBe("audio/mpeg");
     expect(mediaMimeType("clip.webm")).toBe("video/webm");
+  });
+});
+
+describe("sibling image navigation helpers", () => {
+  test("resolves parent directory for root and nested image paths", () => {
+    expect(getParentDirectoryFromRelativePath("logo.png")).toBe("");
+    expect(getParentDirectoryFromRelativePath("./logo.png")).toBe("");
+    expect(getParentDirectoryFromRelativePath("uploads/art_1-1.jpg")).toBe("uploads");
+    expect(getParentDirectoryFromRelativePath("assets\\gallery\\pic.webp")).toBe("assets/gallery");
+  });
+
+  test("extracts sorted sibling image paths and current index", () => {
+    const entries = [
+      { path: "uploads/notes.txt", isDir: false },
+      { path: "uploads/nested", isDir: true },
+      { path: "uploads/art_2-0.jpg", isDir: false },
+      { path: "uploads/art_1-0.jpg", isDir: false },
+      { path: "uploads/art_1-1.jpg", isDir: false },
+      { path: "uploads/art_1-1.jpg", isDir: false },
+    ];
+    expect(extractSiblingImagePaths(entries, "uploads/art_1-1.jpg")).toEqual({
+      siblingImages: ["uploads/art_1-0.jpg", "uploads/art_1-1.jpg", "uploads/art_2-0.jpg"],
+      currentIndex: 1,
+    });
+  });
+
+  test("includes current image even if directory listing fails or omits it", () => {
+    expect(extractSiblingImagePaths([], "uploads/art_1-1.jpg")).toEqual({
+      siblingImages: ["uploads/art_1-1.jpg"],
+      currentIndex: 0,
+    });
+  });
+
+  test("wraps around when stepping to previous or next image", () => {
+    expect(resolveNextImageIndex(0, 3, -1)).toBe(2);
+    expect(resolveNextImageIndex(2, 3, 1)).toBe(0);
+    expect(resolveNextImageIndex(1, 3, 1)).toBe(2);
+    expect(resolveNextImageIndex(0, 1, 1)).toBe(0);
   });
 });

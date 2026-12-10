@@ -22,7 +22,10 @@ import {
   type RepositoryDocumentPayload,
 } from "../utils/repositoryDocumentPreview";
 import { openInFinder } from "../services/repository";
+import { listRepositoryExplorerChildren } from "../services/repositoryFiles";
 import {
+  extractSiblingImagePaths,
+  getParentDirectoryFromRelativePath,
   isAudioFilePath,
   isInlineVideoFilePath,
   mediaMimeType,
@@ -33,6 +36,7 @@ import {
   isRepositoryBinaryPreviewPath,
   isRepositoryExternalDefaultAppPath,
   mimeTypeForImagePath,
+  resolveNextImageIndex,
   shouldOpenRepositoryFileInMonaco,
   type RepositoryBinaryPreviewState,
 } from "../utils/repositoryFilePreview";
@@ -655,8 +659,13 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
   }, [repositoryPath, paneIndex, fileEditorTabs, contentSyncVersion]);
 
   const [repositoryBinaryPreview, setRepositoryBinaryPreview] = useState<RepositoryBinaryPreviewState | null>(null);
+  const repositoryBinaryPreviewRef = useRef<RepositoryBinaryPreviewState | null>(null);
+  repositoryBinaryPreviewRef.current = repositoryBinaryPreview;
+  const binaryPreviewSeqRef = useRef(0);
 
   const closeRepositoryBinaryPreview = useCallback(() => {
+    binaryPreviewSeqRef.current += 1;
+    repositoryBinaryPreviewRef.current = null;
     setRepositoryBinaryPreview((prev) => {
       if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
         URL.revokeObjectURL(prev.blobUrl);
@@ -672,14 +681,17 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         missingFileRootMessage();
         return;
       }
+      const seq = ++binaryPreviewSeqRef.current;
       const absPath = joinRepositoryAbsolutePath(rootPath, relativePath);
 
       if (isLegacyDocFilePath(relativePath)) {
+        const nextState: RepositoryBinaryPreviewState = { kind: "doc", relativePath, absolutePath: absPath };
+        repositoryBinaryPreviewRef.current = nextState;
         setRepositoryBinaryPreview((prev) => {
           if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
             URL.revokeObjectURL(prev.blobUrl);
           }
-          return { kind: "doc", relativePath, absolutePath: absPath };
+          return nextState;
         });
         return;
       }
@@ -687,61 +699,146 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
       try {
         if (isAudioFilePath(relativePath) || isInlineVideoFilePath(relativePath)) {
           const stat = await statProjectRelativeFile(rootPath, relativePath);
+          if (binaryPreviewSeqRef.current !== seq) return;
           if (stat.byteLen > 45 * 1024 * 1024) {
             message.info("文件超过应用内预览大小限制，正在使用系统默认应用打开。");
             await openInFinder(absPath);
             return;
           }
           const b64 = await readProjectRelativeFileBase64(rootPath, relativePath);
+          if (binaryPreviewSeqRef.current !== seq) return;
           const blobUrl = URL.createObjectURL(new Blob([base64ToArrayBuffer(b64)], { type: mediaMimeType(relativePath) }));
+          const nextState: RepositoryBinaryPreviewState = {
+            kind: isAudioFilePath(relativePath) ? "audio" : "video",
+            relativePath,
+            blobUrl,
+            absolutePath: absPath,
+            byteLen: stat.byteLen,
+          };
+          repositoryBinaryPreviewRef.current = nextState;
           setRepositoryBinaryPreview((prev) => {
             if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") URL.revokeObjectURL(prev.blobUrl);
-            return { kind: isAudioFilePath(relativePath) ? "audio" : "video", relativePath, blobUrl, absolutePath: absPath };
+            return nextState;
           });
           return;
         }
         if (isImageFilePath(relativePath)) {
-          const b64 = await readProjectRelativeFileBase64(rootPath, relativePath);
-          const mime = mimeTypeForImagePath(relativePath);
+          const parentDir = getParentDirectoryFromRelativePath(relativePath);
+          const [b64, siblingEntries] = await Promise.all([
+            readProjectRelativeFileBase64(rootPath, relativePath),
+            listRepositoryExplorerChildren(rootPath, parentDir).catch(() => []),
+          ]);
+          if (binaryPreviewSeqRef.current !== seq) return;
+          const { siblingImages, currentIndex } = extractSiblingImagePaths(siblingEntries, relativePath);
+          const resolvedRelativePath = siblingImages[currentIndex] ?? relativePath;
+          const mime = mimeTypeForImagePath(resolvedRelativePath);
+          const nextState: RepositoryBinaryPreviewState = {
+            kind: "image",
+            relativePath: resolvedRelativePath,
+            src: `data:${mime};base64,${b64}`,
+            rootPath,
+            siblingImages,
+            currentIndex,
+            loading: false,
+          };
+          repositoryBinaryPreviewRef.current = nextState;
           setRepositoryBinaryPreview((prev) => {
             if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
               URL.revokeObjectURL(prev.blobUrl);
             }
-            return { kind: "image", relativePath, src: `data:${mime};base64,${b64}` };
+            return nextState;
           });
           return;
         }
         if (isPdfFilePath(relativePath)) {
           const b64 = await readProjectRelativeFileBase64(rootPath, relativePath);
+          if (binaryPreviewSeqRef.current !== seq) return;
           const buf = base64ToArrayBuffer(b64);
           const blob = new Blob([buf], { type: "application/pdf" });
           const blobUrl = URL.createObjectURL(blob);
+          const nextState: RepositoryBinaryPreviewState = { kind: "pdf", relativePath, blobUrl };
+          repositoryBinaryPreviewRef.current = nextState;
           setRepositoryBinaryPreview((prev) => {
             if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
               URL.revokeObjectURL(prev.blobUrl);
             }
-            return { kind: "pdf", relativePath, blobUrl };
+            return nextState;
           });
           return;
         }
         if (isDocxFilePath(relativePath)) {
           const b64 = await readProjectRelativeFileBase64(rootPath, relativePath);
+          if (binaryPreviewSeqRef.current !== seq) return;
           const buf = base64ToArrayBuffer(b64);
           const mammoth = await import("mammoth");
           const { value } = await mammoth.convertToHtml({ arrayBuffer: buf });
+          if (binaryPreviewSeqRef.current !== seq) return;
           const html = DOMPurify.sanitize(value, {
             USE_PROFILES: { html: true },
             FORBID_TAGS: ["style", "script"],
           });
+          const nextState: RepositoryBinaryPreviewState = { kind: "docx", relativePath, html };
+          repositoryBinaryPreviewRef.current = nextState;
           setRepositoryBinaryPreview((prev) => {
             if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
               URL.revokeObjectURL(prev.blobUrl);
             }
-            return { kind: "docx", relativePath, html };
+            return nextState;
           });
         }
       } catch (error) {
+        if (binaryPreviewSeqRef.current !== seq) return;
         console.error("Repository file preview failed:", error);
+        message.error(`预览失败：${toUiErrorMessage(error)}`);
+      }
+    },
+    [repositoryPath],
+  );
+
+  const navigateRepositoryImagePreview = useCallback(
+    async (delta: -1 | 1) => {
+      const current = repositoryBinaryPreviewRef.current;
+      if (!current || current.kind !== "image") return;
+      const siblingImages = current.siblingImages ?? [];
+      if (siblingImages.length <= 1) return;
+      const rootPath = current.rootPath ?? repositoryPath;
+      if (!rootPath) return;
+
+      const curIdx = current.currentIndex ?? Math.max(0, siblingImages.indexOf(current.relativePath));
+      const nextIndex = resolveNextImageIndex(curIdx, siblingImages.length, delta);
+      const nextRelativePath = siblingImages[nextIndex];
+      if (!nextRelativePath) return;
+
+      const seq = ++binaryPreviewSeqRef.current;
+      const pendingState: RepositoryBinaryPreviewState = {
+        ...current,
+        relativePath: nextRelativePath,
+        currentIndex: nextIndex,
+        loading: true,
+      };
+      repositoryBinaryPreviewRef.current = pendingState;
+      setRepositoryBinaryPreview(pendingState);
+
+      try {
+        const b64 = await readProjectRelativeFileBase64(rootPath, nextRelativePath);
+        if (binaryPreviewSeqRef.current !== seq) return;
+        const mime = mimeTypeForImagePath(nextRelativePath);
+        const loadedState: RepositoryBinaryPreviewState = {
+          ...pendingState,
+          src: `data:${mime};base64,${b64}`,
+          loading: false,
+        };
+        repositoryBinaryPreviewRef.current = loadedState;
+        setRepositoryBinaryPreview(loadedState);
+      } catch (error) {
+        if (binaryPreviewSeqRef.current !== seq) return;
+        const failedState: RepositoryBinaryPreviewState = {
+          ...pendingState,
+          loading: false,
+        };
+        repositoryBinaryPreviewRef.current = failedState;
+        setRepositoryBinaryPreview(failedState);
+        console.error("Repository sibling image preview failed:", error);
         message.error(`预览失败：${toUiErrorMessage(error)}`);
       }
     },
@@ -2209,6 +2306,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     fileEditorActivePath,
     fileEditorTabs,
     mdPreviewByPath,
+    navigateRepositoryImagePreview,
     openBranchCompareTab,
     openRepositoryFile,
     openWebPreviewTab,

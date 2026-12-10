@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import type { ClaudeSession, MessagePart, TextPart, ToolUsePart, ReasoningPart } from "../../types";
 import { formatSessionTurnElapsed } from "../../utils/sessionTurnTiming";
@@ -1218,28 +1218,49 @@ export const ToolGroupDisplay = memo(function ToolGroupDisplay({
           setDetailsOpen((prev) => !prev);
         }}
       >
+        {showShimmer ? <span className="app-tool-group-spinner" aria-hidden /> : null}
         <span className="app-message-parts__tool-group-summary__text">
-          {showShimmer ? <span className="app-tool-group-spinner" aria-hidden /> : null}
           <span
             className={`app-message-parts__tool-group-summary__label${
               showShimmer ? " app-status-text-shimmer" : ""
             }`}
           >
-            {summary.label}
+            {summary.segments.map((segment, index) => {
+              const isLast = index === summary.segments.length - 1;
+              const text = isLast ? segment : `${segment}，`;
+              const keepTogether = segment.length <= 26;
+              return (
+                <Fragment key={`${index}-${segment}`}>
+                  <span
+                    className={
+                      keepTogether
+                        ? "app-message-parts__tool-group-summary__segment app-message-parts__tool-group-summary__segment--nowrap"
+                        : "app-message-parts__tool-group-summary__segment"
+                    }
+                  >
+                    {text}
+                  </span>
+                  {!isLast ? <wbr /> : null}
+                </Fragment>
+              );
+            })}
           </span>
           {summary.addedLines > 0 || summary.removedLines > 0 ? (
-            <span className="app-message-parts__tool-group-summary__diff" aria-hidden>
-              {summary.addedLines > 0 ? (
-                <span className="app-message-parts__tool-group-summary__add">
-                  +{summary.addedLines}
-                </span>
-              ) : null}
-              {summary.removedLines > 0 ? (
-                <span className="app-message-parts__tool-group-summary__remove">
-                  -{summary.removedLines}
-                </span>
-              ) : null}
-            </span>
+            <>
+              {" "}
+              <span className="app-message-parts__tool-group-summary__diff" aria-hidden>
+                {summary.addedLines > 0 ? (
+                  <span className="app-message-parts__tool-group-summary__add">
+                    +{summary.addedLines}
+                  </span>
+                ) : null}
+                {summary.removedLines > 0 ? (
+                  <span className="app-message-parts__tool-group-summary__remove">
+                    -{summary.removedLines}
+                  </span>
+                ) : null}
+              </span>
+            </>
           ) : null}
         </span>
         {hasOtherDetails ? (
@@ -1958,17 +1979,19 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
     !streaming &&
     partition.hasFinalAnswer &&
     partition.activityGroupCount >= AUTO_COLLAPSE_PROCESS_ACTIVITY_THRESHOLD;
-  const processCollapsed =
-    canCollapseProcess && (userExpanded === null ? shouldAutoCollapse : !userExpanded);
   const latestProcessStep = processSteps[processSteps.length - 1] ?? null;
-  // 流式执行中默认只渲染最新一步（保留该步的处理说明与工具/命令卡片），避免历史步骤逐条叠加撑高消息；
-  // 用户显式展开后仍显示完整过程时间轴。
-  const streamingLatestOnly =
+  const canStreamingLatestOnly =
     streaming &&
     canCollapseProcess &&
-    userExpanded !== true &&
     processSteps.length > 1 &&
     latestProcessStep !== null;
+  // 流式执行中默认只渲染最新一步（保留该步的处理说明与工具/命令卡片），避免历史步骤逐条叠加撑高消息；
+  // 用户显式展开后显示完整过程时间轴，再次收起时回到只展示当前执行步骤的状态，避免隐藏仍在执行的步骤。
+  const streamingLatestOnly = canStreamingLatestOnly && userExpanded !== true;
+  const processCollapsed =
+    canCollapseProcess &&
+    !streamingLatestOnly &&
+    (userExpanded === null ? shouldAutoCollapse : !userExpanded);
 
   const processSummary = useMemo(
     () =>
@@ -2123,7 +2146,11 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
               onPointerDown={onPointerDown}
               onClick={() => {
                 if (consumeHadTextSelection()) return;
-                setUserExpanded(processCollapsed || streamingLatestOnly);
+                if (processCollapsed || streamingLatestOnly) {
+                  setUserExpanded(true);
+                } else {
+                  setUserExpanded(canStreamingLatestOnly ? null : false);
+                }
               }}
             >
               <span className="app-message-process__chevron" aria-hidden>

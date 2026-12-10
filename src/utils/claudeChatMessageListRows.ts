@@ -12,8 +12,13 @@ import {
   isRenderableMessagePart,
   isToolActivityOnlyMessage,
   isToolOnlyUserMessage,
+  systemMessagePlainText,
 } from "./claudeChatMessageDisplay";
-import { sessionHadRecentClaudeTurnFailureNotice } from "./claudeSessionTurnFailure";
+import {
+  TURN_FAILURE_NOTICE_PREFIX,
+  sessionHadRecentClaudeTurnFailureNotice,
+} from "./claudeSessionTurnFailure";
+import { humanizeClaudeError } from "./humanizeClaudeError";
 
 export type ChatMessageListMessageRow = {
   kind: "message";
@@ -152,6 +157,42 @@ function resolveAssistantRowTurnTiming(
   return undefined;
 }
 
+function extractAssistantTextForDedup(msg: ClaudeMessage): string {
+  const fromParts = msg.parts
+    ?.filter((p): p is { type: "text"; text: string } => p.type === "text" && typeof p.text === "string")
+    .map((p) => p.text)
+    .join("\n\n")
+    .trim();
+  if (fromParts) return fromParts;
+  return (msg.content ?? "").trim();
+}
+
+/**
+ * CLI 在连接/鉴权失败时常同时输出一条 assistant 错误正文（如 `Not logged in · Please run /login`）
+ * 与一条 `type: result, is_error: true`（转为 `Claude 轮次失败: ...`）。
+ * 保留底层 system 消息供状态机识别本轮已失败，但在展示层跳过与紧邻助手消息重复的失败提示。
+ */
+function isRedundantClaudeTurnFailureRow(
+  msg: ClaudeMessage,
+  prevInSession: ClaudeMessage | undefined,
+): boolean {
+  if (msg.role !== "system" || prevInSession?.role !== "assistant") return false;
+  const sysText = systemMessagePlainText(msg).trim();
+  if (!sysText.startsWith(TURN_FAILURE_NOTICE_PREFIX)) return false;
+  const body = sysText
+    .slice(TURN_FAILURE_NOTICE_PREFIX.length)
+    .replace(/^[:：]\s*/, "")
+    .trim();
+  if (!body) return false;
+  const prevText = extractAssistantTextForDedup(prevInSession);
+  if (!prevText) return false;
+  return (
+    prevText === body ||
+    prevText.includes(body) ||
+    humanizeClaudeError(prevText) === body
+  );
+}
+
 function buildSingleChatMessageListRow(
   messages: readonly ClaudeMessage[],
   originalIndex: number,
@@ -173,6 +214,7 @@ function buildSingleChatMessageListRow(
     showThinkingMessages,
   );
   const prevInSession = prevRenderableIndex >= 0 ? messages[prevRenderableIndex] : undefined;
+  if (isRedundantClaudeTurnFailureRow(msg, prevInSession)) return null;
   const shouldMergeSystemMessages = msg.role !== "system" && prevInSession?.role !== "system";
   const senderGroupKey = getMessageSenderGroupKey(msg);
   // 用户消息是独立发送：连续多条用户消息各自保留气泡卡片。若跟随「同一发送者合并」，

@@ -851,6 +851,8 @@ pub fn run() {
             web_preview::web_preview_close,
             web_preview::web_preview_close_all,
             web_preview::web_preview_clear_browsing_data,
+            crate::web_automation::web_preview_automate,
+            crate::web_automation::web_preview_cancel_automation,
             code_review_commands::code_review_collect_diff,
             code_review_commands::code_review_save_run,
             code_review_commands::code_review_list_runs,

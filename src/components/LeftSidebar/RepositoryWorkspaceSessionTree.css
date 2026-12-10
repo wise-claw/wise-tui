@@ -369,65 +369,8 @@
   background: var(--wise-row-hover-bg);
 }
 
-.app-repository-new-session-btn {
-  flex: 0 0 auto;
-  opacity: 0;
-  margin-left: 0;
-  width: 20px !important;
-  min-width: 20px !important;
-  height: 20px !important;
-  border-radius: 5px !important;
-  transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
-}
-
-.app-repository-new-session-btn svg {
-  width: 13px !important;
-  height: 13px !important;
-}
-
-/* 仓库快捷入口紧跟名称，左侧留白避免贴紧仓库名，与表头按钮统一 20px 命中热区。 */
-.app-repository-quick-actions {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  gap: 2px;
-  margin-left: 4px;
-}
-
-.app-left-sidebar .app-repository-quick-actions .app-repository-header-btn {
-  flex: 0 0 20px;
-  width: 20px !important;
-  min-width: 20px !important;
-  height: 20px !important;
-  padding: 0;
-  border-radius: 5px !important;
-  color: var(--ant-color-text-tertiary);
-}
-
-.app-left-sidebar .app-repository-quick-actions .app-repository-header-btn:hover {
-  color: var(--ant-color-text);
-  background: var(--sidebar-hover, var(--wise-row-hover-bg));
-}
-
-.app-left-sidebar .app-repository-quick-actions .app-repository-header-btn svg {
-  width: 12px !important;
-  height: 12px !important;
-}
-
 .app-repository-item--repo .app-repository-name-block {
   gap: 2px;
-}
-
-.app-repository-item--repo:hover .app-repository-new-session-btn,
-.app-repository-item--repo:focus-within .app-repository-new-session-btn,
-.app-repository-item--repo-active .app-repository-new-session-btn {
-  opacity: 1;
-}
-
-.app-repository-item--repo:hover .app-repository-split-session-btn,
-.app-repository-item--repo:focus-within .app-repository-split-session-btn,
-.app-repository-item--repo-active .app-repository-split-session-btn {
-  opacity: 1;
 }
 
 .app-workspace-session-tree__pin {

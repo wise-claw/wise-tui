@@ -1,3 +1,5 @@
+import { joinRepositoryAbsolutePath } from "../../utils/repositoryPreviewBinary";
+
 export function explorerTargetDirForCreate(selection: { path: string; isDir: boolean } | null): string {
   if (!selection) {
     return "";
@@ -7,6 +9,26 @@ export function explorerTargetDirForCreate(selection: { path: string; isDir: boo
   }
   const slash = selection.path.lastIndexOf("/");
   return slash === -1 ? "" : selection.path.slice(0, slash);
+}
+
+/**
+ * 解析资源管理器右键「打开目录 / 打开上级目录」对应的本地目录绝对路径：
+ * - 目录项：返回该目录本身；
+ * - 文件项：返回其上级目录（仓库根下的文件返回仓库根目录）。
+ */
+export function explorerOpenDirectoryAbsPath(
+  repositoryPath: string,
+  selection: { path: string; isDir: boolean } | null,
+): string {
+  const trimmedRepo = repositoryPath.trim();
+  if (!trimmedRepo) {
+    return "";
+  }
+  const targetDir = explorerTargetDirForCreate(selection);
+  if (!targetDir) {
+    return trimmedRepo.replace(/[/\\]+$/, "") || trimmedRepo;
+  }
+  return joinRepositoryAbsolutePath(trimmedRepo, targetDir);
 }
 
 function explorerExpandedStorageKey(repositoryPath: string): string {

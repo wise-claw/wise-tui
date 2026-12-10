@@ -76,4 +76,22 @@ describe("compact file edits", () => {
     ];
     expect(compactFileEditEntries(parts, "/repo")).toEqual([expect.objectContaining({ fileName: "a.ts", addedLineCount: 2, removedLineCount: 2 })]);
   });
+
+  test("keeps spinner outside text container and renders semantic nowrap segments for clean wrapping", () => {
+    const parts = [
+      tool("e1", "Edit", { file_path: "/repo/src/a.ts", old_string: "a", new_string: "a\nb" }, "completed"),
+      tool("r1", "Read", { file_path: "/repo/src/media.js" }, "completed"),
+      tool("s1", "Grep", { pattern: "foo" }, "completed"),
+      tool("c1", "Bash", { command: "bun test" }, "running"),
+    ];
+    const html = renderToStaticMarkup(
+      <ToolGroupDisplay parts={parts.map((part, originalIndex) => ({ part, originalIndex }))} />,
+    );
+    expect(html.indexOf("app-tool-group-spinner")).toBeLessThan(
+      html.indexOf("app-message-parts__tool-group-summary__text"),
+    );
+    expect(html).toContain("app-message-parts__tool-group-summary__segment--nowrap");
+    expect(html).toContain("<wbr/>");
+    expect(html).toContain("执行 1 条命令");
+  });
 });

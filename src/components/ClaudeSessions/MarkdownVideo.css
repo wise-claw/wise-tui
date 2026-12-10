@@ -52,16 +52,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 100%;
   min-height: 64px;
   border-radius: 8px;
   overflow: hidden;
-  background: #000;
-}
-.app-markdown-video__body video {
-  display: block;
-  width: 100%;
-  max-height: 360px;
-  background: #000;
+  background: #0b0d12;
 }
 .app-markdown-video__status {
   display: inline-flex;

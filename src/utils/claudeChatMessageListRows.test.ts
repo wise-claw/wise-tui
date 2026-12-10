@@ -1075,3 +1075,64 @@ describe("per-turn turnTiming attachment", () => {
     expect(firstAssistant?.turnTiming).toEqual({ startedAt: 10_000, completedAt: 25_000 });
   });
 });
+
+describe("Claude 连接/鉴权失败消息去重与噪声过滤", () => {
+  test("隐藏 [claude-code:*] stderr 噪声与紧邻助手重复的「Claude 轮次失败」行", () => {
+    const messages = [
+      msg({ id: 1, role: "user", content: "如何连接阿里云" }),
+      msg({
+        id: 2,
+        role: "system",
+        content:
+          'Claude stderr: [claude-code:unrecognized_model] {"model":"hy4flash-free","query_source":"sdk"}',
+      }),
+      msg({
+        id: 3,
+        role: "assistant",
+        content: "Not logged in · Please run /login",
+        parts: [{ type: "text", text: "Not logged in · Please run /login" }],
+      }),
+      msg({
+        id: 4,
+        role: "system",
+        content: "Claude 轮次失败: Not logged in · Please run /login",
+      }),
+    ];
+    const rows = buildChatMessageListRows(messages, {
+      sessionStatus: "idle",
+      showListEndThinkingHint: false,
+    });
+    expect(rows.map((r) => (r.kind === "message" ? r.msg.id : r.kind))).toEqual([1, 3]);
+  });
+
+  test("助手已展示网络错误原文时，隐藏中文改写包裹的重复「Claude 轮次失败」行", () => {
+    const raw = "API Error: Unable to connect to API (ECONNREFUSED)";
+    const messages = [
+      msg({ id: 1, role: "user", content: "hi" }),
+      msg({ id: 2, role: "assistant", content: raw, parts: [{ type: "text", text: raw }] }),
+      msg({
+        id: 3,
+        role: "system",
+        content: `Claude 轮次失败: 网络连接异常，请检查网络后重试（${raw}）`,
+      }),
+    ];
+    const rows = buildChatMessageListRows(messages, {
+      sessionStatus: "idle",
+      showListEndThinkingHint: false,
+    });
+    expect(rows.map((r) => (r.kind === "message" ? r.msg.id : r.kind))).toEqual([1, 2]);
+  });
+
+  test("无对应助手错误文本时，仍保留「Claude 轮次失败」行", () => {
+    const messages = [
+      msg({ id: 1, role: "user", content: "hi" }),
+      msg({ id: 2, role: "assistant", content: "好的，我来帮你检查。" }),
+      msg({ id: 3, role: "system", content: "Claude 轮次失败: tool parse failed" }),
+    ];
+    const rows = buildChatMessageListRows(messages, {
+      sessionStatus: "idle",
+      showListEndThinkingHint: false,
+    });
+    expect(rows.map((r) => (r.kind === "message" ? r.msg.id : r.kind))).toEqual([1, 2, 3]);
+  });
+});

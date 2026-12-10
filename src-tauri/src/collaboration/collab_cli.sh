@@ -92,6 +92,396 @@ if [ "${1-}" = '--reload' ]; then
   exec curl --fail-with-body --connect-timeout 5 --max-time 30 -sS -X POST "http://127.0.0.1:$PORT/v1/manage/ui.reload-web" \
     -H "Content-Type: application/json" -H "X-Wise-Management-Secret: $SECRET" --data-binary "$BODY"
 fi
+if [ "${1-}" = '--web' ]; then
+  shift
+  SUB="${1-}"
+  [ $# -gt 0 ] && shift
+  [ -n "$SUB" ] || { echo '{"ok":false,"error":{"code":"INVALID_PAYLOAD","message":"用法：wise web <open|tabs|snapshot|click|fill|type|select|press|hover|scroll|wait|get|eval|assert|screenshot|batch|back|forward|reload|close> [args]"}}'; exit 2; }
+  PORT=$(sed -n 's/.*"port":[ ]*\([0-9]*\).*/\1/p' "$DIR/bridge.json" 2>/dev/null)
+  SECRET=$(sed -n 's/.*"secret":[ ]*"\([^"]*\)".*/\1/p' "$DIR/management.json" 2>/dev/null)
+  [ -n "$PORT" ] && [ -n "$SECRET" ] || { echo '{"ok":false,"error":{"code":"NOT_FOUND","message":"Wise 管理服务未运行，请先启动 Wise"}}'; exit 3; }
+  json_esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e ':a;N;$!ba;s/\n/\\n/g'; }
+  # 若直接传入 JSON 对象/数组或 - / @file，直接透传
+  if [ $# -eq 1 ]; then
+    case "$1" in
+      \{*|\[*|-|@*)
+        RAW="$1"
+        if [ "$RAW" = '-' ]; then RAW="$(cat)";
+        elif [ "${RAW#@}" != "$RAW" ]; then RAW="$(cat "${RAW#@}")" || exit 2; fi
+        exec curl --fail-with-body --connect-timeout 5 --max-time 120 -sS -X POST "http://127.0.0.1:$PORT/v1/manage/web.$SUB" \
+          -H "Content-Type: application/json" -H "X-Wise-Management-Secret: $SECRET" --data-binary "$RAW"
+        ;;
+    esac
+  fi
+  TAB=''; BODY='{' ; SEP=''
+  add_str() { BODY="$BODY${SEP}\"$1\":\"$(json_esc "$2")\""; SEP=','; }
+  add_raw() { BODY="$BODY${SEP}\"$1\":$2"; SEP=','; }
+  case "$SUB" in
+    tabs|status|back|forward|reload|close|cancel|takeover)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          *) shift ;;
+        esac
+      done ;;
+    open)
+      URL=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --wait) add_raw wait true; shift ;;
+          --no-wait) add_raw wait false; shift ;;
+          --focus) add_raw focus true; shift ;;
+          --no-focus) add_raw focus false; shift ;;
+          --reload|-r) add_raw reload true; shift ;;
+          --timeout) add_raw timeoutMs "$2"; shift 2 ;;
+          --interval|--every) add_raw intervalSeconds "$2"; shift 2 ;;
+          *) URL="${URL:+$URL }$1"; shift ;;
+        esac
+      done
+      [ -n "$URL" ] && add_str url "$URL" ;;
+    snapshot)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --interactive|-i) add_raw interactive true; shift ;;
+          --all) add_raw interactive false; shift ;;
+          --viewport|-v) add_raw viewport true; shift ;;
+          --diff|-d) add_raw diff true; shift ;;
+          --filter|-f) add_str filter "$2"; shift 2 ;;
+          --selector|-s) add_str selector "$2"; shift 2 ;;
+          --max-nodes) add_raw maxNodes "$2"; shift 2 ;;
+          *) shift ;;
+        esac
+      done ;;
+    click)
+      TARGET=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --double) add_raw double true; shift ;;
+          --right) add_raw right true; shift ;;
+          --wait) add_raw waitMs "$2"; shift 2 ;;
+          --x) add_raw x "$2"; shift 2 ;;
+          --y) add_raw y "$2"; shift 2 ;;
+          *) [ -z "$TARGET" ] && TARGET="$1"; shift ;;
+        esac
+      done
+      [ -n "$TARGET" ] && add_str target "$TARGET" ;;
+    fill|type|select)
+      TARGET=''; VAL=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --enter) add_raw enter true; shift ;;
+          --append) add_raw append true; shift ;;
+          --html) add_raw html true; shift ;;
+          --wait) add_raw waitMs "$2"; shift 2 ;;
+          *)
+            if [ -z "$TARGET" ]; then TARGET="$1";
+            elif [ -z "$VAL" ]; then VAL="$1";
+            else VAL="$VAL $1"; fi
+            shift ;;
+        esac
+      done
+      [ -n "$TARGET" ] && add_str target "$TARGET"
+      [ -n "$VAL" ] && add_str value "$VAL" ;;
+    press|key)
+      KEY=''; TARGET=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --target) TARGET="$2"; shift 2 ;;
+          --ctrl) add_raw ctrl true; shift ;;
+          --meta|--cmd) add_raw meta true; shift ;;
+          --alt) add_raw alt true; shift ;;
+          --shift) add_raw shift true; shift ;;
+          *) [ -z "$KEY" ] && KEY="$1"; shift ;;
+        esac
+      done
+      [ -n "$KEY" ] && add_str key "$KEY"
+      [ -n "$TARGET" ] && add_str target "$TARGET" ;;
+    hover)
+      TARGET=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --wait) add_raw waitMs "$2"; shift 2 ;;
+          *) [ -z "$TARGET" ] && TARGET="$1"; shift ;;
+        esac
+      done
+      [ -n "$TARGET" ] && add_str target "$TARGET" ;;
+    scroll)
+      FIRST=''; SECOND=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --container|-c) add_str container "$2"; shift 2 ;;
+          --instant) add_raw smooth false; shift ;;
+          *)
+            if [ -z "$FIRST" ]; then FIRST="$1";
+            elif [ -z "$SECOND" ]; then SECOND="$1"; fi
+            shift ;;
+        esac
+      done
+      case "$FIRST" in
+        up|down|left|right|top|bottom|'') [ -n "$FIRST" ] && add_str direction "$FIRST" ;;
+        *) add_str target "$FIRST" ;;
+      esac
+      case "$SECOND" in ''|*[!0-9]*) ;; *) add_raw amount "$SECOND" ;; esac ;;
+    wait)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --text) add_str text "$2"; shift 2 ;;
+          --url) add_str url "$2"; shift 2 ;;
+          --load) add_raw load true; shift ;;
+          --idle|--network-idle) add_raw idle true; shift ;;
+          --settle) add_raw settleMs "$2"; shift 2 ;;
+          --hidden) add_str state hidden; shift ;;
+          --timeout) add_raw timeoutMs "$2"; shift 2 ;;
+          *)
+            case "$1" in
+              *[!0-9]*) add_str target "$1" ;;
+              *) add_raw ms "$1" ;;
+            esac
+            shift ;;
+        esac
+      done ;;
+    get)
+      KIND=''; TARGET=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --main) add_raw main true; shift ;;
+          --name|--attr) add_str name "$2"; shift 2 ;;
+          --max-chars) add_raw maxChars "$2"; shift 2 ;;
+          *)
+            if [ -z "$KIND" ]; then KIND="$1";
+            elif [ -z "$TARGET" ]; then TARGET="$1"; fi
+            shift ;;
+        esac
+      done
+      [ -n "$KIND" ] && add_str kind "$KIND"
+      [ -n "$TARGET" ] && add_str target "$TARGET" ;;
+    eval)
+      CODE=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          *) CODE="${CODE:+$CODE }$1"; shift ;;
+        esac
+      done
+      [ -n "$CODE" ] && add_str script "$CODE" ;;
+    screenshot)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --som) add_raw som true; shift ;;
+          --jpeg|--jpg) add_raw jpeg true; shift ;;
+          --quality) add_raw quality "$2"; shift 2 ;;
+          --selector|-s|--target) add_str selector "$2"; shift 2 ;;
+          --out|-o) add_str out "$2"; shift 2 ;;
+          *) shift ;;
+        esac
+      done ;;
+    find|locate)
+      Q=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --role|-r) add_str role "$2"; shift 2 ;;
+          --tag) add_str tag "$2"; shift 2 ;;
+          --limit|-n) add_raw limit "$2"; shift 2 ;;
+          *) Q="${Q:+$Q }$1"; shift ;;
+        esac
+      done
+      [ -n "$Q" ] && add_str query "$Q" ;;
+    drag)
+      FROM=''; TO=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --steps) add_raw steps "$2"; shift 2 ;;
+          *)
+            if [ -z "$FROM" ]; then FROM="$1";
+            elif [ -z "$TO" ]; then TO="$1"; fi
+            shift ;;
+        esac
+      done
+      [ -n "$FROM" ] && add_str from "$FROM"
+      [ -n "$TO" ] && add_str to "$TO" ;;
+    highlight)
+      TARGET=''; LBL=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --label|-l) LBL="$2"; shift 2 ;;
+          --duration) add_raw durationMs "$2"; shift 2 ;;
+          *)
+            if [ -z "$TARGET" ]; then TARGET="$1";
+            else LBL="${LBL:+$LBL }$1"; fi
+            shift ;;
+        esac
+      done
+      [ -n "$TARGET" ] && add_str target "$TARGET"
+      [ -n "$LBL" ] && add_str label "$LBL" ;;
+    upload)
+      TARGET=''; FILES_JSON=''; FSEP=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --target|-t|--selector|-s) TARGET="$2"; shift 2 ;;
+          --wait) add_raw waitMs "$2"; shift 2 ;;
+          *)
+            FILES_JSON="$FILES_JSON${FSEP}\"$(json_esc "$1")\""
+            FSEP=','
+            shift ;;
+        esac
+      done
+      [ -n "$TARGET" ] && add_str target "$TARGET"
+      [ -n "$FILES_JSON" ] && add_raw files "[$FILES_JSON]" ;;
+    paste)
+      TARGET=''; TXT=''; HTML=''; IMG=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --target|-t|--selector|-s) TARGET="$2"; shift 2 ;;
+          --html) HTML="$2"; shift 2 ;;
+          --image|--file|-f) IMG="$2"; shift 2 ;;
+          --wait) add_raw waitMs "$2"; shift 2 ;;
+          *) TXT="${TXT:+$TXT }$1"; shift ;;
+        esac
+      done
+      [ -n "$TARGET" ] && add_str target "$TARGET"
+      [ -n "$TXT" ] && add_str text "$TXT"
+      [ -n "$HTML" ] && add_str html "$HTML"
+      [ -n "$IMG" ] && add_str image "$IMG" ;;
+    console)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --level|-l) add_str level "$2"; shift 2 ;;
+          --limit|-n) add_raw limit "$2"; shift 2 ;;
+          --clear) add_raw clear true; shift ;;
+          *) shift ;;
+        esac
+      done ;;
+    network)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --failed) add_raw failed true; shift ;;
+          --filter|-f) add_str filter "$2"; shift 2 ;;
+          --limit|-n) add_raw limit "$2"; shift 2 ;;
+          --clear) add_raw clear true; shift ;;
+          *) shift ;;
+        esac
+      done ;;
+    diagnostics)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --clear) add_raw clear true; shift ;;
+          *) shift ;;
+        esac
+      done ;;
+    cookies)
+      OP=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --filter|-f|--domain) add_str filter "$2"; shift 2 ;;
+          *) [ -z "$OP" ] && OP="$1"; shift ;;
+        esac
+      done
+      [ -n "$OP" ] && add_str op "$OP" ;;
+    storage)
+      OP=''; K=''; V=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --session) add_str area session; shift ;;
+          --local) add_str area local; shift ;;
+          *)
+            if [ -z "$OP" ]; then OP="$1";
+            elif [ -z "$K" ]; then K="$1";
+            else V="${V:+$V }$1"; fi
+            shift ;;
+        esac
+      done
+      [ -n "$OP" ] && add_str op "$OP"
+      [ -n "$K" ] && add_str key "$K"
+      [ -n "$V" ] && add_str value "$V" ;;
+    dialog)
+      MODE=''; TXT=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --clear) add_raw clear true; shift ;;
+          *)
+            if [ -z "$MODE" ]; then MODE="$1";
+            else TXT="${TXT:+$TXT }$1"; fi
+            shift ;;
+        esac
+      done
+      [ -n "$MODE" ] && add_str mode "$MODE"
+      [ -n "$TXT" ] && add_str text "$TXT" ;;
+    assert)
+      KIND=''; OP=''; EXP=''; TARGET=''
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --tab) TAB="$2"; shift 2 ;;
+          --tab=*) TAB="${1#*=}"; shift ;;
+          --not) add_raw negate true; shift ;;
+          --target) TARGET="$2"; shift 2 ;;
+          *)
+            if [ -z "$KIND" ]; then KIND="$1";
+            elif [ -z "$OP" ]; then OP="$1";
+            elif [ -z "$EXP" ]; then EXP="$1";
+            else EXP="$EXP $1"; fi
+            shift ;;
+        esac
+      done
+      [ -n "$KIND" ] && add_str kind "$KIND"
+      if [ "$KIND" = "visible" ] || [ "$KIND" = "hidden" ] || [ "$KIND" = "checked" ]; then
+        [ -n "$TARGET" ] && add_str target "$TARGET" || { [ -n "$OP" ] && add_str target "$OP"; }
+      else
+        [ -n "$TARGET" ] && add_str target "$TARGET"
+        [ -n "$OP" ] && add_str op "$OP"
+        [ -n "$EXP" ] && add_str expected "$EXP"
+      fi ;;
+    *)
+      echo "{\"ok\":false,\"error\":{\"code\":\"INVALID_PAYLOAD\",\"message\":\"未知的 wise web 子命令：$SUB\"}}"; exit 2 ;;
+  esac
+  [ -n "$TAB" ] && add_str tab "$TAB"
+  BODY="$BODY}"
+  exec curl --fail-with-body --connect-timeout 5 --max-time 120 -sS -X POST "http://127.0.0.1:$PORT/v1/manage/web.$SUB" \
+    -H "Content-Type: application/json" -H "X-Wise-Management-Secret: $SECRET" --data-binary "$BODY"
+fi
 ATTEMPT="${WISE_COLLAB_ATTEMPT:-}"
 EXPLICIT_ATTEMPT=0
 MODE=''
@@ -110,7 +500,7 @@ case "$CMD" in
 @HELP@
 WISE_HELP
     exit 0 ;;
-  agent|group|catalog|a2a|repository|project|capabilities|ui|agent.*|group.*|catalog.*|a2a.*|repository.*|project.*|capabilities.*|ui.*)
+  agent|group|catalog|a2a|repository|project|capabilities|ui|web|agent.*|group.*|catalog.*|a2a.*|repository.*|project.*|capabilities.*|ui.*|web.*)
     [ "$EXPLICIT_ATTEMPT" = 0 ] || { echo '{"ok":false,"error":{"code":"FORBIDDEN","message":"任务通道不能执行管理命令"}}'; exit 2; }
     [ "$MODE" != 'discussion' ] || { echo '{"ok":false,"error":{"code":"FORBIDDEN","message":"讨论通道不能执行管理命令"}}'; exit 2; }
     MODE='manage'

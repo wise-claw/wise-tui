@@ -1,15 +1,26 @@
 import { buildComposerInsertFromPlainText } from "../services/claudeComposerPrompt";
 import { extractComposerAttachmentPathsFromText } from "../services/readComposerImage";
-import { applySessionDisplayLanguageToPrompt } from "./sessionDisplayLanguagePrompt";
+import {
+  applySessionDisplayLanguageToPrompt,
+  SESSION_DISPLAY_LANGUAGE_PROMPT_PREFIX,
+} from "./sessionDisplayLanguagePrompt";
 
 /** 只清理 Wise 自己的执行上下文；磁盘预览可能在规则闭合标签前被截断。 */
 function stripWiseExecutionContext(text: string): string {
   let out = text;
-  for (const language of ["zh-CN", "en", "ja"] as const) {
-    const prefix = applySessionDisplayLanguageToPrompt(language, "");
-    if (out.startsWith(prefix)) {
-      out = out.slice(prefix.length);
-      break;
+  if (out.startsWith(SESSION_DISPLAY_LANGUAGE_PROMPT_PREFIX)) {
+    const rest = out.slice(SESSION_DISPLAY_LANGUAGE_PROMPT_PREFIX.length);
+    const sep = rest.indexOf("\n\n");
+    if (sep >= 0 && rest.startsWith("## 会话回复语言\n")) {
+      out = rest.slice(sep + 2);
+    } else {
+      for (const language of ["zh-CN", "en", "ja"] as const) {
+        const prefix = applySessionDisplayLanguageToPrompt(language, "");
+        if (out.startsWith(prefix)) {
+          out = out.slice(prefix.length);
+          break;
+        }
+      }
     }
   }
   return out.replace(

@@ -177,3 +177,49 @@ test("存在未提交变更时立即展示完整提交卡片", async () => {
   expect(container.querySelector(".git-commit-card")).toBeTruthy();
   expect(container.querySelector(".git-diff-mode__clean-card")).toBeNull();
 });
+
+test("本地分支尚未关联远端且工作区干净时展示统一的同步卡片与提交历史入口", async () => {
+  let historyOpened = 0;
+  let commitAndPushed = 0;
+  await act(async () =>
+    root.render(
+      <DiffMode
+        repositoryPath="/tmp/wise-tui"
+        status={makeStatus({ branch: "master", upstream: null, ahead: 0 })}
+        loading={{}}
+        errors={{}}
+        onStage={noop}
+        onUnstage={noop}
+        onDiscard={noop}
+        onStageAll={noop}
+        onUnstageAll={noop}
+        onDiscardAll={noop}
+        onCommit={noop}
+        onCommitAndPush={() => { commitAndPushed += 1; }}
+        onOpenHistory={() => { historyOpened += 1; }}
+      />,
+    ),
+  );
+
+  expect(container.querySelector(".git-commit-card")).toBeNull();
+  const card = container.querySelector(".git-diff-mode__clean-card--publish");
+  expect(card).toBeTruthy();
+  expect(card?.textContent).toContain("本地分支未同步");
+  expect(card?.textContent).toContain("新分支");
+  expect(card?.textContent).toContain("master");
+  expect(card?.textContent).toContain("同步到远端");
+
+  const publishBtn = container.querySelector<HTMLButtonElement>(".git-diff-mode__clean-push-btn")!;
+  expect(publishBtn).toBeTruthy();
+  await act(async () => {
+    publishBtn.click();
+  });
+  expect(commitAndPushed).toBe(1);
+
+  const historyBtn = container.querySelector<HTMLButtonElement>(".git-diff-mode__clean-history-btn")!;
+  expect(historyBtn).toBeTruthy();
+  await act(async () => {
+    historyBtn.click();
+  });
+  expect(historyOpened).toBe(1);
+});

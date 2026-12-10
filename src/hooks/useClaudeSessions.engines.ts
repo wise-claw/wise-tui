@@ -56,7 +56,10 @@ import { resolveEvolvingHarnessContextForTurn } from "../services/evolvingContex
 import { getCollabSessionBinding } from "../stores/collabSessionSpawnStore";
 import { notificationHub } from "../notifications";
 import { appendSystemMessageBySessionId } from "../services/claudeSessionState";
-import { applySessionDisplayLanguageToPrompt } from "../utils/sessionDisplayLanguagePrompt";
+import {
+  applySessionDisplayLanguageToPrompt,
+  buildSessionDisplayLanguageSystemPromptBlock,
+} from "../utils/sessionDisplayLanguagePrompt";
 import { applyPageDevelopmentVerificationToPrompt } from "../utils/pageDevelopmentVerificationPrompt";
 import { ensureSessionDisplayLanguageLoaded } from "../services/sessionDisplayLanguage";
 import {
@@ -422,6 +425,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     repositoryPath: string;
     prompt: string;
     systemContext?: string;
+    preservePromptVerbatim?: boolean;
     addDirs?: string[];
     collabIsolation?: { scopeId: string; mcpConfigPath?: string; allowedTools?: string; readOnly?: boolean };
     modelArg: string | undefined;
@@ -511,7 +515,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       const dispatchedGoalIntent = takeCodexGoalIntent(tabSessionId);
       await executeCodexRpcCode(
         repositoryPath,
-        params.systemContext ? prompt : applyPageDevelopmentVerificationToPrompt(prompt, "codex-rpc"),
+        params.preservePromptVerbatim ? prompt : applyPageDevelopmentVerificationToPrompt(prompt, "codex-rpc"),
         codexModel,
         invocationKey,
         tabSessionId,
@@ -1237,20 +1241,30 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
     const effectiveSystemContext = [groupContext, multiRepoContext, evolvingBlock]
       .filter((part): part is string => Boolean(part && part.trim()))
       .join("\n\n") || null;
-    // 非 Claude 引擎在调用层携带运行上下文，会话中保留用户原文。
+    const isCodexEngine = engine === "codex" || engine === "codex-rpc";
+    const displayLanguage =
+      engine === "claude"
+        ? null
+        : await ensureSessionDisplayLanguageLoaded().catch(() => null);
+    const codexDisplayLanguageBlock = isCodexEngine
+      ? buildSessionDisplayLanguageSystemPromptBlock(displayLanguage)
+      : "";
+    const codexSystemContext =
+      [effectiveSystemContext, codexDisplayLanguageBlock]
+        .filter((part): part is string => Boolean(part && part.trim()))
+        .join("\n\n") || null;
+    // 非 Claude 引擎在调用层携带运行上下文，会话中保留用户原文；
+    // Codex 通过原生 developer_instructions 携带 systemContext 与回复语言要求，避免两者互相覆盖或丢失。
     const runtimePrompt = effectiveSystemContext
       ? `${effectiveSystemContext}\n\n${params.prompt}`
       : params.prompt;
     const enginePrompt =
-      engine === "claude" || (effectiveSystemContext && (engine === "codex" || engine === "codex-rpc"))
+      engine === "claude" || isCodexEngine
         ? params.prompt
-        : applySessionDisplayLanguageToPrompt(
-            await ensureSessionDisplayLanguageLoaded().catch(() => null),
-            runtimePrompt,
-          );
+        : applySessionDisplayLanguageToPrompt(displayLanguage, runtimePrompt);
     // Interactive Codex sessions use app-server so Tab can steer the active turn.
     // Keep the exec runner available for explicit oneshot/background invocations.
-    if (engine === "codex" || engine === "codex-rpc") {
+    if (isCodexEngine) {
       const contextExecutionEngine =
         params.codexContextExecutionEngine ?? (session && resolver ? resolver(session) : "claude");
       const codexResumeSessionId =
@@ -1264,7 +1278,8 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
         turnNonce: params.turnNonce,
         repositoryPath: effectiveRepositoryPath,
         prompt: enginePrompt,
-        systemContext: effectiveSystemContext || undefined,
+        systemContext: codexSystemContext || undefined,
+        preservePromptVerbatim: Boolean(effectiveSystemContext),
         addDirs: multiRepoScope?.addDirs,
         collabIsolation,
         modelArg: params.modelArg,

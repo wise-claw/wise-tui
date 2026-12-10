@@ -357,8 +357,7 @@ export async function resolveClaudeSpawnExtrasForSession(params: {
     // 自定义语言条目要先进内存缓存，语言块才解析得出 `custom:<id>`；hydrate 后不再走 IPC。
     ensureCustomReplyLanguagesLoaded().catch(() => []),
   ]);
-  let result = mergeSessionDisplayLanguageIntoSpawnExtras(base, language);
-  result = mergeFeedbackLoopHabitsIntoSpawnExtras(result, params.session, feedbackSettings);
+  let result = mergeFeedbackLoopHabitsIntoSpawnExtras(base, params.session, feedbackSettings);
   result = mergeFeedbackLoopGlobalRulesIntoSpawnExtras(result, feedbackSettings);
   result = mergeClaudeReasoningEffortIntoSpawnExtras(result, params.session);
   result = mergeUltracodeIntoSpawnExtras(result, params.session, globalUltracodeEnabled);
@@ -369,5 +368,7 @@ export async function resolveClaudeSpawnExtrasForSession(params: {
       appendSystemPrompt: mergeAppendSystemPromptParts(result?.appendSystemPrompt, a2aPromptBlock),
     });
   }
+  // 将回复语言要求置于末尾，避免被前序英文系统提示词（如 ultracode / harness）稀释。
+  result = mergeSessionDisplayLanguageIntoSpawnExtras(result, language);
   return result;
 }

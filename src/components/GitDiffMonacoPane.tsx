@@ -27,6 +27,14 @@ import {
   updateFileEditorDiffViewState,
   type DiffViewSnapshot,
 } from "../stores/fileEditorViewStateStore";
+import {
+  EMPTY_GIT_DIFF_NAVIGATION_STATE,
+  extractDiffHunkAnchors,
+  findActiveDiffHunkIndex,
+  resolveDiffHunkJumpIndex,
+  type GitDiffNavigationHandle,
+  type GitDiffNavigationState,
+} from "../utils/gitDiffNavigation";
 
 const DiffEditor = lazyWithRetry(() =>
   loadMonacoEditorReact().then((m) => ({ default: m.DiffEditor })),
@@ -59,6 +67,10 @@ interface Props {
   onModifiedChange: (value: string) => void;
   /** 文件编辑器标签页的持久化键；传入时在切离/重挂后恢复滚动位置。 */
   viewStateKey?: string;
+  /** Diff 变更块数量与当前命中的变更块索引变化回调（供顶栏上下切换使用）。 */
+  onDiffNavigationStateChange?: (relativePath: string, state: GitDiffNavigationState) => void;
+  /** 注册/注销当前 diff 编辑器的上下跳转控制器。 */
+  onDiffNavigationHandleChange?: (relativePath: string, handle: GitDiffNavigationHandle | null) => void;
 }
 
 export function GitDiffMonacoPane({
@@ -73,6 +85,8 @@ export function GitDiffMonacoPane({
   activeSessionId = null,
   onModifiedChange,
   viewStateKey,
+  onDiffNavigationStateChange,
+  onDiffNavigationHandleChange,
 }: Props) {
   const modifiedListenerRef = useRef<{ dispose: () => void } | null>(null);
   const trackpadGuardRef = useRef<{ dispose: () => void } | null>(null);
@@ -87,6 +101,14 @@ export function GitDiffMonacoPane({
   viewStateKeyRef.current = viewStateKey;
   const onModifiedChangeRef = useRef(onModifiedChange);
   onModifiedChangeRef.current = onModifiedChange;
+  const onDiffNavigationStateChangeRef = useRef(onDiffNavigationStateChange);
+  onDiffNavigationStateChangeRef.current = onDiffNavigationStateChange;
+  const onDiffNavigationHandleChangeRef = useRef(onDiffNavigationHandleChange);
+  onDiffNavigationHandleChangeRef.current = onDiffNavigationHandleChange;
+  const relativePathRef = useRef(relativePath);
+  relativePathRef.current = relativePath;
+  const lastHunkIndexRef = useRef(-1);
+  const lastReportedNavStateRef = useRef<GitDiffNavigationState>(EMPTY_GIT_DIFF_NAVIGATION_STATE);
   const originalRef = useRef(original);
   const modifiedRef = useRef(modified);
   originalRef.current = original;
@@ -198,6 +220,9 @@ export function GitDiffMonacoPane({
     return () => {
       persistDiffScroll();
       canRecordScrollRef.current = false;
+      lastHunkIndexRef.current = -1;
+      lastReportedNavStateRef.current = EMPTY_GIT_DIFF_NAVIGATION_STATE;
+      onDiffNavigationHandleChangeRef.current?.(relativePath, null);
       scrollRestoreCancelRef.current?.();
       scrollRestoreCancelRef.current = null;
       if (modifiedChangeTimerRef.current != null) {
@@ -340,12 +365,64 @@ export function GitDiffMonacoPane({
                   modifiedScrollLeft: modifiedEditor.getScrollLeft(),
                 });
               };
+              const syncDiffNavigationState = () => {
+                if (diffEditorRef.current !== diffEditor) return;
+                const hunks = extractDiffHunkAnchors(diffEditor.getLineChanges());
+                const currentLine = modifiedEditor.getPosition()?.lineNumber ?? 1;
+                const currentIndex = findActiveDiffHunkIndex(
+                  hunks,
+                  currentLine,
+                  lastHunkIndexRef.current,
+                );
+                lastHunkIndexRef.current = currentIndex;
+                const next: GitDiffNavigationState = { currentIndex, total: hunks.length };
+                const prev = lastReportedNavStateRef.current;
+                if (prev.currentIndex === next.currentIndex && prev.total === next.total) {
+                  return;
+                }
+                lastReportedNavStateRef.current = next;
+                onDiffNavigationStateChangeRef.current?.(relativePathRef.current, next);
+              };
+              const jumpToDiff = (direction: "previous" | "next") => {
+                if (diffEditorRef.current !== diffEditor) return;
+                const hunks = extractDiffHunkAnchors(diffEditor.getLineChanges());
+                if (hunks.length === 0) {
+                  diffEditor.goToDiff(direction);
+                  return;
+                }
+                const currentLine = modifiedEditor.getPosition()?.lineNumber ?? 1;
+                const targetIndex = resolveDiffHunkJumpIndex(
+                  hunks,
+                  currentLine,
+                  direction,
+                  lastHunkIndexRef.current,
+                );
+                if (targetIndex < 0) return;
+                lastHunkIndexRef.current = targetIndex;
+                const target = hunks[targetIndex];
+                modifiedEditor.setPosition({ lineNumber: target.startLine, column: 1 });
+                modifiedEditor.revealLineInCenter(target.startLine);
+                modifiedEditor.focus();
+                const next: GitDiffNavigationState = {
+                  currentIndex: targetIndex,
+                  total: hunks.length,
+                };
+                lastReportedNavStateRef.current = next;
+                onDiffNavigationStateChangeRef.current?.(relativePathRef.current, next);
+              };
+              onDiffNavigationHandleChangeRef.current?.(relativePathRef.current, {
+                goToPrevious: () => jumpToDiff("previous"),
+                goToNext: () => jumpToDiff("next"),
+              });
               const guards = [
                 installMonacoTrackpadSelectionGuard(originalEditor),
                 installMonacoTrackpadSelectionGuard(modifiedEditor),
                 originalEditor.onDidScrollChange(recordDiffScroll),
                 modifiedEditor.onDidScrollChange(recordDiffScroll),
+                diffEditor.onDidUpdateDiff(syncDiffNavigationState),
+                modifiedEditor.onDidChangeCursorPosition(syncDiffNavigationState),
               ];
+              syncDiffNavigationState();
               trackpadGuardRef.current = {
                 dispose: () => {
                   for (const guard of guards) {

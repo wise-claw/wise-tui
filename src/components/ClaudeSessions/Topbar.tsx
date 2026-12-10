@@ -462,7 +462,7 @@ export const Topbar = memo(function Topbar({
             {onToggleSidebar ? (
               <TopbarBtn
                 icon={<IconCollapseSidebar collapsed={collapsed ?? false} />}
-                label={collapsed ? "展开侧边栏" : "收起侧边栏"}
+                label={collapsed ? "展开侧边栏（⌥B / Alt+B）" : "收起侧边栏（⌥B / Alt+B）"}
                 onClick={onToggleSidebar}
               />
             ) : null}

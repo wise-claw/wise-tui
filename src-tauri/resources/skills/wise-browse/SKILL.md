@@ -7,32 +7,59 @@ description: "Use wise browse for requested browser operations, automated tests,
 
 Use `wise browse` (alias `wise-browse`) for all in-session browser automation, including **automated testing** and **acceptance checks**. The Wise session-tools menu has a separate「浏览器设置」entry, which is **configuration only** (local/cloud/CDP, CLI install; window/login/model settings are under「高级设置」).「桌面控制设置」is a separate entry for native apps. Do not tell the user to operate the page from that icon.
 
-## 在 Wise 内置浏览器打开与自动刷新网页（给用户看）
+## 在 Wise 内置浏览器中高速自动操作（首选：零冷启动、共享登录态、带 AI 视觉反馈）
 
-When the user just wants a page opened or refreshed **inside Wise** — a link, a doc, a local dev server, or the result of your work — use `wise open` / `wise reload`, **not** `wise browse open`:
+When operating on web pages inside Wise — opening, inspecting, clicking, filling forms, scrolling, extracting Markdown, asserting, or taking screenshots — **prefer `wise web`** (operates directly on the embedded native WebView right inside Wise's split pane, <30ms latency, zero external Chromium launch, shared persistent login cookies, and Antigravity-style live AI border & cursor feedback):
 
 ```bash
-wise open https://example.com
-wise web open https://example.com   # 等价写法
-wise open localhost:5173            # 本地服务
-wise open localhost:5173 --reload --interval 5  # 打开/聚焦并刷新，同时开启每 5 秒自动刷新
-wise open example.com               # 裸域名自动补 https
-wise open 谷歌官网                   # 无主机特征的输入转搜索
-wise open about:blank               # 新标签页
+# 打开并等待加载就绪（默认自动聚焦内置浏览器标签页）
+wise web open https://example.com
+wise open https://example.com                      # 快捷别名
+wise open localhost:5173 --reload --interval 5     # 打开并开启定时自动刷新
+wise reload [url] [--all] [--interval 10|--off]    # 静默刷新或管理自动刷新
 
-wise reload                         # 立即刷新当前活跃的内置浏览器页面（不抢焦点）
-wise refresh                        # 等价别名
-wise reload localhost:5173          # 刷新指定 URL 的标签页（未打开时自动打开）
-wise reload --all                   # 刷新全部已打开的内置浏览器标签页
-wise reload --interval 10           # 立即刷新并开启每 10 秒定时自动刷新
-wise reload --off                   # 关闭当前标签页的定时自动刷新
+# 确定性 @e1/@e2 高速自动化（毫秒级响应）
+wise web tabs                                      # 列出全部内置浏览器标签页
+wise web snapshot -i [--viewport]                  # 提取交互元素 @e1/@e2 快照（支持 Shadow DOM/iframe/SPA 断链自愈，--viewport 仅当前视口）
+wise web snapshot -i --diff                        # 增量 diff，仅输出 +/- 变化行
+wise web find "登录" --role button                 # 语义查找元素并直接返回 @eN 与坐标
+wise web click @e3 [--wait 3000]                   # 点击（防吸顶遮挡 + AI 视觉反馈 + 可选自动等待元素出现）
+wise web fill @e2 "Wise" --enter                   # 填写输入框（兼容 React/Vue/TipTap/Lexical/公众号 iframe 编辑器，加 --html 支持富文本插入）
+wise web type @e2 " 追加文本"                      # 追加输入
+wise web select @e5 "选项名"                       # 下拉选择
+wise web press "Cmd+a" | "Shift+Tab" | Backspace   # 支持组合键解析、全选、删除与 Tab 焦点切换
+wise web hover @e4                                 # 悬停触发菜单/提示
+wise web scroll down 600                           # 智能滚动（自动识别 SPA 内部可滚容器或 --container）
+wise web drag @e1 @e2                              # 平滑拖拽（Pointer + Mouse + HTML5 DnD）
+wise web highlight @e3 "这里有样式问题"            # 页面内 Antigravity 风格红框聚光灯标注
+wise web upload ./cover.png [--target @e3]         # 免原生弹窗直接上传本地图片/文件（自动定位隐藏 input[type=file] 或拖拽区）
+wise web paste --image ./chart.png [--target @e3]  # 模拟真实剪贴板粘贴图片/富文本(--html)/纯文本到编辑器
+wise web dialog accept|dismiss|reset [text]        # 预设 alert/confirm/prompt 自动应答策略，防止弹窗卡死
+wise web wait "#app" --timeout 8000                # 等待元素/文本/URL/加载完成
+wise web wait --idle                               # 等待 SPA 网络请求空闲 + DOM 变更稳定
+wise web diagnostics [--clear]                     # 一键读取页面报错、未捕获异常与失败网络请求
+wise web console --level error                     # 读取控制台日志与异常
+wise web network --failed                          # 读取失败的 fetch/XHR 请求与在途请求数
+wise web cookies [list|clear] [--domain example]   # 读取或按域名清理内置浏览器 Cookie
+wise web storage get|set|clear [key] [value]       # 读写 localStorage / --session sessionStorage
+wise web get markdown [--main]                     # 提取含 GFM 表格与绝对链接的干净 Markdown（--main 仅正文）
+wise web eval "await fetch('/api/me').then(r=>r.json())"  # 支持同步与 async/await Promise 求值
+wise web assert title contains "Example"           # 确定性断言（title/url/text/visible/hidden/checked/value）
+wise web screenshot                                # macOS 原生 WKWebView 零权限高速截图
+wise web screenshot --som --jpeg                   # 带 @eN 编号角标（Set-of-Marks）截图
+wise web screenshot --selector @e3                 # 原生元素级精准裁剪截图
+wise web batch '[{"open":"https://example.com"},{"wait":{"idle":true}},{"snapshot":true},{"click":"@e1"},{"screenshot":true}]'
+wise web cancel                                    # 中止当前标签页自动操作并将焦点交回用户
+wise web back | forward | reload | close           # 历史导航与关闭标签页
 ```
 
-This operates on the **内置网页标签页** in the Wise main window (`wise open` focuses the window; `wise reload` refreshes silently without stealing focus unless `--focus` is passed). It does **not** start the automation Chromium and has no `snapshot` / `assert` / `screenshot` / `act` capability. Use `wise browse …` when you need to inspect, click, assert, or screenshot a page. Both commands are independent and can be used in the same conversation.
+Programmatic forms (via `wise-collab`):
+- `wise-collab web snapshot '{"interactive":true}'`
+- `wise-collab web batch '{"steps":[{"fill":"@e2","value":"Wise"},{"click":"@e3"}]}'`
+- `wise-collab ui open-web '{"url":"https://example.com","focus":true,"reload":false,"intervalSeconds":10}'`
+- `wise-collab ui reload-web '{"url":"https://example.com","all":false,"focus":false,"intervalSeconds":10}'`
 
-Programmatic forms:
-- `wise-collab ui open-web '{"url":"https://example.com","focus":true,"reload":false,"intervalSeconds":10}'` returns `{"ok":true,"data":{"opened":true,"url":"...","focused":true,"reload":false,"intervalSeconds":10}}`.
-- `wise-collab ui reload-web '{"url":"https://example.com","all":false,"focus":false,"intervalSeconds":10}'` returns `{"ok":true,"data":{"reloaded":true,"all":false,"focused":false,"url":"...","intervalSeconds":10}}`.
+Use `wise browse …` (external Stagehand Chromium) only when you explicitly need cloud Browserbase, Playwright CDP attach, or natural-language `act`/`expect`/`accept` suites. Both engines are independent and can coexist in the same conversation.
 
 ## Workflow
 

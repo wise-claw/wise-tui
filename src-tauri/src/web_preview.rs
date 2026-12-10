@@ -51,6 +51,7 @@ const NAVIGATION_EVENT: &str = "web-preview://navigation";
 const PAGE_LOAD_EVENT: &str = "web-preview://page-load";
 const TITLE_EVENT: &str = "web-preview://title";
 const NEW_WINDOW_EVENT: &str = "web-preview://new-window";
+pub const AUTOMATION_EVENT: &str = "web-preview://automation";
 
 /// 历史栈上限：防止长会话无限增长。
 const HISTORY_MAX_ENTRIES: usize = 256;
@@ -70,6 +71,193 @@ impl PreviewHistory {
 fn histories() -> &'static Mutex<HashMap<String, PreviewHistory>> {
     static HISTORIES: OnceLock<Mutex<HashMap<String, PreviewHistory>>> = OnceLock::new();
     HISTORIES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct PreviewRuntimeMeta {
+    pub window_label: String,
+    pub url: String,
+    pub title: String,
+    pub loading: bool,
+    pub visible: bool,
+    pub last_finished_ms: u64,
+}
+
+fn runtime_metas() -> &'static Mutex<HashMap<String, PreviewRuntimeMeta>> {
+    static METAS: OnceLock<Mutex<HashMap<String, PreviewRuntimeMeta>>> = OnceLock::new();
+    METAS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn active_label_slot() -> &'static Mutex<Option<String>> {
+    static ACTIVE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    ACTIVE.get_or_init(|| Mutex::new(None))
+}
+
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub(crate) fn set_active_preview_label(label: &str) {
+    if let Ok(mut slot) = active_label_slot().lock() {
+        *slot = Some(label.to_string());
+    }
+}
+
+pub(crate) fn clear_active_preview_label_if(label: &str) {
+    if let Ok(mut slot) = active_label_slot().lock() {
+        if slot.as_deref() == Some(label) {
+            *slot = None;
+        }
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebPreviewTabInfo {
+    pub label: String,
+    pub window_label: String,
+    pub url: String,
+    pub title: String,
+    pub loading: bool,
+    pub visible: bool,
+    pub active: bool,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AutomationStatePayload {
+    label: String,
+    active: bool,
+    action: String,
+    detail: Option<String>,
+    timestamp: u64,
+}
+
+pub(crate) fn emit_automation_state(
+    app: &AppHandle,
+    label: &str,
+    active: bool,
+    action: &str,
+    detail: Option<&str>,
+) {
+    let window_label = runtime_metas()
+        .lock()
+        .ok()
+        .and_then(|m| m.get(label).map(|meta| meta.window_label.clone()))
+        .or_else(|| app.get_webview(label).map(|wv| wv.window().label().to_string()))
+        .unwrap_or_else(|| "main".to_string());
+    let payload = AutomationStatePayload {
+        label: label.to_string(),
+        active,
+        action: action.to_string(),
+        detail: detail.map(str::to_string),
+        timestamp: now_epoch_ms(),
+    };
+    let _ = app.emit_to(&window_label, AUTOMATION_EVENT, payload);
+}
+
+pub(crate) fn list_preview_tabs(app: &AppHandle) -> Vec<WebPreviewTabInfo> {
+    let active_label = active_label_slot()
+        .lock()
+        .ok()
+        .and_then(|s| s.clone());
+    let metas = runtime_metas()
+        .lock()
+        .ok()
+        .map(|m| m.clone())
+        .unwrap_or_default();
+    let mut tabs: Vec<WebPreviewTabInfo> = app
+        .webviews()
+        .into_iter()
+        .filter(|(label, _)| label.starts_with(WEB_PREVIEW_LABEL_PREFIX))
+        .map(|(label, wv)| {
+            let meta = metas.get(&label);
+            let url = meta
+                .map(|m| m.url.clone())
+                .filter(|u| !u.is_empty())
+                .or_else(|| wv.url().ok().map(|u| u.as_str().to_string()))
+                .unwrap_or_default();
+            let title = meta.map(|m| m.title.clone()).unwrap_or_default();
+            let loading = meta.map(|m| m.loading).unwrap_or(false);
+            let visible = meta.map(|m| m.visible).unwrap_or(true);
+            let window_label = meta
+                .map(|m| m.window_label.clone())
+                .filter(|w| !w.is_empty())
+                .unwrap_or_else(|| wv.window().label().to_string());
+            let (can_go_back, can_go_forward) = history_flags(&label);
+            let active = active_label.as_deref() == Some(label.as_str());
+            WebPreviewTabInfo {
+                label,
+                window_label,
+                url,
+                title,
+                loading,
+                visible,
+                active,
+                can_go_back,
+                can_go_forward,
+            }
+        })
+        .collect();
+    tabs.sort_by(|a, b| b.active.cmp(&a.active).then_with(|| b.visible.cmp(&a.visible)).then_with(|| a.label.cmp(&b.label)));
+    tabs
+}
+
+pub(crate) fn resolve_target_preview_label(
+    app: &AppHandle,
+    requested: Option<&str>,
+) -> Result<String, String> {
+    if let Some(raw) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+        let candidate = if raw.starts_with(WEB_PREVIEW_LABEL_PREFIX) {
+            raw.to_string()
+        } else {
+            format!("{WEB_PREVIEW_LABEL_PREFIX}{raw}")
+        };
+        validate_label(&candidate)?;
+        if app.get_webview(&candidate).is_some() {
+            return Ok(candidate);
+        }
+        return Err(format!("内置浏览器标签页不存在或已关闭：{candidate}"));
+    }
+    if let Some(active) = active_label_slot().lock().ok().and_then(|s| s.clone()) {
+        if app.get_webview(&active).is_some() {
+            return Ok(active);
+        }
+    }
+    let tabs = list_preview_tabs(app);
+    if let Some(tab) = tabs
+        .iter()
+        .find(|t| t.visible && !t.url.starts_with("about:blank"))
+        .or_else(|| tabs.iter().find(|t| !t.url.starts_with("about:blank")))
+        .or_else(|| tabs.first())
+    {
+        return Ok(tab.label.clone());
+    }
+    Err("当前没有已打开的内置浏览器标签页，请先执行 `wise web open <url>`".to_string())
+}
+
+pub(crate) fn preview_webview_checked(
+    app: &AppHandle,
+    label: &str,
+) -> Result<tauri::Webview, String> {
+    preview_webview(app, label)
+}
+
+pub(crate) fn parse_preview_url(raw: &str) -> Result<Url, String> {
+    parse_http_url(raw)
+}
+
+pub(crate) fn last_page_load_finished_ms(label: &str) -> u64 {
+    runtime_metas()
+        .lock()
+        .ok()
+        .and_then(|m| m.get(label).map(|meta| meta.last_finished_ms))
+        .unwrap_or(0)
 }
 
 fn same_origin(a: &str, b: &str) -> bool {
@@ -322,6 +510,20 @@ pub fn web_preview_create(
             entry.entries.push(parsed.as_str().to_string());
         }
     }
+    if let Ok(mut metas) = runtime_metas().lock() {
+        metas.insert(
+            label.clone(),
+            PreviewRuntimeMeta {
+                window_label: window_label.clone(),
+                url: parsed.as_str().to_string(),
+                title: String::new(),
+                loading: parsed.scheme() != "about",
+                visible: true,
+                last_finished_ms: 0,
+            },
+        );
+    }
+    set_active_preview_label(&label);
 
     let nav_app = app.clone();
     let nav_label = label.clone();
@@ -347,6 +549,7 @@ pub fn web_preview_create(
             Color(255, 255, 255, 255)
         })
         .devtools(cfg!(debug_assertions))
+        .initialization_script(crate::web_automation::EARLY_DIAGNOSTICS_INIT_JS)
         .on_navigation(move |url| {
             // 远程网页只允许 http(s)/about；本地 HTML 预览页额外允许同为 .html/.htm 的本地文件导航。
             let scheme_ok = matches!(url.scheme(), "http" | "https" | "about")
@@ -388,6 +591,15 @@ pub fn web_preview_create(
                         .map(|history| record_navigation(history, &url, false))
                 })
                 .unwrap_or((false, false));
+            if let Ok(mut metas) = runtime_metas().lock() {
+                let meta = metas.entry(load_label.clone()).or_default();
+                meta.window_label = load_window.clone();
+                meta.url = url.clone();
+                meta.loading = event == "started";
+                if event == "finished" {
+                    meta.last_finished_ms = now_epoch_ms();
+                }
+            }
             let _ = load_app.emit_to(
                 &load_window,
                 NAVIGATION_EVENT,
@@ -409,6 +621,11 @@ pub fn web_preview_create(
             );
         })
         .on_document_title_changed(move |_webview, title| {
+            if let Ok(mut metas) = runtime_metas().lock() {
+                if let Some(meta) = metas.get_mut(&title_label) {
+                    meta.title = title.clone();
+                }
+            }
             let _ = title_app.emit_to(
                 &title_window,
                 TITLE_EVENT,
@@ -445,6 +662,13 @@ pub fn web_preview_create(
 pub fn web_preview_navigate(app: AppHandle, label: String, url: String) -> Result<(), String> {
     let webview = preview_webview(&app, &label)?;
     let parsed = parse_http_url(&url)?;
+    set_active_preview_label(&label);
+    if let Ok(mut metas) = runtime_metas().lock() {
+        if let Some(meta) = metas.get_mut(&label) {
+            meta.url = parsed.as_str().to_string();
+            meta.loading = true;
+        }
+    }
     webview.navigate(parsed).map_err(|e| e.to_string())
 }
 
@@ -503,7 +727,13 @@ pub fn web_preview_set_bounds(
 #[tauri::command]
 pub fn web_preview_set_visible(app: AppHandle, label: String, visible: bool) -> Result<(), String> {
     let webview = preview_webview(&app, &label)?;
+    if let Ok(mut metas) = runtime_metas().lock() {
+        if let Some(meta) = metas.get_mut(&label) {
+            meta.visible = visible;
+        }
+    }
     if visible {
+        set_active_preview_label(&label);
         webview.show().map_err(|e| e.to_string())
     } else {
         webview.hide().map_err(|e| e.to_string())
@@ -513,6 +743,7 @@ pub fn web_preview_set_visible(app: AppHandle, label: String, visible: bool) -> 
 #[tauri::command]
 pub fn web_preview_focus(app: AppHandle, label: String) -> Result<(), String> {
     let webview = preview_webview(&app, &label)?;
+    set_active_preview_label(&label);
     webview.set_focus().map_err(|e| e.to_string())
 }
 
@@ -584,6 +815,10 @@ pub fn web_preview_close(app: AppHandle, label: String) -> Result<(), String> {
     if let Ok(mut map) = histories().lock() {
         map.remove(&label);
     }
+    if let Ok(mut metas) = runtime_metas().lock() {
+        metas.remove(&label);
+    }
+    clear_active_preview_label_if(&label);
     Ok(())
 }
 
@@ -594,6 +829,11 @@ pub fn web_preview_close(app: AppHandle, label: String) -> Result<(), String> {
 pub(crate) fn prune_orphaned_histories(app: &AppHandle) {
     if let Ok(mut map) = histories().lock() {
         map.retain(|label, _| {
+            !label.starts_with(WEB_PREVIEW_LABEL_PREFIX) || app.get_webview(label).is_some()
+        });
+    }
+    if let Ok(mut metas) = runtime_metas().lock() {
+        metas.retain(|label, _| {
             !label.starts_with(WEB_PREVIEW_LABEL_PREFIX) || app.get_webview(label).is_some()
         });
     }
