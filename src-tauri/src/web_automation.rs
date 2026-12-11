@@ -25,7 +25,7 @@ const DEFAULT_OPEN_WAIT_TIMEOUT_MS: u64 = 12_000;
 const DEFAULT_AUTO_WAIT_MS: u64 = 800;
 const DEFAULT_BATCH_AUTO_WAIT_MS: u64 = 1_500;
 const WAIT_POLL_INTERVAL_MS: u64 = 40;
-const RUNTIME_VERSION: u32 = 14;
+const RUNTIME_VERSION: u32 = 16;
 const DEFAULT_SCREENSHOT_MAX_PX: f64 = 1280.0;
 
 /// 页面加载前注入的超轻量诊断与网络空闲探针（仅驻留页面内存，不暴露任何 Tauri IPC）：
@@ -39,7 +39,7 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
   } catch (_) {
     return;
   }
-  if (window.__wiseProbe && window.__wiseProbe.v === 4) return;
+  if (window.__wiseProbe && window.__wiseProbe.v === 5) return;
   const MAX_LOGS = 200;
   const MAX_NET = 200;
   const MAX_ERR = 100;
@@ -59,13 +59,15 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
     return n;
   }
   const probe = {
-    v: 4,
+    v: 5,
     console: [],
     errors: [],
     network: [],
     dialogs: [],
     dialogPolicy: null,
     inflight: 0,
+    navSeq: 0,
+    lastNavUrl: location.href,
     lastActivityAt: Date.now(),
     lastMutationAt: Date.now(),
     userEscAt: 0,
@@ -274,6 +276,32 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
     if (document.documentElement) startMutObserver();
     else document.addEventListener('DOMContentLoaded', startMutObserver, { once: true });
   } catch (_) {}
+  // 监听 SPA 路由跳转（pushState / replaceState / popstate / hashchange），确保连续操作精准感知客户端跳转
+  try {
+    const recordSpaNav = () => {
+      probe.navSeq = (probe.navSeq || 0) + 1;
+      probe.lastNavUrl = location.href;
+      probe.lastActivityAt = Date.now();
+    };
+    const origPush = history && history.pushState && history.pushState.bind(history);
+    const origReplace = history && history.replaceState && history.replaceState.bind(history);
+    if (origPush) {
+      history.pushState = function(...args) {
+        const ret = origPush(...args);
+        recordSpaNav();
+        return ret;
+      };
+    }
+    if (origReplace) {
+      history.replaceState = function(...args) {
+        const ret = origReplace(...args);
+        recordSpaNav();
+        return ret;
+      };
+    }
+    window.addEventListener('popstate', recordSpaNav, true);
+    window.addEventListener('hashchange', recordSpaNav, true);
+  } catch (_) {}
   // 支持在子 WebView 焦点内按真实 Esc 键直接中止 AI 自动操作并接管控制权
   window.addEventListener('keydown', (ev) => {
     if (ev && ev.key === 'Escape' && ev.isTrusted) {
@@ -326,6 +354,21 @@ fn cancelled_error() -> CollabError {
     CollabError::new(codes::INVALID_STATE, "执行已取消")
 }
 
+fn tab_execution_locks() -> &'static Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>> {
+    static MAP: OnceLock<Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn tab_execution_lock(label: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    if let Ok(mut map) = tab_execution_locks().lock() {
+        return map
+            .entry(label.to_string())
+            .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+            .clone();
+    }
+    std::sync::Arc::new(tokio::sync::Mutex::new(()))
+}
+
 pub(crate) fn cleanup_label_state(label: &str) {
     if let Ok(mut m) = cancel_generations().lock() {
         m.remove(label);
@@ -333,12 +376,15 @@ pub(crate) fn cleanup_label_state(label: &str) {
     if let Ok(mut m) = runtime_injected_epochs().lock() {
         m.remove(label);
     }
+    if let Ok(mut m) = tab_execution_locks().lock() {
+        m.remove(label);
+    }
 }
 
 /// 注入到子 webview 内的轻量级零依赖自动化运行时（幂等安装，Shadow DOM 隔离 FX 浮层）。
 const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
 (() => {
-  if (window.__wiseAuto && window.__wiseAuto.version === 14) return true;
+  if (window.__wiseAuto && window.__wiseAuto.version === 16) return true;
 
   const INTERACTIVE_TAGS = new Set([
     'A', 'BUTTON', 'INPUT', 'TEXTAREA', 'SELECT', 'SUMMARY', 'OPTION'
@@ -633,6 +679,14 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
         try {
           const found = el.shadowRoot.querySelector(selector);
           if (found) return found;
+        } catch (_) {}
+      }
+      if (el.tagName === 'IFRAME') {
+        try {
+          if (el.contentDocument) {
+            const found = el.contentDocument.querySelector(selector);
+            if (found) return found;
+          }
         } catch (_) {}
       }
     }
@@ -1379,6 +1433,10 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
           if (cr.width <= 720 && cr.height <= 420) el = clickable;
         }
       }
+      // 若按钮/控件瞬时处于 disabled 状态（如表单校验/提交中），返回 notFound 触发自动等待直至可用（force=true 可跳过）
+      if (!opts.force && (el.disabled === true || el.getAttribute('aria-disabled') === 'true')) {
+        return { ok: false, notFound: true, disabled: true, error: '目标元素当前不可用(disabled): ' + opts.target };
+      }
       if (el.tagName === 'IFRAME') {
         try {
           if (!el.contentDocument) isCrossOriginIframe = true;
@@ -1771,7 +1829,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
 
   function press(opts = {}) {
     const el = opts.target ? resolveTarget(opts.target) : (document.activeElement || document.body);
-    if (!el) return { ok: false, error: '未找到目标元素' };
+    if (!el) return { ok: false, notFound: Boolean(opts.target), error: '未找到目标元素' };
     const parsed = parseKeyCombo(opts.key, opts);
     if (!parsed.key) return { ok: false, error: '缺少 key 参数' };
     const doc = el.ownerDocument || document;
@@ -1924,7 +1982,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     const behavior = opts.smooth === true ? 'smooth' : 'instant';
     if (opts.target) {
       const el = resolveTarget(opts.target);
-      if (!el) return { ok: false, error: '未找到滚动目标元素: ' + opts.target };
+      if (!el) return { ok: false, notFound: true, error: '未找到滚动目标元素: ' + opts.target };
       el.scrollIntoView({ block: 'center', inline: 'center', behavior });
       fx.highlight(el, undefined, undefined, false);
       const doc = document.documentElement;
@@ -2239,18 +2297,28 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     if (opts.load) {
       return { done: document.readyState === 'complete', readyState: document.readyState, url: location.href };
     }
+    if (opts.fn || opts.condition) {
+      const expr = String(opts.fn || opts.condition || '').trim();
+      if (!expr) return { done: true };
+      try {
+        const ok = Boolean((new Function('return (' + expr + ')'))());
+        return { done: ok };
+      } catch (_) {
+        return { done: false };
+      }
+    }
+    const wantHidden = opts.state === 'hidden' || opts.negate === true;
     if (opts.url) {
-      const ok = location.href.toLowerCase().includes(String(opts.url).toLowerCase());
-      return { done: ok, url: location.href };
+      const matched = location.href.toLowerCase().includes(String(opts.url).toLowerCase());
+      return { done: wantHidden ? !matched : matched, url: location.href };
     }
     if (opts.text) {
       const bodyText = (document.body && (document.body.innerText || document.body.textContent)) || '';
-      const ok = bodyText.toLowerCase().includes(String(opts.text).toLowerCase());
-      return { done: ok };
+      const matched = bodyText.toLowerCase().includes(String(opts.text).toLowerCase());
+      return { done: wantHidden ? !matched : matched };
     }
     if (opts.target) {
       const el = resolveTarget(opts.target);
-      const wantHidden = opts.state === 'hidden';
       const vis = Boolean(el && isVisible(el));
       return { done: wantHidden ? !vis : vis };
     }
@@ -2306,8 +2374,8 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
   function drag(opts = {}) {
     const fromEl = opts.from ? resolveTarget(opts.from) : null;
     const toEl = opts.to ? resolveTarget(opts.to) : null;
-    if (opts.from && !fromEl) return { ok: false, error: '未找到拖拽起点元素: ' + opts.from };
-    if (opts.to && !toEl) return { ok: false, error: '未找到拖拽终点元素: ' + opts.to };
+    if (opts.from && !fromEl) return { ok: false, notFound: true, error: '未找到拖拽起点元素: ' + opts.from };
+    if (opts.to && !toEl) return { ok: false, notFound: true, error: '未找到拖拽终点元素: ' + opts.to };
     if (fromEl) ensureInView(fromEl);
     if (toEl) ensureInView(toEl);
     const r1 = fromEl ? getViewportRect(fromEl) : null;
@@ -2352,7 +2420,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
 
   function highlight(opts = {}) {
     const el = resolveTarget(opts.target);
-    if (!el) return { ok: false, error: '未找到高亮目标元素: ' + opts.target };
+    if (!el) return { ok: false, notFound: true, error: '未找到高亮目标元素: ' + opts.target };
     ensureInView(el);
     const r = getViewportRect(el);
     const existing = document.getElementById('__wise-auto-spotlight-root');
@@ -2939,18 +3007,22 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       else failed.push({ field: hint, error: (res && res.error) || '填写失败' });
     }
     let submitted = false;
-    if (opts.submit) {
+    let mayOpenNewTab = false;
+    if (opts.submit && failed.length === 0) {
       const submitTarget = typeof opts.submit === 'string' ? opts.submit : 'button[type="submit"], input[type="submit"]';
       const clickRes = click({ target: submitTarget });
       submitted = Boolean(clickRes && clickRes.ok);
+      mayOpenNewTab = Boolean(clickRes && clickRes.mayOpenNewTab);
     }
     return {
       ok: failed.length === 0,
+      ...(filled.length === 0 && failed.length > 0 ? { notFound: true } : {}),
       filledCount: filled.length,
       failedCount: failed.length,
       filled,
       ...(failed.length ? { failed, error: failed[0].error } : {}),
       ...(opts.submit ? { submitted } : {}),
+      ...(mayOpenNewTab ? { mayOpenNewTab: true } : {}),
     };
   }
 
@@ -2985,7 +3057,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
   }
 
   window.__wiseAuto = {
-    version: 14,
+    version: 16,
     snapshot,
     extract,
     fillForm,
@@ -3033,10 +3105,18 @@ impl AutomationSessionGuard {
         }
     }
 
-    fn update(&self, action: &str, detail: Option<&str>) {
-        if self.active {
-            web_preview::emit_automation_state(&self.app, &self.label, true, action, detail);
+    fn switch_tab(&mut self, new_label: &str, action: &str, detail: Option<&str>) {
+        if !self.active {
+            self.label = new_label.to_string();
+            self.active = true;
+            web_preview::emit_automation_state(&self.app, new_label, true, action, detail);
+            return;
         }
+        if self.label != new_label {
+            web_preview::emit_automation_state(&self.app, &self.label, false, "idle", None);
+            self.label = new_label.to_string();
+        }
+        web_preview::emit_automation_state(&self.app, &self.label, true, action, detail);
     }
 }
 
@@ -3987,6 +4067,7 @@ async fn handle_open(app: &AppHandle, body: &Value) -> CResult<Value> {
         if current_cancel_generation(&label) != start_gen {
             return Err(cancelled_error());
         }
+        web_preview::set_active_preview_label(&label);
         let (url, title, ready, _) = read_basic_state(&wv).await;
         let mut out = json!({
             "opened": true,
@@ -4092,6 +4173,7 @@ async fn handle_open(app: &AppHandle, body: &Value) -> CResult<Value> {
                     if current_global_cancel_generation() != start_global_gen {
                         return Err(cancelled_error());
                     }
+                    web_preview::set_active_preview_label(&found.label);
                     let mut out = json!({
                         "opened": true,
                         "label": found.label,
@@ -4127,6 +4209,7 @@ async fn handle_open(app: &AppHandle, body: &Value) -> CResult<Value> {
 
     if let Some(label) = matched_label {
         if let Ok(wv) = web_preview::preview_webview_checked(app, &label) {
+            web_preview::set_active_preview_label(&label);
             let (url, title, ready, _) = read_basic_state(&wv).await;
             return Ok(json!({
                 "opened": true,
@@ -4246,6 +4329,7 @@ async fn maybe_follow_new_tab(
             if let Ok(wv) = web_preview::preview_webview_checked(app, &found.label) {
                 let (url, title, ready, has_body) = read_basic_state(&wv).await;
                 if is_page_usable(&url, &ready, found.loading, has_body, elapsed_ms) {
+                    web_preview::set_active_preview_label(&found.label);
                     if let Some(obj) = res.as_object_mut() {
                         obj.insert("openedNewTab".to_string(), json!(true));
                         obj.insert("previousLabel".to_string(), json!(source_label));
@@ -4267,6 +4351,7 @@ async fn maybe_follow_new_tab(
 
     if let Some(lbl) = new_label {
         if let Ok(wv) = web_preview::preview_webview_checked(app, &lbl) {
+            web_preview::set_active_preview_label(&lbl);
             let (url, title, ready, _) = read_basic_state(&wv).await;
             if let Some(obj) = res.as_object_mut() {
                 obj.insert("openedNewTab".to_string(), json!(true));
@@ -4292,7 +4377,9 @@ fn resolve_auto_wait_ms(body: &Value, default_ms: u64) -> u64 {
     {
         return explicit.min(30_000);
     }
-    if str_field(body, &["target", "selector"]).is_some() {
+    if str_field(body, &["target", "selector", "from", "to"]).is_some()
+        || body.get("fields").and_then(Value::as_object).map(|m| !m.is_empty()).unwrap_or(false)
+    {
         default_ms
     } else {
         0
@@ -4344,10 +4431,14 @@ async fn call_runtime_with_auto_wait(
     Ok(last)
 }
 
-/// 若同标签页点击/提交触发了整页导航，自动等待页面达到可用态再返回，避免 `--snapshot` 读到旧页面。
+/// 若同标签页点击/提交触发了整页导航、SPA 路由跳转（pushState/hash）或异步 window.open，
+/// 自动等待目标页面达到可用态再返回，避免 `--snapshot` 或后续 batch 步骤读到旧页面，且不卡死 SPA 路由。
 async fn maybe_wait_same_tab_nav(
+    app: &AppHandle,
     wv: &tauri::Webview,
     label: &str,
+    prev_nw_seq: u64,
+    prev_labels: &HashSet<String>,
     prev_seq: u64,
     prev_finished: u64,
     prev_url: &str,
@@ -4360,25 +4451,50 @@ async fn maybe_wait_same_tab_nav(
     if out.get("openedNewTab").and_then(Value::as_bool) == Some(true) {
         return Ok(out);
     }
-    let mut nav_started = web_preview::page_load_seq(label) != prev_seq
-        || wv.url().map(|u| u.as_str().to_string()).unwrap_or_default() != prev_url;
-    if !nav_started {
-        tokio::time::sleep(Duration::from_millis(60)).await;
+    let mut seq_bumped = web_preview::page_load_seq(label) != prev_seq;
+    let mut finished = web_preview::last_page_load_finished_ms(label) > prev_finished;
+    let mut url_changed = wv.url().map(|u| u.as_str().to_string()).unwrap_or_default() != prev_url;
+    let mut new_tab_triggered = prev_nw_seq > 0 && web_preview::current_new_window_seq() > prev_nw_seq;
+    if !seq_bumped && !finished && !url_changed && !new_tab_triggered {
+        web_preview::wait_state_change_or_timeout(Duration::from_millis(60)).await;
         if current_cancel_generation(label) != start_gen {
             return Err(cancelled_error());
         }
-        nav_started = web_preview::page_load_seq(label) != prev_seq
-            || wv.url().map(|u| u.as_str().to_string()).unwrap_or_default() != prev_url;
+        seq_bumped = web_preview::page_load_seq(label) != prev_seq;
+        finished = web_preview::last_page_load_finished_ms(label) > prev_finished;
+        url_changed = wv.url().map(|u| u.as_str().to_string()).unwrap_or_default() != prev_url;
+        new_tab_triggered = prev_nw_seq > 0 && web_preview::current_new_window_seq() > prev_nw_seq;
+        // 兜底检测 SPA pushState/hashchange：部分场景 WKWebView::url() 更新滞后于 JS location.href
+        if !seq_bumped && !finished && !url_changed && !new_tab_triggered && !prev_url.is_empty() {
+            if let Ok(Value::String(js_url)) =
+                eval_webview_json(wv, "JSON.stringify(location.href)", 400).await
+            {
+                if !js_url.is_empty() && js_url != prev_url {
+                    url_changed = true;
+                }
+            }
+        }
     }
-    if !nav_started {
+    if new_tab_triggered {
+        return maybe_follow_new_tab(app, label, prev_nw_seq, prev_labels, false, start_gen, out).await;
+    }
+    if !seq_bumped && !finished && !url_changed {
         return Ok(out);
     }
-    if wait_for_webview_ready(wv, label, prev_finished, prev_seq, 6_000, start_gen).await {
+    let is_spa_nav = !seq_bumped && !finished && url_changed;
+    if is_spa_nav {
+        if wait_for_spa_content_settled(wv, label, start_gen, 1_200).await {
+            return Err(cancelled_error());
+        }
+    } else if wait_for_webview_ready(wv, label, prev_finished, prev_seq, 6_000, start_gen).await {
         return Err(cancelled_error());
     }
     let (url, title, ready, _) = read_basic_state(wv).await;
     if let Some(obj) = out.as_object_mut() {
         obj.insert("navigated".to_string(), json!(true));
+        if is_spa_nav {
+            obj.insert("spaNavigated".to_string(), json!(true));
+        }
         obj.insert("url".to_string(), json!(url));
         obj.insert("title".to_string(), json!(title));
         obj.insert("readyState".to_string(), json!(ready));
@@ -4511,11 +4627,38 @@ async fn run_single_action(
             } else {
                 json!({ "fields": body })
             };
-            let res = call_runtime(wv, "fillForm", &payload, timeout_ms)
-                .await
-                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
+            let has_submit = payload.get("submit").map(|v| match v {
+                Value::Bool(b) => *b,
+                Value::String(s) => !s.trim().is_empty(),
+                _ => false,
+            }).unwrap_or(false);
+            let prev_nw_seq = if has_submit { web_preview::current_new_window_seq() } else { 0 };
+            let prev_seq = if has_submit { web_preview::page_load_seq(label) } else { 0 };
+            let prev_finished = if has_submit { web_preview::last_page_load_finished_ms(label) } else { 0 };
+            let prev_url = if has_submit {
+                wv.url().map(|u| u.as_str().to_string()).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let prev_labels: HashSet<String> = if has_submit {
+                web_preview::list_preview_tabs(app)
+                    .into_iter()
+                    .map(|t| t.label)
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+            let form_wait = resolve_auto_wait_ms(&payload, default_auto_wait_ms);
+            let res = call_runtime_with_auto_wait(wv, label, "fillForm", &payload, timeout_ms, form_wait).await?;
             let checked = check_runtime_ok(res, label)?;
-            maybe_attach_post_snapshot(app, label, body, start_gen, checked).await
+            let settled = if has_submit && checked.get("submitted").and_then(Value::as_bool) == Some(true) {
+                let may_open = checked.get("mayOpenNewTab").and_then(Value::as_bool).unwrap_or(false);
+                let followed = maybe_follow_new_tab(app, label, prev_nw_seq, &prev_labels, may_open, start_gen, checked).await?;
+                maybe_wait_same_tab_nav(app, wv, label, prev_nw_seq, &prev_labels, prev_seq, prev_finished, &prev_url, start_gen, followed).await?
+            } else {
+                checked
+            };
+            maybe_attach_post_snapshot(app, label, body, start_gen, settled).await
         }
         "snapshot" => {
             let res = call_runtime(wv, "snapshot", body, timeout_ms)
@@ -4578,7 +4721,7 @@ async fn run_single_action(
             };
             let may_open = checked.get("mayOpenNewTab").and_then(Value::as_bool).unwrap_or(false);
             let followed = maybe_follow_new_tab(app, label, prev_nw_seq, &prev_labels, may_open, start_gen, checked).await?;
-            let settled = maybe_wait_same_tab_nav(wv, label, prev_seq, prev_finished, &prev_url, start_gen, followed).await?;
+            let settled = maybe_wait_same_tab_nav(app, wv, label, prev_nw_seq, &prev_labels, prev_seq, prev_finished, &prev_url, start_gen, followed).await?;
             maybe_attach_post_snapshot(app, label, body, start_gen, settled).await
         }
         "fill" => {
@@ -4600,7 +4743,7 @@ async fn run_single_action(
             let settled = if enter {
                 let may_open = checked.get("mayOpenNewTab").and_then(Value::as_bool).unwrap_or(false);
                 let followed = maybe_follow_new_tab(app, label, prev_nw_seq, &prev_labels, may_open, start_gen, checked).await?;
-                maybe_wait_same_tab_nav(wv, label, prev_seq, prev_finished, &prev_url, start_gen, followed).await?
+                maybe_wait_same_tab_nav(app, wv, label, prev_nw_seq, &prev_labels, prev_seq, prev_finished, &prev_url, start_gen, followed).await?
             } else {
                 checked
             };
@@ -4673,15 +4816,13 @@ async fn run_single_action(
                 }
                 meta_out
             } else {
-                let res = call_runtime(wv, "press", body, timeout_ms)
-                    .await
-                    .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
+                let res = call_runtime_with_auto_wait(wv, label, "press", body, timeout_ms, auto_wait_ms).await?;
                 check_runtime_ok(res, label)?
             };
             let settled = if is_enter {
                 let may_open = checked.get("mayOpenNewTab").and_then(Value::as_bool).unwrap_or(false);
                 let followed = maybe_follow_new_tab(app, label, prev_nw_seq, &prev_labels, may_open, start_gen, checked).await?;
-                maybe_wait_same_tab_nav(wv, label, prev_seq, prev_finished, &prev_url, start_gen, followed).await?
+                maybe_wait_same_tab_nav(app, wv, label, prev_nw_seq, &prev_labels, prev_seq, prev_finished, &prev_url, start_gen, followed).await?
             } else {
                 checked
             };
@@ -4704,16 +4845,12 @@ async fn run_single_action(
             maybe_attach_post_snapshot(app, label, body, start_gen, checked).await
         }
         "scroll" => {
-            let res = call_runtime(wv, "scroll", body, timeout_ms)
-                .await
-                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
+            let res = call_runtime_with_auto_wait(wv, label, "scroll", body, timeout_ms, auto_wait_ms).await?;
             let checked = check_runtime_ok(res, label)?;
             maybe_attach_post_snapshot(app, label, body, start_gen, checked).await
         }
         "drag" => {
-            let res = call_runtime(wv, "drag", body, timeout_ms)
-                .await
-                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
+            let res = call_runtime_with_auto_wait(wv, label, "drag", body, timeout_ms, auto_wait_ms).await?;
             check_runtime_ok(res, label)
         }
         "find" | "locate" => {
@@ -4723,9 +4860,7 @@ async fn run_single_action(
             check_runtime_ok(res, label)
         }
         "highlight" => {
-            let res = call_runtime(wv, "highlight", body, timeout_ms)
-                .await
-                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
+            let res = call_runtime_with_auto_wait(wv, label, "highlight", body, timeout_ms, auto_wait_ms).await?;
             check_runtime_ok(res, label)
         }
         "upload" => {
@@ -4871,8 +5006,8 @@ async fn run_single_action(
             Ok(out)
         }
         "eval" => {
-            let expr = str_field(body, &["script", "expression", "code", "js"])
-                .ok_or_else(|| CollabError::invalid("缺少 script/expression 参数"))?;
+            let expr = str_field(body, &["script", "expression", "expr", "code", "js"])
+                .ok_or_else(|| CollabError::invalid("缺少 script/expression/expr 参数"))?;
             let job_id = format!("j{}", uuid::Uuid::new_v4().simple());
             let start_gen = current_cancel_generation(label);
             let is_async_expr = expr.contains("await ") || expr.contains("await(");
@@ -5118,20 +5253,46 @@ async fn run_single_action(
             }
             Ok(out)
         }
-        "back" => {
-            wv.eval("history.back()")
+        "back" | "forward" | "reload" => {
+            let prev_seq = web_preview::page_load_seq(label);
+            let prev_finished = web_preview::last_page_load_finished_ms(label);
+            let prev_url = wv.url().map(|u| u.as_str().to_string()).unwrap_or_default();
+            let js = match action {
+                "back" => "history.back()",
+                "forward" => "history.forward()",
+                _ => "location.reload()",
+            };
+            wv.eval(js)
                 .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e.to_string()))?;
-            Ok(json!({ "ok": true, "label": label, "action": "back" }))
-        }
-        "forward" => {
-            wv.eval("history.forward()")
-                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e.to_string()))?;
-            Ok(json!({ "ok": true, "label": label, "action": "forward" }))
-        }
-        "reload" => {
-            wv.eval("location.reload()")
-                .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e.to_string()))?;
-            Ok(json!({ "ok": true, "label": label, "action": "reload" }))
+            let wait = bool_field(body, &["wait"], true);
+            let mut out = json!({ "ok": true, "label": label, "action": action });
+            if wait {
+                let nav_timeout = u64_field(body, &["timeoutMs", "timeout"], 6_000).clamp(500, 30_000);
+                if action == "reload" {
+                    if wait_for_webview_ready(wv, label, prev_finished, prev_seq, nav_timeout, start_gen).await {
+                        return Err(cancelled_error());
+                    }
+                    let (url, title, ready, _) = read_basic_state(wv).await;
+                    if let Some(obj) = out.as_object_mut() {
+                        obj.insert("navigated".to_string(), json!(true));
+                        obj.insert("url".to_string(), json!(url));
+                        obj.insert("title".to_string(), json!(title));
+                        obj.insert("readyState".to_string(), json!(ready));
+                    }
+                } else {
+                    let empty_labels = HashSet::new();
+                    out = maybe_wait_same_tab_nav(app, wv, label, 0, &empty_labels, prev_seq, prev_finished, &prev_url, start_gen, out).await?;
+                    if out.get("url").is_none() {
+                        let (url, title, ready, _) = read_basic_state(wv).await;
+                        if let Some(obj) = out.as_object_mut() {
+                            obj.insert("url".to_string(), json!(url));
+                            obj.insert("title".to_string(), json!(title));
+                            obj.insert("readyState".to_string(), json!(ready));
+                        }
+                    }
+                }
+            }
+            maybe_attach_post_snapshot(app, label, body, start_gen, out).await
         }
         "close" => {
             web_preview::web_preview_close(app.clone(), label.to_string())
@@ -5188,18 +5349,39 @@ fn describe_action_detail(action: &str, body: &Value) -> Option<String> {
     }
 }
 
-/// 判断某个 batch 步骤是否为纯页面内 DOM 动作（无导航/新标签/截图/后置快照），
+/// 判断某个 batch 步骤是否为纯页面内 DOM 动作（无导航/新标签/截图/后置快照/原生事件/可选容错），
 /// 连续 >= 2 个此类步骤可合并为单次 `runDomBatch` IPC 调用执行，大幅降低往返开销。
 fn is_coalescable_dom_step(action: &str, step_body: &Value) -> bool {
-    if bool_field(step_body, &["snapshot"], false) || target_tab_arg(step_body).is_some() {
+    if bool_field(step_body, &["snapshot"], false)
+        || bool_field(step_body, &["optional"], false)
+        || target_tab_arg(step_body).is_some()
+    {
+        return false;
+    }
+    if step_body
+        .get("waitMs")
+        .or_else(|| step_body.get("wait"))
+        .and_then(Value::as_u64)
+        .map(|ms| ms > 0)
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    if u64_field(step_body, &["retries", "retry"], 0) > 0
+        || u64_field(step_body, &["delayMs", "waitAfterMs"], 0) > 0
+    {
         return false;
     }
     match action {
         "fill" => !bool_field(step_body, &["enter"], false),
-        "type" | "select" | "hover" | "scroll" | "highlight" => true,
-        "press" | "key" => !str_field(step_body, &["key"])
-            .map(|k| k.eq_ignore_ascii_case("enter") || k.eq_ignore_ascii_case("return"))
-            .unwrap_or(false),
+        "type" | "select" | "scroll" | "highlight" => true,
+        // hover 需走 macOS 原生 MouseMoved 激活 CSS :hover 菜单，不合并进纯 JS runDomBatch
+        "press" | "key" => {
+            !bool_field(step_body, &["native"], false)
+                && !str_field(step_body, &["key"])
+                    .map(|k| k.eq_ignore_ascii_case("enter") || k.eq_ignore_ascii_case("return"))
+                    .unwrap_or(false)
+        }
         _ => false,
     }
 }
@@ -5237,6 +5419,7 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
         .collect::<CResult<Vec<_>>>()?;
 
     let continue_on_error = bool_field(body, &["continueOnError"], false);
+    let snapshot_on_error = bool_field(body, &["snapshotOnError"], true);
     let start_global_gen = current_global_cancel_generation();
     let mut current_tab = target_tab_arg(body).map(str::to_string);
     let mut guard: Option<AutomationSessionGuard> = None;
@@ -5244,6 +5427,7 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
     let mut results: Vec<Value> = Vec::with_capacity(normalized_steps.len());
     let mut all_ok = true;
     let total = normalized_steps.len();
+    let mut skip_coalesce_idx: Option<usize> = None;
 
     let mut idx = 0usize;
     while idx < total {
@@ -5271,17 +5455,37 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
         }
         let step_started = Instant::now();
         let (ref action, ref step_body) = normalized_steps[idx];
-        if action == "open" {
-            match handle_open(app, step_body).await {
+        let is_optional = bool_field(step_body, &["optional"], false);
+
+        if action == "open" || action == "search" {
+            let mut nav_body = step_body.clone();
+            if target_tab_arg(&nav_body).is_none() {
+                if let Some(ref lbl) = current_tab {
+                    if bool_field(&nav_body, &["sameTab", "reuseTab", "reuse"], false) {
+                        if let Some(obj) = nav_body.as_object_mut() {
+                            obj.insert("tab".to_string(), json!(lbl));
+                        }
+                    }
+                }
+            }
+            let nav_res = if action == "search" {
+                handle_search(app, &nav_body).await
+            } else {
+                handle_open(app, &nav_body).await
+            };
+            match nav_res {
                 Ok(val) => {
                     if let Some(lbl) = val.get("label").and_then(Value::as_str) {
                         current_tab = Some(lbl.to_string());
-                        if guard.is_none() {
+                        tracked_gen = Some((lbl.to_string(), current_cancel_generation(lbl)));
+                        if let Some(ref mut g) = guard {
+                            g.switch_tab(lbl, "batch", Some(action));
+                        } else {
                             guard = Some(AutomationSessionGuard::start(
                                 app,
                                 lbl,
                                 "batch",
-                                Some("open"),
+                                Some(action),
                             ));
                         }
                     }
@@ -5294,15 +5498,26 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
                     }));
                 }
                 Err(err) => {
-                    all_ok = false;
-                    results.push(json!({
-                        "index": idx,
-                        "action": action,
-                        "ok": false,
-                        "error": err.message,
-                    }));
-                    if !continue_on_error {
-                        break;
+                    if is_optional {
+                        results.push(json!({
+                            "index": idx,
+                            "action": action,
+                            "ok": true,
+                            "skipped": true,
+                            "optional": true,
+                            "error": err.message,
+                        }));
+                    } else {
+                        all_ok = false;
+                        results.push(json!({
+                            "index": idx,
+                            "action": action,
+                            "ok": false,
+                            "error": err.message,
+                        }));
+                        if !continue_on_error {
+                            break;
+                        }
                     }
                 }
             }
@@ -5322,16 +5537,19 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
         let wv = web_preview::preview_webview_checked(app, &label)
             .map_err(|e| CollabError::new(codes::NOT_FOUND, e))?;
 
-        // 合并连续的纯 DOM 操作为单次页面内批执行（例如连续多字段 fill + select + scroll）
-        if is_coalescable_dom_step(action, step_body) {
+        // 合并连续的纯 DOM 操作为单次页面内批执行（例如连续多字段 fill + select + scroll）；
+        // 若中间某步返回 notFound，无缝回退到单步自动等待（call_runtime_with_auto_wait）重试而非直接失败。
+        if skip_coalesce_idx != Some(idx) && is_coalescable_dom_step(action, step_body) {
             let mut end = idx + 1;
-            while end < total && is_coalescable_dom_step(&normalized_steps[end].0, &normalized_steps[end].1) {
+            while end < total
+                && is_coalescable_dom_step(&normalized_steps[end].0, &normalized_steps[end].1)
+            {
                 end += 1;
             }
             if end - idx >= 2 {
                 let batch_detail = format!("{}-{}/{total} · 批量 DOM 操作", idx + 1, end);
-                if let Some(ref g) = guard {
-                    g.update("batch", Some(&batch_detail));
+                if let Some(ref mut g) = guard {
+                    g.switch_tab(&label, "batch", Some(&batch_detail));
                 } else {
                     guard = Some(AutomationSessionGuard::start(
                         app,
@@ -5343,13 +5561,16 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
                 let js_steps: Vec<Value> = (idx..end)
                     .map(|k| prepare_dom_batch_step(&normalized_steps[k].0, &normalized_steps[k].1))
                     .collect();
-                let batch_res = call_runtime(
-                    &wv,
-                    "runDomBatch",
-                    &json!({ "steps": js_steps, "continueOnError": continue_on_error }),
-                    DEFAULT_EVAL_TIMEOUT_MS,
-                )
-                .await
+                let batch_res = {
+                    let _tab_lock = tab_execution_lock(&label).lock_owned().await;
+                    call_runtime(
+                        &wv,
+                        "runDomBatch",
+                        &json!({ "steps": js_steps, "continueOnError": false }),
+                        DEFAULT_EVAL_TIMEOUT_MS,
+                    )
+                    .await
+                }
                 .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
                 let elapsed = step_started.elapsed().as_millis() as u64;
                 let sub_results = batch_res
@@ -5358,10 +5579,16 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
                     .cloned()
                     .unwrap_or_default();
                 let mut stopped = false;
+                let mut fallback_idx: Option<usize> = None;
                 for (offset, item) in sub_results.into_iter().enumerate() {
                     let step_idx = idx + offset;
                     let step_act = &normalized_steps[step_idx].0;
                     if item.get("ok").and_then(Value::as_bool) == Some(false) {
+                        if item.get("notFound").and_then(Value::as_bool) == Some(true) {
+                            // 遇到动态尚未挂载的元素，回退为单步自动等待执行
+                            fallback_idx = Some(step_idx);
+                            break;
+                        }
                         all_ok = false;
                         let err_msg = item
                             .get("error")
@@ -5377,6 +5604,9 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
                             stopped = true;
                             break;
                         }
+                        // continueOnError 模式下继续从失败步的下一步执行
+                        fallback_idx = Some(step_idx + 1);
+                        break;
                     } else {
                         results.push(json!({
                             "index": step_idx,
@@ -5390,9 +5620,17 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
                 if stopped {
                     break;
                 }
+                if let Some(next_idx) = fallback_idx {
+                    skip_coalesce_idx = Some(next_idx);
+                    idx = next_idx;
+                    continue;
+                }
                 idx = end;
                 continue;
             }
+        }
+        if skip_coalesce_idx == Some(idx) {
+            skip_coalesce_idx = None;
         }
 
         let detail = describe_action_detail(action, step_body);
@@ -5401,8 +5639,8 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
             None if total > 1 => Some(format!("{}/{total}", idx + 1)),
             other => other,
         };
-        if let Some(ref g) = guard {
-            g.update(action, progress_detail.as_deref());
+        if let Some(ref mut g) = guard {
+            g.switch_tab(&label, action, progress_detail.as_deref());
         } else {
             guard = Some(AutomationSessionGuard::start(
                 app,
@@ -5412,38 +5650,137 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
             ));
         }
 
-        let step_auto_wait = if idx > 0 {
+        // optional 步骤默认不做 1.5s 等待（除非显式指定 waitMs），避免关闭不存在弹窗时拖慢整条链路
+        let step_auto_wait = if is_optional {
+            0
+        } else if idx > 0 {
             DEFAULT_BATCH_AUTO_WAIT_MS
         } else {
             DEFAULT_AUTO_WAIT_MS
         };
-        match run_single_action(app, &label, &wv, action, step_body, step_auto_wait).await {
+        let max_retries = u64_field(step_body, &["retries", "retry"], 0).min(3) as usize;
+        let delay_after_ms = u64_field(step_body, &["delayMs", "waitAfterMs"], 0).min(10_000);
+        let mut attempts_used = 0usize;
+        let step_outcome = loop {
+            let attempt_res = {
+                let _tab_lock = tab_execution_lock(&label).lock_owned().await;
+                run_single_action(app, &label, &wv, action, step_body, step_auto_wait).await
+            };
+            match attempt_res {
+                Ok(val) => break Ok(val),
+                Err(err) => {
+                    let cancelled = current_global_cancel_generation() != start_global_gen
+                        || tracked_gen
+                            .as_ref()
+                            .map(|(l, g)| current_cancel_generation(l) != *g)
+                            .unwrap_or(false);
+                    if cancelled || attempts_used >= max_retries {
+                        break Err(err);
+                    }
+                    attempts_used += 1;
+                    let mut slept = 0u64;
+                    while slept < 250 {
+                        let chunk = (250 - slept).min(50);
+                        tokio::time::sleep(Duration::from_millis(chunk)).await;
+                        slept += chunk;
+                        if current_global_cancel_generation() != start_global_gen
+                            || tracked_gen
+                                .as_ref()
+                                .map(|(l, g)| current_cancel_generation(l) != *g)
+                                .unwrap_or(false)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+        };
+        match step_outcome {
             Ok(val) => {
-                // 若 click / fill --enter 打开了新标签页，后续 batch 步骤自动跟随到新标签页
-                if val.get("openedNewTab").and_then(Value::as_bool) == Some(true) {
+                let opened_new_tab = val.get("openedNewTab").and_then(Value::as_bool) == Some(true);
+                let navigated = val.get("navigated").and_then(Value::as_bool) == Some(true);
+                if action == "close" {
+                    current_tab = None;
+                    tracked_gen = None;
+                    guard = None;
+                } else if opened_new_tab {
+                    // 若 click / fill --enter / fill-form 打开了新标签页，后续 batch 步骤自动跟随到新标签页并切换高亮边框
                     if let Some(new_lbl) = val.get("label").and_then(Value::as_str) {
                         current_tab = Some(new_lbl.to_string());
                         tracked_gen = Some((new_lbl.to_string(), current_cancel_generation(new_lbl)));
+                        if let Some(ref mut g) = guard {
+                            g.switch_tab(new_lbl, "batch", Some("跟随新标签页"));
+                        }
                     }
                 }
-                results.push(json!({
+                let mut step_rec = json!({
                     "index": idx,
                     "action": action,
                     "ok": true,
                     "elapsedMs": step_started.elapsed().as_millis() as u64,
                     "data": val,
-                }));
+                });
+                if attempts_used > 0 {
+                    if let Some(obj) = step_rec.as_object_mut() {
+                        obj.insert("attempts".to_string(), json!(attempts_used + 1));
+                    }
+                }
+                results.push(step_rec);
+                // 若当前步触发了页面跳转且后续还有 DOM 交互步，短暂等待 SPA 内容稳定，避免下一步命中骨架屏
+                if (opened_new_tab || navigated) && idx + 1 < total {
+                    let next_act = normalized_steps[idx + 1].0.as_str();
+                    if !matches!(next_act, "open" | "search" | "wait" | "close" | "switch" | "focus" | "tabs") {
+                        if let Some(ref next_lbl) = current_tab {
+                            if let Ok(next_wv) = web_preview::preview_webview_checked(app, next_lbl) {
+                                let next_gen = tracked_gen
+                                    .as_ref()
+                                    .map(|(_, g)| *g)
+                                    .unwrap_or_else(|| current_cancel_generation(next_lbl));
+                                let _ = wait_for_spa_content_settled(&next_wv, next_lbl, next_gen, 800).await;
+                            }
+                        }
+                    }
+                }
+                if delay_after_ms > 0 {
+                    let mut slept = 0u64;
+                    while slept < delay_after_ms {
+                        let chunk = (delay_after_ms - slept).min(50);
+                        tokio::time::sleep(Duration::from_millis(chunk)).await;
+                        slept += chunk;
+                        if current_global_cancel_generation() != start_global_gen
+                            || tracked_gen
+                                .as_ref()
+                                .map(|(l, g)| current_cancel_generation(l) != *g)
+                                .unwrap_or(false)
+                        {
+                            break;
+                        }
+                    }
+                }
             }
             Err(err) => {
-                all_ok = false;
-                results.push(json!({
-                    "index": idx,
-                    "action": action,
-                    "ok": false,
-                    "error": err.message,
-                }));
-                if !continue_on_error {
-                    break;
+                if is_optional {
+                    results.push(json!({
+                        "index": idx,
+                        "action": action,
+                        "ok": true,
+                        "skipped": true,
+                        "optional": true,
+                        "elapsedMs": step_started.elapsed().as_millis() as u64,
+                        "error": err.message,
+                    }));
+                } else {
+                    all_ok = false;
+                    results.push(json!({
+                        "index": idx,
+                        "action": action,
+                        "ok": false,
+                        "elapsedMs": step_started.elapsed().as_millis() as u64,
+                        "error": err.message,
+                    }));
+                    if !continue_on_error {
+                        break;
+                    }
                 }
             }
         }
@@ -5465,11 +5802,30 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
                 out = final_out;
             }
         }
+    } else if !all_ok && snapshot_on_error {
+        // 连续操作中途失败时自动附带轻量视口快照，让 Agent 单轮内即可看清现场并恢复，省去额外 inspect 往返
+        if let Some(ref lbl) = current_tab {
+            if let Ok(err_wv) = web_preview::preview_webview_checked(app, lbl) {
+                if let Ok(snap) = call_runtime(
+                    &err_wv,
+                    "snapshot",
+                    &json!({ "interactive": true, "viewport": true, "summary": true, "maxNodes": 80, "maxChars": 10000 }),
+                    2500,
+                )
+                .await
+                {
+                    if let Some(obj) = out.as_object_mut() {
+                        obj.insert("errorSnapshot".to_string(), snap);
+                    }
+                }
+            }
+        }
     }
     Ok(out)
 }
 
-/// 兼容简洁写法（如 `{"click":"@e3"}`、`{"fill":"@e2","value":"hi"}`、`{"wait":300}`）
+/// 兼容简洁写法（如 `{"click":"@e3"}`、`{"fill":"@e2","value":"hi"}`、`{"wait":300}`、
+/// `{"wait":{"idle":true}}`、`{"snapshot":{"diff":true}}`、`{"assert":{"visible":"@e1"}}`）
 /// 与标准写法（如 `{"action":"click","target":"@e3"}`）。
 pub(crate) fn normalize_batch_step(step: &Value) -> CResult<(String, Value)> {
     let obj = step
@@ -5480,6 +5836,7 @@ pub(crate) fn normalize_batch_step(step: &Value) -> CResult<(String, Value)> {
     }
     const SHORTHANDS: &[(&str, &str)] = &[
         ("open", "url"),
+        ("search", "query"),
         ("click", "target"),
         ("fill", "target"),
         ("type", "target"),
@@ -5510,6 +5867,9 @@ pub(crate) fn normalize_batch_step(step: &Value) -> CResult<(String, Value)> {
         ("storage", "op"),
         ("cookies", "op"),
         ("dialog", "mode"),
+        ("switch", "tab"),
+        ("focus", "tab"),
+        ("close", "tab"),
         ("back", "noop"),
         ("forward", "noop"),
         ("reload", "noop"),
@@ -5518,12 +5878,39 @@ pub(crate) fn normalize_batch_step(step: &Value) -> CResult<(String, Value)> {
         if let Some(val) = obj.get(*key) {
             let mut body = step.clone();
             if let Some(m) = body.as_object_mut() {
-                if *key == "wait" && val.is_string() {
+                if let Some(nested) = val.as_object() {
+                    // 对象简写（如 {"wait":{"idle":true}}、{"snapshot":{"diff":true}}、{"assert":{"visible":"@e1"}}）
+                    // 自动将嵌套字段展平到步骤体中；fill-form 的对象值本身即 fields（除非显式包含 "fields" 键）
+                    if (*key == "fill-form" || *key == "fillform") && !nested.contains_key("fields") {
+                        if !m.contains_key("fields") {
+                            m.insert("fields".to_string(), val.clone());
+                        }
+                    } else {
+                        for (nk, nv) in nested {
+                            m.entry(nk.clone()).or_insert_with(|| nv.clone());
+                        }
+                        if *key == "assert" && !m.contains_key("kind") {
+                            for kind_key in ["visible", "hidden", "checked", "text", "url", "title", "value"] {
+                                if let Some(kv) = nested.get(kind_key) {
+                                    m.insert("kind".to_string(), json!(kind_key));
+                                    if matches!(kind_key, "visible" | "hidden" | "checked") {
+                                        m.entry("target".to_string()).or_insert_with(|| kv.clone());
+                                    } else {
+                                        m.entry("expected".to_string()).or_insert_with(|| kv.clone());
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                } else if *key == "wait" && val.is_string() {
                     m.insert("target".to_string(), val.clone());
                 } else if *key == "wait" && val.is_u64() {
                     m.insert("ms".to_string(), val.clone());
+                } else if *key == "close" && val.is_boolean() {
+                    // {"close": true} 关闭当前标签页，不覆盖 tab 字段
                 } else if *mapped_field != "noop" && !m.contains_key(*mapped_field) {
-                    if *key != "snapshot" && *key != "screenshot" || val.is_boolean() {
+                    if (*key != "snapshot" && *key != "screenshot") || val.is_boolean() {
                         m.insert((*mapped_field).to_string(), val.clone());
                     }
                 }
@@ -5696,6 +6083,7 @@ pub async fn dispatch_management(app: &AppHandle, cmd: &str, body: Value) -> CRe
                 .map_err(|e| CollabError::new(codes::NOT_FOUND, e))?;
             let wv = web_preview::preview_webview_checked(app, &label)
                 .map_err(|e| CollabError::new(codes::NOT_FOUND, e))?;
+            let _tab_lock = tab_execution_lock(&label).lock_owned().await;
             let detail = describe_action_detail(sub, &body);
             let _guard = AutomationSessionGuard::start(app, &label, sub, detail.as_deref());
             run_single_action(app, &label, &wv, sub, &body, DEFAULT_AUTO_WAIT_MS).await
@@ -5862,7 +6250,15 @@ pub fn format_compact_text(cmd: &str, val: &Value) -> String {
         "fill-form" | "fillform" | "fill_form" => {
             let filled = val.get("filledCount").and_then(Value::as_u64).unwrap_or(0);
             let failed = val.get("failedCount").and_then(Value::as_u64).unwrap_or(0);
-            out.push_str(&format!("[ok] fill-form filled={filled} failed={failed} (tab={label})\n"));
+            let new_tab = val.get("openedNewTab").and_then(Value::as_bool) == Some(true);
+            let navigated = val.get("navigated").and_then(Value::as_bool) == Some(true);
+            out.push_str(&format!("[ok] fill-form filled={filled} failed={failed} (tab={label})"));
+            if new_tab {
+                out.push_str(&format!(" -> newTab({label}): {title} | {url}"));
+            } else if navigated {
+                out.push_str(&format!(" -> navigated: {title} | {url}"));
+            }
+            out.push('\n');
             if let Some(snap) = val.get("snapshot") {
                 append_snapshot_compact(&mut out, snap);
             }
@@ -5914,7 +6310,10 @@ pub fn format_compact_text(cmd: &str, val: &Value) -> String {
                 for st in steps {
                     let idx = st.get("index").and_then(Value::as_u64).unwrap_or(0) + 1;
                     let act = st.get("action").and_then(Value::as_str).unwrap_or("");
-                    if st.get("ok").and_then(Value::as_bool) == Some(true) {
+                    if st.get("skipped").and_then(Value::as_bool) == Some(true) {
+                        let err = st.get("error").and_then(Value::as_str).unwrap_or("skipped");
+                        out.push_str(&format!("#{idx} [skip] {act}: {err}\n"));
+                    } else if st.get("ok").and_then(Value::as_bool) == Some(true) {
                         if let Some(data) = st.get("data") {
                             let line = format_compact_text(act, data);
                             out.push_str(&format!("#{idx} {line}"));
@@ -5929,6 +6328,11 @@ pub fn format_compact_text(cmd: &str, val: &Value) -> String {
             }
             if let Some(snap) = val.get("snapshot") {
                 append_snapshot_compact(&mut out, snap);
+            } else if let Some(err_snap) = val.get("errorSnapshot") {
+                let err_title = err_snap.get("title").and_then(Value::as_str).unwrap_or("");
+                let err_url = err_snap.get("url").and_then(Value::as_str).unwrap_or("");
+                out.push_str(&format!("--- error-state: {err_title} | {err_url} ---\n"));
+                append_snapshot_compact(&mut out, err_snap);
             }
             out
         }
@@ -5940,8 +6344,19 @@ pub fn format_compact_text(cmd: &str, val: &Value) -> String {
                     let r = m.get("ref").and_then(Value::as_str).unwrap_or("");
                     let role = m.get("role").and_then(Value::as_str).unwrap_or("");
                     let name = m.get("name").and_then(Value::as_str).unwrap_or("");
-                    let x = m.get("x").and_then(Value::as_f64).map(|v| v.round() as i64).unwrap_or(0);
-                    let y = m.get("y").and_then(Value::as_f64).map(|v| v.round() as i64).unwrap_or(0);
+                    let rect = m.get("rect");
+                    let x = rect
+                        .and_then(|rc| rc.get("x"))
+                        .or_else(|| m.get("x"))
+                        .and_then(Value::as_f64)
+                        .map(|v| v.round() as i64)
+                        .unwrap_or(0);
+                    let y = rect
+                        .and_then(|rc| rc.get("y"))
+                        .or_else(|| m.get("y"))
+                        .and_then(Value::as_f64)
+                        .map(|v| v.round() as i64)
+                        .unwrap_or(0);
                     out.push_str(&format!("{r} [{role}] \"{name}\" ({x},{y})\n"));
                 }
             }
@@ -5954,12 +6369,23 @@ pub fn format_compact_text(cmd: &str, val: &Value) -> String {
             out
         }
         "diagnostics" => {
-            let errs = val.get("errors").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
-            let cons = val.get("console").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
-            let net = val.get("failedNetwork").or_else(|| val.get("network")).and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
-            let inf = val.get("inflight").and_then(Value::as_u64).unwrap_or(0);
+            let uncaught_arr = val.get("uncaughtErrors").or_else(|| val.get("errors")).and_then(Value::as_array);
+            let console_arr = val.get("consoleErrors").or_else(|| val.get("console")).and_then(Value::as_array);
+            let net_arr = val
+                .get("failedRequests")
+                .or_else(|| val.get("failedNetwork"))
+                .or_else(|| val.get("network"))
+                .and_then(Value::as_array);
+            let errs = uncaught_arr.map(|a| a.len()).unwrap_or(0);
+            let cons = console_arr.map(|a| a.len()).unwrap_or(0);
+            let net = net_arr.map(|a| a.len()).unwrap_or(0);
+            let inf = val
+                .get("inflightRequests")
+                .or_else(|| val.get("inflight"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
             out.push_str(&format!("[ok] diagnostics errors={errs} console={cons} failedNet={net} inflight={inf} (tab={label})\n"));
-            if let Some(arr) = val.get("errors").and_then(Value::as_array) {
+            if let Some(arr) = uncaught_arr {
                 for e in arr.iter().take(8) {
                     let msg = e.get("message").and_then(Value::as_str).unwrap_or_else(|| e.as_str().unwrap_or(""));
                     if !msg.is_empty() {
@@ -5967,7 +6393,15 @@ pub fn format_compact_text(cmd: &str, val: &Value) -> String {
                     }
                 }
             }
-            if let Some(arr) = val.get("failedNetwork").and_then(Value::as_array) {
+            if let Some(arr) = console_arr {
+                for c in arr.iter().take(6) {
+                    let msg = c.get("text").or_else(|| c.get("message")).and_then(Value::as_str).unwrap_or("");
+                    if !msg.is_empty() {
+                        out.push_str(&format!("[console.error] {msg}\n"));
+                    }
+                }
+            }
+            if let Some(arr) = net_arr {
                 for n in arr.iter().take(8) {
                     let st = n.get("status").and_then(Value::as_u64).unwrap_or(0);
                     let m = n.get("method").and_then(Value::as_str).unwrap_or("GET");
@@ -6013,7 +6447,7 @@ pub fn format_compact_text(cmd: &str, val: &Value) -> String {
             out
         }
         "eval" => {
-            match val.get("value") {
+            match val.get("result").or_else(|| val.get("value")) {
                 Some(Value::String(s)) => {
                     out.push_str(s);
                     if !s.ends_with('\n') {
@@ -6036,6 +6470,9 @@ pub fn format_compact_text(cmd: &str, val: &Value) -> String {
                 out.push_str(&format!(" files={n}"));
             }
             out.push_str(&format!(" (tab={label})\n"));
+            if let Some(snap) = val.get("snapshot") {
+                append_snapshot_compact(&mut out, snap);
+            }
             out
         }
         "back" | "forward" | "reload" | "close" | "switch" | "focus" | "cancel" | "takeover" => {
@@ -6044,6 +6481,9 @@ pub fn format_compact_text(cmd: &str, val: &Value) -> String {
                 out.push_str(&format!(" | {url}"));
             }
             out.push('\n');
+            if let Some(snap) = val.get("snapshot") {
+                append_snapshot_compact(&mut out, snap);
+            }
             out
         }
         _ => serde_json::to_string(val).unwrap_or_default(),
@@ -6141,7 +6581,7 @@ pub fn mcp_tools_list() -> Value {
         },
         {
             "name": "wise_web_click",
-            "description": "Click an element (@eN, text=..., placeholder=..., label=..., role=button:..., CSS, or x/y coordinates). Auto-waits, auto-falls back to macOS native isTrusted click on cross-origin iframes, follows new tabs or same-tab navigation, and optionally returns updated snapshot.",
+            "description": "Click an element (@eN, text=..., placeholder=..., label=..., role=button:..., CSS, or x/y coordinates; pierces Shadow DOM and same-origin iframes). Auto-waits for visibility and disabled->enabled readiness (unless force=true), auto-falls back to macOS native isTrusted click on cross-origin iframes, follows new tabs or same-tab navigation, and optionally returns updated snapshot.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -6149,6 +6589,7 @@ pub fn mcp_tools_list() -> Value {
                     "x": { "type": "number" },
                     "y": { "type": "number" },
                     "native": { "type": "boolean", "description": "Use macOS AppKit native mouse event (isTrusted=true; no cursor hijack)" },
+                    "force": { "type": "boolean", "description": "Bypass disabled/aria-disabled actionability auto-wait" },
                     "snapshot": { "type": "boolean" },
                     "double": { "type": "boolean" },
                     "right": { "type": "boolean" },
@@ -6174,12 +6615,13 @@ pub fn mcp_tools_list() -> Value {
         },
         {
             "name": "wise_web_fill_form",
-            "description": "Fill multiple form fields in ONE in-page JS call by field label/placeholder/@eN/name.",
+            "description": "Fill multiple form fields in ONE in-page JS call by field label/placeholder/@eN/name. Auto-waits if mounting and follows navigation when submit is set.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "fields": { "type": "object" },
-                    "submit": { "type": "boolean" },
+                    "submit": { "description": "Boolean true to click submit button, or a target selector string" },
+                    "html": { "type": "boolean" },
                     "snapshot": { "type": "boolean" },
                     "tab": { "type": "string" }
                 },
@@ -6202,12 +6644,13 @@ pub fn mcp_tools_list() -> Value {
         },
         {
             "name": "wise_web_batch",
-            "description": "Execute multiple browser steps in one request; consecutive pure-DOM steps coalesce into a single IPC call. Pass snapshot=true to return final viewport state.",
+            "description": "Execute a chained sequence of browser steps in ONE request (supports open/search/click/fill/fill-form/select/hover/press/scroll/wait/assert/switch/close and object shorthands like {\"wait\":{\"idle\":true}}). Coalesces consecutive pure-DOM steps with automatic notFound retry, supports per-step optional=true, retries (0-3), and delayMs, serializes per-tab execution, follows new tabs & SPA routes, and attaches a recovery snapshot on failure by default.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "steps": { "type": "array", "items": { "type": "object" } },
                     "snapshot": { "type": "boolean" },
+                    "snapshotOnError": { "type": "boolean", "default": true },
                     "continueOnError": { "type": "boolean" },
                     "tab": { "type": "string" }
                 },
@@ -6258,13 +6701,15 @@ pub fn mcp_tools_list() -> Value {
         },
         {
             "name": "wise_web_wait",
-            "description": "Wait for an element, text, URL fragment, network idle, or fixed milliseconds.",
+            "description": "Wait for an element/text/URL to appear or disappear (state=\"hidden\"), a JS predicate expression (fn), network idle, or fixed milliseconds.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "target": { "type": "string" },
                     "text": { "type": "string" },
                     "url": { "type": "string" },
+                    "state": { "type": "string", "enum": ["visible", "hidden"] },
+                    "fn": { "type": "string", "description": "JS predicate expression polled until truthy" },
                     "idle": { "type": "boolean" },
                     "ms": { "type": "integer" },
                     "timeoutMs": { "type": "integer" },
@@ -6339,11 +6784,13 @@ pub fn mcp_tools_list() -> Value {
         },
         {
             "name": "wise_web_navigate",
-            "description": "Control browser history or tab lifecycle: back, forward, reload, switch, or close.",
+            "description": "Control browser history or tab lifecycle: back, forward, reload, switch, or close. Waits for navigation readiness by default and supports snapshot=true.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": { "type": "string", "enum": ["back", "forward", "reload", "switch", "close"] },
+                    "wait": { "type": "boolean", "default": true },
+                    "snapshot": { "type": "boolean" },
                     "tab": { "type": "string" }
                 },
                 "required": ["action"]
@@ -6822,5 +7269,128 @@ mod tests {
         );
         assert!(rich_snap.contains("[richtext] @e42 accepts styled HTML directly"));
         assert!(rich_snap.contains("(richtext:html)"));
+    }
+
+    #[test]
+    fn normalize_batch_step_flattens_object_shorthands_and_tab_actions() {
+        let (act, body) = normalize_batch_step(&json!({ "wait": { "idle": true, "settleMs": 200 } })).unwrap();
+        assert_eq!(act, "wait");
+        assert_eq!(body.get("idle").and_then(Value::as_bool), Some(true));
+        assert_eq!(body.get("settleMs").and_then(Value::as_u64), Some(200));
+        assert!(body.get("ms").is_none());
+
+        let (act, body) = normalize_batch_step(&json!({ "snapshot": { "diff": true, "viewport": true } })).unwrap();
+        assert_eq!(act, "snapshot");
+        assert_eq!(body.get("diff").and_then(Value::as_bool), Some(true));
+        assert_eq!(body.get("viewport").and_then(Value::as_bool), Some(true));
+
+        let (act, body) = normalize_batch_step(&json!({ "assert": { "visible": "@e1" } })).unwrap();
+        assert_eq!(act, "assert");
+        assert_eq!(body.get("kind").and_then(Value::as_str), Some("visible"));
+        assert_eq!(body.get("target").and_then(Value::as_str), Some("@e1"));
+
+        let (act, body) = normalize_batch_step(&json!({ "assert": { "url": "/dashboard" } })).unwrap();
+        assert_eq!(act, "assert");
+        assert_eq!(body.get("kind").and_then(Value::as_str), Some("url"));
+        assert_eq!(body.get("expected").and_then(Value::as_str), Some("/dashboard"));
+
+        let (act, body) = normalize_batch_step(&json!({ "search": "蛋白质", "site": "zhihu" })).unwrap();
+        assert_eq!(act, "search");
+        assert_eq!(body.get("query").and_then(Value::as_str), Some("蛋白质"));
+        assert_eq!(body.get("site").and_then(Value::as_str), Some("zhihu"));
+
+        let (act, body) = normalize_batch_step(&json!({ "fill-form": { "标题": "测试", "作者": "Wise" }, "submit": true })).unwrap();
+        assert_eq!(act, "fill-form");
+        assert_eq!(body["fields"]["标题"].as_str(), Some("测试"));
+        assert_eq!(body.get("submit").and_then(Value::as_bool), Some(true));
+
+        let (act, body) = normalize_batch_step(&json!({ "switch": "web-preview-2" })).unwrap();
+        assert_eq!(act, "switch");
+        assert_eq!(body.get("tab").and_then(Value::as_str), Some("web-preview-2"));
+
+        let (act, body) = normalize_batch_step(&json!({ "close": true })).unwrap();
+        assert_eq!(act, "close");
+        assert!(body.get("tab").is_none());
+    }
+
+    #[test]
+    fn coalescable_dom_step_excludes_hover_native_optional_and_explicit_wait() {
+        assert!(!is_coalescable_dom_step("hover", &json!({ "target": "@e1" })));
+        assert!(!is_coalescable_dom_step("press", &json!({ "key": "Tab", "native": true })));
+        assert!(!is_coalescable_dom_step("fill", &json!({ "target": "@e1", "value": "x", "optional": true })));
+        assert!(!is_coalescable_dom_step("fill", &json!({ "target": "@e1", "value": "x", "waitMs": 1000 })));
+        assert!(is_coalescable_dom_step("fill", &json!({ "target": "@e1", "value": "x", "waitMs": 0 })));
+        assert!(!is_coalescable_dom_step("fill", &json!({ "target": "@e1", "value": "x", "retries": 2 })));
+        assert!(!is_coalescable_dom_step("fill", &json!({ "target": "@e1", "value": "x", "delayMs": 300 })));
+        assert!(!is_coalescable_dom_step("fill", &json!({ "target": "@e1", "value": "x", "waitAfterMs": 200 })));
+    }
+
+    #[test]
+    fn tab_execution_lock_reuses_per_label_mutex_and_cleans_up() {
+        let lbl = "test-tab-lock-unit-1";
+        let a = tab_execution_lock(lbl);
+        let b = tab_execution_lock(lbl);
+        assert!(std::sync::Arc::ptr_eq(&a, &b));
+        cleanup_label_state(lbl);
+        let c = tab_execution_lock(lbl);
+        assert!(!std::sync::Arc::ptr_eq(&a, &c));
+        cleanup_label_state(lbl);
+    }
+
+    #[test]
+    fn format_compact_text_handles_eval_result_diagnostics_find_rect_and_batch_recovery() {
+        let eval_res = format_compact_text("web.eval", &json!({ "ok": true, "result": "hello" }));
+        assert_eq!(eval_res.trim(), "hello");
+
+        let find_txt = format_compact_text(
+            "web.find",
+            &json!({
+                "label": "web-preview-1",
+                "count": 1,
+                "matches": [{ "ref": "@e5", "role": "button", "name": "保存", "rect": { "x": 120, "y": 340, "width": 80, "height": 32 } }]
+            }),
+        );
+        assert!(find_txt.contains("@e5 [button] \"保存\" (120,340)"));
+
+        let diag_js = format_compact_text(
+            "web.diagnostics",
+            &json!({
+                "label": "web-preview-1",
+                "inflightRequests": 2,
+                "uncaughtErrors": [{ "message": "TypeError: boom" }],
+                "consoleErrors": [{ "text": "Failed to load resource" }],
+                "failedRequests": [{ "status": 403, "method": "GET", "url": "https://api.example/me" }]
+            }),
+        );
+        assert!(diag_js.contains("errors=1 console=1 failedNet=1 inflight=2"));
+        assert!(diag_js.contains("! TypeError: boom"));
+        assert!(diag_js.contains("[console.error] Failed to load resource"));
+        assert!(diag_js.contains("net 403 GET https://api.example/me"));
+
+        let batch_err = format_compact_text(
+            "web.batch",
+            &json!({
+                "ok": false,
+                "label": "web-preview-1",
+                "count": 2,
+                "elapsedMs": 120,
+                "steps": [
+                    { "index": 0, "action": "click", "ok": true, "skipped": true, "optional": true, "error": "未找到目标元素" },
+                    { "index": 1, "action": "click", "ok": false, "error": "未找到目标元素: @e9" }
+                ],
+                "errorSnapshot": {
+                    "title": "登录页",
+                    "url": "https://example.com/login",
+                    "count": 1,
+                    "truncated": false,
+                    "tree": "@e1 [button] \"重新登录\""
+                }
+            }),
+        );
+        assert!(batch_err.contains("[partial] batch 2 steps"));
+        assert!(batch_err.contains("#1 [skip] click: 未找到目标元素"));
+        assert!(batch_err.contains("#2 [err] click: 未找到目标元素: @e9"));
+        assert!(batch_err.contains("--- error-state: 登录页 | https://example.com/login ---"));
+        assert!(batch_err.contains("@e1 [button] \"重新登录\""));
     }
 }

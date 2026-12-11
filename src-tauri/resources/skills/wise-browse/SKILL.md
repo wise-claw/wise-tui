@@ -54,9 +54,9 @@ wise web assert title contains "Example"           # 确定性断言（title/url
 wise web screenshot                                # macOS 原生 WKWebView 零权限高速截图（默认 1280px 宽，--full-res 保留 Retina 原分辨率）
 wise web screenshot --som                          # 带 @eN 编号角标截图（默认紧凑 JPEG 并同步返回可见 @eN 列表，免额外 snapshot；加 --png 输出 PNG）
 wise web screenshot --selector @e3                 # 原生元素级精准裁剪截图
-wise web batch '[{"open":"https://example.com"},{"wait":{"idle":true}},{"snapshot":true},{"click":"@e1"},{"screenshot":true}]'
+wise web batch '[{"open":"https://example.com"},{"click":"text=关闭","optional":true},{"wait":{"idle":true}},{"click":"@e1"}]' --snapshot  # 连续多步操作（支持 open/search/switch/close、对象简写、optional 容错跳过、自动 SPA 等待与失败现场快照）
 wise web cancel                                    # 中止当前标签页自动操作并将焦点交回用户
-wise web back | forward | reload | close           # 历史导航与关闭标签页
+wise web back | forward | reload | close [--snapshot]  # 历史导航（默认等待加载就绪）与关闭标签页
 ```
 
 Programmatic forms (via `wise-collab`):

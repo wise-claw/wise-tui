@@ -172,6 +172,8 @@ if [ "${1-}" = '--web' ]; then
           --tab) TAB="$2"; shift 2 ;;
           --tab=*) TAB="${1#*=}"; shift ;;
           --json) ACCEPT_HDR='application/json'; shift ;;
+          --snapshot|-s) add_raw snapshot true; shift ;;
+          --no-wait) add_raw wait false; shift ;;
           *) [ -z "$TAB" ] && TAB="$1"; shift ;;
         esac
       done ;;
@@ -184,6 +186,7 @@ if [ "${1-}" = '--web' ]; then
           --json) ACCEPT_HDR='application/json'; shift ;;
           --snapshot|-s) add_raw snapshot true; shift ;;
           --continue-on-error) add_raw continueOnError true; shift ;;
+          --no-error-snapshot) add_raw snapshotOnError false; shift ;;
           *) [ -z "$STEPS_RAW" ] && STEPS_RAW="$1"; shift ;;
         esac
       done
@@ -280,6 +283,7 @@ if [ "${1-}" = '--web' ]; then
           --double) add_raw double true; shift ;;
           --right) add_raw right true; shift ;;
           --native) add_raw native true; shift ;;
+          --force) add_raw force true; shift ;;
           --snapshot|-s) add_raw snapshot true; shift ;;
           --no-wait) add_raw noWait true; shift ;;
           --wait) add_raw waitMs "$2"; shift 2 ;;
@@ -376,6 +380,7 @@ if [ "${1-}" = '--web' ]; then
           --idle|--network-idle) add_raw idle true; shift ;;
           --settle) add_raw settleMs "$2"; shift 2 ;;
           --hidden) add_str state hidden; shift ;;
+          --fn) add_str fn "$2"; shift 2 ;;
           --timeout) add_raw timeoutMs "$2"; shift 2 ;;
           *)
             case "$1" in
