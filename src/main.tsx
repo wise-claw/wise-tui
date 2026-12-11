@@ -25,6 +25,22 @@ if (typeof window !== "undefined") {
   window.addEventListener("error", (event) => {
     console.error("Uncaught runtime error caught at window level:", event.error);
   });
+
+  // 防止 macOS WKWebView 在输入框聚焦 / scrollIntoView 时把最外层文档视口向上顶出
+  const resetRootScroll = () => {
+    if (window.scrollX !== 0 || window.scrollY !== 0) {
+      window.scrollTo(0, 0);
+    }
+    if (document.documentElement.scrollTop !== 0 || document.documentElement.scrollLeft !== 0) {
+      document.documentElement.scrollTop = 0;
+      document.documentElement.scrollLeft = 0;
+    }
+    if (document.body && (document.body.scrollTop !== 0 || document.body.scrollLeft !== 0)) {
+      document.body.scrollTop = 0;
+      document.body.scrollLeft = 0;
+    }
+  };
+  window.addEventListener("scroll", resetRootScroll, { passive: true });
 }
 
 applyTauriMacHostChromeClass();

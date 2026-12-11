@@ -53,8 +53,8 @@ const LazyGitBlameCommitModal = lazyWithRetry(() =>
   import("../GitBlameCommitModal").then((m) => ({ default: m.GitBlameCommitModal })),
 );
 
-const DEFAULT_SIDEBAR_WIDTH_PX = 240;
-const MIN_SIDEBAR_WIDTH_PX = 184;
+const DEFAULT_SIDEBAR_WIDTH_PX = 216;
+const MIN_SIDEBAR_WIDTH_PX = 180;
 const MAX_SIDEBAR_WIDTH_PX = 400;
 /** 后端与前端统一分页大小：每页只计算并渲染 50 个文件的差异，大分支对比秒开 */
 const DIFF_PAGE_SIZE = 50;

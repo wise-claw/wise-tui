@@ -199,22 +199,55 @@ describe("openChatMessageFileFromRow 打开与提示", () => {
     expect(received).toEqual([{ repositoryPath: "/repo", relativePath: "src/a.ts" }]);
   });
 
-  test("仓库外绝对路径用系统应用打开并提示", async () => {
-    openChatMessageFileFromRow(rowClickEvent(), "/repo", "/tmp/x.ts");
+  test("仓库外绝对路径在应用内只读打开，不调用外部应用且不透传 git diff", async () => {
+    const received: Array<Record<string, unknown>> = [];
+    const listener = (event: Event) => {
+      received.push((event as CustomEvent).detail);
+    };
+    window.addEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
+    openChatMessageFileFromRow(rowClickEvent(), "/repo", "/tmp/protein_article.html", {
+      fromGitChanges: "unstaged",
+    });
     await flush();
-    expect(openInFinderMock).toHaveBeenCalledWith("/tmp/x.ts");
-    expect(spies[0]).toHaveBeenCalledTimes(1);
-    expect(String(spies[0].mock.calls[0]?.[0])).toContain("/tmp/x.ts");
+    window.removeEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
+    expect(openInFinderMock).not.toHaveBeenCalled();
+    expect(received).toEqual([
+      {
+        repositoryPath: "/tmp",
+        relativePath: "protein_article.html",
+        externalReadOnly: true,
+        isDirectory: false,
+      },
+    ]);
+    expect(takeChatScrollFileOpenAnchor()).toEqual({ scrollTop: 120, messageId: "42" });
   });
 
-  test("系统应用打开失败时给出错误提示", async () => {
-    openInFinderMock.mockImplementation(async () => {
-      throw new Error("Path does not exist: /tmp/gone.ts");
-    });
-    openChatMessageFileFromRow(rowClickEvent(), "/repo", "/tmp/gone.ts");
+  test("仓库外不支持格式回退到系统默认应用打开并提示", async () => {
+    openChatMessageFileFromRow(rowClickEvent(), "/repo", "/tmp/archive.dmg");
     await flush();
-    expect(spies[2]).toHaveBeenCalledTimes(1);
-    expect(String(spies[2].mock.calls[0]?.[0])).toContain("/tmp/gone.ts");
+    expect(openInFinderMock).toHaveBeenCalledWith("/tmp/archive.dmg");
+    expect(spies[0]).toHaveBeenCalledTimes(1);
+    expect(String(spies[0].mock.calls[0]?.[0])).toContain("/tmp/archive.dmg");
+  });
+
+  test("仓库外支持预览的 Office 文档（xlsx/pptx）也在应用内打开", async () => {
+    const received: Array<Record<string, unknown>> = [];
+    const listener = (event: Event) => {
+      received.push((event as CustomEvent).detail);
+    };
+    window.addEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
+    openChatMessageFileFromRow(rowClickEvent(), "/repo", "/tmp/report.xlsx");
+    await flush();
+    window.removeEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
+    expect(openInFinderMock).not.toHaveBeenCalled();
+    expect(received).toEqual([
+      {
+        repositoryPath: "/tmp",
+        relativePath: "report.xlsx",
+        externalReadOnly: true,
+        isDirectory: false,
+      },
+    ]);
   });
 
   test("无仓库且相对路径时给出警告提示", () => {
@@ -224,13 +257,25 @@ describe("openChatMessageFileFromRow 打开与提示", () => {
     expect(openInFinderMock).not.toHaveBeenCalled();
   });
 
-  test("home 相对路径展开后用系统应用打开，并提示真实绝对路径", async () => {
+  test("home 相对路径展开后在应用内只读打开，不调用外部应用", async () => {
+    const received: Array<Record<string, unknown>> = [];
+    const listener = (event: Event) => {
+      received.push((event as CustomEvent).detail);
+    };
+    window.addEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
     openChatMessageFileFromRow(rowClickEvent(), "/repo", "~/.claude/settings.json");
     await flush();
     await flush();
-    expect(openInFinderMock).toHaveBeenCalledWith("/Users/test/.claude/settings.json");
-    expect(String(spies[0].mock.calls[0]?.[0])).toContain("/Users/test/.claude/settings.json");
-    expect(String(spies[0].mock.calls[0]?.[0])).toContain("主目录");
+    window.removeEventListener(WORKFLOW_UI_EVENT_OPEN_REPOSITORY_FILE, listener);
+    expect(openInFinderMock).not.toHaveBeenCalled();
+    expect(received).toEqual([
+      {
+        repositoryPath: "/Users/test/.claude",
+        relativePath: "settings.json",
+        externalReadOnly: true,
+        isDirectory: false,
+      },
+    ]);
   });
 });
 

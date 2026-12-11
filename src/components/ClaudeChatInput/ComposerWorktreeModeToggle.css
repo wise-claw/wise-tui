@@ -36,16 +36,17 @@
   background: var(--wise-row-hover-bg, var(--ant-color-fill-tertiary));
 }
 
+/* 激活态（Worktree）：仅保留主题色图标与文字，无胶囊外框与常驻底色 */
 .app-composer-worktree-pill--active {
   color: var(--ant-color-primary);
-  border-color: color-mix(in srgb, var(--ant-color-primary) 30%, transparent);
-  background: color-mix(in srgb, var(--ant-color-primary) 9%, transparent);
+  border-color: transparent;
+  background: transparent;
 }
 
 .app-composer-worktree-pill--active:hover:not(:disabled) {
   color: var(--ant-color-primary);
-  border-color: color-mix(in srgb, var(--ant-color-primary) 48%, transparent);
-  background: color-mix(in srgb, var(--ant-color-primary) 15%, transparent);
+  border-color: transparent;
+  background: var(--wise-row-hover-bg, var(--ant-color-fill-tertiary));
 }
 
 .app-composer-worktree-pill--icon-only {
@@ -73,7 +74,13 @@
 
 .app-composer-worktree-pill--icon-only.app-composer-worktree-pill--active {
   color: var(--ant-color-primary);
-  border: none;
+  border-color: transparent;
+  background: transparent;
+}
+
+.app-composer-worktree-pill--icon-only.app-composer-worktree-pill--active:hover:not(:disabled) {
+  color: var(--ant-color-primary);
+  border-color: transparent;
   background: color-mix(in srgb, var(--ant-color-primary) 10%, transparent);
 }
 

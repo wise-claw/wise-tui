@@ -1821,7 +1821,13 @@ export function AppWorkspaceLayout({
     // routing 算出的目标 pane：传给 openRepositoryFileInPaneByRootPath 作为 override，
     // 避免依赖异步 state（setFileEditorTargetPaneIndex 在本 useEffect 同步调用时还未生效）。
     let routingTargetPaneIndex: number | null = null;
-    if (currentPaneCount > 1 && request.repositoryPath) {
+    if (request.externalReadOnly) {
+      // 仓库外文件（如 /tmp/...）的 repositoryPath 是其父目录，不属于任何 pane 仓库；
+      // 直接锁定当前聚焦窗格（或主窗格 0），走 routingExplicit 快路立即打开，避免 720ms 重试延迟。
+      const activeIdx = currentPaneCount > 1 ? getActivePaneIndex() : null;
+      routingTargetPaneIndex =
+        activeIdx != null && activeIdx >= 0 && activeIdx < currentPaneCount ? activeIdx : 0;
+    } else if (currentPaneCount > 1 && request.repositoryPath) {
       const extraPanes = claudeSessionsProps.extraPanes ?? [];
       const sessions = claudeSessionsProps.sessions ?? [];
       const repositories = claudeSessionsProps.repositories ?? [];

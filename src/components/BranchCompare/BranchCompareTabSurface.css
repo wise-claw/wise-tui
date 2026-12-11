@@ -18,7 +18,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   padding: 6px 12px;
   background: var(--ant-color-bg-container, #ffffff);
   border-bottom: 1px solid var(--ant-color-border-secondary);
@@ -31,7 +32,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 280px;
 }
 
 .bc-branch-pair {
@@ -39,10 +40,11 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
+  flex: 0 1 auto;
 }
 
 .bc-branch-select {
-  min-width: 148px;
+  min-width: 112px;
   max-width: 248px;
 }
 
@@ -111,7 +113,8 @@
 .bc-toolbar__right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   flex-shrink: 0;
 }
 

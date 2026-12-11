@@ -72,6 +72,35 @@ export function getPaneEditorPanelContextSnapshot(paneIndex: number): unknown {
   return contextByPane.get(paneIndex) ?? null;
 }
 
+interface PaneEditorTabLike {
+  relativePath?: string;
+  branchCompare?: unknown;
+  diffOriginal?: string;
+  gitDiffSection?: string;
+  gitCommitSha?: string;
+  gitCommitCompare?: unknown;
+}
+
+interface PaneEditorContextLike {
+  activePath?: string | null;
+  tabs?: readonly PaneEditorTabLike[];
+}
+
+/** 当前 pane 激活的标签页是否为需要宽屏分栏的代码对比（分支对比 / Git Diff / Commit 对比）。 */
+export function isWideCodeCompareActiveInPane(paneIndex: number): boolean {
+  const ctx = contextByPane.get(paneIndex) as PaneEditorContextLike | null | undefined;
+  if (!ctx?.activePath || !Array.isArray(ctx.tabs)) return false;
+  const activeTab = ctx.tabs.find((tab) => tab.relativePath === ctx.activePath);
+  if (!activeTab) return false;
+  return (
+    Boolean(activeTab.branchCompare) ||
+    activeTab.diffOriginal !== undefined ||
+    Boolean(activeTab.gitDiffSection) ||
+    Boolean(activeTab.gitCommitSha) ||
+    Boolean(activeTab.gitCommitCompare)
+  );
+}
+
 /** @internal 测试辅助：清空 store。 */
 export function resetPaneEditorPanelContextStoreForTests(): void {
   contextByPane.clear();

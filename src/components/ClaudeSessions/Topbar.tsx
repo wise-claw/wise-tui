@@ -37,7 +37,7 @@ import { OpencodeGoProxyTopbarTrigger } from "./OpencodeGoProxyTopbarTrigger";
 import { FccTrafficTopbarTrigger } from "./FccTrafficTopbarTrigger";
 import { ClaudeChatSessionTopbarOverflow } from "./ClaudeChatSessionTopbarOverflow";
 import { DEFAULT_OPEN_APP_ID } from "../OpenAppMenu/constants";
-import { getOpenAppPreferenceSync, hydrateOpenAppPreference } from "../../services/openAppPreference";
+import { getOpenAppPreferenceSync, hydrateOpenAppPreference, subscribeOpenAppPreference } from "../../services/openAppPreference";
 import { useRepositoryRunCommand } from "../../hooks/useRepositoryRunCommand";
 import { resolveChatTopbarContext } from "../../utils/workspaceSelectionState";
 import type { WorkspaceFocus } from "../../utils/workspaceMode";
@@ -376,10 +376,15 @@ export const Topbar = memo(function Topbar({
   });
 
   useEffect(() => {
+    const syncPreference = () => {
+      setSelectedOpenAppId(getOpenAppPreferenceSync() || DEFAULT_OPEN_APP_ID);
+    };
+    const unsubscribe = subscribeOpenAppPreference(syncPreference);
     void (async () => {
       await hydrateOpenAppPreference();
-      setSelectedOpenAppId(getOpenAppPreferenceSync() || DEFAULT_OPEN_APP_ID);
+      syncPreference();
     })();
+    return unsubscribe;
   }, []);
 
   const topbarShowsProject = activeWorkspaceFocus === "project" && activeProject != null;

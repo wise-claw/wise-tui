@@ -614,7 +614,11 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
                   content: body,
                   originalContent: body,
                   loading: false,
+                  readOnly: t.readOnly,
                   focusLine: focusLine ?? t.focusLine ?? null,
+                  focusEndLine: t.focusEndLine,
+                  focusColumn: t.focusColumn,
+                  focusNonce: t.focusNonce,
                   diskStat,
                   contentReleased: false,
                 }

@@ -145,12 +145,16 @@ export function OpenAppMenu({
 
   return (
     <div className="app-open-app-menu">
-      <HoverHint title={withRepositoryShortcutHint(openLabel, shortcutHints.editor)}>
+      <HoverHint title={withRepositoryShortcutHint(canOpen ? `${openLabel}（右键切换 IDE）` : openLabel, shortcutHints.editor)}>
         <Button
           type="text"
           size="small"
           className="app-open-app-btn"
           onClick={handleOpen}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            setDropdownOpen(true);
+          }}
           disabled={!canOpen}
         >
           {selectedTarget && (

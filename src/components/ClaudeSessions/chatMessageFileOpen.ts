@@ -9,6 +9,7 @@ import {
 } from "../../stores/claudeChatMessageScrollBridge";
 import { toUiErrorMessage } from "../../utils/appErrorMessage";
 import { expandHomeRelativePath, isHomeRelativePath } from "../../utils/homeRelativePath";
+import { isRepositoryDocumentPreviewPath } from "../../utils/repositoryDocumentPreview";
 import { isRepositoryBinaryPreviewPath } from "../../utils/repositoryFilePreview";
 import { relativePathInRepository } from "../../utils/toolFileEditPreview";
 
@@ -24,27 +25,42 @@ const EXTERNAL_IN_APP_KNOWN_NAMES = new Set([
 ]);
 
 /**
- * 将仓库外绝对路径拆分为 `{ rootPath: 父目录, relativePath: 文件名 }`，
- * 仅对白名单内可安全预览的文本/代码/Markdown/图片/PDF/HTML 文件生效；目录或二进制安装包返回 null。
+ * 将任意仓库外绝对文件路径拆分为 `{ rootPath: 父目录, relativePath: 文件名 }`，
+ * 供会话文件列表在应用内置编辑器/预览面板内直接打开（不再调用系统外部应用）。
  */
-export function splitExternalPreviewableAbsolutePath(
+export function splitExternalAbsoluteFilePath(
   absolutePath: string,
 ): { rootPath: string; relativePath: string } | null {
   const trimmed = absolutePath.trim().replace(/[/\\]+$/, "");
   if (!trimmed || trimmed === "/") return null;
   const normalized = trimmed.replace(/\\/g, "/");
   const lastSlash = normalized.lastIndexOf("/");
-  if (lastSlash <= 0 || lastSlash === normalized.length - 1) return null;
+  if (lastSlash < 0 || lastSlash === normalized.length - 1) return null;
   const fileName = normalized.slice(lastSlash + 1);
+  if (!fileName || fileName === "." || fileName === "..") return null;
+  const rootPath = lastSlash === 0 ? "/" : trimmed.slice(0, lastSlash);
+  return { rootPath, relativePath: fileName };
+}
+
+/**
+ * 将仓库外绝对路径拆分为 `{ rootPath: 父目录, relativePath: 文件名 }`，
+ * 仅对白名单内可安全预览的文本/代码/Markdown/图片/PDF/HTML 文件生效；目录或二进制安装包返回 null。
+ */
+export function splitExternalPreviewableAbsolutePath(
+  absolutePath: string,
+): { rootPath: string; relativePath: string } | null {
+  const split = splitExternalAbsoluteFilePath(absolutePath);
+  if (!split) return null;
+  const fileName = split.relativePath;
   if (
     !EXTERNAL_IN_APP_TEXT_EXT_RE.test(fileName) &&
     !EXTERNAL_IN_APP_KNOWN_NAMES.has(fileName) &&
+    !isRepositoryDocumentPreviewPath(fileName) &&
     !isRepositoryBinaryPreviewPath(fileName)
   ) {
     return null;
   }
-  const rootPath = trimmed.slice(0, lastSlash);
-  return { rootPath, relativePath: fileName };
+  return split;
 }
 
 export type ChatMessageFileOpenAction =
@@ -54,7 +70,7 @@ export type ChatMessageFileOpenAction =
   | { kind: "unresolved"; filePath: string };
 
 /**
- * 消息文件行点击路由：home 相对路径先展开 → 仓库内 → 编辑器；仓库外绝对路径 → 系统默认应用；
+ * 消息文件行点击路由：home 相对路径先展开 → 仓库内 → 编辑器；仓库外绝对路径 → 应用内只读打开；
  * 其余 → 提示原因。
  *
  * `~/…` 必须先于仓库相对路径判断：否则会被 `relativePathInRepository` 当成
@@ -87,7 +103,46 @@ export interface OpenChatMessageFileFromRowOptions {
   fromGitChanges?: "staged" | "unstaged";
 }
 
-/** 会话消息内文件行（编辑卡 / 变更汇总卡）统一打开入口；打不开时给出可见提示。 */
+function captureChatScrollAnchorForFileOpen(event: MouseEvent<HTMLElement>): void {
+  // 滚动锚点必须在任何异步操作之前同步采集：React 事件在当前 handler 返回后
+  // currentTarget 即被置空，等到文件解析完成再读会拿到 null。
+  const scrollContainer = event.currentTarget.closest(".app-claude-messages");
+  const messageId =
+    event.currentTarget.closest("[data-message-id]")?.getAttribute("data-message-id") ?? null;
+  if (scrollContainer instanceof HTMLElement) {
+    rememberChatScrollBeforeFileOpen({
+      scrollTop: scrollContainer.scrollTop,
+      messageId,
+    });
+  }
+  getClaudeChatMessageScrollBridge().pauseFollowForMessageNavigation();
+}
+
+function openExternalFileInAppOrFallback(
+  absolutePath: string,
+  options?: { line?: number | null; endLine?: number | null },
+): void {
+  const split = splitExternalPreviewableAbsolutePath(absolutePath);
+  if (split) {
+    const targetLine = options?.line ?? null;
+    const targetEndLine = options?.endLine ?? null;
+    dispatchOpenRepositoryFile({
+      repositoryPath: split.rootPath,
+      relativePath: split.relativePath,
+      ...(targetLine != null ? { line: targetLine, focusNonce: Date.now() } : {}),
+      ...(targetEndLine != null ? { endLine: targetEndLine } : {}),
+      externalReadOnly: true,
+      isDirectory: false,
+    });
+    return;
+  }
+  void openInFinder(absolutePath).then(
+    () => message.info(`当前格式暂不支持内部预览，已用系统默认应用打开：${absolutePath}`),
+    (error) => message.error(`文件打不开：${absolutePath}（${toUiErrorMessage(error)}）`),
+  );
+}
+
+/** 会话消息内文件行（编辑卡 / 变更汇总卡）统一打开入口；支持格式在应用内打开，不支持格式回退系统默认应用。 */
 export function openChatMessageFileFromRow(
   event: MouseEvent<HTMLElement>,
   repositoryPath: string | null | undefined,
@@ -96,18 +151,7 @@ export function openChatMessageFileFromRow(
 ): void {
   const action = resolveChatMessageFileOpenAction(repositoryPath, filePath);
   if (action.kind === "editor") {
-    // 滚动锚点必须在任何异步操作之前同步采集：React 事件在当前 handler 返回后
-    // currentTarget 即被置空，等到文件解析完成再读会拿到 null。
-    const scrollContainer = event.currentTarget.closest(".app-claude-messages");
-    const messageId =
-      event.currentTarget.closest("[data-message-id]")?.getAttribute("data-message-id") ?? null;
-    if (scrollContainer instanceof HTMLElement) {
-      rememberChatScrollBeforeFileOpen({
-        scrollTop: scrollContainer.scrollTop,
-        messageId,
-      });
-    }
-    getClaudeChatMessageScrollBridge().pauseFollowForMessageNavigation();
+    captureChatScrollAnchorForFileOpen(event);
 
     const extraOpenDetail = {
       ...(options?.line != null ? { line: options.line } : {}),
@@ -140,22 +184,16 @@ export function openChatMessageFileFromRow(
     return;
   }
   if (action.kind === "home") {
+    captureChatScrollAnchorForFileOpen(event);
     void expandHomeRelativePath(action.homePath).then(
-      (absolutePath) => {
-        void openInFinder(absolutePath).then(
-          () => message.info(`主目录下的文件，已用系统默认应用打开：${absolutePath}`),
-          (error) => message.error(`文件打不开：${absolutePath}（${toUiErrorMessage(error)}）`),
-        );
-      },
+      (absolutePath) => openExternalFileInAppOrFallback(absolutePath, options),
       (error) => message.error(`文件打不开：${action.homePath}（${toUiErrorMessage(error)}）`),
     );
     return;
   }
   if (action.kind === "external") {
-    void openInFinder(action.absolutePath).then(
-      () => message.info(`文件不在当前仓库内，已用系统默认应用打开：${action.absolutePath}`),
-      (error) => message.error(`文件打不开：${action.absolutePath}（${toUiErrorMessage(error)}）`),
-    );
+    captureChatScrollAnchorForFileOpen(event);
+    openExternalFileInAppOrFallback(action.absolutePath, options);
     return;
   }
   message.warning(`文件打不开：${action.filePath}（会话未关联仓库，无法定位相对路径）`);
@@ -165,7 +203,7 @@ export function openChatMessageFileFromRow(
  * 会话消息正文/行内代码/本地链接中已验证存在的路径点击入口：
  * - 仓库内文件：打开编辑器（支持行号跳转）并在文件树定位；
  * - 仓库内目录：打开并定位到文件树目录；
- * - 仓库外 / `~/` 路径：在系统 Finder / 默认应用中打开。
+ * - 仓库外 / `~/` 可预览文件：在应用内只读预览；目录或非预览二进制回退到系统默认应用。
  */
 export function openChatMessagePath(
   event: MouseEvent<HTMLElement>,
@@ -180,16 +218,7 @@ export function openChatMessagePath(
   const targetLabel = isDirectory ? "目录" : "文件";
 
   if (action.kind === "editor") {
-    const scrollContainer = event.currentTarget.closest(".app-claude-messages");
-    const messageId =
-      event.currentTarget.closest("[data-message-id]")?.getAttribute("data-message-id") ?? null;
-    if (scrollContainer instanceof HTMLElement) {
-      rememberChatScrollBeforeFileOpen({
-        scrollTop: scrollContainer.scrollTop,
-        messageId,
-      });
-    }
-    getClaudeChatMessageScrollBridge().pauseFollowForMessageNavigation();
+    captureChatScrollAnchorForFileOpen(event);
 
     const normalizedRelative = action.relativePath.replace(/[/\\]+$/, "");
     const targetLine = isDirectory ? null : (options?.line ?? null);
@@ -230,6 +259,7 @@ export function openChatMessagePath(
   };
 
   if (action.kind === "home") {
+    if (!isDirectory) captureChatScrollAnchorForFileOpen(event);
     void expandHomeRelativePath(action.homePath).then(
       (absolutePath) => openExternalOrFallback(absolutePath),
       (error) => message.error(`${targetLabel}打不开：${action.homePath}（${toUiErrorMessage(error)}）`),
@@ -238,6 +268,7 @@ export function openChatMessagePath(
   }
 
   if (action.kind === "external") {
+    if (!isDirectory) captureChatScrollAnchorForFileOpen(event);
     openExternalOrFallback(action.absolutePath);
     return;
   }

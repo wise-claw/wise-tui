@@ -64,7 +64,7 @@ afterEach(async () => {
   saved = {};
 });
 
-test("空会话展示仓库与引擎上下文徽章，不展示快捷开场卡片", async () => {
+test("空会话不展示仓库与引擎上下文徽章及快捷开场卡片", async () => {
   await act(async () =>
     root.render(
       <ClaudeChatMessagesPane
@@ -82,11 +82,7 @@ test("空会话展示仓库与引擎上下文徽章，不展示快捷开场卡�
     ),
   );
 
-  const contextChip = container.querySelector<HTMLButtonElement>(".app-claude-messages-empty__context-chip");
-  expect(contextChip).toBeTruthy();
-  expect(contextChip?.textContent).toContain("wise-tui");
-  expect(contextChip?.textContent).toContain("Antigravity CLI");
-
+  expect(container.querySelector(".app-claude-messages-empty__context-chip")).toBeNull();
   expect(container.querySelectorAll(".app-claude-messages-empty__starter")).toHaveLength(0);
 });
 

@@ -7982,7 +7982,6 @@ button.app-message-part-header:disabled:hover {
 .app-markdown blockquote {
   margin: 10px 0;
   padding: 8px 12px;
-  border-left: 4px solid var(--ant-color-primary-border);
   color: var(--ant-color-text-secondary);
   background: color-mix(in srgb, var(--ant-color-primary-bg) 25%, var(--ant-color-fill-quaternary));
   border-radius: 4px;
@@ -8048,7 +8047,7 @@ button.app-message-part-header:disabled:hover {
   border-radius: 3px;
   border: none;
   background: transparent;
-  color: color-mix(in srgb, var(--ant-color-text) 76%, var(--ant-color-primary));
+  color: var(--ant-color-primary);
   text-decoration: none;
   vertical-align: -1px;
   max-width: 100%;
@@ -8061,7 +8060,7 @@ button.app-message-part-header:disabled:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  opacity: 0.78;
+  opacity: 0.9;
   transition: opacity var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
 }
 
@@ -8069,7 +8068,7 @@ button.app-message-part-header:disabled:hover {
   overflow-wrap: anywhere;
   word-break: normal;
   text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--ant-color-text-tertiary) 36%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--ant-color-primary) 42%, transparent);
   text-underline-offset: 2px;
   transition: text-decoration-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
 }
@@ -8085,7 +8084,7 @@ button.app-message-part-header:disabled:hover {
 .app-markdown-path-chip:focus-visible {
   background: transparent;
   border-color: transparent;
-  color: var(--ant-color-primary);
+  color: var(--ant-color-primary-hover);
   text-decoration: none;
 }
 
@@ -8096,7 +8095,7 @@ button.app-message-part-header:disabled:hover {
 
 .app-markdown-path-chip:hover .app-markdown-path-chip__label,
 .app-markdown-path-chip:focus-visible .app-markdown-path-chip__label {
-  text-decoration-color: color-mix(in srgb, var(--ant-color-primary) 55%, transparent);
+  text-decoration-color: var(--ant-color-primary-hover);
 }
 
 .app-markdown-path-link--code {

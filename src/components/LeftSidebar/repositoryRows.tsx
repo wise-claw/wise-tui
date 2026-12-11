@@ -4,7 +4,7 @@ import {
   openCreateMultiRepoWorkspaceModal,
   useMultiRepoWorkspaceStore,
 } from "../../stores/multiRepoWorkspaceStore";
-import { memo, Suspense, useRef, useState, type ReactNode } from "react";
+import { memo, Suspense, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { getKnownOpenAppIcon } from "../OpenAppMenu/openAppIcons";
 import { UserOutlined } from "@ant-design/icons";
@@ -13,7 +13,14 @@ import { DeferredHoverTooltip } from "../shared/DeferredHoverTooltip";
 import type { Repository, StandaloneRepo, Workspace } from "../../types";
 import { repositoryFolderBasename, repositorySidebarDisplayName } from "../../utils/repositoryType";
 import type { WorkspaceFocus } from "../../utils/workspaceMode";
-import { parseOpenAppConfigureMenuKey, repositoryEditorOpenMenuLabel, resolveEffectiveOpenAppId } from "../../utils/openAppScope";
+import {
+  buildEditorContextMenuItems,
+  parseGlobalOpenAppMenuKey,
+  parseOpenAppConfigureMenuKey,
+  repositoryEditorOpenMenuLabel,
+  resolveEffectiveOpenAppId,
+} from "../../utils/openAppScope";
+import { setOpenAppPreference, useOpenAppPreference } from "../../services/openAppPreference";
 import { repositoryTerminalOpenAppIcon, repositoryTerminalOpenMenuLabel } from "../../utils/repositoryTerminalOpenMenu";
 import {
   clearWorkspaceExternalTerminalPreExecCommand,
@@ -312,21 +319,60 @@ export const SidebarExecutableTasksAction = memo(function SidebarExecutableTasks
 export const OpenInEditorAction = memo(function OpenInEditorAction({
   onOpen,
   scopeOpenAppId,
-  label = repositoryEditorOpenMenuLabel(scopeOpenAppId),
+  label,
+  onConfigureOpenApp,
+  menuOpen,
+  onMenuOpenChange,
 }: {
   onOpen: () => void;
   scopeOpenAppId?: string | null;
   label?: string;
+  onConfigureOpenApp?: (openAppId: string | null) => void;
+  menuOpen?: boolean;
+  onMenuOpenChange?: (open: boolean) => void;
 }) {
+  const globalOpenAppId = useOpenAppPreference();
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isMenuControlled = menuOpen !== undefined;
+  const dropdownOpen = isMenuControlled ? menuOpen : internalOpen;
+  const setDropdownOpen = useCallback(
+    (nextOpen: boolean) => {
+      if (!isMenuControlled) setInternalOpen(nextOpen);
+      onMenuOpenChange?.(nextOpen);
+    },
+    [isMenuControlled, onMenuOpenChange],
+  );
+  const canConfigure = Boolean(onConfigureOpenApp);
+  const resolvedLabel = label ?? repositoryEditorOpenMenuLabel(scopeOpenAppId);
+  const tooltipTitle = canConfigure ? `${resolvedLabel}（右键切换 IDE）` : resolvedLabel;
   const editorIconSrc = getKnownOpenAppIcon(resolveEffectiveOpenAppId(scopeOpenAppId));
+  const menuItems = useMemo(
+    () => (canConfigure ? buildEditorContextMenuItems(scopeOpenAppId) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- globalOpenAppId 变化时刷新全局默认勾选态
+    [canConfigure, scopeOpenAppId, globalOpenAppId],
+  );
+  const handleMenuClick = useCallback(
+    ({ key }: { key: string }) => {
+      const globalTargetId = parseGlobalOpenAppMenuKey(key);
+      if (globalTargetId) {
+        void setOpenAppPreference(globalTargetId);
+        return;
+      }
+      const openAppId = parseOpenAppConfigureMenuKey(key);
+      if (openAppId !== undefined) {
+        onConfigureOpenApp?.(openAppId);
+      }
+    },
+    [onConfigureOpenApp],
+  );
 
-  return (
-    <DeferredHoverTooltip title={label}>
+  const buttonNode = (
+    <DeferredHoverTooltip title={dropdownOpen ? "" : tooltipTitle}>
       <button
-        title={label}
+        title={dropdownOpen ? undefined : tooltipTitle}
         type="button"
         className="app-repository-action app-repository-action--task app-repository-action--primary app-repository-action--editor"
-        aria-label={label}
+        aria-label={tooltipTitle}
         onClick={(e) => {
           e.stopPropagation();
           onOpen();
@@ -339,6 +385,23 @@ export const OpenInEditorAction = memo(function OpenInEditorAction({
         )}
       </button>
     </DeferredHoverTooltip>
+  );
+
+  if (!canConfigure) {
+    return buttonNode;
+  }
+
+  return (
+    <SidebarMoreMenuDropdown
+      items={menuItems}
+      onMenuClick={handleMenuClick}
+      trigger={["contextMenu"]}
+      placement="bottomRight"
+      open={dropdownOpen}
+      onOpenChange={setDropdownOpen}
+    >
+      {buttonNode}
+    </SidebarMoreMenuDropdown>
   );
 });
 
@@ -494,6 +557,9 @@ function repositoryRowPropsEqual(
   if (prev.executableTaskCount !== next.executableTaskCount) return false;
   if (prev.mainSessionRunning !== next.mainSessionRunning) return false;
   if (prev.pinnedRunCommandRowActions !== next.pinnedRunCommandRowActions) return false;
+  if (Boolean(prev.onConfigureRepositoryOpenApp) !== Boolean(next.onConfigureRepositoryOpenApp)) {
+    return false;
+  }
   if (!repositoryReorderEqualForRow(prev.repositoryReorder, next.repositoryReorder, next.repository.id)) {
     return false;
   }
@@ -571,6 +637,7 @@ function RepositoryRowInner({
     if (await copy(repository.path)) message.success("仓库路径已复制");
   };
   const runCommandRunning = useIsRepositoryRunCommandRunning(repository.id);
+  const [editorMenuOpen, setEditorMenuOpen] = useState(false);
   const [terminalPreExecOpen, setTerminalPreExecOpen] = useState(false);
   const harnessEvolutionEnabled = useRepoHarnessEvolutionEnabled(repository.path);
   const harnessPendingReviewCount = useRepoPendingReviewCount(repository.path);
@@ -618,7 +685,7 @@ function RepositoryRowInner({
       onDrop={repositoryReorder?.dragHandleEnabled ? repositoryReorder.onDropRow : undefined}
     >
       <div
-        className={`app-repository-item app-repository-item--repo${showActiveRepository ? " app-repository-item--repo-active" : ""}${terminalPreExecOpen ? " app-repository-item--popover-open" : ""}`}
+        className={`app-repository-item app-repository-item--repo${showActiveRepository ? " app-repository-item--repo-active" : ""}${terminalPreExecOpen || editorMenuOpen ? " app-repository-item--popover-open" : ""}`}
         onPointerEnter={() => {
           prefetchRepositoryWorkspace(repository.path);
         }}
@@ -727,6 +794,13 @@ function RepositoryRowInner({
           <OpenInEditorAction
             scopeOpenAppId={repository.openAppId}
             onOpen={() => onOpenRepositoryInEditor(repository)}
+            onConfigureOpenApp={
+              onConfigureRepositoryOpenApp
+                ? (openAppId) => onConfigureRepositoryOpenApp(repository, openAppId)
+                : undefined
+            }
+            menuOpen={editorMenuOpen}
+            onMenuOpenChange={setEditorMenuOpen}
           />
           {onOpenInTerminal ? (
             <OpenInTerminalAction
@@ -833,6 +907,9 @@ function floatingRepositoryRowPropsEqual(
   if (prev.executableTaskCount !== next.executableTaskCount) return false;
   if (prev.mainSessionRunning !== next.mainSessionRunning) return false;
   if (prev.pinnedRunCommandRowActions !== next.pinnedRunCommandRowActions) return false;
+  if (Boolean(prev.onConfigureRepositoryOpenApp) !== Boolean(next.onConfigureRepositoryOpenApp)) {
+    return false;
+  }
   if (prev.expanded !== next.expanded) return false;
   if (next.expanded && prev.children !== next.children) return false;
   if (!repositoryReorderEqualForRow(prev.repositoryReorder, next.repositoryReorder, next.repository.id)) {
@@ -938,6 +1015,7 @@ function FloatingRepositoryRowInner({
 
   const trellisEnabled = repositoryTrellisEntrypointsEnabled(repository, trellisReady);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [editorMenuOpen, setEditorMenuOpen] = useState(false);
   const [terminalPreExecOpen, setTerminalPreExecOpen] = useState(false);
   const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -1023,7 +1101,7 @@ function FloatingRepositoryRowInner({
       onDrop={rowDragEnabled ? repositoryReorder?.onDropRow : undefined}
     >
       <div
-        className={`app-repository-item app-repository-item--repo${showActiveRepository ? " app-repository-item--repo-active" : ""}${terminalPreExecOpen ? " app-repository-item--popover-open" : ""}`}
+        className={`app-repository-item app-repository-item--repo${showActiveRepository ? " app-repository-item--repo-active" : ""}${terminalPreExecOpen || editorMenuOpen ? " app-repository-item--popover-open" : ""}`}
         draggable={rowDragEnabled}
         onDragStart={
           rowDragEnabled
@@ -1165,6 +1243,13 @@ function FloatingRepositoryRowInner({
           <OpenInEditorAction
             scopeOpenAppId={repository.openAppId}
             onOpen={() => onOpenRepositoryInEditor(repository)}
+            onConfigureOpenApp={
+              onConfigureRepositoryOpenApp
+                ? (openAppId) => onConfigureRepositoryOpenApp(repository, openAppId)
+                : undefined
+            }
+            menuOpen={editorMenuOpen}
+            onMenuOpenChange={setEditorMenuOpen}
           />
           {onOpenInTerminal ? (
             <OpenInTerminalAction

@@ -16,13 +16,24 @@ export function SidebarMoreMenuDropdown({
   items,
   onMenuClick,
   children,
+  open: controlledOpen,
+  onOpenChange,
   ...dropdownProps
 }: SidebarMoreMenuDropdownProps) {
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : uncontrolledOpen;
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean, info?: { source: "trigger" | "menu" }) => {
+      if (!isControlled) setUncontrolledOpen(nextOpen);
+      onOpenChange?.(nextOpen, info ?? { source: "menu" });
+    },
+    [isControlled, onOpenChange],
+  );
   const activate = useCallback((key: SidebarMenuKey) => {
     onMenuClick({ key } as MenuInfo);
-    setOpen(false);
-  }, [onMenuClick]);
+    handleOpenChange(false, { source: "menu" });
+  }, [onMenuClick, handleOpenChange]);
   const pointerItems = useMemo(
     () => withPointerActivateMenuItems(items, activate),
     [items, activate],
@@ -35,10 +46,10 @@ export function SidebarMoreMenuDropdown({
         info.domEvent.stopPropagation();
         if (!isKeyboardMenuClick(info.domEvent)) return;
         onMenuClick(info);
-        setOpen(false);
+        handleOpenChange(false, { source: "menu" });
       },
     }),
-    [pointerItems, onMenuClick],
+    [pointerItems, onMenuClick, handleOpenChange],
   );
 
   const dropdownRender = useCallback((originNode: ReactNode) => {
@@ -62,7 +73,7 @@ export function SidebarMoreMenuDropdown({
       popupRender={dropdownRender}
       menu={menu}
       open={open}
-      onOpenChange={(nextOpen) => setOpen(nextOpen)}
+      onOpenChange={handleOpenChange}
     >
       {children}
     </Dropdown>

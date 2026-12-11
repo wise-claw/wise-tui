@@ -44,19 +44,23 @@ import {
   hasActiveWebPreviewInContainer,
   subscribeWebPreviewSurfaceState,
 } from "../../services/webPreviewControl";
+import {
+  isWideCodeCompareActiveInPane,
+  subscribePaneEditorPanelContext,
+} from "../../stores/paneEditorPanelContextStore";
 
 /** 会话功能栏默认宽度；比窗口扩展量略大，让右栏打开时消息区适度收窄。 */
 const SESSION_AUX_RAIL_DEFAULT_WIDTH_PX = 640;
-/** 内置浏览器激活时的默认宽度：提供更充裕的桌面端浏览宽度，避免网页切到移动端响应式布局或过度缩小。 */
-const SESSION_AUX_RAIL_WEB_PREVIEW_DEFAULT_WIDTH_PX = 1280;
+/** 内置浏览器或代码对比激活时的默认宽度：提供充裕的桌面端/分栏对比空间，避免内容过度挤压。 */
+const SESSION_AUX_RAIL_WIDE_DEFAULT_WIDTH_PX = 1280;
 /** 与 index.css 的 `.app-claude-chat-aux-rail` min-width 保持一致。 */
 const SESSION_AUX_RAIL_MIN_WIDTH_PX = 480;
 /** 右栏打开时中栏适度让出的宽度（避免消息区几乎不变、仍显得过宽）。 */
 const SESSION_AUX_RAIL_MIDDLE_SHRINK_PX = 320;
 /** 中栏最小可用宽度，与右栏拖拽 resize 的 460 下限保持一致。 */
 const SESSION_AUX_RAIL_MIDDLE_MIN_PX = 460;
-/** 内置浏览器展开时中栏可收窄到的最小可用宽度（对齐 Antigravity 紧凑对话栏），优先保障网页桌面端视口空间。 */
-const SESSION_AUX_RAIL_WEB_PREVIEW_MIDDLE_MIN_PX = 310;
+/** 宽视图（内置浏览器 / 代码对比）展开时中栏可收窄到的最小可用宽度（对齐 Antigravity 紧凑对话栏），优先保障右栏视口空间。 */
+const SESSION_AUX_RAIL_WIDE_MIDDLE_MIN_PX = 310;
 
 const ClaudeChatComposerTrayLazy = lazyWithRetry(() =>
   import("./ClaudeChatComposerTray").then((module) => ({ default: module.ClaudeChatComposerTray })),
@@ -1958,17 +1962,28 @@ export function ClaudeChatInner({
       hasActiveWebPreviewInContainer(workbenchRef.current),
     [sideBySideAux, filesPaneVisible, webPreviewSurfaceVersion],
   );
-  const targetAuxRailDefaultWidth = isWebPreviewActiveInAuxRail
-    ? SESSION_AUX_RAIL_WEB_PREVIEW_DEFAULT_WIDTH_PX
+  const subscribePaneEditorContext = useCallback(
+    (listener: () => void) => subscribePaneEditorPanelContext(paneIndex, listener),
+    [paneIndex],
+  );
+  const isCodeCompareActiveInAuxRail = useSyncExternalStore(
+    subscribePaneEditorContext,
+    () => sideBySideAux && filesPaneVisible && isWideCodeCompareActiveInPane(paneIndex),
+    () => false,
+  );
+  const isWideSurfaceActiveInAuxRail = isWebPreviewActiveInAuxRail || isCodeCompareActiveInAuxRail;
+  const targetAuxRailDefaultWidth = isWideSurfaceActiveInAuxRail
+    ? SESSION_AUX_RAIL_WIDE_DEFAULT_WIDTH_PX
     : SESSION_AUX_RAIL_DEFAULT_WIDTH_PX;
-  const auxRailMiddleMinPx = isWebPreviewActiveInAuxRail
-    ? SESSION_AUX_RAIL_WEB_PREVIEW_MIDDLE_MIN_PX
+  const auxRailMiddleMinPx = isWideSurfaceActiveInAuxRail
+    ? SESSION_AUX_RAIL_WIDE_MIDDLE_MIN_PX
     : SESSION_AUX_RAIL_MIDDLE_MIN_PX;
   const [auxRailWidth, setAuxRailWidth] = useState(SESSION_AUX_RAIL_DEFAULT_WIDTH_PX);
   const [workbenchWidthPx, setWorkbenchWidthPx] = useState(0);
   const [auxRailFitsWindow, setAuxRailFitsWindow] = useState(false);
   const auxRailResizeActiveRef = useRef(false);
   const auxRailUserResizedRef = useRef(false);
+  const prevWideSurfaceActiveRef = useRef(false);
 
   useEffect(() => {
     if (!sideBySideAux) {
@@ -1977,9 +1992,15 @@ export function ClaudeChatInner({
   }, [sideBySideAux]);
 
   useEffect(() => {
-    if (!sideBySideAux || auxRailUserResizedRef.current) return;
+    const enteringWideSurface = isWideSurfaceActiveInAuxRail && !prevWideSurfaceActiveRef.current;
+    prevWideSurfaceActiveRef.current = isWideSurfaceActiveInAuxRail;
+    if (!sideBySideAux) return;
+    if (enteringWideSurface) {
+      auxRailUserResizedRef.current = false;
+    }
+    if (auxRailUserResizedRef.current) return;
     setAuxRailWidth(targetAuxRailDefaultWidth);
-  }, [sideBySideAux, targetAuxRailDefaultWidth]);
+  }, [sideBySideAux, isWideSurfaceActiveInAuxRail, targetAuxRailDefaultWidth]);
 
   useEffect(() => {
     const el = workbenchRef.current;

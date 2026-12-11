@@ -17,6 +17,7 @@ import {
   FilePptOutlined,
   FileTextOutlined,
   FileWordOutlined,
+  FolderOpenOutlined,
   GlobalOutlined,
   HistoryOutlined,
   LoadingOutlined,
@@ -61,6 +62,10 @@ import {
   type BranchCompareTabState,
 } from "../utils/branchCompareTab";
 import { openExternalUrl } from "../services/openExternal";
+import { openInFinder } from "../services/repository";
+import { toUiErrorMessage } from "../utils/appErrorMessage";
+import { getParentDirectoryFromRelativePath } from "../utils/repositoryFilePreview";
+import { joinRepositoryAbsolutePath } from "../utils/repositoryPreviewBinary";
 import {
   isGitBlameGutterEnabled,
   isGitBlameInlineEnabled,
@@ -745,6 +750,16 @@ export function RepositoryFileEditorPanel({
     [onRevealInExplorer],
   );
 
+  const openTabDirectory = useCallback((tab: FileEditorTab) => {
+    const rootPath = tab.rootPath.trim();
+    if (!rootPath) return;
+    const parentDir = getParentDirectoryFromRelativePath(tab.relativePath);
+    const targetDir = parentDir ? joinRepositoryAbsolutePath(rootPath, parentDir) : rootPath;
+    void openInFinder(targetDir).catch((error) => {
+      message.error(`打开目录失败：${toUiErrorMessage(error)}`);
+    });
+  }, []);
+
   /** 切 tab 防抖 reveal：快速连点时只跟最后一次，避免与 Monaco 显隐抢主线程。 */
   const revealTabTimerRef = useRef<number | null>(null);
   useEffect(
@@ -792,6 +807,12 @@ export function RepositoryFileEditorPanel({
         label: "分支代码对比",
       });
     }
+    items.push({
+      key: "open-directory",
+      icon: <FolderOpenOutlined />,
+      label: "打开所在目录",
+      disabled: !activeTab?.rootPath || Boolean(activeTab?.branchCompare) || Boolean(activeTab?.webPreview),
+    });
     if (onOpenWebPage) {
       items.push({
         key: "open-web-page",
@@ -879,6 +900,12 @@ export function RepositoryFileEditorPanel({
         onOpenBranchCompare?.();
         return;
       }
+      if (key === "open-directory") {
+        if (activeTab && !activeTab.branchCompare && !activeTab.webPreview) {
+          openTabDirectory(activeTab);
+        }
+        return;
+      }
       if (key === "open-web-page") {
         onOpenWebPage?.(WEB_PREVIEW_NEW_TAB_URL);
         return;
@@ -918,6 +945,7 @@ export function RepositoryFileEditorPanel({
       onOpenWebPage,
       onSave,
       openFileBlame,
+      openTabDirectory,
       revealTab,
     ],
   );
@@ -982,6 +1010,13 @@ export function RepositoryFileEditorPanel({
           onClick: () => revealTab(tab),
         },
         {
+          key: "open-directory",
+          label: "打开所在目录",
+          icon: <FolderOpenOutlined />,
+          disabled: !tab.rootPath,
+          onClick: () => openTabDirectory(tab),
+        },
+        {
           key: "file-blame",
           label: "查看文件追溯（改动人 / 时间）",
           icon: <HistoryOutlined />,
@@ -990,7 +1025,7 @@ export function RepositoryFileEditorPanel({
         },
       ];
     },
-    [blameRepoPathFor, onOpenWebPage, onRevealInExplorer, onReloadTab, openFileBlame, repositoryPath, revealShortcutLabel, revealTab],
+    [blameRepoPathFor, onOpenWebPage, onRevealInExplorer, onReloadTab, openFileBlame, openTabDirectory, repositoryPath, revealShortcutLabel, revealTab],
   );
 
   /** 切换 tab：立即切激活路径；文件树定位防抖，避免连切时展开/滚动挤占首帧。 */

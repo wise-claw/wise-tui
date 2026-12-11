@@ -1,11 +1,7 @@
 import { createPortal } from "react-dom";
 import { ChatAudioRepositoryContext } from "./MarkdownAudio";
 import { OPEN_SELECTION_IN_SPLIT, queueSelectionForComposer } from "../../services/messageSelectionActions";
-import { Modal, message } from "antd";
-import {
-  CopyOutlined,
-  FolderOutlined,
-} from "@ant-design/icons";
+import { Modal } from "antd";
 import wiseLogoUrl from "../../../app-icon.png";
 import { AppShortcutsPopoverBody } from "../AppShortcutsPopoverBody";
 import {
@@ -13,7 +9,6 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type FocusEvent,
@@ -23,7 +18,6 @@ import {
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import type { ClaudeSession, SessionConversationTaskItem } from "../../types";
 import { buildSessionEmptyChatPrompt } from "../../utils/sessionExecutionEngine";
-import { resolveEmptySessionContextSummary } from "../../utils/sessionEmptyQuickPrompts";
 import { focusComposerEditorForSession } from "../../services/globalScreenshotHotkey";
 import { wiseHudToggle } from "../../services/wiseHud";
 import type { DispatchRecordMeta, SessionDispatchLookup } from "../../utils/claudeChatMessageDisplay";
@@ -139,27 +133,6 @@ export const ClaudeChatMessagesPane = memo(function ClaudeChatMessagesPane({
   onOpenSearch,
 }: ClaudeChatMessagesPaneProps) {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const emptyContext = useMemo(
-    () =>
-      resolveEmptySessionContextSummary({
-        repositoryName: session.repositoryName,
-        repositoryPath: session.repositoryPath,
-        executionEngine: sessionExecutionEngine,
-      }),
-    [session.repositoryName, session.repositoryPath, sessionExecutionEngine],
-  );
-  const handleCopyRepositoryPath = useCallback(() => {
-    const path = emptyContext.repositoryPath;
-    if (!path) return;
-    void navigator.clipboard.writeText(path).then(
-      () => {
-        message.success("已复制仓库路径");
-      },
-      () => {
-        message.error("复制路径失败");
-      },
-    );
-  }, [emptyContext.repositoryPath]);
   const [selectionAction, setSelectionAction] = useState<{ text: string; left: number; top: number; bottom: number } | null>(null);
   const selectionToolbarRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -297,29 +270,6 @@ export const ClaudeChatMessagesPane = memo(function ClaudeChatMessagesPane({
               ? "正在加载对话历史…"
               : buildSessionEmptyChatPrompt(sessionExecutionEngine)}
           </p>
-          {!transcriptHydrating && emptyContext.repositoryLabel ? (
-            <div className="app-claude-messages-empty__context-row">
-              <button
-                type="button"
-                className="app-claude-messages-empty__context-chip"
-                title={
-                  emptyContext.repositoryPath
-                    ? `当前工作目录：${emptyContext.repositoryPath}（点击复制路径）`
-                    : `当前工作目录：${emptyContext.repositoryLabel}`
-                }
-                onClick={handleCopyRepositoryPath}
-                disabled={!emptyContext.repositoryPath}
-              >
-                <FolderOutlined className="app-claude-messages-empty__context-icon" aria-hidden />
-                <span className="app-claude-messages-empty__context-repo">{emptyContext.repositoryLabel}</span>
-                <span className="app-claude-messages-empty__context-dot" aria-hidden>·</span>
-                <span className="app-claude-messages-empty__context-engine">{emptyContext.engineLabel}</span>
-                {emptyContext.repositoryPath ? (
-                  <CopyOutlined className="app-claude-messages-empty__context-copy" aria-hidden />
-                ) : null}
-              </button>
-            </div>
-          ) : null}
           {!transcriptHydrating ? (
             <div className="app-claude-messages-empty__shortcuts" aria-label="常用快捷键">
               <button
