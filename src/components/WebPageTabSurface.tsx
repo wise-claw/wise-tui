@@ -134,6 +134,7 @@ interface WebPageTabSurfaceProps {
   isActive: boolean;
   onStateChange?: (relativePath: string, patch: Partial<WebPreviewTabState>) => void;
   onOpenUrl?: (url: string) => void;
+  onCloseTab?: (relativePath: string) => void;
 }
 
 export function WebPageTabSurface({
@@ -142,6 +143,7 @@ export function WebPageTabSurface({
   isActive,
   onStateChange,
   onOpenUrl,
+  onCloseTab,
 }: WebPageTabSurfaceProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const addressInputRef = useRef<InputRef | null>(null);
@@ -170,6 +172,10 @@ export function WebPageTabSurface({
   onStateChangeRef.current = onStateChange;
   const onOpenUrlRef = useRef(onOpenUrl);
   onOpenUrlRef.current = onOpenUrl;
+  const onCloseTabRef = useRef(onCloseTab);
+  onCloseTabRef.current = onCloseTab;
+  const relativePathRef = useRef(relativePath);
+  relativePathRef.current = relativePath;
   const addressDraftRef = useRef(addressDraft);
   addressDraftRef.current = addressDraft;
 
@@ -246,6 +252,9 @@ export function WebPageTabSurface({
         case "new-window":
           // target=_blank：交回前端在同一面板开新 web tab。
           onOpenUrlRef.current?.(event.url);
+          break;
+        case "close-tab":
+          onCloseTabRef.current?.(relativePathRef.current);
           break;
         case "automation":
           if (automationFadeTimerRef.current !== null) {
@@ -739,8 +748,23 @@ export function WebPageTabSurface({
     ];
   }, [automationTrail, state.id]);
 
+  const handleSurfaceKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (!isActive || !onCloseTabRef.current) return;
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod || event.shiftKey || event.altKey || event.nativeEvent.isComposing) return;
+      if (event.key !== "w" && event.key !== "W" && event.code !== "KeyW") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onCloseTabRef.current(relativePath);
+    },
+    [isActive, relativePath],
+  );
+
   return (
     <div
+      tabIndex={-1}
+      onKeyDown={handleSurfaceKeyDown}
       className={`app-web-preview${automationStatus ? " app-web-preview--automating" : ""}`}
     >
       <div className="app-web-preview-toolbar" onKeyDown={handleToolbarKeyDown}>

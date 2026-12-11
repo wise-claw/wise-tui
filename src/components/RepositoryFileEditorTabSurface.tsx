@@ -1143,6 +1143,7 @@ function RepositoryFileEditorTabSurface({
           isActive={isActive}
           onStateChange={onWebPreviewChange}
           onOpenUrl={onOpenWebPage}
+          onCloseTab={onCloseTab}
         />
       </div>
     );

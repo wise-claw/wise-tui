@@ -52,6 +52,8 @@ const NAVIGATION_EVENT: &str = "web-preview://navigation";
 const PAGE_LOAD_EVENT: &str = "web-preview://page-load";
 const TITLE_EVENT: &str = "web-preview://title";
 const NEW_WINDOW_EVENT: &str = "web-preview://new-window";
+const CLOSE_TAB_EVENT: &str = "web-preview://close-tab";
+const PREVIEW_ACTION_SCHEME: &str = "wise-preview-action";
 pub const AUTOMATION_EVENT: &str = "web-preview://automation";
 
 /// 历史栈上限：防止长会话无限增长。
@@ -91,6 +93,30 @@ fn runtime_metas() -> &'static Mutex<HashMap<String, PreviewRuntimeMeta>> {
 }
 
 static NEW_WINDOW_SEQ: AtomicU64 = AtomicU64::new(0);
+static CLOSE_ACTION_NONCE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn next_close_action_nonce() -> String {
+    let seq = CLOSE_ACTION_NONCE_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{:x}-{seq}", now_epoch_ms())
+}
+
+fn build_close_tab_shortcut_init_js(nonce: &str) -> String {
+    format!(
+        r#"(function(){{
+  if (window.__wiseCloseTabShortcutInstalled) return;
+  window.__wiseCloseTabShortcutInstalled = true;
+  window.addEventListener('keydown', function(ev) {{
+    if (!ev || !ev.isTrusted || ev.defaultPrevented || ev.isComposing || ev.repeat) return;
+    if (ev.altKey || ev.shiftKey) return;
+    if (!(ev.metaKey || ev.ctrlKey)) return;
+    if (ev.code !== 'KeyW' && ev.key !== 'w' && ev.key !== 'W') return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    try {{ window.location.href = '{PREVIEW_ACTION_SCHEME}://close-tab/{nonce}'; }} catch (_) {{}}
+  }}, true);
+}})();"#
+    )
+}
 
 fn state_notify() -> &'static tokio::sync::Notify {
     static NOTIFY: OnceLock<tokio::sync::Notify> = OnceLock::new();
@@ -419,6 +445,11 @@ struct NewWindowPayload {
 }
 
 #[derive(Clone, Serialize)]
+struct CloseTabPayload {
+    label: String,
+}
+
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebPreviewState {
     url: String,
@@ -575,6 +606,9 @@ pub fn web_preview_create(
     let new_window_label = label.clone();
     let new_window_window = window_label.clone();
     let allow_local_html = parsed.scheme() == "file";
+    let close_action_nonce = next_close_action_nonce();
+    let close_action_path = format!("/{close_action_nonce}");
+    let close_tab_init_js = build_close_tab_shortcut_init_js(&close_action_nonce);
 
     let builder = apply_persistent_session_config(
         &app,
@@ -587,7 +621,25 @@ pub fn web_preview_create(
         })
         .devtools(cfg!(debug_assertions))
         .initialization_script(crate::web_automation::EARLY_DIAGNOSTICS_INIT_JS)
+        .initialization_script(&close_tab_init_js)
         .on_navigation(move |url| {
+            // 子 WebView 内按 ⌘W / Ctrl+W 通过带随机 nonce 的内部 scheme 通知宿主关当前 tab，
+            // 始终拦截返回 false，不触发真实页面跳转。
+            if url.scheme() == PREVIEW_ACTION_SCHEME {
+                if url.host_str() == Some("close-tab") && url.path() == close_action_path {
+                    crate::main_window::focus_primary_webview_of_focused_main_workspace_window(
+                        &nav_app,
+                    );
+                    let _ = nav_app.emit_to(
+                        &nav_window,
+                        CLOSE_TAB_EVENT,
+                        CloseTabPayload {
+                            label: nav_label.clone(),
+                        },
+                    );
+                }
+                return false;
+            }
             // on_navigation 会拦截包含 iframe 在内的所有框架导航：放行子框架常见的
             // about / blob / data / javascript 协议（如富文本编辑器 UEditor 的脚本 iframe），
             // 同时继续阻止 tauri / ipc / 非白名单 file 等敏感协议。

@@ -12,8 +12,7 @@
   --bsp-teal: hsl(calc(var(--bsp-hue) + 120) 62% 38%);
   position: absolute;
   inset: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: hidden;
   background: var(--bsp-bg);
   color: var(--bsp-ink);
 }
@@ -31,29 +30,38 @@
   --bsp-teal: hsl(calc(var(--bsp-hue) + 120) 60% 62%);
 }
 
-.bsp::-webkit-scrollbar {
+.bsp-scroll {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.bsp-scroll::-webkit-scrollbar {
   width: 10px;
 }
 
-.bsp::-webkit-scrollbar-track {
+.bsp-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.bsp::-webkit-scrollbar-thumb {
+.bsp-scroll::-webkit-scrollbar-thumb {
   background: hsl(var(--bsp-hue) 25% 80%);
   border-radius: 8px;
-  border: 2px solid var(--bsp-bg);
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 
-.bsp::-webkit-scrollbar-thumb:hover {
+.bsp-scroll::-webkit-scrollbar-thumb:hover {
   background: hsl(var(--bsp-hue) 35% 65%);
 }
 
-[data-wise-theme="dark"] .bsp::-webkit-scrollbar-thumb {
+[data-wise-theme="dark"] .bsp-scroll::-webkit-scrollbar-thumb {
   background: hsl(var(--bsp-hue) 20% 30%);
 }
 
-[data-wise-theme="dark"] .bsp::-webkit-scrollbar-thumb:hover {
+[data-wise-theme="dark"] .bsp-scroll::-webkit-scrollbar-thumb:hover {
   background: hsl(var(--bsp-hue) 25% 42%);
 }
 

@@ -1030,6 +1030,7 @@ export function RepositoryFileEditorPanel({
   const panel = (
     <div
       ref={panelRef}
+      tabIndex={-1}
       className={`app-file-editor-panel${fullscreen ? " app-file-editor-panel--fullscreen" : ""}`}
     >
       <div className="app-file-editor-header">

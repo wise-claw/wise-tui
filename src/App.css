@@ -1287,6 +1287,10 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
   overflow: hidden;
 }
 
+.app-file-editor-panel:focus {
+  outline: none;
+}
+
 /* 全屏展示：在当前会话主区（.app-claude-chat-main）内铺满，覆盖左侧消息区与底部输入处理栏，
  * 保留左侧工作区/文件树边栏与顶栏；⌘B / Ctrl+B、Esc 或右上按钮切换。
  * z-index 取 1050：高于会话区内浮层（待执行队列 1000、通知停靠 10、分隔条 4、右栏 3）；
@@ -2641,6 +2645,10 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
   border: 2px solid transparent;
   box-sizing: border-box;
   transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.app-web-preview:focus {
+  outline: none;
 }
 
 .app-web-preview--automating {

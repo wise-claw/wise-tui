@@ -380,6 +380,7 @@ export const BotBrowserPanel = memo(function BotBrowserPanel({
                 isActive={visible && isTabActive}
                 onStateChange={onUpdateTab}
                 onOpenUrl={onOpenUrl}
+                onCloseTab={onCloseTab}
               />
             </div>
           );

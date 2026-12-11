@@ -24,6 +24,7 @@ export type WebPreviewRuntimeEvent =
   | { type: "page-load"; url: string; event: "started" | "finished" }
   | { type: "title"; title: string }
   | { type: "new-window"; url: string }
+  | { type: "close-tab" }
   | {
       type: "automation";
       active: boolean;
@@ -159,6 +160,11 @@ async function startGlobalListeners(): Promise<void> {
       const p = e.payload;
       if (typeof p?.label !== "string" || typeof p.url !== "string") return;
       dispatch(p.label, { type: "new-window", url: p.url });
+    }),
+    listen<{ label?: string }>("web-preview://close-tab", (e) => {
+      const p = e.payload;
+      if (typeof p?.label !== "string") return;
+      dispatch(p.label, { type: "close-tab" });
     }),
     listen<{
       label?: string;

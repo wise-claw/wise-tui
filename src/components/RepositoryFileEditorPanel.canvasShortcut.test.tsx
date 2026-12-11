@@ -101,3 +101,68 @@ test("clicking canvas prose returns focus to the panel for the next ⌘W", () =>
   act(() => { root.unmount(); });
   container.remove();
 });
+
+test("web preview start page keeps focus inside panel so ⌘W closes the browser tab", () => {
+  const closed: string[] = [];
+  const webTabPath = "__web__:tab-1";
+  const webTab: FileEditorTab = {
+    relativePath: webTabPath,
+    rootPath: "/repo",
+    content: "",
+    originalContent: "",
+    loading: false,
+    webPreview: {
+      id: "tab-1",
+      initialUrl: "about:blank",
+      url: "about:blank",
+      title: "",
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      zoom: 1,
+      error: null,
+    },
+  };
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  let root!: Root;
+  act(() => { root = createRoot(container); });
+  act(() => {
+    root.render(
+      <RepositoryFileEditorPanel
+        activePath={webTabPath}
+        activeSessionId={null}
+        dark={false}
+        dirty={false}
+        repositoryPath="/repo"
+        saving={false}
+        tabs={[webTab]}
+        onActivePathChange={() => {}}
+        onClosePanel={() => {}}
+        onCloseTab={(path) => closed.push(path)}
+        onReloadTab={() => {}}
+        onSave={() => {}}
+        onTabContentChange={() => {}}
+        mdPreviewByPath={{}}
+        onMdPreviewTabChange={() => {}}
+      />,
+    );
+  });
+
+  const panel = container.querySelector(".app-file-editor-panel") as HTMLElement;
+  const webPreview = container.querySelector(".app-web-preview") as HTMLElement;
+  expect(panel.tabIndex).toBe(-1);
+  expect(webPreview).toBeTruthy();
+  expect(webPreview.tabIndex).toBe(-1);
+
+  webPreview.focus();
+  expect(panel.contains(document.activeElement)).toBe(true);
+
+  act(() => {
+    webPreview.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", metaKey: true, bubbles: true, cancelable: true }));
+  });
+  expect(closed).toEqual([webTabPath]);
+
+  act(() => { root.unmount(); });
+  container.remove();
+});

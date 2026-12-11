@@ -299,7 +299,8 @@ export function BrowserStartPage({
         <div className="bsp-ambient-grid" />
         <div className="bsp-ambient-grain" />
       </div>
-      <div className="bsp-content">
+      <div className="bsp-scroll">
+        <div className="bsp-content">
         <div className="bsp-top bsp-reveal">
           <span className="bsp-brand">
             <span className="bsp-brand-mark">
@@ -530,6 +531,7 @@ export function BrowserStartPage({
             <kbd>{modKey}R</kbd> 刷新
           </span>
         </footer>
+        </div>
       </div>
     </div>
   );
