@@ -12,7 +12,7 @@ use crate::computer_use::executor::{
     desktop_zoom, execute_act_batch, locate_visual_in_window, BatchActionRequest, BrowserRequest,
     InspectRequest, RunScriptRequest, VerifyRequest, WindowsRequest, ZoomRequest,
 };
-use crate::computer_use::mcp_client::shutdown_cua_mcp_persistent;
+use crate::computer_use::mcp_client::{shutdown_cua_mcp_persistent, warm_cua_mcp_persistent};
 use crate::computer_use::safety::guard_protected_app;
 use crate::computer_use::store::{
     has_saved_gateway_credentials, list_skills, load_config, load_or_init_gateway_credentials,
@@ -203,6 +203,7 @@ pub fn spawn_auto_start(app: AppHandle) {
         }
         if let Some(ref exe) = bin {
             let _ = ensure_cua_daemon_running(exe).await;
+            let _ = warm_cua_mcp_persistent().await;
         }
         if let Some(gw) = app.try_state::<ComputerUseGatewayState>() {
             if let Err(err) = gw.ensure_started(&app).await {
@@ -474,7 +475,26 @@ async fn handle_tool_call(
                         .get("windowId")
                         .or_else(|| args.get("window_id"))
                         .and_then(Value::as_i64);
-                    locate_visual_in_window(&config, pid, window_id, t).await
+                    let app = args.get("app").and_then(Value::as_str);
+                    let window_title = args
+                        .get("windowTitle")
+                        .or_else(|| args.get("window_title"))
+                        .and_then(Value::as_str);
+                    let nth = args
+                        .get("nth")
+                        .and_then(Value::as_u64)
+                        .map(|n| n as usize);
+                    locate_visual_in_window(
+                        &config,
+                        pid,
+                        window_id,
+                        app,
+                        window_title,
+                        t,
+                        nth,
+                        header_session.as_deref(),
+                    )
+                    .await
                 }
                 None => Err("desktop_locate_visual 缺少 target 描述".to_string()),
             }
@@ -564,7 +584,7 @@ fn batch_step_item_schema() -> Value {
             "type": "string",
             "enum": [
                 "set_value", "paste", "invoke_menu", "click", "double_click",
-                "triple_click", "right_click", "type", "press", "hotkey",
+                "triple_click", "right_click", "visual_click", "type", "press", "hotkey",
                 "scroll", "drag", "sleep", "wait_for", "assert_state"
             ]
         }),
@@ -572,7 +592,9 @@ fn batch_step_item_schema() -> Value {
     props.insert("elementToken".into(), json!({ "type": "string", "description": "Snapshot token e.g. s0000002a:14" }));
     props.insert("role".into(), json!({ "type": "string", "description": "Semantic AX role (button, textfield, menuitem, checkbox, ...)" }));
     props.insert("name".into(), json!({ "type": "string", "description": "Control label/title for zero-snapshot targeting" }));
-    props.insert("nth".into(), json!({ "type": "integer", "description": "0-based match index when multiple elements share role+name" }));
+    props.insert("target".into(), json!({ "type": "string", "description": "Visible text/button label for visual_click (native Apple Vision OCR)" }));
+    props.insert("fallbackVisualTarget".into(), json!({ "type": "string", "description": "Optional OCR text label used by L3 auto-healing if AX click misses" }));
+    props.insert("nth".into(), json!({ "type": "integer", "description": "0-based match index when multiple elements share role+name or OCR label" }));
     props.insert("x".into(), json!({ "type": "integer" }));
     props.insert("y".into(), json!({ "type": "integer" }));
     props.insert("fromZoom".into(), json!({ "type": "boolean", "description": "True when (x,y) were measured on the latest desktop_zoom crop" }));
@@ -608,8 +630,35 @@ fn batch_step_item_schema() -> Value {
     })
 }
 
+fn browser_batch_step_item_schema() -> Value {
+    let mut props = serde_json::Map::new();
+    props.insert(
+        "action".into(),
+        json!({ "type": "string", "enum": ["navigate", "click", "type", "select", "dialog", "wait_ms"] }),
+    );
+    props.insert("ref".into(), json!({ "type": "string" }));
+    props.insert("url".into(), json!({ "type": "string" }));
+    props.insert("text".into(), json!({ "type": "string" }));
+    props.insert("replace".into(), json!({ "type": "boolean" }));
+    props.insert("mode".into(), json!({ "type": "string" }));
+    props.insert("inputRoute".into(), json!({ "type": "string" }));
+    props.insert("value".into(), json!({ "type": "string" }));
+    props.insert("label".into(), json!({ "type": "string" }));
+    props.insert("index".into(), json!({ "type": "integer" }));
+    props.insert("dialogId".into(), json!({ "type": "string" }));
+    props.insert("dialogAction".into(), json!({ "type": "string", "enum": ["accept", "dismiss"] }));
+    props.insert("promptText".into(), json!({ "type": "string" }));
+    props.insert("ms".into(), json!({ "type": "integer" }));
+    json!({
+        "type": "object",
+        "required": ["action"],
+        "properties": Value::Object(props)
+    })
+}
+
 pub fn mcp_tool_definitions_with_options(include_visual_grounding: bool) -> Value {
     let step_item_schema = batch_step_item_schema();
+    let browser_step_item_schema = browser_batch_step_item_schema();
     let mut tools = vec![
         json!({
             "name": "desktop_windows",
@@ -675,6 +724,7 @@ pub fn mcp_tool_definitions_with_options(include_visual_grounding: bool) -> Valu
                     "skillName": { "type": "string", "description": "Optional S4 skill slug for circuit-breaker telemetry" },
                     "foregroundFallback": { "type": "boolean", "description": "Allow single-step foreground fallback when background input is rejected (e.g. off_space_or_ax_unresolved)" },
                     "confirmHighRisk": { "type": "boolean", "default": false, "description": "Set true ONLY after explicit user confirmation when a step triggers SAFETY_GUARD_CONFIRMATION_REQUIRED" },
+                    "skipObserve": { "type": "boolean", "default": false, "description": "Skip trailing diff observe / desktop_inspect when chaining intermediate batches" },
                     "delayMs": { "type": "integer", "description": "Optional pause between steps (0..2000ms)" },
                     "steps": {
                         "type": "array",
@@ -721,13 +771,13 @@ pub fn mcp_tool_definitions_with_options(include_visual_grounding: bool) -> Valu
         }),
         json!({
             "name": "desktop_browser",
-            "description": "Background-safe typed Chromium/Electron page bridge (`semantic_v2` outline + action `refs`, auto-preparing when needed and defaulting to non-activating `dom_event` clicks on macOS). Actions: `state`, `prepare`, `navigate`, `click`, `type`, `select`, `dialog`.",
+            "description": "Background-safe typed Chromium/Electron page bridge (`semantic_v2` outline + action `refs`, auto-preparing when needed and defaulting to non-activating `dom_event` clicks on macOS). Actions: `state`, `prepare`, `navigate`, `click`, `type`, `select`, `dialog`, `batch` (executes multi-step browser flows in 1 LLM round-trip with optional final `semantic_v2` state).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["state", "prepare", "navigate", "click", "type", "select", "dialog"],
+                        "enum": ["state", "prepare", "navigate", "click", "type", "select", "dialog", "batch"],
                         "default": "state"
                     },
                     "pid": { "type": "integer" },
@@ -749,7 +799,13 @@ pub fn mcp_tool_definitions_with_options(include_visual_grounding: bool) -> Valu
                     "dialogId": { "type": "string" },
                     "dialogAction": { "type": "string", "enum": ["accept", "dismiss"] },
                     "promptText": { "type": "string" },
-                    "profileName": { "type": "string" }
+                    "profileName": { "type": "string" },
+                    "observeAfter": { "type": "boolean", "default": true, "description": "For action=batch, return a final semantic_v2 browser state after all steps complete" },
+                    "steps": {
+                        "type": "array",
+                        "description": "Ordered browser steps for action=batch",
+                        "items": browser_step_item_schema
+                    }
                 }
             }
         }),
@@ -770,21 +826,27 @@ pub fn mcp_tool_definitions_with_options(include_visual_grounding: bool) -> Valu
             }
         }),
     ];
-    if include_visual_grounding {
-        tools.push(json!({
-            "name": "desktop_locate_visual",
-            "description": "Optional cloud VLM visual grounding when explicitly configured.",
-            "inputSchema": {
-                "type": "object",
-                "required": ["target"],
-                "properties": {
-                    "target": { "type": "string" },
-                    "pid": { "type": "integer" },
-                    "windowId": { "type": "integer" }
-                }
+    let locate_desc = if include_visual_grounding {
+        "Fast visual element locator powered by the configured VLM grounding model (returns exact screenshot pixel coordinates + captureId)."
+    } else {
+        "Fast zero-config visual text/button locator powered by native macOS Apple Vision Neural Engine OCR (~50ms, returns exact screenshot pixel coordinates + captureId)."
+    };
+    tools.push(json!({
+        "name": "desktop_locate_visual",
+        "description": locate_desc,
+        "inputSchema": {
+            "type": "object",
+            "required": ["target"],
+            "properties": {
+                "target": { "type": "string", "description": "Visible text/button label (or UI description when VLM grounding is enabled)" },
+                "app": { "type": "string", "description": "App name or bundle ID (auto-resolves pid & windowId)" },
+                "windowTitle": { "type": "string", "description": "Optional window title substring" },
+                "pid": { "type": "integer" },
+                "windowId": { "type": "integer" },
+                "nth": { "type": "integer", "description": "0-based match index when multiple OCR labels match" }
             }
-        }));
-    }
+        }
+    }));
     tools.extend([
         json!({
             "name": "desktop_list_skills",
@@ -840,6 +902,7 @@ mod tests {
                 "desktop_zoom",
                 "desktop_browser",
                 "desktop_verify",
+                "desktop_locate_visual",
                 "desktop_list_skills",
                 "desktop_record_skill",
             ]
@@ -856,19 +919,31 @@ mod tests {
         assert!(action_enum.iter().any(|v| v == "paste"));
         assert!(action_enum.iter().any(|v| v == "set_value"));
         assert!(action_enum.iter().any(|v| v == "invoke_menu"));
+        assert!(action_enum.iter().any(|v| v == "visual_click"));
         assert!(batch_tool
             .pointer("/inputSchema/properties/steps/items/properties/captureId")
+            .is_some());
+        assert!(batch_tool
+            .pointer("/inputSchema/properties/steps/items/properties/fallbackVisualTarget")
             .is_some());
 
         let browser_tool = arr
             .iter()
             .find(|t| t["name"] == "desktop_browser")
             .unwrap();
+        assert!(batch_tool
+            .pointer("/inputSchema/properties/skipObserve")
+            .is_some());
+
         let browser_actions = browser_tool
             .pointer("/inputSchema/properties/action/enum")
             .and_then(Value::as_array)
             .unwrap();
         assert!(browser_actions.iter().any(|v| v == "select"));
+        assert!(browser_actions.iter().any(|v| v == "batch"));
+        assert!(browser_tool
+            .pointer("/inputSchema/properties/steps")
+            .is_some());
 
         let with_visual = mcp_tool_definitions_with_options(true);
         let visual_names: Vec<&str> = with_visual

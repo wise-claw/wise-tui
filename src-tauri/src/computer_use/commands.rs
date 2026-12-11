@@ -1,6 +1,7 @@
 //! Tauri IPC commands for Wise Hybrid Computer Use.
 
 use crate::computer_use::gateway::ComputerUseGatewayState;
+use crate::computer_use::mcp_client::warm_cua_mcp_persistent;
 use crate::computer_use::store::{
     delete_skill, distill_trajectory_to_skill, list_distillation_candidates, list_skills,
     list_trajectories, load_config, save_config, set_skill_status, sync_router_skill_with_config,
@@ -44,9 +45,12 @@ pub async fn computer_use_gateway_start(
 ) -> Result<ComputerUseGatewayStatus, String> {
     let config = load_config(&db).unwrap_or_default();
     let _ = sync_router_skill_with_config(&config);
-    // Pre-warm CuaDriver background daemon so first desktop tool call has zero cold-start latency.
+    // Pre-warm CuaDriver background daemon & persistent MCP stdio pipe so first desktop tool call has zero cold-start latency.
     if let Some(bin) = resolve_cua_driver_executable_cached().await {
         let _ = ensure_cua_daemon_running(&bin).await;
+        tauri::async_runtime::spawn(async {
+            let _ = warm_cua_mcp_persistent().await;
+        });
     }
     gateway.ensure_started(&app).await?;
     Ok(gateway.snapshot(&db))

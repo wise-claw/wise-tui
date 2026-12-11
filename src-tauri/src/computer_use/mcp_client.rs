@@ -355,6 +355,30 @@ pub async fn call_cua_mcp_persistent(
     }
 }
 
+/// Pre-warms the persistent `cua-driver mcp` stdio pipe in the background so the first desktop
+/// action pays ~1-2ms IPC instead of child-process spawn + JSON-RPC handshake latency.
+pub async fn warm_cua_mcp_persistent() -> Result<(), String> {
+    let bin = resolve_cua_driver_executable_cached()
+        .await
+        .ok_or_else(|| "未检测到 cua-driver，无法预热持久管道。".to_string())?;
+
+    let mut guard = transport_slot().lock().await;
+    let already_warm = match guard.as_mut() {
+        Some(existing) => {
+            existing.binary_path == bin && matches!(existing.child.try_wait(), Ok(None))
+        }
+        None => false,
+    };
+    if already_warm {
+        return Ok(());
+    }
+    if let Some(mut old) = guard.take() {
+        let _ = old.child.kill().await;
+    }
+    *guard = Some(spawn_initialized_transport(&bin).await?);
+    Ok(())
+}
+
 /// Cleanly terminates the persistent `cua-driver mcp` child process on gateway stop or app exit.
 pub async fn shutdown_cua_mcp_persistent() {
     if let Some(slot) = GLOBAL_CUA_MCP.get() {

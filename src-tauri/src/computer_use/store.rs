@@ -129,7 +129,7 @@ pub fn sync_router_skill_with_config(config: &ComputerUseConfig) -> Result<PathB
     {
         "- **Visual Grounding VLM Enabled (`desktop_locate_visual`)**: When AX tree & Apple Vision OCR cannot locate an icon/canvas control, call `desktop_locate_visual({{ app, target }})` (backed by the configured VLM grounding model) to resolve exact window coordinates before clicking."
     } else {
-        "- **Visual Fallback**: For Canvas/custom-rendered UIs with empty AX trees, rely on `desktop_inspect({{ parseVisualRegions: true }})` (Apple Vision OCR) or `desktop_zoom`."
+        "- **Zero-Config Native Apple Vision OCR (`visual_click` / `desktop_locate_visual`)**: For Canvas/Electron/Qt/custom-rendered UIs where AX nodes are missing or unreliable, use `{{\"action\": \"visual_click\", \"target\": \"<visible_label>\", \"nth\": 0}}` inside `desktop_act_batch` (or attach `fallbackVisualTarget` to `click` for automatic L3 OCR self-healing), or call `desktop_locate_visual({{ app, target }})` (~50ms on Apple Neural Engine, returns exact screenshot pixel coordinates + `captureId`)."
     };
     let content = format!(
         r#"---
@@ -152,17 +152,17 @@ Follow this strict fast-to-slow, zero-focus-steal execution protocol on macOS:
 ## 1. Routing Cascade
 1. **R0 — Headless CLI / File / API (< 30ms)**: For filesystem edits, git, curl, sqlite, clipboard, or pure data tasks, execute directly in shell/code without touching GUI windows.
 {browser_rule}
-   - When driving an already-bound Chromium/Electron page directly via Cua, use `desktop_browser` (`state`, `prepare`, `navigate`, `click`, `type`, `select`, `dialog`) with background `dom_event` refs; `state` auto-prepares when needed.
+   - When driving an already-bound Chromium/Electron page directly via Cua, use `desktop_browser` (`state`, `prepare`, `navigate`, `click`, `type`, `select`, `dialog`, `batch`) with background `dom_event` refs; prefer `action: "batch"` with `steps` to collapse multi-step form fills/clicks into 1 LLM turn, and `state` auto-prepares when needed.
 3. **R2 — Evolved App Skills (Agent S4, < 150ms)**: Call `desktop_list_skills` first. If an `active` skill matches the target app and workflow, fill its `{{param}}` placeholders and execute it with `skillName` so circuit-breaker telemetry stays active.
 4. **R3 — Semantic Native Batch (`desktop_windows` + `desktop_inspect` + `desktop_act_batch` + `desktop_zoom` + `desktop_verify`)**:
    - **Prefer Semantic Verbs over Raw Clicks**:
      - Native menu bar commands: use `invoke_menu` (`path: ["File", "Export..."]`) instead of clicking menu coordinates.
      - Dropdowns, popups, sliders, native fields, Finder renames: use `set_value` instead of clicking + typing.
-     - Long text, CJK paragraphs, code snippets, or rich-text editors (VS Code, Notion, WeChat, Feishu, Slack): use `paste` (`{{"action": "paste", "text": "...", "replace": false}}`) which atomically writes + verifies clipboard read-back + pastes + restores the user's clipboard in ~80ms with zero IME corruption.
+     - Long text, CJK paragraphs, code snippets, or rich-text editors (VS Code, Notion, WeChat, Feishu, Slack): use `paste` (`{{"action": "paste", "text": "...", "replace": false}}`) which atomically writes + verifies clipboard read-back + pastes, with hoisted single-backup/single-restore across multi-`paste` chains in one batch.
      - Whole-line/paragraph selection: use `triple_click`; shortcuts (`Cmd+S`, `Cmd+C`): use `hotkey` (`keys: ["cmd", "s"]`).
    - **Compile Multi-Step Flows into ONE `desktop_act_batch`**:
-     - Target elements either by fresh `elementToken` (`s0000002a:14`) from `desktop_inspect`, OR directly by semantic `(role, name)` (e.g. `{{"action": "click", "role": "button", "name": "Submit"}}`) which dynamically resolves across newly opened dialogs inside one batch!
-     - Attach `wait_for` and `assert_state` right inside `steps` so the native daemon polls and verifies in a single round-trip.
+     - Target elements either by fresh `elementToken` (`s0000002a:14`) from `desktop_inspect` (auto-cached with semantic & coordinate anchors for zero-roundtrip stale-token recovery), OR directly by semantic `(role, name)` (e.g. `{{"action": "click", "role": "button", "name": "Submit"}}`) which dynamically resolves across newly opened dialogs inside one batch!
+     - Attach `wait_for` and `assert_state` right inside `steps` so the native daemon polls and verifies in a single round-trip; pass `skipObserve: true` on intermediate batches when chaining without needing an intermediate diff.
    - **Tiny Icons, Dense Grids & Spreadsheets (`desktop_zoom` + `fromZoom: true`)**:
      - Never guess cell or icon coordinates from raw window bounds: `desktop_inspect(includeScreenshot: true)` returns a scaled screenshot with a `capture_id` (auto-inherited by `desktop_act_batch` for `(x, y)` steps, or pass `captureId` explicitly). For dense spreadsheets/grids (WPS, Excel) or tiny icons, ALWAYS call `desktop_zoom({{ x1, y1, x2, y2 }})` first and then pass `fromZoom: true`, and verify the active cell/Name Box after selection.
      {grounding_rule}

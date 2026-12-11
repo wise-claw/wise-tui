@@ -384,7 +384,7 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
             : connection?.ok === false || permissionError
               ? "检查未通过，详情见高级设置。"
               : isHybrid
-                ? `智能混合模式（原生批量执行 · 增量快照 · 已沉淀 ${activeSkillCount} 个技能${staleSkillCount > 0 ? ` · ${staleSkillCount} 个待重演` : ""}${candidateTrajectoryCount > 0 ? ` · ${candidateTrajectoryCount} 条可提炼轨迹` : ""}）。`
+                ? `智能混合模式（持久管道 · 增量快照 · OCR 自愈 · 已沉淀 ${activeSkillCount} 个技能${staleSkillCount > 0 ? ` · ${staleSkillCount} 个待重演` : ""}${candidateTrajectoryCount > 0 ? ` · ${candidateTrajectoryCount} 条可提炼轨迹` : ""}）。`
                 : "直连驱动模式（仅 Cua 后台操控）。";
 
   return (
@@ -510,7 +510,7 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
                 />
               </div>
               <div className="app-automation-settings__row">
-                <span>自绘界面系统 OCR 识别</span>
+                <span>自绘界面 OCR 识别与自愈</span>
                 <Switch
                   size="small"
                   disabled={busy}
@@ -534,6 +534,15 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
                   disabled={busy}
                   checked={config.preferBrowserDomRoute}
                   onChange={(checked) => void persistConfig({ ...config, preferBrowserDomRoute: checked })}
+                />
+              </div>
+              <div className="app-automation-settings__row">
+                <span>代码级安全围栏</span>
+                <Switch
+                  size="small"
+                  disabled={busy}
+                  checked={config.safetyGuardEnabled}
+                  onChange={(checked) => void persistConfig({ ...config, safetyGuardEnabled: checked })}
                 />
               </div>
               <div className="app-automation-settings__row">
