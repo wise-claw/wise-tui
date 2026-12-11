@@ -478,7 +478,7 @@ function RepositoryFileEditorTabSurface({
     ),
   });
 
-  useMonacoCodeReviewFindingDecorations({
+  const hasCodeReviewFindings = useMonacoCodeReviewFindingDecorations({
     editor: isActive ? (monacoEditorSurface?.editor ?? null) : null,
     monaco: isActive ? (monacoEditorSurface?.monaco ?? null) : null,
     repositoryPath: tab.rootPath || repositoryPath,
@@ -537,14 +537,21 @@ function RepositoryFileEditorTabSurface({
    * 宽度必须走 `options` 而不是 `editor.updateOptions`：@monaco-editor/react 每次
    * options 变化都会整体重放，命令式改宽度会被下一次重放覆盖。
    */
+  const needsGlyphMargin = Boolean(
+    hasCodeReviewFindings ||
+      (tab.diffOriginal === undefined &&
+        !largeFile &&
+        (language === "java" || isFrontendSupportedPath(tab.relativePath))),
+  );
   const editorOptions = useMemo(() => {
     const base = resolveWiseMonacoEditorOptionsFromLength(contentLength, tab.relativePath);
     return {
       ...base,
+      ...(needsGlyphMargin ? { glyphMargin: true } : {}),
       ...(tab.readOnly ? { readOnly: true } : {}),
       ...(blameGutterActive ? { lineDecorationsWidth: MONACO_GIT_BLAME_GUTTER_WIDTH_PX } : {}),
     };
-  }, [blameGutterActive, optionsBucket, tab.readOnly, tab.relativePath]);
+  }, [blameGutterActive, needsGlyphMargin, optionsBucket, tab.readOnly, tab.relativePath]);
   const handleBlameOpenCommitFile = useCallback(
     (path: string, options?: GitPanelOpenFileOptions) => {
       setBlameCommitSha(null);

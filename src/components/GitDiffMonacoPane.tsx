@@ -239,11 +239,18 @@ export function GitDiffMonacoPane({
       : mountContent.strategy === "frozen"
         ? frozenContentRef.current.modified
         : modified;
+  const hasCodeReviewFindings = useMonacoCodeReviewFindingDecorations({
+    editor: isActive ? (diffEditors?.modified ?? null) : null,
+    monaco: isActive ? monacoApi : null,
+    repositoryPath,
+    relativePath,
+    enabled: Boolean(isActive && repositoryPath),
+  });
   const renderSideBySide = shouldRenderDiffSideBySide(diffContentLength);
-  const diffEditorOptions = useMemo(
-    () => resolveWiseMonacoEditorOptionsFromLength(diffContentLength, relativePath),
-    [diffContentLength, relativePath],
-  );
+  const diffEditorOptions = useMemo(() => {
+    const base = resolveWiseMonacoEditorOptionsFromLength(diffContentLength, relativePath);
+    return hasCodeReviewFindings ? { ...base, glyphMargin: true } : base;
+  }, [diffContentLength, hasCodeReviewFindings, relativePath]);
   const [surfaceReady, setSurfaceReady] = useState(
     () => !shouldDeferMonacoEditorMount(diffContentLength),
   );
@@ -372,14 +379,6 @@ export function GitDiffMonacoPane({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [isActive]);
-
-  useMonacoCodeReviewFindingDecorations({
-    editor: isActive ? (diffEditors?.modified ?? null) : null,
-    monaco: isActive ? monacoApi : null,
-    repositoryPath,
-    relativePath,
-    enabled: Boolean(isActive && repositoryPath),
-  });
 
   return (
     <Suspense

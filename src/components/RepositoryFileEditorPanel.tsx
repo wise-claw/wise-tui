@@ -314,82 +314,81 @@ export function RepositoryFileEditorPanel({
       const canvasBlocked =
         contentLength >= (isHtml ? HTML_CANVAS_PREVIEW_MAX_CHARS : MONACO_LARGE_FILE_CHAR_THRESHOLD);
       const canvasActive = resolveTabCanvasRequested(activeTab) && !canvasBlocked;
+      const targetLabel = canvasActive ? "源码" : isHtml ? "预览" : "画布";
+      const hintTitle = canvasActive
+        ? "切换到源码编辑模式"
+        : canvasBlocked
+          ? "文件过大，请查看源码"
+          : isHtml
+            ? "切换到页面预览（沙箱内运行，隔离于应用）"
+            : "切换到画布阅读模式";
       return (
-        <div className="app-file-editor-md-toggle app-file-editor-md-toggle--tabbar">
+        <HoverHint title={hintTitle}>
           <Button
+            type="text"
             size="small"
-            type={canvasActive ? "primary" : "default"}
-            icon={<EyeOutlined />}
-            disabled={canvasBlocked}
-            title={
-              canvasBlocked
-                ? "文件过大，请查看源码"
-                : isHtml
-                  ? "预览渲染后的页面（沙箱内运行，隔离于应用）"
-                  : "画布阅读模式"
-            }
-            onClick={() => setTabCanvasRequested(activeTab, true)}
+            className="app-file-editor-mode-switch-btn"
+            icon={canvasActive ? <EditOutlined /> : <EyeOutlined />}
+            disabled={!canvasActive && canvasBlocked}
+            aria-label={hintTitle}
+            onClick={() => {
+              if (!canvasActive && canvasBlocked) return;
+              setTabCanvasRequested(activeTab, !canvasActive);
+            }}
           >
-            {isHtml ? "预览" : "画布"}
+            {targetLabel}
           </Button>
-          <Button
-            size="small"
-            type={canvasActive ? "default" : "primary"}
-            icon={<EditOutlined />}
-            title="源码编辑模式"
-            onClick={() => setTabCanvasRequested(activeTab, false)}
-          >
-            源码
-          </Button>
-        </div>
+        </HoverHint>
       );
     }
     if (activeTab.relativePath.endsWith(".md") || activeTab.relativePath.endsWith(".mdx")) {
       const mdPreviewBlocked = contentLength >= MONACO_LARGE_FILE_CHAR_THRESHOLD;
       const mdPreviewRequested = mdPreviewByPath[`${activeTab.rootPath}::${activeTab.relativePath}`] ?? false;
       const mdActive = mdPreviewRequested && !mdPreviewBlocked;
+      const targetLabel = mdActive ? "源码" : "预览";
+      const hintTitle = mdActive
+        ? "切换到源码编辑"
+        : mdPreviewBlocked
+          ? "文件较大，预览已禁用"
+          : "切换到 Markdown 预览";
       return (
-        <div className="app-file-editor-md-toggle app-file-editor-md-toggle--tabbar">
-          <Button
-            size="small"
-            type={mdActive ? "primary" : "default"}
-            icon={<EyeOutlined />}
-            disabled={mdPreviewBlocked}
-            title={mdPreviewBlocked ? "文件较大，预览已禁用" : "Markdown 预览"}
-            onClick={() => {
-              if (mdPreviewBlocked) return;
-              onMdPreviewTabChange(activeTab.rootPath, activeTab.relativePath, true);
-            }}
-          >
-            预览
-          </Button>
-          <Button
-            size="small"
-            type={mdActive ? "default" : "primary"}
-            icon={<EditOutlined />}
-            title="源码编辑"
-            onClick={() => onMdPreviewTabChange(activeTab.rootPath, activeTab.relativePath, false)}
-          >
-            编辑
-          </Button>
-          {activeSessionId ? (
+        <>
+          <HoverHint title={hintTitle}>
             <Button
+              type="text"
               size="small"
-              type="default"
-              icon={<PlayCircleOutlined />}
-              title="将此文档作为执行依据回填到当前对话"
+              className="app-file-editor-mode-switch-btn"
+              icon={mdActive ? <EditOutlined /> : <EyeOutlined />}
+              disabled={!mdActive && mdPreviewBlocked}
+              aria-label={hintTitle}
               onClick={() => {
-                applyStarterPromptToComposer({
-                  sessionId: activeSessionId,
-                  prompt: `请按 \`${activeTab.relativePath}\` 中的方案继续执行。`,
-                  insertMode: "replace",
-                });
+                if (!mdActive && mdPreviewBlocked) return;
+                onMdPreviewTabChange(activeTab.rootPath, activeTab.relativePath, !mdActive);
               }}
             >
-              按此执行
+              {targetLabel}
             </Button>
+          </HoverHint>
+          {activeSessionId ? (
+            <HoverHint title="将此文档作为执行依据回填到当前对话">
+              <Button
+                type="text"
+                size="small"
+                className="app-file-editor-mode-switch-btn"
+                icon={<PlayCircleOutlined />}
+                onClick={() => {
+                  applyStarterPromptToComposer({
+                    sessionId: activeSessionId,
+                    prompt: `请按 \`${activeTab.relativePath}\` 中的方案继续执行。`,
+                    insertMode: "replace",
+                  });
+                }}
+              >
+                按此执行
+              </Button>
+            </HoverHint>
           ) : null}
-        </div>
+        </>
       );
     }
     return null;
@@ -792,14 +791,6 @@ export function RepositoryFileEditorPanel({
 
   const moreMenuItems = useMemo<MenuProps["items"]>(() => {
     const items: NonNullable<MenuProps["items"]> = [];
-    if (onRevealInExplorer) {
-      items.push({
-        key: "reveal-in-explorer",
-        icon: <AimOutlined />,
-        label: `在文件树中定位（${revealShortcutLabel}）`,
-        disabled: !activeTab?.rootPath || Boolean(activeTab?.branchCompare) || Boolean(activeTab?.webPreview),
-      });
-    }
     if (onOpenBranchCompare && repositoryPath) {
       items.push({
         key: "branch-compare",
@@ -883,19 +874,11 @@ export function RepositoryFileEditorPanel({
     canSaveActiveTab,
     onOpenBranchCompare,
     onOpenWebPage,
-    onRevealInExplorer,
     repositoryPath,
-    revealShortcutLabel,
   ]);
 
   const handleMoreMenuClick = useCallback<NonNullable<MenuProps["onClick"]>>(
     ({ key }) => {
-      if (key === "reveal-in-explorer") {
-        if (activeTab && !activeTab.branchCompare && !activeTab.webPreview) {
-          revealTab(activeTab);
-        }
-        return;
-      }
       if (key === "branch-compare") {
         onOpenBranchCompare?.();
         return;
@@ -946,7 +929,6 @@ export function RepositoryFileEditorPanel({
       onSave,
       openFileBlame,
       openTabDirectory,
-      revealTab,
     ],
   );
 
@@ -1182,6 +1164,22 @@ export function RepositoryFileEditorPanel({
                 </HoverHint>
               </>
             ) : null}
+            {onRevealInExplorer ? (
+              <HoverHint title={`在文件树中定位（${revealShortcutLabel}）`}>
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<AimOutlined />}
+                  aria-label={`在文件树中定位（${revealShortcutLabel}）`}
+                  disabled={!activeTab?.rootPath || Boolean(activeTab?.branchCompare) || Boolean(activeTab?.webPreview)}
+                  onClick={() => {
+                    if (activeTab && !activeTab.branchCompare && !activeTab.webPreview) {
+                      revealTab(activeTab);
+                    }
+                  }}
+                />
+              </HoverHint>
+            ) : null}
             <HoverHint
               title={
                 fullscreen
@@ -1211,7 +1209,7 @@ export function RepositoryFileEditorPanel({
                 size="small"
                 icon={<MoreOutlined />}
                 aria-label="更多操作"
-                title="更多操作（定位、分支对比、Git 追溯、关闭全部等）"
+                title="更多操作（分支对比、打开目录、Git 追溯、关闭全部等）"
               />
             </Dropdown>
           </div>

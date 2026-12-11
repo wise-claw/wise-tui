@@ -1367,6 +1367,13 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
   padding: 0;
 }
 
+.app-file-editor-tab-bar-actions .ant-btn.app-file-editor-mode-switch-btn {
+  padding: 0 7px;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
 .app-file-editor-tab-bar-actions .ant-btn.ant-btn-text:hover:not(:disabled) {
   color: var(--ant-color-text);
   background: var(--wise-row-hover-bg);

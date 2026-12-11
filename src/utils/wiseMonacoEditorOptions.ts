@@ -18,8 +18,12 @@ export const WISE_MONACO_EDITOR_OPTIONS: WiseMonacoEditorConstructionOptions = {
   stickyScroll: { enabled: false },
   fontSize: 13,
   lineNumbers: "on",
-  /** Code Review findings / git dirty-diff glyphs. */
-  glyphMargin: true,
+  /** 紧凑行号列：默认最少占 3 位字符（超千行自动扩展），减少左侧装订线空白。 */
+  lineNumbersMinChars: 3,
+  /** 保留 Git 脏行色条与折叠箭头所需空间，避免默认 10px+ 造成行号右侧过宽。 */
+  lineDecorationsWidth: 8,
+  /** 默认关闭装订线图标列（节省 19px 空白）；由 Java/前端导航图标与 Code Review 标注按需开启。 */
+  glyphMargin: false,
   wordWrap: "on",
   tabSize: 2,
   scrollBeyondLastLine: false,

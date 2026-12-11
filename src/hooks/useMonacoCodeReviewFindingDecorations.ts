@@ -35,7 +35,7 @@ export function useMonacoCodeReviewFindingDecorations(args: {
   repositoryPath: string | null | undefined;
   relativePath: string | null | undefined;
   enabled?: boolean;
-}): void {
+}): boolean {
   const decorationRef = useRef<MonacoEditorNamespace.IEditorDecorationsCollection | null>(null);
   const repo = args.repositoryPath?.trim() ?? "";
   const relativePath = args.relativePath?.trim() ?? "";
@@ -46,6 +46,9 @@ export function useMonacoCodeReviewFindingDecorations(args: {
     subscribe,
     () => getSnapshot(repo),
     () => "",
+  );
+  const hasFindings = Boolean(
+    enabled && repo && relativePath && getCodeReviewFindingsForFile(repo, relativePath).length > 0,
   );
   const [styleReady, setStyleReady] = useState(false);
 
@@ -183,4 +186,6 @@ export function useMonacoCodeReviewFindingDecorations(args: {
       disposable.dispose();
     };
   }, [editor, enabled, monaco, relativePath, repo, revision]);
+
+  return hasFindings;
 }
