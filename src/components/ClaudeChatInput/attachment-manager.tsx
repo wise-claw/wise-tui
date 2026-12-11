@@ -1,6 +1,7 @@
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useState, useRef, useCallback, useContext, useEffect } from "react";
 import { Image } from "antd";
 import type { ImageAttachmentPart } from "../../types";
+import { RepositoryFileEditorOpenFileContext } from "../RepositoryFileEditorOpenFileContext";
 import { isWiseRepositoryFileDragDataTransfer } from "../../utils/repositoryFileDrag";
 import { insertPillAtCursor } from "./editor-dom";
 import { usePrompt } from "./prompt-context";
@@ -170,7 +171,9 @@ export function ImageThumbnails({
   onPreviewImageChange?: (image: ImageAttachmentPart | null) => void;
 }) {
   const [editing, setEditing] = useState<ImageAttachmentPart | null>(null);
+  const openRepositoryFile = useContext(RepositoryFileEditorOpenFileContext);
   const hudPreview = Boolean(onPreviewImageChange);
+  const rightPanelPreview = !hudPreview && Boolean(openRepositoryFile);
 
   useEffect(() => {
     if (images.length === 0) onPreviewImageChange?.(null);
@@ -188,7 +191,14 @@ export function ImageThumbnails({
               e.stopPropagation();
               onPreviewImageChange?.(img);
             }
-          : undefined
+          : rightPanelPreview
+            ? (e) => {
+                e.stopPropagation();
+                openRepositoryFile?.(`wise-image-attachment://${img.id}/${img.filename}`, {
+                  imagePreview: { src: img.dataUrl, title: img.filename, direct: true },
+                });
+              }
+            : undefined
       }
       style={{
         position: "relative",
@@ -198,7 +208,7 @@ export function ImageThumbnails({
         overflow: "hidden",
         border: "1px solid var(--ant-color-border-secondary)",
         flexShrink: 0,
-        cursor: hudPreview ? "zoom-in" : undefined,
+        cursor: hudPreview || rightPanelPreview ? "zoom-in" : undefined,
       }}
     >
       <Image
@@ -206,8 +216,12 @@ export function ImageThumbnails({
         alt={img.filename}
         width={48}
         height={48}
-        style={{ objectFit: "cover", display: "block", pointerEvents: hudPreview ? "none" : undefined }}
-        preview={hudPreview ? false : { mask: "预览" }}
+        style={{
+          objectFit: "cover",
+          display: "block",
+          pointerEvents: hudPreview || rightPanelPreview ? "none" : undefined,
+        }}
+        preview={hudPreview || rightPanelPreview ? false : { mask: "预览" }}
       />
       <button
         type="button"
@@ -287,7 +301,7 @@ export function ImageThumbnails({
         onApply={(next) => onReplace(next.id, next)}
       />
       <div className="app-claude-image-thumbs" style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "6px" }}>
-        {hudPreview ? thumbs : <Image.PreviewGroup>{thumbs}</Image.PreviewGroup>}
+        {hudPreview || rightPanelPreview ? thumbs : <Image.PreviewGroup>{thumbs}</Image.PreviewGroup>}
       </div>
     </>
   );

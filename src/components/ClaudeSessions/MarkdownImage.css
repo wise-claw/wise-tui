@@ -52,6 +52,13 @@
   background: var(--ant-color-fill-quaternary);
 }
 .app-markdown-image__preview { display: block; max-width: 100%; line-height: 0; }
+.app-markdown-image__preview-btn {
+  border: none;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
 .app-markdown-image__preview img {
   display: block;
   max-width: 100%;

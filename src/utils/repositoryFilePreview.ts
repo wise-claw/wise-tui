@@ -158,6 +158,17 @@ const EXCEL_EXTENSIONS = new Set(["xlsx", "xls", "xlsm", "xlsb", "csv"]);
 
 const PPT_EXTENSIONS = new Set(["pptx", "ppt", "ppsx", "pps"]);
 
+export interface RepositoryImageTabState {
+  src: string;
+  title?: string;
+  siblingImages?: string[];
+  currentIndex?: number;
+  loading?: boolean;
+  error?: string | null;
+  /** 直接 URL/dataUrl 预览（如输入框粘贴附件或外链图片），不依赖磁盘文件。 */
+  direct?: boolean;
+}
+
 export type RepositoryBinaryPreviewState =
   | { kind: "audio" | "video"; relativePath: string; blobUrl: string; absolutePath: string; byteLen?: number }
   | {

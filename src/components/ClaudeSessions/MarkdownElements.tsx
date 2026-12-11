@@ -2,6 +2,7 @@ import { Fragment, createContext, memo, useCallback, useContext, useEffect, useM
 import { message } from "antd";
 import ReactMarkdown, { defaultUrlTransform, type Components, type UrlTransform } from "react-markdown";
 import { ChatAudioRepositoryContext, MarkdownAudio, localAudioPath, remoteAudioUrl } from "./MarkdownAudio";
+import { RepositoryFileEditorOpenFileContext } from "../RepositoryFileEditorOpenFileContext";
 import { MarkdownImageCard, localImagePath } from "./MarkdownImage";
 import { MarkdownMermaidBlock, MarkdownMermaidFileCard, localMermaidPath } from "./MarkdownMermaid";
 import { MarkdownVideoCard, localNonInlineVideoPath, localVideoPath, remoteVideoUrl } from "./MarkdownVideo";
@@ -232,15 +233,18 @@ const MarkdownCopyButton = memo(function MarkdownCopyButton({
   );
 });
 
-/** 普通 <img> + 加载失败占位；仓库文档预览复用同一套失败表现。 */
+/** 普通 <img> + 加载失败占位；仓库文档预览复用同一套失败表现，点击可在右侧图片标签页查看。 */
 export const MarkdownImage = memo(function MarkdownImage({
   src,
   alt = "",
   // react-markdown 会给每个自定义组件注入 `node`（hast 节点）。若不剥离会随
   // `{...props}` 落到 DOM 上，渲染出非法属性 `node="[object Object]"`。
   node: _node,
+  onClick,
+  style,
   ...props
 }: ComponentPropsWithoutRef<"img"> & { node?: unknown }) {
+  const openRepositoryFile = useContext(RepositoryFileEditorOpenFileContext);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const sourceKey = src ?? "";
 
@@ -257,7 +261,31 @@ export const MarkdownImage = memo(function MarkdownImage({
     );
   }
 
-  return <img src={src} alt={alt} {...props} onError={() => setFailedSrc(sourceKey)} />;
+  const canOpenRight = Boolean(openRepositoryFile && sourceKey);
+  const handleClick: ComponentPropsWithoutRef<"img">["onClick"] = (event) => {
+    onClick?.(event);
+    if (event.defaultPrevented || !canOpenRight) return;
+    const rawName = sourceKey.startsWith("data:")
+      ? alt.trim() || "图片"
+      : (sourceKey.split(/[?#]/)[0]?.split(/[\\/]/).pop() || alt.trim() || "图片");
+    const tabKey = sourceKey.startsWith("data:")
+      ? `wise-image-inline://${rawName}#${sourceKey.length}-${sourceKey.slice(-16)}`
+      : `wise-image-url://${sourceKey}`;
+    openRepositoryFile?.(tabKey, {
+      imagePreview: { src: sourceKey, title: alt.trim() || rawName, direct: true },
+    });
+  };
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      {...props}
+      style={canOpenRight ? { cursor: "zoom-in", ...style } : style}
+      onClick={canOpenRight ? handleClick : onClick}
+      onError={() => setFailedSrc(sourceKey)}
+    />
+  );
 });
 
 const MarkdownChatImage: NonNullable<Components["img"]> = (props) => {

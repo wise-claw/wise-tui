@@ -351,3 +351,34 @@ describe("分支代码对比 tab", () => {
     expect(isFileEditorTabDirty(compareTab(), "pending")).toBe(false);
   });
 });
+
+describe("图片预览 tab", () => {
+  const imageTab = () =>
+    makeTab({
+      relativePath: "imgs/poster.png",
+      content: "",
+      originalContent: "",
+      imagePreview: {
+        src: "data:image/png;base64,iVBORw0KGgo=",
+        siblingImages: ["imgs/a.png", "imgs/poster.png"],
+        currentIndex: 1,
+        loading: false,
+        error: null,
+      },
+    });
+
+  test("磁盘刷新跳过图片预览 tab", () => {
+    const decision = planEditorTabRefresh({
+      tab: imageTab(),
+      effectiveContent: "",
+      diskContent: "irrelevant",
+      isSaving: false,
+    });
+    expect(decision).toEqual({ kind: "skip", reason: "image" });
+  });
+
+  test("图片预览 tab 永不判脏（只读，不参与保存）", () => {
+    expect(isFileEditorTabDirty(imageTab())).toBe(false);
+    expect(isFileEditorTabDirty(imageTab(), "pending")).toBe(false);
+  });
+});

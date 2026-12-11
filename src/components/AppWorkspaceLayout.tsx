@@ -258,6 +258,8 @@ interface RepositoryFileEditorPanelContextValue {
   onOpenBranchCompare?: () => void;
   /** 分支对比 tab 状态回写。 */
   onBranchCompareChange?: (relativePath: string, patch: Partial<BranchCompareTabState>) => void;
+  /** 图片预览 tab：同目录上一张 / 下一张切换。 */
+  onNavigateImageTab?: (relativePath: string, delta: -1 | 1) => void;
 }
 
 const RepositoryFileEditorVisibilityContext = createContext(false);
@@ -351,6 +353,7 @@ const PaneEditorHost = memo(function PaneEditorHost({
     fileEditorTabs,
     mdPreviewByPath,
     navigateRepositoryImagePreview,
+    navigateRepositoryImageTab,
     openBranchCompareTab,
     openRepositoryFile,
     openWebPreviewTab,
@@ -409,6 +412,9 @@ const PaneEditorHost = memo(function PaneEditorHost({
       onWebPreviewChange: updateWebPreviewTab,
       onOpenBranchCompare: () => openBranchCompareTab(),
       onBranchCompareChange: updateBranchCompareTab,
+      onNavigateImageTab: (relativePath, delta) => {
+        void navigateRepositoryImageTab(relativePath, delta);
+      },
       preview: repositoryBinaryPreview,
       // web 预览 tab 的 rootPath 为空串：用 || 回退到 pane 仓库，避免空串顶掉
       // 其它文件 tab 依赖的 repositoryPath（TS 环境 / git 装饰）。
@@ -432,6 +438,7 @@ const PaneEditorHost = memo(function PaneEditorHost({
     closeFileEditorTab,
     openBranchCompareTab,
     openWebPreviewTab,
+    navigateRepositoryImageTab,
     reloadEditorTabFromDisk,
     saveEditor,
     updateBranchCompareTab,
@@ -708,6 +715,7 @@ const ConnectedRepositoryFileEditorPanel = memo(function ConnectedRepositoryFile
     onWebPreviewChange,
     onOpenBranchCompare,
     onBranchCompareChange,
+    onNavigateImageTab,
     repositoryPath,
     saving,
     tabs,
@@ -741,6 +749,7 @@ const ConnectedRepositoryFileEditorPanel = memo(function ConnectedRepositoryFile
           onWebPreviewChange={onWebPreviewChange}
           onOpenBranchCompare={onOpenBranchCompare}
           onBranchCompareChange={onBranchCompareChange}
+          onNavigateImageTab={onNavigateImageTab}
           onOpenRepositoryFile={openFile}
         />
       </Suspense>

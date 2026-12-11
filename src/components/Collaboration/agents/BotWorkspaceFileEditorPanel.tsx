@@ -188,6 +188,7 @@ export const BotWorkspaceFileEditorHost = memo(function BotWorkspaceFileEditorHo
                 onSave={controller.handleSave}
                 onTabContentChange={controller.handleTabContentChange}
                 onNavigateToFile={controller.openWorkspaceFile}
+                onNavigateImageTab={(rel, delta) => void controller.navigateRepositoryImageTab(rel, delta)}
                 onOpenRepositoryFile={controller.openRepositoryFile}
               />
             </Suspense>

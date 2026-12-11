@@ -23,6 +23,13 @@ export type GitPanelOpenFileOptions = {
   fileRootPath?: string;
   /** 为 true 时以只读预览模式打开（如仓库外 / `~/.wise` 产物文件）。 */
   readOnly?: boolean;
+  /** 直接在右侧文件面板以图片标签页预览（如聊天图片、输入框粘贴缩略图、外链图片）。 */
+  imagePreview?: {
+    src: string;
+    title?: string;
+    /** 为 true 时直接使用 src（data:/blob:/http(s):），不从磁盘读取。 */
+    direct?: boolean;
+  };
   /** 来自侧栏文件树点击；配合默认配置决定文件在会话屏内还是会话右侧打开。 */
   fromFileTree?: boolean;
   /** 入口指定编辑器宿主（左栏 Git 差异为第一屏，本屏文件树为所在屏），优先于最近聚焦屏。 */

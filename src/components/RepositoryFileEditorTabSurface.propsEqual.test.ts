@@ -199,4 +199,39 @@ describe("repositoryFileEditorTabSurfacePropsEqual", () => {
       expect(repositoryFileEditorTabSurfacePropsEqual(prev, changed)).toBe(false);
     }
   });
+
+  test("图片预览 tab：imagePreview 引用变化触发更新", () => {
+    const imagePreview = {
+      src: "data:image/png;base64,AAA",
+      siblingImages: ["imgs/a.png", "imgs/b.png"],
+      currentIndex: 0,
+      loading: false,
+      error: null,
+    };
+    const base = makeTab({
+      relativePath: "imgs/a.png",
+      rootPath: "/repo",
+      content: "",
+      originalContent: "",
+      imagePreview,
+    });
+    const prev = makeProps({ tab: base });
+    const same = makeProps({
+      tab: { ...base },
+      onTabContentChange: prev.onTabContentChange,
+      onCloseTab: prev.onCloseTab,
+      onReloadTab: prev.onReloadTab,
+      onMdPreviewRequestedChange: prev.onMdPreviewRequestedChange,
+    });
+    expect(repositoryFileEditorTabSurfacePropsEqual(prev, same)).toBe(true);
+
+    const changed = makeProps({
+      tab: { ...base, imagePreview: { ...imagePreview, src: "data:image/png;base64,BBB" } },
+      onTabContentChange: prev.onTabContentChange,
+      onCloseTab: prev.onCloseTab,
+      onReloadTab: prev.onReloadTab,
+      onMdPreviewRequestedChange: prev.onMdPreviewRequestedChange,
+    });
+    expect(repositoryFileEditorTabSurfacePropsEqual(prev, changed)).toBe(false);
+  });
 });

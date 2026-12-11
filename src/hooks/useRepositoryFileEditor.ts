@@ -39,6 +39,7 @@ import {
   resolveNextImageIndex,
   shouldOpenRepositoryFileInMonaco,
   type RepositoryBinaryPreviewState,
+  type RepositoryImageTabState,
 } from "../utils/repositoryFilePreview";
 import { toUiErrorMessage } from "../utils/appErrorMessage";
 import {
@@ -151,6 +152,11 @@ export interface FileEditorTab {
    */
   documentPreview?: RepositoryDocumentPayload;
   /**
+   * 图片预览标签页：在右侧文件面板内以标签页展示（与内置浏览器一致），
+   * 支持缩放、旋转、同目录上下张切换与重新加载；只读、不参与保存与磁盘正文对比。
+   */
+  imagePreview?: RepositoryImageTabState;
+  /**
    * 网页预览标签页：原生子 webview 渲染远程页面，只读、不参与磁盘刷新与保存。
    * relativePath 即打开时归一化后的 URL（同 URL 重复打开聚焦既有 tab）。
    */
@@ -172,7 +178,7 @@ export interface FileEditorTab {
  * - clear-external-flag：磁盘又变回与 originalContent 一致，清除旧标记。
  */
 export type EditorTabRefreshDecision =
-  | { kind: "skip"; reason: "loading" | "diff" | "saving" | "released" | "document" | "web" | "branch-compare" }
+  | { kind: "skip"; reason: "loading" | "diff" | "saving" | "released" | "document" | "image" | "web" | "branch-compare" }
   | { kind: "unchanged" }
   | { kind: "reload-clean"; disk: string }
   | { kind: "mark-external-changed" }
@@ -192,6 +198,8 @@ export function planEditorTabRefresh(args: {
   if (tab.diffOriginal !== undefined) return { kind: "skip", reason: "diff" };
   // 文档预览 tab 的正文恒为空串，磁盘内容无意义（重新加载走自己的路径）。
   if (tab.documentPreview) return { kind: "skip", reason: "document" };
+  // 图片预览 tab 的正文恒为空串，磁盘内容无意义（重新加载走自己的路径）。
+  if (tab.imagePreview) return { kind: "skip", reason: "image" };
   // 网页预览 tab 渲染远程页面，与磁盘无关。
   if (tab.webPreview) return { kind: "skip", reason: "web" };
   // 分支对比 tab 对比 Git 历史提交，与工作区单文件磁盘刷新无关。
@@ -237,12 +245,12 @@ export function mergeEditorRefreshScope(
 export function isFileEditorTabDirty(
   tab: Pick<
     FileEditorTab,
-    "content" | "originalContent" | "contentReleased" | "documentPreview" | "webPreview" | "branchCompare"
+    "content" | "originalContent" | "contentReleased" | "documentPreview" | "imagePreview" | "webPreview" | "branchCompare"
   >,
   pending?: string,
 ): boolean {
-  // 文档预览 / 网页预览 / 分支对比 tab 只读，正文恒为空串，永远不算脏。
-  if (tab.documentPreview || tab.webPreview || tab.branchCompare) return false;
+  // 文档预览 / 图片预览 / 网页预览 / 分支对比 tab 只读，正文恒为空串，永远不算脏。
+  if (tab.documentPreview || tab.imagePreview || tab.webPreview || tab.branchCompare) return false;
   if (tab.contentReleased) return false;
   const effective = pending ?? tab.content;
   if (effective === tab.originalContent) return false;
@@ -1378,6 +1386,253 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     ],
   );
 
+  const loadRepositoryImageTab = useCallback(
+    async (relativePath: string, rootPath: string) => {
+      try {
+        const parentDir = getParentDirectoryFromRelativePath(relativePath);
+        const [b64, siblingEntries] = await Promise.all([
+          readProjectRelativeFileBase64(rootPath, relativePath),
+          listRepositoryExplorerChildren(rootPath, parentDir).catch(() => []),
+        ]);
+        const { siblingImages, currentIndex } = extractSiblingImagePaths(siblingEntries, relativePath);
+        const resolvedRelativePath = siblingImages[currentIndex] ?? relativePath;
+        const mime = mimeTypeForImagePath(resolvedRelativePath);
+        const src = `data:${mime};base64,${b64}`;
+        updatePaneTabs(paneIndex, (prev) =>
+          prev.map((tab) =>
+            tab.relativePath === relativePath && tab.rootPath === rootPath && tab.imagePreview
+              ? {
+                  ...tab,
+                  loading: false,
+                  imagePreview: {
+                    ...tab.imagePreview,
+                    src,
+                    siblingImages,
+                    currentIndex,
+                    loading: false,
+                    error: null,
+                  },
+                  externalChanged: false,
+                  externalDeleted: false,
+                }
+              : tab,
+          ),
+        );
+      } catch (error) {
+        console.error("Failed to load repository image preview:", error);
+        updatePaneTabs(paneIndex, (prev) =>
+          prev.map((tab) =>
+            tab.relativePath === relativePath && tab.rootPath === rootPath && tab.imagePreview
+              ? {
+                  ...tab,
+                  loading: false,
+                  imagePreview: {
+                    ...tab.imagePreview,
+                    loading: false,
+                    error: `读取失败：${toUiErrorMessage(error)}`,
+                  },
+                }
+              : tab,
+          ),
+        );
+      }
+    },
+    [paneIndex, updatePaneTabs],
+  );
+
+  /**
+   * 图片预览：在右侧文件面板内开一个只读图片标签页（与内置浏览器 / 文档预览同一标签体系）。
+   * 支持仓库内图片、外部绝对路径图片（拆分 rootPath + relativePath）以及直接 URL/dataUrl 图片。
+   */
+  const openRepositoryImageTab = useCallback(
+    (relativePath: string, options?: GitPanelOpenFileOptions) => {
+      if (options?.imagePreview?.direct) {
+        const directSrc = options.imagePreview.src;
+        const directTitle = options.imagePreview.title;
+        requestPaneCenterView(paneIndex, "files");
+        updatePaneTabs(paneIndex, (prev) => {
+          const index = prev.findIndex((tab) => tab.relativePath === relativePath);
+          const slot: FileEditorTab = {
+            relativePath,
+            rootPath: "",
+            content: "",
+            originalContent: "",
+            loading: false,
+            focusLine: null,
+            imagePreview: {
+              src: directSrc,
+              title: directTitle,
+              loading: false,
+              error: null,
+              direct: true,
+            },
+          };
+          if (index < 0) return [...prev, slot];
+          const next = [...prev];
+          next[index] = slot;
+          return next;
+        });
+        updatePaneActivePath(paneIndex, () => relativePath);
+        return;
+      }
+
+      const rootPath = resolveFileRootPath(repositoryPath, options);
+      if (!rootPath) {
+        if (options?.imagePreview?.src) {
+          requestPaneCenterView(paneIndex, "files");
+          updatePaneTabs(paneIndex, (prev) => {
+            const index = prev.findIndex((tab) => tab.relativePath === relativePath);
+            const slot: FileEditorTab = {
+              relativePath,
+              rootPath: "",
+              content: "",
+              originalContent: "",
+              loading: false,
+              focusLine: null,
+              imagePreview: {
+                src: options.imagePreview!.src,
+                title: options.imagePreview!.title,
+                loading: false,
+                error: null,
+                direct: true,
+              },
+            };
+            if (index < 0) return [...prev, slot];
+            const next = [...prev];
+            next[index] = slot;
+            return next;
+          });
+          updatePaneActivePath(paneIndex, () => relativePath);
+          return;
+        }
+        missingFileRootMessage();
+        return;
+      }
+
+      requestPaneCenterView(paneIndex, "files");
+      const initialSrc = options?.imagePreview?.src ?? "";
+      updatePaneTabs(paneIndex, (prev) => {
+        const index = prev.findIndex((tab) => tab.relativePath === relativePath);
+        const existing = index >= 0 ? prev[index] : null;
+        const reuseSrc = existing && existing.rootPath === rootPath && existing.imagePreview?.src
+          ? existing.imagePreview.src
+          : initialSrc;
+        const slot: FileEditorTab = {
+          relativePath,
+          rootPath,
+          content: "",
+          originalContent: "",
+          loading: !reuseSrc,
+          focusLine: null,
+          imagePreview: {
+            src: reuseSrc,
+            title: options?.imagePreview?.title,
+            siblingImages: existing?.rootPath === rootPath ? existing.imagePreview?.siblingImages : undefined,
+            currentIndex: existing?.rootPath === rootPath ? existing.imagePreview?.currentIndex : undefined,
+            loading: !reuseSrc,
+            error: null,
+          },
+        };
+        if (index < 0) return [...prev, slot];
+        const next = [...prev];
+        next[index] = slot;
+        return next;
+      });
+      updatePaneActivePath(paneIndex, () => relativePath);
+      void loadRepositoryImageTab(relativePath, rootPath);
+    },
+    [loadRepositoryImageTab, paneIndex, repositoryPath, updatePaneActivePath, updatePaneTabs],
+  );
+
+  /** 在图片标签页内切换同目录上一张 / 下一张图片。 */
+  const navigateRepositoryImageTab = useCallback(
+    async (relativePath: string, delta: -1 | 1) => {
+      const ownTabs = fileEditorTabsRef.current.get(paneIndex) ?? [];
+      const tab = ownTabs.find((t) => t.relativePath === relativePath && t.imagePreview);
+      if (!tab?.imagePreview) return;
+      const siblingImages = tab.imagePreview.siblingImages ?? [];
+      if (siblingImages.length <= 1) return;
+      const rootPath = tab.rootPath.trim();
+      if (!rootPath) return;
+
+      const curIdx = tab.imagePreview.currentIndex ?? Math.max(0, siblingImages.indexOf(tab.relativePath));
+      const nextIndex = resolveNextImageIndex(curIdx, siblingImages.length, delta);
+      const nextRelativePath = siblingImages[nextIndex];
+      if (!nextRelativePath || nextRelativePath === relativePath) return;
+
+      const alreadyOpen = ownTabs.find(
+        (t) => t.relativePath === nextRelativePath && t.rootPath === rootPath && t.imagePreview,
+      );
+      if (alreadyOpen) {
+        updatePaneActivePath(paneIndex, () => nextRelativePath);
+        return;
+      }
+
+      const wasActive = fileEditorActivePathRef.current.get(paneIndex) === relativePath;
+      updatePaneTabs(paneIndex, (prev) =>
+        prev.map((t) =>
+          t.relativePath === relativePath && t.rootPath === rootPath && t.imagePreview
+            ? {
+                ...t,
+                relativePath: nextRelativePath,
+                imagePreview: {
+                  ...t.imagePreview,
+                  title: undefined,
+                  currentIndex: nextIndex,
+                  loading: true,
+                  error: null,
+                },
+              }
+            : t,
+        ),
+      );
+      if (wasActive) {
+        updatePaneActivePath(paneIndex, () => nextRelativePath);
+      }
+
+      try {
+        const b64 = await readProjectRelativeFileBase64(rootPath, nextRelativePath);
+        const mime = mimeTypeForImagePath(nextRelativePath);
+        const nextSrc = `data:${mime};base64,${b64}`;
+        updatePaneTabs(paneIndex, (prev) =>
+          prev.map((t) =>
+            t.relativePath === nextRelativePath && t.rootPath === rootPath && t.imagePreview
+              ? {
+                  ...t,
+                  loading: false,
+                  imagePreview: {
+                    ...t.imagePreview,
+                    src: nextSrc,
+                    currentIndex: nextIndex,
+                    loading: false,
+                    error: null,
+                  },
+                }
+              : t,
+          ),
+        );
+      } catch (error) {
+        console.error("Repository image tab sibling load failed:", error);
+        updatePaneTabs(paneIndex, (prev) =>
+          prev.map((t) =>
+            t.relativePath === nextRelativePath && t.rootPath === rootPath && t.imagePreview
+              ? {
+                  ...t,
+                  loading: false,
+                  imagePreview: {
+                    ...t.imagePreview,
+                    loading: false,
+                    error: `读取失败：${toUiErrorMessage(error)}`,
+                  },
+                }
+              : t,
+          ),
+        );
+      }
+    },
+    [paneIndex, updatePaneActivePath, updatePaneTabs],
+  );
+
   /**
    * 网页预览：在标签条内直接开 tab（与文件 tab 同一交互模型）。
    * about:blank 新标签页每次独立开（地址栏接管输入）；同 URL 已打开时聚焦既有 tab。
@@ -1567,10 +1822,20 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         });
         return;
       }
+      // 显式图片预览（如聊天/输入框图片附件直接预览）→ 右侧图片预览标签页（与浏览器一致）。
+      if (opts?.imagePreview?.direct) {
+        openRepositoryImageTab(relativePath, opts);
+        return;
+      }
       // 显式 http(s) / 新标签页地址 → 网页预览 tab（文件树 / Git 面板不会产出 URL，
       // 此分支服务于「打开网页」菜单 / 标签条入口、命令式 openFile(url) 等）。
       if (isWebPreviewUrl(relativePath)) {
         openWebPreviewTab(relativePath);
+        return;
+      }
+      // 本地图片文件 → 右侧图片预览标签页（与浏览器 / 文档预览同一标签体系）。
+      if (isImageFilePath(relativePath)) {
+        openRepositoryImageTab(relativePath, opts);
         return;
       }
       // PDF / Word / Excel 优先走面板内预览标签页（只读），
@@ -1612,7 +1877,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
       }
       void loadEditorFile(relativePath, opts);
     },
-    [openBranchCompareTab, openWebPreviewTab, openRepositoryDocumentTab, paneIndex, loadEditorFile, loadCommitCompareDiffFile, loadCommitDiffFile, loadGitDiffFile, openRepositoryBinaryPreview, openRepositoryExternalFile, requestPaneCenterView, repositoryPath],
+    [openBranchCompareTab, openRepositoryImageTab, openWebPreviewTab, openRepositoryDocumentTab, paneIndex, loadEditorFile, loadCommitCompareDiffFile, loadCommitDiffFile, loadGitDiffFile, openRepositoryBinaryPreview, openRepositoryExternalFile, requestPaneCenterView, repositoryPath],
   );
 
   const closeFileEditorPanel = useCallback(() => {
@@ -1704,8 +1969,8 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     if (!tab || tab.loading) {
       return;
     }
-    // 文档预览 / 网页预览 / 分支对比 tab 只读：content 恒为空串，绝不能落到写入路径上。
-    if (tab.documentPreview || tab.webPreview || tab.branchCompare) {
+    // 文档预览 / 图片预览 / 网页预览 / 分支对比 tab 只读：content 恒为空串，绝不能落到写入路径上。
+    if (tab.documentPreview || tab.imagePreview || tab.webPreview || tab.branchCompare) {
       return;
     }
     const saveKey = pendingKey(paneIndex, fileEditorActivePath);
@@ -1843,8 +2108,8 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         const snapshot = (fileEditorTabsRef.current.get(paneIndex) ?? []).filter((tab) => {
           if (tab.loading) return false;
           if (tab.diffOriginal !== undefined) return false;
-          // 文档预览 tab 没有可对比的正文，外部变更由「重新加载」按钮显式触发。
-          if (tab.documentPreview) return false;
+          // 文档预览 / 图片预览 tab 没有可对比的正文，外部变更由「重新加载」按钮显式触发。
+          if (tab.documentPreview || tab.imagePreview) return false;
           // 网页预览 tab 渲染远程页面，与磁盘无关。
           if (tab.webPreview) return false;
           // 分支对比 tab 对比 Git 提交，与工作区磁盘刷新无关。
@@ -2070,6 +2335,19 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
           prev.map((t) => (t.relativePath === relativePath ? { ...t, loading: true } : t)),
         );
         await loadRepositoryDocumentTab(relativePath, rootPath);
+        return;
+      }
+      // 图片预览 tab：从磁盘重新读取图片（direct URL 模式无需重读磁盘）。
+      if (tab.imagePreview) {
+        if (tab.imagePreview.direct) return;
+        updatePaneTabs(paneIndex, (prev) =>
+          prev.map((t) =>
+            t.relativePath === relativePath && t.imagePreview
+              ? { ...t, imagePreview: { ...t.imagePreview, loading: true, error: null } }
+              : t,
+          ),
+        );
+        await loadRepositoryImageTab(relativePath, rootPath);
         return;
       }
       const rehydratingReleased = Boolean(tab.contentReleased);
@@ -2320,6 +2598,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     fileEditorTabs,
     mdPreviewByPath,
     navigateRepositoryImagePreview,
+    navigateRepositoryImageTab,
     openBranchCompareTab,
     openRepositoryFile,
     openWebPreviewTab,

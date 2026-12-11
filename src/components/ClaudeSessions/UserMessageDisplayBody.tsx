@@ -1,6 +1,6 @@
 import { ApartmentOutlined, AudioOutlined, PictureOutlined, VideoCameraOutlined } from "@ant-design/icons";
 import { Image } from "antd";
-import { memo, useMemo, useState } from "react";
+import { memo, useContext, useMemo, useState, type MouseEvent } from "react";
 import type { ClaudeMessage } from "../../types";
 import { userMessagePlainTextForDisplay } from "../../utils/claudeChatMessageDisplay";
 import { stripAppliedDefaultInstructionFromDisplayText } from "../../utils/composerDefaultInstruction";
@@ -12,7 +12,9 @@ import {
 } from "../../utils/repositoryFilePreview";
 import { extractImportantUserInputForDisplay } from "../../utils/userMessageImportantInput";
 import { splitUserMessageAtRefs } from "../../utils/userMessageAtRefs";
-import { MarkdownAudio } from "./MarkdownAudio";
+import { RepositoryFileEditorOpenFileContext } from "../RepositoryFileEditorOpenFileContext";
+import { ChatAudioRepositoryContext, MarkdownAudio } from "./MarkdownAudio";
+import { openChatMessagePath, resolveChatMessageFileOpenAction } from "./chatMessageFileOpen";
 import { useChatImageUrl } from "./MarkdownImage";
 import { MarkdownMermaidFileCard } from "./MarkdownMermaid";
 import { MarkdownVideoCard } from "./MarkdownVideo";
@@ -80,10 +82,29 @@ function attachmentFileName(path: string): string {
   return path.split(/[\\/]/).pop() || path;
 }
 
-/** 用户消息里的图片附件：缩略图直接点开灯箱预览，避免只显示「N 个附件」而无法查看图片。 */
+/** 用户消息里的图片附件：优先在右侧面板以图片标签页查看（与浏览器一致），无面板上下文时回退灯箱预览。 */
 const UserMessageImageAttachment = memo(function UserMessageImageAttachment({ path }: { path: string }) {
+  const repositoryPath = useContext(ChatAudioRepositoryContext);
+  const openRepositoryFile = useContext(RepositoryFileEditorOpenFileContext);
   const current = useChatImageUrl(path);
   const filename = attachmentFileName(path);
+
+  const handleOpenInRightPanel = (event: MouseEvent<HTMLElement>) => {
+    if (!openRepositoryFile) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const action = resolveChatMessageFileOpenAction(repositoryPath, path);
+    if (action.kind !== "unresolved") {
+      openChatMessagePath(event, repositoryPath, path);
+      return;
+    }
+    if (current.url) {
+      openRepositoryFile(path, {
+        imagePreview: { src: current.url, title: filename, direct: true },
+      });
+    }
+  };
+
   if (!current.url) {
     return (
       <div
@@ -92,6 +113,32 @@ const UserMessageImageAttachment = memo(function UserMessageImageAttachment({ pa
         aria-label={current.error ? `无法预览 ${filename}` : `正在加载 ${filename}`}
       >
         <PictureOutlined aria-hidden />
+      </div>
+    );
+  }
+  if (openRepositoryFile) {
+    return (
+      <div
+        className="app-claude-user-message-image-attachment"
+        title={`在右侧查看 ${filename}`}
+        role="button"
+        tabIndex={0}
+        aria-label={`在右侧查看图片 ${filename}`}
+        onClick={handleOpenInRightPanel}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            handleOpenInRightPanel(event as unknown as MouseEvent<HTMLElement>);
+          }
+        }}
+      >
+        <img
+          src={current.url}
+          alt={filename}
+          width={20}
+          height={20}
+          style={{ objectFit: "cover", display: "block" }}
+        />
       </div>
     );
   }

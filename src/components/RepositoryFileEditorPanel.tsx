@@ -13,6 +13,7 @@ import {
   EyeInvisibleOutlined,
   EyeOutlined,
   FileExcelOutlined,
+  FileImageOutlined,
   FilePdfOutlined,
   FilePptOutlined,
   FileTextOutlined,
@@ -194,6 +195,8 @@ interface Props {
   onOpenBranchCompare?: () => void;
   /** 分支对比 tab 状态回写。 */
   onBranchCompareChange?: (relativePath: string, patch: Partial<BranchCompareTabState>) => void;
+  /** 图片预览 tab：同目录上一张 / 下一张切换。 */
+  onNavigateImageTab?: (relativePath: string, delta: -1 | 1) => void;
   /** 行内 Git 追溯 → 提交详情弹窗内打开变更文件（commit diff）。 */
   onOpenRepositoryFile?: (relativePath: string, options?: GitPanelOpenFileOptions) => void;
 }
@@ -221,6 +224,7 @@ export function RepositoryFileEditorPanel({
   onWebPreviewChange,
   onOpenBranchCompare,
   onBranchCompareChange,
+  onNavigateImageTab,
   onOpenRepositoryFile,
 }: Props) {
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -309,6 +313,7 @@ export function RepositoryFileEditorPanel({
       || activeTab.loading
       || activeTab.diffOriginal !== undefined
       || activeTab.documentPreview
+      || activeTab.imagePreview
       || activeTab.webPreview
       || activeTab.branchCompare
     ) {
@@ -400,7 +405,7 @@ export function RepositoryFileEditorPanel({
     return null;
   }, [activeSessionId, activeTab, mdPreviewByPath, onMdPreviewTabChange, resolveTabCanvasRequested, setTabCanvasRequested]);
   const activeHtmlBrowserUrl = useMemo(() => {
-    if (!activeTab || activeTab.loading || activeTab.webPreview || activeTab.branchCompare || !onOpenWebPage) return null;
+    if (!activeTab || activeTab.loading || activeTab.imagePreview || activeTab.webPreview || activeTab.branchCompare || !onOpenWebPage) return null;
     if (!isHtmlCanvasPath(activeTab.relativePath)) return null;
     const rootPath = activeTab.rootPath || repositoryPath || "";
     return localHtmlPathToFileUrl(rootPath, activeTab.relativePath);
@@ -420,6 +425,7 @@ export function RepositoryFileEditorPanel({
   const canOpenFileBlame = Boolean(
     activeTab
       && !activeTab.documentPreview
+      && !activeTab.imagePreview
       && !activeTab.webPreview
       && !activeTab.branchCompare
       && activeTab.diffOriginal === undefined
@@ -591,6 +597,8 @@ export function RepositoryFileEditorPanel({
       activeTab.gitDiffSection !== "staged" &&
       !activeTab.gitCommitSha &&
       !activeTab.gitCommitCompare &&
+      !activeTab.documentPreview &&
+      !activeTab.imagePreview &&
       !activeTab.webPreview &&
       !activeTab.branchCompare &&
       dirty &&
@@ -598,8 +606,8 @@ export function RepositoryFileEditorPanel({
   );
 
   useEffect(() => {
-    // 只有需要 Monaco 的 tab 才预热编辑器：纯文档预览（PDF/Word/Excel）、网页预览与分支对比不拉起 Monaco。
-    if (tabs.some((tab) => !tab.loading && !tab.documentPreview && !tab.webPreview && !tab.branchCompare)) {
+    // 只有需要 Monaco 的 tab 才预热编辑器：纯文档预览（PDF/Word/Excel）、图片预览、网页预览与分支对比不拉起 Monaco。
+    if (tabs.some((tab) => !tab.loading && !tab.documentPreview && !tab.imagePreview && !tab.webPreview && !tab.branchCompare)) {
       void import("../utils/preloadMonacoEditor").then((m) => m.preloadMonacoEditor());
     }
   }, [tabs]);
@@ -662,7 +670,7 @@ export function RepositoryFileEditorPanel({
       if (event.key !== "v" && event.key !== "V" && event.code !== "KeyV") {
         return;
       }
-      if (!activeTab || activeTab.loading || activeTab.documentPreview || activeTab.webPreview || activeTab.branchCompare || activeTab.diffOriginal !== undefined) {
+      if (!activeTab || activeTab.loading || activeTab.documentPreview || activeTab.imagePreview || activeTab.webPreview || activeTab.branchCompare || activeTab.diffOriginal !== undefined) {
         return;
       }
       const panel = panelRef.current;
@@ -1010,7 +1018,7 @@ export function RepositoryFileEditorPanel({
           key: "file-blame",
           label: "查看文件追溯（改动人 / 时间）",
           icon: <HistoryOutlined />,
-          disabled: !blameRepoPathFor(tab) || tab.documentPreview !== undefined || tab.webPreview !== undefined || tab.diffOriginal !== undefined,
+          disabled: !blameRepoPathFor(tab) || tab.documentPreview !== undefined || tab.imagePreview !== undefined || tab.webPreview !== undefined || tab.diffOriginal !== undefined,
           onClick: () => openFileBlame(tab),
         },
       ];
@@ -1041,18 +1049,23 @@ export function RepositoryFileEditorPanel({
               const tabDirty = isFileEditorTabDirty(tab);
               const webState = tab.webPreview;
               const branchState = tab.branchCompare;
+              const imageState = tab.imagePreview;
               const label = webState
                 ? webPreviewTabLabel(webState)
                 : branchState
                   ? branchCompareTabLabel(branchState)
-                  : (tab.relativePath.split(/[/\\]/).pop() ?? tab.relativePath);
+                  : imageState?.title?.trim()
+                    ? imageState.title.trim()
+                    : (tab.relativePath.split(/[/\\]/).pop() ?? tab.relativePath);
               const tabTooltip = webState
                 ? isWebPreviewBlankUrl(webState.url)
                   ? "新标签页"
                   : webState.url
                 : branchState
                   ? branchCompareTabTitle(branchState)
-                  : tab.relativePath;
+                  : imageState?.title?.trim() && imageState.direct
+                    ? imageState.title.trim()
+                    : tab.relativePath;
               return (
                 <Dropdown
                   key={tab.relativePath}
@@ -1077,7 +1090,7 @@ export function RepositoryFileEditorPanel({
                       className={
                         "app-file-editor-tab-label" +
                         (tabDirty ? " app-file-editor-tab-label--dirty" : "") +
-                        (tab.documentPreview ? " app-file-editor-tab-label--document" : "") +
+                        (tab.documentPreview || imageState ? " app-file-editor-tab-label--document" : "") +
                         (webState ? " app-file-editor-tab-label--web" : "") +
                         (branchState ? " app-file-editor-tab-label--web" : "")
                       }
@@ -1096,6 +1109,8 @@ export function RepositoryFileEditorPanel({
                         )
                       ) : branchState ? (
                         <BranchesOutlined />
+                      ) : imageState ? (
+                        <FileImageOutlined />
                       ) : tab.documentPreview ? (
                         documentTabIcon(tab.documentPreview.kind)
                       ) : null}
@@ -1254,6 +1269,7 @@ export function RepositoryFileEditorPanel({
               onOpenWebPage={onOpenWebPage}
               onWebPreviewChange={onWebPreviewChange}
               onBranchCompareChange={onBranchCompareChange}
+              onNavigateImageTab={onNavigateImageTab}
               onOpenRepositoryFile={onOpenRepositoryFile}
               onDiffNavigationStateChange={handleDiffNavigationStateChange}
               onDiffNavigationHandleChange={handleDiffNavigationHandleChange}

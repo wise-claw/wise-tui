@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { HoverHint } from "../shared/HoverHint";
-import { Button } from "antd";
+import { Button, Spin } from "antd";
 import {
+  DownloadOutlined,
+  FolderOpenOutlined,
   LeftOutlined,
+  ReloadOutlined,
   RightOutlined,
   ZoomInOutlined,
   ZoomOutOutlined,
   RotateLeftOutlined,
   RotateRightOutlined,
   UndoOutlined,
+  WarningOutlined,
 } from "@ant-design/icons";
 import "./index.css";
 
@@ -20,8 +24,14 @@ interface Props {
   currentIndex?: number;
   totalCount?: number;
   loading?: boolean;
+  error?: string | null;
+  variant?: "modal" | "panel";
+  isActive?: boolean;
+  downloadName?: string;
   onPrev?: () => void;
   onNext?: () => void;
+  onReload?: () => void;
+  onOpenExternal?: () => void;
 }
 
 // ── Constants ──
@@ -39,8 +49,14 @@ export function RepositoryImagePreview({
   currentIndex,
   totalCount,
   loading = false,
+  error = null,
+  variant = "modal",
+  isActive = true,
+  downloadName,
   onPrev,
   onNext,
+  onReload,
+  onOpenExternal,
 }: Props) {
   const [scale, setScale] = useState(1);
   const [rotation, setRotation] = useState(0);
@@ -53,7 +69,7 @@ export function RepositoryImagePreview({
   }, [src]);
 
   useEffect(() => {
-    if (!hasMultiple || !onPrev || !onNext) {
+    if (!isActive || !hasMultiple || !onPrev || !onNext) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -82,7 +98,7 @@ export function RepositoryImagePreview({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [hasMultiple, onPrev, onNext]);
+  }, [isActive, hasMultiple, onPrev, onNext]);
 
   const zoomIn = useCallback(() => {
     setScale((s) => Math.min(SCALE_MAX, Math.round((s + SCALE_STEP) * 100) / 100));
@@ -120,8 +136,15 @@ export function RepositoryImagePreview({
   const scalePct = Math.round(scale * 100);
   const displayIndex = (currentIndex ?? 0) + 1;
 
+  const isPanel = variant === "panel";
+
   return (
-    <div className="app-repository-image-preview-root">
+    <div
+      className={
+        "app-repository-image-preview-root" +
+        (isPanel ? " app-repository-image-preview-root--panel" : "")
+      }
+    >
       <div className="app-repository-image-preview-toolbar">
         {hasMultiple ? (
           <>
@@ -177,6 +200,45 @@ export function RepositoryImagePreview({
         <HoverHint title="重置缩放与旋转">
           <Button type="text" size="small" icon={<UndoOutlined />} onClick={resetView} aria-label="重置视图" />
         </HoverHint>
+        {onReload || onOpenExternal || (src && downloadName) ? (
+          <>
+            <span className="app-repository-image-preview-divider" aria-hidden="true" />
+            {onReload ? (
+              <HoverHint title="重新加载图片">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<ReloadOutlined />}
+                  onClick={onReload}
+                  aria-label="重新加载"
+                />
+              </HoverHint>
+            ) : null}
+            {src && downloadName ? (
+              <HoverHint title="下载图片">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<DownloadOutlined />}
+                  href={src}
+                  download={downloadName}
+                  aria-label={`下载 ${downloadName}`}
+                />
+              </HoverHint>
+            ) : null}
+            {onOpenExternal ? (
+              <HoverHint title="用系统默认应用打开">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<FolderOpenOutlined />}
+                  onClick={onOpenExternal}
+                  aria-label="用系统默认应用打开"
+                />
+              </HoverHint>
+            ) : null}
+          </>
+        ) : null}
       </div>
       <div className="app-repository-image-preview-stage-wrap">
         {hasMultiple ? (
@@ -197,23 +259,39 @@ export function RepositoryImagePreview({
           aria-label="图片预览区域，可滚动查看放大后的内容"
           tabIndex={0}
         >
-          <div
-            className="app-repository-image-preview-transform"
-            style={{
-              transform: `rotate(${rotation}deg) scale(${scale})`,
-              transformOrigin: "center center",
-            }}
-          >
-            <img
-              src={src}
-              alt={alt}
-              className={
-                "app-repository-image-preview-img" +
-                (loading ? " app-repository-image-preview-img--loading" : "")
-              }
-              draggable={false}
-            />
-          </div>
+          {error ? (
+            <div className="app-repository-image-preview-state" role="alert">
+              <WarningOutlined />
+              <span>{error}</span>
+              {onReload ? (
+                <Button size="small" onClick={onReload}>
+                  重试
+                </Button>
+              ) : null}
+            </div>
+          ) : loading && !src ? (
+            <div className="app-repository-image-preview-state" role="status">
+              <Spin size="small" />
+            </div>
+          ) : (
+            <div
+              className="app-repository-image-preview-transform"
+              style={{
+                transform: `rotate(${rotation}deg) scale(${scale})`,
+                transformOrigin: isPanel && scale === 1 && rotation === 0 ? "center top" : "center center",
+              }}
+            >
+              <img
+                src={src}
+                alt={alt}
+                className={
+                  "app-repository-image-preview-img" +
+                  (loading ? " app-repository-image-preview-img--loading" : "")
+                }
+                draggable={false}
+              />
+            </div>
+          )}
         </div>
         {hasMultiple ? (
           <button
@@ -227,11 +305,13 @@ export function RepositoryImagePreview({
           </button>
         ) : null}
       </div>
-      <p className="app-repository-image-preview-hint">
-        {hasMultiple
-          ? "在预览区域内按住 ⌘ 或 Ctrl 并滚动滚轮可缩放 · 按 ← / → 切换上一张/下一张"
-          : "在预览区域内按住 ⌘ 或 Ctrl 并滚动滚轮可缩放"}
-      </p>
+      {!isPanel ? (
+        <p className="app-repository-image-preview-hint">
+          {hasMultiple
+            ? "在预览区域内按住 ⌘ 或 Ctrl 并滚动滚轮可缩放 · 按 ← / → 切换上一张/下一张"
+            : "在预览区域内按住 ⌘ 或 Ctrl 并滚动滚轮可缩放"}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -130,3 +130,43 @@
   text-align: center;
   color: var(--ant-color-text-tertiary);
 }
+
+.app-repository-image-preview-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--ant-color-text-secondary);
+  font-size: 13px;
+}
+
+.app-repository-image-preview-root--panel {
+  height: 100%;
+  background: var(--ant-color-bg-container);
+}
+
+.app-repository-image-preview-root--panel .app-repository-image-preview-toolbar {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+}
+
+.app-repository-image-preview-root--panel .app-repository-image-preview-stage {
+  border: none;
+  border-radius: 0;
+  padding: 16px;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.app-repository-image-preview-root--panel .app-repository-image-preview-transform {
+  margin: auto;
+  max-width: 100%;
+}
+
+.app-repository-image-preview-root--panel .app-repository-image-preview-img {
+  max-width: 100%;
+  max-height: none;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+}

@@ -2,7 +2,7 @@ import { lazyWithRetry } from "../utils/lazyWithRetry";
 import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { IDisposable } from "monaco-editor";
-import { Button, Spin } from "antd";
+import { Button, message, Spin } from "antd";
 import { ReloadOutlined, WarningOutlined, EyeOutlined, EditOutlined } from "@ant-design/icons";
 import type * as Monaco from "monaco-editor";
 import type { editor as MonacoEditorNamespace } from "monaco-editor";
@@ -65,7 +65,11 @@ import { RepositoryMarkdownDocument } from "./RepositoryMarkdownDocument";
 import { HTML_CANVAS_PREVIEW_MAX_CHARS, isHtmlCanvasPath, isRepositoryCanvasPath } from "../utils/repositoryCanvas";
 import { RepositoryCanvasPreview } from "./RepositoryCanvasPreview";
 import { RepositoryDocumentPreview } from "./RepositoryDocumentPreview";
+import { RepositoryImagePreview } from "./RepositoryImagePreview";
 import { WebPageTabSurface } from "./WebPageTabSurface";
+import { openInFinder } from "../services/repository";
+import { joinRepositoryAbsolutePath } from "../utils/repositoryPreviewBinary";
+import { toUiErrorMessage } from "../utils/appErrorMessage";
 import type { WebPreviewTabState } from "../utils/webPreviewUrl";
 import type { BranchCompareTabState } from "../utils/branchCompareTab";
 import { usePersistentDomScroll } from "../hooks/usePersistentDomScroll";
@@ -119,6 +123,8 @@ export interface RepositoryFileEditorTabSurfaceProps {
   onWebPreviewChange?: (relativePath: string, patch: Partial<WebPreviewTabState>) => void;
   /** 分支对比 tab 状态回写（hook 内 useCallback，引用稳定）。 */
   onBranchCompareChange?: (relativePath: string, patch: Partial<BranchCompareTabState>) => void;
+  /** 图片预览 tab：同目录上一张 / 下一张切换。 */
+  onNavigateImageTab?: (relativePath: string, delta: -1 | 1) => void;
   /** 行内 Git 追溯 → 提交详情弹窗内打开变更文件（commit diff）。 */
   onOpenRepositoryFile?: (relativePath: string, options?: GitPanelOpenFileOptions) => void;
   /** Git diff 变更块状态上报（供顶栏上一处/下一处切换按钮使用）。 */
@@ -152,6 +158,7 @@ export function repositoryFileEditorTabSurfacePropsEqual(
     prev.onOpenWebPage !== next.onOpenWebPage ||
     prev.onWebPreviewChange !== next.onWebPreviewChange ||
     prev.onBranchCompareChange !== next.onBranchCompareChange ||
+    prev.onNavigateImageTab !== next.onNavigateImageTab ||
     prev.onOpenRepositoryFile !== next.onOpenRepositoryFile ||
     prev.onDiffNavigationStateChange !== next.onDiffNavigationStateChange ||
     prev.onDiffNavigationHandleChange !== next.onDiffNavigationHandleChange
@@ -180,6 +187,8 @@ export function repositoryFileEditorTabSurfacePropsEqual(
     a.originalContent !== b.originalContent ||
     // 文档预览数据是解析产物：引用变化即需要重渲染（重新加载后是新对象）。
     a.documentPreview !== b.documentPreview ||
+    // 图片预览状态：引用变化即需要重渲染（加载完成 / 切图 / 错误）。
+    a.imagePreview !== b.imagePreview ||
     // 网页预览状态：url/title/loading/历史可用性/缩放/错误任一变化都需要重渲染。
     a.webPreview?.id !== b.webPreview?.id ||
     a.webPreview?.url !== b.webPreview?.url ||
@@ -340,6 +349,7 @@ function RepositoryFileEditorTabSurface({
   onOpenWebPage,
   onWebPreviewChange,
   onBranchCompareChange,
+  onNavigateImageTab,
   onOpenRepositoryFile,
   onDiffNavigationStateChange,
   onDiffNavigationHandleChange,
@@ -503,6 +513,7 @@ function RepositoryFileEditorTabSurface({
     isActive &&
       tab.diffOriginal === undefined &&
       !tab.documentPreview &&
+      !tab.imagePreview &&
       !tab.webPreview &&
       !tab.branchCompare &&
       !canvasPreview &&
@@ -962,6 +973,7 @@ function RepositoryFileEditorTabSurface({
       !largeFile &&
       tab.diffOriginal === undefined &&
       !tab.documentPreview &&
+      !tab.imagePreview &&
       !tab.webPreview &&
       !tab.branchCompare &&
       !canvasPreview &&
@@ -1014,6 +1026,7 @@ function RepositoryFileEditorTabSurface({
       !largeFile &&
       tab.diffOriginal === undefined &&
       !tab.documentPreview &&
+      !tab.imagePreview &&
       !tab.webPreview &&
       !tab.branchCompare &&
       !canvasPreview &&
@@ -1125,6 +1138,53 @@ function RepositoryFileEditorTabSurface({
               viewStateKey={viewStateKey}
             />
           ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  // 图片预览 tab：在右侧面板内以只读标签页展示，支持缩放、旋转、同目录上下张切换与重新加载。
+  if (tab.imagePreview) {
+    const imageState = tab.imagePreview;
+    const fileName = imageState.title?.trim() || tab.relativePath.split(/[\\/]/).pop() || tab.relativePath;
+    const canNavigateSiblings = Boolean(
+      !imageState.direct &&
+        tab.rootPath &&
+        imageState.siblingImages &&
+        imageState.siblingImages.length > 1 &&
+        onNavigateImageTab,
+    );
+    const canOpenExternal = Boolean(!imageState.direct && tab.rootPath);
+    return (
+      <div
+        className={`app-file-editor-tab-surface${isActive ? " app-file-editor-tab-surface--active" : ""}`}
+        aria-hidden={!isActive}
+      >
+        <div className="app-file-editor-monaco-wrap">
+          <RepositoryImagePreview
+            src={imageState.src}
+            alt={fileName}
+            currentIndex={imageState.currentIndex}
+            totalCount={imageState.siblingImages?.length}
+            loading={Boolean(imageState.loading)}
+            error={imageState.error}
+            variant="panel"
+            isActive={isActive}
+            downloadName={fileName}
+            onPrev={canNavigateSiblings ? () => onNavigateImageTab?.(tab.relativePath, -1) : undefined}
+            onNext={canNavigateSiblings ? () => onNavigateImageTab?.(tab.relativePath, 1) : undefined}
+            onReload={!imageState.direct && tab.rootPath ? () => onReloadTab(tab.relativePath) : undefined}
+            onOpenExternal={
+              canOpenExternal
+                ? () => {
+                    const absolutePath = joinRepositoryAbsolutePath(tab.rootPath, tab.relativePath);
+                    void openInFinder(absolutePath).catch((err) =>
+                      message.error(`打开失败：${toUiErrorMessage(err)}`),
+                    );
+                  }
+                : undefined
+            }
+          />
         </div>
       </div>
     );

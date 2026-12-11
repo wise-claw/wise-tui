@@ -1,10 +1,12 @@
 import { DownloadOutlined, PictureOutlined } from "@ant-design/icons";
 import { Image } from "antd";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { memo, useContext, useEffect, useState } from "react";
+import { memo, useContext, useEffect, useState, type MouseEvent } from "react";
 import { base64ToArrayBuffer } from "../../utils/repositoryPreviewBinary";
 import { isImageFilePath, mimeTypeForImagePath } from "../../utils/repositoryFilePreview";
+import { RepositoryFileEditorOpenFileContext } from "../RepositoryFileEditorOpenFileContext";
 import { ChatAudioRepositoryContext, localMediaPath } from "./MarkdownAudio";
+import { openChatMessagePath, resolveChatMessageFileOpenAction } from "./chatMessageFileOpen";
 import "./MarkdownImage.css";
 
 export function localImagePath(src: string | undefined): string | null {
@@ -41,11 +43,30 @@ export function useChatImageUrl(path: string): ChatImageUrlState {
   return state.path === path ? state : { path };
 }
 
-/** 会话内生成的图片卡片：安全读取仓库/Wise 目录内的图片，支持放大预览与下载。 */
+/** 会话内生成的图片卡片：安全读取仓库/Wise 目录内的图片，点击在右侧面板预览（无面板上下文时回退灯箱）并支持下载。 */
 export const MarkdownImageCard = memo(function MarkdownImageCard({ path, label }: { path: string; label?: string }) {
+  const repositoryPath = useContext(ChatAudioRepositoryContext);
+  const openRepositoryFile = useContext(RepositoryFileEditorOpenFileContext);
   const current = useChatImageUrl(path);
   const filename = path.split(/[\\/]/).pop() || label || "图片";
   const caption = label?.trim() || filename;
+
+  const handleOpenInRightPanel = (event: MouseEvent<HTMLElement>) => {
+    if (!openRepositoryFile) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const action = resolveChatMessageFileOpenAction(repositoryPath, path);
+    if (action.kind !== "unresolved") {
+      openChatMessagePath(event, repositoryPath, path);
+      return;
+    }
+    if (current.url) {
+      openRepositoryFile(path, {
+        imagePreview: { src: current.url, title: caption, direct: true },
+      });
+    }
+  };
+
   return (
     <figure className="app-markdown-image" aria-label={caption}>
       <div className="app-markdown-image__head">
@@ -61,12 +82,24 @@ export const MarkdownImageCard = memo(function MarkdownImageCard({ path, label }
       </div>
       <div className="app-markdown-image__body">
         {current.url ? (
-          <Image
-            src={current.url}
-            alt={caption}
-            rootClassName="app-markdown-image__preview"
-            preview={{ mask: <span className="app-markdown-image__mask">点击放大</span> }}
-          />
+          openRepositoryFile ? (
+            <button
+              type="button"
+              className="app-markdown-image__preview app-markdown-image__preview-btn"
+              title={`在右侧查看 ${caption}`}
+              aria-label={`在右侧查看图片 ${caption}`}
+              onClick={handleOpenInRightPanel}
+            >
+              <img src={current.url} alt={caption} />
+            </button>
+          ) : (
+            <Image
+              src={current.url}
+              alt={caption}
+              rootClassName="app-markdown-image__preview"
+              preview={{ mask: <span className="app-markdown-image__mask">点击放大</span> }}
+            />
+          )
         ) : (
           <span className="app-markdown-image__status" role="status">
             {current.error ? "无法加载图片，请检查文件是否存在及访问范围。" : "正在加载图片…"}
