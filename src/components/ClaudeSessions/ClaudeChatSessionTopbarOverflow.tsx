@@ -107,7 +107,7 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
       label: `附件打开 · ${filesOpenOnRight ? "右侧" : "会话屏"}`,
       disabled: savingAttachmentPlacement,
     });
-    if (openWebPageFile) items.push({ key: "webPage", label: "打开网页" });
+    if (openWebPageFile) items.push({ key: "webPage", label: "打开网页（⌥W / Alt+W）" });
     if (onToggleTerminal) items.push({ key: "terminal", label: `${terminalActive ? "收起内置终端" : "打开内置终端"}（Ctrl+\u0060）` });
     if (floatingSessionEnabled) items.push({ key: "floatingSession", label: `${floatingSessionOpen ? "关闭浮窗会话" : "打开浮窗会话"}（⌥F / Alt+F）` });
     items.push(

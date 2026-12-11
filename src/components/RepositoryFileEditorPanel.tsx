@@ -113,6 +113,12 @@ function fileEditorFullscreenShortcutLabel(): string {
     : "Ctrl+B";
 }
 
+function fileEditorOpenWebShortcutLabel(): string {
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform)
+    ? "⌥W"
+    : "Alt+W";
+}
+
 const MODAL_OR_DRAWER_OPEN_SELECTOR =
   '.ant-modal-wrap:not([style*="display: none"]), .ant-drawer-open, [role="dialog"][aria-modal="true"]';
 const WORKSPACE_OVERLAY_SELECTOR =
@@ -788,6 +794,7 @@ export function RepositoryFileEditorPanel({
 
   const revealShortcutLabel = fileEditorRevealShortcutLabel();
   const fullscreenShortcutLabel = fileEditorFullscreenShortcutLabel();
+  const openWebShortcutLabel = fileEditorOpenWebShortcutLabel();
 
   const moreMenuItems = useMemo<MenuProps["items"]>(() => {
     const items: NonNullable<MenuProps["items"]> = [];
@@ -808,7 +815,7 @@ export function RepositoryFileEditorPanel({
       items.push({
         key: "open-web-page",
         icon: <GlobalOutlined />,
-        label: "打开网页（新标签页）",
+        label: `打开网页（${openWebShortcutLabel}）`,
       });
     }
     if (activeHtmlBrowserUrl && onOpenWebPage) {
@@ -874,6 +881,7 @@ export function RepositoryFileEditorPanel({
     canSaveActiveTab,
     onOpenBranchCompare,
     onOpenWebPage,
+    openWebShortcutLabel,
     repositoryPath,
   ]);
 

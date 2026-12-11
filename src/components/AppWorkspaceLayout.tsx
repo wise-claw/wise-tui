@@ -69,7 +69,9 @@ import { dispatchRepositoryFileEditorClosed, type OpenRepositoryFileDetail } fro
 import { requestExplorerFocus } from "../constants/explorerUiEvents";
 import { writePendingExplorerReveal } from "../utils/pendingExplorerReveal";
 import { resolveExplorerRevealTargetForOpen } from "../utils/explorerRevealTarget";
-import type { WebPreviewTabState } from "../utils/webPreviewUrl";
+import { WEB_PREVIEW_NEW_TAB_URL, type WebPreviewTabState } from "../utils/webPreviewUrl";
+import { isWiseAppFocused } from "../utils/isWiseAppFocused";
+import { isKeyShortcutCaptureListening } from "../utils/keyShortcutCaptureLock";
 import type { BranchCompareTabState } from "../utils/branchCompareTab";
 import { useRepositoryFileEditor } from "../hooks/useRepositoryFileEditor";
 import { useWorkspaceFileTreeRail } from "../hooks/useWorkspaceFileTreeRail";
@@ -1790,6 +1792,44 @@ export function AppWorkspaceLayout({
   // `wise open <url>` / `wise-collab ui open-web`：本机 CLI 或 Bot 请求打开内置浏览器；
   // 当前停留在 Bot 工作台时直接在 Bot 窗口内嵌浏览器中打开，其它场景复用主对话区网页 tab。
   useWiseOpenWebPreview(handleWiseOpenWebPreview);
+
+  // ⌥W / Alt+W：快速打开内置网页（新标签页）；Bot 工作台内直接唤起内嵌浏览器，
+  // 其它视图切回主会话并在当前聚焦窗格打开。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isWiseAppFocused()) return;
+      if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (event.repeat || event.isComposing || event.defaultPrevented) return;
+      if (event.code !== "KeyW" && event.key !== "w" && event.key !== "W") return;
+      if (isKeyShortcutCaptureListening()) return;
+      const targetEl = event.target instanceof Element ? event.target : null;
+      if (targetEl?.closest(".screenshot-editor")) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (botModeRef.current) {
+        handleWiseOpenWebPreview(WEB_PREVIEW_NEW_TAB_URL);
+        return;
+      }
+      if (!chatRightRailMode) {
+        activityBarProps.onSelectChat();
+      }
+      const currentPaneCount = claudeSessionsProps.paneCount ?? 1;
+      const activeIdx = currentPaneCount > 1 ? getActivePaneIndex() : null;
+      const targetPaneIndex =
+        activeIdx != null && activeIdx >= 0 && activeIdx < currentPaneCount ? activeIdx : 0;
+      openRepositoryFileWithPreference(WEB_PREVIEW_NEW_TAB_URL, { targetPaneIndex });
+    };
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
+  }, [
+    activityBarProps.onSelectChat,
+    chatRightRailMode,
+    claudeSessionsProps.paneCount,
+    handleWiseOpenWebPreview,
+    openRepositoryFileWithPreference,
+  ]);
 
   /** 切换编辑器 Tab 时让文件树跟随定位到该文件。仅当文件树已可见时才触发，不强制展开侧栏。
    *  当前 hook 的 `setFileEditorActivePath` 是"按 paneIndex 的 setter 闭包"；routing

@@ -45,7 +45,7 @@ import {
   subscribeWebPreviewSurfaceState,
 } from "../../services/webPreviewControl";
 import {
-  isWideCodeCompareActiveInPane,
+  isWideAuxSurfaceActiveInPane,
   subscribePaneEditorPanelContext,
 } from "../../stores/paneEditorPanelContextStore";
 
@@ -57,10 +57,10 @@ const SESSION_AUX_RAIL_WIDE_DEFAULT_WIDTH_PX = 1280;
 const SESSION_AUX_RAIL_MIN_WIDTH_PX = 480;
 /** 右栏打开时中栏适度让出的宽度（避免消息区几乎不变、仍显得过宽）。 */
 const SESSION_AUX_RAIL_MIDDLE_SHRINK_PX = 320;
-/** 中栏最小可用宽度，与右栏拖拽 resize 的 460 下限保持一致。 */
+/** 中栏最小可用宽度，与右栏拖拽 resize 的 460 下限保持一致，确保输入框工具栏单行不挤压。 */
 const SESSION_AUX_RAIL_MIDDLE_MIN_PX = 460;
-/** 宽视图（内置浏览器 / 代码对比）展开时中栏可收窄到的最小可用宽度（对齐 Antigravity 紧凑对话栏），优先保障右栏视口空间。 */
-const SESSION_AUX_RAIL_WIDE_MIDDLE_MIN_PX = 310;
+/** 宽视图（内置浏览器 / 代码对比）展开时同样保障中栏最小宽度，优先通过扩展整体窗口获取空间。 */
+const SESSION_AUX_RAIL_WIDE_MIDDLE_MIN_PX = 460;
 
 const ClaudeChatComposerTrayLazy = lazyWithRetry(() =>
   import("./ClaudeChatComposerTray").then((module) => ({ default: module.ClaudeChatComposerTray })),
@@ -1948,6 +1948,7 @@ export function ClaudeChatInner({
     xShift: number;
     requestId: number;
   }>({ active: false, widthDelta: 0, xShift: 0, requestId: 0 });
+  const auxRailWindowQueueRef = useRef<Promise<void>>(Promise.resolve());
   const centerViewControl = useCenterViewControl();
   const workbenchRef = useRef<HTMLDivElement | null>(null);
   const webPreviewSurfaceVersion = useSyncExternalStore(
@@ -1966,12 +1967,12 @@ export function ClaudeChatInner({
     (listener: () => void) => subscribePaneEditorPanelContext(paneIndex, listener),
     [paneIndex],
   );
-  const isCodeCompareActiveInAuxRail = useSyncExternalStore(
+  const isWideTabActiveInAuxRail = useSyncExternalStore(
     subscribePaneEditorContext,
-    () => sideBySideAux && filesPaneVisible && isWideCodeCompareActiveInPane(paneIndex),
+    () => sideBySideAux && filesPaneVisible && isWideAuxSurfaceActiveInPane(paneIndex),
     () => false,
   );
-  const isWideSurfaceActiveInAuxRail = isWebPreviewActiveInAuxRail || isCodeCompareActiveInAuxRail;
+  const isWideSurfaceActiveInAuxRail = isWebPreviewActiveInAuxRail || isWideTabActiveInAuxRail;
   const targetAuxRailDefaultWidth = isWideSurfaceActiveInAuxRail
     ? SESSION_AUX_RAIL_WIDE_DEFAULT_WIDTH_PX
     : SESSION_AUX_RAIL_DEFAULT_WIDTH_PX;
@@ -2037,88 +2038,72 @@ export function ClaudeChatInner({
 
   useEffect(() => {
     const state = auxRailWindowAdjustmentRef.current;
-    if (shouldExpandWindowForAuxRail) {
-      // 右栏打开（或从普通文件切到内置浏览器需要更宽的桌面视口）时，计算还需补足的窗口宽度；
-      // 中栏适度收窄但保留最小可用宽度，窗口扩展补足差额（超出屏幕时由主窗口布局自动钳制）。
-      const workbenchWidth = workbenchRef.current?.getBoundingClientRect().width ?? 0;
-      const requestedDelta =
-        workbenchWidth <= 0
-          ? state.active
-            ? 0
-            : Math.max(480, targetAuxRailDefaultWidth - 160)
-          : Math.max(
-              0,
-              Math.max(
-                auxRailMiddleMinPx,
-                state.active
-                  ? auxRailMiddleMinPx
-                  : workbenchWidth - SESSION_AUX_RAIL_MIDDLE_SHRINK_PX,
-              ) +
-                targetAuxRailDefaultWidth +
-                9 -
-                workbenchWidth,
-            );
-      if (requestedDelta <= 0) return;
+    const requestId = state.requestId + 1;
+    state.requestId = requestId;
 
-      const requestId = state.requestId + 1;
-      const prevWidthDelta = state.widthDelta;
-      const prevXShift = state.xShift;
-      auxRailWindowAdjustmentRef.current = {
-        active: true,
-        widthDelta: prevWidthDelta,
-        xShift: prevXShift,
-        requestId,
-      };
-      void adjustMainWindowLogicalWidthByDelta(requestedDelta).then((applied) => {
-        if (auxRailWindowAdjustmentRef.current.requestId !== requestId) {
-          if (applied.widthDelta !== 0 || applied.xShift !== 0) {
-            void adjustMainWindowLogicalWidthByDelta(-applied.widthDelta, {
-              preferredXShiftLogical: -applied.xShift,
-            });
-          }
-          return;
+    if (shouldExpandWindowForAuxRail) {
+      // 串行执行窗口扩宽，避免普通右栏 → 宽视图（浏览器/代码对比）连续切换时并发 IPC 互相回退。
+      auxRailWindowQueueRef.current = auxRailWindowQueueRef.current.then(async () => {
+        if (auxRailWindowAdjustmentRef.current.requestId !== requestId) return;
+        const current = auxRailWindowAdjustmentRef.current;
+        if (current.active && typeof window !== "undefined") {
+          await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+          if (auxRailWindowAdjustmentRef.current.requestId !== requestId) return;
         }
-        const nextWidthDelta = prevWidthDelta + applied.widthDelta;
-        const nextXShift = prevXShift + applied.xShift;
-        auxRailWindowAdjustmentRef.current = {
-          active: nextWidthDelta > 0 || nextXShift !== 0,
-          widthDelta: nextWidthDelta,
-          xShift: nextXShift,
-          requestId,
-        };
+        const workbenchWidth = workbenchRef.current?.getBoundingClientRect().width ?? 0;
+        const desiredMiddleWidth = current.active
+          ? auxRailMiddleMinPx
+          : Math.max(auxRailMiddleMinPx, workbenchWidth - SESSION_AUX_RAIL_MIDDLE_SHRINK_PX);
+        const requestedDelta =
+          workbenchWidth <= 0
+            ? current.active
+              ? 0
+              : Math.max(480, targetAuxRailDefaultWidth - 160)
+            : Math.max(0, desiredMiddleWidth + targetAuxRailDefaultWidth + 9 - workbenchWidth);
+        if (requestedDelta <= 0) return;
+
+        current.active = true;
+        const applied = await adjustMainWindowLogicalWidthByDelta(requestedDelta);
+        const nextWidthDelta = current.widthDelta + applied.widthDelta;
+        const nextXShift = current.xShift + applied.xShift;
+        current.widthDelta = nextWidthDelta;
+        current.xShift = nextXShift;
+        current.active = nextWidthDelta > 0 || nextXShift !== 0;
       });
       return;
     }
-    if (!shouldExpandWindowForAuxRail && state.active) {
-      const { widthDelta, xShift, requestId } = state;
-      auxRailWindowAdjustmentRef.current = {
-        active: false,
-        widthDelta: 0,
-        xShift: 0,
-        requestId: requestId + 1,
-      };
+
+    auxRailWindowQueueRef.current = auxRailWindowQueueRef.current.then(async () => {
+      if (auxRailWindowAdjustmentRef.current.requestId !== requestId) return;
+      const current = auxRailWindowAdjustmentRef.current;
+      if (!current.active) return;
+      const { widthDelta, xShift } = current;
+      current.active = false;
+      current.widthDelta = 0;
+      current.xShift = 0;
       if (widthDelta > 0 || xShift !== 0) {
-        void adjustMainWindowLogicalWidthByDelta(-widthDelta, {
+        await adjustMainWindowLogicalWidthByDelta(-widthDelta, {
           preferredXShiftLogical: -xShift,
         });
       }
-    }
+    });
   }, [shouldExpandWindowForAuxRail, auxRailMiddleMinPx, targetAuxRailDefaultWidth]);
 
   useEffect(() => {
     return () => {
-      const { active, widthDelta, xShift, requestId } = auxRailWindowAdjustmentRef.current;
-      auxRailWindowAdjustmentRef.current = {
-        active: false,
-        widthDelta: 0,
-        xShift: 0,
-        requestId: requestId + 1,
-      };
-      if (active && (widthDelta > 0 || xShift !== 0)) {
-        void adjustMainWindowLogicalWidthByDelta(-widthDelta, {
-          preferredXShiftLogical: -xShift,
-        });
-      }
+      const current = auxRailWindowAdjustmentRef.current;
+      current.requestId += 1;
+      auxRailWindowQueueRef.current = auxRailWindowQueueRef.current.then(async () => {
+        const { active, widthDelta, xShift } = current;
+        current.active = false;
+        current.widthDelta = 0;
+        current.xShift = 0;
+        if (active && (widthDelta > 0 || xShift !== 0)) {
+          await adjustMainWindowLogicalWidthByDelta(-widthDelta, {
+            preferredXShiftLogical: -xShift,
+          });
+        }
+      });
     };
   }, []);
 

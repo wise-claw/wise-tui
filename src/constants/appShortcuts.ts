@@ -52,6 +52,7 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
       { keys: "⌃Tab · ⌥`", description: "循环切换中栏标签页" },
       { keys: "⌥R / Q · Alt+R / Q", description: "开关需求 / 快捷操作面板" },
       { keys: "⌘⇧A / T · Ctrl+Shift+A / T", description: "新增需求 / 新增待办" },
+      { keys: "⌥W · Alt+W", description: "打开网页（新标签页）" },
       { keys: "⌘W · Ctrl+W", description: "关闭当前标签页或面板" },
     ],
   },

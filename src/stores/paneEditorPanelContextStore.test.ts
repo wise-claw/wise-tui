@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   clearPaneEditorPanelContext,
+  isWideAuxSurfaceActiveInPane,
   isWideCodeCompareActiveInPane,
   resetPaneEditorPanelContextStoreForTests,
   setPaneEditorPanelContext,
@@ -73,5 +74,15 @@ describe("isWideCodeCompareActiveInPane", () => {
 
     clearPaneEditorPanelContext(1);
     expect(isWideCodeCompareActiveInPane(1)).toBe(false);
+    expect(isWideAuxSurfaceActiveInPane(1)).toBe(false);
+  });
+
+  test("isWideAuxSurfaceActiveInPane detects webPreview tabs immediately", () => {
+    setPaneEditorPanelContext(0, {
+      activePath: "about:blank",
+      tabs: [{ relativePath: "about:blank", webPreview: { url: "about:blank", label: "新标签页" } }],
+    });
+    expect(isWideCodeCompareActiveInPane(0)).toBe(false);
+    expect(isWideAuxSurfaceActiveInPane(0)).toBe(true);
   });
 });

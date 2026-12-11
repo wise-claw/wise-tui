@@ -74,6 +74,7 @@ export function getPaneEditorPanelContextSnapshot(paneIndex: number): unknown {
 
 interface PaneEditorTabLike {
   relativePath?: string;
+  webPreview?: unknown;
   branchCompare?: unknown;
   diffOriginal?: string;
   gitDiffSection?: string;
@@ -86,11 +87,15 @@ interface PaneEditorContextLike {
   tabs?: readonly PaneEditorTabLike[];
 }
 
+function getActivePaneEditorTab(paneIndex: number): PaneEditorTabLike | null {
+  const ctx = contextByPane.get(paneIndex) as PaneEditorContextLike | null | undefined;
+  if (!ctx?.activePath || !Array.isArray(ctx.tabs)) return null;
+  return ctx.tabs.find((tab) => tab.relativePath === ctx.activePath) ?? null;
+}
+
 /** 当前 pane 激活的标签页是否为需要宽屏分栏的代码对比（分支对比 / Git Diff / Commit 对比）。 */
 export function isWideCodeCompareActiveInPane(paneIndex: number): boolean {
-  const ctx = contextByPane.get(paneIndex) as PaneEditorContextLike | null | undefined;
-  if (!ctx?.activePath || !Array.isArray(ctx.tabs)) return false;
-  const activeTab = ctx.tabs.find((tab) => tab.relativePath === ctx.activePath);
+  const activeTab = getActivePaneEditorTab(paneIndex);
   if (!activeTab) return false;
   return (
     Boolean(activeTab.branchCompare) ||
@@ -99,6 +104,13 @@ export function isWideCodeCompareActiveInPane(paneIndex: number): boolean {
     Boolean(activeTab.gitCommitSha) ||
     Boolean(activeTab.gitCommitCompare)
   );
+}
+
+/** 当前 pane 激活的标签页是否为需要宽屏右栏的视图（内置浏览器或代码对比）。 */
+export function isWideAuxSurfaceActiveInPane(paneIndex: number): boolean {
+  const activeTab = getActivePaneEditorTab(paneIndex);
+  if (!activeTab) return false;
+  return Boolean(activeTab.webPreview) || isWideCodeCompareActiveInPane(paneIndex);
 }
 
 /** @internal 测试辅助：清空 store。 */
