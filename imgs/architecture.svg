@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 450" width="960" height="450" role="img" aria-label="Wise AI 研发工作台架构图">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#F1F5F9"/>
+    </linearGradient>
+    <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.05"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#94A3B8"/>
+    </marker>
+    <clipPath id="coreCardClip">
+      <rect x="28" y="152" width="904" height="114" rx="12"/>
+    </clipPath>
+    <style>
+      .font { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+      .title { font-size: 15px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 11.5px; font-weight: 500; fill: #64748B; }
+      .layer-tag { font-size: 11px; font-weight: 600; fill: #2563EB; letter-spacing: 0.4px; }
+      .card-title { font-size: 13px; font-weight: 600; fill: #0F172A; }
+      .card-desc { font-size: 11px; fill: #475569; }
+      .pill-text { font-size: 11px; font-weight: 500; fill: #1E293B; }
+      .pill-brand-text { font-size: 11px; font-weight: 600; fill: #1D4ED8; }
+      .footer-text { font-size: 11px; fill: #64748B; }
+    </style>
+  </defs>
+
+  <!-- Outer Card -->
+  <rect x="1" y="1" width="958" height="448" rx="16" fill="url(#bgGrad)" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="36" class="font title">Wise 桌面 AI 研发工作台架构</text>
+  <text x="248" y="36" class="font subtitle">以本地 Git 工作区为边界，串联多引擎执行、能力编排、产物检查与远程闭环</text>
+  <rect x="822" y="19" width="106" height="24" rx="12" fill="#EFF6FF" stroke="#BFDBFE"/>
+  <text x="875" y="35" text-anchor="middle" class="font pill-brand-text">Local-First</text>
+
+  <!-- Layer 1: Entrypoints -->
+  <rect x="28" y="58" width="904" height="72" rx="12" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+  <text x="46" y="80" class="font layer-tag">交互入口 · ENTRYPOINTS</text>
+
+  <rect x="46" y="90" width="272" height="28" rx="7" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="182" y="108" text-anchor="middle" class="font pill-text">主工作台（多仓 · 会话 · 编辑器 · 终端 · Git）</text>
+
+  <rect x="334" y="90" width="268" height="28" rx="7" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="468" y="108" text-anchor="middle" class="font pill-text">HUD 置顶浮窗（快捷切换 · 随时派发）</text>
+
+  <rect x="618" y="90" width="296" height="28" rx="7" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="766" y="108" text-anchor="middle" class="font pill-text">Channel 远程入口（钉钉 / 飞书 / 企微 / TG / WS）</text>
+
+  <!-- Connector 1 -> 2 -->
+  <line x1="480" y1="130" x2="480" y2="148" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Layer 2: Core Orchestration & Multi-Engine -->
+  <rect x="28" y="152" width="904" height="114" rx="12" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5" filter="url(#cardShadow)"/>
+  <rect x="28" y="152" width="904" height="4" fill="url(#brandGrad)" clip-path="url(#coreCardClip)"/>
+  <text x="46" y="177" class="font layer-tag">核心编排与多引擎执行 · WORKBENCH CORE</text>
+
+  <!-- 3 Columns inside Layer 2 -->
+  <!-- Col 1 -->
+  <rect x="46" y="188" width="280" height="64" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="60" y="209" class="font card-title">多引擎统一会话</text>
+  <text x="60" y="227" class="font card-desc">Claude Code · Codex · Cursor · DeepSeek</text>
+  <text x="60" y="243" class="font card-desc">Gemini CLI · OpenCode · Qoder · 原生续接</text>
+
+  <!-- Col 2 -->
+  <rect x="340" y="188" width="280" height="64" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="354" y="209" class="font card-title">工作流与定时自动化</text>
+  <text x="354" y="227" class="font card-desc">可视化节点编排 · 多 Agent 并行与重试</text>
+  <text x="354" y="243" class="font card-desc">Cron 定时任务 · Mission · 执行快照追溯</text>
+
+  <!-- Col 3 -->
+  <rect x="634" y="188" width="280" height="64" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="648" y="209" class="font card-title">能力 Hub 与智能体资产</text>
+  <text x="648" y="227" class="font card-desc">助手模板 · 对话式创建 · 智能体群组 CLI</text>
+  <text x="648" y="243" class="font card-desc">MCP · Skills · Hooks · 插件与扩展体系</text>
+
+  <!-- Connector 2 -> 3 -->
+  <line x1="250" y1="266" x2="250" y2="284" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="710" y1="266" x2="710" y2="284" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Layer 3: Execution Environment (Left) & Artifacts/QA (Right) -->
+  <!-- Left Box -->
+  <rect x="28" y="288" width="442" height="106" rx="12" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+  <text x="46" y="311" class="font layer-tag">工具与环境接入 · RUNTIME &amp; AUTOMATION</text>
+
+  <rect x="46" y="322" width="198" height="58" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="58" y="342" class="font card-title">内置浏览器与自动化</text>
+  <text x="58" y="359" class="font card-desc">wise web / wise browse</text>
+  <text x="58" y="373" class="font card-desc">原生浏览器 MCP · 页面监控</text>
+
+  <rect x="256" y="322" width="198" height="58" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="268" y="342" class="font card-title">桌面控制与代码环境</text>
+  <text x="268" y="359" class="font card-desc">CuaDriver 原生桌面操作</text>
+  <text x="268" y="373" class="font card-desc">终端 · Git Worktree · Blame</text>
+
+  <!-- Right Box -->
+  <rect x="490" y="288" width="442" height="106" rx="12" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+  <text x="508" y="311" class="font layer-tag">产物检查与质量闭环 · ARTIFACTS &amp; REVIEW</text>
+
+  <rect x="508" y="322" width="198" height="58" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="520" y="342" class="font card-title">多格式产物与画布</text>
+  <text x="520" y="359" class="font card-desc">HTML / SVG / MD 实时画布</text>
+  <text x="520" y="373" class="font card-desc">PDF · Word · Excel · PPT 预览</text>
+
+  <rect x="718" y="322" width="198" height="58" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="730" y="342" class="font card-title">代码审查与问题回流</text>
+  <text x="730" y="359" class="font card-desc">Open Code Review / Agent 审查</text>
+  <text x="730" y="373" class="font card-desc">浏览器异常与轨迹直派修复</text>
+
+  <!-- Footer -->
+  <text x="480" y="424" text-anchor="middle" class="font footer-text">Tauri 2 + Rust 原生底座  ·  React 19 + TypeScript  ·  SQLite 本地持久化（~/.wise/）</text>
+</svg>

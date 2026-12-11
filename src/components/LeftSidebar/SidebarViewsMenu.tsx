@@ -4,6 +4,27 @@ import { CheckOutlined, EllipsisOutlined } from "@ant-design/icons";
 import "./SidebarViewsMenu.css";
 import { saveLeftSidebarRequirementsPanelVisibleToStore, saveLeftSidebarWorkspaceListVisibleToStore, saveRepoPanelPlacementToStore, saveWiseDefaultConfig } from "../../services/wiseDefaultConfigStore";
 
+export type SidebarViewKey = "git" | "files" | "requirements" | "monitor" | "sessions" | "workspace";
+
+export interface SidebarViewItemConfig {
+  key: SidebarViewKey;
+  label: string;
+  shortcutHint?: string;
+}
+
+export const SIDEBAR_VIEW_ITEMS: readonly SidebarViewItemConfig[] = [
+  { key: "git", label: "源代码管理", shortcutHint: "⌘G / Ctrl+G" },
+  { key: "files", label: "文件", shortcutHint: "⌘E / Ctrl+E" },
+  { key: "requirements", label: "需求", shortcutHint: "⌥R / Alt+R" },
+  { key: "monitor", label: "运行面板" },
+  { key: "sessions", label: "会话动态" },
+  { key: "workspace", label: "工作区" },
+];
+
+export function formatSidebarViewLabel(item: Pick<SidebarViewItemConfig, "label" | "shortcutHint">): string {
+  return item.shortcutHint ? `${item.label}（${item.shortcutHint}）` : item.label;
+}
+
 export interface SidebarViewsMenuProps {
   workspace: boolean;
   requirements: boolean;
@@ -17,14 +38,14 @@ export interface SidebarViewsMenuProps {
 export function SidebarViewsMenu({ workspace, requirements, monitor, git, files, sessions, onSessionsChange }: SidebarViewsMenuProps) {
   const { message } = App.useApp();
   const [saving, setSaving] = useState(false);
-  const views = [
-    { key: "git", label: "源代码管理", checked: git },
-    { key: "files", label: "文件", checked: files },
-    { key: "requirements", label: "需求", checked: requirements },
-    { key: "monitor", label: "运行面板", checked: monitor },
-    { key: "sessions", label: "会话动态", checked: sessions },
-    { key: "workspace", label: "工作区", checked: workspace },
-  ];
+  const checkedByKey: Record<SidebarViewKey, boolean> = {
+    git,
+    files,
+    requirements,
+    monitor,
+    sessions,
+    workspace,
+  };
   const toggle = async (key: string) => {
     if (saving) return;
     setSaving(true);
@@ -40,7 +61,20 @@ export function SidebarViewsMenu({ workspace, requirements, monitor, git, files,
     } catch (error) { message.error(`保存显示设置失败：${error instanceof Error ? error.message : String(error)}`); }
     finally { setSaving(false); }
   };
-  return <Dropdown trigger={["click"]} placement="bottomRight" overlayClassName="app-sidebar-views-dropdown" menu={{ items: views.map(view => ({ key: view.key, label: view.label, icon: view.checked ? <CheckOutlined /> : <span className="app-sidebar-views-dropdown__unchecked" />, disabled: saving })), onClick: ({ key }) => void toggle(key) }}>
+  return <Dropdown
+    trigger={["click"]}
+    placement="bottomRight"
+    classNames={{ root: "app-sidebar-views-dropdown" }}
+    menu={{
+      items: SIDEBAR_VIEW_ITEMS.map((view) => ({
+        key: view.key,
+        label: <span className="app-sidebar-views-dropdown__label">{formatSidebarViewLabel(view)}</span>,
+        icon: checkedByKey[view.key] ? <CheckOutlined /> : <span className="app-sidebar-views-dropdown__unchecked" />,
+        disabled: saving,
+      })),
+      onClick: ({ key }) => void toggle(key),
+    }}
+  >
     <button type="button" className="app-left-sidebar-topbar-btn" aria-label="配置左栏模块显示" title="配置左栏模块显示"><EllipsisOutlined /></button>
   </Dropdown>;
 }
