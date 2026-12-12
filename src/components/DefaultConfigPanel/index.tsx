@@ -50,6 +50,8 @@ import { ClaudeSettingsJsonEditor } from "../ClaudeSessions/ClaudeSettingsJsonEd
 import { useCodexDefaultSettingsSetting } from "./useCodexDefaultSettingsSetting";
 import { useOpencodeDefaultSettingsSetting } from "./useOpencodeDefaultSettingsSetting";
 import { OPENCODE_PERMISSION_PLACEHOLDER } from "./opencodeDefaultSettings";
+import type { AntigravityPermissionMode } from "./antigravityDefaultSettings";
+import { useAntigravityDefaultSettingsSetting } from "./useAntigravityDefaultSettingsSetting";
 import { useAtMentionDefaultSetting } from "./useAtMentionDefaultSetting";
 import { useAtMentionShortcuts } from "../../hooks/useAtMentionShortcuts";
 import { KeyShortcutCapture } from "./KeyShortcutCapture";
@@ -88,6 +90,7 @@ export function DefaultConfigPanel() {
   const claudeDefaultSettings = useClaudeDefaultSettingsSetting();
   const codexDefaultSettings = useCodexDefaultSettingsSetting();
   const opencodeDefaultSettings = useOpencodeDefaultSettingsSetting();
+  const antigravityDefaultSettings = useAntigravityDefaultSettingsSetting();
   const topbarChrome = useTopbarChromeDefaultSetting();
   const composerFooterChrome = useComposerFooterChromeDefaultSetting();
   const featurePanelChrome = useFeaturePanelChromeDefaultSetting();
@@ -784,6 +787,48 @@ export function DefaultConfigPanel() {
                     }}
                   />
                 ) : null}
+              </div>
+            }
+          />
+          <DefaultConfigRow
+            title="Antigravity"
+            detail="与输入框权限徽标同一份配置。沙箱自动会开启终端沙箱；自定义遵循 ~/.gemini/antigravity-cli/settings.json。"
+            control={
+              <div className="app-default-config-claude-settings">
+                <div className="app-default-config-engine-controls">
+                  <span className="app-default-config-claude-settings__toggle">
+                    终端沙箱
+                    <Switch
+                      size="small"
+                      checked={antigravityDefaultSettings.sandboxEnabled}
+                      disabled={
+                        antigravityDefaultSettings.loading || antigravityDefaultSettings.saving
+                      }
+                      onChange={(checked) => {
+                        void antigravityDefaultSettings.saveSandbox(checked);
+                      }}
+                    />
+                  </span>
+                  <Select
+                    size="small"
+                    aria-label="Antigravity 权限模式"
+                    disabled={
+                      antigravityDefaultSettings.loading || antigravityDefaultSettings.saving
+                    }
+                    value={antigravityDefaultSettings.effectivePermissionMode}
+                    onChange={(v: AntigravityPermissionMode) => {
+                      void antigravityDefaultSettings.savePermissionMode(v);
+                    }}
+                    style={{ minWidth: 108 }}
+                    options={[
+                      { label: "沙箱自动", value: "auto" },
+                      { label: "接受编辑", value: "accept-edits" },
+                      { label: "仅计划", value: "plan" },
+                      { label: "完全访问", value: "full" },
+                      { label: "自定义", value: "custom" },
+                    ]}
+                  />
+                </div>
               </div>
             }
           />

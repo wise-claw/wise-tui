@@ -241,6 +241,7 @@ import {
 import { extractComposerCodeSelectionRefs } from "./extractComposerCodeSelectionRefs";
 import { scheduleInsertComposerCodeSelectionRef } from "./scheduleInsertComposerCodeSelectionRef";
 import { AutoApproveBadge } from "./AutoApproveBadge";
+import { AntigravityPermissionModeBadge } from "./AntigravityPermissionModeBadge";
 import { ClaudePermissionModeBadge } from "./ClaudePermissionModeBadge";
 import { CodexPermissionModeBadge } from "./CodexPermissionModeBadge";
 import { ComposerWorktreeModeToggle } from "./ComposerWorktreeModeToggle";
@@ -843,6 +844,7 @@ function ComposerInner({
   const isCodexEngineFamily =
     sessionExecutionEngine === "codex" || sessionExecutionEngine === "codex-rpc";
   const isClaudeEngine = sessionExecutionEngine === "claude";
+  const isAntigravityEngine = sessionExecutionEngine === "antigravity";
   const { target: atMentionDefaultTarget, save: saveAtMentionDefaultTarget } =
     useAtMentionDefaultTarget();
   const { bindings: atMentionShortcutBindings, saveForTarget: saveAtMentionShortcutForTarget } =
@@ -3739,6 +3741,15 @@ function ComposerInner({
             }
           />
         ) : null}
+        {!conversationTarget && isAntigravityEngine ? (
+          <AntigravityPermissionModeBadge
+            iconOnly={
+              compactFooterChrome ||
+              paneCount > 1 ||
+              composerFooterChrome.composerFooterTriggerDisplayMode === "icon"
+            }
+          />
+        ) : null}
         {!conversationTarget ? (
           <ComposerWorktreeModeToggle
             enabled={worktreeMode}
@@ -3778,6 +3789,7 @@ function ComposerInner({
     handleFileAttach,
     handleScreenshot,
     hudChrome,
+    isAntigravityEngine,
     isClaudeEngine,
     isCodexEngineFamily,
     isSessionBusy,

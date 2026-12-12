@@ -10,6 +10,9 @@ export const WISE_CODEX_DEFAULT_SETTINGS_KEY = "wise.codexDefaultSettings.v1";
 /** 用户配置的 opencode 启动默认权限设置 JSON（原始字符串）。Rust 侧 `OPENCODE_DEFAULT_SETTINGS_KEY` 须与此一致。 */
 export const WISE_OPENCODE_DEFAULT_SETTINGS_KEY = "wise.opencodeDefaultSettings.v1";
 
+/** 用户配置的 Antigravity CLI 启动默认权限/沙箱设置 JSON（原始字符串）。Rust 侧 `ANTIGRAVITY_DEFAULT_SETTINGS_KEY` 须与此一致。 */
+export const WISE_ANTIGRAVITY_DEFAULT_SETTINGS_KEY = "wise.antigravityDefaultSettings.v1";
+
 export async function getAppSetting(key: string): Promise<string | null> {
   const normalized = key.trim();
   if (!normalized) return null;

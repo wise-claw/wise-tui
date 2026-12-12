@@ -13,7 +13,8 @@ use crate::claude_events::{
     emit_adapted_stream_payload, CLAUDE_STREAM_EVENT_COMPLETE, CLAUDE_STREAM_EVENT_OUTPUT,
 };
 use crate::cli_probe::{output_with_timeout, ModelProbeCache};
-use serde::Serialize;
+use crate::wise_db::WiseDb;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Stdio;
@@ -47,6 +48,36 @@ const ANTIGRAVITY_BUILTIN_MODELS: &[(&str, &str)] = &[
     ("gemini-3.1-pro-high", "Gemini 3.1 Pro (High)"),
 ];
 
+/// 默认配置 DB key：Antigravity CLI 启动默认权限/沙箱设置（JSON）。
+/// 与前端 `WISE_ANTIGRAVITY_DEFAULT_SETTINGS_KEY` 一致。
+pub(crate) const ANTIGRAVITY_DEFAULT_SETTINGS_KEY: &str = "wise.antigravityDefaultSettings.v1";
+
+/// Antigravity CLI 启动默认权限/沙箱设置。
+/// 字段缺省（None）时回退现状：`--dangerously-skip-permissions`（保证非交互 `-p` 兼容）。
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AntigravityDefaultSettings {
+    /// `"auto"` | `"accept-edits"` | `"plan"` | `"full"` | `"custom"`
+    pub permission_mode: Option<String>,
+    /// 是否显式传递 `--sandbox`（macOS Seatbelt / Linux namespace 终端沙箱）。
+    pub sandbox: Option<bool>,
+}
+
+/// 从 DB 读取全局 Antigravity CLI 默认权限/沙箱设置；缺省或非法时返回 None。
+pub(crate) fn load_antigravity_default_settings(db: &WiseDb) -> Option<AntigravityDefaultSettings> {
+    db.get_setting(ANTIGRAVITY_DEFAULT_SETTINGS_KEY)
+        .ok()
+        .flatten()
+        .and_then(|s| {
+            let t = s.trim();
+            if t.is_empty() {
+                None
+            } else {
+                serde_json::from_str::<AntigravityDefaultSettings>(t).ok()
+            }
+        })
+}
+
 struct AntigravitySpawnParams {
     antigravity_path: String,
     project_path: String,
@@ -55,6 +86,7 @@ struct AntigravitySpawnParams {
     resume_session_id: Option<String>,
     force_new_session: bool,
     path_env: String,
+    default_settings: Option<AntigravityDefaultSettings>,
 }
 
 #[derive(Clone)]
@@ -72,6 +104,7 @@ struct AntigravityRuntimeContext {
         Arc<TokioMutex<HashMap<String, Arc<TokioMutex<Option<Child>>>>>>,
     antigravity_path: String,
     path_env: String,
+    default_settings: Option<AntigravityDefaultSettings>,
 }
 
 fn normalize_antigravity_model(raw: Option<&str>) -> Option<String> {
@@ -123,18 +156,63 @@ fn emit_antigravity_complete(
     );
 }
 
+fn append_antigravity_permission_args(
+    cmd: &mut Command,
+    settings: Option<&AntigravityDefaultSettings>,
+) {
+    let raw_mode = settings
+        .and_then(|s| s.permission_mode.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let sandbox_pref = settings.and_then(|s| s.sandbox);
+
+    match raw_mode {
+        Some("auto") => {
+            cmd.arg("--mode").arg("auto");
+            if sandbox_pref != Some(false) {
+                cmd.arg("--sandbox");
+            }
+        }
+        Some("accept-edits") => {
+            cmd.arg("--mode").arg("accept-edits");
+            if sandbox_pref == Some(true) {
+                cmd.arg("--sandbox");
+            }
+        }
+        Some("plan") => {
+            cmd.arg("--mode").arg("plan");
+            if sandbox_pref == Some(true) {
+                cmd.arg("--sandbox");
+            }
+        }
+        Some("custom") => {
+            // 遵循 ~/.gemini/antigravity-cli/settings.json 自身规则，不强制注入模式参数。
+            if sandbox_pref == Some(true) {
+                cmd.arg("--sandbox");
+            }
+        }
+        // 未设置或显式 "full"：跳过交互审批，保证非交互 `-p` 兼容。
+        _ => {
+            cmd.arg("--dangerously-skip-permissions");
+            if sandbox_pref == Some(true) {
+                cmd.arg("--sandbox");
+            }
+        }
+    }
+}
+
 fn configure_antigravity_print_command(
     cmd: &mut Command,
     prompt: &str,
     model: Option<&str>,
     resume_session_id: Option<&str>,
     force_new_session: bool,
+    settings: Option<&AntigravityDefaultSettings>,
 ) {
     // Headless print mode with NDJSON streaming output.
     cmd.arg("-p").arg(prompt);
     cmd.arg("--output-format").arg("stream-json");
-    // Skip interactive confirmation prompts for autonomous / non-interactive runs.
-    cmd.arg("--dangerously-skip-permissions");
+    append_antigravity_permission_args(cmd, settings);
     if let Some(model_name) = normalize_antigravity_model(model) {
         cmd.arg("--model").arg(model_name);
     }
@@ -218,6 +296,7 @@ fn build_antigravity_command(params: &AntigravitySpawnParams) -> Command {
         params.exec_model.as_deref(),
         params.resume_session_id.as_deref(),
         params.force_new_session,
+        params.default_settings.as_ref(),
     );
     cmd.current_dir(&params.project_path);
     cmd.stdin(Stdio::null());
@@ -352,6 +431,7 @@ fn attach_antigravity_child_io(
                     resume_session_id: None,
                     force_new_session: true,
                     path_env: runtime_wait.path_env.clone(),
+                    default_settings: runtime_wait.default_settings.clone(),
                 };
                 match spawn_antigravity_process(&retry_params) {
                     Ok(child) => {
@@ -420,6 +500,7 @@ fn attach_antigravity_child_io(
 #[tauri::command]
 pub(crate) async fn execute_antigravity_code(
     app: tauri::AppHandle,
+    db: tauri::State<'_, WiseDb>,
     project_path: String,
     prompt: String,
     model: Option<String>,
@@ -451,6 +532,7 @@ pub(crate) async fn execute_antigravity_code(
     let force_new = force_new_session.unwrap_or(false);
     let used_resume = !force_new && resume_id.is_some();
     let path_env = antigravity_merged_path_env();
+    let default_settings = load_antigravity_default_settings(&db);
     let spawn_params = AntigravitySpawnParams {
         antigravity_path,
         project_path: project_path.clone(),
@@ -459,6 +541,7 @@ pub(crate) async fn execute_antigravity_code(
         resume_session_id: resume_id.clone(),
         force_new_session: force_new,
         path_env,
+        default_settings,
     };
 
     let child = spawn_antigravity_process(&spawn_params)?;
@@ -477,6 +560,7 @@ pub(crate) async fn execute_antigravity_code(
         active_child_by_claude_session: process_state.active_child_by_claude_session.clone(),
         antigravity_path: spawn_params.antigravity_path.clone(),
         path_env: spawn_params.path_env.clone(),
+        default_settings: spawn_params.default_settings.clone(),
     };
 
     if let Some(inv) = invocation_key.as_deref().filter(|s| !s.is_empty()) {
@@ -666,5 +750,62 @@ mod tests {
         let items = parse_antigravity_models_cli_output(raw);
         assert!(items.iter().any(|i| i.id == "gemini-4-neon-xhigh"));
         assert!(items.iter().any(|i| i.id == "gemini-3.8-flash-high"));
+    }
+
+    fn collect_args(settings: Option<&AntigravityDefaultSettings>) -> Vec<String> {
+        let mut cmd = Command::new("agy");
+        configure_antigravity_print_command(&mut cmd, "hello", None, None, false, settings);
+        cmd.as_std()
+            .get_args()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn permission_args_default_to_skip_permissions() {
+        let args = collect_args(None);
+        assert!(args.contains(&"--dangerously-skip-permissions".to_string()));
+        assert!(!args.contains(&"--sandbox".to_string()));
+        assert!(!args.contains(&"--mode".to_string()));
+    }
+
+    #[test]
+    fn permission_args_map_auto_accept_edits_plan_full_and_custom() {
+        let auto_args = collect_args(Some(&AntigravityDefaultSettings {
+            permission_mode: Some("auto".to_string()),
+            sandbox: None,
+        }));
+        assert!(auto_args.windows(2).any(|w| w[0] == "--mode" && w[1] == "auto"));
+        assert!(auto_args.contains(&"--sandbox".to_string()));
+        assert!(!auto_args.contains(&"--dangerously-skip-permissions".to_string()));
+
+        let plan_args = collect_args(Some(&AntigravityDefaultSettings {
+            permission_mode: Some("plan".to_string()),
+            sandbox: Some(false),
+        }));
+        assert!(plan_args.windows(2).any(|w| w[0] == "--mode" && w[1] == "plan"));
+        assert!(!plan_args.contains(&"--sandbox".to_string()));
+
+        let edit_args = collect_args(Some(&AntigravityDefaultSettings {
+            permission_mode: Some("accept-edits".to_string()),
+            sandbox: Some(true),
+        }));
+        assert!(edit_args.windows(2).any(|w| w[0] == "--mode" && w[1] == "accept-edits"));
+        assert!(edit_args.contains(&"--sandbox".to_string()));
+
+        let full_sandbox_args = collect_args(Some(&AntigravityDefaultSettings {
+            permission_mode: Some("full".to_string()),
+            sandbox: Some(true),
+        }));
+        assert!(full_sandbox_args.contains(&"--dangerously-skip-permissions".to_string()));
+        assert!(full_sandbox_args.contains(&"--sandbox".to_string()));
+
+        let custom_args = collect_args(Some(&AntigravityDefaultSettings {
+            permission_mode: Some("custom".to_string()),
+            sandbox: None,
+        }));
+        assert!(!custom_args.contains(&"--mode".to_string()));
+        assert!(!custom_args.contains(&"--dangerously-skip-permissions".to_string()));
+        assert!(!custom_args.contains(&"--sandbox".to_string()));
     }
 }
