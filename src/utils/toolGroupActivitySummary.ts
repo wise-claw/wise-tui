@@ -70,7 +70,15 @@ export function classifyToolActivity(part: ToolUsePart): ToolActivityKind | null
   if (name === "grep" || name === "rg" || name === "web_search" || name === "websearch") {
     return "search";
   }
-  if (name === "bash" || name === "exec" || name === "shell" || name === "run_command") return "command";
+  if (
+    name === "bash" ||
+    name === "exec" ||
+    name === "shell" ||
+    name === "run_command" ||
+    name === "execute_command"
+  ) {
+    return "command";
+  }
   if (
     name.startsWith("browser_") ||
     name.includes("stagehand") ||
@@ -114,11 +122,13 @@ function buildLiveFocusFromPart(part: ToolUsePart): string | null {
     return query ? `正在检索「${query.slice(0, 28)}」` : "正在检索代码";
   }
   if (kind === "command") {
-    const cmd = typeof input.command === "string"
-      ? input.command.trim()
-      : typeof input.CommandLine === "string"
-        ? input.CommandLine.trim()
-        : "";
+    const cmd = [
+      input.command,
+      input.CommandLine,
+      input.commandLine,
+      input.command_line,
+      input.cmd,
+    ].find((v): v is string => typeof v === "string" && v.trim().length > 0)?.trim() ?? "";
     return cmd ? `正在执行 ${cmd.slice(0, 36)}` : "正在执行命令";
   }
   if (kind === "browser") return "正在自动操作网页";

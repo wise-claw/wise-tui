@@ -414,6 +414,27 @@ export function parseMcpToolName(name: string): { server: string; tool: string }
   return { server: humanize(server), tool: humanize(tool) || name };
 }
 
+const COMMAND_INPUT_KEYS = [
+  "command",
+  "CommandLine",
+  "commandLine",
+  "command_line",
+  "cmd",
+  "shell_command",
+  "script",
+  "line",
+];
+
+function isCommandToolName(lower: string): boolean {
+  return (
+    lower === "bash" ||
+    lower === "exec" ||
+    lower === "shell" ||
+    lower === "run_command" ||
+    lower === "execute_command"
+  );
+}
+
 export function getToolDisplayInfo(part: ToolUsePart): { label: string; subtitle: string } {
   const input = part.input as Record<string, unknown>;
   const rawName = part.name.trim();
@@ -458,13 +479,12 @@ export function getToolDisplayInfo(part: ToolUsePart): { label: string; subtitle
   switch (lower) {
     case "bash":
     case "exec":
+    case "shell":
+    case "run_command":
+    case "execute_command":
       return {
-        label: lower === "exec" ? "Exec" : "Bash",
-        subtitle: pickInputString(
-          input,
-          ["command", "cmd", "shell_command", "script", "line"],
-          2000
-        ),
+        label: lower === "exec" ? "Exec" : lower === "bash" ? "Bash" : lower === "shell" ? "Shell" : "执行命令",
+        subtitle: pickInputString(input, COMMAND_INPUT_KEYS, 2000),
       };
     case "read":
       return {
@@ -611,6 +631,10 @@ export function getToolDisplayInfo(part: ToolUsePart): { label: string; subtitle
         "title",
         "instructions",
         "command",
+        "CommandLine",
+        "commandLine",
+        "command_line",
+        "cmd",
         "pattern",
         "path",
         "file_path",
@@ -786,10 +810,10 @@ function fileEditFingerprint(part: ToolUsePart): string {
 
 function toolPartRenderFingerprint(part: ToolUsePart): string {
   const editMark = fileEditFingerprint(part);
-  if (part.status !== "running") {
-    return `${part.status}|${part.name}|${part.output?.length ?? 0}|${part.error ?? ""}|${part.locations?.length ?? 0}${editMark}`;
-  }
   const subtitle = getToolDisplayInfo(part).subtitle;
+  if (part.status !== "running") {
+    return `${part.status}|${part.name}|${subtitle}|${part.output?.length ?? 0}|${part.error ?? ""}|${part.locations?.length ?? 0}${editMark}`;
+  }
   const outputBucketSize = isFileEditToolName(part.name) ? 1024 : 512;
   const outBucket = Math.floor((part.output?.length ?? 0) / outputBucketSize);
   const subBucket = Math.floor(subtitle.length / 64);
@@ -799,7 +823,7 @@ function toolPartRenderFingerprint(part: ToolUsePart): string {
 
 function ToolUseOutputBody({ part, streaming }: { part: ToolUsePart; streaming: boolean }) {
   const lower = part.name.trim().toLowerCase();
-  const isCliTool = lower === "bash" || lower === "exec" || lower === "run_command";
+  const isCliTool = isCommandToolName(lower);
   const cliOnlyOutput = isCliTool ? cliToolOutputForExpandedBody(part) : (part.output?.trim() ?? "");
   const output = part.output?.trim() ?? "";
   if (!output) return null;
@@ -857,7 +881,7 @@ const ToolUsePartDisplay = memo(function ToolUsePartDisplay({
   const info = useMemo(() => getToolDisplayInfo(part), [part]);
   const isToolResult = !part.name.trim() && Boolean(part.output?.trim() || part.error?.trim());
   const isErrorState = part.status === "error" || Boolean(part.error?.trim());
-  const isBashOrExec = part.name.toLowerCase() === "bash" || part.name.toLowerCase() === "exec";
+  const isBashOrExec = isCommandToolName(part.name.trim().toLowerCase());
   const editPreview = useMemo(() => extractToolFileEditPreview(part), [part]);
   const inputParamRows = useMemo(
     () => (!isBashOrExec && !editPreview ? getToolInputParamRows(part) : []),
@@ -1036,7 +1060,7 @@ function hasExpandableToolBody(
   info: ReturnType<typeof getToolDisplayInfo> = getToolDisplayInfo(part),
   editPreview: ReturnType<typeof extractToolFileEditPreview> = extractToolFileEditPreview(part),
 ): boolean {
-  const isBashOrExec = part.name.toLowerCase() === "bash" || part.name.toLowerCase() === "exec";
+  const isBashOrExec = isCommandToolName(part.name.trim().toLowerCase());
   const outputText = part.output?.trim() ?? "";
   const effectiveOutput =
     editPreview && outputText && isToolEditNoiseOutput(outputText) ? "" : outputText;

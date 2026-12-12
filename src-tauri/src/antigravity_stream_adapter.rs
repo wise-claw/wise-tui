@@ -20,6 +20,7 @@ pub struct AntigravityStdoutMapper {
     emitted_session_id: Option<String>,
     emitted_text_delta: bool,
     emitted_tool_uses: BTreeSet<i64>,
+    emitted_tool_use_inputs: BTreeSet<i64>,
     emitted_tool_results: BTreeSet<i64>,
     last_error: Option<String>,
 }
@@ -145,6 +146,70 @@ fn value_to_display_string(val: &Value) -> String {
     }
 }
 
+fn normalize_tool_input_value(raw: Option<&Value>) -> Value {
+    let mut val = match raw {
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.starts_with('{') {
+                serde_json::from_str::<Value>(trimmed).unwrap_or_else(|_| json!({}))
+            } else {
+                json!({})
+            }
+        }
+        Some(Value::Object(map)) => Value::Object(map.clone()),
+        _ => json!({}),
+    };
+
+    if let Value::Object(ref mut map) = val {
+        let has_command = map
+            .get("command")
+            .and_then(Value::as_str)
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        if !has_command {
+            let alias = [
+                "CommandLine",
+                "commandLine",
+                "command_line",
+                "cmd",
+                "shell_command",
+                "script",
+            ]
+            .iter()
+            .find_map(|key| {
+                map.get(*key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
+            if let Some(cmd) = alias {
+                map.insert("command".to_string(), Value::String(cmd));
+            }
+        }
+    }
+
+    val
+}
+
+fn extract_antigravity_tool_input(step: &Value, tool_info: Option<&Value>) -> Value {
+    let candidate = tool_info
+        .and_then(|ti| {
+            ti.get("parameters")
+                .filter(|v| !v.is_null())
+                .or_else(|| ti.get("input").filter(|v| !v.is_null()))
+                .or_else(|| ti.get("arguments").filter(|v| !v.is_null()))
+                .or_else(|| ti.get("args").filter(|v| !v.is_null()))
+        })
+        .or_else(|| step.get("parameters").filter(|v| !v.is_null()))
+        .or_else(|| step.get("tool_input").filter(|v| !v.is_null()));
+    normalize_tool_input_value(candidate)
+}
+
+fn tool_input_has_entries(val: &Value) -> bool {
+    val.as_object().map(|m| !m.is_empty()).unwrap_or(false)
+}
+
 impl AntigravityStdoutMapper {
     fn maybe_emit_session_id(&mut self, value: &Value) -> Vec<String> {
         let Some(conv_id) = extract_conversation_id(value) else {
@@ -208,12 +273,24 @@ impl AntigravityStdoutMapper {
                         } else {
                             format!("agy-tool-{tool_name}")
                         };
-                        let tool_input = tool_info
-                            .and_then(|ti| ti.get("parameters"))
-                            .cloned()
-                            .unwrap_or_else(|| json!({}));
+                        let tool_input = extract_antigravity_tool_input(step, tool_info);
+                        let has_input = tool_input_has_entries(&tool_input);
 
-                        if step_index < 0 || self.emitted_tool_uses.insert(step_index) {
+                        let should_emit_tool_use = if step_index < 0 {
+                            true
+                        } else if self.emitted_tool_uses.insert(step_index) {
+                            if has_input {
+                                self.emitted_tool_use_inputs.insert(step_index);
+                            }
+                            true
+                        } else if has_input && self.emitted_tool_use_inputs.insert(step_index) {
+                            // 首次 ACTIVE 时 parameters 可能尚未填充；后续事件补齐时按同 id 回写 input。
+                            true
+                        } else {
+                            false
+                        };
+
+                        if should_emit_tool_use {
                             out.push(
                                 json!({
                                     "type": "assistant",
@@ -403,6 +480,34 @@ mod tests {
                 assert!(!lines.iter().any(|l| l.contains("tool_use")));
                 assert!(lines.iter().any(|l| l.contains("tool_result")));
                 assert!(lines.iter().any(|l| l.contains("agy-step-3")));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn maps_run_command_command_line_and_late_parameters() {
+        let mut mapper = AntigravityStdoutMapper::default();
+        let active_empty = r#"{"event":"step_update","step_update":{"conversation_id":"conv-2","step_index":4,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{}}}}"#;
+        match mapper.map_line(active_empty) {
+            AntigravityStdoutMap::StreamLines(lines) => {
+                assert!(lines.iter().any(|l| l.contains("tool_use")));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        let done_with_cmd = r#"{"event":"step_update","step_update":{"conversation_id":"conv-2","step_index":4,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"echo hello_headless_demo"},"output":"hello_headless_demo\r\n"}}}"#;
+        match mapper.map_line(done_with_cmd) {
+            AntigravityStdoutMap::StreamLines(lines) => {
+                let tool_use_line = lines
+                    .iter()
+                    .find(|l| l.contains(r#""type":"tool_use""#))
+                    .expect("late parameters should re-emit tool_use");
+                let parsed: Value = serde_json::from_str(tool_use_line).unwrap();
+                let input = &parsed["message"]["content"][0]["input"];
+                assert_eq!(input["command"], "echo hello_headless_demo");
+                assert_eq!(input["CommandLine"], "echo hello_headless_demo");
+                assert!(lines.iter().any(|l| l.contains(r#""type":"tool_result""#)));
             }
             other => panic!("unexpected: {other:?}"),
         }

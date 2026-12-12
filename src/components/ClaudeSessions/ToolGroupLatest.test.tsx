@@ -46,6 +46,7 @@ describe("latest tool activity", () => {
   });
   test("retains the latest completed or failed activity and skips unknown entries", () => {
     expect(latestToolActivity([tool("done", "Bash", { command: "bun test" }, "completed")])).toMatchObject({ action: "已执行", detail: "bun test", running: false });
+    expect(latestToolActivity([tool("agy", "run_command", { CommandLine: "echo hello_headless_demo" }, "completed")])).toMatchObject({ action: "已执行", detail: "echo hello_headless_demo", running: false });
     expect(latestToolActivity([tool("error", "Read", { file_path: "/repo/a.ts" }, "error")])).toMatchObject({ action: "读取失败", detail: "a.ts" });
     expect(latestToolActivity([tool("unknown", "unknown", {}, "completed")])).toBeNull();
   });
