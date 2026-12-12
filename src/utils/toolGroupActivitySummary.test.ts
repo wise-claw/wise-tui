@@ -90,4 +90,20 @@ describe("buildToolGroupActivitySummary", () => {
     expect(summary.label).not.toContain("个工具");
     expect(summary.toolCount).toBe(4);
   });
+
+  test("classifies Codex native command tools and ignores update_plan bookkeeping", () => {
+    const summary = buildToolGroupActivitySummary([
+      tool("update_plan", { plan: [{ status: "in_progress", step: "write" }] }),
+      tool("exec_command", { cmd: "ls -la" }),
+      tool("write_stdin", { chars: "\n" }),
+      tool("apply_patch", {
+        file_path: "/repo/article.md",
+        patch: "+# Title\n+body\n",
+      }),
+    ]);
+    expect(summary.label).toContain("编辑了 article.md");
+    expect(summary.label).toContain("执行 2 条命令");
+    expect(summary.label).not.toContain("个工具");
+    expect(summary.toolCount).toBe(3);
+  });
 });

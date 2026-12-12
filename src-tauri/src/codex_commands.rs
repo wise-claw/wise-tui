@@ -928,10 +928,12 @@ pub(crate) async fn execute_codex_code(
     } else {
         load_codex_default_settings(&db)
     };
+    let dispatch_prompt =
+        crate::skills::codex_user_skills::enrich_codex_slash_skill_prompt(&project_path, trimmed_prompt);
     let spawn_params = CodexSpawnParams {
         codex_path,
         project_path: project_path.clone(),
-        prompt: trimmed_prompt.to_string(),
+        prompt: dispatch_prompt.clone(),
         exec_model: exec_model.clone(),
         resume_session_id: resume_id.clone(),
         force_new_session: force_new,
@@ -949,7 +951,7 @@ pub(crate) async fn execute_codex_code(
         session_id,
         invocation_key: invocation_key.clone(),
         project_path,
-        prompt: trimmed_prompt.to_string(),
+        prompt: dispatch_prompt,
         exec_model,
         registry: registry.inner().clone(),
         active_child_by_invocation_key: process_state.active_child_by_invocation_key.clone(),

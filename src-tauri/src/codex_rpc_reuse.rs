@@ -3,7 +3,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-pub(crate) const IDLE_TTL: Duration = Duration::from_secs(120);
+pub(crate) const IDLE_TTL: Duration = Duration::from_secs(600);
 const IDLE_CAPACITY: usize = 4;
 const IDLE_RESIDENT_BUDGET: u64 = 512 * 1024 * 1024;
 const UNKNOWN_RESIDENT_BYTES: u64 = IDLE_RESIDENT_BUDGET / IDLE_CAPACITY as u64;

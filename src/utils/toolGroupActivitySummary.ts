@@ -60,6 +60,7 @@ function pickPathBasename(part: ToolUsePart): string {
 
 const INTERNAL_BOOKKEEPING_TOOL_NAMES = new Set([
   "update_steps",
+  "update_plan",
   "task_boundary",
   "todowrite",
   "todo_write",
@@ -102,7 +103,11 @@ export function classifyToolActivity(part: ToolUsePart): ToolActivityKind | null
   if (
     name === "bash" ||
     name === "exec" ||
+    name === "exec_command" ||
     name === "shell" ||
+    name === "shell_command" ||
+    name === "local_shell" ||
+    name === "write_stdin" ||
     name === "run_command" ||
     name === "execute_command"
   ) {

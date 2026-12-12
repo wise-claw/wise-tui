@@ -830,15 +830,17 @@ pub(crate) async fn execute_codex_rpc(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from);
+    let dispatch_prompt =
+        crate::skills::codex_user_skills::enrich_codex_slash_skill_prompt(&params.project_path, trimmed_prompt);
     let turn_result = if let Some(objective) = goal_objective.as_deref() {
         session
             .start_goal_turn(objective, params.goal_token_budget)
             .await
     } else if params.system_context.is_some()
         && crate::codex_rpc_types::extract_composer_image_paths(trimmed_prompt).is_empty() {
-        session.start_turn_with_items(vec![crate::codex_rpc_types::TurnInputItem::text(trimmed_prompt.to_string())], effort).await
+        session.start_turn_with_items(vec![crate::codex_rpc_types::TurnInputItem::text(dispatch_prompt)], effort).await
     } else {
-        session.start_turn(trimmed_prompt, effort).await
+        session.start_turn(&dispatch_prompt, effort).await
     };
     if let Err(e) = turn_result {
         let msg = format!("Codex turn 启动失败: {e}");
