@@ -16,6 +16,8 @@ describe("wiseBuiltinBrowserPrompt", () => {
       "用内置浏览器登录一下知乎",
       "Open github.com and check trending repos",
       "wise web open https://example.com",
+      "/wechat-mp-article-writer 写一篇关于护肝的文章，讲述纽崔莱护肝产品优势",
+      "写一篇微信公众号文章并保存到草稿箱",
     ];
     for (const input of positiveCases) {
       expect(shouldInjectWiseBuiltinBrowserContext(input)).toBe(true);
@@ -31,6 +33,9 @@ describe("wiseBuiltinBrowserPrompt", () => {
       "修复登录页布局",
       "继续修复刚才的问题",
       "/compact",
+      "/model",
+      "/clear",
+      "/plan 优化构建速度",
       "@src/Login.tsx 修好布局",
       "帮我重构 src/services/claude.ts",
     ];

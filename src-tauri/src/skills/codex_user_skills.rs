@@ -140,31 +140,38 @@ pub(crate) fn resolve_codex_skill_md_path(
 
 /// 当 Wise 斜杠菜单传入 `/<skill-name>` 且命中本地 Codex 技能目录时，
 /// 注入精确的 `SKILL.md` 绝对路径提示，避免 Codex 因原生习惯 `$skill-name`
-/// 而额外花多轮命令扫描 `.agents/skills` / `~/.codex/skills`。
+/// 而额外花多轮命令扫描 `.agents/skills` / `~/.codex/skills`；
+/// 若该技能涉及浏览器操作且尚未注入内置浏览器上下文，同步注入 Wise 内置浏览器指引。
 pub(crate) fn enrich_codex_slash_skill_prompt(project_path: &str, prompt: &str) -> String {
     let trimmed = prompt.trim();
-    let Some(after_slash) = trimmed.strip_prefix('/') else {
+    let Some(skill_name) =
+        crate::skills::antigravity_user_skills::extract_leading_slash_skill_name(trimmed)
+    else {
         return prompt.to_string();
     };
-    let skill_name = after_slash
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .trim();
-    if skill_name.is_empty() {
-        return prompt.to_string();
-    }
-    let Some(skill_md_path) = resolve_codex_skill_md_path(project_path, skill_name) else {
+    let Some(skill_md_path) = resolve_codex_skill_md_path(project_path, &skill_name) else {
         return prompt.to_string();
     };
     let skill_dir = skill_md_path
         .parent()
         .map(|p| p.display().to_string())
         .unwrap_or_default();
-    format!(
-        "[Skill Path Hint] The invoked skill `/{skill_name}` is defined at `{}` (skill directory: `{skill_dir}`). Read that `SKILL.md` directly first and follow its workflow; do not spend extra steps scanning other skill directories.\n\n{trimmed}",
+    let mut hints = vec![format!(
+        "[Skill Path Hint] The invoked skill `/{skill_name}` is defined at `{}` (skill directory: `{skill_dir}`). Read that `SKILL.md` directly first and follow its workflow; do not spend extra steps scanning other skill directories.",
         skill_md_path.display()
-    )
+    )];
+    if !trimmed.contains("<wise-builtin-browser>")
+        && !trimmed.contains("Wise Built-in Browser")
+        && crate::skills::antigravity_user_skills::skill_md_mentions_browser_workflow(
+            &skill_md_path,
+        )
+    {
+        hints.push(
+            "[Wise Built-in Browser] This skill requires browser interaction. Directly operate Wise's built-in split-screen browser (persistent login cookies) using the `wise-web` MCP tools (`wise_web_open`, `wise_web_snapshot`, `wise_web_click`, `wise_web_fill`, `wise_web_eval`, `wise_web_screenshot`, `wise_web_wait`) or shell commands (`wise web open <url>`, etc.). Calling `wise_web_open` / `wise web open` automatically opens Wise's built-in browser pane; do NOT skip browser steps by only printing a localhost preview URL."
+                .to_string(),
+        );
+    }
+    format!("{}\n\n{trimmed}", hints.join("\n\n"))
 }
 
 #[cfg(test)]
@@ -262,7 +269,11 @@ mod tests {
             .join("wechat-mp-article-writer");
         fs::create_dir_all(&skill_dir).unwrap();
         let skill_md = skill_dir.join("SKILL.md");
-        fs::write(&skill_md, "---\ndescription: writer\n---\n").unwrap();
+        fs::write(
+            &skill_md,
+            "---\ndescription: writer\n---\n打开 mp.weixin.qq.com 公众号编辑器。\n",
+        )
+        .unwrap();
 
         let proj = dir.path().to_string_lossy().to_string();
         let enriched = enrich_codex_slash_skill_prompt(
@@ -270,6 +281,7 @@ mod tests {
             "/wechat-mp-article-writer 写一篇关于鱼油的文章",
         );
         assert!(enriched.contains("[Skill Path Hint]"));
+        assert!(enriched.contains("[Wise Built-in Browser]"));
         assert!(enriched.contains(&skill_md.display().to_string()));
         assert!(enriched.ends_with("/wechat-mp-article-writer 写一篇关于鱼油的文章"));
 

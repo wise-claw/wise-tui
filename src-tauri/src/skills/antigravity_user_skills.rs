@@ -150,33 +150,99 @@ pub(crate) fn resolve_antigravity_skill_md_path(
     None
 }
 
-/// 当非交互 `agy -p` 的提示词以 `/<skill-name>` 开头且命中本地技能目录时，
-/// 注入精确的 `SKILL.md` 绝对路径提示，避免 headless 模式缺少 TUI 斜杠预展开或
-/// 因技能位于 `~/.agents/skills`、`~/.gemini/antigravity/skills` 等兼容目录而多轮搜索磁盘。
+/// 从提示词中提取首个斜杠技能名，自动跳过 Wise 前端注入的
+/// `<wise-builtin-browser>` 与 `【会话回复语言要求】` 前缀块。
+pub(crate) fn extract_leading_slash_skill_name(prompt: &str) -> Option<String> {
+    let mut rest = prompt.trim_start();
+    loop {
+        if let Some(after_open) = rest.strip_prefix("<wise-builtin-browser>") {
+            if let Some(end_idx) = after_open.find("</wise-builtin-browser>") {
+                rest = after_open[end_idx + "</wise-builtin-browser>".len()..].trim_start();
+                continue;
+            }
+        }
+        if rest.starts_with("【会话回复语言要求】") || rest.starts_with("## 会话回复语言") {
+            if let Some(sep_idx) = rest.find("\n\n") {
+                rest = rest[sep_idx + 2..].trim_start();
+                continue;
+            }
+        }
+        break;
+    }
+    let after_slash = rest.strip_prefix('/')?;
+    let skill_name = after_slash.split_whitespace().next().unwrap_or("").trim();
+    if skill_name.is_empty() {
+        None
+    } else {
+        Some(skill_name.to_string())
+    }
+}
+
+/// 检测 `SKILL.md` 是否包含需要浏览器操作或网页发布的流程关键字（最多读取 32 KB）。
+pub(crate) fn skill_md_mentions_browser_workflow(skill_md_path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(file) = fs::File::open(skill_md_path) else {
+        return false;
+    };
+    let mut buf = Vec::with_capacity(8192);
+    if file.take(32 * 1024).read_to_end(&mut buf).is_err() {
+        return false;
+    }
+    let lower = String::from_utf8_lossy(&buf).to_lowercase();
+    const KEYWORDS: &[&str] = &[
+        "mp.weixin.qq.com",
+        "微信公众号",
+        "微信公众平台",
+        "公众号编辑器",
+        "公众号后台",
+        "草稿箱",
+        "内置浏览器",
+        "浏览器",
+        "browser",
+        "playwright",
+        "puppeteer",
+        "selenium",
+        "wise web",
+        "wise-web",
+        "open_web",
+        "web_preview",
+        "小红书",
+        "xiaohongshu",
+        "知乎",
+        "zhihu",
+    ];
+    KEYWORDS.iter().any(|kw| lower.contains(kw))
+}
+
+/// 当非交互 `agy -p` 的提示词调用 `/<skill-name>` 且命中本地技能目录时，
+/// 注入精确的 `SKILL.md` 绝对路径提示；若该技能涉及浏览器操作且尚未注入内置浏览器上下文，
+/// 同步注入 Wise 内置浏览器调用指引，确保直接启用 Wise 分屏内置浏览器。
 pub(crate) fn enrich_antigravity_slash_skill_prompt(project_path: &str, prompt: &str) -> String {
     let trimmed = prompt.trim();
-    let Some(after_slash) = trimmed.strip_prefix('/') else {
+    let Some(skill_name) = extract_leading_slash_skill_name(trimmed) else {
         return trimmed.to_string();
     };
-    let skill_name = after_slash
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .trim();
-    if skill_name.is_empty() {
-        return trimmed.to_string();
-    }
-    let Some(skill_md_path) = resolve_antigravity_skill_md_path(project_path, skill_name) else {
+    let Some(skill_md_path) = resolve_antigravity_skill_md_path(project_path, &skill_name) else {
         return trimmed.to_string();
     };
     let skill_dir = skill_md_path
         .parent()
         .map(|p| p.display().to_string())
         .unwrap_or_default();
-    format!(
-        "[Skill Path Hint] The invoked skill `/{skill_name}` is defined at `{}` (skill directory: `{skill_dir}`). Read that `SKILL.md` directly first and follow its workflow; do not spend extra steps scanning other skill directories.\n\n{trimmed}",
+    let mut hints = vec![format!(
+        "[Skill Path Hint] The invoked skill `/{skill_name}` is defined at `{}` (skill directory: `{skill_dir}`). Read that `SKILL.md` directly first and follow its workflow; do not spend extra steps scanning other skill directories.",
         skill_md_path.display()
-    )
+    )];
+    if !trimmed.contains("<wise-builtin-browser>")
+        && !trimmed.contains("Wise Built-in Browser")
+        && skill_md_mentions_browser_workflow(&skill_md_path)
+    {
+        hints.push(
+            "[Wise Built-in Browser] This skill requires browser interaction. Directly operate Wise's built-in split-screen browser (persistent login cookies) via shell commands: `wise web open <url>`, `wise web snapshot`, `wise web click <ref>`, `wise web fill <ref> <value>`, `wise web eval <js>`, `wise web screenshot`, `wise web wait <ms>`. Calling `wise web open <url>` automatically opens Wise's built-in browser pane; do NOT skip browser steps by only printing a localhost preview URL or asking the user to manually open a browser."
+                .to_string(),
+        );
+    }
+    format!("{}\n\n{trimmed}", hints.join("\n\n"))
 }
 
 #[cfg(test)]
@@ -257,7 +323,11 @@ mod tests {
             .join("wechat-mp-article-writer");
         fs::create_dir_all(&skill_dir).unwrap();
         let skill_md = skill_dir.join("SKILL.md");
-        fs::write(&skill_md, "---\ndescription: writer\n---\n").unwrap();
+        fs::write(
+            &skill_md,
+            "---\ndescription: writer\n---\n打开 mp.weixin.qq.com 公众号编辑器并保存草稿箱。\n",
+        )
+        .unwrap();
 
         let proj = dir.path().to_string_lossy().to_string();
         let enriched = enrich_antigravity_slash_skill_prompt(
@@ -265,8 +335,17 @@ mod tests {
             "/wechat-mp-article-writer 写一篇关于鱼油的文章",
         );
         assert!(enriched.contains("[Skill Path Hint]"));
+        assert!(enriched.contains("[Wise Built-in Browser]"));
         assert!(enriched.contains(&skill_md.display().to_string()));
         assert!(enriched.ends_with("/wechat-mp-article-writer 写一篇关于鱼油的文章"));
+
+        let with_prefixes = enrich_antigravity_slash_skill_prompt(
+            &proj,
+            "<wise-builtin-browser>\nrules\n</wise-builtin-browser>\n\n【会话回复语言要求】\n## 会话回复语言\n请使用简体中文。\n\n/wechat-mp-article-writer 写一篇护肝文章",
+        );
+        assert!(with_prefixes.contains("[Skill Path Hint]"));
+        assert!(!with_prefixes.contains("[Wise Built-in Browser]"));
+        assert!(with_prefixes.ends_with("/wechat-mp-article-writer 写一篇护肝文章"));
 
         let untouched = enrich_antigravity_slash_skill_prompt(&proj, "/plan 优化构建速度");
         assert_eq!(untouched, "/plan 优化构建速度");

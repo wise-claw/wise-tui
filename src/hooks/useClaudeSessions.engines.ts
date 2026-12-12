@@ -63,6 +63,7 @@ import {
 import { applyPageDevelopmentVerificationToPrompt } from "../utils/pageDevelopmentVerificationPrompt";
 import {
   applyWiseBuiltinBrowserToPrompt,
+  shouldInjectWiseBuiltinBrowserContext,
   WISE_BUILTIN_BROWSER_SYSTEM_PROMPT_BLOCK,
 } from "../utils/wiseBuiltinBrowserPrompt";
 import { ensureSessionDisplayLanguageLoaded } from "../services/sessionDisplayLanguage";
@@ -131,6 +132,27 @@ export type ClaudeTurnInvokeParams = ClaudeOneshotInvokeParams & {
 
 function streamListenerRegistrationError(cause: unknown): Error {
   return Object.assign(new Error("会话事件监听注册失败，请重试发送。"), { cause });
+}
+
+function ensureBuiltinBrowserInClaudeExtras(
+  cliExtras: ClaudeSpawnCliExtras | null,
+  prompt: string,
+): ClaudeSpawnCliExtras | null {
+  if (!shouldInjectWiseBuiltinBrowserContext(prompt)) return cliExtras;
+  const existing = cliExtras?.appendSystemPrompt?.trim() ?? "";
+  if (
+    existing.includes("Wise Built-in Browser") ||
+    existing.includes("<wise-builtin-browser>")
+  ) {
+    return cliExtras;
+  }
+  const merged = existing
+    ? `${existing}\n\n${WISE_BUILTIN_BROWSER_SYSTEM_PROMPT_BLOCK}`
+    : WISE_BUILTIN_BROWSER_SYSTEM_PROMPT_BLOCK;
+  return {
+    ...(cliExtras ?? {}),
+    appendSystemPrompt: merged,
+  };
 }
 
 async function waitForStreamRuntime(
@@ -264,7 +286,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       claudeInvocationInflightRef.current.delete(inv);
       throw extrasResult.error;
     }
-    const cliExtras = extrasResult.value;
+    const cliExtras = ensureBuiltinBrowserInClaudeExtras(extrasResult.value, prompt);
     const spawnSession = sessionsRef.current.find((s) => s.id === tabSessionId) ?? null;
     const proxyBypassResolver = claudeSessionsOptionsRef.current?.resolveClaudeProxyBypassRef?.current;
     const anthropicProxyBypass =
@@ -1170,7 +1192,7 @@ export function createClaudeEngineHandlers(deps: ClaudeEngineHandlersDeps) {
       claudeInvocationInflightRef.current.delete(inv);
       throw extrasResult.error;
     }
-    const cliExtras = extrasResult.value;
+    const cliExtras = ensureBuiltinBrowserInClaudeExtras(extrasResult.value, prompt);
 
     try {
       await params.beforeSpawn?.();
