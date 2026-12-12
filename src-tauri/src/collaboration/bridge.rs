@@ -1371,6 +1371,66 @@ async fn handle_webhook(
     )
 }
 
+async fn serve_local_preview_raw(path: PathBuf) -> Response {
+    let read_res = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, &'static str), StatusCode> {
+        let meta = std::fs::metadata(&path).map_err(|_| StatusCode::NOT_FOUND)?;
+        if !meta.is_file() {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        if meta.len() > super::open_web::MAX_LOCAL_PREVIEW_BYTES {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        let bytes = std::fs::read(&path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let content_type = super::open_web::local_preview_content_type(&path);
+        Ok((bytes, content_type))
+    })
+    .await;
+
+    match read_res {
+        Ok(Ok((bytes, content_type))) => (
+            StatusCode::OK,
+            [
+                (axum::http::header::CONTENT_TYPE, content_type),
+                (axum::http::header::CACHE_CONTROL, "no-store"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Ok(Err(status)) => (status, "Preview unavailable").into_response(),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Preview read error").into_response(),
+    }
+}
+
+async fn handle_local_preview(AxumPath(token): AxumPath<String>) -> Response {
+    let Some(path) = super::open_web::lookup_local_preview_file(&token) else {
+        return (StatusCode::NOT_FOUND, "Preview not found").into_response();
+    };
+    if super::open_web::is_local_preview_html(&path) {
+        return serve_local_preview_raw(path).await;
+    }
+    let filename = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("image");
+    let html = super::open_web::render_local_image_viewer_html(&token, filename);
+    (
+        StatusCode::OK,
+        [
+            (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        html,
+    )
+        .into_response()
+}
+
+async fn handle_local_preview_raw(AxumPath(token): AxumPath<String>) -> Response {
+    let Some(path) = super::open_web::lookup_local_preview_file(&token) else {
+        return (StatusCode::NOT_FOUND, "Preview not found").into_response();
+    };
+    serve_local_preview_raw(path).await
+}
+
 async fn health() -> Json<Value> {
     Json(json!({ "ok": true, "service": "wise-collab" }))
 }
@@ -1415,6 +1475,8 @@ pub async fn ensure_started(app: AppHandle) -> Result<u16, String> {
         .route("/v1/manage/{cmd}", post(handle_management))
         .route("/v1/mcp/web", post(handle_web_mcp))
         .route("/v1/webhooks/{token}", post(handle_webhook))
+        .route("/v1/local-preview/{token}", get(handle_local_preview))
+        .route("/v1/local-preview/{token}/raw", get(handle_local_preview_raw))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(Inner { app: app.clone(), management_secret });
     tauri::async_runtime::spawn(async move {

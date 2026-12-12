@@ -4047,11 +4047,14 @@ async fn handle_open(app: &AppHandle, body: &Value) -> CResult<Value> {
         let start_gen = current_cancel_generation(&label);
         let raw_url = str_field(body, &["url"])
             .ok_or_else(|| CollabError::invalid("缺少 url"))?;
-        let normalized = if raw_url.contains("://") || raw_url.starts_with("about:") {
-            raw_url.to_string()
-        } else {
-            format!("https://{raw_url}")
-        };
+        let normalized =
+            if let Some(preview_url) = open_web::maybe_rewrite_local_preview_url(raw_url) {
+                preview_url
+            } else if raw_url.contains("://") || raw_url.starts_with("about:") {
+                raw_url.to_string()
+            } else {
+                format!("https://{raw_url}")
+            };
         let parsed = web_preview::parse_preview_url(&normalized)
             .map_err(|e| CollabError::invalid(e))?;
         let wv = web_preview::preview_webview_checked(app, &label)

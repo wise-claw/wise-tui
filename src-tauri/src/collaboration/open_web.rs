@@ -6,6 +6,10 @@
 //! `openRepositoryFile(url)` 及 `WebPageTabSurface` 的既有链路执行。属于「Agent / 脚本 →
 //! 本机 App」的 Channel 能力，持有本机管理凭据即可调用，不依赖正在执行的任务。
 
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
 use serde_json::{json, Value};
 use tauri::AppHandle;
 
@@ -20,10 +24,222 @@ pub const RELOAD_WEB_EVENT: &str = "wise-reload-web-preview";
 const MAX_URL_CHARS: usize = 2048;
 /// 自动刷新间隔上限（秒）：1 小时。0 表示关闭自动刷新。
 pub const MAX_AUTO_REFRESH_SECONDS: u64 = 3600;
+const MAX_LOCAL_PREVIEW_ENTRIES: usize = 128;
+pub const MAX_LOCAL_PREVIEW_BYTES: u64 = 50 * 1024 * 1024;
 
 /// 前端 `normalizeWebPreviewInput` 同样会拒绝这些协议；这里做纵深防御，
 /// 避免事件被其它来源 emit 时把危险地址直接送进原生子 webview。
 const BLOCKED_SCHEMES: &[&str] = &["javascript", "data", "file", "vbscript", "blob"];
+
+fn is_allowed_local_preview_extension(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref(),
+        Some(
+            "png"
+                | "jpg"
+                | "jpeg"
+                | "webp"
+                | "gif"
+                | "svg"
+                | "bmp"
+                | "avif"
+                | "ico"
+                | "html"
+                | "htm"
+        )
+    )
+}
+
+pub fn is_local_preview_html(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref(),
+        Some("html" | "htm")
+    )
+}
+
+pub fn local_preview_content_type(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("svg") => "image/svg+xml",
+        Some("bmp") => "image/bmp",
+        Some("avif") => "image/avif",
+        Some("ico") => "image/x-icon",
+        Some("html" | "htm") => "text/html; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+fn resolve_local_preview_path(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let candidate = if lower.starts_with("file://") {
+        tauri::Url::parse(trimmed).ok()?.to_file_path().ok()?
+    } else if trimmed.starts_with('/') {
+        PathBuf::from(trimmed)
+    } else if let Some(rest) = trimmed.strip_prefix("~/") {
+        let home = std::env::var_os("HOME")?;
+        PathBuf::from(home).join(rest)
+    } else {
+        let bytes = trimmed.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/')
+        {
+            PathBuf::from(trimmed)
+        } else {
+            return None;
+        }
+    };
+    if !is_allowed_local_preview_extension(&candidate) || !candidate.is_file() {
+        return None;
+    }
+    let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+    if !is_allowed_local_preview_extension(&canonical) || !canonical.is_file() {
+        return None;
+    }
+    Some(canonical)
+}
+
+fn local_preview_registry() -> &'static Mutex<VecDeque<(String, PathBuf)>> {
+    static REG: OnceLock<Mutex<VecDeque<(String, PathBuf)>>> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+/// 将已存在的本地图片 / HTML 文件注册到本机桥的受控预览路由，返回 `http://127.0.0.1:<port>/v1/local-preview/<token>`。
+/// 仅允许白名单图片与 HTML 扩展名且文件必须实际存在，避免暴露任意本地文件。
+pub fn register_local_preview_file(raw: &str, port: u16) -> Option<String> {
+    let canonical = resolve_local_preview_path(raw)?;
+    let mut reg = local_preview_registry().lock().ok()?;
+    if let Some((existing_token, _)) = reg.iter().find(|(_, p)| p == &canonical) {
+        return Some(format!(
+            "http://127.0.0.1:{port}/v1/local-preview/{existing_token}"
+        ));
+    }
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    if reg.len() >= MAX_LOCAL_PREVIEW_ENTRIES {
+        reg.pop_front();
+    }
+    reg.push_back((token.clone(), canonical));
+    Some(format!("http://127.0.0.1:{port}/v1/local-preview/{token}"))
+}
+
+pub fn maybe_rewrite_local_preview_url(raw: &str) -> Option<String> {
+    let port = super::bridge::port()?;
+    register_local_preview_file(raw, port)
+}
+
+pub fn lookup_local_preview_file(token: &str) -> Option<PathBuf> {
+    if token.is_empty() || !token.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let reg = local_preview_registry().lock().ok()?;
+    reg.iter()
+        .find(|(t, _)| t == token)
+        .map(|(_, p)| p.clone())
+        .filter(|p| p.is_file())
+}
+
+fn escape_html(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// 生成内置浏览器查看本地图片时的轻量预览页（自适应缩放 + 点击切换 100% 原始尺寸 + 显示分辨率）。
+pub fn render_local_image_viewer_html(token: &str, filename: &str) -> String {
+    let title = escape_html(filename);
+    let safe_token = escape_html(token);
+    format!(
+        r#"<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>{title}</title>
+<style>
+  :root {{ color-scheme: light dark; }}
+  * {{ box-sizing: border-box; }}
+  html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; background: #14161a; color: #e5e7eb; }}
+  @media (prefers-color-scheme: light) {{
+    html, body {{ background: #f3f4f6; color: #111827; }}
+    .bar {{ background: rgba(255,255,255,0.88); border-bottom-color: rgba(15,23,42,0.08); }}
+    .btn {{ background: rgba(15,23,42,0.06); color: #111827; }}
+    .btn:hover {{ background: rgba(15,23,42,0.12); }}
+  }}
+  .bar {{ position: fixed; top: 0; left: 0; right: 0; height: 40px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: rgba(20,22,26,0.86); backdrop-filter: blur(10px); border-bottom: 1px solid rgba(255,255,255,0.08); z-index: 10; font-size: 12px; }}
+  .name {{ font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+  .meta {{ display: flex; align-items: center; gap: 10px; flex-shrink: 0; opacity: 0.85; }}
+  .btn {{ border: 0; border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; background: rgba(255,255,255,0.1); color: inherit; }}
+  .btn:hover {{ background: rgba(255,255,255,0.18); }}
+  .stage {{ width: 100%; min-height: 100%; padding: 56px 20px 24px; display: flex; align-items: center; justify-content: center; overflow: auto; }}
+  .stage.fit img {{ max-width: 100%; max-height: calc(100vh - 80px); width: auto; height: auto; cursor: zoom-in; }}
+  .stage.actual {{ align-items: flex-start; justify-content: safe center; }}
+  .stage.actual img {{ max-width: none; max-height: none; cursor: zoom-out; }}
+  img {{ display: block; border-radius: 6px; box-shadow: 0 12px 36px rgba(0,0,0,0.28); background: repeating-conic-gradient(#80808022 0% 25%, transparent 0% 50%) 50% / 16px 16px; }}
+</style>
+</head>
+<body>
+  <div class="bar">
+    <div class="name">{title}</div>
+    <div class="meta">
+      <span id="dims"></span>
+      <button id="toggle" class="btn" type="button">100% 原始尺寸</button>
+    </div>
+  </div>
+  <div id="stage" class="stage fit">
+    <img id="img" src="/v1/local-preview/{safe_token}/raw" alt="{title}" />
+  </div>
+  <script>
+    const stage = document.getElementById('stage');
+    const img = document.getElementById('img');
+    const dims = document.getElementById('dims');
+    const btn = document.getElementById('toggle');
+    function syncDims() {{
+      if (img.naturalWidth && img.naturalHeight) {{
+        dims.textContent = img.naturalWidth + ' × ' + img.naturalHeight;
+      }}
+    }}
+    function toggleZoom() {{
+      const actual = stage.classList.toggle('actual');
+      stage.classList.toggle('fit', !actual);
+      btn.textContent = actual ? '适应窗口' : '100% 原始尺寸';
+    }}
+    img.addEventListener('load', syncDims);
+    if (img.complete) syncDims();
+    img.addEventListener('click', toggleZoom);
+    btn.addEventListener('click', toggleZoom);
+  </script>
+</body>
+</html>"#
+    )
+}
 
 fn validate_url(raw: &str) -> CResult<String> {
     let url = raw.trim();
@@ -41,6 +257,9 @@ fn validate_url(raw: &str) -> CResult<String> {
             codes::INVALID_PAYLOAD,
             "url 不能包含控制字符",
         ));
+    }
+    if let Some(preview_url) = maybe_rewrite_local_preview_url(url) {
+        return Ok(preview_url);
     }
     let lower = url.to_ascii_lowercase();
     if BLOCKED_SCHEMES

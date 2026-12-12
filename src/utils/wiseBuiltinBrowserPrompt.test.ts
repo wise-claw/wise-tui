@@ -18,6 +18,9 @@ describe("wiseBuiltinBrowserPrompt", () => {
       "wise web open https://example.com",
       "/wechat-mp-article-writer 写一篇关于护肝的文章，讲述纽崔莱护肝产品优势",
       "写一篇微信公众号文章并保存到草稿箱",
+      "生成一张益生菌更加全面的总览图片，用来直接宣传，包含益生菌作用、纽崔莱优势、适合人群。需要专业有吸引力。",
+      "帮我画一张产品海报",
+      "Generate an infographic poster for probiotics",
     ];
     for (const input of positiveCases) {
       expect(shouldInjectWiseBuiltinBrowserContext(input)).toBe(true);
@@ -31,6 +34,8 @@ describe("wiseBuiltinBrowserPrompt", () => {
     const negativeCases = [
       "分析下项目的功能以及可扩展点",
       "修复登录页布局",
+      "修复图片上传接口",
+      "重构 icon 组件",
       "继续修复刚才的问题",
       "/compact",
       "/model",
@@ -48,6 +53,7 @@ describe("wiseBuiltinBrowserPrompt", () => {
   test("enforces wise web and forbids external browser fallbacks", () => {
     expect(WISE_BUILTIN_BROWSER_PROMPT_BLOCK).toContain("mcp__wise-web__wise_web_*");
     expect(WISE_BUILTIN_BROWSER_PROMPT_BLOCK).toContain("wise-browser");
+    expect(WISE_BUILTIN_BROWSER_PROMPT_BLOCK).toContain("GENERATED IMAGE / VISUAL PREVIEW");
     expect(WISE_BUILTIN_BROWSER_PROMPT_BLOCK).toContain("wise web open <url>");
     expect(WISE_BUILTIN_BROWSER_PROMPT_BLOCK).toContain("~/.wise/bin/wise web");
     expect(WISE_BUILTIN_BROWSER_PROMPT_BLOCK).toContain("STRICTLY FORBIDDEN");

@@ -1,5 +1,6 @@
 const WISE_BUILTIN_BROWSER_CORE_RULES = [
   "MANDATORY: Wise has a built-in browser tab controlled via native MCP tools `mcp__wise-web__wise_web_*` (preferred when available—zero shell overhead) or shell `wise web` (if `wise` is not in PATH, use `~/.wise/bin/wise web`). Calling `wise_web_open` / `wise web open <url>` directly opens the split-screen built-in browser tab inside Wise (with persistent login cookies, e.g., `mp.weixin.qq.com`).",
+  "GENERATED IMAGE / VISUAL PREVIEW (MANDATORY): Whenever you generate, render, or export an image, poster, infographic, chart, diagram, or HTML visual for the user (.png/.jpg/.jpeg/.webp/.svg/.html), ALWAYS immediately open it in Wise's built-in browser via `wise_web_open({ url: \"<absolute_file_path>\" })` or `wise web open \"<absolute_file_path>\"` (pass the local file path directly—Wise automatically serves and renders it inside a split-screen browser tab) so the user can visually inspect the result right away. Never stop at only printing a file link.",
   "When the user or an invoked skill needs to open/browse/operate a website, fetch official product pages/images, search or pick items, click, fill forms, log in, or compose/save in a web editor (such as WeChat MP `mp.weixin.qq.com`), ALWAYS directly open and operate Wise's built-in browser via `mcp__wise-web__wise_web_search` / `mcp__wise-web__wise_web_open` or `wise web open <url> --snapshot`—never refuse claiming no browser tool is available, and NEVER skip the browser workflow by only outputting a localhost preview URL or telling the user to open a browser manually. In long conversations with multi-step web browsing, prefer delegating to the lightweight `wise-browser` subagent if subagent invocation is available.",
   "STRICTLY FORBIDDEN (unless the user explicitly asks for an external browser): NEVER open or control external Google Chrome/Safari/Edge/Chromium, NEVER use `open`, `open -a`, `osascript`/AppleScript, `cliclick`, `screencapture`, Playwright/Puppeteer, Chrome DevTools MCP, or `wise browse`. If `wise web` fails, report the exact error instead of falling back to an external browser.",
   "DOM-FIRST, NO ROUTINE SCREENSHOTS / IMAGE VIEWING (CRITICAL FOR SPEED): NEVER run `wise web screenshot` or call `view_image`/`viewImage` to browse, search, pick products, fill forms, or verify pages—screenshots + vision add 10-25s per step! Only screenshot if the user EXPLICITLY asks for a screenshot/visual check or when blocked by visual-only content (CAPTCHA/canvas/unlabeled images).",
@@ -69,6 +70,10 @@ const ZH_BROWSER_NOUN_RE = /(?:内置浏览器|打开浏览器|用浏览器|在�
 const ZH_WEB_PUBLISH_RE = /(?:微信公众号|微信公众平台|公众号|草稿箱|mp\.weixin\.qq\.com)/i;
 const ZH_OPEN_SITE_RE =
   /(?:打开|访问|浏览|进入|跳转|登录|登陆|前往|去|上).{0,16}(?:淘宝|天猫|京东|拼多多|小红书|抖音|知乎|百度|谷歌|google|github|gitlab|youtube|bilibili|b站|微博|豆瓣|携程|美团|大众点评|亚马逊|amazon|notion|figma|语雀|飞书|钉钉|官网|首页|链接|网址|搜索页)/i;
+const ZH_IMAGE_GEN_RE =
+  /(?:(?:生成|画|绘制|制作|做|设计|出一张|输出|渲染).{0,24}(?:图片|海报|总览图|配图|封面|长图|插图|宣传图|示意图|信息图|流程图|架构图|图表|卡片图|主图|banner|poster|图)|总览图片|宣传海报|信息图|封面图|长图)/i;
+const EN_IMAGE_GEN_RE =
+  /\b(?:generate|create|draw|render|design|make)\b.{0,32}\b(?:image|poster|infographic|diagram|chart|banner|illustration|cover|visual)\b/i;
 const EN_BROWSER_INTENT_RE =
   /\b(?:(?:open|visit|browse|navigate\s+to|go\s+to)\s+(?:the\s+)?(?:website|webpage|web\s+page|site|url|browser|taobao|tmall|jd|amazon|google|github)|built-?in\s+browser|in\s+the\s+browser|wechat\s+mp)\b/i;
 
@@ -94,6 +99,8 @@ export function shouldInjectWiseBuiltinBrowserContext(userPrompt: string): boole
     ZH_BROWSER_NOUN_RE.test(trimmed) ||
     ZH_WEB_PUBLISH_RE.test(trimmed) ||
     ZH_OPEN_SITE_RE.test(trimmed) ||
+    ZH_IMAGE_GEN_RE.test(trimmed) ||
+    EN_IMAGE_GEN_RE.test(trimmed) ||
     EN_BROWSER_INTENT_RE.test(trimmed)
   );
 }
