@@ -146,6 +146,22 @@ describe("getFilteredSlashOptions", () => {
     expect(typed.options.some((row) => row.group === "skill" && row.label === "review")).toBe(false);
   });
 
+  test("antigravity shows global skills on empty and typed queries and excludes Claude builtins", () => {
+    const detected = new Set<string>();
+    const skills = [
+      { type: "command" as const, group: "skill" as const, label: "web-research", description: "Antigravity 全局技能" },
+    ];
+
+    const empty = getFilteredSlashOptions("", [], [], [], skills, false, detected, "antigravity");
+    expect(empty.options.some((row) => row.group === "antigravity" && row.label === "skills")).toBe(true);
+    expect(empty.options.some((row) => row.group === "skill" && row.label === "web-research")).toBe(true);
+    expect(empty.options.some((row) => row.group === "claude")).toBe(false);
+
+    const typed = getFilteredSlashOptions("we", [], [], [], skills, false, detected, "antigravity");
+    expect(typed.options.some((row) => row.group === "skill" && row.label === "web-research")).toBe(true);
+    expect(typed.options.some((row) => row.label === "web-setup")).toBe(false);
+  });
+
   test("orders groups as claude, plugin-cmd, plugin", () => {
     const detected = new Set<string>();
     const { options } = getFilteredSlashOptions(

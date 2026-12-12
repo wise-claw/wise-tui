@@ -4,6 +4,7 @@ import {
   listClaudeProjectSkills,
   listClaudeUserSkills,
 } from "./claude";
+import { listAntigravityUserSkills } from "./antigravity";
 import { listCodexUserSkills } from "./codex";
 import { claudePluginListInstalled } from "./claudePluginMarket";
 import type { ClaudeProjectSkill } from "../types";
@@ -77,10 +78,15 @@ async function fetchSlashCatalog(
   executionEngine: SessionExecutionEngine,
 ): Promise<SlashCatalogSnapshot> {
   const repo = repositoryPath?.trim() || null;
-  // 全局技能按执行环境识别：Codex（CLI/RPC）展示 `~/.codex/skills` 等用户级技能，
-  // 其余引擎维持现状展示 Claude 用户级技能，避免跨引擎误用。
-  const isCodexEngine = resolveEngineSlashCatalogGroup(executionEngine) === "codex";
-  const userSkillsLoader = isCodexEngine ? listCodexUserSkills : listClaudeUserSkills;
+  // 全局技能按执行环境识别：Codex（CLI/RPC）展示 `~/.codex/skills` 等，
+  // Antigravity 展示 `~/.gemini/config/skills` 等全局技能，其余引擎展示 Claude 用户级技能。
+  const catalogGroup = resolveEngineSlashCatalogGroup(executionEngine);
+  const userSkillsLoader =
+    catalogGroup === "codex"
+      ? listCodexUserSkills
+      : catalogGroup === "antigravity"
+        ? listAntigravityUserSkills
+        : listClaudeUserSkills;
   const [omcInstalled, cacheSkills, installedRows, projectSkills, userSkills] = await Promise.all([
     isOmcPluginInstalled().catch(() => false),
     listClaudePluginCacheSkills(repo).catch(() => []),

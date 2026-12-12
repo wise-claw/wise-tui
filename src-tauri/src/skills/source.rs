@@ -17,6 +17,10 @@ pub const DEFAULT_EXTERNAL_REL_PATHS: &[&str] = &[
     ".claude/skills",
     ".codex/skills",
     ".agents/skills",
+    ".gemini/config/skills",
+    ".gemini/antigravity-cli/skills",
+    ".gemini/antigravity/skills",
+    ".gemini/antigravity/global_skills",
     ".gemini/skills",
     ".opencode/skills",
     ".goose/skills",
@@ -86,10 +90,23 @@ pub fn classify(path: &Path) -> (SkillSource, bool) {
         if normalized.starts_with(home.join(".agents").join("skills")) {
             return (SkillSource::Custom, true);
         }
+        let gemini_user = home.join(".gemini");
+        if normalized.starts_with(gemini_user.join("config").join("skills"))
+            || normalized.starts_with(gemini_user.join("antigravity-cli").join("skills"))
+            || normalized.starts_with(gemini_user.join("antigravity").join("skills"))
+            || normalized.starts_with(gemini_user.join("antigravity").join("global_skills"))
+            || normalized.starts_with(gemini_user.join("skills"))
+        {
+            return (SkillSource::Custom, true);
+        }
     }
     if path_contains_segment_pair(&normalized, ".claude", "skills")
         || path_contains_segment_pair(&normalized, ".codex", "skills")
         || path_contains_segment_pair(&normalized, ".agents", "skills")
+        || path_contains_segment_pair(&normalized, ".gemini", "skills")
+        || path_contains_segment_pair(&normalized, "antigravity", "skills")
+        || path_contains_segment_pair(&normalized, "antigravity", "global_skills")
+        || path_contains_segment_pair(&normalized, "antigravity-cli", "skills")
     {
         return (SkillSource::Custom, true);
     }

@@ -1299,6 +1299,7 @@ pub fn run() {
             skills::commands::skills_export_symlink,
             skills::commands::skills_wise_home,
             skills::codex_user_skills::list_codex_user_skills,
+            skills::antigravity_user_skills::list_antigravity_user_skills,
             agents_explorer::agents_explorer_scan,
             agents_explorer::agents_explorer_read_file,
             agent_registry::agent_registry_list,

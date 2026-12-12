@@ -49,6 +49,13 @@ mock.module("./codex", () => ({
   },
 }));
 
+mock.module("./antigravity", () => ({
+  listAntigravityUserSkills: async () => {
+    fetchCalls.push("antigravity-user:global");
+    return [];
+  },
+}));
+
 // 与 composerLocalSlashCommand 测试共用 mock 注册表：补齐该模块的其它导出。
 mock.module("./claudePluginMarket", () => ({
   claudePluginInstall: async () => "installed",
@@ -112,5 +119,14 @@ describe("slashCatalogCache", () => {
     const second = await mod.loadSlashCatalog("/repo-a", { executionEngine: "codex-rpc" });
     expect(first).toBe(second);
     expect(fetchCalls.filter((call) => call === "codex-user:global")).toHaveLength(1);
+  });
+
+  test("antigravity engine loads antigravity user skills separately from claude", async () => {
+    const mod = await import("./slashCatalogCache");
+    const agySnapshot = await mod.loadSlashCatalog("/repo-a", { executionEngine: "antigravity" });
+    const claudeSnapshot = await mod.loadSlashCatalog("/repo-a", { executionEngine: "claude" });
+    expect(fetchCalls.filter((call) => call === "antigravity-user:global")).toHaveLength(1);
+    expect(fetchCalls.filter((call) => call === "user:global")).toHaveLength(1);
+    expect(agySnapshot).not.toBe(claudeSnapshot);
   });
 });

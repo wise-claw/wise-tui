@@ -11,3 +11,4 @@ pub mod external_paths;
 pub mod import;
 pub mod commands;
 pub mod codex_user_skills;
+pub mod antigravity_user_skills;

@@ -46,6 +46,19 @@ mock.module("./codex", () => ({
   ]),
 }));
 
+mock.module("./antigravity", () => ({
+  listAntigravityUserSkills: mock(async () => [
+    {
+      name: "web-research",
+      hasSkillMd: true,
+      description: "Antigravity global web research skill",
+      fileCount: 2,
+      skillScope: "user",
+      skillRootPath: "/Users/me/.gemini/config/skills/web-research",
+    },
+  ]),
+}));
+
 mock.module("./claudePluginMarket", () => ({
   claudePluginInstall: mock(async () => "installed"),
   claudePluginListInstalled: mock(async () => [

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ClaudeProjectSkill } from "../types";
 
 export interface AntigravityModelListItem {
   id: string;
@@ -11,6 +12,11 @@ export async function listAntigravityModels(): Promise<AntigravityModelListItem[
   } catch {
     return [];
   }
+}
+
+/** 枚举 Antigravity 用户级全局技能（`~/.gemini/config/skills`、`~/.gemini/antigravity-cli/skills`、`~/.gemini/antigravity/skills`、`~/.gemini/antigravity/global_skills`、`~/.gemini/skills`、`~/.agents/skills` 等）。 */
+export async function listAntigravityUserSkills(): Promise<ClaudeProjectSkill[]> {
+  return invoke<ClaudeProjectSkill[]>("list_antigravity_user_skills");
 }
 
 export async function executeAntigravityCode(

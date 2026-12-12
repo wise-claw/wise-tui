@@ -8,7 +8,7 @@ import {
 /** 各执行引擎内置 `/` 命令条目（与 Claude 目录同形，便于补全复用）。 */
 export type EngineBuiltinSlashCommand = ClaudeBuiltinSlashCommand;
 
-export type EngineSlashCatalogGroup = "claude" | "codex" | "cursor" | "opencode";
+export type EngineSlashCatalogGroup = "claude" | "codex" | "cursor" | "opencode" | "antigravity";
 
 /**
  * Codex CLI / App-Server 内置斜杠命令目录（对齐 v0.131–v0.147 官方命令集）。
@@ -114,6 +114,21 @@ export const OPENCODE_BUILTIN_SLASH_COMMANDS: readonly EngineBuiltinSlashCommand
   { label: "unshare", description: "撤销当前会话的公开分享链接" },
 ] as const;
 
+/**
+ * Google Antigravity CLI（agy）常用斜杠命令。
+ */
+export const ANTIGRAVITY_BUILTIN_SLASH_COMMANDS: readonly EngineBuiltinSlashCommand[] = [
+  { label: "clear", description: "清空当前会话的历史与上下文" },
+  { label: "compact", description: "压缩当前会话上下文" },
+  { label: "help", description: "显示帮助与可用命令" },
+  { label: "init", description: "初始化工作区上下文配置" },
+  { label: "mcp", description: "查看已配置 MCP 工具" },
+  { label: "model", description: "切换模型（Wise：打开模型面板）" },
+  { label: "new", description: "新建会话（Wise：新建标签）" },
+  { label: "skills", description: "查看当前可用的 Antigravity Skills" },
+  { label: "status", description: "查看会话状态与配置" },
+] as const;
+
 const EMPTY_QUERY_HINTS: Record<EngineSlashCatalogGroup, ReadonlySet<string>> = {
   claude: new Set([
     "add-dir",
@@ -192,6 +207,17 @@ const EMPTY_QUERY_HINTS: Record<EngineSlashCatalogGroup, ReadonlySet<string>> = 
     "undo",
     "unshare",
   ]),
+  antigravity: new Set([
+    "clear",
+    "compact",
+    "help",
+    "init",
+    "mcp",
+    "model",
+    "new",
+    "skills",
+    "status",
+  ]),
 };
 
 /** 将会话引擎映射到斜杠目录分组（codex 与 codex-rpc 共用 Codex 目录）。 */
@@ -206,6 +232,8 @@ export function resolveEngineSlashCatalogGroup(
       return "cursor";
     case "opencode":
       return "opencode";
+    case "antigravity":
+      return "antigravity";
     default:
       return "claude";
   }
@@ -221,6 +249,8 @@ export function listBuiltinSlashCommandsForEngine(
       return CURSOR_BUILTIN_SLASH_COMMANDS;
     case "opencode":
       return OPENCODE_BUILTIN_SLASH_COMMANDS;
+    case "antigravity":
+      return ANTIGRAVITY_BUILTIN_SLASH_COMMANDS;
     case "claude":
     default:
       return CLAUDE_BUILTIN_SLASH_COMMANDS;
@@ -238,6 +268,7 @@ export const ENGINE_SLASH_GROUP_TITLES: Record<EngineSlashCatalogGroup, string> 
   codex: "Codex 内置",
   cursor: "Cursor 内置",
   opencode: "OpenCode 内置",
+  antigravity: "Antigravity 内置",
 };
 
 /**
@@ -308,7 +339,13 @@ export function rewriteSlashCommandForEngine(
   const claudeHit = findClaudeBuiltinCommand(head);
   if (claudeHit) {
     const engineLabel =
-      group === "codex" ? "Codex" : group === "cursor" ? "Cursor" : "OpenCode";
+      group === "codex"
+        ? "Codex"
+        : group === "cursor"
+          ? "Cursor"
+          : group === "antigravity"
+            ? "Antigravity"
+            : "OpenCode";
     const canonical =
       claudeHit.label.toLowerCase() === head ? `/${head}` : `/${claudeHit.label}（别名 /${head}）`;
     return {

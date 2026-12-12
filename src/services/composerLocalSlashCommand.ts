@@ -7,6 +7,7 @@ import {
   listClaudeUserSkills,
   runClaudeCliCommand,
 } from "./claude";
+import { listAntigravityUserSkills } from "./antigravity";
 import { listCodexUserSkills } from "./codex";
 import {
   buildContextBreakdownSnapshot,
@@ -249,25 +250,35 @@ async function formatSkillsList(
   repositoryPath: string,
   executionEngine: SessionExecutionEngine = "claude",
 ): Promise<string> {
-  // Codex 执行环境识别用户级 `~/.codex/skills` / `~/.agents/skills` 等全局技能；
-  // 其余引擎维持现状展示 Claude 用户级技能。
-  const isCodexEngine = resolveEngineSlashCatalogGroup(executionEngine) === "codex";
+  // 按执行环境识别用户级全局技能：Codex 扫描 `~/.codex/skills` 等，
+  // Antigravity 扫描 `~/.gemini/config/skills` 等，其余引擎展示 Claude 用户级技能。
+  const catalogGroup = resolveEngineSlashCatalogGroup(executionEngine);
+  const isCodexEngine = catalogGroup === "codex";
+  const isAntigravityEngine = catalogGroup === "antigravity";
   const [userSkills, projectSkills] = await Promise.all([
-    isCodexEngine ? listCodexUserSkills() : listClaudeUserSkills(),
+    isCodexEngine
+      ? listCodexUserSkills()
+      : isAntigravityEngine
+        ? listAntigravityUserSkills()
+        : listClaudeUserSkills(),
     listClaudeProjectSkills(repositoryPath),
   ]);
   const lines: string[] = ["Skills 列表："];
   if (userSkills.length > 0) {
     lines.push(
       "",
-      isCodexEngine ? "【用户级 Codex Skills（~/.codex/skills 等）】" : "【用户级 ~/.claude/skills】",
+      isCodexEngine
+        ? "【用户级 Codex Skills（~/.codex/skills 等）】"
+        : isAntigravityEngine
+          ? "【用户级 Antigravity Skills（~/.gemini/config/skills 等）】"
+          : "【用户级 ~/.claude/skills】",
     );
     for (const skill of userSkills) {
       const desc = skill.description?.trim();
       lines.push(`• ${skill.name}${desc ? ` — ${desc}` : ""}`);
     }
   }
-  if (!isCodexEngine && projectSkills.length > 0) {
+  if (!isCodexEngine && !isAntigravityEngine && projectSkills.length > 0) {
     lines.push("", "【项目级 .claude/skills】");
     for (const skill of projectSkills) {
       const desc = skill.description?.trim();

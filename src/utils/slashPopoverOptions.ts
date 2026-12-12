@@ -226,9 +226,13 @@ function filterSlashCommandRows(rows: SlashOption[], query: string): SlashOption
   return rows.filter((row) => rowMatchesQuery(row, query));
 }
 
-function filterSkillRows(rows: SlashOption[], query: string): SlashOption[] {
+function filterSkillRows(
+  rows: SlashOption[],
+  query: string,
+  includeOnEmptyQuery = false,
+): SlashOption[] {
   const q = query.trim();
-  if (!q) return [];
+  if (!q) return includeOnEmptyQuery ? rows : [];
   return rows.filter(
     (row) =>
       slashCommandMatchesQuery(row.label, query) ||
@@ -286,7 +290,9 @@ export function getFilteredSlashOptions(
           buildPluginSlashOptions(query, installedPluginSlashOptions, installPluginSlashOptions),
         )
       : [];
-  const skillsFiltered = withoutBuiltinCollision(filterSkillRows(skillSlashOptions, query));
+  const skillsFiltered = withoutBuiltinCollision(
+    filterSkillRows(skillSlashOptions, query, catalogGroup === "antigravity"),
+  );
 
   const merged = [
     ...builtinsFiltered,
@@ -351,6 +357,7 @@ export function buildSlashOptionSections(options: SlashOption[]): Array<{
     "codex",
     "cursor",
     "opencode",
+    "antigravity",
     "plugin-cmd",
     "plugin",
     "skill",
