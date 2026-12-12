@@ -23,11 +23,23 @@ pub struct AntigravityStdoutMapper {
     emitted_tool_use_inputs: BTreeSet<i64>,
     emitted_tool_results: BTreeSet<i64>,
     last_error: Option<String>,
+    last_turn_result: Option<bool>,
+    cumulative_input_tokens: u64,
+    cumulative_output_tokens: u64,
+    cumulative_cache_read_tokens: u64,
 }
 
 impl AntigravityStdoutMapper {
     pub fn last_error(&self) -> Option<&str> {
         self.last_error.as_deref()
+    }
+
+    pub fn take_turn_result(&mut self) -> Option<bool> {
+        self.last_turn_result.take()
+    }
+
+    pub fn clear_last_error(&mut self) {
+        self.last_error = None;
     }
 
     pub fn map_line(&mut self, raw_line: &str) -> AntigravityStdoutMap {
@@ -374,6 +386,11 @@ impl AntigravityStdoutMapper {
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
 
+                let had_text_delta = self.emitted_text_delta;
+                // 长驻流式会话中每轮都会产出独立 result，需复位本轮文本增量标记。
+                self.emitted_text_delta = false;
+                self.last_turn_result = Some(is_success);
+
                 if !is_success {
                     // 直接以 Antigravity CLI 助手消息展示错误，不再透传 Claude `result(is_error:true)`，
                     // 避免前端弹出「Claude 轮次失败」以及因无可见助手消息触发「本轮未产出可见回复」兜底。
@@ -392,7 +409,7 @@ impl AntigravityStdoutMapper {
                     return out;
                 }
 
-                if !self.emitted_text_delta && !response_text.trim().is_empty() {
+                if !had_text_delta && !response_text.trim().is_empty() {
                     out.push(antigravity_assistant_stream_line(response_text));
                 }
 
@@ -404,6 +421,41 @@ impl AntigravityStdoutMapper {
                 });
                 if let Some(conv_id) = self.emitted_session_id.as_deref() {
                     result_obj["session_id"] = json!(conv_id);
+                }
+                if let Some(usage) = res.get("usage").and_then(Value::as_object) {
+                    let raw_in = usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+                    let raw_out = usage.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+                    let raw_cache = usage
+                        .get("cache_read_tokens")
+                        .or_else(|| usage.get("cache_read_input_tokens"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    // Antigravity 长驻流式会话的 result.usage 是会话累计值，换算为单轮增量避免重复累加。
+                    let delta_in = if raw_in >= self.cumulative_input_tokens {
+                        raw_in - self.cumulative_input_tokens
+                    } else {
+                        raw_in
+                    };
+                    let delta_out = if raw_out >= self.cumulative_output_tokens {
+                        raw_out - self.cumulative_output_tokens
+                    } else {
+                        raw_out
+                    };
+                    let delta_cache = if raw_cache >= self.cumulative_cache_read_tokens {
+                        raw_cache - self.cumulative_cache_read_tokens
+                    } else {
+                        raw_cache
+                    };
+                    self.cumulative_input_tokens = raw_in;
+                    self.cumulative_output_tokens = raw_out;
+                    self.cumulative_cache_read_tokens = raw_cache;
+                    if delta_in > 0 || delta_out > 0 || delta_cache > 0 {
+                        result_obj["usage"] = json!({
+                            "input_tokens": delta_in,
+                            "output_tokens": delta_out,
+                            "cache_read_input_tokens": delta_cache,
+                        });
+                    }
                 }
                 out.push(result_obj.to_string());
             }
@@ -560,5 +612,34 @@ mod tests {
             }
             other => panic!("unexpected: {other:?}"),
         }
+    }
+
+    #[test]
+    fn tracks_multi_turn_result_reset_and_usage_deltas() {
+        let mut mapper = AntigravityStdoutMapper::default();
+        let delta1 = r#"{"event":"step_update","step_update":{"conversation_id":"conv-s","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"Turn 1"}}"#;
+        let _ = mapper.map_line(delta1);
+        let res1 = r#"{"event":"result","result":{"conversation_id":"conv-s","status":"SUCCESS","response":"Turn 1","num_turns":1,"usage":{"input_tokens":1000,"output_tokens":50,"cache_read_tokens":200}}}"#;
+        let lines1 = match mapper.map_line(res1) {
+            AntigravityStdoutMap::StreamLines(l) => l,
+            other => panic!("unexpected: {other:?}"),
+        };
+        assert_eq!(mapper.take_turn_result(), Some(true));
+        let parsed1: Value = serde_json::from_str(lines1.last().unwrap()).unwrap();
+        assert_eq!(parsed1["usage"]["input_tokens"], 1000);
+        assert_eq!(parsed1["usage"]["output_tokens"], 50);
+        assert_eq!(parsed1["usage"]["cache_read_input_tokens"], 200);
+
+        let res2 = r#"{"event":"result","result":{"conversation_id":"conv-s","status":"SUCCESS","response":"Turn 2 final","num_turns":2,"usage":{"input_tokens":1300,"output_tokens":80,"cache_read_tokens":900}}}"#;
+        let lines2 = match mapper.map_line(res2) {
+            AntigravityStdoutMap::StreamLines(l) => l,
+            other => panic!("unexpected: {other:?}"),
+        };
+        assert_eq!(mapper.take_turn_result(), Some(true));
+        assert!(lines2.iter().any(|l| l.contains("Turn 2 final") && l.contains(r#""type":"assistant""#)));
+        let parsed2: Value = serde_json::from_str(lines2.last().unwrap()).unwrap();
+        assert_eq!(parsed2["usage"]["input_tokens"], 300);
+        assert_eq!(parsed2["usage"]["output_tokens"], 30);
+        assert_eq!(parsed2["usage"]["cache_read_input_tokens"], 700);
     }
 }
