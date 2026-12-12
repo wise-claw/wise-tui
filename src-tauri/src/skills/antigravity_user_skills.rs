@@ -110,6 +110,75 @@ pub(crate) fn list_antigravity_user_skills_blocking() -> Result<Vec<ClaudeProjec
     Ok(out)
 }
 
+/// 解析指定技能名对应的 `SKILL.md`（或 `skill.md`）绝对路径。
+///
+/// 优先级：项目内 `.agents/skills` / `.gemini/skills` > 用户级全局技能目录（与斜杠菜单一致）。
+pub(crate) fn resolve_antigravity_skill_md_path(
+    project_path: &str,
+    skill_name: &str,
+) -> Option<PathBuf> {
+    let normalized = skill_name.trim();
+    if validate_claude_skill_name(normalized).is_err() {
+        return None;
+    }
+
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let trimmed_project = project_path.trim();
+    if !trimmed_project.is_empty() {
+        let proj = PathBuf::from(trimmed_project);
+        roots.push(proj.join(".agents").join("skills"));
+        roots.push(proj.join(".gemini").join("skills"));
+    }
+    roots.extend(antigravity_user_skill_roots());
+
+    let mut seen = HashSet::new();
+    for root in roots {
+        if !seen.insert(root.clone()) {
+            continue;
+        }
+        let skill_dir = root.join(normalized);
+        if !skill_dir.is_dir() {
+            continue;
+        }
+        for filename in ["SKILL.md", "skill.md"] {
+            let candidate = skill_dir.join(filename);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// 当非交互 `agy -p` 的提示词以 `/<skill-name>` 开头且命中本地技能目录时，
+/// 注入精确的 `SKILL.md` 绝对路径提示，避免 headless 模式缺少 TUI 斜杠预展开或
+/// 因技能位于 `~/.agents/skills`、`~/.gemini/antigravity/skills` 等兼容目录而多轮搜索磁盘。
+pub(crate) fn enrich_antigravity_slash_skill_prompt(project_path: &str, prompt: &str) -> String {
+    let trimmed = prompt.trim();
+    let Some(after_slash) = trimmed.strip_prefix('/') else {
+        return trimmed.to_string();
+    };
+    let skill_name = after_slash
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim();
+    if skill_name.is_empty() {
+        return trimmed.to_string();
+    }
+    let Some(skill_md_path) = resolve_antigravity_skill_md_path(project_path, skill_name) else {
+        return trimmed.to_string();
+    };
+    let skill_dir = skill_md_path
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    format!(
+        "[Skill Path Hint] The invoked skill `/{skill_name}` is defined at `{}` (skill directory: `{skill_dir}`). Read that `SKILL.md` directly first and follow its workflow; do not spend extra steps scanning other skill directories.\n\n{trimmed}",
+        skill_md_path.display()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,5 +245,33 @@ mod tests {
         {
             assert!(rows.iter().any(|r| r.name == "linked-skill" && r.is_symlink));
         }
+    }
+
+    #[test]
+    fn enrich_slash_skill_prompt_resolves_project_skill_and_preserves_unknown_commands() {
+        let dir = tempdir().unwrap();
+        let skill_dir = dir
+            .path()
+            .join(".agents")
+            .join("skills")
+            .join("wechat-mp-article-writer");
+        fs::create_dir_all(&skill_dir).unwrap();
+        let skill_md = skill_dir.join("SKILL.md");
+        fs::write(&skill_md, "---\ndescription: writer\n---\n").unwrap();
+
+        let proj = dir.path().to_string_lossy().to_string();
+        let enriched = enrich_antigravity_slash_skill_prompt(
+            &proj,
+            "/wechat-mp-article-writer 写一篇关于鱼油的文章",
+        );
+        assert!(enriched.contains("[Skill Path Hint]"));
+        assert!(enriched.contains(&skill_md.display().to_string()));
+        assert!(enriched.ends_with("/wechat-mp-article-writer 写一篇关于鱼油的文章"));
+
+        let untouched = enrich_antigravity_slash_skill_prompt(&proj, "/plan 优化构建速度");
+        assert_eq!(untouched, "/plan 优化构建速度");
+
+        let plain = enrich_antigravity_slash_skill_prompt(&proj, "普通问题");
+        assert_eq!(plain, "普通问题");
     }
 }

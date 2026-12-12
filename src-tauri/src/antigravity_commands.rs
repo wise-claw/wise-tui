@@ -533,10 +533,16 @@ pub(crate) async fn execute_antigravity_code(
     let used_resume = !force_new && resume_id.is_some();
     let path_env = antigravity_merged_path_env();
     let default_settings = load_antigravity_default_settings(&db);
+    let effective_prompt =
+        crate::skills::antigravity_user_skills::enrich_antigravity_slash_skill_prompt(
+            &project_path,
+            trimmed_prompt,
+        );
+
     let spawn_params = AntigravitySpawnParams {
         antigravity_path,
         project_path: project_path.clone(),
-        prompt: trimmed_prompt.to_string(),
+        prompt: effective_prompt.clone(),
         exec_model: exec_model.clone(),
         resume_session_id: resume_id.clone(),
         force_new_session: force_new,
@@ -553,7 +559,7 @@ pub(crate) async fn execute_antigravity_code(
         session_id,
         invocation_key: invocation_key.clone(),
         project_path,
-        prompt: trimmed_prompt.to_string(),
+        prompt: effective_prompt,
         exec_model,
         registry: registry.inner().clone(),
         active_child_by_invocation_key: process_state.active_child_by_invocation_key.clone(),

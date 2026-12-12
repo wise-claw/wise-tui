@@ -34,7 +34,14 @@ function pickPathBasename(part: ToolUsePart): string {
     "path",
     "target_file",
     "targetFile",
+    "TargetFile",
+    "absolute_path",
+    "absolutePath",
+    "AbsolutePath",
     "target_directory",
+    "DirectoryPath",
+    "SearchDirectory",
+    "SearchPath",
     "root",
     "uri",
   ]) {
@@ -51,15 +58,30 @@ function pickPathBasename(part: ToolUsePart): string {
   return normalized.split("/").filter(Boolean).pop() || normalized;
 }
 
+const INTERNAL_BOOKKEEPING_TOOL_NAMES = new Set([
+  "update_steps",
+  "task_boundary",
+  "todowrite",
+  "todo_write",
+]);
+
 export function classifyToolActivity(part: ToolUsePart): ToolActivityKind | null {
   const raw = part.name.trim();
   if (!raw || raw.toLowerCase() === "unknown") return null;
   const name = raw.toLowerCase();
 
+  if (INTERNAL_BOOKKEEPING_TOOL_NAMES.has(name)) return null;
   if (isFileEditToolName(name)) return "edit";
   if (
     name === "read" ||
+    name === "read_file" ||
+    name === "view_file" ||
+    name === "view_file_outline" ||
+    name === "view_code_item" ||
+    name === "view_content_chunk" ||
+    name === "read_url_content" ||
     name === "glob" ||
+    name === "find_by_name" ||
     name === "list_dir" ||
     name === "ls" ||
     name === "view_image" ||
@@ -67,7 +89,14 @@ export function classifyToolActivity(part: ToolUsePart): ToolActivityKind | null
   ) {
     return "explore";
   }
-  if (name === "grep" || name === "rg" || name === "web_search" || name === "websearch") {
+  if (
+    name === "grep" ||
+    name === "grep_search" ||
+    name === "rg" ||
+    name === "web_search" ||
+    name === "websearch" ||
+    name === "search_web"
+  ) {
     return "search";
   }
   if (

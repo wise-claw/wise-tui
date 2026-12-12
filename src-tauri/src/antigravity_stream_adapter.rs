@@ -210,6 +210,14 @@ fn tool_input_has_entries(val: &Value) -> bool {
     val.as_object().map(|m| !m.is_empty()).unwrap_or(false)
 }
 
+fn is_antigravity_internal_bookkeeping_tool(tool_name: &str) -> bool {
+    let normalized = tool_name.trim().to_ascii_lowercase();
+    matches!(
+        normalized.as_str(),
+        "update_steps" | "task_boundary" | "todowrite" | "todo_write"
+    )
+}
+
 impl AntigravityStdoutMapper {
     fn maybe_emit_session_id(&mut self, value: &Value) -> Vec<String> {
         let Some(conv_id) = extract_conversation_id(value) else {
@@ -268,6 +276,9 @@ impl AntigravityStdoutMapper {
                             .and_then(Value::as_str)
                             .or_else(|| step.get("tool_name").and_then(Value::as_str))
                             .unwrap_or("tool");
+                        if is_antigravity_internal_bookkeeping_tool(tool_name) {
+                            return out;
+                        }
                         let tool_use_id = if step_index >= 0 {
                             format!("agy-step-{step_index}")
                         } else {
@@ -528,5 +539,26 @@ mod tests {
             other => panic!("unexpected: {other:?}"),
         }
         assert_eq!(mapper.map_line("plain text"), AntigravityStdoutMap::PlainText);
+    }
+
+    #[test]
+    fn skips_internal_bookkeeping_tools_like_update_steps() {
+        let mut mapper = AntigravityStdoutMapper::default();
+        let active = r#"{"event":"step_update","step_update":{"conversation_id":"conv-7","step_index":5,"state":"ACTIVE","step_type":"tool","tool_name":"update_steps","tool_info":{"name":"update_steps","parameters":{"steps":["draft"]}}}}"#;
+        match mapper.map_line(active) {
+            AntigravityStdoutMap::StreamLines(lines) => {
+                assert!(lines.iter().any(|l| l.contains("antigravity_session")));
+                assert!(!lines.iter().any(|l| l.contains("tool_use")));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        let done = r#"{"event":"step_update","step_update":{"conversation_id":"conv-7","step_index":5,"state":"DONE","step_type":"tool","tool_name":"update_steps","tool_info":{"name":"update_steps","output":"ok"}}}"#;
+        match mapper.map_line(done) {
+            AntigravityStdoutMap::StreamLines(lines) => {
+                assert!(lines.is_empty());
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
     }
 }

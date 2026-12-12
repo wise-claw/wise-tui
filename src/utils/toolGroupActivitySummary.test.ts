@@ -73,4 +73,21 @@ describe("buildToolGroupActivitySummary", () => {
     expect(summary.label).toContain("操作桌面 1 次");
     expect(summary.liveFocus).toBe("点击登录按钮");
   });
+
+  test("classifies Antigravity native tools and ignores internal bookkeeping tools", () => {
+    const summary = buildToolGroupActivitySummary([
+      tool("update_steps", { steps: ["a", "b"] }),
+      tool("task_boundary", { TaskName: "Writing" }),
+      tool("view_file", { AbsolutePath: "/Users/me/.agents/skills/wechat-mp-article-writer/SKILL.md" }),
+      tool("search_web", { query: "鱼油 EPA DHA" }),
+      tool("write_to_file", { TargetFile: "/tmp/article.md", CodeContent: "# Title\nbody\n" }),
+      tool("run_command", { CommandLine: "python3 render.py" }),
+    ]);
+    expect(summary.label).toContain("编辑了 article.md");
+    expect(summary.label).toContain("探索了 SKILL.md");
+    expect(summary.label).toContain("1 次搜索");
+    expect(summary.label).toContain("执行 1 条命令");
+    expect(summary.label).not.toContain("个工具");
+    expect(summary.toolCount).toBe(4);
+  });
 });

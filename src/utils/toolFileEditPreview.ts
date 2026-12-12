@@ -22,9 +22,12 @@ const FILE_EDIT_TOOL_NAMES = new Set([
   // Codex CLI / Codex RPC 的补丁工具。
   "apply_patch",
   "applypatch",
-  // Gemini CLI 的文件替换工具。
+  // Gemini CLI / Antigravity CLI 的文件编辑工具。
   "replace",
   "create_file",
+  "write_to_file",
+  "replace_file_content",
+  "multi_replace_file_content",
   "delete",
   "delete_file",
 ]);
@@ -35,9 +38,11 @@ const EDITED_FILE_PATH_KEYS = [
   "path",
   "target_file",
   "targetFile",
+  "TargetFile",
   "filepath",
   "absolute_path",
   "absolutePath",
+  "AbsolutePath",
   "uri",
   "file",
   "notebook_path",
@@ -47,11 +52,16 @@ const EDITED_FILE_PATH_KEYS = [
 
 const WRITE_CONTENT_KEYS = [
   "content",
+  "Content",
+  "codeContent",
+  "CodeContent",
   "contents",
   "fileText",
   "file_text",
   "new_string",
   "newString",
+  "replacementContent",
+  "ReplacementContent",
   "text",
   "data",
   "streamContent",
@@ -125,7 +135,12 @@ export function isFileEditToolName(name: string): boolean {
 }
 
 function isWriteLikeToolName(canonical: string): boolean {
-  return canonical === "write" || canonical === "write_file" || canonical === "create_file";
+  return (
+    canonical === "write" ||
+    canonical === "write_file" ||
+    canonical === "write_to_file" ||
+    canonical === "create_file"
+  );
 }
 
 function isDeleteLikeToolName(canonical: string): boolean {
@@ -390,14 +405,26 @@ function linesFromRemovedContent(content: string): ToolFileEditPreviewLine[] {
 }
 
 function oldNewPreviewLines(input: Record<string, unknown>): ToolFileEditPreviewLine[] | null {
-  const oldString = pickInputString(input, ["old_string", "oldString", "old_text", "oldText"]);
+  const oldString = pickInputString(input, [
+    "old_string",
+    "oldString",
+    "old_text",
+    "oldText",
+    "targetContent",
+    "TargetContent",
+  ]);
   const newString = pickInputString(input, [
     "new_string",
     "newString",
     "new_text",
     "newText",
     "replace_string",
+    "replacementContent",
+    "ReplacementContent",
     "content",
+    "Content",
+    "codeContent",
+    "CodeContent",
     "contents",
     "fileText",
     "file_text",
