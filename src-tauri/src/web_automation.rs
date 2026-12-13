@@ -5298,6 +5298,7 @@ async fn run_single_action(
             maybe_attach_post_snapshot(app, label, body, start_gen, out).await
         }
         "close" => {
+            web_preview::emit_close_tab(app, label);
             web_preview::web_preview_close(app.clone(), label.to_string())
                 .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
             Ok(json!({ "closed": true, "label": label }))

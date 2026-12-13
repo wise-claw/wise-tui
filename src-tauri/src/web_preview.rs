@@ -215,6 +215,23 @@ pub(crate) fn emit_automation_state(
     let _ = app.emit_to(&window_label, AUTOMATION_EVENT, payload);
 }
 
+/// 通知前端关闭与指定子 webview 对应的标签页（例如由 `wise web close` 触发的后端关闭）。
+pub(crate) fn emit_close_tab(app: &AppHandle, label: &str) {
+    let window_label = runtime_metas()
+        .lock()
+        .ok()
+        .and_then(|m| m.get(label).map(|meta| meta.window_label.clone()))
+        .or_else(|| app.get_webview(label).map(|wv| wv.window().label().to_string()))
+        .unwrap_or_else(|| "main".to_string());
+    let _ = app.emit_to(
+        &window_label,
+        CLOSE_TAB_EVENT,
+        CloseTabPayload {
+            label: label.to_string(),
+        },
+    );
+}
+
 pub(crate) fn list_preview_tabs(app: &AppHandle) -> Vec<WebPreviewTabInfo> {
     let active_label = active_label_slot()
         .lock()

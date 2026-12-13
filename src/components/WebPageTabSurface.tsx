@@ -345,7 +345,7 @@ export function WebPageTabSurface({
     const init = async () => {
       const bounds = readBounds();
       try {
-        await ensureWebPreview(state.id, state.initialUrl, {
+        await ensureWebPreview(state.id, stateRef.current.url || state.initialUrl, {
           ...bounds,
           width: Math.max(bounds.width, 1),
           height: Math.max(bounds.height, 1),
@@ -507,8 +507,9 @@ export function WebPageTabSurface({
     void goForwardWebPreview(state.id).catch(() => {});
   }, [state.id]);
   const handleReload = useCallback(() => {
+    const targetUrl = stateRef.current.url || stateRef.current.initialUrl;
     patchRef.current({ loading: true, error: null });
-    void reloadWebPreview(state.id).catch((error) => {
+    void reloadWebPreview(state.id, targetUrl).catch((error) => {
       patchRef.current({ loading: false, error: toUiErrorMessage(error) });
     });
   }, [state.id]);
@@ -632,6 +633,7 @@ export function WebPageTabSurface({
       setEnsureToken((token) => token + 1);
       return;
     }
+    syncBoundsRef.current?.();
     void navigateWebPreview(state.id, stateRef.current.url || stateRef.current.initialUrl).catch(
       (error) => {
         patchRef.current({ loading: false, error: toUiErrorMessage(error) });

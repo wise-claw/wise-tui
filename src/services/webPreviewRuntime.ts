@@ -51,12 +51,27 @@ interface RuntimeEntry {
   label: string;
   windowLabel: string;
   created: boolean;
+  /** 最近一次加载或导航到的 URL，用于在底层子 webview 意外关闭后自动重建恢复。 */
+  lastUrl: string | null;
   /** surface 期望的可见性（tab 激活且面板挂载）。 */
   wantVisible: boolean;
   /** 最近一次发给后端的可见性；null 表示需要重新同步。 */
   lastSentVisible: boolean | null;
   bounds: WebPreviewBounds | null;
   listeners: Set<(event: WebPreviewRuntimeEvent) => void>;
+}
+
+const MISSING_WEB_PREVIEW_ERROR_HINT = "网页预览不存在或已关闭";
+const FALLBACK_RECREATE_BOUNDS: WebPreviewBounds = { x: 0, y: 0, width: 1, height: 1 };
+
+function isMissingWebPreviewError(error: unknown): boolean {
+  if (typeof error === "string") return error.includes(MISSING_WEB_PREVIEW_ERROR_HINT);
+  if (error instanceof Error) return error.message.includes(MISSING_WEB_PREVIEW_ERROR_HINT);
+  if (error && typeof error === "object" && "message" in error) {
+    const msg = (error as { message?: unknown }).message;
+    return typeof msg === "string" && msg.includes(MISSING_WEB_PREVIEW_ERROR_HINT);
+  }
+  return false;
 }
 
 const entries = new Map<string, RuntimeEntry>();
@@ -86,6 +101,7 @@ function getOrCreateEntry(tabId: string): RuntimeEntry {
       label: labelFor(tabId),
       windowLabel: getCurrentMainWorkspaceWindowLabel() ?? "main",
       created: false,
+      lastUrl: null,
       wantVisible: false,
       lastSentVisible: null,
       bounds: null,
@@ -104,8 +120,11 @@ function applyVisibility(entry: RuntimeEntry): void {
   if (entry.lastSentVisible === desired) return;
   entry.lastSentVisible = desired;
   void invoke("web_preview_set_visible", { label: entry.label, visible: desired }).catch(
-    () => {
-      // webview 可能已被关闭（HMR 清理 / tab 关闭竞态）：下次同步时重试。
+    (error) => {
+      // webview 可能已被关闭（HMR 清理 / 后端关闭 / tab 关闭竞态）：重置状态以便下次同步或导航重建。
+      if (isMissingWebPreviewError(error)) {
+        entry.created = false;
+      }
       entry.lastSentVisible = null;
     },
   );
@@ -114,6 +133,9 @@ function applyVisibility(entry: RuntimeEntry): void {
 function dispatch(label: string, event: WebPreviewRuntimeEvent): void {
   for (const entry of entries.values()) {
     if (entry.label !== label) continue;
+    if ((event.type === "navigation" || event.type === "page-load") && event.url) {
+      entry.lastUrl = event.url;
+    }
     for (const listener of entry.listeners) {
       try {
         listener(event);
@@ -338,17 +360,27 @@ export async function ensureWebPreview(
   const entry = getOrCreateEntry(tabId);
   syncOverlayGuard();
   entry.bounds = bounds;
+  if (initialUrl) {
+    entry.lastUrl = initialUrl;
+  }
   if (entry.created) {
-    await invoke("web_preview_set_bounds", {
-      label: entry.label,
-      x: bounds.x,
-      y: bounds.y,
-      width: bounds.width,
-      height: bounds.height,
-    });
-    entry.lastSentVisible = null;
-    applyVisibility(entry);
-    return;
+    try {
+      await invoke("web_preview_set_bounds", {
+        label: entry.label,
+        x: bounds.x,
+        y: bounds.y,
+        width: bounds.width,
+        height: bounds.height,
+      });
+      entry.lastSentVisible = null;
+      applyVisibility(entry);
+      return;
+    } catch (error) {
+      if (!isMissingWebPreviewError(error)) throw error;
+      // 底层原生子 webview 已被关闭或回收：自动降级走重建路径而非卡死在错误态。
+      entry.created = false;
+      entry.lastSentVisible = null;
+    }
   }
   await invoke("web_preview_create", {
     windowLabel: entry.windowLabel,
@@ -390,7 +422,12 @@ export function setWebPreviewBounds(tabId: string, bounds: WebPreviewBounds): vo
       if (wasCollapsed && !collapsed) entry.lastSentVisible = null;
       applyVisibility(entry);
     })
-    .catch(() => {});
+    .catch((error) => {
+      if (isMissingWebPreviewError(error)) {
+        entry.created = false;
+        entry.lastSentVisible = null;
+      }
+    });
 }
 
 export function setWebPreviewVisible(tabId: string, visible: boolean): void {
@@ -428,8 +465,20 @@ function requireCreatedEntry(tabId: string): RuntimeEntry {
 }
 
 export async function navigateWebPreview(tabId: string, url: string): Promise<void> {
-  const entry = requireCreatedEntry(tabId);
-  await invoke("web_preview_navigate", { label: entry.label, url });
+  const entry = getOrCreateEntry(tabId);
+  entry.lastUrl = url;
+  if (!entry.created) {
+    await ensureWebPreview(tabId, url, entry.bounds ?? FALLBACK_RECREATE_BOUNDS);
+    return;
+  }
+  try {
+    await invoke("web_preview_navigate", { label: entry.label, url });
+  } catch (error) {
+    if (!isMissingWebPreviewError(error)) throw error;
+    entry.created = false;
+    entry.lastSentVisible = null;
+    await ensureWebPreview(tabId, url, entry.bounds ?? FALLBACK_RECREATE_BOUNDS);
+  }
 }
 
 export async function goBackWebPreview(tabId: string): Promise<void> {
@@ -442,9 +491,24 @@ export async function goForwardWebPreview(tabId: string): Promise<void> {
   await invoke("web_preview_go_forward", { label: entry.label });
 }
 
-export async function reloadWebPreview(tabId: string): Promise<void> {
-  const entry = requireCreatedEntry(tabId);
-  await invoke("web_preview_reload", { label: entry.label });
+export async function reloadWebPreview(tabId: string, fallbackUrl?: string): Promise<void> {
+  const entry = entries.get(tabId);
+  const recreateUrl = fallbackUrl || entry?.lastUrl || null;
+  if (!entry?.created) {
+    if (recreateUrl) {
+      await ensureWebPreview(tabId, recreateUrl, entry?.bounds ?? FALLBACK_RECREATE_BOUNDS);
+      return;
+    }
+    throw new Error("网页预览尚未就绪");
+  }
+  try {
+    await invoke("web_preview_reload", { label: entry.label });
+  } catch (error) {
+    if (!isMissingWebPreviewError(error) || !recreateUrl) throw error;
+    entry.created = false;
+    entry.lastSentVisible = null;
+    await ensureWebPreview(tabId, recreateUrl, entry.bounds ?? FALLBACK_RECREATE_BOUNDS);
+  }
 }
 
 export async function stopWebPreview(tabId: string): Promise<void> {
