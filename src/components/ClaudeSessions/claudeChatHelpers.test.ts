@@ -16,6 +16,7 @@ import {
   getSessionPreview,
   normalizeSplitTaskListFlowStatus,
   resolveCenterViewAfterSlotChange,
+  resolveNextSessionAuxRailWidth,
   resolveSessionAuxWorkbench,
   sameLogicalClaudeSession,
   sessionRepoPathKey,
@@ -413,5 +414,64 @@ describe("claudeChatHelpers", () => {
     expect(onFiles.messagesPaneVisible).toBe(false);
     expect(onFiles.filesPaneVisible).toBe(true);
     expect(onFiles.terminalPaneVisible).toBe(false);
+  });
+
+  test("resolveNextSessionAuxRailWidth keeps width when switching from browser tab to file tab", () => {
+    // 初始打开普通文件：保持默认宽度 640
+    const afterFileOpen = resolveNextSessionAuxRailWidth({
+      sideBySideAux: true,
+      isWideSurfaceActive: false,
+      currentWidthPx: 640,
+      defaultWidthPx: 640,
+      wideDefaultWidthPx: 1280,
+      userResized: false,
+    });
+    expect(afterFileOpen).toBe(640);
+
+    // 切到内置浏览器 tab：扩展到宽视图默认宽度 1280
+    const afterBrowserTab = resolveNextSessionAuxRailWidth({
+      sideBySideAux: true,
+      isWideSurfaceActive: true,
+      currentWidthPx: afterFileOpen,
+      defaultWidthPx: 640,
+      wideDefaultWidthPx: 1280,
+      userResized: false,
+    });
+    expect(afterBrowserTab).toBe(1280);
+
+    // 从浏览器 tab 切到打开文件：保持宽度 1280 不变，不瞬间缩窄回 640
+    const afterSwitchToFile = resolveNextSessionAuxRailWidth({
+      sideBySideAux: true,
+      isWideSurfaceActive: false,
+      currentWidthPx: afterBrowserTab,
+      defaultWidthPx: 640,
+      wideDefaultWidthPx: 1280,
+      userResized: false,
+    });
+    expect(afterSwitchToFile).toBe(1280);
+
+    // 用户手动调整宽度后在浏览器与文件之间切换：保持用户拖拽宽度
+    expect(
+      resolveNextSessionAuxRailWidth({
+        sideBySideAux: true,
+        isWideSurfaceActive: true,
+        currentWidthPx: 920,
+        defaultWidthPx: 640,
+        wideDefaultWidthPx: 1280,
+        userResized: true,
+      }),
+    ).toBe(920);
+
+    // 关闭右栏后重置回默认宽度
+    expect(
+      resolveNextSessionAuxRailWidth({
+        sideBySideAux: false,
+        isWideSurfaceActive: false,
+        currentWidthPx: 1280,
+        defaultWidthPx: 640,
+        wideDefaultWidthPx: 1280,
+        userResized: false,
+      }),
+    ).toBe(640);
   });
 });

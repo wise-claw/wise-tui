@@ -129,6 +129,7 @@ import {
   extractEmployeeNameFromBracketPreview,
   notificationConversationInSessionInboxScope,
   notificationRowInSessionInboxScope,
+  resolveNextSessionAuxRailWidth,
   resolveSessionAuxWorkbench,
   sessionRepoPathKey,
   useCenterViewControl,
@@ -1984,24 +1985,22 @@ export function ClaudeChatInner({
   const [auxRailFitsWindow, setAuxRailFitsWindow] = useState(false);
   const auxRailResizeActiveRef = useRef(false);
   const auxRailUserResizedRef = useRef(false);
-  const prevWideSurfaceActiveRef = useRef(false);
 
   useEffect(() => {
     if (!sideBySideAux) {
       auxRailUserResizedRef.current = false;
     }
-  }, [sideBySideAux]);
-
-  useEffect(() => {
-    const enteringWideSurface = isWideSurfaceActiveInAuxRail && !prevWideSurfaceActiveRef.current;
-    prevWideSurfaceActiveRef.current = isWideSurfaceActiveInAuxRail;
-    if (!sideBySideAux) return;
-    if (enteringWideSurface) {
-      auxRailUserResizedRef.current = false;
-    }
-    if (auxRailUserResizedRef.current) return;
-    setAuxRailWidth(targetAuxRailDefaultWidth);
-  }, [sideBySideAux, isWideSurfaceActiveInAuxRail, targetAuxRailDefaultWidth]);
+    setAuxRailWidth((prev) =>
+      resolveNextSessionAuxRailWidth({
+        sideBySideAux,
+        isWideSurfaceActive: isWideSurfaceActiveInAuxRail,
+        currentWidthPx: prev,
+        defaultWidthPx: SESSION_AUX_RAIL_DEFAULT_WIDTH_PX,
+        wideDefaultWidthPx: SESSION_AUX_RAIL_WIDE_DEFAULT_WIDTH_PX,
+        userResized: auxRailUserResizedRef.current,
+      }),
+    );
+  }, [sideBySideAux, isWideSurfaceActiveInAuxRail]);
 
   useEffect(() => {
     const el = workbenchRef.current;

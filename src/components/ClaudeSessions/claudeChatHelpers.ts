@@ -148,6 +148,32 @@ export function resolveSessionAuxWorkbench(input: {
   };
 }
 
+/**
+ * 计算会话右栏在视图切换后的目标宽度：
+ * - 右栏关闭时回到默认宽度，避免下次仅打开普通文件时残留上次宽视图宽度。
+ * - 右栏保持打开并从宽视图（浏览器 / 代码对比）切换到普通文件时，保持当前宽度不变。
+ * - 进入宽视图且用户未手动拖拽时，按需扩宽到宽视图默认宽度（只扩不缩）。
+ */
+export function resolveNextSessionAuxRailWidth(input: {
+  sideBySideAux: boolean;
+  isWideSurfaceActive: boolean;
+  currentWidthPx: number;
+  defaultWidthPx: number;
+  wideDefaultWidthPx: number;
+  userResized: boolean;
+}): number {
+  if (!input.sideBySideAux) {
+    return input.defaultWidthPx;
+  }
+  if (input.userResized) {
+    return input.currentWidthPx;
+  }
+  if (input.isWideSurfaceActive) {
+    return Math.max(input.currentWidthPx, input.wideDefaultWidthPx);
+  }
+  return input.currentWidthPx;
+}
+
 function isCenterViewSlotAvailable(view: CenterView, slots: CenterViewSlotPresence): boolean {
   switch (view) {
     case "messages":
