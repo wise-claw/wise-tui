@@ -1,5 +1,5 @@
 import { CodeOutlined, DeleteOutlined, DownOutlined, EditOutlined, MoreOutlined, SyncOutlined } from "@ant-design/icons";
-import { App, Button, Dropdown } from "antd";
+import { App, Button, Dropdown, Switch, Tooltip } from "antd";
 import { useCallback, useId, useState } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { isAgentKind, type DetectedAgent, type LatestVersionInfo } from "../../types/detectedAgent";
@@ -19,6 +19,9 @@ export interface AgentRegistryRowProps {
   installing: boolean;
   updating: boolean;
   uninstalling: boolean;
+  autoUpdateEnabled?: boolean;
+  autoUpdateSaving?: boolean;
+  onToggleAutoUpdate?: (agent: DetectedAgent<BuiltinInstallableKind>, enabled: boolean) => void;
   onEdit: (agent: DetectedAgent<"custom">) => void;
   onDelete: (id: string) => void | Promise<void>;
   onInstall: (agent: DetectedAgent<BuiltinInstallableKind>) => void;
@@ -33,6 +36,7 @@ function versionLabel(version: string) {
 
 /** One scan-friendly row; diagnostic information is revealed only on demand. */
 export function AgentRegistryRow({ agent, latest, busy, installing, updating, uninstalling,
+  autoUpdateEnabled = false, autoUpdateSaving = false, onToggleAutoUpdate,
   onEdit, onDelete, onInstall, onUpdate, onUninstall, onConfigureCursor }: AgentRegistryRowProps) {
   const { modal } = App.useApp();
   const [expanded, setExpanded] = useState(false);
@@ -93,6 +97,35 @@ export function AgentRegistryRow({ agent, latest, busy, installing, updating, un
           ) : version?.tone === "current" ? <small>已是最新</small>
             : version?.tone === "manual" ? <small>手动更新</small>
               : version?.tone === "unknown" ? <small>检查失败</small> : null}
+        </div>
+        <div className="app-agent-runtime__auto-update">
+          {isBuiltinInstallableAgent(agent) ? (
+            <>
+              <span className="app-agent-runtime__auto-update-label">启动自动更新</span>
+              <Tooltip
+                title={
+                  !agent.available
+                    ? "安装并就绪后可开启启动自动更新"
+                    : autoUpdateEnabled
+                      ? "已开启：每次启动 Wise 自动检测并更新"
+                      : "开启后，每次启动 Wise 自动检测并更新"
+                }
+              >
+                <Switch
+                  size="small"
+                  checked={autoUpdateEnabled}
+                  loading={autoUpdateSaving}
+                  disabled={!agent.available || disabled || autoUpdateSaving}
+                  aria-label={`${agent.name} 启动 Wise 自动更新`}
+                  onChange={(checked) => onToggleAutoUpdate?.(agent, checked)}
+                />
+              </Tooltip>
+            </>
+          ) : (
+            <Tooltip title="该执行环境暂不支持自动更新">
+              <span className="app-agent-runtime__auto-update-na">—</span>
+            </Tooltip>
+          )}
         </div>
         <div className="app-agent-runtime__actions">
           {isAgentKind(agent, "custom") ? (

@@ -5,6 +5,7 @@ import "./Collaboration/groups/repositoryGroups.css";
 import { getClaudeSessionSnapshot } from "../stores/claudeSessionsLiveStore";
 import { findSessionByTabOrClaudeId } from "../utils/claudeSessionSelection";
 import { AppUpdateAutoCheck } from "../hooks/useAppUpdateAutoCheck";
+import { AgentStartupAutoUpdate } from "../hooks/useAgentStartupAutoUpdate";
 import { useWiseOpenWebPreview } from "../hooks/useWiseOpenWebPreview";
 import { repositoryCardFileTreeContext } from "./WorkspaceFileTreeRail/repositoryCardContext";
 import {
@@ -2054,6 +2055,7 @@ export function AppWorkspaceLayout({
           <ConfigProvider locale={zhCN} tooltip={{ unique: true }} theme={themeConfig}>
             <AntdApp>
               <AppUpdateAutoCheck />
+              <AgentStartupAutoUpdate />
               {workspaceWelcomeFullscreen && workspaceWelcomeProps ? (
                 <div className="app-workspace-welcome-fullscreen">
                   <Suspense fallback={<PanelLoadingFallback />}>

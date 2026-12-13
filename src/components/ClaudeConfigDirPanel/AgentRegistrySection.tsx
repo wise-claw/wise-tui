@@ -7,6 +7,11 @@ import {
 import { Alert, Button, Empty, Form, Input, Modal, Space, Tooltip, message } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
+  AGENT_STARTUP_AUTO_UPDATE_CHANGED,
+  loadAgentStartupAutoUpdateKinds,
+  setAgentStartupAutoUpdate,
+} from "../../services/agentAutoUpdatePreferences";
+import {
   checkAllBuiltinAgentUpdates,
   deleteCustomAgent,
   installBuiltinAgent,
@@ -68,6 +73,8 @@ export function AgentRegistrySection() {
   const [uninstallingId, setUninstallingId] = useState<string | null>(null);
   const [cursorModalOpen, setCursorModalOpen] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [autoUpdateKinds, setAutoUpdateKinds] = useState<Set<BuiltinInstallableKind>>(() => new Set());
+  const [savingAutoUpdateKind, setSavingAutoUpdateKind] = useState<BuiltinInstallableKind | null>(null);
   // 用 ref 持有「正在检查」标志位,避免 handleCheckUpdates 因 state 变化
   // 产生新闭包引用,进而导致启动 useEffect 重复触发(表现为按钮一直转)。
   const checkingUpdatesRef = useRef(false);
@@ -117,10 +124,36 @@ export function AgentRegistrySection() {
     void reload(false);
     // 启动静默检查一次最新版本(force=false 走后端 5min 缓存)。
     void handleCheckUpdates(false);
+    void loadAgentStartupAutoUpdateKinds().then((kinds) => {
+      if (aliveRef.current) setAutoUpdateKinds(new Set(kinds));
+    });
+    const onAutoUpdateChanged = (event: Event) => {
+      const detail = (event as CustomEvent<BuiltinInstallableKind[]>).detail;
+      if (aliveRef.current && Array.isArray(detail)) {
+        setAutoUpdateKinds(new Set(detail));
+      }
+    };
+    window.addEventListener(AGENT_STARTUP_AUTO_UPDATE_CHANGED, onAutoUpdateChanged);
     return () => {
       aliveRef.current = false;
+      window.removeEventListener(AGENT_STARTUP_AUTO_UPDATE_CHANGED, onAutoUpdateChanged);
     };
   }, [reload, handleCheckUpdates]);
+
+  const handleToggleAutoUpdate = useCallback(
+    async (agent: DetectedAgent<BuiltinInstallableKind>, enabled: boolean) => {
+      setSavingAutoUpdateKind(agent.kind);
+      try {
+        const next = await setAgentStartupAutoUpdate(agent.kind, enabled);
+        if (aliveRef.current) setAutoUpdateKinds(new Set(next));
+      } catch (e) {
+        message.error(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (aliveRef.current) setSavingAutoUpdateKind(null);
+      }
+    },
+    [],
+  );
 
   const openEditModal = useCallback(
     (agent: DetectedAgent<"custom">) => {
@@ -321,7 +354,7 @@ export function AgentRegistrySection() {
         ) : (
           <div className="app-agent-registry-list" role="list" aria-label="运行入口" aria-busy={loading}>
             <div className="app-agent-registry-list__columns" aria-hidden>
-              <span>执行环境</span><span>状态</span><span>版本</span><span>操作</span>
+              <span>执行环境</span><span>状态</span><span>版本</span><span>启动自动更新</span><span>操作</span>
             </div>
             {filteredAgents.map((agent) => (
               <AgentRegistryRow
@@ -332,6 +365,17 @@ export function AgentRegistrySection() {
                 installing={installingId === agent.id}
                 updating={updatingId === agent.id}
                 uninstalling={uninstallingId === agent.id}
+                autoUpdateEnabled={
+                  agent.kind !== "custom" && agent.kind !== "cursor"
+                    ? autoUpdateKinds.has(agent.kind)
+                    : false
+                }
+                autoUpdateSaving={
+                  agent.kind !== "custom" && agent.kind !== "cursor"
+                    ? savingAutoUpdateKind === agent.kind
+                    : false
+                }
+                onToggleAutoUpdate={(entry, enabled) => void handleToggleAutoUpdate(entry, enabled)}
                 onEdit={openEditModal}
                 onDelete={handleDelete}
                 onInstall={(entry) => void handleInstall(entry)}
