@@ -249,33 +249,57 @@
 }
 
 .app-cc-usage-cache-formula {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-bottom: 6px;
-  padding: 6px 8px;
-  border-radius: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
   font-size: 11px;
-  line-height: 1.5;
+  line-height: 1.4;
   color: var(--ant-color-text-secondary);
   background: var(--ant-color-fill-quaternary);
   border: 1px solid var(--ant-color-border-secondary);
-  word-break: break-all;
 }
 
-.app-cc-usage-cache-formula-fields {
-  margin-top: 2px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 10px;
+.app-cc-usage-cache-formula__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.app-cc-usage-cache-formula__rate {
+  font-weight: 600;
+  color: var(--ant-color-success);
+}
+
+.app-cc-usage-cache-formula__detail {
   color: var(--ant-color-text-tertiary);
 }
 
-.app-cc-usage-cache-formula-calc {
-  margin-top: 4px;
-  color: var(--ant-color-text);
+.app-cc-usage-cache-tooltip {
+  font-size: 11px;
+  line-height: 1.5;
 }
 
-.app-cc-usage-cache-formula-note {
+.app-cc-usage-cache-tooltip__note {
   margin-top: 4px;
-  font-size: 10px;
+  opacity: 0.8;
+}
+
+.app-cc-usage-info-icon {
+  flex: 0 0 auto;
+  font-size: 12px;
   color: var(--ant-color-text-tertiary);
+  cursor: help;
+  transition: color 0.12s ease;
+}
+
+.app-cc-usage-info-icon:hover {
+  color: var(--ant-color-text-secondary);
 }
 
 .app-cc-usage-total {
@@ -359,6 +383,33 @@
   font-size: 11px;
   color: var(--ant-color-text-tertiary);
   line-height: 1.45;
+}
+
+.app-cc-usage-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 11px;
+}
+
+.app-cc-usage-footer .app-cc-usage-refresh {
+  margin-top: 0;
+}
+
+.app-cc-usage-hint-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  color: var(--ant-color-text-tertiary);
+  cursor: help;
+  transition: color 0.12s ease;
+}
+
+.app-cc-usage-hint-trigger:hover {
+  color: var(--ant-color-text-secondary);
 }
 
 .app-cc-usage-refresh {

@@ -14,7 +14,6 @@ import {
   ApartmentOutlined,
   ArrowDownOutlined,
   AuditOutlined,
-  BranchesOutlined,
   CheckOutlined,
   CloudUploadOutlined,
   HistoryOutlined,
@@ -1001,19 +1000,6 @@ function DiffModeInner({
                   onClick={onOpenHistory}
                 >
                   历史
-                </Button>
-              ) : null}
-              {onOpenBranchCompare ? (
-                <Button
-                  htmlType="button"
-                  type="text"
-                  size="small"
-                  className="git-diff-mode__quick-btn git-diff-mode__quick-btn--compare"
-                  title="对比两个分支的代码变更"
-                  icon={<BranchesOutlined />}
-                  onClick={() => onOpenBranchCompare()}
-                >
-                  对比
                 </Button>
               ) : null}
               <Button

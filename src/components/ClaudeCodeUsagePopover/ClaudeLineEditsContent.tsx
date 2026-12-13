@@ -1,4 +1,5 @@
-import { Popover, Spin, Typography } from "antd";
+import { InfoCircleOutlined } from "@ant-design/icons";
+import { Popover, Spin, Tooltip, Typography } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import type {
   ClaudeLineEditsDayBucket,
@@ -332,15 +333,24 @@ export function ClaudeLineEditsContent({
             })()}
           </div>
 
-          {snapshot?.hint ? <div className="app-cc-usage-hint">{snapshot.hint}</div> : null}
           {snapshot && !snapshotLoading ? (
-            <div className="app-cc-usage-refresh">
-              <Typography.Link onClick={onRefresh}>刷新</Typography.Link>
-              {snapshot.eventsParsed > 0 ? (
-                <Typography.Text type="secondary">
-                  {" "}
-                  · 已解析 {snapshot.eventsParsed.toLocaleString()} 条 · {snapshot.scannedFiles} 个文件
-                </Typography.Text>
+            <div className="app-cc-usage-footer">
+              <div className="app-cc-usage-refresh">
+                <Typography.Link onClick={onRefresh}>刷新</Typography.Link>
+                {snapshot.eventsParsed > 0 ? (
+                  <Typography.Text type="secondary">
+                    {" "}
+                    · {snapshot.eventsParsed.toLocaleString()} 条 · {snapshot.scannedFiles} 文件
+                  </Typography.Text>
+                ) : null}
+              </div>
+              {snapshot.hint ? (
+                <Tooltip title={snapshot.hint} placement="topRight">
+                  <span className="app-cc-usage-hint-trigger">
+                    <InfoCircleOutlined />
+                    <span>统计口径</span>
+                  </span>
+                </Tooltip>
               ) : null}
             </div>
           ) : null}

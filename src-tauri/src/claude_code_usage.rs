@@ -588,21 +588,26 @@ fn build_snapshot_inner(project_path_filter: Option<&str>) -> Result<ClaudeUsage
     let cost_entries_day = series_totals(&day.buckets).total_cost_entries;
     let scope_hint = if encoded_project.is_some() {
         Some(format!(
-            "仅统计当前仓库（Claude / Codex / OpenCode）：{}",
+            "仅统计当前仓库（Claude / Codex / OpenCode / Antigravity / CodeBuddy / DeepSeek）：{}",
             project_path_filter.unwrap_or("").trim()
         ))
     } else {
-        Some("合计 Claude Code + Codex + OpenCode（Cursor token 无本地落盘，未计入）".into())
+        Some(
+            "合计 Claude Code + Codex + OpenCode + Antigravity + CodeBuddy + DeepSeek（Cursor / Qoder token 无本地落盘，未计入）"
+                .into(),
+        )
     };
     let hint = if lines_ok == 0 {
         Some(if encoded_project.is_some() {
-            "该仓库暂无 Claude / Codex / OpenCode 用量记录。".into()
+            "该仓库暂无用量记录（Claude / Codex / OpenCode / Antigravity / CodeBuddy / DeepSeek）。"
+                .into()
         } else {
-            "未解析到用量数据。请确认本机已有 Claude Code、Codex 或 OpenCode 会话记录。".into()
+            "未解析到用量数据。请确认本机已有 Claude Code、Codex、OpenCode、Antigravity、CodeBuddy 或 DeepSeek 会话记录。"
+                .into()
         })
     } else if cost_entries_day == 0 {
         Some(format!(
-            "{} · 费用字段缺失处记为 0；Claude 可用终端 `npx ccusage@latest` 估算。",
+            "{} · 费用字段缺失处记为 0。",
             scope_hint.as_deref().unwrap_or("多引擎合计")
         ))
     } else {

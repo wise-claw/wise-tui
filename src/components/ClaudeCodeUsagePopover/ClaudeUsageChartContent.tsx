@@ -1,4 +1,5 @@
-import { Spin, Typography } from "antd";
+import { InfoCircleOutlined } from "@ant-design/icons";
+import { Spin, Tooltip, Typography } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import type {
   ClaudeUsageBucket,
@@ -38,11 +39,8 @@ function hasCacheInputActivity(b: ClaudeUsageBucket | null | undefined): boolean
 const CACHE_HIT_RATE_FORMULA =
   "输入 token 缓存覆盖率 = 缓存读 ÷ (未缓存 + 缓存写 + 缓存读)";
 
-const CACHE_HIT_RATE_FORMULA_FIELDS =
-  "cache_read_input_tokens ÷ (input_tokens + cache_creation_input_tokens + cache_read_input_tokens)";
-
 const CACHE_HIT_RATE_NOTE =
-  "分母只覆盖输入侧（不含 output），与 ccusage / Claude API 计费口径一致";
+  "分母只覆盖输入侧（不含 output），与 Claude API 计费口径一致";
 
 function formatCacheHitFormulaSubstitution(
   cacheRead: number,
@@ -71,17 +69,31 @@ function CacheHitRateFormulaBlock({
   hitRate: number | null;
 }) {
   const substitution = formatCacheHitFormulaSubstitution(cacheRead, input, cacheCreate);
-  return (
-    <div className="app-cc-usage-cache-formula">
+  const tooltipContent = (
+    <div className="app-cc-usage-cache-tooltip">
       <div>{CACHE_HIT_RATE_FORMULA}</div>
-      <div className="app-cc-usage-cache-formula-fields">{CACHE_HIT_RATE_FORMULA_FIELDS}</div>
       {substitution ? (
-        <div className="app-cc-usage-cache-formula-calc">
+        <div>
           = {substitution}
           {hitRate != null ? ` = ${formatCacheHitRate(hitRate)}` : null}
         </div>
       ) : null}
-      <div className="app-cc-usage-cache-formula-note">{CACHE_HIT_RATE_NOTE}</div>
+      <div className="app-cc-usage-cache-tooltip__note">{CACHE_HIT_RATE_NOTE}</div>
+    </div>
+  );
+  return (
+    <div className="app-cc-usage-cache-formula">
+      <div className="app-cc-usage-cache-formula__main">
+        <span>缓存命中</span>
+        <span className="app-cc-usage-cache-formula__rate">{formatCacheHitRate(hitRate)}</span>
+        <span className="app-cc-usage-cache-formula__detail">
+          读 {formatTokensShort(cacheRead)} / 写 {formatTokensShort(cacheCreate)} / 未缓存{" "}
+          {formatTokensShort(input)}
+        </span>
+      </div>
+      <Tooltip title={tooltipContent} placement="topRight">
+        <InfoCircleOutlined className="app-cc-usage-info-icon" aria-label="缓存命中率计算说明" />
+      </Tooltip>
     </div>
   );
 }
@@ -256,7 +268,7 @@ function UsageSummaryBar({ view }: { view: UsageSummaryView }) {
           <>
             <span className="app-cc-usage-total__sep">·</span>
             <span className="app-cc-usage-total__meta">
-              输入 token 缓存覆盖率{" "}
+              缓存命中{" "}
               <span className="app-cc-usage-total__cache-hit">{formatCacheHitRate(view.cacheHitRate)}</span>
             </span>
           </>
@@ -398,15 +410,24 @@ export function ClaudeUsageChartContent({
               hitRate={formulaView.hitRate}
             />
           ) : null}
-          {snapshot?.hint ? <div className="app-cc-usage-hint">{snapshot.hint}</div> : null}
           {snapshot && !snapshotLoading ? (
-            <div className="app-cc-usage-refresh">
-              <Typography.Link onClick={onRefresh}>刷新</Typography.Link>
-              {snapshot.eventsParsed > 0 ? (
-                <Typography.Text type="secondary">
-                  {" "}
-                  · 已解析 {snapshot.eventsParsed.toLocaleString()} 条 · {snapshot.scannedFiles} 个文件
-                </Typography.Text>
+            <div className="app-cc-usage-footer">
+              <div className="app-cc-usage-refresh">
+                <Typography.Link onClick={onRefresh}>刷新</Typography.Link>
+                {snapshot.eventsParsed > 0 ? (
+                  <Typography.Text type="secondary">
+                    {" "}
+                    · {snapshot.eventsParsed.toLocaleString()} 条 · {snapshot.scannedFiles} 文件
+                  </Typography.Text>
+                ) : null}
+              </div>
+              {snapshot.hint ? (
+                <Tooltip title={snapshot.hint} placement="topRight">
+                  <span className="app-cc-usage-hint-trigger">
+                    <InfoCircleOutlined />
+                    <span>统计口径</span>
+                  </span>
+                </Tooltip>
               ) : null}
             </div>
           ) : null}

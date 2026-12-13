@@ -125,6 +125,7 @@ test("工作区完全干净且无待推送时展示居中图标 Hero 与快捷�
         onCommitAndPush={noop}
         onPull={() => { pulled += 1; }}
         onOpenHistory={() => { historyOpened += 1; }}
+        onOpenBranchCompare={noop}
       />,
     ),
   );

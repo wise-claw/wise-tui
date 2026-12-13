@@ -861,7 +861,776 @@ fn scan_cursor_composer_edits(
     out
 }
 
-/// Token：Codex + OpenCode（Cursor 本地无可靠 token 落盘，不计入）。
+/// 通用文件编辑工具行数统计：兼容 Antigravity、CodeBuddy、DeepSeek Harness 等各执行环境。
+fn extract_generic_edit_tool(name: &str, args: &Value) -> Option<(u64, u64)> {
+    fn pick_str<'a>(obj: &'a Value, keys: &[&str]) -> Option<&'a str> {
+        keys.iter()
+            .find_map(|k| obj.get(*k).and_then(|v| v.as_str()))
+    }
+    let lower = name.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "write" | "write_file" | "write_to_file" | "create_file" => {
+            let content = pick_str(args, &["content", "Content", "CodeContent", "text"])?;
+            let added = split_lines(content).len() as u64;
+            (added > 0).then_some((added, 0))
+        }
+        "edit" | "edit_file" | "replace_file_content" | "replace_in_file"
+        | "str_replace_editor" | "str_replace" => {
+            if let Some(edits) = args
+                .get("Edits")
+                .or_else(|| args.get("edits"))
+                .and_then(|v| v.as_array())
+            {
+                let mut added = 0u64;
+                let mut removed = 0u64;
+                for item in edits {
+                    let old_s = pick_str(
+                        item,
+                        &["Target", "TargetContent", "old_string", "old_str", "oldString"],
+                    )
+                    .unwrap_or("");
+                    let new_s = pick_str(
+                        item,
+                        &[
+                            "Replacement",
+                            "ReplacementContent",
+                            "new_string",
+                            "new_str",
+                            "newString",
+                        ],
+                    )
+                    .unwrap_or("");
+                    let (a, r) = count_edit_lines_split(old_s, new_s);
+                    added += a;
+                    removed += r;
+                }
+                return (added > 0 || removed > 0).then_some((added, removed));
+            }
+            let old_s = pick_str(
+                args,
+                &["Target", "TargetContent", "old_string", "old_str", "oldString"],
+            )
+            .unwrap_or("");
+            let new_s = pick_str(
+                args,
+                &[
+                    "Replacement",
+                    "ReplacementContent",
+                    "new_string",
+                    "new_str",
+                    "newString",
+                ],
+            )
+            .unwrap_or("");
+            let (a, r) = count_edit_lines_split(old_s, new_s);
+            (a > 0 || r > 0).then_some((a, r))
+        }
+        "multiedit" | "multi_edit" | "multi_replace_file_content" => {
+            let chunks = args
+                .get("ReplacementChunks")
+                .or_else(|| args.get("edits"))
+                .or_else(|| args.get("Edits"))
+                .and_then(|v| v.as_array())?;
+            let mut added = 0u64;
+            let mut removed = 0u64;
+            for item in chunks {
+                let old_s = pick_str(
+                    item,
+                    &["TargetContent", "Target", "old_string", "old_str", "oldString"],
+                )
+                .unwrap_or("");
+                let new_s = pick_str(
+                    item,
+                    &[
+                        "ReplacementContent",
+                        "Replacement",
+                        "new_string",
+                        "new_str",
+                        "newString",
+                    ],
+                )
+                .unwrap_or("");
+                let (a, r) = count_edit_lines_split(old_s, new_s);
+                added += a;
+                removed += r;
+            }
+            (added > 0 || removed > 0).then_some((added, removed))
+        }
+        "apply_patch" => {
+            let patch = pick_str(args, &["patch", "input", "patchText"])
+                .or_else(|| args.as_str())?;
+            let (a, r) = count_apply_patch_lines(patch);
+            (a > 0 || r > 0).then_some((a, r))
+        }
+        _ => None,
+    }
+}
+
+fn parse_tool_args_value(raw: Option<&Value>) -> Option<Value> {
+    match raw? {
+        Value::Object(_) => raw.cloned(),
+        Value::String(s) => serde_json::from_str::<Value>(s.trim()).ok(),
+        _ => None,
+    }
+}
+
+fn file_modified_before(path: &Path, min_day: NaiveDate) -> bool {
+    let Ok(md) = std::fs::metadata(path) else {
+        return false;
+    };
+    let Ok(mtime) = md.modified() else {
+        return false;
+    };
+    let Ok(dur) = mtime.duration_since(std::time::UNIX_EPOCH) else {
+        return false;
+    };
+    let Some(file_day) = ms_to_local_day((dur.as_secs() as i64) * 1000) else {
+        return false;
+    };
+    file_day < min_day.pred_opt().unwrap_or(min_day)
+}
+
+fn antigravity_base_dirs() -> Vec<PathBuf> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    [".gemini/antigravity-cli", ".gemini/antigravity"]
+        .into_iter()
+        .map(|rel| home.join(rel))
+        .filter(|p| p.is_dir())
+        .collect()
+}
+
+fn load_antigravity_workspace_map(base_dir: &Path) -> HashMap<String, Vec<String>> {
+    let mut map = HashMap::new();
+    let db_path = base_dir.join("conversation_summaries.db");
+    let Some(conn) = open_sqlite_readonly(&db_path) else {
+        return map;
+    };
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT conversation_id, workspace_uris FROM conversation_summaries WHERE workspace_uris != ''",
+    ) else {
+        return map;
+    };
+    let Ok(rows) = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    }) else {
+        return map;
+    };
+    for row in rows.flatten() {
+        let (conv_id, raw_uris) = row;
+        let Ok(arr) = serde_json::from_str::<Vec<String>>(&raw_uris) else {
+            continue;
+        };
+        let paths: Vec<String> = arr
+            .into_iter()
+            .filter_map(|uri| {
+                let raw = uri.strip_prefix("file://").unwrap_or(&uri);
+                let decoded = percent_decode_path(raw);
+                (!decoded.trim().is_empty()).then_some(decoded)
+            })
+            .collect();
+        if !paths.is_empty() {
+            map.insert(conv_id, paths);
+        }
+    }
+    map
+}
+
+fn parse_antigravity_transcript_line(
+    line: &str,
+    min_day: NaiveDate,
+    need_tokens: bool,
+    need_edits: bool,
+) -> Option<(NaiveDate, Option<TokenDayAcc>, Option<EditDayAcc>)> {
+    if !line.starts_with('{') {
+        return None;
+    }
+    let has_tok = need_tokens
+        && (line.contains("\"input_tokens\"") || line.contains("\"output_tokens\""));
+    let has_tc = need_edits && line.contains("\"tool_calls\"");
+    if !has_tok && !has_tc {
+        return None;
+    }
+    let v: Value = serde_json::from_str(line).ok()?;
+    let day = v
+        .get("created_at")
+        .and_then(|x| x.as_str())
+        .and_then(parse_rfc3339_day)?;
+    if day < min_day {
+        return None;
+    }
+
+    let tok = if has_tok {
+        let input = json_u64(&v, "input_tokens").unwrap_or(0);
+        let output = json_u64(&v, "output_tokens").unwrap_or(0);
+        let cache_read = json_u64(&v, "cache_read_tokens").unwrap_or(0);
+        let cache_create = json_u64(&v, "cache_creation_tokens").unwrap_or(0);
+        if input + output + cache_read + cache_create > 0 {
+            Some(TokenDayAcc {
+                input,
+                output,
+                cache_create,
+                cache_read,
+                cost_sum: 0.0,
+                cost_entries: 0,
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let edit = if has_tc {
+        let mut acc = EditDayAcc::default();
+        if let Some(calls) = v.get("tool_calls").and_then(|x| x.as_array()) {
+            for tc in calls {
+                let Some(name) = tc.get("name").and_then(|x| x.as_str()) else {
+                    continue;
+                };
+                let Some(args) = parse_tool_args_value(
+                    tc.get("arguments")
+                        .or_else(|| tc.get("args"))
+                        .or_else(|| tc.get("input")),
+                ) else {
+                    continue;
+                };
+                if let Some((a, r)) = extract_generic_edit_tool(name, &args) {
+                    acc.lines_added += a;
+                    acc.lines_removed += r;
+                    acc.diffs += 1;
+                }
+            }
+        }
+        (acc.diffs > 0).then_some(acc)
+    } else {
+        None
+    };
+
+    if tok.is_none() && edit.is_none() {
+        return None;
+    }
+    Some((day, tok, edit))
+}
+
+fn scan_antigravity_sources(
+    min_day: NaiveDate,
+    project_path: Option<&str>,
+    need_tokens: bool,
+    need_edits: bool,
+    meta: &mut SourceScanMeta,
+) -> (HashMap<String, TokenDayAcc>, HashMap<String, EditDayAcc>) {
+    let mut tokens: HashMap<String, TokenDayAcc> = HashMap::new();
+    let mut edits: HashMap<String, EditDayAcc> = HashMap::new();
+    let normalized_proj = project_path
+        .map(normalize_path_key)
+        .filter(|s| !s.is_empty());
+    let mut seen_conv_ids: HashSet<String> = HashSet::new();
+
+    for base_dir in antigravity_base_dirs() {
+        let brain_dir = base_dir.join("brain");
+        if !brain_dir.is_dir() {
+            continue;
+        }
+        meta.push_root(&base_dir);
+        let ws_map = if normalized_proj.is_some() {
+            load_antigravity_workspace_map(&base_dir)
+        } else {
+            HashMap::new()
+        };
+        let Ok(entries) = std::fs::read_dir(&brain_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let conv_dir = entry.path();
+            if !conv_dir.is_dir() {
+                continue;
+            }
+            let Some(conv_id) = conv_dir.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !seen_conv_ids.insert(conv_id.to_string()) {
+                continue;
+            }
+            if let Some(proj) = normalized_proj.as_deref() {
+                let Some(workspaces) = ws_map.get(conv_id) else {
+                    continue;
+                };
+                if !workspaces
+                    .iter()
+                    .any(|ws| path_matches_project_normalized(ws, Some(proj)))
+                {
+                    continue;
+                }
+            }
+            let tr_path = conv_dir
+                .join(".system_generated")
+                .join("logs")
+                .join("transcript.jsonl");
+            if !tr_path.is_file() || file_modified_before(&tr_path, min_day) {
+                continue;
+            }
+            let Ok(file) = File::open(&tr_path) else {
+                continue;
+            };
+            meta.scanned_files = meta.scanned_files.saturating_add(1);
+            let mut reader = BufReader::with_capacity(READ_BUF_CAP, file);
+            let mut buf = Vec::with_capacity(4096);
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        if buf.len() > MAX_LINE_BYTES {
+                            continue;
+                        }
+                        let Ok(line) = std::str::from_utf8(&buf) else {
+                            continue;
+                        };
+                        let trimmed = line.trim();
+                        if let Some((day, tok, edit)) =
+                            parse_antigravity_transcript_line(trimmed, min_day, need_tokens, need_edits)
+                        {
+                            let key = day_key(day);
+                            if let Some(t) = tok {
+                                tokens.entry(key.clone()).or_default().merge(&t);
+                                meta.events += 1;
+                            }
+                            if let Some(e) = edit {
+                                edits.entry(key).or_default().merge(&e);
+                                meta.events += 1;
+                            }
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+    }
+
+    (tokens, edits)
+}
+
+fn codebuddy_projects_root() -> Option<PathBuf> {
+    let p = dirs::home_dir()?.join(".codebuddy").join("projects");
+    p.is_dir().then_some(p)
+}
+
+fn parse_any_timestamp_day(v: &Value) -> Option<NaiveDate> {
+    let ts = v.get("timestamp").or_else(|| v.get("createdAt"))?;
+    if let Some(ms) = ts.as_i64() {
+        return ms_to_local_day(ms);
+    }
+    if let Some(f) = ts.as_f64() {
+        return ms_to_local_day(f as i64);
+    }
+    ts.as_str().and_then(parse_rfc3339_day)
+}
+
+fn extract_codebuddy_token_usage(v: &Value) -> Option<TokenDayAcc> {
+    let msg_u = v.get("message").and_then(|m| m.get("usage"));
+    let pd = v.get("providerData");
+    let raw_u = pd.and_then(|p| p.get("rawUsage"));
+    let pd_u = pd.and_then(|p| p.get("usage"));
+    if msg_u.is_none() && raw_u.is_none() && pd_u.is_none() {
+        return None;
+    }
+
+    let cache_read = raw_u
+        .and_then(|u| {
+            json_u64(u, "cache_read_input_tokens")
+                .or_else(|| json_u64(u, "prompt_cache_hit_tokens"))
+                .or_else(|| json_u64(u, "cached_tokens"))
+        })
+        .or_else(|| {
+            pd_u.and_then(|u| u.get("inputTokensDetails"))
+                .and_then(|a| a.as_array())
+                .and_then(|a| a.first())
+                .and_then(|d| json_u64(d, "cached_tokens"))
+        })
+        .unwrap_or(0);
+    let cache_create = raw_u
+        .and_then(|u| {
+            json_u64(u, "cache_creation_input_tokens")
+                .or_else(|| json_u64(u, "prompt_cache_write_tokens"))
+        })
+        .unwrap_or(0);
+    let raw_input = msg_u
+        .and_then(|u| json_u64(u, "input_tokens"))
+        .or_else(|| raw_u.and_then(|u| json_u64(u, "prompt_tokens")))
+        .or_else(|| pd_u.and_then(|u| json_u64(u, "inputTokens")))
+        .unwrap_or(0);
+    let input = raw_u
+        .and_then(|u| json_u64(u, "prompt_cache_miss_tokens"))
+        .unwrap_or_else(|| raw_input.saturating_sub(cache_read).saturating_sub(cache_create));
+    let output = msg_u
+        .and_then(|u| json_u64(u, "output_tokens"))
+        .or_else(|| raw_u.and_then(|u| json_u64(u, "completion_tokens")))
+        .or_else(|| pd_u.and_then(|u| json_u64(u, "outputTokens")))
+        .unwrap_or(0);
+
+    if input + output + cache_read + cache_create == 0 {
+        return None;
+    }
+    Some(TokenDayAcc {
+        input,
+        output,
+        cache_create,
+        cache_read,
+        cost_sum: 0.0,
+        cost_entries: 0,
+    })
+}
+
+fn scan_codebuddy_sources(
+    min_day: NaiveDate,
+    project_path: Option<&str>,
+    need_tokens: bool,
+    need_edits: bool,
+    meta: &mut SourceScanMeta,
+) -> (HashMap<String, TokenDayAcc>, HashMap<String, EditDayAcc>) {
+    let mut tokens: HashMap<String, TokenDayAcc> = HashMap::new();
+    let mut edits: HashMap<String, EditDayAcc> = HashMap::new();
+    let Some(root) = codebuddy_projects_root() else {
+        return (tokens, edits);
+    };
+    meta.push_root(&root);
+    let normalized_proj = project_path
+        .map(normalize_path_key)
+        .filter(|s| !s.is_empty());
+
+    let mut files = Vec::new();
+    collect_jsonl_under(&root, MAX_JSONL_FILES, &mut files);
+    for fp in files {
+        if file_modified_before(&fp, min_day) {
+            continue;
+        }
+        let Ok(file) = File::open(&fp) else {
+            continue;
+        };
+        meta.scanned_files = meta.scanned_files.saturating_add(1);
+        let mut reader = BufReader::with_capacity(READ_BUF_CAP, file);
+        let mut buf = Vec::with_capacity(4096);
+        let mut file_tokens: HashMap<String, TokenDayAcc> = HashMap::new();
+        let mut file_edits: HashMap<String, EditDayAcc> = HashMap::new();
+        let mut file_events: u64 = 0;
+        let mut seen_msg_ids: HashSet<String> = HashSet::new();
+        let mut cwd_matched: Option<bool> = None;
+
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if buf.len() > MAX_LINE_BYTES {
+                        continue;
+                    }
+                    let Ok(line) = std::str::from_utf8(&buf) else {
+                        continue;
+                    };
+                    let trimmed = line.trim();
+                    if !trimmed.starts_with('{') {
+                        continue;
+                    }
+                    let has_cwd = normalized_proj.is_some() && cwd_matched.is_none() && trimmed.contains("\"cwd\"");
+                    let maybe_tok = need_tokens && (trimmed.contains("\"usage\"") || trimmed.contains("\"rawUsage\""));
+                    let maybe_edit = need_edits && trimmed.contains("\"function_call\"");
+                    if !has_cwd && !maybe_tok && !maybe_edit {
+                        continue;
+                    }
+                    let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
+                        continue;
+                    };
+                    if has_cwd {
+                        if let Some(cwd) = v.get("cwd").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                            let ok = path_matches_project_normalized(cwd, normalized_proj.as_deref());
+                            cwd_matched = Some(ok);
+                            if !ok {
+                                break;
+                            }
+                        }
+                    }
+                    let Some(day) = parse_any_timestamp_day(&v) else {
+                        continue;
+                    };
+                    if day < min_day {
+                        continue;
+                    }
+                    let key = day_key(day);
+
+                    if maybe_tok {
+                        let msg_id = v
+                            .get("providerData")
+                            .and_then(|p| {
+                                p.get("messageId")
+                                    .or_else(|| p.get("conversationRequestId"))
+                            })
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("");
+                        let fresh = msg_id.is_empty() || seen_msg_ids.insert(msg_id.to_string());
+                        if fresh {
+                            if let Some(acc) = extract_codebuddy_token_usage(&v) {
+                                file_tokens.entry(key.clone()).or_default().merge(&acc);
+                                file_events += 1;
+                            }
+                        }
+                    }
+
+                    if maybe_edit && v.get("type").and_then(|x| x.as_str()) == Some("function_call") {
+                        if let (Some(name), Some(args)) = (
+                            v.get("name").and_then(|x| x.as_str()),
+                            parse_tool_args_value(v.get("arguments")),
+                        ) {
+                            if let Some((a, r)) = extract_generic_edit_tool(name, &args) {
+                                file_edits.entry(key).or_default().merge(&EditDayAcc {
+                                    lines_added: a,
+                                    lines_removed: r,
+                                    diffs: 1,
+                                });
+                                file_events += 1;
+                            }
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+
+        if normalized_proj.is_some() && cwd_matched != Some(true) {
+            continue;
+        }
+        merge_token_maps(&mut tokens, file_tokens);
+        merge_edit_maps(&mut edits, file_edits);
+        meta.events += file_events;
+    }
+
+    (tokens, edits)
+}
+
+fn dsh_sessions_root() -> Option<PathBuf> {
+    let p = dirs::home_dir()?.join(".dsh").join("sessions");
+    p.is_dir().then_some(p)
+}
+
+fn collect_dsh_zstd_under(root: &Path, cap: usize, sink: &mut Vec<PathBuf>) {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if sink.len() >= cap {
+            break;
+        }
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|n| n.starts_with("session") && n.ends_with(".jsonl.zstd"))
+            {
+                sink.push(p);
+                if sink.len() >= cap {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn extract_dsh_token_usage(data: &Value) -> Option<TokenDayAcc> {
+    let u = data
+        .get("message")
+        .and_then(|m| m.get("usage"))
+        .or_else(|| data.get("usage"))?;
+    let cache_read = json_u64(u, "cache_read_input_tokens")
+        .or_else(|| json_u64(u, "cached_input_tokens"))
+        .or_else(|| json_u64(u, "cachedInputTokens"))
+        .or_else(|| json_u64(u, "prompt_cache_hit_tokens"))
+        .unwrap_or(0);
+    let cache_create = json_u64(u, "cache_creation_input_tokens")
+        .or_else(|| json_u64(u, "cacheCreationInputTokens"))
+        .unwrap_or(0);
+    let raw_input = json_u64(u, "input_tokens")
+        .or_else(|| json_u64(u, "inputTokens"))
+        .or_else(|| json_u64(u, "prompt_tokens"))
+        .unwrap_or(0);
+    let input = json_u64(u, "prompt_cache_miss_tokens")
+        .unwrap_or_else(|| raw_input.saturating_sub(cache_read).saturating_sub(cache_create));
+    let output = json_u64(u, "output_tokens")
+        .or_else(|| json_u64(u, "outputTokens"))
+        .or_else(|| json_u64(u, "completion_tokens"))
+        .unwrap_or(0);
+    if input + output + cache_read + cache_create == 0 {
+        return None;
+    }
+    Some(TokenDayAcc {
+        input,
+        output,
+        cache_create,
+        cache_read,
+        cost_sum: 0.0,
+        cost_entries: 0,
+    })
+}
+
+fn scan_dsh_sources(
+    min_day: NaiveDate,
+    project_path: Option<&str>,
+    need_tokens: bool,
+    need_edits: bool,
+    meta: &mut SourceScanMeta,
+) -> (HashMap<String, TokenDayAcc>, HashMap<String, EditDayAcc>) {
+    let mut tokens: HashMap<String, TokenDayAcc> = HashMap::new();
+    let mut edits: HashMap<String, EditDayAcc> = HashMap::new();
+    let Some(root) = dsh_sessions_root() else {
+        return (tokens, edits);
+    };
+    meta.push_root(&root);
+    let normalized_proj = project_path
+        .map(normalize_path_key)
+        .filter(|s| !s.is_empty());
+
+    let mut files = Vec::new();
+    collect_dsh_zstd_under(&root, MAX_JSONL_FILES, &mut files);
+    for fp in files {
+        if file_modified_before(&fp, min_day) {
+            continue;
+        }
+        let Ok(file) = File::open(&fp) else {
+            continue;
+        };
+        let Ok(decoder) = zstd::stream::read::Decoder::new(BufReader::new(file)) else {
+            continue;
+        };
+        meta.scanned_files = meta.scanned_files.saturating_add(1);
+        let mut reader = BufReader::with_capacity(READ_BUF_CAP, decoder);
+        let mut buf = Vec::with_capacity(4096);
+        let mut file_tokens: HashMap<String, TokenDayAcc> = HashMap::new();
+        let mut file_edits: HashMap<String, EditDayAcc> = HashMap::new();
+        let mut file_events: u64 = 0;
+        let mut cwd_matched: Option<bool> = None;
+
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if buf.len() > MAX_LINE_BYTES {
+                        continue;
+                    }
+                    let Ok(line) = std::str::from_utf8(&buf) else {
+                        continue;
+                    };
+                    let trimmed = line.trim();
+                    if !trimmed.starts_with('{') {
+                        continue;
+                    }
+                    let is_header = normalized_proj.is_some()
+                        && cwd_matched.is_none()
+                        && trimmed.contains("\"session\"");
+                    let is_assistant = trimmed.contains("\"assistant/message\"");
+                    if !is_header && !is_assistant {
+                        continue;
+                    }
+                    let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
+                        continue;
+                    };
+                    match v.get("type").and_then(|x| x.as_str()) {
+                        Some("session") if is_header => {
+                            if let Some(cwd) = v.get("cwd").and_then(|x| x.as_str()) {
+                                let ok =
+                                    path_matches_project_normalized(cwd, normalized_proj.as_deref());
+                                cwd_matched = Some(ok);
+                                if !ok {
+                                    break;
+                                }
+                            }
+                        }
+                        Some("assistant/message") => {
+                            let Some(ts_ms) = v.get("time").and_then(|x| x.as_i64()) else {
+                                continue;
+                            };
+                            let Some(day) = ms_to_local_day(ts_ms) else {
+                                continue;
+                            };
+                            if day < min_day {
+                                continue;
+                            }
+                            let Some(data) = v.get("data") else {
+                                continue;
+                            };
+                            let key = day_key(day);
+                            if need_tokens {
+                                if let Some(acc) = extract_dsh_token_usage(data) {
+                                    file_tokens.entry(key.clone()).or_default().merge(&acc);
+                                    file_events += 1;
+                                }
+                            }
+                            if need_edits {
+                                let content = data
+                                    .get("message")
+                                    .and_then(|m| m.get("content"))
+                                    .or_else(|| data.get("content"))
+                                    .and_then(|c| c.as_array());
+                                if let Some(blocks) = content {
+                                    for block in blocks {
+                                        if block.get("type").and_then(|x| x.as_str())
+                                            != Some("tool-call")
+                                        {
+                                            continue;
+                                        }
+                                        let Some(name) = block
+                                            .get("name")
+                                            .or_else(|| block.get("toolName"))
+                                            .and_then(|x| x.as_str())
+                                        else {
+                                            continue;
+                                        };
+                                        let Some(args) = parse_tool_args_value(
+                                            block
+                                                .get("arguments")
+                                                .or_else(|| block.get("input"))
+                                                .or_else(|| block.get("args")),
+                                        ) else {
+                                            continue;
+                                        };
+                                        if let Some((a, r)) = extract_generic_edit_tool(name, &args) {
+                                            file_edits.entry(key.clone()).or_default().merge(
+                                                &EditDayAcc {
+                                                    lines_added: a,
+                                                    lines_removed: r,
+                                                    diffs: 1,
+                                                },
+                                            );
+                                            file_events += 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+
+        if normalized_proj.is_some() && cwd_matched != Some(true) {
+            continue;
+        }
+        merge_token_maps(&mut tokens, file_tokens);
+        merge_edit_maps(&mut edits, file_edits);
+        meta.events += file_events;
+    }
+
+    (tokens, edits)
+}
+
+/// Token：Codex + OpenCode + Antigravity + CodeBuddy + DeepSeek Harness
+/// （Cursor / Qoder 本地暂无可靠 token 落盘，不计入）。
 pub fn scan_extra_token_sources(
     min_day: NaiveDate,
     project_path: Option<&str>,
@@ -879,10 +1648,19 @@ pub fn scan_extra_token_sources(
     let opencode_tokens = scan_opencode_tokens(min_day, project_path, &mut meta);
     merge_token_maps(&mut tokens, opencode_tokens);
 
+    let (agy_tokens, _) = scan_antigravity_sources(min_day, project_path, true, false, &mut meta);
+    merge_token_maps(&mut tokens, agy_tokens);
+
+    let (cb_tokens, _) = scan_codebuddy_sources(min_day, project_path, true, false, &mut meta);
+    merge_token_maps(&mut tokens, cb_tokens);
+
+    let (dsh_tokens, _) = scan_dsh_sources(min_day, project_path, true, false, &mut meta);
+    merge_token_maps(&mut tokens, dsh_tokens);
+
     (tokens, meta)
 }
 
-/// 代码编辑量：Cursor Composer + OpenCode + Codex。
+/// 代码编辑量：Cursor Composer + OpenCode + Codex + Antigravity + CodeBuddy + DeepSeek Harness。
 pub fn scan_extra_edit_sources(
     min_day: NaiveDate,
     project_path: Option<&str>,
@@ -902,6 +1680,15 @@ pub fn scan_extra_edit_sources(
 
     let cursor_edits = scan_cursor_composer_edits(min_day, project_path, &mut meta);
     merge_edit_maps(&mut edits, cursor_edits);
+
+    let (_, agy_edits) = scan_antigravity_sources(min_day, project_path, false, true, &mut meta);
+    merge_edit_maps(&mut edits, agy_edits);
+
+    let (_, cb_edits) = scan_codebuddy_sources(min_day, project_path, false, true, &mut meta);
+    merge_edit_maps(&mut edits, cb_edits);
+
+    let (_, dsh_edits) = scan_dsh_sources(min_day, project_path, false, true, &mut meta);
+    merge_edit_maps(&mut edits, dsh_edits);
 
     (edits, meta)
 }
@@ -971,5 +1758,105 @@ mod tests {
             composer_workspace_path(&c).as_deref(),
             Some("/Users/sjl/Documents/github/wise-tui")
         );
+    }
+
+    #[test]
+    fn parse_antigravity_transcript_tokens_and_edits() {
+        let line = json!({
+            "created_at": "2026-12-12T12:39:45Z",
+            "input_tokens": 2059,
+            "cache_read_tokens": 16713,
+            "output_tokens": 360,
+            "tool_calls": [
+                {
+                    "name": "edit_file",
+                    "arguments": {
+                        "Path": "/repo/a.ts",
+                        "Target": "const a = 1;\nconst b = 2;",
+                        "Replacement": "const a = 1;\nconst b = 3;\nconst c = 4;"
+                    }
+                },
+                {
+                    "name": "write_file",
+                    "arguments": {
+                        "Path": "/repo/b.ts",
+                        "Content": "line1\nline2"
+                    }
+                }
+            ]
+        })
+        .to_string();
+        let min_day = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let (_day, tok, edit) =
+            parse_antigravity_transcript_line(&line, min_day, true, true).unwrap();
+        let tok = tok.unwrap();
+        assert_eq!(tok.input, 2059);
+        assert_eq!(tok.cache_read, 16713);
+        assert_eq!(tok.output, 360);
+        let edit = edit.unwrap();
+        assert_eq!(edit.diffs, 2);
+        assert_eq!(edit.lines_added, 4); // 2 added in edit_file + 2 added in write_file
+        assert_eq!(edit.lines_removed, 1);
+    }
+
+    #[test]
+    fn extract_codebuddy_token_usage_splits_cache_and_uncached() {
+        let v = json!({
+            "message": {
+                "usage": {
+                    "input_tokens": 24453,
+                    "output_tokens": 105
+                }
+            },
+            "providerData": {
+                "rawUsage": {
+                    "prompt_tokens": 24453,
+                    "completion_tokens": 105,
+                    "prompt_cache_hit_tokens": 10000,
+                    "prompt_cache_miss_tokens": 14453,
+                    "cache_creation_input_tokens": 0
+                }
+            }
+        });
+        let acc = extract_codebuddy_token_usage(&v).unwrap();
+        assert_eq!(acc.input, 14453);
+        assert_eq!(acc.cache_read, 10000);
+        assert_eq!(acc.output, 105);
+    }
+
+    #[test]
+    fn extract_dsh_token_usage_supports_camel_and_snake_case() {
+        let data = json!({
+            "message": {
+                "usage": {
+                    "inputTokens": 5000,
+                    "cachedInputTokens": 2000,
+                    "outputTokens": 300
+                }
+            }
+        });
+        let acc = extract_dsh_token_usage(&data).unwrap();
+        assert_eq!(acc.input, 3000);
+        assert_eq!(acc.cache_read, 2000);
+        assert_eq!(acc.output, 300);
+    }
+
+    #[test]
+    fn extract_generic_edit_tool_handles_multi_replace_and_codebuddy_edit() {
+        let multi = json!({
+            "ReplacementChunks": [
+                { "TargetContent": "a", "ReplacementContent": "a1\na2" },
+                { "TargetContent": "b\nc", "ReplacementContent": "b" }
+            ]
+        });
+        assert_eq!(
+            extract_generic_edit_tool("multi_replace_file_content", &multi),
+            Some((2, 2))
+        );
+        let cb_edit = json!({
+            "old_string": "foo",
+            "new_string": "bar\nbaz"
+        });
+        assert_eq!(extract_generic_edit_tool("Edit", &cb_edit), Some((2, 1)));
     }
 }

@@ -642,17 +642,21 @@ fn build_snapshot_inner(project_path_filter: Option<&str>) -> Result<ClaudeLineE
 
     let scope_hint = if encoded_project.is_some() {
         Some(format!(
-            "仅统计当前仓库（Claude / Cursor / OpenCode / Codex）：{}",
+            "仅统计当前仓库（Claude / Cursor / OpenCode / Codex / Antigravity / CodeBuddy / DeepSeek）：{}",
             project_path_filter.unwrap_or("").trim()
         ))
     } else {
-        Some("合计 Claude Code + Cursor Composer + OpenCode + Codex".into())
+        Some(
+            "合计 Claude Code + Cursor Composer + OpenCode + Codex + Antigravity + CodeBuddy + DeepSeek"
+                .into(),
+        )
     };
     let hint = if events == 0 {
         Some(if encoded_project.is_some() {
-            "该仓库暂无 AI 代码编辑记录（Claude / Cursor / OpenCode / Codex）。".into()
+            "该仓库暂无 AI 代码编辑记录（Claude / Cursor / OpenCode / Codex / Antigravity / CodeBuddy / DeepSeek）。"
+                .into()
         } else {
-            "未解析到文件编辑记录。请确认本机已有 Claude、Cursor、OpenCode 或 Codex 编辑活动。"
+            "未解析到文件编辑记录。请确认本机已有 Claude、Cursor、OpenCode、Codex、Antigravity、CodeBuddy 或 DeepSeek 编辑活动。"
                 .into()
         })
     } else {
